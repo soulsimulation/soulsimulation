@@ -22,6 +22,27 @@ if [[ $1 == crowd ]]; then
   grep -a "^WAYS" out/c-*.log
   exit 0
 fi
+if [[ $1 == indoors ]]; then
+  (cd .. && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -2)
+  bin=$(cargo test --release --locked -p worldd --test acts --no-run 2>&1 | sed -n 's/.*(\(.*\))$/\1/p' | tail -1)
+  export BIN=$PWD/$bin FACTS=$PWD/../.local/import-eden/eden-2026.facts.json OUT=$PWD/out
+  one() { # form seed
+    cd crates/worldd
+    L2V=$1 EDEN_FACTS=$FACTS CROWD_GATE_ONCE=1 CROWD_GATE_SCENES=indoors-12 CROWD_GATE_SEED_FROM=$2 CROWD_GATE_SEEDS=1 CROWD_GATE_OUT=$OUT/i-$1-$2 \
+      "$BIN" crowd_gate::crowd_gate --ignored --nocapture --exact >"$OUT/i-$1-$2.log" 2>&1
+    echo "done $1 $2: $? $(date +%T)"
+  }
+  export -f one
+  { for s in 8 9 15 17; do for v in 2 3 4 7; do echo "$v $s"; done; done
+    for s in $(seq 18 53); do for v in 0 4; do echo "$v $s"; done; done; } | xargs -P 4 -L 1 bash -c 'one "$@"' _
+  export L2V=7
+  echo "== the first form's own tests"
+  cargo test --release --locked -q -p worldd --test acts round_a_holder -- --nocapture 2>&1 | grep -a "9252\|test result\|panicked"
+  cargo test --release --locked -q -p sim --test walk_host i9252 -- --nocapture --test-threads 1 2>&1 | grep -a "9252\|test result\|panicked"
+  cargo test --release --locked -q -p sim --test stair_meeting -- --ignored --nocapture 2>&1 | sed 's/^\.*//' >out/meet-7.txt
+  grep -a "^CLOSE\|test result\|panicked" out/meet-7.txt
+  exit 0
+fi
 if [[ $1 == cases ]]; then
   for v in 0 1; do
     echo "== form $v"

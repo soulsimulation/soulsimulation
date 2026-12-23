@@ -170,6 +170,16 @@ pub const PASS: i64 = 100_000;
 /// TRIAL, never merged: walks made, ways asked of the planner, ways round begun, points taken, ways asked for them.
 pub static COUNT: [std::sync::atomic::AtomicU64; 6] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+/// TRIAL, never merged: 0 main, 7 the first form, 2 with going on round a neighbour, 3 with a way close round, 4 both.
+fn form() -> u8 {
+    static F: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *F.get_or_init(|| {
+        std::env::var("L2V")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(4)
+    })
+}
 pub fn count(k: usize) {
     COUNT[k].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
@@ -1259,7 +1269,8 @@ impl Skill for Route {
         // through an opening (#7456) walks on to its second point once the first is reached.
         // #9252: on the way from point to point round a body, another that has come into sight closes it: the next one
         // from here.
-        let shut = !self.out
+        let shut = matches!(form(), 2 | 4)
+            && !self.out
             && self.round.is_some_and(|r| r.points > 0)
             && self
                 .detour
@@ -1327,6 +1338,7 @@ impl Skill for Route {
             Some((s, l, left))
                 if l == self.leg
                     && !self.out
+                    && !wait
                     && (shut || len([s.x - p.x, s.z - p.z]) <= AT_DETOUR)
                     && self.round.is_some() =>
             {
@@ -1848,15 +1860,7 @@ impl Skill for Route {
                             self.yielding = None;
                             // Stepped back: from there it looks for a way round the same body at once.
                             self.retry = back.then_some(*b);
-                        } else if !wait
-                            && match std::env::var("L2V").as_deref() {
-                                Ok("2") => !head_on,
-                                Ok("3") => !ending,
-                                Ok("4") => !head_on && !ending,
-                                Ok("5") => false,
-                                _ => true,
-                            }
-                        {
+                        } else if !wait && !head_on && !ending && matches!(form(), 3 | 4) {
                             // #9252: nothing from here, not even a step back: close round the body itself.
                             self.detour = self
                                 .close_round(host, (p, aim), *b, &near, space)
@@ -2021,7 +2025,7 @@ impl Route {
         no: bool,
     ) -> Option<Round> {
         // TRIAL, never merged: main's walk, for the figures beside it.
-        if std::env::var("L2V").as_deref() == Ok("0") {
+        if form() == 0 {
             return None;
         }
         count(2);
@@ -2106,16 +2110,22 @@ impl Route {
         let clear = |n: &Near, room| clear_by(p, aim, &[*n], |_| room);
         if clear(&r.at, r.space)
             && (near.iter())
-                .filter(|n| self.went_round(n.id))
+                .filter(|n| matches!(form(), 2 | 4) && self.went_round(n.id))
                 .all(|n| clear(n, spacing(n)))
         {
             return None;
+        }
+        if matches!(form(), 3 | 7) && !self.went_round(r.at.id) {
+            self.rounded.push((r.at.id, b));
         }
         while r.points < ROUND_MOST {
             r.points += 1;
             let beside = |n: &&Near| {
                 let q = [n.position.x - b.x, n.position.z - b.z];
-                n.id != r.at.id && n.velocity == Vec3::ZERO && len(q) < r.space + spacing(n)
+                matches!(form(), 2 | 4)
+                    && n.id != r.at.id
+                    && n.velocity == Vec3::ZERO
+                    && len(q) < r.space + spacing(n)
             };
             let next = std::iter::once(r)
                 .chain(near.iter().filter(beside).map(|n| Round {

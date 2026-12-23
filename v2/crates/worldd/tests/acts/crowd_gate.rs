@@ -1795,6 +1795,41 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
             }
         }
     }
+    // TRIAL #9252: each stuck order over its last 25 s, twice a second, with every body within 2.5 m.
+    for (place, word, k, t) in &m.stuck {
+        let at = |b: usize, u: i64| {
+            let i = tr[b].partition_point(|r| r.tick <= u);
+            (i > 0).then(|| (tr[b][i - 1].at, tr[b][i - 1].seated))
+        };
+        println!(
+            "STUCK seed {seed}: body {k} ({}) to {place}: {word} at tick {t}",
+            s.sizes[*k].name()
+        );
+        for u in (t - 500..=*t).step_by(10) {
+            let Some((p, _)) = at(*k, u) else { continue };
+            let by: Vec<String> = (0..n)
+                .filter(|b| b != k)
+                .filter_map(|b| at(b, u).map(|(q, sat)| (b, q, sat)))
+                .filter(|(_, q, _)| dist(p, *q) < 2_500_000)
+                .map(|(b, q, sat)| {
+                    format!(
+                        "{b}{} {} {} ({})",
+                        if sat { "s" } else { "" },
+                        q.x / 1000,
+                        q.z / 1000,
+                        dist(p, q) / 1000
+                    )
+                })
+                .collect();
+            println!(
+                "STUCK {seed}:{k} {u}: {} {} {} | {}",
+                p.x / 1000,
+                p.y / 1000,
+                p.z / 1000,
+                by.join(", ")
+            );
+        }
+    }
     // Bar 7: sunk bodies, walk-outs, and rows off the class's ground (a seated body and a row on no surface of the
     // class's are not judged).
     m.sunk = events_named(s, "walk.body-sunk");
@@ -2272,7 +2307,8 @@ fn crowd_gate() {
                 m.digest,
                 t0.elapsed().as_secs_f64()
             );
-            if seed == from && pair_traced().is_none() {
+            if seed == from && pair_traced().is_none() && std::env::var("CROWD_GATE_ONCE").is_err()
+            {
                 let again = run_scene(&e, scene, seed);
                 digests.push((seed, m.digest.clone(), again.digest.clone()));
             }
