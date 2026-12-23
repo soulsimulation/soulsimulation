@@ -432,17 +432,46 @@ fn a_last_way_is_shut_only_where_the_way_to_its_floor_gets_worse() {
 /// (`a_floor_whose_other_way_leads_over_a_neighbours_keeps_its_own`). An edit that touches neither shuts nobody off and
 /// buries nobody on that flight (#9127). One across the flight is in the way of who is on it. One that takes the
 /// neighbour's way, or leaves less than room on it, cuts off who is upstairs, and not who is on the flight, whose foot
-/// still leads out.
+/// still leads out. Where the neighbour's way is a ladder, the flight is all there is for one who only walks.
 #[test]
 fn a_last_way_nothing_touched_stays_open_where_a_neighbours_floor_leads_too() {
     let (cut, bury) = (Some("edit.would-cut-off"), Some("edit.would-bury"));
     let sheet = "[0, 0, 100, 600, 0, 0, 5000]";
     // 1 mm in a body's way beside the neighbour's flight: less than the 2 mm beside the house's own.
     let post = "[0, 329, 50, 50, 0, 0, 5000]";
-    for (what, solid, to, kept, want) in [
-        ("elsewhere", sheet, [20_000, 0, 14_000], 1, [None, None]),
+    let elsewhere = [20_000, 0, 14_000];
+    let flight = || stairs("b", [0, 1], [[12000, 0], [4000, 0]], [0, 6000]);
+    let ladder = || Way {
+        name: "b",
+        kind: "ladder",
+        levels: [0, 1],
+        path: vec![[4500, 0], [4500, 0], [4000, 0]],
+        width: 600,
+        y: [0, 6000],
+    };
+    for (what, b, has, solid, to, kept, want) in [
+        (
+            "elsewhere",
+            flight(),
+            ALL,
+            sheet,
+            elsewhere,
+            1,
+            [None, None],
+        ),
+        (
+            "elsewhere, the neighbour's way a ladder",
+            ladder(),
+            WALKER,
+            sheet,
+            elsewhere,
+            1,
+            [None, None],
+        ),
         (
             "across the flight itself",
+            flight(),
+            ALL,
             sheet,
             [-2000, 0, 0],
             1,
@@ -450,6 +479,8 @@ fn a_last_way_nothing_touched_stays_open_where_a_neighbours_floor_leads_too() {
         ),
         (
             "across the neighbour's flight",
+            flight(),
+            ALL,
             sheet,
             [12_000, 0, 0],
             2,
@@ -457,6 +488,8 @@ fn a_last_way_nothing_touched_stays_open_where_a_neighbours_floor_leads_too() {
         ),
         (
             "beside the neighbour's flight",
+            flight(),
+            ALL,
             post,
             [12_000, 0, 0],
             2,
@@ -465,7 +498,6 @@ fn a_last_way_nothing_touched_stays_open_where_a_neighbours_floor_leads_too() {
     ] {
         let [mut house, mut roof] = house_and_roof();
         house.solids = vec![POST_A];
-        let b = stairs("b", [0, 1], [[12000, 0], [4000, 0]], [0, 6000]);
         roof.ways.push(b);
         let thing = Thing {
             name: "thing",
@@ -486,7 +518,7 @@ fn a_last_way_nothing_touched_stays_open_where_a_neighbours_floor_leads_too() {
             soul: house,
             body: house,
             pose,
-            has: ALL,
+            has,
             crossing,
             rise: None,
             held_at: None,
