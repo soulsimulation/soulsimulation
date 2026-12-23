@@ -375,7 +375,8 @@ fn i9747_a_change_beside_a_body_going_onto_its_seat_commits_all_the_way() {
             .unwrap_or_else(|e| panic!("step {k}: {}: {}", e.name, e.detail));
         match ctl.certify_or_walked(&rebinds) {
             Ok(Certified::Ready(out)) => assert!(out.is_empty(), "nothing to bind on its way"),
-            other => panic!("step {k}: {other:?}"),
+            Ok(Certified::WalkedOn) => panic!("step {k}: it walked on"),
+            Err(_) => panic!("step {k}: refused"),
         }
     }
     assert!(off > 7, "most of its way is off the ground: {off} of 14");
@@ -406,7 +407,8 @@ fn i9747_a_sit_cut_short_while_the_ground_is_cut_again_stands_where_it_began() {
     ctl.step(&old, 50_000, 450_000);
     match ctl.certify_or_walked(&rebinds) {
         Ok(Certified::Ready(out)) => assert!(out.is_empty(), "nothing to bind on its way back"),
-        other => panic!("on its way back: {other:?}"),
+        Ok(Certified::WalkedOn) => panic!("on its way back: it walked on"),
+        Err(_) => panic!("on its way back: refused"),
     }
     t.check_landings(&r, &ctl).expect("its landing holds");
     t.install(r, &p).unwrap();
@@ -489,7 +491,8 @@ fn i9747_a_change_beside_a_body_crossing_a_link_commits_all_the_way() {
             .unwrap_or_else(|e| panic!("step {k}: {}: {}", e.name, e.detail));
         match ctl.certify_or_walked(&rebinds) {
             Ok(Certified::Ready(out)) => assert!(out.is_empty(), "nothing to bind on its way"),
-            other => panic!("step {k}: {other:?}"),
+            Ok(Certified::WalkedOn) => panic!("step {k}: it walked on"),
+            Err(_) => panic!("step {k}: refused"),
         }
     }
     assert!(ctl.carrying(body).is_none(), "it crossed");
