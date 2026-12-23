@@ -2434,8 +2434,7 @@ impl Forms {
                 }
                 .at(thing);
                 hands::not_held_by_another(w.controller, at, body, thing)?;
-                let noted = self.noted.get(&intent.id);
-                if noted.is_none_or(|n| !n.pushes.contains(&thing)) {
+                if !noted.pushes.contains(&thing) {
                     hands::not_pushed(
                         thing,
                         w.reach.pushed(&self.out, hands::Going::Thing(thing)),

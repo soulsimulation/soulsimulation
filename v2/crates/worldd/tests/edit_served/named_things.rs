@@ -258,9 +258,6 @@ async fn a_thing_named_is_taken_only_from_where_the_form_says() {
         ("shelf", "eden:take", "on_shelf"),
         ("stand", "test:take_off", "on_stand"),
     ] {
-        if on == "chest" {
-            r.done(0, "eden:look_in", "chest", &[]);
-        }
         let not_in = "is not in it; next: name one that is";
         let none = "thing.none-selected";
         r.refused(verb, on, &[("thing", "across")], none, not_in);
@@ -290,9 +287,6 @@ async fn a_thing_named_is_taken_only_from_where_the_form_says() {
         assert_eq!(said[0], said[1], "{on}: out of sight, and never was");
         r.refused(verb, on, &[("thing", "shut")], none, not_in);
         // The one that is there, by its name.
-        if on == "chest" {
-            r.done(0, "eden:look_in", "chest", &[]);
-        }
         r.done(0, verb, on, &[("thing", own)]);
         r.holds(0, own);
         r.walk(0, -31, 31);
@@ -377,7 +371,9 @@ async fn a_thing_moved_before_the_act_lands_is_asked_again() {
     r.walk(0, -30, 44);
     let (args, on) = (r.args(&[("thing", "there")]), r.made["stand"]);
     r.hands[0].send("test:take_off", on, args);
-    r.done(1, "test:take_off", "stand", &[("thing", "there")]);
+    // (on its way: 17 m to walk; the stand is its own until it is done, the thing is not)
+    pass(&r.w, Duration::from_secs(3));
+    r.done(1, "eden:take", "there", &[]);
     r.done(1, "hands:set-down", "there", &[]);
     let put = r.places();
     let got = socket_end(&mut r.hands[0].s);
