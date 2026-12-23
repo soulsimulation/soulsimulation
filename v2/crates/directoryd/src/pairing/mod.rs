@@ -1193,6 +1193,17 @@ impl Pairing {
                 {
                     return refused("not-the-creator");
                 }
+                // #10094: a creator holds a token in each of their worlds, so only what was given for this one, by any
+                // of its names, gives way below. A Soul has one seat: all of its do.
+                let names = match &authority {
+                    Some(authority) if is_creator_grant(&grant) => {
+                        match self.world_keys(&authority.world) {
+                            Ok(names) => Some(serde_json::json!(names).to_string()),
+                            Err(e) => return failed(e),
+                        }
+                    }
+                    _ => None,
+                };
                 let minted = random::<32>();
                 let token = format!("{grant}.{}", to_hex(&minted));
                 let token_hash = to_hex(&sha256(token.as_bytes()));
@@ -1226,9 +1237,11 @@ impl Pairing {
                         return Err(rusqlite::Error::QueryReturnedNoRows);
                     }
                     // #7283: this grant's other sealed copies name a token it no longer holds; this one is sealed, so a
-                    // poll whose answer was lost is handed it again for a while.
+                    // poll whose answer was lost is handed it again for a while. A creator's in another world stays.
                     tx.execute(
-                        "DELETE FROM pair_handed_v1 WHERE grant_text = ?1 AND secret_hash <> ?2",
+                        "DELETE FROM pair_handed_v1 WHERE grant_text = ?1 AND secret_hash <> ?2
+                            AND NOT EXISTS(SELECT 1 FROM paired_world_tokens_v1 t
+                                 WHERE t.grant_text = ?1 AND t.token_hash = pair_handed_v1.token_hash)",
                         params![grant, to_hex(&hash)],
                     )?;
                     tx.execute(
@@ -1237,13 +1250,17 @@ impl Pairing {
                         params![to_hex(&hash), grant, token_hash, to_hex(&nonce), to_hex(&sealed), now as i64],
                     )?;
                     // #6304 G2: an approval of the same grant given before this one and not yet collected is
-                    // superseded, so a device that comes back days later never takes the seat from a newer one.
+                    // superseded, so a device that comes back days later never takes the seat from a newer one. A
+                    // creator's for another world is not (#10094); one that names no world is.
                     tx.execute(
                         "UPDATE pair_requests_v1 SET state = 'refused', refusal = 'superseded'
                           WHERE grant_text = ?1 AND state = 'approved' AND code <> ?2
                             AND COALESCE((SELECT at FROM pair_answered_v1 a WHERE a.code = pair_requests_v1.code), 0)
-                             < COALESCE((SELECT at FROM pair_answered_v1 WHERE code = ?2), ?3)",
-                        params![grant, code, now as i64],
+                             < COALESCE((SELECT at FROM pair_answered_v1 WHERE code = ?2), ?3)
+                            AND (?4 IS NULL OR NOT EXISTS(SELECT 1 FROM pair_request_worlds_v1 w
+                                 WHERE w.code = pair_requests_v1.code
+                                   AND w.world NOT IN (SELECT value FROM json_each(?4))))",
+                        params![grant, code, now as i64, names],
                     )?;
                     // The exact world's files are built from this transaction (only that world's) and sent once the
                     // store is released, before the token is handed over: a failed write puts the request back to
