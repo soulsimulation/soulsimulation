@@ -325,10 +325,10 @@ fn a_thing_in_a_closed_container_is_never_placed_told_or_named_by_a_walk() {
 }
 
 /// #3915: a thing shown to one Soul alone is walked to by that Soul; to any other it is not there, as one that never was
-/// is not, and in the same words. Nobody sits or lies on it, for everyone sees where a body is; nor does a walk's or a
-/// move's word to everyone name it or say how far it was.
+/// is not, and in the same words. What goes to everyone names only what everyone may see: a walk, a move, and where a
+/// body sits or lies.
 #[test]
-fn a_thing_shown_to_one_soul_is_walked_to_by_no_other_and_named_to_nobody() {
+fn a_walk_names_what_its_soul_may_see_and_what_goes_to_everyone_what_everyone_may() {
     use replica::effects::{Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
     use replica::world_model::Audience;
     let (mut b, mut live, closed) = bench();

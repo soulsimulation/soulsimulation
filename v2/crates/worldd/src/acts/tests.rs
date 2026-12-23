@@ -5433,7 +5433,7 @@ fn a_thing_shown_to_one_soul_is_named_by_it_alone() {
         assert_eq!(under_way(who, never), Some(gone), "one that never was");
         assert_eq!(under_way(who, this), None);
     }
-    // To everyone: neither is an act at it told, nor does a body take a place of it, which its pose would tell.
+    // What goes to everyone names only what everyone may see: an act, and where a body sits or lies.
     let sits = replica::rules::json::parse(
         r#"{"forms": {"sit": {"effects": [{"change": "reparent", "what": "actor"}]}}}"#,
     )
