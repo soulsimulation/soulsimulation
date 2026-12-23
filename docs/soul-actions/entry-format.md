@@ -663,9 +663,9 @@ build's activity node carries the reason in field 162. The event `souls:member-w
 when it changes, and every member of the activity is told it wherever it stands
 ([#9545](https://github.com/soulsimulation/soulsimulation/issues/9545)). An empty record means it is not waiting.
 A crew whose member asked to leave and must wait is told the same way, on the crew's own activity: once for each reason,
-and again when someone else has been in the way for three seconds, so a crowd that walks through is not said
-([#9563](https://github.com/soulsimulation/soulsimulation/issues/9563)). An empty reason ends the wait of the leaves in
-field 9 and of no other.
+again when someone else has been in the way for three seconds, so a crowd that walks through is not said, and once more
+when another member's wait has ended ([#9563](https://github.com/soulsimulation/soulsimulation/issues/9563)). An empty
+reason ends the wait of the leaves in field 9 and of no other.
 
 After seven seconds on the same unanswered search, `member.checking-room` says the crew is checking where
 it can stand to fit the part. This progress notice carries only fields 2 and 3. It names no obstacle and starts
