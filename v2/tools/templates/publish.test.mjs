@@ -233,7 +233,7 @@ to=$4 from=$6
 mkdir -p "$to"
 for f in header world.json${lost === null ? ' facts.json' : ''}; do cp "${world}/$f" "$to/$f"; done
 echo "${lost ?? 'store facts: 1 files, 1 bytes'}"
-for f in "$from"/*; do case \${f##*/} in checkpoints) ;; *) [ -e "$to/\${f##*/}" ] || cp -R "$f" "$to/" ;; esac; done
+for f in "$from"/*; do case \${f##*/} in checkpoints | log | tokens) ;; *) [ -e "$to/\${f##*/}" ] || cp -R "$f" "$to/" ;; esac; done
 echo "world-restore: $2 records 0 to 1, checkpoint 1, 2 stores, header x, build ${build}"
 `);
   chmodSync(ops, 0o755);
@@ -241,8 +241,9 @@ echo "world-restore: $2 records 0 to 1, checkpoint 1, 2 stores, header x, build 
     { encoding: 'utf8', timeout, maxBuffer: 1 << 28 });
   return { r, to: join(root, 'worlds', instance), left: readdirSync(join(root, 'worlds')) };
 }
-/** A world's files by hash, but its checkpoints (the bucket's part, which the stand-in leaves out). */
-const support = (dir) => Object.fromEntries(Object.entries(hashed(dir)).filter(([f]) => !f.startsWith('checkpoints')).map(([f, h]) => [f, h.split(' ')[0]]));
+/** A world's files by hash, but its checkpoints, log and tokens: the bucket's part, which the real restore makes from the
+ *  bucket and never takes from the support (world_restore.rs SUPPORT names neither), so the stand-in leaves them out. */
+const support = (dir) => Object.fromEntries(Object.entries(hashed(dir)).filter(([f]) => !/^(checkpoints|log|tokens)/.test(f)).map(([f, h]) => [f, h.split(' ')[0]]));
 /** The world made before the template changed comes back with its own support, byte for byte; without its template it
  *  is refused by name and nothing is left. */
 function restoresTheOld(d, old, tpl, timeout) {
