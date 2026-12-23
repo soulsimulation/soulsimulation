@@ -439,7 +439,7 @@ pub fn route(
             });
             match done.and_then(|()| p.mine_one(&account, &soul).map_err(str::to_string)) {
                 Ok(m) => {
-                    let mut row = listed(&m);
+                    let mut row = listed(&m, false);
                     row["picture"] = json!(m.picture.as_ref().map(|(format, _)| format));
                     row["portrait"] = json!(m.portrait.as_ref().map(|(format, _)| format));
                     json(200, json!({ "ok": true, "profile": row }), note)
