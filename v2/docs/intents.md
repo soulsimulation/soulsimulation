@@ -252,7 +252,8 @@ thing (not an activity) whose own leave passes a link on (a card table's turn, #
 leave's unlinks are written by the world, the turn going to the next member, with `souls:member-gone` `{1: the thing,
 2: body, 3: Soul, 4: away since µs, 5: 1 when the link it passed on found nobody left, the round over, 6: a refusal's name when the link could not be passed
 on (#7028: `id-counter-exhausted`, no id left to mint the next holder's link, or `away-leave-unwritten`, the
-world's write of this leave refused six times, each asked again 10 s later): it is only taken down, the round over}`; its body is not
+world's write of this leave refused six times, each asked again 10 s later): it is only taken down, the round over}` (2 and
+3 are `souls:somebody` by the same rule); its body is not
 moved and stays in its seat. Where letting go
 would drop a part its crew holds up, its share of the hold is kept on the crew's node and it leaves; as the part's only
 holder it stays in the crew holding it. Either way the world says `souls:hold-kept`, `{1: crew, 2: part, 3:

@@ -1980,12 +1980,13 @@ impl Activities {
 
     /// The world's word that member `body` of Soul `soul` was taken out of `activity`, its Soul's client away since
     /// `since` (#5378, [`MEMBER_GONE`]), said to `audience` at the activity's node, or at the body when the node went
-    /// with the member. Not `named`: one a member may not see, said as `souls:somebody` (#9552).
+    /// with the member. Not `named`: one a member may not see, said as `souls:somebody` (#9552), and where the activity
+    /// was (`under`) when its node went with it.
     #[allow(clippy::too_many_arguments)]
     pub fn member_gone(
         &mut self,
         tree: &mut Tree,
-        activity: Id,
+        (activity, under): (Id, Option<Id>),
         audience: Audience,
         (body, soul, named): (Id, Id, bool),
         since: Micros,
@@ -2001,10 +2002,10 @@ impl Activities {
             (3, who(soul)),
             (4, Value::Uint(u64::try_from(since).unwrap_or(0))),
         ]);
-        let node = if tree.handle(activity).is_some() {
-            activity
-        } else {
-            body
+        let beside = if named { Some(body) } else { under };
+        let mut at = [Some(activity), beside].into_iter().flatten();
+        let Some(node) = at.find(|n| tree.handle(*n).is_some()) else {
+            return Ok(());
         };
         self.emit(tree, node, audience, by, MEMBER_GONE, fields, Vec::new())
     }
