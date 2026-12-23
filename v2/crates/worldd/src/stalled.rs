@@ -21,6 +21,8 @@ const FORMAT: &str = "souls/tick-stalled/1";
 
 /// Why a load is left held, and the refusal of a set-down asked of it once it is held for good.
 pub const TOO_LONG: &str = "carry.set-down-too-long";
+/// The same on the crew's node, where a name is a qualified one.
+const TOO_LONG_NAME: &str = "souls:set-down-too-long";
 
 /// A tick that hung for less than this on every load it set down hung on something else: no note, µs.
 const WORTH_NAMING: u64 = 1_000_000;
@@ -231,7 +233,7 @@ impl Left {
         Value::Array(match self.load {
             Some(load) => vec![
                 load.to_value(),
-                Value::Text(Name::new(TOO_LONG).expect("a name")),
+                Value::Text(Name::new(TOO_LONG_NAME).expect("a name")),
                 Value::Bytes(self.build.as_bytes().to_vec()),
                 Value::Uint(u64::from(self.asked)),
                 at,

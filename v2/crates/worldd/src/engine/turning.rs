@@ -2802,6 +2802,18 @@ pub(crate) mod support_tests {
         let (live, recorded, owed) = run("b1", Some("b1"), None);
         assert!(!owed, "it is not tried again unasked");
         assert_eq!(recorded.len(), 1);
+        use replica::effects::{Body, Change};
+        let written = live.iter().any(|e| match &e.body {
+            Body::Changes(cs) => cs.iter().any(|c| match &c.change {
+                Change::Set { node, field, to, .. } => {
+                    *field == sim::activity::carry::F_LEFT_HELD
+                        && (*node, to) == (recorded[0].0, &recorded[0].1)
+                }
+                _ => false,
+            }),
+            _ => false,
+        });
+        assert!(written, "the fact is on the crew's node");
         let given: BTreeMap<Id, Left> = recorded
             .iter()
             .map(|(crew, v)| (*crew, Left::read(v).expect("what the node says")))
