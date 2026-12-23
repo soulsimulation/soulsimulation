@@ -3580,8 +3580,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         // The rule the next generation begins with ([`UNNAMES_NEW`], [`KEEPS_NEW`]): one that goes by another has no
         // hand-off either.
         let (unnames, keeps) = (unnames_new(), keeps_new());
-        let switch =
-            !self.hides || self.unnames != unnames || self.keeps != keeps || self.fresh;
+        let switch = !self.hides || self.unnames != unnames || self.keeps != keeps || self.fresh;
         let was = (self.hides, self.unnames, self.keeps);
         // A new generation's baseline text holds every public name, as the first baseline's does (#3574). The state
         // is lent to the words and the baseline, copied once at most (#6012).

@@ -82,12 +82,7 @@ async fn told_to_its_player_alone(name: &str, closed: bool) {
     record(&bucket, &w, c);
     let socket = d.join("s");
     // The public stream's rule for kept fields is off for new generations in this release (`KEEPS_NEW`): on here.
-    let s = serve_env(
-        &w,
-        &socket,
-        Some(&bucket),
-        &[("SOULS_STREAM_KEEPS", "1")],
-    );
+    let s = serve_env(&w, &socket, Some(&bucket), &[("SOULS_STREAM_KEEPS", "1")]);
     s.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let pinned = |plain: &str| {
