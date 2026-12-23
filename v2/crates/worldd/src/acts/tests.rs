@@ -5298,7 +5298,8 @@ fn what_the_world_picks_in_a_closed_place_is_taken_unseen() {
 }
 
 /// A thing shown to one Soul alone: the world picks it for nobody; that Soul may name it, and to any other it is not in
-/// the world, in the words of a thing that never was, also once an act is under way; nor is a place at it told.
+/// the world, in the words of a thing that never was, also once an act is under way; nor is a place at it told. What
+/// stands on such a thing, itself for everyone, is picked for that Soul and named by it, and by nobody else.
 #[test]
 fn a_thing_shown_to_one_soul_is_named_by_it_alone() {
     use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Rest};
@@ -5321,30 +5322,32 @@ fn a_thing_shown_to_one_soul_is_named_by_it_alone() {
     let (this, kind) = first(&tree);
     let id = |n| Id::new(Scope([0xc8; 16]), n).unwrap();
     let (its, other, thing) = (id(1), id(2), id(3));
+    let (letter, open) = (id(5), id(6));
     let audience = Audience::Of(its);
-    let effect = Effect {
+    // `node` in `on`, which writes it, for `audience`.
+    let made = |sequence: u64, node: Id, on: Id, audience: Audience| Effect {
         envelope: Envelope {
-            sequence: tree.to_state().next,
+            sequence,
             at: 0,
             cause: Cause::World,
             actor: Actor::World,
             audience,
             // (an entry writes its own node, and what it makes under it)
-            node: this,
+            node: on,
         },
         body: Body::Changes(vec![ChangeRec {
             change: Change::Create {
-                node: thing,
-                kind,
+                node,
+                kind: kind.clone(),
                 pose: Pose {
                     frame: Frame {
-                        node: this,
+                        node: on,
                         slot: None,
                     },
                     position: Vec3::ZERO,
                     orientation: Quat::IDENTITY,
                     support: Support::Surface {
-                        surface: this,
+                        surface: on,
                         height: 0,
                     },
                 },
@@ -5356,13 +5359,23 @@ fn a_thing_shown_to_one_soul_is_named_by_it_alone() {
         events: None,
         rest: Rest::new(),
     };
+    let next = tree.to_state().next;
+    // On the thing shown to one Soul stands one that is itself for everyone; another of those stands in the open.
+    let effects = [
+        made(next, thing, this, audience),
+        made(next + 1, letter, thing, Audience::Everyone),
+        made(next + 2, open, this, Audience::Everyone),
+    ];
     let part = encode(&Value::Map(BTreeMap::from([
         (1, Value::Bytes(header.hash().to_bytes())),
-        (2, Value::Array(vec![effect.to_value()])),
+        (
+            2,
+            Value::Array(effects.iter().map(Effect::to_value).collect()),
+        ),
     ])))
     .unwrap();
     tree.apply(&header, &replica::effects::Part::read(&part).unwrap())
-        .expect("the thing made");
+        .expect("the things made");
     let entry = replica::rules::json::parse(
         r#"{"forms": {"use": {"takes": {"x": {"type": "thing", "select": {"of": "things", "in": "this", "anchor": "this",
           "order": "nearest", "rank": 1}}}, "effects": [{"change": "remove", "what": {"arg": "x"}}]}}}"#,
@@ -5424,5 +5437,38 @@ fn a_thing_shown_to_one_soul_is_named_by_it_alone() {
             ranked.iter().all(|(_, id)| *id != thing),
             "picked for nobody"
         );
+    }
+
+    // Near by, whatever holds it: the letter on that thing is picked for its Soul alone, and named by it alone.
+    let entry = replica::rules::json::parse(
+        r#"{"forms": {"use": {"takes": {"x": {"type": "thing", "select": {"of": "things", "in": "here", "anchor": "this",
+          "order": "nearest", "rank": 1}}}, "effects": [{"change": "remove", "what": {"arg": "x"}}]}}}"#,
+    )
+    .unwrap();
+    let takes = entry
+        .get("forms")
+        .and_then(|f| f.get("use")?.get("takes")?.get("x"));
+    let select = takes.and_then(|t| t.get("select")).unwrap();
+    for (who, sees) in [(its, true), (other, false)] {
+        let near = OnceLock::new();
+        let (ranked, _) =
+            ranked_things(&tree, &Json::Null, &near, select, this, who, None).expect("read");
+        let has = |t: Id| ranked.iter().any(|(_, id)| *id == t);
+        assert_eq!([open, letter, thing].map(has), [true, sees, false]);
+        for (t, right) in [(open, true), (letter, sees)] {
+            let args = BTreeMap::from([("x".to_owned(), skills::form_runner::Arg::Node(t))]);
+            let named = named_right(
+                (&tree, Entries::of(&Json::Null, closed), &[][..]),
+                &entry,
+                "use",
+                &args,
+                (this, who),
+                (None, None),
+                AskedAt::Start(&BTreeMap::from([("x".to_owned(), t)])),
+                0,
+            );
+            let missing = refusal("thing-missing", gone_words(t));
+            assert_eq!(named, if right { Ok(()) } else { Err(missing) });
+        }
     }
 }
