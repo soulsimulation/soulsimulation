@@ -54,6 +54,16 @@ impl Descent {
     }
 }
 
+/// A landing's verdict, for a leave's checked rest: whether its set-down may be asked now. A verdict still out is
+/// neither a start nor a refusal.
+fn may_begin(verdict: Judged) -> R<bool> {
+    match verdict {
+        Judged::Clear => Ok(true),
+        Judged::Pending => Ok(false),
+        Judged::Refused(_) => Err(blocked()),
+    }
+}
+
 fn blocked() -> Refusal {
     refusal(
         "member.leave-held",
@@ -341,12 +351,7 @@ impl Engine {
                 })
                 .collect();
             let stands = feet.map(|f| holders_stand(c, f.iter()));
-            if d.settle(stands) {
-                eprintln!(
-                    "worldd: a waiting descent of {} is judged from where its carriers now stand",
-                    show(*a)
-                );
-            }
+            d.settle(stands);
         }
     }
 
@@ -424,7 +429,38 @@ impl Engine {
         if blocked_now {
             return;
         }
-        let why = if self.lift_held_for(crew, now).is_some() {
+        let lift = self.lift_held_for(crew, now).is_some();
+        let tried = if lift
+            || pending
+            || self.working(c, crew, now)
+            || self.departures.waiting[&id].retry > now
+        {
+            None
+        } else {
+            Some(self.start_departure(t, b, crew, now, busy))
+        };
+        let began = tried.is_some();
+        if self.leave_wait_said(t, (crew, parent), id, (since, now), (lift, pending), tried)
+            || began
+        {
+            self.collect(None);
+        }
+    }
+
+    /// What a waiting leave's crew says after one pass, and whether anything was to be said. `lift`: its lift is held;
+    /// `pending`: its landing's verdict is out; `tried`: what asking for the checked rest came to, when it was asked
+    /// ([`may_begin`]). One wait stays one wait: a verdict still out says nothing and takes nothing back, a refusal
+    /// said again writes nothing, and the wait is said to be over only when the set-down has been asked.
+    fn leave_wait_said(
+        &mut self,
+        t: &mut Tree,
+        (crew, parent): (Id, Id),
+        id: Id,
+        (since, now): (Micros, Micros),
+        (lift, pending): (bool, bool),
+        tried: Option<R<bool>>,
+    ) -> bool {
+        let why = if lift {
             Some(refusal(
                 "member.lift-held",
                 "stand clear so the crew can finish lifting and put its part down",
@@ -436,29 +472,26 @@ impl Engine {
                 || self.leave_said.contains_key(&id)
                 || self.build_waits.contains_key(&parent)
             {
-                return;
+                return false;
             }
             Some(refusal(
                 CHECKING_ROOM,
                 "The crew is checking that everyone can walk out after the part comes down.",
             ))
-        } else if self.working(c, crew, now) || self.departures.waiting[&id].retry > now {
-            return;
         } else {
-            match self.start_departure(t, b, crew, now, busy) {
-                Ok(true) => None,
-                // The landing's verdict is still out: the leave waits as it did. Nothing is over, so nothing said is
-                // taken back, and the reason last said stands until another takes its place.
-                Ok(false) => return,
-                Err(r) => {
-                    self.departures.waiting.get_mut(&id).unwrap().retry =
-                        now.saturating_add(1_000_000);
+            match tried {
+                None | Some(Ok(false)) => return false,
+                Some(Ok(true)) => None,
+                Some(Err(r)) => {
+                    if let Some(w) = self.departures.waiting.get_mut(&id) {
+                        w.retry = now.saturating_add(1_000_000);
+                    }
                     Some(refusal(r.name, blocked().detail))
                 }
             }
         };
         self.say_leave_wait(t, crew, id, why.as_ref(), now);
-        self.collect(None);
+        true
     }
 
     fn start_departure(
@@ -511,7 +544,7 @@ impl Engine {
         // The ordinary set-down reuses this verdict. While a checker
         // works, retry only the leave, never a detached second order.
         let plan = k.planning_copy();
-        match self.judge_landing(t, &plan, now, |p, tree| {
+        let verdict = self.judge_landing(t, &plan, now, |p, tree| {
             p.set_down(
                 tree,
                 now,
@@ -522,10 +555,9 @@ impl Engine {
                 m.intent,
             )
             .map(|_| ())
-        })? {
-            Judged::Clear => (),
-            Judged::Pending => return Ok(false),
-            Judged::Refused(_) => return Err(blocked()),
+        })?;
+        if !may_begin(verdict)? {
+            return Ok(false);
         }
         let action = at_member(m, a, Verb::SetDown, BTreeMap::new());
         let result = self.act(
@@ -735,4 +767,107 @@ fn i9356_a_late_bystander_during_a_slow_check_is_explained_once_per_request() {
     assert!(d.waiting[&id(9)].delayed_obstruction(due + 50_000, true, true));
     d.forget(id(8));
     assert!(!d.waiting.contains_key(&id(8)));
+}
+
+/// #9356: a landing the checker refuses again and again while a leave waits. The verdict is supplied at its real
+/// callback ([`Engine::probe_answered`]), about once a second for 30 s, on a crew of two holding a board. The crew
+/// says why the leave waits once; nothing says the wait is over, and nothing is written again. Before, each new
+/// verdict still out wrote "waits no more" and each refusal wrote the reason again.
+#[test]
+fn i9356_a_landing_refused_again_and_again_is_one_wait_said_once() {
+    use super::turning::support_tests::fixture;
+    let (mut e, mut tree, mut c, act) = fixture(Some(Vec3::new(0, 0, 4_000_000)), 400_000);
+    e = e.with_judges(true);
+    let a = act.target.unwrap();
+    e.activities.next = tree.next();
+    e.activities
+        .start(
+            &mut tree,
+            &mut c,
+            sim::activity::Ask {
+                soul: act.soul,
+                intent: act.id,
+                at: 5_000_000,
+            },
+            a,
+        )
+        .unwrap();
+    let carry = e.carries.remove(&a).unwrap();
+    let id = act.id;
+    let asked: Micros = 60_000_000;
+    e.departures.waiting.insert(
+        id,
+        Waiting {
+            body: act.body,
+            soul: act.soul,
+            join: act.id,
+            crew: a,
+            load: carry.board,
+            retry: 0,
+            notice: 0,
+            asked: Some(asked),
+            obstruction_said: false,
+        },
+    );
+    let cut_off = || replica::edit::Unsafe {
+        name: replica::edit::CUTS_OFF,
+        soul: act.soul,
+        node: carry.ground,
+        at: Vec3::new(0, 0, 4_000_000),
+        thing: None,
+        slot: None,
+        place_unknown: false,
+    };
+    let start = e.activities.stream.len();
+    let (mut sent, mut refused) = (0, 0);
+    let mut out: Option<(crate::assembly::Ready, Micros)> = None;
+    for tick in 0..600 {
+        let now = asked + tick * 50_000;
+        if out.as_ref().is_some_and(|(_, at)| now >= *at) {
+            let (request, _) = out.take().unwrap();
+            e.probe_answered(&request, Some(Err(vec![cut_off()])), None, now);
+            refused += 1;
+        }
+        let pending = e.probe_out(a);
+        let tried = if pending || e.departures.waiting[&id].retry > now {
+            None
+        } else {
+            Some(
+                e.judge_landing(&tree, &carry, now, |p, live| {
+                    p.release(live, now, carry.ground, None, "souls:way-back-held")
+                        .map(|_| ())
+                })
+                .and_then(may_begin),
+            )
+        };
+        if let Some(request) = e.assembled().0.pop() {
+            out = Some((request, now + 100_000));
+            sent += 1;
+        }
+        e.leave_wait_said(&mut tree, (a, a), id, (asked, now), (false, pending), tried);
+    }
+    let text = |v: Option<&replica::encode::Value>| match v {
+        Some(replica::encode::Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+        _ => String::new(),
+    };
+    let said: Vec<(String, String)> = e.activities.stream[start..]
+        .iter()
+        .flat_map(|x| x.events.iter().flatten())
+        .filter(|ev| ev.name.as_str() == "souls:member-waiting")
+        .map(|ev| (text(ev.fields.get(&2)), text(ev.fields.get(&3))))
+        .collect();
+    assert!(
+        sent >= 20 && refused >= 20,
+        "the landing was asked and refused about once a second: {sent} asked, {refused} refused"
+    );
+    assert_eq!(
+        said,
+        vec![("member.leave-held".to_owned(), blocked().detail)],
+        "said once, and never taken back, in 30 s of refusals"
+    );
+    assert_eq!(
+        e.activities.stream.len(),
+        start + 1,
+        "one entry on the crew for one wait"
+    );
 }
