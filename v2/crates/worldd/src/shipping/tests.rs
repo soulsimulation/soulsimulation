@@ -101,6 +101,39 @@ fn a2_stakes_wait_for_the_directory_mark() {
     assert_eq!(mark.uploads().marks, 1);
 }
 
+/// #9732: a stop's ask ships what waits at the next poll, however young, and what comes after it too; an ask made
+/// before the shipper has opened is kept.
+#[test]
+fn i9732_a_stops_ask_ships_what_waits_at_the_next_poll() {
+    let store = Memory::default();
+    let early = Mark::default();
+    early.hand(0);
+    let mut s = shipper(&store, Fake::default()).sharing(&early);
+    s.push(item(0, false)).expect("pushes");
+    s.poll().expect("polls");
+    assert_eq!(
+        (early.landed(), early.handed()),
+        (0, 1),
+        "too young to ship"
+    );
+    early.ask();
+    s.poll().expect("polls");
+    assert_eq!(early.landed(), 1);
+    s.push(item(1, false)).expect("pushes");
+    s.poll().expect("polls");
+    assert_eq!(early.landed(), 2, "what comes after the ask too");
+    s.poll().expect("polls");
+    assert_eq!(early.uploads().pieces, 2, "nothing waits, nothing goes");
+
+    let store = Memory::default();
+    let early = Mark::default();
+    early.ask();
+    let mut s = shipper(&store, Fake::default()).sharing(&early);
+    s.push(item(0, false)).expect("pushes");
+    s.poll().expect("polls");
+    assert_eq!(early.landed(), 1, "asked before it opened");
+}
+
 /// A rebuild fetches the one newest checkpoint and only the pieces from the one the log resumes in.
 #[test]
 fn a3_one_checkpoint_and_the_pieces_after_it() {

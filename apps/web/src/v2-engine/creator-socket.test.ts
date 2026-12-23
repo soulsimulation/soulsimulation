@@ -31,6 +31,17 @@ test('the session says hello, signs in with the exchanged token by message, and 
   assert.equal(s.state, 'open');
 });
 
+test('#9771: an undo\'s receipt says what it left as it is; any other says nothing', async () => {
+  const { s } = signedIn();
+  const frame = (sequence: number, more: [number, unknown][]) => encode(new Map<number, unknown>([[1, version(9)], [2, new Map<number, unknown>([[2, sequence], [3, 1], [5, []], ...more])]]));
+  const undo = s.edit({ undo: 'undo' });
+  s.frame(frame(100, [[8, new TextEncoder().encode('the weather of now stays')], [11, ['souls:weather']]]));
+  assert.equal((await undo as { left?: string }).left, 'the weather of now stays');
+  const again = s.edit({ undo: 'undo' });
+  s.frame(frame(101, []));
+  assert.equal('left' in await again, false);
+});
+
 test('undo and redo are the creator\'s souls:edit intents ({5: 1}, {5: 2}); the receipt resolves the press', async () => {
   const { s, sent } = signedIn();
   const undo = s.edit({ undo: 'undo' });

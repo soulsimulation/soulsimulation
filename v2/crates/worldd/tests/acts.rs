@@ -4078,7 +4078,7 @@ fn under_way(r: &Replica) -> Option<Value> {
 fn n14_lift_fixture_refuses_before_start_and_admits_at_its_actual_stop() {
     let b = bodies().expect("the fixture's bodies");
     assert_eq!(
-        b.slots.boardable_seat(lift(), -1).unwrap_err().name,
+        b.slots.boardable_seat(lift(), -1).unwrap_err().refusal.name,
         "boarding-frame-away"
     );
     b.slots
