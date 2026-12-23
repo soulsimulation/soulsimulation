@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [outdoor]
+        leg: [served]
     name: tall ${{ matrix.leg }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -51,15 +51,29 @@ jobs:
           git diff HEAD --stat
           echo "WITH MAIN'S SIM:"
           cargo test --release --locked -p sim --test walkable_tops headroom -- --nocapture || echo 'failed without'
-      - name: The served walks
+      - name: Walks that main refuses at the start, served
         if: matrix.leg == 'served'
         working-directory: engine/v2
         run: |
-          cat ../../trial/tools/release/probe/served-9691.rs >> crates/worldd/tests/eden.rs
-          for name in now main; do
+          export EDEN_FACTS="$GITHUB_WORKSPACE/engine/.local/import-eden/eden-2026.facts.json"
+          probe=../../trial/tools/release/probe
+          for name in main now; do
+            git checkout -q HEAD -- crates/sim/src
             test $name = now || git checkout -q 3ff2edba305a88bd23e91538a194045c24032f44 -- crates/sim/src
-            echo "SERVED $name"
-            cargo test --release --locked -p worldd --test eden -- --ignored --exact trial_9691_served --nocapture || echo "served $name: FAILED"
+            cat $probe/ways.rs >> crates/sim/src/walk/town_local_tests.rs
+            OUTDOOR_OUT="$RUNNER_TEMP/$name" cargo test --release --locked -p sim --lib trial_9691_outdoor -- --ignored --nocapture 2>&1 | tail -3
+          done
+          # refused at the start on main, there now: the shortest from each place
+          paste -d'|' <(grep '^1900 ' "$RUNNER_TEMP/main") <(grep '^1900 ' "$RUNNER_TEMP/now") \
+            | awk -F'|' '$1 ~ / no-plan / && $2 ~ / there / { split($2,a," "); if (a[8]>400) print a[8], a[2]","a[3]">"a[4]","a[5] }' | sort -n | awk '{ split($2,b,">"); if (!(b[1] in seen)) { seen[b[1]]; print } }' | head -4 | tee "$RUNNER_TEMP/pairs"
+          export PAIRS="$(awk '{print $2}' "$RUNNER_TEMP/pairs" | tr '\n' ' ')"
+          cat $probe/served-9691.rs >> crates/worldd/tests/eden.rs
+          for name in now main; do
+            git checkout -q HEAD -- crates/sim/src
+            test $name = now || git checkout -q 3ff2edba305a88bd23e91538a194045c24032f44 -- crates/sim/src
+            git diff HEAD --stat -- crates/sim
+            echo "THE WORLD: $name"
+            cargo test --release --locked -p worldd --test eden -- --ignored --exact trial_9691_served --nocapture 2>&1 | grep 'SERVED\|panicked\|^error\|^test result' || echo "served $name: FAILED"
           done
       - name: Every way from the 1032 places, and every outdoor walk, main and now
         if: matrix.leg == 'ways' || matrix.leg == 'outdoor'
