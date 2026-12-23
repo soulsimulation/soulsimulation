@@ -9,7 +9,7 @@
       "values": ["announced", "speaking"],
       "default": "announced",
       "audience": {
-        "rule": "everyone"
+        "rule": "creator"
       }
     }
   },
@@ -149,8 +149,7 @@
       }
     },
     "now": {
-      "floor": "floor",
-      "stage": "phase"
+      "floor": "floor"
     }
   },
   "forms": {
@@ -216,12 +215,6 @@
             "arg": "place"
           },
           "event": "sat_at_the_table"
-        },
-        {
-          "change": "set",
-          "field": "phase",
-          "to": "speaking",
-          "event": "panel_began"
         }
       ]
     },
