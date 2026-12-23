@@ -1039,13 +1039,17 @@ impl Hub {
     /// Queues for `sub` again what was addressed to it from world second `since` on, what it hears and may read of it as
     /// when it was said, then whether that is all of it (#9515). For the gateway alone, which asks for a subscription it
     /// let go of: what a client sends never reaches here.
+    ///
+    /// A second this world has not reached was heard of it before it went back to an older state: what it has is sent
+    /// from the first, and is not all.
     pub fn again(&mut self, sub: usize, since: i64) -> R<()> {
-        let whole = self.said_from.is_some_and(|from| from <= since);
+        let ahead = since > self.reached;
+        let whole = !ahead && self.said_from.is_some_and(|from| from <= since);
         let Some(s) = self.subs.get_mut(sub).and_then(Option::as_mut) else {
             return Ok(());
         };
         for (second, u) in &self.said {
-            if *second >= since {
+            if ahead || *second >= since {
                 tell(s, self.words.as_deref(), u)?;
             }
         }
@@ -2242,7 +2246,10 @@ mod seed_speech_tests {
         }
         assert_eq!(again(&mut hub, 2, 11), (vec![2, 4], true));
         assert_eq!(again(&mut hub, 3, 11), (vec![3], true), "its own alone");
-        assert_eq!(again(&mut hub, 2, 13), (vec![], true));
+        assert_eq!(again(&mut hub, 2, 12), (vec![4], true));
+        // A second it has not reached: it is back from an older state, and what it has since then is new to who asks.
+        assert_eq!(again(&mut hub, 2, 13), (vec![1, 2, 4], false));
+        assert_eq!(again(&mut hub, 3, 99), (vec![3], false), "its own alone");
         // The hub may have begun within its first second.
         assert_eq!(again(&mut hub, 2, 10), (vec![1, 2, 4], false));
         // Said after the counts of second 13 with a time in second 12: one who heard those counts and lost it is sent it.

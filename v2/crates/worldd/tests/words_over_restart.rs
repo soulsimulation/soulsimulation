@@ -320,6 +320,21 @@ enum Restart {
     Both,
     /// The world while no gateway runs.
     WorldBehind,
+    /// The world, ended at once and started from an older copy of itself: what was said since is no part of it.
+    WorldBack,
+}
+
+/// A copy of the folder `from` at `to`.
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for f in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
+        let to = to.join(f.file_name());
+        if f.file_type().unwrap().is_dir() {
+            copy(&f.path(), &to);
+        } else {
+            std::fs::copy(f.path(), to).unwrap();
+        }
+    }
 }
 
 /// Says [`LINES`] lines to an away Soul, restarts `what` after the first [`BEFORE`], and holds the inbox against what was
@@ -345,6 +360,13 @@ fn burst(tag: &str, what: Restart, every: &str) {
     let mut speakers = [speaker(1), speaker(2)];
     speakers[0].walk(ground, -40_000, 31_500);
     speakers[1].walk(ground, -38_500, 30_000);
+
+    let older = d.join("older");
+    if what == Restart::WorldBack {
+        drop(world.take());
+        copy(&dir, &older);
+        world = Some(serve(&dir, &socket, every));
+    }
 
     let grant = Grant::Actor(Actor::Soul(souls[0]));
     let token = Token::issue(grant).unwrap();
@@ -420,6 +442,14 @@ fn burst(tag: &str, what: Restart, every: &str) {
             world_again(&mut world);
             tell("the world listens");
         }
+        Restart::WorldBack => {
+            tell("the world is killed");
+            drop(world.take());
+            std::fs::remove_dir_all(&dir).unwrap();
+            copy(&older, &dir);
+            world = Some(serve(&dir, &socket, every));
+            tell("the world listens");
+        }
         Restart::Both => {
             tell("the world is killed");
             world_again(&mut world);
@@ -488,10 +518,17 @@ fn burst(tag: &str, what: Restart, every: &str) {
     assert_eq!(once.len(), words.len(), "a line came twice: {words:?}");
     let again: Vec<_> = words.iter().filter(|w| acked.contains(**w)).collect();
     assert!(again.is_empty(), "read already, and here again: {again:?}");
+    if what == Restart::WorldBack {
+        // What was said just before its end no world has any more; the inbox says that words may be missing. What was
+        // said to the world that came back is there.
+        let back = events.iter().find(|(_, e)| e == "the world listens").unwrap().0;
+        lost.retain(|(_, answered, _)| *answered >= back);
+        assert!(!gate.read(grant).unwrap().complete, "it cannot know that");
+    }
     assert!(lost.is_empty(), "{} of {LINES} lines lost", lost.len());
     // All of it is there, so it says so, once it has caught up.
     let waits = Instant::now();
-    while !gate.read(grant).unwrap().complete {
+    while what != Restart::WorldBack && !gate.read(grant).unwrap().complete {
         assert!(
             waits.elapsed() < Duration::from_secs(10),
             "every line is here, and the inbox says that it is not complete"
@@ -524,6 +561,10 @@ fn i9515_words_said_while_the_world_restarts_are_kept() {
 #[test]
 fn i9515_words_said_just_before_a_worlds_checkpoint_and_its_restart_are_kept() {
     burst("wc", Restart::World, CLOSE);
+}
+#[test]
+fn i9515_words_said_to_a_world_back_from_an_older_state_are_kept_and_it_is_told() {
+    burst("back", Restart::WorldBack, FAR);
 }
 #[test]
 fn i9515_words_said_over_a_release_are_kept() {

@@ -1,7 +1,7 @@
 //! Bounded private retention. Sending a snapshot never acknowledges it.
 use super::{Item, Kind};
 use replica::encode::{from_hex, to_hex};
-use replica::ids::sha256;
+use replica::ids::{Hash, sha256};
 use replica::rules::json::{self, Value as Json};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
@@ -17,6 +17,11 @@ const BYTES: usize = 64 * 1024;
 const GLOBAL_BYTES: usize = 128 * 1024 * 1024;
 const REGISTRATIONS: usize = 4096;
 const FILE_BYTES: u64 = 128 * 1024;
+/// #9515: the file beside the inboxes that says how far each Soul's words were heard ([`Store::reached_json`]): no words
+/// and no speaker. Not named as an inbox is, so an older gateway passes it by.
+const REACHED: &str = "heard";
+/// How many ids of words kept lately an inbox holds, by which one that comes again is told.
+const SEEN: usize = 256;
 
 #[derive(Clone)]
 pub struct Entry {
@@ -32,11 +37,13 @@ pub struct Entry {
     /// #9515: whether every word said to the Soul from `since` on was kept here, or was past its lifetime.
     complete: bool,
     since: i64,
-    /// Since when the capture has heard everything, when it last did, and when a word last may have been lost. In
-    /// memory alone: a restart may have lost one.
+    /// Since when the capture has heard everything, when it last did, and when a word last may have been lost. A restart
+    /// may have lost one, unless `reached` is known.
     heard_from: Option<i64>,
     heard_at: i64,
     gap_at: Option<i64>,
+    /// #9515: the world, and its second, up to which every word reached this inbox: a capture begun anew asks from there.
+    reached: Option<([u8; 32], u64)>,
 }
 
 pub struct Store {
@@ -57,13 +64,59 @@ pub struct Store {
     /// `disk` alone, one at a time, so the kept-words writer writes outside the store's lock and never puts an older
     /// state over a newer one another write put there.
     changes: u64,
-    disk: std::sync::Arc<std::sync::Mutex<BTreeMap<String, u64>>>,
+    disk: std::sync::Arc<std::sync::Mutex<Disk>>,
+    /// #9515: [`REACHED`] was there and could not be read, whole or in part ([`Store::reached_unread`]).
+    reached_unread: bool,
+}
+
+/// What is on disk, changed only while its file is written.
+#[derive(Default)]
+struct Disk {
+    /// The number of the newest change on disk, for each recipient.
+    newest: BTreeMap<String, u64>,
+    /// #9515: each recipient's line in [`REACHED`].
+    reached: BTreeMap<String, Json>,
+    /// #9515: the change that removed a recipient, until every [`Reached`] taken before it is written.
+    removed: BTreeMap<String, u64>,
+}
+impl Disk {
+    /// Writes [`REACHED`] as `reached` says, whole and synced.
+    fn write_reached(&self, folder: &std::path::Path) -> io::Result<()> {
+        let souls = Json::Arr(self.reached.values().cloned().collect());
+        let raw = Json::object([("version", Json::Int(1)), ("souls", souls)]).to_json();
+        write_file(&folder.join(REACHED), &raw)?;
+        File::open(folder)?.sync_all()
+    }
+}
+
+/// #9515: how far each recipient's words were heard, and whether any was lost before, when it was taken
+/// ([`Store::reached_now`]): what a gateway started after this one asks the world by.
+pub struct Reached {
+    path: PathBuf,
+    disk: std::sync::Arc<std::sync::Mutex<Disk>>,
+    change: u64,
+    souls: Vec<(String, Json)>,
+}
+impl Reached {
+    /// Writes it. To be called once every word handed to the store before it was taken is on disk, but those of
+    /// `behind`, whose older line stands. A recipient removed since is not written again.
+    pub fn write(self, behind: &BTreeSet<String>) -> io::Result<()> {
+        let mut disk = self.disk.lock().unwrap_or_else(|e| e.into_inner());
+        for (grant, line) in self.souls {
+            let gone = disk.removed.get(&grant).is_some_and(|at| *at > self.change);
+            if !gone && !behind.contains(&grant) {
+                disk.reached.insert(grant, line);
+            }
+        }
+        disk.removed.retain(|_, at| *at > self.change);
+        disk.write_reached(&self.path)
+    }
 }
 
 /// #7045: a burst's files, to be written and synced after the store's lock is let go ([`Store::put_burst`]).
 pub struct Flush {
     path: PathBuf,
-    disk: std::sync::Arc<std::sync::Mutex<BTreeMap<String, u64>>>,
+    disk: std::sync::Arc<std::sync::Mutex<Disk>>,
     files: Vec<(String, PathBuf, String, u64)>,
 }
 impl Flush {
@@ -73,11 +126,11 @@ impl Flush {
         let mut failed = BTreeSet::new();
         for (grant, file, raw, change) in &self.files {
             let mut disk = self.disk.lock().unwrap_or_else(|e| e.into_inner());
-            if disk.get(grant).is_some_and(|newest| newest >= change) {
+            if disk.newest.get(grant).is_some_and(|newest| newest >= change) {
                 continue;
             }
             if write_file(file, raw).is_ok() {
-                disk.insert(grant.clone(), *change);
+                disk.newest.insert(grant.clone(), *change);
             } else {
                 failed.insert(grant.clone());
             }
@@ -89,7 +142,7 @@ impl Flush {
     }
 }
 
-/// One recipient's file, written whole and synced before it replaces the old one.
+/// One file, a recipient's or [`REACHED`], written whole and synced before it replaces the old one.
 fn write_file(file: &std::path::Path, raw: &str) -> io::Result<()> {
     let tmp = file.with_extension("pending");
     let mut f = OpenOptions::new()
@@ -268,8 +321,10 @@ impl Entry {
             since: num(v, "since")?,
             heard_from: None,
             heard_at: 0,
-            // A restart is a coverage gap even though all durable items remain available.
+            // A restart is a coverage gap even though all durable items remain available, unless it is known up to
+            // where the words were heard ([`Store::read_reached`]).
             gap_at: Some(i64::try_from(crate::unix_ms()).unwrap_or(i64::MAX)),
+            reached: None,
         };
         for s in v.get("seen")?.arr()? {
             let a = s.arr()?;
@@ -286,7 +341,7 @@ impl Entry {
             e.snapshots
                 .push_back((id.clone(), (*o).try_into().ok()?, (*x).try_into().ok()?));
         }
-        (bytes(&e) <= BYTES && e.seen.len() <= 256 && e.snapshots.len() <= 8).then_some(e)
+        (bytes(&e) <= BYTES && e.seen.len() <= SEEN && e.snapshots.len() <= 8).then_some(e)
     }
 }
 impl Store {
@@ -302,6 +357,7 @@ impl Store {
             unwritten: BTreeSet::new(),
             changes: 0,
             disk: Default::default(),
+            reached_unread: false,
         };
         for f in fs::read_dir(&s.path)? {
             let f = f?;
@@ -328,11 +384,108 @@ impl Store {
         if s.total > GLOBAL_BYTES {
             return Err(bad());
         }
+        s.read_reached();
         Ok(s)
     }
-    fn file(&self, grant: &str) -> PathBuf {
-        self.path
-            .join(format!("{}.json", to_hex(&sha256(grant.as_bytes()))))
+    /// #9515: takes up how far each Soul's words were heard, as the gateway before this one wrote it. Without it, or
+    /// for a Soul it does not name, the restart is a gap: nothing here is refused, and a file that cannot be read is no
+    /// record.
+    fn read_reached(&mut self) {
+        let raw = match fs::read(self.path.join(REACHED)) {
+            Ok(raw) => raw,
+            Err(e) => {
+                self.reached_unread = e.kind() != io::ErrorKind::NotFound;
+                return;
+            }
+        };
+        let souls = String::from_utf8(raw)
+            .ok()
+            .and_then(|raw| json::parse(&raw).ok())
+            .filter(|v| num(v, "version") == Some(1))
+            .and_then(|v| v.get("souls")?.arr().map(<[Json]>::to_vec));
+        let Some(souls) = souls else {
+            self.reached_unread = true;
+            return;
+        };
+        let mut disk = self.disk.lock().unwrap_or_else(|e| e.into_inner());
+        let mut past = false;
+        for soul in souls {
+            let read = || {
+                let world: [u8; 32] = from_hex(text(&soul, "world")?).ok()?.try_into().ok()?;
+                let second = u64::try_from(num(&soul, "second")?).ok()?;
+                let of = (text(&soul, "grant")?, text(&soul, "generation")?);
+                Some((of, (world, second), num(&soul, "from")?))
+            };
+            let Some(((grant, generation), reached, from)) = read() else {
+                self.reached_unread = true;
+                continue;
+            };
+            // An inbox begun since is another's, though its Soul is the same.
+            let known = self.entries.get_mut(grant);
+            let Some(e) = known.filter(|e| e.generation == generation) else {
+                past = true;
+                continue;
+            };
+            e.reached = Some(reached);
+            (e.heard_from, e.gap_at) = (Some(from), num(&soul, "gap"));
+            // Said to its reader only once the capture has heard everything again ([`HEARING`]).
+            if e.gap_at.is_none() {
+                (e.complete, e.since) = (true, from);
+            }
+            let grant = grant.to_owned();
+            disk.reached.insert(grant, soul);
+        }
+        // Of a Soul removed while an older gateway ran, which knows no such file, nothing stays.
+        if past {
+            let _ = disk.write_reached(&self.path);
+        }
+    }
+    /// #9515: whether the file that says how far each Soul's words were heard could not be read when the store was
+    /// opened: no record, so for the Souls it does not name the restart is a gap.
+    pub fn reached_unread(&self) -> bool {
+        self.reached_unread
+    }
+    /// #9515: how far each Soul's words were heard until now, to be written ([`Reached::write`]).
+    pub fn reached_now(&self) -> Reached {
+        let souls = self.entries.iter().filter_map(|(grant, e)| {
+            let ((world, second), from) = (e.reached?, e.heard_from?);
+            let mut soul = vec![
+                ("grant".into(), Json::s(grant)),
+                ("generation".into(), Json::s(&e.generation)),
+                ("world".into(), Json::s(&to_hex(&world))),
+                ("second".into(), Json::Int(second.into())),
+                ("from".into(), Json::Int(from.into())),
+            ];
+            soul.extend(e.gap_at.map(|at| ("gap".into(), Json::Int(at.into()))));
+            Some((grant.clone(), Json::Obj(soul)))
+        });
+        Reached {
+            path: self.path.clone(),
+            disk: self.disk.clone(),
+            change: self.changes,
+            souls: souls.collect(),
+        }
+    }
+    /// #9515: every word said to this recipient in world `world` up to its second `second` has reached the store, or its
+    /// writer.
+    pub fn reached(&mut self, grant: &str, world: &Hash, second: u64) {
+        if let Some(e) = self.entries.get_mut(grant) {
+            e.reached = Some((world.digest(), second));
+        }
+    }
+    /// #9515: the second of world `world` a capture begun now asks it from, and whether that is all the inbox missed:
+    /// not when a word since then may be past its lifetime, nor when more came than the inbox can tell for kept
+    /// ([`SEEN`]); it asks only for what is surely one of them or new. None when it was never heard, or in another world.
+    pub fn resume(&self, grant: &str, world: &Hash, now: i64) -> Option<(u64, bool)> {
+        let e = self.entries.get(grant)?;
+        let (_, second) = e.reached.filter(|(of, _)| *of == world.digest())?;
+        let lives = now.saturating_sub(TTL);
+        let told = match e.seen.front() {
+            Some((_, at)) if e.seen.len() >= SEEN => lives.max(*at),
+            _ => lives,
+        };
+        let told = u64::try_from(told.div_euclid(1_000) + 1).unwrap_or(0);
+        Some((second.max(told), second >= told))
     }
     pub fn entries(&self) -> &BTreeMap<String, Entry> {
         &self.entries
@@ -348,7 +501,7 @@ impl Store {
             self.changes += 1;
             let mut disk = self.disk.lock().unwrap_or_else(|e| e.into_inner());
             write_file(&self.file(grant), &raw)?;
-            disk.insert(grant.into(), self.changes);
+            disk.newest.insert(grant.into(), self.changes);
             drop(disk);
             File::open(&self.path)?.sync_all()?;
             // Its newest state is on disk now, burst words and all.
@@ -434,6 +587,7 @@ impl Store {
             heard_from: None,
             heard_at: 0,
             gap_at: None,
+            reached: None,
         });
         // Retention belongs to the authenticated recipient, not one device token.
         e.hash = hash;
@@ -445,8 +599,14 @@ impl Store {
         self.changes += 1;
         self.unwritten.remove(grant);
         let mut disk = self.disk.lock().unwrap_or_else(|e| e.into_inner());
-        disk.insert(grant.into(), self.changes);
+        disk.newest.insert(grant.into(), self.changes);
         let removed = fs::remove_file(self.file(grant));
+        // #9515: nor how far its words were heard: now, and not by what was taken before.
+        disk.removed.insert(grant.into(), self.changes);
+        let heard = match disk.reached.remove(grant) {
+            Some(_) => disk.write_reached(&self.path),
+            None => Ok(()),
+        };
         drop(disk);
         match removed {
             Ok(()) => {}
@@ -458,7 +618,7 @@ impl Store {
             self.total = self.total.saturating_sub(bytes(&e));
         }
         self.stale_at.remove(grant);
-        Ok(())
+        heard
     }
     /// A word said to this recipient may have been lost. Whether that is news to its reader. Nothing is written: what
     /// is read back from the disk is never complete.
@@ -518,7 +678,7 @@ impl Store {
             return Ok(());
         }
         e.seen.push_back((item.id.clone(), now));
-        while e.seen.len() > 256 {
+        while e.seen.len() > SEEN {
             e.seen.pop_front();
         }
         let mut i = item_json(&item);
@@ -773,6 +933,123 @@ mod tests {
         s.register("a", [1; 32], now).unwrap();
         s.heard("a", now + 1).unwrap();
         assert!(!coverage(&mut s, now + 1).0);
+    }
+    /// #9515: how far each Soul's words were heard outlives the store, by itself: a restart is no gap for a Soul it names,
+    /// one before it stays, and its reader is told so only once everything is heard again.
+    #[test]
+    fn i9515_a_restart_is_no_gap_when_it_is_known_how_far_words_were_heard() {
+        let path = burst_dir("reached");
+        let world = Hash::of(replica::ids::Purpose::Fixture, b"world");
+        let other = Hash::of(replica::ids::Purpose::Fixture, b"other");
+        let now = i64::try_from(crate::unix_ms()).unwrap();
+        let second = u64::try_from(now / 1_000).unwrap();
+        let none = BTreeSet::new;
+        let complete = |s: &mut Store, grant: &str, at: i64| {
+            let f = s.frame(grant, at).unwrap();
+            let c = f.get("inbox").unwrap().get("coverage").unwrap().clone();
+            c.get("complete") == Some(&Json::Bool(true))
+        };
+        let mut s = Store::open(path.clone()).unwrap();
+        assert!(!s.reached_unread(), "a first start has no such file");
+        for grant in ["a", "b", "c"] {
+            s.register(grant, [1; 32], now).unwrap();
+            s.reached(grant, &world, second);
+            s.heard(grant, now).unwrap();
+        }
+        // "b" lost a word before; the words of "c" could not be written.
+        s.gap("b", now);
+        s.heard("b", now + 1).unwrap();
+        s.reached_now().write(&BTreeSet::from(["c".into()])).unwrap();
+        let raw = fs::read_to_string(path.join(REACHED)).unwrap();
+        assert!(!raw.contains("untrusted words"));
+        drop(s);
+
+        let mut s = Store::open(path.clone()).unwrap();
+        assert!(!s.reached_unread());
+        assert_eq!(s.resume("a", &world, now), Some((second, true)));
+        assert_eq!(s.resume("a", &other, now), None, "another world's seconds");
+        assert_eq!(s.resume("c", &world, now), None);
+        assert!(!complete(&mut s, "a", now), "not before it heard again");
+        for grant in ["a", "b", "c"] {
+            s.heard(grant, now + 2).unwrap();
+        }
+        assert!(complete(&mut s, "a", now + 2));
+        assert!(!complete(&mut s, "b", now + 2), "an older gap stays");
+        assert!(!complete(&mut s, "c", now + 2), "no record is a gap");
+
+        // A day later a word of that second is past its lifetime: asked from where they are not, and not all.
+        let (from, whole) = s.resume("a", &world, now + TTL + 5_000).unwrap();
+        assert!(from > second && !whole);
+        // More words than the inbox can tell for kept: none it had is asked for again.
+        for n in 0..=SEEN as u64 {
+            let at = now + 10_000 + i64::try_from(n).unwrap();
+            s.put("a", item(n, at), at).unwrap();
+        }
+        let (from, whole) = s.resume("a", &world, now + 20_000).unwrap();
+        assert!(from > second && !whole);
+
+        // A Soul removed is gone from it at once, and what was taken before does not bring it back.
+        let before = s.reached_now();
+        s.remove("a").unwrap();
+        let named = |grant: &str| {
+            let raw = fs::read_to_string(path.join(REACHED)).unwrap();
+            raw.contains(&format!("\"grant\":\"{grant}\""))
+        };
+        assert!(!named("a") && named("b"));
+        before.write(&none()).unwrap();
+        assert!(!named("a") && named("b"));
+        // Its Soul's next inbox begins anew, also when an older gateway removed the first and left the line.
+        let left = fs::read(path.join(REACHED)).unwrap();
+        s.remove("b").unwrap();
+        s.register("b", [1; 32], now).unwrap();
+        fs::write(path.join(REACHED), left).unwrap();
+        drop(s);
+        let s = Store::open(path.clone()).unwrap();
+        assert_eq!(s.resume("b", &world, now), None);
+        assert!(!named("b"));
+    }
+    /// #9515: a file that says how far words were heard and cannot be read, whole or in part, is no record: the store
+    /// opens, every inbox keeps its words, and the restart is a gap for each Soul it does not name.
+    #[test]
+    fn i9515_a_damaged_record_of_what_was_heard_is_no_record() {
+        let path = burst_dir("damaged");
+        let world = Hash::of(replica::ids::Purpose::Fixture, b"world");
+        let now = i64::try_from(crate::unix_ms()).unwrap();
+        let mut s = Store::open(path.clone()).unwrap();
+        s.register("a", [1; 32], now).unwrap();
+        s.put("a", item(1, now), now).unwrap();
+        s.reached("a", &world, 7);
+        s.heard("a", now).unwrap();
+        s.reached_now().write(&BTreeSet::new()).unwrap();
+        drop(s);
+        let good = fs::read(path.join(REACHED)).unwrap();
+        let line = good.iter().filter(|b| **b == b'{').count();
+        assert_eq!(line, 2, "one Soul's line");
+        let second = String::from_utf8(good.clone()).unwrap().replace("\"second\":7", "\"second\":-7");
+        let version = String::from_utf8(good.clone()).unwrap().replace("\"version\":1", "\"version\":9");
+        for bad in [
+            good[..good.len() / 2].to_vec(),
+            Vec::new(),
+            vec![0xff; 40],
+            b"[]".to_vec(),
+            second.into_bytes(),
+            version.into_bytes(),
+        ] {
+            assert_ne!(bad, good);
+            fs::write(path.join(REACHED), &bad).unwrap();
+            let mut s = Store::open(path.clone()).unwrap();
+            assert!(s.reached_unread());
+            assert_eq!(s.kept("a"), 1, "its words are kept");
+            assert_eq!(s.resume("a", &world, now), None);
+            s.heard("a", now + 1).unwrap();
+            let f = s.frame("a", now + 1).unwrap();
+            let c = f.get("inbox").unwrap().get("coverage").unwrap();
+            assert_eq!(c.get("complete"), Some(&Json::Bool(false)));
+        }
+        // A folder in its place is not read either, and stops nothing.
+        fs::remove_file(path.join(REACHED)).unwrap();
+        fs::create_dir(path.join(REACHED)).unwrap();
+        assert!(Store::open(path).unwrap().reached_unread());
     }
     /// #7045: a burst is kept in memory under the store's lock, then written with one file for each recipient; the
     /// store opened again from its folder holds every word.
