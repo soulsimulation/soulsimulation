@@ -127,7 +127,8 @@ ok "a unit systemd refuses puts everything back"
 
 # --- killed half way: a second apply refuses, undo puts back
 mkdir -p "$T/bin"
-printf '#!/bin/sh\n[ "$1" != daemon-reload ] || kill -KILL $PPID\nexec %s "$@"\n' "$(command -v systemctl)" > "$T/bin/systemctl"
+# (at the reload, or, where no unit changes, as systemd is asked for the units)
+printf '#!/bin/sh\ncase "$*" in daemon-reload | *LoadState*) kill -KILL $PPID ;; esac\nexec %s "$@"\n' "$(command -v systemctl)" > "$T/bin/systemctl"
 chmod 755 "$T/bin/systemctl"
 ! PATH="$T/bin:$PATH" step apply "$sha" "$list" || fail "the killed apply ended well"
 ! cmp -s "$LIB/supervisor" "$rel/launcher/supervisor" && fail "the kill came before anything was laid"
