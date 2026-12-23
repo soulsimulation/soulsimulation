@@ -291,9 +291,9 @@ fn i9464_a_start_that_owes_more_than_the_watchdog_allows_comes_up() {
         let got = socket_end(&mut hand.s);
         println!("#9464: crew {n}'s walk: {got:?}");
         assert_eq!(got.kind, 2, "no crew walks on: {got:?}");
-        waiting += usize::from(got.why.contains("the world sets it down in its turn"));
+        waiting += usize::from(got.why.contains("held since a restart"));
     }
-    assert!(waiting > 0, "a walk came before its load's turn");
+    assert!(waiting > 0, "a walk came while its load was held");
     h.all_down_and_free();
     assert!(!h.note().exists());
 }

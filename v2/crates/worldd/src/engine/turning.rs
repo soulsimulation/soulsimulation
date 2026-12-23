@@ -2849,7 +2849,9 @@ pub(crate) mod support_tests {
             assert!(detail.contains(why), "{detail}");
         };
         refused(walk(&e, &tree), "the world sets it down in its turn");
+        // Its turn came, and its landing is judged off the clock, or found no room.
         e.owed.clear();
+        refused(walk(&e, &tree), "once it can rest there");
         for (asked, next) in [(false, "carry:set-down tries"), (true, "another build")] {
             let left = crate::stalled::Left {
                 load: Some(load),
