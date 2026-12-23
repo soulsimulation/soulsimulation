@@ -682,7 +682,9 @@ pub trait Joint {
     /// another of it and moved in that step. Whether the crew is admitted once more this tick with those standing where
     /// they were and the rest stepping as before: for a refusal that a carrier's own step may have brought about (a
     /// step that would take the load deeper into a holder, a carrier turned aside toward its leader). Asked with
-    /// `some` false, the answer is not read: the refusal stands.
+    /// `some` false, the answer is not read: the refusal stands. Refused so too, it is asked a second time: whether
+    /// those alone step, by their own inputs, and the rest of the crew stands (one a little off its place comes to it
+    /// while its leader waits).
     fn again(&mut self, _key: Id, _some: bool) -> bool {
         false
     }
@@ -2590,6 +2592,7 @@ impl Controller {
             // crew admitted once more with those standing, so a carrier's own step (turned aside toward its leader by
             // a body at its place) holds only itself. The same admission, of exactly what is then taken.
             let mut stood: Vec<Id> = Vec::new();
+            let mut caught: Vec<(Id, Slot, Gave)> = Vec::new();
             if !admitted {
                 let keeps: Vec<Id> = (tried.iter())
                     .filter(|t| {
@@ -2607,10 +2610,44 @@ impl Controller {
                     admitted = joint.admit(key, at, self, &path);
                     if admitted {
                         stood = keeps;
+                    } else if joint.again(key, true) {
+                        // And once more the other way: those keepers step by their own input alone, toward their
+                        // places, and the rest of the crew stands, so one a little off its place can come to it while
+                        // its leader waits. A crew is never held by a gap that only its standing keeps open.
+                        for id in &keeps {
+                            if let Some(s) = self.bodies.get(id) {
+                                let (mut copy, mut o) = (s.clone(), Gave::default());
+                                step_body(*id, &mut copy, &mut o);
+                                caught.push((*id, copy, o));
+                            }
+                        }
+                        let path = |id: Id| match caught.iter().find(|t| t.0 == id) {
+                            Some(t) => self.body(id).map(|old| [*old, t.1.moved]),
+                            None if tried.iter().any(|t| t.0 == id) => {
+                                self.body(id).map(|old| [*old, *old])
+                            }
+                            None => path(id),
+                        };
+                        admitted = joint.admit(key, at, self, &path);
+                        match admitted {
+                            true => {
+                                stood = (tried.iter().map(|t| t.0))
+                                    .filter(|id| !keeps.contains(id))
+                                    .collect()
+                            }
+                            false => caught.clear(),
+                        }
                     }
                 }
             }
-            for (id, copy, mut o) in tried {
+            for (id, copy, o) in tried {
+                let (copy, mut o) = match caught.iter().position(|t| t.0 == id) {
+                    Some(i) => {
+                        let t = caught.swap_remove(i);
+                        (t.1, t.2)
+                    }
+                    None => (copy, o),
+                };
                 let Some(s) = self.bodies.get_mut(&id) else {
                     continue;
                 };

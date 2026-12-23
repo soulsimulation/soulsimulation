@@ -68,16 +68,21 @@ struct Hands {
     began: Vec<(Id, i64)>,
     /// Ticks the crew was stood by the check.
     held: u32,
+    /// How many times this tick's step was tried again.
+    tries: u8,
 }
 
 impl Joint for Hands {
     fn again(&mut self, _: Id, some: bool) -> bool {
-        // The step refused is counted as the crew's standing only when it is not admitted with its keepers stood.
-        self.held -= u32::from(some && self.check);
-        some
+        // A step refused is counted as the crew's standing only when the crew is not then tried another way.
+        self.tries += 1;
+        let again = some && self.tries <= 2;
+        self.held -= u32::from(again && self.check);
+        again
     }
 
     fn crews(&mut self, _: Micros) -> Vec<(Id, Vec<Id>)> {
+        self.tries = 0;
         vec![(common::id(94_230), self.ends.to_vec())]
     }
 
@@ -181,6 +186,7 @@ impl Crew {
                 check: rule != Rule::Unchecked,
                 began: Vec::new(),
                 held: 0,
+                tries: 0,
             },
             lead: 0,
         }

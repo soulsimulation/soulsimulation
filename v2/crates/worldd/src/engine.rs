@@ -587,15 +587,16 @@ pub struct CarryJoint<'a> {
     /// #9097: where each place a body is held in is, read once a tick of the controller, when a crew is first admitted.
     places_at: Option<carry_room::PlacesAt>,
     /// #9423: the crew whose step was last refused because it would take its load deeper into the holder named, and
-    /// whether it is now being admitted again with its place-keepers standing ([`sim::controller::Joint::again`]).
-    pressed: Option<(Id, Id, Micros, bool)>,
+    /// how many times it has been admitted again since ([`sim::controller::Joint::again`]: its place-keepers standing,
+    /// then they alone stepping).
+    pressed: Option<(Id, Id, Micros, u8)>,
 }
 
 impl sim::controller::Joint for CarryJoint<'_> {
     fn again(&mut self, key: Id, some: bool) -> bool {
         match self.pressed {
-            Some((k, holder, at, false)) if k == key => {
-                self.pressed = some.then_some((k, holder, at, true));
+            Some((k, holder, at, tries)) if k == key && tries < 2 => {
+                self.pressed = some.then_some((k, holder, at, tries + 1));
                 if !some {
                     // Nobody to stand: the crew stands, and the holder is named, as for a body in its way.
                     lift_held(&mut self.e.lift_holds, key, Some(holder), at);
@@ -905,11 +906,14 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 // First the crew may be admitted with its place-keepers standing ([`Self::again`]); refused so too,
                 // or with none to stand, it stands and the holder is named.
                 match self.pressed {
-                    Some((k, _, _, true)) if k == key => {
+                    Some((k, _, _, tries)) if k == key && tries >= 2 => {
                         lift_held(&mut e.lift_holds, key, Some(holder), at);
                         self.pressed = None;
                     }
-                    _ => self.pressed = Some((key, holder, at, false)),
+                    Some((k, _, _, tries)) if k == key => {
+                        self.pressed = Some((key, holder, at, tries))
+                    }
+                    _ => self.pressed = Some((key, holder, at, 0)),
                 }
                 return false;
             }
