@@ -854,7 +854,9 @@ fn who(
     let Some(token) = &req.bearer else {
         return Err((401, "token-missing"));
     };
-    let s = v.verify(token, now()).map_err(|r| (401, r.name()))?;
+    let s = v
+        .verify(token, now())
+        .map_err(|r| (super::session::status_of(r.name()), r.name()))?;
     Ok((s.issuer, s.subject, Some(s.session)))
 }
 
@@ -1669,6 +1671,54 @@ mod body_cap_tests {
         assert!(untaken(&given), "{given:?}");
         drop(client);
         assert!(!untaken(&Ok(())) && !untaken(&Err(std::io::ErrorKind::BrokenPipe.into())));
+    }
+
+    /// #9787: while the provider's keys are not to be had, no sign-in is called bad: each way in answers 503 by name.
+    #[test]
+    fn i9787_a_sign_in_that_cannot_be_checked_is_not_refused_as_bad() {
+        use super::super::session::{KeySource, PublicKey};
+        struct Down;
+        impl KeySource for Down {
+            fn fetch(&self) -> Result<std::collections::BTreeMap<String, PublicKey>, String> {
+                Err("down".into())
+            }
+        }
+        let pairing = crate::pairing::Pairing::open(
+            std::path::Path::new(":memory:"),
+            None,
+            "https://example.invalid",
+        );
+        let memory: &'static (dyn crate::directory::store::Store + Send + Sync) =
+            Box::leak(Box::new(crate::directory::store::Memory::default()));
+        let app = App {
+            verifier: Some(Verifier::new("https://i.invalid", &[], Box::new(Down))),
+            pairing: Some(pairing.unwrap()),
+            worlds: Some(crate::worlds::list::Worlds::new(
+                crate::directory::Directory::new(memory, replica::encode::Name::new("n").unwrap()),
+                std::collections::BTreeMap::new(),
+                Box::new(|_| Ok(())),
+            )),
+            ..quiet()
+        };
+        let b64 = super::super::b64url;
+        let token = format!("{}.{}.AA", b64(br#"{"alg":"RS256","kid":"k"}"#), b64(b"{}"));
+        // The first asks the provider; the others come within its minute.
+        for path in [
+            "/v1/account/session",
+            "/v1/account/view-token",
+            "/v1/worlds/mine",
+            "/v1/pair/waiting",
+            "/v1/agent/feedback/list",
+        ] {
+            let head = format!("POST {path} HTTP/1.1\r\nauthorization: Bearer {token}\r\n\r\n");
+            let (mut client, server) = asks(head.into_bytes());
+            handle(server, &app);
+            let mut answer = String::new();
+            client.read_to_string(&mut answer).unwrap();
+            assert!(answer.starts_with("HTTP/1.1 503 "), "{path}: {answer}");
+            let named = answer.ends_with(r#"{"refused":"keys-unavailable"}"#);
+            assert!(named, "{path}: {answer}");
+        }
     }
 
     /// Sends `piece` every `each`, `times` times or until the connection is closed.

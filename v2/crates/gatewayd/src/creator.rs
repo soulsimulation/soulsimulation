@@ -119,13 +119,14 @@ async fn who(directory: &str, session: &str) -> Result<String, &'static str> {
     match status {
         200 => {}
         // The session itself: not one the directory takes, or no sign-in of its kind there.
-        400 | 401 | 404 => return Err("session-refused"),
-        // This gateway or this moment (`not-a-listed-machine`, `busy`, `store`): it says nothing about the session.
+        401 | 404 => return Err("session-refused"),
+        // This gateway or this moment (`not-a-listed-machine`, `busy`, `keys-unavailable`, a request it could not read):
+        // it says nothing about the session.
         _ => return Err("directory-refused"),
     }
     read_principal(&body)
         .map(str::to_owned)
-        .ok_or("session-refused")
+        .ok_or("directory-refused")
 }
 
 fn answer(status: StatusCode, body: String) -> Response {

@@ -71,6 +71,30 @@ fn directory(maker: Id, visitor: Id) -> String {
     addr
 }
 
+/// A directory that gives this one answer, a status and a body, whatever it is asked.
+fn always((status, body): (&'static str, String)) -> String {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            let mut asked = Vec::new();
+            while !asked.ends_with(b"}") {
+                let mut some = [0; 512];
+                match s.read(&mut some) {
+                    Ok(n) if n > 0 => asked.extend(&some[..n]),
+                    _ => break,
+                }
+            }
+            let length = body.len();
+            let _ = write!(
+                s,
+                "HTTP/1.1 {status}\r\ncontent-length: {length}\r\n\r\n{body}"
+            );
+        }
+    });
+    addr
+}
+
 async fn exchange(base: &str, session: Option<&str>) -> (u16, String) {
     let mut s = tokio::net::TcpStream::connect(base).await.unwrap();
     let auth = session.map_or(String::new(), |t| format!("authorization: Bearer {t}\r\n"));
@@ -271,6 +295,16 @@ async fn i9787_a_directory_that_refuses_this_gateway_does_not_refuse_the_session
     for k in 0..500 {
         let got = exchange(&unlisted, Some("test:maker")).await;
         assert_eq!(got, (503, refused("directory-refused")), "asked {k} times");
+    }
+    // Nor is it the session's fault that the directory cannot read the request, has no keys to check it by, or names
+    // nobody.
+    for answer in [
+        ("400 Bad Request", refused("request")),
+        ("503 Service Unavailable", refused("keys-unavailable")),
+        ("200 OK", "{}".into()),
+    ] {
+        let got = exchange(&gateway(always(answer.clone())).await, Some("test:maker")).await;
+        assert_eq!(got, (503, refused("directory-refused")), "{answer:?}");
     }
     let listed = gateway(own_at).await;
     // The directory took this session: its account is another than the one this world names.
