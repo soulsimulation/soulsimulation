@@ -237,8 +237,9 @@ struct Look {
     /// The hashes of the folder's copies, for the write.
     hashes: BTreeMap<&'static str, [u8; 32]>,
     log: Log,
-    /// How many of its supports the bucket keeps ([`backup::Supports`]), of every store generation, and their bytes.
-    kept: (usize, u64),
+    /// How many of its supports the bucket keeps ([`backup::Supports`]), of every store generation, and their bytes; or
+    /// the refusal they could not be counted for. `None` in a release, which does not ask: a count judges nothing.
+    kept: Option<Result<(usize, u64), &'static str>>,
 }
 
 struct Machine {
@@ -379,15 +380,22 @@ fn ship(args: &Args) -> R<i32> {
             },
         }
     }
-    let kept = looks.iter().flatten().map(|l| l.kept);
-    let (kept, kept_bytes) = kept.fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    let counts = || looks.iter().flatten().filter_map(|l| l.kept);
+    let (kept, kept_bytes) = counts()
+        .flatten()
+        .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    let kept = match (args.in_release, counts().filter(Result::is_err).count()) {
+        (true, _) => "not counted".to_owned(),
+        (false, 0) => format!("{kept}, {kept_bytes} bytes"),
+        (false, n) => format!("{kept}, {kept_bytes} bytes, and those of {n} worlds not counted"),
+    };
     let logs = match args.in_release {
         true => "their logs not looked at".to_owned(),
         false => format!("{logless} without their log"),
     };
     say(&format!(
-        "support-ship: {} worlds: {fit} fit, {missing} missing, {logs}, {unread} unread{}; supports kept: {kept}, \
-         {kept_bytes} bytes; {} bytes read in {} ms",
+        "support-ship: {} worlds: {fit} fit, {missing} missing, {logs}, {unread} unread{}; supports kept: {kept}; \
+         {} bytes read in {} ms",
         places.len(),
         match passed {
             0 => String::new(),
@@ -1004,7 +1012,7 @@ fn look(m: &Machine, p: &Place, logs: Option<&Bucket>) -> R<Look> {
             there.insert(name, (o, e.ship_s));
         }
     }
-    let kept_all = supports(m, p)?;
+    let kept_all = logs.map(|_| supports(m, p).map_err(|e| e.name));
     // The bucket first, the folder after: a world that ships in between is never taken for one with an older copy
     // without its folder's change being young.
     let (mine, whole) = folder(p)?;
@@ -1375,8 +1383,12 @@ fn about(l: &Look) -> String {
         Log::Missing(why) if lacks(l).is_some() => out.push_str(&format!("; its log: {why}")),
         _ => {}
     }
-    if let (n @ 1.., bytes) = l.kept {
-        out.push_str(&format!("; its supports kept: {n}, {bytes} bytes"));
+    match l.kept {
+        Some(Ok((n @ 1.., bytes))) => {
+            out.push_str(&format!("; its supports kept: {n}, {bytes} bytes"));
+        }
+        Some(Err(why)) => out.push_str(&format!("; its supports kept: not counted ({why})")),
+        _ => {}
     }
     out
 }

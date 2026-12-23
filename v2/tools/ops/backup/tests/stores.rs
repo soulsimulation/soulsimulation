@@ -412,9 +412,13 @@ fn a_restore_tries_the_newest_support_that_is_not_past_the_end_of_its_log() {
     let key = backup::Key::from_passphrase(b"a test passphrase, never production's").expect("key");
     let order = |bucket: &Memory, end| -> Vec<(String, bool)> {
         let all = backup::supports_for(bucket, Some(&key), "w1", None, end).unwrap();
-        let name = |what: &str| match what.split("from record ").nth(1) {
+        let short = |what: &str| match what.split("from record ").nth(1) {
             Some(rest) => rest.split(',').next().unwrap().to_owned(),
             None => what.to_owned(),
+        };
+        let name = |what: &str| match what.split_once(", not the same as ") {
+            Some((newest, k)) => format!("{newest}, not {}", short(k)),
+            None => short(what),
         };
         all.iter().map(|f| (name(&f.what), f.late)).collect()
     };
@@ -453,7 +457,13 @@ fn a_restore_tries_the_newest_support_that_is_not_past_the_end_of_its_log() {
     let n = "its newest copy";
     is(
         order(&bucket, 650),
-        &[(n, false), (c, false), (b, false), (a, false), (d, true)],
+        &[
+            ("its newest copy, not 600 of claim 3", false),
+            (c, false),
+            (b, false),
+            (a, false),
+            (d, true),
+        ],
     );
     let tag = put(b"d", When::Is(&tag));
     is(
@@ -465,11 +475,18 @@ fn a_restore_tries_the_newest_support_that_is_not_past_the_end_of_its_log() {
         order(&bucket, 599),
         &[(b, false), (a, false), (c, true), (d, true), (n, true)],
     );
-    // One that is like none of them was written after them all.
+    // One that is like none of them was written after them all, or its world was lost before it was kept: the line names
+    // the kept one it goes before.
     put(b"e", When::Is(&tag));
     is(
         order(&bucket, 599),
-        &[(n, false), (b, false), (a, false), (c, true), (d, true)],
+        &[
+            ("its newest copy, not 300 of claim 2", false),
+            (b, false),
+            (a, false),
+            (c, true),
+            (d, true),
+        ],
     );
     let none = backup::supports_for(&bucket, None, "w1", None, 599);
     assert_eq!(none.err().expect("no key").name, "backup-key");
