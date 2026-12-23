@@ -2228,7 +2228,8 @@ impl Activities {
     /// the point on `ground` (µm) where it stands to hold its end; its hold is taken when its walk ends within reach.
     /// `full`: its hands are full too (`6: souls:hands-full`), so it frees them first: a hold is taken with both hands.
     /// `holders`: who does hold the part with this crew now (`7: [bodies]`, left out when nobody does; #9470).
-    /// `by_way`: who stands in its way there, when no other point its end is reached from is clear (`8: body`).
+    /// `by_way`: who stands in its way there, when no other point its end is reached from is clear (`8: body`, or
+    /// `souls:somebody` for one kept from a member).
     /// Said at the crew's node to its audience.
     pub fn hold_out_of_reach(
         &mut self,
@@ -2236,7 +2237,7 @@ impl Activities {
         activity: Id,
         part: Id,
         body: Id,
-        (ground, at, full, holders, by_way): (Id, Vec3, bool, &[Id], Option<Id>),
+        (ground, at, full, holders, by_way): (Id, Vec3, bool, &[Id], Option<Option<Id>>),
         by: (Micros, Actor, Cause),
     ) -> R<()> {
         let audience = self
@@ -2269,7 +2270,8 @@ impl Activities {
             fields.insert(7, Value::Array(who));
         }
         if let Some(b) = by_way {
-            fields.insert(8, b.to_value());
+            let who = b.map_or_else(|| Value::Text(name("souls:somebody")), |b| b.to_value());
+            fields.insert(8, who);
         }
         self.emit(
             tree,
