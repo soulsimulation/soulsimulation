@@ -47,6 +47,7 @@
 use super::souls::{Mine, Profile};
 use super::{Ask, Declined, Poll, Shown, is_name};
 use crate::accounts::serve::{App, now};
+use crate::accounts::session::status_of;
 use crate::accounts::start::TEST_ISSUER;
 use crate::accounts::view::follow_of;
 use crate::accounts::{b64url, correlate, from_b64url};
@@ -267,7 +268,7 @@ pub fn route(
             let b = body();
             let account = match signed_in(app, bearer, &b) {
                 Ok(a) => a,
-                Err(e) => return Some(refuse(401, e)),
+                Err(e) => return Some(refuse(status_of(e), e)),
             };
             let Some(world) = text(&b, "world").filter(|w| super::souls::is_world(w)) else {
                 return Some(refuse(400, "world"));
@@ -294,7 +295,7 @@ pub fn route(
             let b = body();
             let account = match signed_in(app, bearer, &b) {
                 Ok(a) => a,
-                Err(e) => return Some(refuse(401, e)),
+                Err(e) => return Some(refuse(status_of(e), e)),
             };
             let note = format!("account#{}", correlate(&account));
             let Some(code) = text(&b, "code") else {
@@ -382,7 +383,7 @@ pub fn route(
             let b = body();
             let account = match signed_in(app, bearer, &b) {
                 Ok(a) => a,
-                Err(e) => return Some(refuse(401, e)),
+                Err(e) => return Some(refuse(status_of(e), e)),
             };
             let note = format!("account#{}", correlate(&account));
             let Some(code) = text(&b, "code") else {
@@ -409,7 +410,7 @@ pub fn route(
             let (account, soul) = match p.token_owner(&token) {
                 Ok(o) => o,
                 Err(e @ "store") => return Some(refuse(500, e)),
-                Err(e) => return Some(refuse(401, e)),
+                Err(e) => return Some(refuse(status_of(e), e)),
             };
             let note = format!("account#{}", correlate(&account));
             let profile = Profile {
@@ -460,7 +461,7 @@ pub fn route(
             let b = body();
             let account = match signed_in(app, bearer, &b) {
                 Ok(a) => a,
-                Err(e) => return Some(refuse(401, e)),
+                Err(e) => return Some(refuse(status_of(e), e)),
             };
             let note = format!("account#{}", correlate(&account));
             if path == "/v1/account/souls" {
