@@ -159,11 +159,21 @@ through; `backup: shipping again: <store> (<n> s behind)` then follows. Up to an
 was not tried again until its file changed or the program restarted, though the log said it was.
 
 A damaged file of a world's words or of its removal list is never saved over a whole copy. The shipper reads each of
-them through once it has changed. A damaged place is mended from the copy saved before, in what is saved only: the file
-on the disk stays as it is, and `backup: text: 1 damaged place(s) in its file on the disk` says so. Words that no copy
-holds are missing from what is saved. `backup: not shipped, ...: text-corrupt` means that nothing is saved until the
-file is mended: the removal list is damaged where the saved copy does not mend it, or the saved copy is damaged too.
-Keep both, and put a whole one in its place while the world is stopped.
+them through once it has changed. A damaged place is mended from the copy saved before, in what is saved and in the file
+on the disk, and `backup: text: 1 damaged place(s) in its file on the disk` says so. Words that no copy holds are
+missing from what is saved. `backup: not shipped, ...: text-corrupt` means that nothing is saved until the file is
+mended: the removal list is damaged where the saved copy does not mend it, or the saved copy is damaged too. Keep both,
+and put a whole one in its place while the world is stopped.
+
+A world starts on damaged files (#9986; up to and including 0.197 it refused with `text-corrupt`). A damaged sentence is
+lost by itself, and is read as an unknown one. Its bytes stay in `log.text/text.damaged-<byte>`, on this machine only,
+and go when it is erased or its author's words are. A damaged entry of the removal list may have hidden any word, so
+every word said before is held back, not deleted; the entry's bytes stay in `log.text/removed.damaged-<byte>`. The world
+says `worldd: kept words: <n> lost …, <n> held back …`, and `health.json` has it as `kept_words`. When the saved copy has
+what is missing, the next save puts it back and shows again what was held back: both numbers fall to 0 and nothing is to
+be done. When they stay, the copy does not have it: put a whole `log.text/removed` from an older copy
+in place while the world is stopped, or leave the words hidden. Do not go back to 0.197 or older while words are held
+back and then show one of them there: that build shows it for good.
 
 A world with a store (`--store`, `WORLDD_STORE` or `DIRECTORY_STORE_URL`) writes its backup only while it holds the
 world's claim there: before each write it reads the world's record. `claim-taken` in that line means that another

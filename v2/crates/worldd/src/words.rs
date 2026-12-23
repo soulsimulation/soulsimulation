@@ -81,21 +81,22 @@ pub fn scope(lineage: Scope) -> Scope {
 /// world started ([`Store::mended`]: the file is mended with its copy); said when the number of damaged places changes.
 pub fn mend(text: &Arc<Store>) -> directoryd::backup::Mend {
     let text = Arc::downgrade(text);
-    let said = std::cell::RefCell::new(BTreeMap::new());
+    let said = std::cell::RefCell::new(BTreeMap::<String, usize>::new());
     Box::new(move |store, files, last| {
         if !["text", "removals"].contains(&store.name.as_str()) {
             return Ok(None);
         }
-        let mended = match text.upgrade() {
-            Some(text) => {
-                let mended = text.mended(files, last);
-                tell(&text);
-                mended?
-            }
+        let text = text.upgrade();
+        let mended = match &text {
+            Some(text) => text.mended(files, last)?,
             None => sim::text::mended(files, last)?,
         };
         let places = mended.as_ref().map_or(0, |m| m.places);
         let before = said.borrow_mut().insert(store.name.clone(), places);
+        if let Some(text) = text {
+            // The words' store has the removal list among its files.
+            tell(&text, said.borrow().values().copied().max().unwrap_or(0));
+        }
         if places > 0 && before != Some(places) {
             eprintln!(
                 "worldd: backup: {}: {places} damaged place(s) in its file on the disk; mended from the copy saved \
@@ -108,16 +109,22 @@ pub fn mend(text: &Arc<Store>) -> directoryd::backup::Mend {
 }
 
 /// Tells what damage costs the world's words now ([`Store::harm`]) when that has changed: a line, and `kept_words` in
-/// `health.json`. A world whose words were never damaged says nothing.
-pub fn tell(text: &Store) {
-    static TOLD: Mutex<Harm> = Mutex::new(Harm { lost: 0, held: 0 });
-    let harm = text.harm();
-    let before = std::mem::replace(&mut *TOLD.lock().unwrap_or_else(|e| e.into_inner()), harm);
-    if harm == before {
+/// `health.json`, which has also in how many places the backup last found the files `damaged`: until a start those cost
+/// nothing. A world whose words were never damaged says nothing.
+pub fn tell(text: &Store, damaged: usize) {
+    static TOLD: Mutex<(Harm, usize)> = Mutex::new((Harm { lost: 0, held: 0 }, 0));
+    let now = (text.harm(), damaged);
+    let before = std::mem::replace(&mut *TOLD.lock().unwrap_or_else(|e| e.into_inner()), now);
+    if now == before {
         return;
     }
-    let Harm { lost, held } = harm;
-    crate::measures::KEPT_WORDS.set_json(format!("{{\"lost\":{lost},\"held_back\":{held}}}"));
+    let Harm { lost, held } = now.0;
+    crate::measures::KEPT_WORDS.set_json(format!(
+        "{{\"lost\":{lost},\"held_back\":{held},\"damaged\":{damaged}}}"
+    ));
+    if now.0 == before.0 {
+        return;
+    }
     eprintln!(
         "worldd: kept words: {lost} lost to damage in their file, {held} held back until the damaged removal list is \
          mended; the world goes on"

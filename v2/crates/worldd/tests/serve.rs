@@ -3990,7 +3990,7 @@ fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
     println!("{}", w.line("worldd: kept words: 1 lost"));
     println!("{}", w.line("worldd: kept words: 0 lost"));
     let health = || std::fs::read_to_string(dir.join("health.json")).unwrap_or_default();
-    let told = "\"kept_words\":{\"lost\":0,\"held_back\":0}";
+    let told = "\"kept_words\":{\"lost\":0,\"held_back\":0,\"damaged\":0}";
     wait("its health", &|| health().contains(told));
     let now = std::fs::read(&path).unwrap();
     assert!(now[..whole.len()] == whole, "the sentence is in its place");

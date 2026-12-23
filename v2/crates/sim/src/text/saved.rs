@@ -99,14 +99,20 @@ pub(super) fn read<'a>(b: &'a [u8], name: &str, gone: &BTreeSet<Id>) -> Read<'a>
 }
 
 /// Where the record at byte `at` ends, if it is whole or an erasure cut short: one of the references `gone` that takes
-/// no whole record along.
+/// no whole record along, and after which another starts or the file ends (else its length is what is damaged).
 fn ends(b: &[u8], name: &str, at: usize, gone: &BTreeSet<Id>) -> Option<usize> {
     let end = at + FRAME + headed(b, name, at)?;
     let body = b.get(at + FRAME..end)?;
-    let cut_short = || {
-        read_meta(body).is_some_and(|(_, r, _, _)| gone.contains(&r))
-            && !(at + 1..end).any(|next| whole(b, name, next))
+    let is_gone = |body| read_meta(body).is_some_and(|(_, r, _, _)| gone.contains(&r));
+    let follows = || {
+        let next = headed(b, name, end).and_then(|len| b.get(end + FRAME..end + FRAME + len));
+        end == b.len()
+            || whole(b, name, end)
+            || next.is_some_and(is_gone)
+            || torn(b, name, &(end..b.len()))
     };
+    let cut_short =
+        || is_gone(body) && follows() && !(at + 1..end).any(|next| whole(b, name, next));
     (whole(b, name, at) || cut_short()).then_some(end)
 }
 

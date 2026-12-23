@@ -216,6 +216,28 @@ fn erased_words_are_never_taken_from_the_copy_saved_last() {
     }
 }
 
+/// An erased record of which the length is damaged is not taken for an erasure cut short.
+#[test]
+fn an_erased_record_with_a_damaged_length_is_mended() {
+    let w = World::new();
+    let ids = ["fifteen letters", "said aloud"].map(|words| w.say(words));
+    w.take(ids[0], Grade::Erased);
+    let last = w.copied();
+    w.say("said since");
+    let whole = w.copied();
+    for bit in 0..8 {
+        let mut bad = whole.clone();
+        bad[0].1[0] ^= 1 << bit;
+        let saved = save(&bad, &last).expect("saved").expect("mended");
+        assert!(saved.files == whole, "bit {bit}");
+        // One whose words' zeros are not all written yet, as a power cut leaves it, is taken as it is.
+        let mut half = whole.clone();
+        half[0].1[8 + 74 + 1] = b'x';
+        half[0].1[4] ^= 1 << bit;
+        assert!(save(&half, &last).expect("saved").is_none(), "bit {bit}");
+    }
+}
+
 /// A list with a damaged entry that the last copy does not hold is not saved, and no words are saved past it.
 #[test]
 fn a_damaged_list_that_no_copy_mends_is_not_saved_nor_words_beside_it() {

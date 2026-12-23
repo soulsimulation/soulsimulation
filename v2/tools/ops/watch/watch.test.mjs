@@ -14,7 +14,7 @@ import { ISSUE_TITLE, TEST_LINE, dailyMarkdown, facts, factsMarkdown, lateParts,
 
 const W = (n) => `00aa${n}-01-0`;
 
-/** A worlds root with fake worlds: `set(world, {state, ticks, written, ageMs, oldestUs, stream, backup, shipping, archive, stream_backup})` writes its files as O1 and O4 would. */
+/** A worlds root with fake worlds: `set(world, {state, ticks, written, ageMs, oldestUs, stream, backup, shipping, archive, stream_backup, kept_words})` writes its files as O1 and O4 would. */
 function machine() {
   const root = mkdtempSync(join(tmpdir(), 'o15-'));
   for (const d of ['health', 'worlds', 'cache', 'directory/alarms', 'cgroup']) mkdirSync(join(root, d), { recursive: true });
@@ -34,6 +34,7 @@ function machine() {
       ...(s.shipping ? { shipping: s.shipping } : {}),
       ...(s.archive ? { archive: s.archive } : {}),
       ...(s.stream_backup ? { stream_backup: s.stream_backup } : {}),
+      ...(s.kept_words ? { kept_words: s.kept_words } : {}),
     }));
   };
   return {
@@ -382,6 +383,32 @@ test("#9769 a public stream's copy that is behind is told after 15 min, one that
   says({ state: 'current' });
   assert.equal(await m.go(), 4);
   assert.match(m.sent[3], /^Souls recovered:\n- claim of world 00aa1-01-0 on a /);
+});
+
+test('#9986 words held back are told after 15 min, once, and beside a backup that is behind; a word that is lost for good is not', async (t) => {
+  const m = await off(t, 4), says = (kept_words, more = {}) => m.a.set(W(1), { ...WELL, kept_words, ...more });
+  says({ lost: 1, held_back: 0, damaged: 0 });
+  for (let i = 0; i < 5; i++) assert.equal(await m.go(), 0, 'nothing to be done');
+  // A save mends them before it is told.
+  says({ lost: 0, held_back: 7, damaged: 0 });
+  assert.equal(await m.go(), 0);
+  says({ lost: 0, held_back: 0, damaged: 0 });
+  assert.equal(await m.go(), 0);
+  says({ lost: 1, held_back: 7, damaged: 0 });
+  for (let i = 0; i < 3; i++) assert.equal(await m.go(), 0, `${i * 5} min`);
+  assert.equal(await m.go(), 1);
+  assert.match(m.sent[0], /- word store of world 00aa1-01-0 on a: word store: its files are damaged \(7 words held back, 1 lost\), for 15 min$/);
+  says({ lost: 1, held_back: 9, damaged: 0 }, { backup: { state: 'behind', stores_behind: 1, behind_s: 1000 } });
+  assert.equal(await m.go(), 2);
+  assert.match(m.sent[1], /- backup of world 00aa1-01-0 on a: backup: its backup is behind/);
+  says({ lost: 1, held_back: 0, damaged: 0 });
+  assert.equal(await m.go(), 3);
+  assert.match(m.sent[2], /^Souls recovered:\n/);
+  assert.match(m.sent[2], /- word store of world 00aa1-01-0 on a /);
+  // Damaged under a running world, which costs it nothing yet.
+  says({ lost: 0, held_back: 0, damaged: 2 });
+  for (let i = 0; i < 4; i++) await m.go();
+  assert.match(m.sent[3], /word store: its files are damaged \(0 words held back, 0 lost\), for 15 min$/);
 });
 
 test('#9769 a bucket setting that is lost is told at once, one that was never there is not', async (t) => {
