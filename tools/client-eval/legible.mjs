@@ -9,7 +9,7 @@
 //   the refusal's next step the answer's own next step (a `fix`, a `try`) is taken, then the act is asked again, and so
 //                           on for up to MAX_STEPS answers: `cured` in so many commands, `not-cured` (the step was done
 //                           and the same refusal came back), `step-refused` (the step itself was refused and named no
-//                           further one), `loop` (a step came round a third time), `found-none` (the step was to find
+//                           further one), `loop` (a step came round over MAX_REPEATS times), `found-none` (the step was to find
 //                           a thing and `find` names none), `unread` (a set-down was sent and the hand could not be read after), `gave-up` (more than MAX_STEPS answers), `already` (refused
 //                           because it is so already: nothing to do), or no step at all: `none`,
 //                           `words` (a next step in words only), `wait`, `another` (only another Soul can), `other`
@@ -36,6 +36,8 @@ import { TEMPLATE, finish, heldIds, judge, run, settle, summary } from './every-
 const ID = /[0-9a-f]{32}-\d+/g;
 /** The most answers whose next step is taken for one act. */
 export const MAX_STEPS = 4;
+/** How many times one step is taken again while each time moves the refusal's words (a count on its way). */
+export const MAX_REPEATS = 12;
 const SETTLE_MS = 2000;
 const scrub = (t) => String(t ?? '').replace(ID, '<id>');
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -157,12 +159,16 @@ export async function follow(seat, a, id, again, code) {
   // refused because it is so already ("it is already not locked; nothing needs doing"): nothing to follow
   if (/nothing needs doing/.test(String(a?.dropped?.[0]?.detail ?? a?.detail ?? ''))) return { end: 'already', commands: 0, steps: [] };
   let cur = a, commands = 0, before = said(a).reason;
-  for (let n = 0; n < MAX_STEPS; n++) {
+  // a step that comes again after the refusal's words moved (a count one nearer: five slices before `finish`) is the
+  // same advice still true: it is taken again, up to MAX_REPEATS times, and does not use up the steps
+  let repeats = 0;
+  for (let n = 0; n < MAX_STEPS + repeats; n++) {
     const s = stepOf(cur, id);
     if (!s) return { end: n ? 'step-refused' : 'none', commands, steps, ...(n ? { last: said(cur) } : {}) };
     if (s.kind !== 'act' && s.kind !== 'find') return { end: n ? `then-${s.kind}` : s.kind, commands, steps: [...steps, scrub(s.key)] };
     seenKeys.set(s.key, (seenKeys.get(s.key) ?? 0) + 1);
-    if (seenKeys.get(s.key) > 2) return { end: 'loop', commands, steps: [...steps, scrub(s.key)] };
+    if (seenKeys.get(s.key) > 1) repeats++;
+    if (repeats > MAX_REPEATS) return { end: 'loop', commands, steps: [...steps.slice(0, 3), `… ${steps.length - 3} more`, scrub(s.key)] };
     const t = await take(seat, s, id);
     // the step is the act itself, once more ("send the same again")
     if (s.cli?.[1] === again[1]) return { end: t.ok ? 'cured' : 'not-cured', commands: commands + 1, steps: [...steps, 'the same again'], ...(t.ok ? {} : { code }) };
@@ -229,6 +235,18 @@ export const PROVOKED = {
     const chairs = ((await a.cli('find', 'chair')).found ?? []).filter((r) => r.id && /chair/.test(r.kind));
     if (chairs.length < 2 || judge(await finish(a, await a.cli('act', `sit:${chairs[0].id}`, '--wait'))).result !== 'done') return null;
     return { id: chairs[1].id, cli: ['act', `sit:${chairs[1].id}`, '--wait'] };
+  },
+  // A hold the client does not end by itself (it rises from a chair before a walk): lying on a rug, and aboard a thing
+  // that moves. The world's words must name the thing and a step that works from there.
+  'walk to a thing while lying on a rug': async (a, b, w) => {
+    const rug = await w.first(a, 'carpet', (r) => /carpet|rug/.test(r.kind)), lamp = await w.first(a, 'lamp', () => true);
+    if (!rug || !lamp || judge(await finish(a, await a.cli('act', `lie_down:${rug.id}`, '--wait'))).result !== 'done') return null;
+    return { id: lamp.id, cli: ['act', `walk:${lamp.id}`, '--wait'] };
+  },
+  'walk to a thing while aboard a boat': async (a, b, w) => {
+    const boat = await w.first(a, 'narrowboat', (r) => /narrowboat/.test(r.kind)), lamp = await w.first(a, 'lamp', () => true);
+    if (!boat || !lamp || judge(await finish(a, await a.cli('act', `ride:${boat.id}`, '--wait'))).result !== 'done') return null;
+    return { id: lamp.id, cli: ['act', `walk:${lamp.id}`, '--wait'] };
   },
   'lie on a chair': async (a, b, w) => { const c = await w.first(a, 'chair', (r) => /chair/.test(r.kind)); return c ? { id: c.id, cli: ['act', `lie:${c.id}`, '--wait'] } : null; },
   'rise while standing': async () => ({ id: null, cli: ['act', 'rise', '--wait'] }),
