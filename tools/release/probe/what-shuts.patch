@@ -1,0 +1,201 @@
+diff --git a/v2/crates/sim/src/ground/headroom.rs b/v2/crates/sim/src/ground/headroom.rs
+index b411dc0d70..5fdc7216a1 100644
+--- a/v2/crates/sim/src/ground/headroom.rs
++++ b/v2/crates/sim/src/ground/headroom.rs
+@@ -321,6 +321,36 @@ impl Headroom {
+         }
+     }
+ 
++    /// Trial only (#8061): what [`Headroom::permits`] refuses the line for, each limit named by its outline's bounds.
++    pub(crate) fn blockers(
++        &self,
++        t: Option<&Terrain>,
++        height: i64,
++        a: [i64; 2],
++        b: [i64; 2],
++    ) -> Vec<String> {
++        let mut out = Vec::new();
++        for (sq, limits) in &self.0 {
++            for (limit, whole) in limits.iter() {
++                if !crosses(&limit.ring, a, b) {
++                    continue;
++                }
++                let one = Headroom(
++                    BTreeMap::from([(*sq, Arc::new(vec![(Arc::clone(limit), *whole)]))]),
++                    BTreeMap::new(),
++                    BTreeMap::new(),
++                );
++                let low = t.map(|t| t.lowest(limit.bounds.map(|x| i64::from(x) * 1000)));
++                out.push(format!(
++                    "{} square {sq:?} bounds {:?} mm, underside {} µm, on terrain {}, cut whole {whole}, lowest ground {low:?}",
++                    if one.permits(t, height, a, b) { "passes" } else { "SHUTS" },
++                    limit.bounds, limit.gap, limit.terrain,
++                ));
++            }
++        }
++        out
++    }
++
+     pub(crate) fn permits(
+         &self,
+         t: Option<&Terrain>,
+diff --git a/v2/crates/sim/src/mover/mod.rs b/v2/crates/sim/src/mover/mod.rs
+index 06cf6138f7..e455805e9f 100644
+--- a/v2/crates/sim/src/mover/mod.rs
++++ b/v2/crates/sim/src/mover/mod.rs
+@@ -445,6 +445,16 @@ impl Surface {
+         self.cut.headroom.lying(bb, off)
+     }
+ 
++    /// Trial only (#8061).
++    pub(crate) fn blockers(&self, height: i64, a: [i64; 2], b: [i64; 2]) -> Vec<String> {
++        let mut v = self
++            .cut
++            .headroom
++            .blockers(self.cut.terrain.as_deref(), height, a, b);
++        v.sort();
++        v
++    }
++
+     pub(crate) fn check_headroom(&self, body: &Body, end: Vec3) -> R<()> {
+         let start = body.pose.position;
+         if !self.cut.headroom.permits(
+diff --git a/v2/crates/sim/src/walk/town_local_tests.rs b/v2/crates/sim/src/walk/town_local_tests.rs
+index 167263728a..e38a81ec67 100644
+--- a/v2/crates/sim/src/walk/town_local_tests.rs
++++ b/v2/crates/sim/src/walk/town_local_tests.rs
+@@ -4317,3 +4317,134 @@ fn headroom_rejects_a_persistent_roof_over_a_runners_live_landing() {
+     run.controller.glide(body_id, glide(goal)).unwrap();
+     t.check_landings(&blocked[0], &run.controller).unwrap();
+ }
++
++/// Trial only (#8061): a 1.9 m body walks from round the campus quad toward the barn's ladder by the walk's own aims
++/// ([`View::corner`]); where an aim is refused, what lies over the straight line, and whether the way there itself
++/// passes under anything too low for it.
++#[test]
++#[ignore = "trial"]
++fn trial_8061_what_shuts_the_line() {
++    use replica::kinds::sizes::Build;
++    let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").unwrap()).unwrap();
++    let ladder = import_eden::load(&text).unwrap().nodes["e_4f1db926"];
++    let mut t = town_of(&text);
++    let (ground, who) = (t.ground, new_id(&t, 8061));
++    let tall = Build {
++        height_mm: 1_900,
++        ..Build::STANDARD
++    };
++    let (floor, foot, _) = t
++        .view()
++        .on_floor(ladder, Vec3::new(0, 0, 650_000))
++        .expect("the ladder's foot on a floor");
++    println!("the foot: {floor:?} {foot:?}");
++    for k in 0..8 {
++        let (dx, dz) = [
++            (3, 0),
++            (2, 2),
++            (0, 3),
++            (-2, 2),
++            (-3, 0),
++            (-2, -2),
++            (0, -3),
++            (2, -2),
++        ][k];
++        let at = Vec3::new((-12 + dx) * M, 0, (-97 + dz) * M);
++        let frame = Frame {
++            node: ground,
++            slot: None,
++        };
++        let placed = t.surfaces[&ground].place_built(who, frame, at, Quat::IDENTITY, tall);
++        let mut body = match placed {
++            Ok(b) => b,
++            Err(e) => {
++                println!("start {k} {at:?}: {} {}", e.name, e.detail);
++                continue;
++            }
++        };
++        let legs = match t.plan(&body, floor, foot) {
++            Ok(l) => l,
++            Err(e) => {
++                println!("start {k} {at:?}: no plan: {} {}", e.name, e.detail);
++                continue;
++            }
++        };
++        println!("start {k} {at:?}: legs {legs:?}");
++        let to = legs[0].to;
++        let (mut said, mut under) = (0, 0);
++        let mut stuck = 0;
++        for tick in 0..6_000 {
++            let p = [body.pose.position.x, body.pose.position.z];
++            let v = t.view();
++            let surface = &v.surfaces()[&ground];
++            let mut low = body;
++            low.height_mm = 1_750;
++            let aim = match v.corner(&body, to) {
++                Ok(a) => a,
++                Err(e) => {
++                    if said < 3 || said % 200 == 0 {
++                        println!(
++                            "  tick {tick} at {p:?}: the aim is refused: {} {}",
++                            e.name, e.detail
++                        );
++                        let whole = |to: [i64; 2]| walk([to[0] - p[0], to[1] - p[1]]);
++                        let end =
++                            Controller::probe(surface, &low, whole([to.x, to.z]), 1_000_000, 0)
++                                .unwrap();
++                        let q = [end.pose.position.x, end.pose.position.z];
++                        println!("    the straight look at {:?} ends at {q:?}", [to.x, to.z]);
++                        for b in surface.blockers(1_900_000, p, q) {
++                            println!("    over that line: {b}");
++                        }
++                    }
++                    said += 1;
++                    // A standard body's aim from the same place: the way itself.
++                    let Ok(a) = v.corner(&low, to) else {
++                        println!("  no aim for a standard body either");
++                        break;
++                    };
++                    if said <= 3 {
++                        println!("    a standard body aims at {a:?} from there");
++                        for b in surface.blockers(1_900_000, p, a) {
++                            println!("    over that aim's line: {b}");
++                        }
++                    }
++                    a
++                }
++            };
++            let (dx, dz) = (aim[0] - p[0], aim[1] - p[1]);
++            let d = (i128::from(dx) * i128::from(dx) + i128::from(dz) * i128::from(dz)).isqrt()
++                as i64;
++            if d == 0 {
++                println!("  tick {tick}: there, {p:?}");
++                break;
++            }
++            let v2 = d.min(70_000);
++            let step = walk([dx * v2 / d * 20, dz * v2 / d * 20]);
++            match Controller::probe(surface, &body, step, 50_000, 0) {
++                Ok(b) => {
++                    let q = [b.pose.position.x, b.pose.position.z];
++                    stuck = if dist2_xz(q, p) < 1_000_000 { stuck + 1 } else { 0 };
++                    body = b;
++                }
++                Err(e) => {
++                    under += 1;
++                    if under <= 3 {
++                        println!("  tick {tick} at {p:?}: the STEP itself is refused: {}", e.name);
++                        for b in surface.blockers(1_900_000, p, aim) {
++                            println!("    over the way: {b}");
++                        }
++                    }
++                    let mut b = Controller::probe(surface, &low, step, 50_000, 0).unwrap();
++                    b.height_mm = 1_900;
++                    body = b;
++                }
++            }
++            if stuck > 40 {
++                println!("  tick {tick}: stuck at {p:?}");
++                break;
++            }
++        }
++        println!("  start {k}: {said} aims refused, {under} steps refused");
++    }
++}

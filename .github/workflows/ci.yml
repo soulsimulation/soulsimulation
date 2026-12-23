@@ -11,46 +11,42 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { release: v0.194, kit: '2.44', again: '2.45', plans: '', old: '' }
-          - { release: v0.194, kit: '2.44', again: '2.45', plans: plans, old: old }
-          - { release: v0.195, kit: '2.45', again: '', plans: plans, old: '' }
-          - { release: v0.197, kit: '2.48', again: '', plans: plans, old: old }
-    name: ladder ${{ matrix.release }} ${{ matrix.plans }} ${{ matrix.old }}
+        leg: [served, reading]
+    name: ladder ${{ matrix.leg }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 60
     env:
       BRAIN_MODE: fake
-      GH_TOKEN: ${{ github.token }}
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: trial, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { path: engine, ref: '${{ matrix.release }}', persist-credentials: false }
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { path: plans, ref: v0.194, sparse-checkout: worlds/patches, persist-credentials: false }
-      # Eden's template as it was on 25 Nov, about when the live world was made
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { path: old, ref: bd40708f3ba88b5ba68f301e06d1a53282f9d968, sparse-checkout: worlds/templates, persist-credentials: false }
+        with: { path: engine, ref: agent/8061-ladder-way, persist-credentials: false }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { package_json_file: engine/package.json }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - run: pnpm install --frozen-lockfile
         working-directory: engine
-      - name: caddy
-        run: bash trial/.github/scripts/install-caddy.sh >> "$GITHUB_PATH"
-      - name: The released programs
+      - name: Eden's facts
+        working-directory: engine
+        run: node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json
+      - name: The pinned Rust
+        working-directory: engine/v2
         run: |
-          for k in ${{ matrix.kit }} ${{ matrix.again }}; do
-            mkdir -p "kits/$k" && gh release download "kit-$k" --repo "$GITHUB_REPOSITORY" --pattern 'souls-kit-*' --dir "kits/$k"
-            (cd "kits/$k" && echo "$(cut -d' ' -f1 "souls-kit-$k.sha256")  souls-kit-$k.tar.gz" | sha256sum -c - && tar -xzf "souls-kit-$k.tar.gz")
-            ls "kits/$k/bin/linux-x64"
-          done
-      - name: The climb
-        timeout-minutes: 65
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component rustfmt --no-self-update
+          git -C .. log -1 --format='engine at %H %s'
+          cargo fmt --check -p worldd && echo 'fmt: clean' || echo 'fmt: DIFFERS'
+      - name: The served test, on main's engine
+        if: matrix.leg == 'served'
+        working-directory: engine/v2
+        run: cargo test --release --locked -p worldd --test eden -- --ignored --exact i8061_a_tall_soul_climbs_the_barns_ladder_from_the_quad --nocapture
+      - name: What shuts the line
+        if: matrix.leg == 'reading'
+        working-directory: engine
         run: |
-          export V2_BIN="$PWD/kits/${{ matrix.kit }}/bin/linux-x64" V2_REPLICA_PKG="$PWD/kits/${{ matrix.kit }}/lib"
-          again=()
-          if [ -n "${{ matrix.again }}" ]; then again=(--again-bin "$PWD/kits/${{ matrix.again }}/bin/linux-x64" --again-pkg "$PWD/kits/${{ matrix.again }}/lib"); fi
-          node trial/tools/release/probe/ladder-way.mjs --checkout engine --dir engine/.local/ladder --arrival place-region-campus-quad ${{ matrix.old && '--template old/worlds/templates/eden-2026.json' }} ${{ matrix.plans && '--plans plans/worlds/patches' }} "${again[@]}"
+          git apply ../trial/tools/release/probe/what-shuts.patch
+          export EDEN_FACTS="$PWD/.local/import-eden/eden-2026.facts.json"
+          cd v2 && cargo test --release --locked -p sim --lib trial_8061 -- --ignored --nocapture
