@@ -1,0 +1,37 @@
+name: trial 9515 rust
+on:
+  push:
+    branches: [agent/9515-rust-trial]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+jobs:
+  rust:
+    strategy:
+      fail-fast: false
+      matrix: { arm: [change] }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Without the change, the capture as it was
+        if: matrix.arm == 'without'
+        run: |
+          python3 - <<'P'
+          p='v2/crates/gatewayd/src/inbox_runtime.rs'; s=open(p).read()
+          a="if ended {\n                        subscription = None;"; assert a in s
+          s=s.replace(a,"if ended {\n                        subscription = None; recipient = None; waiting.clear(); heard_to = None;")
+          open(p,'w').write(s)
+          p='v2/crates/gatewayd/src/views.rs'; s=open(p).read(); a="*since = second;"; assert a in s; s=s.replace(a,"let _ = &since;"); open(p,'w').write(s)
+          P
+      - name: Tests
+        run: |
+          cd v2 && rustup show active-toolchain
+          cargo test --locked -p gatewayd --lib -- inbox views:: 2>&1 | tail -60; a=${PIPESTATUS[0]}
+          [ "${{ matrix.arm }}" = without ] && exit $a
+          cargo test --locked -p gatewayd --test views 2>&1 | tail -30; b=${PIPESTATUS[0]}
+          cargo test --locked -p worldd --lib -- views:: 2>&1 | tail -40; c=${PIPESTATUS[0]}
+          cargo test --locked -p worldd --test subscription --test hearing --test offers_view 2>&1 | tail -30; d=${PIPESTATUS[0]}
+          cargo clippy --locked -p gatewayd -p worldd --all-targets -- -D warnings 2>&1 | tail -40; e=${PIPESTATUS[0]}
+          echo "$a $b $c $d $e"; [ "$a$b$c$d$e" = 00000 ]
