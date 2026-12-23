@@ -10,11 +10,14 @@
 mod common;
 
 use common::yard::{
-    POST_A, Thing, Yard, crossings, edit, house_and_roof, loft, moved, reached, replaced, right,
-    set_solids, stairs, standing, ways, yard,
+    POST_A, Thing, Yard, anew, crossings, edit, house_and_roof, loft, moved, moved_all, reached,
+    rebuilt, replaced, right, seated, set_solids, stairs, standing, ways, yard,
 };
+use replica::effects::Part;
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
+use replica::pose::{Pose, Quat};
+use sim::walk::town::Town;
 use std::collections::BTreeMap;
 
 /// A post's box: beside a flight's line at 388 mm its near face is 338 mm off, 2 mm inside a standard body's 340.
@@ -23,6 +26,18 @@ const POST: &str = "[0, 0, 50, 50, 0, 0, 3500]";
 const FAR: [i64; 3] = [-2000, 0, 9000];
 /// Beside the middle of the loft's `a`.
 const BY_A: [i64; 3] = [-2000, 0, 388];
+
+/// A plank's box, 2 m long, and where it lies along the loft's `a`, clear of it: turned a quarter it lies across.
+const PLANK: &str = "[0, 0, 1000, 50, 0, 0, 3500]";
+const ALONG_A: [i64; 3] = [-2000, 0, 700];
+
+/// `pose` turned by `yaw` degrees.
+fn turned(pose: Pose, yaw: i64) -> Pose {
+    Pose {
+        orientation: Quat::from_yaw_mdeg(yaw * 1000).expect("a turn"),
+        ..pose
+    }
+}
 
 /// A thing with no floor of its own, holding one box.
 fn part(name: &'static str, [x, _, z]: [i64; 3], solid: &'static str) -> Thing {
@@ -291,6 +306,162 @@ fn a_part_spread_round_a_flight_but_by_none_of_it_reads_it_not_again() {
         edit(&mut t, &p)
     });
     assert_eq!(read, [Some(0); 2]);
+}
+
+/// A thing that is only turned where it lies: a plank along the loft's flight, then across it.
+#[test]
+fn a_part_turned_where_it_lies_is_read_afresh() {
+    for things in orders(&[two_ways(), part("plank", ALONG_A, PLANK)]) {
+        let mut y = Yard::of(&things, b"souls/about/8");
+        let (ground, plank) = (y.town.ground, y.nodes["plank"]);
+        for (yaw, a) in [(90, "link-no-room"), (180, "open"), (270, "link-no-room")] {
+            let p = moved(&y.town, plank, turned(standing(ground, ALONG_A), yaw));
+            y.edit(&p, &[("a", a), ("b", "open")], &format!("turned to {yaw}"));
+        }
+    }
+}
+
+/// Things that have nothing to do with each other in one commit: a post set by one loft's flight, one taken away from
+/// another's, a plank turned across a third's, and a thing far from all.
+#[test]
+fn unrelated_parts_in_one_batch_are_each_read_afresh() {
+    let lofts = [("a-0", -20_000), ("a-1", 0), ("a-2", 20_000)].map(|(way, z)| {
+        let mut t = Thing {
+            name: ["loft-0", "loft-1", "loft-2"][(z / 20_000 + 1) as usize],
+            at: [0, z],
+            ..loft()
+        };
+        t.ways[0].name = way;
+        t
+    });
+    let by = |[x, y, z]: [i64; 3], dz: i64| [x, y, z + dz];
+    let mut things = lofts.to_vec();
+    things.push(part("set", FAR, POST));
+    things.push(part("taken", BY_A, POST));
+    things.push(part("plank", by(ALONG_A, 20_000), PLANK));
+    things.push(part("far", [30_000, 0, -30_000], POST));
+    for things in orders(&things) {
+        let mut y = Yard::of(&things, b"souls/about/9");
+        let ground = y.town.ground;
+        let at =
+            |name: &str, at: [i64; 3], yaw: i64| (y.nodes[name], turned(standing(ground, at), yaw));
+        let there = [
+            at("set", by(BY_A, -20_000), 0),
+            at("taken", by(FAR, 3_000), 0),
+            at("plank", by(ALONG_A, 20_000), 90),
+            at("far", [31_000, 0, -30_000], 0),
+        ];
+        let back = [
+            at("far", [30_000, 0, -30_000], 0),
+            at("plank", by(ALONG_A, 20_000), 0),
+            at("taken", BY_A, 0),
+            at("set", FAR, 0),
+        ];
+        let p = moved_all(&y.town, &there);
+        y.edit(
+            &p,
+            &[("a-0", "kept"), ("a-1", "open"), ("a-2", "kept")],
+            "all at once",
+        );
+        let p = moved_all(&y.town, &back);
+        y.edit(
+            &p,
+            &[("a-0", "open"), ("a-1", "kept"), ("a-2", "open")],
+            "and back",
+        );
+    }
+}
+
+/// What rests on something carried (a cup on a saucer in a hand) is in nobody's way, though the hand is beside the
+/// flight: put in, changed there, taken away there. Where its holder is set down it is.
+#[test]
+fn a_part_on_something_carried_is_in_nobodys_way() {
+    let [x, _, z] = FAR;
+    let saucer = Thing {
+        name: "saucer",
+        at: [x, z],
+        slots: vec![[0, 0, 0]],
+        ..Thing::default()
+    };
+    let hand = Thing {
+        name: "hand",
+        at: [BY_A[0], BY_A[2]],
+        ..Thing::default()
+    };
+    let cup = part("cup", [x, 0, z + 3_000], POST);
+    for things in orders(&[two_ways(), cup, saucer, hand]) {
+        let mut y = Yard::of(&things, b"souls/about/10");
+        let ground = y.town.ground;
+        let (cup, saucer, hand) = (y.nodes["cup"], y.nodes["saucer"], y.nodes["hand"]);
+        // A hand gives no point for what it holds; the saucer has one for the cup.
+        let (in_hand, on_saucer) = (seated(hand, 1), seated(saucer, 1));
+        let by = standing(ground, BY_A);
+        let mut go = |p: &dyn Fn(&Town) -> Part, a: &'static str, what: &str| {
+            let p = p(&y.town);
+            edit(&mut y.town, &p);
+            assert_eq!(
+                y.ways(),
+                BTreeMap::from([("a", a), ("b", "open")]),
+                "{what}"
+            );
+            assert_eq!(crossings(&y.town), crossings(&anew(&y.town)), "{what}");
+        };
+        go(
+            &|t| moved(t, saucer, in_hand),
+            "open",
+            "the saucer taken up",
+        );
+        go(&|t| moved(t, cup, on_saucer), "open", "the cup put on it");
+        let thick = [[0, 0, 60, 60, 0, 0, 3500]];
+        go(&|t| set_solids(t, cup, &thick), "open", "which grows there");
+        go(
+            &|t| moved(t, cup, by),
+            "link-no-room",
+            "taken off and set down",
+        );
+        go(&|t| moved(t, cup, on_saucer), "open", "and put on it again");
+        go(
+            &|t| moved(t, saucer, by),
+            "link-no-room",
+            "set down with it",
+        );
+        go(&|t| moved(t, saucer, in_hand), "open", "taken up with it");
+        go(&|t| replaced(t, cup, None), "open", "gone from it");
+    }
+}
+
+/// More decks joined by steps than are read again as one: the whole ground is built for a thing set on one of them and
+/// moved there, and the rebuild says why. For a few it is not.
+#[test]
+fn a_whole_build_for_very_many_joined_decks_says_why() {
+    let deck = |k: i64| Thing {
+        name: format!("deck-{k}").leak(),
+        at: [-15_000 + 3_000 * (k % 10), -10_000 + 3_000 * (k / 10)],
+        floors: vec![(1, 1000, [0, 3000], [0, 3000])],
+        ..Thing::default()
+    };
+    let many = Some("buildings that share steps with more than 64 others");
+    for (decks, why) in [(70, many), (10, None)] {
+        let mut things: Vec<Thing> = (0..decks).map(deck).collect();
+        things.push(part(
+            "box",
+            [30_000, 0, 30_000],
+            "[0, 0, 200, 200, 0, 0, 500]",
+        ));
+        for room in [false, true] {
+            let im = yard(&things);
+            let (mut t, nodes) = common::town_reading(im, b"souls/about/11", room);
+            let of = t.buildings.iter().find(|b| b.thing == nodes["deck-0"]);
+            let floor = *of.expect("read").floors.keys().next().expect("a floor");
+            for at in [[1500, 1000, 1500], [1400, 1000, 1500]] {
+                let p = moved(&t, nodes["box"], standing(floor, at));
+                let r = rebuilt(&t, &p);
+                assert_eq!((r.whole(), r.why), (why.is_some(), why), "{decks} {room}");
+                t.install(r, &p)
+                    .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));
+            }
+        }
+    }
 }
 
 /// The control of [`POST`]: the same post as the loft's own box is refused the same (`tests/last_way.rs`).
