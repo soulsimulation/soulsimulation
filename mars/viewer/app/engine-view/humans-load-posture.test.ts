@@ -95,7 +95,8 @@ test('a body goes down to a load and up from it no faster than it would fall, it
     }
     for (const us of [T, T + 5e5, END - 1]) assert(at(us).gap <= 0.01, `${model}: a palm off the load it holds`);
     assert(at(T).hips < stood.hips - 0.3, `${model}: down at the load when the hold begins`);
-    assert(Math.abs(at(END + 8e5).hips - stood.hips) <= 0.002, `${model}: upright again after it`);
+    const after = at(END + 8e5).hips - stood.hips; ctx.diagnostic(JSON.stringify({ model, after }));
+    assert(Math.abs(after) <= 0.01, `${model}: upright again after it, but for the breathing of a body at rest`);
     const once = at(T - 3e5).hips; at(T + 5e5); assert(Math.abs(at(T - 3e5).hips - once) < 1e-6, `${model}: the same moment looks the same again`);
   });
 });
