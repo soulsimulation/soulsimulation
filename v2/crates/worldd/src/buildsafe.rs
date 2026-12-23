@@ -42,7 +42,7 @@ use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Pose, Support, Vec3};
 use replica::rules::json::Value as Json;
-use replica::tree::Rules;
+use replica::tree::{Rules, Tree};
 use replica::world_model::{Kind, plain};
 use sim::edit::safety::Who;
 use sim::ground::Versions;
@@ -980,6 +980,9 @@ pub struct Taken {
 pub struct Committed {
     pub part: Arc<Part>,
     pub map: Option<Rebuilt>,
+    /// #9369: the map of a load the world already had there: its part is in no log, so no version tells whether the
+    /// town holds it, and it moves the town's version on by nothing.
+    pub late: bool,
 }
 
 /// The authoritative map's immutable preparation input. Basis clones only its existing shared handles.
@@ -1075,6 +1078,43 @@ impl PreparedMaps {
         Self::prepare_rebuilt(copy, part, source, movers, None)
     }
 
+    /// The same preparation on a tree that is not the published copy's (#9369: a copy of the checker's own town's), on a
+    /// thread that is not the checker's: its cuts are not counted with the checker's. `near` gets the bodies the change
+    /// must place again, of which a refusal to place one says no name.
+    pub fn prepare_on(
+        tree: &Tree,
+        header: &replica::effects::Header,
+        part: Arc<Part>,
+        source: &MapBasis,
+        movers: &[sim::controller::BuildBasis],
+        near: &mut Vec<Id>,
+    ) -> Result<Self, replica::edit::Refused> {
+        let rebuilt = Self::cut_on((tree, header), &part, source)?;
+        let affected = movers.iter().filter(|b| rebuilt.affects(b, source.ground));
+        near.extend(affected.map(|b| b.moved.id));
+        Self::rebound(rebuilt, part, source, movers)
+    }
+
+    fn cut_on(
+        (tree, header): (&Tree, &replica::effects::Header),
+        part: &Part,
+        source: &MapBasis,
+    ) -> Result<Rebuilt, replica::edit::Refused> {
+        sim::edit::safety::cut(
+            &mut tree.frozen(),
+            header,
+            source.ground,
+            &source.stamp,
+            &source.basis,
+            part,
+        )
+        .map_err(|detail| replica::edit::Refused {
+            op: None,
+            name: "edit.map-unchecked",
+            detail,
+        })
+    }
+
     /// The ground for `part`: `kept` when the plan's guard already built it (#3743), else built here; then the rebinds.
     fn prepare_rebuilt(
         copy: &Replica,
@@ -1085,21 +1125,18 @@ impl PreparedMaps {
     ) -> Result<Self, replica::edit::Refused> {
         let rebuilt = match kept {
             Some(r) => r,
-            None => sim::edit::safety::cut(
-                &mut copy.tree().frozen(),
-                copy.header(),
-                source.ground,
-                &source.stamp,
-                &source.basis,
-                &part,
-            )
-            .map_err(|detail| replica::edit::Refused {
-                op: None,
-                name: "edit.map-unchecked",
-                detail,
-            })?,
+            None => Self::cut_on((copy.tree(), copy.header()), &part, source)?,
         };
         crate::measures::EDIT_CHECKS.cuts(sim::edit::safety::cuts());
+        Self::rebound(rebuilt, part, source, movers)
+    }
+
+    fn rebound(
+        rebuilt: Rebuilt,
+        part: Arc<Part>,
+        source: &MapBasis,
+        movers: &[sim::controller::BuildBasis],
+    ) -> Result<Self, replica::edit::Refused> {
         let (surfaces, rebinds) = rebuilt
             .prepare_rebind_surfaces(movers, source.ground)
             .map_err(|r| replica::edit::Refused {
@@ -1177,6 +1214,13 @@ impl Moving {
         self.4.wanted.load(Ordering::Acquire)
     }
 
+    /// Edit checker: its town was built whole from the published copy, so it no longer says what the walkers' map
+    /// lacks (#9369): the clock's next build seeds it from the walkers' town again.
+    pub fn seed_again(&self) {
+        self.3.store(false, Ordering::Release);
+        self.want();
+    }
+
     /// Clock thread: the edit checker will want a snapshot (a check job is sent): the next offer builds one.
     pub fn want(&self) {
         self.4.wanted.store(true, Ordering::Release);
@@ -1185,7 +1229,10 @@ impl Moving {
     fn build(&self, bodies: &Bodies, version: u64, tick: u64) {
         if !self.3.swap(true, Ordering::AcqRel) {
             let town = bodies.town.duplicate();
-            self.1.lock().unwrap_or_else(|e| e.into_inner()).seed = Some((version, town));
+            let mut taken = self.1.lock().unwrap_or_else(|e| e.into_inner());
+            // The town handed over has every map caught up so far.
+            taken.parts.retain(|c| !c.late);
+            taken.seed = Some((version, town));
         }
         let map = Arc::new(MapBasis {
             version,
@@ -1288,8 +1335,25 @@ impl Moving {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .parts
-            .push(Committed { part, map });
+            .push(Committed {
+                part,
+                map,
+                late: false,
+            });
         self.2.fetch_max(version, Ordering::Release);
+    }
+
+    /// Clock thread: the walkers' map caught up with a load let go without one (#9369), as `part` puts it there.
+    pub fn caught_up(&self, part: Arc<Part>, map: Option<Rebuilt>) {
+        self.1
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .parts
+            .push(Committed {
+                part,
+                map,
+                late: true,
+            });
     }
 
     /// The version after the last edit committed: a copy at least as new holds every edit.
@@ -1415,6 +1479,7 @@ impl TownCopy {
                 .filter(|&s| town.surfaces_for(s).is_some())
                 .collect();
             self.built = Some((version, Some(town.ground), Some(town)));
+            self.pending.retain(|c| !c.late);
         }
         self.pending.extend(taken.parts);
     }
@@ -1429,15 +1494,16 @@ impl TownCopy {
         let committed = std::mem::take(&mut self.pending);
         let mut whole = !matches!(&self.built, Some((_, g, _)) if *g == ground);
         if let Some((at, _, Some(town))) = &mut self.built {
-            for Committed { part: p, map } in committed {
-                if after(&p) <= *at {
+            for Committed { part: p, map, late } in committed {
+                if after(&p) <= *at && !late {
                     continue;
                 }
+                let held = if late { *at } else { after(&p) };
                 // The ground prepared for the edit, as the walkers' town installs it (#3743).
                 if let Some(r) = map
                     && town.install(r, &p).is_ok()
                 {
-                    *at = after(&p);
+                    *at = held;
                     continue;
                 }
                 // The town's tree has the edits, not what else the world wrote between them: the edit's entries are
@@ -1459,7 +1525,7 @@ impl TownCopy {
                     whole = true;
                     break;
                 }
-                *at = after(&p);
+                *at = held;
             }
         }
         if whole {

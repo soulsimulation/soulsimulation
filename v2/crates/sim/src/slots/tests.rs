@@ -646,6 +646,99 @@ fn a_seat_takes_one_body_whatever_the_order() {
     }
 }
 
+/// #8122: each answer to a rise from no place, and to a sit where there is none, says what is wrong and what to do next,
+/// and what it says is then done.
+#[test]
+fn i8122_a_rise_from_no_place_and_a_sit_on_none_say_what_to_do_and_it_works() {
+    let (sit, rise) = (mv("souls:sit"), mv("souls:rise"));
+    let up = |w: &mut World, now: i64| {
+        let (geo, b) = (w.geo(), w.bodies[0]);
+        w.slots.rise(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &geo,
+            b,
+            &rise,
+            now,
+        )
+    };
+    let take = |w: &mut World, thing: Id, slot: Option<u64>| {
+        let request = Request {
+            body: w.bodies[0],
+            thing,
+            slot,
+            mv: &sit,
+            stance: Stance::Sit,
+        };
+        let geo = w.geo();
+        w.slots
+            .commit(
+                &mut w.c,
+                &mut w.due,
+                &mut w.mint,
+                &mut w.moves,
+                &geo,
+                &w.floors,
+                &[request],
+                0,
+            )
+            .remove(0)
+            .1
+    };
+    let mut w = world(chair());
+    let (me, other, chair) = (show(w.bodies[0]), w.bodies[1], w.chair);
+    let told = |r: Result<u64, replica::effects::Refusal>, name: &str, says: &str| {
+        let r = r.expect_err("refused");
+        println!("#8122 {r}");
+        assert_eq!((r.name, r.detail.as_str()), (name, says));
+        assert!(!r.detail.contains(&me), "never the asker's own name: {r}");
+    };
+
+    // In no place: take one first.
+    told(
+        up(&mut w, 0),
+        "not-seated",
+        "you are in no place to get up from; next: walk as you are, or sit or lie down somewhere first",
+    );
+    // On another body: choose a thing that has a place.
+    told(
+        take(&mut w, other, None),
+        "place-unknown",
+        &format!(
+            "{} has no place for a body to sit, lie or stand in; next: choose a thing that has one, then ask again",
+            show(other)
+        ),
+    );
+    // In a slot the thing has not: name none.
+    told(
+        take(&mut w, chair, Some(9)),
+        "place-unknown",
+        &format!(
+            "{0} has no place for a body in its slot 9; next: ask for {0} and name no slot, and you are given a free one",
+            show(chair)
+        ),
+    );
+    take(&mut w, chair, None).expect("a thing that has a place, no slot named");
+    // Still on its way down: wait, then rise.
+    told(
+        up(&mut w, 1),
+        "not-seated",
+        "you are still on your way into your place; next: wait until you are in it, then rise",
+    );
+    w.run(i64::MAX);
+    up(&mut w, 2_000_000).expect("in its place, it rises");
+    // Getting up already: wait until it stands.
+    told(
+        up(&mut w, 2_000_001),
+        "not-seated",
+        "you are getting up already; next: wait until you stand, then walk where you like",
+    );
+    w.run(i64::MAX);
+    assert_eq!(w.slots.holder(chair), None, "it stands");
+}
+
 #[test]
 fn a_sit_cancelled_before_contact_frees_the_seat() {
     let sit = mv("souls:sit");
