@@ -34,7 +34,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod named;
 
-use replica::effects::{Actor, Body, Change, Part, TransferRec, read_id};
+use replica::effects::{Actor, Body, Change, Part, Refusal, TransferRec, read_id};
 use replica::encode::{Value, decode, encode};
 use replica::ids::{Hash, Id, Purpose};
 use replica::rules::json::Value as Json;
@@ -673,7 +673,7 @@ pub(crate) struct Withhold {
     containers: Option<(u64, Vec<Id>, Vec<Id>)>,
     /// The nodes whose fields name another, read from the tree when first asked for and followed from then (#9226).
     named: Option<named::Named>,
-    /// Each Soul's redaction at a version.
+    /// Each Soul's redaction at a version, until its Soul has gone ([`Withhold::let_go`]).
     redactions: BTreeMap<Option<Id>, (u64, Redaction)>,
     /// Rewritten records by their hash, as made for any asker (a record with less in it shows no one more), and the
     /// order they were made in.
@@ -879,41 +879,64 @@ impl Withhold {
         (out, keepers)
     }
 
-    /// Makes `asker`'s redaction of `tree` at `version` once a version, reading records from `records`.
+    /// Makes `asker`'s redaction of `tree` at `version` when it has none, and once a version when `fresh`, reading
+    /// records from `records`. Refused when a record it needs does not read: nothing is kept of it then.
     pub(crate) fn prepare(
         &mut self,
         tree: &Tree,
         version: u64,
         asker: Option<Actor>,
+        fresh: bool,
         records: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>,
-    ) {
-        if self.closed.is_empty() && self.closed.keeps_none() {
-            return;
-        }
+    ) -> Result<(), Refusal> {
         let Some(reader) = self.reader(asker) else {
-            return;
+            return Ok(());
         };
-        if self
-            .redactions
-            .get(&reader)
-            .is_none_or(|(v, _)| *v != version)
-        {
-            let r = self.redact(tree, version, asker, records);
+        let held = self.redactions.get(&reader).map(|(v, _)| *v);
+        if held.is_none_or(|v| fresh && v != version) {
+            let r = self.redact(tree, version, asker, records)?;
             if let Some((_, old)) = self.redactions.insert(reader, (version, r)) {
                 self.keep_past(old.records);
             }
         }
+        Ok(())
     }
 
-    /// `asker`'s redaction as last made ([`Withhold::prepare`]).
-    pub(crate) fn redaction(&self, asker: Option<Actor>) -> Option<&Redaction> {
-        self.redactions.get(&self.reader(asker)?).map(|(_, r)| r)
+    /// `asker`'s redaction as last made ([`Withhold::prepare`]), none for one who has none to be made. Refused, never
+    /// none, for one whose redaction is not held.
+    pub(crate) fn redaction(&self, asker: Option<Actor>) -> Result<Option<&Redaction>, Refusal> {
+        let Some(reader) = self.reader(asker) else {
+            return Ok(None);
+        };
+        match self.redactions.get(&reader) {
+            Some((_, r)) => Ok(Some(r)),
+            None => Err(unread()),
+        }
+    }
+
+    /// Whether `asker`'s next answer waits for its redaction to be made.
+    pub(crate) fn lacks(&self, asker: Option<Actor>) -> bool {
+        self.redaction(asker).is_err()
+    }
+
+    /// Lets go of `soul`'s redaction, made again at its next ask of any kind.
+    pub(crate) fn let_go(&mut self, soul: Id) {
+        self.redactions.remove(&Some(soul));
+    }
+
+    /// How many askers' redactions are held.
+    pub(crate) fn held(&self) -> usize {
+        self.redactions.len()
     }
 
     /// Whose redaction `asker` reads: a Soul's own, and nobody's (an asker with no name) the one made for nobody, in
     /// a world that keeps a field to some: its record of a thing is the thing's without the field, never no record.
-    /// None for the creator and the world, who are told all, and for nobody in a world that keeps no field.
+    /// None for the creator and the world, who are told all, for nobody in a world that keeps no field, and for all in
+    /// a world that keeps nothing from anyone.
     fn reader(&self, asker: Option<Actor>) -> Option<Option<Id>> {
+        if self.closed.is_empty() && self.closed.keeps_none() {
+            return None;
+        }
         match asker {
             Some(Actor::Soul(soul)) => Some(Some(soul)),
             None if !self.closed.keeps_none() => Some(None),
@@ -927,8 +950,15 @@ impl Withhold {
         version: u64,
         asker: Option<Actor>,
         records: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>,
-    ) -> Redaction {
+    ) -> Result<Redaction, Refusal> {
         let mut out = Redaction::default();
+        // Every record read here is one the tree names, so one that is not held is a fault: no redaction is made then.
+        let mut missed = false;
+        let records: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>> = &mut |h| {
+            let r = records(h);
+            missed |= r.is_none();
+            r
+        };
         // The hashes to leave out, and the nodes whose records change: each container, or thing in one, holding some,
         // and its ancestors that share its audience (whose hashes cover it), by depth.
         let mut gone: BTreeSet<Vec<u8>> = BTreeSet::new();
@@ -1008,12 +1038,12 @@ impl Withhold {
                 .and_then(|h| tree.node(h))
                 .and_then(|n| n.sealed())
             else {
-                continue;
+                return Err(unread());
             };
             let old = old.to_bytes();
             let Some(Ok(Value::Map(mut m))) = records(&old).map(|b| decode(&b).map(|d| d.value))
             else {
-                continue;
+                return Err(unread());
             };
             if let Some(Value::Array(kids)) = m.get(&10) {
                 let kids = rewritten(kids, &gone, &new_of, records, &mut out);
@@ -1029,7 +1059,7 @@ impl Withhold {
                 without_kept(&mut m, kept, &mut out);
             }
             let Some((h, bytes)) = hashed(m) else {
-                continue;
+                return Err(unread());
             };
             let hb = h.to_bytes();
             out.records.insert(hb.clone(), bytes);
@@ -1037,7 +1067,10 @@ impl Withhold {
             out.replaced.insert(old);
             out.hashes.insert(id, h);
         }
-        out
+        if missed {
+            return Err(unread());
+        }
+        Ok(out)
     }
 
     /// Keeps a past redaction's records, at most [`MADE_MOST`], oldest let go first.
@@ -1061,6 +1094,8 @@ impl Withhold {
     pub(crate) fn made(&self, tree: &Tree, asker: Option<Actor>, hash: &[u8]) -> Option<Vec<u8>> {
         let past = self
             .redaction(asker)
+            .ok()
+            .flatten()
             .and_then(|r| r.records.get(hash))
             .or_else(|| self.made.get(hash))?;
         if self.withholds_record(tree, asker, past) {
@@ -1076,6 +1111,14 @@ impl Withhold {
             .map(|i| (format!("filler {i}").into_bytes(), vec![0u8]))
             .collect();
         self.keep_past(filler);
+    }
+}
+
+/// The refusal of an answer whose asker's redaction is not made: nothing is told, and the asker asks again.
+fn unread() -> Refusal {
+    Refusal {
+        name: "sync-not-sealed",
+        detail: "the asker's copy is not made".into(),
     }
 }
 

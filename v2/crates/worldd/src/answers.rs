@@ -519,6 +519,13 @@ impl Door {
     }
 }
 
+/// Tells the sync thread the gateway's word of whose clients are here, for what it holds for each Soul.
+fn present(syncs: &Sender<ToSync>, word: Option<&Input>) {
+    if let Some(word) = word {
+        let _ = syncs.send(ToSync::Presence(word.clone()));
+    }
+}
+
 /// The most the auditor's slice takes of a tick (K21, #3422): it stops there and carries on next tick.
 pub const AUDIT_TIME: Duration = Duration::from_millis(2);
 /// The fault lines the auditor's printer queues (#3422): a line the queue has no room for is dropped and counted.
@@ -14180,9 +14187,15 @@ pub fn start<S: Storage + 'static>(
                         }
                     }
                     Event::Presence(conn, rows, whole) => {
-                        c.presence.extend(c.away.told(conn, rows, whole));
+                        let word = c.away.told(conn, rows, whole);
+                        present(&clock_syncs, word.as_ref());
+                        c.presence.extend(word);
                     }
-                    Event::PresenceEnded(conn) => c.presence.extend(c.away.ended(conn)),
+                    Event::PresenceEnded(conn) => {
+                        let word = c.away.ended(conn);
+                        present(&clock_syncs, word.as_ref());
+                        c.presence.extend(word);
+                    }
                     Event::InputAt { tick, input } => {
                         c.scheduled_inputs.entry(tick).or_default().push(input)
                     }
