@@ -73,6 +73,17 @@ impl Sizes {
         }
     }
 
+    /// The sizes of one placed at `ppm` parts per million of its own size: itself and the room of its places.
+    pub fn scaled(mut self, ppm: u64) -> Sizes {
+        let of =
+            |v: i64| i64::try_from(i128::from(v) * i128::from(ppm) / 1_000_000).unwrap_or(i64::MAX);
+        self.thing = self.thing.map(|s| s.map(of));
+        for room in self.places.values_mut() {
+            *room = room.map(of);
+        }
+        self
+    }
+
     /// Whether a thing of `size` stands in `room` upright: no higher, and its floor within the room's as it is or turned
     /// a quarter. Laid on its side it is not asked.
     pub fn stands(size: [i64; 3], room: [i64; 3]) -> bool {
@@ -1362,6 +1373,10 @@ mod admission_tests {
             s.places,
             BTreeMap::from([(2, [400, 300, 200]), (4, [50, 60, 70])])
         );
+        // One placed at half its size has half the room.
+        let half = s.clone().scaled(500_000);
+        assert_eq!(half.thing, Some([450, 400, 250]));
+        assert_eq!(half.places[&2], [200, 150, 100]);
         let ask = |size, slot| Rules::room_in(&s, size, slot).map_err(|r| r.name);
         let no = Err("child-not-admitted");
         for (size, want) in [
