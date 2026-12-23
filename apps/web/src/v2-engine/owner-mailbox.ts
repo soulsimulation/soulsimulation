@@ -74,27 +74,33 @@ export function linkOf(agent: boolean | null, listening = false): AgentInbox['li
 /** How long the directory keeps a message open for its agent (directoryd's mailbox `OPEN_MOST_S`): then it expires. */
 export const KEPT_MS = 15 * 60_000;
 
+/** One message as the old box shows its newest (`AgentInbox.latest`). */
+function shownOf(m: BoxMessage, sentAt: ReadonlyMap<BoxMessage, number>): NonNullable<AgentInbox['latest']> {
+  const closed = m.state === 'done' || m.state === 'failed';
+  return {
+    id: m.id ?? '', text: m.words, state: m.state === 'sending' || m.state === 'waiting' ? 'sent' : OPEN.has(m.state) ? 'delivered' : 'acknowledged',
+    ...(sentAt.has(m) ? { sentAt: sentAt.get(m)! } : {}), ...(m.readAt !== undefined ? { readAt: m.readAt } : {}), ...(m.missed ? { missed: true } : {}),
+    reply: m.reply ?? null,
+    result: m.state === 'done' ? m.outcome ?? 'done' : m.state === 'failed' ? m.outcome ?? 'failed' : null,
+    ...(closed ? { outcome: m.state as 'done' | 'failed' } : {}),
+    progress: m.notes?.at(-1) ?? null,
+  };
+}
+
 /** The old box's inbox for the v2 box's messages: the newest one (refusals are thrown at send, not kept). `agent` is
- *  whether the Soul's agent is connected (null: not told yet), which the card's status line shows. */
-export function inboxOf(messages: readonly BoxMessage[], sentAt: ReadonlyMap<BoxMessage, number>, agent: boolean | null, listening = false): AgentInbox {
+ *  whether the Soul's agent is connected (null: not told yet), which the card's status line shows. #9886: one the
+ *  directory let lapse (`KEPT_MS`) waits no more. */
+export function inboxOf(messages: readonly BoxMessage[], sentAt: ReadonlyMap<BoxMessage, number>, agent: boolean | null, listening = false, now = Date.now()): AgentInbox {
   const connected = agent === true, link = linkOf(agent, listening), linked = { ...(link ? { link } : {}), waitsMs: KEPT_MS };
   const shown = messages.filter((m) => m.state !== 'refused');
   const m = shown.at(-1);
   if (!m) return { connected, lastSeenAt: null, latest: null, queued: 0, ...linked };
-  const closed = m.state === 'done' || m.state === 'failed';
-  const state = m.state === 'sending' || m.state === 'waiting' ? 'sent' : OPEN.has(m.state) ? 'delivered' : 'acknowledged';
   const doing = m.state === 'thinking' ? m.missed ? undefined : { phase: 'thinking' }
     : m.state === 'doing' && m.act ? { phase: PHASES.has(m.act.phase) ? m.act.phase : m.act.outcome ? 'done' : 'running', text: m.act.verb } : undefined;
   return {
     connected, lastSeenAt: null,
-    latest: {
-      id: m.id ?? '', text: m.words, state, ...(sentAt.has(m) ? { sentAt: sentAt.get(m)! } : {}), ...(m.readAt !== undefined ? { readAt: m.readAt } : {}), ...(m.missed ? { missed: true } : {}),
-      reply: m.reply ?? null,
-      result: m.state === 'done' ? m.outcome ?? 'done' : m.state === 'failed' ? m.outcome ?? 'failed' : null,
-      ...(closed ? { outcome: m.state as 'done' | 'failed' } : {}),
-      progress: m.notes?.at(-1) ?? null,
-    },
-    queued: shown.filter((x) => WAITING.has(x.state) && !x.missed).length,
+    latest: shownOf(m, sentAt),
+    queued: shown.filter((x) => WAITING.has(x.state) && !x.missed && (sentAt.get(x) ?? now) + KEPT_MS > now).length,
     ...(doing ? { doing } : {}),
     ...linked,
   };
@@ -194,8 +200,8 @@ type Sock = { onText: ((t: string) => void) | null; onOpen?: ((open: boolean) =>
 /** #1330: how long the box's socket stays down (the gateway or its world gone, or the page's network) before the card
  *  says the world is unavailable: longer than one reconnect (1 s), so a socket that comes straight back says nothing. */
 export const OUTAGE_MS = 3000;
-/** #9885: what a send says when the connection broke before the mailbox answered it. */
-export const BROKE_SEND = 'The connection broke while this was being sent, so it may have arrived. Check before you send it again.';
+/** #9885: what a send says when no answer came to it, whether the connection broke or not. */
+export const BROKE_SEND = 'No answer came to this, so it may have arrived. Check before you send it again.';
 /** #1330: what a send says while the box's socket is down; the words stay in the box. */
 export const UNAVAILABLE_SEND = 'The world is unavailable right now. Your message is still here: send it when the world is back.';
 /** 29 Nov: how long the gateway must have said the agent's client is gone before the card says Disconnected. A client
@@ -279,6 +285,11 @@ export class V2OwnerMailbox {
     return inboxOf(this.box!.messages, this.sentAt, this.agent(), this.listens());
   }
 
+  /** #9886: every message sent from this page, newest first, as `latest` gives the newest. */
+  sent(): NonNullable<AgentInbox['latest']>[] {
+    return (this.box?.messages ?? []).filter((m) => m.state !== 'refused').map((m) => shownOf(m, this.sentAt)).reverse();
+  }
+
   /** Puts `text` for the Soul's agent; resolves once the mailbox took it, throws if it was refused. */
   async send(text: string, waitMs = 5000): Promise<AgentInbox> {
     await this.ready;
@@ -299,7 +310,7 @@ export class V2OwnerMailbox {
     if (m.state === 'sending') {
       // failed, as the old box shows a failed send: an error and no receipt; a late answer then binds to nothing
       m.state = 'refused'; m.outcome = 'no-answer';
-      throw new Error(m.missed ? BROKE_SEND : 'The mailbox did not answer. Try again.');
+      throw new Error(BROKE_SEND);
     }
     return inboxOf(box.messages, this.sentAt, this.agent(), this.listens());
   }

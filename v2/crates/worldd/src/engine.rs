@@ -10141,6 +10141,14 @@ impl Engine {
                 .retain(|a, _| asm.is_some_and(|s| s.busy(*a)));
             self.fed_outs.retain(|a| asm.is_some_and(|s| s.busy(*a)));
         }
+        // A part lowered after its slide is raised again before it slides back, its walkers standing by it until then.
+        if let Some(asm) = self.asm.as_mut() {
+            for (activity, ground, walks) in asm.slides_back(now) {
+                let span = asm.slide_back(activity, now).unwrap_or(0);
+                self.walk_back
+                    .extend(walks.iter().map(|w| (activity, ground, w.back(span))));
+            }
+        }
         // #5067: those who walked beside a part whose seating was refused walk back beside it, from where each is, while
         // the part is on its way back.
         for (activity, ground, w) in std::mem::take(&mut self.walk_back) {
@@ -10332,8 +10340,10 @@ impl Engine {
                         .slide_back(activity, now)
                         .unwrap_or(until.map_or(0, |u| u - now));
                     let ground = walked_on;
-                    self.walk_back
-                        .extend(walks.iter().map(|w| (activity, ground, w.back(span))));
+                    if !asm.raised_first(activity) {
+                        self.walk_back
+                            .extend(walks.iter().map(|w| (activity, ground, w.back(span))));
+                    }
                     let word = (now, Actor::Soul(by.1), Cause::Intent(by.0));
                     if let Err(r) = regrip(
                         &mut self.activities,
