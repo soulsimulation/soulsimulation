@@ -4173,6 +4173,8 @@ mod carry_round;
 mod defined_assembly;
 #[path = "edit_served/edge_walk.rs"]
 mod edge_walk;
+#[path = "edit_served/field_audience.rs"]
+mod field_audience;
 #[path = "edit_served/edit_order.rs"]
 mod edit_order;
 #[path = "edit_served/live_cut_off.rs"]

@@ -127,6 +127,117 @@ impl Facts for Seen<'_> {
 #[derive(Clone, Debug, Default)]
 pub struct Closed {
     kinds: BTreeMap<String, Rule>,
+    /// The fields a kind keeps to some, by plain kind and field number, each with who is told it: a `state` field
+    /// whose `audience` is not everyone's, and each field the `closed` section names, by that section's audience.
+    kept: Kept,
+}
+
+/// Who a field's `audience` keeps it to; none when it is everyone's. Closed, never open, on a doubt: a rule this
+/// build does not know, one with no link, or none at all keeps the field to the world's creator.
+fn kept_to(kind: &str, audience: Option<&Json>) -> Option<Rule> {
+    let Some(a) = audience else {
+        // A field with no audience written is nobody's by the form rules too (`rules::sees_audience`).
+        return Some(Rule::Creator);
+    };
+    Some(match a.get("rule").and_then(Json::str) {
+        Some("everyone") => return None,
+        Some("owner") => Rule::Owner,
+        Some("linked") => match a.get("link").and_then(Json::str) {
+            Some(l) => Rule::Linked(format!("{}:{l}", kind.split(':').next().unwrap_or(kind))),
+            None => Rule::Creator,
+        },
+        _ => Rule::Creator,
+    })
+}
+
+/// A table of kept fields, by plain kind and field number.
+type Kept = BTreeMap<String, BTreeMap<u64, Rule>>;
+
+/// Adds to `kept` the kept fields of a kind a creator defined in the world (`replica::kinds::defined`), from the
+/// fields of its definition's node, of kind `kind`: nothing for any other node, or a record that does not read (no
+/// thing can be of it). Its revisions share a plain name: a field that two of them keep to different readers is kept
+/// to the creator, and one that any of them keeps stays kept.
+fn learn(kept: &mut Kept, kind: &str, fields: &BTreeMap<u64, Value>) {
+    use replica::kinds::defined;
+    if !defined::is_definition(kind) {
+        return;
+    }
+    let Some(Value::Bytes(bytes)) = fields.get(&defined::ENTRY) else {
+        return;
+    };
+    if bytes.is_empty() {
+        return;
+    }
+    let d = match defined::named(fields) {
+        Some(full) => defined::stored(full, bytes),
+        None => defined::read(bytes, &|_| false)
+            .ok()
+            .map(std::sync::Arc::new),
+    };
+    let Some(d) = d else { return };
+    let name = plain(&d.full);
+    let new = kept_fields(name, &d.entry);
+    if new.is_empty() {
+        return;
+    }
+    let held = kept.entry(name.to_owned()).or_default();
+    for (n, rule) in new {
+        if held.get(&n).is_some_and(|r| *r != rule) {
+            held.insert(n, Rule::Creator);
+        } else {
+            held.entry(n).or_insert(rule);
+        }
+    }
+}
+
+/// [`learn`] for each definition `part` makes.
+fn learn_part(kept: &mut Kept, part: &Part) {
+    for e in &part.effects {
+        learn_entry(kept, e);
+    }
+}
+
+fn learn_entry(kept: &mut Kept, e: &replica::effects::Effect) {
+    let Body::Changes(cs) = &e.body else { return };
+    for c in cs {
+        if let Change::Create { kind, fields, .. } = &c.change {
+            learn(kept, kind.as_str(), fields);
+        }
+    }
+}
+
+/// [`learn`] for each definition `tree` holds.
+fn learn_tree(kept: &mut Kept, tree: &Tree) {
+    for &h in tree.children(tree.root()).unwrap_or_default() {
+        if let Some(n) = tree.node(h) {
+            learn(kept, n.kind().as_str(), n.fields());
+        }
+    }
+}
+
+/// The kept fields of one kind's `entry` ([`Closed::of`]), as `replica::rules` reads a field's audience: the `closed`
+/// section's for a field it names, else the field's own.
+fn kept_fields(kind: &str, entry: &Json) -> BTreeMap<u64, Rule> {
+    let closed = entry.get("closed");
+    let named = |field: &str| {
+        let fields = closed.and_then(|c| c.get("fields")).and_then(Json::arr);
+        fields.is_some_and(|f| f.iter().any(|v| v.str() == Some(field)))
+    };
+    let mut out = BTreeMap::new();
+    for (name, def) in entry.get("state").and_then(Json::obj).unwrap_or(&[]) {
+        let Some(Json::Int(n)) = def.get("n") else {
+            continue;
+        };
+        let Ok(n) = u64::try_from(*n) else { continue };
+        let audience = match named(name) {
+            true => closed.and_then(|c| c.get("audience")),
+            false => def.get("audience"),
+        };
+        if let Some(rule) = kept_to(kind, audience) {
+            out.insert(n, rule);
+        }
+    }
+    out
 }
 
 impl Closed {
@@ -134,7 +245,12 @@ impl Closed {
     /// closed list, adds nothing.
     pub fn of(entries: &[(String, Json)]) -> Closed {
         let mut kinds = BTreeMap::new();
+        let mut kept = BTreeMap::new();
         for (kind, entry) in entries {
+            let fields = kept_fields(kind, entry);
+            if !fields.is_empty() {
+                kept.insert(plain(kind).to_owned(), fields);
+            }
             let Some(a) = entry.get("closed").and_then(|c| c.get("audience")) else {
                 continue;
             };
@@ -153,11 +269,43 @@ impl Closed {
             };
             kinds.insert(kind.clone(), rule);
         }
-        Closed { kinds }
+        Closed { kinds, kept }
     }
 
+    /// Whether no kind is a closed container. A world with none may still keep fields ([`Closed::keeps_none`]).
     pub fn is_empty(&self) -> bool {
         self.kinds.is_empty()
+    }
+
+    /// Whether no kind keeps a field to some.
+    pub fn keeps_none(&self) -> bool {
+        self.kept.is_empty()
+    }
+
+    /// The kept fields of a node of kind `kind` (plain or pinned), each with who is told it.
+    fn kept_of(&self, kind: &str) -> Option<&BTreeMap<u64, Rule>> {
+        self.kept.get(plain(kind))
+    }
+
+    /// The fields of node `id` that `asker` is not told, of those its kind keeps to some: all of them for nobody, none
+    /// for the world's creator, and for a Soul each whose rule's audience at the node itself leaves it out now.
+    pub(crate) fn kept_from(&self, tree: &Tree, asker: Option<Actor>, id: Id) -> Vec<u64> {
+        if self.kept.is_empty() {
+            return Vec::new();
+        }
+        let Some(n) = tree.handle(id).and_then(|h| tree.node(h)) else {
+            return Vec::new();
+        };
+        let Some(kept) = self.kept_of(n.kind().as_str()) else {
+            return Vec::new();
+        };
+        let told = |rule: &Rule| match asker {
+            Some(Actor::Creator(_) | Actor::World) => true,
+            Some(Actor::Soul(s)) => in_audience(&Seen(self, tree), id, rule, s),
+            None => false,
+        };
+        let kept = kept.iter().filter(|(_, rule)| !told(rule));
+        kept.map(|(n, _)| *n).collect()
     }
 
     /// The closed kinds by plain name, for the public event index (`replica::history::events`, #8801).
@@ -410,8 +558,8 @@ pub(crate) struct Withhold {
     closed: Closed,
     /// A thing directly in a closed container, and the Soul whose entry put it there.
     put_by: BTreeMap<Id, Id>,
-    /// The closed containers of the tree at a version.
-    containers: Option<(u64, Vec<Id>)>,
+    /// The closed containers of the tree at a version, and the nodes of a kind that keeps a field to some.
+    containers: Option<(u64, Vec<Id>, Vec<Id>)>,
     /// The nodes whose fields name another, read from the tree when first asked for and followed from then (#9226).
     named: Option<named::Named>,
     /// Each Soul's redaction at a version.
@@ -430,8 +578,14 @@ impl Withhold {
         }
     }
 
+    /// The kinds a creator defined in `tree`, the world as the sync copy starts with it: their kept fields.
+    pub(crate) fn seed(&mut self, tree: &Tree) {
+        learn_tree(&mut self.closed.kept, tree);
+    }
+
     /// After `part` applied to `tree`: each node a Soul's entry moved into a closed container is that Soul's.
     pub(crate) fn applied(&mut self, tree: &Tree, part: &Part) {
+        learn_part(&mut self.closed.kept, part);
         if self.closed.is_empty() {
             return;
         }
@@ -494,23 +648,28 @@ impl Withhold {
         asker: Option<Actor>,
         record: &[u8],
     ) -> bool {
-        if self.closed.is_empty() {
+        if self.closed.is_empty() && self.closed.keeps_none() {
             return false;
         }
-        let (id, chunk, ties) = match decode(record).map(|d| d.value) {
+        let (id, chunk, ties, held) = match decode(record).map(|d| d.value) {
             Ok(Value::Map(m)) => {
                 // What its links end at, and what its fields name.
                 let mut ties = m.get(&9).map(ends_of).unwrap_or_default();
+                let mut held = Vec::new();
                 if let Some(fields) = m.get(&6) {
                     replica::unnamed::ids(fields, &mut |id| ties.push(id));
+                    if let Value::Map(f) = fields {
+                        held.extend(f.keys().copied());
+                    }
                 }
                 (
                     m.get(&1).and_then(|v| read_id(v).ok()),
                     !m.contains_key(&1) && m.contains_key(&10),
                     ties,
+                    held,
                 )
             }
-            _ => (None, false, Vec::new()),
+            _ => (None, false, Vec::new(), Vec::new()),
         };
         match id {
             // A chunk of a node's children (#6675, `tree::CHUNK`) holds only their hashes: each child is withheld or
@@ -520,32 +679,42 @@ impl Withhold {
             Some(id) if tree.handle(id).is_none() => true,
             // One made before a thing it lists a link to was hidden, asked for since by its hash (#9213), or before
             // one a field of it names was (#9226).
+            // Also a record that holds a field its node's kind keeps from this asker: the node's own from before a
+            // link of the asker's ended, or a field's held apart. The one made for it without the field is served.
             Some(id) => {
                 self.withheld(tree, asker, id)
                     || ties.into_iter().any(|e| self.withheld(tree, asker, e))
+                    || (!held.is_empty() && {
+                        let kept = self.closed.kept_from(tree, asker, id);
+                        held.iter().any(|n| kept.contains(n))
+                    })
             }
         }
     }
 
-    /// The closed containers of `tree` at `version`, found once a version.
-    fn containers(&mut self, tree: &Tree, version: u64) -> Vec<Id> {
-        if let Some((v, c)) = &self.containers
+    /// The closed containers of `tree` at `version`, and the nodes of a kind that keeps a field to some, found once a
+    /// version.
+    fn containers(&mut self, tree: &Tree, version: u64) -> (Vec<Id>, Vec<Id>) {
+        if let Some((v, c, k)) = &self.containers
             && *v == version
         {
-            return c.clone();
+            return (c.clone(), k.clone());
         }
-        let mut out = Vec::new();
+        let (mut out, mut keepers) = (Vec::new(), Vec::new());
         let mut todo = vec![tree.root()];
         while let Some(h) = todo.pop() {
             todo.extend(tree.children(h).unwrap_or_default());
-            if let Some(n) = tree.node(h)
-                && self.closed.kinds.contains_key(plain(n.kind().as_str()))
-            {
+            let Some(n) = tree.node(h) else { continue };
+            let kind = plain(n.kind().as_str());
+            if self.closed.kinds.contains_key(kind) {
                 out.push(n.id());
             }
+            if self.closed.kept.contains_key(kind) {
+                keepers.push(n.id());
+            }
         }
-        self.containers = Some((version, out.clone()));
-        out
+        self.containers = Some((version, out.clone(), keepers.clone()));
+        (out, keepers)
     }
 
     /// Makes `asker`'s redaction of `tree` at `version` once a version, reading records from `records`.
@@ -556,7 +725,7 @@ impl Withhold {
         asker: Option<Actor>,
         records: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>,
     ) {
-        if self.closed.is_empty() {
+        if self.closed.is_empty() && self.closed.keeps_none() {
             return;
         }
         let Some(Actor::Soul(soul)) = asker else {
@@ -596,7 +765,8 @@ impl Withhold {
         let mut changed: BTreeMap<Id, u32> = BTreeMap::new();
         // #9213: the things in the containers the asker is not told of, each with all it holds.
         let mut hidden: Vec<Handle> = Vec::new();
-        for c in self.containers(tree, version) {
+        let (containers, keepers) = self.containers(tree, version);
+        for c in containers {
             let Some(ch) = tree.handle(c) else { continue };
             let Some(cn) = tree.node(ch) else { continue };
             let mut any = false;
@@ -632,6 +802,22 @@ impl Withhold {
         for holder in &holders {
             rewrites(tree, *holder, &mut changed);
         }
+        // The nodes that hold a field their kind keeps from the asker: each one's record goes without it.
+        let mut unkept: BTreeMap<Id, Vec<u64>> = BTreeMap::new();
+        for k in keepers {
+            if within.contains(&k) {
+                continue;
+            }
+            let Some(n) = tree.handle(k).and_then(|h| tree.node(h)) else {
+                continue;
+            };
+            let mut kept = self.closed.kept_from(tree, asker, k);
+            kept.retain(|f| n.fields().contains_key(f));
+            if !kept.is_empty() {
+                rewrites(tree, k, &mut changed);
+                unkept.insert(k, kept);
+            }
+        }
         let mut order: Vec<(u32, Id)> = changed.into_iter().map(|(id, d)| (d, id)).collect();
         order.sort_by(|a, b| b.cmp(a));
         let mut new_of: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
@@ -657,6 +843,9 @@ impl Withhold {
             }
             if holders.contains(&id) {
                 unnamed(&mut m, &within, records, &mut out);
+            }
+            if let Some(kept) = unkept.get(&id) {
+                without_kept(&mut m, kept, &mut out);
             }
             let Some((h, bytes)) = hashed(m) else {
                 continue;
@@ -800,6 +989,34 @@ fn unnamed(
     }
     if !kept.is_empty() {
         m.insert(0, Value::Array(kept));
+    }
+}
+
+/// A record's fields (6) without those `kept` from its asker, and without each of them it holds as a record of its own
+/// (0: `[[field, hash], ...]`): that record holds the one field, so it goes whole and is never served to this asker.
+fn without_kept(m: &mut BTreeMap<u64, Value>, kept: &[u64], out: &mut Redaction) {
+    if let Some(Value::Map(fields)) = m.get_mut(&6) {
+        fields.retain(|n, _| !kept.contains(n));
+    }
+    let Some(Value::Array(apart)) = m.get_mut(&0) else {
+        return;
+    };
+    apart.retain(|item| {
+        let Value::Array(pair) = item else {
+            return false;
+        };
+        match pair.as_slice() {
+            [Value::Uint(n), Value::Bytes(h)] if kept.contains(n) => {
+                out.replaced.insert(h.clone());
+                false
+            }
+            [Value::Uint(_), Value::Bytes(_)] => true,
+            // One that does not read is left out: closed, never open, on a doubt.
+            _ => false,
+        }
+    });
+    if apart.is_empty() {
+        m.remove(&0);
     }
 }
 
@@ -968,6 +1185,10 @@ pub struct Inside {
     /// ends with its `Unlink`, or with either end removed or settled in another zone.
     links: BTreeMap<Id, (String, [Id; 2])>,
     links_at: BTreeMap<Id, BTreeSet<Id>>,
+    /// The fields each kind keeps to some ([`Closed::of`]), and each node there is of such a kind, with its plain kind:
+    /// the links at one are kept above, as a closed container's are, to tell who is told a field it writes.
+    kept: Kept,
+    keepers: BTreeMap<Id, String>,
 }
 
 /// The rule's facts as the log's reader has followed them. A body with two Souls by its links is nobody's: closed,
@@ -1004,6 +1225,7 @@ impl Inside {
     pub fn new(closed: &Closed) -> Inside {
         Inside {
             kinds: closed.kinds.clone(),
+            kept: closed.kept.clone(),
             ..Inside::default()
         }
     }
@@ -1020,7 +1242,8 @@ impl Inside {
     /// Keeps a link the audience rule may read: one at a closed container, or one that names a body's Soul.
     fn link(&mut self, link: Id, ty: &str, ends: [Id; 2]) {
         let ty = plain(ty);
-        if ty != BODY_OF && !ends.iter().any(|n| self.containers.contains_key(n)) {
+        let read = |n: &Id| self.containers.contains_key(n) || self.keepers.contains_key(n);
+        if ty != BODY_OF && !ends.iter().any(read) {
             return;
         }
         self.unlink(link);
@@ -1138,6 +1361,7 @@ impl Inside {
                 }
             }
             self.containers.remove(&n);
+            self.keepers.remove(&n);
             // Its links go with it, as the tree ends a removed node's; a body settled elsewhere is no Soul's here.
             for l in self.links_at.get(&n).cloned().into_iter().flatten() {
                 self.unlink(l);
@@ -1148,7 +1372,8 @@ impl Inside {
 
     /// The closed containers of a world as built, and every node's parent.
     pub fn seed(&mut self, tree: &Tree) {
-        if self.kinds.is_empty() {
+        learn_tree(&mut self.kept, tree);
+        if self.kinds.is_empty() && self.kept.is_empty() {
             return;
         }
         let mut todo = vec![tree.root()];
@@ -1157,6 +1382,7 @@ impl Inside {
             if let Some(rule) = self.kinds.get(plain(n.kind().as_str())) {
                 self.containers.insert(n.id(), rule.clone());
             }
+            self.keeper(n.id(), n.kind().as_str());
             for &c in tree.children(h).unwrap_or_default() {
                 if let Some(child) = tree.node(c) {
                     self.set_parent(child.id(), Some(n.id()));
@@ -1191,7 +1417,8 @@ impl Inside {
     /// (#7375): the world's hand-off of a Soul's body into a closed thing's place is the world's entry, not the Soul's,
     /// and a thing it holds there is kept to the same readers as the body (#7471).
     pub fn apply_about(&mut self, e: &replica::effects::Effect) -> Option<Vec<Id>> {
-        if self.kinds.is_empty() {
+        learn_entry(&mut self.kept, e);
+        if self.kinds.is_empty() && self.kept.is_empty() {
             return None;
         }
         let mut about = Vec::new();
@@ -1281,6 +1508,71 @@ impl Inside {
         replica::unnamed::entry(e, &|id| named.contains(&id) && !shown(id))
     }
 
+    /// Notes `node` when its kind keeps a field to some.
+    fn keeper(&mut self, node: Id, kind: &str) {
+        let kind = plain(kind);
+        if self.kept.contains_key(kind) {
+            self.keepers.insert(node, kind.to_owned());
+        }
+    }
+
+    /// Whether no kind keeps a field to some, a creator's own kinds counted.
+    pub fn keeps_none(&self) -> bool {
+        self.kept.is_empty()
+    }
+
+    /// `fields`, a node's of kind `kind`, as nobody is told them (the public): without each its kind keeps to some.
+    pub fn unkept(&self, kind: &str, fields: &mut BTreeMap<u64, Value>) {
+        if let Some(kept) = self.kept.get(plain(kind)) {
+            fields.retain(|n, _| !kept.contains_key(n));
+        }
+    }
+
+    /// Who is told field `field` of `node`, when its kind keeps it to some: the rule, read at the node itself.
+    fn kept_rule(&self, node: Id, field: u64) -> Option<&Rule> {
+        self.kept.get(self.keepers.get(&node)?)?.get(&field)
+    }
+
+    /// Whether `e`, an entry just followed, writes a field its node's kind keeps to some.
+    pub fn writes_kept(&self, e: &replica::effects::Effect) -> bool {
+        if self.keepers.is_empty() {
+            return false;
+        }
+        let mut any = false;
+        replica::unnamed::entry_writes(e, &mut |node, field| {
+            any |= self.kept_rule(node, field).is_some();
+        });
+        any
+    }
+
+    /// The Souls told a kept field `e` writes ([`Inside::writes_kept`]): those at the far end of its rule's link at
+    /// the node now, a body there counted as its Soul. The world's creator is the sync thread's to know.
+    pub fn kept_told(&self, e: &replica::effects::Effect) -> BTreeSet<Id> {
+        let mut out = BTreeSet::new();
+        replica::unnamed::entry_writes(e, &mut |node, field| {
+            let ty = match self.kept_rule(node, field) {
+                Some(Rule::Owner) => OWNS,
+                Some(Rule::Linked(l)) => l.as_str(),
+                Some(Rule::Creator) | None => return,
+            };
+            out.extend(self.far_ends(node, ty).map(|other| self.soul_of(other)));
+        });
+        out
+    }
+
+    /// Entry `e` as `soul` is told it, or with none as everyone else and the public are: without each field it writes
+    /// that its node's kind keeps from that reader. None when nothing of it is left.
+    pub fn told_kept(
+        &self,
+        e: &replica::effects::Effect,
+        soul: Option<Id>,
+    ) -> Option<replica::effects::Effect> {
+        replica::unnamed::entry_unkept(e, &|node, field| {
+            self.kept_rule(node, field)
+                .is_some_and(|rule| !soul.is_some_and(|s| in_audience(self, node, rule, s)))
+        })
+    }
+
     /// Follows one change: whether it touches a node in a closed container, whose chain it adds to `about`.
     fn change(&mut self, c: &Change, about: &mut Vec<Id>) -> bool {
         match c {
@@ -1290,6 +1582,7 @@ impl Inside {
                 if let Some(rule) = self.kinds.get(plain(kind.as_str())) {
                     self.containers.insert(*node, rule.clone());
                 }
+                self.keeper(*node, kind.as_str());
                 self.set_parent(*node, Some(pose.frame.node));
                 self.under(*node, about)
             }
@@ -2136,5 +2429,150 @@ mod tests {
         let part = b.apply(vec![changes(ring, vec![Change::Remove { node: ring }])]);
         index.applied(&b.tree, &part);
         assert!(index.holders(&b.tree, &hiding).is_empty() && index.as_read(&b.tree));
+    }
+
+    #[test]
+    /// A field its kind keeps to some is told to them alone, on each way out: the sync copy's records, an entry sent
+    /// live, and what nobody (the public) is told. The creator is told all; a rule this build does not know keeps the
+    /// field to the creator; the link as it is now decides, so one who lets go is told no more and one who takes hold
+    /// is. A world with no such field has nothing left out, and no closed kind is needed for any of it.
+    fn a_field_kept_to_some_is_told_to_them_alone() {
+        let h = header();
+        let root = h
+            .kinds
+            .iter()
+            .find(|k| k.as_str().starts_with("souls:place@"))
+            .unwrap()
+            .clone();
+        let mut tree = Tree::start(h.zone, root);
+        let base = Part::read(
+            &fixture_bytes(FIXTURES.iter().find(|(n, _)| *n == "0-base").unwrap().1).unwrap(),
+        )
+        .unwrap();
+        tree.apply(&h, &base).unwrap();
+        let id = |n: u64| Id::new(h.zone.scope(), 9_500_000 + n).unwrap();
+        let (thing, body, of, owns, owns_next) = (id(1), id(2), id(3), id(4), id(5));
+        let (player, other) = (
+            Id::new(Scope([9; 16]), 1).unwrap(),
+            Id::new(Scope([9; 16]), 2).unwrap(),
+        );
+        let entry_json = replica::rules::json::parse(
+            r#"{"state": {
+                "kept": {"n": 30, "audience": {"rule": "owner"}},
+                "open": {"n": 31, "audience": {"rule": "everyone"}},
+                "odd": {"n": 32, "audience": {"rule": "friends"}},
+                "inside": {"n": 33, "audience": {"rule": "everyone"}}},
+              "closed": {"audience": {"rule": "everyone"}, "fields": ["inside"]}}"#,
+        )
+        .unwrap();
+        let closed = Closed::of(&[("souls:key".to_owned(), entry_json)]);
+        assert!(closed.is_empty(), "no closed container in this world");
+        assert!(!closed.keeps_none());
+        let zone = h.zone;
+        let create = |node, kind: &str, fields: &[(u64, u64)]| Change::Create {
+            node,
+            kind: Name::new(kind).unwrap(),
+            pose: pose(zone, None),
+            audience: Audience::Everyone,
+            fields: fields.iter().map(|(n, v)| (*n, Value::Uint(*v))).collect(),
+        };
+        let link = |link, ty: &str, ends| Change::Link {
+            link,
+            ty: Name::new(ty).unwrap(),
+            ends,
+            owner: End::First,
+            audience: Audience::Everyone,
+        };
+        let made = |fields: &[(u64, u64)]| {
+            changes(
+                zone,
+                vec![
+                    create(thing, THING, fields),
+                    create(body, BODY, &[]),
+                    link(of, "souls:body-of", [body, player]),
+                    link(owns, "souls:owns", [thing, body]),
+                ],
+            )
+        };
+        let mut inside = Inside::new(&closed);
+        inside.seed(&tree);
+        let written = made(&[(30, 5), (31, 1), (32, 2), (33, 3)]);
+        assert_eq!(inside.apply_about(&written), None, "nothing is closed");
+        tree.apply(&h, &part(&h, tree.next(), vec![made(&[])]))
+            .unwrap();
+        let soul = |s| Some(Actor::Soul(s));
+        let god = Some(Actor::Creator(other));
+        assert_eq!(closed.kept_from(&tree, soul(player), thing), vec![32]);
+        assert_eq!(closed.kept_from(&tree, soul(other), thing), vec![30, 32]);
+        assert_eq!(closed.kept_from(&tree, None, thing), vec![30, 32]);
+        assert!(closed.kept_from(&tree, god, thing).is_empty());
+        assert!(closed.kept_from(&tree, None, body).is_empty());
+        // A record of the thing that holds the field, asked for by its hash.
+        let w = Withhold::new(closed.clone());
+        let record = |fields: &[u64]| {
+            let fields = fields.iter().map(|n| (*n, Value::Uint(1))).collect();
+            let m = [(1, thing.to_value()), (6, Value::Map(fields))];
+            encode(&Value::Map(m.into())).unwrap()
+        };
+        assert!(w.withholds_record(&tree, soul(other), &record(&[30, 31])));
+        assert!(w.withholds_record(&tree, None, &record(&[30, 31])));
+        assert!(!w.withholds_record(&tree, soul(player), &record(&[30, 31])));
+        assert!(!w.withholds_record(&tree, god, &record(&[30, 31, 32])));
+        assert!(!w.withholds_record(&tree, soul(other), &record(&[31, 33])));
+        // An entry sent live, and the public's.
+        let set = |field, to| Change::Set {
+            node: thing,
+            field,
+            to: Value::Uint(to),
+            by: Some(1),
+        };
+        let fields_of = |e: &Effect| {
+            let mut out = Vec::new();
+            replica::unnamed::entry_writes(e, &mut |n, f| out.push((n, f)));
+            out
+        };
+        let both = changes(thing, vec![set(30, 6), set(31, 2)]);
+        let only = changes(thing, vec![set(30, 7)]);
+        assert_eq!(inside.apply_about(&both), None);
+        assert!(inside.writes_kept(&both));
+        assert_eq!(inside.kept_told(&both), BTreeSet::from([player]));
+        assert_eq!(inside.told_kept(&both, Some(player)), Some(both.clone()));
+        let cut = inside.told_kept(&both, Some(other)).expect("the open field");
+        assert_eq!(fields_of(&cut), vec![(thing, 31)]);
+        assert_eq!(inside.told_kept(&both, None), Some(cut));
+        assert_eq!(inside.told_kept(&only, Some(other)), None);
+        assert_eq!(inside.told_kept(&only, None), None);
+        assert_eq!(inside.told_kept(&only, Some(player)), Some(only.clone()));
+        let public = inside.told_kept(&written, None).expect("the things");
+        assert_eq!(fields_of(&public), vec![(thing, 31), (thing, 33)]);
+        let mut seen = BTreeMap::from([(30, Value::Uint(5)), (31, Value::Uint(1))]);
+        inside.unkept(THING, &mut seen);
+        assert_eq!(seen.keys().copied().collect::<Vec<_>>(), vec![31]);
+        // The link ends: its Soul is told no more. Another takes hold: that one is.
+        let ended = changes(zone, vec![Change::Unlink { link: owns }]);
+        assert_eq!(inside.apply_about(&ended), None);
+        tree.apply(&h, &part(&h, tree.next(), vec![ended])).unwrap();
+        assert_eq!(closed.kept_from(&tree, soul(player), thing), vec![30, 32]);
+        assert_eq!(inside.told_kept(&only, Some(player)), None);
+        assert!(inside.kept_told(&only).is_empty());
+        assert!(w.withholds_record(&tree, soul(player), &record(&[30])));
+        let taken = changes(zone, vec![link(owns_next, "souls:owns", [thing, other])]);
+        assert_eq!(inside.apply_about(&taken), None);
+        tree.apply(&h, &part(&h, tree.next(), vec![taken])).unwrap();
+        assert_eq!(closed.kept_from(&tree, soul(other), thing), vec![32]);
+        assert_eq!(inside.told_kept(&only, Some(other)), Some(only.clone()));
+        assert_eq!(inside.kept_told(&only), BTreeSet::from([other]));
+        assert!(!w.withholds_record(&tree, soul(other), &record(&[30])));
+        // A world whose kinds keep no field: nothing is left out, and nothing is followed.
+        let open = Closed::of(&[]);
+        assert!(open.keeps_none());
+        let mut plain_world = Inside::new(&open);
+        plain_world.seed(&tree);
+        assert_eq!(plain_world.apply_about(&written), None);
+        assert!(!plain_world.writes_kept(&both));
+        assert_eq!(plain_world.told_kept(&both, None), Some(both));
+        assert!(plain_world.parent.is_empty(), "nothing followed");
+        assert!(open.kept_from(&tree, None, thing).is_empty());
+        assert!(!Withhold::new(open).withholds_record(&tree, None, &record(&[30])));
     }
 }

@@ -4472,7 +4472,7 @@ fn i3948_a_hide_beside_a_public_change_still_leaves_the_public_state() {
         assert_eq!(i3948_holds(&out.player, thing), held);
         assert_eq!(
             out.player.state(),
-            &shown(&h, Some((&i3948_closed(&h), true)), actual.tree()).unwrap()
+            &shown(&h, Some((&i3948_closed(&h), true)), Some(&out.inside), actual.tree()).unwrap()
         );
     }
 }
