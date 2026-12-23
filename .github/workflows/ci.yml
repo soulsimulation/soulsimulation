@@ -21,6 +21,9 @@ jobs:
           set -uo pipefail
           t=crates/worldd/tests; f=stage_restart; test=i8827_a_rider_under_way_sets_nothing_down_where_the_ride_was_placed
           git show 33a2c57453363e2868c33bb26b9e085b109bd7ac:v2/$t/$f.rs >$t/${f}_old.rs
+          # Asked 0.3 s into the turn, so that only the asking at the stop can come a tick early.
+          sed -i 's/^    until(&|at| speed(&turn, at) != Vec3::ZERO);$/&\n    std::thread::sleep(Duration::from_millis(300));/' $t/${f}_old.rs
+          [ "$(grep -c 'from_millis(300)' $t/${f}_old.rs)" = 1 ] || exit 1
           cargo test -p worldd --locked --no-run --test $f --test ${f}_old 2>&1 | tee build.log | grep -E '^error|Executable|warning: unused' || true
           bin() { sed -n "s#.*tests/$1.rs (\(.*\))#\1#p" build.log; }
           run() {
@@ -39,8 +42,6 @@ jobs:
               grep -h '^#88' "$out/$a"-*.log | sed 's/ at 1[0-9]*/ at T/' | cut -c1-230 | sort | uniq -c | sort -rn | head -24 || true
             done
           }
-          run plain 2 3 "old new" NONE=1
-          run world-150ms-late 2 3 "old new" TRIAL_BEHIND_MS=150
-          run fault-moving-seat-taken-as-standing 1 3 new TRIAL_SEAT_BEFORE_MS=5000
-          rustup component add clippy; rm $t/${f}_old.rs
-          cargo clippy -p worldd --test $f --locked -- -D warnings 2>&1 | grep -vE 'Compiling|Checking|Download' | tail -n 60
+          run plain 1 4 old NONE=1
+          run world-150ms-late 1 4 old TRIAL_BEHIND_MS=150
+          run world-50ms-late 1 4 old TRIAL_BEHIND_MS=50
