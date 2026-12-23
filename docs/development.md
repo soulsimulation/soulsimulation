@@ -82,8 +82,9 @@ book carries). `tools/playtest/arena/new-engine/world.mjs` seeds a local Eden wi
 
 A world's kinds of things and activities are its own copies, in `entries/` in its folder (`<run>/world/entries/` under
 `run.sh --dir <run>`), written when it was seeded. A world you run yourself takes one from the library
-([`content/kinds`](../content/kinds)), or a newer one of a kind it has, when you say so. Put the entry's file, and the
-`.wasm` file beside it if it names one, in a folder of its own, then ask first what would change:
+([`content/kinds`](../content/kinds)), or a newer one of a kind it has, when you say so (a world made from a template
+takes only kinds it does not have). Put the entry's file, and the `.wasm` file beside it if it names one, in a folder
+of its own, then ask first what would change:
 
 ```sh
 mkdir -p .local/one && cp content/kinds/seating/bench.json .local/one/
@@ -91,17 +92,23 @@ worldd entries plan --dir <run>/world --kinds .local/one    # changes nothing
 worldd entries take --dir <run>/world --kinds .local/one
 ```
 
-`worldd` is the program that serves the world: for `run.sh`, the one in the `V2_BIN` folder that
-`node v2/tools/dev/engine-build.mjs --env` prints. The world may be running. `take` does what a release does for a hosted
-world: it starts a copy of the world with the new entries, repeats the world's last acts there and checks that it answers,
-then puts them in place in one step. The world reads its entries when it starts, so stop it and start it again:
-`kill -USR1 <run.sh's process>` does both. The ones it had are kept in `entries.before/`.
+`worldd` is the program that serves the world: for `run.sh`, the one in the `V2_BIN` folder that `node
+v2/tools/dev/engine-build.mjs --env` prints. The world may be running. `take` does what a release does for a hosted
+world: it starts a copy of the world with the new entries, repeats the world's last acts there and checks that it
+answers, then puts them in place in one step. The ones it had are kept in `entries.before/`; no command puts them
+back.
 
-- `kept: entries.<name>: ...` names a change that the things already in the world might not fit; the world keeps its own
-  entry of that kind and takes the rest.
-- `refused: <name>: ...` names what stopped it. Nothing was taken: correct or leave out what it names and run it again.
-  A big world that needs longer than two minutes to start is given it with `--start-within-s <seconds>`.
-- If it is killed part way, the world has its old entries or the new ones, never some of each: run it again.
+**Then stop the world and start it again**: `kill -USR1 <run.sh's process>` does both. The world reads its entries
+only when it starts. Its clients are given the new ones at once, so until the restart they may offer what the world
+does not know yet, and it refuses that by name: placing a kind it did not have is `edit.kind-unknown`, and a form only
+the new entry has is `form-unknown`. What it had before goes on working.
+
+- `kept: entries.<name>: ...` names a change that the things already in the world might not fit; the world keeps its
+  own entry of that kind and takes the rest.
+- `refused: <name>: ...` names what stopped it. Nothing was taken: correct or leave out what it names and run it
+  again. A big world that needs longer than two minutes to start is given it with `--start-within-s <seconds>`.
+- If it is killed part way, the world has its old entries or the new ones, never some of each: run it again. Two at
+  once on one world: the second is refused (`entries.busy`) and changes nothing.
 - Another world, a copy of this one included, has the entry only when its own operator takes it. A world on a hosting
   machine is refused here: its entries come with its release.
 

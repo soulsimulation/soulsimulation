@@ -58,8 +58,13 @@
 //! stopped and started, by its operator. A change that is held, or a refusal, is `stage`'s, by the same names. Anything
 //! that fails (`entries.*`, `rehearsal.*`, `canary.*`) leaves the entries and the hatches as they were and nothing
 //! staged. The two folders change places in one step of the file system ([`put_in_place`]), so a kill at any moment
-//! leaves the old entries or the new, whole, and the same command run again finishes. A world of a hosting machine is
-//! refused (`entries.hosted`): its entries come with its deploy.
+//! leaves the old entries or the new, whole, and the same command run again finishes. Two at once on one world: the
+//! second is refused (`entries.busy`, by a lock in the world's folder, [`TAKE_LOCK`]) before it touches anything. A
+//! world of a hosting machine is refused (`entries.hosted`): its entries come with its deploy.
+//!
+//! The gateway hands clients a world's entries as its folder has them now (`gatewayd::entries`), and the world runs
+//! those it started with, so until its restart a client that fetched them since may offer what the world refuses by
+//! name: a form only the new entry has, `form-unknown`; a kind only the new entries have, `edit.kind-unknown`.
 //!
 //! Exits 0 when the world has changes (staged, taken), held ones only, or nothing to change, 3 when refused, 1 on an
 //! error.
@@ -630,14 +635,30 @@ fn sync_all(at: &Path) -> R<()> {
         .map_err(io(at))
 }
 
+/// The lock a `take` holds from before it stages to its end, in the world's folder, so that any two of one world see
+/// each other whatever account or temporary folder each has. The file stays.
+const TAKE_LOCK: &str = "entries.take.lock";
+
+/// Two folders of one file system change places in one step (Linux and macOS): at every moment each name holds one of
+/// them, whole. A file system that cannot is refused by name.
+fn exchange(a: &Path, b: &Path) -> R<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    use rustix::io::Errno;
+    renameat_with(CWD, a, CWD, b, RenameFlags::EXCHANGE).map_err(|e| match e {
+        Errno::INVAL | Errno::NOSYS | Errno::NOTSUP => format!(
+            "entries.no-exchange: this disk cannot swap two folders in one step ({e}); nothing was moved"
+        ),
+        e => format!("{}: {e}", a.display()),
+    })
+}
+
 /// Puts the staged entries in place of the world's, which are kept as [`ENTRIES_BEFORE`]. The deploy's
 /// `supervisor::deploy::swap_entries` renames twice, and a kill between its two leaves a world with no `entries/`; here
-/// the old ones are copied to [`ENTRIES_BEFORE`] first, and then the two folders change places in one step (an exchange:
-/// Linux and macOS), so `entries/` is the old set or the new, whole, at every moment. A file system that cannot do it
-/// is refused by name (`entries.no-exchange`) and nothing is moved. `at` is told each step done (the tests look at
-/// what a kill there would leave).
+/// the old ones are copied to [`ENTRIES_BEFORE`] first, and then the two folders change places in one step
+/// ([`exchange`]), so `entries/` is the old set or the new, whole, at every moment. One that fails leaves both as they
+/// were: an earlier [`ENTRIES_BEFORE`] is itself exchanged for the copy, and back. `at` is told each step done (the
+/// tests look at what a kill there would leave).
 fn put_in_place(dir: &Path, at: &mut dyn FnMut(&str)) -> R<()> {
-    use rustix::fs::{CWD, RenameFlags, renameat_with};
     let (live, next, before) = (
         dir.join("entries"),
         dir.join(ENTRIES_NEXT),
@@ -650,16 +671,23 @@ fn put_in_place(dir: &Path, at: &mut dyn FnMut(&str)) -> R<()> {
     sync_all(&building)?;
     sync_all(&next)?;
     at("copied");
-    let _ = std::fs::remove_dir_all(&before);
-    at("cleared");
-    std::fs::rename(&building, &before).map_err(io(&before))?;
+    let earlier = before.exists();
+    if earlier {
+        exchange(&building, &before)?;
+    } else {
+        std::fs::rename(&building, &before).map_err(io(&before))?;
+    }
     at("kept");
-    renameat_with(CWD, &live, CWD, &next, RenameFlags::EXCHANGE).map_err(|e| {
-        format!("entries.no-exchange: this disk cannot swap two folders in one step ({e})")
+    exchange(&live, &next).inspect_err(|_| {
+        let _ = match earlier {
+            true => exchange(&building, &before),
+            false => std::fs::remove_dir_all(&before).map_err(io(&before)),
+        };
     })?;
     at("exchanged");
     // The new entries are the world's: nothing after this undoes them. What came out is in `entries.before` already.
     let _ = std::fs::remove_dir_all(&next);
+    let _ = std::fs::remove_dir_all(&building);
     at("cleaned");
     let _ = std::fs::File::open(dir).and_then(|f| f.sync_all());
     Ok(())
@@ -746,7 +774,21 @@ fn take(dir: &Path, world: &str, kinds: &Path, within: Option<u64>) -> i32 {
             "entries.hosted: a world of a hosting machine takes its entries with its deploy; nothing changed",
         );
     }
-    // The room's lock first: a second `take` of this world is refused before it stages anything.
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(TAKE_LOCK));
+    // Held to the end of this function.
+    let _lock = match lock {
+        Ok(f) if f.try_lock().is_ok() => f,
+        Ok(_) => {
+            return refused(
+                "entries.busy: another `worldd entries take` of this world is running; this one changed nothing",
+            );
+        }
+        Err(e) => return refused(&format!("entries.not-written: {TAKE_LOCK}: {e}")),
+    };
     let (room, mut probe) = match room(&whole).and_then(|at| {
         let probe = Probe::operator(&at.join("take.probe"))?;
         Ok((at, probe))
@@ -797,13 +839,15 @@ fn take(dir: &Path, world: &str, kinds: &Path, within: Option<u64>) -> i32 {
         );
     } else if staged {
         println!(
-            "entries: {world}: taken; the entries before are in {ENTRIES_BEFORE}. Stop the world and start it again: it \
-             reads its entries at its start"
+            "entries: {world}: taken; the entries before are in {ENTRIES_BEFORE}. Now stop the world and start it again: \
+             it reads its entries at its start. Until then it runs on the entries it had, while its clients are given \
+             the new ones, so it refuses what is new in them: placing a new kind, edit.kind-unknown; a new form, \
+             form-unknown"
         );
     } else {
         println!(
-            "entries: {world}: nothing to take: the world has them already, or keeps its own (above). It serves the \
-             entries it has from its next start"
+            "entries: {world}: nothing to take: the world's folder has them already, or keeps its own (above). A world \
+             not started since they came serves them from its next start"
         );
     }
     code
@@ -1111,26 +1155,39 @@ mod tests {
         set(&w.join(".entries.before.new"), &[("half.json", "half")]);
         assert!(put_in_place(&w, &mut |_| {}).is_err(), "nothing is staged");
         assert_eq!(read(&live), old, "so nothing moved");
-        set(
-            &next,
-            &[("a.json", "new"), ("c.json", "new"), ("sub/b.json", "new")],
+        let staged = [("a.json", "new"), ("c.json", "new"), ("sub/b.json", "new")];
+        set(&next, &staged);
+        // An exchange that fails (its other folder gone) puts back the entries kept before.
+        let lost = put_in_place(&w, &mut |step| {
+            if step == "kept" {
+                std::fs::remove_dir_all(&next).unwrap();
+            }
+        });
+        assert!(lost.is_err());
+        assert_eq!(read(&live), old);
+        assert_eq!(
+            read(&w.join(ENTRIES_BEFORE)),
+            [("stale.json".to_owned(), "stale".to_owned())],
+            "the earlier kept ones"
         );
+        set(&next, &staged);
         let new = read(&next);
         let mut steps = Vec::new();
         put_in_place(&w, &mut |step| {
             let want = match step {
-                "copied" | "cleared" | "kept" => &old,
+                "copied" | "kept" => &old,
                 _ => &new,
             };
             assert_eq!(&read(&live), want, "after {step}");
-            if step != "copied" && step != "cleared" {
+            if step != "copied" {
                 assert_eq!(read(&w.join(ENTRIES_BEFORE)), old, "after {step}");
             }
             steps.push(step.to_owned());
         })
         .unwrap();
-        assert_eq!(steps, ["copied", "cleared", "kept", "exchanged", "cleaned"]);
+        assert_eq!(steps, ["copied", "kept", "exchanged", "cleaned"]);
         assert!(!next.exists(), "nothing staged is left");
+        assert!(!w.join(".entries.before.new").exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 

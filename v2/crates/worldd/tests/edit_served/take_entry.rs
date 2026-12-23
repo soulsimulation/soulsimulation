@@ -147,9 +147,9 @@ async fn i9462_a_world_s_operator_takes_one_library_entry_into_it() {
 
     // Killed as it rehearses, then as it puts the entries in place: `entries/` is the old set or the new, whole.
     let old = own_a[0].clone().expect("the world's entries");
-    let kill_when = |ready: &dyn Fn(&str) -> bool| {
+    let run_until = |kinds: &Path, ready: &dyn Fn(&str) -> bool| {
         use std::os::unix::process::CommandExt;
-        let mut child = take(&a, &bench)
+        let mut child = take(&a, kinds)
             .stdout(Stdio::piped())
             .process_group(0)
             .spawn_world()
@@ -164,10 +164,14 @@ async fn i9462_a_world_s_operator_takes_one_library_entry_into_it() {
         });
         let end = Instant::now() + Duration::from_secs(300);
         while !ready(&heard.lock().unwrap()) {
-            assert!(Instant::now() < end, "never ready to be killed");
-            assert!(child.try_wait().unwrap().is_none(), "ended before the kill");
+            assert!(Instant::now() < end, "never came so far");
+            assert!(child.try_wait().unwrap().is_none(), "ended too soon");
             std::thread::sleep(Duration::from_micros(200));
         }
+        child
+    };
+    let kill_when = |ready: &dyn Fn(&str) -> bool| {
+        let mut child = run_until(&bench, ready);
         // It and the copy it rehearses on.
         end_group::end_group(child.id()).unwrap();
         child.wait().unwrap();
@@ -184,17 +188,30 @@ async fn i9462_a_world_s_operator_takes_one_library_entry_into_it() {
     }
     assert_eq!(files(&a.dir, "entries.before").as_ref(), Some(&old));
 
-    // The same command again finishes, and one that nothing cuts off takes another entry, while the world runs on.
+    // The same command again finishes, while the world runs on.
     let (code, said) = done(take(&a, &bench));
     assert_eq!(code, 0, "{said}");
     let benched = files(&a.dir, "entries").unwrap();
     let mut own = benched.clone();
     assert!(own.remove("eden.bench.json").is_some(), "the bench");
     assert_eq!(own, old, "beside the world's own");
+    // Two at once, each with its own temporary folder, the first held as it rehearses: the second is refused and changes
+    // nothing, not the entries kept before nor a hatch; the first then takes its entry.
     let chair = folder("chair", &["seating/chair.json"]);
-    let (code, said) = done(take(&a, &chair));
-    assert_eq!(code, 0, "{said}");
-    assert!(said.contains("entries: w: taken; "), "{said}");
+    let mut first = run_until(&chair, &|said| said.contains("rehearsing on a copy"));
+    let group = rustix::process::Pid::from_child(&first);
+    rustix::process::kill_process_group(group, rustix::process::Signal::STOP).unwrap();
+    let held = touched(&a);
+    let mut c = take(&a, &chess);
+    c.env("TMPDIR", folder("other-tmp", &[]));
+    let (code, said) = done(c);
+    let after = touched(&a);
+    rustix::process::kill_process_group(group, rustix::process::Signal::CONT).unwrap();
+    assert_eq!(code, 3, "{said}");
+    assert!(said.contains("refused: entries.busy: w: "), "{said}");
+    assert!(held[1].is_some(), "the first's entries are staged");
+    assert_eq!(after, held);
+    assert_eq!(first.wait().unwrap().code(), Some(0), "the first takes it");
     let now = touched(&a);
     let mut own = now[0].clone().unwrap();
     assert!(own.remove("eden.chair.json").is_some(), "the chair");
