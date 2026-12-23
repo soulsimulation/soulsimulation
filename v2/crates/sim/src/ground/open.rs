@@ -242,6 +242,20 @@ impl Index {
         self.parts.iter().map(|(k, p)| (*k, text(p))).collect()
     }
 
+    /// The children whose floors that may depend on what stands about them, as `whole` has them, reach past what is
+    /// kept of them here ([`Part::about`]): a change beside one of those would not be seen (#9584). For tests.
+    #[cfg(test)]
+    pub fn unwatched(&self, whole: &Index) -> Vec<Id> {
+        let kept = |k: &Id| self.parts.get(k).and_then(|p| p.about);
+        let within =
+            |b: [i64; 4], a: [i64; 4]| a[0] <= b[0] && a[1] <= b[1] && b[2] <= a[2] && b[3] <= a[3];
+        let missed = |(k, p): (&Id, &Part)| {
+            let b = p.about?;
+            (!kept(k).is_some_and(|a| within(b, a))).then_some(*k)
+        };
+        whole.parts.iter().filter_map(missed).collect()
+    }
+
     /// Whether `other` is this very index (the same shared handles), for [`crate::walk::town::Basis::same`].
     pub fn same(&self, other: &Index) -> bool {
         self.ground == other.ground
