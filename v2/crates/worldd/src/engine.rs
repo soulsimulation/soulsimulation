@@ -9512,9 +9512,12 @@ impl Engine {
                 // A deeper descent may reach a body below the originally
                 // reserved path. Existing holders remain subject to the
                 // same independent map and body checks at the transfer.
+                // #9563: how far down it met somebody, and whom.
+                let (mut met, mut in_way) = (None, Vec::new());
                 let change = change.and_then(|shift| {
                     self.return_room(tr, Some(c), carry, now)?;
-                    self.release_descent_clear(tr, carry, Some(c), now, shift)?;
+                    self.release_descent_clear(tr, carry, Some(c), now, shift)
+                        .inspect_err(|_| met = Some(shift))?;
                     if shift < 0 {
                         let h = carry.hoist.unwrap();
                         let (outline, band) =
@@ -9528,6 +9531,7 @@ impl Engine {
                             [band[0] + shift, band[1]],
                         )?;
                         if !blocked.is_empty() {
+                            in_way = blocked;
                             return Err(refusal(replica::edit::BURIES, "the way down is occupied"));
                         }
                     }
@@ -9561,6 +9565,14 @@ impl Engine {
                 let renew = carry.descent_waiting() || change.as_ref().is_ok_and(|d| *d != 0);
                 if !carry.adjust_descent(now, change) {
                     if carry.lift_wait().is_some() {
+                        let carry = &self.carries[&a];
+                        if let Some(shift) = met {
+                            in_way = self.in_way_of_release(tr, carry, c, now, shift);
+                        }
+                        let who: Vec<_> = in_way
+                            .iter()
+                            .map(|b| self.told_of(tr, a, *b).then_some(*b))
+                            .collect();
                         self.activities.next = tr.next();
                         if let Err(e) = self.activities.set_down_waiting_for(
                             tr,
@@ -9568,7 +9580,7 @@ impl Engine {
                             carry.board,
                             (reason.unwrap_or("carry-geometry"), "souls:rest-blocked"),
                             (None, None),
-                            &[],
+                            &who,
                             (now, Actor::World, Cause::World),
                         ) {
                             eprintln!("worldd: could not say why lowering waits: {e}");
@@ -11977,7 +11989,8 @@ impl Engine {
     /// that side. A side is taken when the plan area the part sweeps from where it stands to where it rests (their
     /// hull, as C4's route check sweeps a lift) is clear of fixed geometry (`carry::Fixed`), of every other part the
     /// joined-part rule reads at any height, and of every body but its holder's, and its resting outline of its holder
-    /// too; else `laydown.no-room`.
+    /// too; else `laydown.no-room`, stated over a body that alone is in the way of a side (#9563): one the crew may be
+    /// told of before one it may not.
     #[allow(clippy::too_many_arguments)]
     fn lay_place(
         &self,
@@ -11987,7 +12000,7 @@ impl Engine {
         part: Id,
         reach: bool,
         skip: &[Id],
-    ) -> R<(Id, Vec3, replica::pose::Quat, Load)> {
+    ) -> Result<(Id, Vec3, replica::pose::Quat, Load), crate::assembly::Stated> {
         use sim::activity::carry::{Fixed, Quad, outline, overlap};
         let node = |id: Id| tree.handle(id).and_then(|h| tree.node(h));
         let pn = node(part).ok_or_else(|| refusal("part-missing", show(part)))?;
@@ -11999,11 +12012,11 @@ impl Engine {
         let (ground, at) = stands(c, holder)?;
         let (ph, gh) = match (tree.handle(part), tree.handle(ground)) {
             (Some(p), Some(g)) => (p, g),
-            _ => return Err(refusal("part-missing", show(part))),
+            _ => return Err(refusal("part-missing", show(part)).into()),
         };
         let x = sim::ground::scene::xform_to(tree, ph, gh).map_err(|e| refusal("part-pose", e))?;
         if reach && apart(at, x.pos) > crate::assembly::GRASP {
-            return Err(refusal("part.out-of-reach", show(part)));
+            return Err(refusal("part.out-of-reach", show(part)).into());
         }
         let fixed = Fixed::of(tree, ground).map_err(|e| refusal("laydown.geometry", e))?;
         // Every other part the rule reads, at any height, as a square about its middle as wide as it is long.
@@ -12223,7 +12236,14 @@ impl Engine {
                     ),
                 }
             };
-            return Err(refusal("laydown.no-room", detail));
+            let crew = sim::slots::hands::on_load(tree, holder).map(|on| on.activity);
+            let told = |b: &&Id| crew.is_some_and(|crew| self.told_of(tree, crew, **b));
+            let by = in_way.iter().find(told).or(in_way.first());
+            let name = "laydown.no-room";
+            return Err(match by {
+                Some(by) => crate::assembly::in_the_way(name, tree, &self.closed, *by, |_| detail),
+                None => refusal(name, detail).into(),
+            });
         };
         // At the ground's height where it rests (raised or sloped terrain), as C4's set-down rests a load at its
         // carriers' feet; read near its bay's base (its own, out of a bay), never near a far-off holder's feet.
@@ -12383,7 +12403,9 @@ impl Engine {
         let audience = node(activity)
             .map(|n| n.audience())
             .ok_or_else(|| refusal("activity-missing", show(activity)))?;
-        let (ground, place, yaw, load) = self.lay_place(tree, c, holder, part, true, &[])?;
+        let (ground, place, yaw, load) = self
+            .lay_place(tree, c, holder, part, true, &[])
+            .map_err(|why| self.stated(activity, why))?;
         let mut carry = Carry::new(
             activity,
             part,
