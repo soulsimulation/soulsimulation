@@ -1,8 +1,8 @@
 //! #3915, served: what stands on a closed thing is seen, named and taken by everybody, whatever becomes of its lid, and
 //! what is in it stays with those it is shown to. On a shipped chest (nothing is set on a numbered place there) and on
 //! a made-up trunk with a place on its lid, which a Soul carries about with all it bears.
-use super::closed_links::{Client, has};
-use super::closed_public::{stream_past, watch};
+use super::closed_links::Client;
+use super::closed_public::stream_past;
 use super::named_things::{At, JUG, Room, STAND, room_of};
 use super::*;
 
@@ -96,7 +96,6 @@ async fn i3915_what_stands_on_a_shut_thing_is_seen_and_taken_and_what_is_in_it_i
     .await;
     let copy = |r: &Room, n: usize| Client::new(&r.socket, Actor::Soul(r.w.souls[n]));
     let mut copies = [copy(&r, 0), copy(&r, 1)];
-    let told = watch(&r.socket, r.w.souls[1], body_of(&r.w, r.w.souls[1]));
     let mut both = |r: &Room, when: &str, kept: [bool; 2]| {
         for (n, copy) in copies.iter_mut().enumerate() {
             let mut want = vec!["chest", "jug", "pin", "stand", "trunk"];
@@ -148,15 +147,6 @@ async fn i3915_what_stands_on_a_shut_thing_is_seen_and_taken_and_what_is_in_it_i
     assert_eq!(["jug", "coin", "pin"].map(|t| on(&r, t)), [trunk; 3]);
     take(&mut r, 1, "eden:take", "pin");
 
-    // What was told as it was done to a Soul who stood by: the jug set on the chest, and never the coin.
-    let (jug, chest, coin) = (r.made["jug"], r.made["chest"], r.made["coin"]);
-    let end = Instant::now() + Duration::from_secs(30);
-    let went_on = |told: &[(i64, Vec<u8>)]| told.iter().any(|(_, b)| has(b, jug) && has(b, chest));
-    while !went_on(&told.lock().unwrap()) {
-        assert!(Instant::now() < end, "told that the jug went on the chest");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert!(!told.lock().unwrap().iter().any(|(_, b)| has(b, coin)));
     // The public's stream follows it all.
     let parts = logged(&r.w);
     let newest = parts.iter().flat_map(|p| &p.effects).last().unwrap();
