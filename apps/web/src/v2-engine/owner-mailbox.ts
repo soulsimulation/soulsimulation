@@ -206,7 +206,7 @@ type Sock = { onText: ((t: string) => void) | null; onOpen?: ((open: boolean) =>
  *  says the world is unavailable: longer than one reconnect (1 s), so a socket that comes straight back says nothing. */
 export const OUTAGE_MS = 3000;
 /** #9885: what a send says when the connection broke before the mailbox answered it. */
-const BROKE_SEND = 'The connection broke while this was being sent, so it may have arrived. Check before you send it again.';
+export const BROKE_SEND = 'The connection broke while this was being sent, so it may have arrived. Check before you send it again.';
 /** #1330: what a send says while the box's socket is down; the words stay in the box. */
 export const UNAVAILABLE_SEND = 'The world is unavailable right now. Your message is still here: send it when the world is back.';
 /** 29 Nov: how long the gateway must have said the agent's client is gone before the card says Disconnected. A client
@@ -654,7 +654,7 @@ export type DirectoryAct = 'retire' | 'revoke' | 'keep';
  *  that cannot be reached still shows its body and its card (#8081): a retire of a Soul the person `owned` (the view
  *  token's grants, which keep it) asks the directory, and its `soul-retired` is a retire done. */
 export async function byDirectory(act: DirectoryAct, soulId: string, call: AccountCall, soulIdOf: (grant: string) => string, owned?: () => Promise<readonly string[]>): Promise<boolean> {
-  const listed = await call('/v1/account/souls', {});
+  const listed = await call('/v1/account/souls', { pictures: false });
   const rows = (listed?.body as { souls?: unknown } | null)?.souls;
   if (listed?.status !== 200 || !Array.isArray(rows)) return false;
   let grant = rows.find((r) => r && typeof r.soul === 'string' && soulIdOf(r.soul) === soulId)?.soul as string | undefined;
