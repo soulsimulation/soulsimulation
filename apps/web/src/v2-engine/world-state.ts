@@ -381,7 +381,7 @@ export class WorldState {
    *  it while the stream names none. A scene built from the stream holds the stream's own palette: nothing captured. */
   private capturedGround: string | null | undefined = undefined;
 
-  /** The things and frames whose place has changed since the stream first showed them, and the things of the captured world in
+  /** #9778: the things and frames whose place has changed since the stream first showed them, and the things of the captured world in
    *  or on them, at any depth. The stream names only what has a new record: a bowl's says that it is on its table, also when
    *  the table is carried off. In a scene made from the stream each thing is at the world's root, so the layer does not take
    *  the bowl along either: it is placed here. */

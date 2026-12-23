@@ -177,10 +177,11 @@ test('a cup taken from one table and put on another is drawn on the second, wher
 // A world whose scene is made from its stream has each thing at the world's root: nothing there goes with what it stands on
 const TABLE = { id: 't.1', kind: 'eden:table', origin: 'e_tablea', slots: [[1, 0, 750, 0, 0, 2]] };
 const table = (pos: [number, number, number], extra: Record<string, unknown> = {}) => ({ ...TABLE, parent: 'g.1', slot: null, pos, rot: ID, ...extra });
-const CUPS = [{ ...CUP, parent: 't.1', slot: 1, pos: [0, 0, 0], rot: ID }, { id: 'c.2', kind: 'eden:bowl', origin: 'e_bowl', parent: 'c.1', slot: null, pos: [200_000, 0, 0], rot: ID }]; // the bowl stands in the cup's frame
+const CUPS = [{ ...CUP, parent: 't.1', slot: 1, pos: [0, 0, 0], rot: ID }, { id: 'c.2', kind: 'eden:bowl', origin: 'e_bowl', parent: 'c.1', slot: null, pos: [200_000, 0, 0], rot: ID }, // the bowl stands in the cup's frame
+  { id: 'c.3', kind: 'eden:jug', origin: 'e_jug', parent: 't.1', slot: null, pos: [450_000, 760_000, 0], rot: ID }]; // and the jug on the table with a position of its own, in none of its places
 const flat = (id: string, p: number[], r = 0) => ({ id, in: { parent: 'world' }, p, r });
 const laid = () => {
-  const ws = new WorldState(), made = layer([flat('e_tablea', [1, 0, 2]), flat('e_cup', [1, 0.75, 2]), flat('e_bowl', [1.2, 0.75, 2])] as never);
+  const ws = new WorldState(), made = layer([flat('e_tablea', [1, 0, 2]), flat('e_cup', [1, 0.75, 2]), flat('e_bowl', [1.2, 0.75, 2]), flat('e_jug', [1.45, 0.76, 2])] as never);
   ws.receive({ t: 'snapshot', s: { nodes: [...ROOM, ...CUPS], removed: [] } } as never);
   assert.equal(ws.diff(made.l, 0), null, 'as the scene has them');
   const drawn = (id: string) => (made.l.model.entities.get(id) as unknown as { p: number[] } | undefined)?.p;
@@ -188,7 +189,7 @@ const laid = () => {
   return { ws, l: made.l, apply: made.apply, drawn, are };
 };
 
-test('what stands on a thing that moves goes with it, though only the thing itself is named', () => {
+test('#9778: what stands on a thing that moves goes with it, though only the thing itself is named', () => {
   const { ws, l, apply, drawn, are } = laid();
   ws.receive(part([table([1_000_000, 1_500_000, 2_000_000])]));
   const up = ws.diff(l, 0)!;
@@ -196,6 +197,7 @@ test('what stands on a thing that moves goes with it, though only the thing itse
   apply(up);
   assert.ok(near(drawn('e_tablea')!, [1, 1.5, 2]));
   are([1, 2.25, 2], [1.2, 2.25, 2], 'raised with the table');
+  assert.ok(near(drawn('e_jug')!, [1.45, 2.26, 2]), `what is in none of its places too: ${drawn('e_jug')}`);
   assert.equal(ws.diff(l, 0), null, 'once drawn there, no diff again');
   ws.receive(part([table([1_000_000, 0, 2_000_000], { rot: yawQ(Math.PI / 2) })]));
   apply(ws.diff(l, 0));
@@ -229,7 +231,7 @@ test('what stands on a thing taken into a hand leaves the scene with it, and is 
   const { ws, l, apply, drawn, are } = laid();
   ws.receive(part([table([0, 0, 0], { parent: 'b.1', slot: 4 })]));
   const taken = ws.diff(l, 0)!;
-  assert.deepEqual([...taken.diff.removes].sort(), ['e_bowl', 'e_cup', 'e_tablea'], 'the bodies\' adapter draws what is held, with all on it');
+  assert.deepEqual([...taken.diff.removes].sort(), ['e_bowl', 'e_cup', 'e_jug', 'e_tablea'], 'the bodies\' adapter draws what is held, with all on it');
   apply(taken);
   assert.equal(drawn('e_cup'), undefined);
   assert.equal(ws.diff(l, 0), null);
@@ -249,7 +251,7 @@ test('a cup put on a tray later goes with it into a hand', () => {
   assert.deepEqual([drawn('e_cup'), drawn('e_bowl')], [undefined, undefined]);
   // put down, with a cup on it that was out of the world for a while: into the hand with it again
   ws.receive(part([table([2_000_000, 0, 2_000_000])]));
-  ws.receive(part([], ['c.1', 'c.2']));
+  ws.receive(part([], ['c.1', 'c.2', 'c.3']));
   ws.receive(part(CUPS));
   apply(ws.diff(l, 0));
   are([2, 0.75, 2], [2.2, 0.75, 2], 'back on it');
@@ -261,7 +263,7 @@ test('a cup put on a tray later goes with it into a hand', () => {
 test('what the stream no longer names is not brought back by its place moving, and what stands on a thing that is gone stays where it was', () => {
   const { ws, l, apply, drawn, are } = laid();
   // put out of sight in it (a cupboard shut): both leave the stream; the cupboard is moved
-  ws.receive(part([], ['c.1', 'c.2']));
+  ws.receive(part([], ['c.1', 'c.2', 'c.3']));
   apply(ws.diff(l, 0));
   assert.deepEqual([drawn('e_cup'), drawn('e_bowl')], [undefined, undefined]);
   ws.receive(part([table([4_000_000, 0, 2_000_000])]));
