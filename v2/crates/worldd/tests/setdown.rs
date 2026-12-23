@@ -3141,6 +3141,17 @@ mod served_makes {
         halved.expect("the halve lands: one receipt");
         let r = run.replay();
         assert!(!there(&r, loaf()), "the loaf is gone");
+        // #8122: its end names the act and the loaf, which the act itself took out of the world.
+        let named: Vec<_> = run
+            .log()
+            .iter()
+            .flat_map(|p| &p.effects)
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| ev.name.as_str() == answers::FORM_ENDED)
+            .map(|ev| (ev.fields.get(&12).cloned(), ev.fields.get(&13).cloned()))
+            .collect();
+        let halve = Value::Bytes(b"eden:halve".to_vec());
+        assert_eq!(named, [(Some(halve), Some(loaf().to_value()))]);
         let halves = made(&r, LOAF_HALF);
         println!("#6520 A1 halves: {halves:?}");
         assert_eq!(halves.len(), 2, "two halves");

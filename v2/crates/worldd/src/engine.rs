@@ -79,6 +79,8 @@ mod occupied;
 pub(crate) use occupied::changes_material;
 mod penetration;
 mod raise;
+#[cfg(test)]
+mod restored_claims;
 mod route;
 /// The steps a joined activity's members are given, from its entry and the world (the fifth order).
 #[path = "steps.rs"]
@@ -212,6 +214,24 @@ impl Verb {
             "carry:goal" => Verb::Goal,
             _ => return None,
         })
+    }
+
+    /// Whether it is one of a crew's own steps, taken at the crew of a Soul bound to it ([`Engine::bound`]).
+    fn of_crew(self) -> bool {
+        matches!(
+            self,
+            Verb::Lift
+                | Verb::SetDown
+                | Verb::Take
+                | Verb::Unseat
+                | Verb::Put
+                | Verb::Raise
+                | Verb::Lower
+                | Verb::Turn
+                | Verb::Goal
+                | Verb::Join
+                | Verb::Start
+        )
     }
 }
 
@@ -4280,11 +4300,24 @@ impl Engine {
     pub fn withdrawing(&self) -> bool {
         self.activities.offers_withdrawing()
             || self.activities.withdrawing().iter().any(|(a, ms)| {
-                ms.is_empty()
-                    || ms
-                        .iter()
-                        .any(|m| self.withdraw_kept.get(&(*a, m.soul)) != Some(&ms.len()))
+                let n = self.activities.members(*a).map_or(0, <[_]>::len);
+                !self.lowers_first(*a)
+                    && (ms.is_empty()
+                        || ms
+                            .iter()
+                            .any(|m| self.withdraw_kept.get(&(*a, m.soul)) != Some(&n)))
             })
+    }
+
+    /// Whether crew `activity`, whose claims were not all taken back at a restart (#7773), still has a load in its
+    /// hands: its lowering ends before a member is taken out of it.
+    fn lowers_first(&self, activity: Id) -> bool {
+        self.activities.withdrawing_why(activity) == sim::activity::CLAIMS_NOT_RESTORED
+            && (self.riding.iter().any(|(a, _)| *a == activity)
+                || self.carries.contains_key(&activity)
+                || self.carry_landings.contains_key(&activity)
+                || self.raising.contains_key(&activity)
+                || self.raise_parked(activity))
     }
 
     /// #7320: each live activity of a withdrawn kind ends. Each member leaves it as the world takes a Soul out of an
@@ -4295,7 +4328,9 @@ impl Engine {
     /// when its crew changes. A leave refused for a passing reason is asked again at the next step, and what was
     /// written before the refusal stays, as at [`Engine::gone`] (#7343): a carry broken off is broken off in the
     /// engine's maps and in the tree alike, so nothing is rolled back. Each open offer of a withdrawn kind ends first
-    /// ([`Activities::end_withdrawn_offers`]). The entries are the world's, in [`Engine::out`].
+    /// ([`Activities::end_withdrawn_offers`]). The entries are the world's, in [`Engine::out`]. #7773: a crew whose
+    /// claims were not all taken back at a restart goes on: only the members without theirs are taken out, once its
+    /// load is down ([`Engine::lowers_first`]), told `souls:claims-not-restored`.
     pub fn withdraw_members(&mut self, live: &Tree, c: &mut Controller, now: Micros) {
         let first = self.out.len();
         let mut tree = live.frozen();
@@ -4304,12 +4339,17 @@ impl Engine {
         for (activity, members) in self.activities.withdrawing() {
             // #7728: a load found riding it at the restart is set down at this tick's step first (0.135 C3); its
             // members are let go at the next.
-            if self.riding.iter().any(|(a, _)| *a == activity) || self.owed.contains(&activity) {
+            if self.riding.iter().any(|(a, _)| *a == activity)
+                || self.owed.contains(&activity)
+                || self.lowers_first(activity)
+            {
                 continue;
             }
+            let why = self.activities.withdrawing_why(activity);
             let mut left = Vec::new();
             for m in &members {
-                if self.withdraw_kept.get(&(activity, m.soul)) == Some(&members.len()) {
+                let n = self.activities.members(activity).map_or(0, <[_]>::len);
+                if self.withdraw_kept.get(&(activity, m.soul)) == Some(&n) {
                     continue;
                 }
                 match self.leave_for_world(
@@ -4317,7 +4357,7 @@ impl Engine {
                     c,
                     activity,
                     m.soul,
-                    WorldLeave::Withdrawn,
+                    WorldLeave::Withdrawn(why),
                     now,
                 ) {
                     Left::Again => {}
@@ -4363,7 +4403,8 @@ impl Engine {
         // #8935: the activities' rules are now a copy of the engine's, with the hands `held_in_hands` filled there.
         self.held_filled[1] = self.held_filled[0].clone();
         self.activities.set_apart(apart_roles(&self.entries));
-        // #6370: an activity that could not take its claims again ends alone at the first tick; a node that did not
+        // #6370: an activity that could not take its claims again ends alone at the first tick (#7773: of a crew, only
+        // the members without theirs are taken out, [`Engine::withdraw_members`]); a node that did not
         // read is left in the tree, its linked members let go from the first tick as from a withdrawn kind's (#7728,
         // [`Engine::withdraw_members`]). Each is named here.
         for (id, kind, why) in self.activities.take_unrestored() {
@@ -4372,6 +4413,10 @@ impl Engine {
                 show(id),
                 plain(kind.as_str())
             );
+            // #7773: a crew does not end by its members' own leaves, which would let go of the part it holds.
+            if self.is_crew(live, id) {
+                self.activities.reclaim(id, c);
+            }
         }
         if let Some(e) = &self.joining {
             self.activities.structure = sim::structure::Structure::from_entries(e);
@@ -10302,7 +10347,7 @@ impl Engine {
                     WorldLeave::Gone(since) => self
                         .activities
                         .member_gone(tree, activity, audience, m.body, soul, since, world),
-                    WorldLeave::Withdrawn => Ok(()),
+                    WorldLeave::Withdrawn(_) => Ok(()),
                 }
             }
             // The part's only holder: it keeps holding (letting go would drop it), named once.
@@ -10313,7 +10358,7 @@ impl Engine {
                         .kept_named
                         .insert((activity, soul), (since, n))
                         .is_none(),
-                    WorldLeave::Withdrawn => {
+                    WorldLeave::Withdrawn(_) => {
                         self.withdraw_kept.insert((activity, soul), n) != Some(n)
                     }
                 };
@@ -10336,9 +10381,13 @@ impl Engine {
         }
         if let (true, Some(part)) = (kept, part) {
             self.activities.next = tree.next();
-            if let Err(r) = self
-                .activities
-                .hold_kept_missing(tree, activity, part, soul, world)
+            let missing = match why {
+                WorldLeave::Withdrawn(why @ sim::activity::CLAIMS_NOT_RESTORED) => why,
+                _ => replica::activity::MEMBER_GONE,
+            };
+            if let Err(r) =
+                self.activities
+                    .hold_kept_missing(tree, activity, part, (soul, missing), world)
             {
                 eprintln!("worldd: a kept hold was not named: {r}");
             }
@@ -11741,6 +11790,13 @@ impl Engine {
                     named(tree, &in_way),
                     if in_way.len() == 1 { "s" } else { "" }
                 )
+            } else if own_only && self.activities.unclaimed_in(holder).is_some() {
+                // #7773: this holder is bound to the part ([`Engine::bound_unclaimed`]): it cannot step aside.
+                format!(
+                    "{}: its holder stands where it would lie and is bound to it; next: ask another Soul to join this \
+                     crew, and the world lets the holder go",
+                    show(part)
+                )
             } else if own_only {
                 format!(
                     "{}: its holder stands where it would lie; next: step aside, then lay it down again",
@@ -13133,6 +13189,14 @@ impl Engine {
         // Written or refused for good: its retries of stale maps are over.
         self.retried.remove(&r.activity);
         self.seat_since.remove(&r.activity);
+        // #7773: the part a member was kept for lies on the ground, so the world asks again to let that member go. Not
+        // under its own kept leave, which goes through now and is answered as its Soul's.
+        if r.step == crate::assembly::Step::Laid
+            && written
+            && !self.leave_waits.contains_key(&intent)
+        {
+            self.withdraw_kept.retain(|(a, _), _| *a != r.activity);
+        }
         // #5067: a raise's or a lowering's own commits.
         if self.raising.contains_key(&r.activity)
             && matches!(
@@ -13508,6 +13572,45 @@ impl Engine {
         loaded.then_some(a)
     }
 
+    /// #7773: what an intent of `body` (`verb` at `target`) is refused while it holds a part or a load with no claims,
+    /// a restart having not given them back: nothing else would stop its walk or its hands, and the part would stand
+    /// held by nobody. The crew's own verbs at it, a decline, any `activity:leave` and speech are taken, as
+    /// [`Engine::bound`] takes them of a loaded carrier. The part's last holder cannot leave (B18), so the refusal names
+    /// what it can do: be relieved by one who joins (the world lets it go then, [`Engine::withdraw_members`]), or lay the
+    /// part down.
+    fn bound_unclaimed(
+        &self,
+        live: &Tree,
+        body: Id,
+        verb: &str,
+        target: Option<Id>,
+    ) -> Option<Refusal> {
+        let a = self.activities.unclaimed_in(body)?;
+        let load = crate::assembly::in_slot(live, a, sim::activity::carry::SLOT);
+        let held = load.or_else(|| self.opened_on(live, a))?;
+        match Verb::of(verb) {
+            Some(Verb::Leave | Verb::Decline) => return None,
+            Some(v) if target == Some(a) && v.of_crew() => return None,
+            _ => {}
+        }
+        let (who, crew, part) = (show(body), show(a), show(held));
+        // `; next: ` keeps the step whole where an answer's words are cut (`replica::intents::answer_detail`).
+        let next = if load.is_some() {
+            format!("wait, the world sets it down and lets {who} go")
+        } else {
+            format!(
+                "another Soul joins (activity:join {crew}) and {who} is let go, or part:unseat {crew} {part} lays it down \
+                 where there is room"
+            )
+        };
+        Some(refusal(
+            "in-a-crew",
+            format!(
+                "{who} holds {part} with crew {crew}, its hold not whole since a restart; next: {next}"
+            ),
+        ))
+    }
+
     /// Bound while loaded (#5373, T3.2, Gene 28 Nov): what an intent of `body` (`verb` at `target`, `params`) is
     /// refused, if it is. While `body` carries a load with its crew, a walk that does not name that crew (walk
     /// parameter [`CREW_WALK`]) and any act that is not the crew's own are refused `in-a-crew`, try `leave`: the
@@ -13525,6 +13628,9 @@ impl Engine {
         target: Option<Id>,
         params: &BTreeMap<u64, Value>,
     ) -> Option<Refusal> {
+        if let Some(r) = self.bound_unclaimed(live, body, verb, target) {
+            return Some(r);
+        }
         let named = params.get(&CREW_WALK).and_then(|v| read_id(v).ok());
         // #5665: the world set the crew's load down (a restart), so a walk that still names the crew carries nothing:
         // it is refused, never walked as its Soul's own, whenever it comes.
@@ -13570,19 +13676,7 @@ impl Engine {
         };
         match Verb::of(verb) {
             Some(Verb::Leave | Verb::Decline) => return None,
-            Some(
-                Verb::Lift
-                | Verb::SetDown
-                | Verb::Take
-                | Verb::Unseat
-                | Verb::Put
-                | Verb::Raise
-                | Verb::Lower
-                | Verb::Turn
-                | Verb::Goal
-                | Verb::Join
-                | Verb::Start,
-            ) if target == Some(a) => return None,
+            Some(v) if target == Some(a) && v.of_crew() => return None,
             Some(_) => return Some(bound("only the crew's own steps are taken".into())),
             None => {}
         }
@@ -16046,8 +16140,9 @@ mod aside_tests {
 enum WorldLeave {
     /// Its client has been away since then (#5378).
     Gone(Micros),
-    /// The activity's kind was withdrawn (#7320).
-    Withdrawn,
+    /// The activity's kind was withdrawn (#7320), or a restart did not bring it back whole (#7728, #7732, #7773): why,
+    /// as its members are told ([`Activities::withdrawing_why`]).
+    Withdrawn(&'static str),
 }
 
 /// What [`Engine::leave_for_world`] did.
