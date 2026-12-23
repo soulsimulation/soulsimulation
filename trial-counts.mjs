@@ -1,0 +1,12 @@
+import { readFileSync } from 'node:fs';
+const [a, b] = process.argv.slice(2).map((f) => JSON.parse(readFileSync(f, 'utf8')).things);
+const A = new Map(a.map((t) => [t.id, t])), B = new Map(b.map((t) => [t.id, t]));
+const added = b.filter((t) => !A.has(t.id)), removed = a.filter((t) => !B.has(t.id));
+const by = (l) => Object.entries(l.reduce((m, t) => (m[t.def] = (m[t.def] ?? 0) + 1, m), {})).sort((x, y) => y[1] - x[1]).map(([k, n]) => `${n} ${k}`).join(', ');
+const both = b.filter((t) => A.has(t.id)), pose = both.filter((t) => JSON.stringify(t.world) !== JSON.stringify(A.get(t.id).world));
+const moved = pose.filter((t) => t.world[0] !== A.get(t.id).world[0] || t.world[1] !== A.get(t.id).world[1] || t.world[2] !== A.get(t.id).world[2]);
+const far = moved.map((t) => [Math.hypot(...[0, 1, 2].map((i) => t.world[i] - A.get(t.id).world[i])) / 1000, t.def, t.id]).sort((x, y) => y[0] - x[0]).slice(0, 12);
+console.log(`things ${a.length} -> ${b.length}; added ${added.length} (${by(added)}); removed ${removed.length} (${by(removed)})`);
+console.log(`settings ${a.filter((t) => t.params !== undefined).length} -> ${b.filter((t) => t.params !== undefined).length}`);
+console.log(`stand or face elsewhere ${pose.length}, moved ${moved.length}; farthest ${far.map((f) => `${f[0].toFixed(2)} m ${f[1]} ${f[2]}`).join('; ')}`);
+console.log(`another kind: ${by(both.filter((t) => t.def !== A.get(t.id).def).map((t) => ({ def: `${A.get(t.id).def} -> ${t.def}` })))}`);
