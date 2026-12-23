@@ -268,6 +268,10 @@ const DECK: (&str, &str) = (
     "construction/deck_single.json",
     "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
 );
+const SHADE: (&str, &str) = (
+    "carpentry/shade_site.json",
+    "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+);
 
 /// #9380. The stool blocks the exact station. The bystander keeps the
 /// nearby points until it walks away. The stool and the joins stay put.
@@ -3427,6 +3431,176 @@ pub(super) fn turned_back(tag: &str, file: &str, hash: &str, part: &str, places:
     });
     let away = world_since(w, passed_tick);
     assert!(away >= Duration::from_secs(59), "{tag}: {away:?}");
+}
+
+/// #10138: a Soul who is no member stands at `at` (mm from the plan), two bodies' width beside where the carrier at the
+/// back of the last part `last` must stand, so that carrier is stopped a few millimetres short of its place. (One
+/// whose client had gone was left standing so: the crew pressed on for good, the build said nothing and no leave was
+/// answered.) The build names it, the crew gives the part up, and once it has gone the build is finished. With
+/// `leaves`, both carriers ask to leave as soon as they stand there: each is let go, the part at rest.
+fn beside_a_carriers_place(
+    tag: &str,
+    (file, hash): (&str, &str),
+    label: &str,
+    at: (i64, i64),
+    leaves: bool,
+) {
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let plan = pinned(&kinds.join(file), hash);
+    let slots = plan.get("slots").unwrap().obj().unwrap();
+    let point = |(dx, dz): (i64, i64)| {
+        let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+        Vec3::new((x + dx) * 1000, 0, (z + dz) * 1000)
+    };
+    // The last part is brought only once the stranger stands there.
+    let mut lay = None;
+    let mut b = building(
+        tag,
+        (file, slots),
+        |_| (),
+        None,
+        |w, stock, opener, edit| {
+            let live = served_copy(w).0;
+            let t = live.tree();
+            let n = t.node(t.handle(stock[label]).unwrap()).unwrap();
+            let kind = n.kind().as_str().split('@').next().unwrap().to_owned();
+            lay = Some((kind, n.place().unwrap()));
+            let node = Ref::Node(stock[label]);
+            edit(&[Op::Remove { node }]);
+            opener.walk_to(w.ground, point((at.0, at.1 + 8_000)));
+            assert_eq!(socket_end(&mut opener.s).kind, 1);
+        },
+    );
+    let (w, parent, site) = (&b.w, b.parent, b.site);
+    let last = number(slots, label);
+    let filled = || {
+        let live = served_copy(w).0;
+        let all = 1..=slots.len() as u64;
+        all.filter(|k| in_slot(live.tree(), site, *k).is_some())
+            .count()
+    };
+    let feet = || [0, 1, 2, 3, 4].map(|n| body_at(w, body_of(w, w.souls[n])));
+    let until = |what: &str, secs: u64, done: &mut dyn FnMut() -> bool| {
+        let from = world_tick(w);
+        while !done() {
+            if world_since(w, from) >= Duration::from_secs(secs) {
+                let now = (filled(), worked_on(w, site), said_on(w, parent));
+                panic!("{tag}: {what}: not in {secs} s: {now:?} {:?}", feet());
+            }
+            pass(w, Duration::from_secs(1));
+        }
+        let on = world_since(w, from);
+        eprintln!(
+            "{tag}: {what} after {on:?}, {} filled, {:?}",
+            filled(),
+            said_on(w, parent)
+        );
+    };
+    until("only the last part is missing", 300, &mut || {
+        filled() == slots.len() - 1
+    });
+    // A walk may end a few centimetres short of its goal: it comes again until it stands there to the millimetre.
+    let by = body_of(w, b.opener.soul);
+    for n in 0..8 {
+        b.opener.walk_to(w.ground, point(at));
+        assert_eq!(socket_end(&mut b.opener.s).kind, 1);
+        if flat(body_at(w, by), point(at)) <= 1_000 {
+            break;
+        }
+        let off = point((at.0, at.1 + 700 + 13 * n));
+        b.opener.walk_to(w.ground, off);
+        assert_eq!(socket_end(&mut b.opener.s).kind, 1);
+    }
+    let stands = body_at(w, by);
+    eprintln!("{tag}: process {}", b._server.child.id());
+    assert!(flat(stands, point(at)) <= 1_000, "{tag}: {stands:?}");
+    let (kind, pose) = lay.unwrap();
+    let (_, rules) = served_copy(w);
+    let mut part = on_ground(w, &rules, &kind, (pose.position.x, pose.position.z));
+    let Op::Place { at: spot, .. } = &mut part else {
+        unreachable!()
+    };
+    spot.orientation = pose.orientation;
+    edit_more(w, &b.socket, b.author, &[part]);
+    if leaves {
+        let mut was = feet();
+        let mut still = 0;
+        until("its crew stands there with it", 60, &mut || {
+            let now = feet();
+            // Pressing on, a carrier moves by less than a millimetre.
+            let same = (0..5).all(|k| flat(now[k], was[k]) < 2_000);
+            was = now;
+            let near = (0..4).filter(|k| flat(was[*k], stands) < 700_000).count() == 1;
+            still = if same && near { still + 1 } else { 0 };
+            still == 2
+        });
+        assert_eq!(worked_on(w, site), [last]);
+        let live = served_copy(w).0;
+        let crew = replica::activity::Node::from_fields(
+            &crew_of(&live, site, last).expect("a crew has it"),
+        )
+        .unwrap();
+        let carriers: Vec<Id> = crew.members.iter().map(|m| m.body).collect();
+        assert_eq!(carriers.len(), 2);
+        for h in &mut b._crew {
+            if carriers.contains(&body_of(w, h.soul)) {
+                h.send("activity:leave", parent, BTreeMap::new());
+            }
+        }
+        until("both have left", 60, &mut || {
+            tree_members(w, parent) == Some(2)
+        });
+        for h in &mut b._crew {
+            if carriers.contains(&body_of(w, h.soul)) {
+                let got = socket_end(&mut h.s);
+                assert_eq!(got.kind, 1, "{tag}: {got:?}");
+            }
+        }
+        assert_eq!(body_at(w, by), stands, "{tag}: nobody moved it");
+        return;
+    }
+    until("it is named", 40, &mut || {
+        said_on(w, parent).is_some_and(|s| s.words.contains(&replica::world_model::show(by)))
+    });
+    until("the part is given up", 70, &mut || {
+        worked_on(w, site).is_empty()
+    });
+    assert_eq!(body_at(w, by), stands, "{tag}: nobody moved it");
+    b.opener.walk_to(w.ground, point((-10_000, -7_500)));
+    assert_eq!(socket_end(&mut b.opener.s).kind, 1);
+    until("the build is finished", 90, &mut || filled() == slots.len());
+}
+
+/// The fields of the crew that works on place `slot` of `site` now.
+fn crew_of(
+    live: &replica::apply::Replica,
+    site: Id,
+    slot: u64,
+) -> Option<BTreeMap<u64, Value>> {
+    let goal = Value::Array(vec![site.to_value(), Value::Uint(slot)]);
+    let nodes = live.tree().to_state().nodes;
+    let mut on = nodes.into_values().map(|n| n.fields);
+    on.find(|f| f.get(&sim::activity::carry::F_GOAL) == Some(&goal))
+}
+
+#[test]
+fn i10138_probe_bay() {
+    beside_a_carriers_place("beside-bay", DECK, "sheet_1_2", (1_082, 1_167), false);
+}
+
+#[test]
+fn i10138_probe_bay_leaves() {
+    beside_a_carriers_place("beside-leaves", DECK, "sheet_1_2", (1_082, 1_167), true);
+}
+
+#[test]
+fn i10138_probe_bay_nearer() {
+    beside_a_carriers_place("beside-nearer", DECK, "sheet_1_2", (1_082, 1_160), false);
+}
+
+#[test]
+fn i10138_probe_shade_far() {
+    beside_a_carriers_place("beside-shade", SHADE, "cloth", (9_000, 1_000), false);
 }
 
 /// The places of `site` a crew works on now.
