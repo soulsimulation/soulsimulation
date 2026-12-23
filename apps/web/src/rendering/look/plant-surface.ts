@@ -112,11 +112,11 @@ diffuseColor.a = opacity;
 			plantRound = cells * 0.75; pore = smoothstep( 0.0, 0.6, plantMark( vec2( at.x * 13.0 + 7.0 * plantNoise( vec2( at.x * 0.7, 4.0 ) ), at.y * 12.0 ), vec2( 0.05, 0.14 ), 0.16 ) ) * fine;
 			plantRound = cells * 0.5; float patchy = plantNoise( vec2( at.x * 6.0 + own * 53.0, at.y * 8.0 ) );
 			plantRound = cells * 2.0; patchy = 0.6 * patchy + 0.4 * plantNoise( vec2( at.x * 26.0, at.y * 32.0 ) );
-			lichen = smoothstep( 0.62, 0.72, patchy + 0.16 * exp( - max( high, 0.0 ) * 0.7 ) - 0.06 );
+			lichen = smoothstep( 0.54, 0.84, patchy + 0.16 * exp( - max( high, 0.0 ) * 0.7 ) - 0.06 );
 		}
 		plantRound = cells;
 		float lip = smoothstep( 0.0, 0.3, scar ) - smoothstep( 0.3, 0.75, scar );
-		plantHigh = 0.0016 * ( fibre - 0.5 ) * fine + 0.004 * ( mottle - 0.5 ) * show + 0.0022 * lip - 0.0012 * smoothstep( 0.3, 0.8, scar ) + 0.0008 * pore + 0.0014 * lichen * show;
+		plantHigh = 0.0016 * ( fibre - 0.5 ) * fine + 0.004 * ( mottle - 0.5 ) * show + 0.0013 * lip - 0.0008 * smoothstep( 0.3, 0.8, scar ) + 0.0008 * pore + 0.0012 * lichen * ( mottle - 0.2 ) * show;
 		diffuseColor.rgb *= mix( 0.9, 1.08, mix( 0.5, mottle, show ) ) * mix( 0.96, 1.04, mix( 0.5, fibre, fine ) ) * mix( 0.9, 1.08, blot );
 		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 0.66, 0.56, 0.45 ), 0.5 * smoothstep( 0.3, 0.9, scar ) + 0.28 * pore );
 		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 1.12, 0.35 * lip );
