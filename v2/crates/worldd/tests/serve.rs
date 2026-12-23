@@ -2730,6 +2730,10 @@ fn r15_a_store_stall_delays_only_the_backup_never_a_viewer_and_it_catches_up() {
     std::thread::sleep(STALL.saturating_sub(began.elapsed()));
     advances("at the stall's end");
     let h = health_says("\"stream_backup\":{\"state\":\"degraded\"");
+    // #9769: how long it has been so, counted by the health file's writer.
+    let stream_backup = h.split("\"stream_backup\":").nth(1).unwrap_or_default();
+    let stream_backup = stream_backup.split('}').next().unwrap_or_default();
+    assert!(stream_backup.contains("\"behind_s\":"), "{h}");
     let behind: u64 = h
         .split("\"behind\":")
         .nth(1)
@@ -4117,6 +4121,33 @@ fn i9580_only_the_folder_that_holds_the_claim_writes_the_backup() {
         !said(&b, "backup: not shipped", ""),
         "a start is no failure"
     );
+
+    // #9769: its thread hangs in a read (a pipe nobody writes to). The state stays its last word, and the age of its last
+    // pass goes on, until a pass ends again.
+    let last_pass = || {
+        let text = std::fs::read_to_string(copy.join("health.json")).unwrap_or_default();
+        let after = text.split("\"last_pass_s\":").nth(1)?;
+        after.split([',', '}']).next()?.parse::<u64>().ok()
+    };
+    wait("a pass each second", &|| {
+        last_pass().is_some_and(|s| s <= 2)
+    });
+    let (at, pipe) = (copy.join("facts.json"), d.join("pipe"));
+    let text = std::fs::read_to_string(&at).unwrap();
+    std::fs::remove_file(&at).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(&at)
+            .status()
+            .is_ok_and(|s| s.success())
+    );
+    wait("no pass for 8 s", &|| last_pass().is_some_and(|s| s >= 8));
+    assert!(state(&copy, "current"), "the thread's last word");
+    std::fs::rename(&at, &pipe).unwrap();
+    std::fs::write(&at, &text).unwrap();
+    std::fs::write(&pipe, &text).unwrap();
+    wait("a pass again", &|| last_pass().is_some_and(|s| s <= 2));
+    assert!(state(&copy, "current"));
     b.kill();
     let _ = std::fs::remove_dir_all(&d);
 }

@@ -172,7 +172,9 @@ answer: the backup waits for it, the list of erased words too. A world with a bu
 all the same, and says `backup: WARNING: this world has no store` at its start; a directory whose store is set by
 `DIRECTORY_STORE_ENDPOINT` alone gives its worlds none, so set `DIRECTORY_STORE_URL`. `backup` in the world's
 `health.json` says how it stands: `state` is `current`, `behind` (the bucket or a file fails), `claim-taken`,
-`claim-unread`, `no-store` or `off` (no bucket), with `stores_behind` and `behind_s`, the longest in seconds. A claim
+`claim-unread`, `no-store` or `off` (no bucket), with `stores_behind` and `behind_s`, the longest in seconds;
+`starting` until its first look at the stores has ended. `last_pass_s` is how long ago the last look ended: 0 to 3 is
+right, and one that grows is a thread that hangs or has panicked, whose `state` is then an old one. A claim
 that was taken shows at the world's next change of a store, for only then is it asked.
 
 `behind` for good with one store, and `backup: not shipped, ...: supports (...)` in the journal: the bucket does not let
