@@ -10,7 +10,7 @@ jobs:
   long:
     strategy:
       fail-fast: false
-      matrix: { part: [fifty-a, fifty-b, long] }
+      matrix: { part: [mend-a, mend-b] }
     runs-on: ubuntu-24.04
     timeout-minutes: 230
     # The pinned `soul` client's download, as smoke's (#7312).
@@ -72,7 +72,7 @@ jobs:
         run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
       - name: The Soul clients, main's and the one before soulsimulation/soul#496
         run: |
-          for at in now:c1a38d5658b4cc2425db6e8ba5ffd66baeedf26a before496:ea583ff36fd5b976eb27be6f0e5e2d269df651d2; do
+          for at in now:f2969ff54 mend:90935dda4cee65d02df8e84a6ca24f8258ef2da2; do
             d="$RUNNER_TEMP/soul-${at%%:*}"
             git clone -q https://github.com/soulsimulation/soul.git "$d"
             (cd "$d" && git checkout -q "${at#*:}" && npm ci --no-audit --no-fund --silent && npm run --silent kit | tail -2 && git log --oneline -1)
@@ -80,11 +80,10 @@ jobs:
       - name: Real clients among scripted Souls
         env: { BRAIN_MODE: fake, PART: '${{ matrix.part }}' }
         run: |
-          free -m; nproc; N="$RUNNER_TEMP/soul-now/src"; B="$RUNNER_TEMP/soul-before496/src"
+          free -m; nproc; N="$RUNNER_TEMP/soul-now/src"; M="$RUNNER_TEMP/soul-mend/src"
           case "$PART" in
-            fifty-a) A=(50 20 "now1=$N;gc=1190" "now2=$N;gc=200,1190" "before=$B;gc=1190" "grow30=$N;--heap-growing-percent=30;gc=1190" "quiet=$N;quiet;gc=1190");;
-            fifty-b) A=(50 20 "quiet=$N;quiet;gc=1190" "grow30=$N;--heap-growing-percent=30;gc=1190" "before=$B;gc=1190" "now2=$N;gc=200,1190" "now1=$N;gc=1190");;
-            long) A=(20 125 "now1=$N;gc=7490" "now2=$N;gc=7490" "quiet=$N;quiet;gc=7490" "grow30=$N;--heap-growing-percent=30;gc=7490");;
+            mend-a) A=(50 20 "now1=$N;gc=1190" "mend1=$M;gc=1190" "now2=$N;gc=1190" "mend2=$M;gc=1190" "quiet=$M;quiet;gc=1190");;
+            mend-b) A=(50 20 "mend1=$M;gc=1190" "now1=$N;gc=1190" "mend2=$M;gc=1190" "now2=$N;gc=1190" "quiet=$M;quiet;gc=1190");;
           esac
           ARMS=(); for x in "${A[@]:2}"; do ARMS+=(--arm "$x"); done
           node tools/bench/memory-flat/clients-heap.mjs --out "$RUNNER_TEMP/heap" --bin "$V2_BIN" --pkg "$SOULS_REPLICA_PKG" --busy "${A[0]}" --minutes "${A[1]}" "${ARMS[@]}"
