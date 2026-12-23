@@ -287,24 +287,25 @@ fn restore(args: &[String]) -> R<()> {
     // #9580: the world's own support, when its stores shipped it: one copy, read together, so it is whole. A fork's is
     // checked as its start checks it; one that does not fit is taken away whole, never mixed with `--from`'s.
     let has = |name: &str| restored.iter().any(|r| r.name == name && r.files > 0);
-    let f_build = f.record.build.clone();
+    let pinned = to_hex(&f.record.build);
     let mut own = has("support");
-    if own && fork {
-        if let Err(why) = worldd::boot::fork_fits(&to) {
-            for name in backup::SUPPORT {
-                let p = to.join(name);
-                let _ = std::fs::remove_dir_all(&p).or_else(|_| std::fs::remove_file(&p));
-            }
-            say(&format!(
-                "support: the bucket's copy of the world's own does not fit its facts and header ({why}): not used"
-            ));
-            own = false;
-            if from.is_none() {
-                return refuse(
-                    "restore-support-mismatch",
-                    "the bucket's copy of the world's support does not fit its facts and header, and no --from is given",
-                );
-            }
+    if own
+        && fork
+        && let Err(why) = worldd::boot::fork_fits(&to)
+    {
+        for name in backup::SUPPORT {
+            let p = to.join(name);
+            let _ = std::fs::remove_dir_all(&p).or_else(|_| std::fs::remove_file(&p));
+        }
+        say(&format!(
+            "support: the bucket's copy of the world's own does not fit its facts and header ({why}): not used"
+        ));
+        own = false;
+        if from.is_none() {
+            return refuse(
+                "restore-support-mismatch",
+                "the bucket's copy of the world's support does not fit its facts and header, and no --from is given",
+            );
         }
     }
     if own {
@@ -329,7 +330,7 @@ fn restore(args: &[String]) -> R<()> {
                     "the support in {} is not the one this world was made with ({why}), and the bucket holds no \
                      support of the world's own: nothing is restored; the directory pins build {}",
                     f.display(),
-                    to_hex(&f_build)
+                    pinned
                 ),
             );
         }

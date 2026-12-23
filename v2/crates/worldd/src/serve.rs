@@ -155,7 +155,7 @@ use sim::walk::town::Town;
 use supervisor::bucket::{Generation, Patient, Under, patiently};
 use worldd::activity_kinds::{activity_kinds, served_activities};
 use worldd::answers::{self, Config, Join};
-use worldd::boot::{boot_files, boot_of};
+use worldd::boot::boot_of;
 use worldd::bodies::{Bodies, Placed};
 use worldd::buildsafe::Creator;
 use worldd::checkers::Rules;
@@ -10307,7 +10307,7 @@ mod header_tests {
         });
         std::fs::write(
             d.join("boot"),
-            boot_of(&d, &other.kinds, &boot_files(&boot).unwrap()).unwrap(),
+            boot_of(&d, &other.kinds, &worldd::boot::boot_files(&boot).unwrap()).unwrap(),
         )
         .unwrap();
         refused(&header, &more, "boot changed");
