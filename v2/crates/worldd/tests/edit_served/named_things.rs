@@ -5,14 +5,14 @@
 use super::closed_public::entries;
 use super::*;
 
-const WATER: u64 = 1;
+const WATER: u64 = 28;
 
 /// A made-up stand of six places, with water in it. `swap` takes two things: one in the hand and one that lies here.
 /// `fill` pours into a jug near it, `draw` walks to a jug and pours from it, `rest` puts one down in a place that takes
 /// anything, `hook` in one that takes jugs alone, and `smash` leaves nothing of it.
 const STAND: &str = r#"{ "format": "souls-entry/1", "kind": "test:stand", "owner": "thing",
   "motion": { "how": "fixed" }, "loose": { "ever": true },
-  "state": { "water": { "n": 1, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9,
+  "state": { "water": { "n": 28, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9,
     "audience": { "rule": "everyone" } } },
   "slots": {
     "in_front": { "admits": "thing", "most": 1, "at_mm": [-300, 700, 200], "stand": "front" },
@@ -65,7 +65,7 @@ const STAND: &str = r#"{ "format": "souls-entry/1", "kind": "test:stand", "owner
       "effects": [{ "change": "remove", "what": { "arg": "jug" }, "event": "smashed" }] } } }"#;
 const JUG: &str = r#"{ "format": "souls-entry/1", "kind": "test:jug", "owner": "thing",
   "motion": { "how": "one_hand" }, "loose": { "ever": true },
-  "state": { "water": { "n": 1, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9,
+  "state": { "water": { "n": 28, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9,
     "audience": { "rule": "everyone" } } },
   "points": { "grip": { "role": "grip", "at_mm": [0, 100, 0] } }, "geometry": { "bounds_mm": [150, 200, 150] },
   "forms": { "take": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }], "steps": [],
@@ -74,7 +74,7 @@ const JUG: &str = r#"{ "format": "souls-entry/1", "kind": "test:jug", "owner": "
 /// A kind the world's creator defines: a pot that holds water. No form lists it.
 const POT: &str = r#"{ "format": "souls-entry/1", "kind": "garden:pot", "owner": "thing",
   "motion": { "how": "one_hand" }, "loose": { "ever": true },
-  "state": { "water": { "n": 1, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9,
+  "state": { "water": { "n": 28, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9,
     "audience": { "rule": "everyone" } } },
   "points": { "grip": { "role": "grip", "at_mm": [0, 100, 0] } }, "geometry": { "bounds_mm": [150, 200, 150] },
   "text": { "name": "pot" },
