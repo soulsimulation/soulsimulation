@@ -602,6 +602,11 @@ new section number: a schedule is a field type in `state` (3). `stateAtMax` coun
 list (`AUDIENCE_RULES` in `tools/entry/format.mjs`): `{"rule": "everyone"}`, `{"rule": "owner"}` (the thing's owner),
 `{"rule": "linked", "link": "<link type>"}` (whoever is linked to this thing by that link of this kind: its members,
 the Soul whose turn it is) and `{"rule": "creator"}` (the world's creator). A rule names a link type, never a Soul.
+One act that touches a field or link that is not `everyone`'s keeps the names of all its kind's acts from the others:
+the world tells those near that an act there ended, and never which, for any act of that kind (#8122; Engine v2's
+[intents](../../v2/docs/intents.md), rule 8). To have the open acts of such a thing told by name, put the kept act on a
+kind of its own.
+
 A kind may add a `closed` section (9), `{"audience": rule, "fields": ["stock"]}`: the fields it names, and its
 children, take the container's own audience until it is opened (Engine v2 E22,
 [#2792](https://github.com/soulsimulation/soulsimulation/issues/2792)); those fields declare no audience of their own, and the

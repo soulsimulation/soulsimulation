@@ -79,17 +79,17 @@ fn i9493_the_last_carrier_retires_while_somebody_walks_by() {
         let (mut c, _) = one_retired("owed-retire", first);
         let asked = Instant::now();
         c.hands[last].send_to("life:leave", None, BTreeMap::new());
-        let got = socket_answer(&mut c.hands[last].s);
-        assert_eq!(got.kind, 3, "accepted: {got:?}");
-        println!("accepted after {:?}", asked.elapsed());
+        let told = socket_answer(&mut c.hands[last].s);
+        println!("answered after {:?}", asked.elapsed());
         let sent = c.hands[last].last.clone();
         c.hands[last].send_bytes(sent);
-        for _ in 0..2 {
+        for _ in 0..if told.kind == 3 { 2 } else { 1 } {
             let got = socket_end(&mut c.hands[last].s);
             assert_eq!(got.kind, 1, "{got:?}");
         }
         println!("left after {:?}", asked.elapsed());
         comes_down(&c, "crate", 5);
+        assert_eq!(told.kind, 3, "accepted: {told:?}");
         assert!(!has_body(&c, last));
     }
 }

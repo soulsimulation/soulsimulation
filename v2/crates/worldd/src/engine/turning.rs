@@ -2831,7 +2831,6 @@ pub(crate) mod support_tests {
                 .set_apart([all[1].role.clone()].into_iter().collect());
             let carry = e.carries.remove(&key).unwrap();
             let board = carry.board;
-            let ground = carry.ground;
             // Sentinels for the riders on either side in the restore list.
             let mut ids = Minter::new(Scope([0x72; 16]));
             let mut pair = || (ids.mint().unwrap(), ids.mint().unwrap());
@@ -2839,7 +2838,8 @@ pub(crate) mod support_tests {
             e.riding = vec![kept[0], (key, board), kept[1]];
             for (step, index) in order.into_iter().enumerate() {
                 e.activities.next = tree.next();
-                assert!(e.gone_one(&mut tree, &mut c, all[index].soul, 5_000_000, 6_000_000));
+                let gone = e.gone_one(&mut tree, &mut c, all[index].soul, 5_000_000, 6_000_000);
+                assert_eq!(gone, step == 0);
                 assert_eq!(e.riding, kept);
                 let n = tree.node(tree.handle(board).unwrap()).unwrap();
                 if step == 0 {
@@ -2849,9 +2849,11 @@ pub(crate) mod support_tests {
                     assert!(holds.of(all[1 - index].body).is_some());
                     assert!(e.carries.contains_key(&key));
                 } else {
-                    assert_eq!((n.parent(), n.slot()), (Some(ground), None));
-                    assert!(tree.handle(key).is_none());
-                    assert!(!e.carries.contains_key(&key));
+                    // #9493: nobody has judged a landing here, so the last one's body holds on.
+                    assert_eq!(n.parent(), Some(key));
+                    let holds = super::super::holds_on(&tree, key).unwrap();
+                    assert!(holds.of(all[index].body).is_some());
+                    assert!(e.carries.contains_key(&key));
                 }
                 for m in &all {
                     assert!(c.body(m.body).is_some());
@@ -2884,15 +2886,16 @@ pub(crate) mod support_tests {
                 e.prepare_landing(&tree, key, held, now).unwrap();
                 let ready = e.assembled().0.pop().unwrap();
                 e.activities.next = tree.next();
-                assert!(e.gone_one(&mut tree, &mut c, all[index].soul, 5_000_000, now));
-                assert!(e.landing_changed(&tree, &ready, None));
+                let gone = e.gone_one(&mut tree, &mut c, all[index].soul, 5_000_000, now);
+                assert_eq!(gone, k == 0);
+                // #9493: the last one's body holds on, so the landing prepared for it stands.
+                assert_eq!(e.landing_changed(&tree, &ready, None), k == 0);
                 let n = tree
                     .node(tree.handle(board).expect("the load survives its crew"))
                     .unwrap();
                 if k == 1 {
-                    assert!(tree.handle(key).is_none());
-                    assert_eq!((n.parent(), n.slot()), (Some(ground), None));
-                    assert!(!e.carries.contains_key(&key));
+                    assert_eq!(n.parent(), Some(key));
+                    assert!(e.carry_landings.contains_key(&key));
                     break;
                 }
                 assert_eq!(e.activities.everyone(key).unwrap().len(), 1);
@@ -3110,6 +3113,39 @@ pub(crate) mod support_tests {
         e.turn_act(&mut tree, &mut c, &town, &act, 5_000_000)
             .expect("clear turn with actual duration");
         assert!(c.carried(act.body));
+    }
+
+    /// #7773, the read of cut 2h: a crew restored without its claims, its bodies in the world, is not refused a turn
+    /// for want of them: the turn reads a body's family from the body itself. Only a body the controller does not have
+    /// has none, and that one is refused before (`body is missing`).
+    #[test]
+    fn i7773_a_crew_that_holds_no_claims_turns_its_load() {
+        let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+        e.controller_tick = Some(125_000);
+        let town = town(&e, &tree, &act);
+        let crew: Vec<Id> = e
+            .activities
+            .members(act.target.unwrap())
+            .unwrap()
+            .iter()
+            .map(|m| m.body)
+            .collect();
+        for &b in &crew {
+            let held: Vec<_> = c.claims(b).unwrap().running().keys().copied().collect();
+            println!("i7773: {} held {} claim(s)", show(b), held.len());
+            for d in held {
+                c.release(b, d).unwrap();
+            }
+            assert!(c.claims(b).unwrap().running().is_empty());
+        }
+        e.turn_act(&mut tree, &mut c, &town, &act, 5_000_000)
+            .expect("a crew with no claims turns");
+        assert!(crew.iter().all(|b| c.carried(*b)));
+        let gone = mint_id(9_999);
+        assert!(c.body(gone).is_none() && c.claims(gone).is_none());
+        let track = track(vec![Vec3::new(1, 0, 1)], crew[0], 1_000);
+        let r = check_track_support(&c, gone, &track, &town, 125_000, 0).unwrap_err();
+        assert!(r.detail.contains("body is missing"), "{r:?}");
     }
 
     fn rectangle(x0: i32, z0: i32, x1: i32, z1: i32) -> Piece {

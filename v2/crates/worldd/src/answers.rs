@@ -2113,6 +2113,8 @@ struct Clock {
     words_next: Option<String>,
     /// The other body nearest a crowded walk's point, for the next note (field 11, A2-4).
     held_next: Option<Id>,
+    /// #8122: the act that ended and its thing, for the next note (fields 12 and 13, [`Acts::tellable`]).
+    act_next: Option<(String, Id)>,
     /// Where edits and set-downs go to be checked off the clock thread (G1b, #3604): with the world's edits, its
     /// wear or its engine; and whether it takes edits.
     edits: Option<EditQueue>,
@@ -3567,12 +3569,58 @@ impl Clock {
             self.names_only_given(answer, given),
             "a refusal that says something is not there names a thing nobody asked for: {answer:?}, asked for {given:?}"
         );
+        let seated = self.seated_said(answer);
+        let answer = seated.as_ref().unwrap_or(answer);
         let unsaid = self.unsaid(answer, given);
         let answer = unsaid.as_ref().unwrap_or(answer);
         encode(&Value::Map(
             [(1, self.version()), (2, answer.to_value())].into(),
         ))
         .unwrap_or_default()
+    }
+
+    /// #8122: a Soul's act refused because its own seat holds its legs (`resource-held` by the seat's claim, as the
+    /// body's claims word it: [`replica::bodies::by_own`]) says what the Soul can act on: the thing it sits, lies or
+    /// stands in, and the rise that frees it. The claims know no thing; the seats do, and every answer is written here.
+    /// None for any other refusal, and for a body no seat holds.
+    fn seated_said(&self, answer: &Answer) -> Option<Answer> {
+        let Answer::Refused {
+            actor: Actor::Soul(soul),
+            reason,
+            detail: Some(words),
+            ..
+        } = answer
+        else {
+            return None;
+        };
+        let by_seat = replica::bodies::by_own(&sim::slots::seated_shape().name);
+        // The claims' words end the hold's name with "; ": the seat's whole name, not one that only begins with it.
+        if reason.as_str() != "resource-held" || !words.contains(&format!("{by_seat}; ")) {
+            return None;
+        }
+        // A world with no lives keeps a Soul's body under the Soul's own id ([`body_of`]).
+        let body = match &self.life {
+            Some(l) => l.life.body_of(*soul)?,
+            None => *soul,
+        };
+        let slots = &self.bodies.as_ref()?.slots;
+        let thing = slots.held_by(body)?;
+        let how = match slots.stance(body) {
+            Some(sim::controller::Stance::Lie) => "lying",
+            Some(sim::controller::Stance::Stand) => "standing",
+            _ => "sitting",
+        };
+        let mut out = answer.clone();
+        if let Answer::Refused { detail, .. } = &mut out {
+            *detail = said(
+                reason.as_str(),
+                &format!(
+                    "you are {how} in {}, which holds your legs; next: rise, then ask again",
+                    replica::world_model::show(thing)
+                ),
+            );
+        }
+        Some(out)
     }
 
     /// Whether a Soul's refusal that says something is not there names only ids that Soul gave, or its own (#9226). With
@@ -7715,6 +7763,10 @@ impl Clock {
         if let Some(by) = self.held_next.take() {
             fields.insert(11, by.to_value());
         }
+        if let Some((act, thing)) = self.act_next.take() {
+            fields.insert(12, Value::Bytes(act.into_bytes()));
+            fields.insert(13, thing.to_value());
+        }
         if let Some((thing, kind)) = self.passage_next.take() {
             fields.insert(9, thing.to_value());
             fields.insert(10, Value::Bytes(passage_word(kind).as_bytes().to_vec()));
@@ -9751,6 +9803,7 @@ impl Clock {
     /// A form's run ended: an entry naming how (and for a walk that stalled, what blocked it: C21), then its intent's
     /// answer, a receipt when `done`, else a refusal with `why` as its words (what blocked the walk; a move out of
     /// reach: how far and the reach, #5019 follow-up), which only a blocked walk's entry carries too.
+    /// #8122: a done one's entry says which act it was and at what thing (fields 12 and 13), or neither.
     /// #8833: `place` is the place to stand `why` names, when the step that refused named one: answered as
     /// [`Clock::told`] answers an engine act's, the fact beside the words or neither.
     fn form_ended(
@@ -9761,6 +9814,10 @@ impl Clock {
         place: Option<Box<replica::effects::Place>>,
         now: Micros,
     ) {
+        // #8122: which act it was and at what thing, when all of it is everyone's; an act not done changed nothing to
+        // tell of. Asked first, so what is kept of a run nobody waits for (one the world started) goes with it.
+        let told = self.forms.tellable(self.replica.tree(), id);
+        let told = told.filter(|_| how == "done");
         let Some(o) = self.open.get(&id) else { return };
         let (actor, sequence, body) = (o.actor, o.sequence, o.body);
         let noted = match &why {
@@ -9772,6 +9829,7 @@ impl Clock {
         if how == "done" && self.words_next.is_none() {
             self.words_next = self.chosen.remove(&id);
         }
+        self.act_next = told;
         self.note(id, FORM_ENDED, Some(&noted), now);
         if how == "done" {
             self.end(id, |c| Answer::Receipt {
@@ -13228,6 +13286,7 @@ pub fn start<S: Storage + 'static>(
         passage_next: None,
         words_next: None,
         held_next: None,
+        act_next: None,
         edits,
         editing,
         set_down: Vec::new(),
