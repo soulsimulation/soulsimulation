@@ -30,18 +30,30 @@ stop() {
   echo "unit: did not stop in 30 s: killed" >> "$dir/log"
   kill -9 "$(cat "$dir/pid")"
 }
+# With UNIT_RAW the earlier build itself with those arguments beside its folder's, as the launcher would start it.
+start() {
+  local n=${1#worldd@} run
+  n=${n%.service}
+  rm -f "$dir/pid" "$dir/status"
+  echo "unit: start" >> "$dir/log"
+  run=("$THERE_BIN/supervisor" launch "$n")
+  # shellcheck disable=SC2206 # words are meant
+  [ -z "${UNIT_RAW:-}" ] || run=(env "WORLDD_BUILD=$UNIT_RAW_BUILD" "$THERE_OLD" serve --dir "$WORLDS_ROOT/worlds/$n" $UNIT_RAW)
+  WORLDD_SOCKET=$WORLDS_ROOT/../run/$n.sock UNIT_DIR=$dir setsid bash -c \
+    '"$@" < /dev/null & echo $! > "$UNIT_DIR/pid"; s=0; wait $! || s=$?; echo "$s" > "$UNIT_DIR/status"' _ "${run[@]}" \
+    >> "$dir/log" 2>&1 < /dev/null &
+  for _ in $(seq 500); do [ -s "$dir/pid" ] && return 0; sleep 0.01; done
+}
 case $1 in
-  restart)
-    stop
-    n=${*: -1}; n=${n#worldd@}; n=${n%.service}
-    echo "unit: start" >> "$dir/log"
-    WORLDD_SOCKET=$WORLDS_ROOT/../run/$n.sock setsid "$THERE_BIN/supervisor" launch "$n" >> "$dir/log" 2>&1 < /dev/null &
-    echo $! > "$dir/pid" ;;
+  restart) stop; start "${*: -1}" ;;
+  start) runs || start "${*: -1}" ;;
   stop) stop ;;
+  is-active) runs ;;
   show)
     case "$*" in
       *NRestarts*) if runs; then echo 0; else echo 1; fi ;;
-      *) echo ActiveState=active; echo ExecMainStatus=0 ;;
+      *) if runs; then echo ActiveState=active; echo ExecMainStatus=0
+         else echo ActiveState=inactive; echo "ExecMainStatus=$(cat "$dir/status" 2> /dev/null || echo 0)"; fi ;;
     esac ;;
 esac
 "#;
@@ -201,18 +213,48 @@ struct Place {
     moments: Vec<(String, i64, BTreeMap<String, String>)>,
     /// What is asked from now on is said and decides nothing: a scene whose answers are compared by eye.
     only_seen: bool,
+    /// Souls whose bodies are under way when the world stops: not asked whether they stand where they stood.
+    moving: Vec<usize>,
     no: Vec<String>,
+    /// The build it was seeded by.
+    first: String,
+    /// Each Soul's last sequence, crew and intent while no Soul is connected.
+    away: Vec<(u64, Option<Id>, Vec<u8>)>,
+    /// Every record of its log by number, those a cut gave back among them as they were read before it.
+    kept: std::cell::RefCell<BTreeMap<u64, Vec<u8>>>,
+    /// Records read before that a later look found gone or different: none, or the log did not go on.
+    lost: std::cell::RefCell<Vec<String>>,
+    /// The earlier build by itself with these arguments, in place of the launcher.
+    raw: String,
+    /// Its starts let it sleep, through this alarm daemon.
+    alarms: Option<Child>,
 }
 
 impl Drop for Place {
     fn drop(&mut self) {
         let _ = self.systemctl(&["stop"]).status();
+        if let Some(mut a) = self.alarms.take() {
+            let _ = a.kill();
+            let _ = a.wait();
+        }
     }
 }
 
 impl Place {
     /// The world seeded by the old build from `library` (a folder of entries), `short` Souls 700 mm high.
     fn new(tag: &str, library: &Path, things: &[Thing], souls: u64, short: &[usize]) -> Place {
+        Place::seeded("THERE_OLD", tag, library, things, souls, short)
+    }
+
+    /// The same, seeded by the build that `first` names.
+    fn seeded(
+        first: &str,
+        tag: &str,
+        library: &Path,
+        things: &[Thing],
+        souls: u64,
+        short: &[usize],
+    ) -> Place {
         let base = given("THERE_OUT").join(tag);
         for d in [
             "m/builds",
@@ -232,7 +274,7 @@ impl Place {
         std::fs::write(&ctl, SYSTEMCTL).unwrap();
         let mode = <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755);
         std::fs::set_permissions(&ctl, mode).unwrap();
-        let [old, new] = ["THERE_OLD", "THERE_NEW"].map(|k| {
+        let [old, new, seeder] = ["THERE_OLD", "THERE_NEW", first].map(|k| {
             let bytes = std::fs::read(given(k)).unwrap();
             let hash = supervisor::build_hash(&bytes);
             let at = supervisor::build_path(&base.join("m"), &hash);
@@ -245,7 +287,7 @@ impl Place {
         std::fs::write(&path, &text).unwrap();
         let im = import_eden::load(&text).expect("the facts load");
         let seeded = base.join("seeded");
-        let out = Command::new(given("THERE_OLD"))
+        let out = Command::new(given(first))
             .args(["seed", "--facts"])
             .arg(&path)
             .arg("--dir")
@@ -289,10 +331,16 @@ impl Place {
             new,
             moments: Vec::new(),
             only_seen: false,
+            moving: Vec::new(),
             no: Vec::new(),
+            first: seeder.clone(),
+            away: Vec::new(),
+            kept: std::cell::RefCell::default(),
+            lost: std::cell::RefCell::default(),
+            raw: String::new(),
+            alarms: None,
         };
-        let old = p.old.clone();
-        p.pin(&old);
+        p.pin(&seeder);
         p.hands = p.connect(vec![0; souls as usize]);
         p
     }
@@ -307,6 +355,9 @@ impl Place {
             .env("AWS_SECRET_ACCESS_KEY", "stand-in")
             .env("WORLDD_MACHINE", "one")
             .env("BRAIN_MODE", "fake")
+            .env("SOULS_SLEEP", if self.alarms.is_some() { "1" } else { "0" })
+            .env("UNIT_RAW", &self.raw)
+            .env("UNIT_RAW_BUILD", &self.old)
     }
 
     fn systemctl(&self, args: &[&str]) -> Command {
@@ -326,7 +377,7 @@ impl Place {
         );
         // Lines about single entries are counted, not shown.
         let (single, shown): (Vec<&str>, Vec<&str>) =
-            said.lines().partition(|l| l.contains("entries"));
+            said.lines().partition(|l| l.contains("entries") || l.contains("put back"));
         println!(
             "$ {} {}\n{}\n({} lines about entries)\n[{}]",
             program.file_name().unwrap().to_string_lossy(),
@@ -354,6 +405,23 @@ impl Place {
         let _ = s.flush();
     }
 
+    /// No Soul is connected from here on ([`Place::take_up`]).
+    fn let_go(&mut self) {
+        if !self.hands.is_empty() {
+            let hands = self.hands.drain(..);
+            self.away = hands.map(|h| (h.sequence, h.crew, h.last)).collect();
+        }
+    }
+
+    /// Every Soul is connected again to the world that runs now.
+    fn take_up(&mut self) {
+        let away = std::mem::take(&mut self.away);
+        self.hands = self.connect(away.iter().map(|o| o.0).collect());
+        for (h, (_, crew, last)) in self.hands.iter_mut().zip(away) {
+            (h.crew, h.last) = (crew, last);
+        }
+    }
+
     /// Each Soul's connection to the running world, its intents numbered on from `sequences`.
     fn connect(&self, sequences: Vec<u64>) -> Vec<Hand> {
         self.w
@@ -369,13 +437,9 @@ impl Place {
 
     /// Runs `switch`, and connects every Soul again.
     fn switched(&mut self, switch: impl FnOnce(&Place) -> bool) -> bool {
-        let old: Vec<(u64, Option<Id>)> =
-            self.hands.drain(..).map(|h| (h.sequence, h.crew)).collect();
+        self.let_go();
         let ok = switch(self);
-        self.hands = self.connect(old.iter().map(|o| o.0).collect());
-        for (h, (_, crew)) in self.hands.iter_mut().zip(old) {
-            h.crew = crew;
-        }
+        self.take_up();
         ok
     }
 
@@ -402,33 +466,109 @@ impl Place {
 
     /// Forward to the new build, as a release moves a world: its entries staged, then `deploy`.
     fn forward(&mut self) -> bool {
-        self.switched(|p| {
-            let (dir, kinds) = (p.w.dir.display().to_string(), given("THERE_NEW_KINDS"));
-            let stage = [
-                "entries",
-                "stage",
-                "--dir",
-                &dir,
-                "--kinds",
-                kinds.to_str().unwrap(),
-            ];
-            let (staged, _) = p.run(&given("THERE_NEW"), &stage);
-            let deploy = given("THERE_BIN").join("deploy");
-            let (ok, _) = p.run(&deploy, &[&p.name, &p.new, "--window-s", "10"]);
-            staged && ok
-        })
+        self.switched(|p| p.deployed("THERE_NEW", &p.new, &[]).0)
+    }
+
+    /// The entries of the build `which` names staged, then `deploy` to it, `hash`; whether both went well, and its words.
+    fn deployed(&self, which: &str, hash: &str, more: &[&str]) -> (bool, String) {
+        let dir = self.w.dir.display().to_string();
+        let kinds = given(&format!("{which}_KINDS"));
+        let stage = ["entries", "stage", "--dir", &dir, "--kinds", kinds.to_str().unwrap()];
+        let (staged, _) = self.run(&given(which), &stage);
+        let mut args = vec![self.name.as_str(), hash, "--window-s", "10"];
+        args.extend(more);
+        let (ok, said) = self.run(&given("THERE_BIN").join("deploy"), &args);
+        (staged && ok, said)
     }
 
     fn back(&mut self) -> bool {
-        self.switched(|p| {
-            let kinds = given("THERE_OLD_KINDS");
-            let deploy = given("THERE_BIN").join("deploy");
-            let kinds = kinds.to_str().unwrap();
-            let args = [
-                "rollback", &p.name, &p.old, "--from", &p.new, "--kinds", kinds,
-            ];
-            p.run(&deploy, &args).0
+        self.switched(|p| p.rolled_back(&[]))
+    }
+
+    fn rolled_back(&self, more: &[&str]) -> bool {
+        let kinds = given("THERE_OLD_KINDS");
+        let kinds = kinds.to_str().unwrap();
+        let mut args = vec![
+            "rollback", &self.name, &self.old, "--from", &self.new, "--kinds", kinds,
+        ];
+        args.extend(more);
+        self.run(&given("THERE_BIN").join("deploy"), &args).0
+    }
+
+    /// Every part of its log, by [`Place::kept`].
+    fn parts(&self) -> Vec<replica::effects::Part> {
+        self.keep();
+        let kept = self.kept.borrow();
+        let parts = kept.values().filter(|r| !sim::recorder::is_input(r));
+        parts.map(|r| replica::effects::Part::read(r).unwrap()).collect()
+    }
+
+    /// Reads the log as it is now into [`Place::kept`], and the first record it still has; a cut that took a record
+    /// never read here fails the test, and a record read before that is gone or differs is [`Place::lost`].
+    fn keep(&self) -> u64 {
+        let log = self.w.dir.join("log");
+        let mut tries = 0;
+        let found = loop {
+            match sim::log::look(&log) {
+                Ok(f) => break f,
+                // A cut under way: its note and the log are two files.
+                Err(e) if tries < 20 => {
+                    println!("  the log is read again: {}: {}", e.name, e.detail);
+                    tries += 1;
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Err(e) => panic!("the log: {}: {}", e.name, e.detail),
+            }
+        };
+        let mut kept = self.kept.borrow_mut();
+        let end = found.first + found.records.len() as u64;
+        assert!(found.first <= kept.len() as u64, "a cut took records {}..{}", kept.len(), found.first);
+        let gone = kept.split_off(&end);
+        let mut lost = self.lost.borrow_mut();
+        if let Some(from) = gone.keys().next() {
+            lost.push(format!("records {from}..{} are gone", from + gone.len() as u64));
+        }
+        for (n, r) in (found.first..).zip(found.records) {
+            if kept.get(&n).is_some_and(|was| *was != r) {
+                lost.push(format!("record {n} is another"));
+            }
+            kept.insert(n, r);
+        }
+        found.first
+    }
+
+    /// The last row of `body` in the log.
+    fn row(&self, body: Id) -> Option<Vec3> {
+        self.parts().iter().rev().find_map(|p| match p.rest.get(&answers::BODIES) {
+            Some(Value::Array(rows)) => rows
+                .iter()
+                .filter_map(worldd::bodies::read_row)
+                .filter(|(b, _, _)| *b == body)
+                .last()
+                .map(|(_, pose, _)| pose.position),
+            _ => None,
         })
+    }
+
+    /// The node of the kind `prefix` that these entries made.
+    fn made(&self, entries: &[u64], prefix: &str) -> Id {
+        use replica::effects::{Body, Change};
+        let parts = self.parts();
+        let effects = parts.iter().flat_map(|p| p.effects.iter());
+        effects
+            .filter(|e| entries.contains(&e.envelope.sequence))
+            .filter_map(|e| match &e.body {
+                Body::Changes(cs) => Some(cs),
+                _ => None,
+            })
+            .flatten()
+            .find_map(|c| match &c.change {
+                Change::Create { node, kind, .. } if kind.as_str().starts_with(prefix) => {
+                    Some(*node)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no {prefix} created by {entries:?}"))
     }
 
     fn ask(&mut self, what: &str, yes: bool, detail: impl std::fmt::Debug) {
@@ -483,7 +623,7 @@ impl Place {
 
     /// The world as its log leaves it, each part applied after the one before.
     fn state(&self) -> State {
-        self.copy(&logged(&self.w)).tree().to_state()
+        self.copy(&self.parts()).tree().to_state()
     }
 
     fn copy(&self, parts: &[replica::effects::Part]) -> replica::apply::Replica {
@@ -534,7 +674,7 @@ impl Place {
     }
 
     fn at(&self, soul: usize) -> Option<Vec3> {
-        last_row(&self.w, self.body(soul)?)
+        self.row(self.body(soul)?)
     }
 
     /// Where the thing `name` is: its parent, its slot, its height there (µm).
@@ -647,7 +787,7 @@ impl Place {
             ]),
         );
         assert_eq!(got.kind, 1, "offer: {got:?}");
-        let crew = created_by(&self.w, &got.entries, "mars:carry_activity@");
+        let crew = self.made(&got.entries, "mars:carry_activity@");
         let got = self.act(back, "activity:accept", Some(crew), BTreeMap::new());
         assert_eq!(got.kind, 1, "accept: {got:?}");
         let got = self.lift_again(front, crew, name);
@@ -672,7 +812,7 @@ impl Place {
         let state = self.state();
         Seen {
             rows: (0..self.w.souls.len()).map(|s| self.at(s)).collect(),
-            records: logged(&self.w).len(),
+            records: self.parts().len(),
             state,
         }
     }
@@ -764,7 +904,7 @@ impl Place {
             .iter()
             .zip(&after.rows)
             .enumerate()
-            .filter(|(_, (b, a))| b != a)
+            .filter(|(i, (b, a))| b != a && !self.moving.contains(i))
             .collect();
         self.ask(
             &format!("{stage}: every body where it stood"),
@@ -776,11 +916,17 @@ impl Place {
             after.records >= before.records,
             after.records,
         );
+        let lost = self.lost.take();
+        self.ask(
+            &format!("{stage}: every record read before is in the log as it was"),
+            lost.is_empty(),
+            &lost,
+        );
     }
 
     /// Whether the store's archive holds the world as it is now, and as it was at every moment asked before.
     fn history(&mut self, stage: &str) {
-        let parts = logged(&self.w);
+        let parts = self.parts();
         let copy = self.copy(&parts);
         let at = parts
             .iter()
@@ -1360,5 +1506,591 @@ fn a_chest_keeps_its_entry_on_the_old_build() {
     p.answers("3 new", &new);
     p.compare("3 new", &before, &[]);
     p.play_chests("3 new", 0, 1, 1, 2);
+    p.done();
+}
+
+// What a world brings with it that the first scene's does not: a log that was cut, sleep, acts under way, an earlier
+// release still, damaged words, a disk with no room.
+
+impl Place {
+    /// Stops and starts the world as it is pinned.
+    fn restart(&self) -> bool {
+        let unit = format!("worldd@{}.service", self.name);
+        let ok = self.systemctl(&["restart", &unit]).status().unwrap().success();
+        let _ = connect_socket(&self.socket).flush();
+        ok
+    }
+
+    /// After a switch: it went, that build answers, and all stands where `before` had it.
+    fn arrived(&mut self, stage: &str, build: &str, ok: bool, before: &Seen, hands: &[Id]) {
+        self.ask(&format!("{stage}: it starts"), ok, "deploy");
+        self.answers(stage, build);
+        self.compare(stage, before, hands);
+    }
+
+    /// `soul` opens chest 2, which nobody locked, takes the bowl out, puts it back and shuts it.
+    fn out_and_in(&mut self, stage: &str, soul: usize, bowl: usize) {
+        self.front_of(soul, 2);
+        let (chest, name) = (self.nodes["chest_2"], format!("bowl_{bowl}"));
+        let mut said = vec![self.on(soul, "eden:open", "chest_2")];
+        said.push(self.with(soul, "eden:take_out", chest, &name));
+        let out = self.put(&name).0 != Some(chest);
+        said.push(self.with(soul, "eden:put_in", chest, &name));
+        said.push(self.on(soul, "eden:close", "chest_2"));
+        let back = self.put(&name).0 == Some(chest);
+        self.ask(
+            &format!("{stage}: a thing is taken out of a chest and put back"),
+            said.iter().all(|g| g.kind == 1) && out && back,
+            &said,
+        );
+    }
+
+    /// From which record the log is kept.
+    fn first_record(&mut self, stage: &str) -> u64 {
+        let first = self.keep();
+        println!("  {stage}: the log is kept from record {first}");
+        first
+    }
+
+    /// Whether the unit is down and ended asleep.
+    fn asleep(&self) -> bool {
+        let ended = std::fs::read_to_string(self.base.join("unit/status")).unwrap_or_default();
+        let runs = self.systemctl(&["is-active"]).status().unwrap().success();
+        ended.trim() == "75" && !runs
+    }
+
+    /// The world may sleep from its next start on, through the machine's own alarm daemon.
+    fn let_it_sleep(&mut self) {
+        let wake = self.base.join("bin/wake");
+        let ctl = self.base.join("bin/systemctl");
+        let text = format!("#!/usr/bin/env bash\nexec '{}' start \"worldd@$1.service\"\n", ctl.display());
+        std::fs::write(&wake, text).unwrap();
+        let mode = <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755);
+        std::fs::set_permissions(&wake, mode).unwrap();
+        let log = std::fs::File::create(self.base.join("unit/alarms.log")).unwrap();
+        let mut c = Command::new(given("THERE_BIN").join("supervisor"));
+        self.env(&mut c)
+            .arg("alarms")
+            .env("SOULS_SLEEP", "1")
+            .env("SUPERVISOR_WAKE", &wake)
+            .stdin(Stdio::null())
+            .stdout(log.try_clone().unwrap())
+            .stderr(log);
+        self.alarms = Some(c.spawn().unwrap());
+        std::thread::sleep(Duration::from_secs(1));
+    }
+
+    /// No Soul is connected, and the world goes to sleep by itself.
+    fn falls_asleep(&mut self, stage: &str) -> Seen {
+        self.let_go();
+        let began = Instant::now();
+        while !self.asleep() && began.elapsed() < Duration::from_secs(300) {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        let log = std::fs::read_to_string(self.base.join("unit/log")).unwrap_or_default();
+        let last: Vec<&str> = log.lines().filter(|l| l.contains("asleep") || l.contains("staying awake")).collect();
+        self.ask(
+            &format!("{stage}: the world falls asleep"),
+            self.asleep(),
+            (began.elapsed().as_secs(), last.last()),
+        );
+        self.seen()
+    }
+
+    /// The alarm daemon wakes the world, as a gateway asks it to, and the Souls are connected again.
+    fn wakes(&mut self, stage: &str, build: &str) {
+        let (ok, _) = self.run(&given("THERE_BIN").join("supervisor"), &["wake", &self.name]);
+        self.ask(&format!("{stage}: the daemon takes the wake"), ok, "supervisor wake");
+        self.take_up();
+        self.answers(stage, build);
+    }
+
+    fn digest(&self) -> Option<String> {
+        supervisor::deploy::entries_digest(&self.w.dir.join("entries"))
+    }
+}
+
+/// A crew's load, two chests and bowls: what most of these scenes go on with.
+fn with_a_load() -> Vec<Thing> {
+    let mut things = chests_and_bowls();
+    things.push(thing("crate_a", "crate", A));
+    things
+}
+
+#[test]
+#[ignore = "needs two builds: v2/tools/ops/tests/there-and-back.sh"]
+fn a_world_whose_log_was_cut() {
+    let library = library("f");
+    let mut p = Place::new("f", &library, &with_a_load(), 4, &[]);
+    let (old, new) = (p.old.clone(), p.new.clone());
+    println!("SCENE f");
+    // The earlier build cuts its own log. A cut waits for the archive's closed objects, which it closes as it stops:
+    // so what it writes in one start is cut in the next.
+    p.raw = "--compact-after 1 --checkpoint-every 20000".into();
+    let mut first = 0;
+    for _ in 0..3 {
+        p.switched(Place::restart);
+        p.answers("0 old, cutting", &old);
+        for n in 0..20 {
+            let z = TALK[1] + if n % 2 == 0 { 4000 } else { 0 };
+            p.walk(3, [TALK[0], z]);
+            first = p.keep();
+        }
+        if first > 0 {
+            break;
+        }
+    }
+    p.raw.clear();
+    p.switched(Place::restart);
+    p.answers("0 old", &old);
+    p.ask("0 old: the earlier build has cut its log", first > 0, first);
+    if first == 0 {
+        p.done();
+        return;
+    }
+    p.fill("0 old", 2, 1, 2, false);
+    let crew = p.lift([0, 1], "crate_a", A);
+    let got = p.carry(0, 4000);
+    p.ask("0 old: a crew carries", got.kind == 1, &got);
+    p.walk_and_talk("0 old", 3, TALK);
+    p.history("0 old");
+    p.healthy("0 old", None);
+    let hands = [p.nodes["crate_a"], crew];
+    for (stage, back) in [("1 new", false), ("2 old", true), ("3 new", false)] {
+        p.first_record(&format!("before {stage}"));
+        let before = p.seen_still();
+        let ok = if back { p.back() } else { p.forward() };
+        p.arrived(stage, if back { &old } else { &new }, ok, &before, &hands);
+        let now = p.first_record(stage);
+        p.ask(&format!("{stage}: the log begins at its cut or later"), now >= first, now);
+        p.walk_and_talk(stage, 3, TALK);
+        p.holds_on(stage, 0, crew, "crate_a");
+        p.out_and_in(stage, 2, 1);
+        p.history(stage);
+        p.healthy(stage, if back { None } else { Some(0) });
+    }
+    p.done();
+}
+
+/// What becomes of a world that is moved asleep.
+#[derive(Clone, Copy, PartialEq)]
+enum Sleeper {
+    /// The switch back finds it as the switch forward left it.
+    NeverWoken,
+    /// Woken on the new build and awake at the switch back.
+    Woken,
+    /// Woken on the new build, and asleep again at the switch back.
+    AsleepAgain,
+}
+
+fn sleeper(tag: &str, how: Sleeper) {
+    let library = library(tag);
+    let mut p = Place::new(tag, &library, &chests_and_bowls(), 2, &[]);
+    let (old, new) = (p.old.clone(), p.new.clone());
+    println!("SCENE {tag}");
+    let stage = |s: &str| format!("{tag} {s}");
+    p.let_it_sleep();
+    p.switched(Place::restart);
+    p.answers(&stage("0 old"), &old);
+    p.fill(&stage("0 old"), 0, 1, 2, false);
+    p.walk_and_talk(&stage("0 old"), 1, TALK);
+    let own = p.digest();
+    let mut before = p.falls_asleep(&stage("0 old"));
+
+    let (ok, said) = p.deployed("THERE_NEW", &new, &["--leave-asleep"]);
+    p.ask(
+        &stage("1 new: moved asleep"),
+        ok && said.lines().any(|l| l == "MovedAsleep") && p.asleep(),
+        "deploy --leave-asleep",
+    );
+    let given_new = p.digest() != own;
+    p.ask(&stage("1 new: it has the new build's entries"), given_new, "entries");
+    if how != Sleeper::NeverWoken {
+        p.wakes(&stage("1 new"), &new);
+        p.compare(&stage("1 new"), &before, &[]);
+        p.walk_and_talk(&stage("1 new"), 1, TALK);
+        p.out_and_in(&stage("1 new"), 0, 1);
+        before = match how {
+            Sleeper::AsleepAgain => p.falls_asleep(&stage("1 new")),
+            _ => p.seen_still(),
+        };
+    }
+    if how == Sleeper::Woken {
+        let ok = p.switched(|p| p.rolled_back(&["--leave-asleep"]));
+        p.ask(&stage("2 old: it starts"), ok, "deploy rollback");
+        p.answers(&stage("2 old"), &old);
+    } else {
+        let ok = p.rolled_back(&["--leave-asleep"]);
+        p.ask(&stage("2 old: taken back asleep"), ok && p.asleep(), "deploy rollback");
+        let whole = p.digest() == own;
+        if how == Sleeper::NeverWoken {
+            p.ask(&stage("2 old: its own entries are back whole"), whole, "entries");
+        } else {
+            println!("SEEN {tag} its own entries are back whole: {whole}");
+        }
+        p.wakes(&stage("2 old"), &old);
+    }
+    p.compare(&stage("2 old"), &before, &[]);
+    p.walk_and_talk(&stage("2 old"), 1, TALK);
+    p.out_and_in(&stage("2 old"), 0, 1);
+
+    let before = p.falls_asleep(&stage("2 old"));
+    let (ok, _) = p.deployed("THERE_NEW", &new, &["--leave-asleep"]);
+    p.ask(&stage("3 new: moved asleep"), ok && p.asleep(), "deploy --leave-asleep");
+    p.wakes(&stage("3 new"), &new);
+    p.compare(&stage("3 new"), &before, &[]);
+    p.walk_and_talk(&stage("3 new"), 1, TALK);
+    p.out_and_in(&stage("3 new"), 0, 1);
+    p.falls_asleep(&stage("3 new"));
+    p.history(&stage("3 new"));
+    p.done();
+}
+
+#[test]
+#[ignore = "needs two builds: v2/tools/ops/tests/there-and-back.sh"]
+fn worlds_moved_asleep() {
+    let worlds = [
+        ("g", Sleeper::NeverWoken),
+        ("g2", Sleeper::Woken),
+        ("g3", Sleeper::AsleepAgain),
+    ];
+    let all = worlds.map(|(tag, how)| (tag, std::thread::spawn(move || sleeper(tag, how))));
+    let failed: Vec<&str> = all.into_iter().filter_map(|(tag, t)| t.join().err().map(|_| tag)).collect();
+    assert!(failed.is_empty(), "these worlds answered no: {failed:?}");
+}
+
+const CHAIR: [i64; 2] = [-30_000, 44_000];
+const MAT: [i64; 2] = [-30_000, 48_000];
+/// The ends of a walk of 38 m on open ground.
+const FAR: [[i64; 2]; 2] = [[-20_000, 26_000], [-20_000, 64_000]];
+
+impl Place {
+    /// The switch, with Soul 4 on a long walk to `to` and Soul 5 in the middle of a practice of half a minute as the
+    /// world stops. What stood in the log when it had stopped, and what the switch said.
+    fn caught(&mut self, stage: &str, back: bool, to: [i64; 2]) -> (bool, Seen) {
+        let far = Vec3::new(to[0] * 1000, 0, to[1] * 1000);
+        let (new, old, name) = (self.new.clone(), self.old.clone(), self.name.clone());
+        let deploy = given("THERE_BIN").join("deploy");
+        let kinds = |k: &str| given(k).display().to_string();
+        self.let_go();
+        let mut args: Vec<String> = [&name[..], &new, "--window-s", "10"].map(String::from).into();
+        if back {
+            let k = kinds("THERE_OLD_KINDS");
+            args = ["rollback", &name, &old, "--from", &new, "--kinds", &k].map(String::from).into();
+        } else {
+            let dir = self.w.dir.display().to_string();
+            let stage = ["entries", "stage", "--dir", &dir, "--kinds", &kinds("THERE_NEW_KINDS")];
+            assert!(self.run(&given("THERE_NEW"), &stage).0, "staged");
+        }
+        let begin = |p: &Place| {
+            let mut c = Command::new(&deploy);
+            p.env(&mut c).args(&args).stdout(Stdio::piped()).stderr(Stdio::piped());
+            c.spawn().unwrap()
+        };
+        let rehearsals = self.base.join("m/rehearsals");
+        let copies = || {
+            let all = std::fs::read_dir(&rehearsals).into_iter().flatten().flatten();
+            all.filter(|e| e.path().is_dir()).count()
+        };
+        let was = std::fs::read_to_string(self.base.join("unit/pid")).unwrap();
+        // A rehearsal is some seconds of the switch: the two acts begin with it.
+        let mut child = (!back).then(|| begin(self));
+        let until = Instant::now() + Duration::from_secs(20);
+        while !back && copies() == 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let mut both = Vec::new();
+        for soul in [4, 5] {
+            let mut h = Hand::new(&self.socket, &self.w, self.w.souls[soul]);
+            h.sequence = self.away[soul].0;
+            match soul {
+                4 => h.walk_to(self.w.ground, far),
+                _ => h.send("eden:meditate", self.nodes["mat"], BTreeMap::new()),
+            }
+            self.away[soul] = (h.sequence, None, h.last.clone());
+            both.push(h);
+        }
+        if back {
+            std::thread::sleep(Duration::from_secs(5));
+            child = Some(begin(self));
+        }
+        let mut child = child.unwrap();
+        let stopped = loop {
+            let pid = std::fs::read_to_string(self.base.join("unit/pid")).unwrap_or_default();
+            if pid != was {
+                break true;
+            }
+            if child.try_wait().unwrap().is_some() {
+                break false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let state = self.state();
+        let caught = Seen {
+            rows: (0..self.w.souls.len()).map(|s| self.at(s)).collect(),
+            records: self.parts().len(),
+            state,
+        };
+        let left = caught.rows[4].map(|at| (at.x - far.x).abs().max((at.z - far.z).abs()) / 1000);
+        self.ask(
+            &format!("{stage}: as the world stopped a Soul was on its walk"),
+            stopped && left.is_some_and(|mm| mm > 2000),
+            (stopped, left),
+        );
+        // Neither had an end: what its connection still holds are answers on the way.
+        for (soul, h) in [4, 5].into_iter().zip(both) {
+            let ended = ends(h);
+            self.ask(&format!("{stage}: Soul {soul} had no end by then"), ended.is_empty(), &ended);
+        }
+        let out = child.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        for l in said.lines().filter(|l| !l.contains("entries") && !l.contains("put back")) {
+            println!("  {}", l.replace(&name, "<world>"));
+        }
+        self.take_up();
+        (out.status.success(), caught)
+    }
+
+    /// The act Soul `soul` was in, asked again as a gateway asks it after a restart: one end, and one only.
+    fn one_end(&mut self, stage: &str, soul: usize, what: &str) {
+        let last = self.hands[soul].last.clone();
+        self.hands[soul].send_bytes(last);
+        let end = self.end(soul, 90);
+        let more = self.end(soul, 3);
+        self.ask(
+            &format!("{stage}: {what} has one end"),
+            end.is_some() && more.is_none(),
+            (&end, &more),
+        );
+        let done = end.as_ref().is_some_and(|g| g.kind == 1);
+        self.ask(&format!("{stage}: {what} was done"), done, &end);
+    }
+}
+
+/// Every end that `h`'s connection still holds.
+fn ends(mut h: Hand) -> Vec<Got> {
+    let mut out = Vec::new();
+    h.s.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+    loop {
+        let mut len = [0u8; 4];
+        if h.s.read_exact(&mut len).is_err() {
+            return out;
+        }
+        let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
+        if h.s.read_exact(&mut frame).is_err() {
+            return out;
+        }
+        if let Ok(d) = decode(&frame) {
+            let got = read_answer(&d.value);
+            if got.kind != 3 {
+                out.push(got);
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs two builds: v2/tools/ops/tests/there-and-back.sh"]
+fn acts_under_way_at_the_switch() {
+    let library = library("k");
+    let mut things = with_a_load();
+    things.extend([thing("chair", "camp_chair", CHAIR), thing("mat", "meditation_mat", MAT)]);
+    let mut p = Place::new("k", &library, &things, 6, &[]);
+    let (old, new) = (p.old.clone(), p.new.clone());
+    println!("SCENE k");
+    p.answers("0 old", &old);
+    p.moving = vec![4, 5];
+    let crew = p.lift([0, 1], "crate_a", A);
+    let got = p.carry(0, 3000);
+    p.ask("0 old: a crew carries", got.kind == 1, &got);
+    p.walk(4, FAR[0]);
+    p.walk(5, [MAT[0], MAT[1] - 1500]);
+    let bodies = [4, 5].map(|s| p.body(s).unwrap());
+    let hands = [p.nodes["crate_a"], crew, bodies[0], bodies[1]];
+    let practices = |p: &Place| match p.field("mat", 28) {
+        Some(Value::Uint(n)) => n,
+        _ => 0,
+    };
+    let mut from = "0 old";
+    for (i, (stage, back)) in [("1 new", false), ("2 old", true), ("3 new", false)].into_iter().enumerate() {
+        // One is seated, one holds a bowl, a crew its load.
+        p.walk(2, [CHAIR[0], CHAIR[1] + 1500]);
+        let got = p.on(2, "eden:sit", "chair");
+        let bowl = format!("bowl_{}", i + 1);
+        let held = p.fetch(3, i + 1);
+        let (chair, seated, holder) = (p.nodes["chair"], p.body(2).unwrap(), p.body(3).unwrap());
+        let had = practices(&p);
+        let to = FAR[(i + 1) % 2];
+        let (ok, before) = p.caught(stage, back, to);
+        let on = |id: Id| before.state.nodes.get(&id).and_then(|n| n.parent);
+        let was = [on(seated) == Some(chair), on(p.nodes[&bowl]) == Some(holder), on(p.nodes["crate_a"]) == Some(crew)];
+        p.ask(
+            &format!("{from}: as it stopped one sat, one held a bowl, a crew its load"),
+            was == [true; 3],
+            (was, &got, &held),
+        );
+        p.arrived(stage, if back { &old } else { &new }, ok, &before, &hands);
+        p.one_end(stage, 4, "the walk under way");
+        let there = p.at(4).map(|at| (at.x / 1000 - to[0]).abs().max((at.z / 1000 - to[1]).abs()));
+        p.ask(&format!("{stage}: the walker is where it was going"), there.is_some_and(|mm| mm < 500), there);
+        p.one_end(stage, 5, "the practice under way");
+        let now = practices(&p);
+        p.ask(&format!("{stage}: the practice counted once"), now == had + 1, (had, now));
+        let got = p.walk(2, [CHAIR[0], CHAIR[1] + 1500]);
+        let on = p.state().nodes.get(&seated).and_then(|n| n.parent);
+        p.ask(&format!("{stage}: the seated Soul gets up"), got.kind == 1 && on != Some(chair), &got);
+        let got = p.on(3, "hands:set-down", &bowl);
+        let on = p.put(&bowl).0;
+        p.ask(&format!("{stage}: the bowl is set down"), got.kind == 1 && on != Some(holder), &got);
+        p.holds_on(stage, 0, crew, "crate_a");
+        p.walk_and_talk(stage, 3, TALK);
+        from = stage;
+    }
+    p.healthy("3 new", Some(0));
+    p.history("3 new");
+    p.done();
+}
+
+/// A world the release before the earlier one made and played: through the earlier release (`straight` false), or
+/// straight to the new build as one that slept through that release is moved.
+fn from_the_release_before(tag: &str, straight: bool) {
+    let library = given("THERE_OUT").join(format!("{tag}-library"));
+    copy_all(&given("THERE_FIRST_KINDS"), &library);
+    std::fs::write(library.join("crate.json"), crate_entry().to_json()).unwrap();
+    let mut p = Place::seeded("THERE_FIRST", tag, &library, &with_a_load(), 4, &[]);
+    let (first, old, new) = (p.first.clone(), p.old.clone(), p.new.clone());
+    println!("SCENE {tag}");
+    let began = p.parts().len();
+    p.answers("0 first", &first);
+    p.fill("0 first", 2, 1, 2, false);
+    p.walk_and_talk("0 first", 3, TALK);
+    let crew = p.lift([0, 1], "crate_a", A);
+    let got = p.carry(0, 4000);
+    p.ask("0 first: a crew carries", got.kind == 1, &got);
+    let wrote = p.parts().len() - began;
+    p.answers("0 first, played", &first);
+    p.ask("0 first: that build wrote to its log", wrote > 100, wrote);
+    let hands = [p.nodes["crate_a"], crew];
+    let way: &[(&str, char)] = match straight {
+        true => &[("1 new", 'n')],
+        false => &[("1 old", 'o'), ("2 new", 'n'), ("3 old", 'b'), ("4 new", 'n')],
+    };
+    for (stage, to) in way {
+        let before = p.seen_still();
+        let ok = match to {
+            'o' => p.switched(|p| p.deployed("THERE_OLD", &p.old, &[]).0),
+            'b' => p.back(),
+            _ => p.forward(),
+        };
+        p.arrived(stage, if *to == 'n' { &new } else { &old }, ok, &before, &hands);
+        p.walk_and_talk(stage, 3, TALK);
+        p.out_and_in(stage, 2, 1);
+        p.holds_on(stage, 0, crew, "crate_a");
+        p.history(stage);
+        p.healthy(stage, if *to == 'n' { Some(0) } else { None });
+    }
+    p.done();
+}
+
+#[test]
+#[ignore = "needs three builds: v2/tools/ops/tests/there-and-back.sh with THERE_FIRST"]
+fn worlds_of_the_release_before() {
+    let all = [("h", false), ("h2", true)]
+        .map(|(tag, straight)| (tag, std::thread::spawn(move || from_the_release_before(tag, straight))));
+    let failed: Vec<&str> = all.into_iter().filter_map(|(tag, t)| t.join().err().map(|_| tag)).collect();
+    assert!(failed.is_empty(), "these worlds answered no: {failed:?}");
+}
+
+/// The words the world keeps, damaged on its disk while the earlier build runs: whichever way the switch ends, the
+/// world serves and is one of the two builds whole.
+#[test]
+#[ignore = "needs two builds: v2/tools/ops/tests/there-and-back.sh"]
+fn a_world_with_a_damaged_word() {
+    use std::os::unix::fs::FileExt;
+    let library = library("t");
+    let mut p = Place::new("t", &library, &chests_and_bowls(), 2, &[]);
+    let (old, new) = (p.old.clone(), p.new.clone());
+    println!("SCENE t");
+    p.answers("0 old", &old);
+    for _ in 0..4 {
+        p.walk_and_talk("0 old", 1, TALK);
+    }
+    std::thread::sleep(Duration::from_secs(2));
+    let words = p.w.dir.join("log.text/text");
+    let long = |at: &str| {
+        let n = std::fs::metadata(&words).map_or(0, |m| m.len());
+        println!("SEEN {at}: the words' file has {n} bytes");
+        n
+    };
+    let had = long("before the damage");
+    // The first record's length: it now runs past the file's end, with whole records after it.
+    let f = std::fs::OpenOptions::new().read(true).write(true).open(&words).unwrap();
+    let mut b = [0u8; 1];
+    f.read_exact_at(&mut b, 1).unwrap();
+    f.write_all_at(&[b[0] ^ 0x40], 1).unwrap();
+    f.sync_all().unwrap();
+    drop(f);
+    let before = p.seen_still();
+    let mut said = String::new();
+    p.switched(|p| {
+        said = p.deployed("THERE_NEW", &p.new, &[]).1;
+        true
+    });
+    let kept = said.lines().any(|l| l == "Kept");
+    let went_back = said.lines().any(|l| l.starts_with("RolledBack"));
+    println!("SEEN the switch ended: kept {kept}, taken back by itself {went_back}");
+    p.ask("1: the switch is kept, or taken back by itself", kept || went_back, said.lines().last());
+    p.answers("1", if kept { &new } else { &old });
+    p.compare("1", &before, &[]);
+    p.walk_and_talk("1", 1, TALK);
+    let has = long("after the switch");
+    if kept {
+        p.ask("1 new: no word but the damaged one is gone", has + 200 > had, (had, has));
+        let before = p.seen_still();
+        let ok = p.back();
+        p.arrived("2 old", &old, ok, &before, &[]);
+        p.walk_and_talk("2 old", 1, TALK);
+        let again = long("on the earlier build again");
+        p.ask("2 old: it keeps the words", again >= has, (has, again));
+    }
+    p.done();
+}
+
+/// No room for a rehearsal: refused before anything is copied, the world untouched; with room again it goes.
+#[test]
+#[ignore = "needs a small disk at THERE_OUT/s: v2/tools/ops/tests/there-and-back.sh"]
+fn a_disk_with_no_room() {
+    let library = library("s");
+    let mut p = Place::new("s", &library, &chests_and_bowls(), 2, &[]);
+    let (old, new) = (p.old.clone(), p.new.clone());
+    println!("SCENE s");
+    p.answers("0 old", &old);
+    p.walk_and_talk("0 old", 1, TALK);
+    let filler = p.base.join("filler");
+    let fill = r#"free=$(df --output=avail -B1 "$(dirname "$1")" | tail -1); n=$((free - (1 << 30) + (1 << 20)))
+        [ "$n" -le 0 ] || fallocate -l "$n" "$1"; df -B1 --output=size,avail "$(dirname "$1")" | tail -1"#;
+    let out = Command::new("bash").args(["-c", fill, "_"]).arg(&filler).output().unwrap();
+    println!("  the disk, size and free: {}", String::from_utf8_lossy(&out.stdout).trim());
+    let before = p.seen_still();
+    let starts = |p: &Place| {
+        let log = std::fs::read_to_string(p.base.join("unit/log")).unwrap();
+        log.lines().filter(|l| *l == "unit: start").count()
+    };
+    let had = starts(&p);
+    let own = p.digest();
+    let (ok, said) = p.deployed("THERE_NEW", &new, &[]);
+    p.ask("1: refused for want of room", !ok && said.contains("no-room"), said.lines().last());
+    let copies = std::fs::read_dir(p.base.join("m/rehearsals")).into_iter().flatten().flatten();
+    let copies = copies.filter(|e| e.path().is_dir()).count();
+    p.ask("1: nothing was copied", copies == 0, copies);
+    p.ask("1: the world was not restarted, its entries are its own", starts(&p) == had && p.digest() == own, had);
+    p.answers("1 still old", &old);
+    p.compare("1 still old", &before, &[]);
+    p.walk_and_talk("1 still old", 1, TALK);
+    std::fs::remove_file(&filler).unwrap();
+    let before = p.seen_still();
+    let ok = p.forward();
+    p.arrived("2 new, with room", &new, ok, &before, &[]);
+    p.walk_and_talk("2 new, with room", 1, TALK);
     p.done();
 }

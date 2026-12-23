@@ -5,6 +5,9 @@ on:
     inputs:
       commit: { description: "The new build: a full commit", required: true }
       earlier: { description: The release to go back to, default: v0.197 }
+      first: { description: The release before that one, default: v0.196 }
+      tests: { description: Only these tests, default: "" }
+      machine: { description: Also the release script over three worlds, type: boolean, default: true }
       air: { description: Also the loads left in the air, type: boolean, default: false }
 run-name: there and back ${{ inputs.commit }}
 permissions:
@@ -12,7 +15,7 @@ permissions:
 jobs:
   there-and-back:
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 170
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: trial }
@@ -20,6 +23,12 @@ jobs:
         with: { ref: "${{ inputs.commit }}", path: new }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { ref: "${{ inputs.earlier }}", path: old }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ inputs.first }}", path: first }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: "${{ runner.temp }}/setup-pnpm", package_json_file: new/package.json }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
       - name: The test beside the new build's own
         run: cp trial/v2/crates/worldd/tests/there_and_back.rs new/v2/crates/worldd/tests/
       - name: Install the pinned Rust toolchain
@@ -32,9 +41,25 @@ jobs:
         with:
           path: old/v2/target/release/worldd
           key: trial-there-and-back-worldd-${{ inputs.earlier }}
+      - name: The release before it, when an earlier run kept it
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: first/v2/target/release/worldd
+          key: trial-there-and-back-worldd-${{ inputs.first }}
+      - name: The earlier gateway, when an earlier run kept it
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: old/v2/target/release/gatewayd
+          key: trial-there-and-back-gatewayd-${{ inputs.earlier }}
       - name: There and back
-        env: { THERE_AIR: "${{ inputs.air && '1' || '' }}" }
-        run: bash trial/v2/tools/ops/tests/there-and-back.sh new old /tmp/tb
+        id: there
+        env: { THERE_AIR: "${{ inputs.air && '1' || '' }}", THERE_TESTS: "${{ inputs.tests }}", THERE_FIRST_AT: first }
+        run: |
+          mkdir -p /tmp/tb/s && sudo mount -t tmpfs -o size=2500m,mode=777 tmpfs /tmp/tb/s
+          bash trial/v2/tools/ops/tests/there-and-back.sh new old /tmp/tb
+      - name: A release over three worlds that stops half way
+        if: ${{ !cancelled() && inputs.machine }}
+        run: bash trial/v2/tools/ops/tests/half-way.sh new old /tmp/hw
       - name: Keep the older build for a next run
         if: always()
         continue-on-error: true
@@ -42,11 +67,27 @@ jobs:
         with:
           path: old/v2/target/release/worldd
           key: trial-there-and-back-worldd-${{ inputs.earlier }}
+      - name: Keep the release before it for a next run
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: first/v2/target/release/worldd
+          key: trial-there-and-back-worldd-${{ inputs.first }}
+      - name: Keep the earlier gateway for a next run
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: old/v2/target/release/gatewayd
+          key: trial-there-and-back-gatewayd-${{ inputs.earlier }}
       - name: What the worlds left
         if: always()
         run: |
           mkdir -p "$RUNNER_TEMP/kept" && cd /tmp/tb && cp -- *.txt "$RUNNER_TEMP/kept/" || true
-          for w in a b c c2 c3 d d2 d3 e e2 e3; do cp "/tmp/tb/$w/unit/log" "$RUNNER_TEMP/kept/$w-unit.log" || true; done
+          for f in */unit/log; do cp "$f" "$RUNNER_TEMP/kept/${f%%/*}-unit.log" || true; done
+          for f in */unit/alarms.log; do cp "$f" "$RUNNER_TEMP/kept/${f%%/*}-alarms.log" || true; done
+          mkdir -p "$RUNNER_TEMP/kept/half-way" && cp /tmp/hw/*.txt /tmp/hw/units/*.out "$RUNNER_TEMP/kept/half-way/" || true
           sudo chown -R "$USER" /tmp/tb || true
           tar --exclude=builds --exclude='entries*' --exclude='*.tokens' --exclude=tokens -czf "$RUNNER_TEMP/kept/worlds.tgz" */m || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
