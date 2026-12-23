@@ -7446,10 +7446,13 @@ impl Engine {
         carry.bend = None;
         // A place out to be judged is looked for again at the same look: only one that took nothing is passed over.
         // One of the rings that is refused for somebody needs no other: it is said, and free once they have gone.
-        let all = !refused.is_empty() || {
+        let all = if refused.is_empty() {
             let looked = between.map_or(0, |n| n.saturating_add(1));
             self.between.insert(activity, looked);
             looked >= SHIFTS
+        } else {
+            self.between.remove(&activity);
+            true
         };
         if all && self.no_ground.insert(activity) {
             eprintln!(
