@@ -70,7 +70,8 @@ fn reads(v: &Json, key: &str) -> bool {
     match v {
         Json::Obj(o) => {
             (str_of(v, "arg") == Some(key) && v.get("default").is_none())
-                || o.iter().any(|(k, v)| !matches!(k.as_str(), "for_s" | "anchor") && reads(v, key))
+                || o.iter()
+                    .any(|(k, v)| !matches!(k.as_str(), "for_s" | "anchor") && reads(v, key))
         }
         Json::Arr(l) => l.iter().any(|v| reads(v, key)),
         _ => false,
@@ -200,8 +201,8 @@ impl Acts {
         let (ends, seen) =
             sim::forms::part_of(on.tree, &BTreeMap::new(), act.node, act.entry, link, asker);
         let them = match seen && !ends.is_empty() {
-            true => "ask them, or ",
-            false => "",
+            true => "ask them, or wait until they give it up",
+            false => "wait until it is free",
         };
         let mut first = None;
         for form in makes_one(act.entry, link) {
@@ -237,13 +238,15 @@ impl Acts {
             });
         match first {
             Some((_, _)) if seen && most.is_some_and(|m| ends.len() >= m) => {
-                (format!("{NEXT}{them}wait until that place is free"), None)
+                (format!("{NEXT}{them}"), None)
             }
             Some((form, why)) => {
                 let (why, step) = onward(why, act);
                 (format!("; {form} makes you that, but not now: {why}"), step)
             }
-            None if !them.is_empty() => (format!("{NEXT}ask them, or choose another act"), None),
+            None if seen && !ends.is_empty() => {
+                (format!("{NEXT}ask them, or choose another act"), None)
+            }
             None => (ANOTHER.to_owned(), None),
         }
     }
@@ -483,8 +486,7 @@ impl Acts {
         let of = |(k, t): &(String, Json)| {
             let out = !act.args.contains_key(k);
             // One the world chooses itself is asked for only when the refusal names it.
-            let asked =
-                k == named || (t.get("select").is_none() && f.is_some_and(|f| reads(f, k)));
+            let asked = k == named || (t.get("select").is_none() && f.is_some_and(|f| reads(f, k)));
             (out && asked).then(|| (k.clone(), self.takes(on, act, k, t)))
         };
         let mut missing: Vec<_> = takes.unwrap_or(&[]).iter().filter_map(of).collect();
@@ -521,12 +523,23 @@ impl Acts {
                 for (k, (s, _)) in &rest {
                     sent.push_str(&format!(" {k}={s}"));
                 }
-                return (format!("{needs}{NEXT}ask again with, for example, {sent}"), None);
+                return (
+                    format!("{needs}{NEXT}ask again with, for example, {sent}"),
+                    None,
+                );
             };
             first.get_or_insert(why);
         }
         let (why, step) = onward(first.unwrap_or_default(), act);
-        (format!("{needs}; but now {why}"), step)
+        // A refusal that says something is missing names no thing its asker did not give (#9226): asked again with the
+        // argument, the act's own refusal says what stands in the way.
+        match crate::closed::says_only(&why, std::iter::once(act.body)) {
+            true => (format!("{needs}; but now {why}"), step),
+            false => (
+                format!("{needs}{NEXT}ask again with it to hear what stands in the way now"),
+                None,
+            ),
+        }
     }
 
     /// What argument `key` of `act` takes, by its entry `take`.
@@ -555,40 +568,42 @@ impl Acts {
                 ..Takes::names("", Word::ALL.iter().map(|w| w.name()))
             },
             // The places the kind declares that the form's steps can go by.
-            Some("part") => {
+            Some(ty @ ("part" | "slot")) => {
                 let named = |s| act.entry.get(s).and_then(Json::obj).unwrap_or(&[]);
-                let all = ["areas", "points", "slots"].into_iter().flat_map(named);
+                let (among, sort): (&[&str], _) = match ty {
+                    "part" => (&["areas", "points", "slots"], "a part of it by name"),
+                    _ => (&["slots"], "a place, as a thing's id, / and the place's name"),
+                };
+                let all = among.iter().copied().flat_map(named);
                 let binds = |n: &&str| {
                     let mut args = act.args.clone();
                     args.insert(key.to_owned(), Arg::Name((*n).to_owned()));
                     bind_with(act.entry, act.form, &args)
                         .is_ok_and(|_| bind_effects_args(act.entry, act.form, &args).is_ok())
                 };
-                Takes::names(
-                    "a part of it by name",
-                    all.map(|(n, _)| n.as_str()).filter(binds),
-                )
+                Takes::names(sort, all.map(|(n, _)| n.as_str()).filter(binds))
             }
-            Some("slot") => Takes {
-                sort: "a place, as a thing's id, / and the place's name".to_owned(),
-                first: LOOK,
-                examples: Vec::new(),
-            },
             Some("thing") => self.things(on, act, f, key),
             _ => Takes::number(act.entry, f, key),
         }
     }
 
     /// The things to try as argument `key`: those in the asker's hand when the form needs it there, else the nearest here
-    /// that a `here` selector may pick, but one that is another's alone.
+    /// that a `here` selector may pick, but one that is another's alone. Each is said by its kind: a refusal that says
+    /// something is missing names no thing its asker did not give (#9226).
     fn things(&self, on: On<'_>, act: Act<'_>, f: &Json, key: &str) -> Takes {
         let in_hand = list(f, "needs").iter().any(|n| {
             str_of(n, "need") == Some("held_by_actor")
                 && n.get("thing").and_then(|t| str_of(t, "arg")) == Some(key)
         });
-        let (sort, within, first) = match in_hand {
-            true => ("the id of a thing in your hand", "held", "take one in hand"),
-            false => ("the id of a thing", "here", LOOK),
+        let (sort, within, first, there) = match in_hand {
+            true => (
+                "the id of a thing in your hand",
+                "held",
+                "take one in hand",
+                "in your hand",
+            ),
+            false => ("the id of a thing", "here", LOOK, "near you"),
         };
         let select = Json::object([
             ("of", Json::s("things")),
@@ -603,6 +618,12 @@ impl Acts {
             super::ranked_things_at(tree, kinds, on.near, &select, act.node, act.body, at, now);
         let soul = super::soul_of(tree, act.body);
         let closed = self.closed();
+        let shown = |id: Id| {
+            let kind = (tree.handle(id))
+                .and_then(|h| tree.node(h))
+                .map_or("thing".to_owned(), |n| super::entry_of(&n).to_owned());
+            format!("<id of the {kind} {there}>")
+        };
         let examples = ranked
             .map(|(all, _)| all)
             .unwrap_or_default()
@@ -613,7 +634,7 @@ impl Acts {
                     && replica::who_may::private_to(tree, *id, soul).is_none()
             })
             .take(TRIED)
-            .map(|id| (show(id), Arg::Node(id)))
+            .map(|id| (shown(id), Arg::Node(id)))
             .collect();
         Takes {
             sort: sort.to_owned(),

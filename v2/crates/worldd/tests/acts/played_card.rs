@@ -173,15 +173,18 @@ fn refused(g: &mut Game, k: usize, verb: &str) -> String {
 /// words say that first. One who sits at no table is told to sit in, which is what the deal needs.
 #[test]
 fn i10005_with_no_round_on_every_act_of_a_round_names_the_deal() {
-    let mut g = Game::empty(false);
-    g.sit(0, 200);
-    g.sit(1, 200);
+    let mut g = Game::shipped();
+    g.ok(2, "test:leave", 200);
     let mut wrong = Vec::new();
     for when in ["before a deal", "after a win"] {
-        for verb in ["play_card", "play_fourth_card", "take_the_pile"] {
+        for (verb, part) in [
+            ("play_card", "its turn, "),
+            ("play_fourth_card", "its turn, "),
+            ("take_the_pile", "its top, "),
+        ] {
             let why = refused(&mut g, 1, &format!("test:{verb}"));
             println!("#9990 {when}, {verb}: {why}");
-            if !why.starts_with("not-permitted: who may: its t") || !why.ends_with("; next: deal") {
+            if !why.contains(part) || !why.ends_with("; next: deal") {
                 wrong.push(format!("{when}, {verb}: {why}"));
             }
         }

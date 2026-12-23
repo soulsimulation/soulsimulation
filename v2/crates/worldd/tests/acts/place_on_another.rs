@@ -1570,8 +1570,9 @@ fn i9480_a_step_never_names_a_hidden_thing_the_world_chose() {
 
 /// #9990: a tag's `wave` is for whoever holds it, and a walker's `pick_up` takes a thing. Asked with the tag in the open,
 /// `wave` names the pick up, as words and as a step, and that is done, and then `wave`; with the tag in another's hand it
-/// names whom to ask. `pick_up` with nothing named says what it takes, with the id of a thing there that it takes; where
-/// the only thing is in a locker that is another's, it names none.
+/// names whom to ask. `pick_up` with nothing named says what it takes, and the kind of a thing near that it takes: no id,
+/// as a refusal that says something is missing names none its asker did not give (#9226). `look_over`, which takes an
+/// unmarked tray, names the tray near; with the only tray in a locker that is another's, it names none.
 #[test]
 fn i9990_a_hold_and_a_thing_left_out_are_said_with_what_can_be_sent() {
     let tag = id(153);
@@ -1585,6 +1586,10 @@ fn i9990_a_hold_and_a_thing_left_out_are_said_with_what_can_be_sent() {
           "needs": [{ "need": "hand", "free": true }],
           "steps": [{ "step": "walk_to", "point": { "arg": "thing" } }, { "step": "take" }],
           "effects": [{ "change": "reparent", "what": { "arg": "thing" }, "into": "actor_hand", "event": "up" }] }"#,
+    );
+    let look_over = form(
+        r#"{ "who": "anyone", "starts": "act", "takes": { "thing": { "type": "thing" } }, "steps": [], "effects": [],
+          "needs": [{ "need": "state", "of": { "arg": "thing" }, "field": "marked", "is": false }] }"#,
     );
     let kinds = || {
         let Json::Obj(mut all) = with_these() else {
@@ -1600,7 +1605,10 @@ fn i9990_a_hold_and_a_thing_left_out_are_said_with_what_can_be_sent() {
             // The tag has no act of its own that takes it up here.
             let only = (name.to_owned(), f.clone());
             match fields.iter_mut().find(|(k, _)| k == "forms") {
-                Some((_, Json::Obj(forms))) if name == "pick_up" => forms.push(only),
+                Some((_, Json::Obj(forms))) if name == "pick_up" => {
+                    forms.push(only);
+                    forms.push(("look_over".to_owned(), look_over.clone()));
+                }
                 Some((_, forms)) => *forms = Json::Obj(vec![only]),
                 _ => fields.push(("forms".into(), Json::Obj(vec![only]))),
             }
@@ -1616,7 +1624,12 @@ fn i9990_a_hold_and_a_thing_left_out_are_said_with_what_can_be_sent() {
         )
     };
     let shown = replica::world_model::show(tag);
-    let mut w = world(vec![create(tag, TAG, ground(), spot(-1_000_000, 2_200_000))]);
+    let mut w = world(vec![create(
+        tag,
+        TAG,
+        ground(),
+        spot(-1_000_000, 2_200_000),
+    )]);
     let (name, words) = w
         .one(1, 40, w1(), "test:wave", tag, none())
         .expect_err("not in its hand");
@@ -1631,10 +1644,10 @@ fn i9990_a_hold_and_a_thing_left_out_are_said_with_what_can_be_sent() {
         .expect_err("nothing named");
     println!("#9990 pick_up of nothing: {name}: {words}");
     assert_eq!(name, "arg-missing");
+    let example =
+        "it needs thing (the id of a thing); next: ask again with, for example, thing=<id of the ";
     assert!(
-        words.starts_with(
-            "it needs thing (the id of a thing); next: ask again with, for example, thing="
-        ),
+        words.starts_with(example) && words.ends_with(" near you>"),
         "{words}"
     );
     let named = BTreeMap::from([(
@@ -1659,17 +1672,26 @@ fn i9990_a_hold_and_a_thing_left_out_are_said_with_what_can_be_sent() {
     );
     w.run.stop();
 
-    // A tag in a locker that is not the asker's: never the example.
-    let locker = id(150);
+    // The only tray in the open, and in a locker that is not the asker's: there it is never the example.
+    let (locker, tray) = (id(150), id(160));
+    let at = spot(-600_000, 2_200_000);
+    let mut w = world(vec![create(tray, TRAY, ground(), at)]);
+    let (_, words) = w
+        .one(1, 40, w1(), "test:look_over", w1(), none())
+        .expect_err("nothing named");
+    println!("#9990 look_over by a tray: {words}");
+    assert_eq!(words, format!("{example}{TRAY} near you>"));
+    w.run.stop();
     let mut w = world(vec![
-        create(locker, LOCKER, ground(), spot(-1_000_000, 2_200_000)),
-        inside(tag, TAG, locker, 1),
+        create(locker, LOCKER, ground(), at),
+        inside(tray, TRAY, locker, 1),
     ]);
     let (_, words) = w
-        .one(1, 40, w1(), "test:pick_up", w1(), none())
+        .one(1, 40, w1(), "test:look_over", w1(), none())
         .expect_err("nothing named");
-    println!("#9990 pick_up by a locker: {words}");
-    assert!(!words.contains(&shown), "{words}");
+    println!("#9990 look_over by a locker with a tray: {words}");
+    assert!(words.starts_with("it needs thing ("), "{words}");
+    assert!(!words.contains(TRAY), "{words}");
     w.run.stop();
 }
 

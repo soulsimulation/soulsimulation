@@ -2972,7 +2972,10 @@ fn i9990_an_act_for_a_part_names_the_act_that_gives_the_part() {
     let (name, words) = refused_with(&world, (1, 20), send(w1(), 1, "eden:play_on"));
     println!("#9990 nobody plays: {name}: {words}");
     assert_eq!(name, "not-permitted");
-    assert_eq!(words, "who may: its player, and it has none now; next: play");
+    assert_eq!(
+        words,
+        "who may: its player, and it has none now; next: play"
+    );
     let (done, t, _) = run_to(&world, 600, Some((21, send(w1(), 2, "eden:play"))));
     assert!(matches!(done, Some(Ok(_))), "playing: {done:?}");
     let (done, t, _) = run_to(&world, t + 60, Some((t + 1, send(w1(), 3, "eden:play_on"))));
