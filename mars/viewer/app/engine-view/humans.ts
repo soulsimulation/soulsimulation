@@ -1425,7 +1425,7 @@ export class HumanViews {
     const runFallback = v.running && !jog && !extra.run && w > .05 ? runningGaitAt(Math.max(0,v.dist-v.speed*DT*(1-alpha)),v.speed) : null;
     const libShare = lib.cur || lib.prev || lib.talk ? 1 - w : 0;
     const curW = lib.cur ? libShare * (lib.talk?.cur ?? lib.fade) : 0, prevW = lib.prev ? libShare * (lib.talk?.prev ?? 1 - lib.fade) : 0;
-    const talkW = lib.talk ? libShare * lib.talk.share : 0, silent = lib.talk ? 1 - lib.talk.share : 1; // (an idle gesture has only what the talking leaves)
+    const talkW = lib.talk ? libShare * lib.talk.share : 0, silent = 1 - (lib.talk?.share ?? (lib.prevTalks ? 1 - lib.fade : 0)); // (an idle gesture has only what the talking leaves)
     const waveW = waveClip && !lib.cur ? (1 - w)*waveBlend : 0, interactW = interactClip && !lib.cur ? 1 - w : 0;
     // A hand actuator's reach out of an idle gesture (hand at the hair, folded arms): the gesture fades out over the reach
     // while the arm travels from it to the target. It was cut on the first actuator frame (engine hands, idleBlend 0): the
@@ -2512,6 +2512,7 @@ export class HumanViews {
     const share = level * ((talkNow ? f : 0) + (talkBefore ? 1 - f : 0)), all = share >= 1 - 1e-6;
     out.cur = one(now(all), v.since);
     if (changing) out.prev = one(before(all), undefined, undefined, phaseOf(v.prevAct!));
+    out.prevTalks = all && !!out.prev && !!talkBefore && !talkNow;
     const talk = share > 1e-6 && !all ? one(talkNow ?? talkBefore, undefined) : null;
     if (talk) out.talk = { ...talk, share, cur: f * (talkNow ? 1 - level : 1), prev: (1 - f) * (talkBefore ? 1 - level : 1) };
     const body = out.cur?.pick.body;
@@ -2716,7 +2717,9 @@ function talkingAt(v: View, t: number): number {
 const talkedAt = (v: View, t: number) => !!v.talking && (v.talking.on || v.talking.from > 0 && t < v.talking.at + CLIP_FADE);
 type LibPlan = { cur: LibOne | null; prev: LibOne | null; fade: number;
   /** #9659: the talking clip while speech, or what the body does, comes or goes: its share, and what it leaves `cur` and `prev`. */
-  talk?: LibOne & { share: number; cur: number; prev: number }; sleep: boolean; still: boolean; water: boolean;
+  talk?: LibOne & { share: number; cur: number; prev: number };
+  /** #9659: speech is all on and what the body just left is the talking clip: `prev` is that clip, with all of its share. */
+  prevTalks?: boolean; sleep: boolean; still: boolean; water: boolean;
   /** posture-transition.ts: the posture change drawn now, and LayToIdle's standing fraction while getting up or lying down. */
   posture?: PostureNow | null; rise?: number };
 /** Playback rate of an idle variant clip. Idle_LookAround_Loop at the library's speed drops a hand from the head to the
