@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [plans]
+        leg: [tests, ways, served, plans]
     name: tall ${{ matrix.leg }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: trial, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { path: engine, ref: c6ffcf3ea3024212b4c5ed467e9e17a89c08fefe, fetch-depth: 200, persist-credentials: false }
+        with: { path: engine, ref: f73b4ab336577449918f09c99477ed68312661e2, fetch-depth: 200, persist-credentials: false }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { package_json_file: engine/package.json }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -47,7 +47,7 @@ jobs:
           cargo test --release --locked -p sim --test walkable_tops -- --nocapture || echo 'walkable_tops: FAILED'
           cargo test --release --locked -p sim --no-fail-fast 2>&1 | grep 'FAILED\|panicked\|^error\|^test result: F' || echo 'sim: nothing failed'
           cargo test --release --locked -p worldd --test orders || echo 'orders: FAILED'
-          git checkout -q 691fc5184ff6932805f36c4b66829e7859991009 -- crates/sim/src && rm crates/sim/src/walk/low.rs
+          git checkout -q 5d272c6aa29f4a98b31795e875425c1f1f7d2dce -- crates/sim/src && rm crates/sim/src/walk/low.rs
           git diff HEAD --stat
           echo 'WITHOUT #9691, WITH #9692:'
           cargo test --release --locked -p sim --test walkable_tops headroom -- --nocapture || echo 'failed without'
@@ -66,7 +66,7 @@ jobs:
           export EDEN_FACTS="$PWD/.local/import-eden/eden-2026.facts.json"
           export CARGO_TARGET_DIR="$RUNNER_TEMP/target"
           mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/out"
-          for at in mended:691fc5184ff6932805f36c4b66829e7859991009 now:HEAD; do
+          for at in main:5d272c6aa29f4a98b31795e875425c1f1f7d2dce now:HEAD; do
             name=${at%%:*}; ref=${at#*:}
             test "$ref" = HEAD || git checkout -q "$ref" -- v2/crates/sim v2/crates/replica
             test "$ref" = HEAD || rm -f v2/crates/sim/src/walk/low.rs
@@ -78,22 +78,22 @@ jobs:
           done
           cd v2/crates/sim
           for turn in 1 2 3; do
-            for name in mended now; do
+            for name in main now; do
               echo "TURN $turn $name"
               WAYS_OUT="$RUNNER_TEMP/out/$name.$turn" "$RUNNER_TEMP/bin/$name" trial_9691_ways --ignored --nocapture | grep WAYS
             done
           done
           cd "$RUNNER_TEMP/out"
-          for name in mended now; do cmp $name.1 $name.2 && cmp $name.1 $name.3 && echo "$name: the same each turn"; done
+          for name in main now; do cmp $name.1 $name.2 && cmp $name.1 $name.3 && echo "$name: the same each turn"; done
           for h in 1750 1800 1900; do
-            for pair in 'mended now'; do
+            for pair in 'main now'; do
               set -- $pair
               diff <(grep "^$h " $1.1) <(grep "^$h " $2.1) > d || true
               echo "DIFFER $h mm, $1 to $2: $(grep -c '^>' d || true) of $(grep "^$h " $1.1 | grep -vc no-place)"
             done
           done
           echo 'NOT THERE, 1.9 m:'
-          for name in mended now; do echo "$name: $(grep '^1900 ' $name.1 | grep -v no-place | grep -vc ' there at' || true)"; done
+          for name in main now; do echo "$name: $(grep '^1900 ' $name.1 | grep -v no-place | grep -vc ' there at' || true)"; done
           grep '^1900 ' now.1 | grep -v no-place | grep -v ' there at' | head -80 || true
       - name: Plans from ten places to every dry place of Eden
         if: matrix.leg == 'plans'
