@@ -1036,6 +1036,8 @@ pub struct Engine {
     in_air: lowering::LeftInAir,
     /// #9665: the loads somebody stops on their way down: when another place is looked for.
     elsewhere: BTreeMap<Id, lowering::Elsewhere>,
+    /// When another place was looked for last: for one load at a tick, however many are stopped.
+    looked_elsewhere: Option<Micros>,
     /// Interrupted lift origins and holds already announced for them.
     pub(crate) turn_origins: tilt::Turns,
     pub(crate) turn_notices: tilt::Notices,
@@ -4022,6 +4024,7 @@ impl Engine {
             slow: BTreeMap::new(),
             in_air: lowering::LeftInAir::default(),
             elsewhere: BTreeMap::new(),
+            looked_elsewhere: None,
             turn_origins: tilt::Turns::new(),
             turn_notices: tilt::Notices::new(),
             retried: BTreeMap::new(),
