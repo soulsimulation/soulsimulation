@@ -35,7 +35,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 mod named;
 
 use replica::effects::{Actor, Body, Change, Part, Refusal, TransferRec, read_id};
-use replica::encode::{Value, decode, encode};
+use replica::encode::{Value, decode, encode, to_hex};
 use replica::ids::{Hash, Id, Purpose};
 use replica::rules::json::Value as Json;
 use replica::tree::{Handle, Tree};
@@ -679,6 +679,8 @@ pub(crate) struct Withhold {
     /// order they were made in.
     made: BTreeMap<Vec<u8>, Vec<u8>>,
     made_order: VecDeque<Vec<u8>>,
+    /// The records of single fields that did not read, each left out of what every Soul is told, and named once.
+    left_out: BTreeSet<Vec<u8>>,
 }
 
 impl Withhold {
@@ -924,6 +926,11 @@ impl Withhold {
         self.redactions.remove(&Some(soul));
     }
 
+    /// The records left out since they do not read ([`Withhold::redact`]).
+    pub(crate) fn left_out(&self) -> &BTreeSet<Vec<u8>> {
+        &self.left_out
+    }
+
     /// How many askers' redactions are held.
     pub(crate) fn held(&self) -> usize {
         self.redactions.len()
@@ -952,11 +959,15 @@ impl Withhold {
         records: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>,
     ) -> Result<Redaction, Refusal> {
         let mut out = Redaction::default();
-        // Every record read here is one the tree names, so one that is not held is a fault: no redaction is made then.
-        let mut missed = false;
+        // Every record read here is one the tree names. A node's or a chunk's that is not held stops every sync that
+        // comes to it, whoever asks, so no redaction is made then. One of a single field is left out ([`unnamed`]).
+        let mut missed: BTreeSet<Vec<u8>> = BTreeSet::new();
+        let mut left_out: Vec<Vec<u8>> = Vec::new();
         let records: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>> = &mut |h| {
             let r = records(h);
-            missed |= r.is_none();
+            if r.is_none() {
+                missed.insert(h.to_vec());
+            }
             r
         };
         // The hashes to leave out, and the nodes whose records change: each container, or thing in one, holding some,
@@ -1053,7 +1064,7 @@ impl Withhold {
                 links.retain(|l| !link_id(l).is_some_and(|l| untied.contains_key(&l)));
             }
             if holders.contains(&id) {
-                unnamed(&mut m, &within, records, &mut out);
+                left_out.extend(unnamed(&mut m, &within, records, &mut out));
             }
             if let Some(kept) = unkept.get(&id) {
                 without_kept(&mut m, kept, &mut out);
@@ -1067,7 +1078,14 @@ impl Withhold {
             out.replaced.insert(old);
             out.hashes.insert(id, h);
         }
-        if missed {
+        for h in left_out {
+            missed.remove(&h);
+            if self.left_out.insert(h.clone()) {
+                let h = to_hex(&h);
+                eprintln!("worldd: a field's record does not read, left out for every Soul: {h}");
+            }
+        }
+        if !missed.is_empty() {
             return Err(unread());
         }
         Ok(out)
@@ -1163,19 +1181,21 @@ fn untied(tree: &Tree, hidden: Vec<Handle>) -> (BTreeSet<Id>, BTreeMap<Id, Id>) 
 }
 
 /// #9226: a record's fields (6) without what is `within`, and each field it holds as a record of its own (0: `[[field,
-/// hash], ...]`, `tree::BIG_FIELD`) whose value names one the same, its new record kept with the redaction's.
+/// hash], ...]`, `tree::BIG_FIELD`) whose value names one the same, its new record kept with the redaction's. Gives
+/// the hashes of those that do not read, left out: closed, never open, on a doubt.
 fn unnamed(
     m: &mut BTreeMap<u64, Value>,
     within: &BTreeSet<Id>,
     records: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>,
     out: &mut Redaction,
-) {
+) -> Vec<Vec<u8>> {
+    let mut unread = Vec::new();
     let hidden = |id: Id| within.contains(&id);
     if let Some(Value::Map(fields)) = m.get_mut(&6) {
         *fields = replica::unnamed::fields(fields, &hidden);
     }
     let Some(Value::Array(apart)) = m.remove(&0) else {
-        return;
+        return unread;
     };
     let mut kept = Vec::with_capacity(apart.len());
     for item in apart {
@@ -1186,12 +1206,14 @@ fn unnamed(
             },
             _ => None,
         };
-        let read = held.and_then(|(n, h)| match decode(&records(&h)?).ok()?.value {
-            Value::Map(r) => Some((n, h, r)),
-            _ => None,
-        });
-        // One that does not read is left out: closed, never open, on a doubt.
-        let Some((n, old, mut r)) = read else {
+        let Some((n, old)) = held else {
+            continue;
+        };
+        let read = records(&old).and_then(|b| decode(&b).ok());
+        let Some(Value::Map(mut r)) = read.map(|d| d.value) else {
+            // Nor given to one who asks for it by its hash.
+            out.replaced.insert(old.clone());
+            unread.push(old);
             continue;
         };
         let Some(Value::Map(fields)) = r.get_mut(&6) else {
@@ -1214,6 +1236,7 @@ fn unnamed(
     if !kept.is_empty() {
         m.insert(0, Value::Array(kept));
     }
+    unread
 }
 
 /// A record's fields (6) without those `kept` from its asker, and without each of them it holds as a record of its own
