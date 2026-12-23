@@ -105,7 +105,10 @@ function tipsPast(L: Line, w: number, juncs: Junction[], others: Other[]): [numb
     let k = 0; while (k < Math.min(w, L.total) && !on(k)) k += 0.1;
     if (!on(k)) continue;
     let inner = 0; while (k + inner < L.total && on(k + inner)) inner += 0.1;
-    k += Math.min(w, inner / 2); out.push(back ? [L.total - k, L.total] : [0, k]);
+    // up to where the other's surface still lies under this road's whole width
+    const wide = (q: number) => [w / 2, -w / 2].every((t) => paves(j.other, ...at(L, back ? L.total - q : q, t)));
+    let cut = k; for (let q = k; q <= k + Math.min(w, inner / 2); q += 0.1) if (wide(q)) cut = q;
+    if (cut > 0) out.push(back ? [L.total - cut, L.total] : [0, cut]);
   }
   return out;
 }
@@ -172,16 +175,17 @@ export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D |
 
   // 1) base ribbon (grout for setts, the surface itself otherwise), in 1 m stations, 3 lanes across
   const qs = stations(kind === 'road' ? 1 : 0.8), cols = mat === 'asphalt' || mat === 'gravel' ? 4 : 2;
-  const baseCol = mat in GROUT ? rgb(GROUT[mat]) : base;
+  const baseCol = mat in GROUT ? rgb(GROUT[mat]) : base, edge = scale(base, 0.95); // `edge`: beside another road, where a flag may be left out
   for (let k = 0; k < qs.length - 1; k++) {
     const q0 = qs[k], q1 = qs[k + 1]; if (inSpan((q0 + q1) / 2)) continue;
     for (let cI = 0; cI < cols; cI++) {
       const t0 = w / 2 - (w * cI) / cols, t1 = w / 2 - (w * (cI + 1)) / cols;
       const a = at(L, q0, t0), b = at(L, q1, t0), c = at(L, q1, t1), d = at(L, q0, t1);
-      const over = [a, b, c, d].filter((v) => giveWay(v[0], v[1])).length; if (over === 4) continue;
-      const y = over ? UNDER : 0.05;
+      const V = [a, b, c, d], over = V.map((v) => giveWay(v[0], v[1])); if (over.every(Boolean)) continue;
+      const [A, B, C, D] = V.map((v, i) => G(v[0], v[1], over[i] ? UNDER : 0.05)); // corner by corner, so that no slit opens to the next cell
       const speck = (x: number, z: number) => mat === 'gravel' ? scale(base, 0.82 + h01(Math.round(x * 3), Math.round(z * 3), 1) * 0.3) : mat === 'asphalt' ? scale(base, 0.94 + h01(Math.round(x), Math.round(z), 2) * 0.1) : (mat === 'dirt' || mat === 'sand') ? scale(base, 0.92 + h01(Math.round(x * 2), Math.round(z * 2), 3) * 0.14) : baseCol;
-      soup.topQuad(G(a[0], a[1], y), G(b[0], b[1], y), G(c[0], c[1], y), G(d[0], d[1], y), [speck(a[0], a[1]), speck(b[0], b[1]), speck(c[0], c[1]), speck(d[0], d[1])]);
+      const tint = V.map((v, i) => (over[i] ? edge : speck(v[0], v[1]))) as [RGB, RGB, RGB, RGB];
+      soup.topQuad(A, B, C, D, tint);
     }
     // wheel ruts on dirt / sand tracks
     if (mat === 'dirt' || mat === 'sand') for (const t of [w * 0.22, -w * 0.22]) { const m = at(L, (q0 + q1) / 2, t); if (giveWay(m[0], m[1])) continue; const a = at(L, q0, t + 0.25), b = at(L, q1, t + 0.25), c = at(L, q1, t - 0.25), d = at(L, q0, t - 0.25); soup.topQuad(G(a[0], a[1], 0.06), G(b[0], b[1], 0.06), G(c[0], c[1], 0.06), G(d[0], d[1], 0.06), scale(base, 0.8)); }
