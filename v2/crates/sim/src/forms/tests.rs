@@ -2891,20 +2891,21 @@ impl Bench {
 #[test]
 fn i8746_a_forms_sit_out_of_reach_gives_the_body_in_its_way_to_the_host() {
     for there in [false, true] {
-        let (mut b, body, chair, slot, stand) = seat_bench();
-        b.snap.far = true;
-        let by = there.then(|| {
-            let by = b.mint.mint().expect("id");
-            let frame = Frame {
-                node: fixture(1),
-                slot: None,
-            };
+        let (mut b, body, chair, slot, _) = seat_bench();
+        let frame = Frame {
+            node: fixture(1),
+            slot: None,
+        };
+        assert!(b.c.remove(body));
+        let mut stand = |id: Id, z: i64| {
             let placed = b.surfaces[&fixture(1)]
-                .place(by, frame, Vec3::new(0, 0, stand.z / 2), Quat::IDENTITY)
+                .place(id, frame, Vec3::new(0, 0, z), Quat::IDENTITY)
                 .expect("placed");
             b.c.add(family(), placed).expect("added");
-            by
-        });
+            id
+        };
+        stand(body, 3_000_000);
+        let by = there.then(|| stand(b.mint.mint().expect("id"), 1_500_000));
         let sit = skills::form_runner::Step::Sit {
             slot,
             lie: false,

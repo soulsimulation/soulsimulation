@@ -5621,7 +5621,8 @@ mod taken_tests {
             let slot = at.place.slot;
             let stand = at.walk_end().expect("a stand point");
             b.add_place(at).expect("added");
-            // As the planner answers for a body whose walk ended short: 2.7 m to its stand point.
+            // As the planner answers for a body whose walk to its place ended short: 2.7 m to its stand point.
+            b.approach.insert(ask, (chair, Stance::Sit));
             b.reached
                 .insert((body, chair, slot, ask), [3 * M, 27 * M / 10]);
             b.waiting.push(Waiting {

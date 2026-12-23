@@ -3490,7 +3490,7 @@ fn i8746_a_sit_out_of_reach_names_the_body_in_its_way_or_the_seats_stand_point()
     assert_eq!(w.slots.holder(w.chair), None);
 
     // Those words followed: the other moves off, the asker stands at the point they name, and sits.
-    assert!(w.c.remove(w.bodies[still]));
+    assert!(w.c.remove(w.bodies.remove(still)));
     let r = w.sit(&[far], &sit)[0].1.clone().expect_err("still far");
     assert_eq!(r.name, "out-of-reach", "{r}");
     let asker = w.bodies[far];
