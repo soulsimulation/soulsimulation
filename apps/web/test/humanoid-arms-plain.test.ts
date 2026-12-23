@@ -32,7 +32,8 @@ function plain(t:Template){
       const clip=t.gltf.animations[n],need={L:0,R:0},drop={L:0,R:0};
       for(let s=0;s<10;s++){pose(clip,clip.duration*s/10);const pts=body.map(at);
         for(const side of ['L','R'] as const){const sign=side==='L'?1:-1,shoulder=m.worldToLocal(bone('UpperArm'+side).getWorldPosition(V()));
-          for(const v of hands[side].map(at)){let edge=-Infinity;for(const p of pts)if(p.x*sign>0&&Math.abs(p.y-v.y)<.035&&Math.abs(p.z-v.z)<.07)edge=Math.max(edge,p.x*sign);
+          const hv=hands[side].map(at),low=Math.min(...hv.map(v=>v.y))-.04,high=Math.max(...hv.map(v=>v.y))+.04,beside=pts.filter(p=>p.x*sign>0&&p.y>low&&p.y<high);
+          for(const v of hv){let edge=-Infinity;for(const p of beside)if(Math.abs(p.y-v.y)<.035&&Math.abs(p.z-v.z)<.07)edge=Math.max(edge,p.x*sign);
             const d=edge+ARM_CLEAR-v.x*sign;if(d>need[side]){need[side]=d;drop[side]=Math.max(.2,shoulder.y-v.y);}}}}
       if(need.L<=1e-4&&need.R<=1e-4)break;
       const tracks=clip.tracks.map(k=>/^UpperArm[LR]\.quaternion$/.test(k.name)?k.clone():k);
