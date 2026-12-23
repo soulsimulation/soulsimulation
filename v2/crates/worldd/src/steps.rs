@@ -591,8 +591,13 @@ impl Engine {
             let Some(&join) = joins.get(&key).filter(|_| walked.contains(&key)) else {
                 continue;
             };
-            // #9201: a step clear is its Soul's leave going on, not a step of the build's.
-            if !self.join_current(activity, body, join) || self.step_clears.contains_key(&body) {
+            // #9201: a step clear is its Soul's leave going on, not a step of the build's; nor is that of one who stands
+            // back from a finished build and has left it by now.
+            let gone = !self.member(activity, body);
+            let left = |s: &StepClear| gone || matches!(s.why, Steps::Left(_));
+            if !self.join_current(activity, body, join)
+                || self.step_clears.get(&body).is_some_and(left)
+            {
                 continue;
             }
             if self.carries.contains_key(&activity) && member_parent(live, activity).is_some() {
@@ -685,6 +690,8 @@ const STEP_CLEAR_MORE: i64 = 300_000;
 const STEP_CLEAR_WORK: i64 = sim::activity::carry::GRIP_REACH + 500_000;
 /// The step of that search, µm, and how far out it looks at most.
 const STEP_CLEAR_PITCH: i64 = 250_000;
+/// How far apart, middle to middle, the members of a finished build stand back from it, µm ([`Engine::stand_back`]).
+const STAND_APART: i64 = 1_250_000;
 const STEP_CLEAR_MOST: i64 = 8_000_000;
 
 /// The public settling observation and the obstruction at the first
@@ -843,8 +850,7 @@ pub(super) struct StepClear {
     soul: Id,
     /// Its join: the cause of the walk, as of every move the world gives a member.
     join: Id,
-    /// Its leave: its answer says the walk ([`sim::activity::Engine::stepping_clear`]).
-    leave: Id,
+    why: Steps,
     pub(super) ground: Id,
     /// Where it steps to, chosen as the leave is carried out.
     pub(super) to: (Vec3, Quat),
@@ -852,6 +858,15 @@ pub(super) struct StepClear {
     said: bool,
     /// When the leave was carried out: the step starts on a later pass, the leave's answer written.
     since: Micros,
+}
+
+/// Why one steps clear ([`StepClear`]).
+#[derive(Clone, Copy)]
+enum Steps {
+    /// Its leave: its answer says the walk ([`sim::activity::Engine::stepping_clear`]).
+    Left(Id),
+    /// The build is finished ([`Engine::stand_back`]), its middle here: where the walk ends the member turns to it.
+    Finished(Vec3),
 }
 
 impl StepClear {
@@ -866,13 +881,52 @@ impl StepClear {
             build,
             soul,
             join,
-            leave,
+            why: Steps::Left(leave),
             ground,
             to,
             said: false,
             since,
         }
     }
+
+    /// Member `m` of finished build `build` stands back to `at` and turns to its `middle`: a walk under its join, said
+    /// as its others were.
+    fn back(build: Id, m: &Member, (ground, at): (Id, Vec3), middle: Vec3, since: Micros) -> Self {
+        Self {
+            build,
+            soul: m.soul,
+            join: m.intent,
+            why: Steps::Finished(middle),
+            ground,
+            to: (at, turned_to(at, middle)),
+            said: true,
+            since,
+        }
+    }
+
+    /// Whether act `q` of its Soul's is a leave this step goes on through.
+    fn goes_on_through(&self, q: &Act) -> bool {
+        match self.why {
+            Steps::Left(leave) => q.id == leave,
+            Steps::Finished(_) => q.verb == Verb::Leave,
+        }
+    }
+
+    /// What is left of it once its walk ended off its point, the body `at`: a member that stands back turns there.
+    fn short_of_it(self, at: Vec3) -> Option<Self> {
+        match self.why {
+            Steps::Finished(middle) if at != self.to.0 => Some(Self {
+                to: (at, turned_to(at, middle)),
+                ..self
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// Turned at `at` to face `to`.
+fn turned_to(at: Vec3, to: Vec3) -> Quat {
+    sim::controller::facing_toward(at, to).unwrap_or(Quat::IDENTITY)
 }
 
 /// #9201: where `id`, standing on `ground`, steps to clear of `ways`: the nearest point clear of them and of every
@@ -942,6 +996,33 @@ pub(super) fn step_clear_to(
                 )
             })
         })
+}
+
+/// Where each of `who`, standing on `ground`, stands clear of `ways` and [`STAND_APART`] from the others: where it is
+/// when that is so already, or when it has no such point to step to ([`step_clear_to`]).
+fn stand_apart(
+    c: &Controller,
+    town: &sim::walk::town::Town,
+    ground: Id,
+    mut ways: Vec<Way>,
+    who: &[Id],
+) -> BTreeMap<Id, Vec3> {
+    let more = |id: Id| class_radius(c, id) * 1000 + STEP_CLEAR_MORE;
+    let mut who: Vec<(Id, Vec3)> = who
+        .iter()
+        .filter_map(|&id| Some((id, c.body(id)?.pose.position)))
+        .collect();
+    // Those who stand clear already keep where they stand; the others find their places round them.
+    who.sort_by_key(|&(id, at)| ways.iter().any(|(w, by)| off_way(at, *w) < by + more(id)));
+    let mut out = BTreeMap::new();
+    for (id, at) in who {
+        // Away from what it stands nearest to.
+        ways.sort_by_key(|(w, by)| off_way(at, *w) - by);
+        let to = step_clear_to(c, town, id, ground, &ways).map_or(at, |t| t.0);
+        ways.push(([to, to], STAND_APART - more(id)));
+        out.insert(id, to);
+    }
+    out
 }
 
 /// How far `p` is from the stretch `a` to `b`, on the ground plane, µm.
@@ -1344,6 +1425,59 @@ impl Engine {
         found.then_some(())
     }
 
+    /// #6499: the steps back of `who`, the members of build `activity`, which has just finished `plan`: each to the
+    /// nearest point it may walk to that is clear of every part of the assembly and of loose stock
+    /// ([`STEP_CLEAR_WORK`]) and [`STAND_APART`] from the others, turned to the middle of what was built. One that
+    /// stands clear already stays where it is, as does one with no such point, and only turns.
+    fn stand_back(
+        &self,
+        tree: &Tree,
+        b: &crate::bodies::Bodies,
+        (activity, plan): (Id, Id),
+        who: &[&Member],
+        now: Micros,
+    ) -> Vec<(Id, StepClear)> {
+        let (c, town) = (&b.runner.controller, &b.town);
+        let site = || {
+            let h = tree.handle(plan)?;
+            let ground = tree.node(h)?.parent()?;
+            let gh = tree.handle(ground)?;
+            let places = sim::ground::scene::slot_points(tree, h, gh).ok()?;
+            let mut ways: Vec<Way> = places
+                .iter()
+                .map(|(_, p)| ([*p, *p], STEP_CLEAR_WORK))
+                .collect();
+            for part in tree.children(h).unwrap_or(&[]) {
+                let kind = tree.node(*part)?.kind().as_str();
+                let Some(load) = self.loads.get(plain(kind)) else {
+                    continue;
+                };
+                let on = sim::ground::scene::xform_to(tree, *part, gh).ok()?;
+                let a = on.point(load.middle.minus(load.long).ok()?).ok()?;
+                let z = on.point(load.middle.plus(load.long).ok()?).ok()?;
+                ways.push(([a, z], STEP_CLEAR_WORK));
+            }
+            self.loose_ways(tree, plan, ground, None, &mut ways)?;
+            let n = i64::try_from(places.len()).ok().filter(|n| *n > 0)?;
+            let sum = |of: fn(&Vec3) -> i64| places.iter().map(|(_, p)| of(p)).sum::<i64>() / n;
+            let middle = Vec3::new(sum(|p| p.x), sum(|p| p.y), sum(|p| p.z));
+            Some((ground, ways, middle))
+        };
+        let Some((ground, ways, middle)) = site() else {
+            return Vec::new();
+        };
+        let on_it = |m: &&&Member| stands(c, m.body).is_ok_and(|(on, _)| on == ground);
+        let who: Vec<&Member> = who.iter().filter(on_it).copied().collect();
+        let bodies: Vec<Id> = who.iter().map(|m| m.body).collect();
+        let to = stand_apart(c, town, ground, ways, &bodies);
+        who.iter()
+            .filter_map(|m| {
+                let at = (ground, *to.get(&m.body)?);
+                Some((m.body, StepClear::back(activity, m, at, middle, now)))
+            })
+            .collect()
+    }
+
     /// #9201: the places of the Souls stepping clear ([`StepClear`]), added to the build's place walks, each under
     /// its join. One whose Soul's body does anything else is dropped.
     fn step_clear_places(
@@ -1368,7 +1502,9 @@ impl Engine {
                 || self.activities.holder(id).is_some()
                 || b.asking(id)
                 || b.moving(id).is_some_and(|m| m != s.join)
-                || queued.iter().any(|q| q.body == id && q.id != s.leave)
+                || queued
+                    .iter()
+                    .any(|q| q.body == id && !s.goes_on_through(q))
             {
                 return false;
             }
@@ -1462,6 +1598,7 @@ impl Engine {
         self.room_checks.retain(|a, _| active(a));
         self.joined_clearances.retain(|a, _| active(a));
         self.stations_off.retain(|a, _| active(a));
+        self.unfinished.retain(active);
         self.routes_kept();
         if candidates.is_empty() {
             return;
@@ -1544,6 +1681,9 @@ impl Engine {
                 member_parent(&tree, child) == Some(activity)
                     && (goal_of(&tree, child).is_some() || self.carries.contains_key(&child))
             });
+            if child.is_some() {
+                self.unfinished.insert(activity);
+            }
             // #8500: a part that waits on its way for a body in its arc is still its crew's work, and the build's wait
             // while it lasts, naming the body.
             let arc = child.and_then(|a| self.raise_waits_for(&tree, a));
@@ -1722,6 +1862,18 @@ impl Engine {
                     continue;
                 }
             };
+            // No place left to fill and nobody in a crew of it any more: the build is finished, and its members stand
+            // back from it.
+            let crewed = |&a: &Id| member_parent(&tree, a) == Some(activity);
+            if job.is_none()
+                && places.is_empty()
+                && self.unfinished.contains(&activity)
+                && !self.activities.ids().iter().any(crewed)
+            {
+                self.unfinished.remove(&activity);
+                let steps = self.stand_back(&tree, b, (activity, plan), &free, now);
+                self.step_clears.extend(steps);
+            }
             // A member at its station is still working for this scope, even without a pending walk.
             assigned.extend(free.iter().take(places.len()).map(|m| m.body));
             if let Some(BuildWait::Off {
@@ -2797,21 +2949,28 @@ impl Engine {
             return;
         }
         // #9201: a step clear ends with its walk, on its point or off it; it is no place of the build's work.
+        let mut stepped = BTreeSet::new();
         for key in taken.placed.iter().chain(&taken.off) {
             if self
                 .step_clears
                 .get(&key.1)
                 .is_some_and(|s| s.build == key.0)
             {
-                self.step_clears.remove(&key.1);
+                let step = self.step_clears.remove(&key.1);
+                let at = b.runner.controller.body(key.1).map(|m| m.pose.position);
+                let rest = (step.zip(at).filter(|_| taken.off.contains(key)))
+                    .and_then(|(step, at)| step.short_of_it(at));
+                self.step_clears.extend(rest.map(|step| (key.1, step)));
+                stepped.insert(*key);
             }
         }
         let stepping = |key: &(Id, Id)| {
-            places.iter().any(|p| (p.0, p.1) == *key)
-                && !self
-                    .activities
-                    .members(key.0)
-                    .is_some_and(|ms| ms.iter().any(|m| m.body == key.1))
+            stepped.contains(key)
+                || places.iter().any(|p| (p.0, p.1) == *key)
+                    && !self
+                        .activities
+                        .members(key.0)
+                        .is_some_and(|ms| ms.iter().any(|m| m.body == key.1))
         };
         taken.placed.retain(|key| !stepping(key));
         taken.off.retain(|key| !stepping(key));
@@ -3191,6 +3350,12 @@ impl Engine {
         avoid: &BTreeSet<(u64, Id)>,
     ) -> R<Work> {
         let missing = || refusal("member.crew-missing", "waiting for the required members");
+        // With every place filled the build is finished: it waits for nobody, whoever has left it.
+        let asm = self.asm.as_ref();
+        let ready = asm.map(|asm| asm.structure().waits(tree, plan));
+        if matches!(&ready, Some(Some(left)) if left.is_empty()) {
+            return Ok((None, vec![]));
+        }
         let roles = &self
             .kinds
             .iter()
@@ -3218,13 +3383,9 @@ impl Engine {
                 "members and plan need the same ground",
             ));
         }
-        let asm = self
-            .asm
-            .as_ref()
-            .ok_or_else(|| refusal("seating-off", "no part rule"))?;
-        let ready = asm
-            .structure()
-            .waits(tree, plan)
+        let asm = asm.ok_or_else(|| refusal("seating-off", "no part rule"))?;
+        let ready = ready
+            .flatten()
             .ok_or_else(|| refusal("member.plan-unread", show(plan)))?;
         let claims: BTreeSet<_> = self
             .activities
@@ -6848,5 +7009,98 @@ impl Engine {
             .map(|(id, s)| (id, Vec3::new(s.at[0], 0, s.at[1])))
             .collect();
         Ok(crate::assembly::About::new(tree, part, things, bodies, now))
+    }
+}
+
+#[cfg(test)]
+mod stand_back_tests {
+    use super::*;
+    use replica::pose::Frame;
+    use replica::kinds::sizes::Build;
+
+    fn id(n: u64) -> Id {
+        Id::new(replica::ids::Scope([9; 16]), n).unwrap()
+    }
+
+    fn at(x: i64, z: i64) -> Vec3 {
+        Vec3::new(x * 1000, 0, 30_000_000 + z * 1000)
+    }
+
+    /// Bodies 1, 2, … at `feet` (mm) on open ground, and that ground.
+    fn standing(feet: &[(i64, i64)]) -> (Controller, sim::walk::town::Town, Id) {
+        let (town, ground) = crate::testbodies::town().unwrap();
+        let mut c = Controller::new();
+        for (n, &(x, z)) in (1..).zip(feet) {
+            let frame = Frame {
+                node: ground,
+                slot: None,
+            };
+            let on = &town.surfaces[&ground];
+            let body = on
+                .place_built(id(n), frame, at(x, z), Quat::IDENTITY, Build::STANDARD)
+                .unwrap();
+            let family = replica::bodies::Family {
+                name: Name::new("souls:humanoid").unwrap(),
+                resources: vec![],
+            };
+            c.add_built(family, body, Build::STANDARD).unwrap();
+        }
+        (c, town, ground)
+    }
+
+    /// #6499: two who stand almost in each other beside what they built step clear of it and of each other and of the
+    /// two who stand clear already, who stay where they are.
+    #[test]
+    fn i6499_those_who_built_it_stand_clear_of_it_and_of_each_other() {
+        let feet = [(1264, 607), (1105, 5), (1022, 2860), (1022, -2860)];
+        let (c, town, ground) = standing(&feet);
+        let ways: Vec<Way> = [-607, 0, 607]
+            .map(|z| ([at(-914, z), at(914, z)], STEP_CLEAR_WORK))
+            .to_vec();
+        let who = [1, 2, 3, 4].map(id);
+        let to = stand_apart(&c, &town, ground, ways.clone(), &who);
+        let places: Vec<Vec3> = who.iter().map(|b| to[b]).collect();
+        for (i, p) in places.iter().enumerate() {
+            assert!(
+                ways.iter().all(|(w, by)| off_way(*p, *w) >= *by),
+                "{places:?}"
+            );
+            for q in &places[..i] {
+                assert!(apart(*p, *q) >= STAND_APART, "{places:?}");
+            }
+        }
+        assert_eq!(places[2..], [at(1022, 2860), at(1022, -2860)]);
+        assert!(places[0] != at(1264, 607) && places[1] != at(1105, 5));
+    }
+
+    /// #6499: one who has nowhere to stand clear stays where it is and turns to what was built; one whose walk ends off
+    /// its point turns there, once.
+    #[test]
+    fn i6499_one_with_nowhere_to_stand_back_to_only_turns_to_what_was_built() {
+        let (c, town, ground) = standing(&[(1105, 5)]);
+        let ways = vec![([at(0, 0), at(0, 0)], 20_000_000)];
+        let to = stand_apart(&c, &town, ground, ways, &[id(1)]);
+        assert_eq!(to[&id(1)], at(1105, 5));
+        let m = Member {
+            role: Name::new(replica::activity::ANY).unwrap(),
+            body: id(1),
+            soul: id(2),
+            link: id(3),
+            intent: id(4),
+        };
+        let toward = |p| sim::controller::facing_toward(p, at(0, 0)).unwrap();
+        let step = StepClear::back(id(5), &m, (ground, at(1105, 5)), at(0, 0), 0);
+        assert_eq!(step.to, (at(1105, 5), toward(at(1105, 5))));
+        assert!(step.short_of_it(at(1105, 5)).is_none());
+        let step = StepClear::back(id(5), &m, (ground, at(3000, 0)), at(0, 0), 0);
+        let rest = step.short_of_it(at(1500, 900)).unwrap();
+        assert_eq!(rest.to, (at(1500, 900), toward(at(1500, 900))));
+        assert!(rest.short_of_it(at(1500, 900)).is_none());
+        let left = StepClear::new(id(5), (id(2), id(4), id(6)), ground, step_to(), 0);
+        assert!(left.short_of_it(at(1500, 900)).is_none());
+    }
+
+    fn step_to() -> (Vec3, Quat) {
+        (at(3000, 0), Quat::IDENTITY)
     }
 }

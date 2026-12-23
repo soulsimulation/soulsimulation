@@ -799,6 +799,66 @@ pub(super) fn passed_over(w: &Seeded, name: &str) -> Option<String> {
         .rfind(|words| words.contains("is passed over"))
 }
 
+/// Whether log parts `parts` have build `parent` say it waits for something.
+fn waits_said(parts: &[replica::effects::Part], parent: Id) -> bool {
+    let events = parts.iter().flat_map(|p| &p.effects);
+    events.flat_map(|e| e.events.iter().flatten()).any(|v| {
+        v.name.as_str() == "souls:member-waiting"
+            && v.fields[&1] == parent.to_value()
+            && v.fields[&2] != Value::Bytes(Vec::new())
+    })
+}
+
+/// #6499: a build whose last place is filled is finished: it waits for nobody, also when a member has left it and after
+/// a restart. Its members stand back from it, one who leaves meanwhile too; one who is given something else to do does
+/// that and is not fetched back. A restart sends nobody anywhere.
+#[test]
+fn i6499_a_finished_build_waits_for_nobody_and_its_members_stand_back_once() {
+    let (mut y, site, stock, _) = prepared("i6499-end", "s2", 7_500, 2_707, 4, None, false);
+    let parent = join(&mut y, site, &[0, 1, 2, 3], 4);
+    let from = world_tick(&y.w);
+    while in_slot(served_copy(&y.w).0.tree(), site, y.slots["s2"]) != Some(stock) {
+        assert!(world_since(&y.w, from) < Duration::from_secs(90));
+        pass(&y.w, Duration::from_millis(250));
+    }
+    let seated = logged(&y.w).len();
+    let four = [0, 1, 2, 3].map(|i| body_of(&y.w, y.hands[i].soul));
+    let last = || [0, 1].map(|i| body_at(&y.w, four[i]));
+    let stood = last();
+    y.leave(1, parent);
+    y.walk(&[(2, (5_000, 5_000))], "Soul 3 to a place of its own");
+    pass(&y.w, Duration::from_secs(10));
+    super::super::member_bay::stood_back(&y.w, site, &[four[0], four[1], four[3]]);
+    let far = |a, b| super::super::member_unloaded::flat(a, b);
+    let now = last();
+    assert!(
+        stood.iter().zip(now).all(|(a, b)| far(*a, b) > 500_000),
+        "{stood:?} {now:?}"
+    );
+    let own = body_at(&y.w, four[2]);
+    assert!(far(own, y.at(5_000, 5_000)) <= skills::route::AT_SPOT);
+    let waits = |w: &Seeded| {
+        let (copy, _) = served_copy(w);
+        let t = copy.tree();
+        let n = t.node(t.handle(parent).unwrap()).unwrap();
+        assert_eq!(Node::from_fields(n.fields()).unwrap().members.len(), 3);
+        let wait = n.fields().get(&sim::activity::F_MEMBER_WAIT);
+        wait.is_some_and(|v| !matches!(v, Value::Map(m) if m.is_empty()))
+    };
+    assert!(!waits(&y.w) && !waits_said(&logged(&y.w)[seated..], parent));
+    let (tick, before) = (world_tick(&y.w), four.map(|b| body_at(&y.w, b)));
+    y._s.child.kill().unwrap();
+    y._s.child.wait().unwrap();
+    let stopped = logged(&y.w).len();
+    y._s = restart_on_time(&y.w, tick);
+    y._s.line("listening ", 120);
+    std::thread::sleep(Duration::from_secs(5));
+    y._s.child.kill().unwrap();
+    y._s.child.wait().unwrap();
+    assert!(!waits(&y.w) && !waits_said(&logged(&y.w)[stopped..], parent));
+    assert_eq!(before, four.map(|b| body_at(&y.w, b)), "nobody is sent on");
+}
+
 /// #9201: a body that is not of the crew stands beside where the crew's walk ends, so that the leader comes no nearer.
 /// The crew says so after 10 s with its sheet held; after 30 s the world sets the sheet down once and passes its place
 /// over until the body named has moved, which nobody makes it do. (That the sheet is seated afterwards is not asserted.)
