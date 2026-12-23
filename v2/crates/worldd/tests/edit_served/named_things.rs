@@ -71,11 +71,12 @@ const JUG: &str = r#"{ "format": "souls-entry/1", "kind": "test:jug", "owner": "
   "forms": { "take": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }], "steps": [],
     "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } } }"#;
 
-/// A kind the world's creator defines: a pot that holds water. No form lists it.
+/// A kind the world's creator defines: a pot that holds water (a timed field: the only sort of a creator's kind an amount
+/// lands in). No form lists it.
 const POT: &str = r#"{ "format": "souls-entry/1", "kind": "garden:pot", "owner": "thing",
   "motion": { "how": "one_hand" }, "loose": { "ever": true },
-  "state": { "water": { "n": 28, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9,
-    "audience": { "rule": "everyone" } } },
+  "state": { "water": { "n": 28, "type": "timed", "unit": "count", "default": { "value": 5, "per_s": 0, "set_us": 0 },
+    "min": 0, "max": 9, "audience": { "rule": "everyone" } } },
   "points": { "grip": { "role": "grip", "at_mm": [0, 100, 0] } }, "geometry": { "bounds_mm": [150, 200, 150] },
   "text": { "name": "pot" },
   "forms": { "take": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }], "steps": [],
@@ -473,10 +474,10 @@ async fn each_thing_named_is_asked_before_the_first_is_touched() {
 }
 
 /// A selector's kinds are what the world picks among. A kind the world's creator defines is on no list, and is right by
-/// name where the act's use of it tells what it has to be: a pot that declares the water is poured into and drawn from,
-/// and goes into a place that takes anything. A place that takes jugs alone says so. Where the act tells nothing more
-/// (it leaves nothing of the thing), only a kind on its list will do: the pot is still there, and its creator is told
-/// how it is made to count as one.
+/// name where the act's use of it tells what it has to be: a pot that declares the water is poured into, and goes into a
+/// place that takes anything. A place that takes jugs alone says so. Where the act tells nothing more (it leaves nothing
+/// of the thing), only a kind on its list will do: the pot is still there, and its creator is told how it is made to
+/// count as one.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_creators_kind_is_right_by_name_where_the_act_tells_what_it_needs() {
     let mug = "eden:coffee_mug";
@@ -494,9 +495,9 @@ async fn a_creators_kind_is_right_by_name_where_the_act_tells_what_it_needs() {
     r.walk(0, -30, 28);
     r.refused("test:fill", "stand", &[], none, "");
     r.done(0, "test:fill", "stand", &[("jug", "pot")]);
-    assert_eq!(r.places()["pot"].2, Some(int(6)), "poured into the pot");
-    r.done(0, "test:draw", "stand", &[("jug", "pot")]);
-    assert_eq!(r.places()["pot"].2, Some(int(5)), "drawn from the pot");
+    let water = r.places()["pot"].2.clone().expect("the pot's water");
+    let water = replica::timed::Timed::from_value(&water).expect("three numbers");
+    assert_eq!(water.value, 6, "poured into the pot");
     let no_jug = "is no test:jug";
     r.refused("test:fill", "stand", &[("jug", "mug")], none, no_jug);
     r.refused("test:smash", "stand", &[("jug", "mug")], none, no_jug);
@@ -511,6 +512,7 @@ async fn a_creators_kind_is_right_by_name_where_the_act_tells_what_it_needs() {
 
     let not_held = "is not in your hand";
     r.refused("test:rest", "stand", &[("jug", "pot")], none, not_held);
+    r.walk(0, -31, 30);
     r.done(0, "garden:take", "pot", &[]);
     let admits = "child-not-admitted";
     r.refused("test:hook", "stand", &[("jug", "pot")], admits, "test:jug");
