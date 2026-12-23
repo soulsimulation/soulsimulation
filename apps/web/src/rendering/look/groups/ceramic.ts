@@ -24,13 +24,13 @@ export const ceramic = {
   /** Thick glaze: how strongly it colours, and what is left of white light after one thickness of it. */
   pool: 0.6,
   deep: '#86a88a',
-  /** Where a shape stands out the glaze is thin and breaks to the clay: how much, the clay's colour, and the stain it
+  /** Where a shape stands out the glaze is thin and the clay under it rusts: how much, the clay's colour, and the stain it
    *  leaves in thin glaze and in the crackle. */
   edge: 1,
-  clay: '#5a3322',
+  clay: '#7a4226',
   stain: '#8a5a36',
-  /** Hairlines in the glaze, in patches. */
-  crackle: 0.55,
+  /** Hairlines in the glaze: a wide net where it is thin, a fine one where it is thick. */
+  crackle: 0.6,
   /** Iron specks, and their colour. */
   speckle: 0.7,
   iron: '#3a2417',
@@ -39,8 +39,9 @@ export const ceramic = {
   /** Dust on what faces up, and its colour. */
   dust: 0.45,
   dustColour: '#b07a50',
-  /** Rust that water drew down steep sides, in long threads. */
-  threads: 0.35,
+  /** Rust on rims that water draws down from there: how much, and after how many metres a third of it is left. */
+  threads: 0.8,
+  drawn: 0.5,
   /** Casting joints across a limb: metres between them, about, and their width. Only where the asset says how far along a
    *  limb a vertex lies (a glTF `_SPAN`, metres, below 0 where limbs meet, and `_ALONG`, the direction and how sure). */
   joints: 7,
@@ -48,8 +49,9 @@ export const ceramic = {
   /** Metres from the eye where the colour begins to return to the asset's own, and where it is: from there on only its
    *  skin is this one's. */
   ownColour: [16, 40] as readonly [number, number],
-  /** Metres one pixel covers at which the finest marks are half gone; the broad ones fade by themselves. */
-  fine: 0.012,
+  /** Metres one pixel covers at which the finest marks begin to go; cracks are gone at 1.5 times this (6 m away), specks and
+   *  pinholes at 2.5 times. The broad waves fade by themselves. */
+  fine: 0.003,
   /** Metres over which a shape's bend is averaged: for its rims, where glaze breaks, and for its hollows, where it pools. */
   rims: 0.25,
   hollows: 1.6,
@@ -98,10 +100,10 @@ registerLookPatch({
   patch: (shader) => patchSources(shader),
 });
 
-/** What the shader reads as `_curvature`, for rims and for hollows: 0 flat, above 0 standing out, 0.5 at HALF (1/m; 4 is
- *  a rod of 12 cm radius). An asset may bring its own (a glTF `_CURVATURE`, two numbers a vertex); one that has none
- *  reads 0 until it is worked out here. */
-const NAME = '_curvature', HALF = [4, 0.6];
+/** What the shader reads as `_curvature`, for rims and for hollows: 0 flat, above 0 standing out, 0.5 at HALF (1/m; 2 is
+ *  a rod of 25 cm radius); the third number is the rust water brought. An asset may bring its own (a glTF `_CURVATURE`,
+ *  three numbers a vertex); one that has none reads 0 until it is worked out here. */
+const NAME = '_curvature', HALF = [2, 0.6];
 export const squash = (bend: number, of: 0 | 1) => bend / (Math.abs(bend) + HALF[of]);
 const FILL_MS = 2;
 let maps: CeramicMaps | null = null, px = 0, filling: { work: Curvature; geometry: THREE.BufferGeometry } | null = null;
@@ -120,17 +122,17 @@ function next({ renderer, scene, record }: LookFrameContext): THREE.Mesh | null 
   }
   return null;
 }
-function begin(mesh: THREE.Mesh, reaches: readonly number[]) {
+function begin(mesh: THREE.Mesh, reaches: readonly number[], drawn: number) {
   const { geometry } = mesh, { index, attributes: { position } } = geometry, at = mesh.matrixWorld.clone();
   if ((mesh as THREE.InstancedMesh).isInstancedMesh) { const one = new THREE.Matrix4(); (mesh as THREE.InstancedMesh).getMatrixAt(0, one); at.multiply(one); }
   const work = new Curvature({ vertices: position.count, triangles: Math.floor((index ?? position).count / 3), corner: (i) => index ? index.getX(i) : i,
-    at: (i, out) => { point.fromBufferAttribute(position, i).applyMatrix4(at); out[0] = point.x; out[1] = point.y; out[2] = point.z; } }, reaches);
+    at: (i, out) => { point.fromBufferAttribute(position, i).applyMatrix4(at); out[0] = point.x; out[1] = point.y; out[2] = point.z; } }, reaches, { source: (bend) => Math.min(1, Math.max(0, squash(bend, 0) - 0.14) * 4), metres: drawn });
   filling = { work, geometry };
 }
 function finish({ work, geometry }: NonNullable<typeof filling>) {
-  const values = new Int8Array(work.values.length);
-  for (let i = 0; i < values.length; i++) values[i] = Math.round(127 * squash(work.values[i], (i % 2) as 0 | 1));
-  geometry.setAttribute(NAME, new THREE.BufferAttribute(values, 2, true)); ours.add(new WeakRef(geometry));
+  const n = work.values.length / 3, values = new Int8Array(4 * n); // four bytes: a vertex on the card is a whole number of words
+  for (let i = 0; i < n; i++) { const [rim, hollow, rust] = work.values.subarray(3 * i, 3 * i + 3); values.set([127 * squash(rim, 0), 127 * squash(hollow, 1), 127 * rust].map(Math.round), 4 * i); }
+  geometry.setAttribute(NAME, new THREE.BufferAttribute(values, 4, true)); ours.add(new WeakRef(geometry));
 }
 function forgetShapes() {
   for (const ref of ours) ref.deref()?.deleteAttribute(NAME);
@@ -145,7 +147,7 @@ registerLookFrame({
     if (!wanted(record, tier)) return;
     if (changed) {
       if (!maps || px !== c.px) { maps?.dispose(); maps = drawCeramicMaps(renderer, px = c.px); uniforms.uCeramicFine.value = maps.fine; uniforms.uCeramicBroad.value = maps.broad; }
-      if (reach !== `${c.rims} ${c.hollows}`) { reach = `${c.rims} ${c.hollows}`; forgetShapes(); }
+      if (reach !== `${c.rims} ${c.hollows} ${c.drawn}`) { reach = `${c.rims} ${c.hollows} ${c.drawn}`; forgetShapes(); }
       uniforms.uCeramicCoat.value.set(c.coat, c.coatRough, c.relief, c.bodyRough);
       uniforms.uCeramicWear.value.set(c.pool, c.edge, c.crackle, c.speckle);
       uniforms.uCeramicMore.value.set(c.pits, c.dust, c.fine, c.threads); uniforms.uCeramicFar.value.set(...c.ownColour, c.joints, c.jointWide);
@@ -154,7 +156,7 @@ registerLookFrame({
     }
     const until = performance.now() + (shot ? Infinity : FILL_MS);
     do {
-      if (!filling) { const mesh = next(ctx); if (!mesh) return; begin(mesh, [c.rims, c.hollows]); }
+      if (!filling) { const mesh = next(ctx); if (!mesh) return; begin(mesh, [c.rims, c.hollows], c.drawn); }
       if (filling!.work.step(until - performance.now())) { finish(filling!); filling = null; }
     } while (performance.now() < until);
   },

@@ -21,6 +21,11 @@ void test('flat is 0, a box stands out at its edges', () => {
   const box = new THREE.BoxGeometry(4, 4, 4, 16, 16, 16), v = bend(box, 0.25), { position } = box.attributes;
   for (let i = 0; i < position.count; i++) { const on = [position.getX(i), position.getY(i), position.getZ(i)].filter((c) => Math.abs(c) > 1.99).length, middle = [position.getX(i), position.getY(i), position.getZ(i)].every((c) => Math.abs(c) > 1.99 || Math.abs(c) < 1); if (on >= 2) assert.ok(v[i] > 0.5, `${v[i]}`); else if (middle) assert.ok(Math.abs(v[i]) < 0.05); }
 });
+void test('water carries rust down from a rim, less with every metre, and never up', () => {
+  const box = new THREE.BoxGeometry(6, 4, 6, 30, 20, 30), { position } = box.attributes, c = new Curvature({ vertices: position.count, triangles: box.index!.count / 3, corner: (i) => box.index!.getX(i), at: (i, out) => { out[0] = position.getX(i); out[1] = position.getY(i); out[2] = position.getZ(i); } }, [0.2], { source: (bend) => bend > 0.5 ? 1 : 0, metres: 0.5 }); while (!c.step(1));
+  const at = (y: number) => { for (let i = 0; i < position.count; i++) if (Math.hypot(position.getX(i), position.getY(i) - y, position.getZ(i) - 3) < 1e-6) return c.values[2 * i + 1]; throw Error('no vertex'); };
+  assert.equal(at(2), 1); assert.ok(at(1.4) < at(1.8) && at(1.4) > 0.1); assert.ok(at(-1) < 0.05); assert.ok(at(-1.4) < 0.05, 'a rim below sends nothing up');
+});
 
 const VALUES: LookValues = { ceramic: { of: ['pot'] } };
 const run = (tier: 'full' | 'phone', worlds: LookValues) => {
@@ -40,7 +45,7 @@ void test('only what the record names is glazed, on full only, and the shape lea
   assert.equal(targets.length, 2); assert.ok(shader.fragmentShader.includes('uCeramicFine') && shader.vertexShader.includes('_curvature'));
   assert.ok(shader.uniforms.uCeramicFine.value && shader.uniforms.uCeramicBroad.value);
   assert.ok(!text(stone.material).fragmentShader.includes('uCeramic')); assert.ok(!stone.geometry.attributes._curvature);
-  const a = pot.geometry.attributes._curvature; assert.equal(a.count, pot.geometry.attributes.position.count); assert.ok(Math.abs(a.getX(40) - 1 / 5) < 0.03 && Math.abs(a.getY(40) - 1 / 1.6) < 0.05, `${a.getX(40)} ${a.getY(40)}`);
+  const a = pot.geometry.attributes._curvature; assert.equal(a.count, pot.geometry.attributes.position.count); assert.ok(Math.abs(a.getX(40) - 1 / 3) < 0.03 && Math.abs(a.getY(40) - 1 / 1.6) < 0.05, `${a.getX(40)} ${a.getY(40)}`);
   look.set(false); assert.ok(!pot.geometry.attributes._curvature); assert.ok(!text(pot.material).fragmentShader.includes('uCeramic')); look.dispose();
 });
 void test('seals and bars take the record\'s stuff and give the asset\'s back; ceramic is never taken for one', () => {

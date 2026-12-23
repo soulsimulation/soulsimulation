@@ -20,43 +20,62 @@ float noise( vec2 p, float n, float s ) { vec2 i = floor( p ), f = p - i, u = f 
 	return mix( mix( dot( way( i, n, s ), f ), dot( way( i + vec2( 1, 0 ), n, s ), f - vec2( 1, 0 ) ), u.x ), mix( dot( way( i + vec2( 0, 1 ), n, s ), f - vec2( 0, 1 ) ), dot( way( i + 1.0, n, s ), f - 1.0 ), u.x ), u.y ); }
 float fbm( vec2 at, float n, float s ) { float v = 0.0, a = 0.6; for ( int i = 0; i < 4; i ++ ) { v += a * noise( at * n, n, s ); n *= 2.0; a *= 0.5; s += 3.7; } return v; }
 // a melt levels its small waves first: hardly anything finer than twice n, or its shine looks like foil
-float melt( vec2 at, float n, float s ) { return 0.6 * noise( at * n, n, s ) + 0.09 * noise( at * n * 2.0, n * 2.0, s + 3.7 ); }
-// x: distance to the border between cells (in cells), y: a number of the cell's own, z: distance to the cell's point
-vec3 cells( vec2 p, float n, float s ) { vec2 i = floor( p ), f = p - i, mg, mr; float md = 9.0;
-	for ( int y = -1; y <= 1; y ++ ) for ( int x = -1; x <= 1; x ++ ) { vec2 g = vec2( x, y ), r = g + hash2( i + g, n, s ) - f; float d = dot( r, r ); if ( d < md ) { md = d; mr = r; mg = g; } }
-	float edge = 9.0; for ( int y = -2; y <= 2; y ++ ) for ( int x = -2; x <= 2; x ++ ) { vec2 g = mg + vec2( x, y ), r = g + hash2( i + g, n, s ) - f; if ( dot( mr - r, mr - r ) > 1e-5 ) edge = min( edge, dot( 0.5 * ( mr + r ), normalize( r - mr ) ) ); }
-	return vec3( edge, hash2( i + mg, n, s + 5.0 ).x, sqrt( md ) ); }`;
+float melt( vec2 at, float n, float s ) { return 0.6 * noise( at * n, n, s ) + 0.09 * noise( at * n * 2.0, n * 2.0, s + 3.7 ); }`;
 
 /** Lengths in metres, heights in metres. */
 const FINE = /* glsl */`
-// hairlines: a wide net, and a narrower one inside some of its cells, so a small line ends on a large one
-vec2 crackle( vec2 at ) { vec2 bent = at + 0.014 * vec2( fbm( at, 9.0, 1.0 ), fbm( at, 9.0, 2.0 ) ) + 0.0016 * vec2( noise( at * 90.0, 90.0, 3.0 ), noise( at * 90.0, 90.0, 4.0 ) );
-	vec3 a = cells( bent * 46.0, 46.0, 6.0 ), b = cells( bent * 117.0, 117.0, 7.0 );
-	float broken = smoothstep( -0.28, 0.12, fbm( at, 7.0, 8.0 ) ), wide = 0.0007 / TILE;
-	float one = 1.0 - smoothstep( wide * 0.4, wide * 1.5 + 0.75 / uPx, a.x / 46.0 ), two = 1.0 - smoothstep( wide * 0.2, wide + 0.75 / uPx, b.x / 117.0 );
-	return vec2( max( one * mix( 0.45, 1.0, broken ), two * 0.7 * broken * step( 0.45, a.y ) ), a.y ); }
-// one round thing in some cells: its share of the radius, 1 outside
-float dots( vec2 at, float n, float s, float share, float least, float most ) { vec2 p = at * n, i = floor( p ); float d = 1.0;
+/* Crackle as it grows: a piece of glaze tears across, each half tears again, and a new crack stops at right angles on the
+ * older ones. So a pixel follows its own piece down, and its line is the nearest tear of all it was cut by. The result is
+ * how early that tear came, 1 (the long first ones) down to 0.2 (the fine net), 0 off the lines: the shader takes as
+ * many generations as the glaze is thick. */
+const float ROOTS = 5.0;
+float crackle( vec2 at ) {
+	vec2 bent = at + 0.050 * vec2( fbm( at, 3.0, 1.0 ), fbm( at, 3.0, 2.0 ) ) + 0.0035 * vec2( noise( at * 31.0, 31.0, 3.0 ), noise( at * 31.0, 31.0, 4.0 ) );
+	// the first pieces are squares of a lattice turned against the tile (2, 1), so no line runs along a tile's border
+	vec2 q = vec2( 2.0 * bent.x - bent.y, bent.x + 2.0 * bent.y ), root = floor( q ), lo = vec2( 0.0 ), hi = vec2( 1.0 ), f = q - root;
+	vec2 home = floor( fract( vec2( 2.0 * root.x + root.y, 2.0 * root.y - root.x ) / ROOTS + 0.02 ) * ROOTS + 0.5 );
+	float id = home.x * ROOTS + home.y, metre = TILE / sqrt( ROOTS ), found = 0.0, wide = 0.0005, soft = 0.8 * TILE / uPx;
+	vec2 rim = min( f, 1.0 - f ); found = 1.0 - smoothstep( wide, wide + soft, min( rim.x, rim.y ) * metre );
+	for ( int i = 0; i < 11; i ++ ) {
+		vec2 size = hi - lo, r = hash2( vec2( id, float( i ) ), 65536.0, 61.0 );
+		if ( i > 4 && r.y > 0.90 ) break;                                                               // a piece that held
+		bool across = size.x * mix( 0.8, 1.25, r.y ) > size.y; float cut = mix( 0.30, 0.70, r.x );
+		// each tear leans and bows a little of its own
+		float along = across ? ( f.y - lo.y ) / size.y : ( f.x - lo.x ) / size.x, lean = ( ( r.y - 0.5 ) * ( along - 0.5 ) * 0.5 + ( r.x - 0.5 ) * ( along * along - along ) * 0.9 );
+		float at0 = across ? lo.x + size.x * ( cut + lean * min( 1.0, size.y / size.x ) ) : lo.y + size.y * ( cut + lean * min( 1.0, size.x / size.y ) ), off = ( across ? f.x : f.y ) - at0;
+		float age = i < 3 ? 1.0 : i < 6 ? 0.62 : 0.36;
+		found = max( found, age * ( 1.0 - smoothstep( wide * age, wide * age + soft, abs( off ) * metre ) ) );
+		// the piece's box: a leaning tear is no box, so take the straight one that holds it all; what lies past the tear is never asked
+		if ( across ) { if ( off > 0.0 ) lo.x = at0; else hi.x = at0; } else { if ( off > 0.0 ) lo.y = at0; else hi.y = at0; }
+		id = mod( id * 2.0 + ( off > 0.0 ? 1.0 : 0.0 ) + 7.0, 65521.0 );
+	}
+	return found; }
+// one round thing in some cells, in loose clusters. x: its share of the radius, 1 outside; y: a number of its own
+vec2 dots( vec2 at, float n, float s, float share, float least, float most ) { vec2 p = at * n, i = floor( p ), d = vec2( 1.5, 0.0 );
 	for ( int y = -1; y <= 1; y ++ ) for ( int x = -1; x <= 1; x ++ ) { vec2 c = i + vec2( x, y ), h = hash2( c, n, s ), k = hash2( c, n, s + 9.0 );
-		if ( k.x > share ) continue; float r = mix( least, most, k.y * k.y * k.y ) * n / TILE; vec2 o = p - c - h; o += 0.22 * r * vec2( noise( p * 5.0, n * 5.0, s ), noise( p * 5.0, n * 5.0, s + 2.0 ) ) * 3.0; d = min( d, length( o ) / r ); }
+		if ( k.x > share * smoothstep( 0.02, 0.34, fbm( ( c + 0.5 ) / n, 5.0, s + 3.0 ) ) ) continue;
+		float r = mix( least, most, k.y * k.y * k.y ) * n / TILE; vec2 o = p - c - h; o += 0.22 * r * vec2( noise( p * 5.0, n * 5.0, s ), noise( p * 5.0, n * 5.0, s + 2.0 ) ) * 3.0;
+		float l = length( o ) / r; if ( l < d.x ) d = vec2( l, fract( k.x * 91.7 / share ) ); }
 	return d; }
-float pits( vec2 at ) { return min( dots( at, 34.0, 11.0, 0.22, 0.0016, 0.0062 ), dots( at, 90.0, 12.0, 0.10, 0.0010, 0.0022 ) ); }
+float pits( vec2 at ) { return min( dots( at, 34.0, 11.0, 0.30, 0.0014, 0.0050 ).x, dots( at, 90.0, 12.0, 0.16, 0.0010, 0.0020 ).x ); }
 float height( vec2 at ) { float p = pits( at );
 	float h = 0.00012 * melt( at, 76.0, 21.0 ) + 0.00055 * melt( at, 17.0, 22.0 );                        // orange peel, and a slower swim
-	h -= 0.0016 * ( 1.0 - smoothstep( 0.2, 1.0, p ) ) - 0.00022 * smoothstep( 1.0, 0.8, abs( p - 1.25 ) * 3.0 ) * step( p, 1.7 );        // a pinhole and its lip
+	h -= 0.0009 * ( 1.0 - smoothstep( 0.2, 1.0, p ) ) - 0.00022 * smoothstep( 1.0, 0.8, abs( p - 1.25 ) * 3.0 ) * step( p, 1.7 );        // a pinhole and its lip
 	return h; }
 void main() { float e = 0.7 / uPx, h = height( vAt ); vec2 slope = vec2( height( vAt + vec2( e, 0 ) ) - h, height( vAt + vec2( 0, e ) ) - h ) / ( e * TILE );
-	float iron = max( ( 1.0 - smoothstep( 0.45, 1.25, dots( vAt, 26.0, 31.0, 0.42, 0.0022, 0.0105 ) ) ), 0.75 * ( 1.0 - smoothstep( 0.4, 1.2, dots( vAt, 74.0, 32.0, 0.30, 0.0011, 0.0036 ) ) ) );
+	// most specks lie deep and only shade the glaze, one in twelve or so came up to its surface and is dark
+	vec2 big = dots( vAt, 26.0, 31.0, 0.55, 0.0020, 0.0085 ), small = dots( vAt, 74.0, 32.0, 0.40, 0.0012, 0.0034 );
+	float iron = max( ( 1.0 - smoothstep( 0.2, 1.3, big.x ) ) * mix( 0.18, 1.0, pow( big.y, 9.0 ) ), ( 1.0 - smoothstep( 0.2, 1.3, small.x ) ) * mix( 0.12, 0.7, pow( small.y, 9.0 ) ) );
 	float pit = 1.0 - smoothstep( 0.55, 1.0, pits( vAt ) );
-	gl_FragColor = vec4( slope / SLOPE * 0.5 + 0.5, crackle( vAt ).x, 0.5 + 0.5 * iron * ( 1.0 - pit ) - 0.5 * pit ); }`;
+	gl_FragColor = vec4( slope / SLOPE * 0.5 + 0.5, crackle( vAt ), 0.5 + 0.5 * iron * ( 1.0 - pit ) - 0.5 * pit ); }`;
 
 const BROAD = /* glsl */`
 float height( vec2 at ) { vec2 bent = at + 0.02 * vec2( fbm( at, 4.0, 41.0 ), fbm( at, 4.0, 42.0 ) );
-	return 0.024 * melt( at, 5.0, 43.0 ) + 0.0060 * melt( bent, 19.0, 44.0 ) + 0.0010 * melt( bent, 71.0, 45.0 ); }
+	return 0.030 * melt( at, 5.0, 43.0 ) + 0.0170 * melt( bent, 11.0, 46.0 ) + 0.0075 * melt( bent, 23.0, 44.0 ) + 0.0008 * melt( bent, 71.0, 45.0 ); }
 void main() { float e = 1.0 / uPx, h = height( vAt ); vec2 slope = vec2( height( vAt + vec2( e, 0 ) ) - h, height( vAt + vec2( 0, e ) ) - h ) / ( e * TILE );
 	vec2 bent = vAt + 0.012 * vec2( fbm( vAt, 6.0, 51.0 ), fbm( vAt, 6.0, 52.0 ) );
-	float run = noise( bent * vec2( 17.0, 5.0 ), 85.0, 53.0 ) + 0.5 * noise( bent * vec2( 44.0, 11.0 ), 484.0, 54.0 ), blot = fbm( vAt, 11.0, 55.0 ) + 0.4 * fbm( vAt, 96.0, 56.0 );
-	gl_FragColor = vec4( slope, clamp( 0.5 + 0.30 * run + 0.6 * blot, 0.0, 1.0 ), clamp( 0.5 + 1.15 * fbm( vAt, 5.0, 57.0 ), 0.0, 1.0 ) ); }`;
+	float run = noise( bent * vec2( 17.0, 5.0 ), 85.0, 53.0 ) + 0.5 * noise( bent * vec2( 44.0, 11.0 ), 484.0, 54.0 ), blot = noise( bent * 11.0, 11.0, 55.0 ) + 0.3 * noise( bent * 23.0, 23.0, 56.0 );
+	gl_FragColor = vec4( slope, clamp( 0.5 + 0.30 * run + 0.6 * blot, 0.0, 1.0 ), clamp( 0.5 + 0.8 * noise( bent * 5.0, 5.0, 57.0 ) + 0.3 * noise( bent * 12.0, 12.0, 58.0 ), 0.0, 1.0 ) ); }`;
 
 export type CeramicMaps = { fine: THREE.Texture; broad: THREE.Texture; dispose(): void };
 

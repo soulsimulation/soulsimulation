@@ -1,7 +1,8 @@
 /** How sharply a surface bends at each vertex, worked out from whatever shape is loaded (#9607): thin glaze breaks to the
  *  clay on what stands out (above 0) and pools in what goes in (below 0).
  *
- *  Pure arithmetic, a slice at a time: `step(ms)` until it returns true, then `values` (1/m; for each vertex one number a reach). Vertices at one
+ *  Pure arithmetic, a slice at a time: `step(ms)` until it returns true, then `values` (1/m; for each vertex one number a reach,
+ *  and with a `run` one more: what water brought there, 0 to 1). Vertices at one
  *  place are one (a seam of a map, a hard edge); the normals are worked out here, so an asset's own do not matter; and
  *  the result is averaged over about `reaches` metres, so neither does the size of its triangles: a short reach finds rims
  *  and lips, a long one the crook where two limbs meet. */
@@ -13,16 +14,20 @@ export type CurvatureInput = {
   /** Vertex of corner i, three to a triangle. */
   corner: (i: number) => number;
 };
+/** What water carries off: how much of it lies at a vertex, from its bend over the first reach, and after how many metres of
+ *  running down 1/e of it is left. */
+export type Run = { source: (bend: number) => number; metres: number };
 export class Curvature {
   readonly values: Float32Array;
   private readonly work: Generator<void, void>;
-  constructor(input: CurvatureInput, reaches: readonly number[]) { this.values = new Float32Array(input.vertices * reaches.length); this.work = this.run(input, reaches); }
+  constructor(input: CurvatureInput, reaches: readonly number[], run?: Run) { this.values = new Float32Array(input.vertices * (reaches.length + (run ? 1 : 0))); this.work = this.run(input, reaches, run); }
   step(ms = Infinity): boolean {
     const until = ms === Infinity ? Infinity : performance.now() + ms;
     do if (this.work.next().done) return true; while (performance.now() < until);
     return false;
   }
-  private *run({ vertices, at, triangles, corner }: CurvatureInput, reaches: readonly number[]): Generator<void, void> {
+  private *run({ vertices, at, triangles, corner }: CurvatureInput, reaches: readonly number[], water?: Run): Generator<void, void> {
+    const wide = reaches.length + (water ? 1 : 0);
     // one number per place
     const place = new Int32Array(vertices), p = new Float64Array(vertices * 3), v = new Float64Array(3);
     const slots = 1 << Math.ceil(Math.log2(vertices * 2 + 2)), table = new Int32Array(slots).fill(-1), grid = new Int32Array(vertices * 3), g = [0, 0, 0];
@@ -66,7 +71,26 @@ export class Curvature {
         for (let k = 0; k < n; k++) next[k] = weight[k] ? 0.5 * now[k] + 0.5 * next[k] / weight[k] : 0;
         [now, next] = [next, now]; yield;
       }
-      for (let i = 0; i < vertices; i++) this.values[i * reaches.length + r] = now[place[i]];
+      for (let i = 0; i < vertices; i++) this.values[i * wide + r] = now[place[i]];
+      if (r || !water) continue;
+      // from the highest place down, each hands on what it has to its neighbours below, by the steepest way
+      const first = new Int32Array(n + 1), side = new Int32Array(edges * 2), carried = new Float32Array(n), order = new Uint32Array(n);
+      for (let e = 0; e < edges; e++) { first[from[e] + 1]++; first[to[e] + 1]++; }
+      for (let k = 0; k < n; k++) { first[k + 1] += first[k]; order[k] = k; carried[k] = water.source(now[k]); }
+      const fill = first.slice(0, n); for (let e = 0; e < edges; e++) { side[fill[from[e]]++] = to[e]; side[fill[to[e]]++] = from[e]; }
+      yield; order.sort((a, b) => p[3 * b + 1] - p[3 * a + 1] || a - b); yield;
+      for (let o = 0; o < n; o++) {
+        const k = order[o]; if (carried[k] < 0.01) continue;
+        const way = (s: number) => { const j = side[s], drop = p[3 * k + 1] - p[3 * j + 1]; return drop > 0 ? drop / Math.hypot(p[3 * j] - p[3 * k], drop, p[3 * j + 2] - p[3 * k + 2]) : 0; };
+        let best = 0; for (let s = first[k]; s < first[k + 1]; s++) best = Math.max(best, way(s));
+        for (let s = first[k]; s < first[k + 1]; s++) {
+          const steep = way(s); if (!steep) continue;
+          const j = side[s], far = (p[3 * k + 1] - p[3 * j + 1]) / steep; carried[j] = Math.max(carried[j], carried[k] * Math.exp(-far / water.metres) * (steep / best) ** 4 * Math.min(1, 3 * steep));
+        }
+        if (o % 8192 === 8191) yield;
+      }
+      for (let i = 0; i < vertices; i++) this.values[i * wide + reaches.length] = carried[place[i]];
+      yield;
     }
   }
 }
