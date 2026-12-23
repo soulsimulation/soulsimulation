@@ -279,24 +279,28 @@ export function reachesCut(gestures: readonly Gesture[] | undefined, moves: read
 
 /** #9685: by hand, the place (world metres) and the start (world µs) of the reach each hand is on at `t`, where one hand's begins
  *  before the other's is over: two things taken at once are two reaches, each with its own arm and its own clock. A hand that goes
- *  on to another place keeps its clock. Null while one hand is all that reaches (`touchAt`, `gestureHandAt` and the activity's age
+ *  on to another place keeps its clock; where its reaches overlap, the one by which it is farther out at `t` says it, the later of two
+ *  alike: kept to the first, the hand was out again in one frame when that was over. Null while one hand is all that reaches (`touchAt`, `gestureHandAt` and the activity's age
  *  say it), and after a move that cuts them (as `reachNow`). */
 export function reachesAt(gestures: readonly Gesture[] | undefined, t: number): Reaches | null {
-  let out: Reaches = {}, over: Partial<Record<'left' | 'right', number>> = {}, both = false;
-  const clear = () => { out = {}; over = {}; both = false; };
+  let out: Reaches = {}, over: Partial<Record<'left' | 'right', number>> = {}, starts: Partial<Record<'left' | 'right', number[]>> = {}, both = false;
+  const clear = () => { out = {}; over = {}; starts = {}; both = false; };
   for (const g of gestures ?? []) {
     if (g.start > t) break;
     if (g.activity === REACH) {
       if (!Object.values(over).some((end) => g.start <= end)) clear();
       const hand = g.hand ?? 'right', at = pointOf(g, t), own = over[hand], other = over[hand === 'left' ? 'right' : 'left'];
       if (other !== undefined && g.start <= other) both = true;
-      if (at) out[hand] = [...at, own !== undefined && g.start <= own ? out[hand]?.[3] ?? g.start : g.start];
+      const begun = starts[hand] = [...(own !== undefined && g.start <= own ? starts[hand]! : []), g.start];
+      if (at) out[hand] = [...at, begun.reduce((x, y) => (outAfter(t - y) >= outAfter(t - x) ? y : x))];
       over[hand] = g.end;
     } else if (!g.activity || !LOOPS.has(g.activity)) clear();
   }
   return both ? out : null;
 }
 export type Reaches = TakenAt;
+/** How far out a hand is `age` µs into its reach, 0 to 1 (as the page draws it, before its ease). */
+const outAfter = (age: number) => Math.max(0, Math.min(1, age / REACH_IN, (REACH_IN + REACH_HOLD + REACH_OUT - age) / REACH_OUT));
 
 /** The gesture playing at world time t (the newest begun, or the reach a loop waits for), or null. */
 export function gestureNow(gestures: readonly Gesture[] | undefined, t: number): Gesture | null {
