@@ -55,7 +55,8 @@
 //!    (`replica::activity::addressed`); an activity's join, start, leave, end and carry set-down
 //!    (and why its load may not come down yet, #8109, or it or a member's leave waits, #9545:
 //!    `replica::activity::TO_MEMBERS`, 0.135) to its members wherever they stand: those it held as the entry was
-//!    written and those the entry joins, and its end to those who left it before too.
+//!    written and those the entry joins, and its end to those who left it before too. A word for one member (that it
+//!    holds nothing of its crew's part, that its hold is kept, #9552: `replica::activity::to_one`) goes to that one.
 //!
 //! 6. **Audience** (T7 rule 5, T8): a subscriber is sent the public entries and those of the audience ids it is in
 //!    ([`Hub::subscribe_as`]; the gateway resolves them for its grant), never another audience's. An activity's
@@ -192,6 +193,15 @@ fn not_released(e: &Effect) -> bool {
             .iter()
             .flatten()
             .any(|ev| ev.name.as_str() == replica::activity::NOT_RELEASED)
+}
+
+/// The one member entry `e` is for, when its word is said to one at a time (#9552, [`replica::activity::to_one`]);
+/// `None` inside when it names nobody.
+fn for_one(e: &Effect) -> Option<Option<Id>> {
+    e.events
+        .iter()
+        .flatten()
+        .find_map(|ev| replica::activity::to_one(ev.name.as_str(), &ev.fields))
 }
 
 /// Whether entry `e` removes node `n`.
@@ -1137,6 +1147,7 @@ impl Hub {
             // 0.135: an activity's join, start, leave, end and carry set-down go to its members wherever they stand:
             // those it held as the entry was written (one who leaves hears its own leave) and those the entry joins.
             let told = self.told_activity(e);
+            let one = told.and_then(|_| for_one(e));
             let mut members = BTreeSet::new();
             match told {
                 // `souls:activity-ended` is written at each member's body, its activity already gone with the thing
@@ -1153,6 +1164,11 @@ impl Hub {
                 Some(_) if not_released(e) => {
                     members.insert(e.envelope.node);
                 }
+                // #9552: a word for one member: to that one alone.
+                Some(a) if one.is_some() => {
+                    let to = one.flatten();
+                    members.extend(to.filter(|b| self.members_of(a).contains(b)));
+                }
                 Some(a) => {
                     members = self.members_of(a);
                     // Its end (the entry removes it): to those who left it before, too.
@@ -1163,7 +1179,8 @@ impl Hub {
                 None => {}
             }
             self.members_apply(e);
-            if let Some(a) = told.filter(|_| !ended_at_body(e) && !not_released(e)) {
+            if let Some(a) = told.filter(|_| !ended_at_body(e) && !not_released(e) && one.is_none())
+            {
                 members.extend(self.members_of(a));
             }
             let mut readers = self.readers(e.envelope.audience);

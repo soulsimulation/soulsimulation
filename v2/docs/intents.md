@@ -255,8 +255,9 @@ world's write of this leave refused six times, each asked again 10 s later): it 
 moved and stays in its seat. Where letting go
 would drop a part its crew holds up, its share of the hold is kept on the crew's node and it leaves; as the part's only
 holder it stays in the crew holding it. Either way the world says `souls:hold-kept`, `{1: crew, 2: part, 3:
-souls:member-gone, 4: the Soul missing}`. An activity whose last member goes ends, so none outlives two minutes with
-nobody connected.
+souls:member-gone, 4: the Soul missing, 5: the body it is said to}`, to each member that still holds the part, in an
+entry of its own and to nobody else (#9552). Field 4 is `souls:somebody` for a Soul whose body a member may not see.
+An activity whose last member goes ends, so none outlives two minutes with nobody connected.
 
 A body its form seated on another thing's seat and linked from it (a lecture's listener on a bench, #5759) is not a
 member of an activity: at the same two minutes it stands up by the world's rise, the one the idle wind-down uses (B3's

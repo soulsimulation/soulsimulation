@@ -4235,6 +4235,8 @@ mod closed_public;
 mod creator_timed;
 #[path = "edit_served/ground_palette.rs"]
 mod ground_palette;
+#[path = "edit_served/heard.rs"]
+mod heard;
 #[path = "edit_served/held_entries.rs"]
 mod held_entries;
 #[path = "edit_served/held_words.rs"]
@@ -13605,14 +13607,26 @@ fn a_holder_who_retires_leaves_its_crew_and_the_part_is_laid_down_and_the_crew_e
 /// says one member) with its share of the hold kept, so frame A stays standing in its slot, never laid down; the world
 /// says the hold is kept, naming Soul 1 (`souls:hold-kept`, why `souls:member-gone`), and tells the crew
 /// (`souls:member-gone`). Then Soul 2's client goes: it is frame A's only holder left, so it stays in the crew holding
-/// it, and the world names it missing too. Nobody is moved.
+/// it, and the world names it missing too. Nobody is moved. Each time the one that holds is told, in its own view, and
+/// nobody else is (#9552).
 #[test]
 fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
-    let d = scratch("gonecrew");
+    gone_holders("gonecrew", false);
+}
+
+/// #9552: the same, Soul 1's body private to its own Soul: once out of the crew it is somebody to the one that holds.
+#[test]
+fn i9552_a_hold_kept_for_one_its_holder_may_not_see_says_somebody() {
+    gone_holders("gonekept", true);
+}
+
+fn gone_holders(tag: &str, kept: bool) {
+    let d = scratch(tag);
     let (facts, slots) = yard_world(&d);
     let w = seed_entries(&d, &facts, 4, (36, -20), Some(&d.join("entries")));
-    let socket = d.join("s");
-    let s = serve_env(&w, &socket, None, &[("WORLDD_GONE_AFTER_MS", "1500")]);
+    let mut socket = d.join("s");
+    let soon_gone = [("WORLDD_GONE_AFTER_MS", "1500")];
+    let mut s = serve_env(&w, &socket, None, &soon_gone);
     s.line("listening ", 120);
     let im = import_eden::load(&facts).unwrap();
     let (bay, fa) = (im.nodes["site-bay"], im.nodes["yard-frame-1"]);
@@ -13649,6 +13663,25 @@ fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
             .1
     };
     both(&mut hands, frame_ends_of(&w, fa), "to frame A");
+    let first = body_of(&w, w.souls[0]);
+    if kept {
+        s.child.kill().unwrap();
+        s.child.wait().unwrap();
+        for (field, to) in [
+            (replica::who_may::F_OWNER, w.souls[0].to_value()),
+            (replica::who_may::F_ACCESS, Value::Uint(2)),
+        ] {
+            plant(&w, &[first], field, to);
+        }
+        socket = d.join("s2");
+        s = serve_env(&w, &socket, None, &soon_gone);
+        s.line("listening ", 120);
+        for h in &mut hands {
+            let mut again = Hand::new(&socket, &w, h.soul);
+            again.sequence = h.sequence;
+            *h = again;
+        }
+    }
     let got = hands[0].act(
         "activity:offer",
         g,
@@ -13663,7 +13696,8 @@ fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
     assert_eq!(hands[1].act("activity:accept", c, BTreeMap::new()).kind, 1);
     let got = hands[0].act("part:take", c, BTreeMap::from([(1, fa.to_value())]));
     assert_eq!(got.kind, 1, "taken: {got:?}");
-    both(&mut hands, frame_ends(slot_at("upright_a")), "to upright_a");
+    let ends = frame_ends(slot_at("upright_a"));
+    both(&mut hands, ends, "to upright_a");
     let got = hands[0].act(
         "part:put",
         c,
@@ -13671,6 +13705,12 @@ fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
     );
     assert_eq!(got.kind, 1, "put in upright_a: {got:?}");
     assert_eq!(tree_members(&w, c), Some(2), "two hold frame A");
+    // Soul 3 stands beside them, in no crew.
+    let beside = |dz: i64| v3(ends.0.x + 1_500_000, 0, ends.0.z + dz);
+    hands[2].walk_to(g, beside(0));
+    let got = socket_end(&mut hands[2].s);
+    assert_eq!(got.kind, 1, "Soul 3 beside them: {got:?}");
+    let views = heard::Views::of(&w, &socket, &[0, 1, 2]);
     let stood: Vec<Vec3> = (0..2)
         .map(|k| where_is(&w, body_of(&w, w.souls[k])).2)
         .collect();
@@ -13691,21 +13731,28 @@ fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
     };
     tell(&mut gw, &[(0, true), (1, true), (2, true), (3, true)], true);
     tell(&mut gw, &[(0, false)], false);
-    let kept_naming = |soul: Id| {
-        logged(&w)
-            .iter()
-            .flat_map(|p| p.effects.iter())
-            .flat_map(|e| e.events.iter().flatten())
-            .any(|ev| {
-                ev.name.as_str() == "souls:hold-kept"
-                    && ev.fields.get(&3)
-                        == Some(&Value::Text(Name::new("souls:member-gone").unwrap()))
-                    && ev
-                        .fields
-                        .get(&4)
-                        .and_then(|v| replica::effects::read_id(v).ok())
-                        == Some(soul)
-            })
+    let word = "souls:hold-kept";
+    // The `n`th word of it: heard by the one that holds alone, naming `who` as the one missing.
+    let holder = body_of(&w, w.souls[1]);
+    let mut told = |n: usize, who: Value| {
+        let written = heard::in_log(&w, word);
+        let last = written.last().unwrap();
+        hands[2].walk_to(g, beside(n as i64 * 400_000));
+        let got = socket_end(&mut hands[2].s);
+        assert_eq!(got.kind, 1, "Soul 3 steps aside: {got:?}");
+        let got = views.heard(last.at, word);
+        println!("K9552 {tag}: written {written:?}, heard {got:?}");
+        let count: Vec<usize> = got.iter().map(Vec::len).collect();
+        assert_eq!(
+            count,
+            [0, n, 0],
+            "told to the one that holds, not to the one gone nor to one beside"
+        );
+        assert_eq!(written.len(), n, "said once each time");
+        let gone = Value::Text(Name::new("souls:member-gone").unwrap());
+        let all = [c.to_value(), fa.to_value(), gone, who, holder.to_value()];
+        let fields: BTreeMap<u64, Value> = (1..).zip(all).collect();
+        assert_eq!(got[1][n - 1].fields, fields, "as the one that holds has it");
     };
     let wait = |what: &str, done: &dyn Fn() -> bool| {
         let end = Instant::now() + Duration::from_secs(30);
@@ -13714,7 +13761,23 @@ fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
             std::thread::sleep(Duration::from_millis(200));
         }
     };
-    wait("the hold kept, naming Soul 1", &|| kept_naming(w.souls[0]));
+    wait("the hold kept, Soul 1 missing", &|| {
+        heard::in_log(&w, word).len() == 1
+    });
+    let who = match kept {
+        true => Value::Text(Name::new("souls:somebody").unwrap()),
+        false => w.souls[0].to_value(),
+    };
+    told(1, who);
+    if kept {
+        let hidden = [first, w.souls[0]];
+        let written = heard::in_log(&w, word);
+        let public = heard::in_public(&w, written[0].at, word);
+        assert_eq!(public.len(), 1, "SETUP: the public is shown it");
+        for h in written.iter().chain(&public) {
+            assert!(!h.names(&hidden), "it holds the hidden one's id: {h:?}");
+        }
+    }
     assert_eq!(tree_members(&w, c), Some(1), "Soul 1 is out of the crew");
     assert_eq!(
         where_is(&w, fa).0,
@@ -13733,7 +13796,10 @@ fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
 
     // Soul 2, the only holder left, goes too: it stays holding, named missing; frame A stays.
     tell(&mut gw, &[(1, false)], false);
-    wait("the hold kept, naming Soul 2", &|| kept_naming(w.souls[1]));
+    wait("the hold kept, Soul 2 missing", &|| {
+        heard::in_log(&w, word).len() == 2
+    });
+    told(2, w.souls[1].to_value());
     assert_eq!(tree_members(&w, c), Some(1), "Soul 2 still holds frame A");
     assert_eq!(
         where_is(&w, fa).0,
