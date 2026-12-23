@@ -1349,7 +1349,7 @@ mod admission_tests {
     fn a_place_has_room_for_what_stands_in_it() {
         let entry = crate::rules::json::parse(
             r#"{"geometry": {"bounds_mm": [900, 800, 500]}, "slots": {
-              "seat": {"admits": "body", "fits_mm": [10, 10, 10]},
+              "rest": {"admits": "body", "fits_mm": [10, 10, 10]},
               "shelf": {"admits": "thing", "fits_mm": [400, 300, 200]},
               "hook": {"admits": "thing", "kinds": ["eden:coat"], "fits_mm": [10, 10, 10]},
               "any": {"admits": "thing", "kinds": [], "fits_mm": [50, 60, 70]},
