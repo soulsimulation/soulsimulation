@@ -10678,3 +10678,95 @@ fn i9074_a_large_soul_wears_a_named_preset_and_walks_upstairs() {
     let (node, _) = end.expect("the body's end");
     assert_eq!(node, up, "on the villa's upper floor");
 }
+
+/// #9546, a look only (trial branch, never merged): what a served Eden answers a Soul that asks to take the places the
+/// count found no way to, and an ordinary stool as the control.
+#[test]
+#[ignore = "a look"]
+fn i9546_look_served() {
+    let facts = facts_path();
+    let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
+    let lineage = im.nodes["world"].scope();
+    let cases: [(&str, &str, &str, &str, Option<(&str, u64)>); 9] = [
+        ("control stool", "e_905c4103", "278.39,117.64", "eden:sit", None),
+        ("stool 1", "e_68d56fc0", "257.84,110.36", "eden:sit", None),
+        ("stool 5", "e_8f59a05d", "176.89,-3.14", "eden:sit", None),
+        ("pew any", "e_d0003091", "279.0,109.89", "eden:sit", None),
+        ("pew slot 2", "e_d0003091", "279.0,109.89", "eden:sit", Some(("seat", 2))),
+        ("bench slot 1", "e_b8abaf0d", "-121.0,48.0", "eden:sit", Some(("seat", 1))),
+        ("bench any", "e_b8abaf0d", "-121.0,48.0", "eden:sit", None),
+        ("sailboat", "e_8a26589b", "66.0,142.0", "eden:board", None),
+        ("rowing boat", "e_d1e52391", "-12.0,92.0", "eden:board", None),
+    ];
+    for (i, (what, today, at, verb, slot)) in cases.into_iter().enumerate() {
+        let thing = im.nodes[today];
+        let (served, mut soul, dir) = serve(&facts, at, &format!("i9546-{i}"), lineage);
+        soul.0
+            .set_read_timeout(Some(Duration::from_secs(300)))
+            .unwrap();
+        let hex = format!("-{}\"", thing.counter());
+        for file in ["no-reach.json", "place-classes.json"] {
+            let text = std::fs::read_to_string(dir.join(file)).unwrap_or_default();
+            for part in text.split('{').filter(|p| p.contains(&hex)) {
+                println!("I9546L | {what}: {file} says {part}");
+            }
+        }
+        let more = slot.map_or_else(BTreeMap::new, |(n, k)| args(&[(n, Value::Uint(k))]));
+        let did = soul.act_said(verb, Some(thing), more, 120_000_000);
+        println!("I9546L | {what} ({today}): {verb} {slot:?}: {did:?}");
+        println!("I9546L | {what}: the body is at {:?}", end_pose(&dir));
+        if did.is_err() {
+            let walk = soul.act_said("eden:walk", Some(thing), BTreeMap::new(), 120_000_000);
+            println!("I9546L | {what}: then eden:walk to it: {walk:?}; the body is at {:?}", end_pose(&dir));
+            let again = soul.act_said(verb, Some(thing), BTreeMap::new(), 120_000_000);
+            println!("I9546L | {what}: then {verb} again: {again:?}");
+        }
+        drop(served);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// #9546, a look only: the ground round the six stools and a control, and what the world's own rules say of them.
+#[test]
+#[ignore = "a look"]
+fn i9546_look_ground() {
+    use replica::pose::Vec3;
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(facts_path()).expect("the Eden facts file");
+    let im = import_eden::load(&text).expect("Eden loads");
+    let mut found = Vec::new();
+    entries(Path::new(&format!("{root}/content/kinds")), &mut found);
+    let _ = import_eden::clear_stand_points(&im, &mut found);
+    let ground = im.nodes["ground"];
+    let named = im.nodes.clone();
+    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+    let next = im.tree.to_state().next;
+    let mut town = sim::walk::town::Town::new(im.tree, ground, sim::links::Doors::new(header, im.rules, next)).expect("the town");
+    town.set_entry(Vec3::ZERO);
+    let (places, ..) = worldd::places::register(&mut town, &found);
+    for today in ["e_905c4103", "e_68d56fc0", "e_40000905", "e_13f25d36", "e_ade55c64", "e_8f59a05d", "e_09aa95ff", "e_d0003091", "e_396fb4f7", "e_b8abaf0d", "e_d1e52391", "e_d4d2656b", "e_8a26589b"] {
+        for p in places.iter().filter(|p| p.thing == named[today]) {
+            let g = worldd::places::ground_at(&mut town, p);
+            println!("I9546G | {today} slot {}: {g:?} point {:?} end {:?}", p.place.slot, p.point, p.walk_end());
+            if p.place.slot != 1 || g == worldd::places::Ground::Nothing {
+                continue;
+            }
+            let view = town.view();
+            let end = p.walk_end().unwrap();
+            for dz in -26..=26 {
+                let row: String = (-26..=26)
+                    .map(|dx| {
+                        let q = Vec3::new(p.point.x + dx * 50_000, end.y, p.point.z + dz * 50_000);
+                        match (view.stand_near(p.floor, q, 1, None).is_some(), view.sealed(p.floor, q)) {
+                            _ if dx == 0 && dz == 0 => 'O',
+                            (false, _) => '#',
+                            (true, true) => 's',
+                            (true, false) => '.',
+                        }
+                    })
+                    .collect();
+                println!("I9546G | {row}");
+            }
+        }
+    }
+}
