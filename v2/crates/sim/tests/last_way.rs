@@ -398,9 +398,15 @@ fn eden_keeps_every_floor_of_every_size() {
 #[test]
 #[ignore = "needs the Mars campus's exported facts file"]
 fn the_campus_keeps_every_floor_of_every_size() {
+    // None since the kitchen stands 1.05 m further from Chiba's doorstep, whose steps are free (#9679).
     let im = exported("mars-two.facts.json");
-    assert_eq!(
-        kept_in("the Mars campus", &im),
-        [[1, 0, 0], [2, 0, 1], [2, 0, 1]]
-    );
+    assert_eq!(kept_in("the Mars campus", &im), [[0; 3]; 3]);
+    // Refused still: Chiba's four side flights (`chiba_crossings.rs`), too narrow for a medium body by themselves, and
+    // for a small one a step of the tool camp.
+    let refused = |size: Size| {
+        let (_, bs) = read(&im, size, true);
+        let links = bs.iter().flat_map(|b| &b.links);
+        links.filter(|l| told(l) == "link-no-room").count()
+    };
+    assert_eq!(SIZES.map(refused), [5, 4, 0]);
 }
