@@ -292,7 +292,7 @@ impl<'a> Entries<'a> {
 pub struct Closed {
     kinds: BTreeMap<String, Rule>,
     /// What each of them has on top of it, which is not in it: none in a table that takes all it bears as inside
-    /// ([`Closed::all_inside`]).
+    /// ([`Closed::with_tops`]).
     tops: BTreeMap<String, Tops>,
     /// The fields a kind keeps to some, by plain kind and field number, each with who is told it: a `state` field
     /// whose `audience` is not everyone's, and each field the `closed` section names, by that section's audience.
@@ -467,13 +467,14 @@ impl Closed {
         Closed { kinds, tops, kept }
     }
 
-    /// The same with everything a container bears taken as in it, what stands on its top too: the rule of the public's
-    /// stored forms begun before the two were told apart (`view_out`'s `tops`).
-    pub(crate) fn all_inside(&self) -> Closed {
-        Closed {
-            tops: BTreeMap::new(),
-            ..self.clone()
+    /// The same, or without `tops` with all a container bears taken as in it, what stands on its top too: the rule of
+    /// the public's stored forms begun before the two were told apart (`view_out`'s `tops`).
+    pub(crate) fn with_tops(&self, tops: bool) -> Closed {
+        let mut out = self.clone();
+        if !tops {
+            out.tops.clear();
         }
+        out
     }
 
     /// Whether no kind is a closed container. A world with none may still keep fields ([`Closed::keeps_none`]).
@@ -1588,6 +1589,9 @@ pub struct Inside {
     tops: BTreeMap<String, Tops>,
     lids: BTreeMap<Id, (Tops, Option<Value>)>,
     places: BTreeMap<Id, At>,
+    /// Whether an entry since [`Inside::turned`] was asked last put a thing on its container or into it from on top, as it
+    /// was moved about there or as the container's boxes changed: with no leave to say so.
+    turned: bool,
     /// Each node's parent, and each parent's children (for a removal's subtree), as the log has them: the frame of a
     /// create's pose, and of a transfer's leave (a reparent keeps its parent).
     parent: BTreeMap<Id, Id>,
@@ -1779,6 +1783,28 @@ impl Inside {
             Some(at) => self.places.insert(node, at),
             None => self.places.remove(&node),
         };
+    }
+
+    /// `node` is moved to `at` in the parent it has.
+    fn moved_about(&mut self, node: Id, at: At) {
+        let on = |s: &Inside| s.parent.get(&node).is_some_and(|p| s.on_top(node, *p));
+        let was = on(self);
+        self.set_place(node, Some(at));
+        self.turned |= on(self) != was;
+    }
+
+    /// What stands on `container`, of its children.
+    fn on_it(&self, container: Id) -> BTreeSet<Id> {
+        let children = self.children.get(&container).into_iter().flatten();
+        children
+            .copied()
+            .filter(|c| self.on_top(*c, container))
+            .collect()
+    }
+
+    /// Whether an entry since this was last asked put a thing on its container or into it with no leave.
+    pub(crate) fn turned(&mut self) -> bool {
+        std::mem::take(&mut self.turned)
     }
 
     /// Notes `node` when its kind is a closed container's, with its own boxes.
@@ -2053,20 +2079,22 @@ impl Inside {
             }
             // Moved about in what holds it: on top of a container from now on, or in it, as it is set.
             Change::Reparent { node, pose, .. } => {
-                self.set_place(*node, Some(pose.into()));
+                self.moved_about(*node, pose.into());
                 self.under(*node, about)
             }
             Change::Motion(m) => {
-                self.set_place(m.node, Some((&m.pose).into()));
+                self.moved_about(m.node, (&m.pose).into());
                 self.under(m.node, about)
             }
             Change::Set {
                 node, field, to, ..
             } => {
-                if *field == F_SOLIDS
-                    && let Some((_, boxes)) = self.lids.get_mut(node)
-                {
-                    *boxes = Some(to.clone());
+                if *field == F_SOLIDS && self.lids.contains_key(node) {
+                    let was = self.on_it(*node);
+                    if let Some((_, boxes)) = self.lids.get_mut(node) {
+                        *boxes = Some(to.clone());
+                    }
+                    self.turned |= self.on_it(*node) != was;
                 }
                 self.under(*node, about)
             }
@@ -3020,7 +3048,7 @@ mod tests {
         assert!(!b.closed.hides(&b.tree, roamer));
 
         // The rule of the stored forms begun before: all it bears is in it.
-        let before = b.closed.all_inside();
+        let before = b.closed.with_tops(false);
         assert_eq!(
             [roamer, borne, within, lid].map(|t| before.hides(&b.tree, t)),
             [true; 4]
