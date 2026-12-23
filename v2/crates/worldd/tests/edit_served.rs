@@ -4128,6 +4128,8 @@ mod creator_timed;
 mod ground_palette;
 #[path = "edit_served/held_words.rs"]
 mod held_words;
+#[path = "edit_served/held_entries.rs"]
+mod held_entries;
 
 #[path = "edit_served/deck_kinds.rs"]
 mod deck_kinds;

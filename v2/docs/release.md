@@ -166,7 +166,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    leaves the world's own; one rolled back by its canary puts the world's own back only when the new build wrote
    nothing under the release's (data never rolls back), and the move removes what it staged. A change the world's
    state may no longer fit is held by name for that kind alone (a `kept:` line; the world keeps its own entry, and the
-   release's other changes and added kinds are staged, #7412): a state field gone or retyped, an enum value gone, an
+   release's other changes and added kinds are staged, #7412): a state field gone that a thing of the world carries, or
+   an entry the world keeps may read (the plan reads the world's things to tell), one retyped, an enum value gone, an
    int's range narrowed, a slot gone, renumbered or admitting less, a role gone, another owner. A world that would not
    build, would leave a pinned revision with no definition, or keeps no header is refused by name and nothing of it is
    staged (`entries.<name>`). An entry only
