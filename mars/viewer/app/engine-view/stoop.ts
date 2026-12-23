@@ -24,11 +24,11 @@ export function stoopPosture(d: Dims, { down, up }: Stoop): Posture {
       ts.push({ f: rx * c + rz * s, up: q[1] - y, lat: sign * Math.max(0.01, sign * (-rx * s + rz * c)) });
     }
     const p = loadPosture(d, ts, LOAD_REACH), k = smooth(clamp01(share(p.drop)));
-    return { drop: p.drop * k, bend: p.bend * k, rise: 0, kneel: 0 };
+    return { drop: p.drop * k, bend: p.bend * k, rise: p.rise * k, kneel: 0 };
   };
   const from = part(up, (depth) => 1 - up!.after! / downTime(depth));
   const to = part(down, (depth) => 1 - down!.before! / Math.max(0.05, Math.min(downTime(depth), down!.known ?? Infinity)));
-  return { drop: Math.max(from.drop, to.drop), bend: Math.max(from.bend, to.bend), rise: 0, kneel: 0 };
+  return { drop: Math.max(from.drop, to.drop), bend: Math.max(from.bend, to.bend), rise: Math.max(from.rise, to.rise), kneel: 0 };
 }
 
 /** How long before a hold and after it the page looks for a way down or up, µs. */
