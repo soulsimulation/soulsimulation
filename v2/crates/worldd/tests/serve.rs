@@ -2066,6 +2066,72 @@ fn a_panic_on_the_clock_ends_the_process_at_once_and_the_next_start_ticks_on() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// #9833: a world whose store answers its history's writes with 403, at its start and later as it runs, goes on, and so
+/// does its archive once the store takes them, with no restart: `health.json` says `behind` with the fault meanwhile, then `current`, and
+/// keeps the count of its faults and the last one.
+// A real process on the real clock: the archiver's publishes, its waits and the health file's writes are real time.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn i9833_a_running_worlds_archive_outlives_a_store_that_refuses() {
+    use directoryd::directory::stand_in::{KEY_ID, StandIn};
+    use std::ffi::OsStr;
+    let d = scratch("i9833");
+    let (dir, body, root, ground) = seeded(&d);
+    let socket = d.join("s");
+    let env = [
+        ("AWS_ACCESS_KEY_ID", KEY_ID),
+        ("AWS_SECRET_ACCESS_KEY", "stand-in-secret"),
+    ];
+    let s = StandIn::start(1000).expect("a stand-in");
+    let spec = format!("{}/i9833", s.url("souls"));
+    let args = [
+        OsStr::new("--store"),
+        OsStr::new(&spec),
+        OsStr::new("--machine"),
+        OsStr::new("test-machine"),
+    ];
+    // Reads `health.json` until its archive says `state`; the deadline only stops a hung test.
+    let archive_until = |state: &str| -> String {
+        let want = format!("\"archive\":{{\"state\":\"{state}\"");
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let h = std::fs::read_to_string(dir.join("health.json")).unwrap_or_default();
+            if let Some(at) = h.find(&want) {
+                let rest = &h[at..];
+                return rest[..rest.find('}').expect("its end")].to_owned();
+            }
+            assert!(Instant::now() < end, "no archive {state}: {h}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    // Its history's first write is refused at the start: it serves meanwhile, and says so.
+    s.refuse_writes(usize::MAX, 403, "/header");
+    let mut w = serve_env(&dir, &socket, &args, &env);
+    w.line("listening");
+    let away = archive_until("behind");
+    assert!(away.contains("/header"), "{away}");
+    let mut c = connect(&socket);
+    walk(&mut c, body, root.scope(), ground, 1, -34, 30);
+    assert_eq!(answer(&mut c).0, 1, "the walk ends in a receipt");
+    s.refuse_writes(0, 403, "");
+    archive_until("current");
+    // Refused as it runs.
+    s.refuse_writes(usize::MAX, 403, "/bundles/");
+    walk(&mut c, body, root.scope(), ground, 2, -36, 30);
+    assert_eq!(answer(&mut c).0, 1, "the walk ends in a receipt");
+    let behind = archive_until("behind");
+    assert!(behind.contains("\"fault\":\"store-error: "), "{behind}");
+    assert!(behind.contains("/bundles/"), "{behind}");
+    walk(&mut c, body, root.scope(), ground, 3, -34, 30);
+    assert_eq!(answer(&mut c).0, 1, "the world goes on meanwhile");
+    s.refuse_writes(0, 403, "");
+    let again = archive_until("current");
+    assert!(again.contains("\"last_fault\":\"store-error: "), "{again}");
+    assert!(w.child.try_wait().expect("its state").is_none(), "still up");
+    w.kill();
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// R12 (0.133): a world whose public stream cannot recover from its store (as production's did on 23 Nov, a read past
 /// the client's cap) never ends for it, which systemd would only repeat: it listens degraded, with no public pointer
 /// (no viewers) and `health.json` naming the fault, and tries again with back-off. Once the store answers, the stream
@@ -3891,7 +3957,7 @@ fn o20b_a1_served_words_outlive_sigkill_and_erased_stay_refused() {
 /// O20b (#3523) A2, A3: `worldd serve` runs O20's shipper for the world's own stores. With no bucket set it serves as
 /// before and says so once (A3). With a folder standing in for the offsite bucket it ships its words under the world's
 /// lineage, and O12's restore step (`backup::restore`, the world's lines) brings a sentence said while it ran back into
-/// a fresh folder, where it reads (A2).
+/// a fresh folder, where it reads (A2); also when its record was damaged on the disk since, with one said after that.
 // A real process on the real clock: the wait for its copy is real time.
 #[allow(clippy::disallowed_methods)]
 #[test]
@@ -3947,6 +4013,26 @@ fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
     walk_with_words(&mut s, body, root.scope(), ground, 1, line);
     assert_eq!(answer(&mut s), (1, String::new()), "a receipt");
     wait("the copy with the sentence", &|| etag(&text_key) != first);
+    // The first record's length, damaged under the running world; what is saved from now on is mended from that copy.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(dir.join("log.text/text"))
+        .unwrap();
+    let mut byte = [0];
+    std::os::unix::fs::FileExt::read_exact_at(&file, &mut byte, 2).unwrap();
+    std::os::unix::fs::FileExt::write_all_at(&file, &[byte[0] ^ 1], 2).unwrap();
+    let after = "and the rope is short";
+    walk_with_words(&mut s, body, root.scope(), ground, 2, after);
+    assert_eq!(answer(&mut s), (1, String::new()), "a receipt");
+    println!("{}", w.line("worldd: backup: text: 1 damaged place"));
+    let key = backup::Key::from_passphrase(b"a recovery passphrase for the test").unwrap();
+    wait("the copy with the sentence after it", &|| {
+        use directoryd::directory::store::Store as _;
+        let copy = folder.get(&text_key).unwrap().expect("a copy");
+        let plain = key.open(&text_key, &copy.bytes).unwrap();
+        plain.windows(after.len()).any(|w| w == after.as_bytes())
+    });
     w.kill();
 
     // Machine-b: a fresh folder, the bucket and the passphrase alone.
@@ -3959,7 +4045,6 @@ fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
         .into_iter()
         .filter(|e| e.path.starts_with(&prefix))
         .collect();
-    let key = backup::Key::from_passphrase(b"a recovery passphrase for the test").unwrap();
     let restored = backup::restore(&folder, Some(&key), &stores, &b, &prefix).expect("restores");
     println!(
         "A2: restored {:?}; keys {:?}",
@@ -3981,8 +4066,8 @@ fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
     t.close();
     assert_eq!(
         back,
-        vec![line.as_bytes().to_vec()],
-        "the sentence reads on machine-b"
+        vec![line.as_bytes().to_vec(), after.as_bytes().to_vec()],
+        "both sentences read on machine-b"
     );
     let _ = std::fs::remove_dir_all(&d);
 }

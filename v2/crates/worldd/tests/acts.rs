@@ -340,6 +340,7 @@ fn tree_rules() -> TreeRules {
         ..k("thing", &[], &[], None)
     };
     TreeRules {
+        sizes: Default::default(),
         kinds: BTreeMap::from([
             (
                 fullname(PLACE),
