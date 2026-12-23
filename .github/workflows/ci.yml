@@ -15,6 +15,16 @@ jobs:
           - { name: small-see, engine: see, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight a_flight_with_no_room --nocapture' }
           - { name: small-foot, engine: foot, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight a_flight_with_no_room --nocapture' }
           - { name: small-feet, engine: feet, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight a_flight_with_no_room --nocapture' }
+          - { name: seed1, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=1 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
+          - { name: seed2, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=2 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
+          - { name: seed3, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=3 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
+          - { name: seed4, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=4 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
+          - { name: seed5, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=5 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
+          - { name: seed6, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=6 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
+          - { name: seed7, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=7 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
+          - { name: seed8, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=8 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
+          - { name: sim-as-ci, engine: mine, cmd: 'rustup target add wasm32-unknown-unknown && cargo test -p sim --locked --no-fail-fast' }
+          - { name: eden, engine: mine, eden: 'yes', cmd: 'true' }
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -35,8 +45,8 @@ jobs:
           case $ENGINE in
             beside) sed -i 's/beside.only = basis.index.seen_beside(base, &of, &beside);/beside.only = false;/' $T ;;
             see) sed -i 's/(p.may_see(&beside.fills)$/(false/' $O ;;
-            feet) sed -i 's/for e in &b.feet {/for e in b.feet.iter().filter(|_| false) {/' $T ;;
-            foot) sed -i 's/in b.loose.iter().filter(|s| s.end.floor == ground)/in b.loose.iter().filter(|_| false)/' $T ;;
+            feet) sed -i 's/loose.chain(&b.feet).filter/loose.chain(b.feet.iter().filter(|_| false)).filter/' $T ;;
+            foot) sed -i 's/loose.chain(&b.feet).filter/loose.filter(|_| false).chain(\&b.feet).filter/' $T ;;
           esac
           [ "$ENGINE" != base ] || git checkout -q 403b36d514b5d94ba9b458025440580d0f3aced0 -- crates
           git diff | grep '^[-+]' || true
@@ -50,7 +60,7 @@ jobs:
               rm -rf crates/sim/src; cp -r /tmp/mine crates/sim/src
               if [ $e = base ]; then git checkout -q 403b36d514b5d94ba9b458025440580d0f3aced0 -- crates/sim/src; fi
               if [ $e = nosee ]; then sed -i 's/(p.may_see(&beside.fills)$/(false/' $O; ! git diff --quiet HEAD -- $O; fi
-              if [ $e = before ]; then git checkout -q 994feb82be0d6bc30f3be6ca5bdb69e95377bb7b -- crates/sim/src; fi
+              if [ $e = before ]; then git checkout -q 268bd82b6ba527ddbbd2d9f54800fd40a715e657 -- crates/sim/src; fi
               find crates/sim/src -name '*.rs' -exec touch {} +
               cargo test --release -p sim --lib --locked --no-run 2>&1 | tee /tmp/b.txt | tail -1
               cp "$(sed -n 's/.*(\(.*\)).*/\1/p' /tmp/b.txt | tail -1)" /tmp/bin-$e
