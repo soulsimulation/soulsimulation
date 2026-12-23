@@ -1,5 +1,8 @@
 {
  "eden-2026": [
+  {"rule":"a step between surfaces","thing":"railway-track-17","by":"railway-track-16","at":[232.9,-82.3],"m":0.27,"why":"Lower rails sink under their bed: mending this takes another bed (#10066, 14)."},
+  {"rule":"a step between surfaces","thing":"railway-track-18","by":"railway-track-17","at":[237.5,-87.8],"m":0.17,"why":"Lower rails sink under their bed: mending this takes another bed (#10066, 14)."},
+  {"rule":"a step between surfaces","thing":"railway-track-8","by":"railway-track-7","at":[173,-49.5],"m":0.28,"why":"Lower rails sink under their bed: mending this takes another bed (#10066, 14)."},
   {"rule":"ends in open ground","thing":"land-alpine-switchback","at":[-20,-134],"m":7.72},
   {"rule":"ends in open ground","thing":"walk-cliff-village-windmill-west","at":[259,92],"m":2.11},
   {"rule":"ends in open ground","thing":"walk-old-6to8-n6","at":[142,-96],"m":2.72},
