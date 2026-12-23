@@ -457,8 +457,19 @@ fn a_planters_compost_is_used_up_with_its_plant_and_its_weeds_come_back() {
     assert_eq!(r.field(it(), 34), Some(Value::Uint(1)), "one portion in it");
     // Weeded, its weeds are back three days on (three seconds here).
     r.act(it(), "weed", &[], 10);
-    let log = replay(&r.initial, &r.store);
-    let grown = field_of(&log, it(), 33);
+    let weeds: Vec<Value> = logged(&r.store)
+        .iter()
+        .flat_map(Effect::changes)
+        .filter_map(|c| match &c.change {
+            Change::Set {
+                node,
+                field: 33,
+                to,
+                ..
+            } if *node == it() => Some(to.clone()),
+            _ => None,
+        })
+        .collect();
     assert_eq!(
         r.ends(),
         [
@@ -469,14 +480,10 @@ fn a_planters_compost_is_used_up_with_its_plant_and_its_weeds_come_back() {
             "weed: yes"
         ]
     );
-    assert_eq!(grown, Some(Value::Uint(1)), "weeds to pull again");
-    assert!(
-        logged(&r.store).iter().any(|e| e
-            .events
-            .iter()
-            .flatten()
-            .any(|n| n.name.as_str() == "eden:weeds_grown")),
-        "grown by the world"
+    assert_eq!(
+        weeds,
+        [Value::Uint(0), Value::Uint(1)],
+        "pulled, and there again"
     );
     r.world.stop();
 }

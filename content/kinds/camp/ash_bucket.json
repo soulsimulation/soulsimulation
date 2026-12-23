@@ -18,7 +18,7 @@
       "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }]
     },
     "empty": {
-      "who": "holder",
+      "who": "anyone",
       "starts": "act",
       "needs": [
         { "need": "held_by_actor" },
