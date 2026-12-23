@@ -1023,6 +1023,38 @@ fn i9152_two_members_whose_walks_end_together_both_hold() {
         })
         .collect();
     assert_eq!(told.len(), 2, "each told of itself: {told:?}");
+    // #9552: each word's entry is acted by the one it is said to, at the accept and at a walk's end alike, so neither
+    // reads the other there. They walk half a metre nearer at once, both still out of reach.
+    let souls = [k.w.souls[4], k.w.souls[5]];
+    let envelopes = |k: &Bay| -> Vec<(i64, Id, Actor, replica::effects::Cause)> {
+        let mut out = Vec::new();
+        for e in logged(&k.w).iter().flat_map(|p| p.effects.iter()) {
+            for ev in e.events.iter().flatten() {
+                if ev.name.as_str() == "souls:hold-out-of-reach" && ev.fields[&1] == crew.to_value()
+                {
+                    let to = replica::effects::read_id(&ev.fields[&3]).unwrap();
+                    out.push((e.envelope.at, to, e.envelope.actor, e.envelope.cause));
+                }
+            }
+        }
+        out
+    };
+    k.walk(
+        &[
+            (4, Bay::at(-BESIDE - 1_500, z)),
+            (5, Bay::at(BESIDE + 1_500, z)),
+        ],
+        "both half a metre nearer",
+    );
+    let said = envelopes(&k);
+    println!("K9552 whose words: {said:?}");
+    assert_eq!(said.len(), 4, "each told again at its walk's end: {said:?}");
+    assert_eq!(said[2].0, said[3].0, "SETUP: their walks end in one tick");
+    for (_, to, actor, _) in &said {
+        let own = pair.iter().position(|b| b == to).unwrap();
+        assert_eq!(*actor, Actor::Soul(souls[own]), "its own word: {said:?}");
+    }
+    assert_ne!(said[2].3, said[3].3, "each by its own join: {said:?}");
     assert!(
         writes(&k).is_empty(),
         "nobody in reach, no hold: {:?}",

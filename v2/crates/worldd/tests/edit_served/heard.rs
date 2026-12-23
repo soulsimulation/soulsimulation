@@ -8,6 +8,8 @@ use super::*;
 pub(super) struct Heard {
     pub(super) at: i64,
     pub(super) fields: BTreeMap<u64, Value>,
+    /// Who its entry says acted.
+    pub(super) actor: Actor,
     entry: Vec<u8>,
 }
 
@@ -23,11 +25,12 @@ fn events(entries: &[(i64, Vec<u8>)], name: &str) -> Vec<Heard> {
     let mut out = Vec::new();
     for (at, entry) in entries {
         let e = entry_of(&decode(entry).unwrap().value);
-        for ev in e.iter().flat_map(|e| e.events.iter().flatten()) {
+        for (e, ev) in e.iter().flat_map(|e| e.events.iter().flatten().map(move |v| (e, v))) {
             if ev.name.as_str() == name {
                 out.push(Heard {
                     at: *at,
                     fields: ev.fields.clone(),
+                    actor: e.envelope.actor,
                     entry: entry.clone(),
                 });
             }
