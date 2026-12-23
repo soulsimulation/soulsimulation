@@ -87,10 +87,10 @@ test('the road picture sits on the graded ground; river water at its frozen leve
   assert.ok(water && Math.abs((water.geometry.attributes.position as THREE.BufferAttribute).getY(0) - flow.levels[0]) < 1e-6);
 });
 
-/** Square metres in `box` that lie under a path of `names` and that none draws (`bare`), and that one draws beside them all (`loose`). */
-function paving(w: WorldModel, names: string[], box: [number, number, number, number]): { bare: number; loose: number } {
+/** Square metres in `box` that lie under a path of `whole` and that none of `names` draws (`bare`), and that one draws beside all of `whole` (`loose`). */
+function paving(w: WorldModel, names: string[], box: [number, number, number, number], whole = names): { bare: number; loose: number } {
   const step = 0.1, tri: [number, number][][] = [];
-  const roads = names.map((n) => { const e = w.get(n)!; return { c: centreLine(e.shape!), half: Number(e.params!.width) / 2 }; });
+  const roads = whole.map((n) => { const e = w.get(n)!; return { c: centreLine(e.shape!), half: Number(e.params!.width) / 2 }; });
   for (const n of names) {
     draw(w, n)?.traverse((o) => {
       const m = o as THREE.Mesh; if (!m.isMesh) return;
@@ -121,7 +121,8 @@ test('paths that end on each other leave no hole between them and no loose piece
   placeP(w, 'core/footpath@1', 'link', { path: [[120, 63], [127, 63], [130, 66], [147, 66]] }, { ...plain, width: 3, material: 'stone' });
   placeP(w, 'core/footpath@1', 'short', { path: [[145, 64], [148, 67]] }, { ...plain, width: 2, material: 'gravel' });
   placeP(w, 'core/footpath@1', 'plaza', { path: [[145, 66], [141, 70], [141, 71], [141, 77], [139, 79], [139, 81]] }, { ...plain, width: 2, material: 'gravel' });
-  const town = paving(w, ['link', 'short', 'plaza'], [138, 60, 152, 72]);
+  // `short` lies across the end of `link`: what sticks out of it on either side is less than its own width, and leads nowhere
+  const town = paving(w, ['link', 'short', 'plaza'], [138, 60, 152, 72], ['link', 'plaza']);
   placeP(w, 'core/footpath@1', 'promenade', { path: [[105, -40], [105, 90.5], [105, 133]] }, { ...plain, width: 4, material: 'stone' });
   placeP(w, 'core/footpath@1', 'harbour', { path: [[105, 90.5], [105, 131], [99, 139]] }, { ...plain, width: 3, material: 'gravel' });
   placeP(w, 'core/footpath@1', 'resort', { path: [[105, 133], [154, 133], [158, 128.5], [170, 128.5], [174, 133], [198, 133], [259, 130]] }, { ...plain, width: 3.5, material: 'stone' });

@@ -111,26 +111,26 @@ function kerbCut(j: Junction, x: number, z: number, pad = 0): boolean {
 const inPatch = (j: Junction, x: number, z: number, pad = 0) => (j.kind === 'x' ? Math.hypot(x - j.x, z - j.z) < j.r + pad : kerbCut(j, x, z, pad));
 /**
  * Corner fillets of a tee (drawn by the ending road): two quarter-round flares between its edges and the through road's edge,
- * with kerbs round the arcs. A flare lies between the two edges as they run, at whatever angle they meet, and is left out where
- * either is missing beside it: the road ends short of the other, or the other has ended or turned away (#9953).
+ * with kerbs round the arcs. A flare follows both edges as they run, at whatever angle they meet, and is left out where one of
+ * them is missing beside it: the ending road stops short, or the through road has ended (#9953).
  */
 function fillets(soup: Soup, j: Junction, L: Line, others: Other[], G: (x: number, z: number, lift: number) => V3, col: RGB, kerb: boolean) {
-  const n = j.side!, d = j.d!, e0 = j.wThru! / 2;
-  // the ending road's end, and its direction where it leaves the through road's edge
-  const back = Math.hypot(L.c[0][0] - j.x, L.c[0][1] - j.z) > Math.hypot(L.c[L.c.length - 1][0] - j.x, L.c[L.c.length - 1][1] - j.z);
-  const E = (q: number) => at(L, back ? L.total - q : q), p0 = E(Math.min(L.total, e0)), p1 = E(Math.min(L.total, e0 + RF)), len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) || 1;
-  const u: [number, number] = [(p1[0] - p0[0]) / len, (p1[1] - p0[1]) / len], sin = u[0] * n[0] + u[1] * n[1];
-  if (sin < 0.34) return; // nearly along the through road: no corner to round
-  const k0 = (e0 - (p0[0] - j.x) * n[0] - (p0[1] - j.z) * n[1]) / sin, m: [number, number] = [p0[0] + u[0] * k0, p0[1] + u[1] * k0]; // its centre line on that edge
-  for (const sgn of [1, -1]) {
-    // corner C on the through road's edge at the ending road's edge; a runs away along the through edge, b runs up the ending road
-    const C: [number, number] = [m[0] + d[0] * sgn * (j.wEnd! / 2 / sin), m[1] + d[1] * sgn * (j.wEnd! / 2 / sin)];
-    const a: [number, number] = [d[0] * sgn, d[1] * sgn], b = u;
-    if (![0.1, 0.5, 0.9].every((f) => {
-      const x = C[0] + a[0] * RF * f - n[0] * 0.25, z = C[1] + a[1] * RF * f - n[1] * 0.25, y = nearestOn(L, C[0] + b[0] * RF * f - (a[0] * 0.25) / sin, C[1] + b[1] * RF * f - (a[1] * 0.25) / sin);
-      return others.some((o) => inBB(o, x, z) && paves(o, x, z)) && y.d < j.wEnd! / 2 + 0.05 && y.q > 0 && y.q < L.total;
-    })) continue;
-    const P = (s: number, t: number): [number, number] => [C[0] + a[0] * s + b[0] * t, C[1] + a[1] * s + b[1] * t];
+  const T = j.other.L, e0 = j.wThru! / 2, last = L.c[L.c.length - 1];
+  const back = Math.hypot(L.c[0][0] - j.x, L.c[0][1] - j.z) > Math.hypot(last[0] - j.x, last[1] - j.z);
+  for (const side of [1, -1]) {
+    const edge = (q: number, t = (side * j.wEnd!) / 2) => at(L, back ? L.total - q : q, t), off = (q: number) => nearestOn(T, ...edge(q)).d - e0;
+    // corner C: where this edge of the ending road leaves the through road
+    let q0 = 0, q1 = 0;
+    while (off(q1) < 0 && q1 < L.total) { q0 = q1; q1 += 0.25; }
+    if (off(q1) < 0 || (q1 === 0 && off(0) > 0.3)) continue;
+    for (let k = 0; k < 12; k++) { const m = (q0 + q1) / 2; if (off(m) < 0) q0 = m; else q1 = m; }
+    const C = edge(q1), c = nearestOn(T, C[0], C[1]).q, mid = at(T, c), l = at(T, c, 1), d = dirAt(T, c), m = edge(q1, 0);
+    const away = ((C[0] - m[0]) * d[0] + (C[1] - m[1]) * d[1]) / (j.wEnd! / 2), way = Math.sign(away), left = Math.sign((C[0] - mid[0]) * (l[0] - mid[0]) + (C[1] - mid[1]) * (l[1] - mid[1]));
+    if (Math.abs(away) < 0.34) continue; // nearly along the through road: no corner to round
+    if (c + way * RF < 0 || c + way * RF > T.total || q1 + RF > L.total) continue;
+    const P = (s: number, t: number): [number, number] => { const a = at(T, c + way * s, left * e0), b = edge(q1 + t); return [a[0] + b[0] - C[0], a[1] + b[1] - C[1]]; };
+    // both sides of it are paved
+    if (![0.1, 0.5, 0.9].every((f) => { const a = at(T, c + way * RF * f, left * (e0 - 0.25)); return others.some((o) => inBB(o, a[0], a[1]) && paves(o, a[0], a[1])); })) continue;
     const N = 5;
     for (let i = 0; i < N; i++) for (let k = 0; k < N; k++) {
       const s0 = (RF * i) / N, s1 = (RF * (i + 1)) / N, t0 = (RF * k) / N, t1 = (RF * (k + 1)) / N, sm = (s0 + s1) / 2, tm = (t0 + t1) / 2;
