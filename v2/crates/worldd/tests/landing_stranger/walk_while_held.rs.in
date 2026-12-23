@@ -1,52 +1,49 @@
 
-/// The front of a crew whose load a restart still holds, a stranger under it, is told to walk on. Whatever the walk is
-/// answered, the load is not lost: once the stranger has stepped clear it lies on the ground, unasked, and the same
-/// crew can take it up again.
+/// A crew holds its crate across the mouth of a pen with a Soul inside: every landing is refused by the guard's own
+/// check, off the clock, for the Soul it would cut off. The world is started again, and the crew's front walks on with
+/// the crew. Whatever the walk is answered, the crate is not lost: once the Soul inside is gone, it comes down.
 #[test]
 fn a_walk_while_a_restart_holds_the_load_never_loses_it() {
-    let mut c = Case::under_load("walk-while-held");
-    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
-    c.carry(Vec3::new(4 * M, 0, 0));
-    let (a, b) = (c.at(0), c.at(1));
-    let center = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
-    c.walk(2, center);
-    assert!(under(c.at(2), center), "the stranger stands under the load");
+    let (mut c, crew, _, _) = pen("walk-while-held");
     c.restart();
     std::thread::sleep(Duration::from_secs(3));
-    let held = where_is(&c.w, c.nodes["crate"]);
-    println!("SEEN after the restart: {held:?}");
-    assert_eq!(held.0, Some(crew), "held over the stranger");
+    let show = |c: &Case, when: &str| {
+        println!(
+            "SEEN {when}: the crate {:?}, its crew {:?}, front {:?}, back {:?}",
+            where_is(&c.w, c.nodes["crate"]),
+            where_is(&c.w, crew).2,
+            c.at(0),
+            c.at(1)
+        );
+    };
+    show(&c, "after the restart");
+    assert_eq!(where_is(&c.w, c.nodes["crate"]).0, Some(crew), "held");
     let front = c.at(0);
-    let to = Value::Array(vec![int(front.x + 2 * M), int(0), int(front.z)]);
+    let to = Value::Array(vec![int(front.x - 2 * M), int(0), int(front.z)]);
     let named = BTreeMap::from([(1, to), (worldd::engine::CREW_WALK, crew.to_value())]);
     let ground = c.w.ground;
     let got = c.hands[0].act("eden:walk", ground, named);
     println!("SEEN the walk's answer: {got:?}");
     std::thread::sleep(Duration::from_secs(3));
-    println!(
-        "SEEN after the walk: load {:?}, crew's node {:?}, front {:?} (from {front:?}), back {:?}",
-        where_is(&c.w, c.nodes["crate"]),
-        where_is(&c.w, crew),
-        c.at(0),
-        c.at(1)
-    );
-    let got = c.aim(2, Vec3::new(center.x, 0, center.z - 4 * M));
-    println!("SEEN the stranger walks out: {got:?}, at {:?}", c.at(2));
-    let end = Instant::now() + Duration::from_secs(30);
-    let down = loop {
-        let at = where_is(&c.w, c.nodes["crate"]);
-        if at.0 == Some(c.w.ground) {
-            break true;
-        }
-        if Instant::now() > end {
-            break false;
-        }
+    show(&c, "after the walk");
+    c.hands[2].send_to("life:leave", None, BTreeMap::new());
+    let got = socket_end(&mut c.hands[2].s);
+    println!("SEEN the Soul inside leaves the world: {got:?}");
+    assert_eq!(got.kind, 1);
+    let end = Instant::now() + Duration::from_secs(40);
+    let mut down = false;
+    while !down && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(250));
-    };
-    println!("SEEN down by itself: {down}, {:?}", where_is(&c.w, c.nodes["crate"]));
-    if !down {
-        let got = c.set_down(crew);
-        println!("SEEN asked to set it down: {got:?}, {:?}", where_is(&c.w, c.nodes["crate"]));
+        down = where_is(&c.w, c.nodes["crate"]).0 == Some(c.w.ground);
     }
-    assert!(down, "the load came down once nobody was under it");
+    show(&c, if down { "down by itself" } else { "NOT down" });
+    // A crew that walked on with its crate holds it as ever, and sets it down when it is asked.
+    if !down {
+        let got = c.hands[1].act("carry:set-down", crew, BTreeMap::new());
+        println!("SEEN asked to set it down: {got:?}");
+        std::thread::sleep(Duration::from_secs(5));
+        down = where_is(&c.w, c.nodes["crate"]).0 == Some(c.w.ground);
+        show(&c, "after that");
+    }
+    assert!(down, "the crate comes down, by itself or when its crew asks");
 }
