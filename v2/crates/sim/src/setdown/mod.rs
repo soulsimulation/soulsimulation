@@ -2297,6 +2297,10 @@ pub fn plan_left(
         outline,
         rest,
     } = on_ground(w, &a, &me, &held)?;
+    let mut chosen = chosen;
+    if std::env::var_os("PLANT").is_some() {
+        chosen.pose.position = local;
+    }
     let entries = if chosen.parent == from.node {
         vec![(
             thing,
