@@ -204,6 +204,15 @@ fn swap(seed: u64, turns: bool, stay: bool, ladder: bool) -> Run {
     let mut was: BTreeMap<Id, Vec3> = BTreeMap::new();
     let mut slow_since: BTreeMap<Id, i64> = BTreeMap::new();
     let (mut logged, mut began) = (0, BTreeMap::new());
+    let dump = std::env::var("L2DUMP").is_ok();
+    let mut shown: BTreeMap<Id, (Vec3, bool, bool, bool)> = BTreeMap::new();
+    let mut told = 0;
+    if dump {
+        for b in r.c.controller.bodies() {
+            println!("I {}", b.id.counter());
+        }
+        println!("L {:?}", l.line);
+    }
     for _ in 0..12_000 {
         if ladder
             .as_ref()
@@ -218,6 +227,36 @@ fn swap(seed: u64, turns: bool, stay: bool, ladder: bool) -> Run {
         .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
         r.ticks += 1;
         let now = r.c.now;
+        if dump {
+            println!("T {}", r.ticks);
+            for b in r.c.controller.bodies() {
+                let p = b.pose.position;
+                let at = Vec3::new(p.x / 1000, p.y / 1000, p.z / 1000);
+                let is = (
+                    at,
+                    r.c.controller.carrying(b.id) == Some(stair),
+                    waiting(r.c.fields.get(&b.id)).is_some(),
+                    r.c.ended.contains_key(&b.id),
+                );
+                if shown.insert(b.id, is) != Some(is) {
+                    println!(
+                        "P {} {} {} {} {} {} {}",
+                        b.id.counter(),
+                        at.x,
+                        at.y,
+                        at.z,
+                        u8::from(is.1),
+                        u8::from(is.2),
+                        u8::from(is.3)
+                    );
+                }
+            }
+            let st = r.state();
+            for e in &st.timeline[told..] {
+                println!("G {e:?}");
+            }
+            told = st.timeline.len();
+        }
         // Each still body the ladder steps aside (#6178), each tick while it steps: how far it stands inside the walk's
         // room of another body on its level beyond how far inside it stood as it began.
         if let Some(l) = &ladder {
@@ -283,6 +322,25 @@ fn swap(seed: u64, turns: bool, stay: bool, ladder: bool) -> Run {
         }
         was = inside.into_iter().collect();
         slow_since.retain(|k, _| was.contains_key(k));
+    }
+    if dump {
+        for (who, (at, how)) in &r.c.ended {
+            println!("E {} {at} {how:?}", who.counter());
+        }
+        for (who, goal) in (1..=EACH_WAY as u64).flat_map(|k| {
+            [
+                (id(k), up[k as usize - 1]),
+                (id(100 + k), down[k as usize - 1]),
+            ]
+        }) {
+            println!(
+                "Q {} {} {} {}",
+                who.counter(),
+                goal.x / 1000,
+                goal.y / 1000,
+                goal.z / 1000
+            );
+        }
     }
     r.arrived =
         r.c.controller
@@ -487,7 +545,9 @@ fn by_the_ends(r: &Run) -> usize {
 /// A5 over seeds 1 to `seeds`, four at a time: how many walkers arrive in all, and how many of them rest by the stair's
 /// ends. One line for each seed that leaves someone over.
 fn many_a5(seeds: u64) -> (usize, usize) {
-    let next = std::sync::atomic::AtomicU64::new(1);
+    let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<u64>().ok());
+    let (first, seeds) = (env("L2FROM").unwrap_or(1), env("L2TO").unwrap_or(seeds));
+    let next = std::sync::atomic::AtomicU64::new(first);
     let work = || {
         let (mut arrive, mut ends) = (0, 0);
         loop {
@@ -533,7 +593,9 @@ fn i9251_a_hundred_seeds_of_the_stair() {
     println!(
         "stair, a hundred seeds: {arrive} of 10000 arrive, {ends} of them rest by the stair's ends"
     );
-    assert!(arrive >= 9800, "{arrive} of 10000 arrive");
+    if std::env::var("L2TO").is_err() {
+        assert!(arrive >= 9800, "{arrive} of 10000 arrive");
+    }
 }
 
 /// #6263 A1 and A2: a crossing of a link taken in turns lands only on a free spot. A body stands still by its own order

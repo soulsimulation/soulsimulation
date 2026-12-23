@@ -169,6 +169,11 @@ pub const AT_DETOUR: i64 = 100_000;
 pub const PASS: i64 = 100_000;
 /// TRIAL, never merged: 0 main, 7 the first form, 4 the larger one, 5 the larger one without its way close round, 8 as 5,
 /// and a way on that only grazes one body is walked first.
+fn events() -> bool {
+    static E: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *E.get_or_init(|| std::env::var("L2DUMP").is_ok())
+}
+/// TRIAL, never merged: which form.
 fn form() -> u8 {
     static F: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     *F.get_or_init(|| {
@@ -1847,6 +1852,19 @@ impl Skill for Route {
                                 }
                             }
                             self.detour = Some((s, self.leg, DETOUR_TICKS));
+                            if events() {
+                                println!(
+                                    "D {} beside {} to {} {} wait {} back {} exit {} shut {}",
+                                    host.body().counter(),
+                                    b.id.counter(),
+                                    s.x / 1000,
+                                    s.z / 1000,
+                                    wait,
+                                    back,
+                                    exit.is_some(),
+                                    shut
+                                );
+                            }
                             self.exit = exit;
                             self.round = self.begin_round(
                                 *b,
@@ -2164,6 +2182,18 @@ impl Route {
                     }
                 }
                 self.round = Some(on);
+                if events() {
+                    println!(
+                        "R {} round {} side {} points {} turned {} to {} {}",
+                        from.counter(),
+                        on.at.id.counter(),
+                        on.side,
+                        on.points,
+                        on.turned,
+                        s.x / 1000,
+                        s.z / 1000
+                    );
+                }
                 return Some((s, DETOUR_TICKS));
             }
             if r.turned {
