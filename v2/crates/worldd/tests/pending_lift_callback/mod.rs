@@ -1770,12 +1770,14 @@ fn i9477_the_part_of_a_holder_who_left_is_laid_down_after_the_leave_is_answered(
 
 impl Kept {
     /// A lifted load whose set-down's landing is held back until its act was answered `carry-setting-down`: the load is
-    /// in the crew still, on its way down, and the world's to bring down. With it, how long that took and the act's id.
-    fn handed_over(scene: Scene) -> (Kept, Duration, Id) {
+    /// in the crew still, on its way down, and the world's to bring down. With it, how the load was
+    /// held once up, how long the set-down took to its answer and the act's id.
+    fn handed_over(scene: Scene) -> (Kept, String, Duration, Id) {
         let k = Kept::new(scene, crate::assembly::Step::GenericLanding);
         let crew = k.crew;
         k.done(w1(), 4, "carry:lift", crew, load());
         std::thread::sleep(Duration::from_millis(2_500));
+        let up = k.load();
         let mut act = Intent::read(&intent_bytes(
             scene.actor(w1()),
             5,
@@ -1794,7 +1796,21 @@ impl Kept {
         assert_eq!(said.unwrap_err(), "carry-setting-down");
         assert_eq!(k.on(), Some(crew), "still held");
         let id = act_id(&k.store, scene.actor(w1()), 5);
-        (k, asked.elapsed(), id)
+        (k, up, asked.elapsed(), id)
+    }
+
+    /// How far `who` is from where the crew began, mm.
+    fn off(&self, who: Id) -> i64 {
+        let r = replay_in(self.scene, &self.store);
+        let t = r.tree();
+        let from = if who == w1() { at1() } else { at2() };
+        let at = t.handle(who).and_then(|h| t.node(h)?.place());
+        at.map_or(-1, |p| {
+            (p.position.x - from.x)
+                .abs()
+                .max((p.position.z - from.z).abs())
+                / 1_000
+        })
     }
 
     /// Where the load is: on the ground and how high, or in the crew; the crew's members and whether they hold it.
@@ -1807,10 +1823,11 @@ impl Kept {
             return format!("ground, {} um up", place.position.y);
         }
         let holds = crate::engine::holds_on(t, self.crew);
+        let crew = t.handle(self.crew).and_then(|h| t.node(h));
         format!(
-            "in {:?}, crew {}, holds {:?}",
-            n.parent().map(Id::counter),
-            t.handle(self.crew).is_some(),
+            "in its crew: {}, {:?} um up, holds {:?}",
+            n.parent() == Some(self.crew),
+            crew.and_then(|c| c.place()).map(|p| p.position.y),
             holds.map(|h| (h.phase, h.holds.len()))
         )
     }
@@ -1868,7 +1885,7 @@ fn i9477_a_load_handed_to_the_world_rests_whatever_its_crew_does_next() {
     ];
     let mut wrong = Vec::new();
     for (what, scene, asks) in cases {
-        let (k, _, _) = Kept::handed_over(scene);
+        let (k, up, ..) = Kept::handed_over(scene);
         let mut sequence = BTreeMap::from([(w1(), 5), (w2(), 1)]);
         let asked: Vec<_> = asks
             .iter()
@@ -1897,7 +1914,7 @@ fn i9477_a_load_handed_to_the_world_rests_whatever_its_crew_does_next() {
             }
         }
         std::thread::sleep(Duration::from_millis(1_500));
-        let between = k.load();
+        let between = (k.load(), k.off(w1()), k.off(w2()));
         k.go.send(()).unwrap();
         let said: Vec<_> = asked
             .iter()
@@ -1908,12 +1925,16 @@ fn i9477_a_load_handed_to_the_world_rests_whatever_its_crew_does_next() {
         let twice = asked
             .iter()
             .any(|(_, rx)| one_answer(rx, Duration::ZERO).is_some());
-        println!("#9477 {what}: {between}; then {said:?}; then {after}");
+        println!(
+            "#9477 {what}: {between:?}; then {said:?}; then {after}, {} and {} mm off",
+            k.off(w1()),
+            k.off(w2())
+        );
         let lifted = said
             .iter()
             .any(|(v, a)| *v == "carry:lift" && matches!(a, Some(Ok(_))));
         let there = match lifted {
-            true => after.contains("crew true") && after.contains(", 2))"),
+            true => after == up,
             false => after == "ground, 0 um up",
         };
         if !there || twice || said.iter().any(|(_, a)| a.is_none()) {
@@ -1929,7 +1950,7 @@ fn i9477_a_load_handed_to_the_world_rests_whatever_its_crew_does_next() {
 /// more is caused by the act.
 #[test]
 fn i9477_a_set_down_held_up_past_its_deadline_is_handed_to_the_world() {
-    let (k, took, id) = Kept::handed_over(Scene::Load);
+    let (k, _, took, id) = Kept::handed_over(Scene::Load);
     let wrote = caused(&k.store, id);
     println!("#9477 the set-down answered after {took:?}, {wrote} entries caused");
     assert!((7_000..12_000).contains(&took.as_millis()), "{took:?}");
