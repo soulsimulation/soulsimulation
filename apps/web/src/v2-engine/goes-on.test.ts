@@ -1,0 +1,166 @@
+// #9657: a world that says it is still is drawn on past its word, by the page's own bridge, clock and rule for the target.
+// Model time: `performance.now` is the test's.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
+import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { FurtherBack } from '../further-back.ts';
+import { LiveClock } from '../live-clock.ts';
+import { stepLive } from '../live-target.ts';
+import { chunkAt, recordingTick, validChunks } from '../WorldGeometry.ts';
+import { V2Bridge } from './bridge.ts';
+import { coursePlaces, type CourseAt } from './course-samples.ts';
+import { GO_ON_US, stands, STILL_US } from './still-time.ts';
+import { STREAM_NOTICE, STREAM_SILENCE_MS, StreamLife, streamNotice } from './stream-health.ts';
+import { DT, TICK_US } from './takes.ts';
+
+const Q = 2 ** 30, S = 1_000_000, T0 = 1_000 * S, V = 1.4;
+const world = { id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: null };
+const walker = { id: 'b.1', kind: 'souls:body@1', parent: 'w.0', slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: T0, soul: 'soul-abc-1', name: 'Ada' };
+type M = Parameters<V2Bridge['receive']>[0];
+type Frame = { now: number; tick: number; est: number; newest: number | null; x: number | null; z: number | null };
+
+/** A world whose walker walks until `stops` and again from `wakes` (world s from T0), and its page. A part ends each half
+ *  second and is there `trip` ms later; from `first` ms after it stops come the pointer's words, `every` ms, each `old` ms
+ *  old. */
+function page(o: { stops: number; wakes?: number; seconds: number; trip?: number; every?: number; old?: number; first?: number; until?: number; more?: { at: number; m: M }[]; joins?: number; nodes?: object[]; late?: (end: number) => number; places?: (from: number, to: number) => Record<string, number[]>; back?: boolean }) {
+  const trip = o.trip ?? 200, every = o.every ?? 1000, old = o.old ?? 500, wakes = o.wakes ?? Infinity, out: { at: number; m: M }[] = [], T = (s: number) => T0 + Math.round(s * S);
+  const pos = (s: number) => Math.round((s <= o.stops ? s : s <= wakes ? o.stops : o.stops + s - wakes) * V * S);
+  const wrote = (end: number) => end - 0.5 < o.stops || end > wakes, first = o.joins ?? 0;
+  const steps: number[] = []; for (let s = 0; s < o.seconds; s = +(s + 0.2).toFixed(3)) if (s <= o.stops || s >= wakes) steps.push(s);
+  steps.push(o.stops); if (wakes < Infinity) steps.push(wakes); steps.sort((a, b) => a - b);
+  out.push({ at: first * 1000, m: { t: 'snapshot', s: { nodes: [world, { ...walker, pos: [pos(first), 0, 0] }, ...(o.nodes ?? [])], removed: [] } } as unknown as M });
+  let partTo = first ? null : 0, moved = -Infinity, n = 0, coursed = first;
+  for (let end = 0.5; end <= o.seconds; end += 0.5) if (wrote(end) && end > first) {
+    const s = steps.filter((x, i) => x >= end - 0.5 && x < end && x !== steps[i - 1]);
+    out.push({ at: end * 1000 + trip + (o.late?.(end) ?? 0), m: { t: 'part', p: { number: n++, from: T(end - 0.5), to: T(end), nodes: [], removed: [], samples: s.map((x) => ['b.1', 'w.0', null, T(x), pos(x), 0, 0]), ...(o.places ? { courses: o.places(T(end - 0.5), T(end)) } : {}) } } as unknown as M });
+  }
+  const parts = out.filter((x) => x.m.t === 'part').map((x) => (x.m as unknown as { p: { to: number; samples: [string, string, null, number][] } }).p);
+  for (let at = Math.max(o.stops, first) * 1000 + (o.first ?? 830); at < Math.min(o.until ?? Infinity, wakes, o.seconds) * 1000; at += every) {
+    const q = T(Math.floor((at - old) / 100) / 10), had = parts.filter((p, i) => out.filter((x) => x.m.t === 'part')[i]!.at <= at);
+    partTo = had.length ? had.at(-1)!.to : null; moved = had.length ? Math.max(...had.flatMap((p) => p.samples.map((x) => x[3]))) : -Infinity;
+    if (partTo !== null && q <= partTo) continue;
+    const still = stands(q, partTo, moved), to = still ? q + GO_ON_US : q, from = Math.max(coursed, partTo ?? first);
+    out.push({ at, m: { t: 'pointer', p: { newest: null, newestTo: partTo, period: 500_000, anchorWorld: q, anchorWallMs: 0, quietUntil: q, ...(still ? { stands: true } : {}), ...(o.places ? { courses: o.places(from, to) } : {}) } } as unknown as M });
+    coursed = to;
+  }
+  out.push(...(o.more ?? []));
+  out.sort((a, b) => a.at - b.at);
+  const bridge = new V2Bridge({ rulesVersion: 'test/1' }), clock = new LiveClock(), life = new StreamLife(), frames: Frame[] = [], notices: { at: number; says: string | null }[] = [], words: number[] = [];
+  if (o.back !== false) bridge.view.back = new FurtherBack();
+  const real = performance.now;
+  let now = 0, next = 0, looked = 0, last = 0, errorAt: number | null = null;
+  performance.now = () => now;
+  try {
+    for (now = first * 1000; now < o.seconds * 1000; now += 20) {
+      while (next < out.length && out[next]!.at <= now) { if (out[next]!.m.t === 'pointer') words.push(now); bridge.receive(out[next++]!.m); }
+      if (now - looked >= 200) {
+        looked = now; bridge.goOn(); life.see(bridge.view, now);
+        if (bridge.view.error && errorAt === null) errorAt = now;
+        const says = streamNotice({ failed: false, error: bridge.view.error, errorAtParts: life.parts, errorAt, parts: life.parts, startedAt: 0, lastPartAt: life.lastPartAt, now });
+        if (says !== (notices.at(-1)?.says ?? null)) notices.push({ at: now, says });
+      }
+      const t = bridge.view.takes, chunks = validChunks(t.chunks).filter((c) => c.fromTick <= t.serverTick);
+      const at = stepLive(clock, (now - last) / 1000, t, chunks, 1 / DT, now), pick = chunkAt(chunks, at.tick);
+      last = now;
+      const drawn = pick && sampleTake(pick.chunk.take, (recordingTick(pick.chunk, at.tick) - pick.chunk.fromTick) * DT).entities;
+      frames.push({ now, tick: at.tick, est: t.serverTick + (now - t.receivedAt) / 50, newest: at.newest, x: Object.entries(drawn ?? {}).find(([id]) => id.startsWith('v2_b_1'))?.[1].p[0] ?? null, z: drawn?.['alpine-cable-car#cabin-1']?.p[2] ?? null });
+    }
+  } finally { performance.now = real; }
+  /** World s from T0 a frame draws; whether it stands at the end of what the page has. */
+  const sec = (f: Frame) => (f.tick * TICK_US - T0) / S, held = (f: Frame) => f.newest !== null && f.tick >= f.newest;
+  return { bridge, frames, notices, words, sec, held, pos: (s: number) => pos(s) / S };
+}
+const back = (F: Frame[]) => F.filter((f, i) => i && f.tick < F[i - 1]!.tick - 1e-9).length;
+/** The walker's longest step in a frame past the walk itself, m. */
+const jump = (F: Frame[], from: number) => Math.max(...F.map((f, i) => (i && f.now > from && f.x !== null && F[i - 1]!.x !== null ? Math.abs(f.x - F[i - 1]!.x!) - V * (f.tick - F[i - 1]!.tick) * DT : 0)));
+
+test('#9657 a world stands once nobody is between two steps, and not before', () => {
+  assert.ok(stands(10 * S, null, -Infinity), 'the page came to a world already still');
+  assert.ok(!stands(10 * S, 10 * S, 0), 'nothing is said past the newest part');
+  assert.ok(stands(10.1 * S, 10 * S, 9.8 * S), 'the last step was 0.3 s before the word');
+  assert.ok(!stands(10.1 * S, 10 * S, 9.9 * S), 'a walker says nothing for 0.2 s between two steps');
+  assert.ok(!stands(10.1 * S, 10 * S, 10.1 * S - STILL_US + 1));
+});
+
+test('#9657 the picture of a world that goes still goes on, and what wakes it is seen from its first step', () => {
+  for (const [old, trip] of [[100, 200], [500, 200], [500, 260]] as const) for (const wakes of [13.25, 14.05, 17.3]) {
+    const r = page({ stops: 11.9, wakes, seconds: 25, old, trip }), what = `words ${old} ms old, parts ${trip} ms on the way, awake at ${wakes} s`;
+    const F = r.frames.filter((f) => f.now > 5000);
+    assert.equal(F.filter(r.held).length, 0, `${what}: the picture never stands`);
+    assert.equal(back(F), 0, `${what}: nor goes back`);
+    assert.ok(jump(F, 5000) < 0.02, `${what}: the walker jumps ${jump(F, 5000).toFixed(2)} m`);
+    // it is drawn where it was at each moment, the first steps too, though the chunk they are in was made without them
+    for (const f of F) if (r.sec(f) > 5) assert.ok(Math.abs(f.x! - r.pos(r.sec(f))) < 0.15, `${what}: at ${r.sec(f).toFixed(2)} s it is drawn at ${f.x!.toFixed(2)} m, and was at ${r.pos(r.sec(f)).toFixed(2)}`);
+  }
+});
+
+test('#9657 the first part of the waking world makes the chunk that plays again: its motion is not swallowed', () => {
+  // the page hears of the waking late: the playhead has passed the first step by then. It is not kept from view for the rest
+  // of a chunk already made, and from then on the walker is where it was
+  for (const by of [600, 1000, 1400]) {
+    const r = page({ stops: 11.9, wakes: 16.05, seconds: 26, late: (end) => (end > 16 && end < 18 ? Math.max(0, by - (end - 16.5) * 1000) : 0) }), F = r.frames.filter((f) => f.now > 5000);
+    assert.equal(back(F), 0, 'never back');
+    const heard = 16_500 + 200 + by, seen = F.find((f) => f.now >= heard && f.x! > r.pos(16) + 0.01)!;
+    const passed = r.sec(F.find((f) => f.now >= heard)!) - 16.05;
+    assert.ok(seen.now - heard <= Math.max(40, -passed * 1000 / 0.88 + 40), `${by} ms late: heard at ${heard}, seen at ${seen.now}, the picture ${passed.toFixed(2)} s past the first step`);
+  }
+});
+
+test('#9657 a world truly gone: the picture stops 2.5 s past its last word, and the notice comes when it did', () => {
+  const r = page({ stops: 11.9, until: 16, seconds: 40 }), F = r.frames.filter((f) => f.now > 5000), word = r.words.at(-1)!;
+  const to = r.bridge.view.newestTo!;
+  assert.ok(to < T0 + 16 * S, 'the page\'s own going on is no word of the world');
+  const end = F.at(-1)!;
+  assert.ok(r.held(end), 'the picture stands');
+  assert.ok(end.tick * TICK_US <= to + GO_ON_US && end.tick * TICK_US > to + GO_ON_US - S, `at ${((end.tick * TICK_US - to) / S).toFixed(2)} s past the last word`);
+  assert.deepEqual(r.notices.map((n) => n.says), [STREAM_NOTICE]);
+  assert.ok(r.notices[0]!.at - word >= STREAM_SILENCE_MS && r.notices[0]!.at - word < STREAM_SILENCE_MS + 400, `the notice comes ${r.notices[0]!.at - word} ms after the last word`);
+  // cut off: the reader's error says so at once, though the picture still goes on
+  const cut = page({ stops: 11.9, until: 16, seconds: 20, more: [{ at: 16_500, m: { t: 'error', message: 'Failed to fetch' } }] });
+  assert.deepEqual(cut.notices.map((n) => n.says), [STREAM_NOTICE]);
+  assert.ok(cut.notices[0]!.at - 16_500 <= 200, `${cut.notices[0]!.at - 16_500} ms after the read failed`);
+});
+
+test('#9657 a new generation, read while the world stands, stops nothing and is no word of its own', () => {
+  const nodes = [world, { ...walker, pos: [Math.round(11.9 * V * S), 0, 0] }];
+  for (const at of [13_100, 14_900]) {
+    const r = page({ stops: 11.9, wakes: 17.3, seconds: 24, more: [{ at, m: { t: 'snapshot', s: { nodes, removed: [] } } as unknown as M }] }), F = r.frames.filter((f) => f.now > 5000);
+    assert.deepEqual([F.filter(r.held).length, back(F)], [0, 0]);
+    assert.ok(jump(F, 5000) < 0.02);
+  }
+});
+
+test('#9657 a page that comes to a world already still draws it on, and sees it wake', () => {
+  const r = page({ stops: 5, joins: 10, wakes: 16.3, seconds: 24 }), F = r.frames.filter((f) => f.now > 12_000);
+  assert.deepEqual([F.filter(r.held).length, back(F)], [0, 0]);
+  assert.ok(F.every((f) => f.x !== null));
+  assert.ok(jump(F, 12_000) < 0.02);
+});
+
+test('#9657 a part that is late in a world that moves is waited for: nothing is drawn ahead without the world\'s word', () => {
+  const r = page({ stops: 11.9, seconds: 20, until: 0 }), F = r.frames;
+  assert.ok(r.held(F.at(-1)!));
+  assert.equal(r.bridge.view.takes.chunks.at(-1)!.toTick * TICK_US, T0 + 11.5 * S, 'as far as the parts say, and no further');
+});
+
+test('#9657 a world that stood while its page went on is met where it says it is', () => {
+  // the words stop at 14 s and come again 8 s later, saying the time went on from where it was
+  const more = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => ({ at: 22_000 + k * 1000, m: { t: 'pointer', p: { newest: null, newestTo: T0 + 12 * S, period: 500_000, anchorWorld: 0, anchorWallMs: 0, quietUntil: T0 + (14 + k) * S, stands: true } } as unknown as M }));
+  const r = page({ stops: 11.9, until: 14, seconds: 30, more });
+  assert.equal(back(r.frames.filter((f) => f.now > 5000)), 0);
+  // from the second word on the page's estimate of the world's time is within a second of what the world says
+  for (const f of r.frames.filter((f) => f.now >= 23_000 && f.now % 1000 === 0)) {
+    const ahead = (f.est * TICK_US - T0) / S - (f.now / 1000 - 8);
+    assert.ok(ahead <= 1, `at ${f.now} ms the page takes the world to be ${ahead.toFixed(2)} s further than its word`);
+  }
+});
+
+const cableCar = { id: 'w.6', kind: 'eden:cable_car@1', parent: 'w.0', slot: null, pos: [20_000_000, 0, 0], rot: [Q, 0, 0, 0], at: null, origin: 'alpine-cable-car', slots: [[1, 0, 450, 0, 0, 1]], seats: { 1: new Uint8Array([2]) } };
+const seatAt: CourseAt = (_f, t) => [0n, 450_000n, BigInt(Math.round(Number(t) - T0)), 0n, 0n, 1_000_000n];
+test('#9657 a ride goes on along its course while the world stands, past the world\'s word too', () => {
+  const r = page({ stops: 11.9, wakes: 17.3, seconds: 24, nodes: [cableCar], places: (from, to) => coursePlaces(seatAt, [cableCar] as never, from, to) });
+  const F = r.frames.filter((f) => f.now > 5000);
+  for (const f of F) assert.ok(Math.abs(f.z! - r.sec(f)) < 0.02, `at ${r.sec(f).toFixed(2)} s the cabin is at ${f.z!.toFixed(2)} m`);
+  assert.ok(F.some((f) => f.tick * TICK_US > T0 + 12.5 * S));
+});
