@@ -244,6 +244,20 @@ fn i9369_an_ordinary_landing_written_without_its_map_gets_it() {
     let process = c.process.as_ref().unwrap();
     let again = process.lines.try_iter().find(|l| l.contains("carry.map-installed"));
     assert_eq!(again, None);
+    // The health file says it, once written again: one map asked for at a time, and none still owed.
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let text = std::fs::read_to_string(c.w.dir.join("health.json")).unwrap_or_default();
+        let gauge = text.split_once("\"owed_maps\":").map_or("", |(_, o)| o);
+        if gauge.starts_with("{\"limit\":1,\"loads\":0,\"out\":0,")
+            && gauge.contains("\"installed\":1,")
+        {
+            break;
+        }
+        let gauge = gauge.split('}').next();
+        assert!(Instant::now() < end, "owed_maps: {gauge:?}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// The map that waits is not prepared again while neither the Soul in its way nor the ground changes.
