@@ -4,7 +4,7 @@ import type {Api} from './useSouls.ts';
 import {clockAt,reportAgentPresence,withLink} from './agent-presence.ts';
 import {readLink} from './soul-state.ts';
 import {pollInbox} from './inbox-poll.ts';
-import {v2OwnerMailbox,watchV2OwnerMailbox} from './v2-engine/owner-mailbox.ts';
+import {BROKE_SEND,v2OwnerMailbox,watchV2OwnerMailbox} from './v2-engine/owner-mailbox.ts';
 import {ASK_SENDS,asksClosed,asksSent,closeAsks,countAskSend} from './soul-asks.ts';
 import './AgentMessageBox.css';
 
@@ -32,6 +32,8 @@ export type AgentInbox = {
 };
 /** #1330: the box's one line while the world is unavailable; what is typed stays in the box. */
 export const UNAVAILABLE_LINE = 'The world is unavailable right now, so this can\'t be sent. Your message stays here; send it when the world is back.';
+/** #9885: the same beside `BROKE_SEND`: that message may have arrived, so nothing asks for it again. */
+const NOTHING_SENT_LINE = 'The world is unavailable right now, so nothing can be sent.';
 export type Doing = {phase: 'thinking'} | {phase: 'running' | 'done' | 'failed' | 'refused' | 'cut' | 'paused'; text: string; reason?: string; step?: {n: number; of: number}};
 const PHASES = ['running', 'done', 'failed', 'refused', 'cut', 'paused'] as const;
 const PHASE_WORD: Record<(typeof PHASES)[number], string> = {running: 'running', done: 'done', failed: 'failed', refused: 'refused', cut: 'cut short', paused: 'paused'};
@@ -183,7 +185,7 @@ export function AgentMessageBoxView({kind, name, inbox, prompt = '', text, sendi
       {asks.map(a => <button type="button" key={a} className="agent-message-ask" data-ask="1" onClick={() => onAsk(a)}>{a}</button>)}
       {onAsksClose && <button type="button" className="agent-message-asks-close" aria-label="Hide these suggestions" title="Hide these suggestions" onClick={onAsksClose}>×</button>}
     </div>}
-    {down && <p className="agent-message-unavailable" role="status" data-world-unavailable="1">{UNAVAILABLE_LINE}</p>}
+    {down && <p className="agent-message-unavailable" role="status" data-world-unavailable="1">{error === BROKE_SEND ? NOTHING_SENT_LINE : UNAVAILABLE_LINE}</p>}
     {latest && <p className="agent-message-receipt" role="status" title={receipt} data-message-state={latest.state} data-thinking={thinking ? '1' : undefined}>
       <span className="agent-message-state">{state}</span><span aria-hidden="true"> · </span><span className="agent-message-text">{latest.text}</span>
       {answers.map((a, i) => <span key={i} className="agent-message-answer"><span aria-hidden="true"> · </span><span className="agent-message-reply">{a}</span></span>)}
@@ -250,8 +252,9 @@ export function SoulMessageBox({name, inbox, send, draftKey, asks = []}: {name?:
   const [sends, setSends] = useState(() => asksSent(draftKey)), [closed, setClosed] = useState(() => asksClosed(draftKey));
   const mounted = useRef(true);
   useEffect(() => {mounted.current = true; return () => {mounted.current = false;};}, []);
-  // #1330: the outage's line says why it can't send; an earlier error is from before it
-  useEffect(() => {if (inbox?.unavailable) setError('');}, [inbox?.unavailable]);
+  // #1330: the outage's line says why it can't send; an earlier error is from before it, but for a send that the break
+  // itself cut off (#9885): that one may have arrived, and says so until the next send
+  useEffect(() => {if (inbox?.unavailable) setError(e => e === BROKE_SEND ? e : '');}, [inbox?.unavailable]);
   const deliver = async (message: string) => {
     if (sending || inbox?.unavailable || !message.trim()) return;
     setSending(true); setError('');

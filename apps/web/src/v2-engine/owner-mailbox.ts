@@ -195,7 +195,7 @@ type Sock = { onText: ((t: string) => void) | null; onOpen?: ((open: boolean) =>
  *  says the world is unavailable: longer than one reconnect (1 s), so a socket that comes straight back says nothing. */
 export const OUTAGE_MS = 3000;
 /** #9885: what a send says when the connection broke before the mailbox answered it. */
-const BROKE_SEND = 'The connection broke while this was being sent, so it may have arrived. Check before you send it again.';
+export const BROKE_SEND = 'The connection broke while this was being sent, so it may have arrived. Check before you send it again.';
 /** #1330: what a send says while the box's socket is down; the words stay in the box. */
 export const UNAVAILABLE_SEND = 'The world is unavailable right now. Your message is still here: send it when the world is back.';
 /** 29 Nov: how long the gateway must have said the agent's client is gone before the card says Disconnected. A client
