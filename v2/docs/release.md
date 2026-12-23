@@ -168,8 +168,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    state may no longer fit is held by name for that kind alone (a `kept:` line; the world keeps its own entry, and the
    release's other changes and added kinds are staged, #7412): a state field gone that a thing of the world carries, an
    entry the world keeps may read or not everyone may see (the plan reads the world's things to tell; what a thing is
-   given between the plan and the restart stays on it, read by nothing, so a number once used must not be given to a new
-   field), one retyped, an enum value gone, an int's range narrowed, a slot gone, renumbered or admitting less, a role
+   given between the plan and the restart stays on it, read by nothing), a new field whose number things hold an older
+   value under, one retyped, an enum value gone, an int's range narrowed, a slot gone, renumbered or admitting less, a role
    gone, another owner. A world that would not
    build, would leave a pinned revision with no definition, or keeps no header is refused by name and nothing of it is
    staged (`entries.<name>`). An entry only
