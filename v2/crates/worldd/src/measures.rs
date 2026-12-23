@@ -543,9 +543,10 @@ impl Measures {
         ARCHIVE.json_with(
             "archive",
             &format!(
-                "{},{}",
+                "{},{}{}",
                 archive_fields(&ARCHIVE, &ARCHIVE_QUEUE, &ARCHIVE_LATE),
-                ARCHIVE_OPEN.fields()
+                ARCHIVE_OPEN.fields(),
+                ARCHIVE_FAULTS.fields()
             ),
             &mut o,
         );
@@ -1492,6 +1493,31 @@ impl Copies {
 /// the disk for it to read once it has caught up (`worldd serve`'s handover sets them, under its own lock).
 pub struct Backlog(Mutex<(u64, u64, u64)>);
 
+/// What has held the history archiver up since the world's start (#9833; `archive.faults` and `archive.last_fault` in
+/// `health.json`): how many times it ended or the store refused a call of it, a call that is tried again counted once,
+/// and the last one's fault. They stay once the archive is `current` again; no field before the first.
+pub struct Faults(Mutex<(u64, String)>);
+
+/// This process's archiver's faults.
+pub static ARCHIVE_FAULTS: Faults = Faults(Mutex::new((0, String::new())));
+
+impl Faults {
+    /// Held up once more, by `fault`.
+    pub fn count(&self, fault: &str) {
+        let mut f = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        *f = (f.0 + 1, fault.to_owned());
+    }
+
+    /// `,"faults":n,"last_fault":"..."`; nothing before the first.
+    pub fn fields(&self) -> String {
+        let f = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match f.0 {
+            0 => String::new(),
+            n => format!(",\"faults\":{n},\"last_fault\":\"{}\"", quoted(&f.1)),
+        }
+    }
+}
+
 /// This process's archiver's backlog.
 pub static ARCHIVE_QUEUE: Backlog = Backlog(Mutex::new((0, 0, 0)));
 
@@ -1509,9 +1535,13 @@ impl OpenObject {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = now;
     }
 
+    pub fn now(&self) -> (u64, u64) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// `"open_records":n,"open_bytes":n`.
     fn fields(&self) -> String {
-        let (n, b) = *self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let (n, b) = self.now();
         format!("\"open_records\":{n},\"open_bytes\":{b}")
     }
 }
@@ -1610,6 +1640,11 @@ impl Stream {
             "{{\"state\":\"stopped\",\"fault\":\"{}\"}}",
             quoted(fault)
         ));
+    }
+
+    /// What it says now, for a caller that says something else for a while and then this again ([`Stream::set_json`]).
+    pub fn said(&self) -> String {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Whether a running helper waits for the store ([`Stream::behind`]).
