@@ -69,6 +69,9 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
 
     // motion, #9946
 
+    // sky, #9997: 'mars' or 'mars-held'; the page's own until the owner has chosen
+    sky: { kind: 'page' },
+
     // levels of detail, #9606
     detail: {},
 

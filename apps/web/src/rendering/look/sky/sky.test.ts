@@ -1,0 +1,97 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+
+(globalThis as { location?: unknown }).location ??= new URL('http://offline.invalid/w/fixture');  // world-path.ts reads it on import
+const { Daylight } = await import('../../../daylight.ts');
+const { createWorldAtmosphere } = await import('../../../WorldAtmosphere.ts');
+const { LookNext } = await import('../index.ts');
+const { SKIES, airNow, luma, readAir } = await import('./air.ts');
+const { drawAir, isSkyDome } = await import('./dome.ts');
+const { loadTurning, turning, turnSky } = await import('./moons.ts');
+const { readWeather, weatherNow } = await import('./weather-now.ts');
+const { iceAt } = await import('../groups/sky.ts');
+const { clockMs } = await import('../../../atmosphere/weather.ts');
+import type { SkyDome } from '../../../atmosphere/sky.ts';
+import type { LookShader } from '../registry.ts';
+
+type Weather = { kind: string; clouds: number; rain: number; wind: number; fog: number; intensity: number };
+const CLEAR: Weather = { kind: 'clear', clouds: 0.1, rain: 0, wind: 0.2, fog: 0, intensity: 0 };
+/** The page's own light and atmosphere at a clock, settled in one weather, with the look over it. */
+function page(clock: string, weather: Weather = CLEAR) {
+  const scene = new THREE.Scene(), light = new Daylight(scene), atmosphere = createWorldAtmosphere(scene), camera = new THREE.PerspectiveCamera();
+  const renderer = { renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) } } as unknown as THREE.WebGLRenderer;
+  const look = new LookNext({ worldId: 'w', tier: 'phone', search: '', renderer, scene, available: true, worlds: {} });
+  let seconds = 0;
+  const frame = (n = 1) => { for (let i = 0; i < n; i++) { seconds += 0.5; light.update(clock); atmosphere.update({ seconds, dt: 0.5, clock, daylight: light.daylight, camera, eden: true, profile: 'world', reducedMotion: false, weather: weather as never });
+    if (look.on) look.frame({ camera, light, daylight: light.daylight, night: 0, hour: 12, dt: 0.5, seconds, target: new THREE.Vector3(), shot: true }); } };
+  frame(400);
+  const dome = (scene.userData.skyNow as () => SkyDome['uniforms'])();
+  const all = () => JSON.stringify([Object.entries(dome).filter(([k]) => k !== 'uNoise' && k !== 'uCloud' && k !== 'uBow').map(([, u]) => u.value), dome.uCloud.value.x, dome.uBow.value.y, light.sun.color, light.hemi.color, light.fill.color, light.sun.intensity, light.sun.shadow.radius, scene.fog && (scene.fog as THREE.Fog).color]);
+  return { scene, light, look, dome, frame, all, weather: () => readWeather(dome, light.daylight!, weatherNow()), done: () => { look.dispose(); atmosphere.dispose(); light.dispose(); } };
+}
+const brown = (c: THREE.Color) => c.r > c.g && c.g > c.b;
+
+void test('off is the page\'s own sky, and switching back leaves nothing behind', () => {
+  for (const clock of ['2026-12-23T12:00:00', '2026-12-23T16:40:00', '2026-12-23T22:30:00']) {
+    const p = page(clock); p.frame(); const was = p.all();
+    p.look.set(true); p.frame(); assert.equal(p.all(), was, 'on, with the page\'s own kind');
+    p.look.values({ sky: { kind: 'mars' } }); p.frame(3); assert.notEqual(p.all(), was);
+    p.look.values({ sky: { kind: 'page' } }); p.frame(2); assert.equal(p.all(), was, 'kind back to page');
+    p.look.values({ sky: { kind: 'mars-held' } }); p.frame(3); p.look.set(false); p.frame(); assert.equal(p.all(), was, 'look off');
+    p.done();
+  }
+});
+
+void test('by day the sky, the far things and the fill are brown, the light on things keeps its strength, and no clouds are heaped', () => {
+  const p = page('2026-12-23T12:00:00'), sun = luma(p.light.sun.color), hemi = luma(p.light.hemi.color);
+  assert.ok(p.dome.uZenith.value.b > p.dome.uZenith.value.r, 'blue on the page');
+  p.look.set(true); p.look.values({ sky: { kind: 'mars' } }); p.frame(3);
+  const fog = (p.scene.fog as THREE.FogExp2).color, { uZenith, uHorizon, uCloud, uMoon } = p.dome;
+  assert.ok(brown(uZenith.value) && brown(uHorizon.value) && brown(fog) && brown(p.light.hemi.color));
+  assert.ok(luma(uHorizon.value) > 1.8 * luma(uZenith.value), 'paler low down');
+  assert.ok(Math.abs(luma(p.light.sun.color) - sun) < 1e-6 && Math.abs(luma(p.light.hemi.color) - hemi) < 1e-6);
+  assert.ok(uCloud.value.x < 0 && uMoon.value.w === 0);
+  p.done();
+});
+
+void test('a creator\'s weather is read back from the page and wins', () => {
+  const read = (clock: string, w: Partial<Weather>) => { const p = page(clock, { ...CLEAR, ...w }), out = p.weather(); p.done(); return out; };
+  for (const clock of ['2026-12-23T12:00:00', '2026-12-23T22:30:00']) {
+    assert.ok(read(clock, {}).fog < 0.05 && Math.abs(read(clock, {}).cloud - 0.1) < 0.02, clock);
+    assert.ok(Math.abs(read(clock, { kind: 'fog', fog: 1, clouds: 0.3 }).fog - 1) < 0.08, clock);
+    const storm = read(clock, { kind: 'storm', clouds: 1, rain: 1 }); assert.ok(storm.cloud > 0.95 && storm.rain > 0.95, clock);
+  }
+  const p = page('2026-12-23T12:00:00', { ...CLEAR, kind: 'storm', clouds: 1, rain: 1, wind: 0.8, intensity: 1 }), cover = p.dome.uCloud.value.x, grey = p.dome.uZenith.value.clone();
+  p.look.set(true); p.look.values({ sky: { kind: 'mars' } }); p.frame(3);
+  assert.equal(p.dome.uCloud.value.x, cover, 'the storm\'s clouds'); assert.ok(Math.abs(luma(p.dome.uZenith.value) - luma(grey)) < 0.06);
+  p.done();
+});
+
+void test('the glow beside the sun is blue when it is low and not when it is high, and dust storms drown it', () => {
+  for (const air of Object.values(SKIES)) {
+    const high = readAir(air, 50, 0, airNow()); assert.ok(brown(high.around));
+    const low = readAir(air, 2, 0, airNow()), glow = low.glow; assert.ok(low.around.b > 1.5 * low.around.r && brown(low.horizon));
+    assert.ok(readAir(air, 2, 1, airNow()).glow < glow);
+    let last = Infinity; for (let e = 50; e > -30; e--) { const l = luma(readAir(air, e, 0, airNow()).horizon); assert.ok(l <= last + 1e-9, `darker as the sun goes down, ${e}`); last = l; }
+  }
+});
+
+void test('the sky turns about one axis all year; the near moon goes from west to east in hours, the far one hangs almost still', async () => {
+  await loadTurning(); const first = turning(), stars = new THREE.Matrix3(); turnSky(clockMs('2026-06-21T12:00:00')!, first, stars);
+  for (const day of ['2026-12-23', '2026-06-21', '2027-03-04']) for (let h = 0; h < 23; h++) {
+    const at = (hour: number) => { const t = turning(); assert.ok(turnSky(clockMs(`${day}T${String(hour).padStart(2, '0')}:00:00`)!, t, stars)); return t; }, a = at(h), b = at(h + 1);
+    assert.ok(a.pole.angleTo(first.pole) < 0.03, `${day} ${h}`);
+    assert.ok(Math.abs(a.near.angleTo(b.near) * 180 / Math.PI - 360 / 11.12) < 1 && a.far.angleTo(b.far) * 180 / Math.PI < 4, `${day} ${h}`);
+    assert.ok(a.near.clone().cross(b.near).dot(a.pole) < 0, 'against the sun');
+  }
+  let some = 0; for (let i = 0; i < 2000; i++) if (iceAt(i * 3600e3, 0.12) > 0) some++; assert.ok(some / 2000 > 0.03 && some / 2000 < 0.25); assert.equal(iceAt(1e12, 0), 0);
+});
+
+void test('the page\'s dome takes the drawing, and a dome with other text is left alone', async () => {
+  const { SkyDome } = await import('../../../atmosphere/sky.ts'), material = new SkyDome().mesh.material;
+  assert.ok(isSkyDome(material)); assert.ok(!isSkyDome(new THREE.ShaderMaterial()));
+  const shader = { vertexShader: '', fragmentShader: material.fragmentShader, uniforms: {} } as unknown as LookShader;
+  assert.ok(drawAir(shader)); assert.equal(shader.fragmentShader.match(/if\(false&&/g)?.length, 4);
+  assert.equal(drawAir({ vertexShader: '', fragmentShader: 'void main(){}', uniforms: {} } as unknown as LookShader), false);
+});

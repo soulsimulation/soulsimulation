@@ -1,0 +1,83 @@
+// The drawn sky of the look's own air (#9997), written into the page's sky dome (atmosphere/sky.ts): the glow around the sun,
+// a sun of its own size, a veil of ice, two moons, and stars that differ in brightness. The two base colours, their
+// curve from the horizon up, the clouds, the rainbow, lightning and the fog's veil stay the page's.
+import * as THREE from 'three';
+import { insertShaderText } from '../material-hooks.ts';
+import type { LookShader } from '../registry.ts';
+
+export const domeUniforms = {
+  /** rgb of the wide glow, times its strength; w: 1 over its reach. */
+  uAirAround: { value: new THREE.Vector4(0, 0, 0, 1) },
+  /** rgb right beside the sun; w: how much of it. */
+  uAirNear: { value: new THREE.Vector4() },
+  /** x: how low the sun is, 0 to 1; y: width of its disc, radians; z: the ice veil; w: stars. */
+  uAirSun: { value: new THREE.Vector4(0, 0.0098, 0, 0) },
+  uAirIce: { value: new THREE.Color() },
+  /** xyz direction, w how well it is seen. */
+  uAirMoonNear: { value: new THREE.Vector4(0, -1, 0, 0) },
+  uAirMoonFar: { value: new THREE.Vector4(0, -1, 0, 0) },
+};
+const PARS = /* glsl */`
+uniform vec4 uAirAround, uAirNear, uAirSun, uAirMoonNear, uAirMoonFar; uniform vec3 uAirIce;
+// one star in a lit cell; few are bright and many are faint, as counts of real ones go
+vec3 airStars( vec3 s, float n, float keep, float faint, float top ) {
+  vec3 q = s * n, cell = floor( q ); float w = length( fwidth( q ) ), hs = h3( cell ); if ( hs < keep ) return vec3( 0.0 );
+  float u = ( hs - keep ) / ( 1.0 - keep ), b = min( faint * pow( max( u, 0.003 ), - 0.7 ), top );
+  vec3 at = cell + 0.5 + ( vec3( h3( cell + 3.1 ), h3( cell + 7.7 ), h3( cell + 1.3 ) ) - 0.5 ) * 0.7;
+  float warm = fract( u * 173.0 ); // most are white, some bluish, a few orange
+  vec3 tint = warm > 0.86 ? vec3( 1.0, 0.8, 0.6 ) : mix( vec3( 1.0, 0.97, 0.92 ), vec3( 0.8, 0.88, 1.0 ), warm );
+  return tint * smoothstep( w * ( 0.8 + 0.35 * min( b, 1.0 ) ) + 0.02, 0.0, length( q - at ) ) * b * ( 0.95 + 0.05 * sin( uBow.z * ( 1.3 + warm * 3.0 ) + warm * 40.0 ) );
+}
+// a small dark moon, lit by the sun; "shape" pulls it out of the round
+vec3 airMoon( vec3 col, vec3 d, vec4 moon, float radius, float shape ) {
+  vec3 o = d - moon.xyz; if ( moon.w <= 0.0 || dot( o, o ) > radius * radius * 4.0 ) return col;
+  vec3 e1 = normalize( cross( moon.xyz, vec3( 0.3, 1.0, 0.2 ) ) ), e2 = cross( e1, moon.xyz );
+  vec2 p = vec2( dot( o, e1 ), dot( o, e2 ) ) / radius; float turn = atan( p.y, p.x );
+  p *= vec2( 1.0, 1.0 + 0.38 * shape ) * ( 1.0 + shape * ( 0.07 * sin( turn * 2.0 + 0.8 ) + 0.06 * sin( turn * 3.0 + 2.1 ) ) );
+  float r = length( p ), edge = max( fwidth( r ), 0.02 );
+  vec3 n = e1 * p.x + e2 * p.y - moon.xyz * sqrt( max( 0.0, 1.0 - r * r ) );
+  float lit = smoothstep( - 0.05, 0.35, dot( n, uSun.xyz ) ), pits = 1.0 - shape * 0.45 * smoothstep( 0.5, 0.75, texture2D( uNoise, p * 0.4 + 0.3 ).b );
+  return mix( col, max( col, vec3( 0.74, 0.7, 0.64 ) * ( lit * pits + 0.02 ) ), smoothstep( 1.0 + edge, 1.0 - edge, r ) * moon.w );
+}
+vec3 airSky( vec3 col, vec3 d, float up ) {
+  float off = length( d - uSun.xyz ), low = uAirSun.x, dusty = mix( 0.5, 1.0, smoothstep( - 0.03, 0.14, d.y ) );
+  // away from a low sun the sky is darker
+  col *= 1.0 - low * 0.3 * smoothstep( 0.4, 1.9, off );
+  if ( uAirSun.w > 0.0 && d.y > 0.0 ) {
+    vec3 s = uStarRot * d;
+    float b = dot( s, normalize( vec3( 0.42, 0.55, - 0.72 ) ) ), along = atan( s.z, s.x ) * 2.0;
+    float grain = texture2D( uNoise, vec2( along, b * 6.0 ) * 0.37 ).r, lane = texture2D( uNoise, vec2( along * 0.9, b * 5.4 ) + 0.5 ).g;
+    float milky = exp( - b * b * 22.0 ) * ( 0.35 + grain ) * ( 1.0 - 0.75 * smoothstep( 0.4, 0.75, lane ) * exp( - b * b * 160.0 ) );
+    vec3 stars = airStars( s, 62.0, 0.955, 0.34, 1.7 ) + airStars( s, 170.0, 0.93, 0.05, 0.5 );
+    col += ( stars + vec3( 0.03, 0.029, 0.028 ) * milky ) * uAirSun.w * smoothstep( 0.0, 0.2, d.y );
+  }
+  col += uAirAround.rgb * exp( - off * uAirAround.w ) * mix( 1.0, dusty, low );
+  col = mix( col, uAirNear.rgb, ( 1.0 - exp( - uAirNear.w * ( exp( - off * 24.0 ) + 0.5 * exp( - off * 8.0 ) ) ) ) * mix( 1.0, dusty, low ) );
+  col = airMoon( col, d, uAirMoonFar, 0.0014, 0.0 );
+  col = airMoon( col, d, uAirMoonNear, 0.006, 1.0 );
+  if ( uSun.w > 0.0 ) { float edge = max( fwidth( off ), 1e-5 ); col = mix( col, max( col, mix( vec3( 1.0 ), uAirNear.rgb, low * 0.5 ) * 1.1 ), smoothstep( uAirSun.y + edge, uAirSun.y - edge, off ) * uSun.w ); }
+  if ( uAirSun.z > 0.0 && d.y > 0.02 ) { // ice, very high and thin: long threads along one wind
+    vec2 p = d.xz / ( d.y + 0.12 ); p = vec2( dot( p, vec2( 0.8, 0.6 ) ), dot( p, vec2( - 0.6, 0.8 ) ) ) + uCloud.yz * 0.3;
+    float bend = texture2D( uNoise, p * vec2( 0.05, 0.09 ) ).g, threads = texture2D( uNoise, vec2( p.x * 0.07, p.y * 0.55 + bend * 0.5 ) ).r, sheet = texture2D( uNoise, p * 0.06 + 0.4 ).a;
+    col = mix( col, uAirIce, uAirSun.z * smoothstep( 0.35, 0.85, sheet ) * ( 0.35 + 0.65 * smoothstep( 0.3, 0.8, threads ) ) * smoothstep( 0.02, 0.22, d.y ) );
+  }
+  return col;
+}
+`;
+const BASE = 'vec3 col=mix(uHorizon,uZenith,pow(up,.55));';
+/** The page's own dusk, stars, sun and moon are not drawn; its clouds only while there are any. */
+const PAGE = ['if(uDusk.w>0.0){', 'if(night>0.0&&d.y>-.02){', 'if(uSun.w>0.0){', 'if(uMoon.w>0.0){'] as const, CLOUDS = 'if(d.y>0.015){';
+export const isSkyDome = (m: THREE.Material) => { const s = m as THREE.ShaderMaterial; return s.isShaderMaterial === true && !!s.uniforms.uZenith && !!s.uniforms.uStarRot; };
+export function drawAir(shader: LookShader): boolean {
+  for (const text of [...PAGE, CLOUDS]) if (!shader.fragmentShader.includes(text)) return false;
+  for (const text of PAGE) shader.fragmentShader = shader.fragmentShader.replace(text, () => text.replace('if(', 'if(false&&'));
+  shader.fragmentShader = shader.fragmentShader.replace(CLOUDS, () => CLOUDS.replace('if(', 'if(uCloud.x>0.0&&'));
+  return insertShaderText(shader, 'fragmentShader', 'void main(){', PARS, 'before') && insertShaderText(shader, 'fragmentShader', BASE, 'col = airSky( col, d, up );')
+    // the page's grade (atmosphere/grade.ts) warms what is light toward evening, as the Earth's air does; these colours are
+    // the air's own, so that much is taken out beforehand. And a dark, even sky shows the steps of 8 bits: a grain of half a step hides them
+    && insertShaderText(shader, 'fragmentShader', '#include <colorspace_fragment>', `{
+  float light = smoothstep( 0.45, 1.0, dot( gl_FragColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) ) * uEdenGradeA.w * uEdenGradeA.x;
+  gl_FragColor.rgb /= 1.0 + vec3( 0.11, 0.022, - 0.11 ) * light;
+}
+gl_FragColor.rgb += ( h( gl_FragCoord.xy * 0.017 ) - 0.5 ) / 255.0;`);
+}
