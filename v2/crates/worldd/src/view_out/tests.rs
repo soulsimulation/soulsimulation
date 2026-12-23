@@ -7055,6 +7055,42 @@ fn what_waits_for_a_slow_disk_is_written_in_one_wait() {
     fs::remove_dir_all(&d).unwrap();
 }
 
+/// A large step, a new generation's seed say, is not written together with a part that waits before it: the part would be
+/// named only once all of it is on the disk. With other steps of its generation, or before a part, it is.
+#[test]
+fn a_part_does_not_wait_for_a_large_step_behind_it() {
+    let object = |n: u64| Op::Object("key".to_owned(), vec![0; n as usize]);
+    let part = || Op::Part(Box::default());
+    assert!(!object(LARGE + 1).joins(&[object(1), part()]));
+    assert!(object(LARGE).joins(&[object(1), part()]));
+    assert!(object(LARGE + 1).joins(&[object(LARGE + 1)]));
+    assert!(part().joins(&[object(LARGE + 1)]));
+    assert!(object(LARGE + 1).joins(&[]));
+}
+
+/// A file whose sync fails on a thread beside this one, while this one's own succeeds, fails the whole wait: no file of
+/// the groups synced together gets its name, not even one whose own sync succeeded.
+#[test]
+fn a_sync_that_fails_beside_leaves_every_file_unnamed() {
+    let d = scratch("group-sync-fails");
+    let (a, b, p) = (d.join("a"), d.join("b"), d.join("pointer"));
+    let mut taking = Taking::new();
+    let mut groups = [Group::default(), Group::default()];
+    groups[0].whole(&a, b"a", &mut taking).unwrap();
+    groups[1].whole(&b, b"b", &mut taking).unwrap();
+    groups[1].last(&p, b"p", &mut taking).unwrap();
+    // The machine syncs a file; it refuses to sync a device that holds none. The first file is this thread's.
+    groups[1].files[0].file = Some(fs::File::open("/dev/null").unwrap());
+    assert!(Group::sync(&mut groups).is_err());
+    for g in &mut groups {
+        assert_eq!(g.name().unwrap_err().name, "stream-write");
+    }
+    assert_eq!(groups[1].name_last().unwrap_err().name, "stream-write");
+    drop(groups);
+    assert_eq!(fs::read_dir(&d).unwrap().count(), 0, "a file is left");
+    fs::remove_dir_all(&d).unwrap();
+}
+
 /// A part writer's thread that ended in a panic has a step undone for good: it is not busy, so a still world's stream
 /// goes on to its next step and learns of the panic there, instead of waiting for it.
 #[test]

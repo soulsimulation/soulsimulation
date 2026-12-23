@@ -23,11 +23,22 @@ const disk = `
 10226000 4000 8 stream-files rename w/a
 `;
 
+test('what waits while a generation is made waits for that', () => {
+  // The generation is handed over 400 ms after the part that closed it; the next part's cut waits for the thread that
+  // makes it, not for the log, which syncs through half of that time.
+  const late = world.replace('pointer, 100 bytes: handed at 10130 ms, begun 205 ms later', 'pointer, 100 bytes: handed at 10525 ms, begun 5 ms later')
+    .replace('part 0 [10000, 10300] ms, 4 entries, by rows: cut began 10 ms', 'part 0 [10000, 10300] ms, 4 entries, by rows: cut began 230 ms').replace('handed at 10315 ms, begun 120 ms', 'handed at 10535 ms, begun 100 ms');
+  const [a, b] = split({ world: late, disk: `${disk}10300000 100000 7 log-writer fdatasync w/log\n` }).rows;
+  assert.equal(a.late, 630);
+  assert.deepEqual([a.hops.making, a.hops.generation], [290, 105]);
+  assert.deepEqual([b.hops.making, b.hops.log, b.hops.world, b.hops.cut], [225, 0, 5, 5]);
+});
+
 test('every millisecond of a late part is one hop\'s', () => {
   const s = split({ world, disk });
   const [a, b] = s.rows;
   assert.equal(a.late, 435);
-  assert.deepEqual(a.hops, { log: 100, world: 20, cut: 5, 'behind part': 0, 'behind pointer': 30, 'behind generation': 0, create: 5, sync: 55, name: 4, rest: 16, generation: 200 });
+  assert.deepEqual(a.hops, { making: 0, log: 100, world: 20, cut: 5, 'behind part': 0, 'behind pointer': 30, 'behind generation': 0, create: 5, sync: 55, name: 4, rest: 16, generation: 200 });
   assert.equal(b.hops['behind generation'], 120);
   for (const r of s.rows) assert.equal(Object.values(r.hops).reduce((x, y) => x + y, 0), r.late);
   assert.equal(s.over250, 2);

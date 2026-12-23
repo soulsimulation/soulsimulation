@@ -2100,11 +2100,14 @@ impl Drop for Group<'_> {
 /// baseline and seed tens of MB) and a disk slower than the stream holds the stream back as before, never drops a part.
 /// What waits is in `health.json` (`stream_files`).
 pub const FILES_WINDOW: usize = 64;
-/// The most steps the part writer's thread writes together ([`Disk::together`]): eight seconds of parts, more than waited
-/// behind any one wait on the build machine at its busiest (#8092). It takes those already waiting and never waits for
-/// more, so the first of them is written as soon as it would be alone, and none waits for one that comes after. They
-/// are counted in [`FILES_WINDOW`], so what the writer holds at most is as before.
+/// The most steps the part writer's thread writes together ([`Disk::together`]): eight seconds of parts, as many as waited
+/// behind one wait on the build machine at its busiest (#8092). It takes those already waiting and never waits for more
+/// to come. The first of them is named once all are synced, so a part waits for the files of up to fifteen steps after
+/// it, each no larger than [`LARGE`]. They are counted in [`FILES_WINDOW`], so what the writer holds at most is as before.
 const TOGETHER: usize = 16;
+/// Bytes past which a step is large: a new generation's seed and baseline (tens of MB in a big world), never a usual
+/// part. A part is not written together with a large step after it: it would be named only once that is on the disk.
+const LARGE: u64 = 1 << 20;
 /// The most threads that sync files beside the part writer's own ([`Group::sync`]).
 const SYNC_THREADS: usize = 31;
 
@@ -2146,6 +2149,10 @@ impl Op {
     /// only naming files, and a step written with it would look at the disk, or at the chain, too early.
     fn alone(&self) -> bool {
         matches!(self, Op::Chain(..) | Op::Prune(_) | Op::TextAgain(..))
+    }
+    /// Whether it may be written together with `ops`, which wait before it: not a [`LARGE`] one behind a part.
+    fn joins(&self, ops: &[Op]) -> bool {
+        self.bytes() <= LARGE || !ops.iter().any(|op| matches!(op, Op::Part(_)))
     }
     /// Who waits for it, if it is a wait.
     fn wait(&self) -> Option<std::sync::mpsc::SyncSender<()>> {
@@ -2812,11 +2819,17 @@ impl<S: ObjectStore> PublicWriter<S> {
                     durable: &durable_w,
                 };
                 let mut stopped = false;
-                while let Ok(first) = rx.recv() {
-                    // Every step waiting is taken with the first, up to one that is done alone.
+                // A step taken and not written with those before it: the first of the next turn.
+                let mut left: Option<Handed> = None;
+                while let Some(first) = left.take().or_else(|| rx.recv().ok()) {
+                    // Every step waiting is taken with the first, up to one that is done alone or does not join them.
                     let (mut ops, mut handed, mut held) = (Vec::new(), Vec::new(), 0);
                     let mut next = Some(first);
                     while let Some((op, bytes, at)) = next {
+                        if !op.joins(&ops) {
+                            left = Some((op, bytes, at));
+                            break;
+                        }
                         let last = op.alone() || ops.len() + 1 == TOGETHER;
                         held += u64::from(!matches!(op, Op::Done(_)));
                         handed.push((op.kind(), bytes, at));

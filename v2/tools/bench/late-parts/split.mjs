@@ -1,19 +1,20 @@
 // Where each part's lateness went (#8092): the world's STREAM_TRACE lines and the disk log (shim.c), joined part by part.
 // A part's lateness runs from its half second's end to its pointer's name. In order, it is split into:
+//   making   the stream thread making a new generation (its baseline, words and seed), so it cuts nothing
 //   log      the world log's sync running while the part waited to be cut (records reach the stream only after it)
 //   world    the rest of that wait: the tick, the answers thread and the two polls
 //   cut      the stream thread working the part out
 //   behind   waiting for the part writer to finish earlier steps, by their kind: part, pointer (a still world's), and
 //            generation (the files of a new generation)
 //   create, sync, name, rest   its own files written, synced, named, and what is left of its own step
-//   generation   the files of the generation it closed, which go before its pointer
+//   generation   the files of the generation it closed, which go before its pointer, once they are made
 // Every share is of the lateness of the parts counted, so they add up to all of it.
-//   node split.mjs <a run's folder>...      prints each run's table again
+//   node split.mjs <a run's folder>...      works each run out again from its logs and prints the table
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isMain } from '../../../../tools/lib/is-main.mjs';
 
-export const HOPS = ['log', 'world', 'cut', 'behind part', 'behind pointer', 'behind generation', 'create', 'sync', 'name', 'rest', 'generation'];
+export const HOPS = ['making', 'log', 'world', 'cut', 'behind part', 'behind pointer', 'behind generation', 'create', 'sync', 'name', 'rest', 'generation'];
 const LATE_MS = 250, VERY_MS = 500;
 const overlap = (a, b, spans) => spans.reduce((s, [x, y]) => s + Math.max(0, Math.min(b, y) - Math.max(a, x)), 0);
 /** Spans joined where they touch, in order. */
@@ -42,6 +43,9 @@ export const readDisk = (text) => text.split('\n').flatMap((l) => {
   return m ? [{ from: Number(m[1]) / 1000, to: (Number(m[1]) + Number(m[2])) / 1000, thread: m[4], op: m[5], path: m[6] }] : [];
 });
 
+/** What is left of [a, b] without the spans, which are joined and in order. */
+const without = (a, b, spans) => { const o = []; for (const [x, y] of spans) { if (y <= a || x >= b) continue; if (x > a) o.push([a, x]); a = Math.max(a, y); } if (a < b) o.push([a, b]); return o; };
+
 /** Each part's own step, when its pointer was named, and the steps of the generation it closed, if it closed one: those
  *  begin with a recovery object and end with the pointer that names both. Marks every step with what it is (`as`). */
 function told(steps) {
@@ -66,6 +70,8 @@ export function split({ world, disk, samples = '', from = -Infinity, to = Infini
   const { parts, steps } = readTrace(world), calls = readDisk(disk), written = told(steps);
   const syncs = calls.filter((c) => c.op === 'fsync' || c.op === 'fdatasync');
   const log = joined(syncs.filter((c) => c.thread === 'log-writer').map((c) => [c.from, c.to]));
+  // From the closing part's hand-over to its generation's last step's: the stream thread makes it all in that time.
+  const making = written.filter((p) => p.generation.length).map((p) => [p.step.handed, p.generation.at(-1).handed]);
   const files = calls.filter((c) => c.thread === 'stream-files');
   const rows = [];
   let f = 0, st = 0, w = 0;
@@ -75,7 +81,8 @@ export function split({ world, disk, samples = '', from = -Infinity, to = Infini
     if (w === written.length || written[w].step.handed > p.handed + 1) continue;
     const { step, named, generation } = written[w++], h = Object.fromEntries(HOPS.map((k) => [k, 0]));
     const cut = Math.max(p.cut, p.end);
-    h.log = overlap(p.end, cut, log); h.world = cut - p.end - h.log;
+    h.making = overlap(p.end, cut, making);
+    h.log = without(p.end, cut, making).reduce((s, [a, b]) => s + overlap(a, b, log), 0); h.world = cut - p.end - h.log - h.making;
     h.cut = Math.max(0, step.handed - cut);
     while (st < steps.length && steps[st].done < step.handed) st++;
     let waited = step.begun - Math.max(step.handed, p.end);
@@ -90,7 +97,8 @@ export function split({ world, disk, samples = '', from = -Infinity, to = Infini
     const time = (ops) => overlap(step.begun, step.done, joined(own.filter((c) => ops.includes(c.op)).map((c) => [c.from, c.to])));
     h.create = time(['create', 'mkdir']); h.sync = time(['fsync']); h.name = time(['rename', 'link', 'unlink']);
     h.rest += Math.max(0, step.done - step.begun - h.create - h.sync - h.name);
-    h.generation = named - step.done;
+    const made = overlap(step.done, named, making);
+    h.making += made; h.generation = named - step.done - made;
     rows.push({ number: p.number, end: p.end, late: Math.max(0, named - p.end), hops: h, generation: generation.length });
   }
   const kept = rows.filter((r) => r.end >= from && r.end < to), minutes = kept.length ? (Math.min(to, kept.at(-1).end) - Math.max(from, kept[0].end)) / 60_000 : 0;
@@ -103,7 +111,7 @@ export function split({ world, disk, samples = '', from = -Infinity, to = Infini
     minutes, parts: kept.length, over250: late.length, over500: kept.filter((r) => r.late > VERY_MS).length,
     per10: minutes ? late.length * 10 / minutes : 0, mean: kept.length ? sum(kept.map((r) => r.late)) / kept.length : 0,
     p50: quantile(kept.map((r) => r.late), 0.5), p99: quantile(kept.map((r) => r.late), 0.99), max: quantile(kept.map((r) => r.late), 1),
-    lateMs: all, share: Object.fromEntries(HOPS.map((k) => [k, all ? sum(late.map((r) => r.hops[k])) / all : 0])), hopMs: Object.fromEntries(HOPS.map((k) => [k, sum(late.map((r) => r.hops[k]))])),
+    makingMs: making.filter(([a]) => a >= from && a < to).map(([a, b]) => b - a), lateMs: all, share: Object.fromEntries(HOPS.map((k) => [k, all ? sum(late.map((r) => r.hops[k])) / all : 0])), hopMs: Object.fromEntries(HOPS.map((k) => [k, sum(late.map((r) => r.hops[k]))])),
     logSync: took(syncs.filter((c) => c.thread === 'log-writer' && within(c))), partSync: took(syncs.filter((c) => c.thread === 'stream-files' && within(c))),
     load: seen.map((s) => s.load[0]), io: seen.map((s) => s.io?.some ?? null), cpu: seen.map((s) => s.cpu?.some ?? null),
     waits, tickLag: last?.tick_lag ?? null, named: last?.stream_named ?? null, rows: kept,
@@ -118,10 +126,14 @@ export function table(s) {
     `late: mean ${ms(s.mean)}, p50 ${ms(s.p50)}, p99 ${ms(s.p99)}, max ${ms(s.max)}`,
     `one-minute load ${range(s.load)}; share of time something waited for the disk ${range(s.io)} %, for a processor ${range(s.cpu)} %`,
     ...HOPS.map((k) => `  ${k.padEnd(18)} ${pc(s.share[k]).padStart(7)}  ${ms(s.hopMs[k])}`),
+    `generations made in: ${s.makingMs.map((n) => ms(n)).join(', ') || 'none'}`,
     `log sync: ${d(s.logSync)}`, `stream file sync: ${d(s.partSync)}`,
     `waiting for a processor: ${Object.entries(s.waits).map(([k, v]) => `${k} ${v.waitS.toFixed(1)} s (ran ${v.runS.toFixed(1)} s)`).join(', ')}`,
     `tick lag: ${JSON.stringify(s.tickLag)}`, `the world's own count: ${JSON.stringify(s.named)}`,
   ].join('\n');
 }
 
-if (isMain(import.meta.url)) for (const dir of process.argv.slice(2)) console.log(`${dir}\n${table(JSON.parse(readFileSync(join(dir, 'split.json'), 'utf8')))}\n`);
+if (isMain(import.meta.url)) for (const dir of process.argv.slice(2)) {
+  const read = (f) => readFileSync(join(dir, f), 'utf8'), ends = JSON.parse(read('split.json')).rows.map((r) => r.end);
+  console.log(`${dir}\n${table(split({ world: read('world.log'), disk: read('disk.log'), samples: read('samples.jsonl'), from: Math.min(...ends), to: Math.max(...ends) + 1 }))}\n`);
+}
