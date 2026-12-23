@@ -70,14 +70,21 @@ fn i8185_a_post_with_no_letter_names_the_letter_kind_and_in_hand() {
 
 /// #8122: a thing near across the ground but on another floor is passed over, as before, and the words say that and where
 /// it is, never that none is near. A letter on a floor of its own 4 m up and 3 m along from the walker, who posts at the
-/// box on the ground; the same letter shown to another Soul alone changes no word.
+/// box on the ground. The same letter shown to another Soul alone changes no word, nor does one everyone may see on a
+/// floor shown to that Soul alone.
 #[test]
 fn i8122_one_on_another_floor_is_said_to_be_there() {
-    let said = |tag: &str, audience: Audience| {
+    let said = |tag: &str, of_floor: Audience, audience: Audience| {
         let up = Vec3::new(at1().x + 3_000_000, 4_000_000, at1().z);
         let mut floor = create(id(8123), RACK, ground(), up);
         let mut letter = create(id(8122), CAN, id(8123), Vec3::ZERO);
-        if let Change::Create { fields, .. } = &mut floor.1 {
+        if let Change::Create {
+            audience: a,
+            fields,
+            ..
+        } = &mut floor.1
+        {
+            *a = of_floor;
             let none = Value::Array(Vec::new());
             fields.insert(sim::ground::scene::F_SURFACES, none);
         }
@@ -95,23 +102,29 @@ fn i8122_one_on_another_floor_is_said_to_be_there() {
         let (run, mut a, _) = serve_made(tag, world_of(zone_place(), all));
         let posted = a.act("test:post", Some(rack()), BTreeMap::new());
         let words = a.detail();
-        println!("#8122 post, a letter on another floor for {audience:?}: {posted:?} {words:?}");
+        println!("#8122 post, {audience:?} on a floor for {of_floor:?}: {posted:?} {words:?}");
         run.stop();
         assert_eq!(posted, Err("thing.none-selected".to_owned()));
         words.expect("words")
     };
     let it = replica::world_model::show(id(8122));
     assert_eq!(
-        said("i8122fe", Audience::Everyone),
+        said("i8122fe", Audience::Everyone, Audience::Everyone),
         format!(
             "letter: no test:letter in hand or within 20 m on this floor or ground; the nearest, {it}, is 5 m away but \
              not on it; next: bring it here, then ask again"
         )
     );
-    assert_eq!(
-        said("i8122fp", Audience::Of(w2())),
-        "letter: no test:letter is out anywhere in this world now, so walking finds none; next: choose another act"
-    );
+    for (tag, of_floor, audience) in [
+        ("i8122fp", Audience::Everyone, Audience::Of(w2())),
+        ("i8122ff", Audience::Of(w2()), Audience::Everyone),
+    ] {
+        assert_eq!(
+            said(tag, of_floor, audience),
+            "letter: no test:letter is out anywhere in this world now, so walking finds none; next: choose another act",
+            "{tag}"
+        );
+    }
 }
 
 /// #8122 (review): a refusal's words never turn on a thing the asker may not see. One letter private to the second

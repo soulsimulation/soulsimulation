@@ -5218,6 +5218,8 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
             other_floor += 1;
             let r = named(&stays, *this, *x).expect_err("another floor");
             assert!(r.detail.contains("not on this floor or ground"), "{r:?}");
+            // (neither is carried here, so going to it would end in this refusal again)
+            assert!(!r.detail.contains("next: go to it"), "{r:?}");
         }
     }
     assert!(other_floor > 0, "a thing on another floor");
@@ -5238,7 +5240,10 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
             let _ = ranked_things(tree, &kinds, &near, &select, *this, nobody, None).expect("read");
             let nearest = |kinds: &Json| {
                 let ours = (tree, kinds, None);
-                off_this_floor(ours, near.get(), &select, *this, nobody, (None, None), 0)
+                let closed = crate::closed::Closed::of(kinds.obj().unwrap());
+                let told = |id: Id| closed.tells_of(tree, id, Some(nobody));
+                let near = (near.get(), &told as &dyn Fn(Id) -> bool);
+                off_this_floor(ours, near, &select, *this, nobody, (None, None), 0)
             };
             let elsewhere: Vec<Id> = things
                 .iter()
@@ -5260,6 +5265,15 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
                     "on this floor or ground; the nearest, {it}, is {} m away but not on it; next: ",
                     off.metres
                 )),
+                "{words}"
+            );
+            let mine = OffFloor {
+                carried: true,
+                ..off
+            };
+            let words = sought("x", &select, &kinds, (false, false), None, Some(&mine));
+            assert!(
+                words.starts_with(&format!("x: {it}, which you carry, is not on this floor")),
                 "{words}"
             );
             let holder = plain(node(node(off.thing).parent().unwrap()).kind()).to_owned();

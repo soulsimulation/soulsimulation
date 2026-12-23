@@ -4561,6 +4561,11 @@ fn sought(
             format!("no {what}{holds}")
         };
         let (it, m, next) = (replica::world_model::show(off.thing), off.metres, off.next);
+        if off.carried {
+            return format!(
+                "{key}: {it}, which you carry, is not on this floor or ground; next: {next}"
+            );
+        }
         return format!(
             "{key}: {what} {place} on this floor or ground; the nearest, {it}, is {m} m away but not on it; next: {next}"
         );
@@ -4616,6 +4621,9 @@ pub(crate) struct Here {
     /// whether walking could find one without a second walk of the tree. A thing kept from anyone (a private
     /// audience, a closed container) is left out, as the selector leaves it out: whether one exists changes no word.
     out: BTreeSet<String>,
+    /// Of a kind not in `out` when the walk came by it, by the same names: what is as open, but in or on a thing that
+    /// is not everyone's (a public letter in a room shown to one Soul). Out for those who may be told of it alone.
+    kept: BTreeMap<String, Vec<Id>>,
 }
 
 impl Here {
@@ -4629,6 +4637,7 @@ impl Here {
     pub(crate) fn of(tree: &Tree, kinds: &Json, now: Micros) -> Self {
         let mut cells: BTreeMap<(i64, i64), Vec<_>> = BTreeMap::new();
         let mut out = BTreeSet::new();
+        let mut kept: BTreeMap<String, Vec<Id>> = BTreeMap::new();
         // The kinds whose entry closes what they hold, read once: a look-up in the entries is a scan of them.
         let closes: BTreeSet<&str> = kinds
             .obj()
@@ -4637,8 +4646,8 @@ impl Here {
             .filter(|(_, e)| e.get("closed").is_some())
             .map(|(k, _)| k.as_str())
             .collect();
-        let mut stack = vec![(tree.root(), Vec3::ZERO, false)];
-        while let Some((h, above, shut)) = stack.pop() {
+        let mut stack = vec![(tree.root(), Vec3::ZERO, (false, false))];
+        while let Some((h, above, (shut, private))) = stack.pop() {
             let Some(n) = tree.node(h) else { continue };
             let still = world_at(tree, n.id());
             let runs = |parent, slot| {
@@ -4663,22 +4672,32 @@ impl Here {
             let entry = entry.split_once('@').map_or(entry, |(p, _)| p);
             let closed = closes.contains(kind);
             let below = tree.children(h).unwrap_or(&[]).iter();
-            stack.extend(below.map(|c| (*c, step, shut || closed)));
+            let of_some = n.audience() != replica::world_model::Audience::Everyone;
+            let within = (shut || closed, private || of_some);
+            stack.extend(below.map(|c| (*c, step, within)));
             if let Some(p) = still.and_then(|p| p.plus(step).ok()) {
                 cells.entry(Self::cell(p)).or_default().push((h, p));
                 // Asked of a node only while its kind is not yet known to be out: a kind's first open thing settles it.
                 let new = [kind, entry].iter().any(|k| !out.contains(*k));
                 if !shut && new && named_here(tree, &n) {
-                    out.extend([kind.to_owned(), entry.to_owned()]);
+                    if private {
+                        for k in BTreeSet::from([kind, entry]) {
+                            kept.entry(k.to_owned()).or_default().push(n.id());
+                        }
+                    } else {
+                        out.extend([kind.to_owned(), entry.to_owned()]);
+                    }
                 }
             }
         }
-        Self { cells, out }
+        Self { cells, out, kept }
     }
 
-    /// Whether a thing of one of `kinds` is out in the world, wherever: in no closed container.
-    fn has_out(&self, kinds: &[&str]) -> bool {
-        kinds.iter().any(|k| self.out.contains(*k))
+    /// Whether a thing of one of `kinds` is out in the world, wherever: in no closed container, and in no place kept from
+    /// the asker, who is told of what `told` says.
+    fn has_out(&self, kinds: &[&str], told: &dyn Fn(Id) -> bool) -> bool {
+        let kept = |k: &&str| self.kept.get(*k).is_some_and(|l| l.iter().any(|i| told(*i)));
+        kinds.iter().any(|k| self.out.contains(*k) || kept(k))
     }
 
     fn cell(p: Vec3) -> (i64, i64) {
@@ -5496,7 +5515,8 @@ pub(crate) fn named_right(
                 format!("{it} is in {by}'s hand; next: ask {by} to give it"),
             ));
         }
-        return Err(refusal(NONE_SELECTED, not_one(key, &n, select, why, tree)));
+        let words = not_one(key, &n, select, why, (tree, kinds), (node, body));
+        return Err(refusal(NONE_SELECTED, words));
     }
     Ok(())
 }
@@ -5548,7 +5568,8 @@ fn not_one(
     thing: &replica::tree::NodeRef<'_>,
     select: &Json,
     why: NotOne,
-    tree: &Tree,
+    (tree, kinds): (&Tree, &Json),
+    (node, body): (Id, Id),
 ) -> String {
     let it = replica::world_model::show(thing.id());
     let within = HERE_REACH_MM / 1000;
@@ -5583,9 +5604,9 @@ fn not_one(
             format!("{key}: {it} is not within {within} m; next: go near it, or bring it here")
         }
         (NotOne::OtherFloor, _) => {
-            format!(
-                "{key}: {it} is near, but not on this floor or ground; next: go to it, or bring it here"
-            )
+            let next = onto_one_floor((tree, kinds), thing.id(), (node, body));
+            let next = next.unwrap_or("name another, or none, and one is chosen");
+            format!("{key}: {it} is near, but not on this floor or ground; next: {next}")
         }
         (NotOne::Elsewhere, Some("this")) => {
             format!("{key}: {it} is not in it; next: name one that is, or none, and one is chosen")
@@ -5609,17 +5630,48 @@ struct OffFloor {
     thing: Id,
     /// How far off it is, whole metres, at least one.
     metres: i64,
+    /// The asker carries it itself: it stands on another floor than the act's own thing.
+    carried: bool,
     /// What brings the two onto one floor.
     next: &'static str,
 }
 
+/// Whether body `body` carries `id`: in its hand, or in what is there.
+fn carried_by(tree: &Tree, id: Id, body: Id) -> bool {
+    let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
+    id != body && std::iter::successors(Some(id), up).any(|n| n == body)
+}
+
+/// What brings `thing` and the act's own thing `node`, on two floors, onto one for the asker `body`: never a step that
+/// ends in the same refusal (the floor asked about is `node`'s, so walking to `thing` helps only one who carries
+/// `node`). None when neither can be carried.
+fn onto_one_floor(
+    (tree, kinds): (&Tree, &Json),
+    thing: Id,
+    (node, body): (Id, Id),
+) -> Option<&'static str> {
+    let takes = |id: Id| {
+        let entry = tree.handle(id).and_then(|h| tree.node(h));
+        entry.is_some_and(|n| entry_in(kinds, tree, &n).is_some_and(|e| puts_in_hand(&e)))
+    };
+    match () {
+        () if carried_by(tree, node, body) => Some("walk to it, then ask again"),
+        () if carried_by(tree, thing, body) || takes(thing) => {
+            Some("bring it here, then ask again")
+        }
+        () if takes(node) => Some("take this to it, then ask again"),
+        () => None,
+    }
+}
+
 /// The nearest thing `select` (`in: here`) would pick but that it is on another floor, in another building or out on the
 /// ground ([`NotOne::OtherFloor`]), for a refusal that found none: `None` when there is none, or none its asker may be
-/// told of. Told are only things everyone may see, out in the open, by the test the selector itself asks, and none in
-/// another's hand: of any other nothing is said, not that there is one.
+/// told of. Told are only things everyone may see, out in the open, by the test the selector itself asks, none in
+/// another's hand and none in or on a thing kept from the asker (`told`, [`crate::closed::Closed::tells_of`]: a public
+/// letter in a room shown to one Soul): of any other nothing is said, not that there is one.
 fn off_this_floor(
     (tree, kinds, bodies): (&Tree, &Json, Option<&Bodies>),
-    near: Option<&Here>,
+    (near, told): (Option<&Here>, &dyn Fn(Id) -> bool),
     select: &Json,
     node: Id,
     body: Id,
@@ -5642,6 +5694,7 @@ fn off_this_floor(
         // (the floor is asked before the closed containers: asked again without it, each other condition holds)
         .filter_map(|n| Some((set.takes(&n, None).ok()??, n.id())))
         .filter(|(_, id)| !in_anothers_hand(tree, bodies, *id, body))
+        .filter(|(_, id)| told(*id))
         .map(|(p, id)| {
             let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
             let d2 = d(anchor.x, p.x) + d(anchor.y, p.y) + d(anchor.z, p.z);
@@ -5649,22 +5702,12 @@ fn off_this_floor(
         })
         .min()?;
     let metres = i64::try_from((d2.isqrt() + 500_000) / 1_000_000).ok()?;
-    let takes = |id: Id| {
-        let entry = tree.handle(id).and_then(|h| tree.node(h));
-        entry.is_some_and(|n| entry_in(kinds, tree, &n).is_some_and(|e| puts_in_hand(&e)))
-    };
-    let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
-    let carried = std::iter::successors(Some(node), up).any(|n| n == body);
-    let next = match () {
-        () if carried => "walk to it, then ask again",
-        () if takes(thing) => "bring it here, then ask again",
-        () if takes(node) => "take this to it, then ask again",
-        () => "choose another act",
-    };
+    let next = onto_one_floor((tree, kinds), thing, (node, body));
     Some(OffFloor {
         thing,
         metres: metres.max(1),
-        next,
+        carried: carried_by(tree, thing, body),
+        next: next.unwrap_or("choose another act"),
     })
 }
 
@@ -7822,10 +7865,13 @@ impl Acts {
                                     Some(Json::Arr(l)) => l.iter().filter_map(Json::str).collect(),
                                     Some(k) => k.str().into_iter().collect(),
                                 };
-                                let nowhere = near.get().is_some_and(|h| !h.has_out(&ids));
+                                // Read once at most, and only for a refusal that has a thing to ask it of.
+                                let closed = std::cell::LazyCell::new(|| self.closed());
+                                let told = |id: Id| closed.tells_of(tree, id, Some(body));
+                                let nowhere = near.get().is_some_and(|h| !h.has_out(&ids, &told));
                                 let off = off_this_floor(
                                     (tree, &self.kinds, bodies.as_deref()),
-                                    near.get(),
+                                    (near.get(), &told),
                                     select,
                                     *node,
                                     body,
