@@ -25,6 +25,8 @@ export const paneGlass = {
   /** The line along the seal, where thick glass is seen through its edge: how many times deeper and greener, and how wide (metres). */
   edge: 0,
   edgeWidth: 0.04,
+  /** Metres at the rim that a seal lies over, where the numbers count from the frame: the line and the lip begin after it. */
+  covered: 0,
   /** Roughness of the surface, whatever the file says; polished glass is near 0. */
   roughness: 0.05,
   /** Degrees each pane leans its own way, so that neighbours do not mirror as one sheet. */
@@ -53,9 +55,10 @@ const uniforms = {
   uPaneMore: { value: new THREE.Vector4(1, 0, 1, 0) },
   /** About the middle of the shell, near its foot: what faces away from it is outside. */
   uPaneMiddle: { value: new THREE.Vector3() },
+  uPaneCovered: { value: 0 },
 };
 const PARS = /* glsl */`
-uniform vec4 uPane, uPaneBend, uPaneDust, uPaneMore; uniform vec3 uPaneMiddle;
+uniform vec4 uPane, uPaneBend, uPaneDust, uPaneMore;
 `;
 /** What both draws work out the same way. `p`: place in the world, `n`: the surface there, towards the eye. */
 const SHARED = /* glsl */`
@@ -67,6 +70,8 @@ vec3 paneThrough( vec3 colour, vec3 pane, float cosine, float px ) {
 }
 // the same as a factor for what the screen shows
 vec3 paneShows( vec3 left ) { return max( ( 1.0 + uPaneMore.w ) * pow( left, vec3( 0.4545 ) ) - uPaneMore.w, 0.0 ); }
+// 1 where the corners' normals agree with the face; a sliver whose normals look past the eye would mirror as a white line
+float paneSound( vec3 p, vec3 n ) { vec3 f = cross( dFdx( p ), dFdy( p ) ); return smoothstep( 0.6, 0.95, abs( dot( f, n ) ) / max( length( f ), 1e-12 ) ); }
 // which way the pane goes on, away from its edge
 vec3 paneInward( vec3 p, vec3 n, float edge ) {
 	vec3 px = dFdx( p ), py = dFdy( p ), a = cross( py, n ), b = cross( n, px );
@@ -82,8 +87,8 @@ float paneDust( vec3 p, vec3 n, vec3 inward, float edge, float px ) {
 }
 `;
 
-const VERTEX_PARS = 'attribute vec3 _pane;\nuniform vec3 uPaneMiddle;\nvarying vec4 vPane; // _pane, and above 0 on faces turned outwards\nvarying vec3 vPaneAt;';
-const VERTEX = 'vPaneAt = ( modelMatrix * vec4( position, 1.0 ) ).xyz;\nvPane = vec4( _pane, dot( mat3( modelMatrix ) * normal, vPaneAt - uPaneMiddle ) );';
+const VERTEX_PARS = 'attribute vec3 _pane;\nuniform vec3 uPaneMiddle; uniform float uPaneCovered;\nvarying vec4 vPane; // _pane, and above 0 on faces turned outwards\nvarying vec3 vPaneAt;';
+const VERTEX = 'vPaneAt = ( modelMatrix * vec4( position, 1.0 ) ).xyz;\nvPane = vec4( _pane.xy, _pane.z - uPaneCovered, dot( mat3( modelMatrix ) * normal, vPaneAt - uPaneMiddle ) );';
 /** The surface as glass is: not quite flat, and rounded beside the seal. After it `normal` is the bent one. */
 const SURFACE = /* glsl */`
 vec3 paneFlat = normal, paneN = transformNormalByInverseViewMatrix( normal, viewMatrix );
@@ -108,7 +113,7 @@ const LIGHT = (phone: boolean) => /* glsl */`
 	vec3 paneFall = ( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse ) / max( diffuseColor.rgb, vec3( 0.02 ) );
 	vec3 paneLight = ( reflectedLight.directSpecular + reflectedLight.indirectSpecular * uGlassMirror.x ) * uPaneMore.z
 		* ( 1.0 + paneLeft * paneLeft ); // the far face mirrors as much, seen through the glass twice
-	${phone ? '' : 'paneLight *= min( 1.0, paneCos / max( 3.0 * length( fwidth( paneFlat ) ), 1e-4 ) ); // a fold too tight to see is no white line'}
+	${phone ? '' : 'paneLight *= paneSound( vPaneAt, paneN );'}
 	paneLight += paneFall * paneLeft * uPaneMore.y;
 	${phone ? '' : 'paneLight = mix( paneLight, paneFall * uPaneDust.rgb * ( vPane.w > 0.0 ? vec3( 1.0 ) : paneLeft * 0.6 ), paneDusty );'}
 	float paneBright = max( paneLight.r, max( paneLight.g, paneLight.b ) );
@@ -174,12 +179,12 @@ for (const phone of [false, true]) registerLookPatch({
 
 // ---- the colour: two meshes beside each mesh of panes, sharing its geometry
 const COLOUR_VERTEX = /* glsl */`
-attribute vec3 color, _pane; uniform vec3 uPaneMiddle;
+attribute vec3 color, _pane; uniform vec3 uPaneMiddle; uniform float uPaneCovered;
 varying vec3 vColour, vFacing, vPaneAt; varying vec4 vPane;
 #include <fog_pars_vertex>
 void main() {
 	vPaneAt = ( modelMatrix * vec4( position, 1.0 ) ).xyz; vFacing = mat3( modelMatrix ) * normal; vColour = color;
-	vPane = vec4( _pane, dot( vFacing, vPaneAt - uPaneMiddle ) );
+	vPane = vec4( _pane.xy, _pane.z - uPaneCovered, dot( vFacing, vPaneAt - uPaneMiddle ) );
 	vec4 mvPosition = modelViewMatrix * vec4( position, 1.0 ); gl_Position = projectionMatrix * mvPosition;
 	#include <fog_vertex>
 }`;
@@ -191,7 +196,7 @@ ${PARS}${SHARED}
 void main() {
 	if ( vPane.w * uFar > 0.0 ) discard; // an inner face is seen where the eye is within
 	vec3 eye = normalize( cameraPosition - vPaneAt ), n = normalize( vFacing ); float cosine = clamp( dot( eye, n ), 0.0, 1.0 ), px = max( fwidth( vPane.z ), 1e-5 );
-	float mirrored = 0.04 + 0.96 * pow( 1.0 - cosine, 5.0 );
+	float mirrored = 0.04 + 0.96 * pow( 1.0 - cosine, 5.0 ) * paneSound( vPaneAt, n );
 	vec3 left = paneThrough( vColour * uColour, vPane.xyz, cosine, px ) * ( 1.0 - mirrored ) * ( 1.0 - mirrored );
 	left *= 1.0 - paneDust( vPaneAt, n, paneInward( vPaneAt, n, vPane.z ), vPane.z, px );
 	float shown = uShown;
@@ -229,7 +234,7 @@ registerLookFrame({
       const c = new THREE.Color(v.dustColour);
       uniforms.uPane.value.set(Math.max(v.thickness, 1e-3), v.edge, Math.max(v.edgeWidth, 1e-3), v.roughness);
       uniforms.uPaneBend.value.set(Math.tan(v.tilt * THREE.MathUtils.DEG2RAD), Math.tan(v.waves * THREE.MathUtils.DEG2RAD), v.lip, Math.max(v.lipWidth, 1e-4));
-      uniforms.uPaneDust.value.set(c.r, c.g, c.b, v.dust); uniforms.uPaneMore.value.set(Math.max(v.dustWidth, 1e-3), v.body, v.shine, tone.curve === 'neutral' ? 0.15 : 0);
+      uniforms.uPaneDust.value.set(c.r, c.g, c.b, v.dust); uniforms.uPaneMore.value.set(Math.max(v.dustWidth, 1e-3), v.body, v.shine, tone.curve === 'neutral' ? 0.1 : 0); uniforms.uPaneCovered.value = v.covered;
     }
     if (tier !== 'full') return;
     // a merged batch or a second copy wears the same material: what was drawn last names them all
