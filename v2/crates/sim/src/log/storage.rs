@@ -235,6 +235,15 @@ impl FileStore {
     }
 }
 
+/// Lets the lock go by name, not only by closing the file. The lock is the open file's, not this process's, and a
+/// child that another thread is starting holds a copy of every descriptor until it runs its own program: for that
+/// moment the closed log would still be locked, and the next open refused `log-locked` with no writer alive.
+impl Drop for FileStore {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
 impl Storage for FileStore {
     fn append(&mut self, bytes: &[u8]) -> R<()> {
         if self.failed {
@@ -314,5 +323,29 @@ impl Storage for FileStore {
                 Err((e, fatal))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A child being started holds a copy of the log's descriptor until it runs its own program; `try_clone` makes the
+    /// same copy. A live store keeps its lock; a dropped one lets it go while the copy is still open.
+    #[test]
+    fn a_dropped_log_is_unlocked_while_a_starting_child_still_holds_a_copy() {
+        let dir = std::env::temp_dir().join(format!("log-unlock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("log");
+        let store = FileStore::open(&path).unwrap();
+        let copy = store.file.try_clone().unwrap();
+        assert_eq!(FileStore::open(&path).unwrap_err().name, "log-locked");
+        drop(store);
+        let again = FileStore::open(&path).expect("no writer holds it");
+        drop(copy);
+        assert_eq!(FileStore::open(&path).unwrap_err().name, "log-locked");
+        drop(again);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
