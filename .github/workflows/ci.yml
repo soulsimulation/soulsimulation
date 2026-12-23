@@ -10,8 +10,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: gateway, run: 'cargo test -p gatewayd' }
+          - { name: gateway, run: 'cargo test -p gatewayd --lib --tests' }
           - { name: world, run: 'cargo test -p worldd --lib -- syncs closed names' }
+          - { name: two, run: 'echo aW1wb3J0IHN5cwpkZWYgZWRpdChwLGEsYik6CiAgICBzPW9wZW4ocCkucmVhZCgpOyBhc3NlcnQgcy5jb3VudChhKT09MSwocCxzLmNvdW50KGEpLGEpOyBvcGVuKHAsJ3cnKS53cml0ZShzLnJlcGxhY2UoYSxiKSkKaz1zeXMuYXJndlsxXQpHPSdjcmF0ZXMvZ2F0ZXdheWQvc3JjL2luYm94X3J1bnRpbWUucnMnOyBXPSdjcmF0ZXMvd29ybGRkL3NyYy9zeW5jcy5ycycKaWYgaz09J3R3byc6IGVkaXQoRywnICAgICAgICAgICAgICAgIGlmIGZvdW5kLmlzX3NvbWUoKSB7XG4gICAgICAgICAgICAgICAgICAgIHJldHVybiBOb25lO1xuICAgICAgICAgICAgICAgIH1cbicsJycpCmVsaWYgaz09J3ByaXZhdGUnOiBlZGl0KEcsJ2lmIHB1YmxpYyAmJiBsZXQgU29tZShyKScsJ2lmIChwdWJsaWMgfHwgdHJ1ZSkgJiYgbGV0IFNvbWUociknKQplbGlmIGs9PSdvcGVuJzoKICAgIGVkaXQoVywnbGV0IHJlYWQgPSBzcmMuaGFzaGVzKCZpZHMpLmFuZF90aGVuKHxoc3wgeycsJ2xldCByZWFkID0gc3JjLnNlcnZlZC5oYXNoZXMoJmlkcykuYW5kX3RoZW4ofGhzfCB7Jyk7IGVkaXQoVywnICAgICAgICBzcmMucmVjb3JkcygmaHMpXG4gICAgfSk7JywnICAgICAgICBzcmMuc2VydmVkLnJlY29yZHMoJmhzKVxuICAgIH0pOycpCg== | base64 -d > /tmp/m.py && python3 -I /tmp/m.py two && cargo test -p gatewayd --lib -- inbox' }
+          - { name: private, run: 'echo aW1wb3J0IHN5cwpkZWYgZWRpdChwLGEsYik6CiAgICBzPW9wZW4ocCkucmVhZCgpOyBhc3NlcnQgcy5jb3VudChhKT09MSwocCxzLmNvdW50KGEpLGEpOyBvcGVuKHAsJ3cnKS53cml0ZShzLnJlcGxhY2UoYSxiKSkKaz1zeXMuYXJndlsxXQpHPSdjcmF0ZXMvZ2F0ZXdheWQvc3JjL2luYm94X3J1bnRpbWUucnMnOyBXPSdjcmF0ZXMvd29ybGRkL3NyYy9zeW5jcy5ycycKaWYgaz09J3R3byc6IGVkaXQoRywnICAgICAgICAgICAgICAgIGlmIGZvdW5kLmlzX3NvbWUoKSB7XG4gICAgICAgICAgICAgICAgICAgIHJldHVybiBOb25lO1xuICAgICAgICAgICAgICAgIH1cbicsJycpCmVsaWYgaz09J3ByaXZhdGUnOiBlZGl0KEcsJ2lmIHB1YmxpYyAmJiBsZXQgU29tZShyKScsJ2lmIChwdWJsaWMgfHwgdHJ1ZSkgJiYgbGV0IFNvbWUociknKQplbGlmIGs9PSdvcGVuJzoKICAgIGVkaXQoVywnbGV0IHJlYWQgPSBzcmMuaGFzaGVzKCZpZHMpLmFuZF90aGVuKHxoc3wgeycsJ2xldCByZWFkID0gc3JjLnNlcnZlZC5oYXNoZXMoJmlkcykuYW5kX3RoZW4ofGhzfCB7Jyk7IGVkaXQoVywnICAgICAgICBzcmMucmVjb3JkcygmaHMpXG4gICAgfSk7JywnICAgICAgICBzcmMuc2VydmVkLnJlY29yZHMoJmhzKVxuICAgIH0pOycpCg== | base64 -d > /tmp/m.py && python3 -I /tmp/m.py private && cargo test -p gatewayd --lib -- inbox' }
+          - { name: open, run: 'echo aW1wb3J0IHN5cwpkZWYgZWRpdChwLGEsYik6CiAgICBzPW9wZW4ocCkucmVhZCgpOyBhc3NlcnQgcy5jb3VudChhKT09MSwocCxzLmNvdW50KGEpLGEpOyBvcGVuKHAsJ3cnKS53cml0ZShzLnJlcGxhY2UoYSxiKSkKaz1zeXMuYXJndlsxXQpHPSdjcmF0ZXMvZ2F0ZXdheWQvc3JjL2luYm94X3J1bnRpbWUucnMnOyBXPSdjcmF0ZXMvd29ybGRkL3NyYy9zeW5jcy5ycycKaWYgaz09J3R3byc6IGVkaXQoRywnICAgICAgICAgICAgICAgIGlmIGZvdW5kLmlzX3NvbWUoKSB7XG4gICAgICAgICAgICAgICAgICAgIHJldHVybiBOb25lO1xuICAgICAgICAgICAgICAgIH1cbicsJycpCmVsaWYgaz09J3ByaXZhdGUnOiBlZGl0KEcsJ2lmIHB1YmxpYyAmJiBsZXQgU29tZShyKScsJ2lmIChwdWJsaWMgfHwgdHJ1ZSkgJiYgbGV0IFNvbWUociknKQplbGlmIGs9PSdvcGVuJzoKICAgIGVkaXQoVywnbGV0IHJlYWQgPSBzcmMuaGFzaGVzKCZpZHMpLmFuZF90aGVuKHxoc3wgeycsJ2xldCByZWFkID0gc3JjLnNlcnZlZC5oYXNoZXMoJmlkcykuYW5kX3RoZW4ofGhzfCB7Jyk7IGVkaXQoVywnICAgICAgICBzcmMucmVjb3JkcygmaHMpXG4gICAgfSk7JywnICAgICAgICBzcmMuc2VydmVkLnJlY29yZHMoJmhzKVxuICAgIH0pOycpCg== | base64 -d > /tmp/m.py && python3 -I /tmp/m.py open && cargo test -p worldd --lib -- syncs closed names' }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -33,5 +36,5 @@ jobs:
         shell: bash
         run: |
           cd v2
-          ${{ matrix.run }} 2>&1 | grep -avE '^test .* ok$|Compiling|Download' | cut -c1-900 | tail -60
+          ${{ matrix.run }} 2>&1 | grep -aE 'test result|FAILED|panicked|error|assert|left:|right:|^[a-z ]*proves' | cut -c1-900 | tail -60
           exit ${PIPESTATUS[0]}

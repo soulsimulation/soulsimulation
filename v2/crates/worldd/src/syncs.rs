@@ -859,9 +859,26 @@ mod tests {
                     vec![two],
                     vec![one],
                 ),
-                (floor, vec![tie(4, floor, soul(2))], vec![two], vec![one]),
-                (two, vec![Change::Remove { node: two }], vec![], vec![one]),
-                (one, vec![untie(3)], vec![], vec![]),
+                // Inside a closed building a body is still its own Soul's to read (#7375); that of two is its first's.
+                (
+                    floor,
+                    vec![tie(4, floor, soul(2))],
+                    vec![two],
+                    vec![one, floor],
+                ),
+                (
+                    floor,
+                    vec![untie(4), tie(5, floor, soul(1)), tie(6, floor, soul(2))],
+                    vec![two, floor],
+                    vec![one],
+                ),
+                (
+                    two,
+                    vec![Change::Remove { node: two }],
+                    vec![floor],
+                    vec![one],
+                ),
+                (one, vec![untie(3)], vec![floor], vec![]),
             ];
             let mut cost = Vec::new();
             for (version, (node, changes, first, second)) in (1..).zip(steps) {
