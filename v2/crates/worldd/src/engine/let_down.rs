@@ -464,6 +464,11 @@ impl Engine {
                 return;
             }
         };
+        eprintln!(
+            "TRIAL at {now}: {} places, first {:?}; crew {crew}, under {under:?}",
+            f.places.len(),
+            f.places.iter().take(4).map(|p| p.at).collect::<Vec<_>>()
+        );
         if crew || !under.is_empty() {
             f.near.extend(under);
             f.places.clear();
@@ -490,7 +495,13 @@ impl Engine {
                     }
                     Err(r) => eprintln!("worldd: {} is not let down: {r}", show(load)),
                 },
-                Err((_, bodies)) => f.near.extend(bodies),
+                Err((why, bodies)) => {
+                    eprintln!(
+                        "TRIAL place {:?} refused at {now}: {why}; bodies {bodies:?}",
+                        place.at
+                    );
+                    f.near.extend(bodies);
+                }
             }
         }
         // The rest is for the next tick, or for when this one is refused.
@@ -584,6 +595,10 @@ impl Engine {
     /// A let-down was written, or refused: then the next of its places is tried.
     pub(super) fn let_down_written(&mut self, r: &crate::assembly::Ready, written: bool) {
         self.retried.remove(&r.activity);
+        eprintln!(
+            "TRIAL written {written}: {:?}",
+            self.in_air.down.going.as_ref().map(|g| g.1.at)
+        );
         self.in_air.down.going = None;
         if written {
             self.in_air.down.found = None;

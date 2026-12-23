@@ -1,0 +1,39 @@
+name: trial-left-11
+on:
+  push:
+    branches: ['trial/9493-l20-11']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  repeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      BRAIN_MODE: fake
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-o1-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-o1-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+      - name: Why the nearer place is refused
+        run: |
+          mkdir -p /tmp/out; cd v2
+          SERVED_ECHO=1 cargo test -p worldd --locked --test edit_served -- deck_kinds::lowering::retirement::i9351_last_retire_pen --nocapture --test-threads 1 2>&1 | tee /tmp/out/r.txt | grep -a "TRIAL\|^error\|test result\|not written\|hung in\|no-clear\|let-down" | cut -c1-400 | tail -80
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: out, path: /tmp/out, retention-days: 7 }
