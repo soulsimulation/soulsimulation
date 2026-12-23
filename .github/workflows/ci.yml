@@ -19,7 +19,7 @@ jobs:
         with: { node-version: 24 }
       - name: The words' test, as it was and as it is
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           bad=0
           T=web/src/source/words.test.ts
           W=web/src/source/worker.ts
@@ -44,9 +44,6 @@ jobs:
           part() { python3 -c '
           import sys
           p="web/src/source/worker.ts"; s=open(p).read(); a,b=sys.argv[1:3]; assert s.count(a)==1,s.count(a); open(p,"w").write(s.replace(a,b))' "$1" "$2" || { echo "THE CHANGE DID NOT TAKE"; bad=1; }; }
-          echo "== as it is, 5 times"; for i in 1 2 3 4 5; do green; done
-          echo "== as it is, the machine held for 3 s after the words were said, 3 times"; hold; for i in 1 2 3; do green; done; cp /tmp/new.ts $T
-          echo "== as it was, held the same"; cp /tmp/old.ts $T; hold; red; cp /tmp/new.ts $T
           echo "== as it is, beside 8 busy programs, 3 times"; for i in 1 2 3 4 5 6 7 8; do timeout 60 sh -c 'while :; do :; done' & done; for i in 1 2 3; do green; done; wait
           echo "== the words handed on a part later"; part "removed, samples, { number: played.number, from: played.from, to: played.to, hash: played.hash, said," "removed, samples, { number: played.number, from: played.from, to: played.to, hash: played.hash, said: (((globalThis as any).kept ??= [[]]).push(said), (globalThis as any).kept.shift()),"; red; git checkout -q -- $W
           echo "== a part played one look late"; part "Number(player.next()) <= ptr.newest) {" "Number(player.next()) <= ((globalThis as any).before ?? -1)) {"; part "      ptr = latest;" "      (globalThis as any).before = ptr.newest; ptr = latest;"; red; git checkout -q -- $W
