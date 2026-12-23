@@ -13,37 +13,13 @@
 use std::io::Write as _;
 use std::path::Path;
 
-use replica::encode::to_hex;
-use replica::ids::sha256;
-use supervisor::deploy::{ENTRIES_BEFORE, ENTRIES_NEXT};
+use supervisor::deploy::{
+    ENTRIES_BEFORE, ENTRIES_NEXT, ENTRIES_SERVED, entries_digest, write_whole,
+};
 use worldd::measures;
 
-/// The digest of the entries the world last served, in its folder.
-const SERVED: &str = "entries.served";
-
-/// The digest of the set under `at`, each file's path in it and its bytes: none for no folder, no file, or one that
-/// does not read.
-fn digest(at: &Path) -> Option<String> {
-    fn walk(at: &Path, under: &Path, out: &mut Vec<String>) -> std::io::Result<()> {
-        for e in std::fs::read_dir(at)? {
-            let p = e?.path();
-            if p.is_dir() {
-                walk(&p, under, out)?;
-            } else {
-                let name = p.strip_prefix(under).unwrap_or(&p).display().to_string();
-                out.push(format!("{} {name}\n", to_hex(&sha256(&std::fs::read(&p)?))));
-            }
-        }
-        Ok(())
-    }
-    let mut files = Vec::new();
-    walk(at, at, &mut files).ok()?;
-    files.sort();
-    (!files.is_empty()).then(|| to_hex(&sha256(files.concat().as_bytes())))
-}
-
 fn served(dir: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(dir.join(SERVED)).ok()?;
+    let text = std::fs::read_to_string(dir.join(ENTRIES_SERVED)).ok()?;
     Some(text.trim().to_owned())
 }
 
@@ -51,11 +27,11 @@ fn served(dir: &Path) -> Option<String> {
 /// the entries the start then reads, for [`keep`].
 pub fn put_back(dir: &Path) -> Option<String> {
     let live = dir.join("entries");
-    if let Some(d) = digest(&live) {
+    if let Some(d) = entries_digest(&live) {
         return Some(d);
     }
     let before = dir.join(ENTRIES_BEFORE);
-    let d = digest(&before).filter(|d| served(dir).as_ref() == Some(d))?;
+    let d = entries_digest(&before).filter(|d| served(dir).as_ref() == Some(d))?;
     // An empty folder is replaced; anything else there fails the rename and is left.
     match std::fs::rename(&before, &live) {
         Ok(()) => {
@@ -83,12 +59,9 @@ pub fn keep(dir: &Path, read: Option<&String>) {
     let Some(d) = read.filter(|d| served(dir).as_ref() != Some(d)) else {
         return;
     };
-    let (building, at) = (dir.join(format!(".{SERVED}.new")), dir.join(SERVED));
-    let written = std::fs::write(&building, format!("{d}\n"))
-        .and_then(|()| std::fs::File::open(&building)?.sync_all())
-        .and_then(|()| std::fs::rename(&building, &at));
+    let written = write_whole(dir, ENTRIES_SERVED, &format!("{d}\n"));
     if let Err(e) = written {
-        let _ = writeln!(std::io::stderr(), "worldd: {SERVED} not kept: {e}");
+        let _ = writeln!(std::io::stderr(), "worldd: {ENTRIES_SERVED} not kept: {e}");
     }
 }
 
@@ -99,13 +72,13 @@ pub fn say(dir: &Path, read: Option<&String>, unknown: &[String]) {
         return;
     }
     let last = served(dir);
-    let is_last = |name: &str| last.is_some() && digest(&dir.join(name)) == last;
+    let is_last = |name: &str| last.is_some() && entries_digest(&dir.join(name)) == last;
     let act = if is_last(ENTRIES_NEXT) {
         format!(
             "{ENTRIES_NEXT} holds the set it last served: stop the world, run `mv {ENTRIES_NEXT} entries` in its \
              folder, start it"
         )
-    } else if digest(&dir.join(ENTRIES_BEFORE)).is_some() {
+    } else if entries_digest(&dir.join(ENTRIES_BEFORE)).is_some() {
         format!(
             "{ENTRIES_BEFORE} holds a set, not known to be the one it last served: look at it, then stop the world, \
              run `mv {ENTRIES_BEFORE} entries` in its folder, start it"

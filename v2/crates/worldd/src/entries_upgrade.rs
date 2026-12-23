@@ -78,7 +78,9 @@ use replica::ids::sha256;
 use replica::rules::json::{self, Value as Json};
 use replica::world_model::plain;
 
-use supervisor::deploy::{Canary, ENTRIES_BEFORE, ENTRIES_NEXT, Probe, Rehearsal, rehearse};
+use supervisor::deploy::{
+    Canary, ENTRIES_BEFORE, ENTRIES_NEXT, Probe, Rehearsal, rehearse, settle_entries,
+};
 
 use crate::serve;
 
@@ -896,7 +898,20 @@ fn plan_or_stage(
     installed: &mut Vec<PathBuf>,
 ) -> i32 {
     // A stage replaces what an earlier one left: only this release's entries go with this release's deploy.
+    // After a deploy killed as it swapped the entries, that may be the world's own set: it gets its name first (#9483).
     if act != "plan" {
+        match settle_entries(dir) {
+            Ok(Some(s)) if s.forward => println!(
+                "entries: {world}: an earlier deploy was killed as it swapped them: the release's are in; the world's \
+                 own kept in {ENTRIES_BEFORE}"
+            ),
+            Ok(_) => {}
+            Err(why) => {
+                let (name, why) = why.split_once(": ").unwrap_or((&why, ""));
+                println!("refused: {name}: {world}: {why}");
+                return 3;
+            }
+        }
         let _ = std::fs::remove_dir_all(dir.join(ENTRIES_NEXT));
     }
     let p = match plan(dir, kinds) {
