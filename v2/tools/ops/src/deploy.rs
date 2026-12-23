@@ -26,6 +26,10 @@
 //! `--kinds` is the library of the release that brought the old build, for a kind the world keeps no earlier entry
 //! of, and `--entries-within-s` the longest that may take before the code goes back without it.
 //!
+//! A rollback killed between its pin and its restart is finished by the same command again: the world is pinned to
+//! `<to hash>` already, and its folder says a rollback from `--from` was under way (`entries.rollback`). Any other
+//! world not pinned to `--from` is refused `rollback.wrong-from`.
+//!
 //! `--rehearse-only` runs the deploy's first step and stops: the build on a scratch copy of the world
 //! (`$WORLDS_ROOT/rehearsals/`), fed the recorded intents and probed by its own operator body there. It reads no pin,
 //! restarts nothing, takes no step lock and writes only under `rehearsals/`; exits 0 when the rehearsal passes.
@@ -180,6 +184,24 @@ fn main() {
         // Only the live build is taken back (O18, #2811): the world's pin must be `--from`.
         let live = supervisor::pin(store, &root, &world).map_or_else(|e| fail(e), |(b, _)| b);
         if live != from {
+            // A rollback between these two builds that was killed after its pin is finished (#9512).
+            let (mut tl, t0) = (Timeline::default(), std::time::Instant::now());
+            let mut note = |s: String| tl.0.push((t0.elapsed().as_millis(), s));
+            let finished = match live == build {
+                true => d.finish_roll_back(&build, &from, &mut unit, &mut probe, &mut note),
+                false => None,
+            };
+            if let Some(r) = finished {
+                print(&tl);
+                match r {
+                    Ok(()) => println!("rolled back"),
+                    Err(e) => {
+                        println!("refused: {e}");
+                        std::process::exit(1)
+                    }
+                }
+                return;
+            }
             let live = replica::encode::to_hex(&live);
             println!("refused: rollback.wrong-from: the world is pinned to {live}, not --from");
             std::process::exit(1)

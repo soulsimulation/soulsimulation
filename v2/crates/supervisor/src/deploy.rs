@@ -1680,21 +1680,19 @@ pub fn left_out(
     Ok(left_out_said(&said))
 }
 
-/// Gives the mix ([`ENTRIES_BACK`]) the name [`ENTRIES_BEFORE`], in one step where that holds a set: a kill leaves
-/// the world's own set there or the mix, whole.
+/// While a rollback is between its pin and its restart (#9512): `<state>/entries.rollback`, `<from> <to> <what>`, the
+/// builds in hex and what it does about the entries (`mix`, `whole` or `none`). Left there, the rollback was killed
+/// after the pin, and the same rollback run again finishes it ([`Deploy::finish_roll_back`]).
+pub const ROLLBACK_PENDING: &str = "entries.rollback";
+
+/// Gives the mix ([`ENTRIES_BACK`]) the name [`ENTRIES_BEFORE`]. A kill leaves the mix under one of the two names,
+/// whole, and this again finishes; `entries/` is not touched.
 fn place_back(state: &Path) -> std::io::Result<()> {
     let (back, before) = (state.join(ENTRIES_BACK), state.join(ENTRIES_BEFORE));
-    if !before.exists() {
-        return std::fs::rename(&back, &before);
+    if before.exists() {
+        std::fs::remove_dir_all(&before)?;
     }
-    match exchange(&back, &before) {
-        Ok(()) => std::fs::remove_dir_all(&back),
-        Err(e) if no_exchange(&e) => {
-            std::fs::remove_dir_all(&before)?;
-            std::fs::rename(&back, &before)
-        }
-        Err(e) => Err(e),
-    }
+    std::fs::rename(&back, &before)
 }
 
 /// How a world's process is restarted.
@@ -2065,36 +2063,76 @@ impl Deploy<'_> {
             note(format!("rollback refused: {why}"));
             return Err(why);
         }
-        // Asked before the pin moves; `Some(whole)` is a set to swap in once it has.
-        let ready = back.and_then(|b| self.entries_back(old, new, &b, note));
-        set_pin(self.store, &self.world, old)?;
+        // Asked before the pin moves: a set to swap in once it has, or none.
+        let what = match back.and_then(|b| self.entries_back(old, new, &b, note)) {
+            Some(true) => "whole",
+            Some(false) => "mix",
+            None => "none",
+        };
+        // Said before the pin: a rollback killed after it is finished by the same rollback run again.
+        let state = state_path(self.root, &self.world);
+        let pending = state.join(ROLLBACK_PENDING);
+        if state.is_dir() {
+            let said = format!("{} {} {what}\n", to_hex(new), to_hex(old));
+            let _ = write_whole(&state, ROLLBACK_PENDING, &said);
+        }
+        set_pin(self.store, &self.world, old).inspect_err(|_| {
+            let _ = std::fs::remove_file(&pending);
+        })?;
         note(format!("pinned back {}", &to_hex(old)[..16]));
-        // Between the pin and the restart, as a deploy's swap: only the old build starts on them. A sleeper gets both.
-        if let Some(whole) = ready {
-            let state = state_path(self.root, &self.world);
-            let placed = match whole {
-                true => Ok(()),
-                false => place_back(&state),
-            };
-            match placed.and_then(|()| swap_entries(&state, false)) {
-                Ok(()) if whole => note(
-                    "entries: the world's own put back: it was never started on the release's"
-                        .into(),
-                ),
-                Ok(()) => note(format!(
-                    "entries: swapped in: the kinds above are put back; the release's set kept in {ENTRIES_NEXT}"
-                )),
-                Err(e) => {
-                    let _ = std::fs::remove_dir_all(state.join(ENTRIES_BACK));
-                    note(format!("entries: not put back: the swap failed: {e}"));
-                }
+        self.entries_in(&state, what, note);
+        self.serve_back(&state, unit, probe, note)
+    }
+
+    /// Between the pin and the restart, as a deploy's swap, so that only the old build starts on them: the set a
+    /// rollback has ready goes in (`what`: the `mix`, or the world's own `whole`). Every step finds what a kill left
+    /// and goes on from there.
+    fn entries_in(&self, state: &Path, what: &str, note: &mut dyn FnMut(String)) {
+        if what != "mix" && what != "whole" {
+            return;
+        }
+        let swapped = (|| {
+            if what == "mix" && state.join(ENTRIES_BACK).is_dir() {
+                place_back(state)?;
+            }
+            settle_entries(state).map_err(std::io::Error::other)?;
+            // Once swapped the set is `entries/` and the release's is [`ENTRIES_NEXT`].
+            if state.join(ENTRIES_BEFORE).is_dir() {
+                swap_entries(state, false)?;
+            }
+            Ok::<(), std::io::Error>(())
+        })();
+        match swapped {
+            Ok(()) if what == "whole" => note(
+                "entries: the world's own put back: it was never started on the release's".into(),
+            ),
+            Ok(()) => note(format!(
+                "entries: swapped in: the kinds above are put back; the release's set kept in {ENTRIES_NEXT}"
+            )),
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(state.join(ENTRIES_BACK));
+                note(format!("entries: not put back: the swap failed: {e}"));
             }
         }
+    }
+
+    /// The end of a rollback, after the pin and the entries: the restart, and a watch until the world serves. A
+    /// sleeper is left asleep. From the restart on, nothing is left for a second run to finish.
+    fn serve_back(
+        &self,
+        state: &Path,
+        unit: &mut dyn Unit,
+        probe: &mut Probe,
+        note: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
+        let pending = state.join(ROLLBACK_PENDING);
         if self.leave_asleep && unit.asleep() {
+            let _ = std::fs::remove_file(&pending);
             note("asleep: not restarted; its next wake runs the build pinned back".into());
             return Ok(());
         }
         unit.restart()?;
+        let _ = std::fs::remove_file(&pending);
         note("restarted".into());
         let back = Canary {
             window: Duration::from_secs(60),
@@ -2103,6 +2141,30 @@ impl Deploy<'_> {
         watch(&served_socket(self.root, &self.world), &back, probe, true)?;
         note("serving again: the probe is answered".into());
         Ok(())
+    }
+
+    /// Finishes a rollback from `new` to `old` that was killed between its pin and its restart (#9512), for a world
+    /// already pinned to `old`: the entries it had ready are swapped in and the world is restarted, as it would have
+    /// done. `None`, with nothing touched, when no rollback between these two builds was left unfinished
+    /// ([`ROLLBACK_PENDING`]): the caller refuses as for any world not pinned to `new`.
+    pub fn finish_roll_back(
+        &self,
+        old: &[u8],
+        new: &[u8],
+        unit: &mut dyn Unit,
+        probe: &mut Probe,
+        note: &mut dyn FnMut(String),
+    ) -> Option<Result<(), String>> {
+        let state = state_path(self.root, &self.world);
+        let said = std::fs::read_to_string(state.join(ROLLBACK_PENDING)).ok()?;
+        let mut words = said.split_whitespace();
+        if words.next()? != to_hex(new) || words.next()? != to_hex(old) {
+            return None;
+        }
+        let what = words.next()?;
+        note("an earlier rollback to this build was killed after its pin: finishing it".into());
+        self.entries_in(&state, what, note);
+        Some(self.serve_back(&state, unit, probe, note))
     }
 }
 
@@ -3380,6 +3442,7 @@ mod tests {
         assert!(said.contains("entries: swapped in"), "{said}");
         assert_eq!(sets(), are("a", "c changed", Some("a newer"), None));
         assert!(!state.join(ENTRIES_BACK).exists() && !state.join(ENTRIES_SWAPPING).exists());
+        assert!(!state.join(ROLLBACK_PENDING).exists());
         // The check fails, or does not come back within its limit: the code goes back, the entries stay, and it says so.
         released();
         write("", "fails", "");
@@ -3421,6 +3484,39 @@ mod tests {
             "{said}"
         );
         assert_eq!(sets(), are("a", "c", Some("a newer"), None));
+        // Killed right after the pin, the mix staged and not yet swapped in: the same rollback again finishes it, and
+        // one from another build finds nothing to finish.
+        released();
+        set_pin(&store, &world, &new).unwrap();
+        let mut stop = |s: String| {
+            if s.starts_with("pinned back") {
+                std::panic::resume_unwind(Box::new(()));
+            }
+        };
+        let (mut unit, mut probe) = (Asleep(0), Probe::Ask(0));
+        let how = Some(Back::default());
+        let run = std::panic::AssertUnwindSafe(|| {
+            d.roll_back_with(&old, &new, true, how, &mut unit, &mut probe, &mut stop)
+        });
+        assert!(
+            std::panic::catch_unwind(run).is_err(),
+            "killed after the pin"
+        );
+        assert_eq!(pin(&store, &root, &world).unwrap().0, old, "pinned back");
+        assert_eq!(read("entries", "a.json").as_deref(), Some("a newer"));
+        assert!(state.join(ENTRIES_BACK).is_dir(), "the mix is staged");
+        let mut said = Vec::new();
+        let other = d.finish_roll_back(&old, &before, &mut unit, &mut probe, &mut |s| said.push(s));
+        assert!(other.is_none() && said.is_empty(), "another from: {said:?}");
+        assert_eq!(read("entries", "a.json").as_deref(), Some("a newer"));
+        d.finish_roll_back(&old, &new, &mut unit, &mut probe, &mut |s| said.push(s))
+            .expect("the rollback that was killed")
+            .expect("finished");
+        assert!(said.join("\n").contains("entries: swapped in"), "{said:?}");
+        assert_eq!(sets(), are("a", "c changed", Some("a newer"), None));
+        assert!(!state.join(ROLLBACK_PENDING).exists() && !state.join(ENTRIES_BACK).exists());
+        let again = d.finish_roll_back(&old, &new, &mut unit, &mut probe, &mut |s| said.push(s));
+        assert!(again.is_none(), "nothing left to finish");
         // Killed once the mix has its name, and at each step of its swap: `entries/` is the release's set or the mix,
         // whole, and what the kill left is settled.
         for step in ["placed", "noted", "exchanged", "named"] {

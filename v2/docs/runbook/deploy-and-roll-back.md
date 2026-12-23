@@ -68,9 +68,14 @@ it. Before the pin moves, the build being left (it reads both sets) runs `worldd
 3. The world's state must fit the earlier entry, by the rules an upgrade holds a change by, the other way round, and
    by the same names (`entries.state-removed`, `entries.slot-removed`, `entries.role-removed`, ...). The old build is
    then asked once more on the scratch copy with the mix.
-4. After the pin and before the restart the mix takes the name `entries.before` and is swapped in, each in one step
+4. After the pin and before the restart the mix takes the name `entries.before` and is swapped in, in one step
    (`entries.swapping`, as a deploy's swap): `entries/` is the release's set or the mix, whole, at every moment. The
    release's set is kept as `entries.next`. A sleeper gets its pin and its entries and stays asleep.
+
+**A rollback killed after its pin is finished by running it again.** Before the pin moves the world's folder gets
+`entries.rollback` (`<from> <to>` and what is ready for the entries); it goes once the world is restarted. The same
+`deploy rollback <world> <to> --from <from>` then finds the world pinned to `<to>` already, swaps in what was ready
+and restarts it. With another `--from`, or with no such note, it is refused `rollback.wrong-from` as before.
 
 The timeline says `entries: <world>: put back <kind> <release's>..<earlier> (from ...)` for each kind put back and
 `kept: entries.<name>: <world>: <kind>: <why>` for each that is held. **A kind held keeps the release's entry, and the
