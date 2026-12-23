@@ -14416,7 +14416,8 @@ fn edit_checker(
                                 walkers.seed_again();
                                 Err(Refusal {
                                     name: "edit.stale",
-                                    detail: "the checker's town is read from the walkers' again".into(),
+                                    detail: "the checker's town is read from the walkers' again"
+                                        .into(),
                                 }
                                 .into())
                             }
@@ -14435,7 +14436,10 @@ fn edit_checker(
                             }
                             .into()),
                         };
-                        if events.send(Event::Owed(Box::new((ask.load, checked)))).is_err() {
+                        if events
+                            .send(Event::Owed(Box::new((ask.load, checked))))
+                            .is_err()
+                        {
                             break;
                         }
                         continue;

@@ -178,8 +178,7 @@ impl Clock {
             let Body::Transfer(TransferRec::Leave { node, pose, .. }) = &e.body else {
                 continue;
             };
-            if pose.frame.slot.is_some()
-                || !sim::ground::moves_solid(live, std::slice::from_ref(e))
+            if pose.frame.slot.is_some() || !sim::ground::moves_solid(live, std::slice::from_ref(e))
             {
                 continue;
             }
@@ -368,7 +367,8 @@ fn compare(live: &Tree, b: &Bodies, load: Id) {
     let (_, at) = lies(live, load).expect("where it lies");
     let (mut cells, mut shut, mut differ) = (0, 0, 0);
     for size in classes.into_iter().chain([Size::Standard]) {
-        let on = |t: &sim::walk::town::Town| t.surfaces_for(size).and_then(|s| s.get(&ground)).cloned();
+        let on =
+            |t: &sim::walk::town::Town| t.surfaces_for(size).and_then(|s| s.get(&ground)).cloned();
         let (Some(now), Some(then)) = (on(&b.town), on(&fresh)) else {
             continue;
         };
