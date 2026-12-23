@@ -560,6 +560,56 @@ CUDA_VISIBLE_DEVICES=0 node tools/bench/capacity/page/page.mjs --out .local/page
 node tools/bench/capacity/page/page.mjs --souls 50 --repeats 4 --ab 'off=some=0;on=some=1'   # one change, before and after
 ```
 
+## Look proof: matched frames and frame time (#9590)
+
+`node tools/look-proof/look-proof.mjs` takes a before and an after frame of a world from fixed cameras, with the look
+switch off and on, puts them side by side with labels, and prints what a frame costs on each side. It is run by hand on
+a machine with a graphics card; it is not part of `ci`.
+
+```sh
+export PLAYWRIGHT_BROWSERS_PATH=<folder>                       # only if Chromium is not in Playwright's usual place
+(cd apps/web && SIM_ASSETS_CDN_ENABLED=1 node node_modules/vite/bin/vite.js build)    # your branch's page, a few seconds
+node tools/look-proof/look-proof.mjs --dist apps/web/dist --set day,guard --out .local/look
+node tools/look-proof/look-proof.mjs --dist apps/web/dist --view glassclose --hour 16:40 \
+  --values 'soft={"glass":{}}' --values 'strong={"glass":{}}'     # before, soft and strong side by side
+node tools/look-proof/look-proof.mjs --set quick --before-only  # the page as released, one column
+node tools/look-proof/compare.mjs .local/look-a .local/look-b   # how far two runs are apart, frame by frame
+```
+
+`--set` is `quick`, `day`, `close`, `glass`, `dusk`, `night`, `dome` (its eight cameras), `all` (at 12:00, 16:40 and
+22:30) or `guard` (Eden's town and its library, which a look for another world must not change). `--view`, `--hour`,
+`--tier full|phone`, `--weather`, or `--eye x,y,z --at x,y,z --fov 45`, choose more exactly; `--help` lists the rest. `--out`
+gets one picture per frame, a sheet per view, `sheet-all` and `run.json`.
+
+**A branch before its release.** With `--dist` the tool opens the world's real address and answers for the page itself:
+the document and every file the build holds come from the local build, through the browser's request interception. The
+world's config and clock are taken from the page the site sent; the stream, the replica and the models come from the
+real servers, as for any visitor. There is no local world, server or port. Each page is a fresh browser context with no
+stored state, so nobody is signed in. `--dist-before` compares two builds.
+
+**One page, both sides.** Where the page can flip the look (`window.__soulsLookNext`), both frames and all timings come
+from one page load, off and on in turn. `--reload` loads a page for each side: slower, and the only way to see what the
+look does at a page's start.
+
+**What holds still.** The page's clock is held for every frame, landed on the same instant in every run, and the camera's
+position, direction and field of view are pinned at each draw. The canvas is read in the frame that drew it, never
+through the browser's screenshot. A frame is kept once two in a row are the same picture; one that never settles is
+named. Within one page nothing moves between before and after. Between two runs of one build the camera does not shift by
+a pixel; what differs is how far the clouds (and their shadows) have drifted, a fraction of a cloud, and what the live
+world itself moves: Souls, Eden's balloons and boats.
+
+**What the times show.** `frame` is one frame from start to drawn, with the frame limit off: the page's script and then
+the graphics card, one after the other, where a screen lets them overlap; it holds about a millisecond of the
+measurement's own. `GPU` is the graphics card's own time for that frame, the number to hold against a budget. `script`
+is the page's code. Each repeat times off, then on; the table gives the median of the repeats, the median change with its
+smallest and largest, and the machine's load average before and after. They are one machine and one run each. They do not
+show a first link of shaders, loading, memory, a hot laptop or a phone (`--tier phone` is the phone's page on this
+machine). When other work is running, trust the change more than the two numbers, and not even the change when its
+smallest and largest have different signs.
+
+`--lock <folder>` makes runs that share the folder take turns: one browser at a time. A lock whose run was killed goes
+stale after ten minutes. Read every frame before you publish it, and never commit one.
+
 ## Away at scale (#5888)
 
 `node v2/tools/bench/away-scale/away-scale.mjs` measures Away with many Souls in one home: one daemon per Soul, at 5, 20
