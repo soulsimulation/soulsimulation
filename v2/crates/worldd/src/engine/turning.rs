@@ -2792,15 +2792,11 @@ pub(crate) mod support_tests {
                 &town,
                 6_000_000,
             );
-            let owed = e.owed.contains(&key);
-            assert!(
-                e.kept.contains_key(&key),
-                "held at the first tick either way"
-            );
-            (e.out.clone(), std::mem::take(&mut e.left_now), owed)
+            let held = e.kept.contains_key(&key);
+            (e.out.clone(), std::mem::take(&mut e.left_now), held)
         };
-        let (live, recorded, owed) = run("b1", Some("b1"), None);
-        assert!(!owed, "it is not tried again unasked");
+        let (live, recorded, held) = run("b1", Some("b1"), None);
+        assert!(held, "it is not tried again unasked");
         assert_eq!(recorded.len(), 1);
         use replica::effects::{Body, Change};
         let written = live.iter().any(|e| match &e.body {
@@ -2823,11 +2819,11 @@ pub(crate) mod support_tests {
         let (replayed, again, _) = run("another", None, Some(given));
         assert_eq!(replayed, live, "the same effects without the note");
         assert_eq!(again, recorded);
-        let (plain, none, owed) = run("b1", None, None);
-        assert!(owed && none.is_empty() && plain != live);
+        let (plain, none, held) = run("b1", None, None);
+        assert!(!held && none.is_empty() && plain != live);
         assert_eq!(
             run("b1", Some("b0"), None),
-            (plain.clone(), Vec::new(), true)
+            (plain.clone(), Vec::new(), false)
         );
         assert_eq!(run("b1", None, Some(BTreeMap::new())).0, plain);
     }

@@ -8584,8 +8584,8 @@ impl Engine {
             }
         }
         // 0.135 C3: loads found riding at a restart are set down where their carry last had them.
-        // #9464: all are held at the first tick, and one is set down a tick: each tick is saved before the next begins,
-        // so a start cut short leaves less for the one after it.
+        // #9464: all are held at the first tick, and one is set down a tick, the first at once: each tick is saved
+        // before the next begins, so a start cut short leaves less for the one after it.
         let first = !self.riding.is_empty();
         if let Some(n) = &self.note
             && !(n.build == self.build && self.riding.contains(&(n.crew, n.load)))
@@ -8605,8 +8605,9 @@ impl Engine {
         }
         let held = &self.carries;
         self.owed.retain(|a| held.contains_key(a));
-        // None at the first tick: what it found out is on the disk before a load's work can end the process.
-        let turn = if first || self.kept.is_empty() || self.carries.is_empty() {
+        // None at a first tick that left a load held: that is on the disk before another's work can end the process.
+        let told = first && !self.left_now.is_empty();
+        let turn = if told || self.kept.is_empty() || self.carries.is_empty() {
             None
         } else {
             self.kept_turn(tree.get_or_insert_with(|| live.frozen()), now)
