@@ -1,0 +1,105 @@
+name: trial-l5
+on:
+  push:
+    branches: ['trial/l5-generation-*']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+jobs:
+  the-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Format, the archiver's tests, the served tests, clippy
+        working-directory: v2
+        run: |
+          set +e
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
+          cargo fmt --all
+          echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
+          skip='^\s*(Compiling|Downloaded|Downloading|Checking) '
+          cargo test -p worldd --locked --bin worldd 2>&1 | grep -vE "$skip" | tail -n 150; a=${PIPESTATUS[0]}; echo "EXIT bin $a"
+          for t in refuses_for_a_while a_panic_at a_history_with the_pauses a_start_with an_archiver_whose; do
+            SECONDS=0; cargo test -p worldd --locked --bin worldd -- "$t" --nocapture > /tmp/one.log 2>&1; echo "ONE $t: exit $?, ${SECONDS} s; $(grep -E 'places before' /tmp/one.log | paste -sd' ' -)"
+          done
+          cargo test -p worldd --locked --lib -- measures 2>&1 | grep -vE "$skip" | tail -n 40; l=${PIPESTATUS[0]}; echo "EXIT measures $l"
+          cargo test -p supervisor --locked bucket 2>&1 | grep -vE "$skip" | tail -n 40; u=${PIPESTATUS[0]}; echo "EXIT supervisor $u"
+          cargo test -p worldd --locked --test serve -- i9833 r17 r18 r12 i1960 2>&1 | grep -vE "$skip" | tail -n 80; b=${PIPESTATUS[0]}; echo "EXIT serve $b"
+          cargo test -p worldd --locked --test stopped 2>&1 | grep -vE "$skip" | tail -n 40; d=${PIPESTATUS[0]}; echo "EXIT stopped $d"
+          cargo clippy -p worldd -p supervisor --all-targets --locked -- -D warnings 2>&1 | grep -vE "$skip" | tail -n 80; c=${PIPESTATUS[0]}; echo "EXIT clippy $c"
+          exit $((a | l | u | b | d | c))
+  broken-on-purpose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    env: { CARGO_INCREMENTAL: '1' }
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Each rule taken out; the tests named must fail, the others pass
+        working-directory: v2
+        run: |
+          set +e
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          f=crates/worldd/src/serve.rs; bad=0
+          cargo test -p worldd --locked --bin worldd --no-run 2>&1 | grep -vE '^\s*(Compiling|Downloaded|Downloading) ' | tail -n 60; [ ${PIPESTATUS[0]} -eq 0 ] || exit 1
+          # change <name> <old> <new>: one place, or the arm says nothing.
+          change() { python3 - "$f" "$1" "$2" <<'PY'
+          import sys
+          p,a,b=sys.argv[1:]; s=open(p).read()
+          assert s.count(a)==1,(s.count(a),a)
+          open(p,"w").write(s.replace(a,b))
+          PY
+          }
+          # arm <name> <tests that must fail, comma separated>: each run by itself.
+          arm() {
+            for t in ${2//,/ }; do
+              cargo test -p worldd --locked --bin worldd -- "$t" > /tmp/arm.log 2>&1; x=$?
+              if [ $x -ne 0 ] && grep -qE "^test .*$t \.\.\. FAILED$" /tmp/arm.log; then echo "ARM $1: $t failed, as expected"
+                grep -A3 -E "^thread 'serve::tests::i9833.* panicked at" /tmp/arm.log | grep -vE "^worldd: |^thread|^note" | cut -c1-260 | head -n 3
+              else echo "ARM $1: $t NOT AS EXPECTED, exit $x"; grep -E "^test |^error" -A6 /tmp/arm.log | cut -c1-300 | tail -n 20; bad=1; fi
+            done
+            git checkout -q -- crates/worldd/src
+          }
+          refuses=i9833_a_store_that_refuses_for_a_while_is_written_whole_once_it_takes_them
+          panics=i9833_a_panic_at_any_store_call_leaves_nothing_out_and_nothing_twice
+          hole=i9833_a_history_with_a_hole_stays_stopped_and_nothing_is_written_past_it
+          names=i9833_only_what_may_pass_begins_anew
+          pauses=i9833_the_pauses_start_again_only_past_the_place_where_it_ended
+          away=i9833_a_start_with_the_store_away_keeps_the_whole_log_until_it_is_archived
+          claim=i9833_an_archiver_whose_claim_was_taken_meanwhile_never_writes_again
+          change 'matches!(e.name, "store-unreachable" | "store-error")' 'e.name == "store-unreachable"' || bad=1
+          change '    store_refused(e)
+                  || matches!(' '    e.name == "store-unreachable"
+                  && matches!(' || bad=1
+          arm "as before: only a store that does not answer" "$refuses,$panics,$hole,$names,$away,$claim"
+          change '.filter(|_| begins_anew(&e))' '.filter(|_| !e.name.is_empty())' || bad=1
+          arm "everything begins anew" "$hole,$claim"
+          change '            while self.rx.try_recv().is_ok() {}
+          ' '' || bad=1
+          arm "the channel is not emptied" "$panics,$refuses,$away"
+          change '        if self.handover.again_from(record, number) {' '        if number == u64::MAX {' || bad=1
+          arm "the parts are not read from the log again" "$panics"
+          change '        if self.ended == 0 || self.at < self.furthest {' '        if self.ended == 0 {' || bad=1
+          arm "caught up before the place" "$pauses"
+          change '            _ => feed.place.at >= feed.place.furthest,' '            _ => true,' || bad=1
+          arm "published before it has caught up" "$panics"
+          change 'let ours = if tries == 0 {' 'let ours = if tries < u64::MAX {' || bad=1
+          arm "a refused call does not ask for the claim" "$claim"
+          f=crates/worldd/src/compactor.rs
+          change '            Some(Archive::Parts(p)) => floor = floor.min(p.floor()),' '            Some(Archive::Parts(_)) => {}' || bad=1
+          arm "the log is cut without asking the archive" "$away"
+          # The served world on the code before this change.
+          git fetch -q --depth 1 origin 66246472b8778592a77e45b44c37981486202131 && git checkout -q FETCH_HEAD -- crates/worldd/src crates/supervisor/src || bad=1
+          cargo test -p worldd --locked --test serve -- i9833 > /tmp/arm.log 2>&1; x=$?
+          grep -E "^test |panicked at|no archive|exited|^error" /tmp/arm.log | cut -c1-400 | tail -n 8
+          if [ $x -ne 0 ] && grep -qE '^test i9833.* FAILED$' /tmp/arm.log; then echo "ARM served, the code before: failed, as expected"; else echo "ARM served, the code before: NOT AS EXPECTED, exit $x"; bad=1; fi
+          exit $bad
