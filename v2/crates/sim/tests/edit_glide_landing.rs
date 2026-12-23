@@ -526,6 +526,36 @@ fn i9747_a_change_that_takes_where_the_sit_began_is_refused_and_the_log_can_name
 }
 
 #[test]
+fn i9747_a_second_change_during_the_same_sit_still_looks_at_where_it_began() {
+    let (mut t, crates, mut ctl, body, from) = sitting();
+    let g = t.ground;
+    let old = t.surfaces_for(Size::Standard).unwrap().clone();
+    ctl.step(&old, 50_000, 50_000);
+    let basis = ctl.build_basis(body).unwrap();
+    // The first change cuts its square again, farther off.
+    let p = part(&t, vec![moved_to(&t, crates[1], -23 * M, -26 * M)]);
+    let r = cut(&t, &p);
+    let (_, rebinds) = r
+        .prepare_rebind_surfaces(std::slice::from_ref(&basis), g)
+        .unwrap();
+    assert!(ctl.certify_or_walked(&rebinds).is_ok(), "it glides on");
+    t.install(r, &p).unwrap();
+    ctl.renumber_moving(&rebinds);
+    let new = t.surfaces_for(Size::Standard).unwrap().clone();
+    ctl.step(&new, 50_000, 100_000);
+    let basis = ctl.build_basis(body).unwrap();
+    // The second one stands the crate where the sit began.
+    let p = part(&t, vec![moved_to(&t, crates[1], from.x + 300_000, from.z)]);
+    let r = cut(&t, &p);
+    assert!(r.affects(&basis, g), "it is looked at again");
+    let refused = r
+        .prepare_rebind_surfaces(std::slice::from_ref(&basis), g)
+        .err()
+        .expect("refused");
+    assert_eq!(refused.name, "off-surface");
+}
+
+#[test]
 fn i9747_a_body_its_seat_took_since_is_checked_again() {
     let (t, crates, mut ctl, body, _) = sitting();
     let g = t.ground;
