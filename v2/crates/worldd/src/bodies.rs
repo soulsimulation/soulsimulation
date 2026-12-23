@@ -2447,8 +2447,9 @@ impl Bodies {
     /// What the world knows of `ask` by `body`, for `replica::move_check::check`, the check a client runs (R8).
     /// #8513: whether its target is there is read from the world (a thing made after the walking map was built is in
     /// it); one out of sight in a closed container is not. Its owner may walk to one (#8812), and no more: a body sat or
-    /// lying on a thing names it to everybody by its own pose. Nor does it walk to one that is shown to somebody else
-    /// alone, or sit or lie on it ([`crate::closed::Closed::sight`]).
+    /// lying on a thing names it to everybody by its own pose, so it sits and lies only on what everyone may see
+    /// ([`crate::closed::Closed::hidden_from_all`]). It walks to what its own Soul may see
+    /// ([`crate::closed::Closed::sight`]).
     fn seen(&self, world: Option<&World<'_>>, body: Id, ask: &Ask) -> Seen {
         let t = ask.target();
         Seen {
@@ -2456,7 +2457,7 @@ impl Bodies {
                 Some(w) => {
                     let hidden = match ask {
                         Ask::Walk { .. } => w.hides(t, body),
-                        _ => w.closed.hides(w.tree, t) || w.hides(t, body),
+                        _ => w.closed.hidden_from_all(w.tree, t),
                     };
                     !hidden && (self.slots.place(t).is_some() || w.tree.handle(t).is_some())
                 }
@@ -2523,18 +2524,21 @@ impl Bodies {
         self.away_of.remove(&id).map(|(_, mm)| mm)
     }
 
-    /// [`Bodies::away`] for the walk's end as everybody reads it: none where `tree` has its target in a closed
-    /// container now (#8812), which only those who see in may know of.
+    /// [`Bodies::away`] for the walk's end as everybody reads it: none where its target is not one everyone may see now,
+    /// as `tree` has it ([`crate::closed::Closed::hidden_from_all`], #8812).
     pub fn away_public(&mut self, tree: &Tree, id: Id) -> Option<u64> {
         let (target, mm) = self.away_of.remove(&id)?;
-        (!self.closed.hides(tree, target)).then_some(mm)
+        (!self.closed.hidden_from_all(tree, target)).then_some(mm)
     }
 
-    /// [`Bodies::took`] for the move's start as everybody reads it: its target left out where `tree` has it in a
-    /// closed container now (#8812).
+    /// [`Bodies::took`] for the move's start as everybody reads it: its target only where everyone may see it now, as
+    /// `tree` has it ([`crate::closed::Closed::hidden_from_all`], #8812).
     pub fn took_public(&mut self, tree: &Tree, id: Id) -> Option<(usize, Option<Id>)> {
         let (rank, target) = self.took(id)?;
-        Some((rank, target.filter(|t| !self.closed.hides(tree, *t))))
+        Some((
+            rank,
+            target.filter(|t| !self.closed.hidden_from_all(tree, *t)),
+        ))
     }
 
     /// The walks whose target or end distance is still kept: none once every walk has ended and been written.
