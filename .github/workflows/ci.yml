@@ -22,11 +22,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: small-mine, engine: mine, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight a_flight_with_no_room --nocapture' }
-          - { name: small-beside, engine: beside, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight a_flight_with_no_room --nocapture' }
-          - { name: small-see, engine: see, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight a_flight_with_no_room --nocapture' }
-          - { name: small-foot, engine: foot, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight a_flight_with_no_room --nocapture' }
-          - { name: small-feet, engine: feet, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight a_flight_with_no_room --nocapture' }
+          - { name: small-mine, engine: mine, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside a_crate_over_the_edge a_sheet_under the_foot_of_a_flight nothing_under_a_flight a_flight_with_no_room --nocapture' }
+          - { name: small-beside, engine: beside, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside a_crate_over_the_edge a_sheet_under the_foot_of_a_flight nothing_under_a_flight a_flight_with_no_room --nocapture' }
+          - { name: small-see, engine: see, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside a_crate_over_the_edge a_sheet_under the_foot_of_a_flight nothing_under_a_flight a_flight_with_no_room --nocapture' }
+          - { name: small-foot, engine: foot, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside a_crate_over_the_edge a_sheet_under the_foot_of_a_flight nothing_under_a_flight a_flight_with_no_room --nocapture' }
+          - { name: small-feet, engine: feet, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside a_crate_over_the_edge a_sheet_under the_foot_of_a_flight nothing_under_a_flight a_flight_with_no_room --nocapture' }
+          - { name: small-held, engine: held, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside a_crate_over_the_edge a_sheet_under the_foot_of_a_flight nothing_under_a_flight a_flight_with_no_room --nocapture' }
+          - { name: small-chain, engine: chain, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside a_crate_over_the_edge a_sheet_under the_foot_of_a_flight nothing_under_a_flight a_flight_with_no_room --nocapture' }
           - { name: seed1, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=1 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
           - { name: seed2, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=2 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
           - { name: seed3, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=3 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
@@ -35,6 +37,8 @@ jobs:
           - { name: seed6, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=6 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
           - { name: seed7, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=7 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
           - { name: seed8, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=8 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
+          - { name: seed9, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=9 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
+          - { name: seed11, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=11 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
           - { name: sim-as-ci, engine: mine, cmd: 'rustup target add wasm32-unknown-unknown && cargo test -p sim --locked --no-fail-fast' }
           - { name: eden, engine: mine, eden: 'yes', cmd: 'true' }
     runs-on: ubuntu-latest
@@ -185,10 +189,12 @@ jobs:
         run: |
           cd v2; T=crates/sim/src/walk/town.rs; O=crates/sim/src/ground/open.rs
           case $ENGINE in
-            beside) sed -i 's/beside.only = basis.index.seen_beside(base, &of, &beside);/beside.only = false;/' $T ;;
-            see) sed -i 's/(p.may_see(&beside.fills)$/(false/' $O ;;
-            feet) sed -i 's/loose.chain(&b.feet).filter/loose.chain(b.feet.iter().filter(|_| false)).filter/' $T ;;
+            beside) sed -i 's/beside.only = basis.index.seen_beside(base, &beside);/beside.only = false;/' $T ;;
+            see) sed -i 's/(p.may_see(&fills)$/(false/' $O ;;
             foot) sed -i 's/loose.chain(&b.feet).filter/loose.filter(|_| false).chain(\&b.feet).filter/' $T ;;
+            feet) sed -i 's/loose.chain(&b.feet).filter/loose.chain(b.feet.iter().filter(|_| false)).filter/' $T ;;
+            held) sed -i 's/for s in surfaces_held(tree, h, /for s in super::scene::surfaces_of(tree, h, /' $O; sed -i 's/^fn surfaces_of(/pub(crate) fn surfaces_of(/' crates/sim/src/ground/scene.rs ;;
+            chain) sed -i 's/fills.push(may_fill(after, gh, h));/let _ = h;/' $O ;;
           esac
           [ "$ENGINE" != base ] || git checkout -q 403b36d514b5d94ba9b458025440580d0f3aced0 -- crates
           git diff | grep '^[-+]' || true
@@ -198,24 +204,29 @@ jobs:
             (cd .. && corepack enable && pnpm install --frozen-lockfile --prefer-offline >/dev/null && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -1)
             export EDEN_FACTS=$PWD/../.local/import-eden/eden-2026.facts.json
             cp -r crates/sim/src /tmp/mine
-            for e in base before mine; do
+            for e in base wide mine; do
               rm -rf crates/sim/src; cp -r /tmp/mine crates/sim/src
-              if [ $e = base ]; then git checkout -q 403b36d514b5d94ba9b458025440580d0f3aced0 -- crates/sim/src; fi
-              if [ $e = nosee ]; then sed -i 's/(p.may_see(&beside.fills)$/(false/' $O; ! git diff --quiet HEAD -- $O; fi
-              if [ $e = before ]; then git checkout -q 268bd82b6ba527ddbbd2d9f54800fd40a715e657 -- crates/sim/src; fi
+              if [ $e = base ]; then git checkout -q f8a607476cbf2121aaf6d0ada137c96720ff7f45 -- crates/sim/src; fi
+              if [ $e = wide ]; then sed -i 's/beside.fills = \[was.1, is.1\].concat();/beside.fills = [was.0, is.0].concat();/' $T; ! git diff --quiet HEAD -- $T; fi
+              cat ../.github/trial/things.rs >> crates/sim/src/walk/town_local_tests.rs
               find crates/sim/src -name '*.rs' -exec touch {} +
               cargo test --release -p sim --lib --locked --no-run 2>&1 | tee /tmp/b.txt | tail -1
               cp "$(sed -n 's/.*(\(.*\)).*/\1/p' /tmp/b.txt | tail -1)" /tmp/bin-$e
             done
             sha256sum /tmp/bin-*
             cd crates/sim
-            for i in 1 2; do for e in base before mine; do
-              echo "== $e $i"; /tmp/bin-$e --ignored eden_buildings_ --nocapture --test-threads=1 > /tmp/r.txt 2>&1 || code=1
-              grep -aE '^SCAN|rebuilt in|p50|differs|^test |panicked' /tmp/r.txt | cut -c1-220 | head -70 || true
+            for i in 1 2; do for e in base wide mine; do
+              echo "== $e $i"; [ $e$i != mine1 ] || export THINGS_CHECK=1
+              /tmp/bin-$e --ignored trial_small_things --nocapture --test-threads=1 > /tmp/r.txt 2>&1 || code=1; unset THINGS_CHECK
+              grep -aE 'THING|PLACES|CHECK|^test |panicked' /tmp/r.txt | cut -c1-220 || true
             done; done
+            for e in base mine; do
+              echo "== buildings $e"; /tmp/bin-$e --ignored eden_buildings_ --nocapture --test-threads=1 > /tmp/r.txt 2>&1 || code=1
+              grep -aE 'rebuilt in|^test |panicked' /tmp/r.txt | cut -c1-220 || true
+            done
           else
             bash -c '${{ matrix.cmd }}' > ../out.txt 2>&1 || code=$?
-            grep -aE '^test result|^test .*FAILED|^error|cut alone|posts of 5|RAIL' ../out.txt | grep -v ' built whole: ' | cut -c1-300 || true; grep -aE -A6 'panicked at' ../out.txt | cut -c1-1500 | head -200 || true
+            grep -aE '^test result|^test .*FAILED|^error|cut alone|posts of 5|what moves' ../out.txt | grep -v ' built whole: ' | cut -c1-300 || true; grep -aE -A6 'panicked at' ../out.txt | cut -c1-1500 | head -200 || true
           fi
       # Saved from main only, as the pnpm and media caches are: one entry is about 10 GB, the repository's whole cache
       # budget, so an entry saved from a pull request (readable only by that pull request) evicts main's.
