@@ -100,3 +100,45 @@ test('a body goes down to a load and up from it no faster than it would fall, it
     const once = at(T - 3e5).hips; at(T + 5e5); assert(Math.abs(at(T - 3e5).hips - once) < 1e-6, `${model}: the same moment looks the same again`);
   });
 });
+
+// Where the world puts the hands of whoever walks a floor sheet in over the beams, 1.99 m up, or a joist, 1.9 m.
+test('a body that holds a load above its head has both hands at it, standing and walking', async (ctx) => {
+  const wrong: string[] = [];
+  await eachRig((model, draw) => {
+    for (const [name, y] of [['joist', 1.94], ['sheet', 2]] as const) for (const way of ['stands', 'walks'] as const) {
+      let left = 0, right = 0, least = 9;
+      for (let k = 0; k < 120; k++) {
+        const x = way === 'walks' ? 0.4 * k / 60 : 0, // as fast as the world walks a part in
+          hands = { left: [x + 0.25, y, 0], right: [x + 0.45, y, 0] } as { left: P; right: P };
+        const f = draw({ p: [x, 0, 0], hands, carryWeight: 1, ...(way === 'walks' ? { walk: 1, walkDist: x, speed: 0.4, activity: 'walk', restAge: 0 } : {}) }, 300 + k / 60);
+        if (k < 30) continue; // the change from standing to walking
+        left = Math.max(left, f.gaps[0]); right = Math.max(right, f.gaps[1]); least = Math.min(least, f.gaps[1]);
+      }
+      ctx.diagnostic(JSON.stringify({ model, name, way, near: left, far: right, sways: right - least }));
+      if (way === 'stands') { // it lets go: the heels come down with the arms, not at once
+        const hands = { left: [0.25, y, 0], right: [0.45, y, 0] } as { left: P; right: P };
+        let last = draw({ hands, carryWeight: 1 }, 302).hips, drop = 0;
+        for (let k = 0; k <= 24; k++) {
+          const after = k / 60, w = Math.max(0, 1 - after / 0.3), now = draw({ ...(w ? { hands, carryWeight: w } : {}), stoop: { up: { hands, at: { p: [0, 0, 0], yaw: 0 }, after } } }, 302 + after).hips;
+          drop = Math.max(drop, last - now); last = now;
+        }
+        if (drop > 0.012) wrong.push(`${model} lets go of a ${name}: the hips drop ${drop.toFixed(3)} m between two pictures`);
+      }
+      if (left > 0.04) wrong.push(`${model} ${way} under a ${name}: the near palm ${left.toFixed(3)} m from its point`);
+      if (right > 0.14) wrong.push(`${model} ${way} under a ${name}: the far palm ${right.toFixed(3)} m from its point, beyond an arm's length`);
+      if (right - least > 0.08) wrong.push( // its shoulder goes up and down with the steps
+        `${model} ${way} under a ${name}: the far palm swings by ${(right - least).toFixed(3)} m`);
+    }
+  });
+  assert.deepEqual(wrong, []);
+});
+
+test('a hand that only reaches for a thing far beyond its arm still hangs: only a hand the world has on a load is held out to it', async () => {
+  await eachRig((model, draw) => {
+    const hands = { left: [0.25, 2.1, 0], right: [0.45, 2.1, 0] } as { left: P; right: P };
+    const far = (person: Partial<SampledHuman>) => { let g = 0; for (let k = 0; k < 60; k++) g = draw({ hands, ...person }, 400 + k / 60).gaps[1]; return g; };
+    const reaches = far({}), holds = far({ carryWeight: 1 });
+    assert(reaches > 0.5, `${model}: the far hand of a reach ${reaches.toFixed(3)} m from its point`);
+    assert(holds < 0.25, `${model}: the far hand of a hold ${holds.toFixed(3)} m from its point`);
+  });
+});

@@ -649,7 +649,7 @@ test('#9769 a command on the machine says in full what is wrong with its copies,
   a.set(W(3), WELL);
   a.set(W(4), { ...WELL, ageMs: 60_000 });
   a.set(W(5), { ...WELL, state: 'stopped', backup: { state: 'claim-taken' } });
-  writeFileSync(a.routes, JSON.stringify({ worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` } } }));
+  writeFileSync(a.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(1)}/views/x/` } } }));
   const before = files(), ask = (root) => spawnSync(process.execPath, ['v2/tools/ops/watch/watch.mjs', '--copies', '--root', root, '--routes', a.routes], { cwd: new URL('../../../..', import.meta.url), encoding: 'utf8' });
   const said = ask(a.root);
   assert.equal(said.status, 0, said.stderr);
