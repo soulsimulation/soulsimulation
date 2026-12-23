@@ -841,7 +841,7 @@ async fn serve_view(gw: Arc<Gateway>, mut socket: WebSocket, presented: ViewToke
                 }
                 view = fresh;
                 authority = fresh_authority;
-                gw.rewatch(watching, &view.grants);
+                mail.renewed(&view.grants, gw.rewatch(watching, &view.grants));
                 ok = send_view(&mut socket, &probe, &mut behind, binary(control(VIEW_RENEWED))).await;
             }
             Some(text) = mail.recv() => {

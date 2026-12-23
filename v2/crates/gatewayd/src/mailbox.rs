@@ -381,8 +381,9 @@ pub fn on_view_text(
     let Some(held) = slots.take(gw) else {
         return Some(PUT_BUSY.to_owned());
     };
-    let (gw, body) = (
+    let (gw, key, body) = (
         gw.clone(),
+        Grant::parse(to).map(Grant::key),
         format!(r#"{{"soul":"{to}","text":{}}}"#, json_string(words)),
     );
     tokio::spawn(async move {
@@ -390,6 +391,10 @@ pub fn on_view_text(
         let Some(mb) = gw.mailbox.get() else { return };
         let answer = match http(mb, "POST", "/v1/mailbox/put", "", "", &body).await {
             Some(b) if b.starts_with("{\"id\":\"") => {
+                // #9885: from here on what becomes of it is kept for a page that is away; never its words
+                if let (Some(key), Some(id)) = (&key, b.split('"').nth(3)) {
+                    gw.kept_mail.put(key, id, crate::times::stamp());
+                }
                 gw.mailbox_wake.notify_one();
                 format!(r#"{{"sent":{b}}}"#)
             }

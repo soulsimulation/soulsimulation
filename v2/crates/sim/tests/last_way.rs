@@ -336,6 +336,98 @@ fn an_edit_that_shuts_a_floors_last_way_is_refused_for_a_soul_up_there() {
     }
 }
 
+/// What counts is how much stood on the way to a floor before the change, whichever flight it was (#9127). A flight kept
+/// already and made worse cuts off a Soul up there, and so does one that takes over from a better. One that takes over
+/// from a worse does not: the edit only helped.
+#[test]
+fn a_last_way_is_shut_only_where_the_way_to_its_floor_gets_worse() {
+    // Beside the left flight a post reaches 100 mm into a body. The post beside the right one is a thing of its own:
+    // 200 mm, 50 mm, or in the middle of it.
+    let left = "[-2000, 230, 50, 50, 0, 0, 3500]";
+    let (deep, slight, middle) = ([6000, 0, 130], [6000, 0, 280], [6000, 0, 0]);
+    let cut = Some("edit.would-cut-off");
+    for (what, both, from, to, now, want) in [
+        (
+            "less on it than the other's",
+            true,
+            deep,
+            slight,
+            "right",
+            None,
+        ),
+        (
+            "back, so the other takes over",
+            true,
+            slight,
+            deep,
+            "left",
+            cut,
+        ),
+        (
+            "the only one, less on it",
+            false,
+            deep,
+            slight,
+            "right",
+            None,
+        ),
+        (
+            "the only one, more on it",
+            false,
+            slight,
+            deep,
+            "right",
+            cut,
+        ),
+        (
+            "the only one, a post in it",
+            false,
+            slight,
+            middle,
+            "right",
+            cut,
+        ),
+    ] {
+        let post = Thing {
+            name: "post",
+            at: [from[0], from[2]],
+            solids: vec!["[0, 0, 50, 50, 0, 0, 3500]"],
+            ..Thing::default()
+        };
+        let mut l = loft();
+        (l.solids, l.ways) = match both {
+            true => (vec![left], vec![l.ways.remove(0), right()]),
+            false => (vec![], vec![right()]),
+        };
+        let im = yard(&[l, post]);
+        let (loft, post) = (im.nodes["loft"], im.nodes["post"]);
+        let (mut t, _) = common::town_reading(im, b"souls/last-way/3", true);
+        let b = t.buildings.iter().find(|b| b.thing == loft).unwrap();
+        let above = Who {
+            soul: loft,
+            body: loft,
+            pose: standing(*b.floors.keys().next().unwrap(), [2000, 0, -1000]),
+            has: ALL,
+            crossing: None,
+            rise: None,
+            held_at: None,
+        };
+        let part = moved(&t, post, standing(t.ground, to));
+        let (tree, known) = (t.tree.frozen(), Known::of(&t));
+        let guard = guard_on(&tree, &t.doors.header, &part, &known).expect("judged");
+        let judged = guard.judge(&[above]).first().map(|u| u.name);
+        drop(known);
+        assert_eq!(judged, want, "{what}");
+        // The flight kept once the edit is in is the one the case means.
+        edit(&mut t, &part);
+        let b = t.buildings.iter().find(|b| b.thing == loft).unwrap();
+        let kept: Vec<_> = (b.links.iter().filter(|l| l.kept.is_some()))
+            .map(|l| if l.line[0].x > 0 { "right" } else { "left" })
+            .collect();
+        assert_eq!(kept, [now], "{what}");
+    }
+}
+
 /// A reading of one building.
 type Reader = fn(&Tree, Id, Option<Open>, i64) -> Result<Building, String>;
 

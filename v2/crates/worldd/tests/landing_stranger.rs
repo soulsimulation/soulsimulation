@@ -299,6 +299,7 @@ include!("landing_stranger/released_map.rs");
 include!("landing_stranger/owed_landing.rs");
 include!("landing_stranger/left_in_air.rs");
 include!("landing_stranger/waiting_leave.rs");
+include!("landing_stranger/walk_while_held.rs");
 include!("landing_stranger/elsewhere.rs");
 
 fn distance(a: Vec3, b: Vec3) -> i64 {
@@ -2185,6 +2186,49 @@ fn i9719_one_left_with_no_room_after_a_restart_is_told_to_leave_and_is_free() {
     c.hands[0].crew = None;
     c.walk(0, away);
     assert!(distance(c.at(0), away) < 50_000, "free: {:?}", c.at(0));
+}
+
+/// Three carry a crate that takes two, and its front leaves where there is no room: rails 2 mm wide on both sides of the
+/// one who walks beside it, one lower than the other, so it lies flat and balances nowhere near. The two left are
+/// enough by number, but one of them holds its side: a walk of theirs is refused with the step they can take, each
+/// one's leave is taken, and they are free.
+#[test]
+fn i9719_a_side_and_an_end_left_with_no_room_are_told_to_leave_and_are_free() {
+    let mut c = Case::new_with("crate-no-room-side", |d, text| {
+        with_boxes(
+            d,
+            text,
+            &[
+                ("high", p(4 * M, 8 * M + 587_000), [2_500, 1], 300),
+                ("low", p(4 * M, 8 * M - 587_000), [2_500, 1], 200),
+                ("north", p(4 * M, 8 * M + 1_800_000), [2_500, 50], 1_500),
+                ("south", p(4 * M, 8 * M - 1_800_000), [2_500, 50], 1_500),
+            ],
+        )
+    });
+    let crew = c.lift_with("crate", p(0, 8 * M), &crate_entry(), true);
+    let load = c.nodes["crate"];
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let got = c.hands[0].act("activity:leave", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "the front's leave: {got:?}");
+    assert_eq!(where_is(&c.w, load).0, Some(crew), "still held");
+    assert_eq!(members_of(&c.w, crew).len(), 2);
+    let from = c.at(1);
+    let away = Vec3::new(from.x - 4 * M, 0, from.z);
+    let got = c.aim(1, away);
+    let next = format!("try: activity:leave {}", replica::world_model::show(crew));
+    assert!(
+        got.kind != 1 && got.why.contains("in-a-crew") && got.why.contains(&next),
+        "{got:?}"
+    );
+    for hand in [2, 1] {
+        let got = c.hands[hand].act("activity:leave", crew, BTreeMap::new());
+        assert_eq!(got.kind, 1, "{hand}, the step they were told: {got:?}");
+    }
+    assert_eq!(where_is(&c.w, load).0, Some(c.w.ground), "out of the crew");
+    c.hands[1].crew = None;
+    c.walk(1, away);
+    assert!(distance(c.at(1), away) < 50_000, "free: {:?}", c.at(1));
 }
 
 /// Both leave where there is no room, one right after the other: the last one's leave is taken and waits, the crew told
