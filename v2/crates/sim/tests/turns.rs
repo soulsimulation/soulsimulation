@@ -567,7 +567,7 @@ fn zz_measure() {
         );
     };
     std::thread::scope(|s| {
-        for _ in 0..4 {
+        for _ in 0..6 {
             s.spawn(one);
         }
     });
@@ -640,7 +640,7 @@ fn many_a5(seeds: u64) -> (usize, usize) {
         }
     };
     std::thread::scope(|s| {
-        let all: Vec<_> = (0..4).map(|_| s.spawn(work)).collect();
+        let all: Vec<_> = (0..6).map(|_| s.spawn(work)).collect();
         all.into_iter()
             .map(|t| t.join().unwrap())
             .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
