@@ -754,7 +754,7 @@ fn i9344_a_walk_cut_short_while_it_walks_blames_nobody() {
     let inside = Vec3::new(sofa_at().x + 1_900_000, 0, sofa_at().z);
     for (says, stand, limit, ahead) in [
         ("one stands ahead", &[700][..], 900_000, false),
-        ("one walks ahead", &[1_700][..], 1_500_000, true),
+        ("one walks ahead", &[1_950][..], 1_200_000, true),
     ] {
         for hidden in [0, 1] {
             let l = Layout {
@@ -767,25 +767,24 @@ fn i9344_a_walk_cut_short_while_it_walks_blames_nobody() {
             *LAYOUT.lock().unwrap() = l;
             let run = lockstep_on(world_as(&l), pen_as_set);
             let first = standers(&l)[0].0;
-            let on = ahead.then(|| {
-                let to = Vec3::new(sofa_at().x + 1_300_000, 0, sofa_at().z);
-                arrive(
-                    &run,
-                    1,
-                    intent_bytes(first, 1, "test:walk", Some(ground()), point(to)),
-                )
-            });
             let until = 50_000 + limit;
             let walk = super::crowd_5605::intent_until(w1(), 1, point(inside), until);
             let rx = arrive(&run, 1, walk);
+            // The one ahead sets off on the same way when the other has nearly come up to it.
+            let on = ahead.then(|| {
+                let walk = intent_bytes(first, 1, "test:walk", Some(ground()), point(inside));
+                arrive(&run, 12, walk)
+            });
+            // Where both are as the walk ends, before the one ahead walks on.
+            run_to(&run, until / 50_000 + 1);
+            let at = stood(&run.store);
             run_to(&run, until / 50_000 + 3);
             let (_, how, words) = ended(&rx);
-            let at = stood(&run.store);
             run.stop();
             drop(on);
             let was = standers(&l)[0].1;
             let one = at.get(&first).copied().unwrap_or(was);
-            assert_eq!(apart(one, was) > 1_000_000, ahead, "{says}");
+            assert_eq!(apart(one, was) > 500_000, ahead, "{says}: it has walked");
             let far = apart(at[&w1()], one);
             println!("#9344: {says}, hidden {hidden}: {how:?}, {far} um from it: {words}");
             assert_eq!(how, Err(answers::TIMED_OUT.to_owned()), "{says}: {words}");

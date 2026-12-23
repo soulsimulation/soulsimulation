@@ -1219,10 +1219,10 @@ fn i9251_with_no_clear_ground_beyond_the_stair_the_order_ends_by_name() {
 fn i9344_a_body_closes_the_way_only_of_a_walk_that_stands_still_before_it() {
     let (mut s, n) = Scene::new("a body stays in the corridor");
     let f1 = n["building/floor-1"];
-    let stays = v(600_000, 0);
-    s.still(200, f1, stays);
+    s.still(200, f1, v(600_000, 0));
     s.c.stay(id(200));
     s.walker(1, f1, v(-1_000_000, 0), f1, v(3_400_000, 0));
+    let stays = body_of(&s, id(200)).pose.position;
     let (mut near, mut named) = (None, None);
     while s.c.now < LIMIT && named.is_none() {
         s.l.step(&mut s.c, &mut s.t).expect("a tick");
@@ -1243,11 +1243,13 @@ fn i9344_a_body_closes_the_way_only_of_a_walk_that_stands_still_before_it() {
     let by = s.l.closers(&s.c, &s.t, id(1)).expect("it stands still");
     assert_eq!(by.iter().map(|b| b.0).collect::<Vec<_>>(), [id(202)]);
     let mid = p.x + 350_000;
-    let patch = rebuilt(
-        &s.t,
-        f1,
-        &[solid(mid - 10_000, -450_000, mid + 10_000, 450_000)],
-    );
+    // From the floor up, which lies a storey high in the building's frame.
+    let wall = Solid {
+        y0: p.y,
+        y1: p.y + 2_000_000,
+        ..solid(mid - 10_000, -450_000, mid + 10_000, 450_000)
+    };
+    let patch = rebuilt(&s.t, f1, &[wall]);
     s.t.surfaces.insert(f1, Surface::new(f1, patch.pieces));
     assert_eq!(
         s.l.closers(&s.c, &s.t, id(1)),
