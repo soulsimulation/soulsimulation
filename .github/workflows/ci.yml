@@ -7,7 +7,7 @@ env:
 jobs:
   launch:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
@@ -19,18 +19,19 @@ jobs:
       - name: Layout
         if: always()
         working-directory: v2
-        run: cargo fmt -p supervisor -p directoryd -- --check
+        run: cargo fmt --all --check
       - name: Lints
         if: always()
         working-directory: v2
-        run: cargo clippy --locked -p supervisor --all-targets -- -D warnings
+        run: cargo clippy --locked -p supervisor -p directoryd -p ops --all-targets -- -D warnings
       - name: The change
         if: always()
         working-directory: v2
-        run: cargo test --locked -p supervisor
+        run: cargo test --locked -p supervisor && cargo test --locked -p ops --test deploy_archived
       - name: The same tests on main's code, expected red
         if: always()
         working-directory: v2
         run: |
           git checkout -q b170108376 -- crates/supervisor/src crates/directoryd/src
           if cargo test --locked -p supervisor --test archive; then echo "green on main: the tests prove nothing"; exit 1; fi
+          cargo test --locked -p ops --test deploy_archived

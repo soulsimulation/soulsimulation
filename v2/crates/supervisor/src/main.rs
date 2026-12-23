@@ -106,8 +106,8 @@ fn launch(root: &Path, world: &World) -> i32 {
     let guarded = supervisor::archive_fence(&fences, world).and_then(|()| {
         with_store(root, |s| supervisor::archive_guard(s, &fences, world)).and_then(|r| r)
     });
-    // A world being handed over starts: the guard has seen in its row that it is not archived. `deploy archived` keeps
-    // the guard's refusal (#9924): a release does not bring the launcher, and an older one would hold the world.
+    // A world being handed over starts: the guard has seen in its row that it is not archived. The guard still names it,
+    // for `deploy archived`: a release leaves a world whose handover is pending as it is.
     if let Err(e) = guarded
         && e != directoryd::worlds::list::archive::HANDOFF_PENDING
     {
