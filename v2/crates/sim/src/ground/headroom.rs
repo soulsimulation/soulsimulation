@@ -12,8 +12,6 @@ use super::*;
 use std::sync::Arc;
 
 type Square = (i32, i32);
-/// TRIAL: whole builds go through main's own function.
-pub(crate) static MAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const BAND: i64 = BODY_HIGH * 1000;
 
 #[derive(Debug)]
@@ -90,122 +88,6 @@ fn over(ring: &[P], face: &[P]) -> Vec<Vec<P>> {
 }
 
 impl Headroom {
-    fn prepare_main(s: &Scene, boxes: &[GrownBox]) -> Result<Self, String> {
-        let mut out = Self::default();
-        if !s.open {
-            return Ok(out);
-        }
-        for ((_, under, top, bb, ..), solid) in boxes.iter().zip(&s.solids) {
-            if !solid.lying && *top > scene::STRIDE && *under < BAND {
-                for sq in squares(*bb) {
-                    Arc::make_mut(out.2.entry(sq).or_default()).push(*bb);
-                }
-            }
-            if !solid.lying || *top <= 0 || *top > scene::STRIDE {
-                continue;
-            }
-            let (xs, zs) = (solid.ring.map(|p| p[0]), solid.ring.map(|p| p[1]));
-            let bb = [
-                xs.iter().min(),
-                zs.iter().min(),
-                xs.iter().max(),
-                zs.iter().max(),
-            ]
-            .map(|v| v.map_or(0, |v| v.div_euclid(1000) as i32));
-            for sq in squares(bb) {
-                Arc::make_mut(out.1.entry(sq).or_default()).push(solid.ring);
-            }
-        }
-        let mut faces = Vec::new();
-        let mut nearby: BTreeMap<Square, Vec<usize>> = BTreeMap::new();
-        if s.terrain.is_some() {
-            for top in s.tops.iter().chain(&s.covers) {
-                let ring = ccw(top
-                    .ring
-                    .iter()
-                    .map(|p| on_grid(&Quat::IDENTITY, &Turn::NONE, *p))
-                    .collect::<Result<Vec<_>, _>>()?);
-                if ring.len() < 3 {
-                    continue;
-                }
-                let [x, z, u, v] = bounds(&ring);
-                let bb = [x - 4, z - 4, u + 4, v + 4];
-                for sq in squares(bb) {
-                    nearby.entry(sq).or_default().push(faces.len());
-                }
-                faces.push((top.y, ring, bb));
-            }
-        }
-        // The lowest ground under each square, read once.
-        let mut floors: HashMap<Square, i64> = HashMap::new();
-        // Many solids share one outline, and a prepare meets the same outline over
-        // the same top again and again: each such overlay is worked out once
-        // (#8619). It is the same call on the same input, so the limits are the
-        // same, in the same order.
-        let mut done: HashMap<(usize, usize), Vec<Vec<P>>> = HashMap::new();
-        let mut outlines: HashMap<&[P], usize> = HashMap::new();
-        for ((ring, _, _, bb, _, contour), solid) in boxes.iter().zip(&s.solids) {
-            if !*contour {
-                continue;
-            }
-            let limit = Arc::new(Limit {
-                ring: ring.clone(),
-                bounds: *bb,
-                gap: solid.y0,
-                terrain: true,
-            });
-            // The squares where some ground under its outline may clear its underside: only there can a top
-            // under it matter. On the others the square is cut round its whole outline.
-            let mut clear = BTreeSet::new();
-            for sq in squares(*bb) {
-                let window = window(sq);
-                let whole = s.terrain.as_ref().is_some_and(|t| {
-                    overlap(window, bb.map(|x| i64::from(x) * 1000)).is_some_and(|bb| {
-                        // The square's lowest ground is no higher than the lowest under the outline in it: the
-                        // same answer, from one read a square.
-                        *floors.entry(sq).or_insert_with(|| t.lowest(window)) > limit.gap - BAND
-                            || limit.whole(t, bb)
-                    })
-                });
-                if !whole {
-                    clear.insert(sq);
-                }
-                Arc::make_mut(out.0.entry(sq).or_default()).push((Arc::clone(&limit), whole));
-            }
-            if clear.is_empty() {
-                continue;
-            }
-            let candidates: BTreeSet<_> = squares(*bb)
-                .filter_map(|sq| nearby.get(&sq))
-                .flatten()
-                .copied()
-                .collect();
-            let n = outlines.len();
-            let outline = *outlines.entry(ring.as_slice()).or_insert(n);
-            for k in candidates {
-                let (y, face, b) = &faces[k];
-                if !meets_box(bb, b) || solid.y1 <= *y {
-                    continue;
-                }
-                let overlaps = done.entry((outline, k)).or_insert_with(|| over(ring, face));
-                for overlap in overlaps.iter() {
-                    let around = bounds(overlap);
-                    let limit = Arc::new(Limit {
-                        ring: overlap.clone(),
-                        bounds: around,
-                        gap: solid.y0 - y,
-                        terrain: false,
-                    });
-                    for sq in squares(around).filter(|sq| clear.contains(sq)) {
-                        Arc::make_mut(out.0.entry(sq).or_default())
-                            .push((Arc::clone(&limit), false));
-                    }
-                }
-            }
-        }
-        Ok(out)
-    }
-
     /// The limits of each square the scene's solids meet; with `only`, of those squares alone (#8366): the same
     /// limits in the same order as without it, for a cut that reads no other square.
     pub(super) fn prepare(
@@ -213,15 +95,6 @@ impl Headroom {
         boxes: &[GrownBox],
         only: Option<&BTreeSet<Square>>,
     ) -> Result<Self, String> {
-        if MAIN.load(std::sync::atomic::Ordering::SeqCst) {
-            assert!(only.is_none(), "a cut under main's");
-            return Self::prepare_main(s, boxes);
-        }
-        let m: i32 = if std::env::var("SPOIL").is_ok() {
-            -3000
-        } else {
-            12
-        };
         let mut out = Self::default();
         if !s.open {
             return Ok(out);
@@ -265,7 +138,7 @@ impl Headroom {
                 let bb = [x - 4, z - 4, u + 4, v + 4];
                 // Past the bounds by more than the rounding of an outline over the top ([`over`]), so that every
                 // top whose overlay reaches a square is found from that square.
-                for sq in squares([x - m, z - m, u + m, v + m]) {
+                for sq in squares([x - 12, z - 12, u + 12, v + 12]) {
                     nearby.entry(sq).or_default().push(faces.len());
                 }
                 faces.push((top.y, ring, bb));
