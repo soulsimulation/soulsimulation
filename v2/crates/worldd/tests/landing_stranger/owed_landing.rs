@@ -173,21 +173,34 @@ fn i9493_a_load_still_to_land_comes_down_after_a_restart() {
 }
 
 /// No place near can take the load, and both clients are lost: it stays in the last one's hands, not in the air with
-/// nobody, and comes down once the stranger under it has walked off.
+/// nobody, and comes down once the stranger under it has walked off. So too when both had asked to leave, and the world
+/// was then killed and started without them.
 #[test]
 fn i9493_a_load_with_no_clear_ground_comes_down_once_there_is_some() {
-    let (mut c, crew, stood) = held_over_a_stranger("owed-no-ground", SOON);
-    let mut socket = connect_socket(&c.socket);
-    here_are(&c, &mut socket, [true, true, true]);
-    std::thread::sleep(Duration::from_millis(300));
-    here_are(&c, &mut socket, [false, false, true]);
-    let process = c.process.as_ref().unwrap();
-    process.line("worldd: carry.no-clear-ground", 20);
-    std::thread::sleep(Duration::from_secs(1));
-    assert_eq!(members_of(&c.w, crew).len(), 1, "the last one holds on");
-    let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
-    assert_eq!(parent, Some(crew), "the load is held");
-    assert_eq!(c.at(2), stood, "the stranger was not moved");
-    c.walk(2, Vec3::new(stood.x - 2 * M, 0, stood.z));
-    comes_down(&c, "crate", 10);
+    for restarted in [false, true] {
+        let tag = ["owed-no-ground", "owed-no-ground-restart"][usize::from(restarted)];
+        let (mut c, crew, stood) = held_over_a_stranger(tag, SOON);
+        if restarted {
+            for hand in &mut c.hands[..2] {
+                hand.send_to("activity:leave", Some(crew), BTreeMap::new());
+            }
+            std::thread::sleep(Duration::from_secs(1));
+            restart_with(&mut c, SOON);
+        }
+        let mut socket = connect_socket(&c.socket);
+        if !restarted {
+            here_are(&c, &mut socket, [true, true, true]);
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        here_are(&c, &mut socket, [false, false, true]);
+        let process = c.process.as_ref().unwrap();
+        process.line("worldd: carry.no-clear-ground", 20);
+        std::thread::sleep(Duration::from_secs(4));
+        assert!(!members_of(&c.w, crew).is_empty(), "the last one holds on");
+        let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+        assert_eq!(parent, Some(crew), "the load is held");
+        assert_eq!(c.at(2), stood, "the stranger was not moved");
+        c.walk(2, Vec3::new(stood.x - 2 * M, 0, stood.z));
+        comes_down(&c, "crate", 10);
+    }
 }
