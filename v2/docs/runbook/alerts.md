@@ -121,19 +121,35 @@ once more. (Only the listing has been run so far, not the delete.)
 
 **Where these five are told in full.** The owner's own channel gets the whole sentence. The public issue `Souls watcher`,
 which is the channel while no Discord channel is set, says only `<world>: its saved copies need a look, since <when>` (for
-a machine's message `half or more of the worlds on <machine>: their saved copies need a look`) and later `its saved
-copies are in order again`: once for all five together, so neither the words nor their number say which. While a
-machine's line stands none of its worlds is said to be in order, for it may be among those meant. "Since" is the run that
-told it, not when the trouble began, for the four differ in that. To read what is wrong, run this on the machine, as
-`souls` or root. It reads the files the look reads, opens no port, writes nothing and wakes no world:
+a machine's message `half or more of the worlds on <machine>: their saved copies need a look`, for the directory's own
+files `the directory: its saved copies need a look`) and later `its saved copies are in order again`: once for all five
+together, so neither the words nor their number say which. While a machine's line stands none of its worlds is said to be
+in order, for it may be among those meant. "Since" is the run that told it, not when the trouble began, for the five
+differ in that. To read what is wrong, run this on the machine, as `souls` or root. It reads the files the look reads,
+opens no port, writes nothing and wakes no world:
 
 ```text
 node /usr/local/lib/souls/watch/watch/watch.mjs --copies
 ```
 
-It prints one line for each trouble of an awake world, also one younger than 15 minutes (`- <world>: backup: its history is
-behind, for 1 h 5 min`), and last how many worlds it asked. `no bucket is set` can be a choice: one look does not know
-whether there was one before.
+It prints one line for each trouble of an awake world and of the directory, also one younger than 15 minutes
+(`- <world>: backup: its history is behind, for 1 h 5 min`), and last how many worlds it asked. `no bucket is set` can be
+a choice: one look does not know whether there was one before.
+
+**The directory's own files** (accounts, pairings, the world list) are told in the same way (#9853), each by itself:
+
+| message | when | what to do |
+|---|---|---|
+| `backup of the directory` | behind for 15 minutes, no look at its files ended for 15 minutes, or, at once, the thread that copies them has ended | read the directory's journal: `backup: not shipped` names the store and the refusal, and the bucket or its keys are what to mend; `thread 'backup' panicked`, or no word at all, needs `souls-directory` started again (keep the journal first) |
+| `claim of the directory` | at once: a copy in the bucket is not the one this directory put there last (looked at with each store, every 270 s) | find what else writes there: a second directory started from a copy or left by a move, with the same `SOULS_BACKUP_URL`. Stop the one that should not run, then restart the right one: it ships all its files again. Until then the newest copy may be the wrong one's, so restore nothing from it. Nothing is held back by itself, for which of the two is right is for a person to say |
+| `backup setting of the directory` | at once: it had a bucket and has none | as for a world's |
+
+They come from `backup.json` beside the account store, which the directory writes every 5 s: a state, how many stores
+are behind, and ages, never a store's name or what it holds. The look hands it on only with `WATCH_TOKEN` set, and only
+while `souls-directory` runs; a build that writes no such file is not told of. `claim of the directory` lasts until the
+directory was started again and has then found each of its own copies in its place, some five minutes later: that the
+other one has stopped cannot be seen from here. `--copies` does not ask whether `souls-directory` runs: on a machine the
+directory has left, its old `backup.json` reads as trouble there.
 
 Not told: a world that is never awake for 15 minutes at a time, and one that goes to sleep behind before it was told
 (`ops support-ship --check` finds both).
