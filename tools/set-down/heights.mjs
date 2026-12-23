@@ -35,7 +35,7 @@ const OLD = ['mars-two-upgrade-e6613f11', 'unified-mars-live-proof-20261027'];
 const mapOf = t => `content/worlds/${t.startsWith('mars') ? 'mars' : t.startsWith('littlemartians') ? 'little-martians' : 'eden'}/map.json`;
 export const templates = () => readdirSync(resolve(root, 'worlds/templates')).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)).filter(t => !OLD.includes(t));
 
-function entries() {
+export function entries() {
   const walk = d => readdirSync(resolve(root, d), {withFileTypes: true}).flatMap(e => e.isDirectory() ? walk(`${d}/${e.name}`) : e.name.endsWith('.json') ? [`${d}/${e.name}`] : []);
   return new Map(walk('content/kinds').sort().map(read).map(e => [e.kind, e]));
 }
@@ -149,11 +149,16 @@ export const worst = rows => rows.flatMap(r => r.mm.map(v => ({...r, off: v}))).
 const node = (args) => promisify(execFile)(process.execPath, args, {cwd: root, maxBuffer: 1 << 26});
 const bake = (template, out) => node(['v2/tools/import-eden/bake/bake.ts', '--template', template, '--out', out]);
 
-/** The things of a template that say they have a top, one of each kind and scale. */
-async function standing(name, dir, all) {
+/** A template's things as its world starts with them (v2/tools/import-eden/export). */
+export async function factsOf(name, dir) {
   const out = join(dir, `${name}.facts.json`);
   await node(['v2/tools/import-eden/export/export.ts', '--template', `worlds/templates/${name}.json`, '--map', mapOf(name), '--out', out]);
-  const facts = JSON.parse(readFileSync(out, 'utf8')), seen = new Set(), things = [];
+  return JSON.parse(readFileSync(out, 'utf8'));
+}
+
+/** The things of a template that say they have a top, one of each kind and scale. */
+async function standing(name, dir, all) {
+  const facts = await factsOf(name, dir), seen = new Set(), things = [];
   for (const t of facts.things) {
     const entry = all.get(t.entry ?? ''), own = (t.slots ?? []).filter(s => s.kind === 'surface' || s.kind === 'shelf');
     if (t.rooms || t.floors || !(saysTop(entry) || own.length)) continue;
@@ -167,15 +172,15 @@ async function standing(name, dir, all) {
   return {name, things};
 }
 
-/** The entries as one template, each kind defined and placed once, for the bake to draw. */
-async function entryTemplate(all, file) {
+/** The entries `pick` takes as one template, each kind defined and placed once, for the bake to draw. */
+async function entryTemplate(all, pick, file) {
   const {WorldModel, applyBatch, coreLibrary} = await import('../../packages/world-compiler/src/index.ts');
   const {defOf} = await import('../entry/look.mjs');
   const model = new WorldModel({constants: {ground: 'land', extent: 1000}, seed: 'set-down', assets: () => undefined}), batches = [], refs = new Map(), left = {};
   model.library = coreLibrary();
   for (const [kind, e] of all) {
-    const def = saysTop(e) ? defOf(e) : null;
-    if (!def) { if (saysTop(e)) left[kind] = 'its entry draws nothing'; continue; }
+    const def = pick(e) ? defOf(e) : null;
+    if (!def) { if (pick(e)) left[kind] = 'its entry draws nothing'; continue; }
     const n = batches.length;
     def.name = `set-down-${kind.replace(':', '-').replaceAll('_', '-')}`; delete def.state;
     Object.assign(def, {layer: 'decor', overlaps: ['any'], tags: def.tags.filter(t => t === 'sign-text')});
@@ -188,6 +193,17 @@ async function entryTemplate(all, file) {
   writeFileSync(file, JSON.stringify({schema: 'template', name: 'set-down', constants: {ground: 'land', extent: 1000}, batches}));
   return {refs, left};
 }
+
+/** What is drawn of each entry `pick` takes, by its kind, in its default state (`drawn`), and the ones not drawn, with why. */
+export async function drawnEntries(all, pick, dir) {
+  const file = join(dir, 'entries.json'), out = join(dir, 'bake-entries'), {refs, left} = await entryTemplate(all, pick, file), drawn = new Map();
+  await bake(file, out);
+  for (const k of JSON.parse(readFileSync(join(out, 'models.json'), 'utf8')).kinds) {
+    const kind = refs.get(k.ref); if (!kind) continue;
+    if (k.model) drawn.set(kind, await faces(join(out, 'worlds/models', `${k.model}.glb`), null, stateOf(all.get(kind)))); else left[kind] = k.reason;
+  }
+  return {drawn, left};
+}
 const entryBoxes = e => { const g = e.geometry ?? {}, b = g.bounds_mm; return g.solids_mm ?? (b ? [[0, 0, b[0] >> 1, b[2] >> 1, 0, 0, b[1]]] : []); };
 
 /** Every kind that says it has a top, by its name: `rows`, its heights, and `left`, the kinds not measured and why. */
@@ -198,13 +214,11 @@ export async function measure() {
     const model = (t, hash) => join(dir, `bake-${t}`, 'worlds/models', `${hash}.glb`);
     const table = t => JSON.parse(readFileSync(join(dir, `bake-${t}`, 'models.json'), 'utf8'));
     const own = (async () => {
-      const file = join(dir, 'entries.json'), {refs, left: no} = await entryTemplate(all, file);
-      Object.assign(left, no); await bake(file, join(dir, 'bake-entries'));
-      for (const k of table('entries').kinds) {
-        const kind = refs.get(k.ref); if (!kind) continue;
-        if (!k.model) { left[kind] = k.reason; continue; }
+      const {drawn, left: no} = await drawnEntries(all, saysTop, dir);
+      Object.assign(left, no);
+      for (const [kind, d] of drawn) {
         const e = all.get(kind), places = openPlaces(e).flatMap(({name, s}) => s.places_mm ? s.places_mm.map((at, i) => ({name: `${name} (${i + 1})`, at})) : [{name, at: s.at_mm, fits: s.fits_mm}]);
-        add(kind, heights(await faces(model('entries', k.model), null, stateOf(e)), {solids: entryBoxes(e), places}));
+        add(kind, heights(d, {solids: entryBoxes(e), places}));
       }
     })();
     await Promise.all([own, ...templates().map(async name => {
