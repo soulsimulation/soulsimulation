@@ -2772,3 +2772,279 @@ fn sheet_return(rise: bool) {
         assert_eq!(phases, ["souls:supported-return", "souls:released"]);
     }
 }
+
+/// Trial (never merged): both outer frames stand held by hand, then Souls 5 and 6 bring the middle one.
+fn outer_two(tag: &str) -> Row {
+    let mut k = Row::serve(tag, 6);
+    k.walk(
+        &(0..6)
+            .map(|s| (s, Row::at(-5_000, -6_000 + 1_200 * s as i64)))
+            .collect::<Vec<_>>(),
+        "the six to the site",
+    );
+    println!("TRIAL waits, empty plan: {}", waits_of(&k));
+    k.raise("frame_1", -1, (0, 1));
+    println!("TRIAL waits, frame_1 held: {}", waits_of(&k));
+    k.raise("frame_3", 1, (3, 2));
+    println!("TRIAL waits, both outer frames held: {}", waits_of(&k));
+    where_all(&k, "outer two held");
+    k
+}
+
+/// What the world states each empty frame place waits on (field 147).
+fn waits_of(k: &Row) -> String {
+    let (copy, _) = served_copy(&k.w);
+    let t = copy.tree();
+    let n = t.node(t.handle(k.row).unwrap()).unwrap();
+    let Some(Value::Map(m)) = n.fields().get(&sim::structure::F_WAITS) else {
+        return "none stated".into();
+    };
+    ["frame_1", "frame_2", "frame_3"]
+        .iter()
+        .map(|f| format!("{f}={:?} ", m.get(&k.plan.number(f))))
+        .collect()
+}
+
+fn where_all(k: &Row, what: &str) {
+    for (n, soul) in k.w.souls.iter().enumerate() {
+        let at = body_at(&k.w, body_of(&k.w, *soul));
+        println!(
+            "TRIAL {what}: Soul {} at ({}, {}) mm",
+            n + 1,
+            at.x / 1000 - testworld::SITE_X,
+            at.z / 1000 - testworld::YARD_Z
+        );
+    }
+}
+
+/// Souls 5 and 6 walk, the answers printed; whether both arrived.
+fn two_walk(k: &mut Row, to: [Vec3; 2], what: &str) -> bool {
+    let g = k.w.ground;
+    for (n, p) in to.iter().enumerate() {
+        k.hands[4 + n].walk_to(g, *p);
+    }
+    let mut all = true;
+    for n in 0..2 {
+        let got = socket_end(&mut k.hands[4 + n].s);
+        println!(
+            "TRIAL {what}: Soul {}: {} {} {}",
+            5 + n,
+            got.kind,
+            got.reason,
+            got.detail
+        );
+        all &= got.kind == 1;
+    }
+    all
+}
+
+fn asked(k: &mut Row, who: usize, verb: &str, on: Id, p: BTreeMap<u64, Value>, what: &str) -> bool {
+    let got = k.hands[who].act(verb, on, p);
+    println!("TRIAL {what}: {} {} {}", got.kind, got.reason, got.detail);
+    got.kind == 1
+}
+
+/// The part's place and the crew's words after `secs` of the world's time.
+fn after(k: &Row, crew: Id, frame: Id, secs: u64, what: &str) {
+    pass(&k.w, Duration::from_secs(secs));
+    let (parent, slot, at) = where_is(&k.w, frame);
+    println!(
+        "TRIAL {what}: in the row {} place {slot:?} at ({}, {}, {}) mm, phase {:?}",
+        parent == Some(k.row),
+        at.x / 1000 - testworld::SITE_X,
+        at.y / 1000,
+        at.z / 1000 - testworld::YARD_Z,
+        k.holds(crew).map(|h| h.phase)
+    );
+    for ev in logged(&k.w)
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| {
+            ev.name.as_str() == "souls:carry-track" && ev.fields.get(&1) == Some(&crew.to_value())
+        })
+    {
+        println!("TRIAL   said: {:?}", ev.fields);
+    }
+    where_all(k, what);
+    k.says();
+}
+
+fn lies(dir: i64) -> Quat {
+    let half = 759_250_125;
+    let lie = Quat::new(half, -half, 0, 0).unwrap();
+    match dir {
+        -1 => lie,
+        _ => Quat::from_yaw_mdeg(180_000).unwrap().then(lie).unwrap(),
+    }
+}
+
+fn into(k: &Row, frame: Id) -> BTreeMap<u64, Value> {
+    BTreeMap::from([
+        (1, frame.to_value()),
+        (4, k.row.to_value()),
+        (5, Value::Uint(k.plan.number("frame_2"))),
+    ])
+}
+
+/// The middle frame lying with its foot at its place, `dir` its top's way, raised by Souls 5 and 6.
+fn middle_from_its_place(tag: &str, dir: i64) {
+    let mut k = outer_two(tag);
+    let spec = k.spec;
+    let p = Row::at(0, dir * FOOT_OFF);
+    let foot = v3(p.x, spec.half_thick, p.z);
+    let got = k.conjure(
+        vec![k.lying(1, "mars:rack_upright_12ft", foot, lies(dir))],
+        "the middle frame lying across the outer one's foot",
+    );
+    let frame = got.names[&1];
+    let beside = spec.half_width + SIDE;
+    let side = -dir;
+    let top = foot.z + dir * spec.height;
+    let far = beside + 1_500_000;
+    two_walk(
+        &mut k,
+        [
+            v3(foot.x + side * far, 0, top),
+            v3(foot.x - side * far, 0, foot.z),
+        ],
+        "to the raise stations, from further out",
+    );
+    two_walk(
+        &mut k,
+        [
+            v3(foot.x + side * beside, 0, top),
+            v3(foot.x - side * beside, 0, foot.z),
+        ],
+        "to the raise stations",
+    );
+    let crew = k.crew(4, &[5]);
+    let p = into(&k, frame);
+    asked(
+        &mut k,
+        4,
+        "part:raise",
+        crew,
+        p,
+        "RAISE of the middle frame",
+    );
+    after(&k, crew, frame, 40, "after the raise");
+}
+
+#[test]
+fn trial_middle_lying_toward_frame_1() {
+    middle_from_its_place("mid-a", -1);
+}
+
+#[test]
+fn trial_middle_lying_toward_frame_3() {
+    middle_from_its_place("mid-b", 1);
+}
+
+/// The middle frame raised in the open east of the row, taken upright, carried in from the side and put.
+#[test]
+fn trial_middle_carried_upright() {
+    let mut k = outer_two("mid-c");
+    let spec = k.spec;
+    let p = Row::at(6_000, 0);
+    let foot = v3(p.x, spec.half_thick, p.z);
+    let got = k.conjure(
+        vec![k.lying(1, "mars:rack_upright_12ft", foot, lies(-1))],
+        "the middle frame lying in the open",
+    );
+    let frame = got.names[&1];
+    let beside = spec.half_width + SIDE;
+    two_walk(
+        &mut k,
+        [
+            v3(foot.x + beside, 0, foot.z - spec.height),
+            v3(foot.x - beside, 0, foot.z),
+        ],
+        "to the raise stations in the open",
+    );
+    let crew = k.crew(4, &[5]);
+    let part = || BTreeMap::from([(1, frame.to_value())]);
+    asked(&mut k, 4, "part:raise", crew, part(), "raised in the open");
+    after(&k, crew, frame, 40, "standing in the open");
+    asked(&mut k, 4, "part:take", crew, part(), "TAKEN upright");
+    after(&k, crew, frame, 3, "taken upright");
+    for x in [3_000, 1_500, 0] {
+        let at = Row::at(x, 0);
+        two_walk(
+            &mut k,
+            [
+                v3(at.x + FRAME_FROM, 0, at.z),
+                v3(at.x - FRAME_FROM, 0, at.z),
+            ],
+            &format!("upright, its middle to x {x}"),
+        );
+    }
+    let put = BTreeMap::from([
+        (1, k.row.to_value()),
+        (2, Value::Uint(k.plan.number("frame_2"))),
+    ]);
+    asked(
+        &mut k,
+        4,
+        "part:put",
+        crew,
+        put,
+        "PUT of the middle frame, upright",
+    );
+    after(&k, crew, frame, 10, "after the put");
+}
+
+/// The middle frame lying east of the row, lifted lying, carried in from the side, set down at its place and raised;
+/// and before that, asked to be put from where it is held.
+#[test]
+fn trial_middle_carried_lying() {
+    let mut k = outer_two("mid-d");
+    let spec = k.spec;
+    let p = Row::at(5_000, 0);
+    let foot = v3(p.x, spec.half_thick, p.z);
+    let got = k.conjure(
+        vec![k.lying(1, "mars:rack_upright_12ft", foot, lies(-1))],
+        "the middle frame lying in the open",
+    );
+    let frame = got.names[&1];
+    // Its carriers, off its two ends along it (its entry's `crew.carry_mm`, 0.34 m beyond each).
+    let ends = |x: i64, z: i64| [Row::at(x, z - 3_998), Row::at(x, z + 340)];
+    two_walk(&mut k, ends(5_000, 0), "to its ends");
+    let crew = k.crew(4, &[5]);
+    asked(
+        &mut k,
+        4,
+        "part:take",
+        crew,
+        BTreeMap::from([(1, frame.to_value())]),
+        "TAKEN lying",
+    );
+    after(&k, crew, frame, 3, "taken lying");
+    let put = BTreeMap::from([
+        (1, k.row.to_value()),
+        (2, Value::Uint(k.plan.number("frame_2"))),
+    ]);
+    asked(
+        &mut k,
+        4,
+        "part:put",
+        crew,
+        put.clone(),
+        "PUT asked from 5 m off, lying",
+    );
+    for x in [3_000, 2_000, 0] {
+        if !two_walk(&mut k, ends(x, 0), &format!("lying, its foot to x {x}")) {
+            break;
+        }
+    }
+    after(&k, crew, frame, 3, "carried as far as it goes");
+    asked(
+        &mut k,
+        4,
+        "part:put",
+        crew,
+        put,
+        "PUT asked from there, lying",
+    );
+    after(&k, crew, frame, 15, "after that put");
+}
