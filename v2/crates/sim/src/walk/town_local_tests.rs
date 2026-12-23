@@ -3147,7 +3147,7 @@ fn a_tread_kept_off_by_a_crate_when_the_room_went_comes_once_the_crate_is_gone()
     );
     apply(&mut t, &p);
     let (floor, room, crate_) = (new_id(&t, 201), new_id(&t, 202), new_id(&t, 400));
-    let p = crate_on(&t, crate_, new_id(&t, 211), (0, 0, 1990));
+    let p = crate_on(&t, crate_, new_id(&t, 211), (0, 0, 2000));
     apply(&mut t, &p);
     // A wall on the ground along each other edge, 50 mm off it.
     let walls = [
