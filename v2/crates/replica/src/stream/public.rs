@@ -22,6 +22,10 @@ pub const PACKED_FORMAT: u64 = 2;
 /// The baseline format before packed contexts: a generation begun with it keeps plain contexts and whole-projection
 /// digests to its end, so a page that reads only this format plays it through.
 pub const PLAIN_FORMAT: u64 = 1;
+/// The refusal of a baseline whose format this build does not read (#9486): a reader built before that format. The
+/// world's writer then begins a new generation in its own format (`worldd`'s public stream); a page reloads for its
+/// new bundle before it gets here (`stream-format.ts`).
+pub const UNREAD_FORMAT: &str = "public-stream-format";
 /// A context record's own format, its field 1, whether it travels plain or packed.
 const CONTEXT: u64 = 1;
 /// A packed context's field 1: `{1: PACKED, 2: the plain context's bytes, lz-packed}`.
@@ -2690,10 +2694,15 @@ impl PublicPlayer {
         let header = Header::read(header)?;
         let mut m = read_map(baseline, "public baseline")?;
         let format = uint(field(&m, 1)?)?;
-        if m.len() != 4
-            || ![PLAIN_FORMAT, PACKED_FORMAT, FORMAT].contains(&format)
-            || bytes(field(&m, 2)?)? != header.hash().to_bytes()
-        {
+        // #9486: a format this build does not read is said by its number, before anything else of the baseline is
+        // looked at: a later format may hold other fields.
+        if ![PLAIN_FORMAT, PACKED_FORMAT, FORMAT].contains(&format) {
+            return refuse(
+                UNREAD_FORMAT,
+                format!("baseline format {format}: this build reads {PLAIN_FORMAT} to {FORMAT}"),
+            );
+        }
+        if m.len() != 4 || bytes(field(&m, 2)?)? != header.hash().to_bytes() {
             return bad("baseline identity");
         }
         // The state is taken out of the decoded baseline, not copied (#6011).
@@ -3528,6 +3537,33 @@ mod w16_snapshot_tests {
     use crate::effects::{FIXTURE_HEADER, fixture_bytes};
     use crate::ids::Scope;
     use crate::pose::{Frame, Quat, Support, Vec3};
+
+    /// #9486: a baseline of a later format is refused by its number, whatever else it holds, and under a name of its
+    /// own, so the world's writer can tell it from a damaged baseline of a format it reads.
+    #[test]
+    fn a_baseline_of_a_format_this_build_does_not_read_is_refused_by_its_number() {
+        let header = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
+        let state = State::start(header.zone, header.kinds[0].clone());
+        let good = baseline(&header, &state, 0).unwrap();
+        let mut later = read_map(&good, "public baseline").unwrap();
+        later.insert(1, Value::Uint(FORMAT + 1));
+        later.insert(9, Value::Uint(0)); // a field this build has never heard of
+        let e = PublicPlayer::start(header.stored(), &encoded(&Value::Map(later)).unwrap())
+            .err()
+            .expect("a later format is refused");
+        assert_eq!(e.name, UNREAD_FORMAT);
+        assert_eq!(
+            e.detail,
+            format!("baseline format {}: this build reads 1 to {FORMAT}", FORMAT + 1)
+        );
+        // A baseline of a format it reads, with another header's hash, is still the old refusal.
+        let mut other = read_map(&good, "public baseline").unwrap();
+        other.insert(2, Value::Bytes(vec![0; 34]));
+        let e = PublicPlayer::start(header.stored(), &encoded(&Value::Map(other)).unwrap())
+            .err()
+            .expect("another header's baseline is refused");
+        assert_eq!((e.name, e.detail.as_str()), ("public-stream-record", "baseline identity"));
+    }
 
     #[test]
     fn w16_snapshot_matches_exact_node_queries_with_opaque_frames_and_ordered_self_links() {

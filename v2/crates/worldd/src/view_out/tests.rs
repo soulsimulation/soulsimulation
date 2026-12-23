@@ -5631,6 +5631,120 @@ fn a_store_move_backs_the_whole_chain_up_to_the_new_store() {
     assert_eq!(fresh.source_cursor(), 1);
 }
 
+/// #9486: a public stream whose chain this build cannot read is set aside and begun anew from the world's own source.
+/// After [`set_unread_aside`] the store has no head and the spool is kept beside itself, the old generation's files
+/// are where they were, and the next open begins a chain and writes a pointer again. A kill after any of its steps
+/// leaves a state the next start sets aside again: here the steps are run one at a time, each followed by a whole
+/// set-aside, as a restart would.
+#[test]
+fn a_stream_set_aside_begins_anew_from_the_worlds_source() {
+    use directoryd::directory::store::{Memory, Store as _};
+    let h = header();
+    let d = scratch("set-aside");
+    let (views, spool) = (d.join("views"), d.join("spool"));
+    let store: &'static Memory = Box::leak(Box::default());
+    let open = |initial: Replica| {
+        PublicWriter::open_spooled(
+            PublicStart {
+                root: &views,
+                header: &h,
+                key: key(&h),
+                initial,
+                record: 0,
+                checkpoint: None,
+                text: None,
+                names: None,
+                clock_seed: None,
+                history: None,
+            },
+            store,
+            Closed::default(),
+            Some((spool.clone(), "the-store".to_owned())),
+        )
+    };
+    let body = Id::new(Scope([73; 16]), 1).unwrap();
+    let first = w3e_packet(
+        &h,
+        vec![w3e_create(&h, 0, body, h.zone, Audience::Everyone)],
+    );
+    let write = |out: &mut PublicWriter<&'static Memory>| {
+        out.push(0, &first).unwrap();
+        out.flush().unwrap();
+        out.back_up(store, store, Box::new(|_| {})).unwrap();
+        assert!(out.drainer().unwrap().drain(Duration::from_secs(20)));
+    };
+    let mut out = open(Replica::start(h.stored()).unwrap()).unwrap();
+    write(&mut out);
+    let state = out.public_player().state().clone();
+    drop(out);
+    let dir = views.join(stream::dir(&h, &key(&h)));
+    let pointer = dir.join(POINTER);
+    let files = |at: &Path| -> Vec<PathBuf> {
+        let mut all = Vec::new();
+        let mut todo = vec![at.to_owned()];
+        while let Some(p) = todo.pop() {
+            for e in fs::read_dir(&p).unwrap().flatten() {
+                if e.path().is_dir() {
+                    todo.push(e.path());
+                } else {
+                    all.push(e.path());
+                }
+            }
+        }
+        all.sort();
+        all
+    };
+    let generations = files(&dir.join("g"));
+    assert!(pointer.exists() && !generations.is_empty());
+    let objects = |s: &Memory| -> Vec<String> {
+        s.list("")
+            .unwrap()
+            .into_iter()
+            .filter(|k| k.contains("objects/"))
+            .collect()
+    };
+    let before = objects(store);
+    assert!(store.list("").unwrap().iter().any(|k| k.ends_with("head")));
+    let mut aside = spool.as_os_str().to_owned();
+    aside.push(".unread");
+    let aside = PathBuf::from(aside);
+
+    // Killed after the pointer went: the chain is whole, and a start that refuses it again sets it aside whole.
+    fs::remove_file(&pointer).unwrap();
+    set_unread_aside(&views, &h, &key(&h), &store, Some(&spool)).unwrap();
+    assert!(!spool.exists() && aside.exists(), "the spool is kept beside itself");
+    assert!(
+        !store.list("").unwrap().iter().any(|k| k.ends_with("head")),
+        "the store's head is gone"
+    );
+    assert_eq!(objects(store), before, "the store's old objects are left");
+    // Again with nothing left to set aside (killed after the last step, or a second time): no refusal.
+    set_unread_aside(&views, &h, &key(&h), &store, Some(&spool)).unwrap();
+    assert!(aside.exists());
+    for f in &generations {
+        assert!(f.exists(), "{f:?} of the old generation is left where it was");
+    }
+
+    // The next open finds no chain and begins one from the world as built, as a new world's does.
+    let mut anew = open(Replica::start(h.stored()).unwrap()).unwrap();
+    assert_eq!(anew.source_cursor(), 0);
+    write(&mut anew);
+    assert_eq!(anew.public_player().state(), &state, "the same public copy");
+    assert!(pointer.exists(), "viewers have a pointer again");
+    assert!(spool.exists(), "a new spool");
+    assert!(store.list("").unwrap().iter().any(|k| k.ends_with("head")));
+    drop(anew);
+    // And that chain is one a later start recovers from.
+    let again = open(Replica::start(h.stored()).unwrap()).unwrap();
+    assert_eq!(again.public_player().state(), &state);
+    assert_eq!(again.source_cursor(), 1);
+
+    // A second set-aside drops the spool kept from the first and keeps this one.
+    drop(again);
+    set_unread_aside(&views, &h, &key(&h), &store, Some(&spool)).unwrap();
+    assert!(!spool.exists() && aside.exists());
+}
+
 /// 0.136 review: a subtree in flight across parts (its leave in one record, its arrive in the next) is landed and then
 /// walked again in the same part, removed or sent off. The writer takes the part on its own tree, reading who was
 /// public before it only for what the part can change: it must take both as a copy of the whole tree did, byte for

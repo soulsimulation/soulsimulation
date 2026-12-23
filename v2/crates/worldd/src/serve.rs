@@ -5526,9 +5526,35 @@ fn serve(args: &[String]) -> R<()> {
                 // until the store answers. Records wait in `stream_rx` meanwhile, and past its window in the log.
                 measures::STREAM.recovering();
                 let mut tries = 0u64;
+                let mut anew = false;
                 let mut writer = loop {
                     match recover() {
                         Ok(w) => break w,
+                        // #9486: a chain in a format this build does not read (the world ran on a later build and was
+                        // switched back) is no fault of the store's, and no later try reads it. The public stream is
+                        // derived from the log: what was written is set aside and the stream begins anew, once.
+                        Err(e) if e.name == replica::stream::public::UNREAD_FORMAT && !anew => {
+                            anew = true;
+                            match view_out::set_unread_aside(
+                                &views_dir,
+                                &stream_header,
+                                &key,
+                                &stream_store,
+                                Some(&view_out::backup_beside(&views_dir)),
+                            ) {
+                                Ok(()) => {
+                                    measures::STREAM_ANEW.began_anew(&e.detail);
+                                    eprintln!(
+                                        "worldd: the public stream begins anew: {}; what was written before is left where it is",
+                                        e.detail
+                                    );
+                                }
+                                Err(aside) => eprintln!(
+                                    "worldd: the public stream could not be set aside to begin anew: {}",
+                                    refusal(aside)
+                                ),
+                            }
+                        }
                         Err(e) => {
                             tries += 1;
                             let wait = STREAM_RETRY_MS[(tries as usize - 1).min(STREAM_RETRY_MS.len() - 1)];

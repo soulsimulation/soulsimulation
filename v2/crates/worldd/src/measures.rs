@@ -469,6 +469,7 @@ impl Measures {
         );
         OWED_MAPS.json(&mut o);
         STREAM.json("stream", &mut o);
+        STREAM_ANEW.json("stream_anew", &mut o);
         let _ = write!(o, ",\"stream_queue\":{{{}}}", STREAM_QUEUE.fields());
         let shown = STREAM_SHOWN_WALL_MS.load(Ordering::Relaxed);
         if shown != i64::MIN {
@@ -1172,6 +1173,10 @@ pub struct Stream(Mutex<String>);
 /// This process's public stream.
 pub static STREAM: Stream = Stream(Mutex::new(String::new()));
 
+/// #9486: the public stream was begun anew at this start (`stream_anew` in `health.json`, `{"why": ...}`): its chain
+/// was in a format this build does not read, so what was written before was set aside. Unset where it was not.
+pub static STREAM_ANEW: Stream = Stream(Mutex::new(String::new()));
+
 /// R15: the stream's recovery chain, backed up to the store behind it (`stream_backup` in `health.json`). Viewers read
 /// the stream from this machine's disk, so a store that stalls or refuses shows here, not in `stream`.
 pub static BACKUP: Stream = Stream(Mutex::new(String::new()));
@@ -1379,6 +1384,11 @@ impl Backlog {
 impl Stream {
     pub fn recovering(&self) {
         self.set("{\"state\":\"recovering\"}".to_owned());
+    }
+
+    /// [`STREAM_ANEW`]: begun anew, and why.
+    pub fn began_anew(&self, why: &str) {
+        self.set(format!("{{\"why\":\"{}\"}}", quoted(why)));
     }
 
     pub fn serving(&self) {

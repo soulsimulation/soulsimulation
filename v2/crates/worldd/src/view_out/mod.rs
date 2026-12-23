@@ -468,6 +468,41 @@ fn io(e: std::io::Error) -> Refusal {
     fault("stream-write", e.to_string())
 }
 
+/// #9486: what stands in the way of a new public stream is set aside, after a start found the stream's recovery chain
+/// in a format this build does not read (`public-stream-format`: the world ran on a later build and was switched
+/// back). The public stream is derived from the world's log, so nothing of the world's record is lost: the next
+/// [`PublicWriter::open_spooled`] finds no chain and begins one from the world's own source, in a new generation.
+///
+/// Three steps, each safe to repeat, in an order a kill between any two survives: the pointer goes (no viewer is
+/// sent into a generation this build will not continue; the page waits for a pointer as at any start), then the
+/// spool (kept beside itself as `<spool>.unread`, the one before it dropped), then the store's head. Until the head
+/// is gone a restart finds the chain again, refuses it again and comes back here. The old generations' files and the
+/// store's old objects are left where they are.
+pub fn set_unread_aside<S: ObjectStore>(
+    root: &Path,
+    header: &Header,
+    key: &Key,
+    store: &S,
+    spool: Option<&Path>,
+) -> R<()> {
+    match fs::remove_file(root.join(stream::dir(header, key)).join(POINTER)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(e)),
+        _ => {}
+    }
+    if let Some(spool) = spool
+        && spool.exists()
+    {
+        let mut aside = spool.as_os_str().to_owned();
+        aside.push(".unread");
+        let aside = PathBuf::from(aside);
+        if aside.exists() {
+            fs::remove_dir_all(&aside).map_err(io)?;
+        }
+        fs::rename(spool, &aside).map_err(io)?;
+    }
+    store.delete(&format!("stream-recovery/{}/head", id_of(header)))
+}
+
 // Source diagnostics name the bootstrap stage, never a device path. Required sources must not silently vanish.
 fn source_io(stage: &'static str, error: std::io::Error) -> Refusal {
     let name = if error.kind() == std::io::ErrorKind::NotFound {
