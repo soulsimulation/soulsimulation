@@ -3048,6 +3048,8 @@ pub(crate) mod support_tests {
             (WorldLeave::Withdrawn("souls:kind-withdrawn"), None),
         ] {
             let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+            // Its landing is judged beside the clock: with nobody to judge it, it would be on its way down at once.
+            e.judges = matches!(why, WorldLeave::Gone(_)) && left_out.is_none();
             let key = act.target.unwrap();
             let all = e.activities.everyone(key).unwrap().to_vec();
             let board = e.carries[&key].board;
