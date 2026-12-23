@@ -403,6 +403,17 @@ impl Closed {
         }
     }
 
+    /// Whether a refusal's next step names a thing or a body kept from `soul` ([`Closed::hidden_from_soul`], #9480): as
+    /// what it is done on or in an argument, whoever chose it. That Soul is told no such step.
+    pub(crate) fn step_names_hidden(
+        &self,
+        tree: &Tree,
+        step: &replica::intents::NextStep,
+        soul: Id,
+    ) -> bool {
+        step.ids().any(|id| self.hidden_from_soul(tree, id, soul))
+    }
+
     /// Every node of `tree` in a closed container, at any depth: those [`Closed::hides`].
     pub fn hidden(&self, tree: &Tree) -> BTreeSet<Id> {
         let mut out = BTreeSet::new();
@@ -1829,6 +1840,15 @@ mod tests {
             !w.withheld(&tree, soul(seeker), body),
             "a body standing free is seen"
         );
+        // #9480: whether a step done on `on`, given `with`, names what is kept from the Soul.
+        let named = |tree: &Tree, on: Id, with: Id, s: Id| {
+            let name = |n: &str| Name::new(n).unwrap();
+            let args = BTreeMap::from([(name("to"), replica::intents::StepArg::Thing(with))]);
+            let (act, this) = (name("give"), on);
+            let step = replica::intents::NextStep::Act { act, this, args };
+            closed.step_names_hidden(tree, &step, s)
+        };
+        assert!(!named(&tree, place, body, seeker), "one standing free");
         // The world's hand-off of the body into the box's place: a leave and an arrive, the world's entries.
         let transfer = id(5);
         let leave = entry(
@@ -1868,6 +1888,11 @@ mod tests {
             "the body is the closed thing's child"
         );
         assert!(closed.hides(&tree, body), "kept from the public");
+        for (on, with) in [(place, body), (body, place), (place, thing)] {
+            assert!(named(&tree, on, with, seeker), "#9480: never named");
+        }
+        assert!(!named(&tree, place, body, hider), "its own body is");
+        assert!(named(&tree, body, thing, hider), "what the box holds not");
         assert!(w.withheld(&tree, None, body), "kept from nobody's ask");
         assert!(
             w.withheld(&tree, soul(seeker), body),

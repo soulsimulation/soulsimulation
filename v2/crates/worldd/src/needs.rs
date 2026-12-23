@@ -31,19 +31,28 @@
 //! runner measures the reach again at the hand step's contact (`out-of-reach`), so what is left here is a bare `put`
 //! and a form done on a thing already held.
 //!
+//! **The next step as a fact** (#9480). The words' `; next:` and the step a refusal carries beside them
+//! ([`Told::next`]) are made of one value, the fix R2 names or the act found here ([`Way`]). The step is stated only
+//! when it is one act the asker sends as it is, on the thing asked of, a thing the act was decided with or its own body,
+//! and these same rules, asked of that act on the same input, find nothing against it by what everyone may see
+//! ([`Asked::act_now`]); or the seconds after which the world itself meets the need. Anything else (a thing to find, a
+//! hand to empty, an argument to choose, another Soul's act) stays in the words alone.
+//!
 //! Deterministic: ordered maps only, no clock but the world's `now`, no float.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use replica::effects::{Effect, Refusal};
-use replica::encode::Value as Cbor;
+use replica::effects::{Effect, Refusal, Told};
+use replica::encode::{Name, Value as Cbor};
 use replica::ids::Id;
+use replica::intents::{NextStep, StepArg};
 use replica::pose::Vec3;
 use replica::rules::json::Value;
 use replica::rules::{REASONS, decide_parts};
 use replica::time::Micros;
 use replica::tree::Tree;
+use replica::who_may::who_may_parts;
 use replica::world_model::Audience;
 use sim::forms::amounts::{ends_now, field_now, in_slot_now, kind_now};
 use skills::form_runner::{Arg, Args, Step};
@@ -487,7 +496,7 @@ pub fn still(
     form: &str,
     args: &Args,
     now: Micros,
-) -> Result<(), Refusal> {
+) -> Result<(), Told> {
     let e = of_the_thing(entry, form);
     check(tree, bodies, kinds, out, body, node, &e, form, args, now)
         .map_err(|r| changed(r, "while you were on your way"))
@@ -504,7 +513,7 @@ pub fn landing(
     node: Id,
     (entry, form, args): (&Value, &str, &Args),
     now: Micros,
-) -> Result<(), Refusal> {
+) -> Result<(), Told> {
     let e = of_the_thing(entry, form);
     decide(
         (tree, None, kinds, out, true),
@@ -534,16 +543,19 @@ fn of_the_thing(entry: &Value, form: &str) -> Value {
     e
 }
 
-/// Refusal `r` of a need that held when the act was asked: it says so, and what to do next.
-fn changed(r: Refusal, when: &str) -> Refusal {
+/// Refusal `t` of a need that held when the act was asked: it says so, and what to do next (its own step, if it has
+/// one).
+fn changed(t: Told, when: &str) -> Told {
+    let r = &t.refusal;
     let next = match r.detail.contains("; next: ") {
         true => "",
         false => "; next: look at it again and ask for what it offers now",
     };
-    Refusal {
+    let refusal = Refusal {
         name: r.name,
         detail: format!("it changed {when}: {}{next}", r.detail),
-    }
+    };
+    Told { refusal, ..t }
 }
 
 /// Whether `body` meets every need of form `form` of `entry` (the thing `node`'s kind, with the act's complete
@@ -563,7 +575,7 @@ pub fn check(
     form: &str,
     args: &Args,
     now: Micros,
-) -> Result<(), Refusal> {
+) -> Result<(), Told> {
     let world = (tree, bodies, kinds, out, false);
     decide(world, body, node, entry, form, args, now)
 }
@@ -612,7 +624,7 @@ fn decide(
     form: &str,
     args: &Args,
     now: Micros,
-) -> Result<(), Refusal> {
+) -> Result<(), Told> {
     let Some(f) = entry.get("forms").and_then(|fs| fs.get(form)) else {
         return Ok(());
     };
@@ -851,7 +863,7 @@ fn decide(
         .and_then(Value::str)
         .map(|l| far_ends.get(l).copied());
     let verdict = kept_out(&verdict, far, &kept);
-    let words = words(
+    let (words, step) = words(
         need,
         reason,
         &verdict,
@@ -864,6 +876,27 @@ fn decide(
             hidden: &hidden,
         },
     );
+    things.push(body);
+    let next = step.and_then(|s| s.sent(&things)).filter(|(this, step)| {
+        // One done where the body stands (`hand_reach`), out of its reach, is not taken now either.
+        let (NextStep::Act { act, .. }, Some(e)) = (step, state_entry(&state, &by_kind, *this))
+        else {
+            return false;
+        };
+        let args = step_args(step);
+        hand_reach(
+            tree,
+            e,
+            act.as_str(),
+            &args,
+            body,
+            (None, None),
+            *this,
+            (0, None),
+        )
+        .is_ok()
+    });
+    let mut next = next.map(|(_, step)| step);
     // When the world itself changes the need's field (R2's `changes`, #8184): said after the words, its wait one more
     // way out beside the fix's step. A form the world starts is asked by nobody, so its refusal
     // (`souls:timer-refused`) names no step, and keeps the change as data.
@@ -873,6 +906,9 @@ fn decide(
         Some((said, _)) if by_world => said.to_owned(),
         _ => words,
     };
+    if by_world {
+        next = None;
+    }
     let detail = match changes {
         Some(c) if by_world => format!(
             "{words} {}",
@@ -884,7 +920,10 @@ fn decide(
             .and_then(Value::str)
             .and_then(|field| changes_said(field, c))
         {
-            Some(when) => with_wait(&words, &when),
+            Some((when, wait)) => {
+                next = next.or(wait.map(|s| NextStep::Wait { s }));
+                with_wait(&words, &when)
+            }
             None => words,
         },
         None => words,
@@ -909,19 +948,23 @@ fn decide(
             Some(sim::controller::Stance::Stand) => "standing",
             _ => "sitting",
         };
-        return Err(Refusal {
+        return Err(Told::from(Refusal {
             name: "resource-held",
             detail: format!(
                 "{} is held {held} by {} ({detail}); try again once that ends: a rise ends it",
                 replica::world_model::show(body),
                 replica::world_model::show(thing)
             ),
-        });
+        }));
     }
     if let Some(r) = left_by_the_crew(name, body, sim::slots::hands::on_load(tree, body)) {
-        return Err(r);
+        return Err(r.into());
     }
-    Err(Refusal { name, detail })
+    Err(Told {
+        refusal: Refusal { name, detail },
+        place: None,
+        next: next.map(Box::new),
+    })
 }
 
 /// #8867: a hand on a crew's load, or on a part held up (`on`), is freed by leaving the crew, never by a put: a need of
@@ -1021,11 +1064,170 @@ struct Asked<'a> {
     hidden: &'a Hidden,
 }
 
+/// A refusal's way on, one value for its words' `; next:` and, where it is one act the asker sends and the rules take
+/// it now, its step as a fact (#9480).
+struct Way {
+    words: String,
+    step: Option<ActNow>,
+}
+
+impl From<String> for Way {
+    /// A way that is words alone.
+    fn from(words: String) -> Way {
+        Way { words, step: None }
+    }
+}
+
+/// An act the rules find nothing against now ([`Asked::act_now`]), its ids as R2's input keys them.
+#[derive(Debug, PartialEq)]
+struct ActNow {
+    form: String,
+    this: Value,
+    /// Each argument, and whether it is a thing.
+    args: Vec<(String, Value, bool)>,
+}
+
+impl ActNow {
+    /// The step as it is told, and the thing it is done on: none when it names anything but `named` (the things the act
+    /// was decided with, which the words may name too, and the asker's body), or gives an argument no step carries.
+    fn sent(self, named: &[Id]) -> Option<(Id, NextStep)> {
+        let id = |v: &Value| named.iter().find(|id| v.str() == Some(&key(**id))).copied();
+        let this = id(&self.this)?;
+        let mut args = BTreeMap::new();
+        for (k, v, thing) in &self.args {
+            let arg = match v {
+                v if *thing => StepArg::Thing(id(v)?),
+                Value::Str(s) => StepArg::Name(Name::new(s)?),
+                Value::Int(n) => StepArg::Int(i64::try_from(*n).ok()?),
+                _ => return None,
+            };
+            args.insert(Name::new(k)?, arg);
+        }
+        let act = Name::new(&self.form)?;
+        Some((this, NextStep::Act { act, this, args }))
+    }
+}
+
+/// The arguments of `step` as the form's binder reads them.
+fn step_args(step: &NextStep) -> Args {
+    let NextStep::Act { args, .. } = step else {
+        return Args::new();
+    };
+    let arg = |a: &StepArg| match a {
+        StepArg::Name(n) => Arg::Name(n.as_str().to_owned()),
+        StepArg::Int(n) => Arg::Int(*n),
+        StepArg::Thing(id) => Arg::Node(*id),
+    };
+    args.iter()
+        .map(|(k, a)| (k.as_str().to_owned(), arg(a)))
+        .collect()
+}
+
+/// The entry of node `id` of R2's `state`, among `kinds`.
+fn state_entry<'a>(state: &Value, kinds: &'a Value, id: Id) -> Option<&'a Value> {
+    kinds.get(state.get("nodes")?.get(&key(id))?.get("kind")?.str()?)
+}
+
 impl Asked<'_> {
     /// #8761: whether the words may name who is at link `name` of `id`: the asker could read that link by looking.
     fn names(&self, id: Option<&Value>, name: &str) -> bool {
         let id = id.and_then(Value::str).unwrap_or_default();
         !self.hidden.contains(&(id.to_owned(), name.to_owned()))
+    }
+
+    /// #9480: form `form` of `this` with `args`, when the rules the refused act was decided by find nothing against it on
+    /// the same input: who may start it, each of its needs but its reach (the world walks the body there), and every
+    /// argument it takes given or chosen by a `select`. Asked as one who sees only what is everyone's, so a step told or
+    /// left out says nothing of a field or a link the kind keeps from others. `None` for anything less than a yes: what
+    /// the input cannot say is not a step.
+    fn act_now(&self, form: &str, this: &Value, args: Vec<(String, Value)>) -> Option<ActNow> {
+        let kind = self.node(Some(this))?.get("kind")?.str()?;
+        let entry = match self.is_this(this) {
+            true => self.entry,
+            false => self.kinds.iter().find_map(|k| k.get(kind))?,
+        };
+        let f = entry.get("forms")?.get(form)?;
+        let takes = f.get("takes").and_then(Value::obj).unwrap_or(&[]);
+        let given = |k: &str| args.iter().any(|(a, _)| a == k);
+        let ready = f.get("starts").and_then(Value::str) == Some("act")
+            && takes
+                .iter()
+                .all(|(k, t)| given(k) || t.get("select").is_some());
+        // A count over this thing's siblings (`most_per`) is a yes when the input states none, which only a refused act
+        // with such a need has it state.
+        let counts = f.get("needs").and_then(Value::arr).is_some_and(|ns| {
+            ns.iter()
+                .any(|n| n.get("need").and_then(Value::str) == Some("most_per"))
+        });
+        let stated = || {
+            let nodes = self.state.get("nodes").and_then(Value::obj);
+            nodes.unwrap_or(&[]).iter().any(|(_, n)| {
+                let children = n.get("children").and_then(Value::arr);
+                children.unwrap_or(&[]).contains(this)
+            })
+        };
+        if !ready || (counts && !stated()) {
+            return None;
+        }
+        let entry = decided_needs(entry, form).map_or_else(|| entry.clone(), |(e, _)| e);
+        let mut kinds: Vec<(String, Value)> = self.kinds[0]
+            .obj()?
+            .iter()
+            .filter(|(k, _)| k != kind)
+            .cloned()
+            .collect();
+        kinds.push((kind.to_owned(), entry));
+        let kinds = Value::Obj(kinds);
+        let act = Value::object([
+            ("this", this.clone()),
+            ("form", Value::s(form)),
+            ("args", Value::Obj(args.clone())),
+        ]);
+        let asker = Value::object([("sees", Value::Arr(vec![Value::s("everyone")]))]);
+        let yes = |v: Value| v.get("verdict").and_then(Value::str) == Some("yes");
+        let input = (Some(&kinds), Some(&act), Some(self.state), Some(&asker));
+        if !yes(who_may_parts(input.0, input.1, input.2, input.3))
+            || !yes(decide_parts(input.0, input.1, input.2, input.3))
+        {
+            return None;
+        }
+        let args = args.into_iter().map(|(k, v)| {
+            let ty = takes.iter().find(|(t, _)| *t == k).map(|(_, t)| t);
+            let ty = ty.and_then(|t| t.get("type")).and_then(Value::str);
+            // A place of this thing's own goes by its name alone.
+            let v = match (v.get("node"), v.get("slot")) {
+                (Some(n), Some(slot)) if n == this => slot.clone(),
+                _ => v,
+            };
+            (k, v, matches!(ty, Some("thing" | "text")))
+        });
+        Some(ActNow {
+            form: form.to_owned(),
+            this: this.clone(),
+            args: args.collect(),
+        })
+    }
+
+    /// The things the asked act gave that form `form` of `this` takes too, by the same argument: another act on what the
+    /// asker is already about.
+    fn carried(&self, form: &str, this: &Value) -> Vec<(String, Value)> {
+        let kind = self.node(Some(this)).and_then(|n| n.get("kind"));
+        let entry = match self.is_this(this) {
+            true => Some(self.entry),
+            false => kind
+                .and_then(Value::str)
+                .and_then(|kind| self.kinds.iter().find_map(|k| k.get(kind))),
+        };
+        let takes = entry
+            .and_then(|e| e.get("forms")?.get(form)?.get("takes"))
+            .and_then(Value::obj)
+            .unwrap_or(&[]);
+        let given = self.act.get("args");
+        takes
+            .iter()
+            .filter(|(_, t)| t.get("type").and_then(Value::str) == Some("thing"))
+            .filter_map(|(k, _)| Some((k.clone(), given?.get(k)?.clone())))
+            .collect()
     }
 
     fn node(&self, id: Option<&Value>) -> Option<&Value> {
@@ -1121,7 +1323,7 @@ impl Asked<'_> {
     /// or sets its own field by a step that way. Else a form of `node` itself, said with the thing it is done on. Never
     /// the form asked, and only forms an actor starts. `None`: none of these does (another kind's act, a fire's or a
     /// tap's, is [`Self::moved_elsewhere`]'s to find).
-    fn moves_field(&self, node: &Value, field: &str, up: bool) -> Option<String> {
+    fn moves_field(&self, node: &Value, field: &str, up: bool) -> Option<Way> {
         let this = self.act.get("this")?;
         let asked = self.act.get("form").and_then(Value::str);
         let given = self.act.get("args");
@@ -1207,13 +1409,17 @@ impl Asked<'_> {
             })
         };
         if let Some(name) = offered(self.entry, this, true) {
-            return Some(name);
+            let step = self.act_now(&name, this, self.carried(&name, this));
+            return Some(Way { words: name, step });
         }
         if node == this {
             return None;
         }
         let entry = self.kinds.iter().find_map(|k| k.get(kind?))?;
-        offered(entry, node, false).map(|name| format!("{name} on {}", said(node)))
+        offered(entry, node, false).map(|name| Way {
+            words: format!("{name} on {}", said(node)),
+            step: self.act_now(&name, node, self.carried(&name, node)),
+        })
     }
 
     /// #8721: the acts that move this thing's own count the way the refused need asks ([`sole_movers`]), and whose they
@@ -1357,10 +1563,11 @@ impl Asked<'_> {
     /// form with the arguments it needs given (R2's `takes`, their names), or a hand or walk step by the client's own
     /// command for it (`pick_up`, as the client's `take` step is asked). A thing in another's hand names its holder's
     /// give, or the wait, instead (#8721). None where the step would be refused in turn: more hands than the body has.
-    fn next(&self, fix: Option<&Value>) -> Option<String> {
+    fn next(&self, fix: Option<&Value>) -> Option<Way> {
         let fix = fix?;
         if let Some(form) = fix.get("form").and_then(Value::str) {
             let given = self.act.get("args");
+            let this = self.act.get("this").unwrap_or(&Value::Null);
             let other: Vec<String> = fix
                 .get("args")
                 .and_then(Value::obj)
@@ -1370,7 +1577,12 @@ impl Asked<'_> {
                 .map(|(k, v)| format!("{k} {}", self.arg(v)))
                 .collect();
             if !other.is_empty() {
-                return Some(format!("{form} with {}", listed(&other)));
+                // R2 gives the asked act's arguments whole, the one that differs in place.
+                let args = fix.get("args").and_then(Value::obj).unwrap_or(&[]).to_vec();
+                return Some(Way {
+                    words: format!("{form} with {}", listed(&other)),
+                    step: self.act_now(form, this, args),
+                });
             }
             let takes: Vec<String> = fix
                 .get("takes")
@@ -1381,14 +1593,17 @@ impl Asked<'_> {
                 .map(|t| t.replace('_', " "))
                 .collect();
             return Some(match takes.as_slice() {
-                [] => form.to_owned(),
-                many => format!("{form} (give its {})", many.join(" and ")),
+                [] => Way {
+                    words: form.to_owned(),
+                    step: self.act_now(form, this, self.carried(form, this)),
+                },
+                many => format!("{form} (give its {})", many.join(" and ")).into(),
             });
         }
         let step = fix.get("step").and_then(Value::str)?;
         let of = |k: &str| fix.get(k).map(said);
         Some(match step {
-            "put" => "put down what you hold".to_owned(),
+            "put" => "put down what you hold".to_owned().into(),
             "take" => {
                 let thing = fix.get("thing");
                 let kind = fix
@@ -1412,9 +1627,18 @@ impl Asked<'_> {
                 match self.hands() {
                     Some((_, all)) if all < fills => return None,
                     Some((free, _)) if free < fills => {
-                        format!("put down what you hold, then {take}")
+                        format!("put down what you hold, then {take}").into()
                     }
-                    _ => take,
+                    _ => {
+                        // The act of the body's own the words name, on a thing the fix names.
+                        let step = thing
+                            .filter(|_| self.holder.is_none())
+                            .zip(self.state.get("actor"))
+                            .and_then(|(t, me)| {
+                                self.act_now("pick_up", me, vec![("thing".to_owned(), t.clone())])
+                            });
+                        Way { words: take, step }
+                    }
                 }
             }
             "walk_to" => format!(
@@ -1422,8 +1646,9 @@ impl Asked<'_> {
                 of("point")
                     .or_else(|| of("thing"))
                     .unwrap_or_else(|| "it".to_owned())
-            ),
-            other => other.replace('_', " "),
+            )
+            .into(),
+            other => other.replace('_', " ").into(),
         })
     }
 }
@@ -1520,10 +1745,6 @@ fn sole_movers<'a>(
     (!movers.forms.is_empty()).then_some(movers)
 }
 
-/// An unmet need's refusal in words from the need (#8188): what is wrong, the kind's own words for it (its `says`, read
-/// from the entry's `text`), and the next step R2's fix names. Never the need's index or R2's JSON: an agent reads
-/// these words and acts on them. `need` is the form's need R2 refused (none: the form as a whole), `verdict` R2's,
-/// `asked` the act and the world R2 decided it on.
 /// The id a node's [`key`] names.
 fn unkey(k: &str) -> Option<Id> {
     let (scope, counter) = k.split_once(':')?;
@@ -1586,7 +1807,17 @@ fn kept_out(
     out
 }
 
-fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> String {
+/// An unmet need's refusal in words from the need (#8188): what is wrong, the kind's own words for it (its `says`, read
+/// from the entry's `text`), and the next step R2's fix names. Never the need's index or R2's JSON: an agent reads
+/// these words and acts on them. `need` is the form's need R2 refused (none: the form as a whole), `verdict` R2's,
+/// `asked` the act and the world R2 decided it on. With them, the step they name last as a fact, when it is one act the
+/// rules take now ([`Asked::act_now`], #9480).
+fn words(
+    need: Option<&Value>,
+    reason: &str,
+    verdict: &Value,
+    asked: &Asked,
+) -> (String, Option<ActNow>) {
     let d = verdict.get("detail");
     let get = |k: &str| d.and_then(|d| d.get(k));
     let text = |k: &str| get(k).map(said).unwrap_or_default();
@@ -1598,7 +1829,7 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
     let own_slot =
         reason == "slot_taken" && asked.is_among(asked.ends(get("node"), "slots", &text("slot")));
     // The act that refills or empties an amount (#8531), when the reason is one.
-    let mut way = None;
+    let mut way: Option<Way> = None;
     // A field kept from the asker ([`kept_out`]): what is wanted of it, never what it is.
     let is_kept = matches!(get("kept"), Some(Value::Bool(true)));
     let whose_field = || {
@@ -1725,7 +1956,7 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
                     what.replace('_', " ")
                 )
             } else {
-                way = Some("ask again with one of these".to_owned());
+                way = Some("ask again with one of these".to_owned().into());
                 format!("its {} is one of {}", text("arg"), of.join(", "))
             }
         }
@@ -1766,7 +1997,8 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
                 if !another {
                     way = Some(
                         "wait until it is free (look at it to see who is in it), then ask again"
-                            .to_owned(),
+                            .to_owned()
+                            .into(),
                     );
                 }
                 match text("slot") {
@@ -1819,9 +2051,10 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
             // The act that moves it: of this thing or of that one, else of another kind that takes such a thing. With
             // none, the way on is another thing like it, by its own published field; and that no act does is said
             // only when every form of the kinds was judged and none may (`moved_elsewhere`).
-            let found = asked
-                .moves_field(node, &field, up)
-                .map_or_else(|| asked.moved_elsewhere(node, &field, up), Ok);
+            let found = asked.moves_field(node, &field, up).map_or_else(
+                || asked.moved_elsewhere(node, &field, up).map(Way::from),
+                Ok,
+            );
             let field = field.replace('_', " ");
             let like = if asked.is_this(node) {
                 "it".to_owned()
@@ -1835,9 +2068,9 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
                 }
                 Err(open) => {
                     way = Some(if up {
-                        format!("find another like {like} that has {field} left")
+                        format!("find another like {like} that has {field} left").into()
                     } else {
-                        format!("find another like {like} with room for {field}")
+                        format!("find another like {like} with room for {field}").into()
                     });
                     match (open, up) {
                         (true, _) => "",
@@ -1899,15 +2132,18 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
         .is_none()
         .then(|| times(asked.entry, need, reason, verdict))
         .flatten();
-    if let Some(step) = way.or_else(|| asked.next(verdict.get("fix")))
+    let mut step = None;
+    if let Some(way) = way.or_else(|| asked.next(verdict.get("fix")))
         && !own_slot
     {
-        out.push_str(&format!("; next: {step}"));
+        out.push_str(&format!("; next: {}", way.words));
         if let Some(n) = often {
             out.push_str(&format!(", {n} times"));
         }
+        // The act once: asked again after it, the refusal states what is then left.
+        step = way.step;
     }
-    out
+    (out, step)
 }
 
 /// #8122: how many times the act R2's fix names must be done before the refused need holds, where that is a fact of
@@ -1984,8 +2220,9 @@ fn with_wait(words: &str, when: &str) -> String {
 /// When the world itself next changes a refused need's field (R2's `changes`, #8184), as words: what it becomes, in
 /// how many seconds and by what (the trip under way ending, or a form the world starts), then the wait as the next
 /// step when that, or a later change on the way, meets the need; or, when a form the world starts will be refused on
-/// the way (`stops`), what that form lacks. None when `changes` says neither.
-fn changes_said(field: &str, changes: &Value) -> Option<String> {
+/// the way (`stops`), what that form lacks. None when `changes` says neither. With them, the seconds of that wait
+/// (#9480).
+fn changes_said(field: &str, changes: &Value) -> Option<(String, Option<u64>)> {
     let whole = |v: &Value, k: &str| match v.get(k) {
         Some(Value::Int(n)) => Some(*n),
         _ => None,
@@ -1993,6 +2230,7 @@ fn changes_said(field: &str, changes: &Value) -> Option<String> {
     let plain = |v: &Value| v.str().map_or_else(|| v.to_json(), str::to_owned);
     let spaced = |f: &str| f.replace('_', " ");
     let mut out = String::new();
+    let mut wait = None;
     if let (Some(in_s), Some(to)) = (whole(changes, "in_s"), changes.get("to")) {
         let by = match changes.get("form").and_then(Value::str) {
             Some(form) => format!("by the world's {form}"),
@@ -2004,10 +2242,16 @@ fn changes_said(field: &str, changes: &Value) -> Option<String> {
             plain(to)
         );
         match whole(changes, "met_in_s") {
-            Some(met) if met > in_s => out.push_str(&format!(
-                ", and as needed in {met} s; next: wait {met} s, then ask again"
-            )),
-            Some(_) => out.push_str(&format!("; next: wait {in_s} s, then ask again")),
+            Some(met) if met > in_s => {
+                wait = Some(met);
+                out.push_str(&format!(
+                    ", and as needed in {met} s; next: wait {met} s, then ask again"
+                ));
+            }
+            Some(_) => {
+                wait = Some(in_s);
+                out.push_str(&format!("; next: wait {in_s} s, then ask again"));
+            }
             None => out.push_str(", which is not as needed"),
         }
     }
@@ -2039,7 +2283,8 @@ fn changes_said(field: &str, changes: &Value) -> Option<String> {
             ),
         });
     }
-    (!out.is_empty()).then_some(out)
+    let wait = wait.and_then(|s| u64::try_from(s).ok());
+    (!out.is_empty()).then_some((out, wait))
 }
 
 /// Whether bound steps do their hand step where the body stands: a [`Step::Hand`] with no walk, move or seat before
@@ -2137,6 +2382,11 @@ pub fn hand_reach(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A refusal's words alone ([`super::words`]).
+    fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> String {
+        super::words(need, reason, verdict, asked).0
+    }
 
     /// #8867: a hand on a crew's load reads as full but holds nothing of the actor's own. A form of the load that only
     /// its holder may start (`who: holder`) is not the actor's, and a need of a free hand is not met; a thing the actor
@@ -2254,6 +2504,107 @@ mod tests {
         ] {
             assert_eq!(two_handed(&tree, &[], &entries, id(n)), want, "{what}");
         }
+    }
+
+    /// #9480: ids, names and numbers are told; anything else leaves no step.
+    #[test]
+    fn i9480_a_step_names_only_what_the_act_was_decided_with() {
+        let id = |n| Id::new(replica::ids::Scope([0x94; 16]), n).unwrap();
+        let of = |args: Vec<(&str, Value, bool)>| ActNow {
+            form: "brush".into(),
+            this: Value::Str(key(id(1))),
+            args: args
+                .into_iter()
+                .map(|(k, v, thing)| (k.to_owned(), v, thing))
+                .collect(),
+        };
+        let thing = |n| Value::Str(key(id(n)));
+        let step = of(vec![
+            ("with", thing(2), true),
+            ("way", Value::s("along"), false),
+        ]);
+        let (this, step) = step.sent(&[id(1), id(2)]).expect("both are named");
+        assert_eq!(this, id(1));
+        assert_eq!(step.ids().collect::<Vec<_>>(), [id(1), id(2)]);
+        // A thing, or the thing it is done on, the act was not decided with; a choice that is no name; a yes or no.
+        for (args, named) in [
+            (vec![("with", thing(3), true)], vec![id(1), id(2)]),
+            (vec![], vec![id(2)]),
+            (vec![("way", Value::s("two words"), false)], vec![id(1)]),
+            (vec![("way", Value::Bool(true), false)], vec![id(1)]),
+        ] {
+            assert!(of(args).sent(&named).is_none());
+        }
+    }
+
+    /// #9480: a need of a field kept from others, met or not, leaves the same answer: no step, so its absence says
+    /// nothing of the field. The same need of a field that is everyone's gives the step when it is met.
+    #[test]
+    fn i9480_a_step_says_nothing_of_a_field_kept_from_the_asker() {
+        let p = |t: &str| replica::rules::json::parse(t).unwrap();
+        let steps = |audience: &str, secret: bool| {
+            let entry = p(&format!(
+                r#"{{ "format": "souls-entry/1", "kind": "test:chest", "owner": "thing",
+                "state": {{ "shut": {{ "n": 28, "type": "bool", "default": true, "audience": {{ "rule": "everyone" }} }},
+                  "secret": {{ "n": 29, "type": "bool", "default": false, "audience": {{ "rule": "{audience}" }} }} }},
+                "forms": {{ "open": {{ "who": "anyone", "starts": "act",
+                  "needs": [{{ "need": "state", "field": "secret", "is": true }}], "steps": [], "effects": [] }} }} }}"#
+            ));
+            let kinds = Value::object([("test:chest", entry.clone())]);
+            let act = p(r#"{"this": "c1", "form": "look", "args": {}}"#);
+            let state = p(&format!(
+                r#"{{"actor": "b1", "now_us": 0, "moves": {{}}, "nodes": {{ "b1": {{"hands": {{"left": null, "right": null}}}},
+                  "c1": {{"kind": "test:chest", "fields": {{"secret": {secret}}}}} }} }}"#
+            ));
+            let asked = Asked {
+                entry: &entry,
+                act: &act,
+                state: &state,
+                kinds: [&kinds, &kinds, &Value::Null],
+                holder: None,
+                hidden: &Hidden::new(),
+            };
+            asked.act_now("open", &Value::s("c1"), Vec::new()).is_some()
+        };
+        assert_eq!([true, false].map(|s| steps("everyone", s)), [true, false]);
+        assert_eq!([true, false].map(|s| steps("owner", s)), [false, false]);
+    }
+
+    /// #9480: a step whose own need counts over the thing's siblings (`most_per`) is told only where the input states
+    /// them: unstated, the rules count this thing alone and find room the world does not.
+    #[test]
+    fn i9480_a_step_that_counts_siblings_is_told_only_where_they_are_stated() {
+        let p = |t: &str| replica::rules::json::parse(t).unwrap();
+        let entry = p(
+            r#"{ "format": "souls-entry/1", "kind": "test:note", "owner": "thing",
+            "links": { "author": { "n": 1, "from": "soul", "most": 1, "most_per": 1, "per": "parent",
+              "audience": { "rule": "everyone" } } },
+            "forms": { "pin": { "who": "anyone", "starts": "act",
+              "needs": [{ "need": "most_per", "link": "author" }], "steps": [], "effects": [] } } }"#,
+        );
+        let kinds = Value::object([("test:note", entry.clone())]);
+        let act = p(r#"{"this": "n1", "form": "look", "args": {}}"#);
+        let step = |board: &str, other: &str| {
+            let state = p(&format!(
+                r#"{{"actor": "b1", "now_us": 0, "moves": {{}}, "nodes": {{ "b1": {{"hands": {{"left": null}}}}{board},
+                  "n1": {{"kind": "test:note", "links": {{"author": []}}}},
+                  "n2": {{"kind": "test:note", "links": {{"author": [{other}]}}}} }} }}"#
+            ));
+            let asked = Asked {
+                entry: &entry,
+                act: &act,
+                state: &state,
+                kinds: [&kinds, &kinds, &Value::Null],
+                holder: None,
+                hidden: &Hidden::new(),
+            };
+            asked.act_now("pin", &Value::s("n1"), Vec::new()).is_some()
+        };
+        let board = r#", "parent of n1": {"children": ["n1", "n2"]}"#;
+        assert!(step(board, ""), "none has one yet");
+        assert!(!step(board, r#""b1""#), "the actor has its one");
+        assert!(!step("", r#""b1""#), "the siblings are not stated");
+        assert!(!step("", ""), "nor is it guessed when there is room");
     }
 
     /// #8935: a need of every hand empty refused while a hand is on a crew's load names the way out, leaving the
@@ -2721,6 +3072,8 @@ mod tests {
     }
 
     /// #8188: R2's own verdict on real kinds, said as the agent reads it (`says` of each case, its `about` the rule).
+    /// #9480: and each case whose words name a next step has it as a fact too (`step`), the same act the words name, or
+    /// says why there is none (`no_step`).
     #[test]
     fn i8188_real_verdicts_in_words() {
         let p = |s: &str| replica::rules::json::parse(s).unwrap();
@@ -2784,14 +3137,24 @@ mod tests {
                     Some((l.first()?.str()?.to_owned(), l.get(1)?.str()?.to_owned()))
                 })
                 .collect();
-            let w = words(
+            // The world always states the kind of the actor's body.
+            let mut state = state.clone();
+            let actor = state.get("actor").and_then(Value::str).unwrap().to_owned();
+            if let Value::Obj(s) = &mut state
+                && let Some((_, Value::Obj(nodes))) = s.iter_mut().find(|(k, _)| k == "nodes")
+                && let Some((_, Value::Obj(me))) = nodes.iter_mut().find(|(k, _)| *k == actor)
+                && !me.iter().any(|(k, _)| k == "kind")
+            {
+                me.push(("kind".into(), Value::s("eden:humanoid")));
+            }
+            let (w, step) = super::words(
                 need,
                 verdict.get("reason").and_then(Value::str).unwrap_or(""),
                 &verdict,
                 &Asked {
                     entry,
                     act,
-                    state,
+                    state: &state,
                     kinds: [&kinds, &kinds, &Value::Obj(Vec::new())],
                     holder: case.get("holder").map(said),
                     hidden: &hidden,
@@ -2803,6 +3166,29 @@ mod tests {
                 wrong.push(format!(
                     "{about}\n  want {says}\n  got  {w}\n  {}",
                     verdict.to_json()
+                ));
+            }
+            let step = step.map(|s| {
+                let mut args: Vec<_> = s.args.into_iter().map(|(k, v, _)| (k, v)).collect();
+                args.sort_by(|a, b| a.0.cmp(&b.0));
+                // What the words name last begins with the act the fact names.
+                let named = w
+                    .rsplit_once("; next: ")
+                    .map(|(_, n)| n)
+                    .unwrap_or_default();
+                assert_eq!(named.split([' ', ',']).next(), Some(s.form.as_str()), "{w}");
+                let step = Value::object([
+                    ("act", Value::Str(s.form)),
+                    ("this", s.this),
+                    ("args", Value::Obj(args)),
+                ]);
+                step.to_json()
+            });
+            let want = case.get("step").map(Value::to_json);
+            let listed = want.is_some() || case.get("no_step").is_some();
+            if step != want || listed != w.contains("; next: ") {
+                wrong.push(format!(
+                    "{w}\n  step {step:?}, want {want:?} (or a `no_step` that says why, where the words name one)"
                 ));
             }
         }
@@ -2971,7 +3357,15 @@ mod tests {
     /// next step only when waiting brings what the need asks.
     #[test]
     fn a_change_in_time_is_said_with_the_wait_when_it_meets_the_need() {
-        let said = |c: &str| changes_said("under_way", &replica::rules::json::parse(c).unwrap());
+        let both = |c: &str| changes_said("under_way", &replica::rules::json::parse(c).unwrap());
+        // #9480: the seconds as a number are the words' own, and none where they name no wait.
+        let said = |c: &str| {
+            let (words, wait) = both(c)?;
+            let named = words.split_once("; next: wait ").map(|(_, w)| w);
+            let named = named.and_then(|w| w.split(' ').next()?.parse().ok());
+            assert_eq!(wait, named, "{words}");
+            Some(words)
+        };
         assert_eq!(
             said(r#"{"trip_end":true,"to":false,"in_s":5,"met_in_s":5}"#).unwrap(),
             "; its under way becomes false in 5 s, when its trip ends; next: wait 5 s, then ask again"
@@ -3066,6 +3460,7 @@ mod tests {
                 0,
             )
             .expect_err("the place is taken");
+            let r = r.refusal;
             println!("#8761 link shown to {audience}: {}: {}", r.name, r.detail);
             assert_eq!(r.name, "already_linked");
             r.detail
@@ -3151,7 +3546,8 @@ mod tests {
                 (&entry, "join", &args),
                 0,
             )
-            .expect_err("the place was taken in this tick");
+            .expect_err("the place was taken in this tick")
+            .refusal;
             println!(
                 "#8761 link written this tick for {audience:?}: {}: {}",
                 r.name, r.detail
