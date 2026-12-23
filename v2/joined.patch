@@ -1,0 +1,78 @@
+diff --git a/v2/crates/gatewayd/Cargo.toml b/v2/crates/gatewayd/Cargo.toml
+index 5379030772..75ff20070f 100644
+--- a/v2/crates/gatewayd/Cargo.toml
++++ b/v2/crates/gatewayd/Cargo.toml
+@@ -14,6 +14,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
+ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-util", "signal"] }
+ # Constant-time compare of token hashes; a token's 32 bytes from the operating system's random source.
+ subtle = "2.6"
++futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+ getrandom = "0.3"
+ # The kind entries are served gzip-encoded (#3760).
+ miniz_oxide = "0.8"
+diff --git a/v2/crates/gatewayd/src/socket.rs b/v2/crates/gatewayd/src/socket.rs
+index 948c285121..175cafae34 100644
+--- a/v2/crates/gatewayd/src/socket.rs
++++ b/v2/crates/gatewayd/src/socket.rs
+@@ -162,8 +162,8 @@ async fn upgrade(
+         .is_some_and(|q| q.split('&').any(|p| p == crate::FREE));
+     let mut res = ws
+         .read_buffer_size(READ_BUFFER)
+-        .write_buffer_size(0)
+-        .max_write_buffer_size(SEND_MOST)
++        .write_buffer_size(16 << 10)
++        .max_write_buffer_size(SEND_MOST + (16 << 10))
+         .max_message_size(MESSAGE_MOST)
+         .max_frame_size(MESSAGE_MOST)
+         .on_upgrade(move |socket| async move {
+@@ -387,6 +387,26 @@ async fn send_agent(
+     }
+ }
+ 
++/// Sends `first` and every item already waiting behind it as one write.
++async fn joined(
++    socket: &mut WebSocket,
++    first: Vec<u8>,
++    more: Option<&mut tokio::sync::mpsc::Receiver<Vec<u8>>>,
++) -> bool {
++    use futures_util::SinkExt;
++    if socket.feed(binary(first)).await.is_err() {
++        return false;
++    }
++    if let Some(more) = more {
++        while let Ok(f) = more.try_recv() {
++            if socket.feed(binary(f)).await.is_err() {
++                return false;
++            }
++        }
++    }
++    socket.flush().await.is_ok()
++}
++
+ fn binary(frame: Vec<u8>) -> Message {
+     Message::Binary(frame.into())
+ }
+@@ -652,7 +672,10 @@ async fn serve(
+             } => match item {
+                 Some(frame) => {
+                     if !crate::creator::permits(&gw,actor,authority) { let _=send(&mut socket,control(token::REFUSED)).await;break; }
+-                    ok = send_agent(&mut socket, binary(frame), &behind, &mut let_go).await;
++                    ok = tokio::select! {
++                        sent = joined(&mut socket, frame, view.as_mut().map(|(_, r)| r)) => sent,
++                        _ = behind.notified() => { let_go = true; false }
++                    };
+                 },
+                 // Its view queue was full: let go, as a slow stream is.
+                 None => {
+@@ -871,7 +894,10 @@ async fn serve_view(gw: Arc<Gateway>, mut socket: WebSocket, presented: ViewToke
+             } => match item {
+                 Some(frame) => {
+                     if !allowed(&view,&authority) { send_view(&mut socket,&probe,&mut behind,refuse.clone()).await;break; }
+-                    ok = send_view(&mut socket, &probe, &mut behind, binary(frame)).await;
++                    ok = match tokio::time::timeout_at(probe.by(), joined(&mut socket, frame, sub.as_mut().map(|(_, r)| r))).await {
++                        Ok(sent) => sent,
++                        Err(_) => { behind = true; false }
++                    };
+                 },
+                 None => break,
+             },

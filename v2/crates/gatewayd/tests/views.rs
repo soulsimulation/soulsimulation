@@ -811,3 +811,168 @@ async fn r3b_a_members_view_reads_a_private_turn_and_no_one_else_does() {
         "a viewer who is not a member gets nothing"
     );
 }
+
+/// Trial: what a stream of 200 moving bodies costs the gateway: packets, bytes and processor time for each socket.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+#[allow(clippy::disallowed_methods, clippy::disallowed_types)]
+async fn trial_cost() {
+    use std::io::BufRead;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let var = |k: &str| std::env::var(k).unwrap();
+    let (who, sockets) = (var("WHO"), var("SOCKETS").parse::<u64>().unwrap());
+    const BODIES: u64 = 200;
+    const SECONDS: u64 = 20;
+    let dir = std::env::temp_dir().join(format!("gw-cost-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (views_path, world_path) = (dir.join("v.sock"), dir.join("w.sock"));
+    let feed = served::start_with(Hub::new()).unwrap();
+    served::listen(feed.clone(), &views_path).unwrap();
+    // The world's own link: held open, nothing said.
+    let world = std::os::unix::net::UnixListener::bind(&world_path).unwrap();
+    std::thread::spawn(move || {
+        for s in world.incoming().flatten() {
+            std::thread::spawn(move || std::io::copy(&mut { s }, &mut std::io::sink()));
+        }
+    });
+    let key = ViewKey::new([7; 32]);
+    std::fs::write(dir.join("key"), to_hex(&[7; 32])).unwrap();
+    let mut lines = String::new();
+    let mut texts = Vec::new();
+    for n in 1..=sockets {
+        let t = Token::issue(soul(n)).unwrap();
+        lines.push_str(&format!("{} {}\n", soul(n).to_text(), to_hex(&t.hash())));
+        texts.push(if who == "page" {
+            view_token(&key, &[soul(n)], 4_000_000_000)
+        } else {
+            t.reveal().to_owned()
+        });
+    }
+    std::fs::write(dir.join("tokens"), lines).unwrap();
+    let mut gw = std::process::Command::new(env!("CARGO_BIN_EXE_gatewayd"))
+        .args(["--listen", "127.0.0.1:0", "--build", &to_hex(&BUILD)])
+        .arg("--world")
+        .arg(&world_path)
+        .arg("--views")
+        .arg(&views_path)
+        .arg("--view-key")
+        .arg(dir.join("key"))
+        .arg("--tokens")
+        .arg(dir.join("tokens"))
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut said = std::io::BufReader::new(gw.stdout.take().unwrap()).lines();
+    let addr = loop {
+        if let Some(a) = said.next().unwrap().unwrap().strip_prefix("listening ") {
+            break a.to_owned();
+        }
+    };
+    let url = format!("ws://{addr}{}", socket::PATH);
+    // The hall: 200 bodies within 4 m of one another, each walking a little.
+    let hall = node(1);
+    let mut w = W { seq: 0, at: 0 };
+    let all: Vec<Effect> = (0..BODIES)
+        .map(|b| w.body(node(100 + b), hall, (b as i64) * 19_000))
+        .collect();
+    feed.record(w.record(&all));
+    let heard = Arc::new(AtomicU64::new(0));
+    for (n, text) in texts.iter().enumerate() {
+        let (mut ws, outcome) = sign_in_as(&url, text).await;
+        assert!(
+            outcome.contains("started")
+                || outcome.contains("signed")
+                || !outcome.contains("refused"),
+            "{outcome}"
+        );
+        if let MaybeTlsStream::Plain(s) = ws.get_ref() {
+            s.set_nodelay(true).unwrap();
+        }
+        put(
+            &mut ws,
+            subscribe(node(100 + n as u64 % BODIES), 1, 1_000_000),
+        )
+        .await;
+        let heard = heard.clone();
+        tokio::spawn(async move {
+            while let Some(Ok(m)) = ws.next().await {
+                if let Message::Binary(_) = m {
+                    heard.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            println!("COST a socket ended");
+        });
+    }
+    // Each body's motion once a second, a twentieth of them a tick, as the world's tier is fed.
+    let feeding = {
+        let feed = feed.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_millis(50));
+            for t in 0u64.. {
+                tick.tick().await;
+                let es: Vec<Effect> = (0..BODIES)
+                    .filter(|b| b % 20 == t % 20)
+                    .map(|b| {
+                        w.walk(
+                            node(100 + b),
+                            hall,
+                            (b as i64) * 19_000 + (t as i64 % 7) * 1_000,
+                        )
+                    })
+                    .collect();
+                feed.record(w.record(&es));
+            }
+        })
+    };
+    let pid = gw.id();
+    let cpu = || -> f64 {
+        std::fs::read_dir(format!("/proc/{pid}/task"))
+            .unwrap()
+            .flatten()
+            .filter_map(|t| std::fs::read_to_string(t.path().join("schedstat")).ok())
+            .filter_map(|s| s.split(' ').next()?.parse::<f64>().ok())
+            .sum::<f64>()
+            / 1e6
+    };
+    let port = addr.rsplit(':').next().unwrap().to_owned();
+    // The gateway's side of each connection, as the system counts it.
+    let wire = || -> [f64; 4] {
+        let out = std::process::Command::new("ss")
+            .args([
+                "-tinH",
+                "state",
+                "established",
+                "sport",
+                "=",
+                &format!(":{port}"),
+            ])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        ["segs_out:", "data_segs_out:", "bytes_sent:", "segs_in:"].map(|k| {
+            text.split_whitespace()
+                .filter_map(|w| w.strip_prefix(k)?.parse::<f64>().ok())
+                .sum()
+        })
+    };
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let (c0, w0, h0, t0) = (
+        cpu(),
+        wire(),
+        heard.load(Ordering::Relaxed),
+        std::time::Instant::now(),
+    );
+    tokio::time::sleep(Duration::from_secs(SECONDS)).await;
+    let (c1, w1, h1) = (cpu(), wire(), heard.load(Ordering::Relaxed));
+    let per = t0.elapsed().as_secs_f64() * sockets as f64;
+    let [out, data, bytes, acks] = [0, 1, 2, 3].map(|k| (w1[k] - w0[k]) / per);
+    println!(
+        "COST {who} x{sockets}: items {:.0}/s, packets out {out:.0}/s ({data:.0} with data), acks in {acks:.0}/s, \
+         payload {bytes:.0} B/s, on the wire {:.0} B/s, processor {:.3} ms/s, for each socket",
+        (h1 - h0) as f64 / per,
+        bytes + out * 66.0,
+        (c1 - c0) / per
+    );
+    feeding.abort();
+    gw.kill().unwrap();
+    let _ = gw.wait();
+}
