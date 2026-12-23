@@ -7642,7 +7642,9 @@ fn a_new_generation_begins_by_the_rule_the_release_before_recovers() {
 /// its own rules as it did. A generation that begins without the rule (off, as this release ships) has the field, as
 /// the release before works its state out, and no field 18.
 fn a_generation_leaves_out_kept_fields_only_when_it_begins_by_that_rule() {
-    for keeps in [true, false] {
+    // The second is the shipped constant: off.
+    assert!(!super::KEEPS_NEW);
+    for keeps in [true, super::KEEPS_NEW] {
         KEEPS_NEW.set(keeps);
         let h = header();
         let d = scratch(if keeps { "keeps-on" } else { "keeps-off" });
@@ -7698,7 +7700,7 @@ fn a_generation_leaves_out_kept_fields_only_when_it_begins_by_that_rule() {
         assert!(i3948_holds(&out.player, built_open));
         let p = w3e_packet(&h, vec![write(3, 41, set_kept), write(4, 42, set_open)]);
         actual.apply_bytes(&p).unwrap();
-        out.push(1, &p).unwrap();
+        out.push(0, &p).unwrap();
         out.flush().unwrap();
         assert_eq!(i3948_holds(&out.player, set_kept), !keeps, "an entry");
         assert!(i3948_holds(&out.player, set_open));

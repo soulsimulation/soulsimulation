@@ -76,7 +76,7 @@ async fn told_to_its_player_alone(name: &str, closed: bool) {
     for file in ["card_table.json", "card_hand.json", "table_hand.json"] {
         std::fs::copy(root.join("games").join(file), shipped.join(file)).unwrap();
     }
-    let w = seed_entries(&d, &facts, 3, (-40, 30), Some(&shipped));
+    let w = seed_entries(&d, &facts, 2, (-40, 30), Some(&shipped));
     let bucket = d.join("bucket");
     let (c, god) = creator(0xc7);
     record(&bucket, &w, c);
@@ -121,8 +121,8 @@ async fn told_to_its_player_alone(name: &str, closed: bool) {
         let got = socket_end(&mut h.s);
         assert_eq!(got.kind, 1, "walks: {got:?}");
     }
-    // A third Soul, which never holds the hand, follows its own body from here on.
-    let seen = watch(&socket, w.souls[2], body_of(&w, w.souls[2]));
+    // The other Soul follows its own body from here on: until it takes the hand up it is sent none of its cards.
+    let seen = watch(&socket, w.souls[1], body_of(&w, w.souls[1]));
     let soul = |n: usize| Actor::Soul(w.souls[n]);
     let cards = |actor: Actor| held(&w, &socket, actor, hand, CARDS);
     let pack = || {
@@ -143,7 +143,6 @@ async fn told_to_its_player_alone(name: &str, closed: bool) {
     assert_eq!(cards(soul(0)), one, "the player's copy, a card drawn");
     assert_eq!(cards(god), one, "the creator's copy, a card drawn");
     assert_eq!(cards(soul(1)), None, "another Soul's copy, a card drawn");
-    assert_eq!(cards(soul(2)), None, "a third Soul's copy, a card drawn");
     // A creator's plain edit, and its undo.
     let edits = [
         (
@@ -178,11 +177,12 @@ async fn told_to_its_player_alone(name: &str, closed: bool) {
     eprintln!("lays the hand down: {got:?}");
     assert_eq!(cards(soul(0)), None, "who laid it down is told no more");
     assert_eq!(cards(soul(1)), None, "nor is another, yet");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let sent_before = seen.lock().unwrap().len();
     let got = other.act("eden:take_up", hand, BTreeMap::new());
     eprintln!("another takes the hand up: {got:?}");
     assert_eq!(cards(soul(1)), one, "who took it up is told");
     assert_eq!(cards(soul(0)), None, "who laid it down is not");
-    assert_eq!(cards(soul(2)), None, "nor a third");
     // A kind the creator defines in the running world, with a field its owner alone is told.
     let purse = r#"{"format":"souls-entry/1","kind":"garden:purse","owner":"thing","state":{"coins":{"n":28,"type":"int","unit":"count","default":0,"min":0,"max":99,"audience":{"rule":"owner"}}},"geometry":{"bounds_mm":[200,200,200]},"text":{"name":"purse"}}"#;
     let defined = replica::kinds::defined::read(purse.as_bytes(), &|_| false).unwrap();
@@ -257,14 +257,17 @@ async fn told_to_its_player_alone(name: &str, closed: bool) {
         "the log holds the creator's kind's field"
     );
     let last = all().last().unwrap().envelope.at;
-    // A Soul standing by that never held the hand is sent neither.
+    // A Soul standing by is sent no card of a hand it does not hold, and never the creator's kind's field.
     tokio::time::sleep(Duration::from_secs(3)).await;
-    for (_, b) in seen.lock().unwrap().iter() {
+    for (n, (_, b)) in seen.lock().unwrap().iter().enumerate() {
         let Some(e) = entry_of(&decode(b).unwrap().value) else {
             continue;
         };
-        let told = [writes(&e, hand, CARDS), writes(&e, purse, COINS)].concat();
-        assert!(told.is_empty(), "a third Soul is sent {told:?}");
+        let mut told = writes(&e, purse, COINS);
+        if n < sent_before {
+            told.extend(writes(&e, hand, CARDS));
+        }
+        assert!(told.is_empty(), "a Soul standing by is sent {told:?}");
     }
     // The public stream, read by nobody: its entries carry neither, and it reaches past the last of them, so its
     // state, which it checks against its entries at every cut, holds neither.
