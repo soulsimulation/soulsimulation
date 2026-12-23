@@ -4959,8 +4959,8 @@ fn removes_are_cuts_by_rows_with_the_same_bytes_as_whole_cuts() {
 /// #8092: the writer's player goes on into the next generation instead of being read from the baseline just made: every
 /// file of every generation, its first part above all, is byte for byte what it was when each one was started from its
 /// baseline; and with a restart after any record, whose writer does start from the baseline. The records make, change,
-/// link, time, name and remove nodes, and take one from place to place, on its way over a change of generation; a
-/// generation has one, two or three parts, so each kind of record is the first after a change.
+/// link, time, name and remove nodes, and take one from place to place, its leave and arrival in one record as the
+/// engine writes them; a generation has one, two or three parts, so each kind of record is the first after a change.
 #[test]
 fn a_generation_the_writer_goes_on_into_is_byte_for_byte_the_one_it_would_start() {
     let h = header();
@@ -5022,10 +5022,6 @@ fn goes_on_run(
             }]),
         )
     };
-    let mut away = i3948_move(h, 5, thing, table, flight);
-    let lands = vec![away.pop().unwrap()];
-    let mut back = i3948_move(h, 11, thing, shelf, flight2);
-    let lands_back = vec![back.pop().unwrap()];
     let log = [
         vec![
             w3e_create(h, 0, body, h.zone, everyone),
@@ -5034,8 +5030,7 @@ fn goes_on_run(
             w3e_create(h, 3, thing, shelf, everyone),
         ],
         vec![i3948_set(4, thing, 7)],
-        away,
-        lands,
+        i3948_move(h, 5, thing, table, flight),
         vec![change(7, body, set(body, 5, said.to_value()))],
         vec![
             w3e_create(h, 8, child, table, everyone),
@@ -5061,8 +5056,7 @@ fn goes_on_run(
                 name: Name::new("souls:light").unwrap(),
             }]),
         )],
-        back,
-        lands_back,
+        i3948_move(h, 11, thing, shelf, flight2),
         vec![change(13, table, Change::Remove { node: table })],
         vec![w3e_create(h, 14, late, h.zone, everyone)],
         vec![i3948_set(15, late, 9), i3948_set(16, thing, 8)],
