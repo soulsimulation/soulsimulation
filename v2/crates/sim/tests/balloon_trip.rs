@@ -31,15 +31,17 @@ fn a_balloon_says_when_it_is_back_and_its_trip_ends_at_home() {
     // Away: refused, saying when it is next home and in how many seconds.
     let at = BOARDING + 30_000_000;
     let r = slots.boardable(thing, at).unwrap_err();
-    assert_eq!(r.name, "boarding-frame-away");
+    assert_eq!(r.refusal.name, "boarding-frame-away");
     let back = lap;
     let wait_s = (back - at + 999_999) / 1_000_000;
-    assert!(
-        r.detail
-            .ends_with(&format!("back at its stop at {back} us, in {wait_s} s")),
-        "{}",
-        r.detail
+    // #9480: and the wait until then as its next step, in its words and as the fact.
+    let said = format!(
+        "back at its stop at {back} us, in {wait_s} s; next: wait {wait_s} s, then ask again"
     );
+    assert!(r.refusal.detail.ends_with(&said), "{r}");
+    let s = u64::try_from(wait_s).unwrap();
+    let wait = replica::intents::NextStep::Wait { s };
+    assert_eq!(r.next.as_deref(), Some(&wait), "{r}");
     assert!(slots.boardable(thing, back).is_ok(), "home again then");
 
     // What its `ride` form set goes back to its default when it is home again: `under_way` (field 28) to false.

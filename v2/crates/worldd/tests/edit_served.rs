@@ -13891,6 +13891,21 @@ fn i9552_the_last_member_gone_is_somebody_when_its_body_may_not_be_seen() {
         assert_eq!(got.kind, 1, "offered: {got:?}");
         let c = created_by(&w, &got.entries, "mars:carry_activity@");
         assert_eq!(tree_members(&w, c), Some(1), "SETUP: one member alone");
+        if !kept {
+            // Where an activity was names no body: one is never made at a body, whose kind takes things in its hands
+            // and nothing else.
+            let got = hands[1].act(
+                "activity:offer",
+                bodies[0],
+                BTreeMap::from([
+                    (1, pinned_activity(&w, "souls:conversation")),
+                    (2, Value::Text(Name::new("souls:opener").unwrap())),
+                    (3, Value::Array(vec![bodies[0].to_value()])),
+                ]),
+            );
+            let no = (got.kind, got.reason.as_str());
+            assert_eq!(no, (2, "child-not-admitted"), "offered at a body: {got:?}");
+        }
         let mut gw = connect_socket(&socket);
         for (rows, whole) in [
             (&[(0, true), (1, true)][..], true),

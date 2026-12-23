@@ -308,7 +308,7 @@ async fn a_search_of_a_place_closed_to_the_searcher_finds_what_is_in_it() {
         ],
     )
     .await;
-    for (on, thing) in [("stump", "in_stump"), ("niche", "in_niche")] {
+    for (on, thing, x) in [("stump", "in_stump", -30), ("niche", "in_niche", -34)] {
         let named = [("thing", thing)];
         r.refused("eden:search", on, &named, "thing-missing", "");
         r.done(0, "eden:search", on, &[]);
@@ -320,6 +320,9 @@ async fn a_search_of_a_place_closed_to_the_searcher_finds_what_is_in_it() {
         r.holds(1, thing);
         r.walk(1, -28, 32);
         r.done(1, "hands:set-down", thing, &[]);
+        // What is in one is told to nobody from afar, so neither is that nothing is.
+        r.refused("eden:search", on, &[], "out-of-reach", "walk to it");
+        r.walk(0, x, 28);
         r.refused("eden:search", on, &[], "thing.none-selected", "");
     }
 }
