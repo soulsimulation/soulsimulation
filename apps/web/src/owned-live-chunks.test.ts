@@ -1,6 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {hydrateTakeEntitiesV1,TakeEntitiesEncoderV1,type TakeEntitiesStateV1} from '@souls/protocol';
 import {ownLiveChunk,detachedData} from './owned-live-chunks.ts';
+import {chunkOf} from './v2-engine/takes.ts';
 
 const entity=(i:number)=>({id:'e'+i,kind:i%3?'tree':'person',pose:{p:[i,0,i/2],yaw:.25},tags:['a'],state:{hp:3,inv:[{k:'apple',n:i}]}});
 const table=(n:number)=>Object.fromEntries(Array.from({length:n},(_,i)=>['e'+i,entity(i)]));
@@ -100,4 +101,10 @@ test('a frozen part is refused for what an open one is (#9689)',()=>{
  // counted in full each time, though only looked through once
  const big=shut(Array.from({length:1000},(_,i)=>({i}))),with_=(n:number)=>chunk(1,{e0:{...entity(0),looks:Array.from({length:n},()=>big)}});
  assert.ok(ownLiveChunk(with_(900)));assert.equal(ownLiveChunk(with_(1001)),null,'too much data');
+});
+
+test('a chunk as the page makes it is open down to its state: a frozen one would be taken whole, and its shared table made again for each chunk (#9689)',()=>{
+ const raw:any=chunkOf([],20,{rulesVersion:'r',datetime:'2026-01-01T00:00:00Z'},20,[],[]);
+ for(const part of [raw,raw.take,raw.take.finalState])assert.ok(part&&!Object.isFrozen(part));
+ assert.ok(ownLiveChunk(raw));
 });
