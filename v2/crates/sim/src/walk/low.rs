@@ -85,6 +85,12 @@ impl<'a> Tall<'a> {
             at.extend([[x, z], [u, z], [u, v], [x, v]]);
         }
         at.extend(corners);
+        // Never a point under it.
+        let mut k = 0;
+        at.retain(|&p| {
+            k += 1;
+            k <= 2 || self.surface.room_over(&self.body, p, p)
+        });
         // Each point is taken in the order of its way so far and the straight rest.
         let n = at.len();
         let (mut least, mut from, mut done) = (vec![i64::MAX; n], vec![0; n], vec![false; n]);
@@ -109,7 +115,10 @@ impl<'a> Tall<'a> {
                     continue;
                 }
                 let c = least[u] + length(at[u], at[w]);
-                if c < least[w] && walks(self.surface, &self.body, at[u], at[w]) {
+                if c < least[w]
+                    && self.surface.room_over(&self.body, at[u], at[w])
+                    && walks(self.surface, &self.body, at[u], at[w])
+                {
                     (least[w], from[w]) = (c, u);
                 }
             }

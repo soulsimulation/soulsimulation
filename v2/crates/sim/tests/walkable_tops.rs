@@ -1497,18 +1497,15 @@ fn headroom_over_the_look_ahead_leaves_the_way_round_open() {
     }
 }
 
-/// #8061: the only way through a wall is 1.88 m high. A body of 1.75 m walks through it; one of 1.9 m is refused by
+/// #8061: the only way in to a place is 1.88 m high. A body of 1.75 m walks through it; one of 1.9 m is refused by
 /// name before it sets out (#9691).
 #[test]
 fn headroom_on_the_only_way_ends_the_walk_by_name() {
+    // Four walls about the goal, 6 m apart, with one way in.
+    let walls = "[-3000,-1850,100,1150,0,0,2400],[-3000,1850,100,1150,0,0,2400],
+        [3000,0,100,3000,0,0,2400],[0,-3000,3100,100,0,0,2400],[0,3000,3100,100,0,0,2400]";
     let things = [
-        boxes(
-            "wall",
-            [0, 0],
-            [100, 7000],
-            2400,
-            "[0,-2000,100,5000,0,0,2400],[0,5700,100,1300,0,0,2400]",
-        ),
+        boxes("walls", [3000, 3700], [3100, 3100], 2400, walls),
         boxes(
             "low",
             [0, 3700],
@@ -1517,7 +1514,7 @@ fn headroom_on_the_only_way_ends_the_walk_by_name() {
             "[0,0,600,700,0,1880,1980]",
         ),
     ];
-    let (from, to) = ([-3000, 0], [3000, 0]);
+    let (from, to) = ([-3000, 0], [3000, 3700]);
     assert!(went(&things, 1750, from, to).arrived, "the way is there");
     let w = went(&things, 1900, from, to);
     assert!(!w.arrived);

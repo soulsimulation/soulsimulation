@@ -90,7 +90,7 @@ use replica::pose::Vec3;
 use replica::tree::Tree;
 use replica::world_model::{plain, show};
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 /// What a body has, and what a link needs: one bit each.
@@ -221,6 +221,29 @@ impl Room for Fits {
     }
     fn past(&self, _: &[[i64; 2]], _: &[[i64; 2]]) -> Option<Vec<[i64; 2]>> {
         None
+    }
+}
+
+/// The legs a search leaves out: a piece, and the two portals the leg joins (`NONE` the start, one past the last portal
+/// the goal).
+trait Skip {
+    fn skips(&self, q: u32, p: u32, r: u32) -> bool;
+}
+
+/// None: the search as it is for a body the ground is cut for.
+impl Skip for () {
+    #[inline(always)]
+    fn skips(&self, _: u32, _: u32, _: u32) -> bool {
+        false
+    }
+}
+
+/// Those that do not lead a body too high for the ground's own cut.
+type Shut = HashSet<(u32, u32, u32)>;
+
+impl Skip for Shut {
+    fn skips(&self, q: u32, p: u32, r: u32) -> bool {
+        self.contains(&(q, p.min(r), p.max(r)))
     }
 }
 
@@ -2761,10 +2784,10 @@ impl Map {
     /// to the goal on the goal's piece, is the line inside that piece, as between two portals (#6717): a straight
     /// leg cuts through what stands on the piece, so the way to a portal behind a building beside the walker looked
     /// as short as the way through the portal at its side, and walkers walked to one edge and back round to another.
-    /// `cross` says whether it may cross links: without, it goes over the patches of one node alone. `room` is asked
-    /// whether each leg leads its body ([`Map::leads`]).
+    /// `cross` says whether it may cross links: without, it goes over the patches of one node alone. The legs `skip`
+    /// names are left out.
     #[allow(clippy::too_many_arguments)]
-    fn search<R: Room>(
+    fn search<S: Skip>(
         &self,
         sc: &mut Scratch,
         tree: &Tree,
@@ -2772,7 +2795,7 @@ impl Map {
         to: Spot,
         has: Mask,
         cross: bool,
-        room: &R,
+        skip: &S,
     ) -> (bool, u32, Vec<Failed>) {
         sc.stamp = sc.stamp.wrapping_add(1);
         let stamp = sc.stamp;
@@ -2818,10 +2841,7 @@ impl Map {
         let h_of = |m: &Map, p: u32| (len3(m.portals[p as usize].world, goal_w)) as u32;
         for k in 0..self.pieces[from.piece as usize].portals.len() {
             let p = self.pieces[from.piece as usize].portals[k];
-            if self.shore_shut(p, has) {
-                continue;
-            }
-            if !self.leads(room, sc, from.piece, Err(start_xz), Ok(p)) {
+            if self.shore_shut(p, has) || skip.skips(from.piece, NONE, p) {
                 continue;
             }
             let mid = self.portals[p as usize].mid();
@@ -2861,7 +2881,7 @@ impl Map {
                 // direct route, which [`Map::route`] weighs against this search.
                 if q == to.piece
                     && !(same && sc.seen[u as usize].3 == q)
-                    && self.leads(room, sc, q, Ok(u), Err(goal_xz))
+                    && !skip.skips(q, u, goal)
                 {
                     let mid = self.portals[u as usize].mid();
                     let d = self.run(sc, q, mid, goal_xz);
@@ -2869,20 +2889,10 @@ impl Map {
                 }
                 for k in 0..self.pieces[q as usize].portals.len() {
                     let r = self.pieces[q as usize].portals[k];
-                    if r == u || self.shore_shut(r, has) {
+                    if r == u || self.shore_shut(r, has) || skip.skips(q, u, r) {
                         continue;
                     }
                     let d = self.between(sc, q, u, r);
-                    if R::ASKS {
-                        // Only a leg on a shorter way to its portal is asked about.
-                        let (s, far) = (sc.seen[r as usize], g.saturating_add(d));
-                        if sc.closed[r as usize] == stamp
-                            || (s.0 == stamp && s.1 < far)
-                            || !self.leads(room, sc, q, Ok(u), Ok(r))
-                        {
-                            continue;
-                        }
-                    }
                     let h = h_of(self, r);
                     relax(
                         &mut sc.seen,
@@ -2930,6 +2940,51 @@ impl Map {
         (found, searched, failed)
     }
 
+    /// [`Map::search`] for the body `room` speaks for, each leg of the way one that leads it. The legs are asked about
+    /// only once a way takes them: the search is made again without those that do not lead it, until all of a way's
+    /// do or there is none.
+    #[allow(clippy::too_many_arguments)]
+    fn search_under<R: Room>(
+        &self,
+        sc: &mut Scratch,
+        tree: &Tree,
+        from: Spot,
+        to: Spot,
+        has: Mask,
+        cross: bool,
+        room: &R,
+    ) -> (bool, u32, Vec<Failed>) {
+        let goal = self.portals.len() as u32;
+        let (mut shut, mut open, mut all) = (Shut::new(), Shut::new(), 0u32);
+        loop {
+            let (found, searched, failed) = self.search(sc, tree, from, to, has, cross, &shut);
+            all = all.saturating_add(searched);
+            if !found {
+                return (found, all, failed);
+            }
+            let (mut last, before) = (NONE, shut.len());
+            for (at, via) in self.chain(sc) {
+                let leg = (via, last.min(at), last.max(at));
+                if via & LINK == 0 && !open.contains(&leg) {
+                    let end = |p: u32| match p {
+                        NONE => Err([from.at[0], from.at[2]]),
+                        p if p == goal => Err([to.at[0], to.at[2]]),
+                        p => Ok(p),
+                    };
+                    if self.leads(room, sc, via, end(last), end(at)) {
+                        open.insert(leg);
+                    } else {
+                        shut.insert(leg);
+                    }
+                }
+                last = at;
+            }
+            if shut.len() == before {
+                return (found, all, failed);
+            }
+        }
+    }
+
     /// Whether the body `room` speaks for gets over piece `q` from `a` to `b`, each a portal or a point (mm).
     fn leads<R: Room>(
         &self,
@@ -2942,7 +2997,7 @@ impl Map {
         if !R::ASKS || !self.low_over(room, q) {
             return true;
         }
-        let at = |e: Result<u32, [i64; 2]>| e.map_or_else(Some, |p| self.clear_of(room, p));
+        let at = |e: Result<u32, [i64; 2]>| e.map_or_else(Some, |p| self.clear_mid(room, p));
         let (Some(a), Some(b)) = (at(a), at(b)) else {
             return false;
         };
@@ -2972,15 +3027,22 @@ impl Map {
         pc.water.is_none() && room.over(&pc.at)
     }
 
-    /// Where the body `room` speaks for meets portal `p`: its middle, or the first place beside that, to either side in
-    /// turn, that nothing hangs too low over.
-    fn clear_of<R: Room>(&self, room: &R, p: u32) -> Option<[i64; 2]> {
+    /// Where the body `room` speaks for meets portal `p` going to `at` on it: there, or the nearest to it of the places
+    /// a sixteenth of the portal apart that nothing hangs too low over.
+    fn clear_of<R: Room>(&self, room: &R, p: u32, at: [i64; 2]) -> Option<[i64; 2]> {
+        if room.stands(at) {
+            return Some(at);
+        }
         let Portal { a, b, .. } = &self.portals[p as usize];
-        // In sixteenths of its length.
-        [8, 6, 10, 4, 12, 2, 14, 1, 15]
+        (1..16)
             .map(|k| [0, 1].map(|i| a[i] + (b[i] - a[i]) * k / 16))
-            .into_iter()
-            .find(|&at| room.stands(at))
+            .filter(|&c| room.stands(c))
+            .min_by_key(|&c| len2(c, at))
+    }
+
+    /// [`Map::clear_of`] the portal's middle, where the search measures its legs from.
+    fn clear_mid<R: Room>(&self, room: &R, p: u32) -> Option<[i64; 2]> {
+        self.clear_of(room, p, self.portals[p as usize].mid())
     }
 
     /// The portals from the start to the goal of the last search, each with how it was reached.
@@ -3131,13 +3193,17 @@ impl Map {
             Some(d) if !shore => return Ok(d),
             d => d,
         };
-        let (found, searched, failed) = self.search(sc, tree, from, to, has, cross, room);
+        let (found, searched, failed) = if R::ASKS {
+            self.search_under(sc, tree, from, to, has, cross, room)
+        } else {
+            self.search(sc, tree, from, to, has, cross, &())
+        };
         if let Some(d) = direct
             && (!found || u64::from(sc.seen[self.portals.len()].1) >= d.length)
         {
             return Ok(d);
         }
-        if R::ASKS && !found && (shut || self.search(sc, tree, from, to, has, cross, &Fits).0) {
+        if R::ASKS && !found && (shut || self.search(sc, tree, from, to, has, cross, &()).0) {
             return Err(Refusal {
                 name: "no-route",
                 detail: "what hangs over the way is too low for this body".to_owned(),
@@ -3153,7 +3219,7 @@ impl Map {
             // The link that failed: the first this body cannot use on the route a body with every ability takes;
             // when there is none, of the links it came to, the one whose far end is nearest the goal, then the least
             // id (#5602: a link's number depends on how the map was built).
-            let (relaxed, ..) = self.search(sc, tree, from, to, ALL, true, &Fits);
+            let (relaxed, ..) = self.search(sc, tree, from, to, ALL, true, &());
             let first = if relaxed {
                 self.chain(sc).iter().find_map(|&(_, via)| {
                     (via != NONE && via & LINK != 0)
@@ -3205,7 +3271,15 @@ impl Map {
         }
         hops.dedup();
         let length = u64::from(sc.seen[goal as usize].1);
-        let aims = self.aims(sc, &chain, start_xz, goal_xz, length);
+        let mut aims = self.aims(sc, &chain, start_xz, goal_xz, length);
+        if R::ASKS {
+            // An aim with something too low over it goes to the nearest clear place on its portal.
+            for (&(p, _), (q, at)) in chain.iter().zip(&mut aims).take(2) {
+                if self.low_over(room, *q) && !room.stands(*at) {
+                    *at = self.clear_of(room, p, *at).unwrap_or(*at);
+                }
+            }
+        }
         let waypoints = aims.iter().map(|&(q, at)| self.world_at(q, at)).collect();
         let target = aims.first().map_or(goal_xz, |&(_, at)| at);
         let mut first_line = (self.line_full(sc, from.piece, start_xz, side, target)).line;
@@ -3213,7 +3287,7 @@ impl Map {
         if R::ASKS && self.low_over(room, from.piece) {
             let mut led = self.lead(room, sc, from.piece, first_line.clone());
             if led.is_none()
-                && let Some(clear) = self.clear_of(room, chain[0].0)
+                && let Some(clear) = self.clear_mid(room, chain[0].0)
             {
                 let line = (self.line_full(sc, from.piece, start_xz, side, clear)).line;
                 led = self.lead(room, sc, from.piece, line);
