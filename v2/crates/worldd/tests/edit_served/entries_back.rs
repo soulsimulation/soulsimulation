@@ -492,7 +492,10 @@ async fn i9512_a_thing_only_the_release_can_take_out_keeps_its_entry() {
         "{said}"
     );
     assert!(said.contains("things are in it: 1"), "{said}");
-    assert!(said.contains("entries: w: nothing put back: 1 kinds"), "{said}");
+    assert!(
+        said.contains("entries: w: nothing put back: 1 kinds"),
+        "{said}"
+    );
     assert_eq!(files(&w.dir, "entries"), release);
     assert!(!w.dir.join("entries.back").exists());
 
@@ -506,7 +509,9 @@ async fn i9512_a_thing_only_the_release_can_take_out_keeps_its_entry() {
         "{said}"
     );
     assert!(
-        said.contains("unserved: entries.slot-unopened: w: eden:mosaic_board: put back all the same: "),
+        said.contains(
+            "unserved: entries.slot-unopened: w: eden:mosaic_board: put back all the same: "
+        ),
         "{said}"
     );
     let _ = std::fs::remove_dir_all(&d);

@@ -161,7 +161,9 @@ fn takes_out(entry: &Json, slot: &str) -> bool {
                 && !is(e, "what", "this")
                 && into.is_some_and(|i| obj(entry, "slots").iter().all(|(s, _)| s != i))
         });
-        let mut from = list(f, "steps").into_iter().filter(|s| is(s, "step", "take"));
+        let mut from = list(f, "steps")
+            .into_iter()
+            .filter(|s| is(s, "step", "take"));
         let named = |s: Json| s.get("slot").and_then(Json::str).map(str::to_owned);
         out && from.all(|s| named(s).is_none_or(|s| s == slot))
     })
@@ -170,7 +172,12 @@ fn takes_out(entry: &Json, slot: &str) -> bool {
 /// What the world's things of `kind` use of the release's entry `now` that the earlier one has not: each a reason to
 /// keep `now` where the old build reads it, and something to say where it does not, since nobody could use a thing of
 /// the kind at all with an entry left out. Asked of a kind going back only, never of one a release changes.
-fn in_use<'a>(kind: &str, now: &Json, earlier: &Json, things: &'a dyn Fn() -> &'a R<Things>) -> Vec<String> {
+fn in_use<'a>(
+    kind: &str,
+    now: &Json,
+    earlier: &Json,
+    things: &'a dyn Fn() -> &'a R<Things>,
+) -> Vec<String> {
     let mut out = Vec::new();
     let mut ask = |name: &str, what: String, count: &dyn Fn(&Things) -> usize| {
         let held = match things() {
@@ -589,7 +596,10 @@ mod tests {
             "effects": [{"change": "reparent", "what": {"arg": "thing"}, "into": "actor_hand"}]}"#;
         assert!(takes_out(&of(hand), "inside"));
         assert!(!takes_out(&of(hand), "top"), "from the other slot");
-        assert!(takes_out(&of(&hand.replace(r#", "slot": "inside""#, "")), "top"));
+        assert!(takes_out(
+            &of(&hand.replace(r#", "slot": "inside""#, "")),
+            "top"
+        ));
         let put = hand.replace("actor_hand", "inside").replace("take", "put");
         assert!(!takes_out(&of(&put), "inside"), "into it");
         let itself = hand.replace(r#"{"arg": "thing"}"#, r#""this""#);
@@ -603,17 +613,35 @@ mod tests {
     fn i9512_what_the_world_uses_of_the_release_keeps_its_entry() {
         let of = |text: &str| json::parse(text).unwrap();
         let earlier = of(r#"{"slots": {"inside": {}}}"#);
-        let now = of(r#"{"slots": {"inside": {}}, "links": {"user": {"n": 1}}, "forms": {"out": {
+        let now = of(
+            r#"{"slots": {"inside": {}}, "links": {"user": {"n": 1}}, "forms": {"out": {
             "steps": [{"step": "take", "slot": "inside"}],
-            "effects": [{"change": "reparent", "what": {"arg": "thing"}, "into": "actor_hand"}]}}}"#);
-        let why = |things: R<Things>, now: &Json, then: &Json| in_use("test:box", now, then, &|| &things);
-        assert!(why(Ok(Things::default()), &now, &earlier).is_empty(), "unused");
+            "effects": [{"change": "reparent", "what": {"arg": "thing"}, "into": "actor_hand"}]}}}"#,
+        );
+        let why =
+            |things: R<Things>, now: &Json, then: &Json| in_use("test:box", now, then, &|| &things);
+        assert!(
+            why(Ok(Things::default()), &now, &earlier).is_empty(),
+            "unused"
+        );
         let unread = why(Err("no log".into()), &now, &earlier);
         assert_eq!(unread.len(), 2, "{unread:?}");
-        assert!(unread[0].starts_with("entries.link-removed: test:box: link user is gone"), "{unread:?}");
-        assert!(unread[1].starts_with("entries.slot-unopened: test:box: "), "{unread:?}");
+        assert!(
+            unread[0].starts_with("entries.link-removed: test:box: link user is gone"),
+            "{unread:?}"
+        );
+        assert!(
+            unread[1].starts_with("entries.slot-unopened: test:box: "),
+            "{unread:?}"
+        );
         assert!(unread[1].contains("not read: no log"), "{unread:?}");
-        assert!(why(Err("no log".into()), &now, &now).is_empty(), "nothing gone");
-        assert!(why(Err("no log".into()), &earlier, &now).is_empty(), "nothing gone the other way");
+        assert!(
+            why(Err("no log".into()), &now, &now).is_empty(),
+            "nothing gone"
+        );
+        assert!(
+            why(Err("no log".into()), &earlier, &now).is_empty(),
+            "nothing gone the other way"
+        );
     }
 }

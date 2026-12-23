@@ -76,7 +76,12 @@ impl Things {
             self.add(n.kind.as_str(), &n.fields);
             if let (Some(on), Some(slot)) = (n.parent.and_then(|p| nodes.get(&p)), n.slot) {
                 for name in names(on) {
-                    *self.filled.entry(name).or_default().entry(slot).or_default() += 1;
+                    *self
+                        .filled
+                        .entry(name)
+                        .or_default()
+                        .entry(slot)
+                        .or_default() += 1;
                 }
             }
         }
