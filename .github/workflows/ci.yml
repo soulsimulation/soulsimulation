@@ -20,8 +20,9 @@ jobs:
           persist-credentials: false
       - name: Where the test on the test's clock waits
         run: |
-          set -euo pipefail
+          set -uo pipefail
           sudo sysctl -q kernel.yama.ptrace_scope=0
+          (sudo apt-get update -qq && sudo apt-get install -y -qq gdb) >/dev/null 2>&1; command -v gdb
           cargo test -p worldd --locked --no-run --test stage_restart 2>&1 | tail -3 | tee build.log
           b=$(pwd)/$(sed -n 's#.*tests/stage_restart.rs (\(.*\))#\1#p' build.log)
           cd crates/worldd
@@ -32,7 +33,7 @@ jobs:
             echo "=== after $t s"; tail -5 out.log | cut -c1-300
             for p in $(pgrep -x worldd | tail -1) $(pgrep -f stage_restart- | tail -1); do
               echo "--- $p $(ps -o comm=,time= -p $p)"
-              sudo gdb -p "$p" -batch -ex 'set pagination off' -ex 'thread apply all bt 14' 2>/dev/null | grep -E '^Thread|^#' | cut -c1-190
+              sudo gdb -p "$p" -batch -ex 'set pagination off' -ex 'thread apply all bt 14' 2>/dev/null | grep -E '^Thread|^#' | cut -c1-190 || true
             done
           done
           wait || true
