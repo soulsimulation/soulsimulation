@@ -1,0 +1,45 @@
+# TRIAL, never merged: a load that goes to another place is landed through the walkers' maps (#9665). This branch only.
+name: trial-mapped
+on:
+  push:
+    branches: ['trial/9665-mapped']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      BRAIN_MODE: fake
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-o1-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-o1-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component clippy --no-self-update
+      - name: With the line, and without it
+        working-directory: v2
+        run: |
+          f=crates/worldd/src/engine/lowering.rs; cp $f /tmp/mine.rs; bad=0
+          cargo test -p worldd --locked --lib engine:: 2>&1 | tail -40 || bad=1
+          [ "$(grep -c '^        self.landings_unmapped.remove(&a);' $f)" = 1 ]
+          sed -i '/^        self.landings_unmapped.remove(&a);/d' $f
+          if cargo test -p worldd --locked --lib i9665_a_load_that_goes_elsewhere >/tmp/without.txt 2>&1; then echo "WITHOUT passes"; bad=1; fi
+          grep -a 'panicked\|^error\|test result\|assertion' -A1 /tmp/without.txt || true
+          cp /tmp/mine.rs $f
+          cargo clippy -p worldd --locked --lib --tests -- -D warnings 2>&1 | tail -5 || bad=1
+          exit $bad
