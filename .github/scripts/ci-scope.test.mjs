@@ -483,6 +483,7 @@ const NAMED_BY = {
   'v2/crates/worldd/tests/': [[/^v2\/tools\/ci\.sh$/, WORLDD], [/^v2\/crates\/worldd\/src\/(?:.*\/)?tests\.rs$/, ['worldd']], [/^v2\/tools\/bench\/crowd-gate\/run\.sh$/, []]],
   'v2/tools/ops/': [[/^v2\/Cargo\.toml$/, ['rust', 'sim']], [/^v2\/tools\/ci\.sh$/, ['rust', 'client']], [/^v2\/tools\/origin\//, ['rust']], [/^v2\/crates\/supervisor\/tests\/unit\.rs$/, ['rust']],
     [/^v2\/tools\/templates\/publish\.test\.mjs$/, ['client']], [/^v2\/client\/served\/served\.test\.mjs$/, ['client']],
+    [/^v2\/crates\/worldd\/tests\/first_walk\.rs$/, []],   // names it only as why its `drill_` cases are ignored: no leg runs those, the nightly restore-drill.yml does
     [/^v2\/(?:crates\/supervisor\/runs\/|tools\/bench\/stage2a\/|tools\/dev\/run\.sh$)/, []]],
 };
 test('#9723: each place in the code that names a file of a known folder is run by one of the folder\'s legs', () => {
