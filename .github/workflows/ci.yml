@@ -10,16 +10,27 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: town, tests: 'walk::town', env: 'RANDOM_EDITS=40' }
-          - { name: seed1, tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=1' }
-          - { name: seed2, tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=2' }
-          - { name: seed3, tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=3' }
-          - { name: seed4, tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=4' }
-          - { name: seed5, tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=5' }
-          - { name: seed6, tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=6' }
-          - { name: seed7, tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=7' }
-          - { name: seed8, tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=8' }
-          - { name: spoiled-must-fail, tests: 'walk::town', env: 'SPOIL=1' }
+          - { name: town, tests: 'walk::town', env: 'RANDOM_EDITS=40', engine: mine }
+          - { name: seed1, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=1', engine: mine }
+          - { name: seed3, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=3', engine: mine }
+          - { name: seed5, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=5', engine: mine }
+          - { name: seed7, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=7', engine: mine }
+          - { name: seed9, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=9', engine: mine }
+          - { name: seed11, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=11', engine: mine }
+          - { name: seed13, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=13', engine: mine }
+          - { name: seed15, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=15', engine: mine }
+          - { name: seed2, tests: 'random_edits_of_platforms', env: 'RANDOM_EDITS=300 RANDOM_SEED=2', engine: mine }
+          - { name: seed4, tests: 'random_edits_of_platforms', env: 'RANDOM_EDITS=300 RANDOM_SEED=4', engine: mine }
+          - { name: main-seed1, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=1', engine: main }
+          - { name: main-seed3, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=3', engine: main }
+          - { name: main-seed5, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=5', engine: main }
+          - { name: main-seed7, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=7', engine: main }
+          - { name: wrong-flights-1, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=1', engine: flights }
+          - { name: wrong-flights-3, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=3', engine: flights }
+          - { name: wrong-dropped-1, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=1', engine: dropped }
+          - { name: wrong-dropped-3, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=3', engine: dropped }
+          - { name: wrong-theirs-1, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=1', engine: theirs }
+          - { name: wrong-theirs-3, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=3', engine: theirs }
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -34,6 +45,25 @@ jobs:
         shell: bash
         run: |
           cd v2
+          T=crates/sim/src/walk/town.rs
+          case "${{ matrix.engine }}" in
+            main)
+              # Main's engine under the same test: its engine files as they were, and nothing kept to compare.
+              git checkout -q 4489457250 -- crates/sim/src/ground $T
+              python3 - <<'PY'
+          s=open('crates/sim/src/walk/plain_tests.txt').read()
+          a='    if a.steps != b.steps {';i=s.index(a);j=s.index('    }',i)+6;s=s[:i]+s[j:]
+          s=s.replace('class_of(&mut t, s).basis.steps.contains_key(&long)','false')
+          i=s.index('    // #8366: what the basis keeps');j=s.index('    let (mut hill',i);s=s[:i]+s[j:]
+          open('crates/sim/src/walk/town_local_tests.rs','w').write(s)
+          PY
+              ;;
+            flights) perl -0pi -e 's/        \.loose\n        \.iter\(\)\n        \.map\(\|s\| \{\n            let at/        .loose\n        .iter()\n        .filter(|s| s.stair.is_none())\n        .map(|s| {\n            let at/' $T ;;
+            dropped) perl -pi -e 's/if b\.links\.iter\(\)\.any\(dropped\) \{/if false \&\& b.links.iter().any(dropped) {/' $T ;;
+            theirs) perl -pi -e 's/for s in basis\.steps\.get\(o\)\.into_iter\(\)\.flatten\(\)\.copied\(\)\.map\(wider\) \{/for s in Vec::<[i64; 4]>::new().into_iter().map(wider) {/' $T ;;
+          esac
+          git diff HEAD --stat
+          [ "${{ matrix.engine }}" = mine ] || ! git diff HEAD --quiet
           export ${{ matrix.env }}
           cargo test --release -p sim --lib --no-fail-fast -- ${{ matrix.tests }} --nocapture --test-threads=1 2>&1 > ../out.txt; code=$?
           grep -aE 'cut alone|test result|panicked|^error|WHOLE differs' ../out.txt | cut -c1-500 | head -60
