@@ -4,7 +4,7 @@
 //
 //   node tools/bench/memory-flat/run.mjs --out <folder> [--minutes 120] [--warm 20] [--restart 60] [--souls 20]
 //        [--clients 2] [--hosted 2] [--readers 5] [--page yes|no] [--template worlds/templates/eden-2026.json]
-//        [--soul <a soul checkout>] [--bin <folder>] [--slope-mb-h 5[,world=5]] [--end-pct 10] [--snapshots yes]
+//        [--soul <a soul checkout>] [--bin <folder>] [--slope-mb-h 5[,world=5]] [--end-pct 10] [--snapshots yes|<minute>,<minute>...]
 //        [--leak <MB a minute>]    a stand-in process that leaks so much beside the rest: the run must then fail, naming it
 //
 // What runs, as on soul.game: old-page.mjs's world (worldd, gatewayd, directoryd, the origin, the front door, the
@@ -38,7 +38,7 @@ const num = (k, d) => Number(opt(k, d)), yes = (k, d) => opt(k, d) === 'yes';
 if (!opt('out')) { console.error('run.mjs: --out <folder>'); process.exit(2); }
 const out = resolve(opt('out')), minutes = num('minutes', 120), warm = num('warm', 20), restartAt = num('restart', 60);
 const souls = num('souls', 20), clients = num('clients', 2), hosted = num('hosted', 2), readers = num('readers', 5);
-const page = yes('page', 'yes'), snapshots = yes('snapshots', 'no'), template = opt('template', 'worlds/templates/eden-2026.json');
+const page = yes('page', 'yes'), snapshotsAt = opt('snapshots', 'no') === 'no' ? [] : opt('snapshots') === 'yes' ? [warm / 2, minutes] : opt('snapshots').split(',').map(Number), template = opt('template', 'worlds/templates/eden-2026.json');
 const soulRepo = opt('soul') ? resolve(opt('soul')) : null, bin = resolve(opt('bin', process.env.V2_BIN ?? join(REPO_ROOT, 'v2/target/release')));
 const bar = barOf(opt('slope-mb-h', 5)), leak = num('leak', 0);
 const pkg = process.env.SOULS_REPLICA_PKG ?? join(REPO_ROOT, 'v2/target/wasm-load/pkg');
@@ -293,16 +293,17 @@ try {
     }
     say(`heap snapshots: ${why}`);
   };
-  let restarted = restartAt <= 0, early = !snapshots;
+  let restarted = restartAt <= 0, taken = 0;
   while (minute() < minutes) {
     sample();
-    if (!early && minute() >= warm / 2) { early = true; snapshot('early'); }
+    if (minute() >= snapshotsAt[taken]) snapshot(`minute-${snapshotsAt[taken++]}`);
     if (!restarted && minute() >= restartAt) { restarted = true; say('world restart'); process.kill(world.pid, 'SIGUSR1'); }
     await sleep(15_000);
   }
   sample();
   if (page) await tab.screenshot({ path: join(out, 'page-end.png') }).catch(() => {});
-  if (snapshots) { snapshot('end'); await sleep(60_000); }
+  if (taken < snapshotsAt.length) snapshot(`minute-${snapshotsAt.at(-1)}`);
+  if (snapshotsAt.length) await sleep(60_000);
   say(`counts ${JSON.stringify(counts)}`); say(`last errors ${JSON.stringify(lastError)}`);
   if (existsSync(join(world.dir, 'logs/worldd.log'))) say(`world log: ${readFileSync(join(world.dir, 'logs/worldd.log'), 'utf8').split('\n').filter((l) => /panic|stopped for a restart/.test(l)).slice(-5).join(' | ')}`);
   writeFileSync(join(out, 'expected.json'), JSON.stringify([...expected]));
