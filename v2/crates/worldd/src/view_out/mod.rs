@@ -466,7 +466,8 @@ fn unnames_new() -> bool {
 
 /// Whether a generation of the public stream that begins now leaves out the fields a kind keeps to some (`keeps`, its
 /// seed's field 18). Off for this release, for [`UNNAMES_NEW`]'s reason: the release before it works out a public
-/// state with those fields, and refuses a generation begun without them after a switch back. A build reads the rule
+/// state with those fields, and refuses a generation begun without them after a switch back. The same holds for what
+/// is in a closed container of a kind a creator defined in the world, which goes by this constant too. A build reads the rule
 /// (field 18 = 1) and keeps a generation begun with it by that rule until its next. Turn it on in the release after.
 /// `SOULS_STREAM_KEEPS=1` turns it on for one served world.
 const KEEPS_NEW: bool = false;
@@ -1398,6 +1399,18 @@ use crate::closed::{Closed, Inside};
 /// field of a node in the open (#9226: an activity's member, a crew's load). Without, the projection as before.
 ///
 /// With `keeps`, each node is without the fields its kind keeps to some ([`Inside::unkept`]): the public is nobody.
+/// The closed kinds and the rule that follows the log for a generation of the public stream at `tree`: with the
+/// kinds a creator defined in the world when the generation `keeps` ([`KEEPS_NEW`]), else `built` alone.
+fn learnt(built: &Closed, keeps: bool, tree: &replica::tree::Tree) -> (Closed, Inside) {
+    let mut closed = built.clone();
+    if keeps {
+        closed.learn_tree(tree);
+    }
+    let mut inside = Inside::new(&closed).kinds_as_built(!keeps);
+    inside.seed(tree);
+    (closed, inside)
+}
+
 fn shown(
     header: &Header,
     closed: Option<(&Closed, bool)>,
@@ -1643,6 +1656,8 @@ pub struct PublicWriter<S> {
     broken: bool,
     /// The world's closed kinds (#3948) and the containers and things it follows them by, for the entries.
     closed_kinds: Closed,
+    /// The closed kinds the world began with, none a creator defined in it since ([`learnt`]).
+    closed_built: Closed,
     inside: Inside,
     /// Whether this generation keeps what closed containers hold out (#3948): its recovery seed's field 17. A stream
     /// begun before keeps it all until its next generation ([`PublicWriter::rollover`]).
@@ -2819,8 +2834,8 @@ impl<S: ObjectStore> PublicWriter<S> {
         if initial.header().stored() != header.stored() {
             return Err(fault("header-mismatch", "stream initial header"));
         }
-        let mut inside = Inside::new(&closed);
-        inside.seed(initial.tree());
+        let built = closed.clone();
+        let (closed, inside) = learnt(&built, keeps_new(), initial.tree());
         let baseline = replica::stream::public::baseline_from_projection(
             header,
             shown(
@@ -2902,6 +2917,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             files: None,
             broken: false,
             closed_kinds: closed,
+            closed_built: built,
             inside,
             hides: true,
             unnames: unnames_new(),
@@ -3033,6 +3049,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                 w.hides = false;
                 w.unnames = false;
                 w.keeps = false;
+                (w.closed_kinds, w.inside) = learnt(&w.closed_built, false, w.canonical.tree());
                 let target = reader.replica().version();
                 let expected = project(header, &reader.replica().tree().to_state())?;
                 if w.canonical.version() > target {
@@ -3442,6 +3459,9 @@ impl<S: ObjectStore> PublicWriter<S> {
     ) -> (std::collections::BTreeSet<u64>, BTreeMap<u64, Effect>) {
         let (mut out, mut told) = (std::collections::BTreeSet::new(), BTreeMap::new());
         for e in &part.effects {
+            if self.keeps {
+                self.closed_kinds.learn_entry(e);
+            }
             let kept = self.inside.apply(e);
             let sequence = e.envelope.sequence;
             if self.hides && kept {
@@ -3585,11 +3605,18 @@ impl<S: ObjectStore> PublicWriter<S> {
         // A new generation's baseline text holds every public name, as the first baseline's does (#3574). The state
         // is lent to the words and the baseline, copied once at most (#6012).
         let at = self.text.as_ref().map(|s| s.list_entries());
+        // A generation that begins to keep, or no longer does, reads the kinds a creator defined from here, or no more.
+        let relearnt =
+            (self.keeps != keeps).then(|| learnt(&self.closed_built, keeps, self.canonical.tree()));
         let (baseline, words) = if switch {
+            let (closed, inside) = match &relearnt {
+                Some((c, i)) => (c, i),
+                None => (&self.closed_kinds, &self.inside),
+            };
             let state = shown(
                 &self.header,
-                Some((&self.closed_kinds, unnames)),
-                keeps.then_some(&self.inside),
+                Some((closed, unnames)),
+                keeps.then_some(inside),
                 self.canonical.tree(),
             )?;
             let words = self.words_held(&state, &state)?;
@@ -3645,6 +3672,9 @@ impl<S: ObjectStore> PublicWriter<S> {
             self.live = live;
             (self.hides, self.unnames, self.keeps) = was;
             return Err(e);
+        }
+        if let Some((closed, inside)) = relearnt {
+            (self.closed_kinds, self.inside) = (closed, inside);
         }
         self.seed = seed_hash;
         self.closed.insert(0, (record, closed_at));
@@ -4186,8 +4216,8 @@ impl<S: ObjectStore> PublicWriter<S> {
             }
             Replica::restored(self.header.clone(), r.tree, r.root.version.sequence)
         };
-        self.inside = Inside::new(&self.closed_kinds);
-        self.inside.seed(self.canonical.tree());
+        (self.closed_kinds, self.inside) =
+            learnt(&self.closed_built, self.keeps, self.canonical.tree());
         self.cursor = record;
         self.chunk_start = record;
         if let Some(Value::Bytes(old_header)) = seed.get(&8)

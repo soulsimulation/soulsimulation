@@ -1,6 +1,6 @@
 //! Who is told a field whose kind keeps it to some (`audience` in its `state`): read on every way out of a served world.
 use super::closed_links::Client;
-use super::closed_public::{entries, entry_of, stream_past, watch};
+use super::closed_public::{entries, entry_of, has, stream_past, watch};
 use super::*;
 use replica::effects::{Body, Change, Effect};
 
@@ -32,6 +32,11 @@ fn writes(e: &Effect, node: Id, field: u64) -> Vec<Value> {
 /// What `actor`'s copy holds in `field` of `node`, synced afresh past the log's newest entry: none when its record of
 /// the node has no such field, or it has no record of it.
 fn held(w: &Seeded, socket: &Path, actor: Actor, node: Id, field: u64) -> Option<Value> {
+    record_of(w, socket, actor, node)?.get(&field).cloned()
+}
+
+/// The fields of `actor`'s record of `node`, synced afresh past the log's newest entry: none when it has no record.
+fn record_of(w: &Seeded, socket: &Path, actor: Actor, node: Id) -> Option<BTreeMap<u64, Value>> {
     let newest = logged(w)
         .iter()
         .flat_map(|p| &p.effects)
@@ -50,10 +55,10 @@ fn held(w: &Seeded, socket: &Path, actor: Actor, node: Id, field: u64) -> Option
             return None;
         };
         (replica::effects::read_id(m.get(&1)?).ok()? == node).then(|| match m.get(&6) {
-            Some(Value::Map(f)) => f.get(&field).cloned(),
-            _ => None,
+            Some(Value::Map(f)) => f.clone(),
+            _ => BTreeMap::new(),
         })
-    })?
+    })
 }
 
 /// A hand's cards are its player's: the player's copy and the creator's hold the count, another Soul's does not, and
@@ -242,6 +247,72 @@ async fn told_to_its_player_alone(name: &str, closed: bool) {
     let coins = |actor: Actor| held(&w, &socket, actor, purse, COINS);
     assert_eq!(coins(god), Some(Value::Uint(5)), "the creator's copy");
     assert_eq!(coins(soul(0)), None, "a Soul's copy of a creator's kind");
+    // A closed container of a kind the creator defines in the running world: what is put in it is the creator's alone.
+    let chest = r#"{"format":"souls-entry/1","kind":"garden:chest","owner":"thing","state":{},"slots":{"inside":{"admits":"thing","most":1,"at_mm":[0,100,0],"fits_mm":[280,280,280]}},"geometry":{"bounds_mm":[400,400,400]},"closed":{"audience":{"rule":"creator"},"fields":[]},"text":{"name":"chest"}}"#;
+    let chest_kind = replica::kinds::defined::read(chest.as_bytes(), &|_| false).unwrap();
+    let slot = *chest_kind.kind.slots.keys().next().expect("a place inside");
+    let mut define = at(
+        1,
+        Name::new(&replica::kinds::defined::kind().0).unwrap(),
+        w.root,
+        0,
+        0,
+    );
+    if let Op::Place {
+        at: spot, fields, ..
+    } = &mut define
+    {
+        spot.position = Vec3::ZERO;
+        spot.support = Support::None;
+        fields.insert(
+            replica::kinds::defined::ENTRY,
+            Value::Bytes(chest.as_bytes().to_vec()),
+        );
+    }
+    let mut define = Some(define);
+    let mut names = Vec::new();
+    for n in 8..11 {
+        let ops = match (n, names.first()) {
+            (8, _) => vec![define.take().expect("once")],
+            (9, _) => vec![at(
+                1,
+                Name::new(&chest_kind.full).unwrap(),
+                w.ground,
+                -33 * M,
+                26 * M,
+            )],
+            (_, Some(chest)) => {
+                let mut put = at(1, Name::new(&defined.full).unwrap(), *chest, 0, 0);
+                if let Op::Place { at: spot, .. } = &mut put {
+                    spot.slot = Some(slot);
+                    spot.position = Vec3::ZERO;
+                    spot.support = Support::Slot;
+                }
+                vec![put]
+            }
+            _ => panic!("the chest placed"),
+        };
+        let asked = Asked::Batch(ops, None);
+        let mut got = send(&mut ws, asked_intent(&w, god, n * 10, version, &asked))
+            .await
+            .0;
+        if got.reason == "edit.stale" {
+            let again = asked_intent(&w, god, n * 10 + 1, got.version, &asked);
+            got = send(&mut ws, again).await.0;
+        }
+        assert_eq!(got.kind, 1, "the creator's container, ask {n}: {got:?}");
+        version = got.version;
+        if n > 8 {
+            names.push(got.names[&1]);
+        }
+    }
+    let (chest, put_in) = (names[0], names[1]);
+    assert!(record_of(&w, &socket, god, put_in).is_some(), "the creator's copy holds it");
+    assert!(record_of(&w, &socket, soul(0), chest).is_some(), "a Soul's copy holds the container");
+    assert!(
+        record_of(&w, &socket, soul(0), put_in).is_none(),
+        "a Soul's copy holds nothing of what the creator's container holds"
+    );
     // The log keeps every value, written for everyone as before.
     let log = logged(&w);
     let all = || log.iter().flat_map(|p| &p.effects);
@@ -268,6 +339,7 @@ async fn told_to_its_player_alone(name: &str, closed: bool) {
             told.extend(writes(&e, hand, CARDS));
         }
         assert!(told.is_empty(), "a Soul standing by is sent {told:?}");
+        assert!(!has(b, put_in), "a Soul standing by is sent what the creator's container holds");
     }
     // The public stream, read by nobody: its entries carry neither, and it reaches past the last of them, so its
     // state, which it checks against its entries at every cut, holds neither.
@@ -283,6 +355,7 @@ async fn told_to_its_player_alone(name: &str, closed: bool) {
     for n in 0..=pointer.newest.unwrap() {
         let bytes = std::fs::read(parts.join(n.to_string())).unwrap();
         let p = replica::stream::StreamPart::read(&bytes).unwrap();
+        assert!(!has(&p.part, put_in), "the public stream carries what the creator's container holds");
         for e in replica::effects::Part::read(&p.part).unwrap().effects {
             entries_read += 1;
             let told = [writes(&e, hand, CARDS), writes(&e, purse, COINS)].concat();

@@ -150,14 +150,34 @@ fn kept_to(kind: &str, audience: Option<&Json>) -> Option<Rule> {
     })
 }
 
+/// Who is told what a thing of `kind` holds, as its `entry`'s closed section says: none for an entry with none, or an
+/// audience rule outside the closed list (`everyone` keeps nothing apart).
+fn closes_to(kind: &str, entry: &Json) -> Option<Rule> {
+    let a = entry.get("closed").and_then(|c| c.get("audience"))?;
+    match a.get("rule").and_then(Json::str) {
+        Some("creator") => Some(Rule::Creator),
+        Some("owner") => Some(Rule::Owner),
+        Some("linked") => {
+            let l = a.get("link").and_then(Json::str)?;
+            let ns = kind.split(':').next().unwrap_or(kind);
+            Some(Rule::Linked(format!("{ns}:{l}")))
+        }
+        _ => None,
+    }
+}
+
+/// The closed kinds, by plain name, each with who is told what one holds.
+type Kinds = BTreeMap<String, Rule>;
+
 /// A table of kept fields, by plain kind and field number.
 type Kept = BTreeMap<String, BTreeMap<u64, Rule>>;
 
-/// Adds to `kept` the kept fields of a kind a creator defined in the world (`replica::kinds::defined`), from the
-/// fields of its definition's node, of kind `kind`: nothing for any other node, or a record that does not read (no
-/// thing can be of it). Its revisions share a plain name: a field that two of them keep to different readers is kept
-/// to the creator, and one that any of them keeps stays kept.
-fn learn(kept: &mut Kept, kind: &str, fields: &BTreeMap<u64, Value>) {
+/// Adds to `kept` the kept fields of a kind a creator defined in the world (`replica::kinds::defined`), and to `kinds`,
+/// when given, the kind itself if it is a closed container, from the fields of its definition's node, of kind `kind`:
+/// nothing for any other node, or a record that does not read (no thing can be of it). Its revisions share a plain
+/// name: a field, or a container, that two of them keep to different readers is kept to the creator, and one that
+/// any of them keeps stays kept.
+fn learn(kept: &mut Kept, kinds: Option<&mut Kinds>, kind: &str, fields: &BTreeMap<u64, Value>) {
     use replica::kinds::defined;
     if !defined::is_definition(kind) {
         return;
@@ -176,6 +196,13 @@ fn learn(kept: &mut Kept, kind: &str, fields: &BTreeMap<u64, Value>) {
     };
     let Some(d) = d else { return };
     let name = plain(&d.full);
+    if let (Some(kinds), Some(rule)) = (kinds, closes_to(name, &d.entry)) {
+        if kinds.get(name).is_some_and(|r| *r != rule) {
+            kinds.insert(name.to_owned(), Rule::Creator);
+        } else {
+            kinds.entry(name.to_owned()).or_insert(rule);
+        }
+    }
     let new = kept_fields(name, &d.entry);
     if new.is_empty() {
         return;
@@ -191,26 +218,20 @@ fn learn(kept: &mut Kept, kind: &str, fields: &BTreeMap<u64, Value>) {
 }
 
 /// [`learn`] for each definition `part` makes.
-fn learn_part(kept: &mut Kept, part: &Part) {
-    for e in &part.effects {
-        learn_entry(kept, e);
-    }
-}
-
-fn learn_entry(kept: &mut Kept, e: &replica::effects::Effect) {
+fn learn_entry(kept: &mut Kept, mut kinds: Option<&mut Kinds>, e: &replica::effects::Effect) {
     let Body::Changes(cs) = &e.body else { return };
     for c in cs {
         if let Change::Create { kind, fields, .. } = &c.change {
-            learn(kept, kind.as_str(), fields);
+            learn(kept, kinds.as_deref_mut(), kind.as_str(), fields);
         }
     }
 }
 
 /// [`learn`] for each definition `tree` holds.
-fn learn_tree(kept: &mut Kept, tree: &Tree) {
+fn learn_tree(kept: &mut Kept, mut kinds: Option<&mut Kinds>, tree: &Tree) {
     for &h in tree.children(tree.root()).unwrap_or_default() {
         if let Some(n) = tree.node(h) {
-            learn(kept, n.kind().as_str(), n.fields());
+            learn(kept, kinds.as_deref_mut(), n.kind().as_str(), n.fields());
         }
     }
 }
@@ -251,25 +272,21 @@ impl Closed {
             if !fields.is_empty() {
                 kept.insert(plain(kind).to_owned(), fields);
             }
-            let Some(a) = entry.get("closed").and_then(|c| c.get("audience")) else {
-                continue;
-            };
-            let rule = match a.get("rule").and_then(Json::str) {
-                Some("creator") => Rule::Creator,
-                Some("owner") => Rule::Owner,
-                Some("linked") => match a.get("link").and_then(Json::str) {
-                    Some(l) => {
-                        let ns = kind.split(':').next().unwrap_or(kind);
-                        Rule::Linked(format!("{ns}:{l}"))
-                    }
-                    None => continue,
-                },
-                // `everyone` keeps nothing apart.
-                _ => continue,
-            };
-            kinds.insert(kind.clone(), rule);
+            if let Some(rule) = closes_to(kind, entry) {
+                kinds.insert(kind.clone(), rule);
+            }
         }
         Closed { kinds, kept }
+    }
+
+    /// Adds the kinds a creator defined in `tree`: those that are closed containers, and their kept fields.
+    pub fn learn_tree(&mut self, tree: &Tree) {
+        learn_tree(&mut self.kept, Some(&mut self.kinds), tree);
+    }
+
+    /// [`Closed::learn_tree`] for each kind entry `e` defines.
+    pub fn learn_entry(&mut self, e: &replica::effects::Effect) {
+        learn_entry(&mut self.kept, Some(&mut self.kinds), e);
     }
 
     /// Whether no kind is a closed container. A world with none may still keep fields ([`Closed::keeps_none`]).
@@ -578,14 +595,17 @@ impl Withhold {
         }
     }
 
-    /// The kinds a creator defined in `tree`, the world as the sync copy starts with it: their kept fields.
+    /// The kinds a creator defined in `tree`, the world as the sync copy starts with it: those that are closed
+    /// containers, and their kept fields.
     pub(crate) fn seed(&mut self, tree: &Tree) {
-        learn_tree(&mut self.closed.kept, tree);
+        self.closed.learn_tree(tree);
     }
 
     /// After `part` applied to `tree`: each node a Soul's entry moved into a closed container is that Soul's.
     pub(crate) fn applied(&mut self, tree: &Tree, part: &Part) {
-        learn_part(&mut self.closed.kept, part);
+        for e in &part.effects {
+            self.closed.learn_entry(e);
+        }
         if self.closed.is_empty() {
             return;
         }
@@ -1167,6 +1187,8 @@ pub(crate) fn actor_of_key(key: &Value) -> Option<Actor> {
 pub struct Inside {
     /// The closed kinds, and the closed containers there are, each with its audience rule.
     kinds: BTreeMap<String, Rule>,
+    /// Whether the closed kinds stay as given ([`Inside::kinds_as_built`]).
+    as_built: bool,
     containers: BTreeMap<Id, Rule>,
     /// Each node's parent, and each parent's children (for a removal's subtree), as the log has them: the frame of a
     /// create's pose, and of a transfer's leave (a reparent keeps its parent).
@@ -1228,6 +1250,13 @@ impl Inside {
             kept: closed.kept.clone(),
             ..Inside::default()
         }
+    }
+
+    /// This rule with its closed kinds as given: a kind a creator defines in the world is not added to them (its kept
+    /// fields are). For a reader whose state was begun without such kinds, until its next.
+    pub fn kinds_as_built(mut self, as_built: bool) -> Inside {
+        self.as_built = as_built;
+        self
     }
 
     /// The far ends of the links of plain type `ty` kept at `end`, each link's once.
@@ -1372,7 +1401,8 @@ impl Inside {
 
     /// The closed containers of a world as built, and every node's parent.
     pub fn seed(&mut self, tree: &Tree) {
-        learn_tree(&mut self.kept, tree);
+        let kinds = (!self.as_built).then_some(&mut self.kinds);
+        learn_tree(&mut self.kept, kinds, tree);
         if self.kinds.is_empty() && self.kept.is_empty() {
             return;
         }
@@ -1417,7 +1447,8 @@ impl Inside {
     /// (#7375): the world's hand-off of a Soul's body into a closed thing's place is the world's entry, not the Soul's,
     /// and a thing it holds there is kept to the same readers as the body (#7471).
     pub fn apply_about(&mut self, e: &replica::effects::Effect) -> Option<Vec<Id>> {
-        learn_entry(&mut self.kept, e);
+        let kinds = (!self.as_built).then_some(&mut self.kinds);
+        learn_entry(&mut self.kept, kinds, e);
         if self.kinds.is_empty() && self.kept.is_empty() {
             return None;
         }
