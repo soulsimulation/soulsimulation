@@ -503,6 +503,9 @@ pub const ANEW_AGAIN_MS: i64 = 24 * 3600 * 1000;
 /// A world that writes no record this long (its own clock) after a stream begun anew has read its log begins the first
 /// generation at the log's end ([`PublicWriter::caught_up`]).
 pub const ANEW_STILL_US: Micros = 10_000_000;
+/// The sets kept of the streams set aside: the first, and this many of the newest. A world whose stream is recovered
+/// by one start and refused by the next makes a set each time; the ones between are removed as a new one is kept.
+pub const ANEW_KEPT_NEWEST: usize = 2;
 
 /// [`ANEW`] as read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -546,8 +549,33 @@ impl Anew {
         aside.push(format!(".aside-{}", self.n));
         PathBuf::from(aside)
     }
-    /// `health.json`'s `stream_anew`.
-    pub fn json(&self) -> String {
+    /// The sets kept beside `spool`, by their number, in order.
+    pub fn kept(spool: &Path) -> Vec<u64> {
+        let Some(name) = spool.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+            return Vec::new();
+        };
+        let mut kept: Vec<u64> = spool
+            .parent()
+            .and_then(|p| fs::read_dir(p).ok())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let file = e.file_name().to_string_lossy().into_owned();
+                file.strip_prefix(&name)?
+                    .strip_prefix(".aside-")?
+                    .parse()
+                    .ok()
+            })
+            .collect();
+        kept.sort_unstable();
+        kept
+    }
+    /// `health.json`'s `stream_anew`: the record, and which sets are kept beside `spool` (`kept`; the others, of the
+    /// `n` there were, are removed: [`ANEW_KEPT_NEWEST`]).
+    pub fn json(&self, spool: &Path) -> String {
+        let kept: Vec<String> = Self::kept(spool).iter().map(u64::to_string).collect();
+        let kept = kept.join(",");
         let why: String = self
             .why
             .chars()
@@ -560,7 +588,7 @@ impl Anew {
             })
             .collect();
         format!(
-            "{{\"n\":{},\"state\":\"{}\",\"at_ms\":{},\"why\":\"{why}\"}}",
+            "{{\"n\":{},\"state\":\"{}\",\"at_ms\":{},\"why\":\"{why}\",\"kept\":[{kept}]}}",
             self.n, self.state, self.at_ms
         )
     }
@@ -584,7 +612,8 @@ pub fn cannot_continue(e: &Refusal) -> bool {
 /// kept whole as `<spool>.aside-<n>` with the reason (`set-aside.txt`) and the pointer as it stood; the store keeps
 /// the chain's objects, and its head is copied to `stream-set-aside/<stream>/<n>/head` before the new chain's first
 /// head is put over it. The public pointer and the generations' files stay where they are until the new stream's
-/// first generation: a build without this rule started meanwhile finds a pointer and no chain, and refuses.
+/// first generation: a build without this rule started meanwhile finds the store's copy of the chain, or a pointer
+/// and no chain, and refuses as it refused before.
 ///
 /// Refused (`stream-anew-again`) for a stream that was itself begun anew less than [`ANEW_AGAIN_MS`] ago and that no
 /// start has recovered since: it is left as it is, with what was set aside before it. Safe to repeat: a kill after any
@@ -597,9 +626,17 @@ pub fn set_aside<S: ObjectStore>(
     why: &str,
     now_ms: i64,
 ) -> R<Anew> {
+    let head = format!("stream-recovery/{}/head", id_of(header));
     let was = Anew::read(spool);
     let anew = match was {
-        Some(a) if a.state == ANEW_PENDING => a,
+        // Taken up again after a kill. Not where its set is already kept and the spool holds a chain once more: a
+        // build without this rule ran between, and what it wrote is the stream refused now, a set of its own.
+        Some(a)
+            if a.state == ANEW_PENDING
+                && !(a.aside(spool).exists() && spool.join(&head).is_file()) =>
+        {
+            a
+        }
         Some(a) if a.state == ANEW_BEGUN && now_ms.saturating_sub(a.at_ms) < ANEW_AGAIN_MS => {
             return Err(fault(
                 "stream-anew-again",
@@ -622,6 +659,15 @@ pub fn set_aside<S: ObjectStore>(
     if spool.exists() && !aside.exists() {
         fs::rename(spool, &aside).map_err(io)?;
     }
+    // The first set and the newest ones stay; the ones between go, so a world that is set aside again and again
+    // never fills its disk. Best effort: one that cannot be removed now is tried at the next.
+    let kept = Anew::kept(spool);
+    let newest = kept.len().saturating_sub(ANEW_KEPT_NEWEST);
+    for n in kept.iter().take(newest).skip(1) {
+        let mut old = spool.as_os_str().to_owned();
+        old.push(format!(".aside-{n}"));
+        let _ = fs::remove_dir_all(PathBuf::from(old));
+    }
     if aside.is_dir() {
         // Best effort: what was refused and where the viewers were, beside the chain.
         let _ = fs::write(aside.join("set-aside.txt"), format!("{why}\n"));
@@ -629,9 +675,9 @@ pub fn set_aside<S: ObjectStore>(
             let _ = fs::copy(pointer, aside.join("pointer"));
         }
     }
-    if let Some(head) = store.get(&format!("stream-recovery/{}/head", id_of(header)))? {
+    if let Some(at_store) = store.get(&head)? {
         let kept = format!("stream-set-aside/{}/{}/head", id_of(header), anew.n);
-        match store.put(&kept, &head.bytes, When::Absent) {
+        match store.put(&kept, &at_store.bytes, When::Absent) {
             Ok(_) => {}
             Err(e) if e.name == "precondition-failed" => {}
             Err(e) => return Err(e),
@@ -1791,8 +1837,9 @@ struct AnewPending {
     from: u64,
     /// The world's clock when the log's end was reached with nothing more to take.
     still_from: Option<Micros>,
-    /// Said once: a part stands under the address the log's end would give.
-    taken_said: bool,
+    /// The cursor at which a part was found under the address the log's end would give (said once): not worked out
+    /// again until the source moves.
+    taken_at: Option<u64>,
 }
 
 use std::collections::BTreeMap;
@@ -3301,7 +3348,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                     spool: s.dir.clone(),
                     from: record,
                     still_from: None,
-                    taken_said: false,
+                    taken_at: None,
                 });
                 return Ok(w);
             }
@@ -3703,7 +3750,8 @@ impl<S: ObjectStore> PublicWriter<S> {
             return Err(fault("stream-rollover", "baseline digest differs"));
         }
         let same = self.baseline_id().1 == replica::stream::public::baseline_format(baseline);
-        let handoff = (same && digest_same).then_some(handoff);
+        // #9486: nor has the first generation of a stream begun anew: there is none before it to cross from.
+        let handoff = (self.anew.is_none() && same && digest_same).then_some(handoff);
         self.set_baseline(baseline);
         self.player = player;
         self.baseline_text = text;
@@ -3843,7 +3891,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             self.wait_written()?;
             record.state = ANEW_BEGUN.to_owned();
             record.write(&a.spool)?;
-            crate::measures::STREAM_ANEW.set_json(record.json());
+            crate::measures::STREAM_ANEW.set_json(record.json(&a.spool));
             eprintln!(
                 "worldd: the public stream begun anew has its first generation, {}, from record {}",
                 replica::encode::to_hex(&self.baseline_id().0),
@@ -3875,7 +3923,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             return Ok(false);
         }
         let since = *a.still_from.get_or_insert(real);
-        if !now && real.saturating_sub(since) < ANEW_STILL_US {
+        if (!now && real.saturating_sub(since) < ANEW_STILL_US) || a.taken_at == Some(self.cursor) {
             return Ok(false);
         }
         let baseline = replica::stream::public::baseline_from_projection(
@@ -3896,10 +3944,8 @@ impl<S: ObjectStore> PublicWriter<S> {
                 .any(|e| !e.file_name().to_string_lossy().starts_with("baseline"))
         });
         if taken {
-            if let Some(a) = &mut self.anew
-                && !a.taken_said
-            {
-                a.taken_said = true;
+            if let Some(a) = &mut self.anew {
+                a.taken_at = Some(self.cursor);
                 eprintln!(
                     "worldd: the public stream begun anew waits for the world's next record: a part stands under the address the log's end gives"
                 );

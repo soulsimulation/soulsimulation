@@ -98,15 +98,17 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   `stream-set-aside/<stream>/<n>/head`. The journal says `worldd: the public stream is set aside and begins anew
   (time <n>): <fault>` once, and `health.json` has
   `"stream_anew":{"n":…,"state":"pending"|"begun"|"recovered","at_ms":…,"why":…}` from then on (the record is
-  `<world>/stream-anew`). The log is read again from the stream's source, which on a long log takes as long as a
-  first start; the world serves meanwhile. Until the first generation nothing is published and viewers keep the old
+  `<world>/stream-anew`). The log is read again from the engine's newest checkpoint; the world serves
+  meanwhile. Of the sets kept, the first and the newest two stay and the ones between are removed as a new one is
+  kept (`stream_anew.kept` lists them); remove one by hand once it has been looked at. Until the first generation nothing is published and viewers keep the old
   pointer. That generation begins past the log's end, at the world's next record, or after 10 still seconds (or when
   the world asks to sleep) at the end itself: an address no earlier generation has, so a cache that kept the old
   stream holds nothing under it. Viewers start again from its baseline. A stream refused again before any start
   recovered it is not set aside a second time within a day (`worldd: the public stream is not set aside:
   stream-anew-again`): the world stays degraded as above, and both chains are there to look at. A build from before
-  this rule that starts between the set-aside and the first generation refuses (`stream-recovery-missing`), as it
-  refused the stream; after it, it finds an ordinary chain.
+  this rule that starts between the set-aside and the first generation refuses as it refused the stream (it finds
+  the store's copy of the chain, or a pointer and no chain: `stream-recovery-missing`); after it, it finds an
+  ordinary chain.
 - **A public stream behind the world.** The stream writes each half second of the world as a part on its own thread:
   the part's files (its recovery objects, the chain's head, the part and its words, the pointer) are written, synced
   together with one wait on the disk, then named, each after the files it names (until late November 2026, four waits
