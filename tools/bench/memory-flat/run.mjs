@@ -81,7 +81,6 @@ async function end() {
   const left = ours(processes(), { root: process.pid, dir: out });
   if (left.length) say(`still running after the stop: ${left.map((p) => `${p.pid} ${p.args.slice(0, 120)}`).join('; ')}`);
 }
-}
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => { say(`stopped by ${s}`); end().finally(() => process.exit(143)); });
 /** `f` again and again, `every` ms (up to a half more) between, each failure counted and never fatal. */
 const loop = (name, every, f) => { (async () => { await sleep(Math.random() * every); while (!ending) { try { await f(); count(name); } catch (e) { count(`${name}:failed`); lastError[name] = String(e?.message ?? e).slice(0, 300); } await sleep(every * (1 + Math.random() / 2)); } })(); };
