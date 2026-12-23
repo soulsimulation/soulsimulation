@@ -78,7 +78,7 @@ struct Variant {
     /// The plan, its stock and everybody's places are turned this far round the plan's point, thousandths of a degree.
     turned: i64,
     /// #9356: once the crew has held a part it cannot put down for 40 s, its carriers ask to leave and are watched
-    /// through a whole request ([`no_rest`]); the build is not followed further.
+    /// until they have left ([`no_rest`]); the build is not followed further.
     no_rest: bool,
     /// #9356: with `change`, the carrier asks to leave once its crew has walked its lifted part a metre on, with
     /// four places filled, not at the lift.
@@ -167,30 +167,33 @@ fn variant_9_every_piece_lies_a_little_off_the_fourth_way_round() {
     off("stock 0.2 m off, three quarters round", "v9d", 3);
 }
 
-/// #9356: the crew holds a frame it can neither walk on nor put straight down. The two whose hands it needs ask to
-/// leave: each request waits, says so every 10 s, and at its own expiry is refused in words that say the Soul is still
-/// in the crew and still holds. A second request waits again and can be cancelled. Hands, feet and part never move.
+/// #9356: the crew holds a frame it can neither walk on nor put straight down where it stands. The two whose hands it
+/// needs ask to leave. Each leave is accepted at once and waits; the crew carries the frame the few steps back to
+/// where it lay, which the world checked before the first step, and puts it down there; then both leaves are done.
+/// Until this was decided (a crew that cannot safely put its load down may first carry it a few steps to a spot the
+/// world has checked) this layout held for the whole request and each was refused at its expiry; that holding, where
+/// there is no such spot, is `member_wait::i9356_a_blocked_departure_expires_or_cancels_without_surrendering_a_hand`.
 #[test]
-fn i9356_a_carrier_with_no_place_to_rest_its_part_keeps_hold_and_is_told_at_expiry() {
+fn i9356_a_carrier_who_cannot_rest_its_part_here_carries_it_back_and_leaves() {
     let (stock, no_rest) = (Stock::Off(200, 1), true);
     let v = Variant {
         stock,
         no_rest,
         ..PLAIN
     };
-    run("a leave with no rest, a quarter round", "i9356b", v);
+    run("a leave carried back, a quarter round", "i9356b", v);
 }
 
 /// As above, the stock the other way round.
 #[test]
-fn i9356_a_carrier_with_no_place_to_rest_its_part_keeps_hold_the_other_way_round() {
+fn i9356_a_carrier_who_cannot_rest_its_part_here_carries_it_back_the_other_way_round() {
     let (stock, no_rest) = (Stock::Off(200, 3), true);
     let v = Variant {
         stock,
         no_rest,
         ..PLAIN
     };
-    run("a leave with no rest, three quarters round", "i9356d", v);
+    run("a leave carried back, three quarters round", "i9356d", v);
 }
 
 /// #9356: a carrier asks to leave while its crew walks a part on. The walk ends, the part comes straight down with
@@ -1493,26 +1496,9 @@ fn no_rest(
             _ => String::new(),
         }
     };
-    let near = |a: Vec3, b: Vec3| {
-        (a.x - b.x)
-            .abs()
-            .max((a.y - b.y).abs())
-            .max((a.z - b.z).abs())
-            <= 1000
-    };
     let before = facts("before");
-    let same = |when: &str| {
-        let now = facts(when);
-        assert_eq!(
-            (&now.0.load, &now.0.phase, &now.0.holds, &now.1),
-            (&before.0.load, &before.0.phase, &before.0.holds, &before.1),
-            "{name} {when}"
-        );
-        assert!(near(now.2, before.2), "{name} {when}: the crew moved");
-        for (a, b) in now.3.iter().zip(&before.3) {
-            assert!(near(*a, *b), "{name} {when}: feet {a:?}, were {b:?}");
-        }
-    };
+    let lay = sim::activity::carry::origin(first.tree(), load)
+        .unwrap_or_else(|| panic!("{name}: where the part lay is not kept"));
     let parked = || pending_member_leave_answers(served_copy(w).0.tree());
     let ends = |hand: &mut Hand| {
         let mut waits = 0;
@@ -1540,97 +1526,82 @@ fn no_rest(
             "{name}: Soul {k} holds nothing and goes: {got:?}"
         );
     }
-    // 2. The carriers wait: watched every 5 s to the tick before their requests run out.
-    let mut samples = 0;
-    while world_tick(w) < start + LIFE - 1 {
-        let ticks = (start + LIFE - 1 - world_tick(w)).min(5_000_000 / TICK_US);
-        pass(w, Duration::from_micros((ticks * TICK_US) as u64));
-        same("while its carriers wait to leave");
-        let rows = parked();
-        for k in &holders {
-            let mine = rows
-                .iter()
-                .filter(|r| r.body == bodies[*k] && r.request.sequence == hands[*k].sequence)
-                .count();
-            assert_eq!(mine, 1, "{name}: Soul {k}'s leave is kept, once");
+    // 2. The carriers wait while the crew carries the part back to where it lay: watched every second until no leave
+    // is kept. Until the part is out of the crew's slot every hand is on it and both memberships stand ([`facts`]).
+    let mut told = BTreeSet::new();
+    while !parked().is_empty() {
+        assert!(
+            world_tick(w) < start + LIFE - 1,
+            "{name}: the carriers still wait as their requests run out; the build said {told:?}"
+        );
+        pass(w, Duration::from_secs(1));
+        let copy = served_copy(w).0;
+        if in_slot(copy.tree(), child, sim::activity::carry::SLOT) == Some(load) {
+            let now = facts("while it is carried back");
+            assert_eq!(
+                (&now.0.load, &now.0.holds),
+                (&before.0.load, &before.0.holds),
+                "{name}"
+            );
         }
-        assert_eq!(rows.len(), holders.len(), "{name}");
-        assert!(!said().is_empty(), "{name}: the build says why it waits");
-        samples += 1;
+        let why = said();
+        if !why.is_empty() {
+            told.insert(why);
+        }
     }
-    eprintln!(
-        "{name}: {samples} samples over {} s, hands, part and feet as before; the build says {:?}",
-        (world_tick(w) - start) * TICK_US / 1_000_000,
-        said()
-    );
-    // 3. The requests run out: a refusal that says what is still true, and nothing let go.
-    pass(w, Duration::from_millis(50));
-    assert_eq!(world_tick(w), start + LIFE);
+    let took = (world_tick(w) - start) * TICK_US / 1_000_000;
+    // 3. Each carrier's leave is accepted: none ran out, none was refused.
     for k in &holders {
         let (waits, got) = ends(&mut hands[*k]);
         eprintln!(
-            "{name}: Soul {k} was told it waits {waits} times, then {} {:?}",
-            got.reason, got.detail
+            "{name}: Soul {k} was told it waits {waits} times, then left ({} {:?})",
+            got.kind, got.reason
         );
-        assert_eq!(
-            (got.kind, got.reason.as_str()),
-            (2, "intent.expired"),
-            "{got:?}"
-        );
-        assert!(got.detail.contains("still hold its part"), "{got:?}");
-        assert!(
-            got.detail.contains("could not be put down in time ("),
-            "{got:?}"
-        );
-        assert!(
-            waits >= 12,
-            "{name}: told every 10 s, {waits} times in 120 s"
-        );
+        assert_eq!(got.kind, 1, "{name}: Soul {k}'s leave: {got:?}");
     }
     assert!(
-        parked().is_empty(),
-        "{name}: no leave is kept after its answer"
+        told.contains("member.leave-carried-back"),
+        "{name}: the build says the part is carried back: {told:?}"
     );
-    same("after the requests ran out");
-    // 4. One asks again: the same wait, and its own cancel ends it. Still nothing let go.
-    let k = holders[0];
-    let again = world_tick(w);
-    leave_wire(&mut hands[k], parent, (again + LIFE) * TICK_US, false);
-    pass(w, Duration::from_millis(50));
-    hands[k]
-        .s
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .unwrap();
-    assert_eq!(
-        socket_read(&mut hands[k].s).kind,
-        3,
-        "{name}: the second request waits"
+    // 4. The part lies where it lay before it was taken up, in nobody's hands, and its carriers walked there.
+    let copy = served_copy(w).0;
+    let t = copy.tree();
+    assert_ne!(
+        in_slot(t, child, sim::activity::carry::SLOT),
+        Some(load),
+        "{name}: the part is still in its crew's slot"
     );
-    pass(w, Duration::from_secs(10));
-    assert_eq!(
-        socket_read(&mut hands[k].s).kind,
-        3,
-        "{name}: and still waits"
+    let rests = t
+        .node(t.handle(load).expect("the part"))
+        .and_then(|n| n.place())
+        .expect("the part's place");
+    let off = (rests.position.x - lay.position.x)
+        .abs()
+        .max((rests.position.y - lay.position.y).abs())
+        .max((rests.position.z - lay.position.z).abs());
+    assert!(
+        off <= sim::activity::carry::ORIGIN_NEAR,
+        "{name}: the part rests {off} µm from where it lay ({:?}, lay at {:?})",
+        rests.position,
+        lay.position
     );
-    let rows = parked();
-    assert_eq!(rows.len(), 1, "{name}");
-    assert_eq!(rows[0].request.sequence, hands[k].sequence, "{name}");
-    same("while the second request waits");
-    leave_wire(&mut hands[k], parent, (again + LIFE) * TICK_US, true);
-    pass(w, Duration::from_millis(50));
-    let mut got = vec![socket_end(&mut hands[k].s), socket_end(&mut hands[k].s)];
-    got.sort_by_key(|g| g.kind);
-    assert_eq!(got[0].kind, 1, "{name}: the cancel is taken: {got:?}");
-    assert_eq!(
-        (got[1].kind, got[1].reason.as_str()),
-        (2, answers::STOPPED),
-        "{name}: {got:?}"
+    let mut walked = Vec::new();
+    for (k, was) in holders.iter().zip(&before.3) {
+        let b = bodies[*k];
+        assert!(
+            sim::slots::hands::on_load(t, b).is_none(),
+            "{name}: Soul {k} still has a hand on the part"
+        );
+        let at = body_at(w, b);
+        walked.push(((at.x - was.x).abs().max((at.z - was.z).abs())) / 1000);
+    }
+    assert!(
+        walked.iter().all(|mm| (1_000..=4_600).contains(mm)),
+        "{name}: each carrier walked back with the part, between 1 m and the most a crew is led: {walked:?} mm"
     );
-    assert!(parked().is_empty(), "{name}");
-    pass(w, Duration::from_secs(5));
-    same("after the second request was cancelled");
     eprintln!(
-        "{name}: a second request waited 10 s and was cancelled; hands, part and feet as before"
+        "{name}: carried back and put down {took} s after the leaves were asked; the part rests {off} µm from where \
+         it lay; its carriers walked {walked:?} mm; the build said {told:?}"
     );
 }
 
