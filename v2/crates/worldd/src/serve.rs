@@ -5230,6 +5230,7 @@ fn serve(args: &[String]) -> R<()> {
             feed.record(bytes.clone());
         }
     }
+    feed.log_ends();
     // Every record read at the start is applied: they are given back now, never held for the world's life (#2803).
     drop(found);
     cfg.served = Some(feed.clone());
