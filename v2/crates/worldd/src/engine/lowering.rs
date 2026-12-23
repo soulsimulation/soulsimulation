@@ -369,8 +369,8 @@ impl Slow {
     }
 }
 
-/// How one stands, as the search for a place reads it: where on the load's ground, and whether it lies or has a place, so
-/// that a load keeps clear of its whole length.
+/// How one stands, as the search for a place reads it: where on the load's ground, and whether on its feet, to hold. A
+/// load keeps clear of the whole length of one who lies or has a place.
 type Stand = (Option<Vec3>, bool);
 
 /// The outlines that stand about a load, with their heights.
@@ -808,8 +808,8 @@ impl Engine {
         let stand = |id| {
             let body = c.body(id);
             let lies = c.input(id).is_some_and(|i| i.stance == Stance::Lie);
-            let placed = body.is_some_and(|m| m.pose.frame.slot.is_some());
-            (body.and_then(|m| feet_in(tree, &on, m)), lies || placed)
+            let stands = stands_to_hold(c, id) && !lies;
+            (body.and_then(|m| feet_in(tree, &on, m)), stands)
         };
         bodies.map(|id| (id, stand(id))).collect()
     }
