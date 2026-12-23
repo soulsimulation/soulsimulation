@@ -31,18 +31,3 @@ jobs:
           cargo test -p worldd --locked --test edit_served -- closed i9226 i9247 i3948 2>&1 | grep -vE "$skip" | tail -n 60; b=${PIPESTATUS[0]}; echo "EXIT edit_served $b"
           cargo clippy -p worldd --all-targets --locked -- -D warnings 2>&1 | grep -vE "$skip" | tail -n 80; c=${PIPESTATUS[0]}; echo "EXIT clippy $c"
           exit $((a | b | c))
-  the-programs:
-    runs-on: ubuntu-latest
-    timeout-minutes: 75
-    steps:
-      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - name: This branch's programs, kept for the next trial
-        run: |
-          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
-          (cd v2 && CARGO_TARGET_DIR=/tmp/target cargo build --release --locked -q -p worldd -p gatewayd)
-          mkdir -p /tmp/shipped; cp /tmp/target/release/{worldd,gatewayd} /tmp/shipped/
-          sha256sum /tmp/shipped/worldd | cut -c1-16
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: shipped, retention-days: 2, path: /tmp/shipped }
