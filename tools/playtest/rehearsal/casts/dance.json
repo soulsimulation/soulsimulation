@@ -59,6 +59,7 @@
         {"at_s": 120, "do": ["join", "{floor}", "dj"]},
         {"at_s": 150, "do": ["leave", "{floor}"]},
         {"at_s": 155, "do": ["join", "{band}", "player"]},
+        {"at_s": 205, "do": ["inspect", "{band}"]},
         {"at_s": 215, "do": ["join", "{band}", "leader"]},
         {"at_s": 235, "do": ["inspect", "{band}"]}
       ]

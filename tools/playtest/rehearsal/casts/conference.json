@@ -63,14 +63,14 @@
         {"arrive_s": -20, "to": "talk", "do": ["join", "{talk}", "listener"]},
         {"at_s": 120, "do": ["act", "post_question:{stand}", "words=Who decides what is worth keeping?", "--wait"]},
         {"at_s": 300, "do": ["act", "mark_answered:{stand}", "--wait"]},
-        {"at_s": 500, "do": ["join", "{panel}", "listener"]}
+        {"at_s": 500, "do": ["join", "{panel}", "listener"], "again": ["place-taken"]}
       ],
       "listens": true
     },
     {
       "soul": "Ash",
       "lines": [{"say": "Ash: there's a conference tonight, a talk and then a panel; go along if you like, and ask the speaker something if you're curious"}],
-      "stand_in": [{"arrive_s": -15, "to": "talk", "do": ["join", "{talk}", "listener"]}, {"at_s": 60, "do": ["look"]}, {"at_s": 500, "do": ["join", "{panel}", "listener"]}]
+      "stand_in": [{"arrive_s": -15, "to": "talk", "do": ["join", "{talk}", "listener"]}, {"at_s": 60, "do": ["look"]}, {"at_s": 500, "do": ["join", "{panel}", "listener"], "again": ["place-taken"]}]
     },
     {
       "soul": "Moss",

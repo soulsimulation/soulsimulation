@@ -227,7 +227,7 @@ export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 
   const quiet = quietMinutes(cast), dir = join(REPO_ROOT, '.local/rehearsal', `${cast.name}-${live ? 'live' : 'dry'}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
   mkdirSync(join(dir, 'seats'), { recursive: true });
   const t0 = Date.now(), say = (s) => log(`${cast.name}: [${Math.round((Date.now() - t0) / 1000)} s] ${s}`);
-  const run = { cast: cast.name, issue: cast.issue, mode: live ? `live (${model})` : 'dry: fake chats, no model', startedAt: new Date(t0).toISOString(), quietMinutes: quiet, load: [], clocks: [], scripted: [], watched: [], after: {}, seats: [] };
+  const run = { cast: cast.name, issue: cast.issue, mode: live ? `live (${model})` : 'dry: fake chats, no model', startedAt: new Date(t0).toISOString(), quietMinutes: quiet, load: [], clocks: [], scripted: [], answers: [], watched: [], after: {}, seats: [] };
   const save = () => writeFileSync(join(dir, 'run.json'), JSON.stringify(run, null, 1));
   const { startEden } = await import('../activities/measure.mjs');
   const eden = await startEden({ dir, n: 0, dress: false, log: say });
@@ -274,7 +274,7 @@ export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 
 
     const capUsd = live ? maxUsd / cast.seats.length : 0;
     for (const seat of cast.seats) chats.push(chatOf({ seat, home: homeFor[seat.soul], startAt, endAt, live, model, capUsd, things, where, dir, made, log: say }));
-    const scripted = (s) => runSteps({ steps: setOut(s.steps, where), startAt: s.after ? endAt + cast.after_min * MIN : startAt, endAt: s.after ? Infinity : endAt, things, run: (words) => homeFor[s.soul].cli(...words, '--soul', s.soul), over: () => eden.run.signal.aborted })
+    const scripted = (s) => runSteps({ steps: setOut(s.steps, where), startAt: s.after ? endAt + cast.after_min * MIN : startAt, endAt: s.after ? Infinity : endAt, things, run: (words) => homeFor[s.soul].cli(...words, '--soul', s.soul).then((a) => { run.answers.push({ s: Math.round((Date.now() - startAt) / 1000), soul: s.soul, sent: words.join(' '), said: JSON.stringify(a).slice(0, 1500) }); return a; }), over: () => eden.run.signal.aborted })
       .then((did) => { run.scripted.push({ soul: s.soul, part: s.part, did: did.map((d) => ({ s: Math.round((d.at - startAt) / 1000), did: d.words.map((w) => w.replace(/\{(\w+)\}/, '$1')).join(' '), code: d.code, tries: d.tries })) }); save(); });
     const members = Promise.all((cast.scripted ?? []).filter((s) => !s.after).map(scripted));
     const clocked = (page) => timers.push(setInterval(() => {
