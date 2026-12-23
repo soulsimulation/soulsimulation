@@ -14111,3 +14111,83 @@ fn a_fork_gets_the_releases_new_kinds_at_its_move_and_defines_them_at_its_start(
     drop(s);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// TRIAL, never merged: the clock panics once with the bodies taken out, on one Soul's walk; another Soul then asks for
+/// a walk, and the process is watched.
+#[test]
+#[ignore = "trial"]
+#[allow(clippy::disallowed_methods)]
+fn trial_a_panic_with_the_bodies_out() {
+    let d = scratch("bodies-out");
+    let w = seed(&d, &testworld::generate(1, 0).unwrap().text, 3, (-40, 30));
+    let socket = d.join("s");
+    let once = d.join("once");
+    let env = [("TRIAL_PANIC", once.to_str().unwrap())];
+    let mut server = serve_env(&w, &socket, None, &env);
+    server.line("listening ", 120);
+    let mut hands: Vec<Hand> = (w.souls.iter())
+        .map(|s| Hand::new(&socket, &w, *s))
+        .collect();
+    for h in &mut hands {
+        h.s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    }
+    let read = |s: &mut UnixStream| {
+        let mut n = [0u8; 4];
+        match s.read_exact(&mut n) {
+            Ok(()) => {
+                let mut f = vec![0u8; u32::from_be_bytes(n) as usize];
+                s.read_exact(&mut f).unwrap();
+                format!("a frame of {} bytes", f.len())
+            }
+            Err(e) => format!("no frame: {:?}", e.kind()),
+        }
+    };
+    hands[1].walk_to(w.ground, v3(-38 * M, 0, 31 * M));
+    println!(
+        "TRIAL before: Soul 1's walk: {:?}",
+        socket_end(&mut hands[1].s).kind
+    );
+    std::fs::write(&once, "x").unwrap();
+    let from = Instant::now();
+    hands[0].walk_to(w.ground, v3(-40 * M, 0, 31 * M));
+    std::thread::sleep(Duration::from_millis(500));
+    println!("TRIAL panicked once: {}", !once.exists());
+    let mut ended = None;
+    for k in 0..30 {
+        if k < 3 {
+            hands[1].walk_to(w.ground, v3(-38 * M, 0, (32 + k) * M));
+            println!(
+                "TRIAL {:?}: Soul 1's walk {k}: {}",
+                from.elapsed(),
+                read(&mut hands[1].s)
+            );
+        }
+        if let Some(status) = server.child.try_wait().unwrap() {
+            ended = Some(status);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1000));
+    }
+    println!("TRIAL {:?}: the process: {ended:?}", from.elapsed());
+    while let Ok(l) = server.lines.try_recv() {
+        if l.contains("panick")
+            || l.contains("TRIAL")
+            || l.contains("watchdog")
+            || l.contains("stalled")
+        {
+            println!("TRIAL said: {l}");
+        }
+    }
+    drop((hands, server));
+    let again = serve_env(&w, &d.join("t"), None, &env);
+    again.line("listening ", 120);
+    for (i, x) in [(1, -38), (0, -40)] {
+        let mut h = Hand::new(&d.join("t"), &w, w.souls[i]);
+        h.sequence = 20;
+        h.walk_to(w.ground, v3(x * M, 0, 33 * M));
+        println!(
+            "TRIAL after a restart: Soul {i}'s walk: {:?}",
+            socket_end(&mut h.s).kind
+        );
+    }
+}

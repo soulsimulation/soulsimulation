@@ -10543,6 +10543,12 @@ impl Clock {
             return;
         };
         let mut asks = Vec::new();
+        // TRIAL: one panic between the take and the put back.
+        if !self.moving.is_empty()
+            && std::env::var_os("TRIAL_PANIC").is_some_and(|f| std::fs::remove_file(f).is_ok())
+        {
+            panic!("TRIAL: a panic with the bodies taken out");
+        }
         for (id, m) in std::mem::take(&mut self.moving) {
             let Some(o) = self.open.get(&id) else {
                 self.headings.remove(&id);
