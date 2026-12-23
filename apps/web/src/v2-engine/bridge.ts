@@ -15,7 +15,7 @@ import type { DefaultFamily } from './source/family-record.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
 import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove } from './take-gestures.ts';
 import { keepPlaces, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
-import { ringTurn, setSeatTurns, type SeatTurn } from './seat-turns.ts';
+import { needsCar, ringTurn, setSeatTurns, type RideFacts, type SeatTurn } from './seat-turns.ts';
 import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
 import type { Heard } from './member-turns.ts';
 import type { MoveRec } from './source/source.ts';
@@ -78,6 +78,8 @@ type Msg = { t: 'pointer'; p: Pointer } | { t: 'part'; p: PartRec } | { t: 'snap
 
 /** N14: the def of a cabin a seat that moves with its cabin is drawn in (WorldRideCars, by LiveWorld). */
 export const CABIN = 'ride-cabin';
+/** #10093: the def of such a seat where the thing itself has its rider in or on it: a ride to the camera, no car drawn. */
+const OWN_SEAT = 'ride-seat';
 
 /** The page's view of the world, updated as parts arrive (read by the hook's 200 ms re-render). */
 export type V2View = {
@@ -170,6 +172,8 @@ export class V2Bridge {
   /** #8301: a creator's kind definitions in the stream, by kind, and each kind's contact points, mm in its frame, once read. */
   private readonly kindEntryBytes = new Map<string, Uint8Array>();
   private readonly kindContacts = new Map<string, Map<string, { role: string; at: [number, number, number] }>>();
+  /** #10093: what each kind's entry says of its ride, once read (null: it has none). */
+  private readonly kindRides = new Map<string, RideFacts | null>();
   /** Each body's samples, its last record and, while the public copy cannot draw it (a frame that is not public, or it
    *  left), since when: it is not drawn from then until it is back. */
   private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: BeatGesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[]; /** Its look, until what it is read from changes (#9681). */ drawn?: KeptLook }>();
@@ -386,7 +390,7 @@ export class V2Bridge {
       this.nodes.set(n.id, n);
       if (n.defines && n.entry) {
         try { this.kindSlots.set(n.defines, bodySlotsOf(JSON.parse(new TextDecoder().decode(n.entry)))); } catch { /* malformed entry supplies no metadata */ }
-        this.kindEntryBytes.set(n.defines, n.entry); this.kindContacts.delete(n.defines);
+        this.kindEntryBytes.set(n.defines, n.entry); this.kindContacts.delete(n.defines); this.kindRides.delete(n.defines);
       }
     }
     if (this.onCourse && nodes.some((n) => n.course || n.seats)) { const f = this.onCourse; this.onCourse = null; f(); }
@@ -521,6 +525,16 @@ export class V2Bridge {
       if (bytes) this.kindContacts.set(kind, points); // (#8653: the content kinds can come after the first take: asked again till then)
     }
     return points;
+  }
+
+  /** #10093: what a kind's entry says of its ride (as `pointsOf`: asked again till the page has the entry). */
+  private rideOf(kind: string): RideFacts | null {
+    const known = this.kindRides.get(kind), bytes = known === undefined ? this.kindEntryBytes.get(kind) ?? kindEntry(kind.split('@')[0]) : undefined;
+    if (known !== undefined || !bytes) return known ?? null;
+    let ride: RideFacts | null = null;
+    try { ride = (JSON.parse(new TextDecoder().decode(bytes)) as { ride?: RideFacts } | null)?.ride ?? null; } catch { /* a malformed entry has no ride */ }
+    this.kindRides.set(kind, ride);
+    return ride;
   }
 
   /** #8364: where a hand holds thing `id` so that the thing does not move as it goes into or out of the hand, world mm
@@ -716,11 +730,12 @@ export class V2Bridge {
     // rider sits in it, `sample`); keyed by the ride's entity id and the slot.
     for (const n of this.nodes.values()) {
       if (!n.seats || isBody(n)) continue;
-      const id = n.id, plain = n.kind.split('@')[0].split(':').pop()!;
-      for (const slot of Object.keys(n.seats).map(Number)) {
+      const id = n.id, plain = n.kind.split('@')[0].split(':').pop()!, slots = Object.keys(n.seats).map(Number);
+      const def = needsCar(this.rideOf(n.kind), slots.flatMap((slot) => this.slotRow(n, slot)?.[2] ?? [])) ? CABIN : OWN_SEAT;
+      for (const slot of slots) {
         // its floor under the seat, where its rider's feet are (`sample`)
         const under = this.movingSeatHeight(n, slot) ?? seatOf(n.kind, n.slots?.find((x) => x[0] === slot)).height;
-        out.push({ entity: `${n.origin ?? entityOf(id)}#cabin-${slot}`, label: `${n.name ?? plain.replace(/_/g, ' ')} cabin`, def: CABIN, carrier: true,
+        out.push({ entity: `${n.origin ?? entityOf(id)}#cabin-${slot}`, label: `${n.name ?? plain.replace(/_/g, ' ')} cabin`, def, carrier: true,
           at: (t) => { const w = this.inSlot(this.world(id, 0, t), id, slot, t); return w ? { p: [w.p[0] / 1000, w.p[1] / 1000 - under, w.p[2] / 1000], yaw: -2 * Math.atan2(w.q[2], w.q[0]) } : null; } });
       }
     }

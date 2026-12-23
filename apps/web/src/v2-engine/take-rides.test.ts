@@ -1,11 +1,13 @@
 // K4 (0.135): a thing on a course (a balloon) is in the takes, where its course has it, so the camera can follow it and
 // the page can frame a ride with it; a Soul in its slot rides with it, standing (bridge.ts, takes.ts).
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { recordedTakeChunkSchema } from '@souls/protocol';
 import { V2Bridge, type CourseAt } from './bridge.ts';
+import { setKindEntries } from './kind-entries.ts';
 import { DT, TICK_US } from './takes.ts';
 import { defaultLookOf, entityWithLook } from './take-bodies.ts';
 
@@ -121,6 +123,35 @@ test('N14: a Soul in a seat that moves with its cabin is carried by the seat, an
     assert.equal(rec.def, 'ride-cabin', 'drawn as a cabin (WorldRideCars)');
     assert.ok(rec.carrier, 'a ride: the page frames its rider with it');
   }
+});
+
+test('#10093: a car is drawn only for a ride that does not have its riders in or on itself', () => {
+  // the entries as they are published; each ride's seats stand on courses of their own, as a world writes them
+  const rides = { cable_car: 'rides', big_wheel: 'rides', carousel: 'rides', locomotive: 'vehicles' };
+  const entries = new Map(Object.entries(rides).map(([kind, dir]) => [`eden:${kind}`, readFileSync(new URL(`../../../../content/kinds/${dir}/${kind}.json`, import.meta.url))]));
+  const drawn = () => {
+    const b = new V2Bridge({ rulesVersion: 'test/1' }); b.courseAt = seatAt;
+    const nodes = [...entries].map(([kind, bytes], i) => {
+      const e = JSON.parse(bytes.toString()) as { slots: Record<string, { at_mm: [number, number, number] }> }, slots = Object.values(e.slots).map((x, k) => [k + 1, ...x.at_mm, 0, 1]);
+      return { ...cableCar, id: `w.${20 + i}`, kind: `${kind}@1`, origin: kind.slice(5), slots, seats: Object.fromEntries(slots.map(([k]) => [k, new Uint8Array([2])])) };
+    });
+    b.receive({ t: 'snapshot', s: { nodes: [world, ...nodes], removed: [] } });
+    for (let n = 0; n < 4; n++) b.receive(part(n));
+    const defs = new Map<string, Set<string>>();
+    for (const [id, e] of Object.entries((b.view.takes.chunks.at(-1)!.take as { finalState: { entities: Record<string, { def: string; carrier?: unknown }> } }).finalState.entities)) {
+      const [ride, seat] = id.split('#cabin-'); if (!seat) continue;
+      assert.ok(e.carrier, `${id}: the page frames its rider with it, car or none`);
+      defs.set(ride, (defs.get(ride) ?? new Set()).add(e.def));
+    }
+    return Object.fromEntries([...defs].map(([ride, d]) => [ride, [...d].join()]));
+  };
+  assert.deepEqual(drawn(), { cable_car: 'ride-cabin', big_wheel: 'ride-cabin', carousel: 'ride-cabin', locomotive: 'ride-cabin' }, 'before the page has the entries, a car');
+  setKindEntries(entries);
+  try {
+    // the cable car's cabins leave the station it was built with; a wheel would tip its riders out (one with hanging cars of its own
+    // has none drawn all the same: ride-carriers.ts hasOwnCars); the carousel's horses and the engine's cab have theirs
+    assert.deepEqual(drawn(), { cable_car: 'ride-cabin', big_wheel: 'ride-cabin', carousel: 'ride-seat', locomotive: 'ride-seat' });
+  } finally { setKindEntries(new Map()); }
 });
 
 test('N14: in a still world (no part, only its pointer) the cabin and its rider go on along the course the pointer carries', async () => {

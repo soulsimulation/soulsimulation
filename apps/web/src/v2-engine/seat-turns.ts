@@ -45,6 +45,18 @@ export function ringTurn(rests: readonly V3[], now: readonly V3[]): SeatTurn | n
   return { axis: AXES[i], angle: Math.atan2(s, c) };
 }
 
+/** What a kind's entry says of its ride that this page asks (`ride`, docs/soul-actions/entry-format.md). */
+export type RideFacts = { ground?: unknown; returns?: unknown };
+/** How far apart the heights of a ring's seats may be, mm, for it to lie level. */
+const LEVEL_MM = 1000;
+/** #10093: whether the page draws a car under each rider of a ride whose seats the world moves: only where what the thing
+ *  itself draws at the seat can't have them in it. That is a ride through the air (its cabins leave the station the thing was
+ *  built with) and a ring that turns over (its riders would tip out; one whose thing has hanging cars of its own is left out by
+ *  LiveWorld). On level ground, there and back or round a level ring, the rider sits in or on the thing: a cab, a wooden horse.
+ *  `heights`: the seats' declared heights, mm. A ride whose entry the page does not have gets the car. */
+export const needsCar = (ride: RideFacts | null, heights: readonly number[]): boolean =>
+  ride?.ground !== 'level' || (ride.returns !== true && Math.max(...heights) - Math.min(...heights) > LEVEL_MM);
+
 let source: { at: (entity: string, t: number) => SeatTurn | null; entities: () => readonly string[] } | null = null;
 /** The live bridge registers its answer (null when it stops). */
 export function setSeatTurns(s: typeof source): void { source = s; }
