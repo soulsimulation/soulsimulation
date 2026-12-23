@@ -14464,7 +14464,7 @@ fn edit_checker(
                         };
                         let souls = buildsafe::souls(&copy, &kinds);
                         let load = ask.load;
-                        if owed_map::ask(*ask, own, souls, snapshot, &events).is_err() {
+                        if !owed_map::ask(*ask, own, souls, snapshot, &events) {
                             break;
                         }
                         eprintln!("OWED checker_us={} {load:?}", t0.elapsed().as_micros());
