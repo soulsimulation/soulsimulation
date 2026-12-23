@@ -6,7 +6,7 @@ import {WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
 // Everything is random access in take time, so scrubbing, pausing, the speed
 // and whether the engine camera is on can never change what is shown at a
 // given t (spec §18: the take plays identically with any camera).
-import {CLIP_FADE} from './clip-library.ts';
+import {CLIP_BODY,CLIP_FADE} from './clip-library.ts';
 import {PIANO_FADE,activityFrame} from './activity-poses.ts';
 import {ACT_BLEND,lastPostureChange,postureKind,type PostureChange} from './posture-transition.ts';
 import {RISE_LEAN, seatTransition} from './seat-transition.ts';
@@ -465,7 +465,8 @@ export class TakePeople {
 
     // #8653: how long a reach had run when the next activity began, so its crossfade starts from where it ended. Unknown,
     // activityFrame takes its age from the clock, and the hand was drawn out at the thing again
-    if(history.prevActivity==='reach')history.prevActivityDuration=(a.t[k]-a.t[k-1])*this.take.dt;
+    // #9684: and how long it had been back from one, for speech that was only coming back to its hands (planLibrary)
+    if(history.prevActivity==='reach'||a.v[k-2]==='reach')history.prevActivityDuration=(a.t[k]-a.t[k-1])*this.take.dt;
     if(age<PIANO_FADE&&(history.prevActivity==='play-piano'||history.prevActivity==='play-music'&&a.it)){
       let instrument:string|null=null;for(let i=(a.it?.length??0)-1;i>=0;i--)if(a.it![i]<a.t[k]){instrument=a.iv![i];break;}
       if(history.prevActivity==='play-piano'||instrument==='piano'||instrument==='keyboard'){
@@ -571,7 +572,7 @@ export class TakePeople {
     const sample:SampledHuman={id,p:stood?[e.p[0],e.p[1],e.p[2]]:current.p,yaw:stood?e.yaw:current.yaw,...(stood?{stood}:{}),walk:walk>=.01?walk:0,walkDist:walk>=.01?this.distanceAt(id,tick)??0:0,activity,nativeHands,heldEntries,
       ...(pointAim?{pointAim,pointAimTime:(this.take.startTick+tick)*this.take.dt*1e6}:{}),...(consumeMove?{consumeMove}:{}),
       // #8439: a reach's own hand and the point the world says it touches, as the live frame has them (line 897)
-      ...this.handsOf(id,tick,st),
+      ...this.handsOf(id,tick,st),...onBeatOf(st),...gestureSpanOf(st,(this.take.startTick+tick)*this.take.dt*1e6),
       ...(bodyModel?{bodyModel}:{}),...(heldEntries?.entries.length!==0&&typeof st.prop==='string'?{prop:st.prop}:{}),
       ...(typeof st.baseActivity==='string'?{baseActivity:st.baseActivity}:{}),...(typeof st.seatHeight==='number'?{seatHeight:st.seatHeight}:{}),
       ...this.activityHistory(id,tick,activity,walk>=.01?walk:0)};
@@ -663,7 +664,11 @@ export class TakePeople {
       // Known empty predecessors establish entry. A first already-held snapshot never supplies a fictitious pickup.
       if(!known&&before.heldEntries?.entries.length===0)known=true;
       // #8856: a reach that ends, or that a walk or another move cuts short, gives up both arms, full or empty
-      const hands=(before.activity==='reach'&&before.stood&&(after.activity!=='reach'||placeAt.has(at))?['left','right'] as const:heldArmHands(before,after))
+      // #9684: and so does a gesture of the whole standing body (a cheer, a nod) that begins or ends on one that holds something: no crossfade of the body has its free hand
+      const holding=heldArmHands(before,after),gesture=holding.length>0&&before.activity!==after.activity&&[before,after].some(s=>CLIP_BODY.has(s.activity??'idle'))&&before.seatHeight===undefined;
+      // (a seated body's other arm stays the seat's own)
+      const reached=before.activity==='reach'&&before.stood&&(after.activity!=='reach'||placeAt.has(at)),sits=before.seatHeight!==undefined;
+      const hands=(['left','right'] as const).filter(hand=>gesture||holding.includes(hand)||reached&&(!sits||!!reachOf(before,hand)))
         // #9637: at the end of a walk the reaching hand is on the thing's place just before and just after it is handed over, and the
         // body still goes its last step: eased from its pose on the body it went on with it, 12 cm past the thing
         // #9685: nor is a hand on a reach of its own given up for what only the other one takes or lays down: it came late to its own thing;
@@ -698,6 +703,9 @@ export class TakePeople {
     // to the existing contact handoff, including after release; random seeks use the same recorded barrier.
     if(this.clipOwnerTicks.get(id)?.some(at=>at>=newest-CLIP_FADE/this.take.dt&&at<=tick))return undefined;
     if(index<1||age<0||age>=CLIP_FADE)return undefined;
+    // #9684: a body at rest goes into a reach by the reach's own way: its idle turn fades out from where it was (restAgeAtReach), and it goes down for
+    // what lies low. Its whole pose faded from the one at rest as well held it up for a moment, and a walk that began in the fade cut it off at once
+    if(!seatOwned&&a.v[index]==='reach'&&a.v[index-1]==='idle'&&(index<2||(newest-a.t[index-1])*this.take.dt>=CLIP_FADE))return undefined;
     const prior=this.clipChains.get(id);
     if(prior?.boundary===boundary)return {...prior.origin,age};
     const sources:{offset:number;age:number;sample:SampledHuman}[]=[];
