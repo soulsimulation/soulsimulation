@@ -16671,16 +16671,21 @@ mod tests {
         };
         // `word`, taken by the clock thread, then how many redactions are held once the time has passed.
         let mut tick = 0;
+        let held = || {
+            let (to, held) = channel();
+            world.syncs.send(ToSync::Held(to)).unwrap();
+            held.recv().unwrap()
+        };
         let mut after = |word: Event| {
             tick += 1;
             world.events.send(word).unwrap();
             let (done, ran) = channel();
             world.events.send(Event::RunTo { tick, done }).unwrap();
             ran.recv().unwrap();
+            // The sync thread has taken the word before the time passes.
+            held();
             passed.fetch_add(syncs::KEPT_FOR.as_secs(), Ordering::SeqCst);
-            let (to, held) = channel();
-            world.syncs.send(ToSync::Held(to)).unwrap();
-            held.recv().unwrap()
+            held()
         };
         asks();
         let here = |whole| Event::Presence(1, vec![(soul, true)], whole);
