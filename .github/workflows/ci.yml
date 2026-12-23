@@ -75,7 +75,7 @@ jobs:
         working-directory: new/v2
         run: |
           rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt --no-self-update
-          git -C .. fetch -q --depth 1 https://github.com/$GITHUB_REPOSITORY 42a9b46aae086221f26ef6d45281e36be32fef3d
+          git -C .. fetch -q --depth 1 https://github.com/$GITHUB_REPOSITORY aa4fdec7c3032fb272ba3ea9de2280c8577ceefe
           git -C .. checkout -q --detach FETCH_HEAD
           code=0
           cargo fmt --all --check || code=1
