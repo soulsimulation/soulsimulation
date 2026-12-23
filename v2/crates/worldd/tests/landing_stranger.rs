@@ -2193,9 +2193,11 @@ fn i9719_the_last_ones_leave_waits_with_its_reason_while_places_are_looked_at() 
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
     c.carry(Vec3::new(4 * M, 0, 0));
     let first = logged(&c.w).len();
-    c.hands[1].send("activity:leave", crew, BTreeMap::new());
-    let got = c.hands[0].act("activity:leave", crew, BTreeMap::new());
-    assert_eq!(got.kind, 1, "{got:?}");
+    // One is gone before the other asks: sent together, either could be the last.
+    for hand in [1, 0] {
+        let got = c.hands[hand].act("activity:leave", crew, BTreeMap::new());
+        assert_eq!(got.kind, 1, "{hand}: {got:?}");
+    }
     let words = waiting_words(&c, first);
     assert!(!words.is_empty(), "no reason was said");
     assert_eq!(where_is(&c.w, c.nodes["crate"]).0, Some(c.w.ground));
