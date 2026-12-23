@@ -4,9 +4,10 @@
 //!
 //! 1. **A set of scopes, never one.** A scope is a node held for good ([`Scope::Node`]) or the room a body stands in
 //!    ([`Scope::Follow`]). When the body changes room the new node is added (and its counts sent) before the old one
-//!    is dropped, both named in the stream. E1's world-wide index and a scope of one named Soul join this set later.
-//! 2. **The interest set is a fact of the world** (`interest.rs`): the same under any load and any budget. Only what
-//!    is sent of it changes with the level: `full` every entry of a body in the set, on the tick it is read; `sampled`
+//!    is dropped, both named in the stream. Each body followed has its own room, dropped when none of them is in it.
+//!    E1's world-wide index and a scope of one named Soul join this set later.
+//! 2. **The interest set is a fact of the world** (`interest.rs`): the same under any load and any budget, the bodies
+//!    near any of those followed. Only what is sent of it changes with the level: `full` every entry of a body in the set, on the tick it is read; `sampled`
 //!    one entry a body a world second, and every one that is not a plain motion sample or hands motion off; `outline`
 //!    who entered and left the set; `counts` nothing of it.
 //!    An entry is of the bodies it changes; one that changes nothing, of the first body an event names in field 1 (a
@@ -26,7 +27,7 @@
 //!    the next second opens with a marked gap, `{1: 8, 2: second, 3: items not sent}`.
 //! 5. **Addressed events have their own queue** ([`Hub::address`]: a receipt, an utterance to this Soul, from inside
 //!    the set or from outside it, E13): sent first, never merged and never dropped. One that does not fit this second
-//!    waits for the next. Grants, scope changes and gaps travel in the same queue, and so does what an order tells
+//!    waits for the next; utterances past those one second holds wait in the hub ([`Behind`]). Grants, scope changes and gaps travel in the same queue, and so does what an order tells
 //!    its own Soul (#9271): as an entry (`{1: 1, 2: entry}`), to each subscription of that Soul that follows the body,
 //!    and never as detail too, so it arrives once at every level, a crowd's `outline` and `counts` included. An utterance (`souls:said`, B11) is
 //!    addressed by the hub itself from the log's part (#3231): its whole entry, to each subscription that follows one
@@ -330,13 +331,23 @@ fn rank(l: Level) -> usize {
         .unwrap_or(ORDER.len() - 1)
 }
 
-/// How far a subscriber has come in what it is sent again (#9515).
+/// How far a subscriber has come in what waits for it in the hub (#9515): what it asked to be sent again, or what was
+/// said to it when more than a second's worth waited already.
 struct Behind {
     /// The utterance to go on with, counted from the hub's first.
     next: u64,
-    /// The second it asked from, and whether the hub still has all it heard since.
+    /// The second it asked from, or of the first that waits, and whether the hub still has all it heard since.
     since: i64,
     whole: bool,
+    /// It asked: it is told the end of it. Else only when some of it is no longer kept.
+    asked: bool,
+}
+
+/// A body a subscriber follows, the node it is held in, if any, and the bodies near it.
+struct Followed {
+    body: Id,
+    room: Option<Id>,
+    near: Interest,
 }
 
 struct Sub {
@@ -345,11 +356,12 @@ struct Sub {
     audiences: BTreeSet<Id>,
     /// The nodes held now, in the order added.
     held: Vec<Id>,
-    /// The node held for the followed body, if any.
-    follow: Option<(Id, Id)>,
+    /// The bodies followed, each once.
+    followed: Vec<Followed>,
     asked: Level,
     budget: u64,
     grant: Grant,
+    /// The bodies near any of those followed.
     interest: Interest,
     /// The world second each body of the set was last sent at `sampled`.
     sampled: BTreeMap<Id, i64>,
@@ -358,8 +370,7 @@ struct Sub {
     /// Counts by cell were not sent this second: every table is sent whole next second.
     resync: bool,
     urgent: VecDeque<Out>,
-    /// What it asked to be sent again and was not yet ([`Hub::again`]): until it has it all, what is said to it now waits
-    /// its turn in the hub too.
+    /// What waits for it in the hub: until it has it all, what is said to it now waits its turn there too.
     behind: Option<Behind>,
     out: Vec<Out>,
     spent: u64,
@@ -421,7 +432,8 @@ impl Sub {
     }
 
     fn drop_node(&mut self, node: Id) -> R<()> {
-        let still = self.scopes.contains(&Scope::Node(node));
+        let still = self.scopes.contains(&Scope::Node(node))
+            || self.followed.iter().any(|f| f.room == Some(node));
         if !still && let Some(i) = self.held.iter().position(|h| *h == node) {
             self.held.remove(i);
             self.tables.remove(&node);
@@ -433,8 +445,15 @@ impl Sub {
         Ok(())
     }
 
-    /// Queues what it is sent again, as much as its second has room for (#9515): read and put together only as it is
-    /// sent, so that hundreds who ask at once cost what they are sent, not all they missed. Then whether that was all.
+    /// The bytes that its second has taken and that are queued, from the queue's `from`th on.
+    fn taken(&self, from: usize) -> u64 {
+        let queued = self.urgent.iter().skip(from);
+        self.spent + queued.map(|o| o.bytes.len() as u64).sum::<u64>()
+    }
+
+    /// Queues what waits for it in the hub, as much as its second has room for (#9515): read and put together only as
+    /// it is sent, so that hundreds who ask at once cost what they are sent, not all they missed. Then whether that was
+    /// all.
     /// `gone`: how many utterances the hub has let go, before those of `said`.
     fn catch_up(
         &mut self,
@@ -445,11 +464,7 @@ impl Sub {
         let Some(mut b) = self.behind.take() else {
             return Ok(());
         };
-        let bytes = |s: &Sub, from: usize| -> u64 {
-            let queued = s.urgent.iter().skip(from);
-            queued.map(|o| o.bytes.len() as u64).sum()
-        };
-        let mut full = self.spent + bytes(self, 0);
+        let mut full = self.taken(0);
         if b.next < gone {
             (b.next, b.whole) = (gone, false);
         }
@@ -457,6 +472,9 @@ impl Sub {
         while full <= self.budget {
             let at = usize::try_from(b.next - gone).unwrap_or(usize::MAX);
             let Some((_, u)) = said.get(at) else {
+                if b.whole && !b.asked {
+                    return Ok(());
+                }
                 return self.push_urgent(
                     Kind::Again,
                     map(vec![
@@ -468,7 +486,7 @@ impl Sub {
             };
             let before = self.urgent.len();
             tell(self, store, u)?;
-            full += bytes(self, before);
+            full += self.taken(before) - self.spent;
             b.next += 1;
         }
         self.behind = Some(b);
@@ -1067,7 +1085,7 @@ impl Hub {
             scopes: r.scopes.clone(),
             audiences,
             held: Vec::new(),
-            follow: None,
+            followed: Vec::new(),
             asked: r.level,
             budget: r.budget,
             grant: g,
@@ -1091,11 +1109,17 @@ impl Hub {
         for sc in &r.scopes {
             match *sc {
                 Scope::Node(n) => s.add(n)?,
+                Scope::Follow(body) if s.followed.iter().any(|f| f.body == body) => {}
                 Scope::Follow(body) => {
-                    if let Some((room, _)) = self.places.of(body) {
+                    let room = self.places.of(body).map(|(room, _)| room);
+                    if let Some(room) = room {
                         s.add(room)?;
-                        s.follow = Some((body, room));
                     }
+                    s.followed.push(Followed {
+                        body,
+                        room,
+                        near: Interest::default(),
+                    });
                 }
             }
         }
@@ -1130,6 +1154,7 @@ impl Hub {
             next: self.gone + first as u64,
             since,
             whole,
+            asked: true,
         });
         s.catch_up(&self.said, self.gone, self.words.as_deref())?;
         s.send(Vec::new());
@@ -1438,11 +1463,20 @@ impl Hub {
             self.second = Some(second);
             self.nodes = self.node_seconds(second)?;
         }
-        for u in &said {
-            // One still sent what it missed is told of this in its turn.
-            let there = self.subs.iter_mut().flatten();
-            for s in there.filter(|s| s.behind.is_none()) {
-                failed = failed.and(tell(s, self.words.as_deref(), u));
+        for (next, u) in (self.gone + self.said.len() as u64..).zip(&said) {
+            for s in self.subs.iter_mut().flatten() {
+                // One for whom more waits than its second holds is told of this in its turn.
+                if s.behind.is_none() && s.taken(0) > s.budget {
+                    s.behind = Some(Behind {
+                        next,
+                        since: second,
+                        whole: true,
+                        asked: false,
+                    });
+                }
+                if s.behind.is_none() {
+                    failed = failed.and(tell(s, self.words.as_deref(), u));
+                }
             }
         }
         // A word is heard up to the second before its own ([`Hub::again`]), so that one is no hole.
@@ -1754,12 +1788,14 @@ impl Hub {
         let Some(s) = self.subs[i].as_mut() else {
             return Ok(());
         };
-        // 1. The followed room: a new one is added, its counts sent, before the old is dropped.
+        // 1. The room of each body followed: a new one is added, its counts sent, before the old is dropped.
         let mut extra: Vec<Out> = Vec::new();
-        for sc in s.scopes.clone() {
-            let Scope::Follow(body) = sc else { continue };
-            let now = places.of(body).map(|(n, _)| n);
-            let was = s.follow.map(|(_, n)| n);
+        let mut near_changed = false;
+        for k in 0..s.followed.len() {
+            let f = &mut s.followed[k];
+            near_changed |= f.near.update(places, f.body);
+            let now = places.of(f.body).map(|(n, _)| n);
+            let was = std::mem::replace(&mut f.room, now);
             if now != was {
                 if let Some(n) = now {
                     s.add(n)?;
@@ -1774,21 +1810,17 @@ impl Hub {
                 if let Some(o) = was {
                     s.drop_node(o)?;
                 }
-                s.follow = now.map(|n| (body, n));
             }
-            // 2. The interest set, the same whatever the level or the budget.
-            let before = s.interest.set.clone();
-            if s.interest.update(places, body) {
-                let entered: Vec<Value> = s
-                    .interest
-                    .set
-                    .difference(&before)
-                    .map(|id| id.to_value())
-                    .collect();
-                let left: Vec<Value> = before
-                    .difference(&s.interest.set)
-                    .map(|id| id.to_value())
-                    .collect();
+        }
+        // 2. The interest set, the same whatever the level or the budget: the bodies near any of those followed.
+        if near_changed {
+            let set = s.followed.iter().flat_map(|f| &f.near.set).copied();
+            let set: BTreeSet<Id> = set.collect();
+            let ids = |a: &BTreeSet<Id>, b: &BTreeSet<Id>| -> Vec<Value> {
+                a.difference(b).map(|id| id.to_value()).collect()
+            };
+            let (entered, left) = (ids(&set, &s.interest.set), ids(&s.interest.set, &set));
+            if !(entered.is_empty() && left.is_empty()) {
                 let v = map(vec![
                     (1, Value::Uint(2)),
                     (2, Value::Array(entered)),
@@ -1799,6 +1831,7 @@ impl Hub {
                     bytes: bytes_of(v)?,
                 });
             }
+            s.interest.set = set;
         }
         // 3. What each level would send this tick, and its cost.
         // Each level's entries by their index in the part (#7278): an entry of two bodies in the set goes once, and a
@@ -2476,6 +2509,52 @@ mod seed_speech_tests {
             assert!(got.is_sorted_by(|a, b| a < b), "in order, each once");
             let all = 2..=last;
             assert_eq!(all.eq(got.iter().copied()), whole, "{} sent", got.len());
+        }
+    }
+
+    /// #9515: no more waits in memory for one listener than its second has room for, however much is said to it. It is
+    /// sent all of it in order, or as much as the hub keeps; then it is told that some is missing, and only then.
+    #[test]
+    fn i9515_what_is_said_to_one_waits_in_the_hub() {
+        const BUDGET: u64 = 8_000;
+        for (lines, whole) in [(300, true), (3 * SAID_KEPT as u64, false)] {
+            let mut hub = Hub::new();
+            whisper(&mut hub, 10, 1, 4);
+            let r = Request {
+                scopes: vec![Scope::Follow(id(3))],
+                level: Level::Counts,
+                budget: BUDGET,
+            };
+            let sub = hub.subscribe_as(r, BTreeSet::from([id(3)])).unwrap();
+            let (mut got, mut told) = (Vec::new(), Vec::new());
+            let mut said = 0;
+            for second in 11..150 {
+                // A third of them each second, then one a second to another, that time goes on.
+                let (n, to) = if second < 14 { (lines / 3, 3) } else { (1, 4) };
+                for _ in 0..n {
+                    said += 1;
+                    whisper(&mut hub, second, 1_000 + said, to);
+                    let s = hub.subs[sub].as_ref().unwrap();
+                    let waits: usize = s.urgent.iter().map(|o| o.bytes.len()).sum();
+                    assert!(waits as u64 <= BUDGET, "{waits} bytes wait");
+                }
+                for o in hub.drain(sub) {
+                    if let Some(h) = heard(&o.bytes).unwrap() {
+                        got.push(h.sequence);
+                    } else if o.kind == Kind::Again {
+                        let Value::Map(m) = decode(&o.bytes).unwrap().value else {
+                            panic!("a map");
+                        };
+                        told.push(m[&3].clone());
+                    }
+                }
+            }
+            assert!(got.is_sorted_by(|a, b| a < b), "in order, each once");
+            let all = 1_001..=1_000 + lines;
+            assert_eq!(all.eq(got.iter().copied()), whole, "{} sent", got.len());
+            let missing: &[Value] = if whole { &[] } else { &[Value::Uint(0)] };
+            assert_eq!(told, missing);
+            assert!(hub.subs[sub].as_ref().unwrap().behind.is_none());
         }
     }
 }

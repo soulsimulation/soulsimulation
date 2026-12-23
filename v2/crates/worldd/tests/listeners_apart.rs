@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
 use replica::encode::{Name, Value, decode, encode};
 use replica::ids::{Hash, Id, Purpose, Scope as IdScope};
-use replica::pose::{Frame, Pose, Quat, Support, Vec3};
+use replica::pose::{Frame, HandOff, Owner, Pose, Quat, Support, Vec3};
 use replica::speech::{Said, heard};
 use replica::views::Level;
 use replica::world_model::Audience;
@@ -16,7 +16,7 @@ use worldd::views::subscription::{Hub, Kind, Out, Request, Scope};
 const BODY: &str =
     "souls:body@1220ee1ad75a34f067112ef6d2a095fe5bd3e121a75611a1a95ba85198efcb131cb2";
 const BUDGET: u64 = 8_000;
-/// The room every body stands in, and who speaks.
+/// The room a body stands in when none is named, and who speaks.
 const ROOM: u64 = 1;
 const SPEAKER: u64 = 2;
 
@@ -44,27 +44,45 @@ fn effect(second: u64, node: u64, changes: Vec<Change>) -> Effect {
     }
 }
 
-/// `body` comes to stand in the room.
-fn stands(second: u64, body: u64) -> Effect {
+fn pose(room: u64) -> Pose {
+    Pose {
+        frame: Frame {
+            node: id(room),
+            slot: None,
+        },
+        position: Vec3::new(0, 0, 0),
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: id(room),
+            height: 0,
+        },
+    }
+}
+
+/// `body` comes to stand in `room`.
+fn stands(second: u64, body: u64, room: u64) -> Effect {
     let create = Change::Create {
         node: id(body),
         kind: Name::new(BODY).expect("a name"),
-        pose: Pose {
-            frame: Frame {
-                node: id(ROOM),
-                slot: None,
-            },
-            position: Vec3::new(0, 0, 0),
-            orientation: Quat::IDENTITY,
-            support: Support::Surface {
-                surface: id(ROOM),
-                height: 0,
-            },
-        },
+        pose: pose(room),
         audience: Audience::Everyone,
         fields: BTreeMap::new(),
     };
-    effect(second, ROOM, vec![create])
+    effect(second, room, vec![create])
+}
+
+/// `body` walks, in `room`.
+fn walks(second: u64, body: u64, room: u64) -> Effect {
+    let motion = Change::Motion(HandOff {
+        node: id(body),
+        at: i64::try_from(second).expect("a second") * 1_000_000,
+        from: Owner::Mover,
+        to: Owner::Mover,
+        pose: pose(room),
+        linear: Vec3::new(1_000_000, 0, 0),
+        angular: Vec3::ZERO,
+    });
+    effect(second, body, vec![motion])
 }
 
 /// Line `sequence`, said to `body` alone.
@@ -99,7 +117,7 @@ fn tick(hub: &mut Hub, effects: &[Effect]) {
 /// A hub in whose room each of `bodies` stands from second 10 on.
 fn room(bodies: impl IntoIterator<Item = u64>) -> Hub {
     let mut hub = Hub::new();
-    let stand: Vec<Effect> = bodies.into_iter().map(|b| stands(10, b)).collect();
+    let stand: Vec<Effect> = bodies.into_iter().map(|b| stands(10, b, ROOM)).collect();
     tick(&mut hub, &stand);
     hub
 }
@@ -273,4 +291,76 @@ fn i9515_what_one_is_sent_again_changes_nothing_for_another() {
         assert_eq!(others, (10_031..10_080).collect::<Vec<u64>>());
         assert_eq!(others_counts, 49, "the other is sent its counts");
     }
+}
+
+/// One who follows ten bodies in five rooms, twenty ticks a second: it is told each room once, and again only when one
+/// of them changes it; it is sent each room's count once a second, and each line said to one of them at once.
+#[test]
+fn i9515_who_follows_several_bodies_is_told_each_ones_room_once() {
+    let mut hub = Hub::new();
+    // At 20 one of the two in a room goes to another's; at 30 the other follows it.
+    let room = |second: u64, body: u64| match body {
+        100 if second >= 20 => 2,
+        105 if second >= 30 => 2,
+        _ => 1 + body % 5,
+    };
+    let stand: Vec<Effect> = (100..110).map(|b| stands(10, b, room(10, b))).collect();
+    tick(&mut hub, &stand);
+    let r = Request {
+        scopes: (100..110).map(|b| Scope::Follow(id(b))).collect(),
+        level: Level::Counts,
+        budget: BUDGET,
+    };
+    let page = hub.subscribe_as(r, BTreeSet::new()).expect("subscribed");
+    let mut told = hub.drain(page);
+    let of = |items: &[Out], kind| items.iter().filter(|o| o.kind == kind).count();
+    for second in 11..40 {
+        let mut sent = Vec::new();
+        for n in 0..20 {
+            let body = 100 + n % 10;
+            let mut said = line(second, 1_000 + second * 20 + n, body);
+            said.envelope.audience = Audience::Everyone;
+            tick(&mut hub, &[walks(second, body, room(second, body)), said]);
+            let now = hub.drain(page);
+            assert_eq!(lines(&now), [1_000 + second * 20 + n], "at once");
+            sent.extend(now);
+        }
+        let rooms = if second > 30 { 4 } else { 5 };
+        assert!(second == 30 || counts(&sent) == rooms, "at {second}");
+        told.extend(sent);
+        assert_eq!(of(&told, Kind::Added), 5, "each room once, at {second}");
+        let left = usize::from(second >= 30);
+        assert_eq!(of(&told, Kind::Dropped), left, "when nobody is in it");
+    }
+}
+
+/// Who follows two bodies in two rooms is sent what happens near each of them, and told once who is near.
+#[test]
+fn i9515_who_follows_two_bodies_sees_what_is_near_each() {
+    let mut hub = Hub::new();
+    let stand = [(100, 1), (101, 1), (200, 5), (201, 5), (300, 6)];
+    tick(&mut hub, &stand.map(|(b, room)| stands(10, b, room)));
+    let r = Request {
+        scopes: vec![Scope::Follow(id(100)), Scope::Follow(id(200))],
+        level: Level::Full,
+        budget: 1_000_000,
+    };
+    let page = hub.subscribe_as(r, BTreeSet::new()).expect("subscribed");
+    let mut told = hub.drain(page);
+    // The first tick finds who is near.
+    tick(&mut hub, &[walks(11, 300, 6)]);
+    told.extend(hub.drain(page));
+    for second in 12..20 {
+        for (body, room, near) in [(101, 1, 1), (201, 5, 1), (300, 6, 0)] {
+            tick(&mut hub, &[walks(second, body, room)]);
+            let sent = hub.drain(page);
+            let entries = sent.iter().filter(|o| o.kind == Kind::Entry).count();
+            assert_eq!(entries, near, "{body} at {second}");
+            told.extend(sent);
+        }
+    }
+    let members = told.iter().filter(|o| o.kind == Kind::Members).count();
+    assert_eq!(members, 1, "told once who is near");
+    let near = BTreeSet::from([100, 101, 200, 201].map(id));
+    assert_eq!(hub.interest(page), Some(&near));
 }
