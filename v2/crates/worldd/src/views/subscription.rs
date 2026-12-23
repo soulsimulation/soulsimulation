@@ -295,6 +295,8 @@ pub enum Kind {
 /// How many utterances the hub keeps to send again to one who missed them (#9515): some twenty minutes of 20 Souls
 /// talking, about 2 MB.
 const SAID_KEPT: usize = 2_048;
+/// Of how many bodies the hub notes since when an inbox listens for them (#9515): as many as a gateway keeps inboxes.
+const LISTENS_KEPT: usize = 4_096;
 
 /// One item sent, and its bytes (shared with every subscriber sent the same).
 #[derive(Clone, Debug)]
@@ -662,6 +664,19 @@ impl Members {
     }
 }
 
+/// The note since when an inbox listens for `body`, made with `at` if there is none. Past [`LISTENS_KEPT`] the one that
+/// listens longest is let go: without its note it is told, when it asks, that words may be missing.
+fn noted(listens: &mut BTreeMap<Id, i64>, body: Id, at: i64) -> &mut i64 {
+    if listens.len() >= LISTENS_KEPT
+        && !listens.contains_key(&body)
+        && let Some((oldest, _)) = listens.iter().min_by_key(|(_, at)| **at)
+    {
+        let oldest = *oldest;
+        listens.remove(&oldest);
+    }
+    listens.entry(body).or_insert(at)
+}
+
 /// Queues an utterance for one subscriber, if it hears it and may read it.
 fn tell(s: &mut Sub, store: Option<&Store>, u: &Utterance) -> R<()> {
     let (bytes, hearers, readers, words, speaker, to) = u;
@@ -730,7 +745,7 @@ pub struct Hub {
     holes: VecDeque<(i64, i64)>,
     /// The newest second of the log this run began with ([`Hub::log_ends`]; the least there is, if no record of it was
     /// read), and for each body the newest second reached when a Soul's inbox first listened for it since (#9515): it
-    /// has heard nothing of this run before that.
+    /// has heard nothing of this run before that. At most [`LISTENS_KEPT`].
     log_end: Option<i64>,
     listens: BTreeMap<Id, i64>,
     nodes: BTreeMap<Id, NodeSecond>,
@@ -1109,7 +1124,7 @@ impl Hub {
             && s.asked == Level::Counts
         {
             s.new = !self.listens.contains_key(&body);
-            self.listens.entry(body).or_insert(self.reached);
+            noted(&mut self.listens, body, self.reached);
         }
         // Initial grants and scopes use the same urgent budget without waiting for another world commit.
         s.send(Vec::new());
@@ -1146,8 +1161,9 @@ impl Hub {
         let gone = |end: &i64| since > *end && listened.is_none_or(|at| since < at);
         let end = self.log_end.filter(gone);
         if let (Some(_), [Scope::Follow(body)]) = (end, &s.scopes[..]) {
-            // Asked again before it could note that, it is told again.
-            let at = self.listens.entry(*body).or_insert(since);
+            // Asked again before it could note that, it is told again; and at each ask while this world has yet to pass
+            // the second it asked from, though it may have heard one since: that errs on the safe side.
+            let at = noted(&mut self.listens, *body, since);
             *at = (*at).max(since.saturating_add(3));
         }
         let whole =
@@ -2484,6 +2500,46 @@ mod seed_speech_tests {
             whisper(&mut hub, 40, 5_001, 2);
             assert_eq!(again(&mut hub, 2, second), (vec![5_001], false), "{second}");
         }
+    }
+
+    /// #9515: no more inboxes are noted than the bound. The one that listens longest is let go first, and is told that
+    /// words may be missing when it asks.
+    #[test]
+    fn i9515_so_many_inboxes_are_noted_and_no_more() {
+        let mut hub = Hub::new();
+        whisper(&mut hub, 14, 1, 2);
+        hub.log_ends();
+        whisper(&mut hub, 40, 2, 2);
+        // An inbox for `body` that asks from second `since`, if it does: whether it is told that it has everything.
+        let listens = |hub: &mut Hub, body: u64, since: Option<i64>| {
+            let r = Request {
+                scopes: vec![Scope::Follow(id(body))],
+                level: Level::Counts,
+                budget: 1_000_000,
+            };
+            let sub = hub.subscribe_as(r, BTreeSet::from([id(body)])).unwrap();
+            if let Some(since) = since {
+                hub.again(sub, since).unwrap();
+            }
+            let sent = hub.drain(sub);
+            hub.unsubscribe(sub);
+            let mark = sent.iter().find(|o| o.kind == Kind::Again)?;
+            let Value::Map(m) = decode(&mark.bytes).unwrap().value else {
+                panic!("a map");
+            };
+            Some(m[&3] == Value::Uint(1))
+        };
+        assert_eq!(listens(&mut hub, 2, None), None);
+        whisper(&mut hub, 41, 3, 2);
+        let others = 1_000..1_000 + LISTENS_KEPT as u64;
+        for body in others.clone().skip(1) {
+            listens(&mut hub, body, None);
+        }
+        assert_eq!(listens(&mut hub, 2, Some(41)), Some(true), "still noted");
+        listens(&mut hub, others.start, None);
+        assert_eq!(hub.listens.len(), LISTENS_KEPT);
+        assert_eq!(listens(&mut hub, 2, Some(41)), Some(false), "let go");
+        assert_eq!(hub.listens.len(), LISTENS_KEPT);
     }
 
     /// #9515: one who missed more than its budget holds is sent it over the seconds that follow, in order and each once,
