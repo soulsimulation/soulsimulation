@@ -3051,10 +3051,7 @@ impl Bodies {
             None => self.slots.way_of(&self.runner.controller, body, thing),
         };
         match by {
-            Some((by, _))
-                if !self.closed.tells_of(tree, by, Some(body))
-                    || self.closed.hides_from(tree, body, by) =>
-            {
+            Some((by, _)) if !self.closed.tells_both(tree, by, body) => {
                 crate::unstick::unnamed(&words, by)
             }
             _ => words,
@@ -3209,16 +3206,14 @@ impl Bodies {
                             // Nobody learns of a body it may not see (the closed kinds' one rule): with either kept
                             // from the other, no entry is written and the one who waits reads "somebody".
                             let tree = world.unwrap_or(&self.town.tree);
-                            let hidden = self.closed.hides_from(tree, by, body)
-                                || self.closed.hides_from(tree, body, by);
-                            if w.tell && !hidden {
+                            let told = self.closed.tells_both(tree, by, body);
+                            if w.tell && told {
                                 let thing =
                                     crate::unstick::thing_shown(&self.closed, tree, w.thing);
                                 let shown =
                                     crate::unstick::place_shown(&self.closed, tree, w.thing, w.to);
                                 self.wind_log.push(crate::unstick::in_way(&w, thing, shown));
                             }
-                            let told = !hidden && self.closed.tells_of(tree, by, Some(body));
                             self.sit_waits.push((
                                 id,
                                 end,
