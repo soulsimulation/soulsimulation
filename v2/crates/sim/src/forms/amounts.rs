@@ -78,6 +78,16 @@ pub(super) fn past(field: u64, node: Id, by: Option<i64>, most: bool) -> String 
     }
 }
 
+/// What a `no-room` refusal says: the thing and the amount the act itself names (`"room"` names none). Never the room
+/// the thing has left, which with its most is the amount it holds, nor the amount as cut down to what its source has:
+/// one who may be told either field reads it there.
+pub(super) fn no_room(node: Id, amount: &Amount) -> String {
+    match amount {
+        Amount::Units(n) => format!("{} has no room for the {n} asked", show(node)),
+        Amount::Room => format!("{} has no room for it", show(node)),
+    }
+}
+
 fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
     Err(Refusal {
         name,
@@ -683,8 +693,8 @@ pub(super) fn out_of_hands(
         return refuse(
             "no-room",
             format!(
-                "{} has room for {room}, {asked} asked; next: make room in it, or give it to one that has room",
-                show(node)
+                "{}; next: make room in it, or give it to one that has room",
+                no_room(node, &amount)
             ),
         );
     }
@@ -1111,10 +1121,7 @@ impl Cx<'_> {
                     Amount::Room => room.min(above),
                 };
                 if moved > room {
-                    return refuse(
-                        "no-room",
-                        format!("{} has room for {room}, {moved} asked", show(into)),
-                    );
+                    return refuse("no-room", no_room(into, amount));
                 }
                 // Nothing to move (an ask of 0, as a caddy's blend of no mint, or a source at its least, as a caddy's
                 // recover of an empty mint well) is never refused, as the reference never refuses it: both fields are
