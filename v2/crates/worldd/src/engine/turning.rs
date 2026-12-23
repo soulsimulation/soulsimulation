@@ -3129,7 +3129,7 @@ pub(crate) mod support_tests {
     #[test]
     fn i9493_a_load_nothing_takes_is_judged_at_a_slowing_pace() {
         const S: i64 = 1_000_000;
-        let (mut e, _, c, act) = fixture(None, 400_000);
+        let (mut e, tree, c, act) = fixture(None, 400_000);
         let key = act.target.unwrap();
         let due = |e: &Engine, now| e.slow_due(&tree, &c, key, now, &Default::default());
         assert!(due(&e, 0), "one not asked slowly always is");
@@ -3189,8 +3189,8 @@ pub(crate) mod support_tests {
             let n = i64::try_from(n.count()).unwrap();
             (n, now + (n - 1) * HOIST_TICK)
         };
-        let (n, mut last) = row(&mut e, &mut tree, &c, &[who], 0);
-        assert_eq!(n, round, "every place is looked at first");
+        let (times, mut last) = row(&mut e, &mut tree, &c, &[who], 0);
+        assert_eq!(times, round, "every place is looked at first");
         for wait in [1, 2, 4, 8, 16, 16] {
             assert!(!judged(&mut e, &mut tree, &c, &[who], last + wait * S - 1));
             last += wait * S;
@@ -3198,8 +3198,8 @@ pub(crate) mod support_tests {
         }
         // The one in the way has gone.
         c.remove(who);
-        let (n, last) = row(&mut e, &mut tree, &c, &[], last + HOIST_TICK);
-        assert_eq!(n, round, "gone");
+        let (times, last) = row(&mut e, &mut tree, &c, &[], last + HOIST_TICK);
+        assert_eq!(times, round, "gone");
         assert!(!judged(&mut e, &mut tree, &c, &[], last + S - 1));
         // A thing far off changes nothing, one near does, and so does its going.
         let ground = e.carries[&key].ground;
@@ -3253,18 +3253,18 @@ pub(crate) mod support_tests {
         let mut gone = set(&near, gone, mint_id(911));
         let now = last + HOIST_TICK;
         assert!(!judged(&mut e, &mut far, &c, &[], now), "far off");
-        let (n, last) = row(&mut e, &mut near, &c, &[], now);
-        assert_eq!(n, round, "a post beside it");
-        let (n, last) = row(&mut e, &mut gone, &c, &[], last + HOIST_TICK);
-        assert_eq!(n, round, "and gone again");
+        let (times, last) = row(&mut e, &mut near, &c, &[], now);
+        assert_eq!(times, round, "a post beside it");
+        let (times, last) = row(&mut e, &mut gone, &c, &[], last + HOIST_TICK);
+        assert_eq!(times, round, "and gone again");
         // A leave is not kept waiting for the next time, nor does it have the load judged at every tick while it waits.
         let first = e.activities.everyone(key).unwrap()[0].clone();
         let mut leave = act.clone();
-        (leave.id, leave.verb) = (mint_id(912), Verb::Leave);
+        (leave.id, leave.verb) = (mint_id(912), super::super::Verb::Leave);
         (leave.body, leave.soul) = (first.body, first.soul);
         e.held.insert(key, vec![leave]);
-        let (n, last) = row(&mut e, &mut gone, &c, &[], last + HOIST_TICK);
-        assert_eq!(n, round, "a leave");
+        let (times, last) = row(&mut e, &mut gone, &c, &[], last + HOIST_TICK);
+        assert_eq!(times, round, "a leave");
         assert!(!judged(&mut e, &mut gone, &c, &[], last + S - 1));
         assert!(judged(&mut e, &mut gone, &c, &[], last + S));
         // The world does not sleep over one whose client is there.
