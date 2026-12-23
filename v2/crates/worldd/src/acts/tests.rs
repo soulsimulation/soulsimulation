@@ -3179,6 +3179,11 @@ fn an_away_member_leaves_only_where_its_things_own_leave_does_more_than_take_lin
 /// #7028: the shared cases' story circle on a committed tree: Soul 51 (body 2) holds the turn (`teller`, link 302) and
 /// is a member (link 300); Soul 52 (body 3) is a member (link 301). The Souls' ids, its own Acts, and the link ids.
 fn story_circle_held() -> (Tree, Acts, [Id; 2], Id, [Id; 3]) {
+    story_circle_with(false)
+}
+
+/// [`story_circle_held`], the first body `private` or open.
+fn story_circle_with(private: bool) -> (Tree, Acts, [Id; 2], Id, [Id; 3]) {
     use replica::encode::Value;
     use replica::ids::{FIXTURE_SCOPE_A, Hash, Purpose};
     use replica::world_model::{FIXTURE_SCOPE_SOULS, parse_kinds, parse_world};
@@ -3206,8 +3211,12 @@ fn story_circle_held() -> (Tree, Acts, [Id; 2], Id, [Id; 3]) {
             kind_ns = kind.split(':').next().unwrap()
         )
     };
+    let marks = match private {
+        true => format!(", 6: {{{}: 2}}", replica::who_may::F_ACCESS),
+        false => String::new(),
+    };
     let world = format!(
-        "{{1: [51, 52], 2: {{}}, 3: [{{1: 1, 2: \"t28:ground\"}}, {{1: 2, 2: \"t28:walker\", 3: 1}}, \
+        "{{1: [51, 52], 2: {{}}, 3: [{{1: 1, 2: \"t28:ground\"}}, {{1: 2, 2: \"t28:walker\", 3: 1{marks}}}, \
          {{1: 3, 2: \"t28:walker\", 3: 1}}, {{1: 100, 2: \"{kind}\", 3: 1}}], 4: [{}, {}, {}]}}",
         link(300, "member", 51),
         link(301, "member", 52),
@@ -3302,6 +3311,22 @@ fn i7028_an_away_pass_the_world_cannot_mint_takes_the_turn_down_and_names_why() 
         !changes.iter().any(|c| matches!(c, Change::Link { .. })),
         "nobody is linked: {changes:?}"
     );
+}
+
+/// #9552: who is taken out of a round for being away is named to those there by the rule of a crew's own word: by id, or
+/// as "somebody" when its body is private.
+#[test]
+fn i9552_an_away_member_of_a_round_is_somebody_when_its_body_may_not_be_seen() {
+    use replica::encode::Value;
+    for private in [false, true] {
+        let (tree, mut acts, [s51, _], body, _) = story_circle_with(private);
+        let (fields, _) = member_gone(&acts.away_leaves(&tree, s51, body, 0, 1_000));
+        let said = [body, s51].map(|id| match private {
+            true => Value::Text(Name::new("souls:somebody").unwrap()),
+            false => id.to_value(),
+        });
+        assert_eq!([&fields[&2], &fields[&3]], [&said[0], &said[1]]);
+    }
 }
 
 /// #7028: a refused write of an away member's leave is asked again shortly (`away.again`), counted; after
@@ -5142,4 +5167,106 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
         }
     }
     assert!(other_floor > 0, "a thing on another floor");
+}
+
+/// A thing shown to one Soul alone: the world picks it for nobody; that Soul may name it, and to any other it is not in
+/// the world, in the words of a thing that never was.
+#[test]
+fn a_thing_shown_to_one_soul_is_named_by_it_alone() {
+    use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Rest};
+    use replica::encode::{Value, encode};
+    use replica::pose::{Frame, Pose, Quat, Support};
+    use replica::world_model::Audience;
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let mut tree = imported.tree;
+    let ground = imported.nodes["ground"];
+    let first = |tree: &replica::tree::Tree| {
+        let all = tree.children(tree.handle(ground).unwrap()).unwrap();
+        let n = all.iter().filter_map(|h| tree.node(*h));
+        n.filter(|n| n.place().is_some())
+            .map(|n| (n.id(), n.kind().clone()))
+            .next()
+            .unwrap()
+    };
+    let (this, kind) = first(&tree);
+    let id = |n| Id::new(Scope([0xc8; 16]), n).unwrap();
+    let (its, other, thing) = (id(1), id(2), id(3));
+    let audience = Audience::Of(its);
+    let effect = Effect {
+        envelope: Envelope {
+            sequence: tree.to_state().next,
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience,
+            node: thing,
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change: Change::Create {
+                node: thing,
+                kind,
+                pose: Pose {
+                    frame: Frame {
+                        node: this,
+                        slot: None,
+                    },
+                    position: Vec3::ZERO,
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: this,
+                        height: 0,
+                    },
+                },
+                audience,
+                fields: BTreeMap::new(),
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    let part = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(header.hash().to_bytes())),
+        (2, Value::Array(vec![effect.to_value()])),
+    ])))
+    .unwrap();
+    tree.apply(&header, &replica::effects::Part::read(&part).unwrap())
+        .expect("the thing made");
+    let entry = replica::rules::json::parse(
+        r#"{"forms": {"use": {"takes": {"x": {"type": "thing", "select": {"of": "things", "in": "this", "anchor": "this",
+          "order": "nearest", "rank": 1}}}, "effects": [{"change": "remove", "what": {"arg": "x"}}]}}}"#,
+    )
+    .unwrap();
+    let takes = entry
+        .get("forms")
+        .and_then(|f| f.get("use")?.get("takes")?.get("x"));
+    let select = takes.and_then(|t| t.get("select")).unwrap();
+    let ask = |who: Id| {
+        let args = BTreeMap::from([("x".to_owned(), skills::form_runner::Arg::Node(thing))]);
+        let world = (&tree, &Json::Null, &[][..]);
+        named_right(
+            world,
+            &entry,
+            "use",
+            &args,
+            (this, who),
+            (None, None),
+            None,
+            0,
+        )
+    };
+    assert_eq!(ask(its), Ok(()), "its own");
+    let said = ask(other).expect_err("another's");
+    assert_eq!(said, refusal("thing-missing", gone_words(thing)));
+    for who in [its, other] {
+        let near = OnceLock::new();
+        let (ranked, _) =
+            ranked_things(&tree, &Json::Null, &near, select, this, who, None).expect("read");
+        assert!(
+            ranked.iter().all(|(_, id)| *id != thing),
+            "picked for nobody"
+        );
+    }
 }
