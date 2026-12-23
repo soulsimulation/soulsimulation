@@ -9880,13 +9880,10 @@ impl Engine {
                 WorldLeave::Withdrawn(why @ sim::activity::CLAIMS_NOT_RESTORED) => why,
                 _ => replica::activity::MEMBER_GONE,
             };
-            if let Err(r) = self.activities.hold_kept_missing(
-                tree,
-                activity,
-                part,
-                (soul, missing),
-                world,
-            ) {
+            if let Err(r) =
+                self.activities
+                    .hold_kept_missing(tree, activity, part, (soul, missing), world)
+            {
                 eprintln!("worldd: a kept hold was not named: {r}");
             }
         }

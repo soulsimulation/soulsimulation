@@ -24,9 +24,7 @@ fn leaves(out: &[Effect], crew: Id) -> Vec<(Actor, Cause)> {
 fn told(out: &[Effect], crew: Id) -> Vec<(Id, String)> {
     out.iter()
         .flat_map(|e| e.events.iter().flatten().map(|v| (e.envelope.node, v)))
-        .filter(|(_, v)| {
-            v.name.as_str() == ENDED && v.fields.get(&1) == Some(&crew.to_value())
-        })
+        .filter(|(_, v)| v.name.as_str() == ENDED && v.fields.get(&1) == Some(&crew.to_value()))
         .filter_map(|(at, v)| match v.fields.get(&2) {
             Some(Value::Text(t)) => Some((at, t.as_str().to_owned())),
             _ => None,
@@ -85,11 +83,13 @@ fn i7773_a_crew_a_body_is_left_out_of_lowers_its_load_before_that_one_is_let_go(
             if e.carries.contains_key(&crew) {
                 waits(&mut e, &tree, &mut c);
             }
-            // The load is down.
+            // The load is down, where the crew had it.
             if let Some(mut carry) = e.carries.remove(&crew) {
                 let transfer = e.mint.mint().unwrap();
+                let n = tree.node(tree.handle(crew).unwrap()).unwrap();
+                let here = n.place().map(|p| (p.position, p.orientation));
                 carry
-                    .set_down_here(&mut tree, now, carry.ground, None, transfer)
+                    .set_down_here(&mut tree, now, carry.ground, here, transfer)
                     .unwrap();
             }
             assert_ne!(
@@ -101,10 +101,7 @@ fn i7773_a_crew_a_body_is_left_out_of_lowers_its_load_before_that_one_is_let_go(
             assert!(e.withdrawing());
             e.withdraw_members(&tree, &mut c, now);
             assert_eq!(leaves(&e.out, crew), [(Actor::World, Cause::World)]);
-            assert_eq!(
-                told(&e.out, crew),
-                [(gone, CLAIMS_NOT_RESTORED.to_owned())]
-            );
+            assert_eq!(told(&e.out, crew), [(gone, CLAIMS_NOT_RESTORED.to_owned())]);
             let left: Vec<Id> = e
                 .activities
                 .members(crew)
