@@ -85,3 +85,18 @@ test('#9934 the probe does not go through a large mesh triangle by triangle', ()
   assert.equal(everyTriangle(root, 2, 1, 1), true); assert.ok(reads > ix.count / 2, 'every triangle: the way before');
   reads = 0; assert.equal(covered(root, 2, 1, 1), true); assert.equal(reads, 0, 'by the cells, and a second probe (the sound has one) uses the ones already made');
 });
+test('#9934 a mesh changed after its cells were made is met as it is now, by a new probe too', () => {
+  const root = new THREE.Group(), big = dome(18, THREE.DoubleSide), g = big.geometry, ix = g.index!, p = g.attributes.position; root.add(big); root.updateMatrixWorld(true);
+  g.computeBoundingSphere(); const at = [2, 1, 1] as const, now = () => { const seen = covered(root, ...at); assert.equal(seen, everyTriangle(root, ...at)); return seen; };
+  // the sphere stays as it is throughout, so that only the check of the cells can tell
+  for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) - 40); p.needsUpdate = true; assert.equal(now(), false, 'its vertices below the camera');
+  for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) + 40); p.needsUpdate = true; assert.equal(now(), true, 'moved up over it');
+  const whole = ix.array.slice(), over = (t: number) => [0, 1, 2].every((k) => p.getY(ix.getX(t + k)) > 15);
+  for (let t = 0; t < ix.count; t += 3) if (over(t)) for (let k = 0; k < 3; k++) ix.setX(t + k, 0); ix.needsUpdate = true; assert.equal(now(), false, 'a hole cut over the camera');
+  ix.array.set(whole); ix.needsUpdate = true; assert.equal(now(), true, 'and closed');
+  g.setDrawRange(ix.count / 2, ix.count / 2); assert.equal(now(), false, 'only its lower part drawn');
+});
+test('#9934 a roof that was never drawn, so without its sphere, is a roof', () => {
+  const root = new THREE.Group(), big = dome(18, THREE.DoubleSide); root.add(big); root.updateMatrixWorld(true);
+  assert.equal(big.geometry.boundingSphere, null); assert.equal(covered(root, 2, 1, 1), true);
+});
