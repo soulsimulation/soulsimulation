@@ -752,6 +752,7 @@ impl Engine {
         };
         let Some(h) = carry.hoist.filter(|h| {
             matches!(h.phase, Phase::Release(why) if why != LIFT_RETURN && why != fit_return::HELD)
+                && !h.clock.undoes_lift
                 && h.from.1 == h.to.1
                 && matches!(h.at.1.parts(), [_, 0, _, 0])
         }) else {
@@ -760,10 +761,7 @@ impl Engine {
         let one = super::holds_on(tree, a).is_some_and(|x| {
             x.load == carry.board && x.phase == grips::CARRY && x.holds.len() == 1
         });
-        if now % 500_000 == 0 {
-            eprintln!("DBG due one {one} back {} rests {} out {} next {:?} now {now}", carry.back, self.departures.rests_for(a), self.probe_out(a), self.elsewhere.get(&a).map(|e| (e.next, e.judging)));
-        }
-        if !one || carry.back || self.departures.rests_for(a) {
+        if !one || self.departures.rests_for(a) {
             return false;
         }
         let out = self.probe_out(a);
@@ -801,7 +799,6 @@ impl Engine {
         else {
             return false;
         };
-        eprintln!("DBG look here {here:?} to {:?} in_way {in_way:?}", carry.hoist.map(|h| h.to));
         let mut plan = carry.planning_copy();
         plan.hoist = None;
         plan.track.clear();
@@ -824,7 +821,6 @@ impl Engine {
                 }
             }
         };
-        eprintln!("DBG look found {} judging {judging}", found.is_some());
         let begun = found.and_then(|mut plan| {
             let aside = plan.aside;
             match plan.release(tree, now, ground, Some(here), why) {
