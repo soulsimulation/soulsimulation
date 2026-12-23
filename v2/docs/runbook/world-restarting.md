@@ -107,7 +107,8 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   build does not read (a world switched back from a later build), the build works out another baseline or state than
   the chain holds, or the chain is damaged (`public-stream-format`, `public-stream-record`, `stream-recovery`,
   `stream-recovery-hash`). After two such refusals with the same words the start sets the stream aside and begins it
-  again from the log. Nothing is deleted: the spool becomes `<world>/stream-backup.aside-<n>/`, with the refusal in
+  again from the log. The refused chain is kept whole (of earlier sets only the first and the newest two, below):
+  the spool becomes `<world>/stream-backup.aside-<n>/`, with the refusal in
   `set-aside.txt` and the pointer as it stood; the store keeps the chain, its head copied to
   `stream-set-aside/<stream>/<n>/head`. The journal says `worldd: the public stream is set aside and begins anew
   (time <n>): <fault>` once, and `health.json` has

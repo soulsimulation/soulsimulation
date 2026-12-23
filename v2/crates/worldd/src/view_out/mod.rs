@@ -708,7 +708,8 @@ pub fn set_aside<S: ObjectStore>(
     // never fills its disk. Best effort: one that cannot be removed now is tried at the next.
     let kept = Anew::kept(spool);
     let newest = kept.len().saturating_sub(ANEW_KEPT_NEWEST);
-    for n in kept.iter().take(newest).skip(1) {
+    // Never the set just made, whatever its number (the record may have been removed by hand and the count begun again).
+    for n in kept.iter().take(newest).skip(1).filter(|n| **n != anew.n) {
         let mut old = spool.as_os_str().to_owned();
         old.push(format!(".aside-{n}"));
         let _ = fs::remove_dir_all(PathBuf::from(old));
