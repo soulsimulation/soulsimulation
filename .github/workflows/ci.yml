@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
-      - name: Build three
+      - name: Build two
         shell: bash
         run: |
           set -o pipefail
@@ -35,7 +35,7 @@ jobs:
               one(g + "mod.rs", "(Some((_, edges)), _) => edges(c),", "(Some((_, edges)), None) => edges(c),")
               one(g + "mod.rs", "(None, Some(lifted)) =>", "(_, Some(lifted)) =>")
           P
-          for e in mine neighbours window; do
+          for e in mine window; do
             cp /tmp/g/open.rs /tmp/g/mod.rs $G/
             if [ $e = main ]; then git checkout -q $(git merge-base HEAD origin/main) -- $G/open.rs $G/mod.rs; elif [ $e != mine ]; then python3 /tmp/mut.py $e; fi
             (cd v2 && cargo test --release -p sim --lib --locked --no-run 2>&1 | tee /tmp/b.txt | tail -1)
@@ -47,8 +47,9 @@ jobs:
         shell: bash
         run: |
           cd v2/crates/sim; code=0
-          for y in 1000 700 750 800 1150 1200 1300; do for e in mine neighbours window; do
+          for y in 700 500 600 650 750 800; do for e in mine window; do
             if LOW_YAW=$y /tmp/bin-$e a_low_floors_last_room --nocapture > /tmp/r.txt 2>&1; then got=pass; else got=fail; fi
             echo "TURN $y $e $got"; [ $e = mine ] && [ $got = fail ] && code=1
             grep -aE 'panicked' -A1 /tmp/r.txt | cut -c1-260 || true
+            [ $y = 700 ] && [ $e = mine ] && grep -a '^WINDOW' /tmp/r.txt | sort | uniq -c || true
           done; done; exit $code

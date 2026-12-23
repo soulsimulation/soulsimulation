@@ -821,6 +821,7 @@ impl Index {
                 }
             }
             let window = grow(window.ok_or("no square")?, SELECT + 2 * self.widest);
+            println!("WINDOW {:?} m, widest half doorway {} mm", window.map(|v| v / 1_000_000), self.widest / 1000);
             let mut scene = Scene {
                 open: true,
                 terrain: Terrain::within(after, self.ground, window).map_err(|_| "the terrain")?,

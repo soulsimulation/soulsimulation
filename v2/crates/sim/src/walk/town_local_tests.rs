@@ -3152,7 +3152,7 @@ fn a_low_floors_last_room_taken_off_and_put_back_equals_the_whole() {
     t.prepare_classes(CLASSES).unwrap();
     let kind = building_kinds(&t).0;
     let at = |x: i64| Vec3::new(x * M, 0, cz * M);
-    let mut long = platform(&t, &kind, at(0), (60_000, 700), 200, 300);
+    let mut long = platform(&t, &kind, at(0), (110_000, 700), 200, 300);
     let Changes::Changes(made) = &mut long.effects[0].body else {
         unreachable!()
     };
@@ -3165,7 +3165,7 @@ fn a_low_floors_last_room_taken_off_and_put_back_equals_the_whole() {
     apply(&mut t, &long);
     let short = platform(&t, &kind, at(6), (1000, 2000), 150, 310);
     apply(&mut t, &short);
-    let p = low_platform(&t, at(50), (1500, 2000), 150, 200);
+    let p = low_platform(&t, at(90), (1500, 2000), 150, 200);
     apply(&mut t, &p);
     let (floor, room) = (new_id(&t, 201), new_id(&t, 202));
     let equal = |t: &mut Town, p: &Part, what: &str| {
