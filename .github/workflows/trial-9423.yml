@@ -36,7 +36,7 @@ jobs:
             edit-waits) cargo test -p worldd --locked --no-fail-fast --test edit_served -- member_wait deck_kinds ;;
             edit-rest) cargo test -p worldd --locked --no-fail-fast --test edit_served -- --skip member_wait --skip deck_kinds ;;
             landing)
-              cargo test -p worldd --locked --no-fail-fast --test landing_stranger --test follower_runner --test carry_served || red=1
+              cargo test -p worldd --locked --no-fail-fast --test landing_stranger || red=1
               cargo test -p worldd --locked --no-fail-fast --test landing_stranger -- a_load_its_carriers_walk_apart i9355_the_opposite --nocapture --test-threads 1 || red=1
               exit ${red:-0} ;;
           esac

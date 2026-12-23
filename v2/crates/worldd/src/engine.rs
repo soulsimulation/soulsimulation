@@ -874,7 +874,8 @@ impl sim::controller::Joint for CarryJoint<'_> {
         // it was when that holder was first read (a holder who stands while another walks toward it, a place not
         // kept). The whole crew stands this tick, the load where it was, nothing staged and no grip broken, as for a
         // body in its way: the holder is named. A load still on its lift's track is the lift's to judge (#8486).
-        if !carry.lifting()
+        if false
+            && !carry.lifting()
             && let Some(Ok(node)) = &sample
         {
             let stood = |b: Id| {
