@@ -56,7 +56,7 @@ jobs:
           RUSTC_BOOTSTRAP=1 exec /usr/bin/time -f "cpu: %e s wall, %U s user, %S s sys, %P, %M KB: $1" "$@" -Z unstable-options --report-time
           SH
           chmod +x "$RUNNER_TEMP/timed"
-          export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=$RUNNER_TEMP/timed
+          case "$LEG" in worldd*) export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=$RUNNER_TEMP/timed;; esac
           case "$V" in *o1*) export CARGO_PROFILE_DEV_OPT_LEVEL=1;; esac
           if [ "$V" = pkg ]; then printf '\n[profile.dev.package."*"]\nopt-level = 1\n[profile.dev.package.replica]\nopt-level = 1\n[profile.dev.package.sim]\nopt-level = 1\n' >> v2/Cargo.toml; fi
           bash v2/tools/ci.sh "$LEG"
