@@ -62,6 +62,7 @@
 //   node watch.mjs --instances <instances.json> --state <state.json> --sink <sink> [--every 60] [--memory-pct 85]
 //     [--disk-pct 10] [--new-world-gb 1] [--reserve-gb 2] [--daily-hour 7] [--world-list <url>]
 //   node watch.mjs --instances <file> --daily [--world-list <url>]           the day's table, markdown; sends nothing
+//   node watch.mjs --copies [--root <worlds root>] [--routes <file>]   on a world machine: its copies off it, in full (below)
 //   node watch.mjs --test --sink <sink>               the one test line through the sink; 1 when not delivered
 //   node watch.mjs --instances <file> --facts [--world-list <url>]                      the look's numbers, markdown
 //   node watch.mjs --instances <file> --report-since <ISO time> [--world-list <url>]    unplanned restarts, markdown
@@ -77,10 +78,12 @@
 // DISCORD_USER_ID from the environment), `github-issue` (a comment on this repository's open issue titled ISSUE_TITLE,
 // the issue opened by the first message; GH_TOKEN and GITHUB_REPOSITORY from the environment). An issue is public, so
 // that sink is `public`: a run names each world as publicNames() does (`--world-list`), and every message it sends
-// loses world ids, addresses and absolute paths (publicText(), scrubAddresses()).
+// loses world ids, addresses and absolute paths (publicText(), scrubAddresses()). Of a world's copies off the machine it
+// says only that they need a look (publicLines()): what is wrong with them goes to a sink that is not public, and
+// `--copies`, run on the world machine, prints it in full from the files the look reads; it opens no port and writes nothing.
 import { isMain } from '../is-main.mjs';   // the ops folder's copy: the release installs this file too, for beat.mjs's sinks
 import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { KEPT_LINES, STARTS_WINDOW_MS } from './look.mjs';
+import { KEPT_LINES, STARTS_WINDOW_MS, look } from './look.mjs';
 import { money } from '../cost/cost.mjs';
 
 export const LOOKS = 3;
@@ -301,7 +304,8 @@ export async function looks(instances, { sleep = (ms) => new Promise((r) => setT
   return { seen, bodies, each };
 }
 
-/** Edge-trigger: `{down, up, checks}`, `checks` the new {name: {since, reason}} of what is down. */
+/** Edge-trigger: `{down, up, checks}`, the first two `[{name, line}]` (`gone`: no longer watched), `checks` the new {name:
+ *  {since, reason}} of what is down. */
 export function transitions(prev, seen, instances, now) {
   const checks = { ...prev }, down = [], up = [];
   const reachable = (inst) => seen[`instance ${inst}`]?.every((v) => v === null);
@@ -309,9 +313,9 @@ export function transitions(prev, seen, instances, now) {
   for (const [name, vals] of Object.entries(seen)) {
     if (vals.every((v) => typeof v === 'string') && (!checks[name] || (vals.every(held) && !held(checks[name].reason)))) {
       checks[name] = { since: now, reason: vals[LOOKS - 1] };
-      down.push(`- ${name}: ${vals[LOOKS - 1]}${/^(late ticks|backups?|claims?|archives?) /.test(name) ? '' : ` (${LOOKS} looks over ${(GAP_MS * (LOOKS - 1)) / 1000} s)`}`);
+      down.push({ name, line: `- ${name}: ${vals[LOOKS - 1]}${/^(late ticks|backups?|claims?|archives?) /.test(name) ? '' : ` (${LOOKS} looks over ${(GAP_MS * (LOOKS - 1)) / 1000} s)`}` });
     } else if (vals.every((v) => v === null) && checks[name]) {
-      up.push(`- ${name} (down since ${stamp(checks[name].since)}, ${Math.round((now - checks[name].since) / 60_000)} min)`);
+      up.push({ name, line: `- ${name} (down since ${stamp(checks[name].since)}, ${Math.round((now - checks[name].since) / 60_000)} min)` });
       delete checks[name];
     }
   }
@@ -320,11 +324,32 @@ export function transitions(prev, seen, instances, now) {
   for (const name of Object.keys(checks)) {
     const m = /^(?:(?:restarts of |late ticks of |stream of |backup of |backup setting of |claim of |archive of )?world .+|memory|service .+|disk|full|backups|backup settings|claims|archives) on (.+)$/.exec(name);
     if (m && !seen[name] && instances.includes(m[1]) && reachable(m[1])) {
-      up.push(`- ${name} (no longer on the machine)`);
+      up.push({ name, gone: true, line: `- ${name} (no longer on the machine)` });
       delete checks[name];
     }
   }
   return { down, up, checks };
+}
+
+/** Whose saved copies a check is about (#9769), or null for any other check. */
+const copiesOf = (name) => {
+  const m = /^(?:backup|claim|archive|backup setting)(?:s on (.+)| of (world .+ on .+))$/.exec(name);
+  return m && (m[2] ?? `the worlds on ${m[1]}`);
+};
+
+/** The lines of transitions(`before`) for a public sink. What is wrong with a world's copies off the machine is for its
+ *  owner alone, so anyone else reads that they need a look, since the run that told it, and later that they are in order:
+ *  once for all the checks of one world, for how many there are would say which. Every other line stays as it is. */
+export function publicLines({ down, up, checks }, before, t) {
+  const of = (list) => new Set(list.map(copiesOf)), was = of(Object.keys(before)), still = of(Object.keys(checks)), once = new Set();
+  const lines = (list, told, say) => list.flatMap((x) => {
+    const whose = copiesOf(x.name);
+    if (!whose) return [x.line];
+    if (told.has(whose) || once.has(whose)) return [];
+    once.add(whose);
+    return [`- ${whose}: ${whose.startsWith('world ') ? 'its' : 'their'} saved copies ${say(x)}`];
+  });
+  return { down: lines(down, was, () => `need a look, since ${when(t)}`), up: lines(up, still, (x) => (x.gone ? 'are no longer watched here' : 'are in order again')) };
 }
 
 export const span = (ms) => { const m = Math.round(ms / 60_000); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
@@ -356,6 +381,28 @@ export function standing(kept) {
     archive: { archive: of(a?.state === 'stopped' && 'ended', Infinity, a?.state === 'current') },
     'backup setting': { bucket: of(b?.state === 'off' && 'gone', Infinity, !!b && b.state !== 'off') },
   };
+}
+
+/** #9769: one world's trouble in full, by check: `why` standing()'s words, `ms` for how long. */
+const ONE = {
+  backup: (x) => `backup: ${x.why}, for ${span(x.ms)}`,
+  claim: (x) => `claim: ${x.why.split(', ').map((y) => (y === 'taken' ? `another process holds the claim of ${who(x.w)}, so what this one writes is not in its backup` : `another process has written the copy of the public stream of ${who(x.w)} in the store, so this one no longer writes it`)).join('; ')}`,
+  archive: (x) => `archive: the history of ${who(x.w)} is no longer written, and its log on the disk is no longer cut, until it is started again`,
+};
+
+/** `--copies`: what is wrong with the copies off the machine now, in full, from one look (`body`): one line for each trouble
+ *  of an awake world, whatever its age, and how many worlds were asked. One look knows no time before it. */
+export function copiesNow(body) {
+  const lines = [], awake = body.worlds.filter((w) => w.kept);
+  for (const w of awake) {
+    if (w.trouble === 'down') lines.push(`- ${who(w)}: ${w.detail}, so what it says of its copies is old`);
+    for (const [c, reasons] of Object.entries(standing(w.kept))) {
+      for (const p of Object.values(reasons).filter((x) => x.bad)) {
+        lines.push(`- ${who(w)}: ${c === 'backup setting' ? 'backup: no bucket is set, so nothing of it is copied off the machine' : p.ms == null ? `backup: ${p.bad}, since when is not known here` : ONE[c]({ why: p.bad, ms: p.ms, w })}`);
+      }
+    }
+  }
+  return [...lines, `${awake.length} awake world${awake.length === 1 ? '' : 's'} asked, ${lines.length} trouble${lines.length === 1 ? '' : 's'}`].join('\n');
 }
 
 /** #9769: the checks of the copies off the machine for one run, `{seen, since, buckets}`. `looks` is the machine's answers
@@ -397,12 +444,7 @@ export function copies(instName, looks, state, down, t) {
     }
   }
   const most = (list) => [...new Set(list)].sort((x, y) => list.filter((v) => v === y).length - list.filter((v) => v === x).length)[0];
-  const one = {
-    backup: (x) => `backup: ${x.why}, for ${span(x.ms)}`,
-    claim: (x) => `claim: ${x.why.split(', ').map((y) => (y === 'taken' ? `another process holds the claim of ${who(x.w)}, so what this one writes is not in its backup` : `another process has written the copy of the public stream of ${who(x.w)} in the store, so this one no longer writes it`)).join('; ')}`,
-    archive: (x) => `archive: the history of ${who(x.w)} is no longer written, and its log on the disk is no longer cut, until it is started again`,
-    'backup setting': (x) => `backup: the setting of its bucket is gone, so nothing of ${who(x.w)} is copied off the machine any more; it was there until ${when(buckets[`${x.w.world} on ${instName}`])}`,
-  };
+  const one = (c, x) => (c === 'backup setting' ? `backup: the setting of its bucket is gone, so nothing of ${who(x.w)} is copied off the machine any more; it was there until ${when(buckets[`${x.w.world} on ${instName}`])}` : ONE[c](x));
   const sum = {
     backup: (r) => `backup: ${r.length} of ${judged} worlds are behind, the longest for ${span(Math.max(...r.map((x) => x.ms)))}; most of them: ${most(r.map((x) => x.why))}`,
     claim: (r) => `claim: another process writes the copies of ${r.length} of ${judged} worlds, so theirs are held back`,
@@ -416,7 +458,7 @@ export function copies(instName, looks, state, down, t) {
     const together = stays || (half(r.length) && r.some((x) => x.due));
     seen[whole] = all(!together ? null : r.length ? sum[c](r) : undefined);
     // One told by itself before the others stays told until it is well.
-    for (const x of r) seen[x.key] = all(down[x.key] || (!together && x.due) ? one[c](x) : null);
+    for (const x of r) seen[x.key] = all(down[x.key] || (!together && x.due) ? one(c, x) : null);
   }
   return { seen, since, buckets };
 }
@@ -470,7 +512,8 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
     Object.assign(behind, c.since);
     Object.assign(buckets, c.buckets);
   }
-  const { down, up, checks } = transitions(state.checks ?? {}, seen, instances.map((i) => i.name), t);
+  const told = transitions(state.checks ?? {}, seen, instances.map((i) => i.name), t), { checks } = told;
+  const { down, up } = send.public ? publicLines(told, state.checks ?? {}, t) : { down: told.down.map((x) => x.line), up: told.up.map((x) => x.line) };
   const killed = [], unplanned = [], restarting = [], counted = { ...(state.kills ?? {}) };
   for (const [name, body] of Object.entries(bodies)) {
     const prev = state.kills?.[name], r = unplannedRestarts(name, prev, body, checks);
@@ -836,6 +879,12 @@ if (isMain(import.meta.url)) {
   const instances = read(opt('instances')).instances ?? [];
   const judge = { memoryPct: Number(opt('memory-pct', MEMORY_PCT)), diskPct: Number(opt('disk-pct', DISK_PCT)),
     newWorldGb: Number(opt('new-world-gb', NEW_WORLD_GB)), reserveGb: Number(opt('reserve-gb', RESERVE_GB)), dailyHour: Number(opt('daily-hour', DAILY_HOUR)) };
+  if (argv.includes('--copies')) {
+    const root = opt('root', '/var/lib/souls/worlds'), body = await look(root, { routes: opt('routes'), mark: false, systemctl: null, pause: async () => {} });
+    if (!body.worlds.length) { console.error(`no worlds under ${root}`); process.exit(2); }
+    console.log(copiesNow(body));
+    process.exit(0);
+  }
   if (argv.includes('--test')) {
     const sent = await sink(opt('sink'))(TEST_LINE);
     console.log(JSON.stringify({ sent: sent ? 1 : 0 }));
