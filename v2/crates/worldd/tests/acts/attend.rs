@@ -1256,6 +1256,16 @@ type Ran = (Option<Result<Vec<u64>, String>>, i64, Vec<(Id, Id)>);
 /// Lockstep `world` run to `tick`, with `bytes` arriving at `at` first when given: its final answer, and the bodies
 /// seated at the end.
 fn run_to(world: &answers::World, tick: i64, arrive: Option<(i64, Vec<u8>)>) -> Ran {
+    let (frame, tick, seated) = run_for(world, tick, arrive);
+    (frame.map(|f| answer_in(&f).1), tick, seated)
+}
+
+/// [`run_to`], with the answer as it was sent.
+fn run_for(
+    world: &answers::World,
+    tick: i64,
+    arrive: Option<(i64, Vec<u8>)>,
+) -> (Option<Vec<u8>>, i64, Vec<(Id, Id)>) {
     let (tx, rx) = std::sync::mpsc::channel();
     if let Some((at, bytes)) = arrive {
         world
@@ -1273,11 +1283,7 @@ fn run_to(world: &answers::World, tick: i64, arrive: Option<(i64, Vec<u8>)>) -> 
         .send(answers::Event::RunTo { tick, done })
         .unwrap();
     let ran = ran.recv().unwrap();
-    let answer = rx
-        .try_iter()
-        .filter(|f| answers::progress_of(f).is_none())
-        .map(|f| answer_in(&f).1)
-        .next();
+    let answer = rx.try_iter().find(|f| answers::progress_of(f).is_none());
     (answer, ran.tick, ran.seated)
 }
 
@@ -2785,6 +2791,17 @@ fn i9535_a_piano_for_two_is_silent_only_when_nobody_plays_on() {
             (at, players, music(&r))
         };
         let (at, one, on) = go(first, own, t);
+        // Who has left plays no more: `player` went with the seat.
+        let on_again = send(first.0, 3, "eden:play_on", Some(piano()));
+        let (said, at, _) = run_for(&world, at + 60, Some((at + 1, on_again)));
+        let said = said.unwrap_or_else(|| panic!("{name}: play_on is not answered"));
+        assert_eq!(
+            answer_in(&said).1,
+            Err("not-permitted".to_owned()),
+            "{name}"
+        );
+        let why = crate::place_on_another::detail_in(&said);
+        assert!(why.starts_with("who may: its player"), "{name}: {why}");
         let (_, none, off) = go(last, last_own, at);
         println!("#9535 {name}: {one} player, music {on}; then {none} players, music {off}");
         assert_eq!((one, none), (1, 0), "{name}");
