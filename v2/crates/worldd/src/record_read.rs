@@ -55,6 +55,23 @@ impl RecordRead {
         }
         out
     }
+
+    /// About how many bytes keeping this takes, under a hash of `hash` bytes.
+    fn bytes(&self, hash: usize) -> u64 {
+        let ids = (self.ties.capacity() + self.words.capacity()) * size_of::<Id>();
+        let key = size_of::<Vec<u8>>() + hash;
+        (key + size_of::<Arc<RecordRead>>()
+            + 2 * size_of::<usize>()
+            + size_of::<RecordRead>()
+            + ids) as u64
+    }
+}
+
+/// One half of [`Reads`], and about how many bytes it takes.
+#[derive(Default)]
+struct Half {
+    by: BTreeMap<Vec<u8>, Arc<RecordRead>>,
+    bytes: u64,
 }
 
 /// How many records' reads one of the two halves of [`Reads`] holds.
@@ -64,8 +81,8 @@ const HALF: usize = 1 << 15;
 /// old one, and an old half's reads that nobody asked for since are let go with it.
 #[derive(Default)]
 pub struct Reads {
-    new: BTreeMap<Vec<u8>, Arc<RecordRead>>,
-    old: BTreeMap<Vec<u8>, Arc<RecordRead>>,
+    new: Half,
+    old: Half,
     /// How many records were read from their bytes.
     #[cfg(test)]
     pub(crate) read: usize,
@@ -74,21 +91,32 @@ pub struct Reads {
 impl Reads {
     /// What is read of the record `bytes`, whose hash is `hash`.
     pub fn of(&mut self, hash: &[u8], bytes: &[u8]) -> Arc<RecordRead> {
-        if let Some(r) = self.new.get(hash) {
+        if let Some(r) = self.new.by.get(hash) {
             return r.clone();
         }
-        let read = self.old.remove(hash).unwrap_or_else(|| {
+        let was = self.old.by.remove(hash);
+        if let Some(r) = &was {
+            self.old.bytes -= r.bytes(hash.len());
+        }
+        let read = was.unwrap_or_else(|| {
             #[cfg(test)]
             {
                 self.read += 1;
             }
             Arc::new(RecordRead::of(bytes))
         });
-        if self.new.len() >= HALF {
+        if self.new.by.len() >= HALF {
             self.old = std::mem::take(&mut self.new);
         }
-        self.new.insert(hash.to_vec(), read.clone());
+        self.new.bytes += read.bytes(hash.len());
+        self.new.by.insert(hash.to_vec(), read.clone());
         read
+    }
+
+    /// How many reads are kept, and about how many bytes they take.
+    pub fn held(&self) -> (u64, u64) {
+        let records = self.new.by.len() + self.old.by.len();
+        (records as u64, self.new.bytes + self.old.bytes)
     }
 }
 
@@ -104,9 +132,16 @@ mod tests {
         for n in 0..3 * HALF {
             reads.of(&hash(n), &[]);
             reads.of(b"in use", &[]);
-            assert!(reads.new.len() + reads.old.len() <= 2 * HALF);
+            assert!(reads.held().0 <= 2 * HALF as u64);
         }
         assert_eq!(reads.read, 3 * HALF + 1);
+        // The gauge is what the halves hold, after all that came and went.
+        let halves = [&reads.new, &reads.old].map(|h| {
+            let bytes = h.by.iter().map(|(k, r)| r.bytes(k.len())).sum::<u64>();
+            assert_eq!(h.bytes, bytes);
+            bytes
+        });
+        assert_eq!(reads.held().1, halves[0] + halves[1]);
         reads.of(&hash(0), &[]);
         assert_eq!(
             reads.read,
