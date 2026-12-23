@@ -3553,6 +3553,42 @@ impl view_out::History for OnDisk {
     }
 }
 
+/// The world at `dir` as its disk has it now: its newest checkpoint and the log after it. Only read, so the world may be
+/// running; a record it is still writing is not there yet.
+pub(crate) fn on_disk(dir: &Path) -> Result<Replica, String> {
+    let header =
+        Header::read(&std::fs::read(dir.join("header")).map_err(io(dir))?).map_err(refusal)?;
+    let checkpoints = dir.join("checkpoints");
+    let newest = match checkpoints.is_dir() {
+        true => answers::restore(&checkpoints).map_err(refusal)?,
+        false => None,
+    };
+    let (mut world, mut from, at) = match newest {
+        Some(r) => (
+            Replica::restored(header, r.tree, r.root.version.sequence),
+            r.root.record,
+            r.root.log,
+        ),
+        None => (Replica::start(header.stored()).map_err(refusal)?, 0, None),
+    };
+    let mut log = LogReader {
+        path: dir.join("log"),
+        at,
+    };
+    loop {
+        let was = log.at;
+        let (records, reached) = log.batch(from, u64::MAX).map_err(refusal)?;
+        for (_, bytes) in records.iter().filter(|(_, b)| !recorder::is_input(b)) {
+            let part = replica::effects::Part::read(bytes).map_err(refusal)?;
+            world.apply(&part).map_err(refusal)?;
+        }
+        if records.is_empty() && log.at == was {
+            return Ok(world);
+        }
+        from = from.max(reached);
+    }
+}
+
 impl LogReader {
     /// The bytes one batch reads; a record longer than that is read whole.
     const BATCH: usize = 8 << 20;
