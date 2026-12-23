@@ -2679,6 +2679,32 @@ mod makes {
         assert!(far.detail.contains("under way"), "{}", far.detail);
     }
 
+    /// #8833: a ride that sets off between a set-down's check and its commit. The commit's refusal says where its rider
+    /// gets off next as a fact, not in its words alone, the same as the check's own refusal at that moment.
+    #[test]
+    fn i8833_a_ride_that_set_off_since_the_check_says_its_next_stop_as_a_fact() {
+        let here = replica::kinds::place::Word::Here;
+        let (entries, fields, [valley, up, ..]) = cable_car();
+        let mut h = holding_by(spot(), fields);
+        let who = h.seated();
+        let at_check = h
+            .put_timed(here, who.clone(), &[], &entries, [valley, up])
+            .map(|_| ())
+            .expect_err("under way when it is checked");
+        let c = h
+            .put_timed(here, who, &[], &entries, [valley, valley])
+            .map_err(|t| t.words_only())
+            .unwrap_or_else(|r| panic!("at the valley station: {}: {}", r.name, r.detail));
+        let tree = h.copy.tree();
+        let at_commit = worldd::setdown::still_near(tree, &entries, None, &c, up)
+            .expect_err("under way when it is written");
+        println!("#8833 at the commit: {at_commit:?}");
+        assert_eq!(at_commit.refusal.name, "setdown.frame");
+        assert!(at_check.place.is_some(), "{at_check:?}");
+        assert_eq!(at_commit.place, at_check.place, "the same stop");
+        assert_eq!(at_commit.refusal.detail, at_check.refusal.detail);
+    }
+
     /// #8827: a body held in a place that neither its thing nor the thing's entry gives a point for is kept clear of at
     /// the thing's own place, as before. The rack stands where the vessel would go, with nobody in it and then with
     /// somebody in a place it says nothing of.

@@ -504,8 +504,10 @@ pub fn check(
         None => placed(copy.tree(), a.body)?.0.slot.is_none(),
     };
     // #8833: a rider refused while what it rides is under way is told where it gets off next as a fact too.
-    let tree = standing(copy, entries, a.body, pose, a.clock)
-        .map_err(|r| way_off_told(copy.tree(), entries, a.body, pose, a.clock, r))?;
+    let tree = standing(copy, entries, a.body, pose, a.clock).map_err(|r| {
+        let frame = pose.map(|p| p.frame);
+        way_off_told(copy.tree(), entries, a.body, frame, a.clock, r)
+    })?;
     let open = town.ground;
     let hand = tree
         .handle(a.thing)
@@ -601,15 +603,13 @@ fn way_off_told(
     tree: &Tree,
     entries: &Json,
     body: Id,
-    pose: Option<Pose>,
+    frame: Option<Frame>,
     at: Micros,
     r: Refusal,
 ) -> Told {
     let points = |thing, slot| point_of(tree, entries, thing, slot);
-    let frame = pose
-        .map(|p| p.frame)
-        .or_else(|| placed(tree, body).ok().map(|p| p.0));
     let off = frame
+        .or_else(|| placed(tree, body).ok().map(|p| p.0))
         .filter(|f| r.name == "setdown.frame" && !e4::rests(tree, *f, &points, at))
         .and_then(|f| Some((f.node, e4::way_off(tree, f, &points, at)?)));
     let Some((ride, p)) = off else {
@@ -1002,12 +1002,10 @@ pub fn still_near(
         None => placed(tree, c.body)?,
     };
     let points = |thing, slot| point_of(tree, entries, thing, slot);
-    near_on(
-        tree,
-        c,
-        frame.node,
-        e4::resting_in_root(tree, frame, position, &points, at)?,
-    )
+    // #8833: a ride that set off since the check tells its rider where it gets off next, as the check does.
+    let from = e4::resting_in_root(tree, frame, position, &points, at)
+        .map_err(|r| way_off_told(tree, entries, c.body, Some(frame), at, r))?;
+    near_on(tree, c, frame.node, from)
 }
 
 /// [`still_near`] for a body at root point `from`, on the floor the tree has it on.
