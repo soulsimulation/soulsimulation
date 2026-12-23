@@ -3715,6 +3715,7 @@ impl Off {
         } else {
             replica::effects::Part::read(bytes).map_or(0, |p| p.effects.len() as u64)
         };
+        self.mark.hand(record);
         let _ = self.ship.send(Item {
             record,
             bytes: bytes.to_vec(),
@@ -3800,6 +3801,45 @@ fn archiving(
             .inspect_err(|e| measures::ARCHIVE.stopped(&refusal(e.clone())))
     })
 }
+
+/// #9732: a stop (SIGTERM, SIGINT) ships what waits of the log, up to ten seconds of it otherwise. The shipper is asked
+/// first, before the stream's drain, and ships at each of its polls from then on. After the drain, and before the wait for
+/// the archiver, the stop waits for the records the log had then, in what time the stop has left and never more than
+/// [`LAST_RECORDS_WITHIN`]. The line counts what is not away by then: it is in the world's folder alone until the world
+/// starts again. The log is written as ever meanwhile, so what the world writes after that wait began may stay behind too.
+fn last_records(mark: &shipping::Mark, claimed: &Arc<std::sync::atomic::AtomicBool>) {
+    {
+        let mark = mark.clone();
+        crate::stopped::on_stop(move |_| mark.ask());
+    }
+    let (mark, claimed) = (mark.clone(), Arc::clone(claimed));
+    crate::stopped::on_stop_after(move |by| {
+        let until = by.min(std::time::Instant::now() + LAST_RECORDS_WITHIN);
+        // A record on the disk by now is handed over within the `synced` thread's look, 10 ms.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let to = mark.handed();
+        let holds = || claimed.load(std::sync::atomic::Ordering::SeqCst);
+        while holds() && mark.landed() < to && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let landed = mark.landed();
+        let how = if !holds() {
+            "are not in the store before the stop: this start never held the world's claim"
+                .to_owned()
+        } else if landed < to {
+            format!(
+                "are not in the store before the stop: {} wait, from record {landed}",
+                to - landed
+            )
+        } else {
+            "are in the store before the stop".to_owned()
+        };
+        eprintln!("worldd: the log's last records {how}");
+    });
+}
+
+/// The longest a stop waits for the log's last records after the stream's drain (#9732).
+const LAST_RECORDS_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// The longest a stop waits for the archiver's last window after the stream's drain (#5731).
 const LAST_WINDOW_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
@@ -4213,6 +4253,7 @@ fn off_machine(
     measures::SHIPPING.recovering();
     // Set once the claim is held; the archive writes nothing before it.
     let claimed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    last_records(&mark, &claimed);
     let claiming = Arc::clone(&claimed);
     let folder = dir.to_path_buf();
     let opening = std::thread::Builder::new()
