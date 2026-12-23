@@ -297,6 +297,15 @@ impl World {
         self.s.structure.hands_to_brace(tree, self.site, at, ready)
     }
 
+    /// The empty places whose parts brace the standing part in `place` ([`Structure::to_brace`]), by name.
+    pub(super) fn to_brace(&self, place: &str) -> Vec<String> {
+        let (tree, at) = (self.live.tree(), self.s.slots[place]);
+        let left = self.s.structure.to_brace(tree, self.site, at);
+        let mut left: Vec<String> = left.into_iter().map(|k| self.place_name(k)).collect();
+        left.sort();
+        left
+    }
+
     /// A place's name by its number.
     fn place_name(&self, k: u64) -> String {
         self.s

@@ -1783,6 +1783,10 @@ impl Engine {
     }
 
     /// Whether crew `activity`'s raise stopped held (FOR-FABLE 15): it stands, and waits for its crew to ask again.
+    pub(super) fn raise_down(&self, activity: Id) -> bool {
+        self.raising.get(&activity).is_some_and(|ra| !ra.up)
+    }
+
     pub(super) fn raise_parked(&self, activity: Id) -> bool {
         self.raising.get(&activity).is_some_and(|ra| ra.parked)
     }

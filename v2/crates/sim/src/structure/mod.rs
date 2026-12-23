@@ -1038,6 +1038,39 @@ impl Structure {
             .min()
     }
 
+    /// The empty places of assembly `at` whose parts brace the standing part in `place` (#9983): each that the plan joins
+    /// to it and to another standing part, and the places of those others that are empty. None once it is braced, or
+    /// where no standing part is in `place`.
+    pub fn to_brace(&self, tree: &Tree, at: Id, place: u64) -> BTreeSet<u64> {
+        let mut out = BTreeSet::new();
+        let kind = tree.handle(at).and_then(|h| tree.node(h));
+        let Some(plan) = kind.and_then(|n| self.plans.get(plain(n.kind().as_str()))) else {
+            return out;
+        };
+        let a = self.read(tree, at);
+        let filled: BTreeSet<u64> = a.parts.values().filter_map(|(_, p)| *p).collect();
+        let stands = |place: &u64| {
+            let role = plan.places.get(place);
+            let role = role.and_then(|p| p.kinds.iter().find_map(|k| self.roles.get(k)));
+            role.is_some_and(|r| matches!(r.how, How::Standing { .. }))
+        };
+        let unbraced = |(id, (_, p)): (&Id, &(Role, Option<u64>))| {
+            *p == Some(place) && !a.is_braced(self, plan, *id)
+        };
+        if !stands(&place) || !a.parts.iter().any(unbraced) {
+            return out;
+        }
+        for by in plan.joined(place) {
+            let mut others = plan.joined(by);
+            others.retain(|o| *o != place && stands(o));
+            if !others.is_empty() && !stands(&by) && !filled.contains(&by) {
+                out.insert(by);
+                out.extend(others.into_iter().filter(|o| !filled.contains(o)));
+            }
+        }
+        out
+    }
+
     /// What keeps each filled place of assembly `at` filled, as [`F_KEEPS`] holds it (#5453): for each filled place, the
     /// other filled places whose parts are held up now and would no longer be if its part left, its joints undone and
     /// any hold on it gone with it, judged by this rule as a take-out is. So a part that rests on it keeps it, and so
