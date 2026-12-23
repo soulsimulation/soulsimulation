@@ -1137,6 +1137,12 @@ impl PreparedMaps {
         source: &MapBasis,
         movers: &[sim::controller::BuildBasis],
     ) -> Result<Self, replica::edit::Refused> {
+        eprintln!(
+            "worldd: TRACE prepared for {} effects: whole {}, why {:?}",
+            part.effects.len(),
+            rebuilt.whole(),
+            rebuilt.why
+        );
         let (surfaces, rebinds) = rebuilt
             .prepare_rebind_surfaces(movers, source.ground)
             .map_err(|r| replica::edit::Refused {

@@ -417,6 +417,14 @@ impl Clock {
                 if there {
                     if first {
                         eprintln!("worldd: test-owed: the map of {} is held", show(load));
+                        if let Some(b) = &self.bodies {
+                            let on = b.town.surfaces.get(&b.town.ground).map(|s| {
+                                s.holds([back.lies.1.position.x + 100_000, back.lies.1.position.z])
+                            });
+                            eprintln!(
+                                "worldd: TRACE walkers while it is owed: at the load walkable {on:?}"
+                            );
+                        }
                     }
                     self.owed_back.push(back);
                     continue;

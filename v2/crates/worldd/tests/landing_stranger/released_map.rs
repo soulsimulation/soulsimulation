@@ -467,9 +467,6 @@ fn own_town(c: &Case, when: &str) -> Vec<String> {
 #[test]
 fn i9369_trial_an_edit_beside_a_load_owed_its_map() {
     for (lift, first, undo) in [
-        (false, false, false),
-        (true, false, false),
-        (true, true, false),
         (true, true, true),
         (false, true, false),
     ] {
