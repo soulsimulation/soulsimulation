@@ -201,7 +201,8 @@ enum ChangeAt {
     AtCommit,
 }
 fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
-    let d = scratch(tag);
+    // A folder of its own: `lowering.rs`, in this same program, has tests with these tags.
+    let d = scratch(&format!("ground-{tag}"));
     // Load both families of parts. The ground itself has no plan or slots.
     let _ = super::super::shade::shade_world(&d, false);
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);

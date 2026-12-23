@@ -31,7 +31,7 @@ use replica::pose::Vec3;
 use sim::ground::scene::Solid;
 use sim::ground::{BODY_HIGH, BODY_LOW, HUMAN_RADIUS};
 use sim::links::last_way::KEPT;
-use sim::links::swept::{carries, in_the_way, met};
+use sim::links::swept::{carries, in_the_way, met, no_room};
 use sim::links::{Building, Kind};
 
 /// `crossing_room.rs`'s pair of floors and their flight, with `solids` rows.
@@ -129,11 +129,11 @@ fn the_reading_with_room_offers_no_flight_the_reading_by_ends_refuses() {
     let cases = [
         // Nothing; things clear of the body; things in its way (crossing_room.rs).
         ("", false),
-        ("[1000, 0, 200, 600, 0, 3108, 3200]", false),
-        ("[1000, 392, 50, 50, 0, 1000, 3500]", false),
+        ("[1000, 0, 200, 600, 0, 3096, 3200]", false),
+        ("[1000, 332, 50, 50, 0, 1000, 3500]", false),
         ("[1000, 0, 20, 600, 0, 1000, 1424]", false),
         ("[1000, 0, 200, 600, 0, 2900, 3000]", true),
-        ("[1000, 388, 50, 50, 0, 1000, 3500]", true),
+        ("[1000, 328, 50, 50, 0, 1000, 3500]", true),
         ("[1000, 0, 100, 600, 0, 1000, 1950]", true),
         ("[1000, 0, 20, 600, 0, 1000, 1428]", true),
         // A block over the whole upper floor: the flight's upper end has nowhere to stand, by either reading.
@@ -206,16 +206,17 @@ fn the_reading_with_room_offers_no_flight_the_reading_by_ends_refuses() {
 
 #[test]
 fn each_size_of_body_is_checked_by_its_own_reach() {
-    // A post beside the flight's middle, its near face 392 mm from the line, then one 300 mm from it. Both ends stand
-    // clear for every size, so the ends alone offer the flight to each; with room, each size is measured by its own
-    // radius and clearance (small 260 mm, standard 340, medium 450).
+    // A post beside the flight's middle, its near face 388 mm from the line, then one 278 mm from it, and each 4 mm
+    // further off. Both ends stand clear for every size, so the ends alone offer the flight to each; with room, each
+    // size is measured by its own radius, without the clearance its floors are cut with (#9127).
     for (solids, radius, refused) in [
-        ("[1000, 442, 50, 50, 0, 1000, 3500]", 200, false),
-        ("[1000, 442, 50, 50, 0, 1000, 3500]", 280, false),
-        ("[1000, 442, 50, 50, 0, 1000, 3500]", 390, true),
-        ("[1000, 350, 50, 50, 0, 1000, 3500]", 200, false),
-        ("[1000, 350, 50, 50, 0, 1000, 3500]", 280, true),
-        ("[1000, 350, 50, 50, 0, 1000, 3500]", 390, true),
+        ("[1000, 442, 50, 50, 0, 1000, 3500]", 390, false),
+        ("[1000, 438, 50, 50, 0, 1000, 3500]", 280, false),
+        ("[1000, 438, 50, 50, 0, 1000, 3500]", 390, true),
+        ("[1000, 332, 50, 50, 0, 1000, 3500]", 280, false),
+        ("[1000, 328, 50, 50, 0, 1000, 3500]", 200, false),
+        ("[1000, 328, 50, 50, 0, 1000, 3500]", 280, true),
+        ("[1000, 328, 50, 50, 0, 1000, 3500]", 390, true),
     ] {
         let im = pair(solids);
         let thing = im.nodes["e_pair"];
@@ -674,6 +675,43 @@ fn differential(seed: u64, n: usize, spacing: f64) -> [usize; 4] {
     counts
 }
 
+/// #9127: a crossing is held against the body without the clearance the floors are cut with, and that never costs it one
+/// that has room for the wider disc: [`carries`] alone does, for it forgives the wider of the two some boxes it does not
+/// forgive the other. And no box the body meets is let by that neither of the two is carried by.
+#[test]
+fn a_crossing_with_room_for_a_body_and_its_clearance_has_room_for_the_body() {
+    let mut rng = Rng(0x9127_0001);
+    let [mut freed, mut refused, mut saved] = [0; 3];
+    for k in 0..20_000 {
+        let (line, solid, _) = case(&mut rng, k % 2 == 1);
+        let radius = [200, 280, 390, 500][rng.range(0, 3) as usize];
+        let one = [solid];
+        let (body, wide) = (radius * 1000, (radius + sim::ground::MARGIN) * 1000);
+        let way = |reach| !in_the_way(&line, &one, reach).is_empty();
+        let no = no_room(&line, &one, radius).is_some();
+        assert!(
+            !no || way(wide),
+            "case {k}: refused the body alone: {line:?} {:?} {radius}",
+            one[0]
+        );
+        assert!(
+            !no || way(body),
+            "case {k}: refused, and it has room: {line:?} {:?} {radius}",
+            one[0]
+        );
+        let by = carries(&line, &one[0], body) || carries(&line, &one[0], wide);
+        let met = !met(&line, &one, body).is_empty();
+        assert_eq!(no, met && !by, "case {k}: {line:?} {:?} {radius}", one[0]);
+        freed += usize::from(way(wide) && !no);
+        refused += usize::from(no);
+        saved += usize::from(way(body) && !no);
+    }
+    println!(
+        "{refused} refused; {freed} with room for the body alone; {saved} the body's own disc would have lost"
+    );
+    assert!(freed > 100 && refused > 1000 && saved > 10);
+}
+
 #[test]
 fn the_exact_test_passes_nothing_a_sampled_test_refuses() {
     let n = 10_000;
@@ -867,7 +905,6 @@ fn the_room_check_costs_a_small_part_of_reading_a_building() {
     };
     let (mut ends_ns, mut room_ns, mut worst) = (0u128, 0u128, (0i128, 0u128, 0u128));
     let (mut lines, mut stretches, mut boxes, mut check_ns) = (0usize, 0usize, 0usize, 0u128);
-    let reach = (HUMAN_RADIUS + sim::ground::MARGIN) * 1000;
     for &thing in &things {
         let a = best(&|| {
             let _ = Building::read_by_ends(&t.tree, thing, None, HUMAN_RADIUS);
@@ -896,7 +933,7 @@ fn the_room_check_costs_a_small_part_of_reading_a_building() {
         boxes += walked.len() * solids.len();
         check_ns += best(&|| {
             for l in &walked {
-                std::hint::black_box(in_the_way(&l.line, &solids, reach));
+                std::hint::black_box(no_room(&l.line, &solids, HUMAN_RADIUS));
             }
         });
     }

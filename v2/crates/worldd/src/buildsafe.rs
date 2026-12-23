@@ -979,6 +979,9 @@ pub struct Taken {
 /// third copy of the ground [`PreparedMaps`] built, so that town is not built again. None when no map was prepared.
 pub struct Committed {
     pub part: Arc<Part>,
+    /// The world's version once it was committed. A crew's part keeps the numbers it was prepared with, which other
+    /// entries may have passed by its commit (#9369), so its own numbers never say whether the town holds it.
+    pub version: u64,
     pub map: Option<Rebuilt>,
     /// #9369: the map of a load the world already had there: its part is in no log, so no version tells whether the
     /// town holds it, and it moves the town's version on by nothing.
@@ -1337,6 +1340,7 @@ impl Moving {
             .parts
             .push(Committed {
                 part,
+                version,
                 map,
                 late: false,
             });
@@ -1351,6 +1355,7 @@ impl Moving {
             .parts
             .push(Committed {
                 part,
+                version: 0,
                 map,
                 late: true,
             });
@@ -1422,20 +1427,15 @@ impl Creator {
 /// inside: the copy's zone has no open ground or its town could not be built; edits are planned whole.
 pub struct TownCopy {
     kinds: BTreeMap<String, Kind>,
-    /// The version up to which it holds every committed edit, its open ground, and the town.
+    /// The version it was read at, from the walkers' town or built whole, its open ground, and the town. It holds every
+    /// part committed by that version. A later one is handed over once and taken whatever its number: several can be
+    /// handed over with one version (kinds defined one after another).
     built: Option<(u64, Option<Id>, Option<Town>)>,
     /// The edits handed off and not yet installed, in order ([`TownCopy::add`]).
     pending: Vec<Committed>,
     /// The body classes the seed had prepared (the catalogue's, S12): a town built whole again prepares them too, so
     /// an edit judges each on its kept basis (#6285), never a whole build per class per edit.
     classes: BTreeSet<Size>,
-}
-
-/// The version after a part's last entry.
-fn after(part: &Part) -> u64 {
-    part.effects
-        .last()
-        .map_or(0, |e| e.envelope.sequence.saturating_add(1))
 }
 
 /// `part` with its entries numbered from `next`.
@@ -1494,17 +1494,16 @@ impl TownCopy {
         let committed = std::mem::take(&mut self.pending);
         let mut whole = !matches!(&self.built, Some((_, g, _)) if *g == ground);
         let mut why = "it has none on this open ground".to_string();
-        if let Some((at, _, Some(town))) = &mut self.built {
-            for Committed { part: p, map, late } in committed {
-                if after(&p) <= *at && !late {
+        if let Some((read_at, _, Some(town))) = &mut self.built {
+            for c in committed {
+                let (p, version, map, late) = (c.part, c.version, c.map, c.late);
+                if version <= *read_at && !late {
                     continue;
                 }
-                let held = if late { *at } else { after(&p) };
                 // The ground prepared for the edit, as the walkers' town installs it (#3743).
                 if let Some(r) = map
                     && town.install(r, &p).is_ok()
                 {
-                    *at = held;
                     continue;
                 }
                 // The town's tree has the edits, not what else the world wrote between them: the edit's entries are
@@ -1529,7 +1528,6 @@ impl TownCopy {
                     whole = true;
                     break;
                 }
-                *at = held;
             }
         }
         if whole {
@@ -2073,6 +2071,63 @@ mod checker_town_tests {
                 "edit on {thing:?} reached the town: {solids:?}"
             );
         }
-        assert_eq!(checker.built.as_ref().map(|b| b.0), Some(next + 2));
+        assert_eq!(
+            checker.built.as_ref().map(|b| b.0),
+            Some(next),
+            "the seed's"
+        );
+    }
+
+    /// #9369: a crew's part is prepared off the clock and committed later, its numbers those of its preparation. The
+    /// checker's town takes it although its own version has passed them meanwhile, and leaves out one it holds.
+    #[test]
+    fn a_part_committed_after_the_seed_reaches_the_checkers_town_whatever_its_numbers() {
+        let facts = testworld::generate(1, 0).unwrap();
+        let imported = import_eden::load(&facts.text).unwrap();
+        let (root, ground) = (imported.nodes["world"], imported.nodes["ground"]);
+        let header = import_eden::header(root, &imported.rules).unwrap();
+        let next = imported.tree.to_state().next;
+        let t = &imported.tree;
+        let mut things = t
+            .children(t.handle(ground).unwrap())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|&c| t.node(c))
+            .filter(|n| n.fields().contains_key(&import_eden::F_SOLIDS))
+            .map(|n| n.id());
+        let two = "two things with solids on the open ground";
+        let (thing, other) = (things.next().expect(two), things.next().expect(two));
+        drop(things);
+        let copy = Replica::restored(header.clone(), imported.tree.frozen(), next);
+        let doors = Doors::new(header.clone(), imported.rules.clone(), next);
+        let town = Town::new(imported.tree, ground, doors).unwrap();
+        let mut checker = TownCopy::new(imported.rules.kinds.clone());
+        let moving = Moving::default();
+        // The town as the world had it at `next + 5`.
+        moving.1.lock().unwrap().seed = Some((next + 5, town.duplicate()));
+        checker.add(moving.take());
+        // Whether each of `parts` (a thing and its box's height) is in the town once all are handed over with `version`
+        // and taken together.
+        let mut high = |parts: &[(Id, u64)], version: u64| -> Vec<bool> {
+            for &(thing, h) in parts {
+                // Prepared when the world was at `next`.
+                let part = crate_box(&header, thing, next, h);
+                moving.committed(Arc::new(part), version, None);
+            }
+            checker.add(moving.take());
+            let built = checker.on(&copy, Some(ground), false).expect("the town");
+            let has = |&(thing, h): &(Id, u64)| {
+                let n = built.tree.node(built.tree.handle(thing).unwrap()).unwrap();
+                let solids = n.fields().get(&import_eden::F_SOLIDS).unwrap();
+                format!("{solids:?}").contains(&h.to_string())
+            };
+            parts.iter().map(has).collect()
+        };
+        assert_eq!(high(&[(thing, 1_234)], next + 5), [false], "in the seed");
+        assert_eq!(high(&[(thing, 1_357)], next + 7), [true], "after it");
+        // Kinds defined one after another are all handed over with the version the last one left (`put_pins`).
+        let both = [(thing, 1_468), (other, 1_579)];
+        assert_eq!(high(&both, next + 9), [true, true], "two at one version");
+        assert_eq!(high(&[(thing, 1_681)], next + 9), [true], "and one more");
     }
 }
