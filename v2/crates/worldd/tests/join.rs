@@ -216,12 +216,7 @@ fn tree_rules() -> TreeRules {
     let chest = CHEST_HERE.with(std::cell::Cell::get);
     let chest = chest.then(|| (fullname(CHEST), k("thing", &[], &[1], None)));
     TreeRules {
-<<<<<<< HEAD
-        sizes: Default::default(),
-        kinds: BTreeMap::from([
-=======
         kinds: [
->>>>>>> agent/9526-chest
             (
                 fullname(PLACE),
                 k("place", &["body", "thing", PAIR], &[], None),
@@ -238,6 +233,7 @@ fn tree_rules() -> TreeRules {
         audiences: BTreeMap::new(),
         plain: Default::default(),
         lends: Default::default(),
+        sizes: Default::default(),
     }
 }
 
