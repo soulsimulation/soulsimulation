@@ -414,6 +414,10 @@ pub struct LiftClock {
     // Preserve the admitted height only while its support stays put.
     tilted_top: Option<i64>,
     missing_origin: bool,
+    /// Its landing was refused for somebody in its way, and is asked again (#9665).
+    pub held_off: bool,
+    /// A lift undone: it goes back along its own track to where the load lay (#9665).
+    pub undoes_lift: bool,
 }
 
 /// A lift's or a set-down's track (#5067): the carry's node goes from `from` at `t0` to `to` at `t1` (the open ground's
@@ -456,6 +460,7 @@ impl Hoist {
         let paused = now.checked_sub(last)?.saturating_sub(HOIST_TICK).max(0);
         self.t1 = self.t1.checked_add(paused)?;
         self.clock = LiftClock {
+            undoes_lift: true,
             ground: Some(ground),
             last: Some(last.checked_add(paused)?),
             paused,
@@ -3344,6 +3349,7 @@ impl Carry {
                 let t1 = at + hoist_time(h.at.0.y - to.0.y);
                 self.hoist = Some(Hoist {
                     clock: LiftClock {
+                        undoes_lift: true,
                         ground: Some(h.to.0.y - self.load.carried),
                         ..LiftClock::default()
                     },
@@ -3860,6 +3866,11 @@ impl Carry {
             .is_some_and(|h| h.phase != Phase::Lift && h.clock.waiting)
     }
 
+    /// Whether somebody keeps the load from coming down: on its way, or where only its landing's check saw them (#9665).
+    pub fn descent_stopped(&self) -> bool {
+        self.descent_waiting() || self.hoist.is_some_and(|h| h.clock.held_off)
+    }
+
     /// Continue the same vertical descent from its last written pose
     /// when a support was added or removed. Time already spent waiting
     /// cannot become motion. Preserve the original request and transfer.
@@ -3883,6 +3894,7 @@ impl Carry {
             self.bend = None;
             h.from = if h.at.1 == h.to.1 { h.at } else { h.to };
             h.clock.changed_rest = true;
+            h.clock.held_off = false;
             h.to.0.y += shift;
             h.rest.1.y += shift;
             h.floor += shift;

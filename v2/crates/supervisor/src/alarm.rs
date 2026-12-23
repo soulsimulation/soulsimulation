@@ -7,6 +7,11 @@
 //! acknowledged. Each write is conditional on the version last read (the store's `If-Match`), so a second writer
 //! is refused by name, never silently lost.
 //!
+//! A damaged line costs only itself (#9931): the daemon that reads it starts with every other world's alarm. A line that
+//! still names its world says that world is asleep, only not until when, so it is due now: the world is started, sees
+//! its own next change and sleeps again. One that names no world is left out. Both are told ([`Record::unread`]). A record
+//! that holds something and gives no world at all is refused: the daemon ends, and its service is told as down.
+//!
 //! A line is the daemon's knowledge that the world is asleep (#6377): it is set by the world's acknowledged alarm and
 //! removed ([`Record::forget`]) when the world says `awake` or an operator says `stopped`. A removal is written with
 //! the record's next write, or by [`Record::flush`] at the daemon's next idle second, so a crowd waking costs one
@@ -16,6 +21,8 @@ use std::collections::BTreeMap;
 
 use directoryd::directory::store::{Store, When};
 
+use crate::World;
+
 /// Each world's alarm: its next due time (µs from the Unix epoch), or `None` for nothing due.
 pub type Alarms = BTreeMap<String, Option<i64>>;
 
@@ -24,21 +31,34 @@ pub fn key(machine: &str) -> String {
     format!("alarms/{machine}")
 }
 
-/// Reads a record's bytes.
-pub fn read(bytes: &[u8]) -> Result<Alarms, String> {
-    let text = std::str::from_utf8(bytes).map_err(|_| "alarms: not text".to_owned())?;
+/// Reads a record's bytes: the alarms, and what was wrong with each damaged line.
+pub fn read(bytes: &[u8]) -> (Alarms, Vec<String>) {
     let mut out = Alarms::new();
-    for line in text.lines().filter(|l| !l.trim().is_empty()) {
-        let (world, due) = line
-            .split_once(' ')
-            .ok_or_else(|| format!("alarms: {line:?}"))?;
+    let mut unread = Vec::new();
+    for line in bytes
+        .split(|b| *b == b'\n')
+        .filter(|l| !l.trim_ascii().is_empty())
+    {
+        let line = String::from_utf8_lossy(line);
+        let (world, due) = line.split_once(' ').unwrap_or((&*line, ""));
         let due = match due {
-            "none" => None,
-            d => Some(d.parse().map_err(|_| format!("alarms: {line:?}"))?),
+            "none" => Some(None),
+            d => d.parse().ok().map(Some),
         };
-        out.insert(world.to_owned(), due);
+        let named = world
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-');
+        if let Some(due) = due.filter(|_| named) {
+            out.insert(world.to_owned(), due);
+        } else if World::parse(world).is_ok_and(|w| w.name() == world) {
+            // Never over a whole line of the same world.
+            out.entry(world.to_owned()).or_insert(Some(0));
+            unread.push(format!("{line:?}: no due time: started now"));
+        } else {
+            unread.push(format!("{line:?}: no world's: left out"));
+        }
     }
-    Ok(out)
+    (out, unread)
 }
 
 /// A record's bytes.
@@ -59,6 +79,8 @@ pub struct Record<S: Store> {
     key: String,
     etag: Option<String>,
     pub alarms: Alarms,
+    /// What was wrong with each damaged line when it was loaded (#9931); the next write leaves them out.
+    pub unread: Vec<String>,
     /// Lines removed in memory and not yet written.
     changed: bool,
 }
@@ -67,18 +89,25 @@ impl<S: Store> Record<S> {
     /// Reads `machine`'s record; none yet is an empty one.
     pub fn load(store: S, machine: &str) -> Result<Record<S>, String> {
         let key = key(machine);
-        let (etag, alarms) = match store
+        let (etag, (alarms, unread)) = match store
             .get(&key)
             .map_err(|r| format!("{}: {}", r.name, r.detail))?
         {
-            Some(o) => (Some(o.etag), read(&o.bytes)?),
-            None => (None, Alarms::new()),
+            Some(o) => (Some(o.etag), read(&o.bytes)),
+            None => (None, (Alarms::new(), Vec::new())),
         };
+        if alarms.is_empty() && !unread.is_empty() {
+            return Err(format!(
+                "alarms: no line can be read: {}",
+                unread.join("; ")
+            ));
+        }
         Ok(Record {
             store,
             key,
             etag,
             alarms,
+            unread,
             changed: false,
         })
     }
@@ -144,6 +173,70 @@ mod tests {
             again.alarms,
             Alarms::from([("a".into(), Some(7_000_000)), ("b".into(), None)])
         );
+    }
+
+    /// #9931: a damaged line keeps no other world's alarm from being read.
+    #[test]
+    fn a_damaged_line_costs_only_itself() {
+        let world = |n: u8| format!("{n:032x}-{:032x}-0", 1);
+        let (a, b, c, d) = (world(1), world(2), world(3), world(4));
+        let whole = format!("{a} 5000000\n{b} none\n{c} 7000000\n{d} 9000000\n");
+        let (all, unread) = read(whole.as_bytes());
+        assert_eq!((all.len(), unread.len()), (4, 0));
+        // Not a due time, or bytes that are no text: that world is asleep all the same, and due now.
+        for damage in [&b"5x"[..], b"", b"\xff\xfe", b"99999999999999999999999"] {
+            let mut bytes = format!("{a} ").into_bytes();
+            bytes.extend_from_slice(damage);
+            bytes.extend_from_slice(&whole.as_bytes()[a.len() + 8..]);
+            let (alarms, unread) = read(&bytes);
+            let mut want = all.clone();
+            want.insert(a.clone(), Some(0));
+            assert_eq!(alarms, want, "{damage:?}");
+            assert_eq!(unread.len(), 1, "{unread:?}");
+        }
+        // Cut within a name: that line is no world's. Every line before it stands.
+        let cut = whole.len() - d.len();
+        let (alarms, unread) = read(&whole.as_bytes()[..cut]);
+        assert_eq!(alarms.keys().collect::<Vec<_>>(), [&a, &b, &c]);
+        assert_eq!(unread.len(), 1, "{unread:?}");
+        // Damaged at any one place, the other three are there.
+        for at in 0..whole.len() {
+            let mut bytes = whole.clone().into_bytes();
+            bytes[at] = 0xff;
+            let line = whole[..at].matches('\n').count();
+            let (alarms, _) = read(&bytes);
+            for (k, world) in [&a, &b, &c, &d].into_iter().enumerate() {
+                // A lost line end joins two lines: the second goes with it.
+                if k != line && !(k == line + 1 && whole.as_bytes()[at] == b'\n') {
+                    assert_eq!(alarms.get(world), all.get(world), "byte {at}, line {k}");
+                }
+            }
+        }
+    }
+
+    /// #9931: a daemon starts on a record with a damaged line, tells it, and the next write leaves a whole record.
+    #[test]
+    fn a_record_with_a_damaged_line_is_loaded_and_written_whole_again() {
+        let store = Memory::default();
+        let bytes = b"rubbish\nb 7\n";
+        store.put(&key("m"), bytes, When::Absent).expect("put");
+        let mut r = Record::load(&store, "m").expect("loaded");
+        assert_eq!(r.alarms, Alarms::from([("b".into(), Some(7))]));
+        assert_eq!(r.unread.len(), 1);
+        r.set("c", None).expect("set");
+        let again = Record::load(&store, "m").expect("loaded");
+        assert_eq!((again.alarms.len(), again.unread.len()), (2, 0));
+        // Nothing of it can be read: not a machine with no world asleep.
+        let store = Memory::default();
+        store
+            .put(&key("m"), b"rubbish\n\xff\n", When::Absent)
+            .expect("put");
+        let refused = Record::load(&store, "m").err().expect("refused");
+        assert!(refused.contains("no line can be read"), "{refused}");
+        // An empty record is one: every world is up.
+        let store = Memory::default();
+        store.put(&key("m"), b"", When::Absent).expect("put");
+        assert!(Record::load(&store, "m").expect("loaded").alarms.is_empty());
     }
 
     #[test]
