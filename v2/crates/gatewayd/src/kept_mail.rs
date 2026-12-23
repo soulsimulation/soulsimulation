@@ -160,6 +160,14 @@ impl KeptMail {
     /// A frame told to the view sockets that watch the grant `key`: kept, if it says what became of a message.
     pub fn told(&self, key: &[u8], frame: &str, now: u64) {
         let Some((id, said)) = told(frame) else {
+            // A close that does not name its id first is taken by the directory too, and tells no message here: one of
+            // the grant's was closed, and none can be called wholly known any more.
+            if frame.starts_with(r#"{"close""#) {
+                let mut kept = self.held();
+                for m in kept.grants.get_mut(key).into_iter().flatten() {
+                    m.whole = false;
+                }
+            }
             return;
         };
         self.held().change(key, id, now, |m| match said {
@@ -312,6 +320,24 @@ mod tests {
         let frames = k.frames(KEY, 0);
         assert_eq!(frames.last().unwrap(), r#"{"kept":["m_1"]}"#);
         assert!(frames.contains(&r#"{"mail":{"id":"m_1","state":"read","ago":0}}"#.to_owned()));
+    }
+
+    #[test]
+    fn after_a_close_whose_id_is_not_read_no_message_of_the_grant_is_called_wholly_known() {
+        let k = KeptMail::default();
+        k.put(KEY, "m_1", 0);
+        k.put(b"another", "m_2", 0);
+        k.told(KEY, &read("m_1"), 0);
+        k.told(KEY, r#"{"close":{"state":"done","id":"m_1"}}"#, 0);
+        let seen = r#"{"mail":{"id":"m_1","state":"read","ago":0}}"#;
+        assert_eq!(k.frames(KEY, 0), [seen], "no word that nothing was missed");
+        assert_eq!(k.frames(b"another", 0), [r#"{"kept":["m_2"]}"#]);
+        k.put(KEY, "m_3", 0);
+        assert_eq!(
+            k.frames(KEY, 0),
+            [seen, r#"{"kept":["m_3"]}"#],
+            "a later one is"
+        );
     }
 
     #[test]

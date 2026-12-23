@@ -63,8 +63,9 @@
 //!   `accepted`, `receipt`, `refused`, `resolved`), and the agent's own `{"close": …}` once the directory took it.
 //!   Whether each grant's agent is connected (a socket signed in for it, a page's own apart, #8335) and listening (its client said a reader of
 //!   its messages is open, `{"listening": true|false}`), first when the view socket starts watching and then on each
-//!   change: `{"agent": {"grant", "connected", "listening"}}`. After that first word, what became of the grant's
-//!   messages while the page was away (#9885, `kept_mail.rs`): the frames above, then `{"kept": ["<id>", …]}`.
+//!   change: `{"agent": {"grant", "connected", "listening"}}`. At sign-in after that first word (at a renewal, for a
+//!   grant new to it, before), what became of the grant's messages while the page was away (#9885, `kept_mail.rs`):
+//!   the frames above, then `{"kept": ["<id>", …]}`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, RwLock};
@@ -177,8 +178,9 @@ pub struct Gateway {
     hub: Mutex<Hub>,
     /// The view sockets that watch their grants' messages (W10): by number, the grants' keys and the socket's queue.
     watchers: Mutex<Watchers>,
-    /// What became of the owners' messages, for a page that was away (#9885). Written and read with `watchers` held,
-    /// so a page that starts watching misses nothing between the two.
+    /// What became of the owners' messages, for a page that was away (#9885). What is told of them is kept, and
+    /// read for a page that starts watching, with `watchers` held, so it misses nothing between the two; a put is noted
+    /// without it.
     pub(crate) kept_mail: kept_mail::KeptMail,
 }
 
