@@ -277,17 +277,24 @@ export function reachesCut(gestures: readonly Gesture[] | undefined, moves: read
   return out ?? gestures;
 }
 
-/** #9685: by hand, the place (world metres) and the start (world µs) of the reach each hand is on at `t`, where one begins before
- *  another is over: two things taken at once are two reaches, each with its own arm and its own clock. Null while one reach is
- *  all there is (`touchAt`, `gestureHandAt` and the activity's age say it), and after a move that cuts them (as `reachNow`). */
+/** #9685: by hand, the place (world metres) and the start (world µs) of the reach each hand is on at `t`, where one hand's begins
+ *  before the other's is over: two things taken at once are two reaches, each with its own arm and its own clock. A hand that goes
+ *  on to another place keeps its clock. Null while one hand is all that reaches (`touchAt`, `gestureHandAt` and the activity's age
+ *  say it), and after a move that cuts them (as `reachNow`). */
 export function reachesAt(gestures: readonly Gesture[] | undefined, t: number): Reaches | null {
-  let out: Reaches | null = null, last: Gesture | undefined, over = false;
+  let out: Reaches = {}, over: Partial<Record<'left' | 'right', number>> = {}, both = false;
+  const clear = () => { out = {}; over = {}; both = false; };
   for (const g of gestures ?? []) {
     if (g.start > t) break;
-    if (g.activity === REACH) { over = !!last && g.start <= last.end; last = g; const at = pointOf(g, t); if (at) (out ??= {})[g.hand ?? 'right'] = [...at, g.start]; }
-    else if (!g.activity || !LOOPS.has(g.activity)) { out = null; last = undefined; }
+    if (g.activity === REACH) {
+      if (!Object.values(over).some((end) => g.start <= end)) clear();
+      const hand = g.hand ?? 'right', at = pointOf(g, t), own = over[hand], other = over[hand === 'left' ? 'right' : 'left'];
+      if (other !== undefined && g.start <= other) both = true;
+      if (at) out[hand] = [...at, own !== undefined && g.start <= own ? out[hand]?.[3] ?? g.start : g.start];
+      over[hand] = g.end;
+    } else if (!g.activity || !LOOPS.has(g.activity)) clear();
   }
-  return last && over ? out : null;
+  return both ? out : null;
 }
 export type Reaches = TakenAt;
 

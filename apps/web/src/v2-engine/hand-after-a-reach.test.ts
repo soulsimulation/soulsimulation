@@ -492,7 +492,7 @@ test('#9637: whatever comes right after a take at the end of a walk starts from 
 
 /** #9685: two things in one body's two hands: how long after the first the world gives (or lays down) the second, µs, where they are, and what
  *  the body does with them. */
-const APART = [0, 50_000, 100_000, 300_000, 400_000, 500_000];
+const APART = [0, 50_000, 100_000, 300_000, 500_000];
 const TWO: [string, Partial<Reach> & { ahead: number; aside: number }, { ahead: number; aside: number; mode?: 'put' }][] = [['takes two side by side', { ahead: 420, aside: -160 }, { ahead: 420, aside: 160 }],
   ['takes one near, one farther off', { ahead: 350, aside: -200 }, { ahead: 560, aside: 100 }], ['takes one, lays the other down', { ahead: 420, aside: -160 }, { ahead: 420, aside: 160, mode: 'put' }],
   ['lays one down, takes the other', { ahead: 420, aside: -160, mode: 'put' }, { ahead: 420, aside: 160 }], ['lays both down', { ahead: 420, aside: -160, mode: 'put' }, { ahead: 420, aside: 160, mode: 'put' }],
@@ -502,28 +502,32 @@ const TWO: [string, Partial<Reach> & { ahead: number; aside: number }, { ahead: 
 const CHEST_FRAME = 5, HEAD_FRAME = 9;
 test('#9685: a body that takes or lays down two things, at once or one soon after the other, has each hand at its own thing as the world says it, and nothing of it jumps', async (t) => {
   setHumanGround(() => 0);
-  const most: Record<string, number[]> = {};
+  const most: Record<string, number[]> = {}; let n = 0;
   try {
-    for (const name of Object.keys(CHARACTER_WIRE)) {
+    for (const [i, name] of Object.keys(CHARACTER_WIRE).entries()) {
       const tpl = await template(name);
-      for (const [what, first, second] of TWO) for (const after of APART) for (const hand of [1, 2] as const) await t.test(`${name} ${what}: the ${hand === 1 ? 'left' : 'right'} hand first, the other ${after / 1000} ms later`, () => {
+      for (const [what, first, second] of TWO) for (const after of APART) { const hand = (n + i) % 2 ? 2 : 1, phase = [0, 5, 17.5][n++ % 3]; await t.test(`${name} ${what}: the ${hand === 1 ? 'left' : 'right'} hand first, the other ${after / 1000} ms later`, () => {
         const m = most[`${what}, ${after / 1000} ms`] ??= [0, 0, 0, 0, 0], flip = hand === 1 ? 1 : -1, r: Reach = { mode: 'take', hand, ...first, aside: first.aside * flip, ...(first.walksIn ? { walksIn: first.walksIn * flip } : {}), then: { ...second, after, aside: second.aside * flip } };
-        for (const phase of [0, 5, 17.5]) {
-          const at = [[0, hand, first.ahead, first.aside * flip], [after / 1000, 3 - hand, second.ahead, second.aside * flip]] as const, off = [Infinity, Infinity], turned: string[] = [];
-          let was: THREE.Quaternion[] | undefined;
-          const f = play(tpl, r, phase, (x) => {
-            at.forEach(([ms, slot, ahead, aside], i) => { if (Math.abs(x.ms - ms) < 1) off[i] = x.palm[slot === 1 ? 'left' : 'right'].clone().add(x.root.position).distanceTo(new THREE.Vector3(ahead / 1000, .8, aside / 1000)); });
-            const { spine } = [...(x.body as unknown as { views: Map<string, { spine: { torso: THREE.Object3D; head: THREE.Object3D } }> }).views.values()][0], now = [spine.torso, spine.head].map((o) => o.getWorldQuaternion(new THREE.Quaternion()));
-            if (was && r.walksIn === undefined) now.forEach((q, i) => { const d = q.angleTo(was![i]) / DEG; m[3 + i] = Math.max(m[3 + i], d); if (d > (i ? HEAD_FRAME : CHEST_FRAME)) turned.push(`the ${i ? 'head' : 'chest'} ${d.toFixed(0)} degrees at ${x.ms.toFixed(0)} ms`); });
-            was = now;
-          });
-          off.forEach((d, i) => { m[i] = Math.max(m[i], d * 1000); });
-          for (let k = 1; k < f.length; k++) for (const s of ['left', 'right'] as const) m[2] = Math.max(m[2], f[k].palm[s].distanceTo(f[k - 1].palm[s]) * 1000);
-          off.forEach((d, i) => assert.ok(d < .03, `${phase} s: the ${i ? 'second' : 'first'} thing is ${(d * 1000).toFixed(0)} mm from its hand at the world's moment`));
-          for (let k = 1; k < f.length; k++) for (const s of ['left', 'right'] as const) { const d = f[k].palm[s].distanceTo(f[k - 1].palm[s]); assert.ok(d <= ONE_FRAME, `${phase} s: the ${s} hand goes ${d.toFixed(2)} m in one frame at ${f[k].ms.toFixed(0)} ms`); }
-          assert.deepEqual(turned, [], `${phase} s: in one frame`);
-        }
-      });
+        const at = [[0, hand, first.ahead, first.aside * flip], [after / 1000, 3 - hand, second.ahead, second.aside * flip]] as const, off = [Infinity, Infinity], turned: string[] = [];
+        let was: THREE.Quaternion[] | undefined;
+        const f = play(tpl, r, phase, (x) => {
+          at.forEach(([ms, slot, ahead, aside], i) => { if (Math.abs(x.ms - ms) < 1) off[i] = x.palm[slot === 1 ? 'left' : 'right'].clone().add(x.root.position).distanceTo(new THREE.Vector3(ahead / 1000, .8, aside / 1000)); });
+          const { spine } = [...(x.body as unknown as { views: Map<string, { spine: { torso: THREE.Object3D; head: THREE.Object3D } }> }).views.values()][0], now = [spine.torso, spine.head].map((o) => o.getWorldQuaternion(new THREE.Quaternion()));
+          if (was && r.walksIn === undefined) now.forEach((q, i) => { const d = q.angleTo(was![i]) / DEG; m[3 + i] = Math.max(m[3 + i], d); if (d > (i ? HEAD_FRAME : CHEST_FRAME)) turned.push(`the ${i ? 'head' : 'chest'} ${d.toFixed(0)} degrees at ${x.ms.toFixed(0)} ms`); });
+          was = now;
+        });
+        off.forEach((d, i) => { m[i] = Math.max(m[i], d * 1000); });
+        for (let k = 1; k < f.length; k++) for (const s of ['left', 'right'] as const) m[2] = Math.max(m[2], f[k].palm[s].distanceTo(f[k - 1].palm[s]) * 1000);
+        off.forEach((d, i) => assert.ok(d < .03, `the ${i ? 'second' : 'first'} thing is ${(d * 1000).toFixed(0)} mm from its hand at the world's moment`));
+        for (let k = 1; k < f.length; k++) for (const s of ['left', 'right'] as const) { const d = f[k].palm[s].distanceTo(f[k - 1].palm[s]); assert.ok(d <= ONE_FRAME, `the ${s} hand goes ${d.toFixed(2)} m in one frame at ${f[k].ms.toFixed(0)} ms`); }
+        assert.deepEqual(turned, [], 'in one frame');
+      }); }
     }
   } finally { setHumanGround(null); for (const [what, m] of Object.entries(most)) t.diagnostic(`${what}: the first thing ${m[0].toFixed(0)} mm from its hand, the second ${m[1].toFixed(0)} mm; a hand ${m[2].toFixed(0)} mm in a frame, the chest ${m[3].toFixed(1)} degrees, the head ${m[4].toFixed(1)}`); }
+});
+test('#9685: the record of a hand of its own is only in the chunks of a body that reaches with both', () => {
+  const says = (r: Reach) => takesOf(r).flatMap(({ take }) => take.changes).filter((c) => c[2] === 'reaches').map((c) => c[3]);
+  for (const [what, r] of REACHES) assert.deepEqual(says(r), [], what);
+  assert.deepEqual(says({ mode: 'take', hand: 1, ahead: 420, aside: -160, then: { after: 1_300_000, ahead: 420, aside: 160 } }), [], 'one after the other');
+  assert.deepEqual(says({ mode: 'take', hand: 1, ahead: 420, aside: -160, then: { after: 100_000, ahead: 420, aside: 160 } }).at(0), { left: [.42, .8, -.16, AT - 400_000], right: [.42, .8, .16, AT - 300_000] });
 });

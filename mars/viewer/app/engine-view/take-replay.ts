@@ -585,19 +585,19 @@ export class TakePeople {
   /** #8856: of `places` reached for in one go: when a hand last went on from one of them to another, and the one it left for it.
    *  (#9685: the other hand's own reach is no such change.) */
   private reachMoved(places:ReachPlace[]):{at:number;left:ReachPlace}|undefined{
-    for(let i=places.length-1;i>0;i--){const now=places[i],left=lastOf(places.slice(0,i),now.hand);if(left&&(!samePlace(now.at,left.at)||Math.abs(now.start-left.start)>.5))return {at:now.t,left};}
+    for(let i=places.length-1;i>0;i--){const now=places[i],left=lastOf(places.slice(0,i),now.hand);if(left&&!samePlace(now.at,left.at))return {at:now.t,left};}
     return undefined;
   }
   /** #8856: the reaches body `id` has left at `tick`, in the midst of the `k`th thing it does, one a hand at most: those that ended
    *  or were cut short, or the place its hand went to before the one it reaches for. */
   private reachesLeft(id:string,a:Pick<ActStreams,'t'|'v'>,k:number,tick:number):{prevReach?:SampledHuman['prevReach']}{
     if(!this.touching.has(id))return {};
-    const dt=this.take.dt,left=(places:readonly ReachPlace[],at:number,from:number|undefined):{prevReach?:SampledHuman['prevReach']}=>{
+    const dt=this.take.dt,left=(places:readonly ReachPlace[],at:number,from?:number,moved?:true):{prevReach?:SampledHuman['prevReach']}=>{
       const w=[...this.heldWindows].reverse().find(([take,offset])=>at>=offset&&at<=offset+take.ticks),e=w&&this.pastOne(w[0],id,(at-w[1])*dt);
-      return e?{prevReach:places.map(p=>{const start=p.own?p.start:from;return {at:p.at,hand:p.hand,from:[e.p[0],e.p[2]],yaw:e.yaw,age:(tick-at)*dt,...(start===undefined?{}:{ran:(at-start)*dt})};})}:{};
+      return e?{prevReach:places.map(p=>{const start=p.own?p.start:from;return {at:p.at,hand:p.hand,from:[e.p[0],e.p[2]],yaw:e.yaw,age:(tick-at)*dt,...(moved?{moved}:start===undefined?{}:{ran:(at-start)*dt})};})}:{};
     };
     const moved=this.reachMoved(this.reachPlaces(id,a,k,tick));
-    if(moved&&(tick-moved.at)*dt<REACH_LEAN_OUT)return left([moved.left],moved.at,moved.left.start);
+    if(moved&&(tick-moved.at)*dt<HELD_ARM_EASE)return left([moved.left],moved.at,undefined,true);
     for(let j=k-1;j>=0&&(tick-a.t[j+1])*dt<REACH_LEAN_OUT;j--){
       const places=this.reachPlaces(id,a,j),now=places.at(-1),other=now?.own&&lastOf(places,now.hand==='left'?'right':'left');
       if(now)return left(other?[now,other]:[now],a.t[j+1],j>0?a.t[j]:undefined);
@@ -647,7 +647,7 @@ export class TakePeople {
         // body still goes its last step: eased from its pose on the body it went on with it, 12 cm past the thing
         // #9685: nor is a hand on a reach of its own given up for what only the other one takes or lays down: it came late to its own thing;
         // and one that is at its thing when that changes hands is there before and after
-        .filter(hand=>{const was=reachOf(before,hand),now=reachOf(after,hand);return !(was&&now&&samePlace(was.at,now.at)&&Math.abs(now.age-was.age)<.01&&(before.walk>=.5||after.reaches&&now.age>REACH_AT[0]&&now.age<REACH_AT[1]||holds(before,hand)===holds(after,hand)));});
+        .filter(hand=>{const was=reachOf(before,hand),now=reachOf(after,hand);return !(was&&now&&samePlace(was.at,now.at)&&Math.abs(now.age-was.age)<.01&&(before.walk>=.5||after.reaches&&(now.age>REACH_AT[0]&&now.age<REACH_AT[1]||holds(before,hand)===holds(after,hand))));});
       const changed=a!==b||before.activity!==after.activity||before.baseActivity!==after.baseActivity||before.seatHeight!==after.seatHeight||placeAt.has(at);
       if(!changed||!hands.length)continue;
       // #8653: the same thing held the same way on both sides is no pickup: a change of what the body does is eased from
