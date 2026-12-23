@@ -196,6 +196,16 @@ fn walked(
 
 #[test]
 fn a_sheet_seated_while_the_world_runs_is_a_floor_and_a_flight_set_beside_it_the_way_up() {
+    the_deck_is_built_and_walked(false);
+}
+
+/// The same with the whole-body room check asked for (#8498): nothing about the flight is in a body's way.
+#[test]
+fn a_sheet_and_a_flight_seated_are_a_way_up_with_the_room_check_too() {
+    the_deck_is_built_and_walked(true);
+}
+
+fn the_deck_is_built_and_walked(room: bool) {
     let im = import_eden::load(YARD).expect("loads");
     let (site, sheet, flight) = (
         im.nodes["e_site"],
@@ -203,7 +213,7 @@ fn a_sheet_seated_while_the_world_runs_is_a_floor_and_a_flight_set_beside_it_the
         im.nodes["e_flight"],
     );
     let deck = im.nodes["e_sheet/floor-1"];
-    let (mut t, _) = common::town_of(im, b"souls/deck-floor/1");
+    let (mut t, _) = common::town_reading(im, b"souls/deck-floor/1", room);
     let ground = t.ground;
     let who = id(1);
     let start = Vec3::new(20 * M, 0, 9 * M);
@@ -361,6 +371,85 @@ fn a_sheet_seated_while_the_world_runs_is_a_floor_and_a_flight_set_beside_it_the
         .map_err(|e| e.name);
     println!("7. a walk down with the flight gone: {down:?}");
     assert!(down.is_err());
+}
+
+/// How each of the flights is read, by thing, and that every crossing reads as in a town started anew (a restart).
+fn read_anew(t: &Town, flights: [Id; 2]) -> [&'static str; 2] {
+    let restarted = common::yard::anew(t);
+    let read = common::yard::crossings;
+    assert_eq!(read(t), read(&restarted), "as a restart reads it");
+    flights.map(|thing| {
+        let b = t.buildings.iter().find(|b| b.thing == thing);
+        let l = b.and_then(|b| b.links.iter().find(|l| l.kind == Kind::Stairs));
+        common::yard::told(l.expect("the flight's stair"))
+    })
+}
+
+/// #8498: a joist seated in the same assembly across a flight onto a seated deck. With the room check asked for, the
+/// flight is `link-no-room` while another leads there, kept while it is the last way (#9126), and open again once the
+/// joist is moved to another slot, taken up by a crew, or gone.
+#[test]
+fn a_joist_seated_across_a_flight_is_in_its_way_until_it_is_moved() {
+    // Beside the deck's flight a second, up its north side; and a joist 2 m long and 100 mm thick. Slot 3 holds it
+    // across the first flight, 1 m over its middle; slot 4 the same height, 3 m to the side.
+    let slots = r#"{"n": 3, "at": [0, 2000, 3500], "yaw": 0, "capacity": 1},
+               {"n": 4, "at": [3000, 2000, 3500], "yaw": 0, "capacity": 1},
+               {"n": 5, "at": [0, 0, -3000], "yaw": 0, "capacity": 1},
+               {"n": 1,"#;
+    let more = r#"{"id": "e_north", "def": "core-flight@1", "ref": "core-flight@1", "parent": null, "pose": [32000, 0, 8000, 0],
+     "world": [32000, 0, 8000, 0], "scale_ppm": 1000000, "name": "test-north",
+     "floors": [{"level": 1, "y": 2018, "polygon": [[-550, 2000], [550, 2000], [550, 2500], [-550, 2500]]}],
+     "stairs": [{"id": "north", "kind": "stairs", "from": 0, "to": 1, "path": [[0, -3000], [0, 2000]], "width": 1100, "y0": 0, "y1": 2018}]},
+    {"id": "e_joist", "def": "core-joist@1", "ref": "core-joist@1", "parent": null, "pose": [14000, 0, 8000, 0],
+     "world": [14000, 0, 8000, 0], "scale_ppm": 1000000, "name": "test-joist",
+     "solids": [[0, 0, 1000, 50, 0, 0, 100]]},
+    {"id": "e_sheet","#;
+    let kind = r#""kinds": [{"ref": "core-joist@1", "hash": "dd", "name": "core:joist", "form": "point"},
+            {"#;
+    let yard = (YARD.replacen(r#"{"n": 1,"#, slots, 1))
+        .replacen(r#"{"id": "e_sheet","#, more, 1)
+        .replacen(r#""kinds": [{"#, kind, 1);
+    let im = import_eden::load(&yard).expect("loads");
+    let node = |n: &str| im.nodes[n];
+    let (site, sheet, joist) = (node("e_site"), node("e_sheet"), node("e_joist"));
+    let flights = [node("e_flight"), node("e_north")];
+    let (mut t, _) = common::town_reading(im, b"souls/deck-floor/3", true);
+    let ground = t.ground;
+    let mut n = 200;
+    let mut seat = |t: &mut Town, node: Id, slot: u64, what: &str| {
+        n += 1;
+        let to = Frame {
+            node: site,
+            slot: Some(slot),
+        };
+        let part = moved(t, node, to, Vec3::ZERO, id(n));
+        commit(t, &part, what);
+    };
+    seat(&mut t, sheet, 1, "the sheet seated");
+    seat(&mut t, flights[0], 2, "the flight set");
+    seat(&mut t, flights[1], 5, "the north flight set");
+    assert_eq!(read_anew(&t, flights), ["open", "open"]);
+    seat(&mut t, joist, 3, "the joist seated across the flight");
+    assert_eq!(read_anew(&t, flights), ["link-no-room", "open"]);
+    seat(&mut t, joist, 4, "the joist moved to the side");
+    assert_eq!(read_anew(&t, flights), ["open", "open"]);
+    seat(&mut t, joist, 3, "and back");
+    assert_eq!(read_anew(&t, flights), ["link-no-room", "open"]);
+    seat(&mut t, joist, 9, "the joist taken up");
+    assert_eq!(read_anew(&t, flights), ["open", "open"]);
+    seat(&mut t, joist, 3, "the joist set down across it again");
+    // The other flight taken away: the deck keeps its last way, though the joist is in it.
+    let away = Frame {
+        node: ground,
+        slot: None,
+    };
+    let part = moved(&t, flights[1], away, Vec3::new(32 * M, 0, 8 * M), id(300));
+    commit(&mut t, &part, "the north flight taken away");
+    let one = [flights[0]; 2];
+    assert_eq!(read_anew(&t, one), ["kept", "kept"]);
+    let part = change(&t, joist, Change::Remove { node: joist });
+    commit(&mut t, &part, "the joist gone");
+    assert_eq!(read_anew(&t, one), ["open", "open"]);
 }
 
 /// A post, a plank and a sheet at a yard's site, not a rack. The post holds a standing place 2 m up on each of its two

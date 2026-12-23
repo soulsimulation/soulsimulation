@@ -121,5 +121,9 @@ void test('subjects match a material, the object or what it is part of; hours re
   const m = mesh(new THREE.MeshStandardMaterial({ name: 'clear-pane' })), entity = new THREE.Group(); entity.userData.entity = 'hall_1'; entity.name = 'entity Hall'; entity.add(m);
   const is = (...p: string[]) => lookMatches(p, m.material as THREE.Material, m);
   assert.deepEqual([is(), is('CLEAR-*'), is('clear'), is('entity hall'), is('hall_*')], [false, true, false, true, true]);
+  // the record changed and the thing is gone: the material is still what it was
+  assert.equal(lookMatches(['hall_*'], m.material as THREE.Material, null), true);
+  const pool = new THREE.Object3D(); pool.name = 'instances:4f9a:1'; pool.userData.part = 'instances:kit:glass:2';
+  assert.deepEqual(['*kit:glass:2', 'instances:kit:glass:*', 'kit:glass:2'].map((p) => lookMatches([p], null, pool)), [true, true, false]);
   assert.equal(hourOfDay('2026-06-21T16:30:00'), 16.5); assert.equal(hourOfDay(null), null);
 });

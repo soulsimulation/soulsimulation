@@ -234,6 +234,11 @@ fn stream(w: &Seeded, t: i64, id: Id, times: &[i64]) -> (Told, Vec<bool>, Vec<Sp
     (Told { place, entries }, held, spans)
 }
 
+/// The public stream's entries, once it shows the world past `t`: each its world time and its bytes.
+pub(super) fn streamed(w: &Seeded, t: i64) -> Vec<(i64, Vec<u8>)> {
+    stream(w, t, w.ground, &[]).0.entries
+}
+
 /// The saved bundles in the world's public history, once they hold an entry at `t`: their entries, every bundle's bytes
 /// and whether the world a bundle gives back holds `id` at each of `times`.
 fn bundles(w: &Seeded, t: i64, id: Id, times: &[i64]) -> (Told, Vec<Vec<u8>>, Vec<bool>) {
