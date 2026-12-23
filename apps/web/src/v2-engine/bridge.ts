@@ -402,12 +402,12 @@ export class V2Bridge {
     }
     // All records/body tracks must exist before deriving ownership: transfers are one observation, independent of
     // input order. Live nodes are observed at the part's end; n.at only dates motion, never contents changes.
-    if (removed.length || nodes.some(n => !isBody(n)) || [...this.tracks.values()].some(t => !t.heldEntries)) this.observeHeld(observedAt, new Map(hands.filter((h) => !removed.includes(h.node)).map((h) => [h.body, h.at])));
+    if (removed.length || nodes.some(n => !isBody(n)) || [...this.tracks.values()].some(t => !t.heldEntries)) this.observeHeld(observedAt, hands.filter((h) => !removed.includes(h.node)));
     return moved;
   }
 
-  /** `dated`: #8364, a body whose hand the part's take or put changes, by the world's time of it. */
-  private observeHeld(observedAt: number, dated: ReadonlyMap<string, number> = new Map()): void {
+  /** `hands`: #8364, the part's takes and puts, each by the world's time of it. */
+  private observeHeld(observedAt: number, hands: readonly HandChange[] = []): void {
     const sets = new Map<string, HeldEntry[]>();
     for (const n of this.nodes.values()) {
       if (isBody(n)) continue;
@@ -426,9 +426,21 @@ export class V2Bridge {
       entries.push(entry); sets.set(parent.id, entries);
     }
     for (const [id, t] of this.tracks) {
-      const entries = (sets.get(id) ?? []).sort((a, b) => a.id.localeCompare(b.id)), last = t.heldEntries?.at(-1);
-      if (last && JSON.stringify(last.entries) === JSON.stringify(entries)) continue;
-      (t.heldEntries ??= []).push(Object.freeze({ observedAt: Math.max(dated.get(id) ?? observedAt, last?.observedAt ?? -Infinity), entries: Object.freeze(entries) }));
+      const now = sets.get(id) ?? [], was = t.heldEntries?.at(-1)?.entries ?? [], own = hands.filter((h) => h.body === id), last = Math.max(...own.map((h) => h.at));
+      const push = (at: number, set: HeldEntry[]) => {
+        const entries = set.sort((a, b) => a.id.localeCompare(b.id)), before = t.heldEntries?.at(-1);
+        if (before && JSON.stringify(before.entries) === JSON.stringify(entries)) return;
+        (t.heldEntries ??= []).push(Object.freeze({ observedAt: Math.max(at, before?.observedAt ?? -Infinity), entries: Object.freeze(entries) }));
+      };
+      // two changes in one part (a thing into each hand): each is seen from its own time. Until the last of them, a thing
+      // whose own change is still to come is as it was, with all that is on it
+      for (const at of [...new Set(own.map((h) => h.at))].sort((a, b) => a - b)) {
+        if (at === last) break;
+        const done = new Set(own.filter((h) => h.at <= at).map((h) => h.node));
+        const changed = (list: readonly HeldEntry[]) => (e: HeldEntry | undefined): boolean => !!e && (done.has(e.id) || changed(list)(list.find((x) => x.id === e.parent)));
+        push(at, [...was.filter((e) => !changed(was)(e)), ...now.filter(changed(now))]);
+      }
+      push(own.length ? last : observedAt, now);
     }
   }
 

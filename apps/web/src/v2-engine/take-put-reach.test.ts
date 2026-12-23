@@ -140,3 +140,26 @@ test('#8364: a cup of the captured world goes into the hand at the take\'s time,
   assert.deepEqual(put.at, [0.4, 0.75, 0], 'on the table\'s other place, from the put');
   assert.deepEqual(put.handed, ['e_cup']);
 });
+
+test('two takes, or a put and a take, in one part: each thing is in the hand from its own time', () => {
+  const cup = (id: string, slot: number) => node2(id, CUP, 't.1', [0, 0, 0], { slot }), inHand = (id: string, slot: number, x: object = {}) => ({ ...cup(id, 1), parent: 'b.7', slot, ...x });
+  const spoon = node2('s.1', CUP, 'c.1', [0, 20_000, 0]);
+  const b = new V2Bridge({ rulesVersion: 'take-put/1' }), take = (first: number, then: number) => handPart(2, [inHand('c.1', 5), inHand('c.2', 6)], [into('c.1', T0 + first, 'b.7', 5), into('c.2', T0 + then, 'b.7', 6)]);
+  /** What is in the hands from when, s after T0. */
+  const sets = (x: V2Bridge) => ((x as unknown as { tracks: Map<string, { heldEntries?: { observedAt: number; entries: { id: string; slot: number | null }[] }[] }> }).tracks.get('b.7')!.heldEntries ?? []).slice(1)
+    .map((h) => [(h.observedAt - T0) / 1e6, h.entries.map((e) => e.id).join(' ')]);
+  const start = (x: V2Bridge) => { x.receive({ t: 'snapshot', s: { nodes: [...hands, cup('c.1', 1), spoon, cup('c.2', 2)], removed: [] } } as never); return x; };
+  start(b).receive(take(1_100_000, 1_400_000) as never);
+  assert.deepEqual(sets(b), [[1.1, 'c.1 s.1'], [1.4, 'c.1 c.2 s.1']], 'the first with what lies on it from 1.1 s, not from 1.4');
+  // a put at 1.6 s and a take at 1.9 s, the put first or last in the part's list
+  for (const swap of [false, true]) {
+    const x = start(new V2Bridge({ rulesVersion: 'take-put/1' })), l = [into('c.1', T0 + 1_600_000, 't.1', 1), into('c.2', T0 + 1_900_000, 'b.7', 6)];
+    x.receive(handPart(2, [inHand('c.1', 5)], [into('c.1', T0 + 1_200_000, 'b.7', 5)]) as never);
+    x.receive(handPart(3, [cup('c.1', 1), inHand('c.2', 6)], swap ? l.reverse() : l) as never);
+    assert.deepEqual(sets(x), [[1.2, 'c.1 s.1'], [1.6, ''], [1.9, 'c.2']]);
+  }
+  // both at once are one change
+  const x = start(new V2Bridge({ rulesVersion: 'take-put/1' }));
+  x.receive(take(1_300_000, 1_300_000) as never);
+  assert.deepEqual(sets(x), [[1.3, 'c.1 c.2 s.1']]);
+});
