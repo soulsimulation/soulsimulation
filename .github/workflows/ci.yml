@@ -53,20 +53,22 @@ jobs:
             (cd .. && corepack enable && pnpm install --frozen-lockfile --prefer-offline >/dev/null && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -1)
             export EDEN_FACTS=$PWD/../.local/import-eden/eden-2026.facts.json
             cp -r crates/sim/src /tmp/mine
-            for e in base mine; do
+            for e in base mine nosee count; do
               rm -rf crates/sim/src; cp -r /tmp/mine crates/sim/src
               if [ $e = base ]; then git checkout -q 403b36d514b5d94ba9b458025440580d0f3aced0 -- crates/sim/src; fi
               if [ $e = nosee ]; then sed -i 's/(p.may_see(&beside.fills)$/(false/' $O; ! git diff --quiet HEAD -- $O; fi
+              if [ $e = count ]; then python3 ../.github/trial/count.py; fi
               find crates/sim/src -name '*.rs' -exec touch {} +
               cargo test --release -p sim --lib --locked --no-run 2>&1 | tee /tmp/b.txt | tail -1
               cp "$(sed -n 's/.*(\(.*\)).*/\1/p' /tmp/b.txt | tail -1)" /tmp/bin-$e
             done
             sha256sum /tmp/bin-*
             cd crates/sim
-            for i in 1 2; do for e in base mine; do
+            for i in 1 2; do for e in base mine nosee; do
               echo "== $e $i"; /tmp/bin-$e --ignored eden_buildings_ --nocapture --test-threads=1 > /tmp/r.txt 2>&1 || code=1
               grep -aE 'rebuilt in|p50|differs|^test |panicked' /tmp/r.txt | cut -c1-220 | head -70 || true
             done; done
+            /tmp/bin-count --ignored eden_buildings_ --nocapture --test-threads=1 > /tmp/r.txt 2>&1 || code=1; echo '== count'; grep -aE 'COUNT|rebuilt in|panicked' /tmp/r.txt | cut -c1-200 | head -150 || true
           else
             bash -c '${{ matrix.cmd }}' > ../out.txt 2>&1 || code=$?
             grep -aE '^test result|^test .*FAILED|^error|cut alone|posts of 5' ../out.txt | grep -v ' built whole: ' | cut -c1-300 || true; grep -aE -A6 'panicked at' ../out.txt | cut -c1-1500 | head -200 || true
