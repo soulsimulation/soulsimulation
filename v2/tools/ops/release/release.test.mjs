@@ -894,6 +894,8 @@ test('move: a world whose rehearsal fails keeps its build and the other worlds m
     `echo "$1" >> ${log}`,
     'case $(eval echo "\\${FAIL_$1:-}") in',
     '  rehearsal) echo "  120466 ms  rehearsal failed: rehearsal.no-start: x"; echo "NotDeployed { why: \\"rehearsal.no-start: the build did not serve the scratch copy\\" }"; exit 1 ;;',
+    '  uncounted) echo "NotDeployed { why: \\"deploy.records-uncounted: log-corrupt: x\\" }"; exit 1 ;;',
+    '  pin) echo "NotDeployed { why: \\"deploy.pin-moved: x\\" }"; exit 1 ;;',
     '  canary) echo "RolledBack { fault: \\"canary.unanswered\\" }"; exit 1 ;;',
     'esac',
     'echo Kept',
@@ -926,9 +928,21 @@ test('move: a world whose rehearsal fails keeps its build and the other worlds m
   const kept = run(['move', sha, 'a'], { ...env, FAIL_b: 'rehearsal' });
   assert.equal(kept.status, 3, kept.stdout + kept.stderr);
   assert.match(kept.stdout, /move: b keeps its build: its rehearsal failed; the other worlds move/);
-  assert.match(kept.stdout, /refused: release\.deploy-failed: b kept their build \(rehearsal failed\); every other world moved$/m);
+  assert.match(kept.stdout, /refused: release\.deploy-failed: b kept their build \(refused before their pin, each named above\); every other world moved$/m);
   assert.deepEqual(deployed(), ['a', 'b', 'c']);
   assert.deepEqual(['a', 'b', 'c', 'gateway'].map(moved), [true, false, true, false]);
+
+  // #9726: so does one whose log's records cannot be counted, also refused before its pin; another `deploy.` refusal
+  // stops the move.
+  rmSync(join(rel, 'moved', 'c'));
+  const uncounted = run(['move', sha, 'a'], { ...env, FAIL_b: 'uncounted' });
+  assert.equal(uncounted.status, 3, uncounted.stdout + uncounted.stderr);
+  assert.match(uncounted.stdout, /move: b keeps its build: its log's records could not be counted; the other worlds move/);
+  assert.match(uncounted.stdout, /refused: release\.deploy-failed: b kept their build/);
+  assert.deepEqual(deployed(), ['b', 'c']);
+  const other = run(['move', sha, 'a'], { ...env, FAIL_b: 'pin' });
+  assert.match(other.stdout, /refused: release\.deploy-failed: b \(worlds after it keep their build/);
+  assert.deepEqual(deployed(), ['b']);
 
   // A fault after b's pin (rolled back) stops the move as before; a rerun deploys only b.
   const fault = run(['move', sha, 'a'], { ...env, FAIL_b: 'canary' });
@@ -2033,7 +2047,9 @@ test('the release log: every command `remote` runs prints no world, folder, host
     '[ "$1" != archived ] || { echo active; exit 0; }',
     'echo "$1: pinned in $WORLDS_ROOT/worlds/$1, asked at 10.1.2.3:7411, [fe80::12]:7411 and node-7.example.net:7412 or box.lan"',
     'echo "$1 answered on localhost:7413, port 7414, /srv/other/$1.sock" >&2',
-    `case $1 in b*|c*) echo 'NotDeployed { why: "rehearsal.no-start: x" }'; exit 1 ;; esac`,
+    // with the last a refused copy said (#9726), which may hold a world's words: in the timeline and as it ends
+    `why='rehearsal.no-start: x (the copy said: worldd: kind "moss lantern" (left out) / b / it reads "good night")'`,
+    'case $1 in b*|c*) echo "  120466 ms  rehearsal failed: $why"; echo "NotDeployed { why: \\"$why\\" }"; exit 1 ;; esac',
     'echo Kept',
   ].join('\n'));
   // ssh: its own words (an address) on stderr, then the command as the machine's shell runs it
@@ -2041,7 +2057,7 @@ test('the release log: every command `remote` runs prints no world, folder, host
   exe(ssh, 'echo "ssh: a slow answer from 10.9.8.7 port 7499" >&2; shift; exec bash -c "$*"');
   const env = { RELEASE_DATA: data, WORLDS_ROOT: root, RELEASE_ETC: etc, RELEASE_LIB: join(m, 'lib'), RELEASE_TARGET: 'machine', RELEASE_SSH: ssh };
   const facts = [/[0-9a-f]{32}-[0-9a-f]{32}/, /(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])/, new RegExp(own), new RegExp(m.replaceAll('.', '\\.')),
-    /\/(var|etc|srv|tmp|private|home|usr)\//, /\d+\.\d+\.\d+\.\d+/, /fe80/, /example\.net/, /box\.lan/, /74\d\d/];
+    /\/(var|etc|srv|tmp|private|home|usr)\//, /\d+\.\d+\.\d+\.\d+/, /fe80/, /example\.net/, /box\.lan/, /74\d\d/, /moss lantern|left out|good night/];
   const clean = (r, what) => { for (const f of facts) assert.doesNotMatch(r.stdout + r.stderr, f, what); };
 
   // A move of six worlds, two of which keep their build: counts and fixed reasons, and the command's own exit status.
@@ -2050,13 +2066,16 @@ test('the release log: every command `remote` runs prints no world, folder, host
   clean(moved, 'move');
   assert.match(moved.stdout, /^move: aaaaaaaaaaaa: worldd 1220111111111111…, canary \[world\], then 6 worlds in all$/m);
   assert.match(moved.stdout, /^move: \[world\] keeps its build: its rehearsal failed; the other worlds move/m);
-  assert.match(moved.stdout, /^refused: release\.deploy-failed: \[2 worlds\] kept their build \(rehearsal failed\); every other world moved$/m);
+  const why = 'rehearsal.no-start: x (what the copy said is kept on the machine)';
+  assert.ok(moved.stdout.includes(`rehearsal failed: ${why}`) && moved.stdout.includes(`NotDeployed { why: "${why}" }`), moved.stdout);
+  assert.match(moved.stdout, /^refused: release\.deploy-failed: \[2 worlds\] kept their build \(refused before their pin, each named above\); every other world moved$/m);
   assert.match(moved.stdout, /release-log\.txt on the machine$/m);
   // The names, for whoever is on the machine.
   const kept = join(etc, 'release-log.txt');
   assert.equal(statSync(kept).mode & 0o777, 0o600);
   assert.match(readFileSync(kept, 'utf8'), new RegExp(`^move: ${worlds[1]} keeps its build: its rehearsal failed`, 'm'));
   assert.match(readFileSync(kept, 'utf8'), new RegExp(`${own} answered on localhost:7413`));
+  assert.match(readFileSync(kept, 'utf8'), /NotDeployed \{ why: "rehearsal\.no-start: x \(the copy said: worldd: kind "moss lantern" .* it reads "good night"\)" \}/);
 
   // Any other command, whatever it ends as: the next adds to the file, and an unknown world's refusal names none.
   for (const args of [['verify', sha], ['entries', 'plan', sha], ['mailbox', 'plan'], ['inbox', 'plan'], ['eden-alias', 'plan'], ['bodies', 'worlds', join(m, 'none.tar')],

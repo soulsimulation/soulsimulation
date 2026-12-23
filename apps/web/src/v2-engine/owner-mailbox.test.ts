@@ -182,6 +182,71 @@ test('#1330: the box socket down for OUTAGE_MS → unavailable, nothing of the a
   assert.equal(sent.latest?.state, 'sent');
 });
 
+/** #9885: a box on a socket the test drops and brings back, as a phone does that puts the page away. */
+async function dropping(answer: (frame: string) => object | null = (f) => (f.startsWith('put ') ? { sent: { id: 'm1' } } : null)) {
+  const sock = Object.assign(fakeSocket(answer), { onOpen: null as ((o: boolean) => void) | null });
+  const mb = new V2OwnerMailbox(async (self) => self.attach(new OwnerBox(), sock, GRANT));
+  await mb.ready;
+  const say = (f: object) => sock.onText!(JSON.stringify(f));
+  const back = () => { sock.onOpen!(true); say({ agent: { grant: GRANT, connected: true, listening: true } }); };
+  back();
+  return { mb, say, back, drop: () => sock.onOpen!(false) };
+}
+
+test('#9885: a message open while the connection broke is marked: what the agent did with it meanwhile was told to nobody', async () => {
+  const { mb, say, back, drop } = await dropping();
+  await mb.send('walk to the library');
+  assert.equal((await mb.read()).latest?.missed, undefined, 'no break: nothing missed');
+  drop(); back();
+  let inbox = await mb.read();
+  assert.equal(inbox.latest?.missed, true);
+  assert.equal(inbox.latest?.state, 'sent');
+  assert.equal(inbox.queued, 0, 'not counted as waiting: that is not known');
+  // the agent says it reads it now: the break hid nothing of it
+  say({ mail: { id: 'm1', state: 'read' } });
+  inbox = await mb.read();
+  assert.equal(inbox.latest?.missed, undefined);
+  assert.deepEqual(inbox.doing, { phase: 'thinking' });
+  assert.equal(inbox.queued, 1);
+});
+
+test('#9885: a break after the agent read it: its act and its thinking are from before, and a note or the answer clears it', async () => {
+  const { mb, say, back, drop } = await dropping();
+  await mb.send('walk to the library');
+  say({ mail: { id: 'm1', state: 'read' } });
+  say({ doing: { seq: 1, verb: 'walk', phase: 'accepted' } });
+  assert.deepEqual((await mb.read()).doing, { phase: 'running', text: 'walk' });
+  drop(); back();
+  let inbox = await mb.read();
+  assert.equal(inbox.latest?.missed, true); assert.equal(inbox.latest?.state, 'delivered');
+  assert.equal(inbox.doing, undefined, 'neither walking nor thinking is claimed');
+  say({ note: { id: 'm1', reply: 'on my way' } });   // the gateway passes a note only while the message is open
+  inbox = await mb.read();
+  assert.equal(inbox.latest?.missed, undefined); assert.equal(inbox.latest?.progress, 'on my way');
+  drop(); back();
+  say({ close: { id: 'm1', state: 'done', outcome: 'arrived', reply: 'I am here.' } });
+  inbox = await mb.read();
+  assert.equal(inbox.latest?.missed, undefined); assert.equal(inbox.latest?.reply, 'I am here.');
+  drop(); back();
+  assert.equal((await mb.read()).latest?.missed, undefined, 'an answered message lost nothing');
+});
+
+test('#9885: a note after a break shows that the agent read a message this page still had as unread', async () => {
+  const { mb, say, back, drop } = await dropping();
+  await mb.send('walk to the library');
+  drop(); back();
+  say({ note: { id: 'm1', reply: 'on my way' } });
+  const inbox = await mb.read();
+  assert.equal(inbox.latest?.state, 'delivered'); assert.equal(inbox.latest?.progress, 'on my way'); assert.equal(inbox.latest?.missed, undefined);
+});
+
+test('#9885: a break while a message is being sent: it may have arrived, so the send never says only to try again', async () => {
+  const { mb, drop } = await dropping(() => null);
+  const sent = mb.send('walk to the library');
+  await mb.ready; drop();
+  await assert.rejects(sent, (e: Error) => /may have arrived/.test(e.message) && !/Try again/.test(e.message));
+});
+
 test('#1330: a first connection that fails counts as down (a page opened during an outage)', async () => {
   let t = 5_000;
   const sock = Object.assign(fakeSocket(() => null), { onOpen: null as ((o: boolean) => void) | null });
