@@ -1,7 +1,7 @@
 /// #9464: a crew holds its crate across the mouth of a pen, a Soul inside: the guard's own check, off the clock,
 /// refuses every landing there. After a restart the crew's walk is refused with the reason, so the crate stays in the
-/// restart's hands, where it was. Taken instead, the walk would lose the place it was found at, and nothing could set it
-/// down any more. Once the Soul inside is gone the crate comes down by itself.
+/// restart's hands, where it was. Taken instead, the walk would lose the place it was found at, and nothing could set
+/// it down any more. Once the Soul inside is gone the crate comes down by itself.
 #[test]
 fn a_walk_never_takes_a_load_out_of_a_restarts_hands() {
     let (mut c, crew, _, _) = pen("walk-while-held");
