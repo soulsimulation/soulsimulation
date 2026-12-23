@@ -1,5 +1,5 @@
 # TRIAL, never merged: a load somebody stops on its way down (#9665). Runs on this branch only.
-name: trial-elsewhere-8
+name: trial-elsewhere-9
 on:
   push:
     branches: ['trial/9665-l10']
@@ -12,7 +12,7 @@ jobs:
   repeat:
     strategy:
       fail-fast: false
-      matrix: { leg: [mend, near, main, edit-0, edit-1] }
+      matrix: { leg: [mend, rules, edit-0, edit-1] }
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -37,15 +37,21 @@ jobs:
       - name: Half of the edit tests
         if: ${{ startsWith(matrix.leg, 'edit-') }}
         run: bash v2/tools/ci.sh "worldd-${{ matrix.leg }}"
-      - name: The relaxed check taken out, or the code of main
+      - name: The unit test without each half of the rule, which must fail
+        if: ${{ matrix.leg == 'rules' }}
         run: |
-          f=v2/crates/worldd/src/engine/carry_room.rs
-          case "${{ matrix.leg }}" in
-            near) [ "$(grep -c '|| goes_away(&leg, path)' $f)" = 1 ]; sed -i 's/|| goes_away(&leg, path)/|| (false \&\& goes_away(\&leg, path))/' $f; grep -n 'false && goes_away' $f;;
-            main) git fetch -q --depth 1 origin fc1b9caee87751c246c5c5cb48794d81ded11817; git checkout -q fc1b9caee87751c246c5c5cb48794d81ded11817 -- v2/crates/worldd/src v2/crates/sim/src;;
-          esac
+          cd v2; f=crates/worldd/src/engine/carry_room.rs; mkdir -p /tmp/out; cp $f /tmp/mine.rs; bad=0
+          t() { cargo test -p worldd --locked --lib i9665_a_load_goes_away >/tmp/out/$1.txt 2>&1 && r=pass || r=fail; echo "RULE $1 $r"; grep -a 'panicked' -A2 /tmp/out/$1.txt || true; grep -a '^error\|test result' /tmp/out/$1.txt || true; }
+          t whole; [ $r = pass ] || bad=1
+          [ "$(grep -c 'only_behind(&hangs, &sweeps, body.length)' $f)" = 1 ]
+          sed -i 's/only_behind(&hangs, &sweeps, body.length)/(true || only_behind(\&hangs, \&sweeps, body.length))/' $f; ! cmp -s $f /tmp/mine.rs
+          t without-behind; grep -qa 'test result: FAILED' /tmp/out/without-behind.txt || bad=1
+          cp /tmp/mine.rs $f; [ "$(grep -c 'stance == Stance::Sit' $f)" = 1 ]
+          sed -i 's/stance == Stance::Sit/stance != Stance::Stand/' $f; ! cmp -s $f /tmp/mine.rs
+          t lying-too; grep -qa 'test result: FAILED' /tmp/out/lying-too.txt || bad=1
+          exit $bad
       - name: Build
-        if: ${{ !startsWith(matrix.leg, 'edit-') }}
+        if: ${{ matrix.leg == 'mend' }}
         working-directory: v2
         run: |
           cargo test -p worldd --locked --test landing_stranger --no-run 2>&1 | tail -150 | tee /tmp/build.txt
@@ -88,14 +94,6 @@ jobs:
       - name: All of landing_stranger, once
         if: ${{ !cancelled() && env.BIN != '' && matrix.leg == 'mend' }}
         run: cd v2/crates/worldd && "$BIN" --test-threads=4 2>&1 | tee /tmp/out/all.txt | grep -a '^test \|panicked\|test result'
-      - name: The new tests on that code, 3 times each
-        if: ${{ !cancelled() && env.BIN != '' && (matrix.leg == 'near' || matrix.leg == 'main') }}
-        run: |
-          bash /tmp/new.sh "${{ matrix.leg }}" || true
-          # the sitter's case must fail each time on both, the arriving case on main
-          bad() { grep -q " $1.* ok=0 " "/tmp/out/${{ matrix.leg }}.txt" && ! grep -q " $1.* ok=1 " "/tmp/out/${{ matrix.leg }}.txt"; }
-          bad i9665_a_load_looks_for_another
-          if [ "${{ matrix.leg }}" = main ]; then bad i9665_one_who_arrives_under; fi
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "out-${{ matrix.leg }}", path: /tmp/out, retention-days: 7 }

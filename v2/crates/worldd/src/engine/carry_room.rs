@@ -5,7 +5,7 @@ use replica::kinds::sizes::Size;
 use replica::pose::{NORM_TOLERANCE, Quat, UNIT, Vec3};
 use replica::tree::Tree;
 use sim::activity::carry::{Carry, Load, Quad};
-use sim::controller::Controller;
+use sim::controller::{Controller, Stance};
 use sim::ground::{BODY_HIGH, BODY_LOW, cut_round};
 use sim::mover::Body;
 
@@ -332,6 +332,26 @@ impl Sweep {
         dot(r, d) >= sides.iter().map(|v| dot(*v, d).abs()).sum::<i128>()
     }
 
+    /// The corners of a still load's outline on the plan, seen from `place`; those inside the outline too, for one that
+    /// leans. None when it moves, or is too far off (their products must fit).
+    fn corners(&self, place: Vec3) -> Option<Vec<Vec3>> {
+        let mut out = vec![self.centres[0].minus(place).ok()?];
+        for side in self.still? {
+            out = out
+                .into_iter()
+                .flat_map(|p| [p.plus(side).ok(), p.minus(side).ok()])
+                .collect::<Option<_>>()?;
+        }
+        for p in &mut out {
+            p.y = 0;
+        }
+        out.sort_unstable_by_key(|p| (p.x, p.z));
+        out.dedup();
+        out.iter()
+            .all(|p| p.x.unsigned_abs().max(p.z.unsigned_abs()) < 1 << 40)
+            .then_some(out)
+    }
+
     /// #8774: a body that already overlaps a load held still and level may take a step that brings it no nearer the
     /// load's outline on the plan: any step while it is under the load, and one away from it or along it from beside its
     /// edge. One clear of the load as the step begins stays clear ([`Sweep::clear`]).
@@ -519,7 +539,7 @@ pub(super) fn body_path(
     let height = build.height_mm.checked_mul(1000)?;
     let long = from.pose.frame.slot.is_some()
         || to.pose.frame.slot.is_some()
-        || controller.input(id)?.stance == sim::controller::Stance::Lie;
+        || controller.input(id)?.stance == Stance::Lie;
     Some(Path {
         feet: [
             point(tree, ground, from, places_at)?,
@@ -531,45 +551,100 @@ pub(super) fn body_path(
     })
 }
 
-/// One leg of a load's way aside: all it takes up on it, the load still where the leg begins, and how far it goes.
+/// One leg of a load's way aside: all it takes up on it, and the load still where the leg begins and where it ends.
 struct Leg {
     sweep: Sweep,
-    begins: Sweep,
-    by: Vec3,
+    ends: [Sweep; 2],
 }
 
 impl Leg {
     fn new(load: &Load, held: Sample, [from, to]: [Sample; 2]) -> Option<Leg> {
         Some(Leg {
             sweep: Sweep::new(load, held, [from, to])?,
-            begins: Sweep::new(load, held, [from; 2])?,
-            by: to.0.minus(from.0).ok()?,
+            ends: [
+                Sweep::new(load, held, [from; 2])?,
+                Sweep::new(load, held, [to; 2])?,
+            ],
         })
+    }
+
+    /// The corners of its outline on the plan at both ends, seen from `place`: what it sweeps lies between them. None
+    /// when it turns on the way, or is too far off to be judged.
+    fn corners(&self, place: Vec3) -> Option<Vec<Vec3>> {
+        let [from, to] = &self.ends;
+        if from.still? != to.still? {
+            return None;
+        }
+        let mut out = from.corners(place)?;
+        out.extend(to.corners(place)?);
+        Some(out)
     }
 }
 
-/// #9665: whether a load that already hangs within the room of one who sits or lies there (its whole length every way)
-/// goes away from them: it never meets the body's own cylinder, on each leg across it comes no nearer than where that
-/// leg begins ([`Sweep::leaves`]), and the way down at the end is clear of all of that room. Without it a load that
-/// somebody sat down beside could go nowhere.
-fn goes_away(legs: &[Leg], sits: Path) -> bool {
+/// #9665: whether a load that already hangs within the room of one who sits there (their whole length every way) may go
+/// its way out of it. Without this a load that somebody sat down beside could go nowhere. It never meets the body's own
+/// upright cylinder; within their whole length of their place it comes, on its way across, only where it hangs now or
+/// behind that ([`only_behind`]), so not where their legs may be; and its way down is clear of all of that room. For one
+/// who lies there, or stands, the load waits.
+fn goes_away(legs: &[Leg], body: Path, stance: Stance) -> bool {
     let Some((down, across)) = legs.split_last() else {
         return false;
     };
-    let body = Path { length: 0, ..sits };
-    sits.length > 0
-        && down.sweep.clear(sits)
+    let place = body.feet[0];
+    let upright = Path { length: 0, ..body };
+    stance == Stance::Sit
+        && body.length > 0
+        && down.sweep.clear(body)
         && across.iter().all(|leg| {
-            // The body stands and the load moves: seen from the load, the body goes the other way.
-            let seen = |p: Vec3| p.minus(leg.by).ok();
-            leg.sweep.clear(sits)
-                || leg.sweep.clear(body)
-                    && seen(sits.feet[0]).is_some_and(|to| {
-                        leg.begins.leaves(Path {
-                            feet: [sits.feet[0], to],
-                            ..sits
-                        })
-                    })
+            leg.sweep.clear(body)
+                || leg.sweep.clear(upright)
+                    && legs[0].ends[0]
+                        .corners(place)
+                        .zip(leg.corners(place))
+                        .is_some_and(|(hangs, sweeps)| only_behind(&hangs, &sweeps, body.length))
+        })
+}
+
+/// Whether all that lies between the points `sweeps` and nearer than `reach` to the origin lies between the points
+/// `hangs`, or behind that as seen from the origin. What does is bounded by the lines through two of `hangs` and the
+/// origin that have all of `hangs` on one side and the origin not on that side: the edges that face it, and the two
+/// sight lines past the ends. Past each of these in turn, nothing swept may be nearer than `reach`.
+fn only_behind(hangs: &[Vec3], sweeps: &[Vec3], reach: i64) -> bool {
+    // How far `p` is to one side of the line from `a` to `b`, times that line's length.
+    let side = |[a, b]: [Vec3; 2], p: Vec3| {
+        let d = |u: i64, v: i64| i128::from(u) - i128::from(v);
+        d(b.x, a.x) * d(p.z, a.z) - d(b.z, a.z) * d(p.x, a.x)
+    };
+    let mut ends = hangs.to_vec();
+    ends.push(Vec3::ZERO);
+    let bounds: Vec<[Vec3; 2]> = ends
+        .iter()
+        .flat_map(|&a| ends.iter().map(move |&b| [a, b]))
+        .filter(|&[a, b]| {
+            a != b && side([a, b], Vec3::ZERO) <= 0 && hangs.iter().all(|&h| side([a, b], h) >= 0)
+        })
+        .collect();
+    // With none, the load hangs over the origin itself.
+    !bounds.is_empty()
+        && bounds.into_iter().all(|line| {
+            let (past, within): (Vec<_>, Vec<_>) = sweeps
+                .iter()
+                .map(|&p| (p, side(line, p)))
+                .partition(|&(_, n)| n < 0);
+            // The corners of the part past the line: those of the sweep there, and where its sides cross the line.
+            let mut part: Vec<Vec3> = past.iter().map(|&(p, _)| p).collect();
+            for &(p, m) in &past {
+                for &(q, n) in &within {
+                    let on =
+                        |u: i64, v: i64| u + ((i128::from(v) - i128::from(u)) * m / (m - n)) as i64;
+                    part.push(Vec3::new(on(p.x, q.x), 0, on(p.z, q.z)));
+                }
+            }
+            part.iter().enumerate().all(|(i, &p)| {
+                part[i..]
+                    .iter()
+                    .all(|&q| !near_chord(p, q, Vec3::ZERO, reach))
+            })
         })
 }
 
@@ -617,7 +692,7 @@ pub(super) fn offset_free(
         )
         .is_some_and(|path| {
             leg.iter().all(|s| s.sweep.clear(path))
-                || goes_away(&leg, path)
+                || c.input(id).is_some_and(|i| goes_away(&leg, path, i.stance))
                 || (leg.len() == 2
                     && leg[1].sweep.clear(path)
                     && original.is_some_and(|pair| pair.opens(tree, c, carry, id)))
@@ -651,7 +726,7 @@ pub(super) fn walk_clearance(
             feet,
             size: build.size,
             height: build.height_mm * 1000,
-            length: if stance == sim::controller::Stance::Lie {
+            length: if stance == Stance::Lie {
                 build.height_mm * 1000
             } else {
                 0
@@ -1160,8 +1235,9 @@ mod tests {
         assert!(!sweep.leaves(path(Vec3::ZERO, Vec3::new(0, 0, 70_000))));
     }
 
-    /// #9665: a load that hangs within the wide room of one who sits there may go away from them, not nearer, not past
-    /// them, not through them, and not to a place still within that room.
+    /// #9665: a load that hangs within the wide room of one who sits there may go away from them, not nearer, not through
+    /// them, not to a place still within that room, and to the side only farther from them than their whole length. For one
+    /// who lies there it waits.
     #[test]
     fn i9665_a_load_goes_away_from_one_who_sits_beside_it() {
         let load = Load {
@@ -1172,7 +1248,7 @@ mod tests {
         let origin = (Vec3::ZERO, Quat::IDENTITY);
         let at = |x, y, z| (Vec3::new(x, y, z), Quat::IDENTITY);
         let hangs = at(0, 320_000, 0);
-        let goes = |stops: &[[i64; 2]], sits: Path| {
+        let goes_by = |stops: &[[i64; 2]], sits: Path, stance: Stance| {
             let mut from = hangs;
             let mut legs = Vec::new();
             for [x, z] in stops {
@@ -1182,9 +1258,10 @@ mod tests {
             }
             let down = (Vec3::new(from.0.x, 300_000, from.0.z), from.1);
             legs.push(Leg::new(&load, origin, [from, down]).unwrap());
-            assert!(!legs[0].begins.clear(sits) || sits.length == 0);
-            goes_away(&legs, sits)
+            assert!(!legs[0].ends[0].clear(sits) || sits.length == 0);
+            goes_away(&legs, sits, stance)
         };
+        let goes = |stops: &[[i64; 2]], sits: Path| goes_by(stops, sits, Stance::Sit);
         let seat = |x, z| Path {
             height: 700_000,
             length: 700_000,
@@ -1214,6 +1291,24 @@ mod tests {
         assert!(
             !goes(&[[out, 0]], Path { length: 0, ..sits }),
             "one who stands is judged as before"
+        );
+        for stance in [Stance::Lie, Stance::Stand] {
+            assert!(!goes_by(&[[out, 0]], sits, stance), "beside one who lies");
+        }
+        // Half a metre from the place, where their legs may be beside the load.
+        let near = seat(800_000, 0);
+        let far = -(room - 800_000) - 20_000;
+        assert!(goes(&[[far, 0]], near), "straight away from near by");
+        assert!(goes(&[[far, 0], [far, 600_000]], near), "then to the side");
+        assert!(
+            !goes(&[[0, 600_000], [far, 600_000]], near),
+            "sideways past them"
+        );
+        assert!(!goes(&[[far, 900_000]], near), "aslant past them");
+        // Farther off than their whole length, but within the room kept round them.
+        assert!(
+            goes(&[[0, 600_000], [out, 600_000]], seat(1_200_000, 0)),
+            "sideways beyond their reach"
         );
     }
 
