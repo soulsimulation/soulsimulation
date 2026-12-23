@@ -45,13 +45,6 @@ export function orderFindings(kind, now, was = LIST.slots[kind] ?? []) {
   return out;
 }
 
-/** `slots` (a table, by name) in the order worlds know a kind's by: the listed ones first, then the new ones as they
- *  come. As they are for a kind that is not listed, and where a listed one is gone: the check names that where it is. */
-export function inListedOrder(kind, slots, was = LIST.slots[kind] ?? []) {
-  if (was.some(s => !Object.hasOwn(slots, s))) return slots;
-  return {...Object.fromEntries(was.map(s => [s, slots[s]])), ...slots};
-}
-
 /** The kinds a release did renumber, with every slot kept, and what worlds made before it still have. */
 export function renumberedBefore(kind, now) {
   return LIST.renumbered.filter(r => r.kind === kind).map(r => {

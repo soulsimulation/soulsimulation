@@ -26,7 +26,6 @@ import {basename, dirname, join, relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {isMain} from '../lib/is-main.mjs';
 import {canonical, loadDir, parseEntry, validateEntry} from './format.mjs';
-import {inListedOrder} from './slot-order.mjs';
 
 /** The members of an activity's roles that are not roles: its now line and how long a proposal lasts (#6481). */
 const NOT_ROLES = ['now', 'lasts_s'];
@@ -43,6 +42,18 @@ const CARRIED = ['need', 'least', 'turns', 'crew', 'open', 'part', 'turn', 'lead
 const ROLE = [...CARRIED, 'most', 'places', 'join', 'leave', 'howto'];
 const EXTRA = ['events', 'needs', 'steps', 'effects'];
 const NAME = /^[a-z][a-z0-9_]*$/;
+
+// #9497: each kind's slots in the order worlds have them by number (slot-order.mjs, whose gate holds an entry to it). Read
+// as data and only where it is: the Soul client carries this file without the list, and writes only kinds of its owner's.
+const ORDER = join(ROOT, 'tools/entry/cases/slot-order.json');
+const LISTED = existsSync(ORDER) ? JSON.parse(readFileSync(ORDER, 'utf8')).slots : {};
+
+/** `slots` (a table, by name) in the order worlds know a kind's by: the listed ones first, then the new ones as they
+ *  come. As they are for a kind that is not listed, and where a listed one is gone: the gate names that where it is. */
+export function inListedOrder(kind, slots, was = LISTED[kind] ?? []) {
+  if (was.some((s) => !Object.hasOwn(slots, s))) return slots;
+  return {...Object.fromEntries(was.map((s) => [s, slots[s]])), ...slots};
+}
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isInt = (v) => Number.isInteger(v);

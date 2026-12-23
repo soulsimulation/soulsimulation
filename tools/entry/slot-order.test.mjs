@@ -1,8 +1,10 @@
 // The order of a kind's slots (#9497): worlds have a slot by its number, so an entry never gives one another.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
-import {fileURLToPath} from 'node:url';
+import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {dirname, join} from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import * as C from './check.mjs';
 import {ACTIVITIES_DIR, expand} from './activity.mjs';
 import * as F from './format.mjs';
@@ -83,6 +85,16 @@ test('an entry written from a short file keeps the listed order: a role\'s new p
   r.roles.side_a.places.slots = {side_a_1: of.side_a_1, middle: of.side_a_2, side_a_3: of.side_a_3};
   assert.deepEqual(checked(r), [['side_a_2', 'renamed']]);
   assert.deepEqual(names({...b, kind: 'fixture:band'}), ['in_front', 'beside', 'behind', 'at_the_stand']);
+});
+
+test('the writer still loads where it is carried without the list (the Soul client), and then writes roles in order', async () => {
+  const at = mkdtempSync(join(tmpdir(), 'carried-'));
+  try {
+    for (const f of ['tools/entry/activity.mjs', 'tools/entry/format.mjs', 'tools/lib/is-main.mjs', 'packages/form-rules/placements.json']) { mkdirSync(dirname(join(at, f)), {recursive: true}); copyFileSync(new URL(`../../${f}`, import.meta.url), join(at, f)); }
+    const carried = await import(pathToFileURL(join(at, 'tools/entry/activity.mjs')).href);
+    const b = JSON.parse(readFileSync(`${ACTIVITIES_DIR}/band.json`, 'utf8'));
+    assert.deepEqual(carried.expand(b), expand(b));
+  } finally { rmSync(at, {recursive: true, force: true}); }
 });
 
 test('the band is the one kind renumbered with every slot kept, said by name whenever it is checked', () => {
