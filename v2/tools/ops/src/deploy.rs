@@ -42,8 +42,10 @@
 //! host's archive runs, so a failed archive leaves a world serving with no fence that no restart can bring back.
 //!
 //! `logged` prints what a stopped world's log holds (`logged.rs`), and `reads` whether a build reads every schema the
-//! named builds write (`rollback_check`, the rollback's own rule): `reads`, or `refused: rollback.schema-unread: ...`
-//! and exit 1. An archive's restore asks both (`archive-world.mjs`, #9704). Neither reads the directory.
+//! named builds write and every format they keep a world in (`rollback_check`, the rollback's own rule): `reads`, or
+//! `refused: rollback.schema-unread: ...` or `refused: rollback.kept-unread: ...` and exit 1. An archive's restore asks
+//! both (`archive-world.mjs`, #9704), and gives either refusal under the name `rollback.schema-unread`, the line whole
+//! in its detail. Neither reads the directory.
 // Operations, not the engine: the rollback's timeline is wall-clock time (the wall-clock rule, K7).
 #![allow(clippy::disallowed_methods)]
 
@@ -188,8 +190,8 @@ fn main() {
         match d.rehearse(&build, &mut probe) {
             Ok(r) => {
                 println!(
-                    "{:>7} ms  rehearsed on {}: {} records copied, {} recorded intents fed, {} named ends \
-                     ({} receipts, refused {:?}); served log kept: {}",
+                    "{:>7} ms  rehearsed on {} (removed since): {} records copied, {} recorded intents fed, {} named \
+                     ends ({} receipts, refused {:?}); served log kept: {}",
                     t0.elapsed().as_millis(),
                     r.scratch.display(),
                     r.copied,
