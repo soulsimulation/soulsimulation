@@ -200,6 +200,12 @@ pub const F_FLOOR: u64 = 164;
 /// asked or left, 2 once the work was seen to be quick beside the clock, 3 once one ended so even then. `[at]` once the load is out of the crew's slot, so the same note is never taken twice. Only on the
 /// node, so a restart reads it with no note, and it goes with its crew. 166: the next free after worldd's 165.
 pub const F_LEFT_HELD: u64 = 166;
+/// Where and when a load was let go in the air with nobody left at it (#9493), a field of the load's own node:
+/// `[pose, world time in µs]`, the pose as [`Pose::to_value`] writes it, set as the last carrier goes and no place near
+/// takes the load; `[]` once it is anywhere else: taken up, moved by a creator, or down. Only while the load is at that
+/// very pose is it one that hangs: where a thing is says nothing of why, and a creator may want one in the air. 167:
+/// the next free after [`F_LEFT_HELD`] (166).
+pub const F_LEFT_IN_AIR: u64 = 167;
 /// A part's origin (#5453, task 1 of the take-down), a field of the part's own node: `[pose]`, where it lay or stood
 /// before a crew first took it up from rest (its support and the slot of it it was in, if any, its position and turn
 /// there), as [`Pose::to_value`] writes a pose; `[]` once it is laid back there. Written in the same part as the take
