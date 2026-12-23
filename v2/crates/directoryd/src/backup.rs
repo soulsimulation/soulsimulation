@@ -466,9 +466,8 @@ pub fn finished(dir: &Path) -> R<()> {
 /// served world its log's, and a world that ran left files that no restore writes.
 fn unfinished(dir: &Path) -> String {
     let held = |f: &str| {
-        std::fs::File::open(dir.join(f)).is_ok_and(|f| {
-            matches!(f.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock))
-        })
+        std::fs::File::open(dir.join(f))
+            .is_ok_and(|f| matches!(f.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock)))
     };
     if held(UNFINISHED) {
         return "a restore is writing into this folder now".into();
