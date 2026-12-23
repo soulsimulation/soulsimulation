@@ -39,34 +39,36 @@ import { TEST_LEGS, legDurations, legTestFiles } from './test-legs.mjs';
 // `heavy: true` sends the job to the self-hosted pool CI_HEAVY_RUNNER when that variable is set (runnerFor, ci.yml's
 // qualify runs-on): the legs whose hosted median is over about 8 minutes. The short legs stay on ubuntu-latest, so one
 // run uses both pools at once (docs/testing.md#self-hosted-runners).
-/** v2/tools/ci.sh's legs: lints and every package's tests but sim's and worldd's; sim's tests; worldd's tests but
+/** v2/tools/ci.sh's legs: every package's tests but sim's and worldd's; Clippy and sim's tests; worldd's tests but
  * tests/edit_served.rs and the long and slow files (ci.sh WORLDD_LONG, WORLDD_SLOW); those long files (about 16 minutes
  * on 7 Dec: with them the worldd leg's tests took 30, #6793); the slow files (about 19 minutes on 20 Dec: with them the
  * worldd job took 42 to 44 of its 45, #8947); tests/edit_served.rs in two halves (31 to 39 minutes in one job on 21 Dec,
  * and past the v2 jobs' 45-minute limit on a slow runner, #9266); the WASM build against the native answers; the client and page
- * tests against the built binaries. */
-export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-slow', 'worldd-edit-0', 'worldd-edit-1', 'wasm', 'client'];
+ * tests against the built binaries; the steps that build in release, on one build (#9490: the body presets, the Eden
+ * showcase plans and the entries runner, which took the client and rust legs to 22 and 21 minutes). */
+export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-slow', 'worldd-edit-0', 'worldd-edit-1', 'wasm', 'client', 'optimised'];
 
 /** What each v2 leg reads, so a change runs only the legs it can affect (when in doubt, a path runs the leg).
  * Every leg: the Rust workspace (v2/crates, v2/tools, the files at v2/'s root, any v2 folder not named below) and the
  * content the Rust tests and the served world load (content/kinds, moves, worlds). On top of that:
- * rust: its node steps import the pinned client and the page (tools/origin, web/src/home); sim: the hatch step runs
- * web/src/hatch; wasm: tools/facts reads the pinned client's history (client/test/compat/pinned/source.mjs); client:
- * the client and page steps and the served e2e. v2/docs is read by no leg (#7364: the pinned client carries its own
+ * rust: its node steps import the pinned client and the page (tools/origin, web/src/home); sim: whatever runs rust, whose
+ * Clippy and form rules in WASM it took over (#9490), and the hatch step runs web/src/hatch; wasm: tools/facts reads the
+ * pinned client's history (client/test/compat/pinned/source.mjs); client: the client and page steps and the served e2e. v2/docs is read by no leg (#7364: the pinned client carries its own
  * docs/site/mcp.md; the old copy in this repository that read this one is gone).
  * Files outside v2/ and content/ that a few v2 tests import (tools/world-launcher/soul) select no leg, as before; the daily full run on main runs every leg. */
 const V2_EVERY = String.raw`v2/(?!(?:client|web|docs)/)|content/(?:kinds|moves|worlds)/`;
 const v2Paths = extra => new RegExp(`^(?:${V2_EVERY}${extra ? `|${extra}` : ''})`);
 // The client pin (v2/client/release.json, K36b #6094, with the kit it carries) names a `soul` release, which the pick-up
 // job checks (PICKUP_PATHS). The client leg walks the pinned release against this checkout's world (#6399), so a pin
-// runs it too (#7969: a pin once merged with its walk unrun); the other legs never read the pin.
+// runs it too (#7969: a pin once merged with its walk unrun), and the optimised leg, whose showcase plans are applied
+// with that client; the other legs never read the pin.
 // rust and sim also read the Soul Actions cases (packages/form-rules/cases): replica's rules and who-may tests and
 // sim's who-may test check each case on the Rust rules (#6364).
 const FORM_CASES = String.raw`packages/form-rules/cases/`;
 export const V2_PATHS = {
-  // rust also builds the entries runner and runs its tests (tools/entry/v2, v2.mjs and v2-runner.test.mjs; #7672).
-  rust: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/)|${FORM_CASES}|tools/entry/v2`),
-  sim: v2Paths(String.raw`v2/web/src/hatch/|${FORM_CASES}`),
+  rust: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/)|${FORM_CASES}`),
+  // sim runs whenever rust does (#9490): Clippy and the form rules in WASM moved to it from there.
+  sim: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/)|${FORM_CASES}`),
   // worldd also reads the slides' library: it serves it to its clients and tests that at its start it can (worldd/src/slides.rs, #9218).
   worldd: v2Paths(String.raw`content/library/pictures\.json$`),
   'worldd-long': v2Paths(''),
@@ -74,8 +76,12 @@ export const V2_PATHS = {
   'worldd-edit-0': v2Paths(''),
   'worldd-edit-1': v2Paths(''),
   wasm: v2Paths(String.raw`v2/client/test/compat/pinned/source\.mjs$`),
-  // client also applies the Eden showcase plans to current Eden (ci.sh showcase-plans, #7058): Eden's template and the plans
+  // client also exports Eden from its template and reads its showcase plans (ci.sh together-clear, standing-sweep-plans)
   client: v2Paths(String.raw`v2/(?:client/|web/)|worlds/(?:templates/eden-2026\.json$|patches/eden-2026-showcase-)`),
+  // optimised applies the Eden showcase plans to current Eden with the pinned client (ci.sh showcase-plans, #7058), makes
+  // the page's bodies, and builds the entries runner and runs its tests on the kinds' cases (tools/entry/v2, v2.mjs and
+  // v2-runner.test.mjs; #7672).
+  optimised: v2Paths(String.raw`v2/(?:client/|web/)|worlds/(?:templates/eden-2026\.json$|patches/eden-2026-showcase-)|${FORM_CASES}|tools/entry/v2`),
 };
 /** What the pick-up job reads: the pin, the pick-up, K43's switch and the served addresses it uses, and the
  * compatibility tests against released clients (docs/design/soul-repository.md, section 6). */

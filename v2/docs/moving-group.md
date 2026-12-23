@@ -209,6 +209,18 @@ judged, so its answer is read without another act to wake it. A last carrier ret
 judged leaves nobody to hold it: it comes straight down as before when no body outside the crew is under it. A load
 lowered and waiting for its landing's commit is on the walkers' map at once, so nobody walks through it.
 
+**Too slow to set down (#9464).** After a restart every load found held is kept, and one is set down at a time, the
+lowest first, so the world always comes up. A load whose set-down ended the world (the watchdog's note names it) is left
+held by the next start, as its crew's node says (`F_LEFT_HELD`: the load, the build, how far that build has got with
+it). Its crew's ask or leave tries it once more; if that ends the world too, this build no longer works it out on the
+clock unseen, and refuses a set-down asked of it (`carry.set-down-too-long`). A leave is still taken: one of several is
+let go at once; the last one's waits, the crew told why (`souls:member-waiting`), and while it does the same work is
+done on a copy beside the clock, once a minute. As soon as that is quick the load is set down as any other, its landing
+judged as ever, and the leave is done. One that never is keeps its last holder until another build starts, or until that
+Soul leaves the world. One load ends the world at most three times under one build (`stalled::MOST_ENDS`). A body that
+leaves the world is let go at once, its load left where it is (#7270). `health.json` counts such loads (`left_held`:
+`loads`, `for_good` of them, and `trials_late`: trials that have not come back in a minute).
+
 **Held up, not dropped (#5441).** A carrier's place is kept straight from its leader, with no route of its own, so one
 whose straight way meets a fixed box (the stand a frame was taken from, a post) is held against it while the leader walks
 on. When a carrier is more than half a metre off its place (`engine::HELD_UP`, half of `STRETCH`: an end's distance from

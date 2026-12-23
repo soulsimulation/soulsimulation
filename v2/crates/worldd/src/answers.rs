@@ -1309,6 +1309,15 @@ pub struct Config {
     /// A replay's late ticks (#8614): the recorder's `Late` inputs, each tick and the world time µs the acts it took
     /// had their open time counted from.
     pub late: BTreeMap<u64, u64>,
+    /// #9464: this build, by which a load that ended the world is tried again only by another ([`crate::stalled`]).
+    pub build: String,
+    /// #9464: what the start's note says the run before ended itself on.
+    pub note: Option<crate::stalled::Note>,
+    /// #9464: a replay's word of the loads left held, by tick: the recorder's `Edit` inputs of the crews' nodes.
+    /// `None` live.
+    pub left_held: Option<BTreeMap<u64, BTreeMap<Id, crate::stalled::Left>>>,
+    /// #9464: what the clock is working on, which the watchdog reads.
+    pub work: Arc<crate::stalled::Work>,
     /// The most bytes of waiting ticks one batch takes to the disk ([`BATCH_BYTES`]; a test sets fewer).
     pub batch_bytes: u64,
     /// The world's rules and its activity kinds, for the engine's own acts (C2: activities, offers, carrying);
@@ -1613,6 +1622,10 @@ impl Config {
             planner_wait: None,
             planned: BTreeMap::new(),
             late: BTreeMap::new(),
+            build: String::new(),
+            note: None,
+            left_held: None,
+            work: Arc::default(),
             batch_bytes: BATCH_BYTES,
             sky: None,
             sky_stand_in: false,
@@ -1956,6 +1969,31 @@ struct Open {
     untold: Option<Micros>,
 }
 
+/// How long an accepted leave of the world waits at most, in world time, for the load the Soul holds alone to come down
+/// (#9493). Coming down and its judgment take a second or two; past this it leaves as it did before.
+const LEAVE_WAITS_MOST: Micros = 30 * replica::time::MICROS_PER_SECOND;
+// Over before a world still since that leave was asked could go to sleep.
+const _: () = assert!(LEAVE_WAITS_MOST < supervisor::sleep::QUIET_US);
+
+/// A Soul's accepted leave of the world, waiting for the load it holds alone to come down (#9493), until `until` at
+/// most: that end is on its row among the open acts, so a restart, or a second ask, never moves it.
+struct LeaveWaiting {
+    soul: Id,
+    id: Id,
+    key: Vec<u8>,
+    value: Value,
+    intent: Intent,
+    until: Micros,
+    waiters: Vec<Reply>,
+    stamps: Stamps,
+    /// When it was last asked whether the load is down, and what the engine said of the load then
+    /// ([`Engine::alone_holding`]): asked again once that changes, or after [`LEAVE_ASKED`].
+    asked: (Micros, Option<(Id, bool, Option<Micros>)>),
+}
+
+/// How often a waiting leave asks where its load may land while nothing of the load has changed: people walk near.
+const LEAVE_ASKED: Micros = replica::time::MICROS_PER_SECOND;
+
 /// An answer to send once its tick is on the disk: to whom, its frame as logged, and its stamps (O4).
 type Out = (Vec<Reply>, Vec<u8>, Stamps);
 
@@ -2126,6 +2164,8 @@ struct Clock {
     /// #9369: the loads let go without the walkers' map, and their maps back since the last tick.
     owed: owed_map::Owing,
     owed_back: Vec<owed_map::Back>,
+    /// #9493: Souls' accepted leaves of the world that wait for the load each holds alone to come down.
+    leaves_waiting: Vec<LeaveWaiting>,
     /// Crews' takes and seatings with their maps, committed (or refused) at the next tick (0.135 A2).
     seated: Vec<PartChecked>,
     ground_writes: GroundWrites,
@@ -2230,6 +2270,8 @@ struct Clock {
     newest_due: Option<Micros>,
     /// A replay's late ticks ([`Config::late`]), until each is run.
     late_at: BTreeMap<i64, Micros>,
+    /// #9464: a replay's [`Config::left_held`].
+    left_at: Option<BTreeMap<u64, BTreeMap<Id, crate::stalled::Left>>>,
     /// Whether this tick's `Late` input is recorded already: one a tick, at the first act counted from past its start.
     late_said: bool,
     auditor: Auditor,
@@ -3992,6 +4034,10 @@ impl Clock {
             }
             return;
         }
+        let mut waiting = self.leaves_waiting.iter_mut();
+        if let Some(w) = waiting.find(|w| w.key == key && w.intent.sequence == sequence) {
+            return w.waiters.push(reply);
+        }
         match self.sequences.seen(&key, sequence) {
             Seen::Kept(f) => return self.replies.push((vec![reply], f, stamps)),
             Seen::Stale => {
@@ -4237,6 +4283,7 @@ impl Clock {
             );
             return self.answered(key, sequence, None, Some(value), &a, (vec![reply], stamps));
         }
+        let kept_until = reopened.as_ref().map(|r| r.expiry);
         let reopened = reopened.map(|r| r.id);
         self.reopening = reopened.map(|id| (key.clone(), sequence, id));
         let Some(id) = reopened.or_else(|| Id::new(self.lineage, self.next_intent)) else {
@@ -4275,12 +4322,55 @@ impl Clock {
                     (vec![reply], stamps),
                 );
             }
+            let earlier = self.leaves_waiting.iter().find(|w| w.soul == soul);
+            let until = earlier
+                .map_or(now + LEAVE_WAITS_MOST, |w| w.until)
+                .min(intent.expiry)
+                .min(kept_until.unwrap_or(Micros::MAX));
+            if self.leave_waits(soul, until, now) {
+                // Recorded, so its number is never given again (#5911).
+                if let (None, Ok(body)) = (kept_until, self.body_of(&intent)) {
+                    self.next_intent += 1;
+                    self.inputs.push(Input::Intent {
+                        id,
+                        soul: body,
+                        verb: intent.verb.clone(),
+                        words: None,
+                    });
+                }
+                self.reopening = None;
+                let row = Reopened {
+                    id,
+                    key: key.clone(),
+                    sequence,
+                    expiry: until,
+                    digest: replica::ids::sha256(bytes),
+                };
+                self.opened.insert(id, row);
+                self.new_opened.push(id);
+                // Accepted now, with how long it can take at most; the crew says what it waits for.
+                self.progress
+                    .push((id, vec![reply.clone()], actor, sequence, until - now, None));
+                let asked = (now, self.holds_alone(soul));
+                self.leaves_waiting.push(LeaveWaiting {
+                    asked,
+                    soul,
+                    id,
+                    key,
+                    value,
+                    intent,
+                    until,
+                    waiters: vec![reply],
+                    stamps,
+                });
+                return;
+            }
             return self.leave(
                 soul,
-                id,
+                (id, kept_until.is_none()),
                 (key, sequence, value),
                 &intent,
-                (reply, stamps),
+                (vec![reply], stamps),
                 now,
             );
         }
@@ -7230,15 +7320,53 @@ impl Clock {
         }
     }
 
+    /// #9493: whether `soul` cannot leave the world yet: it alone holds a load whose landing is not judged
+    /// ([`Engine::retire_owed`]). Letting go now would leave the load in the air. From `until` on it leaves regardless.
+    fn leave_waits(&mut self, soul: Id, until: Micros, now: Micros) -> bool {
+        let body = self.life.as_ref().and_then(|l| l.life.body_of(soul));
+        match (body, self.engine.as_mut(), self.bodies.as_ref()) {
+            (Some(body), Some(e), Some(b)) if now < until => {
+                e.retire_owed(&self.replica, b, self.ground_writes.unmapped, body, now)
+            }
+            _ => false,
+        }
+    }
+
+    /// What `soul`'s body holds alone, if a load ([`Engine::alone_holding`]).
+    fn holds_alone(&self, soul: Id) -> Option<(Id, bool, Option<Micros>)> {
+        let body = self.life.as_ref()?.life.body_of(soul)?;
+        self.engine.as_ref()?.alone_holding(body)
+    }
+
+    /// The accepted leaves that waited: each whose load is down, or whose wait is over, is done now.
+    fn leaves_again(&mut self, now: Micros) {
+        for mut w in std::mem::take(&mut self.leaves_waiting) {
+            let holds = self.holds_alone(w.soul);
+            let same = holds.is_some() && w.asked.1 == holds && now < w.asked.0 + LEAVE_ASKED;
+            if same && now < w.until {
+                self.leaves_waiting.push(w);
+                continue;
+            }
+            if self.leave_waits(w.soul, w.until, now) {
+                w.asked = (now, self.holds_alone(w.soul));
+                self.leaves_waiting.push(w);
+                continue;
+            }
+            let asked = (w.key, w.intent.sequence, w.value);
+            let to = (w.waiters, w.stamps);
+            self.leave(w.soul, (w.id, false), asked, &w.intent, to, now);
+        }
+    }
+
     /// A leave (C3): `soul`'s body retired by K10's path, its link ended and its node removed in one entry, the move
     /// it was making ended `retired`; answered with that entry, or refused by name.
     fn leave(
         &mut self,
         soul: Id,
-        id: Id,
+        (id, fresh): (Id, bool),
         (key, sequence, value): (Vec<u8>, u64, Value),
         intent: &Intent,
-        (reply, stamps): (Reply, Stamps),
+        (waiters, stamps): (Vec<Reply>, Stamps),
         now: Micros,
     ) {
         let actor = intent.actor;
@@ -7300,16 +7428,20 @@ impl Clock {
             Ok(x) => x,
             Err(r) => {
                 let a = self.refused(actor, sequence, &r);
-                return self.answered(key, sequence, None, Some(value), &a, (vec![reply], stamps));
+                let id = (!fresh).then_some(id);
+                return self.answered(key, sequence, id, Some(value), &a, (waiters, stamps));
             }
         };
-        self.next_intent += 1;
-        self.inputs.push(Input::Intent {
-            id,
-            soul: r.body,
-            verb: intent.verb.clone(),
-            words: None,
-        });
+        // An accepted one was numbered and recorded when it was accepted.
+        if fresh {
+            self.next_intent += 1;
+            self.inputs.push(Input::Intent {
+                id,
+                soul: r.body,
+                verb: intent.verb.clone(),
+                words: None,
+            });
+        }
         // What it held is set down where it stood (a leave of its hand and an arrive on the ground, in the same part),
         // before the node goes: a leave never takes a thing out of the world with the body.
         let header = self.replica.header().clone();
@@ -7395,14 +7527,7 @@ impl Clock {
             let (actor, sequence) = (o.actor, o.sequence);
             self.end(i, |c| c.refusal(actor, sequence, "retired"));
         }
-        self.answered(
-            key,
-            sequence,
-            Some(id),
-            Some(value),
-            &a,
-            (vec![reply], stamps),
-        );
+        self.answered(key, sequence, Some(id), Some(value), &a, (waiters, stamps));
     }
 
     /// What `body` holds (its node's children) and, for each, its pose set down on the node the body stands on,
@@ -11229,6 +11354,13 @@ impl Clock {
         self.tick = n;
         // #8614: a replay's tick that ran late live counts its acts' open time from where the live run did.
         self.late_said = false;
+        if let Some(e) = self.engine.as_mut() {
+            e.work.tick();
+            if let Some(left) = self.left_at.as_mut() {
+                let n = u64::try_from(n).unwrap_or(0);
+                e.replay_left(left.remove(&n).unwrap_or_default());
+            }
+        }
         if let Some(due) = self.late_at.remove(&n) {
             self.newest_due = Some(due);
         }
@@ -11265,6 +11397,7 @@ impl Clock {
         let open = &self.open;
         self.receipts.trim(now, |id| open.contains_key(&id));
         self.births(now);
+        self.leaves_again(now);
         self.notices(now, words_durable);
         self.tell_states();
         for (bytes, reply, stamps) in std::mem::take(&mut self.pending) {
@@ -11408,6 +11541,10 @@ impl Clock {
         self.put_point(now);
         // 1. Loose things' ends due in this tick, each at its due time (F10b, #3476).
         self.fire_loose(now);
+        // 1. Who holds a seat with links of its own, read back at a start's first tick, before a body leaves one (#9535).
+        if let Some(b) = &self.bodies {
+            self.forms.read_ties(self.replica.tree(), b);
+        }
         at[3] = mark();
         // 1-3. The bodies' own timers, skills through the host, the controller; then their motion on their nodes.
         self.step_bodies(now);
@@ -11546,6 +11683,16 @@ impl Clock {
         remember_orders(&mut self.order_records, &self.effects);
         // #8354: the parts this tick's effects turned, which the page draws turning for a while after.
         self.forms.turned(self.replica.tree(), &self.effects, now);
+        // #9464: the loads this start left held and those seen since to be quick to set down, so a replay does the same
+        // at the same ticks with neither the note, this build nor a trial.
+        for (crew, left) in self.engine.iter_mut().flat_map(|e| e.left_now.drain(..)) {
+            self.inputs.push(Input::Edit {
+                by: crew,
+                node: crew,
+                field: sim::activity::carry::F_LEFT_HELD,
+                to: left,
+            });
+        }
         // #8305: a wait the engine counted from past this tick's start read the clock as an act's open time does
         // (`opened`): the same `Late` input, once a tick, in a live run and its replay alike.
         if let Some(due) = self.engine.as_mut().and_then(|e| e.counted_late.take())
@@ -11821,6 +11968,8 @@ impl Clock {
             // #7408: a landing judged off the clock is answered, and the load goes down, before the world sleeps.
             && self.seated.is_empty()
             && self.engine.as_ref().is_none_or(|e| !e.landing_judged())
+            // #9493: an accepted leave that waits for its load is done first, or its time is over (LEAVE_WAITS_MOST).
+            && self.leaves_waiting.is_empty()
             && self.bodies.as_ref().is_none_or(Bodies::still)
     }
 
@@ -13113,6 +13262,8 @@ pub fn start<S: Storage + 'static>(
     }
     let tick = cfg.tick;
     let planner_wait = cfg.planner_wait;
+    let (build, note) = (std::mem::take(&mut cfg.build), cfg.note.take());
+    let (left_at, work) = (cfg.left_held.take(), cfg.work.clone());
     let late_at: BTreeMap<i64, Micros> = std::mem::take(&mut cfg.late)
         .into_iter()
         .map(|(tick, due)| {
@@ -13492,6 +13643,7 @@ pub fn start<S: Storage + 'static>(
         held_back: Vec::new(),
         owed: owed_map::Owing::default(),
         owed_back: Vec::new(),
+        leaves_waiting: Vec::new(),
         seated: Vec::new(),
         ground_writes: GroundWrites::default(),
         begins: BTreeSet::new(),
@@ -13533,6 +13685,7 @@ pub fn start<S: Storage + 'static>(
                     // 0.135 A2: crews seat parts by the joined-part rule of the world's entries.
                     .with_structure(&engine_entries)
                     .with_judges(judges)
+                    .with_note(build, note, None, work)
             }),
         engine_acts: Vec::new(),
         engine_done: Vec::new(),
@@ -13559,6 +13712,7 @@ pub fn start<S: Storage + 'static>(
         edits_out: 0,
         newest_due: None,
         late_at,
+        left_at,
         late_said: false,
         auditor: Auditor::new(),
         tally: Tally::default(),
@@ -16238,11 +16392,17 @@ mod tests {
 
     /// R5b A1 (#3164), the world's end: a client compares and descends through sync frames alone.
     fn sync_by_frames(w: &World, copy: &mut sync::Copy, place: Id) -> sync::Synced {
+        // Asked as the world, which is told every field: its copy's root is the world's own. An asker with no name
+        // is nobody, and its copy is without the fields a kind keeps to some.
+        let world = Value::Bytes(
+            replica::encode::encode(&Value::Map([(1, Value::Uint(3))].into())).unwrap(),
+        );
         let a = ask(
             w,
             BTreeMap::from([
                 (wire::ASK, Value::Uint(1)),
                 (wire::IDS, Value::Array(vec![])),
+                (wire::ACTOR, world.clone()),
             ]),
         );
         assert_eq!(a.get(&wire::ASK), Some(&Value::Uint(1)));
@@ -16260,6 +16420,7 @@ mod tests {
                 BTreeMap::from([
                     (wire::ASK, Value::Uint(2)),
                     (wire::RECORDS, Value::Array(hs)),
+                    (wire::ACTOR, world.clone()),
                 ]),
             );
             copy.take(&mut d, &asked, sync::read_records(&a).unwrap())
