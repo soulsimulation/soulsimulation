@@ -1,0 +1,125 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { insertShaderText, LookNext, lookMatches, lookNextWanted, registerLookFrame, registerLookPatch, tiered, hourOfDay, type LookFrameContext } from './index.ts';
+import { compileUnderLook, keyValueUnderLook, versionUnderLook } from './material-hooks.ts';
+import { LOOK_DEFAULTS, resolveLook } from './record.ts';
+import { WORLD_LOOKS } from './worlds.ts';
+import { StaticBatchOwner } from '../StaticBatchOwner.ts';
+
+/** A renderer as far as the look reads one: the list of what was drawn. */
+function view(search: string, worlds = {}) {
+  const scene = new THREE.Scene(), drawn = { opaque: [] as unknown[], transmissive: [], transparent: [] };
+  const renderer = { renderLists: { get: () => drawn } } as unknown as THREE.WebGLRenderer;
+  const look = new LookNext({ worldId: 'w', tier: 'full', search, renderer, scene, available: true, worlds });
+  const draw = (...meshes: THREE.Mesh[]) => { drawn.opaque = meshes.map((object) => ({ object, material: object.material })); if (look.on) look.collect(); };
+  return { look, scene, draw };
+}
+type Shader = Parameters<THREE.Material['onBeforeCompile']>[0];
+/** What three does for a material without a program of its key: its hook over a fresh shader. */
+const compile = (m: THREE.Material) => { const shader = { vertexShader: '', fragmentShader: '#include <common>', uniforms: {} } as unknown as Shader; m.onBeforeCompile(shader, null as unknown as THREE.WebGLRenderer); return shader; };
+const mesh = (material: THREE.Material, name = '') => { const m = new THREE.Mesh(new THREE.BoxGeometry(), material); m.name = name; return m; };
+const comment = (id: string, order: number) => registerLookPatch({ id, order, applies: () => true, uniforms: { [id]: { value: 0 } }, patch: (s) => { s.fragmentShader += `/${id}`; } });
+
+void test('the switch: next is on, off and flat beat a world whose default is on, and no world turns it on', () => {
+  assert.deepEqual([lookNextWanted('?look=next', false), lookNextWanted('', false), lookNextWanted('', true)], [true, false, true]);
+  assert.deepEqual([lookNextWanted('?look=off', true), lookNextWanted('?look=flat', true)], [false, false]);
+  for (const [id, world] of Object.entries(WORLD_LOOKS)) { assert.notEqual(world.on, true, id); resolveLook('phone', world); }
+});
+
+void test('a patch runs once per material, in order, over the material\'s own hook, and the key changes with the switch', () => {
+  const offs = [comment('second', 2), comment('first', 1)];
+  try {
+    const { look, scene, draw } = view('');
+    const plain = new THREE.MeshStandardMaterial(), own = new THREE.MeshStandardMaterial();
+    own.onBeforeCompile = (s) => { s.fragmentShader += '/own'; }; // three's default key is this function's text
+    const a = mesh(plain), b = mesh(own); scene.add(a, b);
+    const hooks = [plain, own].map((m) => m.onBeforeCompile), keys = [plain, own].map((m) => m.customProgramCacheKey());
+    draw(a, b);
+    assert.deepEqual([plain, own].map((m) => m.onBeforeCompile), hooks, 'off touches nothing');
+    look.set(true); draw(a, b); draw(a, b);
+    assert.equal(compile(plain).fragmentShader, '#include <common>/first/second');
+    assert.equal(compile(own).fragmentShader, '#include <common>/own/first/second');
+    assert.deepEqual([plain, own].map((m) => m.customProgramCacheKey()), keys.map((k) => `${k}|look:first,second`));
+    const version = plain.version; draw(a, b); assert.equal(plain.version, version, 'a settled material is left alone');
+    look.set(false);
+    assert.equal(plain.version, version + 1);
+    assert.deepEqual([plain, own].map((m) => m.customProgramCacheKey()), keys);
+    assert.equal(compile(own).fragmentShader, '#include <common>/own');
+    assert.ok('first' in compile(plain).uniforms, 'three reuses the earlier program with the latest uniform map');
+    look.dispose();
+    assert.deepEqual([plain, own].map((m) => m.onBeforeCompile), hooks); assert.ok(!Object.hasOwn(plain, 'onBeforeCompile'));
+  } finally { for (const off of offs) off(); }
+});
+
+void test('copies, later hooks and replaced hooks never run a patch twice', () => {
+  const off = comment('p', 1);
+  try {
+    const { look, draw } = view('?look=next'), m = new THREE.MeshStandardMaterial(), a = mesh(m); draw(a);
+    const copy = m.clone(); copy.onBeforeCompile = m.onBeforeCompile; copy.customProgramCacheKey = m.customProgramCacheKey; draw(a, mesh(copy));
+    assert.equal(compile(copy).fragmentShader, '#include <common>/p');
+    const inner = m.onBeforeCompile; m.onBeforeCompile = function (s, r) { inner.call(this, s, r); s.fragmentShader += '/later'; }; draw(a);
+    assert.equal(compile(m).fragmentShader, '#include <common>/p/later');
+    m.onBeforeCompile = (s) => { s.fragmentShader += '/new'; }; draw(a);
+    assert.equal(compile(m).fragmentShader, '#include <common>/new/p');
+    look.dispose();
+  } finally { off(); }
+});
+
+void test('a missing anchor or an error leaves the shader as it was; settings are undone', (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const offs = [
+    registerLookPatch({ id: 'gone', order: 1, applies: () => true, patch: (s) => insertShaderText(s, 'fragmentShader', '#include <common>', 'x') && insertShaderText(s, 'fragmentShader', '#include <nowhere>', 'y') }),
+    registerLookPatch({ id: 'settings', order: 2, applies: (m) => m.name === 'pane', enter: (m) => { const was = m.side; m.side = THREE.BackSide; return () => { m.side = was; }; } }),
+  ];
+  try {
+    const { look, draw } = view('?look=next'), m = new THREE.MeshStandardMaterial({ name: 'pane' }); draw(mesh(m));
+    assert.equal(compile(m).fragmentShader, '#include <common>'); compile(m);
+    assert.equal(warn.mock.callCount(), 1);
+    assert.equal(m.side, THREE.BackSide); look.values({ light: { sun: 2 } }); look.set(false); assert.equal(m.side, THREE.FrontSide);
+    look.dispose();
+  } finally { for (const off of offs) off(); }
+});
+
+void test('the record: defaults, the world\'s values, the phone\'s, overrides in the page; a typo throws', () => {
+  const world = { light: { sun: tiered(1.5, 1.2) } };
+  assert.deepEqual([resolveLook('full', world).light.sun, resolveLook('phone', world).light.sun, resolveLook('full').light.sun], [1.5, 1.2, 1]);
+  assert.throws(() => resolveLook('full', { light: { sum: 1 } } as never), /light\.sum/);
+  const { look } = view('', { w: world });
+  assert.equal(look.values({ light: { hemi: 0.5 } }).light.sun, 1.5); assert.equal(look.values({ light: { fill: 0 } }).light.hemi, 0.5);
+  assert.deepEqual(look.values(null).light, { ...LOOK_DEFAULTS.light, sun: 1.5 });
+});
+
+void test('frame features start with the look, hear of a changed record and are undone with it', () => {
+  const log: string[] = [], off = registerLookFrame({ id: 'log', start: () => { log.push('start'); return () => log.push('undo'); }, frame: ({ changed }) => log.push(changed ? 'changed' : 'frame') });
+  try {
+    const { look } = view('?look=next'), now = { light: { setLookScale() {} } } as unknown as LookFrameContext;
+    look.frame(now); look.frame(now); look.values({}); look.frame(now); look.set(false);
+    assert.deepEqual(log, ['start', 'changed', 'frame', 'changed', 'undo']);
+  } finally { off(); }
+});
+
+void test('a patched material stays in its merged batch through the switch', async () => {
+  const off = comment('batch', 1);
+  try {
+    const { look, scene, draw } = view(''), root = new THREE.Group(), textured = new THREE.MeshStandardMaterial({ map: new THREE.Texture() }), plain = new THREE.MeshStandardMaterial();
+    root.add(mesh(textured), mesh(textured), mesh(plain), mesh(plain)); scene.add(root); scene.updateMatrixWorld(true);
+    const batches = new StaticBatchOwner(scene), render = () => { batches.withRender(() => draw(...scene.children.flatMap((o) => o.children).filter((o): o is THREE.Mesh => (o as THREE.Mesh).isMesh))); return batches.inspection(); };
+    await batches.prepare([root], { generation: 1, sharePlainMaterials: true });
+    assert.equal(render().batches, 2);
+    const before = [compileUnderLook(textured), keyValueUnderLook(textured), versionUnderLook(textured)];
+    look.set(true); assert.notEqual(textured.customProgramCacheKey(), before[1]);
+    assert.deepEqual([compileUnderLook(textured), keyValueUnderLook(textured), versionUnderLook(textured)], before);
+    render(); assert.equal(render().fallbackLastRender, 0);
+    look.set(false); assert.equal(render().fallbackLastRender, 0);
+    look.set(true); await batches.prepare([root], { generation: 2, sharePlainMaterials: true }); assert.equal(render().usedLastRender, 2, 'and is merged when patched already');
+    batches.dispose(); look.dispose();
+  } finally { off(); }
+});
+
+void test('subjects match a material, the object or what it is part of; hours read the drawn clock', () => {
+  const m = mesh(new THREE.MeshStandardMaterial({ name: 'clear-pane' })), entity = new THREE.Group(); entity.userData.entity = 'hall_1'; entity.name = 'entity Hall'; entity.add(m);
+  const is = (...p: string[]) => lookMatches(p, m.material as THREE.Material, m);
+  assert.deepEqual([is(), is('CLEAR-*'), is('clear'), is('entity hall'), is('hall_*')], [false, true, false, true, true]);
+  assert.equal(hourOfDay('2026-06-21T16:30:00'), 16.5); assert.equal(hourOfDay(null), null);
+});
