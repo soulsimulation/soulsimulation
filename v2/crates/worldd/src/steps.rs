@@ -5497,12 +5497,13 @@ impl Engine {
         out
     }
 
-    /// Whether leave `intent` is kept waiting on some activity: its request stays open past the act's deadline.
+    /// Whether leave `intent` is kept waiting on some activity: its request stays open past the act's deadline. So does
+    /// one whose wait ended in the tick before, which runs again in this one (#9559).
     pub fn member_leave_pending(&self, tree: &Tree, intent: Id) -> bool {
         self.held.iter().any(|(activity, acts)| {
             acts.iter().any(|a| a.id == intent && a.verb == Verb::Leave)
                 && parked_leaves(tree, *activity).is_ok_and(|ls| ls.iter().any(|l| l.id == intent))
-        })
+        }) || self.kept_leaves.contains(&intent) && self.rerun.iter().any(|a| a.id == intent)
     }
 
     /// After a restart, each leave kept waiting is held again and asked again each tick ([`Engine::reruns`]) against

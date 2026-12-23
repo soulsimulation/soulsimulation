@@ -169,8 +169,13 @@ A member's leave that would break the carry off is judged the same way (#7250), 
 where the load would come straight down, a body outside the crew keeps the leave pending and the crew holding; the
 leave is asked again each tick and goes through once the place is clear. A side carrier the carry goes on without does
 not wait. A carrier a joined build's load needs keeps its hands on it while its leave waits, whatever keeps the load from
-coming straight down (#9356): it is told every 10 s that it waits, and a request that runs out is refused
-`intent.expired` in words that say it is still in the crew and still holds its part; a new request waits again.
+coming straight down (#9356).
+**A leave that waits has one end, and it is what happened (#9559).** Any crew's leave the world keeps is answered
+`accepted` as it is kept and every 10 s from then on: it still stands, and the act's 10 s deadline does not end it. Its
+one final answer comes with its end: a receipt once the Soul has left, over a restart too. A request whose own expiry
+passes first is refused `intent.expired` in words that say it is still in the crew (and, in a joined build, still holds
+its part), and nothing is done for it later; a new request waits again. A leave of an activity the Soul is not in, or of one that
+is over, is refused `not-a-member` in words that say so.
 Where the load cannot come down where the crew stands, the crew first carries it back to where it lay before it was
 taken up, when that is within 4.5 m of where its front stands (one number for every load) and on the floor it carries
 on. Before the first step the world checks that place: the whole load at rest there, each holder's standing place and
