@@ -794,6 +794,14 @@ fn built() -> Vec<(Id, Change)> {
     .collect()
 }
 
+/// The two marks of what `owner` owns: its access 1 public, 2 private.
+fn marks(owner: Id, access: u64) -> [(u64, Value); 2] {
+    [
+        (replica::who_may::F_OWNER, owner.to_value()),
+        (replica::who_may::F_ACCESS, Value::Uint(access)),
+    ]
+}
+
 /// N2's test world's ground with `changes` written on it as built.
 fn world_of(g: Id, changes: Vec<(Id, Change)>) -> Replica {
     let h = header(g);
@@ -4068,7 +4076,7 @@ fn under_way(r: &Replica) -> Option<Value> {
 fn n14_lift_fixture_refuses_before_start_and_admits_at_its_actual_stop() {
     let b = bodies().expect("the fixture's bodies");
     assert_eq!(
-        b.slots.boardable_seat(lift(), -1).unwrap_err().name,
+        b.slots.boardable_seat(lift(), -1).unwrap_err().refusal.name,
         "boarding-frame-away"
     );
     b.slots

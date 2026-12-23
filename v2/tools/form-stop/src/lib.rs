@@ -333,7 +333,8 @@ impl Stage {
         let log = read_log(path);
         let mut s = Stage::new(Some(path));
         s.now = now;
-        s.forms = Forms::recover(&log, now);
+        // (this world's one thing is never taken out of it, and never in its tree)
+        s.forms = Forms::recover(&log, now, &|_| false);
         s.log = log;
         s.flush();
         s

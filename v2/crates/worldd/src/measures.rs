@@ -489,6 +489,11 @@ impl Measures {
             ",\"takes\":{{\"beyond_arm\":{}}}",
             TAKES_BEYOND_ARM.load(Ordering::Relaxed)
         );
+        let [n, oldest] = [&LOADS_IN_AIR, &OLDEST_IN_AIR_S].map(|m| m.load(Ordering::Relaxed));
+        let _ = write!(
+            o,
+            ",\"loads_in_air\":{{\"count\":{n},\"oldest_s\":{oldest}}}"
+        );
         OWED_MAPS.json(&mut o);
         STREAM.json("stream", &mut o);
         STREAM_ANEW.json("stream_anew", &mut o);
@@ -522,6 +527,7 @@ impl Measures {
         BACKUP.json("stream_backup", &mut o);
         CLEANUP.json(&mut o);
         SHIPPING.json("shipping", &mut o);
+        WORLD_BACKUP.json("backup", &mut o);
         ARCHIVE.json_with("archive", &ARCHIVE_QUEUE.fields(), &mut o);
         HISTORY_EXPORT.json(&mut o);
         HISTORY_COPIES.json(&mut o);
@@ -922,7 +928,12 @@ impl EditChecks {
         last.0 = ground;
         if let Some(g) = ground.filter(|g| g.whole) {
             self.wholes.fetch_add(1, Ordering::Relaxed);
-            last.1 = Some(g.why.unwrap_or("a building that cannot be read alone"));
+            let why = g.why.unwrap_or("a building that cannot be read alone");
+            eprintln!(
+                "worldd: edit-check.ground-whole: an edit had the whole ground built, checked in {} ms: {why}",
+                total / 1000
+            );
+            last.1 = Some(why);
         }
         drop(last);
         self.checked.fetch_add(1, Ordering::Relaxed);
@@ -1003,6 +1014,18 @@ pub static FROZEN_KEPT: AtomicU64 = AtomicU64::new(0);
 /// found no place to stand that reaches it (`takes.beyond_arm` in `health.json`, #8860). A count since the process
 /// started, with nothing about the thing or the body; not in the log or the state.
 pub static TAKES_BEYOND_ARM: AtomicU64 = AtomicU64::new(0);
+
+/// The loads that hang in the air now with nobody at them, since their last carrier went and no place near took them,
+/// and how many seconds of world time the first of them has (`loads_in_air` in `health.json`, #9493).
+static LOADS_IN_AIR: AtomicU64 = AtomicU64::new(0);
+static OLDEST_IN_AIR_S: AtomicU64 = AtomicU64::new(0);
+
+/// Written by the clock thread each tick: how many hang, and how long the oldest has, µs.
+pub fn loads_in_air(count: usize, oldest: i64) {
+    LOADS_IN_AIR.store(count as u64, Ordering::Relaxed);
+    let s = u64::try_from(oldest / 1_000_000).unwrap_or(0);
+    OLDEST_IN_AIR_S.store(s, Ordering::Relaxed);
+}
 
 /// The loads let go with no walkers' map and the thread that prepares theirs (`owed_maps` in `health.json`, #9369):
 /// one map at a time (`limit`), so a load past it waits for its turn, and no edit or set-down waits for any.
@@ -1294,6 +1317,8 @@ impl Cleanup {
 /// answer, `current` once it did, `stopped` with the fault if that helper ended on a refusal of another kind. The world
 /// listens and serves meanwhile; its log on the disk is the truth, and shipping catches up from it.
 pub static SHIPPING: Stream = Stream(Mutex::new(String::new()));
+/// #9580: how the backup of the world's own stores stands (`backup` in `health.json`; `worldd::backup_claim::health`).
+pub static WORLD_BACKUP: Stream = Stream(Mutex::new(String::new()));
 /// R17: the history archive's open (its header, bundle index and public history), as [`SHIPPING`].
 pub static ARCHIVE: Stream = Stream(Mutex::new(String::new()));
 /// R17: the creator's record in the directory, as [`SHIPPING`]. While it is degraded, edits fail closed.

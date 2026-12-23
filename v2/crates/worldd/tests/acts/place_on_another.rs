@@ -71,6 +71,14 @@ fn made_up() -> [(&'static str, Json); 6] {
     // #8920: the tray out of the world, at once.
     let discard = r#"{ "who": "anyone", "starts": "act", "needs": [], "steps": [],
       "effects": [{ "change": "remove", "what": "this", "event": "discarded" }] }"#;
+    // #9680: the same after 3 s, as a last bite is.
+    let wear_out = discard.replace(
+        r#""steps": []"#,
+        r#""steps": [{ "step": "wait", "us": 3000000 }]"#,
+    );
+    // #9680: 3 s, then a field of the tray set, as a book is read.
+    let mark = r#"{ "who": "anyone", "starts": "act", "needs": [], "steps": [{ "step": "wait", "us": 3000000 }],
+      "effects": [{ "change": "set", "field": "marked", "to": true, "event": "marked" }] }"#;
     let front = r#""points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
       "geometry": { "bounds_mm": [1000, 900, 400] }"#;
     let rail = format!(
@@ -80,10 +88,12 @@ fn made_up() -> [(&'static str, Json); 6] {
     );
     let tray = format!(
         r#"{{ "format": "souls-entry/1", "kind": "test:tray", "owner": "thing", {front},
+      "state": {{ "marked": {{ "n": 28, "type": "bool", "default": false, "audience": {{ "rule": "everyone" }} }} }},
       "slots": {{ "cups": {{ "admits": "thing", "kinds": ["test:cup"], "most": 1, "at_mm": [300, 800, 0],
           "stand": "front" }},
         "tags": {{ "admits": "thing", "kinds": ["test:tag"], "most": 1, "at_mm": [-300, 800, 0],
-          "stand": "front" }} }}, "forms": {{ "stow": {stow}, "tuck": {tuck}, "shut_away": {shut_away}, "discard": {discard} }} }}"#
+          "stand": "front" }} }}, "forms": {{ "stow": {stow}, "tuck": {tuck}, "shut_away": {shut_away}, "discard": {discard},
+        "wear_out": {wear_out}, "mark": {mark} }} }}"#
     );
     [
         (
@@ -291,7 +301,22 @@ impl Laid {
     }
 
     fn of_kinds(made: Replica, store: Mem, town: fn() -> (Town, Id), kinds: Json) -> Laid {
+        Laid::edited(made, store, town, kinds, None)
+    }
+
+    /// [`Laid::of_kinds`], its things the creator's to remove when there is one.
+    fn edited(
+        made: Replica,
+        store: Mem,
+        town: fn() -> (Town, Id),
+        kinds: Json,
+        creator: Option<Id>,
+    ) -> Laid {
         let mut cfg = Config::new(LINEAGE, 1);
+        cfg.edits = creator.map(|creator| replica::edit::World {
+            creator,
+            kinds: tree_rules().kinds,
+        });
         cfg.lockstep = true;
         cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| walkers(town())));
         cfg.engine = Some((tree_rules(), Vec::new()));
@@ -3432,4 +3457,210 @@ fn i9076_a_queued_thing_shut_away_ends_the_queue_and_nothing_public_ties_it_afte
     );
     let n = none_public_after(&effects, order, shut);
     println!("#9076 an owner's {n} entries after the shut, each its own");
+}
+
+/// #9680: the tray 0.8 m from the first walker, with a walk box (300 mm to each side, 400 mm high) when `boxed`: its
+/// removal is then written in a part of its own, once the walkers' maps are ready (#7820).
+fn worn_tray(boxed: bool) -> Replica {
+    let (on, mut tray) = create(id(160), TRAY, ground(), spot(-100_000, 1_400_000));
+    if let Change::Create { fields, .. } = &mut tray
+        && boxed
+    {
+        let row = [0, 0, 300, 300, 0, 0, 400].map(Value::Uint).to_vec();
+        fields.insert(
+            sim::ground::scene::F_SOLIDS,
+            Value::Array(vec![Value::Array(row)]),
+        );
+    }
+    laid_out(false, &[], vec![(on, tray)])
+}
+
+/// The forms' runs in `run`'s log: how many started, each end's node and name, and the reservations left standing.
+fn runs(run: &Run) -> (usize, Vec<(Id, String)>, usize) {
+    let log = run.store.0.lock().unwrap().bytes.clone();
+    let effects: Vec<Effect> = recover(&log)
+        .unwrap()
+        .records
+        .iter()
+        .filter(|rec| !sim::recorder::is_input(rec))
+        .flat_map(|rec| Part::read(rec).unwrap().effects)
+        .collect();
+    let told = |event: &'static str| {
+        effects.iter().flat_map(move |e| {
+            (e.events.iter().flatten())
+                .filter(move |v| v.name.as_str() == event)
+                .map(|v| (e.envelope.node, v.fields.get(&3).cloned()))
+        })
+    };
+    let ends = told("souls:form-ended")
+        .map(|(node, how)| match how {
+            Some(Value::Bytes(b)) => (node, String::from_utf8(b).unwrap()),
+            other => panic!("how it ended: {other:?}"),
+        })
+        .collect();
+    let left = sim::forms::reservations(&effects).len();
+    (told("souls:form-started").count(), ends, left)
+}
+
+/// #9680: an act that takes its own thing out of the world is done, whether or not walkers go round the thing: at once
+/// or after 3 s, the tray is gone, the run's end is in the log at the body, and nothing stays reserved, nor after a
+/// restart. Before, a tray with a walk box was gone and its act refused `node-missing`: the end was written on the tray.
+#[test]
+fn i9680_an_act_that_uses_up_its_thing_is_done_with_walk_boxes_or_none() {
+    let mut told = Vec::new();
+    for (boxed, verb) in [
+        (false, "test:discard"),
+        (false, "test:wear_out"),
+        (true, "test:discard"),
+        (true, "test:wear_out"),
+    ] {
+        let mut w = Laid::from(worn_tray(boxed), Mem::with(Vec::new()));
+        let got = w.one(1, 200, w1(), verb, id(160), none());
+        let there = w.now().tree().handle(id(160)).is_some();
+        let log = runs(&w.run);
+        let next = w.one(201, 400, w1(), "test:take", tags()[0], none());
+        let (store, all) = (w.run.store.clone(), runs(&w.run));
+        w.run.stop();
+        let mut w = Laid::from(worn_tray(boxed), store);
+        let again = w.one(401, 600, w2(), "test:take", tags()[1], none());
+        let after = runs(&w.run);
+        w.run.stop();
+        println!(
+            "#9680 {verb}, boxed {boxed}: {got:?}; there {there}; {log:?}; {next:?} {again:?}; {after:?}"
+        );
+        told.push((boxed, verb, got, there, log, next, again, all, after));
+    }
+    for (boxed, verb, got, there, log, next, again, all, after) in told {
+        let what = format!("{verb}, boxed {boxed}");
+        assert_eq!(got, Ok(()), "{what}: done");
+        assert!(!there, "{what}: the tray is gone");
+        let ends = vec![(w1(), "souls:done".to_owned())];
+        assert_eq!(log, (1, ends, 0), "{what}: its end at the body");
+        assert_eq!((next, again), (Ok(()), Ok(())), "{what}: the world goes on");
+        assert_eq!(all.1, after.1[..2], "{what}: a restart ends nothing more");
+        assert_eq!((after.0, after.1.len(), after.2), (3, 3, 0), "{what}");
+    }
+}
+
+/// The creator's edit, planned on `w` as it is now, that takes tray 160 out of the world: at tick `at`.
+fn tray_removed(w: &Laid, creator: Id, at: i64) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let remove = Intent {
+        actor: Actor::Creator(creator),
+        verb: name(replica::edit::wire::VERB),
+        target: None,
+        parameters: replica::edit::wire::parameters(&[replica::edit::Op::Remove {
+            node: replica::edit::Ref::Node(id(160)),
+        }]),
+        sequence: 1,
+        basis: Version {
+            lineage: LINEAGE,
+            zone: Id::new(LINEAGE, 0).unwrap(),
+            epoch: 1,
+            sequence: w.now().version(),
+        }
+        .to_value(),
+        expiry: i64::MAX,
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: None,
+        body: None,
+        reflex: false,
+    };
+    sent_at(w, at, encode(&remove.to_value()).unwrap())
+}
+
+/// `bytes` sent to `w` for tick `tick`: where its answers come.
+fn sent_at(w: &Laid, tick: i64, bytes: Vec<u8>) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let (reply, rx) = std::sync::mpsc::channel();
+    let event = answers::Event::ArrivalAt { tick, bytes, reply };
+    w.run.world.events.send(event).unwrap();
+    rx
+}
+
+/// `w` run to tick `tick`.
+fn ran_to(w: &Laid, tick: i64) {
+    let (done, ran) = std::sync::mpsc::channel();
+    let to = answers::Event::RunTo { tick, done };
+    w.run.world.events.send(to).unwrap();
+    ran.recv().unwrap();
+}
+
+/// #9680: a tray the creator removes while a Soul is still wearing it out, or is about to mark it, was not worn out or
+/// marked: the act is refused `thing-missing` in the words a missing thing gets, never done, and its run's end says so
+/// at the body.
+#[test]
+fn i9680_a_thing_the_creator_removes_in_between_is_told_as_missing_not_as_done() {
+    let creator = id(99);
+    let mut told = Vec::new();
+    for (boxed, verb) in [
+        (false, "test:wear_out"),
+        (true, "test:wear_out"),
+        (false, "test:mark"),
+    ] {
+        let store = Mem::with(Vec::new());
+        let made = worn_tray(boxed);
+        let w = Laid::edited(made, store, town, with_these(), Some(creator));
+        let worn = intent_bytes(w1(), 1, verb, Some(id(160)), none());
+        let worn = sent_at(&w, 1, worn);
+        ran_to(&w, 10);
+        let removed = tray_removed(&w, creator, 11);
+        ran_to(&w, 200);
+        let [worn, removed] = [worn, removed].map(|rx| {
+            let f = rx.try_iter().find(|f| answers::progress_of(f).is_none());
+            let f = f.expect("a final answer");
+            answer_in(&f).1.map(|_| ()).map_err(|e| (e, detail_in(&f)))
+        });
+        let there = w.now().tree().handle(id(160)).is_some();
+        let log = runs(&w.run);
+        w.run.stop();
+        let what = format!("{verb}, boxed {boxed}");
+        println!(
+            "#9680 removed by the creator, {what}: {worn:?}; {removed:?}; there {there}; {log:?}"
+        );
+        told.push((what, worn, removed, there, log));
+    }
+    for (what, worn, removed, there, log) in told {
+        assert_eq!(removed, Ok(()), "{what}: the creator's edit");
+        assert!(!there, "{what}: the tray is gone");
+        let (name, words) = worn.expect_err("nothing was done to it");
+        assert_eq!(name, "thing-missing", "{what}: {words}");
+        assert!(
+            words.contains(&replica::world_model::show(id(160))) && words.contains("; next: "),
+            "{what}: {words}"
+        );
+        let ends = vec![(w1(), "souls:thing-missing".to_owned())];
+        assert_eq!(log, (1, ends, 0), "{what}: its end at the body");
+    }
+}
+
+/// #9680: the world stops while an act runs on a tray the creator has removed. The restart ends the run `restart`, once,
+/// at the body: the next restart finds it ended. Before, that end was written on the gone tray and refused each time.
+#[test]
+fn i9680_a_run_whose_thing_is_gone_is_ended_once_by_a_restart() {
+    let creator = id(99);
+    let store = Mem::with(Vec::new());
+    let served = |store| Laid::edited(worn_tray(false), store, town, with_these(), Some(creator));
+    let w = served(store);
+    let worn = intent_bytes(w1(), 1, "test:wear_out", Some(id(160)), none());
+    let _worn = sent_at(&w, 1, worn);
+    ran_to(&w, 10);
+    let _removed = tray_removed(&w, creator, 11);
+    ran_to(&w, 14);
+    let there = w.now().tree().handle(id(160)).is_some();
+    let mut told = vec![runs(&w.run)];
+    let mut store = w.run.store.clone();
+    w.run.stop();
+    for to in [30, 50] {
+        let w = served(store);
+        ran_to(&w, to);
+        told.push(runs(&w.run));
+        store = w.run.store.clone();
+        w.run.stop();
+    }
+    println!("#9680 stopped with its thing gone, then two restarts: there {there}; {told:?}");
+    assert!(!there, "the tray is gone while the act runs");
+    assert_eq!((told[0].0, told[0].1.len()), (1, 0), "the run is open");
+    let ended = (1, vec![(w1(), "souls:restart".to_owned())], 0);
+    assert_eq!(told[1], ended, "ended at the body");
+    assert_eq!(told[2], ended, "and not again");
 }

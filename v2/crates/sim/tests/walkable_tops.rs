@@ -16,7 +16,8 @@ use replica::pose::{Frame, Quat, Vec3};
 use replica::rules::json::{Value as Json, parse};
 use sim::host::Runner;
 use sim::mover::Body;
-use sim::walk::town::Town;
+use sim::unstick::{Ladder, Rung};
+use sim::walk::town::{Spent, Town};
 use std::path::Path;
 
 const SPEED: i64 = 1_400_000; // µm a second
@@ -1205,8 +1206,20 @@ fn headroom_follows_support_and_stature_in_both_directions() {
                 let step = surface.step(&mut probe, input, 1_000_000, 0);
                 assert_eq!(step.unwrap_err().name, "no-route");
                 assert_eq!(probe, body);
-                let path = walk(&mut runner, &mut town, body, SPEED, g, to);
+                // A goal under it is refused. One past it is not, whatever hangs over the straight line (#9691): the
+                // body sets out, and is held before it.
+                let path = walk(&mut runner, &mut town, body, SPEED, g, Vec3::ZERO);
                 assert_eq!(path.unwrap_err().name, "no-route");
+                walk(&mut runner, &mut town, body, SPEED, g, to).unwrap();
+                for _ in 0..250 {
+                    if runner.runs.is_empty() {
+                        break;
+                    }
+                    runner.tick(&mut town).unwrap();
+                    let p = runner.controller.body(who).unwrap().pose.position;
+                    assert!(p.x.abs() > 1_200_000 || p.z.abs() > 1_200_000, "{p:?}");
+                }
+                assert!(arrived(&runner, who).is_none());
                 continue;
             }
             walk(&mut runner, &mut town, body, SPEED, g, to).unwrap();
@@ -1389,6 +1402,156 @@ fn headroom_can_close_the_only_entrance() {
         let mut runner = Runner::new(TICK);
         let result = walk(&mut runner, &mut t, body, SPEED, g, goal);
         assert_eq!(result.unwrap_err().name, "no-route");
+    }
+}
+
+/// A thing at `at` (mm) of the boxes `solids`, all within `half` (x and z) of its middle and below `top`.
+fn boxes(name: &str, at: [i64; 2], half: [i64; 2], top: i64, solids: &str) -> Placed {
+    let [w, d] = half.map(|h| 2 * h);
+    Placed {
+        name: name.into(),
+        entry: parse(&format!(
+            r#"{{"format":"souls-entry/1","kind":"kit:{name}","owner":"thing",
+            "geometry":{{"bounds_mm":[{w},{top},{d}],"solids_mm":[{solids}]}}}}"#
+        ))
+        .unwrap(),
+        at,
+    }
+}
+
+/// How one body's walk went: its places, whether it arrived, the name the never-stuck ladder ended it by, how the
+/// skill ended, and the route searches it took.
+struct Went {
+    places: Vec<Vec3>,
+    arrived: bool,
+    ended: Option<&'static str>,
+    skill: String,
+    searches: u64,
+}
+
+/// A body `height` mm tall walks from `from` to `to` (mm) among `things`, with the never-stuck ladder, for at most 60 s.
+fn went(things: &[Placed], height: i64, from: [i64; 2], to: [i64; 2]) -> Went {
+    let build = replica::kinds::sizes::Build {
+        height_mm: height,
+        ..replica::kinds::sizes::Build::STANDARD
+    };
+    let (mut t, g, _) = yard(things, [-7000, -7000, 7000, 7000]);
+    let frame = Frame {
+        node: g,
+        slot: None,
+    };
+    let at = |p: [i64; 2]| Vec3::new(p[0] * 1000, 0, p[1] * 1000);
+    let who = id(2);
+    let body = t.surfaces_for(build.size).unwrap()[&g]
+        .place_built(who, frame, at(from), Quat::IDENTITY, build)
+        .unwrap();
+    let (mut r, mut l) = (Runner::new(TICK), Ladder::new());
+    r.controller
+        .add_built(common::humanoid(), body, build)
+        .unwrap();
+    t.spent.set(Spent::default());
+    let legs = walk(&mut r, &mut t, body, SPEED, g, at(to)).expect("a plan");
+    l.add(who, id(10_001), SPEED, g, at(to), legs);
+    let mut places = vec![body.pose.position];
+    while !r.runs.is_empty() && places.len() <= 1200 {
+        l.step(&mut r, &mut t).unwrap();
+        places.push(r.controller.body(who).unwrap().pose.position);
+    }
+    let ended = l.log.iter().find_map(|rec| match &rec.rung {
+        Rung::Ended { name, .. } => Some(*name),
+        _ => None,
+    });
+    let w = Went {
+        arrived: arrived(&r, who).is_some(),
+        ended,
+        skill: format!("{:?}", r.ended.get(&who)),
+        searches: t.spent.get().searches,
+        places,
+    };
+    println!(
+        "{height} mm: arrived {}, ended {:?}, {}, {} searches, {:.1} s, at {:?}",
+        w.arrived,
+        w.ended,
+        w.skill,
+        w.searches,
+        (w.places.len() - 1) as f64 / 20.0,
+        w.places[w.places.len() - 1]
+    );
+    w
+}
+
+/// #8061: a wall stands across the straight way, and the look ahead, which slides along it, passes under something
+/// 1.88 m up; the way round the wall does not. A body 1.9 m tall goes round, as one of 1.75 m does. Before, its walk
+/// ended there with `souls:no-way`.
+#[test]
+fn headroom_over_the_look_ahead_leaves_the_way_round_open() {
+    let things = [
+        boxes("wall", [0, 0], [100, 5000], 2400, "[0,0,100,5000,0,0,2400]"),
+        boxes(
+            "low",
+            [-1000, 2200],
+            [200, 200],
+            1980,
+            "[0,0,200,200,0,1880,1980]",
+        ),
+    ];
+    for height in [1750, 1900] {
+        let w = went(&things, height, [-3000, 0], [3000, 3000]);
+        assert!(w.arrived, "{height} mm: {:?} {}", w.ended, w.skill);
+    }
+}
+
+/// #9691: something 1.88 m up hangs over the straight line to a goal, not over the goal and not over the way there, which
+/// goes round a wall. A body 1.9 m tall gets there, as one of 1.75 m does. Before, it was refused before it set out.
+#[test]
+fn headroom_over_the_straight_line_alone_refuses_no_walk() {
+    let things = [
+        boxes("wall", [0, 0], [100, 5000], 2400, "[0,0,100,5000,0,0,2400]"),
+        boxes(
+            "low",
+            [-1000, 0],
+            [200, 200],
+            1980,
+            "[0,0,200,200,0,1880,1980]",
+        ),
+    ];
+    for height in [1750, 1900] {
+        let w = went(&things, height, [-3000, 0], [3000, 0]);
+        assert!(w.arrived, "{height} mm: {:?} {}", w.ended, w.skill);
+    }
+}
+
+/// #8061: the only way through a wall is 1.88 m high. A body of 1.75 m walks through it; one of 1.9 m is refused by
+/// name and is never under it.
+#[test]
+fn headroom_on_the_only_way_ends_the_walk_by_name() {
+    let things = [
+        boxes(
+            "wall",
+            [0, 0],
+            [100, 7000],
+            2400,
+            "[0,-2000,100,5000,0,0,2400],[0,5700,100,1300,0,0,2400]",
+        ),
+        boxes(
+            "low",
+            [0, 3700],
+            [600, 700],
+            1980,
+            "[0,0,600,700,0,1880,1980]",
+        ),
+    ];
+    let (from, to) = ([-3000, 0], [3000, 0]);
+    assert!(went(&things, 1750, from, to).arrived, "the way is there");
+    let w = went(&things, 1900, from, to);
+    assert!(!w.arrived);
+    assert_eq!(w.ended, Some("no-route"), "{}", w.skill);
+    assert!(w.searches <= 5, "{} searches", w.searches);
+    for p in &w.places {
+        assert!(
+            p.x.abs() > 600_000 || (p.z - 3_700_000).abs() > 700_000,
+            "under it at {p:?}"
+        );
     }
 }
 

@@ -6,7 +6,8 @@ import type { PlayDelay } from '../play-delay.ts';
 import { ownLiveChunk } from '../owned-live-chunks.ts';
 import { inTime, quickTransfers } from './hand-line.ts';
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, arrivals, TICK_US, type BeatGesture, heldToBeat, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
-import { bodySlotsOf, defaultHandsOf, defaultLookOf, entityWithLook, legacyBodyOf, lookBodyOf, propOf, seatOf, seededLookOf, seededLooksReady, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
+import { bodySlotsOf, propOf, seatOf, seededLooksReady, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
+import { keptLook, sameFamily, type KeptLook } from './kept-look.ts';
 import type { DefaultFamily } from './source/family-record.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
 import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove } from './take-gestures.ts';
@@ -163,7 +164,7 @@ export class V2Bridge {
   private readonly kindContacts = new Map<string, Map<string, { role: string; at: [number, number, number] }>>();
   /** Each body's samples, its last record and, while the public copy cannot draw it (a frame that is not public, or it
    *  left), since when: it is not drawn from then until it is back. */
-  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: BeatGesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[] }>();
+  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: BeatGesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[]; /** Its look, until what it is read from changes (#9681). */ drawn?: KeptLook }>();
   /** Each held thing's holder (a body node id). */
   private readonly heldBy = new Map<string, string>();
   /** Saids kept (saidKey, with when each was said: the last SAID_KEEP_US only, so a part played again is said once), and
@@ -401,12 +402,12 @@ export class V2Bridge {
     }
     // All records/body tracks must exist before deriving ownership: transfers are one observation, independent of
     // input order. Live nodes are observed at the part's end; n.at only dates motion, never contents changes.
-    if (removed.length || nodes.some(n => !isBody(n)) || [...this.tracks.values()].some(t => !t.heldEntries)) this.observeHeld(observedAt, new Map(hands.filter((h) => !removed.includes(h.node)).map((h) => [h.body, h.at])));
+    if (removed.length || nodes.some(n => !isBody(n)) || [...this.tracks.values()].some(t => !t.heldEntries)) this.observeHeld(observedAt, hands.filter((h) => !removed.includes(h.node)));
     return moved;
   }
 
-  /** `dated`: #8364, a body whose hand the part's take or put changes, by the world's time of it. */
-  private observeHeld(observedAt: number, dated: ReadonlyMap<string, number> = new Map()): void {
+  /** `hands`: #8364, the part's takes and puts, each by the world's time of it. */
+  private observeHeld(observedAt: number, hands: readonly HandChange[] = []): void {
     const sets = new Map<string, HeldEntry[]>();
     for (const n of this.nodes.values()) {
       if (isBody(n)) continue;
@@ -425,9 +426,25 @@ export class V2Bridge {
       entries.push(entry); sets.set(parent.id, entries);
     }
     for (const [id, t] of this.tracks) {
-      const entries = (sets.get(id) ?? []).sort((a, b) => a.id.localeCompare(b.id)), last = t.heldEntries?.at(-1);
-      if (last && JSON.stringify(last.entries) === JSON.stringify(entries)) continue;
-      (t.heldEntries ??= []).push(Object.freeze({ observedAt: Math.max(dated.get(id) ?? observedAt, last?.observedAt ?? -Infinity), entries: Object.freeze(entries) }));
+      const now = sets.get(id) ?? [], was = t.heldEntries?.at(-1)?.entries ?? [], own = hands.filter((h) => h.body === id), last = Math.max(...own.map((h) => h.at));
+      const push = (at: number, set: HeldEntry[]) => {
+        const entries = set.sort((a, b) => a.id.localeCompare(b.id)), before = t.heldEntries?.at(-1);
+        if (before && JSON.stringify(before.entries) === JSON.stringify(entries)) return;
+        (t.heldEntries ??= []).push(Object.freeze({ observedAt: Math.max(at, before?.observedAt ?? -Infinity), entries: Object.freeze(entries) }));
+      };
+      // two changes in one part (a thing into each hand): each is seen from its own time. Until the last of them, a thing
+      // whose own change is still to come is as it was, with all that is on it. Each thing is in the set once, and only on
+      // the body itself or on a thing that is in the set
+      for (const at of [...new Set(own.map((h) => h.at))].sort((a, b) => a - b)) {
+        if (at === last) break;
+        const done = new Set(own.filter((h) => h.at <= at).map((h) => h.node));
+        const changed = (list: readonly HeldEntry[]) => (e: HeldEntry | undefined): boolean => !!e && (done.has(e.id) || changed(list)(list.find((x) => x.id === e.parent)));
+        const kept = was.filter((e) => !changed(was)(e));
+        let set = [...kept, ...now.filter((e) => changed(now)(e) && !kept.some((k) => k.id === e.id))];
+        for (let n = -1; n !== set.length;) { n = set.length; const ids = new Set([id, ...set.map((e) => e.id)]); set = set.filter((e) => ids.has(e.parent!)); }
+        push(at, set);
+      }
+      push(own.length ? last : observedAt, now);
     }
   }
 
@@ -804,31 +821,26 @@ export class V2Bridge {
   }
 
   nativeBodies:ReadonlyMap<string,string>=new Map();
+  private family: DefaultFamily | undefined;
   private bodies(): (Body & { node: string; description: string })[] {
     const out: (Body & { node: string; description: string })[] = [];
     let family: DefaultFamily | undefined; // #5068: the world node's own word on which slot of a default body is which hand
     for (const n of this.nodes.values()) if (n.parent === null && n.family) family = n.family;
+    family = this.family = sameFamily(this.family, family);
     for (const [id, t] of this.tracks) {
       const n = this.nodes.get(id) ?? t.node;
       if (!n || !isBody(n)) continue;
       const w = this.nodes.has(id) ? this.world(id) : null;
       // The node's turn about +y as the old take's heading (the old model faces +x: heading = -rotation.y).
       const heading = w ? -2 * Math.atan2(w.q[2], w.q[0]) : 0;
-      // The look the v2 page gives it: its body kind's, else its own look (field 33, V3) drawn by the old page's look code,
-      // else, for a Soul, the seeded look of its Soul id (#7620: the home's My Souls draws the same face), else the
-      // default person its id picks (on both pages alike).
-      const own = n.body ? null : lookBodyOf(n.look), seeded = n.body || own || !n.soul ? null : seededLookOf(soulIdOf(n.soul));
-      // A body that wears no catalogue body has the hands the world's default family names (else none are guessed).
-      const hands = defaultHandsOf(n, family), worn = legacyBodyOf(n.body, this.catalogue) ?? own ?? seeded;
-      const size = n.body ? this.catalogue?.get(n.body)?.size : undefined;
-      const look = hands ? { ...(worn ?? { family: 'humanoid' }), ...hands } : worn, entity = n.body || own ? entityOf(id) : entityWithLook(entityOf(id), defaultLookOf(id));
+      const { entity, soul, look, size } = keptLook(t, id, n, family, this.catalogue, () => ({ entity: entityOf(id), soul: soulIdOf(n.soul ?? id) }));
       // #8364: a reach is on the hand whose slot the world handed the thing into or out of, as the body's hands name it
       for (const g of t.gestures) if (g.slot !== undefined && !g.hand) {
-        const r = (look as { nativeResources?: readonly (readonly [string, number, number?])[] } | null)?.nativeResources?.find((x) => x[1] === 2 && x[2] === g.slot)?.[0];
+        const r = (look as { nativeResources?: readonly (readonly [string, number, number?])[] } | undefined)?.nativeResources?.find((x) => x[1] === 2 && x[2] === g.slot)?.[0];
         if (r === 'souls:hand-left' || r === 'souls:hand-right') g.hand = r === 'souls:hand-left' ? 'left' : 'right';
       }
-      out.push({ node: id, entity, soul: soulIdOf(n.soul ?? id), name: nameOf(id, n), description: n.description ?? '', samples: t.samples, heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}), ...(t.holdClimbs ? { holdClimbs: t.holdClimbs } : {}),
-        ...(t.standing ? { standing: t.standing } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look: { ...look, ...(look.nativeResources ? { nativeBody: id } : {}) } } : {}), ...(t.gone !== null ? { until: t.gone } : {}), ...(typeof size === 'string' && size !== 'standard' ? { size } : {}) });
+      out.push({ node: id, entity, soul, name: nameOf(id, n), description: n.description ?? '', samples: t.samples, heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}), ...(t.holdClimbs ? { holdClimbs: t.holdClimbs } : {}),
+        ...(t.standing ? { standing: t.standing } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look } : {}), ...(t.gone !== null ? { until: t.gone } : {}), ...(size !== undefined ? { size } : {}) });
     }
     this.nativeBodies=new Map(out.map(b=>[b.node,b.entity]));
     return out;

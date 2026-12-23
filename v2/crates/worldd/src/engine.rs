@@ -90,6 +90,7 @@ mod route;
 pub mod steps;
 mod turning;
 mod wait_told;
+pub(crate) use wait_told::told_of;
 
 type R<T> = Result<T, Refusal>;
 
@@ -1022,6 +1023,8 @@ pub struct Engine {
     pub(crate) work: Arc<crate::stalled::Work>,
     /// #9493: the loads nothing takes, held only by one whose client is lost: when each is judged again.
     slow: BTreeMap<Id, lowering::Slow>,
+    /// #9493: the loads that hang in the air with nobody at them.
+    in_air: lowering::LeftInAir,
     /// Interrupted lift origins and holds already announced for them.
     pub(crate) turn_origins: tilt::Turns,
     pub(crate) turn_notices: tilt::Notices,
@@ -3979,6 +3982,7 @@ impl Engine {
             build: String::new(),
             work: Arc::default(),
             slow: BTreeMap::new(),
+            in_air: lowering::LeftInAir::default(),
             turn_origins: tilt::Turns::new(),
             turn_notices: tilt::Notices::new(),
             retried: BTreeMap::new(),
@@ -5335,8 +5339,7 @@ impl Engine {
                     && let Some(from) = c.body(a.body).map(|m| m.pose.position)
                 {
                     // Its leave's answer says the walk; the walk itself is under its join, as its other moves were.
-                    self.activities.next = tree.next();
-                    self.activities.stepping_clear(
+                    self.say_stepping_clear(
                         &mut tree,
                         request,
                         a.body,
@@ -7476,9 +7479,10 @@ impl Engine {
             return;
         }
         let who = self.shown_in_way(tree, activity, &in_way);
+        // #9552: the one who leaves, too, is named only when everyone told may see it.
+        let what = (leaver.map(|b| self.as_told(tree, activity, b)), aside);
         let e = &mut self.activities;
         e.next = tree.next();
-        let what = (leaver, aside);
         if let Err(r) = e.set_down_waiting_for(tree, activity, load, (rule, why), what, &who, by) {
             eprintln!(
                 "worldd: why {} keeps holding was not said: {r}",
@@ -7829,6 +7833,7 @@ impl Engine {
                 let effects: Vec<Effect> = carry.log.parts.drain(..).flatten().collect();
                 self.activities.stream.extend(effects);
                 self.activities.next = tree.next();
+                self.left_in_the_air(tree, carry.board, now);
                 self.fixed.remove(&ground);
                 self.probes.remove(&activity);
                 self.retirement_reply(tree, &carry, requested, false);
@@ -7896,6 +7901,9 @@ impl Engine {
             let effects: Vec<Effect> = carry.log.parts.drain(..).flatten().collect();
             self.activities.stream.extend(effects);
             self.activities.next = tree.next();
+            if rest.is_none() {
+                self.left_in_the_air(tree, carry.board, now);
+            }
             let w = (now, Actor::Soul(by.1), Cause::Intent(by.0));
             if rest.is_some() {
                 self.activities.carry_track(
@@ -8224,6 +8232,7 @@ impl Engine {
         for mut e in effects {
             if let Some((intent, soul)) = by
                 && !steps::own_leave_row(&e)
+                && !said_to_one(&e)
             {
                 e.envelope.cause = Cause::Intent(intent);
                 e.envelope.actor = Actor::Soul(soul);
@@ -8910,6 +8919,7 @@ impl Engine {
             self.out.extend(trip_end(live, thing, &ends, now));
         }
         let mut tree = None;
+        self.count_in_the_air(live, &mut tree, now);
         self.start_member_moves(live, c, now, &mut tree);
         while let Some(t) = self.due.fire(now) {
             let tr = tree.get_or_insert_with(|| live.frozen());
@@ -9512,9 +9522,12 @@ impl Engine {
                 // A deeper descent may reach a body below the originally
                 // reserved path. Existing holders remain subject to the
                 // same independent map and body checks at the transfer.
+                // #9563: how far down it met somebody, and whom.
+                let (mut met, mut in_way) = (None, Vec::new());
                 let change = change.and_then(|shift| {
                     self.return_room(tr, Some(c), carry, now)?;
-                    self.release_descent_clear(tr, carry, Some(c), now, shift)?;
+                    self.release_descent_clear(tr, carry, Some(c), now, shift)
+                        .inspect_err(|_| met = Some(shift))?;
                     if shift < 0 {
                         let h = carry.hoist.unwrap();
                         let (outline, band) =
@@ -9528,6 +9541,7 @@ impl Engine {
                             [band[0] + shift, band[1]],
                         )?;
                         if !blocked.is_empty() {
+                            in_way = blocked;
                             return Err(refusal(replica::edit::BURIES, "the way down is occupied"));
                         }
                     }
@@ -9561,6 +9575,11 @@ impl Engine {
                 let renew = carry.descent_waiting() || change.as_ref().is_ok_and(|d| *d != 0);
                 if !carry.adjust_descent(now, change) {
                     if carry.lift_wait().is_some() {
+                        let carry = &self.carries[&a];
+                        if let Some(shift) = met {
+                            in_way = self.in_way_of_release(tr, carry, c, now, shift);
+                        }
+                        let who: Vec<_> = in_way.iter().map(|b| self.as_told(tr, a, *b)).collect();
                         self.activities.next = tr.next();
                         if let Err(e) = self.activities.set_down_waiting_for(
                             tr,
@@ -9568,7 +9587,7 @@ impl Engine {
                             carry.board,
                             (reason.unwrap_or("carry-geometry"), "souls:rest-blocked"),
                             (None, None),
-                            &[],
+                            &who,
                             (now, Actor::World, Cause::World),
                         ) {
                             eprintln!("worldd: could not say why lowering waits: {e}");
@@ -10434,7 +10453,7 @@ impl Engine {
             .stream
             .drain(..)
             .map(|mut e| {
-                if steps::own_leave_row(&e) {
+                if steps::own_leave_row(&e) || said_to_one(&e) {
                     return e;
                 }
                 e.envelope.cause = Cause::Intent(intent);
@@ -10703,10 +10722,18 @@ impl Engine {
                     self.drop_grip(tree, activity, m.body, now, world);
                 }
                 self.activities.next = tree.next();
+                // #9552: told of as any body is, the last one too: no mate is left, but the public and the history read it.
+                let named = self.told_of(tree, activity, m.body);
+                let who = (m.body, soul, named);
                 match why {
-                    WorldLeave::Gone(since) => self
-                        .activities
-                        .member_gone(tree, activity, audience, m.body, soul, since, world),
+                    WorldLeave::Gone(since) => self.activities.member_gone(
+                        tree,
+                        (activity, part),
+                        audience,
+                        who,
+                        since,
+                        world,
+                    ),
                     WorldLeave::Withdrawn(_) => Ok(()),
                 }
             }
@@ -10740,14 +10767,14 @@ impl Engine {
             );
         }
         if let (true, Some(part)) = (kept, part) {
-            self.activities.next = tree.next();
-            let missing = match why {
+            let why = match why {
                 WorldLeave::Withdrawn(why @ sim::activity::CLAIMS_NOT_RESTORED) => why,
                 _ => replica::activity::MEMBER_GONE,
             };
+            // #9552: a Soul is told of as its body is.
+            let missing = self.told_of(tree, activity, m.body).then_some(soul);
             if let Err(r) =
-                self.activities
-                    .hold_kept_missing(tree, activity, part, (soul, missing), world)
+                self.say_hold_kept(tree, activity, part, (why, Some(missing)), None, world)
             {
                 eprintln!("worldd: a kept hold was not named: {r}");
             }
@@ -10838,7 +10865,7 @@ impl Engine {
                 "worldd: {} not laid down at its holder's retire: {r}; held on by the rest",
                 show(part)
             );
-            self.kept_word(tree, activity, part, now, by)?;
+            self.kept_word(tree, activity, part, None, now, by)?;
         }
         Ok(())
     }
@@ -10889,29 +10916,57 @@ impl Engine {
                 effects,
                 holders: Vec::new(),
             }),
-            _ => self.kept_word(tree, activity, part, now, by)?,
+            _ => self.kept_word(tree, activity, part, Some(body), now, by)?,
         }
         Ok(())
     }
 
     /// The world's word that kept hold `activity` on `part` stays (`souls:hold-kept`,
-    /// `souls:holder-left-structure-kept`), for `by` at `now`.
+    /// `souls:holder-left-structure-kept`), caused by `by`'s intent at `now` and acted by the world: whose act it was is
+    /// not told to the one it is said to (#9552). `leaving`: a holder on its way out, still a member.
     fn kept_word(
         &mut self,
         tree: &mut Tree,
         activity: Id,
         part: Id,
+        leaving: Option<Id>,
         now: Micros,
         by: (Id, Id),
     ) -> R<()> {
-        self.activities.next = tree.next();
-        self.activities.hold_kept(
-            tree,
-            activity,
-            part,
-            "souls:holder-left-structure-kept",
-            (now, Actor::Soul(by.1), Cause::Intent(by.0)),
-        )
+        let why = ("souls:holder-left-structure-kept", None);
+        let by = (now, Actor::World, Cause::Intent(by.0));
+        self.say_hold_kept(tree, activity, part, why, leaving, by)
+    }
+
+    /// Says that crew `activity`'s hold on `part` is kept as it stands, and `why` (with the Soul missing, None for one
+    /// a member may not see): to each member whose hands are on the part, but one `leaving`, in an entry of its own
+    /// (#9552); with none left, once and to nobody, for the log.
+    fn say_hold_kept(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        part: Id,
+        why: (&'static str, Option<Option<Id>>),
+        leaving: Option<Id>,
+        by: (Micros, Actor, Cause),
+    ) -> R<()> {
+        let mut to: Vec<Option<Id>> = holds_on(tree, activity)
+            .filter(|h| h.load == part && h.phase != grips::RELEASED)
+            .into_iter()
+            .flat_map(|h| h.holds)
+            .map(|k| k.body)
+            .filter(|b| Some(*b) != leaving && self.member(activity, *b))
+            .map(Some)
+            .collect();
+        if to.is_empty() {
+            to.push(None);
+        }
+        for holder in to {
+            self.activities.next = tree.next();
+            self.activities
+                .hold_kept(tree, activity, part, why, holder, by)?;
+        }
+        Ok(())
     }
 
     /// How a retiring last holder's structure is set down (0.135 A2): each part joined to `part` in the bay (it would
@@ -11742,12 +11797,21 @@ impl Engine {
                 hands,
             });
         }
-        let holders: Vec<Id> = h.holds.iter().map(|k| k.body).collect();
         for (body, ground, at, full, by_way) in stand_at {
-            // One kept from a member is "somebody", never named; who is in the crew the members know.
-            let known =
-                |id: Id| self.member(activity, id) || self.visible_beside(tree, activity, id);
-            let by_way = by_way.map(|id| known(id).then_some(id));
+            // Its own word (#9552): acted by itself and, at a walk's end, caused by its own join, so whose act or walk
+            // it came of is not in it.
+            let own = self.activities.members(activity).unwrap_or_default();
+            let own = own.iter().find(|m| m.body == body);
+            let by = match own.map(|m| (Actor::Soul(m.soul), Cause::Intent(m.intent))) {
+                Some((actor, join)) if actor != by.1 => {
+                    (by.0, actor, if all { by.2 } else { join })
+                }
+                _ => by,
+            };
+            // One a member may not see is "somebody", never named (#9552).
+            let named = |id: Id| self.told_of(tree, activity, id).then_some(id);
+            let holders: Vec<Option<Id>> = h.holds.iter().map(|k| named(k.body)).collect();
+            let by_way = by_way.map(named);
             self.activities.next = tree.next();
             self.activities.hold_out_of_reach(
                 tree,
@@ -11977,7 +12041,8 @@ impl Engine {
     /// that side. A side is taken when the plan area the part sweeps from where it stands to where it rests (their
     /// hull, as C4's route check sweeps a lift) is clear of fixed geometry (`carry::Fixed`), of every other part the
     /// joined-part rule reads at any height, and of every body but its holder's, and its resting outline of its holder
-    /// too; else `laydown.no-room`.
+    /// too; else `laydown.no-room`, stated over a body that alone is in the way of a side (#9563): one the crew may be
+    /// told of before one it may not.
     #[allow(clippy::too_many_arguments)]
     fn lay_place(
         &self,
@@ -11987,7 +12052,7 @@ impl Engine {
         part: Id,
         reach: bool,
         skip: &[Id],
-    ) -> R<(Id, Vec3, replica::pose::Quat, Load)> {
+    ) -> Result<(Id, Vec3, replica::pose::Quat, Load), crate::assembly::Stated> {
         use sim::activity::carry::{Fixed, Quad, outline, overlap};
         let node = |id: Id| tree.handle(id).and_then(|h| tree.node(h));
         let pn = node(part).ok_or_else(|| refusal("part-missing", show(part)))?;
@@ -11999,11 +12064,11 @@ impl Engine {
         let (ground, at) = stands(c, holder)?;
         let (ph, gh) = match (tree.handle(part), tree.handle(ground)) {
             (Some(p), Some(g)) => (p, g),
-            _ => return Err(refusal("part-missing", show(part))),
+            _ => return Err(refusal("part-missing", show(part)).into()),
         };
         let x = sim::ground::scene::xform_to(tree, ph, gh).map_err(|e| refusal("part-pose", e))?;
         if reach && apart(at, x.pos) > crate::assembly::GRASP {
-            return Err(refusal("part.out-of-reach", show(part)));
+            return Err(refusal("part.out-of-reach", show(part)).into());
         }
         let fixed = Fixed::of(tree, ground).map_err(|e| refusal("laydown.geometry", e))?;
         // Every other part the rule reads, at any height, as a square about its middle as wide as it is long.
@@ -12223,7 +12288,14 @@ impl Engine {
                     ),
                 }
             };
-            return Err(refusal("laydown.no-room", detail));
+            let crew = sim::slots::hands::on_load(tree, holder).map(|on| on.activity);
+            let told = |b: &&Id| crew.is_some_and(|crew| self.told_of(tree, crew, **b));
+            let by = in_way.iter().find(told).or(in_way.first());
+            let name = "laydown.no-room";
+            return Err(match by {
+                Some(by) => crate::assembly::in_the_way(name, tree, &self.closed, *by, |_| detail),
+                None => refusal(name, detail).into(),
+            });
         };
         // At the ground's height where it rests (raised or sloped terrain), as C4's set-down rests a load at its
         // carriers' feet; read near its bay's base (its own, out of a bay), never near a far-off holder's feet.
@@ -12383,7 +12455,9 @@ impl Engine {
         let audience = node(activity)
             .map(|n| n.audience())
             .ok_or_else(|| refusal("activity-missing", show(activity)))?;
-        let (ground, place, yaw, load) = self.lay_place(tree, c, holder, part, true, &[])?;
+        let (ground, place, yaw, load) = self
+            .lay_place(tree, c, holder, part, true, &[])
+            .map_err(|why| self.stated(activity, why))?;
         let mut carry = Carry::new(
             activity,
             part,
@@ -13647,7 +13721,8 @@ impl Engine {
                 .and_then(|h| tree.node(h))
                 .and_then(|n| n.parent());
             if let Some(part) = part {
-                match self.kept_word(&mut tree, r.activity, part, now, (intent, soul)) {
+                let by = (intent, soul);
+                match self.kept_word(&mut tree, r.activity, part, None, now, by) {
                     Ok(()) => self.collect(Some((intent, soul))),
                     Err(e) => eprintln!("worldd: a kept hold was not named: {e}"),
                 }
@@ -13664,7 +13739,8 @@ impl Engine {
                     .and_then(|h| tree.node(h))
                     .and_then(|n| n.parent())
             {
-                match self.kept_word(&mut tree, r.activity, part, now, (intent, soul)) {
+                let by = (intent, soul);
+                match self.kept_word(&mut tree, r.activity, part, None, now, by) {
                     Ok(()) => self.collect(Some((intent, soul))),
                     Err(e) => eprintln!("worldd: a kept hold was not named: {e}"),
                 }
@@ -15477,6 +15553,13 @@ fn in_the_way(
                 .min_by_key(|o| plan_len([o.1[0] - at.x, o.1[1] - at.z]))
                 .map(|o| o.0)
         })
+}
+
+/// Whether `e` says a word to one member alone (#9552): its actor is that member or the world, never another.
+fn said_to_one(e: &Effect) -> bool {
+    let to_one = replica::activity::to_one;
+    let mut said = e.events.iter().flatten();
+    said.any(|v| to_one(v.name.as_str(), &v.fields).is_some())
 }
 
 /// `id`, or the outermost container of a kind in `closed` it is in (#8998, the hiding rule: a body in a closed container

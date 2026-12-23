@@ -8,8 +8,10 @@
 // (culled, in a shut drawer) is a zero matrix. Nothing here moves anything: the pools observe the sources' poses after
 // the frame's animation.
 import * as THREE from 'three';
+import { drawOrder } from './draw-order.ts';
+import type { InstanceOrder } from './InstanceOrder.ts';
 
-type Pool = { key: string; mesh: THREE.InstancedMesh; capacity: number; count: number; free: number[]; live: number; dirty: boolean };
+type Pool = { key: string; mesh: THREE.InstancedMesh; capacity: number; count: number; free: number[]; live: number; dirty: boolean; /** Only while its material asks to be drawn back to front (InstanceOrder.ts). */ order: InstanceOrder | null };
 type Entry = { mesh: THREE.Mesh; geometry: THREE.BufferGeometry; material: THREE.Material; pool: Pool; i: number; shown: boolean; frustum: boolean };
 type Culled = THREE.Mesh & { boundingSphere?: THREE.Sphere };
 /** A sphere no frustum contains (every plane distance is under +∞): an own `boundingSphere` that keeps a mesh out of every pass. */
@@ -17,6 +19,8 @@ export const NEVER_DRAWN = Object.freeze(new THREE.Sphere(new THREE.Vector3(), -
 type Tracked = { root: THREE.Object3D; entries: Entry[]; watched: THREE.Object3D[]; dirty: boolean; changed: () => void };
 const tmp = new THREE.Matrix4(), v = new THREE.Vector3(), box = new THREE.Box3();
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+/** Where a slot's matrix is. */
+const at = (pool: Pool, slot: number) => pool.order ? pool.order.at(slot) : slot;
 const meshBefore = THREE.Object3D.prototype.onBeforeRender, meshAfter = THREE.Object3D.prototype.onAfterRender;
 
 /** A plain, hook-free, single-material mesh whose geometry is shareable. */
@@ -30,6 +34,8 @@ export class MotionInstancer {
   readonly group = new THREE.Group();
   private pools = new Map<string, Pool>();
   private tracked = new Map<THREE.Object3D, Tracked>();
+  /** Reused every frame. */
+  private nested: (Pool & { order: InstanceOrder })[] = [];
   constructor() { this.group.name = 'motion pools'; }
 
   /** Instance every eligible mesh under `root` from now on; the meshes hide. A root already tracked is left as it is. */
@@ -67,14 +73,14 @@ export class MotionInstancer {
     const material = mesh.material as THREE.Material;
     const key = `${mesh.geometry.uuid}|${material.uuid}|${mesh.castShadow ? 1 : 0}${mesh.receiveShadow ? 1 : 0}|${mesh.renderOrder}|${mesh.layers.mask}`;
     let pool = this.pools.get(key);
-    if (!pool) { pool = { key, mesh: null as unknown as THREE.InstancedMesh, capacity: 0, count: 0, free: [], live: 0, dirty: true }; this.pools.set(key, pool); this.grow(pool, 8, mesh); }
+    if (!pool) { pool = { key, mesh: null as unknown as THREE.InstancedMesh, capacity: 0, count: 0, free: [], live: 0, dirty: true, order: null }; this.pools.set(key, pool); this.grow(pool, 8, mesh); }
     let i = pool.free.pop(); if (i === undefined) { i = pool.count++; if (i >= pool.capacity) this.grow(pool, pool.capacity * 2); }
     pool.live++; pool.dirty = true; pool.mesh.count = pool.count;
     const frustum = mesh.frustumCulled; mesh.frustumCulled = true; (mesh as Culled).boundingSphere = NEVER_DRAWN;
     return { mesh, geometry: mesh.geometry, material, pool, i, shown: false, frustum };
   }
   private release(e: Entry) {
-    e.pool.mesh.setMatrixAt(e.i, ZERO); e.pool.mesh.instanceMatrix.needsUpdate = true; e.pool.free.push(e.i); e.pool.live--; e.pool.dirty = true;
+    e.pool.mesh.setMatrixAt(at(e.pool, e.i), ZERO); e.pool.mesh.instanceMatrix.needsUpdate = true; e.pool.free.push(e.i); e.pool.live--; e.pool.dirty = true;
     delete (e.mesh as Culled).boundingSphere; e.mesh.frustumCulled = e.frustum;
   }
   private grow(pool: Pool, capacity: number, like?: THREE.Mesh) {
@@ -87,6 +93,7 @@ export class MotionInstancer {
     for (let i = 0; i < capacity; i++) mesh.setMatrixAt(i, ZERO);
     if (old) { const gm = new THREE.Matrix4(); for (let i = 0; i < pool.capacity; i++) { old.getMatrixAt(i, gm); mesh.setMatrixAt(i, gm); } this.group.remove(old); old.dispose(); }
     mesh.count = pool.count; pool.mesh = mesh; pool.capacity = capacity; pool.dirty = true;
+    pool.order?.grow(capacity);
     this.group.add(mesh);
   }
 
@@ -103,27 +110,32 @@ export class MotionInstancer {
         if (m.geometry !== e.geometry || m.material !== e.material) { this.release(e); e = t.entries[k] = this.place(m); }
         let shown = rootShown;
         if (shown) for (let p: THREE.Object3D | null = m; p && p !== t.root; p = p.parent) if (!p.visible) { shown = false; break; }
-        if (shown) { e.pool.mesh.setMatrixAt(e.i, m.matrixWorld); e.pool.dirty = true; }
-        else if (e.shown) { e.pool.mesh.setMatrixAt(e.i, ZERO); e.pool.dirty = true; }
+        if (shown) { e.pool.mesh.setMatrixAt(at(e.pool, e.i), m.matrixWorld); e.pool.dirty = true; }
+        else if (e.shown) { e.pool.mesh.setMatrixAt(at(e.pool, e.i), ZERO); e.pool.dirty = true; }
         e.shown = shown;
       }
     }
+    this.nested.length = 0;
     for (const pool of this.pools.values()) {
-      if (!pool.dirty) continue; pool.dirty = false;
+      const ordered = drawOrder.materials.size > 0 && drawOrder.materials.has(pool.mesh.material as THREE.Material);
+      if (ordered) pool.order ??= drawOrder.make!(pool.capacity); else if (pool.order) { pool.order.release(pool.mesh, pool.count); pool.order = null; pool.dirty = true; }
+      if (!pool.dirty) { if (pool.order && !pool.mesh.visible) pool.order.hide(); continue; } pool.dirty = false;
       const mesh = pool.mesh; mesh.instanceMatrix.needsUpdate = true;
-      if (!pool.live) { mesh.visible = false; continue; }
+      if (!pool.live) { mesh.visible = false; pool.order?.hide(); continue; }
       mesh.visible = true;
       if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
       const r0 = mesh.geometry.boundingSphere!.radius + mesh.geometry.boundingSphere!.center.length();
       box.makeEmpty(); let r = 0;
       for (let i = 0; i < pool.count; i++) { mesh.getMatrixAt(i, tmp); const el = tmp.elements; if (el[0] === 0 && el[5] === 0 && el[10] === 0) continue; v.set(el[12], el[13], el[14]); box.expandByPoint(v); r = Math.max(r, r0 * Math.max(Math.hypot(el[0], el[1], el[2]), Math.hypot(el[4], el[5], el[6]), Math.hypot(el[8], el[9], el[10]))); }
-      if (box.isEmpty()) { mesh.visible = false; continue; }
+      if (box.isEmpty()) { mesh.visible = false; pool.order?.hide(); continue; }
       const s = mesh.boundingSphere ??= new THREE.Sphere(); box.getBoundingSphere(s); s.radius += r; mesh.frustumCulled = true;
+      if (pool.order) { pool.order.update(mesh, pool.count); this.nested.push(pool as Pool & { order: InstanceOrder }); }
     }
+    if (this.nested.length) drawOrder.nest!(this.nested);
   }
   /** Draw calls the pools add (one per pool with a live instance). */
   get draws() { let n = 0; for (const p of this.pools.values()) if (p.live) n++; return n; }
   get instances() { let n = 0; for (const p of this.pools.values()) n += p.live; return n; }
   get roots() { return this.tracked.size; }
-  dispose() { for (const t of [...this.tracked.values()]) this.untrack(t.root); for (const p of this.pools.values()) { this.group.remove(p.mesh); p.mesh.dispose(); } this.pools.clear(); }
+  dispose() { for (const t of [...this.tracked.values()]) this.untrack(t.root); for (const p of this.pools.values()) { p.order?.dispose(); this.group.remove(p.mesh); p.mesh.dispose(); } this.pools.clear(); }
 }
