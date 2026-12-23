@@ -16629,6 +16629,69 @@ mod tests {
         }
     }
 
+    /// #10015: what the sync thread worked out for a Soul goes by the gateway's word, which the clock thread hands on:
+    /// never while its client is here, and once it is not, or the gateway itself has gone, after its time.
+    #[test]
+    #[allow(clippy::disallowed_methods)] // the test's seal clock starts at the machine's now, off the world's clock
+    fn a_souls_redaction_goes_by_the_gateways_word() {
+        use replica::rules::json::{Value as Json, parse};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let w = toggles::World::build(1, 1, 0);
+        // The lamps' kind made a closed container, so a Soul's copy is not the world's own.
+        let mut rules = toggles::rules();
+        let kinds = (rules.kinds.obj().unwrap().iter()).map(|(kind, entry)| {
+            let mut entry = entry.obj().unwrap().to_vec();
+            let closed = r#"{"audience": {"rule": "creator"}, "fields": []}"#;
+            entry.push(("closed".into(), parse(closed).unwrap()));
+            (kind.clone(), Json::Obj(entry))
+        });
+        rules.kinds = Json::Obj(kinds.collect()).into();
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.lockstep = true;
+        cfg.measures = false;
+        let (from, passed) = (Instant::now(), Arc::new(AtomicU64::new(0)));
+        let clock = Arc::clone(&passed);
+        cfg.seal_clock = Some(Arc::new(move || {
+            from + Duration::from_secs(clock.load(Ordering::SeqCst))
+        }));
+        let world = start(w.replica, rules, Held::new(Vec::new()), cfg).expect("the world starts");
+        let soul = Id::new(Scope([9; 16]), 1).unwrap();
+        let key = Value::Map([(1, Value::Uint(1)), (2, soul.to_value())].into());
+        let key = Value::Bytes(encode(&key).unwrap());
+        let asks = || {
+            let a = ask(
+                &world,
+                BTreeMap::from([
+                    (wire::ASK, Value::Uint(1)),
+                    (wire::IDS, Value::Array(vec![])),
+                    (wire::ACTOR, key.clone()),
+                ]),
+            );
+            assert!(a.contains_key(&wire::IDS), "{a:?}");
+        };
+        // `word`, taken by the clock thread, then how many redactions are held once the time has passed.
+        let mut tick = 0;
+        let mut after = |word: Event| {
+            tick += 1;
+            world.events.send(word).unwrap();
+            let (done, ran) = channel();
+            world.events.send(Event::RunTo { tick, done }).unwrap();
+            ran.recv().unwrap();
+            passed.fetch_add(syncs::KEPT_FOR.as_secs(), Ordering::SeqCst);
+            let (to, held) = channel();
+            world.syncs.send(ToSync::Held(to)).unwrap();
+            held.recv().unwrap()
+        };
+        asks();
+        let here = |whole| Event::Presence(1, vec![(soul, true)], whole);
+        assert_eq!(after(here(true)), 1, "its client is here");
+        assert_eq!(after(Event::Presence(1, vec![(soul, false)], false)), 0);
+        asks();
+        assert_eq!(after(here(false)), 1, "made again, its client back");
+        assert_eq!(after(Event::PresenceEnded(1)), 0, "the gateway has gone");
+        world.stop();
+    }
+
     #[test]
     fn r5b_a1_answers_sync_requests_for_the_granted_place() {
         let roots = std::env::temp_dir().join(format!("worldd-r5b-roots-{}", std::process::id()));
