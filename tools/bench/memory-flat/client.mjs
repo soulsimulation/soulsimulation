@@ -2,7 +2,7 @@
 // each started as it starts itself, its size read once a minute.
 //   node client.mjs --out d --bin d --pkg d --template <json|small> --clients <src>[,<src>...] [--minutes 6]
 //        [--busy <n>]    n scripted Souls in the world, and this one looks, finds, walks and speaks every 15 s
-//        [--node <v8 flag>,...] [--env K=V,...] [--snap yes]    started by hand with these, a heap snapshot at the end
+//        [--node <v8 flag>,...] [--env K=V,...] [--snap yes] [--restart <minute>]    started by hand with these, a heap snapshot at the end
 // A client is a soul checkout's src folder, or `pinned`, the release the worlds serve.
 import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, mkdirSync, openSync, readFileSync } from 'node:fs';
@@ -54,9 +54,10 @@ try {
     for (const until = Date.now() + 60_000; Date.now() < until;) { if ((await cli('status')).connected) break; await sleep(500); }
     await read('paired');
     if (!turn) say(`joined ${JSON.stringify(await cli('act', 'life:join', '--wait')).slice(0, 120)}`);
-    let k = 0, at = 0;
+    let k = 0, at = 0, restart = Number(a.restart ?? 0) * 60_000;
     while (Date.now() - t0 < Number(a.minutes ?? 6) * 60_000) {
       if (Date.now() >= at) { at = Date.now() + 60_000; await read('at'); }
+      if (restart && Date.now() - t0 >= restart) { restart = 0; say('world restart'); process.kill(world.pid, 'SIGUSR1'); }
       if (busy) { const w = [['look'], ['find', ['bench', 'tree', 'lamp', 'table'][k % 4]], ['act', near ? `walk:${near}` : 'wave'], ['say', `Line ${k}.`], ['pending']][k++ % 5]; const r = await cli(...w); acts++; if (r.found?.length) near = r.found[k % r.found.length].id ?? near; }
       await sleep(busy ? 15_000 : 5000);
     }
