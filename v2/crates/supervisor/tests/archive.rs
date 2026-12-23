@@ -63,3 +63,30 @@ fn w17_fence_permissions_identity_and_outage_preserve_other_world_launch() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// #8083: a refusal of `archive-state archive` is an answer by name, and only its two forms are taken.
+#[test]
+fn i8083_the_archive_line_answers_a_refusal_by_name() {
+    let root = std::env::temp_dir().join(format!("supervisor-i8083-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("directory")).unwrap();
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_supervisor"))
+            .args(["archive-state", "archive"])
+            .args(args)
+            .env_clear()
+            .env("WORLDS_ROOT", &root)
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            String::from_utf8(out.stdout).unwrap().trim().to_owned(),
+        )
+    };
+    let missing = r#"{"detail":"world not found","refused":"world-missing"}"#.to_owned();
+    assert_eq!(run(&["garden"]), (Some(0), missing.clone()));
+    assert_eq!(run(&["garden", "garden", "0"]), (Some(0), missing));
+    for bad in [&["garden", "garden"][..], &["garden", "garden", "some"]] {
+        assert_eq!(run(bad), (Some(2), String::new()));
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}
