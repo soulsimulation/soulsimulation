@@ -9765,46 +9765,193 @@ fn synced_ids(dir: &Path, soul: Option<Id>) -> std::collections::BTreeSet<Id> {
         .collect()
 }
 
-/// #9525, a look only: who can hide in which wardrobe, with the world's whole words. One Soul opens and hides; then two,
-/// as [`i7375_a_soul_hides_in_a_wardrobe_out_of_another_souls_copy_and_steps_out`] has them.
+/// #9525, a count only: for every point a form walks to on Eden's things (the entries as `worldd seed` imports them,
+/// turned as the world turns them), whether a standard body can stand on the point and is joined to the open ground
+/// there ([`Reached`]), where the walk's end is picked for any walker ([`sim::walk::town::View::walk_end`]) and
+/// whether that end is joined to the open ground, and, where it is not, whether some place on the rings within reach
+/// is.
 #[test]
-#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
-fn i9525_look_who_hides_in_a_wardrobe() {
-    let facts = facts_path();
-    let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
-    let lineage = im.nodes["world"].scope();
-    let said = |r: Result<Vec<u64>, (String, String)>| match r {
-        Ok(_) => "done".to_owned(),
-        Err((n, w)) => format!("{n}: {w}"),
+#[ignore = "needs the generated Eden 2026 facts file (see the module doc)"]
+fn i9525_count_the_ends_of_walks_no_body_reaches() {
+    use replica::kinds::sizes::Size;
+    use replica::pose::{Frame, Pose, Quat, Support, Vec3};
+    use replica::world_model::{plain, show};
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(facts_path()).expect("the Eden facts file");
+    let im = import_eden::load(&text).expect("Eden loads");
+    let mut found = Vec::new();
+    entries(Path::new(&format!("{root}/content/kinds")), &mut found);
+    let _ = import_eden::clear_stand_points(&im, &mut found);
+    let imported: BTreeMap<_, _> = found
+        .into_iter()
+        .map(|(k, v)| (plain(&k).to_owned(), v))
+        .collect();
+    let named: BTreeMap<Id, String> = im.nodes.iter().map(|(k, v)| (*v, k.clone())).collect();
+    let tree = import_eden::load(&text).expect("Eden loads").tree;
+    let ground = im.nodes["ground"];
+    let reached = Reached::of(&tree, ground, Size::Standard);
+    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+    let next = im.tree.to_state().next;
+    let mut town = sim::walk::town::Town::new(
+        im.tree,
+        ground,
+        sim::links::Doors::new(header, im.rules, next),
+    )
+    .expect("the town");
+    let body_at = |node: Id, at: Vec3| sim::mover::Body {
+        id: measuring_body(),
+        height_mm: replica::kinds::sizes::Build::STANDARD.height_mm,
+        pose: Pose {
+            frame: Frame { node, slot: None },
+            position: at,
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: node,
+                height: 0,
+            },
+        },
+        linear: Vec3::ZERO,
+        piece: 0,
+        tri: 0,
     };
-    let none = BTreeMap::new;
-    let far = 120_000_000;
-    let (_served, mut soul, dir) = serve(&facts, "33.5,30.0", "i9525c", lineage);
-    let on = |dir: &Path| {
-        last_frames(dir)
-            .values()
-            .map(|(n, s)| format!("{} {s:?}", replica::world_model::show(*n)))
-            .collect::<Vec<_>>()
-            .join(",")
-    };
+    let reach = skills::form_runner::REACH;
+    let t0 = std::time::Instant::now();
+    let (mut points, mut on_point, mut end_ok, mut no_end) = (0usize, 0usize, 0usize, 0usize);
+    let mut bad: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let (mut bad_curable, mut bad_n) = (0usize, 0usize);
+    for (&id, facts_name) in &named {
+        let Some(n) = tree.handle(id).and_then(|h| tree.node(h)) else {
+            continue;
+        };
+        let kind = plain(n.kind().as_str()).to_owned();
+        let (Some(entry), Some(place), Some(parent)) = (imported.get(&kind), n.place(), n.parent())
+        else {
+            continue;
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        for (point, role, at) in walk_points(entry).into_iter().flatten() {
+            if !seen.insert((point.clone(), at)) {
+                continue;
+            }
+            let mut steps = vec![skills::form_runner::Step::WalkTo {
+                point: Name::new(&point).unwrap(),
+                at,
+                on: None,
+                approach: false,
+                face: None,
+            }];
+            skills::form_runner::turn(&mut steps, place.orientation).unwrap();
+            let skills::form_runner::Step::WalkTo { at, .. } = steps[0] else {
+                unreachable!()
+            };
+            let at = place.position.plus(at).unwrap();
+            points += 1;
+            let end = town
+                .view_for_size(Size::Standard)
+                .expect("the class's geometry")
+                .walk_end(parent, at, reach, None, None, None, None);
+            let Ok((floor, to)) = end else {
+                no_end += 1;
+                continue;
+            };
+            let joined = |town: &sim::walk::town::Town, p: Vec3| {
+                town.relocate(&body_at(floor, p)).is_ok() && reached.at(floor, p)
+            };
+            if joined(&town, to) {
+                end_ok += 1;
+                continue;
+            }
+            // The end is not joined to the open ground: is the point itself (carried onto the floor), or a place on
+            // the rings within reach of it?
+            let on_floor = town
+                .view_for_size(Size::Standard)
+                .unwrap()
+                .on_floor(parent, at)
+                .map(|(_, p, _)| p);
+            let own = on_floor.is_some_and(|p| joined(&town, p));
+            let ring = on_floor.is_some_and(|c| {
+                (1..=reach / sim::spots::REACH_PITCH).any(|k| {
+                    let m = (2.0 * std::f64::consts::PI * k as f64) as i64;
+                    (0..m).any(|j| {
+                        let a = 2.0 * std::f64::consts::PI * j as f64 / m as f64;
+                        let r = (k * sim::spots::REACH_PITCH) as f64;
+                        let p =
+                            Vec3::new(c.x + (r * a.cos()) as i64, c.y, c.z + (r * a.sin()) as i64);
+                        joined(&town, p)
+                    })
+                })
+            });
+            if own {
+                on_point += 1;
+            }
+            bad_n += 1;
+            if own || ring {
+                bad_curable += 1;
+            }
+            bad.entry(format!("{kind}:{point} ({role})"))
+                .or_default()
+                .push(format!(
+                    "{facts_name} {}{}",
+                    show(id),
+                    if own {
+                        " point-joined"
+                    } else if ring {
+                        " ring-joined"
+                    } else {
+                        " none-joined"
+                    }
+                ));
+        }
+    }
     println!(
-        "I9525 | hall {} | wardrobe {} | born on {}",
-        replica::world_model::show(im.nodes["e_3d52ac7f"]),
-        replica::world_model::show(im.nodes["e_3ef3bd87"]),
-        on(&dir)
+        "I9525C | points a form walks to {points} | no end for any walker {no_end} | end joined to the open ground \
+         {end_ok} | end picked but not joined {bad_n}, of which a place within reach is joined {bad_curable} (the \
+         point itself {on_point}) | {:?}",
+        t0.elapsed()
     );
-    for (verb, thing) in [
-        ("eden:walk", "e_3d52ac7f"),
-        ("eden:walk", "e_c57cbb07"),
-        ("eden:walk", "e_f95afe66"),
-        ("eden:lie", "e_c57cbb07"),
-        ("eden:get_up", "e_c57cbb07"),
-        ("eden:open", "e_3ef3bd87"),
-        ("eden:walk", "e_3ef3bd87"),
-        ("eden:hide_in", "e_3ef3bd87"),
-    ] {
-        let r = said(soul.act_said(verb, Some(im.nodes[thing]), none(), far));
-        println!("I9525 | {verb} {thing}: {r} | on {}", on(&dir));
+    for (k, v) in &bad {
+        let n = |w: &str| v.iter().filter(|x| x.ends_with(w)).count();
+        println!(
+            "I9525C | {k}: {} (point-joined {}, ring-joined {}, none-joined {}) e.g. {}",
+            v.len(),
+            n("point-joined"),
+            n("ring-joined"),
+            n("none-joined"),
+            v.iter().take(3).cloned().collect::<Vec<_>>().join("; ")
+        );
+    }
+    // The wardrobe of #9525, with a walker on its room's rug and at its stand point.
+    let w = im.nodes["e_3ef3bd87"];
+    let n = tree.node(tree.handle(w).unwrap()).unwrap();
+    let (place, parent) = (n.place().unwrap(), n.parent().unwrap());
+    let stand = place.position.plus(Vec3::new(0, 0, 768_000)).unwrap();
+    let view = town.view_for_size(Size::Standard).unwrap();
+    let any = view.walk_end(parent, stand, reach, None, None, None, None);
+    println!(
+        "I9525C | wardrobe stand {stand:?} in {} | any walker: {any:?}",
+        show(parent)
+    );
+    if let Some((floor, p, _)) = view.on_floor(parent, stand) {
+        let rug = Vec3::new(p.x + 500_000, p.y, p.z + 882_000);
+        for (what, from) in [("at the stand point", p), ("on the rug", rug)] {
+            let b = body_at(floor, from);
+            let stands = town
+                .relocate(&b)
+                .map(|b| b.pose.position)
+                .map_err(|r| r.name);
+            let view = town.view_for_size(Size::Standard).unwrap();
+            let end = view.walk_end(floor, p, reach, None, None, None, Some(&b));
+            let plan = end.as_ref().ok().map(|(f, to)| {
+                view.plan(&b, *f, *to)
+                    .map(|l| l.len())
+                    .map_err(|r| format!("{} {}", r.name, r.detail))
+            });
+            println!(
+                "I9525C | walker {what} {from:?} stands {stands:?} joined {} | end {end:?} joined {:?} | plan {plan:?}",
+                reached.at(floor, from),
+                end.as_ref().ok().map(|(f, to)| reached.at(*f, *to))
+            );
+        }
     }
 }
 
