@@ -37,6 +37,23 @@ struct Descent {
     stands: Vec<sim::activity::carry::clear::Stands>,
 }
 
+impl Descent {
+    /// A carrier moved after the descent began (a creator's edit, a ground that changed under it) leaves the feet
+    /// recorded at its start unequal for good, and the descent waiting with no end. Once every carrier stands
+    /// still again (`now` is Some), the descent is judged from where they stand: [`Engine::check_rest`] runs the
+    /// same clearance and reach checks against these feet on every tick, never fewer. While one still moves, the
+    /// record stays and the descent waits.
+    fn settle(&mut self, now: Option<Vec<sim::activity::carry::clear::Stands>>) -> bool {
+        match now {
+            Some(stands) if stands != self.stands && stands.len() == self.stands.len() => {
+                self.stands = stands;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 fn blocked() -> Refusal {
     refusal(
         "member.leave-held",
@@ -304,6 +321,33 @@ impl Engine {
         }
         let (c, slots) = bodies.ok_or_else(blocked)?;
         self.check_rest(t, k, d, c, slots, shift)
+    }
+
+    /// Each tick, for a descent that waits: see [`Descent::settle`].
+    pub(in crate::engine) fn settle_departures(&mut self, t: &Tree, c: &Controller) {
+        for (a, d) in &mut self.departures.lowering {
+            let Some(k) = self.carries.get(a).filter(|k| k.descent_waiting()) else {
+                continue;
+            };
+            let feet: Option<Vec<(Id, Vec3)>> = d
+                .assignment
+                .holds
+                .iter()
+                .map(|g| {
+                    let still = stands_to_hold(c, g.body)
+                        && c.body(g.body).is_some_and(|m| m.linear == Vec3::ZERO);
+                    let at = stands_on(t, c, k.ground, g.body).ok()?;
+                    still.then_some((g.body, at))
+                })
+                .collect();
+            let stands = feet.map(|f| holders_stand(c, f.iter()));
+            if d.settle(stands) {
+                eprintln!(
+                    "worldd: a waiting descent of {} is judged from where its carriers now stand",
+                    show(*a)
+                );
+            }
+        }
     }
 
     pub(in crate::engine) fn retain_departures(&mut self) {
@@ -620,6 +664,40 @@ impl Engine {
         k.track.push((now, here.0, here.1));
         Some(())
     }
+}
+
+#[test]
+fn i9356_a_descent_whose_carrier_was_moved_is_judged_again_once_all_stand_still() {
+    use sim::activity::carry::clear::Stands;
+    let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+    let at = |n, x| Stands {
+        body: id(n),
+        feet: Vec3::new(x, 0, 0),
+        radius: 250_000,
+        height: 1_750_000,
+    };
+    let mut d = Descent {
+        transfer: id(9),
+        crew: Vec::new(),
+        assignment: Holds {
+            load: id(5),
+            phase: grips::CARRY.to_owned(),
+            since: 0,
+            until: None,
+            holds: Vec::new(),
+        },
+        stands: vec![at(1, 0), at(2, 2_000_000)],
+    };
+    let moved = vec![at(1, 40_000), at(2, 2_000_000)];
+    // One carrier still moves: the record stays, and the exact comparison keeps the descent waiting.
+    assert!(!d.settle(None));
+    assert_eq!(d.stands[0].feet.x, 0);
+    // A carrier gone from the list changes nothing either.
+    assert!(!d.settle(Some(vec![at(2, 2_000_000)])));
+    // All stand still, one 40 mm off: judged from there from now on, once.
+    assert!(d.settle(Some(moved.clone())));
+    assert_eq!(d.stands, moved);
+    assert!(!d.settle(Some(moved)));
 }
 
 #[test]

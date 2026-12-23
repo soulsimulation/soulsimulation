@@ -80,6 +80,9 @@ struct Variant {
     /// #9356: once the crew has held a part it cannot put down for 40 s, its carriers ask to leave and are watched
     /// through a whole request ([`no_rest`]); the build is not followed further.
     no_rest: bool,
+    /// #9356: with `change`, the carrier asks to leave once its crew has walked its lifted part a metre on, with
+    /// four places filled, not at the lift.
+    walking: bool,
 }
 
 const PLAIN: Variant = Variant {
@@ -94,6 +97,7 @@ const PLAIN: Variant = Variant {
     bystander: false,
     turned: 0,
     no_rest: false,
+    walking: false,
 };
 
 #[test]
@@ -179,7 +183,6 @@ fn i9356_a_carrier_with_no_place_to_rest_its_part_keeps_hold_and_is_told_at_expi
 
 /// As above, the stock the other way round.
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
 fn i9356_a_carrier_with_no_place_to_rest_its_part_keeps_hold_the_other_way_round() {
     let (stock, no_rest) = (Stock::Off(200, 3), true);
     let v = Variant {
@@ -188,6 +191,34 @@ fn i9356_a_carrier_with_no_place_to_rest_its_part_keeps_hold_the_other_way_round
         ..PLAIN
     };
     run("a leave with no rest, three quarters round", "i9356d", v);
+}
+
+/// #9356: a carrier asks to leave while its crew walks a part on. The walk ends, the part comes straight down with
+/// every hand on it, the leaver goes, and the build ends with five.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn i9356_one_leaves_while_walking_a_part_on_and_a_fifth_joins() {
+    let (change, walking) = (true, true);
+    let v = Variant {
+        change,
+        walking,
+        ..PLAIN
+    };
+    run("one leaves on the way, a fifth joins", "i9356w", v);
+}
+
+/// #9356: a carrier asks to leave at the lift of a part that lay 0.2 m off its listed point. The part comes straight
+/// down again with every hand on it, the leaver goes, and the build ends with five.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn i9356_one_leaves_at_the_lift_of_stock_lying_off_the_first_way_round() {
+    let (change, stock) = (true, Stock::Off(200, 0));
+    let v = Variant {
+        change,
+        stock,
+        ..PLAIN
+    };
+    run("stock 0.2 m off, one leaves at the lift", "i9356a", v);
 }
 
 /// #9202: a beam that goes on the far side of the deck is carried round to it. As variant 5, each piece the opposite way.
@@ -851,6 +882,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let mut busy = true;
     let began = Instant::now();
     let mut unbalanced_from: Option<i64> = None;
+    let mut lifted_at: Option<(Id, Vec3, usize)> = None;
     while placed.len() != n || busy {
         let mut tail = Vec::new();
         log.read_to_end(&mut tail).unwrap();
@@ -950,6 +982,14 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                             eprintln!("{name}: tick {} {last}", tick - row.from);
                             if phase.contains("souls:lift") {
                                 lifting = Some(child);
+                            }
+                            if phase == "souls:lifted"
+                                && let Some(k) = carriers
+                                    .get(&child)
+                                    .and_then(|crew| crew.last())
+                                    .and_then(|body| bodies.iter().position(|b| b == body))
+                            {
+                                lifted_at = Some((child, feet[k], k));
                             }
                             phases.insert(child, phase);
                         }
@@ -1128,18 +1168,29 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             join(&mut hands[k]);
             last_place = world_tick(&w);
         }
-        if wants_change
-            && !placed.is_empty()
-            && let Some(crew) = lifting.and_then(|c| carriers.get(&c))
-        {
+        let asks = match (wants_change, v.walking) {
+            (false, _) => None,
+            (true, false) => lifting
+                .filter(|_| !placed.is_empty())
+                .and_then(|a| Some((a, carriers.get(&a)?.last()?)))
+                .map(|(a, body)| {
+                    let k = bodies.iter().position(|b| b == body);
+                    (a, k.expect("one of the four"))
+                }),
+            (true, true) => lifted_at
+                .filter(|(a, at, k)| {
+                    placed.len() >= 4
+                        && phases.get(a).is_some_and(|p| p == "souls:lifted")
+                        && flat(feet[*k], *at) >= 1_000_000
+                })
+                .map(|(a, _, k)| (a, k)),
+        };
+        if let Some((a, k)) = asks {
             wants_change = false;
-            let body = crew.last().expect("a carrier");
-            let k = bodies
-                .iter()
-                .position(|b| b == body)
-                .expect("one of the four");
-            eprintln!("{name}: Soul {k} leaves with the part in its hands, a fifth joins");
-            let a = lifting.unwrap();
+            eprintln!(
+                "{name}: tick {} Soul {k} leaves with the part in its hands, a fifth joins",
+                now - row.from
+            );
             let holds = worldd::engine::holds_on(t, a).unwrap();
             required = Some((a, holds.load, holds.holds.iter().map(|g| g.body).collect()));
             hands[k].send("activity:leave", parent, BTreeMap::new());
