@@ -203,15 +203,16 @@ export function loadPosture(d: Dims, ts: Target[], reach: number): Posture {
     const s = shoulderAt(d, at(k));
     return Math.max(...ts.map((t) => Math.hypot(t.f - s.f, t.up - s.up, t.lat - (t.lat >= 0 ? 1 : -1) * d.shHalf))) - reach * d.armLen;
   };
-  let before = short(0), best = 0, least = before;
-  if (before <= 0) return NEUTRAL;
+  const gaps = [short(0)];
+  if (gaps[0] <= 0) return NEUTRAL;
   for (let i = 1; i <= LOAD_STEPS; i++) {
-    const k = i / LOAD_STEPS, now = short(k);
-    if (now <= 0) return at(k - now / (now - before) / LOAD_STEPS);
-    if (now < least) [best, least] = [k, now];
-    before = now;
+    const now = short(i / LOAD_STEPS);
+    if (now <= 0) return at((i - now / (now - gaps[i - 1])) / LOAD_STEPS);
+    gaps.push(now);
   }
-  return at(best);
+  // out of reach (a load above the head): the nearest, between the steps, so that it does not hop from step to step
+  const i = gaps.indexOf(Math.min(...gaps)), a = gaps[i - 1], b = gaps[i], c = gaps[i + 1];
+  return at((i + (a === undefined || c === undefined || a + c === 2 * b ? 0 : (a - c) / (a + c - 2 * b) / 2)) / LOAD_STEPS);
 }
 
 /** The shortest time a body's hips take to go down (or come up) by `depth` m, s: eased at both ends, they are never
