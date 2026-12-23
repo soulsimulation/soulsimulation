@@ -459,14 +459,14 @@ export function groupChecks(files) {
 const ZERO = /^0+$/;
 export function changedFiles(base, head = 'HEAD', git = (...a) => execFileSync('git', a, { encoding: 'utf8' })) {
   if (!base || ZERO.test(base)) return null; // a new branch or a missing base: run everything
-  try { return git('diff', '--name-only', `${base}...${head}`).split('\n').filter(Boolean); }
+  try { return git('diff', '--name-only', '--no-renames', `${base}...${head}`).split('\n').filter(Boolean); }
   catch { return null; }
 }
 
 /** The files the diff deletes (found on PR 7163): nothing is left of them to check, so `unscopedFiles` leaves them out. */
 export function deletedFiles(base, head = 'HEAD', git = (...a) => execFileSync('git', a, { encoding: 'utf8' })) {
   if (!base || ZERO.test(base)) return [];
-  try { return git('diff', '--name-only', '--diff-filter=D', `${base}...${head}`).split('\n').filter(Boolean); }
+  try { return git('diff', '--name-only', '--no-renames', '--diff-filter=D', `${base}...${head}`).split('\n').filter(Boolean); }
   catch { return []; }
 }
 

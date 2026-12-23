@@ -9,7 +9,7 @@ import { BROWSER, LEFT_OUT, MEDIA, NIGHTLY, playtestSet, playtestTestFiles } fro
 import { FAST_SECONDS, LAUNCHER_NAMED, OPS_PATHS, REPO_TESTS, launcherFastFiles, repoTestImports, unscopedFiles, deletedFiles } from './ci-scope.mjs';
 import { legDurations, legTestFiles } from './test-legs.mjs';
 import { shareFiles } from '../../tools/kit/pack.mjs';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -494,11 +494,24 @@ test('#9723: each place in the code that names a file of a known folder is run b
   for (const [folder, n] of Object.entries(seen)) assert.ok(n > 0, `${folder}: the search finds its readers`);
   // named in parts, or only looked for: these files are off the list
   const wear = /\[\['worldd', '(\w+)'/.exec(readFileSync(join(REPO, 'v2/tools/import-body/prepare.mjs'), 'utf8'));
-  assert.equal(legsOf(`v2/crates/worldd/tests/${wear[1]}.rs`), undefined, 'the prepared bodies run a test of worldd\'s');
-  for (const f of ['v2/crates/worldd/tests/acts/crowd_gate.rs', 'v2/crates/worldd/tests/end_group/mod.rs', 'v2/tools/ops/stores.json', 'v2/tools/ops/backup/src/lib.rs', 'mars/viewer/engine/bodies/models.ts']) {
+  for (const f of [`v2/crates/worldd/tests/${wear[1]}.rs`, 'v2/crates/worldd/tests/acts/crowd_gate.rs', 'v2/crates/worldd/tests/end_group/mod.rs', 'v2/tools/ops/stores.json', 'v2/tools/ops/backup/src/lib.rs', 'mars/viewer/engine/bodies/models.ts']) {
     assert.ok(existsSync(join(REPO, f)), f);
     assert.equal(legsOf(f), undefined, f);
   }
+});
+test('#9723: a renamed file counts under both names, so the legs that read the old one run', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ci-scope-9723-')), git = (...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' });
+  try {
+    const wear = 'v2/crates/worldd/tests/wear.rs', kit = 'v2/crates/replica/fixtures/kit.txt';
+    git('init', '-q', '-b', 'main');
+    for (const f of [wear, kit]) { mkdirSync(join(dir, dirname(f)), { recursive: true }); writeFileSync(join(dir, f), `${f}\n`.repeat(40)); }
+    git('add', '-A'); git('commit', '-qm', 'a');
+    git('mv', wear, 'v2/crates/worldd/tests/wear2.rs'); git('mv', kit, 'v2/crates/worldd/tests/kit.txt'); git('commit', '-qm', 'b');
+    const files = changedFiles('HEAD~1', 'HEAD', git);
+    assert.deepEqual(files.sort(), [kit, 'v2/crates/worldd/tests/kit.txt', wear, 'v2/crates/worldd/tests/wear2.rs'].sort());
+    assert.deepEqual(deletedFiles('HEAD~1', 'HEAD', git).sort(), [kit, wear].sort());
+    for (const pair of [files.filter(f => /wear/.test(f)), files.filter(f => /kit/.test(f))]) assert.deepEqual(v2Of(pair), V2_LEGS, pair.join());
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 /** Each crate's folder and the folders its manifest's `path` dependencies name, a test's own included. */
 const crates = () => new Map(CODE().filter(([f]) => /(^|\/)Cargo\.toml$/.test(f) && f !== 'v2/Cargo.toml').map(([f, toml]) => [dirname(f), [...toml.matchAll(/path\s*=\s*"(\.[^"]*)"/g)].map(m => join(dirname(f), m[1]))]));
@@ -510,7 +523,11 @@ test('#9723: no crate is built with the ops crate, and sim is built with none of
   for (const c of built) for (const d of all.get(c) ?? []) built.add(d);
   assert.deepEqual([...built].sort(), ['v2/crates/replica', 'v2/crates/sim', 'v2/crates/skills', 'v2/tools/import-eden', 'v2/tools/testworld']);
   for (const c of built) assert.ok(!NOT_SIM.test(`${c}/src/lib.rs`), c);
-  // nor do their sources open a file there
+  // nor do their sources walk the crates' folder or v2/ whole. The one that did, sim's look for a second weather field, is a
+  // rule of tools/arch now; the skill wall's test makes a throwaway crate from replica and the lock file alone
+  for (const [file, code] of CODE()) if (file.endsWith('.rs') && file !== 'v2/crates/skills/tests/wall.rs' && [...built].some(c => file.startsWith(`${c}/`)))
+    assert.doesNotMatch(code, /"(?:\{\w*\})?\/?\.\.(?:\/\.\.)?\/?"/, file);
+  // nor open a file there
   for (const [file, code] of CODE()) if (file.endsWith('.rs') && [...built].some(c => file.startsWith(`${c}/`)))
     for (const [, crate] of code.matchAll(/"[^"\n]*\.\.\/((?:v2\/crates\/)?(?:worldd|gatewayd|directoryd|supervisor|assets|machines|listen|ops|web|client|apps|mars|docs))\//g)) assert.fail(`${file} opens ${crate}`);
 });
@@ -1095,7 +1112,7 @@ test('a PR that only deletes files passes scope; one that adds an unchecked file
   const calls = [];
   const git = (...a) => { calls.push(a); return gone.join('\n') + '\n'; };
   assert.deepEqual(deletedFiles('main', 'HEAD', git), gone);
-  assert.deepEqual(calls[0], ['diff', '--name-only', '--diff-filter=D', 'main...HEAD']);
+  assert.deepEqual(calls[0], ['diff', '--name-only', '--no-renames', '--diff-filter=D', 'main...HEAD']);
   assert.deepEqual(deletedFiles('', 'HEAD', git), [], 'a new branch: a full run, nothing deleted');
 });
 
