@@ -4492,6 +4492,11 @@ pub const NONE_SELECTED: &str = "thing.none-selected";
 ///
 /// `off`: the nearest there is within reach across the ground but on another floor ([`off_this_floor`]), which the
 /// selector passes over. The words then say so, and where it is: never that there is none near.
+///
+/// With them, the step they name last as a fact (#10067), where it is to look for a thing of the kinds it names: one to
+/// hold, to have near or to put in the thing. It is made of the entry and of which words are said, so it tells nothing
+/// they do not; none beside words that say another step, that name no kind, or that seek a place on a thing (any thing
+/// of the kind would do for the step, a full one too).
 fn sought(
     key: &str,
     select: &Json,
@@ -4499,7 +4504,8 @@ fn sought(
     (far, nowhere): (bool, bool),
     unfit: Option<(Id, bool)>,
     off: Option<&OffFloor>,
-) -> String {
+) -> (String, Option<Box<replica::intents::NextStep>>) {
+    use replica::intents::{FindIn, NextStep};
     let ids: Vec<&str> = match select.get("kind") {
         None => Vec::new(),
         Some(Json::Arr(l)) => l.iter().filter_map(Json::str).collect(),
@@ -4577,21 +4583,40 @@ fn sought(
         };
         let (it, m, next) = (replica::world_model::show(off.thing), off.metres, off.next);
         if off.carried {
-            return format!(
+            let words = format!(
                 "{key}: {it}, which you carry, is not on this floor or ground; next: {next}"
             );
+            return (words, None);
         }
-        return format!(
+        let words = format!(
             "{key}: {what} {place} on this floor or ground; the nearest, {it}, is {m} m away but not on it; next: {next}"
         );
+        return (words, None);
     }
     // A thing sought near, never a place on one (`a_place`): whether a place is free to the asker is another rule.
     if nowhere && !far && !any && !a_place && select.get("in").and_then(Json::str) == Some("here") {
-        return format!(
+        let words = format!(
             "{key}: no {what}{holds} is out anywhere in this world now, so walking finds none; next: choose another act"
         );
+        return (words, None);
     }
-    match (far, any) {
+    let set = match select.get("in").and_then(Json::str) {
+        _ if far || any || a_place => None,
+        Some("held") => Some(FindIn::Held),
+        Some("here") if !of_this => Some(FindIn::Here),
+        Some("this") => Some(FindIn::This),
+        _ => None,
+    };
+    // A kind without the field the thing must have would be found for nothing.
+    let has = select.get("has").and_then(Json::str);
+    let fits = |k: &&&str| {
+        let of = |f: &str| kinds.get(k)?.get("state")?.get(f);
+        has.is_none_or(|f| of(f).is_some())
+    };
+    let step = set
+        .and_then(|set| NextStep::find(ids.iter().filter(fits).copied(), set))
+        .map(Box::new);
+    let words = match (far, any) {
         (false, true) => format!("{key}: nothing{holds} {place}; next: {next}"),
         (false, false) => format!("{key}: no {what}{holds} {place}; next: {next}"),
         (true, true) => format!(
@@ -4600,7 +4625,8 @@ fn sought(
         (true, false) => format!(
             "{key}: {what}{holds} {place} is told only within reach; next: walk to it, then ask again"
         ),
-    }
+    };
+    (words, step)
 }
 
 /// Whether kind entry `entry` has a form that puts the thing itself in the actor's hand.
@@ -7931,9 +7957,10 @@ impl Acts {
             if let Some((key, select, unfit)) = none_selected {
                 let none = BTreeMap::<Id, BTreeSet<Id>>::new();
                 let own = select.get("in").and_then(Json::str) == Some("held");
-                let named: Result<(), Refusal> =
-                    sim::forms::may(tree, &none, &|_| None, body, *node, entry, form).and_then(
-                        |()| {
+                let named: Result<(), (Refusal, _)> =
+                    sim::forms::may(tree, &none, &|_| None, body, *node, entry, form)
+                        .map_err(|e| (e, None))
+                        .and_then(|()| {
                             if own
                                 || within_reach(tree, entry, body, (body_at, node_at), *node, more)
                             {
@@ -7958,21 +7985,20 @@ impl Acts {
                                     now,
                                 );
                                 let (all, off) = ((false, nowhere), off.as_ref());
-                                Err(refusal(
-                                    NONE_SELECTED,
-                                    sought(&key, select, &self.kinds, all, unfit, off),
-                                ))
+                                let (words, step) =
+                                    sought(&key, select, &self.kinds, all, unfit, off);
+                                Err((refusal(NONE_SELECTED, words), step))
                             } else {
-                                Err(refusal(
-                                    "out-of-reach",
-                                    sought(&key, select, &self.kinds, (true, false), None, None),
-                                ))
+                                let far = (true, false);
+                                let (words, step) =
+                                    sought(&key, select, &self.kinds, far, None, None);
+                                Err((refusal("out-of-reach", words), step))
                             }
-                        },
-                    );
-                if let Err(e) = named
+                        });
+                if let Err((e, step)) = named
                     && first.is_none()
                 {
+                    next = step;
                     // #9480: `walk to it` says where as a fact too, the words as they were: by the thing the asker named,
                     // never what was sought in it. A thing under way, or in somebody's hand, is not walked to.
                     if e.name == "out-of-reach"

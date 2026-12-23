@@ -46,7 +46,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use replica::effects::{Effect, Refusal, Told};
 use replica::encode::{Name, Value as Cbor};
 use replica::ids::Id;
-use replica::intents::{NextStep, StepArg};
+use replica::intents::{FindIn, NextStep, StepArg};
 use replica::pose::Vec3;
 use replica::rules::json::Value;
 use replica::rules::{REASONS, decide_parts};
@@ -1005,20 +1005,20 @@ fn decide(
         .and_then(Value::str)
         .map(|l| far_ends.get(l).copied());
     let verdict = kept_out(&verdict, far, &kept);
-    let (words, step) = words(
-        need,
-        reason,
-        &verdict,
-        &Asked {
-            entry,
-            act: &act,
-            state: &state,
-            kinds: [&by_kind, kinds, &own],
-            holder,
-            hidden: &hidden,
-            filling: filling.as_deref(),
-        },
-    );
+    let asked = Asked {
+        entry,
+        act: &act,
+        state: &state,
+        kinds: [&by_kind, kinds, &own],
+        holder,
+        hidden: &hidden,
+        filling: filling.as_deref(),
+    };
+    let (words, step) = words(need, reason, &verdict, &asked);
+    // #10067: a kind to hold is looked for: which thing of it is the asker's to choose.
+    let find = asked
+        .to_find(reason, &verdict)
+        .and_then(|k| NextStep::find([k], FindIn::Held));
     things.push(body);
     let next = step.and_then(|s| s.sent(&things)).filter(|(this, step)| {
         // One done where the body stands (`hand_reach`), out of its reach, is not taken now either.
@@ -1039,7 +1039,7 @@ fn decide(
         )
         .is_ok()
     });
-    let mut next = next.map(|(_, step)| step);
+    let mut next = next.map(|(_, step)| step).or(find);
     // When the world itself changes the need's field (R2's `changes`, #8184): said after the words, its wait one more
     // way out beside the fix's step. A form the world starts is asked by nobody, so its refusal
     // (`souls:timer-refused`) names no step, and keeps the change as data.
@@ -1832,6 +1832,43 @@ impl Asked<'_> {
             .then(|| "choose another act".to_owned().into())
     }
 
+    /// #10067: the act of this thing that puts a new thing of the kind to be held in its asker's hand, where the entry's
+    /// own words for the refusal name it (a card table's "you hold no cards: draw_a_hand takes five from the pack"):
+    /// no other place is searched for one.
+    fn gives(&self, reason: &str, verdict: &Value) -> Option<&str> {
+        let fix = verdict
+            .get("fix")
+            .filter(|_| reason == "not_holding_kind")?;
+        let (kind, says) = (fix.get("kind")?.str()?, verdict.get("says")?.str()?);
+        let words = self.entry.get("text")?.get(says)?.str()?;
+        let mut named = words.split(|c: char| !c.is_alphanumeric() && c != '_');
+        let forms = self.entry.get("forms")?;
+        let made = |e: &Value| {
+            let of = |k: &str| e.get(k).and_then(Value::str);
+            of("change") == Some("create")
+                && of("kind") == Some(kind)
+                && of("into") == Some("actor_hand")
+        };
+        named.find(|w| {
+            let effects = forms.get(w).and_then(|f| f.get("effects")?.arr());
+            effects.unwrap_or(&[]).iter().any(made)
+        })
+    }
+
+    /// #10067: the kind the asker must hold a thing of, for [`NextStep::Find`]: where [`Self::next`] says to pick one up,
+    /// which is where a hand is free for it and this thing gives none itself. Read from the need and the asker's own
+    /// hands alone.
+    fn to_find<'v>(&self, reason: &str, verdict: &'v Value) -> Option<&'v str> {
+        let fix = verdict
+            .get("fix")
+            .filter(|_| reason == "not_holding_kind")?;
+        let kind = fix.get("kind")?.str()?;
+        let takes = fix.get("step")?.str()? == "take" && fix.get("thing").is_none();
+        let fills = self.fills(kind)?;
+        let free = self.hands().is_none_or(|(free, _)| free >= fills);
+        (takes && free && self.gives(reason, verdict).is_none()).then_some(kind)
+    }
+
     /// What R2's fix for a refusal says to do next, as words: the same form with the arguments that differ, another
     /// form with the arguments it needs given (R2's `takes`, their names), or a hand or walk step by the client's own
     /// command for it (`pick_up`, as the client's `take` step is asked). A thing in another's hand names its holder's
@@ -2419,7 +2456,17 @@ fn words(
         .then(|| times(asked.entry, need, reason, verdict))
         .flatten();
     let mut step = None;
-    if let Some(way) = way.or_else(|| asked.next(verdict.get("fix")))
+    // #10067: one this thing gives itself is asked of it, when it gives it now.
+    let given = || {
+        let step = asked.act_now(asked.gives(reason, verdict)?, this?, Vec::new())?;
+        Some(Way {
+            words: step.form.clone(),
+            step: Some(step),
+        })
+    };
+    if let Some(way) = way
+        .or_else(given)
+        .or_else(|| asked.next(verdict.get("fix")))
         && !own_slot
     {
         out.push_str(&format!("; next: {}", way.words));
@@ -3592,6 +3639,16 @@ mod tests {
         /// The refusal of `form` with `args` now: its reason, its words and the step they name as a fact. None when it is
         /// taken.
         fn ask(&self, form: &str, args: &Value) -> Option<(String, String, Option<ActNow>)> {
+            let (reason, words, step, _) = self.ask_all(form, args)?;
+            Some((reason, words, step))
+        }
+
+        /// [`Self::ask`], and the kind it says to look for (#10067).
+        fn ask_all(
+            &self,
+            form: &str,
+            args: &Value,
+        ) -> Option<(String, String, Option<ActNow>, Option<String>)> {
             let id = |s: &String| Value::Str(s.clone());
             let held = |h: &Option<String>| h.as_ref().map_or(Value::Null, id);
             let obj = |o: Vec<(String, Value)>| Value::Obj(o);
@@ -3656,21 +3713,19 @@ mod tests {
                 .and_then(Value::str)
                 .and_then(|s| self.slots.get(s))
                 .map(|v| v.iter().map(id).collect());
-            let (words, step) = super::words(
-                need,
-                reason,
-                &verdict,
-                &Asked {
-                    entry: self.entry,
-                    act: &act,
-                    state: &state,
-                    kinds: [&kinds, self.kinds, &Value::Obj(Vec::new())],
-                    holder: None,
-                    hidden: &Hidden::new(),
-                    filling: filling.as_deref(),
-                },
-            );
-            Some((reason.to_owned(), words, step))
+            let (own, hidden) = (Value::Obj(Vec::new()), Hidden::new());
+            let asked = Asked {
+                entry: self.entry,
+                act: &act,
+                state: &state,
+                kinds: [&kinds, self.kinds, &own],
+                holder: None,
+                hidden: &hidden,
+                filling: filling.as_deref(),
+            };
+            let (words, step) = super::words(need, reason, &verdict, &asked);
+            let find = asked.to_find(reason, &verdict).map(str::to_owned);
+            Some((reason.to_owned(), words, step, find))
         }
 
         /// Does `form` of the thing, as far as its own fields and the body's links go.
@@ -3719,6 +3774,65 @@ mod tests {
             hands: [None, None],
             things: BTreeMap::new(),
         }
+    }
+
+    /// #10067: over every act content ships that needs a thing of a kind in its asker's hand: with none held, the kind to
+    /// look for is told as a fact exactly where the words say to pick one up, and never beside an act: with both hands
+    /// full they are emptied first, and a player with no cards draws them from the pack, as the table's own words say.
+    #[test]
+    fn i10067_a_kind_to_hold_is_told_where_the_words_say_to_pick_one_up() {
+        let kinds = shipped();
+        let none = Value::Obj(Vec::new());
+        let mut told = Vec::new();
+        for (kind, entry) in kinds.obj().unwrap() {
+            for (form, f) in entry.get("forms").and_then(Value::obj).unwrap_or(&[]) {
+                let needs = f.get("needs").and_then(Value::arr).unwrap_or(&[]);
+                let Some(holds) = needs
+                    .iter()
+                    .find_map(|n| n.get("holds").and_then(Value::str))
+                else {
+                    continue;
+                };
+                let mut w = stage(&kinds, kind);
+                w.ready(form);
+                // (one who plays at the table: it alone draws from the pack)
+                if let Some(player) = w.links.get_mut("player") {
+                    *player = true;
+                }
+                let Some((reason, words, step, find)) = w.ask_all(form, &none) else {
+                    continue;
+                };
+                if reason != "not_holding_kind" {
+                    continue;
+                }
+                let picks = words.ends_with(&format!("; next: pick_up {holds}"));
+                assert_eq!(find.is_some(), picks && step.is_none(), "{kind} {form}: {words}");
+                if let Some(k) = find {
+                    assert_eq!(k, holds, "{kind} {form}");
+                    told.push(format!("{kind} {form}: {words}"));
+                }
+                w.hands = [Some("x1".to_owned()), Some("x2".to_owned())];
+                w.things.insert("x1".to_owned(), "eden:book".to_owned());
+                w.things.insert("x2".to_owned(), "eden:book".to_owned());
+                if holds != "eden:book" {
+                    let (_, words, _, find) = w.ask_all(form, &none).expect("refused");
+                    assert_eq!(find, None, "{kind} {form}, both hands full: {words}");
+                }
+            }
+        }
+        told.iter().for_each(|l| println!("#10067 {l}"));
+        let can = "eden:planter water: you hold no eden:watering_can; next: pick_up eden:watering_can";
+        assert!(told.iter().any(|l| l == can), "{told:#?}");
+        let mut w = stage(&kinds, "eden:card_table");
+        w.ready("play_card");
+        w.fields.insert("cards".to_owned(), Value::Int(52));
+        w.links.insert("player".to_owned(), true);
+        let (reason, words, step, find) = w.ask_all("play_card", &none).expect("refused");
+        println!("#10067 {words}");
+        assert_eq!(reason, "not_holding_kind", "{words}");
+        assert!(words.ends_with("; next: draw_a_hand"), "{words}");
+        assert_eq!(step.map(|s| s.form).as_deref(), Some("draw_a_hand"));
+        assert_eq!(find, None, "asked of the table, not looked for");
     }
 
     /// #9480: over every act content ships that needs a place for a thing free: with the place full, the words never say
