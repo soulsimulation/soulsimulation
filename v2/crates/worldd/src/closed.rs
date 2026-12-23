@@ -218,21 +218,8 @@ fn learn_tree(kept: &mut Kept, tree: &Tree) {
 /// The kept fields of one kind's `entry` ([`Closed::of`]), as `replica::rules` reads a field's audience: the `closed`
 /// section's for a field it names, else the field's own.
 fn kept_fields(kind: &str, entry: &Json) -> BTreeMap<u64, Rule> {
-    let closed = entry.get("closed");
-    let named = |field: &str| {
-        let fields = closed.and_then(|c| c.get("fields")).and_then(Json::arr);
-        fields.is_some_and(|f| f.iter().any(|v| v.str() == Some(field)))
-    };
     let mut out = BTreeMap::new();
-    for (name, def) in entry.get("state").and_then(Json::obj).unwrap_or(&[]) {
-        let Some(Json::Int(n)) = def.get("n") else {
-            continue;
-        };
-        let Ok(n) = u64::try_from(*n) else { continue };
-        let audience = match named(name) {
-            true => closed.and_then(|c| c.get("audience")),
-            false => def.get("audience"),
-        };
+    for (n, audience) in replica::unnamed::field_audiences(entry) {
         if let Some(rule) = kept_to(kind, audience) {
             out.insert(n, rule);
         }
@@ -306,6 +293,13 @@ impl Closed {
         };
         let kept = kept.iter().filter(|(_, rule)| !told(rule));
         kept.map(|(n, _)| *n).collect()
+    }
+
+    /// The kept fields by plain kind, for the public's saved history (`replica::history::shown`): nobody's there.
+    pub fn kept_names(&self) -> replica::history::events::KeptFields {
+        let fields = |f: &BTreeMap<u64, Rule>| f.keys().copied().collect();
+        let kept = self.kept.iter().map(|(k, f)| (k.clone(), fields(f)));
+        std::sync::Arc::new(kept.collect())
     }
 
     /// The closed kinds by plain name, for the public event index (`replica::history::events`, #8801).

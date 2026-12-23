@@ -4128,6 +4128,9 @@ struct SourceContext<'a> {
     text: Arc<sim::text::Store>,
     /// The kinds whose contents the public history's event index says nothing of (#8801).
     closed: replica::history::events::ClosedKinds,
+    /// The fields the public history's bundles say nothing of, by the rule the public stream's generations begin
+    /// with (`view_out::keeps_new`).
+    kept: Option<replica::history::events::KeptFields>,
 }
 
 /// Claims the world in the store `spec` names ([`supervisor::bucket::Bucket`]) and starts its shipper and archiver,
@@ -4146,6 +4149,7 @@ fn off_machine(
         checkpoint,
         text,
         closed: closed_kinds,
+        kept,
     } = source;
     let (first, end) = (log.first, log.end);
     let (world, generation) = placed(name, dir)?;
@@ -4305,12 +4309,13 @@ fn off_machine(
         let claimed = Arc::clone(&claimed);
         let open = move || {
             held(&claimed);
-            let mut a = Archiver::open_based_with_redactions(
+            let mut a = Archiver::open_based_keeping(
                 again.clone(),
                 "",
                 &base,
                 words.redactions(),
                 closed_kinds.clone(),
+                kept.clone(),
             )?;
             archive_bridge(&store, &mut a, &header, first)?;
             if a.source_base() != base.record {
@@ -4355,7 +4360,7 @@ fn off_machine(
             let opened = (|| -> Result<Archiver<Again>, Refusal> {
                 again.put("header", header.stored(), When::Absent)?;
                 let a = Archiver::open(again.clone(), "", &header, zone, kind.clone())?
-                    .keeping(closed_kinds.clone());
+                    .keeping_fields(closed_kinds.clone(), kept.clone());
                 again.restore_public()?;
                 Ok(a)
             })();
@@ -5108,6 +5113,7 @@ fn serve(args: &[String]) -> R<()> {
                     checkpoint: checkpoint.as_deref(),
                     text: Arc::clone(&text),
                     closed: closed_kinds.names(),
+                    kept: worldd::view_out::keeps_new().then(|| closed_kinds.kept_names()),
                 },
             )?)
         }
