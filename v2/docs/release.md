@@ -253,6 +253,13 @@ else is refused before anything is touched; the folder before is kept as `client
 world's `/v1/config` does not then give the new version and hash. A rollback is the earlier pin, switched again.
 The `client-ship.yml` that will run it needs a concurrency group of its own, so two switches never run at once.
 
+## What a run prints
+
+A run's log and summary are public, so a command run on the machine (`release.sh remote`) prints no world, folder, host,
+address or port of it: a world is `[world]`, a path its last name, and lines about worlds that then read the same are
+one line with its count. Each line as it was is in `release-log.txt` beside `placement.json` on the machine (readable
+by its owner only, the last 20,000 lines).
+
 ## A rollback
 
 ```sh
