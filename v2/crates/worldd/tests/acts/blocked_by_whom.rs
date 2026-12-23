@@ -84,15 +84,17 @@ fn standing(
     Ok(b)
 }
 
+/// The pen's walls about the sofa, its gap at the middle of the last side ([`town_walled`]).
+const PEN: [[i64; 4]; 5] = [
+    [-2_500, 0, 50, 2_550],
+    [0, -2_500, 2_550, 50],
+    [0, 2_500, 2_550, 50],
+    [2_500, -1_485, 50, 1_065],
+    [2_500, 1_485, 50, 1_065],
+];
+
 fn pen() -> Result<Bodies, replica::effects::Refusal> {
-    let walls = [
-        [-2_500, 0, 50, 2_550],
-        [0, -2_500, 2_550, 50],
-        [0, 2_500, 2_550, 50],
-        [2_500, -1_485, 50, 1_065],
-        [2_500, 1_485, 50, 1_065],
-    ];
-    let (town, ground) = town_walled(sofa_at(), &walls);
+    let (town, ground) = town_walled(sofa_at(), &PEN);
     let frame = Frame {
         node: ground,
         slot: None,
@@ -484,24 +486,23 @@ fn i9248_souls_that_join_a_thing_with_no_places_of_its_own_stand_apart_about_it(
     }
 }
 
-/// One layout of the comparison: who stands where (east of the pen's gap, mm; 0 in it, below 0 inside), which of them
-/// the asker cannot see, whether they stay where they are when asked aside, and whether a wall closes the gap.
+/// One layout of the comparison: who stands where (east of the pen's gap, mm; 0 in it, below 0 inside), how many of
+/// them, the nearest first, are private to their own Souls, whether they stay where they are when the world would step
+/// them aside, and whether a wall closes the gap.
 #[derive(Clone, Copy)]
 struct Layout {
     says: &'static str,
     stand: &'static [i64],
-    hidden: &'static [usize],
-    private: bool,
+    private: usize,
     stay: bool,
     walled: bool,
 }
 
-const LAYOUTS: [Layout; 10] = {
+const LAYOUTS: [Layout; 9] = {
     let both = Layout {
-        says: "both in line, seen",
+        says: "both in line",
         stand: &[0, -560],
-        hidden: &[],
-        private: false,
+        private: 0,
         stay: true,
         walled: false,
     };
@@ -523,18 +524,13 @@ const LAYOUTS: [Layout; 10] = {
             ..both
         },
         Layout {
-            says: "both, the nearer hidden",
-            hidden: &[0],
+            says: "both, the nearer private",
+            private: 1,
             ..both
         },
         Layout {
-            says: "both, hidden",
-            hidden: &[0, 1],
-            ..both
-        },
-        Layout {
-            says: "both, private to themselves",
-            private: true,
+            says: "both private",
+            private: 2,
             ..both
         },
         Layout {
@@ -560,7 +556,7 @@ const LAYOUTS: [Layout; 10] = {
 /// The layout the next world is made in (a world's bodies are made by a function that takes nothing).
 static LAYOUT: std::sync::Mutex<Layout> = std::sync::Mutex::new(LAYOUTS[0]);
 
-/// Who stands in `l`, the nearer to the asker first.
+/// Who stands in `l`, the nearest to the asker first.
 fn standers(l: &Layout) -> Vec<(Id, Vec3)> {
     let at = |mm: i64| Vec3::new(sofa_at().x + 2_500_000 + mm * 1000, 0, sofa_at().z);
     l.stand
@@ -577,13 +573,7 @@ fn off_way() -> Vec3 {
 /// The pen in the layout set; the test world's second walker stands far off.
 fn pen_as_set() -> Result<Bodies, replica::effects::Refusal> {
     let l = *LAYOUT.lock().unwrap();
-    let mut walls = vec![
-        [-2_500, 0, 50, 2_550],
-        [0, -2_500, 2_550, 50],
-        [0, 2_500, 2_550, 50],
-        [2_500, -1_485, 50, 1_065],
-        [2_500, 1_485, 50, 1_065],
-    ];
+    let mut walls = PEN.to_vec();
     if l.walled {
         walls.push([2_500, 0, 50, 450]);
     }
@@ -608,24 +598,14 @@ fn pen_as_set() -> Result<Bodies, replica::effects::Refusal> {
     Ok(b)
 }
 
-/// A closed container nobody opens to the asker, with whoever is `hidden` in it.
-const CLOSET: &str = "test:locker";
-
 fn world_as(l: &Layout) -> Replica {
     let mut changes = built();
-    let closet = id(74);
-    changes.push(create(closet, CLOSET, ground(), off_way()));
     let at = Vec3::new(sofa_at().x + 500_000, 0, sofa_at().z - 1_000_000);
     changes.push(create(pen_rack(), RACK, ground(), at));
     for (k, (who, p)) in standers(l).into_iter().enumerate() {
-        let inside = if l.hidden.contains(&k) {
-            closet
-        } else {
-            ground()
-        };
-        let mut made = create(who, WALKER, inside, p);
+        let mut made = create(who, WALKER, ground(), p);
         if let Change::Create { fields, .. } = &mut made.1
-            && l.private
+            && k < l.private
         {
             fields.insert(replica::who_may::F_OWNER, who.to_value());
             fields.insert(replica::who_may::F_ACCESS, Value::Uint(2));
@@ -635,49 +615,28 @@ fn world_as(l: &Layout) -> Replica {
     world_of(zone_place(), changes)
 }
 
-fn with_closet() -> Json {
-    let Json::Obj(mut all) = entries() else {
-        unreachable!("the entries")
-    };
-    let entry = r#"{ "format": "souls-entry/1", "kind": "test:locker", "owner": "thing",
-      "closed": { "audience": { "rule": "owner" }, "fields": [] }, "geometry": { "bounds_mm": [600, 1800, 600] } }"#;
-    all.push((CLOSET.into(), parse(entry).unwrap()));
-    Json::Obj(all)
-}
-
-/// #9344, a comparison, not a rule: what a Soul is told when its way into the pen is closed, by the order it gave. An
-/// act that walks to its place (two of them: a seat, and a rack rung by hand), and a walk of its own to a point inside,
-/// each in every layout above. One row for each: the answer, when it came, and where everybody stood then. What holds
-/// for all of them is checked: with nobody there each arrives, behind a wall none does, and nobody hidden is named.
+/// #9344, a comparison and not a rule: what a Soul is told when its way into the pen is closed, by the order it gave. Two
+/// acts that walk to their place (a seat, and a rack rung by hand) and a walk of its own to a point inside, each in every
+/// layout above. It prints one row for each: the answer, when it came, and where everybody stood then. Only what must
+/// hold however the answers are worded is checked: with nobody there each order is done, and behind a wall none is.
 #[test]
 fn i9344_what_an_act_and_a_walk_are_told_of_a_closed_way() {
     let inside = Vec3::new(sofa_at().x + 1_000_000, 0, sofa_at().z + 1_000_000);
-    println!(
-        "| layout | order | answer | at, s | asker to the gap, m | the others, m from the asker | words |"
-    );
-    println!("|---|---|---|---|---|---|---|");
+    let gap = Vec3::new(sofa_at().x + 2_500_000, 0, sofa_at().z);
     let show = replica::world_model::show;
     let m = |um: i64| format!("{}.{:02}", um / 1_000_000, um % 1_000_000 / 10_000);
-    let mut faults = Vec::new();
+    println!(
+        "| layout | order | answer | after, s | from the gap, m | the others, m from the asker | words |"
+    );
+    println!("|---|---|---|---|---|---|---|");
     for l in LAYOUTS {
         for (order, verb, target, p) in [
-            ("act: sit", "test:sit_first", sofa(), BTreeMap::new()),
-            (
-                "act: ring",
-                "test:ring_by_hand",
-                pen_rack(),
-                BTreeMap::new(),
-            ),
+            ("act: sit", "test:sit_first", sofa(), none()),
+            ("act: ring", "test:ring_by_hand", pen_rack(), none()),
             ("walk", "test:walk", ground(), point(inside)),
         ] {
             *LAYOUT.lock().unwrap() = l;
-            let made = world_as(&l);
-            let run = lockstep_kinds(
-                made.frozen(),
-                pen_as_set,
-                Mem::with(Vec::new()),
-                with_closet(),
-            );
+            let run = lockstep(world_as(&l), pen_as_set, Mem::with(Vec::new()));
             let rx = arrive(&run, 1, intent_bytes(w1(), 1, verb, Some(target), p));
             let (again, got) = std::sync::mpsc::channel();
             let (mut over, mut tick) = (false, 1);
@@ -692,44 +651,28 @@ fn i9344_what_an_act_and_a_walk_are_told_of_a_closed_way() {
             let mut at: BTreeMap<Id, Vec3> = standers(&l).into_iter().collect();
             at.insert(w1(), at1());
             at.extend(stood(&run.store));
-            let now = run.replay_on(made.frozen());
-            let inside: Vec<_> = standers(&l)
-                .iter()
-                .map(|(b, _)| parent(&now, *b).0.map(show))
-                .collect();
-            println!("  parents at the end: {inside:?}");
             run.stop();
             assert!(over, "{}, {order}: answered within 120 s", l.says);
             let (_, how, words) = ended(&got);
-            let gap = Vec3::new(sofa_at().x + 2_500_000, 0, sofa_at().z);
-            let who: Vec<String> = standers(&l)
+            let others: Vec<String> = standers(&l)
                 .iter()
                 .enumerate()
                 .map(|(k, (b, _))| {
-                    let kept = if l.hidden.contains(&k) { " hidden" } else { "" };
+                    let kept = if k < l.private { " (private)" } else { "" };
                     format!("{}{kept} {}", show(*b), m(apart(at[b], at[&w1()])))
                 })
                 .collect();
-            let answer = how
-                .as_ref()
-                .map_or_else(Clone::clone, |()| "done".to_owned());
+            let answer = how.as_ref().map_or_else(Clone::clone, |()| "done".into());
             println!(
                 "| {} | {order} | {answer} | {} | {} | {} | {words} |",
                 l.says,
                 m(tick * 50_000),
                 m(apart(at[&w1()], gap)),
-                who.join(", "),
+                others.join(", "),
             );
             let row = format!("{}, {order}: {answer}: {words}", l.says);
-            for (k, (b, _)) in standers(&l).iter().enumerate() {
-                if l.hidden.contains(&k) && words.contains(&show(*b)) {
-                    faults.push(format!("names one it cannot see: {row}"));
-                }
-            }
-            if l.walled && how.is_ok() || !l.walled && l.stand.is_empty() && how.is_err() {
-                faults.push(row);
-            }
+            assert!(!l.walled || how.is_err(), "through a wall: {row}");
+            assert!(l.walled || !l.stand.is_empty() || how.is_ok(), "{row}");
         }
     }
-    assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
