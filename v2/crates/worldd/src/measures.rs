@@ -528,7 +528,8 @@ impl Measures {
         CLEANUP.json(&mut o);
         SHIPPING.json("shipping", &mut o);
         WORLD_BACKUP.json("backup", &mut o);
-        ARCHIVE.json_with("archive", &ARCHIVE_QUEUE.fields(), &mut o);
+        let archive = ARCHIVE_QUEUE.fields() + &ARCHIVE_FAULTS.fields();
+        ARCHIVE.json_with("archive", &archive, &mut o);
         HISTORY_EXPORT.json(&mut o);
         HISTORY_COPIES.json(&mut o);
         CREATOR.json("creator", &mut o);
@@ -1406,6 +1407,31 @@ impl Copies {
 /// the disk for it to read once it has caught up (`worldd serve`'s handover sets them, under its own lock).
 pub struct Backlog(Mutex<(u64, u64, u64)>);
 
+/// What has held the history archiver up since the world's start (#9833; `archive.faults` and `archive.last_fault` in
+/// `health.json`): how many times, a run of refusals counted once, and the last one's fault. They stay once the archive
+/// is `current` again; no field before the first.
+pub struct Faults(Mutex<(u64, String)>);
+
+/// This process's archiver's faults.
+pub static ARCHIVE_FAULTS: Faults = Faults(Mutex::new((0, String::new())));
+
+impl Faults {
+    /// Held up once more, by `fault`.
+    pub fn count(&self, fault: &str) {
+        let mut f = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        *f = (f.0 + 1, fault.to_owned());
+    }
+
+    /// `,"faults":n,"last_fault":"..."`; nothing before the first.
+    pub fn fields(&self) -> String {
+        let f = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match f.0 {
+            0 => String::new(),
+            n => format!(",\"faults\":{n},\"last_fault\":\"{}\"", quoted(&f.1)),
+        }
+    }
+}
+
 /// This process's archiver's backlog.
 pub static ARCHIVE_QUEUE: Backlog = Backlog(Mutex::new((0, 0, 0)));
 
@@ -1503,6 +1529,11 @@ impl Stream {
             "{{\"state\":\"stopped\",\"fault\":\"{}\"}}",
             quoted(fault)
         ));
+    }
+
+    /// What it says now, for a caller that says something else for a while and then this again ([`Stream::set_json`]).
+    pub fn said(&self) -> String {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Whether a running helper waits for the store ([`Stream::behind`]).
