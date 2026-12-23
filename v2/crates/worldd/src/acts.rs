@@ -7449,7 +7449,7 @@ impl Acts {
                         .and_then(|_| skills::form_runner::bind_effects_args(&entry, form, &all))
                         .is_ok(),
                     Err(_) => false,
-                };
+                } || crate::needs::place_not_listed(&entry, form, &all);
                 let permitted = bound
                     && self
                         .forms

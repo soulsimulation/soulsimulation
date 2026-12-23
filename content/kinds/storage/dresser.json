@@ -91,7 +91,12 @@
       "starts": "act",
       "takes": {
         "drawer": {
-          "type": "part"
+          "type": "part",
+          "of": [
+            "top",
+            "middle",
+            "bottom"
+          ]
         }
       },
       "needs": [

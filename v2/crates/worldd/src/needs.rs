@@ -512,6 +512,33 @@ pub fn check(
     decide(world, body, node, entry, form, args, now)
 }
 
+/// Whether a `part` argument form `f` takes lists its choices (`of`), so R2 is asked though the form needs nothing.
+fn lists_places(f: &Value) -> bool {
+    f.get("takes")
+        .and_then(Value::obj)
+        .unwrap_or(&[])
+        .iter()
+        .any(|(_, t)| t.get("type").and_then(Value::str) == Some("part") && t.get("of").is_some())
+}
+
+/// Whether `args` gives a `part` argument of form `form` a name its own list (`of`) does not have: refused by R2 with
+/// what the list has ([`check`]), before the name is looked for among the thing's places.
+pub(crate) fn place_not_listed(entry: &Value, form: &str, args: &Args) -> bool {
+    args.iter().any(|(key, a)| {
+        let take = entry
+            .get("forms")
+            .and_then(|f| f.get(form))
+            .and_then(|f| f.get("takes"))
+            .and_then(|t| t.get(key))
+            .filter(|t| t.get("type").and_then(Value::str) == Some("part"));
+        let of = take.and_then(|t| t.get("of")).and_then(Value::arr);
+        match (of, a) {
+            (Some(of), Arg::Name(n)) => !of.iter().any(|x| x.str() == Some(n.as_str())),
+            _ => false,
+        }
+    })
+}
+
 /// The world an act's needs are decided on: its tree, its bodies, the kinds' entries, what this tick wrote, and whether
 /// the things' fields and links are read after that too.
 type On<'a> = (&'a Tree, Option<&'a Bodies>, &'a Value, &'a [Effect], bool);
@@ -532,6 +559,7 @@ fn decide(
     if f.get("needs")
         .and_then(Value::arr)
         .is_none_or(<[Value]>::is_empty)
+        && !lists_places(f)
     {
         return Ok(());
     }
@@ -1485,6 +1513,21 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
         "bad_input" if text("what") == "argument_missing" => {
             format!("it needs its {} argument", text("arg"))
         }
+        // An argument's own list names what fits (a `field`, a `value`, a listed slot or part).
+        "bad_input" if text("what") == "not_a_choice" => {
+            let of: Vec<&str> = asked
+                .act
+                .get("form")
+                .and_then(Value::str)
+                .and_then(|f| asked.entry.get("forms")?.get(f))
+                .and_then(|f| f.get("takes")?.get(&text("arg"))?.get("of")?.arr())
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(Value::str)
+                .collect();
+            way = Some("ask again with one of these".to_owned());
+            format!("its {} is one of {}", text("arg"), of.join(", "))
+        }
         "bad_input" => format!(
             "the form's need cannot be decided here: {}",
             text("what").replace('_', " ")
@@ -2284,6 +2327,7 @@ mod tests {
                 include_str!("../../../../content/kinds/land/sand_garden.json"),
                 include_str!("../../../../content/kinds/music/guitar.json"),
                 include_str!("../../../../content/kinds/puzzles/abacus.json"),
+                include_str!("../../../../content/kinds/containers/field_gate.json"),
                 include_str!("../../../../content/kinds/seating/bench.json"),
                 include_str!("../../../../content/kinds/seating/sofa.json"),
                 include_str!("../../../../content/kinds/storage/provision_rack.json"),
