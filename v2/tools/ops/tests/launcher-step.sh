@@ -116,7 +116,7 @@ release
 ok "another list and a changed file are refused"
 
 # --- a unit systemd refuses: everything goes back
-sed -i 's/^ExecStart=.*/ExecStart=nonsense/' "$rel/launcher/souls-gateway@.service"
+sed -i '/^ExecStart=/d' "$rel/launcher/souls-gateway@.service" # a service without one is refused at its load
 relist
 ! step apply "$sha" "$list" || fail "a unit that systemd refuses was left in place"
 grep -q 'what stood there is back' "$T/out" || fail "the refusal does not say that all is back"

@@ -25,6 +25,9 @@ jobs:
           node --test v2/tools/ops/launcher-since.test.mjs v2/tools/ops/installed-imports.test.mjs v2/tools/ops/place-created-world.test.mjs v2/tools/ops/host-agent/host.test.mjs v2/tools/ops/runbook-check.test.mjs .github/scripts/*.test.mjs > "$RUNNER_TEMP/t.txt" 2>&1 || { grep -A30 '^not ok\|^✖' "$RUNNER_TEMP/t.txt" | head -90; exit 1; }
           grep -E '^(#|ℹ) (pass|fail)' "$RUNNER_TEMP/t.txt"
           systemctl --version | head -1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: old
+        with: { path: "${{ runner.temp }}/old-*", key: trial-9982-old-launchers-1 }
       - name: Launchers of three earlier releases and today's, a target folder each
         run: |
           one() { # <ref> <folder> [cargo options]
@@ -39,9 +42,12 @@ jobs:
             for u in worldd@ souls-gateway@ souls-agents; do cp "$RUNNER_TEMP/src-$ref/v2/tools/ops/units/$u.service" "$d/"; done
             sha256sum "$d/supervisor" | sed "s,$RUNNER_TEMP,,"
           }
-          for t in v0.158 v0.165 v0.197; do one "$t" "$RUNNER_TEMP/old-$t"; done
+          for t in v0.158 v0.165 v0.197; do [ -x "$RUNNER_TEMP/old-$t/supervisor" ] || one "$t" "$RUNNER_TEMP/old-$t"; done
           one HEAD "$RUNNER_TEMP/new" --example sleeper
           cp "$RUNNER_TEMP/target-HEAD/release/examples/sleeper" "$RUNNER_TEMP/sleeper"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.old.outputs.cache-hit != 'true'
+        with: { path: "${{ runner.temp }}/old-*", key: trial-9982-old-launchers-1 }
       - name: Today's full install, as sleep-linux does it
         run: |
           d=$RUNNER_TEMP/b && mkdir -p "$d/bins" "$d/page" "$d/client"
