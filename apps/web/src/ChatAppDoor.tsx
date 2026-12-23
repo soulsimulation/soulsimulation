@@ -18,9 +18,10 @@ export type ChatApp='claude'|'chatgpt'|'other';
 const APPS:[ChatApp,string][]=[['claude','Claude'],['chatgpt','ChatGPT'],['other','Another app']];
 /** #6424: the New Soul dialog's second choice, under the line: the connector to add, three steps in the chat app's own
  *  words, and what this mode cannot do. No download and no command. */
-export function ChatAppDoor({worldUrl,open:startOpen=false,app:startApp='claude'}:{worldUrl:string;open?:boolean;app?:ChatApp}){
+/** `onTaken`: the person took the address, or went to their app with it. */
+export function ChatAppDoor({worldUrl,open:startOpen=false,app:startApp='claude',onTaken}:{worldUrl:string;open?:boolean;app?:ChatApp;onTaken?():void}){
  const [open,setOpen]=useState(startOpen),[app,setApp]=useState<ChatApp>(startApp),[note,setNote]=useState(''),address=chatAppAddress(worldUrl);
- const copy=async()=>setNote(await copyText(address)?'Copied.':manualCopyHint);
+ const copy=async()=>{onTaken?.();setNote(await copyText(address)?'Copied.':manualCopyHint);};
  const copyRow=<div className="bring-agent-row"><button type="button" className={app==='claude'?'bring-agent-later':'primary'} onClick={()=>void copy()}>Copy address</button>{note&&<span role="status">{note}</span>}</div>;
  return <div className="bring-agent-chat" data-chat-app-door="1">
   <button type="button" className="bring-agent-chat-open" aria-expanded={open} aria-controls="bring-agent-chat-steps" onClick={()=>setOpen(v=>!v)}>I use a chat app<span aria-hidden="true">{open?' ▴':' ▸'}</span></button>
@@ -28,14 +29,14 @@ export function ChatAppDoor({worldUrl,open:startOpen=false,app:startApp='claude'
    <div className="bring-agent-chat-apps" role="group" aria-label="Your chat app">{APPS.map(([id,label])=><button key={id} type="button" aria-pressed={app===id} onClick={()=>setApp(id)}>{label}</button>)}</div>
    {app==='claude'&&<>
     <ol className="bring-agent-chat-steps" data-chat-app="claude">
-     <li><a className="bring-agent-chat-add" href={claudeInstallLink(address)} target="_blank" rel="noreferrer">Add Souls to Claude</a>. Claude opens with the address filled in: choose <b>Add</b>, then <b>Connect</b>.</li>
+     <li><a className="bring-agent-chat-add" href={claudeInstallLink(address)} onClick={onTaken} target="_blank" rel="noreferrer">Add Souls to Claude</a>. Claude opens with the address filled in: choose <b>Add</b>, then <b>Connect</b>.</li>
      <li>A soul.game page opens: choose <b>Approve</b>.</li>
      <li>In a new chat, say “use Souls”. When Claude first uses a Souls tool, choose <b>Always allow</b>.</li>
     </ol>
     <p className="bring-agent-fine">Any Claude plan, on claude.ai or the Claude desktop app; Free allows one custom connector. On Team or Enterprise an Owner adds it (<b>Organization settings</b>, <b>Connectors</b>), then you choose <b>Connect</b>. Or add it by hand: <b>Customize</b>, <b>Connectors</b>, <b>Add</b>, <b>Add custom connector</b>, with this address:</p>
    </>}
    {app==='chatgpt'&&<ol className="bring-agent-chat-steps" data-chat-app="chatgpt">
-    <li><a className="bring-agent-chat-add" href={CHATGPT_PLUGINS} target="_blank" rel="noreferrer">Open ChatGPT Plugins</a> in a browser, choose <b>+</b>, then <b>Add custom MCP server</b>. Name it Souls, put this address under <b>Connection</b>, choose <b>OAuth</b>, tick <b>I understand and want to continue</b> and choose <b>Create as a plugin</b>.</li>
+    <li><a className="bring-agent-chat-add" href={CHATGPT_PLUGINS} onClick={onTaken} target="_blank" rel="noreferrer">Open ChatGPT Plugins</a> in a browser, choose <b>+</b>, then <b>Add custom MCP server</b>. Name it Souls, put this address under <b>Connection</b>, choose <b>OAuth</b>, tick <b>I understand and want to continue</b> and choose <b>Create as a plugin</b>.</li>
     <li>Install the plugin. A soul.game page opens: choose <b>Approve</b>.</li>
     <li>In a new chat, type @, pick Souls, and say “use Souls”. Allow its tools when ChatGPT asks.</li>
    </ol>}
