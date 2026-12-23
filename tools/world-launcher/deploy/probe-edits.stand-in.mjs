@@ -16,8 +16,10 @@ if (verb !== 'quit' && (${refuse})) end({ ok: false, code: 'edit.refused-here', 
 if (verb === 'describe') end({ ok: true, nodes: [{ id: 'aa-1', kind: 'souls:world@1', parent: null }, { id: 'aa-2', kind: 'souls:ground@1', parent: 'aa-1' }] });
 if (verb === 'place') {
   const id = 'bb-' + w.next++, name = a[a.indexOf('--title') + 1];
-  if (a[a.indexOf('--inside') + 1] !== 'aa-2') end({ ok: false, code: 'relation-unknown' }, 1);
-  if (!(${lose})) w.things.push({ id, name });
+  const at = a[a.indexOf('--at') + 1];
+  if (a[a.indexOf('--in') + 1] !== 'aa-2') end({ ok: false, code: 'relation-unknown' }, 1);
+  if (w.things.some((t) => t.at === at)) end({ ok: false, code: 'edit.overlaps-thing' }, 1);
+  if (!(${lose})) w.things.push({ id, name, at });
   if (${answerLost}) end({ ok: false, code: 'timeout' }, 1);
   end({ ok: true, names: { 1: id } });
 }

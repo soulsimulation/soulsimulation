@@ -15,8 +15,12 @@ import { join } from 'node:path';
 export const KIND = 'eden:barrel';
 /** An edit's field for the name Souls see a thing by, in an export (the client's `ABOUT.title`). */
 const TITLE = 4;
-/** The most operations one edit carries. */
-const OPS_MOST = 256;
+/** The barrels' spots on the open ground (metres), 1.5 m apart, clear of the middle, where people arrive: a refused spot
+ *  is passed over. Once they have all been asked for, the barrels are read back and taken away (a release may be waited
+ *  for an hour), so an edit is refused for the world's reasons and never for the probe's own. */
+const COLS = 14, ROWS = 14;
+export const spotOf = (k) => { const i = k % (COLS * ROWS); return [6 + 1.5 * (i % COLS), -9.75 + 1.5 * Math.floor(i / COLS)]; };
+export const ROUND = COLS * ROWS;
 /** How long the client's copy may take to hold what the world has answered, before a missing edit is lost. */
 const SETTLE_MS = 20_000;
 
@@ -67,54 +71,61 @@ export async function editLoop({ dir, runId, stopped, at, file, every = 1000, ke
     if (r.answer?.ok !== true) throw Object.assign(new Error(codeOf(r)), { out: r.out.slice(-300) });
     return placedIn(JSON.parse(readFileSync(file, 'utf8')), runId);
   };
+  let round = [];   // placed and not yet read back
+  // what is in the world now, held against what was answered as placed; then this run's own barrels, and nothing else, go
+  const settle = async () => {
+    let there = null, lost = [];
+    for (const until = Date.now() + settleMs; ;) {
+      try { there = await read(); delete c.readError; } catch (e) { c.readError = e.message; }
+      lost = there ? round.filter((p) => !there.some((x) => x.id === p.id)).map((p) => p.name) : [];
+      if ((there && !lost.length) || Date.now() >= until) break;
+      await sleep(1000);
+    }
+    c.lost.push(...lost);
+    if (!there) return;   // not read: the round is kept, and read with the next
+    round = [];
+    const count = new Map(); for (const x of there) count.set(x.name, (count.get(x.name) ?? 0) + 1);
+    c.duplicates.push(...[...count].filter(([n, k]) => k > 1 && !c.duplicates.includes(n)).map(([n]) => n));
+    c.inWorld = (c.inWorld ?? 0) + there.length;
+    if (keep || !there.length) return;
+    c.cleanup ??= { edits: 0, refused: [] };
+    // half an edit's 256 operations: what a kind brings with it counts too
+    for (let i = 0; i < there.length; i += 128) {
+      const r = await god(['batch', JSON.stringify(there.slice(i, i + 128).map((x) => ({ op: 'remove', node: x.id })))]); c.cleanup.edits++;
+      if (r.answer?.ok !== true) c.cleanup.refused.push(codeOf(r));
+    }
+    try { c.cleanup.left = (await read()).length; delete c.cleanup.error; } catch (e) { c.cleanup.error = e.message; }
+  };
+  const landed = (p) => { c.placed.push(p); round.push(p); };
   try {
-    let ground = null, lastStart = 0;
+    let ground = null, lastStart = 0, spot = 0;
     for (let n = 1; !stopped(); n++) {
       const name = `z1-${runId}-${n}`;
-      let landed = false;
-      for (let attempt = 0; attempt < 4 && !landed; attempt++) {
+      let done = false;
+      for (let attempt = 0; attempt < 4 && !done; attempt++) {
         if (attempt) {
           c.retries++; await sleep(1000);
           const there = (await read().catch(() => [])).find((x) => x.name === name);
-          if (there) { landed = true; c.placed.push({ name, id: there.id, from: at(), at: at(), ms: 0, attempt, byRetry: true }); break; }
+          if (there) { done = true; landed({ name, id: there.id, from: at(), at: at(), ms: 0, attempt, byRetry: true }); break; }
         }
+        if (!keep && spot >= ROUND) { await settle(); spot = 0; }
         const wait = lastStart + every - Date.now(); if (wait > 0) await sleep(wait);
         lastStart = Date.now();
         const from = at(); c.calls++;
-        // the open ground, asked once: the free spot is the client's to find, whatever stands in the world
         let r = null;
         if (!ground) { r = await god(['describe']); ground = r.answer?.nodes?.find((x) => /:ground(@|$)/.test(x.kind ?? ''))?.id ?? null; }
-        if (ground) r = await god(['place', KIND, '--inside', ground, '--title', name]);
+        if (ground) r = await god(['place', KIND, '--in', ground, '--at', spotOf(spot++).join(','), '--title', name]);
         c.slowestMs = Math.max(c.slowestMs, r.ms);
         if (r.ms > 5000) (c.slow ??= []).push({ name, from, ms: r.ms, code: r.code, out: r.out.slice(-1500) });
         const id = r.answer?.ok === true ? Object.values(r.answer.names ?? {})[0] : null;
-        if (id) { landed = true; c.placed.push({ name, id, from, at: at(), ms: r.ms, attempt }); break; }
+        if (id) { done = true; landed({ name, id, from, at: at(), ms: r.ms, attempt }); break; }
         const clean = !!r.answer;   // the client answers one line of JSON, a refusal too: anything else is a crash or a page
         if (!clean) c.unclean++;
         c.failures.push({ name, from, at: at(), ms: r.ms, code: codeOf(r), clean, out: r.out.slice(-300) });
       }
-      if (!landed) c.failures.push({ name, at: at(), gaveUp: true });
+      if (!done) c.failures.push({ name, at: at(), gaveUp: true });
     }
-    // what is in the world now
-    let there = null;
-    for (const until = Date.now() + settleMs; ;) {
-      try { there = await read(); delete c.readError; } catch (e) { c.readError = e.message; }
-      c.lost = there ? c.placed.filter((p) => !there.some((x) => x.id === p.id)).map((p) => p.name) : [];
-      if ((there && !c.lost.length) || Date.now() >= until) break;
-      await sleep(1000);
-    }
-    const count = new Map(); for (const x of there ?? []) count.set(x.name, (count.get(x.name) ?? 0) + 1);
-    c.duplicates = [...count].filter(([, k]) => k > 1).map(([n]) => n);
-    c.inWorld = there?.length ?? null;
-    // remove what this run placed (its own titles, nothing else), then read again and count what remains
-    if (!keep && there?.length) {
-      c.cleanup = { edits: 0, refused: [] };
-      for (let i = 0; i < there.length; i += OPS_MOST) {
-        const r = await god(['batch', JSON.stringify(there.slice(i, i + OPS_MOST).map((x) => ({ op: 'remove', node: x.id })))]); c.cleanup.edits++;
-        if (r.answer?.ok !== true) c.cleanup.refused.push(codeOf(r));
-      }
-      try { c.cleanup.left = (await read()).length; } catch (e) { c.cleanup.error = e.message; }
-    }
+    await settle();
   } finally { await god(['quit'], 30_000); }   // the client's background process is this loop's own
   return c;
 }
