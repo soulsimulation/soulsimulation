@@ -206,7 +206,6 @@ fn tree_rules() -> TreeRules {
         fields: Default::default(),
     };
     TreeRules {
-        sizes: Default::default(),
         kinds: BTreeMap::from([
             (
                 fullname(PLACE),
@@ -221,6 +220,7 @@ fn tree_rules() -> TreeRules {
         audiences: BTreeMap::new(),
         plain: Default::default(),
         lends: Default::default(),
+        sizes: Default::default(),
     }
 }
 
