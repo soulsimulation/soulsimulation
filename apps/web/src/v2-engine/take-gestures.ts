@@ -277,28 +277,29 @@ export function reachesCut(gestures: readonly Gesture[] | undefined, moves: read
   return out ?? gestures;
 }
 
-/** #9685: by hand, the place (world metres) and the start (world µs) of the reach each hand is on at `t`, where one hand's begins
- *  before the other's is over: two things taken at once are two reaches, each with its own arm and its own clock. A hand that goes
- *  on to another place keeps its clock; where its reaches overlap, the one by which it is farther out at `t` says it, the later of two
- *  alike: kept to the first, the hand was out again in one frame when that was over. Null while one hand is all that reaches (`touchAt`, `gestureHandAt` and the activity's age
- *  say it), and after a move that cuts them (as `reachNow`). */
+/** #9685: by hand, the place (world metres) and the start (world µs) of the reach each hand is on at `t`, where one begins before
+ *  another is over, of the other hand or the same: two things taken at once are two reaches, each with its own arm and its own
+ *  clock. Where a hand's own overlap, the one by which it is farther out at `t` says it, the later of two alike: kept to the first,
+ *  the hand was out again in one frame when that was over; then a fifth number says when the first of them began, and a sixth the one it goes over to within this tick. A hand that is back
+ *  stays in it as long as the others go on, so that its arm has something to ease out of. Null while no two overlap (`touchAt`, `gestureHandAt` and the activity's age say it), and
+ *  after a move that cuts them (as `reachNow`). */
 export function reachesAt(gestures: readonly Gesture[] | undefined, t: number): Reaches | null {
-  let out: Reaches = {}, over: Partial<Record<'left' | 'right', number>> = {}, starts: Partial<Record<'left' | 'right', number[]>> = {}, both = false;
-  const clear = () => { out = {}; over = {}; starts = {}; both = false; };
+  let out: Reaches = {}, over: Partial<Record<'left' | 'right', number>> = {}, starts: Partial<Record<'left' | 'right', number[]>> = {}, overlap = false;
+  const clear = () => { out = {}; over = {}; starts = {}; overlap = false; };
   for (const g of gestures ?? []) {
     if (g.start > t) break;
     if (g.activity === REACH) {
-      if (!Object.values(over).some((end) => g.start <= end)) clear();
-      const hand = g.hand ?? 'right', at = pointOf(g, t), own = over[hand], other = over[hand === 'left' ? 'right' : 'left'];
-      if (other !== undefined && g.start <= other) both = true;
-      const begun = starts[hand] = [...(own !== undefined && g.start <= own ? starts[hand]! : []), g.start];
-      if (at) out[hand] = [...at, begun.reduce((x, y) => (outAfter(t - y) >= outAfter(t - x) ? y : x))];
+      if (Object.values(over).some((end) => g.start <= end)) overlap = true; else clear();
+      const hand = g.hand ?? 'right', at = pointOf(g, g.start), last = over[hand];
+      const begun = starts[hand] = [...(last !== undefined && g.start <= last ? starts[hand]! : []), g.start];
+      const by = (u: number) => begun.reduce((x, y) => (outAfter(u - y) >= outAfter(u - x) ? y : x)), start = by(t), next = by(t + TICK);
+      if (at) out[hand] = start !== next ? [...at, start, begun[0], next] : start !== begun[0] ? [...at, start, begun[0]] : [...at, start];
       over[hand] = g.end;
     } else if (!g.activity || !LOOPS.has(g.activity)) clear();
   }
-  return both ? out : null;
+  return overlap ? out : null;
 }
-export type Reaches = TakenAt;
+export type Reaches = { [hand in keyof TakenAt]: [...NonNullable<TakenAt[hand]>, begun?: number, next?: number] };
 /** How far out a hand is `age` µs into its reach, 0 to 1 (as the page draws it, before its ease). */
 const outAfter = (age: number) => Math.max(0, Math.min(1, age / REACH_IN, (REACH_IN + REACH_HOLD + REACH_OUT - age) / REACH_OUT));
 
