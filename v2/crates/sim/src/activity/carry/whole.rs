@@ -4,10 +4,11 @@
 //! reading goes over the nodes, reads again the children where one is not as it was, and gives what a reading afresh
 //! gives ([`Fixed::afresh`], held to it in every debug build). Nothing has to say what changed, so nothing can forget to.
 //!
-//! One part looks past its own child: a floor's treads keep clear of what stands about them. A floor that may have some is
-//! read again when anything that may reach it has changed, as it was or as it is ([`may_fill`]).
+//! One part looks past its own child: a floor's treads keep clear of what stands about them. A floor that has some keeps
+//! the box it asked its neighbours about, and is read again when anything that may reach into that box has changed, as
+//! it was or as it is ([`may_fill`]).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -19,7 +20,7 @@ use replica::world_model::plain;
 
 use super::{Fixed, Quad, floor_band};
 use crate::ground::scene::{
-    Among, Doorway, F_SLOTS, F_SOLIDS, FLOOR, GROUND, ROOM, Scene, Solid, TREAD_DEPTH, Terrain,
+    Among, Doorway, F_SLOTS, F_SOLIDS, F_WHILE_JOINED, FLOOR, GROUND, ROOM, Scene, Solid, Terrain,
     carried, looks_about, may_fill, meets, solids_on, xform_to,
 };
 
@@ -86,16 +87,23 @@ struct Lowest {
     /// None until read, and again once what it depends on has changed.
     boxes: Option<Boxes>,
     about: bool,
+    /// The box its neighbours were asked about when it was read: what does not reach into it changes nothing here.
+    /// None where it asked about none.
+    asked: Option<[i64; 4]>,
 }
 
 /// One child of the ground: what was read, how far it may reach, its boxes that stand on the ground, its buildings'
 /// lowest floors, and whether it has any box or floor at all.
+///
+/// `lies` says that it is a sheet lying on the ground that is a floor only while nothing lies over it
+/// ([`crate::ground::scene::braced`]): what comes over it changes it, though nothing in it changed.
 struct Child {
     read: Vec<Read>,
     fill: [i64; 4],
     solids: Vec<Solid>,
     lowest: Vec<Lowest>,
     shaped: bool,
+    lies: bool,
 }
 
 impl Child {
@@ -110,6 +118,7 @@ impl Child {
             fill: may_fill(tree, ground, c),
             lowest: Vec::new(),
             shaped,
+            lies: lies_a_floor(tree, c),
             solids,
         };
         let mut lowest: BTreeMap<Handle, (i64, Handle)> = BTreeMap::new();
@@ -136,6 +145,7 @@ impl Child {
                 floor,
                 boxes: None,
                 about: looks_about(tree, floor, ground),
+                asked: None,
             });
         }
         Ok(out)
@@ -235,22 +245,37 @@ fn again(tree: &Tree, gh: Handle, was: Option<Kept>) -> Result<Kept, String> {
     let everywhere = changed || doorways != kept.doorways;
     changed = everywhere || !about.is_empty();
     if changed {
-        let d = 2 * TREAD_DEPTH;
+        // A sheet that is a floor while nothing lies over it is changed by what has come over it, or gone.
+        let sheets = kept.children.values().filter(|k| k.lies).map(|k| k.fill);
+        let over: Vec<_> = sheets
+            .filter(|f| about.iter().any(|a| meets(*a, *f)))
+            .collect();
+        about.extend(over);
         for k in kept.children.values_mut() {
-            let b = [k.fill[0] - d, k.fill[1] - d, k.fill[2] + d, k.fill[3] + d];
-            if everywhere || about.iter().any(|a| meets(*a, b)) {
-                (k.lowest.iter_mut().filter(|l| l.about)).for_each(|l| l.boxes = None);
+            let (lies, fill) = (k.lies, k.fill);
+            for l in k.lowest.iter_mut().filter(|l| l.about) {
+                let within = if lies { Some(fill) } else { l.asked };
+                if everywhere || within.is_some_and(|b| about.iter().any(|a| meets(*a, b))) {
+                    l.boxes = None;
+                }
             }
         }
         let fills: Vec<(Handle, [i64; 4])> =
             kids.iter().map(|c| (*c, kept.children[c].fill)).collect();
-        let among = |b: [i64; 4]| -> Vec<Handle> {
-            let near = fills.iter().filter(|(_, f)| meets(*f, b));
-            near.map(|(c, _)| *c).collect()
-        };
         for l in kept.children.values_mut().flat_map(|k| &mut k.lowest) {
             if l.boxes.is_none() {
+                let asked = Cell::new(None);
+                let among = |b: [i64; 4]| -> Vec<Handle> {
+                    let all = asked.get().map_or(b, |a: [i64; 4]| {
+                        let [x0, z0, x1, z1] = a;
+                        [x0.min(b[0]), z0.min(b[1]), x1.max(b[2]), z1.max(b[3])]
+                    });
+                    asked.set(Some(all));
+                    let near = fills.iter().filter(|(_, f)| meets(*f, b));
+                    near.map(|(c, _)| *c).collect()
+                };
                 l.boxes = Some(on_lowest(tree, gh, l.floor, Some(&among))?);
+                l.asked = asked.get();
             }
         }
         // As a reading afresh has them: each child's own, in their order, then the lowest floors' by who holds them.
@@ -268,6 +293,15 @@ fn again(tree: &Tree, gh: Handle, was: Option<Kept>) -> Result<Kept, String> {
         kept.doorways = doorways;
     }
     Ok(kept)
+}
+
+/// Whether the ground's child `c` holds a floor that is one only while nothing lies over it.
+fn lies_a_floor(tree: &Tree, c: Handle) -> bool {
+    let mut kids = tree.children(c).unwrap_or(&[]).iter();
+    kids.any(|&k| {
+        let node = tree.node(k).filter(|_| is_floor(tree, k));
+        node.is_some_and(|n| n.fields().contains_key(&F_WHILE_JOINED))
+    })
 }
 
 fn is_floor(tree: &Tree, h: Handle) -> bool {
