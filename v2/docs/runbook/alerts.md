@@ -134,7 +134,9 @@ a choice: one look does not know whether there was one before.
 They come from `backup.json` beside the account store, which the directory writes every 5 s: a state, how many stores
 are behind, and ages, never a store's name or what it holds. The look hands it on only with `WATCH_TOKEN` set, and only
 while `souls-directory` runs; a build that writes no such file is not told of. `claim of the directory` lasts until the
-directory is started again: that the other one has stopped cannot be seen from here.
+directory was started again and has then found each of its own copies in its place, some five minutes later: that the
+other one has stopped cannot be seen from here. `--copies` does not ask whether `souls-directory` runs: on a machine the
+directory has left, its old `backup.json` reads as trouble there.
 
 Not told: a world that is never awake for 15 minutes at a time, and one that goes to sleep behind before it was told
 (`ops support-ship --check` finds both).

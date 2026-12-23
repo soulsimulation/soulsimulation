@@ -539,8 +539,10 @@ test('#9853 a second directory on the bucket, or a bucket setting that is gone, 
   assert.equal(await m.go(), 1);
   assert.match(m.sent[0], /in trouble\n- claim of the directory on a: claim: a copy of the directory's own files in the bucket is not the one it put there: another directory writes to the same bucket, or somebody changed or removed the copy$/);
   assert.equal(await m.go(), 1);
-  on({ state: 'starting' });
-  assert.equal(await m.go(), 1, 'started again, and not one look yet');
+  for (const state of ['starting', 'current']) {
+    on({ state, other_writer: null });
+    assert.equal(await m.go(), 1, `started again, ${state}: its copies put, and none looked at since`);
+  }
   on({ state: 'current' });
   assert.equal(await m.go(), 2);
   assert.match(m.sent[1], /^Souls recovered:\n- claim of the directory on a /);

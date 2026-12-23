@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use directoryd::accounts::start::TEST_ISSUER;
 use directoryd::accounts::store::Store as Accounts;
 use directoryd::backup::{
-    Key, OTHER, Pass, RETRY_MAX_S, SAID_AGAIN_S, Said, Shipper, Since, Standing, Supports, URL_ENV,
+    Key, Pass, RETRY_MAX_S, SAID_AGAIN_S, Said, Shipper, Since, Standing, Supports, URL_ENV,
     unpack, world_stores,
 };
 use directoryd::backup_standing;
@@ -269,7 +269,7 @@ fn a_second_directory_on_the_same_bucket_is_told_by_both() {
     sign_in(&addr, "Ada");
     // Alone, its copies are its own, whatever it writes after them.
     let ships = |b: &serde_json::Value| b["state"] == "current";
-    assert_eq!(stand(&first, ships)["other_writer"], false);
+    stand(&first, |b| b["other_writer"] == false);
     sign_in(&addr, "Bea");
     std::thread::sleep(2 * backup_standing::EVERY);
     assert_eq!(stand(&first, ships)["other_writer"], false);
@@ -612,10 +612,12 @@ fn a_shipper_alone_on_its_bucket_tells_each_copy_that_is_not_its_own() {
             assert_eq!(told.count(), pass.other.len(), "{lines:?}");
             found.extend(pass.other.iter().map(|n| (n.clone(), now)));
         }
-        (found, said.standing(now * S).0)
+        let Standing(behind, other) = said.standing(now * S);
+        assert_eq!(behind, []);
+        (found, other)
     };
     let facts = |at: u64| vec![("facts".to_owned(), at)];
-    let none = (vec![], vec![]);
+    let (none, alone) = ((vec![], None), (vec![], Some(false)));
     // A world's, where a claim says who writes, looks for nothing.
     let mut shipper = world_shipper(&dir.join("world"), "facts", 0);
     assert_eq!(until(&mut shipper, 10), none);
@@ -629,7 +631,8 @@ fn a_shipper_alone_on_its_bucket_tells_each_copy_that_is_not_its_own() {
     shipper.bucket.lands = true;
     another_ships(&shipper.bucket.inner, b"from before");
     let file = dir.join("w1/facts.json");
-    assert_eq!(until(&mut shipper, 1_200), none);
+    assert_eq!(until(&mut shipper, 800), none, "put, and not looked at since");
+    assert_eq!(until(&mut shipper, 1_200), alone);
     assert_eq!(
         shipper.bucket.asked(),
         2,
@@ -637,7 +640,7 @@ fn a_shipper_alone_on_its_bucket_tells_each_copy_that_is_not_its_own() {
     );
     shipper.bucket.left.lock().unwrap().0 = 1;
     std::fs::write(&file, "two").unwrap();
-    assert_eq!(until(&mut shipper, 1_800), none);
+    assert_eq!(until(&mut shipper, 1_800), alone);
     assert_eq!(held(&shipper, "facts").unwrap()[0].1, b"two");
 
     // Another's copy over its own: found at the next look, told once, and left as it lies while nothing changes here.
@@ -646,7 +649,7 @@ fn a_shipper_alone_on_its_bucket_tells_each_copy_that_is_not_its_own() {
     let at = found[0].1;
     assert!((1_801..=1_800 + 270).contains(&at), "{found:?}");
     assert_eq!(found, facts(at));
-    assert_eq!(stands, [(OTHER, 2_400 - at)]);
+    assert_eq!(stands, Some(true));
     let lies = |s: &Shipper<Refuses>| s.bucket.inner.get("store/worlds/w1/facts").unwrap();
     assert_eq!(lies(&shipper).unwrap().bytes, b"theirs");
     // It writes over that when its file changes, as ever; the other's next copy is found again.
@@ -665,7 +668,27 @@ fn a_shipper_alone_on_its_bucket_tells_each_copy_that_is_not_its_own() {
         .unwrap();
     let (found, stands) = until(&mut shipper, 4_200);
     assert_eq!(found.len(), 1);
-    assert_eq!(stands, [(OTHER, 4_200 - at)], "since the first");
+    assert_eq!(stands, Some(true));
+}
+
+#[test]
+fn a_shipper_alone_says_so_only_when_each_store_was_found_in_its_place() {
+    let dir = scratch("lone-known");
+    let mut shipper = world_shipper(&dir, "facts", u64::MAX);
+    shipper.lone = true;
+    let mut said = Said::default();
+    let mut other = |shipper: &mut Shipper<Refuses>, now: u64| {
+        said.lines(&shipper.due(&|| now * S));
+        said.standing(now * S).1
+    };
+    // The others are in their place; what lies under the one that never went through is not known.
+    for now in 1..600 {
+        assert_eq!(other(&mut shipper, now), None, "at {now} s");
+    }
+    shipper.bucket.left.lock().unwrap().0 = 0;
+    let known = (600..1_200).find(|now| other(&mut shipper, *now) == Some(false));
+    let known = known.expect("its copy was put, and then found");
+    assert!((870..=930).contains(&known), "at {known} s");
 }
 
 #[test]
@@ -733,7 +756,7 @@ fn a_copy_that_another_ships_while_ours_is_on_its_way_is_never_replaced() {
                     .into_iter()
                     .filter(|l| l.contains(": facts (")),
             );
-            let Standing(behind) = said.standing(pass.at_us);
+            let Standing(behind, _) = said.standing(pass.at_us);
             assert!(
                 s < 302 || behind.contains(&("claim-taken", s - 300)),
                 "{tag}: {behind:?}"

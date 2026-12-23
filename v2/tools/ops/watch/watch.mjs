@@ -531,7 +531,8 @@ export function directoryCopies(instName, body, state, t) {
   if (!d && Array.isArray(body.services) && !body.services.some((s) => s.unit === 'souls-directory')) return { seen, buckets };
   const bad = directorySaid(d, KEPT_MS, had), set = (check, why, well) => { seen[`${check} of ${at}`] = Array(LOOKS).fill(why ?? (well ? null : undefined)); };
   set('backup', bad.backup, d?.state === 'current' && !(d.last_pass_s * 1000 > SHIPPED_MS));
-  set('claim', bad.claim, !!d && ['current', 'behind'].includes(d.state));
+  // Once started again it does not know of another writer (null) until it has found its own copies in their place.
+  set('claim', bad.claim, d?.other_writer === false && ['current', 'behind'].includes(d.state));
   // One that never had a bucket has chosen so.
   set('backup setting', had ? bad['backup setting'] : null, !!d);
   if (d && d.state !== 'off') buckets[at] = t;

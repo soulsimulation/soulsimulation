@@ -27,8 +27,9 @@
 // for a build that says none of them.
 // The directory's own copies off the machine (#9853), `directory`: what the directory writes of them beside its account
 // store every 5 s (v2/crates/directoryd/src/backup_standing.rs), `{state, stores_behind, behind_s, last_pass_s,
-// other_writer}`, its ages counted on by the file's own. States, a count of stores and ages, and only in an answer that
-// WATCH_TOKEN guards. Null without the token, for a build that writes none, and while `souls-directory` does not run.
+// other_writer}` (its `other_writer` null: not known yet), its ages counted on by the file's own. States, a count of
+// stores and ages, and only in an answer that WATCH_TOKEN guards. Null without the token, for a build that writes none,
+// and while `souls-directory` does not run.
 // A world the supervisor holds (`held`: the launcher refused it for good, #7783, or it was killed for memory three times
 // within 30 minutes, #8105, so it is not restarted) is in trouble too, `held`, with the launcher's reason, until an
 // operator starts it again, whatever the alarm record says of it.
@@ -339,7 +340,7 @@ export function directoryKept(file, t) {
   if (typeof b?.state !== 'string' || !Number.isFinite(f.at_unix_ms)) return null;
   const old = Math.max(0, Math.round((t - f.at_unix_ms) / 1000)), aged = (n) => (Number.isFinite(n) ? n + old : null);
   return { state: b.state, stores_behind: Number.isFinite(b.stores_behind) ? b.stores_behind : null, behind_s: aged(b.behind_s),
-    last_pass_s: aged(b.last_pass_s), other_writer: b.other_writer === true };
+    last_pass_s: aged(b.last_pass_s), other_writer: typeof b.other_writer === 'boolean' ? b.other_writer : null };
 }
 
 /** One look at every world on the machine: `{at_unix_ms, memory, services, disk, tasks, directory, worlds: [{world, name, state,

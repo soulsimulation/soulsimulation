@@ -6,14 +6,14 @@
 //! `{"at_unix_ms":…,"backup":{"state":…,"stores_behind":…,"behind_s":…,"last_pass_s":…,"other_writer":…}}`. `state`:
 //! `off` (no bucket is set, and nothing else is said), `starting` (no look at the stores has ended yet), `current`,
 //! `behind` (with how many stores and for how long, the longest) or `stopped` (the thread that copies has ended).
-//! `last_pass_s`: how long ago its last look at them ended, or the program started. `other_writer`: another one writes to
-//! the same bucket ([`crate::backup::Shipper::lone`]).
+//! `last_pass_s`: how long ago its last look at them ended, or the program started. `other_writer`: whether another one
+//! writes to the same bucket ([`crate::backup::Shipper::lone`]), `null` until its own copies were all found in their place.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use crate::backup::{OTHER, Standing, Told, unix_us};
+use crate::backup::{Standing, Told, unix_us};
 
 /// The file's name, in the account store's folder. Not in the world list's: that folder is a store itself, and a file that
 /// changes would ship it again at each look.
@@ -26,7 +26,7 @@ struct Stands {
     stores_behind: usize,
     /// The longest a store had been behind when the last pass ended, in seconds.
     behind_s: u64,
-    other: bool,
+    other: Option<bool>,
     /// When the last pass ended, or the program started (µs).
     pass_us: u64,
 }
@@ -37,16 +37,13 @@ impl Stands {
             state: if bucket { "starting" } else { "off" },
             stores_behind: 0,
             behind_s: 0,
-            other: false,
+            other: None,
             pass_us: now_us,
         }
     }
 
     fn passed(&mut self, standing: &Standing, now_us: u64) {
-        let behind: Vec<u64> = (standing.0.iter())
-            .filter(|(name, _)| *name != OTHER)
-            .map(|(_, s)| *s)
-            .collect();
+        let Standing(behind, other) = standing;
         *self = Stands {
             state: if behind.is_empty() {
                 "current"
@@ -54,8 +51,8 @@ impl Stands {
                 "behind"
             },
             stores_behind: behind.len(),
-            behind_s: behind.into_iter().max().unwrap_or_default(),
-            other: standing.0.iter().any(|(name, _)| *name == OTHER),
+            behind_s: behind.iter().map(|(_, s)| *s).max().unwrap_or_default(),
+            other: *other,
             pass_us: now_us,
         };
     }
@@ -77,7 +74,7 @@ impl Stands {
         format!(
             "{{\"at_unix_ms\":{at},\"backup\":{{\"state\":\"{state}\",{behind}\"last_pass_s\":{pass},\
              \"other_writer\":{}}}}}\n",
-            self.other
+            (self.other).map_or_else(|| "null".to_owned(), |o| o.to_string())
         )
     }
 }
@@ -149,23 +146,28 @@ mod tests {
         s = Stands::new(true, 0);
         assert_eq!(
             says(&s, 7),
-            "{\"at_unix_ms\":7000,\"backup\":{\"state\":\"starting\",\"last_pass_s\":7,\"other_writer\":false}}\n"
+            "{\"at_unix_ms\":7000,\"backup\":{\"state\":\"starting\",\"last_pass_s\":7,\"other_writer\":null}}\n"
         );
-        s.passed(&Standing::default(), 8 * S);
-        assert_eq!(
-            says(&s, 8),
-            "{\"at_unix_ms\":8000,\"backup\":{\"state\":\"current\",\"last_pass_s\":0,\"other_writer\":false}}\n"
-        );
+        for (known, said) in [(None, "null"), (Some(false), "false")] {
+            s.passed(&Standing(vec![], known), 8 * S);
+            assert_eq!(
+                says(&s, 8),
+                format!(
+                    "{{\"at_unix_ms\":8000,\"backup\":{{\"state\":\"current\",\"last_pass_s\":0,\
+                     \"other_writer\":{said}}}}}\n"
+                )
+            );
+        }
         // Both ages go on while no pass ends.
-        let behind = vec![("store-unreachable", 5), ("io", 70), (OTHER, 900)];
-        s.passed(&Standing(behind), 100 * S);
+        let behind = vec![("store-unreachable", 5), ("io", 70)];
+        s.passed(&Standing(behind, Some(true)), 100 * S);
         assert_eq!(
             says(&s, 130),
             "{\"at_unix_ms\":130000,\"backup\":{\"state\":\"behind\",\"stores_behind\":2,\"behind_s\":100,\
              \"last_pass_s\":30,\"other_writer\":true}}\n"
         );
         // Another writer alone leaves nothing behind.
-        s.passed(&Standing(vec![(OTHER, 901)]), 131 * S);
+        s.passed(&Standing(vec![], Some(true)), 131 * S);
         assert_eq!(
             says(&s, 131),
             "{\"at_unix_ms\":131000,\"backup\":{\"state\":\"current\",\"last_pass_s\":0,\"other_writer\":true}}\n"
