@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, readdir, utimes } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, readdir, utimes, chmod } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -44,7 +44,7 @@ test('one request resumes after publish failure and restores only its validated 
       await mkdir(resolve(marker,'..'),{recursive:true});if(activate)await writeFile(marker,'');return;
     }
     assert.equal(program,'/bin/bash');assert.equal(args[1],'--configuration-only');assert.equal(args[3],f.instance);assert.equal(args[args.indexOf('--creator')+1],`${'2'.repeat(32)}-0`);calls.push('configuration');},
-    asSouls:async mode=>{calls.push(mode);if(mode==='publish'&&failPublish)throw Error('fixture-publication-offline');}};
+    asSouls:async mode=>{calls.push(mode);if(mode==='prepare')await mkdir(join(f.config.worldsRoot,'worlds',f.instance),{recursive:true});if(mode==='publish'&&failPublish)throw Error('fixture-publication-offline');}};
   try {
     await assert.rejects(placeRequest(f.config,f.request,options),/fixture-publication-offline/);
     const statusPath=join(f.config.placement,'status',f.request);
@@ -345,6 +345,7 @@ test('#9935: a damaged or missing authority is taken from its last whole reading
     ['cut, no copy',/placement-authority-damaged/,async f=>{await writeFile(f.authority,'{"for');await rm(`${f.authority}.before`);}],
     ['cut, copy cut',/placement-authority-damaged/,async f=>{await writeFile(f.authority,'{"for');await writeFile(`${f.authority}.before`,'');}],
     ['missing, no copy',/placement-authority-missing/,async f=>{await rm(f.authority);await rm(`${f.authority}.before`);}],
+    ['missing, no copy, only the ready receipt left',/placement-authority-missing/,async f=>{await rm(f.authority);await rm(`${f.authority}.before`);await rm(join(f.config.worldsRoot,'worlds'),{recursive:true});}],
     ['cut, a copy without a world that is placed',/placement-authority-damaged/,async f=>{await writeFile(f.authority,'{"for');const old=JSON.parse(await readFile(`${f.authority}.before`));delete old.worlds.garden;await json(`${f.authority}.before`,old);}],
   ];
   for(const [what,name,damage] of refusals){
@@ -356,6 +357,46 @@ test('#9935: a damaged or missing authority is taken from its last whole reading
       assert.equal(await readFile(f.authority,'utf8').catch(()=>null),left,`${what}: nothing written over it`);
     } finally {await rm(f.dir,{recursive:true,force:true});}
   }
+});
+
+test('#9968: a world that was placed and whose folder is gone is refused by name, with nothing forked or written',async()=>{
+  for(const [what,left] of [['its row',async()=>{}],['the mirror of its receipt',async(f,w,ready)=>{
+    await json(join(f.config.backup,w.request),{format:'souls/placement-backup/1',receipt:ready});
+    for(const file of [f.authority,`${f.authority}.before`]){const map=JSON.parse(await readFile(file));delete map.worlds[w.name];await json(file,map);}}]]){
+    const f=await machine();
+    try {
+      const garden=await f.ask('garden','b'),meadow=await f.ask('meadow','c');await f.place(garden);const ready=await f.place(meadow);
+      await left(f,meadow,ready);await rm(meadow.status);
+      const folder=join(f.config.worldsRoot,'worlds',meadow.instance);await rm(folder,{recursive:true});
+      const map=await readFile(f.authority,'utf8');
+      await assert.rejects(f.place(meadow),/placement-world-missing/,what);
+      await assert.rejects(readdir(folder),{code:'ENOENT'},what);await assert.rejects(readFile(meadow.status),{code:'ENOENT'},what);
+      assert.equal(await readFile(f.authority,'utf8'),map,what);
+      await mkdir(folder);assert.deepEqual(await f.place(meadow),ready,`${what}: its folder is back, so it is placed as it was`);
+    } finally {await rm(f.dir,{recursive:true,force:true});}
+  }
+});
+
+test('#9968: place-world.sh: a copy that fails leaves nothing, none begins without room, and a whole one is synced before it gets its name',async()=>{
+  const f=await fixture();
+  try {
+    const root=join(f.dir,'install'),seeded=join(f.dir,'seeded'),bin=join(f.dir,'bin'),log=join(f.dir,'synced'),worlds=join(root,'var/lib/souls/worlds/worlds');
+    await mkdir(bin);await json(join(seeded,'world.json'),{format:'souls/world/1',name:f.instance});await writeFile(join(seeded,'tokens'),'t\n');
+    const stand=async(name,text)=>{await writeFile(join(bin,name),`#!/bin/bash\n${text}\n`);await chmod(join(bin,name),0o755);};
+    const place=()=>spawnSync('/bin/bash',[join(import.meta.dirname,'place-world.sh'),seeded,'--port','7500','--data-only'],{env:{...process.env,PATH:`${bin}:${process.env.PATH}`,PLACE_ROOT:root},encoding:'utf8'});
+    await stand('tar','[ "$1" = cf ] && exec /usr/bin/tar "$@"; /usr/bin/tar "$@"; exit 2');
+    for(let i=0;i<3;i++){assert.notEqual(place().status,0);assert.deepEqual(await readdir(worlds),[],'a failed copy leaves nothing');}
+    await rm(join(bin,'tar'));
+    await stand('df','echo head; echo "disk 100 90 262144 90% /"');
+    const full=place();assert.equal(full.status,2);assert.match(full.stderr,/no room for the world: \d+ KiB needed, 262144 free/);assert.deepEqual(await readdir(worlds),[]);
+    await rm(join(bin,'df'));
+    await stand('sync',`for f in "$@"; do echo "$f $([ -e '${join(worlds,f.instance)}' ] && echo named)" >> '${log}'; done`);
+    const whole=place();assert.equal(whole.status,0,whole.stderr);assert.deepEqual(await readdir(worlds),[f.instance]);
+    assert.equal(await readFile(join(worlds,f.instance,'tokens'),'utf8'),'t\n');
+    const synced=(await readFile(log,'utf8')).trim().split('\n').map(l=>l.trim());
+    for(const file of ['world.json','tokens'])assert.ok(synced.some(l=>l.includes('/.placing-')&&l.endsWith(`/${file}`)),`${file} before the name: ${synced}`);
+    assert.equal(synced.at(-1),`${worlds} named`,'then the folder the name is in');
+  } finally {await rm(f.dir,{recursive:true,force:true});}
 });
 
 // The first value is the exact nested shape emitted by a retained actual native V1 world pointer.

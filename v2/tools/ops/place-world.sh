@@ -96,9 +96,18 @@ if [ "$CONFIG_ONLY" = 0 ]; then
   mkdir -p "$R$(dirname "$WORLD")" "$R$DATA/run" "$R$LINKS"
   if [ ! -e "$R$WORLD" ]; then
     # An interrupted copy is never served. Existing live world data is never overwritten during resume.
+    # #9968: a copy that fails leaves nothing, and none is begun without room for it and 256 MiB more.
+    need=$(( $(du -sk "$SRC" | cut -f1) + 262144 )) free=$(df -Pk "$R$(dirname "$WORLD")" | awk 'NR==2 { print $4 }')
+    [ "$free" -ge "$need" ] || die "no room for the world: $need KiB needed, $free free"
     STAGING=$(mktemp -d "$R$(dirname "$WORLD")/.placing-$NAME.XXXXXX")
+    trap 'rm -rf "$STAGING"' EXIT
     (cd "$SRC" && tar cf - --exclude ./gateway.sock --exclude ./views .) | (cd "$STAGING" && tar xf -)
+    # On the disk before it gets its name, so a folder of that name is a whole one, however the machine stops.
+    find "$STAGING" \( -type f -o -type d \) -exec sync {} +
+    [ ! -e "$R$WORLD" ] || die "already placed: world exists"
     mv "$STAGING" "$R$WORLD"
+    trap - EXIT
+    sync "$R$(dirname "$WORLD")"
   else
     for f in world.json facts.json boot; do
       if [ -f "$SRC/$f" ]; then cmp -s "$SRC/$f" "$R$WORLD/$f" || die "placed identity or public support differs"; fi

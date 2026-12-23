@@ -170,7 +170,7 @@ const parsed = async path => { try { return { value: JSON.parse(await data(path)
  *  or emptied (no world in it, though the copy or a ready receipt names one), the copy `authority.json.before` of its last
  *  whole reading, unless the copy lacks a world of this machine: one that a ready receipt names, or a folder under worlds/
  *  that no row, no receipt and not `own` (an instance) explains. With no copy, it is begun anew only on a machine with no
- *  other world than `own`. → {registry, from: 'file' | 'before' | 'new'}; everything else is refused by name. */
+ *  ready receipt and no other world than `own`. → {registry, from: 'file' | 'before' | 'new'}; everything else is refused by name. */
 export async function readAuthority(config, own = null) {
   const path = join(config.placement, 'authority.json'), root = resolve(config.worldsRoot), now = await parsed(path);
   if (now.value !== undefined && !whole(config, now.value)) fail('placement-authority-invalid');
@@ -188,7 +188,7 @@ export async function readAuthority(config, own = null) {
     return { registry: copy, from: 'before' };
   }
   if (now.damaged || before.damaged || before.value !== undefined) fail('placement-authority-damaged');
-  if (folders.length) fail('placement-authority-missing');
+  if (folders.length || ready.length) fail('placement-authority-missing');
   return { registry: { format: 'souls/world-authority/1', worldsRoot: root, worlds: {} }, from: 'new' };
 }
 /** The ports the machine's gateways listen on, by their settings files, `own` left out. */
@@ -311,14 +311,18 @@ export async function placeRequest(config, request, { run = command, asSouls: un
     console.error(`placement: the status of request ${name.slice(0,12)} cannot be read; its port is taken from the machine's gateways`);
     reservations.push(...await gatewayPorts(gateways, instance));
   }
+  let mirrored = false;
   if (!receipt) {
     try {
       const restored = JSON.parse(await data(await beneath(config.backup,join(config.backup,request))));
       if (restored.format !== 'souls/placement-backup/1' || ['request','name','template','zone','lineage','creator','instance'].some(k => restored.receipt?.[k] !== phase[k])) fail('placement-backup-mismatch');
       // Restore only this revalidated identity's bounded port. Never adopt another writable authority row.
-      receipt = {port:restored.receipt.port};
+      receipt = {port:restored.receipt.port}; mirrored = true;
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
+  // #9968: its row and the mirror of its receipt are written only once its world has answered. One without the world's folder
+  // is a loss somebody must look at, never a reason to fork the template again under the same identity.
+  if ((existing || mirrored) && !await lstat(join(root,'worlds',instance)).then(at => at.isDirectory(), error => { if (error.code !== 'ENOENT') throw error; return false; })) fail('placement-world-missing');
   const port = receipt?.port ?? existing?.port ?? (() => { for (let p = config.portFirst; p <= config.portLast; p++) if (!reservations.includes(p)) return p; fail('placement-port-unavailable'); })();
   if (!Number.isInteger(port) || port < config.portFirst || port > config.portLast || reservations.includes(port)) fail('placement-port-invalid');
   phase.port = port; await atomic(statusPath,phase);

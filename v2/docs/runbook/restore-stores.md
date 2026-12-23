@@ -235,5 +235,8 @@ route, including preview Eden.
 is cut, gone or emptied, the next placement takes that copy and keeps the damaged file as `authority.json.damaged`. Two
 refusals leave everything as it is, for an operator: `placement-authority-damaged`, when there is no whole copy or it
 lacks a world of this machine (a ready receipt, or a folder under `worlds/`, that it doesn't name), and
-`placement-authority-missing`, when there is neither map nor copy and other worlds are here. Write the map anew from the
+`placement-authority-missing`, when there is neither map nor copy and other worlds, or ready receipts, are here. Write the map anew from the
 receipts in `status/`, the mirror in `directory/placement-backup/` and the imported worlds' own registration.
+
+`placement-world-missing` means that a world was placed (its row, or its mirrored receipt, says so) and its folder under
+`worlds/` is gone. It is never forked anew. Restore its folder from the backup, then ask for the placement again.
