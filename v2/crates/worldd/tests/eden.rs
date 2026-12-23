@@ -10682,3 +10682,30 @@ fn i9074_a_large_soul_wears_a_named_preset_and_walks_upstairs() {
     let (node, _) = end.expect("the body's end");
     assert_eq!(node, up, "on the villa's upper floor");
 }
+
+/// #9546, a trial's look only: each of the six stools and the two chairs moved, sat on in a served Eden.
+#[test]
+#[ignore = "a look"]
+fn look9546_all_six() {
+    let mut failed = Vec::new();
+    for (i, (what, today, at)) in [
+        ("cliff-house-2 stool", "e_68d56fc0", "257.84,110.36"),
+        ("cliff-house-14 stool", "e_40000905", "280.47,92.89"),
+        ("cliff-house-17 stool", "e_13f25d36", "277.55,130.10"),
+        ("cliff-house-18 stool", "e_ade55c64", "279.95,94.74"),
+        ("hillside-home-2 stool", "e_8f59a05d", "176.89,-3.14"),
+        ("hillside-home-4 stool", "e_09aa95ff", "196.53,-2.63"),
+        ("cliff-house-18 chair 1", "e_ac63ec93", "279.95,94.74"),
+        ("hillside-home-4 chair 1", "e_99d2d233", "196.53,-2.63"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let did = act_at(at, today, "eden:sit", &format!("i9546-{i}"));
+        println!("I9546M | {what} ({today}): {did:?}");
+        if did.is_err() {
+            failed.push(what);
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+}
