@@ -4,7 +4,9 @@ import { split } from './split.mjs';
 
 // Two parts of a planted run. The first waited 100 ms for the log, 20 ms more to be cut, 30 ms behind a still world's
 // pointer, and took 80 ms of its own; it closed a generation, whose files took 200 ms. The second waited behind those.
+// The world's start wrote part 238 as it cut it, with no step of the part writer's.
 const world = `
+stream-trace part 238 [9000, 9500] ms, 4 entries, whole: cut began 100 ms after its end, handed to its writer in 300 ms
 stream-trace step pointer, 100 bytes: handed at 10100 ms, begun 0 ms later, done in 55 ms
 stream-trace part 239 [9500, 10000] ms, 4 entries, by rows: cut began 120 ms after its end, handed to its writer in 5 ms
 stream-trace step part, 900 bytes: handed at 10125 ms, begun 30 ms later, done in 80 ms

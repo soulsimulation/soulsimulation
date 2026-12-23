@@ -68,9 +68,12 @@ export function split({ world, disk, samples = '', from = -Infinity, to = Infini
   const log = joined(syncs.filter((c) => c.thread === 'log-writer').map((c) => [c.from, c.to]));
   const files = calls.filter((c) => c.thread === 'stream-files');
   const rows = [];
-  let f = 0, st = 0;
-  for (let i = 0; i < Math.min(parts.length, written.length); i++) {
-    const p = parts[i], { step, named, generation } = written[i], h = Object.fromEntries(HOPS.map((k) => [k, 0]));
+  let f = 0, st = 0, w = 0;
+  for (const p of parts) {
+    // Its step is the one handed over while it was being cut; a part of the world's start has none (written as it was cut).
+    while (w < written.length && written[w].step.handed < p.cut - 1) w++;
+    if (w === written.length || written[w].step.handed > p.handed + 1) continue;
+    const { step, named, generation } = written[w++], h = Object.fromEntries(HOPS.map((k) => [k, 0]));
     const cut = Math.max(p.cut, p.end);
     h.log = overlap(p.end, cut, log); h.world = cut - p.end - h.log;
     h.cut = Math.max(0, step.handed - cut);
