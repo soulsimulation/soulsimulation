@@ -3377,6 +3377,8 @@ fn i9728_every_shipped_leave_goes_through_with_its_thing_gone() {
         stocks: &crate::forms::Stocks::new(),
         timed: &Default::default(),
         within_reach: &|_| None,
+        pushed: &|_, _| None,
+        pushes: &std::collections::BTreeSet::new(),
         body_place: &|_, _| false,
         kinds: &kinds,
         rules: &crate::forms::amounts::NO_RULES,
