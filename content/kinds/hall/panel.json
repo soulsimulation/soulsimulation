@@ -193,7 +193,8 @@
     "debate": "debate",
     "roundtable": "roundtable",
     "howto_speak": "Take a place, take the floor when you want to speak (whoever held it loses it), yield it when you are done, and step down to leave.",
-    "howto_moderate": "Sit as the moderator; open the floor when someone has held it too long; stop moderating to leave."
+    "howto_moderate": "Sit as the moderator; open the floor when someone has held it too long; stop moderating to leave.",
+    "phase_kept": "The field phase is no longer used. It stays declared because a world that has this kind would otherwise keep its whole older entry (entries.state-removed)."
   },
   "card": { "text": "card", "category": "gathering", "synonyms": ["panel", "debate", "roundtable"] },
   "howtos": {

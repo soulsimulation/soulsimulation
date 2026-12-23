@@ -36,3 +36,12 @@ test('#9535 the stage a thing tells is taken back when whoever began it leaves',
   assert.equal(as((e) => { e.forms.step_down.effects = e.forms.step_down.effects.filter((x) => x.change !== 'set'); }), 1, 'a leave that says nothing of it');
   assert.deepEqual(all.flatMap(stuck), []);
 });
+
+test('#9535 the panels keep the field their stage was, told to the creator alone and set by nothing', () => {
+  for (const kind of ['eden:panel_table', 'eden:hall_panel']) {
+    const e = all.find((x) => x.kind === kind);
+    // Taken out, it holds the whole entry back in every world that has the kind (`entries.state-removed`).
+    assert.deepEqual([e.state.phase?.n, e.state.phase?.audience], [28, {rule: 'creator'}], kind);
+    assert.deepEqual(Object.values(e.forms).flatMap((f) => changes(f, 'set')).filter((x) => x.field === 'phase'), [], kind);
+  }
+});
