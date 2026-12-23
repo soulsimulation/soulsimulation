@@ -8,7 +8,8 @@
 //! - **The ladder on a frame's outer face** is offered. The check does not hold it against its own frame's boxes: a
 //!   frame holds no floor to stand on, and a thing's own boxes are read with its floors. It would meet them: the frame
 //!   goes on up beside the deck, and the step across leads through it ([`THROUGH`]).
-//! - **A ladder inside a bay** leads up through the sheet over it, and is refused. No deck is reached by it alone.
+//! - **A ladder inside a bay** leads up through the sheet over it, and is refused where another way leads to the deck.
+//!   A large body, for which the step from sheet to sheet is too narrow, has no other and keeps it (#9126).
 //!
 //! The case that is no rack is the ladder up to a loft beside a wall.
 
@@ -25,6 +26,7 @@ use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json::{Value as Json, parse};
 use sim::ground::scene::{solids_for_entry, solids_under};
+use sim::ground::sizes::too_narrow;
 use sim::links::last_way::kept_ways;
 use sim::links::{Building, Kind, Link, swept};
 use sim::walk::town::Town;
@@ -315,7 +317,18 @@ fn a_rows_outer_ladders_are_offered_and_those_up_through_its_sheets_are_not() {
     let mut site = Site::built(ROW.1);
     assert!(site.decks_reached());
     for size in FITS {
-        let (off, no) = ("link-end-off-ground", "link-no-room");
+        // For a large body the step from sheet to sheet is too narrow, so each inner ladder is its sheet's last way.
+        let steps = site.ways(size);
+        let mut steps = steps.iter().filter(|(_, l, _)| l.kind == Kind::Step);
+        assert!(
+            steps.all(|(_, l, _)| too_narrow(l.width, size.radius_mm()) == (size == Size::Large))
+        );
+        let no = if size == Size::Large {
+            "kept"
+        } else {
+            "link-no-room"
+        };
+        let off = "link-end-off-ground";
         let want = told_as([
             ("frame_1", "back", "open"),
             ("frame_1", "nowhere", off),
@@ -326,7 +339,7 @@ fn a_rows_outer_ladders_are_offered_and_those_up_through_its_sheets_are_not() {
         ]);
         assert_eq!(site.ladders(size), want, "{size:?}");
     }
-    // By their ends the two would be offered: each rises 137 mm and more inside the edge of the sheet over it.
+    // By their ends the two would be offered: each rises 136 mm and more inside the edge of the sheet over it.
     let doors = &site.town.doors;
     let doors = sim::links::Doors::new(doors.header.clone(), doors.rules.clone(), doors.next);
     let tree = site.town.tree.frozen();
