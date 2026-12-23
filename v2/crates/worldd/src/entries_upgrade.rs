@@ -659,7 +659,7 @@ fn exchange(a: &Path, b: &Path) -> R<()> {
 /// ([`exchange`]), so `entries/` is the old set or the new, whole, at every moment. One that fails leaves both as they
 /// were: an earlier [`ENTRIES_BEFORE`] is itself exchanged for the copy, and back. `at` is told each step done (the
 /// tests look at what a kill there would leave).
-fn put_in_place(dir: &Path, at: &mut dyn FnMut(&str)) -> R<()> {
+pub(crate) fn put_in_place(dir: &Path, at: &mut dyn FnMut(&str)) -> R<()> {
     let (live, next, before) = (
         dir.join("entries"),
         dir.join(ENTRIES_NEXT),
