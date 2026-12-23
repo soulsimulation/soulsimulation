@@ -191,6 +191,24 @@ impl Shown {
             }
             public.in_flight.retain(|t, _| !lost.contains(t));
         }
+        // A link is in the copy while both its ends are (#3915): one at a thing the copy begins without is made once
+        // that thing is in it.
+        let half = |l: &LinkState| {
+            let lacks = |n: &Id| !holds_node(&public, n) && holds_node(&world, n);
+            l.ends.iter().any(lacks)
+        };
+        let flying = public.in_flight.values().flat_map(|f| f.links.iter());
+        let lost: BTreeSet<Id> = public
+            .links
+            .iter()
+            .chain(flying)
+            .filter(|(_, l)| half(l))
+            .map(|(id, _)| *id)
+            .collect();
+        public.links.retain(|id, _| !lost.contains(id));
+        for f in public.in_flight.values_mut() {
+            f.links.retain(|id, _| !lost.contains(id));
+        }
         let shown = Shown {
             closed,
             kept,
@@ -1256,6 +1274,18 @@ mod tests {
             self.public.nodes.contains_key(&node)
         }
 
+        /// The copy is begun anew from the world as it stands, as at a start: each link in it has both its ends.
+        fn anew(&mut self) {
+            let closed = Arc::clone(&self.shown.closed);
+            (self.shown, self.public) = Shown::new(self.shown.world().clone(), closed);
+            let (world, public) = (self.shown.world(), &self.public);
+            let flying = public.in_flight.values().flat_map(|f| f.links.values());
+            for l in public.links.values().chain(flying) {
+                let lacks = |n: &Id| holds_node(world, n) && !holds_node(public, n);
+                assert!(!l.ends.iter().any(lacks), "begun with {l:?}");
+            }
+        }
+
         /// With nothing in flight: the copy is the world without what is inside a closed thing and the links to it.
         fn check(&self) {
             let world = self.shown.world();
@@ -1415,11 +1445,22 @@ mod tests {
         assert!(has(&w, tie));
         w.arrive(flies, ground).unwrap();
         w.check();
+        // A copy begun with the coin on its way, which then comes back into the crate, and out again.
+        w.carry(coin, chest);
+        let t = w.leave(coin, ground);
+        w.anew();
+        assert!(!has(&w, to_coin));
+        w.back(t, chest).unwrap();
+        w.check();
+        w.carry(coin, ground);
+        w.check();
+        assert!(has(&w, to_coin));
     }
 
     /// #3915: random moves of things onto a closed crate, into it and out of it, into a bag that does the same, with a
-    /// leave or without, their flights left open, links between them and a box that changes height: the public's copy
-    /// refuses nothing it is told, and with nothing in flight is the world without what is inside. By either rule.
+    /// leave or without, their flights left open, links between them and a box that changes height: the public's copy,
+    /// begun anew now and then, refuses nothing it is told, and with nothing in flight is the world without what is
+    /// inside. By either rule.
     #[test]
     fn i3915_random_moves_on_and_in_a_crate_never_part_the_copy_from_the_world() {
         for seed in 1..=12u64 {
@@ -1480,6 +1521,7 @@ mod tests {
                         let t = w.leave(chest, ground);
                         flights.push((t, ground, ground));
                     }
+                    7 if pick(3) == 0 => w.anew(),
                     _ => {}
                 }
                 // Some of what flies lands or comes back; every fortieth step, all of it, as its place is there.
