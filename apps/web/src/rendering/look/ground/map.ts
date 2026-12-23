@@ -3,13 +3,14 @@
 // that the shader and the stones know where walls, trunks and plants meet the ground, in any world and for any shape.
 import * as THREE from 'three';
 import { aside, drawFull } from './detail.ts';
+import { FAR, GROUND_LAYOUT } from './surface.ts';
 
 export type Region = { x: number; z: number; size: number; base: number };
 /** `tended`: raked and trodden, not blown over. */
 export type MapGround = { mesh: THREE.Mesh; tended: boolean };
 export type MapThing = { object: THREE.Mesh; plant: boolean };
 export type MapScales = { /** Metres: how far a thing's nearness reaches (contact, gathered sand, damp soil). */ contact: number; gather: number; damp: number; /** Gathered sand lies more on the side away from the wind (radians, 0 is towards +x). */ wind: number };
-const SIDE = 1024;
+const SIDE = 1024, LEE = 256;
 /** No ground here. */
 const NONE = -30000;
 
@@ -63,6 +64,19 @@ void main() {
   sum.rgb /= all; if ( uDone > 0.5 ) { vec4 t = texture( uSlab, at ); sum.g = ( 1.0 - exp( -7.0 * sum.g ) ) * ( 1.0 - 0.8 * t.b * ( 1.0 - t.r ) ); } // a thin shell is a wall too; floors and mats stay swept
   result = vec4( sum.rgb, sum.a );
 }`;
+/** Where the wind drops its sand, coarse: behind what stands high (r), and in hollows of the land, 0.5 on a plain (g). One
+ *  way at a time; the second time the land's own height is taken off its blurred one. */
+const DROP = /* glsl */`
+in vec2 at; out vec4 result; uniform sampler2D uFrom, uHeight; uniform vec2 uStep, uShift; uniform float uDone;
+float height( vec2 p ) { float a = texture( uHeight, p ).a; return a < -20000.0 ? 0.0 : a; }
+void main() {
+  float r = 0.0, g = 0.0, all = 0.0;
+  for ( int i = -20; i <= 20; i ++ ) { float d = float( i ), w = exp( -0.5 * d * d / 64.0 ); vec2 p = at + uStep * d; vec4 t = texture( uFrom, p + uShift ); r += t.r * w; g += ( uDone > 0.5 ? texture( uFrom, p ).g : height( p ) ) * w; all += w; }
+  r /= all; g /= all; result = vec4( uDone > 0.5 ? 1.0 - exp( -9.0 * r ) : r, uDone > 0.5 ? clamp( 0.5 + 0.35 * ( g - height( at ) ), 0.0, 1.0 ) : g, 0.0, 1.0 );
+}`;
+/** How the land is laid out there (surface.ts), so that no pixel of the page has to work it out. */
+const LAND = `in vec2 at; out vec4 result; uniform sampler2D uLee; uniform vec3 uRegion; uniform vec2 uWind; uniform float uWhat; ${GROUND_LAYOUT}
+void main() { vec2 gp = ( at - 0.5 ) / uRegion.z + uRegion.xy; groundDx = vec2( ${(1 / SIDE).toFixed(8)} / uRegion.z, 0.0 ); groundDy = groundDx.yx; result = uWhat > 1.5 ? groundBend( gp ) : groundLand( gp, uWind, uWhat > 0.5 ? vec2( 0.0, 0.5 ) : texture( uLee, at ).rg ); }`;
 /** From the drawn slab to the channels the blur works on: what lies or stands here, gathered, plants, tended. */
 const SPLIT = 'in vec2 at; out vec4 result; uniform sampler2D uFrom; void main() { vec4 t = texture( uFrom, at ); result = vec4( max( t.r, t.b ), t.r * ( 1.0 - 0.7 * t.g ), t.g, t.a ); }';
 const FULL = 'out vec2 at; void main() { at = position.xy * 0.5 + 0.5; gl_Position = vec4( position.xy, 0.0, 1.0 ); }';
@@ -75,16 +89,24 @@ export class GroundMap {
   colour: THREE.WebGLRenderTarget;
   /** Covered, gathered, damp, tended; each 0 to 1. */
   field: THREE.WebGLRenderTarget;
-  private readonly spare: THREE.WebGLRenderTarget;
+  /** Sand the wind drops behind large things, and hollows. */
+  lee: THREE.WebGLRenderTarget;
+  /** Loose sand, bedrock, dark sand, rubble. */
+  land: THREE.WebGLRenderTarget;
+  /** The same for the wide land around; and how ripples bend and humps slope. */
+  far: THREE.WebGLRenderTarget; bend: THREE.WebGLRenderTarget;
+  private readonly spare: THREE.WebGLRenderTarget; private readonly spareLee: THREE.WebGLRenderTarget;
   private things: THREE.WebGLRenderTarget | null = null;
   private heights: Uint16Array | null = null;
   private marks: Uint8Array | null = null;
+  private solid: Uint8Array | null = null;
   private reading = 0;
   constructor() {
-    const of = (type: THREE.TextureDataType) => new THREE.WebGLRenderTarget(SIDE, SIDE, { type, depthBuffer: type === THREE.HalfFloatType, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
-    this.colour = of(THREE.HalfFloatType); this.field = of(THREE.UnsignedByteType); this.spare = of(THREE.UnsignedByteType);
+    const of = (type: THREE.TextureDataType, side = SIDE) => new THREE.WebGLRenderTarget(side, side, { type, depthBuffer: type === THREE.HalfFloatType && side === SIDE, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    this.colour = of(THREE.HalfFloatType); this.field = of(THREE.UnsignedByteType); this.spare = of(THREE.UnsignedByteType); this.lee = of(THREE.HalfFloatType, LEE); this.spareLee = of(THREE.HalfFloatType, LEE); this.land = of(THREE.UnsignedByteType); this.far = of(THREE.UnsignedByteType); this.bend = of(THREE.HalfFloatType, SIDE / 2);
+    for (const { texture } of [this.land, this.far]) { texture.generateMipmaps = true; texture.minFilter = THREE.LinearMipmapLinearFilter; }
   }
-  draw(renderer: THREE.WebGLRenderer, region: Region, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales) {
+  draw(renderer: THREE.WebGLRenderer, region: Region, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, detail: THREE.Texture) {
     const { x, z, size, base } = region, half = size / 2, texel = size / SIDE;
     // looking straight down, with +x to the right and +z up in the picture, so that a place's texel is its share of the square
     const camera = new THREE.OrthographicCamera(-half, half, half, -half, 0, 2000); camera.position.set(x, base + 1000, z); camera.up.set(0, 0, -1); camera.lookAt(x, base, z);
@@ -122,20 +144,26 @@ export class GroundMap {
     const full = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>) => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: FULL, fragmentShader, uniforms, depthTest: false, depthWrite: false, toneMapped: false });
     const split = full(SPLIT, { uFrom: { value: this.things.texture } }), width = new THREE.Vector3(scales.contact, scales.gather, scales.damp).divideScalar(texel), blur = full(BLUR, { uFrom: { value: null }, uStep: { value: new THREE.Vector2() }, uWidth: { value: width }, uShift: { value: new THREE.Vector2() }, uDone: { value: 0 }, uSlab: { value: this.things.texture } });
     drawFull(renderer, split, (draw) => draw(this.field));
+    const solid = this.look(renderer, this.field); // what stands here, before it is blurred
     drawFull(renderer, blur, (draw) => {
       const u = blur.uniforms;
       u.uFrom.value = this.field.texture; u.uStep.value.set(1 / SIDE, 0); draw(this.spare);
       u.uFrom.value = this.spare.texture; u.uDone.value = 1; u.uStep.value.set(0, 1 / SIDE); u.uShift.value.set(-Math.cos(scales.wind), -Math.sin(scales.wind)).multiplyScalar(scales.gather * 0.45 / size); draw(this.field);
     });
-    for (const m of new Set([...made, split, blur, bare, plants])) m.dispose();
-    this.region = region; this.heights = this.marks = null;
-    this.read(renderer);
+    const drop = full(DROP, { uFrom: { value: this.field.texture }, uHeight: { value: this.colour.texture }, uStep: { value: new THREE.Vector2(1 / LEE, 0) }, uShift: { value: new THREE.Vector2(-Math.cos(scales.wind), -Math.sin(scales.wind)).multiplyScalar(11 / size) }, uDone: { value: 0 } });
+    drawFull(renderer, drop, (draw) => { draw(this.spareLee); const u = drop.uniforms; u.uFrom.value = this.spareLee.texture; u.uStep.value.set(0, 1 / LEE); u.uShift.value.set(0, 0); u.uDone.value = 1; draw(this.lee); });
+    const land = full(LAND, { uGroundDetail: { value: detail }, uLee: { value: this.lee.texture }, uWhat: { value: 0 }, uRegion: { value: new THREE.Vector3(x, z, 1 / size) }, uWind: { value: new THREE.Vector2(Math.cos(scales.wind), Math.sin(scales.wind)) } });
+    drawFull(renderer, land, (draw) => { const u = land.uniforms; draw(this.land); u.uWhat.value = 2; draw(this.bend); u.uWhat.value = 1; u.uRegion.value.z = 1 / FAR; draw(this.far); });
+    for (const m of new Set([...made, split, blur, drop, land, bare, plants])) m.dispose();
+    this.region = region; this.heights = this.marks = this.solid = null;
+    this.read(renderer, solid);
   }
-  /** The two pictures back into memory, without waiting for the card. */
-  private read(renderer: THREE.WebGLRenderer) {
-    const mine = ++this.reading, heights = new Uint16Array(SIDE * SIDE * 4), marks = new Uint8Array(SIDE * SIDE * 4);
-    void Promise.all([renderer.readRenderTargetPixelsAsync(this.colour, 0, 0, SIDE, SIDE, heights), renderer.readRenderTargetPixelsAsync(this.field, 0, 0, SIDE, SIDE, marks)])
-      .then(() => { if (mine !== this.reading) return; this.heights = heights; this.marks = marks; this.version++; })
+  private look(renderer: THREE.WebGLRenderer, from: THREE.WebGLRenderTarget) { return renderer.readRenderTargetPixelsAsync(from, 0, 0, SIDE, SIDE, new Uint8Array(SIDE * SIDE * 4)) as Promise<Uint8Array>; }
+  /** The pictures back into memory, without waiting for the card. */
+  private read(renderer: THREE.WebGLRenderer, first: Promise<Uint8Array>) {
+    const mine = ++this.reading, heights = new Uint16Array(SIDE * SIDE * 4);
+    void Promise.all([renderer.readRenderTargetPixelsAsync(this.colour, 0, 0, SIDE, SIDE, heights), this.look(renderer, this.field), first])
+      .then(([, marks, solid]) => { if (mine !== this.reading) return; this.heights = heights; this.marks = marks; this.solid = solid; this.version++; })
       .catch((e: unknown) => { if (mine === this.reading) console.warn('look: ground map not read:', e); });
   }
   get ready() { return !!this.heights; }
@@ -155,11 +183,13 @@ export class GroundMap {
     const i = Math.floor(((x - r.x) / r.size + 0.5) * SIDE), j = Math.floor(((z - r.z) / r.size + 0.5) * SIDE);
     return i < 0 || j < 0 || i >= SIDE || j >= SIDE ? 0 : m[(j * SIDE + i) * 4 + channel] / 255;
   }
+  /** Does something stand in this square of the map? */
+  stands(i: number, j: number): boolean { return !!this.solid && i >= 0 && j >= 0 && i < SIDE && j < SIDE && this.solid[(j * SIDE + i) * 4 + 1] > 80; }
   /** The ground's own colour there, linear, into `out`. */
   tint(x: number, z: number, out: THREE.Color): THREE.Color {
     const r = this.region, h = this.heights; if (!r || !h) return out;
     const i = Math.max(0, Math.min(SIDE - 1, Math.floor(((x - r.x) / r.size + 0.5) * SIDE))), j = Math.max(0, Math.min(SIDE - 1, Math.floor(((z - r.z) / r.size + 0.5) * SIDE))), k = (j * SIDE + i) * 4, f = THREE.DataUtils.fromHalfFloat;
     return out.setRGB(f(h[k]), f(h[k + 1]), f(h[k + 2]));
   }
-  dispose() { this.reading++; this.colour.dispose(); this.field.dispose(); this.spare.dispose(); this.things?.dispose(); this.things = null; this.heights = this.marks = null; this.region = null; }
+  dispose() { this.reading++; this.colour.dispose(); this.field.dispose(); this.spare.dispose(); this.lee.dispose(); this.spareLee.dispose(); this.land.dispose(); this.far.dispose(); this.bend.dispose(); this.things?.dispose(); this.things = null; this.heights = this.marks = this.solid = null; this.region = null; }
 }

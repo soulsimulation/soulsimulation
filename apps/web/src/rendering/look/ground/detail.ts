@@ -44,9 +44,9 @@ vec2 plates( vec2 uv, int n, int s ) {
 /** Where a crest line ends and its neighbours close the gap: pairs of turning points, so that the tile still closes. */
 float forks( vec2 uv ) {
   float v = 0.0;
-  for ( int k = 0; k < 18; k ++ ) {
+  for ( int k = 0; k < 12; k ++ ) {
     vec2 c = vec2( hash( ivec2( k, 1 ), 71 ), hash( ivec2( k, 2 ), 71 ) );
-    for ( int y = -1; y <= 1; y ++ ) for ( int x = -1; x <= 1; x ++ ) { vec2 d = uv - c - vec2( x, y ); float far = smoothstep( 0.5, 0.12, length( d ) ); vec2 o = vec2( 0.0, 0.10 + 0.08 * hash( ivec2( k, 3 ), 71 ) ); v += far * ( atan( d.x, d.y + o.y ) - atan( d.x, d.y - o.y ) ); }
+    for ( int y = -1; y <= 1; y ++ ) for ( int x = -1; x <= 1; x ++ ) { vec2 d = uv - c - vec2( x, y ); float far = smoothstep( 0.5, 0.12, length( d ) ); vec2 o = vec2( 0.0, 0.05 + 0.11 * hash( ivec2( k, 3 ), 71 ) ); v += far * ( atan( d.x, d.y + o.y ) - atan( d.x, d.y - o.y ) ); }
   }
   return v;
 }
@@ -60,25 +60,28 @@ vec2 relief( vec2 uv ) {
   if ( uLayer == ${LAYER.lumps} ) { // trodden and settled sand: soft lumps, hollows and grit of half a centimetre to two
     vec2 bent = uv + 0.03 * vec2( fbm( uv, 6, 3, 3 ), fbm( uv, 6, 9, 3 ) ), grit = bodies( uv + 0.0035 * vec2( noise( uv, 160, 65 ), noise( uv, 160, 66 ) ), 74, 61, 0.08, 0.40, 0.20 );
     float soft = fbm( bent, 7, 21, 5 ), knob = 1.0 - abs( 2.0 * fbm( bent, 13, 27, 4 ) - 1.0 );
-    return vec2( soft * 0.075 + knob * knob * 0.02 + grit.x * ( 0.40 + 0.45 * grit.y ) * ${(TILE.lumps).toFixed(3)} / 74.0, grit.x > 0.0 ? 0.5 + 0.5 * grit.y : 0.25 );
+    return vec2( soft * 0.075 + knob * knob * 0.02 + grit.x * ( 0.22 + 0.40 * grit.y ) * ${(TILE.lumps).toFixed(3)} / 74.0, grit.x > 0.0 ? 0.5 + 0.5 * grit.y : 0.25 );
   }
-  if ( uLayer == ${LAYER.crust} ) { // a thin crust, broken: low plates that lie apart, their corners crumbled, and clods between
-    vec2 bent = uv + 0.05 * vec2( fbm( uv, 11, 3, 5 ) - 0.5, fbm( uv, 11, 13, 5 ) - 0.5 ); vec2 big = plates( bent, 9, 81 ), clod = bodies( bent, 40, 61, 0.12, 0.6, 0.45 );
-    float there = step( 0.52, big.y ), in_ = big.x - 0.05 - 0.16 * noise( uv, 26, 95 ), plate = there * smoothstep( 0.0, 0.055, in_ ), top = fbm( uv, 22, 99, 5 );
-    float high = plate * ( 0.007 + 0.010 * fract( big.y * 13.0 ) + 0.004 * top ), lump = clod.x * ${(TILE.crust).toFixed(3)} / 40.0 * ( 0.55 + 0.7 * noise( uv, 90, 97 ) );
-    return vec2( max( high, lump ) + 0.006 * fbm( uv, 18, 31, 4 ), clamp( max( plate, 0.6 * smoothstep( 0.05, 0.25, clod.x ) ), 0.0, 1.0 ) );
+  if ( uLayer == ${LAYER.crust} ) { // a thin crust, broken: ragged flakes with one side raised and the other level with the sand, and clods between
+    vec2 bent = uv + 0.035 * vec2( fbm( uv, 17, 3, 4 ) - 0.5, fbm( uv, 17, 13, 4 ) - 0.5 ), clod = bodies( bent, 40, 61, 0.10, 0.55, 0.40 );
+    float flake = fbm( bent, 9, 81, 5 ), worn = 0.012 + 0.16 * pow( noise( uv, 14, 95 ), 2.0 ), lie = smoothstep( 0.54, 0.54 + worn, flake ), high = lie * ( 0.004 + 0.012 * noise( uv, 7, 91 ) + 0.004 * fbm( uv, 22, 99, 5 ) );
+    float lump = clod.x * ${(TILE.crust).toFixed(3)} / 40.0 * ( 0.35 + 0.7 * noise( uv, 90, 97 ) );
+    return vec2( max( high, lump ) + 0.007 * fbm( uv, 18, 31, 5 ), clamp( max( lie, 0.5 * smoothstep( 0.05, 0.25, clod.x ) ), 0.0, 1.0 ) );
   }
   if ( uLayer == ${LAYER.bedrock} ) { // flat slabs of layered stone, split along straight joints, worn and pitted
     vec2 bent = uv + 0.16 * vec2( fbm( uv, 4, 3, 6 ) - 0.5, fbm( uv, 4, 13, 6 ) - 0.5 ) + 0.02 * vec2( fbm( uv, 27, 23, 4 ) - 0.5, fbm( uv, 27, 33, 4 ) - 0.5 ); vec2 slab = plates( bent, 4, 181 ), part = plates( bent, 11, 191 );
-    float worn = 0.05 + 0.30 * noise( uv, 9, 205 ), joint = smoothstep( 0.0, worn, slab.x ), split = mix( 1.0, smoothstep( 0.0, 0.05, part.x ), step( 0.55, fract( part.y * 5.0 ) ) * smoothstep( 0.45, 0.6, noise( uv, 13, 207 ) ) ), pits = smoothstep( 0.62, 0.80, noise( uv, 120, 195 ) ) * noise( uv, 21, 196 );
-    float tilt = 0.5 + 0.5 * dot( fract( bent * 4.0 ) - 0.5, vec2( cos( slab.y * 6.28 ), sin( slab.y * 6.28 ) ) ), step_ = tilt * 4.0 + 2.6 * fbm( uv, 6, 197, 6 ), bed = ( floor( step_ ) + smoothstep( 0.0, 0.16, fract( step_ ) ) ) / 7.0;
-    return vec2( joint * ( 0.026 + 0.030 * slab.y + 0.042 * bed ) * mix( 0.80, 1.0, split ) - 0.006 * pits + 0.010 * fbm( uv, 33, 199, 5 ), clamp( 0.35 * bed + 0.45 * fract( part.y * 7.0 ) + 0.2 * noise( uv, 60, 201 ), 0.0, 1.0 ) );
+    float worn = 0.05 + 0.16 * noise( uv, 9, 205 ), joint = smoothstep( 0.0, worn, slab.x ), split = mix( 1.0, smoothstep( 0.0, 0.05, part.x ), step( 0.55, fract( part.y * 5.0 ) ) * smoothstep( 0.45, 0.6, noise( uv, 13, 207 ) ) ), pits = smoothstep( 0.62, 0.80, noise( uv, 120, 195 ) ) * noise( uv, 21, 196 );
+    // no two slabs are as high as each other: the sand that lies between them covers the lower ones, and nothing is a net
+    float away = smoothstep( 0.0, 0.03 + 0.07 * noise( uv, 9, 206 ), slab.x - 0.03 ), high = 0.10 + 0.90 * fract( slab.y * 7.31 ), step_ = 2.2 * fbm( uv, 6, 197, 6 ) * 3.0, bed = ( floor( step_ ) + smoothstep( 0.0, 0.16, fract( step_ ) ) ) / 6.0;
+    float body = away * ( 0.62 * high + 0.30 * bed * joint ) * mix( 0.86, 1.0, split );
+    return vec2( 0.088 * body - 0.004 * pits + 0.010 * fbm( uv, 33, 199, 5 ), clamp( 0.35 * bed + 0.45 * fract( part.y * 7.0 ) + 0.2 * noise( uv, 60, 201 ), 0.0, 1.0 ) );
   }
-  // wind ripples, 13 cm from crest to crest, steep on the lee side, bending, joining and ending
-  float bend = 5.5 * ( fbm( uv, 3, 41, 4 ) - 0.5 ) * 2.0, phase = uv.x * 38.0 * 6.2832 + bend * 1.6 + forks( uv );
+  // wind ripples, about 13 cm from crest to crest, steep on the lee side. No crest is as high as the next: each swells, sinks
+  // into the sand and comes up again further on, bends on its own, and joins its neighbour or ends
+  float bend = 9.0 * ( fbm( uv, 3, 41, 3 ) - 0.5 ) + 2.2 * ( fbm( uv, 13, 44, 3 ) - 0.5 ), phase = uv.x * 38.0 * 6.2832 + bend + forks( uv );
   float t = fract( phase / 6.2832 ), crest = t < 0.68 ? smoothstep( 0.0, 0.68, t ) : 1.0 - smoothstep( 0.68, 1.0, t );
-  float strength = 0.55 + 0.45 * smoothstep( 0.3, 0.6, fbm( uv, 6, 47, 3 ) );
-  return vec2( 0.0125 * strength * crest, fbm( uv, 5, 143, 5 ) );
+  float along = smoothstep( 0.30, 0.66, noise( uv, 17, 47 ) * 0.55 + noise( uv, 31, 48 ) * 0.45 ), strength = 0.10 + 0.90 * along * ( 0.45 + 0.55 * smoothstep( 0.3, 0.6, fbm( uv, 6, 49, 3 ) ) );
+  return vec2( 0.0125 * strength * crest + 0.0022 * fbm( uv, 40, 145, 3 ), fbm( uv, 5, 143, 5 ) );
 }
 void main() {
   if ( uLayer == ${LAYER.soft} ) { result = vec4( fbm( at, 20, 301, 3 ), fbm( at, 20, 311, 3 ), fbm( at, 20, 321, 3 ), fbm( at, 20, 331, 3 ) ); return; }

@@ -10,6 +10,7 @@ import { GroundDetail } from '../ground/detail.ts';
 import { GroundMap, regionFor, type MapThing } from '../ground/map.ts';
 import { driftGeometry, driftMesh, GroundStones } from '../ground/stones.ts';
 import { rises, skylineMaterial, skylineUniforms } from '../ground/skyline.ts';
+import { Strewn } from '../ground/strewn.ts';
 import { GROUND_LIT, GROUND_MAIN, GROUND_OWN, GROUND_PARS, groundUniforms } from '../ground/surface.ts';
 import { lookMatches } from './subjects.ts';
 
@@ -20,13 +21,16 @@ export const ground = {
   plants: [] as string[],
   /** Which of them people rake and tread: no ripples or bedrock there, few stones, and more of the ground's own colour. */
   tended: [] as string[],
+  /** Rocks the world has strewn about, to be drawn as real stone where they lie; and drawings of ripples and the like on the
+   *  ground, which makes its own. */
+  rocks: [] as string[], instead: [] as string[],
   /** Relief of the wind's ripples, of the broken crust, of trodden lumps and of single grains; 1: as in nature. */
   ripples: 0, crust: 0, lumps: 0, grains: 0,
   /** Grains that flash against the sun. */
   sparkle: 0,
   /** Flat slabs of rock that the sand leaves bare here and there. */
   bedrock: 0,
-  /** Stones up to 15 cm; 1: a stony plain. */
+  /** Stones up to 30 cm, none higher than a foot steps over; 1: a stony plain. */
   stones: 0,
   /** Their colours, the commonest first; none: like the ground, darker. */
   stoneColors: [] as string[],
@@ -35,12 +39,17 @@ export const ground = {
   /** What the ground is made of: fine bright dust, dark sand, rock; how much sand lies over the dust, and how much the
    *  mesh's own colour still tints both, on open land and on tended ground. */
   dustColor: '#ffffff', sandColor: '#ffffff', rockColor: '#ffffff', sand: 0, own: 1, ownTended: 1,
+  /** How light tended ground is beside open land of the same make. */
+  tendedLight: 1,
   /** Fine dust near things, and dark damp soil near plants, 0 to 1. */
   dust: 0, damp: 0,
-  /** Metres: how high sand lies against a long wall. Against a post it is next to nothing. */
+  /** Metres: how much sand lies against a long wall (stones.ts keeps it low where a body can stand, and out of doorways).
+   *  Against a post it is next to nothing. */
   drift: 0,
   /** The plain out to the horizon and the ranges on it are made of the same: beds, ledges, gullies and rubble; 0 to 1. */
   skyline: 0,
+  /** 1: full. 2 or 3, for a weaker laptop: layers of detail end at half or a third of the distance, and there are fewer stones. */
+  coarse: 1,
   /** Where the wind goes, degrees from +x towards +z. */
   wind: 25,
   /** Metres: side of the square that is seen from above. */
@@ -63,6 +72,7 @@ const LOOK_AGAIN_MS = 2000, MAP_AGAIN_MS = 5000;
 let skyline: { mesh: THREE.Mesh; was: THREE.Material; now: THREE.Material } | null = null;
 type Worn = { mesh: THREE.Mesh; was: THREE.Material; now: THREE.Material };
 let detail: GroundDetail | null = null, map: GroundMap | null = null, stones: GroundStones | null = null, drift: THREE.Mesh | null = null, driftOf = '', wear: THREE.MeshStandardMaterial | null = null, tail: THREE.MeshStandardMaterial | null = null;
+let strewn: Strewn | null = null;
 let worn: Worn[] = [], copies = new Map<THREE.Material, THREE.Material>(), lookedAt = -Infinity, mappedAt = -Infinity, seen = '', mapped = '', standing: MapThing[] = [];
 const forward = new THREE.Vector3(), sun = new THREE.Vector3();
 
@@ -80,6 +90,10 @@ export function findGround(scene: THREE.Scene, of: readonly string[], plants: re
     for (const c of o.children) visit(c);
   };
   visit(scene); return { ground, standing };
+}
+/** Meshes by name. */
+function named(scene: THREE.Scene, of: readonly string[]): THREE.Mesh[] {
+  const out: THREE.Mesh[] = []; if (of.length) scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !o.userData.lookGround && m.geometry.attributes.position && lookMatches(of, null, m)) out.push(m); }); return out;
 }
 /** The page's picture of the far land, redrawn or given back. */
 function paintSkyline(scene: THREE.Scene, on: boolean) {
@@ -104,38 +118,40 @@ function dress(meshes: readonly THREE.Mesh[]) {
   }
 }
 function undress() { for (const { mesh, was, now } of worn) if (mesh.material === now) mesh.material = was; for (const m of copies.values()) m.dispose(); worn = []; copies = new Map(); }
-function forget() {
+function forget(scene?: THREE.Scene) {
+  strewn?.dispose(scene); strewn = null;
   if (skyline) { if (skyline.mesh.material === skyline.now) skyline.mesh.material = skyline.was; skyline.now.dispose(); skyline = null; }
   undress(); stones?.dispose(); drift?.removeFromParent(); drift?.geometry.dispose(); wear?.dispose(); tail?.dispose(); map?.dispose(); detail?.dispose();
   detail = null; map = null; stones = null; drift = null; wear = tail = null; standing = []; driftOf = seen = mapped = ''; lookedAt = mappedAt = -Infinity;
-  const u = groundUniforms; u.uGroundDetail.value = u.uGroundColour.value = u.uGroundField.value = null; u.uGroundRegion.value.w = 0;
+  const u = groundUniforms; u.uGroundDetail.value = u.uGroundColour.value = u.uGroundField.value = u.uGroundLand.value = u.uGroundFar.value = u.uGroundBend.value = null; u.uGroundRegion.value.w = 0;
 }
 const luminance = (c: THREE.Color, k: number) => (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) * k;
 
 registerLookFrame({
   id: 'ground', order: 60,
-  start: () => forget,
+  start: ({ scene }) => () => forget(scene),
   frame({ renderer, scene, camera, record, tier, changed, light, target }: LookFrameContext) {
     const v = record.ground;
-    if (tier !== 'full' || !v.of.length) { if (detail) forget(); return; }
+    if (tier !== 'full' || !v.of.length) { if (detail) forget(scene); return; }
     const u = groundUniforms, now = performance.now(), wind = v.wind * Math.PI / 180;
-    if (!detail) { detail = new GroundDetail(1024, Math.min(8, renderer.capabilities.getMaxAnisotropy())); detail.draw(renderer); u.uGroundDetail.value = detail.texture; }
+    if (!detail) { detail = new GroundDetail(1024, Math.min(4, renderer.capabilities.getMaxAnisotropy())); detail.draw(renderer); u.uGroundDetail.value = detail.texture; }
     map ??= new GroundMap();
     if (changed) {
       u.uGroundRelief.value.set(v.ripples, v.crust, v.lumps, v.grains); u.uGroundMix.value.set(v.border, v.dust, v.damp, v.sand); u.uGroundMore.value.set(v.sparkle, Math.cos(wind), Math.sin(wind), v.bedrock);
-      u.uGroundDust.value.set(v.dustColor); u.uGroundSand.value.set(v.sandColor); u.uGroundRock.value.set(v.rockColor); u.uGroundOwn.value.set(v.own, v.ownTended, 1 - v.skyline); const s = skylineUniforms; s.uRockAmount.value = v.skyline; s.uRockDust.value.set(v.dustColor); s.uRockSand.value.set(v.sandColor); s.uRockStone.value.set(v.rockColor); lookedAt = -Infinity; mapped = ''; driftOf = '';
+      u.uGroundCoarse.value = v.coarse; u.uGroundDust.value.set(v.dustColor); u.uGroundSand.value.set(v.sandColor); u.uGroundRock.value.set(v.rockColor); u.uGroundOwn.value.set(v.own, v.ownTended, 1 - v.skyline, v.tendedLight); const s = skylineUniforms; s.uRockAmount.value = v.skyline; s.uRockDust.value.set(v.dustColor); s.uRockSand.value.set(v.sandColor); s.uRockStone.value.set(v.rockColor); lookedAt = -Infinity; mapped = ''; driftOf = '';
     }
     sun.copy(light.sun.position).sub(light.sun.target.position).normalize(); u.uGroundSun.value.copy(sun);
     if (now - lookedAt >= LOOK_AGAIN_MS) {
-      lookedAt = now; const found = findGround(scene, v.of, v.plants); dress(found.ground); paintSkyline(scene, v.skyline > 0); standing = found.standing;
+      lookedAt = now; if (v.rocks.length || v.instead.length || strewn) (strewn ??= new Strewn()).dress(named(scene, v.rocks), named(scene, v.instead), v.stoneColors, `${v.rocks}|${v.instead}`);
+      const found = findGround(scene, v.of, v.plants); dress(found.ground); paintSkyline(scene, v.skyline > 0); standing = found.standing;
       seen = [...found.ground, ...standing.map((t) => t.object)].map(nameOf).join(' ');
     }
     // the picture from above: when the camera has gone on, and when something was built, moved or taken away
     const region = regionFor(camera.position, camera.getWorldDirection(forward), map.region ? map.height(target.x, target.z) ?? map.region.base : target.y, v.square, map.region), key = `${v.plants}|${v.tended}|${v.wind}|${seen}`;
     if (worn.length && (region !== map.region || (key !== mapped && (mapped === '' || now - mappedAt >= MAP_AGAIN_MS)))) {
       mapped = key; mappedAt = now; const all = worn.map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) }));
-      map.draw(renderer, region, all, standing, { contact: 0.3, gather: 1.25, damp: 0.95, wind });
-      u.uGroundColour.value = map.colour.texture; u.uGroundField.value = map.field.texture; u.uGroundRegion.value.set(region.x, region.z, 1 / region.size, 1);
+      map.draw(renderer, region, all, standing, { contact: 0.3, gather: 1.25, damp: 0.95, wind }, detail.texture);
+      u.uGroundColour.value = map.colour.texture; u.uGroundField.value = map.field.texture; u.uGroundLand.value = map.land.texture; u.uGroundFar.value = map.far.texture; u.uGroundBend.value = map.bend.texture; u.uGroundRegion.value.set(region.x, region.z, 1 / region.size, 1);
     }
     if (map.ready && driftOf !== `${map.version}|${v.drift}`) {
       driftOf = `${map.version}|${v.drift}`; drift?.removeFromParent(); drift?.geometry.dispose(); drift = null;
@@ -147,7 +163,7 @@ registerLookFrame({
     if (v.stones > 0) {
       if (!stones) { tail = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); tail.name = 'look ground tail'; tail.defines = { ...tail.defines, GROUND_TAIL: '' }; grounds.add(tail); stones = new GroundStones(tail); scene.add(stones.group); }
       stones.light(sun, direct > 0 ? Math.min(0.9, direct / (direct + rest + 0.25)) : 0, u.uGroundDust.value);
-      stones.update(map, camera.position, v.stones, v.stoneColors.map((c) => new THREE.Color(c)), wind);
+      stones.update(map, camera.position, v.stones / Math.max(1, v.coarse), v.stoneColors.map((c) => new THREE.Color(c)), wind);
     } else if (stones) { stones.dispose(); tail?.dispose(); stones = null; }
   },
 });

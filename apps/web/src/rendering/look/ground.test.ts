@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { regionFor } from './ground/map.ts';
-import { CLASSES, hash, stoneGeometry, tailGeometry, thickness } from './ground/stones.ts';
+import type { GroundMap } from './ground/map.ts';
+import { AT_WALL, CLASSES, driftGeometry, hash, STEP, stoneGeometry, tailGeometry, thickness, UNDERFOOT } from './ground/stones.ts';
+import { bodiesOf, restone, Strewn } from './ground/strewn.ts';
 import { groundUniforms } from './ground/surface.ts';
 import { findGround, ground } from './groups/ground.ts';
 import { lookFrames, lookPatches, type LookPatchContext, type LookShader } from './registry.ts';
@@ -30,8 +32,8 @@ void test('a stone is a closed round body with normals that point out, and the s
   }
 });
 
-void test('no stone is longer than 15 cm, and the sand behind one faces up and runs out at its end', () => {
-  assert.ok(CLASSES.every((c) => c.most <= 0.075 && c.least < c.most));
+void test('no stone is longer than 30 cm, and the sand behind one faces up and runs out at its end', () => {
+  assert.ok(CLASSES.every((c) => c.most <= 0.15 && c.least < c.most));
   const g = tailGeometry(), p = g.attributes.position, n = g.attributes.normal;
   for (let i = 0; i < p.count; i++) { assert.ok(n.getY(i) > 0, `corner ${i}`); assert.ok(p.getX(i) >= 0 && p.getX(i) <= 1); if (p.getX(i) === 1) assert.ok(p.getY(i) <= 0); }
 });
@@ -58,4 +60,39 @@ void test('nothing is drawn by default, nor on phones; the shader text it edits 
   assert.notEqual(patch.patch!(shader, {} as LookPatchContext), false);
   for (const name of Object.keys(groundUniforms)) assert.ok(shader.fragmentShader.includes(name), name);
   assert.equal(patch.patch!({ vertexShader: '', fragmentShader: 'void main() {}', uniforms: {} } as unknown as LookShader, {} as LookPatchContext), false);
+});
+
+/** A map of flat ground, 32 squares of a quarter metre, on which these squares hold something. */
+function flatMap(solid: (i: number, j: number) => boolean, gathered = 1): GroundMap {
+  const side = 32, size = 8, cell = (v: number) => Math.floor((v / size + 0.5) * side);
+  return { region: { x: 0, z: 0, size, base: 0 }, ready: true, side, height: () => 0, mark: (_x: number, _z: number, c: number) => c === 1 ? gathered : 0, stands: solid, cell } as unknown as GroundMap;
+}
+const highest = (g: THREE.BufferGeometry | null, where: (i: number, j: number) => boolean) => { let top = -1; const p = g?.attributes.position; for (let k = 0; p && k < p.count; k++) if (where(Math.round((p.getX(k) / 8 + 0.5) * 32 - 0.5), Math.round((p.getZ(k) / 8 + 0.5) * 32 - 0.5))) top = Math.max(top, p.getY(k)); return top; };
+
+void test('heaped sand hides no foot: high only at the wall itself, low where a body can stand, none in a doorway', () => {
+  const wall = (_i: number, j: number) => j === 16, along = driftGeometry(flatMap(wall), 0.42);
+  assert.ok(highest(along, wall) > 0.1 && highest(along, wall) <= AT_WALL); assert.ok(highest(along, (i, j) => !wall(i, j)) <= UNDERFOOT); assert.ok(highest(along, (_i, j) => j === 18) > 0.02);
+  // a gap of a metre and a half in that wall
+  const door = (i: number, j: number) => j === 16 && (i < 13 || i > 18), through = driftGeometry(flatMap(door), 0.42);
+  assert.ok(highest(through, (i, j) => j === 16 && i > 12 && i < 19) <= 0); assert.ok(highest(through, (i, j) => j === 17 && i < 6) > 0.02);
+  // a bay between two ribs is no doorway: a wall closes it
+  const bay = (i: number, j: number) => j === 16 || (j > 16 && j < 20 && (i === 10 || i === 16)); assert.ok(highest(driftGeometry(flatMap(bay), 0.42), (i, j) => j === 18 && i === 13) > 0.02);
+});
+
+void test('strewn rocks become stone where they lay: as many, as large, and given back as they were', () => {
+  const a = new THREE.BoxGeometry(1.2, 0.3, 0.8).rotateY(0.5).translate(2, 0.1, 0), b = new THREE.BoxGeometry(0.2, 0.18, 0.2).translate(-1, 0.05, 1), was = new THREE.BufferGeometry();
+  was.setAttribute('position', new THREE.Float32BufferAttribute([...a.toNonIndexed().attributes.position.array, ...b.toNonIndexed().attributes.position.array], 3)); was.computeBoundingBox();
+  assert.equal(bodiesOf(was).length, 2);
+  const now = restone(was, [new THREE.Color('#5b5049')], 900), x = was.boundingBox!, y = now.boundingBox!; assert.ok(bodiesOf(now).length > 2, 'the slab is a pile of beds');
+  for (const k of ['x', 'z'] as const) { assert.ok(Math.abs(x.min[k] - y.min[k]) < 0.4, k); assert.ok(Math.abs(x.max[k] - y.max[k]) < 0.4, k); }
+  assert.ok(Math.abs(y.max.y - x.max.y) < 0.01 && y.min.y < x.min.y - 0.05, 'as high as it was, and deeper in the ground');
+  assert.ok(now.attributes.position.count / 3 <= 900);
+  const own = new THREE.MeshStandardMaterial(), field = new THREE.InstancedMesh(was, own, 3), drawn = mesh('ripples', own), shape = drawn.geometry, scene = new THREE.Scene(), strewn = new Strewn(); scene.add(field, drawn);
+  strewn.dress([field], [drawn], ['#5b5049']); strewn.dress([field], [drawn], ['#5b5049']); assert.notEqual(field.geometry, was); assert.equal((drawn.material as THREE.Material).visible, false);
+  const pool = new THREE.InstancedMesh(field.geometry, field.material, 3); scene.add(pool);
+  strewn.dispose(scene); for (const m of [field, pool]) { assert.equal(m.geometry, was); assert.equal(m.material, own); } assert.equal(drawn.geometry, shape); assert.equal(drawn.material, own);
+});
+
+void test('no stone it adds stands higher than a foot steps over', () => {
+  for (const c of CLASSES) for (let k = 0; k < 40; k++) { const size = c.least + (c.most - c.least) * (k / 39), sunk = Math.max(0.06, 1.3 - STEP / size); assert.ok(size * (0.42 - sunk + 0.95) <= STEP + 0.02, `${size}`); }
 });
