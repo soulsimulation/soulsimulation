@@ -83,10 +83,14 @@ test('#7613: many lights standing high over heavy ground are probed for their fl
  assert.ok(casts<50,`the first scan probed ${casts} of 50 floors in one frame`);
  for(let i=0;i<200&&upstairs()<50;i++)w.step();
  assert.equal(upstairs(),50,'each lamp lights from its floor up, once its floor is probed');
- // the 10 s refresh probes them all again, a few a frame, and keeps every pool where it is meanwhile
- let most=0,now=0;const living=w.living as unknown as {update(n:number,d:number):void};
- now=1e6;for(let i=0;i<200;i++){const c=casts;living.update(now+=(i===0?10_001:16),0);most=Math.max(most,casts-c);assert.equal(upstairs(),50);}
- assert.ok(most<50,`the refresh probed at most ${most} floors in one frame`);
- assert.ok((w.living as unknown as {floorProbes:number}).floorProbes>=100,'and it did probe them all again');
+ // #9705: nothing is asked again in the 10 s after; the slow round then asks each once in five minutes, never two in one
+ // frame, and so finds a floor that went with nobody told
+ const living=w.living as unknown as {update(n:number,d:number):void;floorProbes:number};let now=1e6,most=0;
+ living.update(now,0);const still=living.floorProbes;for(let i=0;i<100;i++)living.update(now+=50,0);
+ assert.ok(living.floorProbes-still<=1,`${living.floorProbes-still} probes in 5 s of rest`);
+ slab.position.y=-9;slab.updateMatrixWorld(true);
+ for(let i=0;i<3100;i++){const c=casts;living.update(now+=100,0);most=Math.max(most,casts-c);}
+ assert.equal(most,1,'one floor in a frame');assert.equal(upstairs(),0,'every lamp has lost the floor that went');
+ const round=living.floorProbes-still;assert.ok(round>=50&&round<=55,`${round} probes in the round of 50`);
  w.living.dispose();
 });
