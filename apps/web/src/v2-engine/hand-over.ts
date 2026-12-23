@@ -19,6 +19,5 @@ export function handOver(bridge: V2Bridge, to: HandedTo, setBodies: (bodies: V2B
 }
 
 /** The world time (µs) the moving frames are drawn at now (K1, K5: the newest chunk's end less the live delay, and the time
- *  since it came). Never further back than the picture (`back.tick`), or a load trails who carries it: the delay grows at
- *  once, when a still time begins (#9657) or a part comes late, and the picture never steps back. */
-export const framesAt = (t: LiveTakes, now: number): number => Math.max((t.serverTick - liveDelay(t)) * TICK_US + (now - t.receivedAt) * 1000, (t.back?.tick ?? -Infinity) * TICK_US);
+ *  since it came). */
+export const framesAt = (t: LiveTakes, now: number): number => (t.serverTick - liveDelay(t)) * TICK_US + (now - t.receivedAt) * 1000;
