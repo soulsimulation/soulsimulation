@@ -50,7 +50,8 @@
 #                                  the new build on them and swaps them in between the pin and the restart, so only the
 #                                  new build reads them (supervisor deploy.rs); a failed deploy leaves none staged.
 #                                  A world other than the canary whose rehearsal fails, or whose log's records cannot be
-#                                  counted, keeps its build and the other worlds move; the move then refuses before the gateway, and a rerun deploys only it.
+#                                  counted, keeps its build and the other worlds move; the move then refuses before the
+#                                  gateway, and a rerun deploys only it.
 #                                  A world whose socket does not answer before the move (#7527) is left as it is, named
 #                                  `left as it is: not serving before the move`, and news announces the release without it
 #                                  So is one whose directory row is archiving or archived with no fence (#7677: an
