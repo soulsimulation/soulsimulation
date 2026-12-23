@@ -20,7 +20,6 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cat .github/trial/things.rs >> v2/crates/sim/src/walk/town_local_tests.rs
           cd v2
           for e in mine main; do
             if [ $e = main ]; then
@@ -36,7 +35,7 @@ jobs:
         shell: bash
         run: |
           cd v2/crates/sim; /tmp/bin-main last_room_taken_off kept_off_by_a_crate --nocapture --test-threads=1 > /tmp/r.txt 2>&1 && echo "PASSED ON MAIN"
-          grep -aE '^a room|^test |panicked|left:|right:' -A2 /tmp/r.txt | cut -c1-900 | head -60; true
+          grep -aE '^a room|^test |panicked|left:|right:' -A3 /tmp/r.txt | cut -c1-900 | head -60; true
       - name: With the change, the two new tests, then every local town test
         if: ${{ !cancelled() }}
         shell: bash
@@ -46,15 +45,3 @@ jobs:
           grep -aE '^a room|^test |panicked' -A2 /tmp/r.txt | cut -c1-900 | head -60
           /tmp/bin-mine walk::town > /tmp/r.txt 2>&1 || code=1
           grep -aE '^test result|FAILED|panicked' /tmp/r.txt | cut -c1-600 | head -40; exit $code
-      - name: Small things on Eden's floors
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          corepack enable && pnpm install --frozen-lockfile --prefer-offline >/dev/null && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -1
-          export EDEN_FACTS=$PWD/.local/import-eden/eden-2026.facts.json; cd v2/crates/sim; code=0
-          for i in 1 2 3; do for e in main mine; do
-            /tmp/bin-$e --ignored trial_small_things --nocapture --test-threads=1 > /tmp/r.txt 2>&1 || code=1
-            grep -a '^THING' /tmp/r.txt | sed 's/.*rebuilt \([0-9.]*\) .*/\1/' | sort -n > /tmp/n.txt
-            echo "RUN $e $i n $(wc -l < /tmp/n.txt) median $(awk '{a[NR]=$1} END{print a[int((NR+1)/2)]}' /tmp/n.txt) p90 $(awk '{a[NR]=$1} END{print a[int(NR*0.9)]}' /tmp/n.txt) most $(tail -1 /tmp/n.txt) whole $(grep -ac 'whole true' /tmp/r.txt) ground $(grep -ac 'ground true' /tmp/r.txt)"
-          done; done
-          grep -aE 'PLACES|^test |panicked' /tmp/r.txt; exit $code

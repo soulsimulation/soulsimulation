@@ -3115,7 +3115,7 @@ fn a_raised_floors_last_room_taken_off_and_put_back_equals_the_whole() {
         let (floor, room) = (new_id(&t, 201), new_id(&t, 202));
         assert!(treads(&t, floor, 300_000).is_empty(), "a room: no treads");
         for off in [true, false, true] {
-            let p = part_on(&t, floor, vec![room_change(&t, room, floor, off)]);
+            let p = room_change(&t, room, floor, off);
             let (whole, why, _) = apply(&mut t, &p);
             println!("a room off {off}, a deck {deck}: whole {whole} ({why:?})");
             assert_eq!(treads(&t, floor, 300_000).len(), if off { 4 } else { 0 });
@@ -3149,7 +3149,7 @@ fn a_tread_kept_off_by_a_crate_when_the_room_went_comes_once_the_crate_is_gone()
     let (floor, room, crate_) = (new_id(&t, 201), new_id(&t, 202), new_id(&t, 400));
     let p = crate_on(&t, crate_, new_id(&t, 211), (0, 0, 1990));
     apply(&mut t, &p);
-    let p = part_on(&t, floor, vec![room_change(&t, room, floor, true)]);
+    let p = room_change(&t, room, floor, true);
     apply(&mut t, &p);
     let kept_off = treads(&t, floor, 300_000);
     let mut w = whole_of(&t);
@@ -3166,11 +3166,11 @@ fn a_tread_kept_off_by_a_crate_when_the_room_went_comes_once_the_crate_is_gone()
 }
 
 /// The room `room` over [`low_platform`]'s whole floor of 2 m each side taken off (`off`), or put back.
-fn room_change(t: &Town, room: Id, floor: Id, off: bool) -> Change {
+fn room_change(t: &Town, room: Id, floor: Id, off: bool) -> Part {
     if off {
-        return Change::Remove { node: room };
+        return part_on(t, room, vec![Change::Remove { node: room }]);
     }
-    Change::Create {
+    let made = Change::Create {
         node: room,
         kind: building_kinds(t).2,
         pose: under(floor),
@@ -3180,7 +3180,8 @@ fn room_change(t: &Town, room: Id, floor: Id, off: bool) -> Change {
             (F_HEIGHT, int(2500)),
             (F_OUTLINE, polygon(-2000, 2000, -2000, 2000)),
         ]),
-    }
+    };
+    part_on(t, floor, vec![made])
 }
 
 /// A floor of no room more, `floor`, in the thing `b` that `p` makes: 300 mm up, 4 m deep, from `x0` to `x1` mm east.
