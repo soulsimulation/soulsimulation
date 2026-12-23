@@ -5906,6 +5906,37 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
         out.shown(whole.tree()).unwrap(),
         "the public copy of the whole log"
     );
+    assert!(
+        out.handoff.is_none(),
+        "no generation before it to cross from"
+    );
+    drop(out);
+
+    // A world that flips: each start recovers the stream the one before began, and the next refuses it. Each is a set
+    // of its own, and never more than the first and the newest two are on the disk; the record says which.
+    for n in 4..=7u64 {
+        drop(open().unwrap());
+        assert_eq!(Anew::read(&spool).unwrap().state, ANEW_RECOVERED);
+        let next = set_aside(&spool, &pointer, &h, &store, why, 20_000 + n as i64).unwrap();
+        assert_eq!((next.n, next.state.as_str()), (n, ANEW_PENDING));
+        assert_eq!(
+            Anew::kept(&spool),
+            vec![1, n - 1, n],
+            "the first and the newest two"
+        );
+        assert!(
+            next.json(&spool)
+                .ends_with(&format!(",\"kept\":[1,{},{n}]}}", n - 1))
+        );
+        let mut out = open().unwrap();
+        for r in 0..5 {
+            out.push(r, &records[r as usize]).unwrap();
+        }
+        out.flush().unwrap();
+        out.caught_up();
+        let _ = out.sleep(0, None);
+        assert_eq!(Anew::read(&spool).unwrap().state, ANEW_BEGUN);
+    }
     let now = published();
     assert!(stood.0.iter().all(|(p, b)| now.get(p) == Some(b)));
     assert_eq!(Anew::read(&spool).unwrap().state, ANEW_BEGUN);

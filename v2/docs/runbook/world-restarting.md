@@ -98,8 +98,9 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   `stream-set-aside/<stream>/<n>/head`. The journal says `worldd: the public stream is set aside and begins anew
   (time <n>): <fault>` once, and `health.json` has
   `"stream_anew":{"n":…,"state":"pending"|"begun"|"recovered","at_ms":…,"why":…}` from then on (the record is
-  `<world>/stream-anew`). The log is read again from the stream's source, which on a long log takes as long as a
-  first start; the world serves meanwhile. Until the first generation nothing is published and viewers keep the old
+  `<world>/stream-anew`). The log is read again from the engine's newest checkpoint; the world serves
+  meanwhile. Of the sets kept, the first and the newest two stay and the ones between are removed as a new one is
+  kept (`stream_anew.kept` lists them); remove one by hand once it has been looked at. Until the first generation nothing is published and viewers keep the old
   pointer. That generation begins past the log's end, at the world's next record, or after 10 still seconds (or when
   the world asks to sleep) at the end itself: an address no earlier generation has, so a cache that kept the old
   stream holds nothing under it. Viewers start again from its baseline. A stream refused again before any start
