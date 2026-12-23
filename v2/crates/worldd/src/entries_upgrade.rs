@@ -288,11 +288,13 @@ pub(crate) fn unfit(
             ));
         }
     }
-    // A value a thing kept under a number no entry had for a while is never read as a new field's.
+    // A value a thing kept under a number no entry had for a while is never read as a new field's. A body needs no such
+    // look: an entry of a body that loses a field is always held ([`World::holds`]), so no number of one is ever free.
     if no != Some("family") {
         let old_state = obj(old, "state");
         for (field, now) in new_state {
             let n = int(now, "n").and_then(|n| u64::try_from(n).ok());
+            // The number of a field gone in this same change is that field's to hold, above, by the same count.
             let known = old_state
                 .iter()
                 .any(|(f, was)| f == field || int(was, "n") == int(now, "n"));
@@ -1270,6 +1272,25 @@ mod tests {
         );
         assert!(said.contains("1 thing of this kind"), "{said}");
         assert!(why(&unread, 62).contains("not read: no log"));
+
+        // The number of a field gone in the same change: the gone field holds the entry, by the same count.
+        let gone = |things: &R<Things>| {
+            let of = |field: &str| {
+                json::parse(&format!(
+                    r#"{{"owner": "thing", "state": {{"{field}": {{"n": 62, "type": "int", "audience": {{"rule": "everyone"}}}}}}}}"#
+                ))
+                .unwrap()
+            };
+            let world = World {
+                things: &|| things,
+                kept: Vec::new(),
+            };
+            unfit("a:b", &of("level"), &of("tilt"), &world, &mut Vec::new()).concat()
+        };
+        assert_eq!(gone(&empty), "");
+        let said = gone(&one);
+        assert!(said.starts_with("entries.state-removed: a:b: "), "{said}");
+        assert!(said.contains("1 thing of this kind"), "{said}");
     }
 
     /// #7616: the module an entry names is taken from the release by its hash and installed in the world's hatches
