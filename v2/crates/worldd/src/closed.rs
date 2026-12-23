@@ -242,6 +242,30 @@ fn kept_fields(kind: &str, entry: &Json) -> BTreeMap<u64, Rule> {
     out
 }
 
+/// Whether the state field named `field` in `entry`, the entry of plain kind `kind` that node `id` goes by, is kept
+/// from Soul `soul` (none: one with no Soul) as the tree is now: its audience is not everyone's ([`kept_fields`]: a
+/// written rule this build does not know keeps it to the creator) and the Soul is not of it. A name the entry gives no
+/// field is not kept: there is no value of it to tell.
+pub(crate) fn field_kept(
+    tree: &Tree,
+    (kind, entry): (&str, &Json),
+    field: &str,
+    id: Id,
+    soul: Option<Id>,
+) -> bool {
+    let n = entry.get("state").and_then(|s| s.get(field));
+    let Some(Json::Int(n)) = n.and_then(|d| d.get("n")) else {
+        return false;
+    };
+    let Ok(n) = u64::try_from(*n) else {
+        return false;
+    };
+    let none = Closed::default();
+    kept_fields(kind, entry)
+        .get(&n)
+        .is_some_and(|rule| !soul.is_some_and(|s| in_audience(&Seen(&none, tree), id, rule, s)))
+}
+
 impl Closed {
     /// The closed sections of `entries` (`(kind, entry)`); an entry with none, or an audience rule outside the
     /// closed list, adds nothing.
@@ -2527,6 +2551,22 @@ mod tests {
             .unwrap();
         let soul = |s| Some(Actor::Soul(s));
         let god = Some(Actor::Creator(other));
+        // One field asked by its name, as a refusal's words are decided: kept from all but the owner's Soul; a rule
+        // not known, from every Soul; an open one, one with no rule written, and a name that is no field, from none.
+        let entry_again = replica::rules::json::parse(
+            r#"{"state": {"kept": {"n": 30, "audience": {"rule": "owner"}},
+                "open": {"n": 31, "audience": {"rule": "everyone"}},
+                "odd": {"n": 32, "audience": {"rule": "friends"}},
+                "unwritten": {"n": 35}}}"#,
+        )
+        .unwrap();
+        let asked = |field, soul| field_kept(&tree, ("souls:key", &entry_again), field, thing, soul);
+        assert!(!asked("kept", Some(player)));
+        assert!(asked("kept", Some(other)) && asked("kept", None));
+        assert!(asked("odd", Some(player)) && asked("odd", Some(other)));
+        for open in ["open", "unwritten", "no_field"] {
+            assert!(!asked(open, Some(other)) && !asked(open, None), "{open}");
+        }
         assert_eq!(closed.kept_from(&tree, soul(player), thing), vec![32]);
         assert_eq!(closed.kept_from(&tree, soul(other), thing), vec![30, 32]);
         assert_eq!(closed.kept_from(&tree, None, thing), vec![30, 32]);

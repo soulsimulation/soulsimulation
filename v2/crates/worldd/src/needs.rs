@@ -682,6 +682,8 @@ fn decide(
         act_args.push((name.clone(), v));
     }
     let needs = f.get("needs").and_then(Value::arr).unwrap_or(&[]);
+    // The far end of each link a `state` need reads through, by the link's name.
+    let mut far_ends: BTreeMap<&str, Id> = BTreeMap::new();
     // A `state` need read through a link reads the place at the link's far end; `most_per` reads the siblings.
     for n in needs {
         let what = n.get("need").and_then(Value::str);
@@ -697,6 +699,7 @@ fn decide(
                 .map(|e| e.other);
             if let Some(far) = far {
                 s.add(far);
+                far_ends.insert(link, far);
             }
         }
         if what == Some("most_per")
@@ -826,6 +829,28 @@ fn decide(
     } else {
         Value::Null
     };
+    // What the asker is told of the refusal: without a value of a field that is not theirs to read ([`kept_out`]).
+    // Decided here, once, for every word said below.
+    let kept = |at: Option<Id>, field: &str| {
+        let id = at.unwrap_or(node);
+        let kind = match tree.handle(id).and_then(|h| tree.node(h)) {
+            Some(n) => plain(import_eden::entry_name(n.kind().as_str(), n.fields())).to_owned(),
+            None => match kind_now(tree, out, id) {
+                Some(k) => plain(k.as_str()).to_owned(),
+                None => return true,
+            },
+        };
+        match by_kind.get(&kind).or_else(|| kinds.get(&kind)) {
+            Some(e) => crate::closed::field_kept(tree, (&kind, e), field, id, soul),
+            // The body's own fields are the engine's, with no entry of a kind.
+            None => id != body,
+        }
+    };
+    let far = need
+        .and_then(|n| n.get("link"))
+        .and_then(Value::str)
+        .map(|l| far_ends.get(l).copied());
+    let verdict = kept_out(&verdict, far, &kept);
     let words = words(
         need,
         reason,
@@ -1499,6 +1524,68 @@ fn sole_movers<'a>(
 /// from the entry's `text`), and the next step R2's fix names. Never the need's index or R2's JSON: an agent reads
 /// these words and acts on them. `need` is the form's need R2 refused (none: the form as a whole), `verdict` R2's,
 /// `asked` the act and the world R2 decided it on.
+/// The id a node's [`key`] names.
+fn unkey(k: &str) -> Option<Id> {
+    let (scope, counter) = k.split_once(':')?;
+    let mut s = [0u8; 16];
+    if scope.len() != 32 || !scope.is_ascii() {
+        return None;
+    }
+    for (i, b) in s.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&scope[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Id::new(replica::ids::Scope(s), counter.parse().ok()?)
+}
+
+/// The values a refusal's detail holds of a field: what the field is (`found`), what it has or has room for, the
+/// amount as cut down to them, and what the world will make of it.
+const VALUES: [&str; 6] = ["found", "has", "room", "amount", "after_moves", "changes"];
+
+/// Verdict `verdict` as its asker is told it: when a field its detail names is kept from the asker (`kept`, of the
+/// node the detail names, of the far end `far` of the link the need reads through, else of the thing itself; a node
+/// that cannot be read is kept), the detail holds none of [`VALUES`] and says `kept`; so the words say what is wanted
+/// and by which act, never the value. A form of the world that will be refused on the way (`stops`) is told without
+/// the value of its own field in the same way. Any other verdict is as it was.
+fn kept_out(
+    verdict: &Value,
+    far: Option<Option<Id>>,
+    kept: &dyn Fn(Option<Id>, &str) -> bool,
+) -> Value {
+    let mut out = verdict.clone();
+    let Some(d) = verdict.get("detail") else {
+        return out;
+    };
+    let at = match (far, d.get("node")) {
+        (Some(far), _) => far.map(Some),
+        (None, Some(n)) => n.str().and_then(unkey).map(Some),
+        (None, None) => Some(None),
+    };
+    let fields: Vec<&str> = (d.get("field").into_iter())
+        .chain(d.get("fields").and_then(Value::arr).unwrap_or(&[]))
+        .filter_map(Value::str)
+        .collect();
+    let hold = !fields.is_empty() && fields.iter().any(|f| at.is_none_or(|at| kept(at, f)));
+    let stops = d.get("changes").and_then(|c| c.get("stops"));
+    let stops_kept = stops
+        .and_then(|s| s.get("field"))
+        .and_then(Value::str)
+        .is_some_and(|f| kept(None, f));
+    let Value::Obj(o) = &mut out else { return out };
+    let Some((_, Value::Obj(d))) = o.iter_mut().find(|(k, _)| k == "detail") else {
+        return out;
+    };
+    if hold {
+        d.retain(|(k, _)| !VALUES.contains(&k.as_str()));
+        d.push(("kept".into(), Value::Bool(true)));
+    } else if stops_kept
+        && let Some((_, Value::Obj(c))) = d.iter_mut().find(|(k, _)| k == "changes")
+        && let Some((_, Value::Obj(s))) = c.iter_mut().find(|(k, _)| k == "stops")
+    {
+        s.retain(|(k, _)| k != "found");
+    }
+    out
+}
+
 fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> String {
     let d = verdict.get("detail");
     let get = |k: &str| d.and_then(|d| d.get(k));
@@ -1512,7 +1599,36 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
         reason == "slot_taken" && asked.is_among(asked.ends(get("node"), "slots", &text("slot")));
     // The act that refills or empties an amount (#8531), when the reason is one.
     let mut way = None;
+    // A field kept from the asker ([`kept_out`]): what is wanted of it, never what it is.
+    let is_kept = matches!(get("kept"), Some(Value::Bool(true)));
+    let whose_field = || {
+        let field = text("field").replace('_', " ");
+        match (of_need("link"), get("node")) {
+            (Some(l), _) => format!("its {}'s {field}", l.replace('_', " ")),
+            (None, Some(n)) if !asked.is_this(n) => format!("{}'s {field}", said(n)),
+            _ => format!("its {field}"),
+        }
+    };
     let mut out = match reason {
+        "field_differs" if is_kept && get("fields").is_some() => {
+            let names: Vec<String> = (get("fields").and_then(Value::arr).unwrap_or(&[]).iter())
+                .map(|f| said(f).replace('_', " "))
+                .collect();
+            let (names, want) = (listed(&names), wanted(get("wanted")));
+            match need.and_then(|n| n.get("need")).and_then(Value::str) {
+                Some("any") => format!("at least one of its {names} must {want}"),
+                _ => format!("its {names} together must {want}"),
+            }
+        }
+        "field_differs" if is_kept && matches!(get("already"), Some(Value::Bool(true))) => {
+            format!(
+                "{} is already as this act leaves it; nothing needs doing",
+                whose_field()
+            )
+        }
+        "field_differs" if is_kept => {
+            format!("{} must {}", whose_field(), wanted(get("wanted")))
+        }
         // Several fields of the thing read together (a `sum`, whose `found` is the total, or an `any`).
         "field_differs" if get("fields").is_some() => {
             let names: Vec<String> = get("fields")
@@ -1730,7 +1846,11 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
                     }
                 }
             };
-            if up {
+            if is_kept && up {
+                format!("{whose} {field} is not enough for this act{none}")
+            } else if is_kept {
+                format!("{whose} {field} has no room for what this act puts in{none}")
+            } else if up {
                 format!(
                     "{whose} {field} is {}; the act takes {}{none}",
                     text("has"),
@@ -1902,14 +2022,22 @@ fn changes_said(field: &str, changes: &Value) -> Option<String> {
                 k => format!("{} {}", spaced(k), plain(v)),
             })
             .collect();
-        out.push_str(&format!(
-            "; the world's {} in {} s will be refused: its {} will be {} then, and must be {}",
-            stops.get("form").and_then(Value::str)?,
+        let form = stops.get("form").and_then(Value::str)?;
+        let (in_s, field) = (
             whole(stops, "in_s")?,
             spaced(stops.get("field").and_then(Value::str)?),
-            plain(stops.get("found")?),
-            wanted.join(" and ")
-        ));
+        );
+        let wanted = wanted.join(" and ");
+        out.push_str(&match stops.get("found") {
+            Some(found) => format!(
+                "; the world's {form} in {in_s} s will be refused: its {field} will be {} then, and must be {wanted}",
+                plain(found)
+            ),
+            // A field kept from the asker ([`kept_out`]): what it must be, never what it will be.
+            None => format!(
+                "; the world's {form} in {in_s} s will be refused: its {field} must be {wanted} then"
+            ),
+        });
     }
     (!out.is_empty()).then_some(out)
 }
@@ -2186,6 +2314,110 @@ mod tests {
             hidden: &Hidden::new(),
         };
         words(need, reason, verdict, &asked)
+    }
+
+    /// A refusal's words about a field kept from the asker say what is wanted of it and never a value: what it is, what
+    /// several come to, what it has or has room for, the amount as cut down to it, what the world will make of it,
+    /// and what it will be when a form of the world is refused. For an asker the field is told to, the verdict is the
+    /// one it was, so its words are the same bytes.
+    #[test]
+    fn a_refusal_says_no_value_of_a_field_kept_from_the_asker() {
+        let p = |s: &str| replica::rules::json::parse(s).unwrap();
+        let other = "0123456789abcdef0123456789abcdef:7";
+        let cases = [
+            (
+                r#"{"need": "state", "field": "count", "at_least": 3}"#,
+                r#"{"reason": "field_differs", "detail": {"field": "count", "found": 41, "wanted": {"at_least": 3}}}"#.to_owned(),
+                "its count must be at least 3",
+            ),
+            (
+                r#"{"need": "state", "field": "count", "is": 41}"#,
+                r#"{"reason": "field_differs", "detail": {"field": "count", "found": 41, "wanted": {"is": 41}, "already": true}}"#.to_owned(),
+                "its count is already as this act leaves it; nothing needs doing",
+            ),
+            (
+                r#"{"need": "state", "field": "count", "at_most": 3, "link": "home"}"#,
+                r#"{"reason": "field_differs", "detail": {"field": "count", "found": 41, "wanted": {"at_most": 3}}}"#.to_owned(),
+                "its home's count must be at most 3",
+            ),
+            (
+                r#"{"need": "state", "field": "count", "at_most": 3}"#,
+                format!(r#"{{"reason": "field_differs", "detail": {{"node": "{other}", "field": "count", "found": 41, "wanted": {{"at_most": 3}}}}}}"#),
+                "01:7's count must be at most 3",
+            ),
+            (
+                r#"{"need": "sum", "fields": ["count", "spare"], "at_least": 50}"#,
+                r#"{"reason": "field_differs", "detail": {"fields": ["count", "spare"], "found": 41, "wanted": {"at_least": 50}, "after_moves": true}}"#.to_owned(),
+                "its count and spare together must be at least 50",
+            ),
+            (
+                r#"{"need": "any", "fields": ["count", "spare"], "not": 41}"#,
+                r#"{"reason": "field_differs", "detail": {"fields": ["count", "spare"], "found": [41, 41], "wanted": {"not": 41}}}"#.to_owned(),
+                "at least one of its count and spare must not be 41",
+            ),
+            (
+                r#"{"need": "enough", "field": "count"}"#,
+                format!(r#"{{"reason": "not_enough", "detail": {{"node": "{other}", "field": "count", "has": 41, "amount": 99}}}}"#),
+                "01:7's count is not enough for this act",
+            ),
+            (
+                r#"{"need": "room", "field": "count"}"#,
+                format!(r#"{{"reason": "no_room", "detail": {{"node": "{other}", "field": "count", "room": 41, "amount": 41}}}}"#),
+                "01:7's count has no room for what this act puts in",
+            ),
+        ];
+        let input = p(r#"{"act": {"this": "0123456789abcdef0123456789abcdef:1"}}"#);
+        for (need, verdict, kept_words) in &cases {
+            let (need, verdict) = (p(need), p(verdict));
+            let reason = verdict.get("reason").and_then(Value::str).unwrap();
+            let far = need.get("link").map(|_| Some(unkey(other).unwrap()));
+            // Told the field: the verdict it was.
+            let told = kept_out(&verdict, far, &|_, _| false);
+            assert_eq!(told.to_json(), verdict.to_json());
+            // Not told it: no value, in the detail or in the words.
+            let cut = kept_out(&verdict, far, &|_, field| field == "count");
+            assert!(!cut.to_json().contains("41") || need.get("is").is_some() || need.get("not").is_some(), "{}", cut.to_json());
+            for v in VALUES {
+                assert!(cut.get("detail").unwrap().get(v).is_none(), "{v}");
+            }
+            let w = say(Some(&need), reason, &cut, &p("{}"), &input);
+            assert!(w.starts_with(kept_words), "{w}");
+        }
+        // The node the detail names is asked, the far end of the need's link, else the thing itself; one that cannot
+        // be read is kept.
+        let at = std::cell::RefCell::new(Vec::new());
+        let note = |id: Option<Id>, _: &str| {
+            at.borrow_mut().push(id);
+            false
+        };
+        let far = unkey("fedcba9876543210fedcba9876543210:9").unwrap();
+        kept_out(&p(&cases[0].1), None, &note);
+        kept_out(&p(&cases[3].1), None, &note);
+        kept_out(&p(&cases[0].1), Some(Some(far)), &note);
+        assert_eq!(*at.borrow(), vec![None, unkey(other), Some(far)]);
+        let unread = p(r#"{"reason": "field_differs", "detail": {"node": "nowhere", "field": "count", "found": 41, "wanted": {"is": 1}}}"#);
+        for cut in [
+            kept_out(&unread, None, &|_, _| false),
+            kept_out(&p(&cases[0].1), Some(None), &|_, _| false),
+        ] {
+            assert!(cut.get("detail").unwrap().get("found").is_none());
+        }
+        // What the world will make of the field, and a form of the world that will be refused on the way.
+        let changes = r#""changes": {"in_s": 2, "to": 41, "form": "fill", "stops": {"form": "sprout", "in_s": 60, "field": "water", "found": 41, "wanted": {"at_least": 50}}}"#;
+        let verdict = p(&format!(
+            r#"{{"reason": "field_differs", "detail": {{"field": "count", "found": 41, "wanted": {{"at_least": 50}}, {changes}}}}}"#
+        ));
+        let cut = kept_out(&verdict, None, &|_, field| field == "count");
+        assert!(!cut.to_json().contains("41"), "{}", cut.to_json());
+        let cut = kept_out(&verdict, None, &|_, field| field == "water");
+        let c = cut.get("detail").unwrap().get("changes").unwrap();
+        assert!(c.get("stops").unwrap().get("found").is_none());
+        assert_eq!(c.get("to"), Some(&Value::Int(41)), "the field told is as it was");
+        assert_eq!(
+            changes_said("count", c).unwrap(),
+            "; its count becomes 41 in 2 s, by the world's fill, which is not as needed; the world's sprout in 60 s \
+             will be refused: its water must be at least 50 then"
+        );
     }
 
     /// #8188: the refusals of the every-act sweep (#8123) that reached the agent as `need n (what) {json}`, each read
