@@ -1402,7 +1402,8 @@ fn last_pass(at: &Mutex<Option<Instant>>) -> Option<String> {
 /// #9580: how the backup of the world's own stores stands (`backup` in `health.json`; `worldd::backup_claim::health`).
 pub static WORLD_BACKUP: Stream = Stream(Mutex::new(String::new()));
 /// #9986: what damage costs the world's words (`kept_words` in `health.json`: how many are lost, how many are held
-/// back until the removal list is mended, and in how many places the files are damaged; `worldd::words::tell`). No field where nothing was ever damaged.
+/// back until the removal list is mended, and in how many places the files are damaged that no start has filled;
+/// `worldd::words::tell`). No field where nothing was ever damaged.
 pub static KEPT_WORDS: Stream = Stream(Mutex::new(String::new()));
 /// R17: the history archive's open (its header, bundle index and public history), as [`SHIPPING`].
 pub static ARCHIVE: Stream = Stream(Mutex::new(String::new()));
@@ -1647,7 +1648,7 @@ impl Stream {
     }
 
     /// `,"<name>":{...}`, or nothing while unset.
-    fn json(&self, name: &str, o: &mut String) {
+    pub(crate) fn json(&self, name: &str, o: &mut String) {
         let s = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if !s.is_empty() {
             o.push_str(&format!(",\"{name}\":"));

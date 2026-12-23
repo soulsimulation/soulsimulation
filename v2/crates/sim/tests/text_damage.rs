@@ -360,6 +360,24 @@ fn a_word_erased_while_it_was_lost_never_comes_back() {
     assert!(w.kept().is_empty());
 }
 
+/// Erased between the copy that a save has taken and the putting back: the word stays away, and the next copy lacks it.
+#[test]
+fn a_word_erased_while_it_was_being_saved_never_comes_back() {
+    let w = World::new("erased-between");
+    let (ids, starts) = three(&w);
+    let last = w.copied();
+    w.damage("text", starts[1] + WORDS..starts[2]);
+    let store = w.open();
+    let now = w.copied();
+    take_all(&store, soul(2), Grade::Erased);
+    let saved = store.mended(&now, &|| Ok(Some(last.clone())));
+    assert!(saved.expect("saved").is_some());
+    assert!(!holds(&w.file("text"), "two"));
+    assert_eq!(all(&store, ids), ["one", "text-unknown", "three"]);
+    let saved = ship(&w, &store, Some(&last));
+    assert!(!holds(&saved[0].1, "two"));
+}
+
 /// Every word of an author hidden while one that may be theirs is lost: it comes back hidden, and can be shown again.
 #[test]
 fn a_word_hidden_while_it_was_lost_comes_back_hidden() {

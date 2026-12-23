@@ -81,7 +81,7 @@ pub fn scope(lineage: Scope) -> Scope {
 /// world started ([`Store::mended`]: the file is mended with its copy); said when the number of damaged places changes.
 pub fn mend(text: &Arc<Store>) -> directoryd::backup::Mend {
     let text = Arc::downgrade(text);
-    let said = std::cell::RefCell::new(BTreeMap::<String, usize>::new());
+    let said = std::cell::RefCell::new(BTreeMap::<String, (usize, usize)>::new());
     Box::new(move |store, files, last| {
         if !["text", "removals"].contains(&store.name.as_str()) {
             return Ok(None);
@@ -91,13 +91,14 @@ pub fn mend(text: &Arc<Store>) -> directoryd::backup::Mend {
             Some(text) => text.mended(files, last)?,
             None => sim::text::mended(files, last)?,
         };
-        let places = mended.as_ref().map_or(0, |m| m.places);
-        let before = said.borrow_mut().insert(store.name.clone(), places);
+        let found = mended.as_ref().map_or((0, 0), |m| (m.places, m.unfilled));
+        let (places, before) = (found.0, said.borrow_mut().insert(store.name.clone(), found));
         if let Some(text) = text {
-            // The words' store has the removal list among its files.
-            tell(&text, said.borrow().values().copied().max().unwrap_or(0));
+            // The words' store has the removal list among its files. A place that a start has filled is not told here:
+            // what it still costs is in the store's own count, and nobody can mend a word that no copy has.
+            tell(&text, said.borrow().values().map(|s| s.1).max().unwrap_or(0));
         }
-        if places > 0 && before != Some(places) {
+        if places > 0 && before.map(|b| b.0) != Some(places) {
             eprintln!(
                 "worldd: backup: {}: {places} damaged place(s) in its file on the disk; mended from the copy saved \
                  before, as far as that goes",
@@ -109,8 +110,8 @@ pub fn mend(text: &Arc<Store>) -> directoryd::backup::Mend {
 }
 
 /// Tells what damage costs the world's words now ([`Store::harm`]) when that has changed: a line, and `kept_words` in
-/// `health.json`, which has also in how many places the backup last found the files `damaged`: until a start those cost
-/// nothing. A world whose words were never damaged says nothing.
+/// `health.json`, which has also in how many places the backup last found the files `damaged` that no start has filled.
+/// A world whose words were never damaged says nothing.
 pub fn tell(text: &Store, damaged: usize) {
     static TOLD: Mutex<(Harm, usize)> = Mutex::new((Harm { lost: 0, held: 0 }, 0));
     let now = (text.harm(), damaged);
@@ -393,6 +394,72 @@ pub fn envelope(sequence: u64, at: Micros, intent: Id, actor: Actor, node: Id) -
         actor,
         audience: Audience::Everyone,
         node,
+    }
+}
+
+#[cfg(test)]
+mod damage_tests {
+    use super::*;
+    use sim::text::Files;
+
+    /// #9986: a word that no copy has is told as lost, and not as damage that stands: nobody can mend it. Damage under
+    /// the running world is told until a start has filled it.
+    #[test]
+    fn a_word_lost_for_good_is_no_standing_damage() {
+        /// A record's frame, its kind, reference, audience and author.
+        const BEFORE_WORDS: usize = 8 + 74;
+        let dir = std::env::temp_dir().join(format!("souls-9986-told-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let open = || {
+            let minter = Minter::new(scope(Scope([9; 16])));
+            Arc::new(Store::open_dir(&dir, minter).expect("opens"))
+        };
+        let text = open();
+        for words in ["one", "two", "three"] {
+            let author = Id::new(Scope([7; 16]), 1).expect("an id");
+            let said = text.write(words.as_bytes(), Audience::Everyone, author);
+            said.expect("written");
+        }
+        drop(text);
+        let damage = |at: usize| {
+            let mut b = std::fs::read(dir.join("text")).expect("the words");
+            b[at] ^= 1;
+            std::fs::write(dir.join("text"), b).expect("written");
+        };
+        let save = |save: &directoryd::backup::Mend, last: Option<Files>| {
+            let entry = directoryd::backup::Entry {
+                name: "text".into(),
+                owner: String::new(),
+                path: "log.text/".into(),
+                kind: String::new(),
+                copy: directoryd::backup::Copy::TextStore,
+                ship_s: 1,
+            };
+            let now = ["text", "removed"]
+                .map(|name| (name.to_owned(), std::fs::read(dir.join(name)).expect(name)));
+            save(&entry, &now.into(), &|| Ok(last.clone())).expect("saved");
+            let mut told = String::new();
+            crate::measures::KEPT_WORDS.json("kept_words", &mut told);
+            told
+        };
+        let says = |told: &str, lost: usize, damaged: usize| {
+            let want = format!("{{\"lost\":{lost},\"held_back\":0,\"damaged\":{damaged}}}");
+            assert!(told.contains(&want), "{told}, not {want}");
+        };
+        damage(BEFORE_WORDS);
+        let text = open();
+        let mended = mend(&text);
+        let without = ["text", "removed"].map(|name| (name.to_owned(), Vec::<u8>::new()));
+        for last in [None, Some(without.into())] {
+            says(&save(&mended, last), 1, 0);
+        }
+        damage(2 * BEFORE_WORDS + "one".len());
+        says(&save(&mended, None), 1, 1);
+        drop((mended, text));
+        let text = open();
+        says(&save(&mend(&text), None), 2, 0);
+        drop(text);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

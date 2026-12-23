@@ -42,6 +42,8 @@ pub struct Mended {
     pub files: Files,
     /// How many damaged places its files have; none when only an end was torn.
     pub places: usize,
+    /// How many of them no opening has filled.
+    pub unfilled: usize,
     /// What the last copy holds of them, for the store's own files.
     pub back: Vec<Back>,
 }
@@ -285,11 +287,12 @@ pub fn mended(files: &Files, last: &dyn Fn() -> R<Option<Files>>) -> R<Option<Me
         }
     }
     let words = read(text, TEXT, &gone);
-    let places = |b: &[u8], name: &str, r: &Read| {
+    let damaged = |b: &[u8], name: &str, r: &Read| {
         let damaged = r.gaps.iter().filter(|gap| !torn(b, name, gap));
-        damaged.count() + r.lost.len()
+        damaged.count()
     };
-    let places = places(list, REMOVED, &entries) + places(text, TEXT, &words);
+    let unfilled = damaged(list, REMOVED, &entries) + damaged(text, TEXT, &words);
+    let places = unfilled + entries.lost.len() + words.lost.len();
     let mut back = Vec::new();
     let new_list = mend(list, REMOVED, &entries, saved_list, &gone, &mut back)?;
     let new_text = mend(text, TEXT, &words, saved_text, &gone, &mut back)?;
@@ -304,6 +307,7 @@ pub fn mended(files: &Files, last: &dyn Fn() -> R<Option<Files>>) -> R<Option<Me
     Ok(Some(Mended {
         files,
         places,
+        unfilled,
         back,
     }))
 }
