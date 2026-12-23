@@ -1124,6 +1124,9 @@ export async function openLauncher(cfg = {}) {
       if (!transientAnswer(r, d) || until - Date.now() <= poll) break;
       await pause(poll);
     }
+    // #9694: the machine's host agent stayed down for the whole request: said by name, so the page can end with it
+    if (d.refused === 'machine-unreachable')
+      return [503, { ok: false, code: 'worlds.machine-unreachable', key, slug, retry_after: 5, message: 'The machine that makes new worlds does not answer. Ask again: the same world is asked for, never a second one.' }];
     if (transientAnswer(r, d))
       return [503, { ok: false, code: 'directory.unreachable', key, slug, retry_after: 5, message: 'The directory did not answer in time. Ask again: the same world is asked for, never a second one.' }];
     if (r.status === 503 && d.refused === 'world-starting') return starting;

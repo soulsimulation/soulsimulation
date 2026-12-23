@@ -150,6 +150,14 @@ export function defaultTemplate(templates: Pick<LauncherTemplate, 'id'>[]): stri
 /** #6420: the new world's address with `#god`, so its page opens God Mode for its owner (GodButton). */
 export function godArrival(url: string, base: string): string { const u = new URL(url, base); u.hash = 'god'; return u.href; }
 
+/** What the dialog ends with when five minutes brought no world: `code` is the last answer's, `begun` whether any answer
+ *  said the world is being made. With the machine that makes worlds down and nothing begun, no world will come (#9694). */
+export function notYetMade(code: string | undefined, begun: boolean): { phase: 'starting' | 'error'; message: string } {
+  return code === 'worlds.machine-unreachable' && !begun
+    ? { phase: 'error', message: 'The machine that makes new worlds does not answer, so your world was not made. Try again in a few minutes.' }
+    : { phase: 'starting', message: 'Your world is still starting. It will appear on the world list when it is ready.' };
+}
+
 export function NewWorldDialog({ templates, onClose }: { templates: LauncherTemplate[]; onClose: () => void }) {
   // made when the dialog opens, so after a sign-in round trip (?new=1), never before it
   const [name, setName] = useState(() => suggestName());
@@ -192,6 +200,7 @@ export function NewWorldDialog({ templates, onClose }: { templates: LauncherTemp
       // says it is still starting and can be closed (the world appears on the list when it is ready)
       let deadline = Date.now() + 5 * 60_000;
       let resume: { key: string; slug: string } | null = null;
+      let begun = false;   // a 202 came: the world is being made
       for (;;) {
         if (resume) { const fresh = await userAuthHeaders(); if (fresh.authorization) headers = fresh; }
         const r: Response = await fetch(`${BASE}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ name: name.trim(), template, creator, godName: godName.trim() || undefined, timeZone: timeZone.trim(), ...(resume ?? {}) }) });
@@ -204,7 +213,8 @@ export function NewWorldDialog({ templates, onClose }: { templates: LauncherTemp
           if (paused) deadline = Date.now() + 5 * 60_000;
           setState((s) => ({ ...s, message: paused ? d.message : undefined }));
           const wait = Math.min(10, Math.max(1, Number(d.retry_after) || 2)) * 1000;
-          if (Date.now() + wait > deadline) { setState({ phase: 'starting', message: 'Your world is still starting. It will appear on the world list when it is ready.' }); return; }
+          begun ||= r.status === 202;
+          if (Date.now() + wait > deadline) { setState(notYetMade(d.code, begun)); return; }
           resume = { key: d.key, slug: d.slug };
           await new Promise((ok) => setTimeout(ok, wait));
           if (closed.current) return;

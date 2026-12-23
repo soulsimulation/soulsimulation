@@ -1323,6 +1323,7 @@ esac
   exe(join(shim, 'curl'), `case "$*" in *7340/v1/placing)
   if [ -s ${slow} ]; then echo 'no answer yet' >> ${log}; if grep -q xx ${slow}; then rm ${slow}; else echo xx > ${slow}; fi; exit 7; fi
   [ -n "$PAUSES" ] && [ ! -e ${hostDown} ] && grep -q "Bearer ${'ab'.repeat(32)}" || exit 7
+  if [ -n "$AGENT_WAS_OLD" ] && [ "$(grep -c '^restart souls-host.service' ${log})" -gt 1 ]; then echo '{"refused":"host-verb-unknown"}'; exit; fi
   if [ ! -e ${lib}/.placement.renaming ]; then echo '{"placing":0,"paused":false}'; exit; fi
   if [ ! -e ${told} ] && [ -n "$MADE_IN_THE_PAUSE" ]; then touch ${told}; echo '{"placing":1,"paused":true}'
     mkdir -p "${worlds}/$MADE_IN_THE_PAUSE"; for f in world.json facts.json boot; do echo "$MADE_IN_THE_PAUSE's $f" > "${worlds}/$MADE_IN_THE_PAUSE/$f"; done; exit; fi
@@ -1571,6 +1572,12 @@ test('placement: a host agent that knows the pause runs through it and restarts 
   assert.equal(back.status, 3, back.stdout + back.stderr);
   assert.deepEqual([dead.live(), existsSync(list(dead))], [BEFORE, false]);
   assert.deepEqual(calls(dead).filter((l) => l.includes('host')), Array(2).fill('restart souls-host.service'));
+
+  // The ops/ from before do not know the question (#9694): the agent on them refuses it, which is an answer, no warning.
+  const old = machine('agent-was-old'), known = old.place('run', { PAUSES: '1', DIRECTORY_DEAD: '1', AGENT_WAS_OLD: '1', RELEASE_HOST_WAIT_S: '1' });
+  assert.equal(known.status, 3, known.stdout + known.stderr);
+  assert.deepEqual(calls(old).filter((l) => l.includes('host')), Array(2).fill('restart souls-host.service'));
+  assert.doesNotMatch(known.stdout, /does not answer after its restart/);
 
   // The agent does not listen at once after its restart: the directory, which would send it a click, starts when it does.
   const slow = machine('agent-slow'), slowly = slow.place('run', { PAUSES: '1', AGENT_SLOW: '1' });

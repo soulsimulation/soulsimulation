@@ -207,6 +207,11 @@ test('W1: no answer, store-unreachable and machine-unreachable (#9694) are asked
   assert.equal(down.status, 503); assert.equal(down.body.code, 'directory.unreachable');
   assert.match(down.body.key, /^[0-9a-f]{32}$/); assert.equal(down.body.slug, 'down');
   assert.doesNotMatch(down.body.message, /nothing was made/i);
+  // the machine's agent down throughout has words of its own (#9694), as resumable
+  stub.fail.length = 0; stub.fail.push(...Array(500).fill('agent'));
+  const agent = await create({ name: 'Down', template: 'hello-hamlet', key: down.body.key, slug: down.body.slug }, 'Bearer dev:ada');
+  assert.deepEqual([agent.status, agent.body.code, agent.body.key, agent.body.slug], [503, 'worlds.machine-unreachable', down.body.key, 'down']);
+  assert.match(agent.body.message, /^The machine that makes new worlds does not answer\./);
   stub.fail.length = 0;
   const after = await create({ name: 'Down', template: 'hello-hamlet', key: down.body.key, slug: down.body.slug }, 'Bearer dev:ada');
   assert.equal(after.status, 201); assert.equal(after.body.slug, 'down', 'the same address, never down-2');

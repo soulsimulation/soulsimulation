@@ -1719,19 +1719,21 @@ directory_answers() {
 # host_placing: how many placements the running host agent holds, and whether it sees new worlds paused, as
 # `<count> <true|false>`; nothing from one that does not say (it does not answer, or is from before #9694). The key goes
 # in on stdin, never on a command line.
-host_placing() {
+host_placing() { host_ask | sed -n 's/^{"placing":\([0-9]*\),"paused":\([a-z]*\)}.*/\1 \2/p' || true; }
+# host_ask: the host agent's answer to that, whatever it says; fails only when nothing answers.
+host_ask() {
   curl -s -m 5 -X POST -K - "${RELEASE_HOST_URL:-http://127.0.0.1:7340}/v1/placing" 2> /dev/null \
-    <<< "header = \"authorization: Bearer $(tr -d '[:space:]' < "$ETC/host.key")\"" \
-    | sed -n 's/^{"placing":\([0-9]*\),"paused":\([a-z]*\)}.*/\1 \2/p' || true
+    <<< "header = \"authorization: Bearer $(tr -d '[:space:]' < "$ETC/host.key")\""
 }
 # host_again: a host agent that ran through the pause is restarted, once, on the ops/ that is live now, and waited for
-# until it answers (10 s at most): systemd calls it active before it listens, and a click in between finds no agent.
+# until it answers (10 s at most): systemd calls it active before it listens, and a click in between finds no agent. Any
+# answer counts: put back on an ops/ from before #9694, it runs and refuses the question.
 KEPT=
 host_again() {
   local end=$((SECONDS + ${RELEASE_HOST_WAIT_S:-10}))
   [ -n "$KEPT" ] || return 0
   systemctl restart souls-host.service || true
-  while [ -z "$(host_placing)" ]; do
+  until host_ask > /dev/null; do
     if [ "$SECONDS" -ge "$end" ]; then
       echo "placement: warning: souls-host.service does not answer after its restart: New world is not placing (journalctl -u souls-host.service)"
       return 0
