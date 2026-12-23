@@ -1,0 +1,49 @@
+# Trial, never merged (#9931): the alarm daemon and a damaged line in its record.
+name: trial-9931-record
+on: { push: { branches: [trial/9931-record-line] } }
+permissions: { contents: read }
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env: { CARGO_PROFILE_DEV_DEBUG: line-tables-only, CARGO_INCREMENTAL: '0' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 3 }
+      - name: Format, tests, lints, and the real daemon on a damaged record, before and after
+        working-directory: v2
+        run: |
+          export RUSTUP_TOOLCHAIN=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -c rustfmt -c clippy --no-self-update 2>&1 | tail -1
+          bad=0
+          cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
+          git diff --quiet || { echo "RESULT fmt: changes needed"; bad=1; }
+          git checkout -q .
+          s=pass; cargo test --locked -p supervisor > "$RUNNER_TEMP/out" 2>&1 || { s=fail; bad=1; }
+          grep -E '^test |test result|panicked|^error|assertion|left:|right:|-->|^ *[0-9]+ \|' "$RUNNER_TEMP/out" | head -200 || true
+          echo "RESULT supervisor tests: $s"
+          s=pass; cargo clippy --locked -p supervisor --all-targets -- -D warnings > "$RUNNER_TEMP/out" 2>&1 || { s=fail; bad=1; }
+          tail -60 "$RUNNER_TEMP/out"; echo "RESULT clippy: $s"
+          cargo build --locked -q -p supervisor --bin supervisor
+          base=$(git rev-parse HEAD~2); git worktree add -q "$RUNNER_TEMP/base" "$base"
+          (cd "$RUNNER_TEMP/base/v2" && CARGO_TARGET_DIR="$RUNNER_TEMP/target-base" cargo build --locked -q -p supervisor --bin supervisor)
+          w() { printf '%032x-%032x-0' "$1" 1; }
+          daemon() { # <label> <program>: three worlds asleep, the first line damaged; which are started
+            local root="$RUNNER_TEMP/worlds-$1" pid; mkdir -p "$root/directory/alarms"
+            printf '%s 17x\n%s 1000000\n%s none\n' "$(w 1)" "$(w 2)" "$(w 3)" > "$root/directory/alarms/local"
+            printf '#!/bin/sh\necho "$1" >> "%s/started"\n' "$root" > "$root/wake.sh"; chmod +x "$root/wake.sh"
+            mkdir -p "$root/worlds/$(w 3)"; touch "$root/started"
+            sha256sum "$2"
+            WORLDS_ROOT="$root" SUPERVISOR_WAKE="$root/wake.sh" "$2" alarms > "$root/log" 2>&1 & pid=$!
+            sleep 3
+            WORLDS_ROOT="$root" "$2" wake "$(w 3)" || echo "$1: nobody answers"
+            sleep 1; up=no; kill -0 $pid 2>/dev/null && { up=yes; kill $pid; }
+            wait $pid || true; cat "$root/log"; started=$(sort -u "$root/started" | wc -l)
+            echo "RESULT daemon $1: up $up, worlds started $started of 3"
+          }
+          daemon before "$RUNNER_TEMP/target-base/debug/supervisor"; [ "$up $started" = "no 0" ] || bad=1
+          daemon after target/debug/supervisor; [ "$up $started" = "yes 3" ] || bad=1
+          exit $bad
