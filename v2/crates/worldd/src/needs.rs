@@ -554,26 +554,55 @@ pub fn landing(
     (entry, form, args): (&Value, &str, &Args),
     now: Micros,
 ) -> Result<(), Told> {
-    // #9211: a thing the act ties this one to that has gone since, out of the world or out of its Soul's sight, is
-    // answered in one way, so that the answer never tells which.
-    let (tree, _, kinds, out, _) = world;
-    let tied = |e: &Value| match args.get(ties_to(e)?) {
-        Some(Arg::Node(id)) => Some(*id),
-        _ => None,
-    };
-    let by_a_soul = soul_of(tree, body).is_some();
-    let gone = |id: &Id| {
-        gone_now(tree, out, *id) || by_a_soul && crate::acts::hidden_from(tree, kinds, *id, body)
-    };
-    if let Some(id) = effects(entry, form).iter().filter_map(tied).find(gone) {
-        return Err(Told::from(Refusal {
-            name: "thing-missing",
-            detail: crate::acts::gone_words(id),
-        }));
-    }
+    source_shown(world, body, (entry, form, args))?;
     let asked = |slot| world.4.is_some_and(|others| others.contains_key(&slot));
     let e = of_the_thing(entry, form, node, args, asked);
     decide(world, body, node, &e, form, args, now).map_err(|r| changed(r, "before you were done"))
+}
+
+/// Whether the thing form `form` ties its own to (#9211) is one everyone may be told of: the tie is everyone's. Asked as
+/// the act is, and again as it lands.
+///
+/// - One that is gone, or that the Soul of `body` is not shown (it is kept from it by a closed container, or shown to
+///   others alone), is answered in one way, so that the answer never tells which.
+/// - One shown to that Soul and not to everyone is refused as no thing to tie to. One in a closed container the Soul sees
+///   into is: who does not see into it is not told of the link either ([`crate::closed`]).
+fn source_shown(
+    (tree, _, kinds, out, _): On<'_>,
+    body: Id,
+    (entry, form, args): (&Value, &str, &Args),
+) -> Result<(), Told> {
+    let who = soul_of(tree, body).map(|soul| (soul, body));
+    // Of the thing and of all it is in.
+    let audiences = |id: Id| -> Vec<Audience> {
+        let node = |id: Id| tree.node(tree.handle(id)?);
+        std::iter::successors(node(id), |n| node(n.parent()?))
+            .map(|n| n.audience())
+            .collect()
+    };
+    let refuse = |name, detail| Err(Told::from(Refusal { name, detail }));
+    for tie in effects(entry, form) {
+        let Some(Arg::Node(id)) = ties_to(tie).and_then(|arg| args.get(arg)) else {
+            continue;
+        };
+        let id = *id;
+        let kept = who.is_some_and(|who| {
+            crate::acts::hidden_from(tree, kinds, id, body)
+                || (audiences(id).into_iter()).any(|a| !crate::acts::shown_to(tree, a, who))
+        });
+        if kept || gone_now(tree, out, id) {
+            return refuse("thing-missing", crate::acts::gone_words(id));
+        }
+        if audiences(id).iter().any(|a| *a != Audience::Everyone) {
+            let detail = format!(
+                "{} is not shown to everyone, and everyone sees what a thing is tied to; next: ask again with a thing \
+                 everyone sees",
+                replica::world_model::show(id)
+            );
+            return refuse("bad_input", detail);
+        }
+    }
+    Ok(())
 }
 
 /// The effects of form `form` of `entry`.
@@ -648,6 +677,7 @@ pub fn check(
     now: Micros,
 ) -> Result<(), Told> {
     let world = (tree, bodies, kinds, out, None);
+    source_shown(world, body, (entry, form, args))?;
     decide(world, body, node, entry, form, args, now)
 }
 
@@ -3993,9 +4023,11 @@ mod tests {
         let id = |n| Id::new(replica::ids::FIXTURE_SCOPE_A, n).unwrap();
         let (owner, other) = (id(3), id(4));
         // The sign 2 follows the sign 6, which is in the box or on the floor.
+        // The sign 7 is shown to the first Soul alone.
+        let its = Id::new(replica::world_model::FIXTURE_SCOPE_SOULS, 100).unwrap();
         let world = |in_the_box: bool| {
             let up = if in_the_box { 5 } else { 1 };
-            let draft = replica::world_model::parse_world(
+            let mut draft = replica::world_model::parse_world(
                 &kinds,
                 &format!(
                     r#"{{1: [100, 101], 2: {{}}, 3: [
@@ -4004,7 +4036,8 @@ mod tests {
                     {{1: 3, 2: "souls:body", 3: 1}},
                     {{1: 4, 2: "souls:body", 3: 1}},
                     {{1: 5, 2: "test:box", 3: 1}},
-                    {{1: 6, 2: "test:sign", 3: {up}}}
+                    {{1: 6, 2: "test:sign", 3: {up}}},
+                    {{1: 7, 2: "test:sign", 3: 1}}
                 ], 4: [
                     {{1: 10, 2: "souls:body-of", 3: [3, 100], 4: 0, 5: "everyone"}},
                     {{1: 11, 2: "souls:body-of", 3: [4, 101], 4: 0, 5: "everyone"}},
@@ -4014,6 +4047,8 @@ mod tests {
                 ),
             )
             .expect("the world");
+            draft.audiences.insert(its, BTreeSet::from([its]));
+            draft.nodes.iter_mut().find(|n| n.id == id(7)).unwrap().audience = Audience::Of(its);
             Tree::load(&draft).expect("loads").0
         };
         let tree = world(false);
@@ -4068,6 +4103,25 @@ mod tests {
         assert_eq!(lands(true, owner), Ok(()), "the box's owner sees into it");
         let gone = lands(true, other).expect_err("out of sight");
         assert_eq!(gone, ("thing-missing", crate::acts::gone_words(id(6))));
+        // One shown to one Soul alone: as it asks and as it lands, to another it is not there, as one that never was, and
+        // that Soul is told why a tie everyone sees does not lead to it.
+        for (of, by, name, words) in [
+            (id(7), other, "thing-missing", crate::acts::gone_words(id(7))),
+            (id(99), other, "thing-missing", crate::acts::gone_words(id(99))),
+            (id(7), owner, "bad_input", "ask again with a thing everyone sees".to_owned()),
+        ] {
+            let args = Args::from([("source".to_owned(), Arg::Node(of))]);
+            let on = id(2);
+            let asked = check(&tree, None, &entries, &[], by, on, &sign, "follow", &args, 0);
+            let world = (&tree, None, &entries, &[][..], None);
+            let landed = landing(world, by, on, (&sign, "follow", &args), 0);
+            for r in [asked, landed] {
+                let r = r.expect_err("no thing to follow").refusal;
+                println!("#9211 {of:?} by {by:?}: {r:?}");
+                assert_eq!(r.name, name);
+                assert!(r.detail.ends_with(&words), "{}", r.detail);
+            }
+        }
         // Another's body is no thing to follow, nor is the sign itself.
         for (of, name, words) in [
             (owner, "bad_input", "never a body or a place"),

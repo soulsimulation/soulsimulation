@@ -554,8 +554,9 @@ it holds anything else. A panel that shows another thing's level, or its own, an
 The thing an act names must be one the asking Soul has in its own copy of the world and that is not kept from it; there
 is no other limit of distance, unless its argument has a `select`: then only a thing that selector could pick may be
 named, as in any other act. A thing in a closed container is refused `thing-missing`, in the words of a thing that
-was never there. It is asked about again as the act's effects land: one that has gone by then, out of the world or out of
-the Soul's sight, is refused in the same words. The tie goes when either thing is taken out of the world; it stays when
+was never there. So is one shown to other Souls alone; one shown to the asking Soul and not to everyone is refused
+`bad_input`, for everyone sees the tie. It is asked about again as the act's effects land: one that has gone by then, out
+of the world or out of the Soul's sight, is refused in the same words. The tie goes when either thing is taken out of the world; it stays when
 one of them is moved, put away or held by a Soul that sleeps or leaves. What a shipped entry writes must be read by the
 release before it too, so no entry of content's uses `clears`, `side` or an argument in `from` until the release after
 the one whose world first reads them. A creator's new kind can't tie by an act yet: an argument in `from` on `link` is

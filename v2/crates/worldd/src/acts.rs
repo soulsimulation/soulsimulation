@@ -5410,7 +5410,7 @@ pub(crate) fn named_right(
 
 /// Whether what is shown to `audience` is shown to the Soul of a body: to everyone, to itself, or to a group it is a
 /// member of ([`replica::audience::members`]).
-fn shown_to(tree: &Tree, audience: replica::world_model::Audience, (soul, body): (Id, Id)) -> bool {
+pub(crate) fn shown_to(tree: &Tree, audience: replica::world_model::Audience, (soul, body): (Id, Id)) -> bool {
     let replica::world_model::Audience::Of(of) = audience else {
         return true;
     };
