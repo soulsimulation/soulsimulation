@@ -206,6 +206,11 @@ pub fn kind_now(tree: &Tree, out: &[Effect], node: Id) -> Option<Name> {
     View { tree, out }.kind(node)
 }
 
+/// What holds `node`, as the tree and the entries `out` written since leave it.
+pub fn parent_now(tree: &Tree, out: &[Effect], node: Id) -> Option<Id> {
+    View { tree, out }.at(node).map(|f| f.node)
+}
+
 /// Field `field` of `node`, as the tree and the entries `out` written since leave it (#9214).
 pub fn field_now(tree: &Tree, out: &[Effect], node: Id, field: u64) -> Option<Value> {
     View { tree, out }.field(node, field)
@@ -536,6 +541,10 @@ pub(crate) struct Cx<'a> {
     /// Whether a thing is within a form's reach of where the body stands now (the world's geometry,
     /// [`crate::host::Geometry::reach_gap`]), or the words of why not; `None` where it is not measured.
     pub within_reach: &'a dyn Fn(Id) -> Option<Result<(), String>>,
+    /// How a thing no hand carries moves instead ([`crate::moves::Reach::pushed`]).
+    pub pushed: &'a dyn Fn(&[Effect], crate::slots::hands::Going<'_>) -> Option<String>,
+    /// The things the form needs to move by push: they alone of those go into the hand.
+    pub pushes: &'a std::collections::BTreeSet<Id>,
     /// Whether the world holds slot `slot` of a thing as a seat (#7898: a body's place, [`crate::slots::Slots`]): no
     /// thing is put or made into one.
     pub body_place: &'a dyn Fn(Id, u64) -> bool,
@@ -1170,6 +1179,9 @@ impl Cx<'_> {
                 // names places, else the slot's point.
                 let (frame, spot) = match into {
                     Place::Hand => {
+                        let going = crate::slots::hands::Going::Kind(kind.as_str());
+                        let how = (self.pushed)(self.view.out, going);
+                        crate::slots::hands::not_pushed(self.node, how)?;
                         let need = crate::slots::hands::occupies(self.rules, kind.as_str());
                         (self.free_hand(need.unwrap_or(1))?, None)
                     }
@@ -1347,6 +1359,10 @@ impl Cx<'_> {
                     self.body,
                     thing,
                 )?;
+                if !self.pushes.contains(&thing) {
+                    let going = crate::slots::hands::Going::Thing(thing);
+                    crate::slots::hands::not_pushed(thing, (self.pushed)(self.view.out, going))?;
+                }
                 self.not_in_use(thing)?;
                 let need = self.rules.hands_of(self.view.tree, thing).unwrap_or(1);
                 let to = self.free_hand(need)?;
