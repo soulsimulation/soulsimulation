@@ -21,6 +21,8 @@ import type { LookPassContext } from './registry.ts';
 export const screenShade = {
   /** How dark it gets: 1 as worked out from the screen, which sees only the near side of things; 2 the same twice over. 0: the page's own contact shading stays. */
   strength: 0,
+  /** The share of light left in the darkest corner: some always finds its way in, and the screen cannot see where. */
+  least: 0.2,
   /** Metres within which things count as touching, and how much a thing there hides: 1 is all it covers, more makes a firmer foot. */
   contactReach: 0.5, contact: 1.5,
   /** Metres for undersides, corners and canopies, and how much a thing there hides. */
@@ -126,7 +128,7 @@ void main() {
 
 /** 4 by 4 texels of one surface; the second time shifted the other way, and into colours. */
 const EVEN = (last: boolean) => /* glsl */`${CELLS}
-uniform sampler2D tSide, tShade; uniform float uStrength;
+uniform sampler2D tSide, tShade; uniform float uStrength, uLeast;
 void main() {
 	ivec2 cell = ivec2( gl_FragCoord.xy ); float away = shadeAway( cell );
 	gl_FragColor = vec4( 1.0 );
@@ -138,7 +140,7 @@ void main() {
 		sum += texelFetch( tShade, by, 0 ).x * w; weight += w;
 	}
 	float left = sum / weight;
-	${last ? /* glsl */`left = pow( clamp( left, 0.0, 1.0 ), uStrength );
+	${last ? /* glsl */`left = mix( uLeast, 1.0, pow( clamp( left, 0.0, 1.0 ), uStrength ) );
 	vec3 own = lookScene( vUv ); own *= 0.3 / max( max( own.r, max( own.g, own.b ) ), 1e-4 );
 	gl_FragColor.rgb = max( vec3( left ), ( ( left * ( 2.0404 * own - 0.3324 ) - 4.7951 * own + 0.6417 ) * left + 2.7552 * own + 0.6903 ) * left );` : 'gl_FragColor = vec4( left );'}
 }`;
@@ -154,7 +156,7 @@ export const shadeLean = (quality: typeof screenShade.quality, pixelRatio: numbe
 export class ScreenShade {
   private readonly cells = { value: new THREE.Vector2() };
   private readonly own = { tAway: { value: null as THREE.Texture | null }, tCoarse: { value: null as THREE.Texture | null }, tSide: { value: null as THREE.Texture | null }, tShade: { value: null as THREE.Texture | null },
-    uCells: this.cells, uReach: { value: new THREE.Vector4() }, uThick: { value: 0 }, uStrength: { value: 1 }, uLines: { value: 2 }, uSteps: { value: 10 } };
+    uCells: this.cells, uReach: { value: new THREE.Vector4() }, uThick: { value: 0 }, uStrength: { value: 1 }, uLeast: { value: 0 }, uLines: { value: 2 }, uSteps: { value: 10 } };
   private readonly away: THREE.ShaderMaterial; private readonly coarse: THREE.ShaderMaterial; private readonly side: THREE.ShaderMaterial;
   private readonly walk: THREE.ShaderMaterial; private readonly even: THREE.ShaderMaterial; private readonly last: THREE.ShaderMaterial;
   constructor({ renderer, uniforms }: LookPassContext) {
@@ -164,7 +166,7 @@ export class ScreenShade {
   }
   draw({ record: { occlusion: v }, renderer, map, fill, shot }: LookPassContext): THREE.Texture {
     const u = this.own, ratio = renderer.getPixelRatio(), scale = shadeScale(ratio), lean = shadeLean(v.quality, ratio, shot);
-    u.uReach.value.set(v.contactReach, v.contact, v.wideReach, v.wide); u.uThick.value = v.thickness; u.uStrength.value = v.strength;
+    u.uReach.value.set(v.contactReach, v.contact, v.wideReach, v.wide); u.uThick.value = v.thickness; u.uStrength.value = v.strength; u.uLeast.value = v.least;
     u.uLines.value = lean ? 1 : 2; u.uSteps.value = lean ? 7 : 10;
     const away = map('shade-away', scale, EXACT), coarse = map('shade-coarse', scale / 4, EXACT), side = map('shade-side', scale, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
     const a = map('shade-a', scale, ONE), b = map('shade-b', scale, ONE), last = map('shade', scale);
