@@ -1213,8 +1213,8 @@ fn i9251_with_no_clear_ground_beyond_the_stair_the_order_ends_by_name() {
 
 /// #9344: who closes a walk's way is said only of a walk that has stood still for 3 s, and of nobody behind a wall. A
 /// body stays in the 0.9 m corridor upstairs before a walker's goal: it is named once the walker has made no progress
-/// that long, never before; one with a wall put up before it is not. One who walks ahead on the same line, within a
-/// metre, is never named.
+/// that long, never before; one with a wall put up before it is not. (One who walks ahead within a metre:
+/// `i9344_a_walk_cut_short_while_it_walks_blames_nobody`, in worldd's acts.)
 #[test]
 fn i9344_a_body_closes_the_way_only_of_a_walk_that_stands_still_before_it() {
     let (mut s, n) = Scene::new("a body stays in the corridor");
@@ -1255,21 +1255,5 @@ fn i9344_a_body_closes_the_way_only_of_a_walk_that_stands_still_before_it() {
         s.l.closers(&s.c, &s.t, id(1)),
         Some(Vec::new()),
         "nobody behind a wall is blamed"
-    );
-
-    let (mut s, n) = Scene::new("one walks ahead");
-    let g = n["ground"];
-    s.walker(1, g, v(-6_000_000, 0), g, v(5_000_000, 0));
-    s.walker(2, g, v(-5_200_000, 0), g, v(6_000_000, 0));
-    let mut together = 0;
-    while s.c.now < LIMIT && !s.l.done(&s.c) {
-        s.l.step(&mut s.c, &mut s.t).expect("a tick");
-        assert_eq!(s.l.closers(&s.c, &s.t, id(1)), None, "it walks freely");
-        let [a, b] = [1, 2].map(|k| body_of(&s, id(k)).pose.position);
-        together += i64::from(dist(a, b) < 1_000_000);
-    }
-    assert!(
-        together * TICK > 3_000_000,
-        "one was ahead of the other within a metre: {together} ticks"
     );
 }
