@@ -7743,7 +7743,8 @@ impl Acts {
             if sits
                 && let Some(Err(e)) = bodies.as_deref().map(|b| {
                     let taken = |s| self.forms.seat_taken(&b.slots, *node, s, body);
-                    b.slots.boardable_seat_unless(*node, now, Some(body), &taken)
+                    b.slots
+                        .boardable_seat_unless(*node, now, Some(body), &taken)
                 })
             {
                 if first.is_none() {

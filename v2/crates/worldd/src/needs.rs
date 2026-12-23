@@ -3167,6 +3167,7 @@ mod tests {
                 include_str!("../../../../content/kinds/games/card_table.json"),
                 include_str!("../../../../content/kinds/play/petanque_piste.json"),
                 include_str!("../../../../content/kinds/gathering/lecture.json"),
+                include_str!("../../../../content/kinds/kitchen/bread_loaf.json"),
                 include_str!("../../../../content/kinds/kitchen/pot.json"),
                 include_str!("../../../../content/kinds/land/sand_garden.json"),
                 include_str!("../../../../content/kinds/music/guitar.json"),
