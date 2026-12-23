@@ -480,8 +480,8 @@ impl Engine {
             ))
         } else {
             match tried {
-                None | Some(Ok(false)) => return false,
-                Some(Ok(true)) => None,
+                None => return false,
+                Some(Ok(_)) => None,
                 Some(Err(r)) => {
                     if let Some(w) = self.departures.waiting.get_mut(&id) {
                         w.retry = now.saturating_add(1_000_000);
