@@ -530,11 +530,25 @@ fn a_damaged_length_is_never_taken_for_a_torn_end() {
         assert_eq!(opened.err(), Some("text-corrupt"), "{past} past");
         assert_eq!(left, bad, "the list is not cut");
     }
-    // Words that hold a whole record are not taken: one found after damage is always the store's own.
+    // Words that hold a record, or only the head of one, are not taken: one found after damage is always the store's own.
     let store = open(&text, &list).0.expect("opens");
+    let say = |words: &[u8]| name(store.write(words, Audience::Everyone, id(0xdd, 1)));
     let held = [&b"said: "[..], &text[..starts(&text)[1]], &b"."[..]].concat();
-    let refused = store.write(&held, Audience::Everyone, id(0xdd, 1));
-    assert_eq!(name(refused), Err("text-holds-a-record"));
+    assert_eq!(say(&held), Err("text-holds-a-record"));
+    let mut unchecked = held.clone();
+    unchecked[6 + 4] ^= 1;
+    assert_eq!(say(&unchecked), Err("text-holds-a-record"));
+    // One that begins a byte before the words, in the last byte of their author's id: its length is 256.
+    let mut before = [&[1, 0, 0][..], &[0; 4], &text[8..starts(&text)[1]]].concat();
+    before.resize(3 + 4 + 256, b'.');
+    assert_eq!(say(&before), Err("text-holds-a-record"));
+    // One whose body would end past the words.
+    before[1] = 1;
+    assert_eq!(say(&before), Err("text-holds-a-record"));
+    let listed = &list[..starts(&list)[1]];
+    for taken in [&[0; 300][..], &held[7..], listed, &[1; 300], &[255; 300]] {
+        assert!(say(taken).is_ok(), "{taken:?}");
+    }
     // A power cut takes the end: the last record from any byte on.
     let last = starts(&text)[2];
     for end in last + 1..text.len() {
@@ -551,5 +565,30 @@ fn a_damaged_length_is_never_taken_for_a_torn_end() {
         assert_eq!(left.len(), last, "cut at {end}");
         assert_eq!(name(store.read(ids[0], &[])), Err("removed"));
         assert_eq!(name(store.read(ids[1], &[])), Ok(b"two".to_vec()));
+    }
+}
+
+/// An erased record is taken whatever its checksum (an erasure cut short), but not when its length is damaged so that it
+/// ends where a later record does: the words between are not wiped.
+#[test]
+fn an_erased_record_with_a_damaged_length_takes_no_other_with_it() {
+    let scope = Scope([0x5f; 16]);
+    let (text, list, ids) = three_words(scope);
+    let (text, list) = (Mem::with(text), Mem::with(list));
+    let store = Store::open_mem(text.clone(), list.clone(), Minter::new(scope)).expect("opens");
+    store
+        .remove(ids[0], id(0xaa, 1), 8, Grade::Erased)
+        .expect("erased");
+    drop(store);
+    let bytes = |m: &Mem| m.0.lock().unwrap().bytes.clone();
+    let (whole, list) = (bytes(&text), bytes(&list));
+    for end in [2, 3] {
+        let mut bad = whole.clone();
+        let len = (starts(&whole)[end] - 8) as u32;
+        bad[..4].copy_from_slice(&len.to_le_bytes());
+        let text = Mem::with(bad.clone());
+        let opened = Store::open_mem(text.clone(), Mem::with(list.clone()), Minter::new(scope));
+        assert_eq!(name(opened).err(), Some("text-corrupt"), "to record {end}");
+        assert!(bytes(&text) == bad, "nothing is wiped or cut");
     }
 }
