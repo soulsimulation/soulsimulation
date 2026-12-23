@@ -1363,7 +1363,10 @@ fn restart_over_one_support(mut k: Bay, c: Id, j: Id, site: i64) {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    println!("down {} ms after it was served", served.elapsed().as_millis());
+    println!(
+        "down {} ms after it was served",
+        served.elapsed().as_millis()
+    );
     // Read once it has had time to move again, if it would.
     std::thread::sleep(Duration::from_secs(2));
     let (parent, slot, at) = where_is(&k.w, j);
