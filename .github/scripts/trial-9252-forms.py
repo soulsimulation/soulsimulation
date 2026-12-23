@@ -48,6 +48,11 @@ got = text("served")
 for k, n in (("corner-new", 3), ("deck", 12)):
     ok = len(re.findall(rf"^SERVED {k}-\d+ \S+ ok$", got, re.M)); print(f"served {k}: {ok} of {n}")
     if ok != n: bad.append(f"served {k}: {ok} of {n}")
+for k, n in (("side-new", 10), ("side-old", 0)):
+    rows = re.findall(rf"^SERVED {k}-\d+ \S+ (\S+)(.*)$", got, re.M); ok = sum(r[0] == "ok" for r in rows)
+    print(f"served {k}: {ok} of {len(rows)}", {r[1][:330] for r in rows if r[1].strip()})
+    if ok != n or len(rows) != (10 if n else 3): bad.append(f"served {k}: {ok} of {len(rows)}, wanted {n}")
+if "test result: ok" not in text("engine.txt"): bad.append("worldd engine::")
 print("served corner on main:", re.findall(r"^SERVED corner-main.*", got, re.M))
 print("== the narrow passage (indoors-12)")
 figs = {"0": {}, N: {}}; stuck = {"0": [], N: []}; what = []

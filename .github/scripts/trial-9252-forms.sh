@@ -5,7 +5,7 @@ mkdir -p out
 export CARGO_TERM_COLOR=never NEW=${NEW:-5} OUT=$PWD/out V2=$PWD
 (cd .. && node v2/tools/import-eden/export/export.ts | tail -1; node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -1)
 export EDEN=$PWD/../.local/import-eden/eden-2026.facts.json; ls -l "$EDEN"
-cargo test --release --locked --no-run -p worldd -p sim --test edit_served --test acts --test walk_host --test stair_meeting --test spiral_landing --test turns 2>&1 | tee out/build.log | grep -E '^error|^ +-->'
+cargo test --release --locked --no-run -p worldd -p sim --test edit_served --test landing_stranger --lib --test acts --test walk_host --test stair_meeting --test spiral_landing --test turns 2>&1 | tee out/build.log | grep -E '^error|^ +-->'
 sed -n 's#.*Executable.*(\(target/[^)]*\)).*#\1#p' out/build.log >out/bins; cat out/bins
 bin() { echo "$V2/$(grep "/$1-" "$OUT/bins" | head -1)"; }
 export -f bin
@@ -21,6 +21,7 @@ for v in 0 "$NEW"; do
   sim "$v" turns --ignored --exact i9251_a_hundred_seeds_of_the_stair --nocapture >"out/hundred-$v.txt"
 done
 sim "$NEW" walk_host i9252 --nocapture --test-threads 1 >out/own.txt
+(cd crates/worldd && "$(bin worldd)" engine:: 2>&1) >out/engine.txt; grep -a "^test result\|FAILED" out/engine.txt
 echo "== still bodies done $(date +%T)"
 R=$("$(bin acts)" --list 2>/dev/null | sed -n 's/^\(.*i9252_a_walker_is_past_a_body_that_closes_the_way_at_a_corner_within_4_s\): test$/\1/p')
 served() { # name form binary test
@@ -31,9 +32,14 @@ unit() { # form seed
     "$(bin acts)" crowd_gate::crowd_gate --ignored --nocapture --exact) >"$OUT/i-$1-$2.log" 2>&1
   echo "PASSAGE $1 $2 exit $? $(date +%T)"
 }
-export -f served unit
+side() { # name, main's rule or not
+  (cd crates/worldd && if [ "$2" = old ]; then export L2OLD=1; fi; timeout 400 "$(bin landing_stranger)" --exact i9719_a_side_and_an_end_left_with_no_room_are_told_to_leave_and_are_free --nocapture) >"$OUT/s-$1.log" 2>&1
+  echo "SERVED $1 $2 $(grep -aq '^test result: ok. 1 passed' "$OUT/s-$1.log" && echo ok || echo FAILED) $(grep -a 'panicked at' -A1 "$OUT/s-$1.log" | cut -c1-400 | tr '\n' ' ')"
+}
+export -f served unit side
 D=deck::a_part_cut_off_half_over_a_beam_by_a_restart_does_not_rest_on_that_beam_alone
-{ for i in 1 2 3; do echo "served corner-new-$i $NEW acts $R"; done; echo "served corner-main-1 0 acts $R"
+{ for i in $(seq 10); do echo "side side-new-$i new"; done; for i in 1 2 3; do echo "side side-old-$i old"; done
+  for i in 1 2 3; do echo "served corner-new-$i $NEW acts $R"; done; echo "served corner-main-1 0 acts $R"
   for i in $(seq 12); do echo "served deck-$i $NEW edit_served $D"; done
   for s in 8 9 15 17 19 33 18 $(seq 20 32) 34 35 36 37; do echo "unit 0 $s"; echo "unit $NEW $s"; done; } | xargs -P 4 -L 1 bash -c '"$@"' _ | tee out/served
 echo "== judged $(date +%T)"

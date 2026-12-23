@@ -7286,7 +7286,9 @@ impl Engine {
             return false;
         };
         self.carries.get(&a).is_some_and(|k| {
-            let side = |b: Id| k.sides.iter().any(|(s, _)| *s == b);
+            // TRIAL: L2OLD leaves the new condition out.
+            let old = std::env::var("L2OLD").is_ok();
+            let side = |b: Id| !old && k.sides.iter().any(|(s, _)| *s == b);
             k.span > 0
                 && rest.len() as u64 + 2 >= k.load.crew
                 && !side(front.body)
