@@ -29,6 +29,7 @@ import { cpus, loadavg } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REPO_ROOT } from '../../lib/paths.mjs';
+import { dumpMemory } from './page-memory.mjs';
 import { ours, processes, services, sum, tree } from './procs.mjs';
 import { barOf, failed, readSamples, rows, table } from './slope.mjs';
 
@@ -283,13 +284,14 @@ try {
   };
   // Signalled by pid only: the processes under this one that take the signal. A Soul client's own process does not (its
   // environment is its own), and an unheard SIGUSR2 ends a process.
-  const snapshot = (why) => {
+  const snapshot = async (why) => {
     const mine = new Set(tree(processes(), process.pid));
     for (const p of processes()) if (mine.has(p.pid) && existsSync(join(out, 'node', `${p.pid}.jsonl`)) && services([p]).size) { try { process.kill(p.pid, 'SIGUSR2'); } catch { /* gone */ } }
     if (cdp) {
+      await Promise.race([dumpMemory(browser, join(out, 'node', `page-${why}.memory.json`)), sleep(60_000).then(() => { throw new Error('no answer in 60 s'); })]).catch((e) => say(`page's allocators: ${e.message}`));
       const file = join(out, 'node', `page-${why}.heapsnapshot`), chunk = ({ chunk: c }) => appendFileSync(file, c);
       cdp.on('HeapProfiler.addHeapSnapshotChunk', chunk);
-      cdp.send('HeapProfiler.takeHeapSnapshot', { reportProgress: false }).catch((e) => say(`page snapshot: ${e.message}`)).finally(() => cdp.off('HeapProfiler.addHeapSnapshotChunk', chunk));
+      await cdp.send('HeapProfiler.takeHeapSnapshot', { reportProgress: false }).catch((e) => say(`page snapshot: ${e.message}`)).finally(() => cdp.off('HeapProfiler.addHeapSnapshotChunk', chunk));
     }
     say(`heap snapshots: ${why}`);
   };
@@ -302,7 +304,7 @@ try {
   }
   sample();
   if (page) await tab.screenshot({ path: join(out, 'page-end.png') }).catch(() => {});
-  if (taken < snapshotsAt.length) snapshot(`minute-${snapshotsAt.at(-1)}`);
+  if (taken < snapshotsAt.length) await snapshot(`minute-${snapshotsAt.at(-1)}`);
   if (snapshotsAt.length) await sleep(60_000);
   say(`counts ${JSON.stringify(counts)}`); say(`last errors ${JSON.stringify(lastError)}`);
   if (existsSync(join(world.dir, 'logs/worldd.log'))) say(`world log: ${readFileSync(join(world.dir, 'logs/worldd.log'), 'utf8').split('\n').filter((l) => /panic|stopped for a restart/.test(l)).slice(-5).join(' | ')}`);
