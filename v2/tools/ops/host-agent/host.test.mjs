@@ -100,7 +100,7 @@ test('#9694 while a release\'s list stands only a new placement is refused, by n
 test('#9694 the release reads the pause from the agent itself: its count, or nothing from one that does not say', async () => {
   const f = await fixture();
   try {
-    const [asks] = /^host_placing\(\) \{[^]*?^host_ask\(\) \{$[^]*?^\}$/m.exec(await readFile('v2/tools/ops/release/release.sh', 'utf8'));
+    const [asks] = /^host_placing\(\) \{[^]*?^host_ask\(\) \{$[^]*?^\}$/m.exec(await readFile(new URL('../release/release.sh', import.meta.url), 'utf8'));
     const says = async (base, key = KEY, does = 'echo "$(host_placing)"') => {
       await writeFile(join(f.dir, 'host.key'), `${key}\n`);
       return (await promisify(execFile)('bash', ['-c', `set -euo pipefail\n${asks}\n${does}`], { env: { ...process.env, ETC: f.dir, RELEASE_HOST_URL: base } })).stdout;
