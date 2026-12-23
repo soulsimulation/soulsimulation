@@ -168,7 +168,10 @@ fn i9680_a_table_cleared_away_by_its_own_act_is_done() {
     let clear = (0, "test:clear_away", Some(wheel()), BTreeMap::new());
     let answers = g.all_said(vec![clear], 60);
     let there = g.now().tree().handle(wheel()).is_some();
-    println!("#9680 clear_away: {answers:?}; there {there}; {:?}", ends(&g, 0));
+    println!(
+        "#9680 clear_away: {answers:?}; there {there}; {:?}",
+        ends(&g, 0)
+    );
     g.world.stop();
     assert!(!there, "the table is gone");
     assert!(answers[0].is_ok(), "done: {answers:?}");
