@@ -45,6 +45,11 @@
             "kind": "eden:wardrobe",
             "fields": {
               "open": true
+            },
+            "links": {
+              "opener": [
+                "b1"
+              ]
             }
           },
           "b1": {
@@ -68,6 +73,47 @@
         "fix": {
           "form": "close"
         }
+      }
+    },
+    {
+      "name": "wardrobe_open_already_open_by_another",
+      "act": {
+        "this": "x1",
+        "form": "open"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:wardrobe",
+            "fields": {
+              "open": true
+            },
+            "links": {
+              "opener": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public",
+          "owner"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0,
+        "fix": null
       }
     },
     {
@@ -380,6 +426,11 @@
             "kind": "eden:dresser",
             "fields": {
               "open": "middle"
+            },
+            "links": {
+              "opener": [
+                "b1"
+              ]
             }
           },
           "b1": {
@@ -403,6 +454,50 @@
         "fix": {
           "form": "close"
         }
+      }
+    },
+    {
+      "name": "dresser_open_while_a_drawer_is_out_by_another",
+      "act": {
+        "this": "x1",
+        "form": "open",
+        "args": {
+          "drawer": "top"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:dresser",
+            "fields": {
+              "open": "middle"
+            },
+            "links": {
+              "opener": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public",
+          "owner"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0,
+        "fix": null
       }
     },
     {
@@ -3084,7 +3179,7 @@
             },
             "links": {
               "opener": [
-                "b2"
+                "b1"
               ]
             }
           },
@@ -3108,6 +3203,46 @@
         "fix": {
           "form": "close"
         }
+      }
+    },
+    {
+      "name": "crate_open_already_open_by_another",
+      "act": {
+        "this": "x1",
+        "form": "open"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:crate",
+            "fields": {
+              "open": true
+            },
+            "links": {
+              "opener": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0,
+        "fix": null
       }
     },
     {

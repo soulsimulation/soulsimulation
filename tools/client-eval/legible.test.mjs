@@ -2,7 +2,7 @@
 // act leaves, and how rows are counted.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { differs, expects, markdown, outcome, readings, shows, stepOf, words } from './legible.mjs';
+import { differs, expects, follow, ledNowhere, markdown, outcome, readings, shows, stepOf, words } from './legible.mjs';
 
 const ID = `${'ab'.repeat(16)}-7`;
 
@@ -30,6 +30,23 @@ test('what a done act leaves, from its entry, and whether a read shows it', () =
   assert.equal(shows(read, { what: 'state.open', want: true }), true);
   assert.equal(shows(read, { what: 'state.hidden', want: 1 }), null);
   assert.deepEqual(differs(read, { ...read, state: { level: 2, open: 1 }, holding: [ID] }), ['state.level', 'holding']);
+});
+
+test('a step named that was itself refused, or led nowhere, is listed', async () => {
+  assert.equal(ledNowhere({ end: 'cured', steps: ['take:<id> → done'] }), null);
+  assert.equal(ledNowhere({ end: 'cured', steps: ['pour:<id> into=<id> → refused not-permitted', 'take:<id> → done'] }), 'refused not-permitted');
+  assert.equal(ledNowhere({ end: 'not-cured', steps: ['find bass guitar → done'] }), 'not-cured');
+  assert.equal(ledNowhere({ end: 'words', steps: ['wait until it is free'] }), null);
+  const probe = { result: 'refused', code: 'field_differs', sent: true, checked: true, accepted: false, reason: 'its water is 0', follow: { end: 'not-cured', commands: 2, steps: ['pour:<id> → refused not-permitted', 'take:<id> → done'] } };
+  const r = readings([{ kind: 'eden:cup', act: 'sip', result: 'refused', probe }]);
+  assert.deepEqual(r.nowhere.map((x) => [x.kind, x.act, x.how, x.end]), [['eden:cup', 'sip', 'refused not-permitted', 'not-cured']]);
+  assert.match(markdown(r), /next step no way on: eden:cup sip: refused not-permitted \(then not-cured\): its water is 0/);
+  // of a loaf eaten meanwhile the answer names another: that one taken, the act is done
+  const other = `${'ab'.repeat(16)}-8`, sent = [];
+  const seat = { cli: async (...w) => { sent.push(w.join(' ')); return { ok: true, phase: 'done' }; } };
+  const gone = { code: 'thing-missing', detail: 'it is gone; next: find one like it, then ask again', try: { act: `take:${other}` } };
+  assert.equal((await follow(seat, gone, ID, ['act', `take:${ID}`, '--wait'], 'thing-missing')).end, 'cured');
+  assert.deepEqual(sent, [`act take:${other} --wait`]);
 });
 
 test('rows are counted by their first try', () => {

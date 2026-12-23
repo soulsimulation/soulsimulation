@@ -2888,6 +2888,7 @@ impl Forms {
         runner.makes(here);
         runner.puts(&effects);
         runner.held(held);
+        runner.leave(noted.leave);
         let kinds = amounts::kinds_named(w.tree, node, &effects);
         self.runs.insert(
             run,
@@ -5202,9 +5203,28 @@ pub fn may(
                 }
                 _ => who_may::sentence(&who, seen.then_some(named.as_slice())),
             };
-            refuse("not-permitted", format!("who may: {words}"))
+            // #9480: a form by which one gives up its own part, on a thing where nobody has that part: no act of the
+            // asker's leads to it, and the words say so.
+            let none = match &who {
+                Who::Link(t) if seen && ends.is_empty() && gives_up(f, t) => {
+                    "; there is nothing to give up; next: choose another act"
+                }
+                _ => "",
+            };
+            refuse("not-permitted", format!("who may: {words}{none}"))
         }
     }
+}
+
+/// Whether form `f` takes down the actor's own link `t` and makes no new one: a card played hands the turn on, and is
+/// for more than giving it up.
+fn gives_up(f: &replica::rules::json::Value, t: &str) -> bool {
+    use replica::rules::json::Value as J;
+    let is = |e: &J, k: &str, v: &str| e.get(k).and_then(J::str) == Some(v);
+    let effects = f.get("effects").and_then(J::arr).unwrap_or(&[]);
+    let mut of = effects.iter().filter(|e| is(e, "link", t));
+    let gives = |e: &J| is(e, "change", "unlink") && is(e, "from", "actor");
+    of.clone().any(gives) && !of.any(|e| is(e, "change", "link"))
 }
 
 /// `body` sits in `node`'s drive seat (SA-F14, E10): its entry's `vehicle.drive` names one body slot, and a body held

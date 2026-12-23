@@ -1614,7 +1614,8 @@ fn call(addr: &str, method: &str, path: &str, bearer: Option<&str>, body: &Json)
 #[test]
 fn a_created_world_is_unlisted_and_listed_by_its_creator_over_http() {
     use crate::accounts::serve::{App, run};
-    let store: &'static (dyn Store + Send + Sync) = Box::leak(Box::new(Memory::default()));
+    let memory: &'static Memory = Box::leak(Box::new(Memory::default()));
+    let store: &'static (dyn Store + Send + Sync) = memory;
     let mut templates = BTreeMap::new();
     templates.insert(
         "mars-camp".to_owned(),
@@ -1717,6 +1718,21 @@ fn a_created_world_is_unlisted_and_listed_by_its_creator_over_http() {
     // And back on it.
     assert_eq!(set(Some("test:Ada"), "my-mars-lab-2", false).0, 200);
     assert_eq!(public(), ["my-mars-lab-2"]);
+
+    // #9850: while the world store does not answer, nothing is refused as the asker's fault.
+    memory.set_reachable(false);
+    let offer = json!({"world": "my-mars-lab-2"});
+    for (path, body) in [
+        ("/v1/worlds/handoff/offer", &offer),
+        ("/v1/worlds/handoff/cancel", &offer),
+        ("/v1/worlds/settings", &offer),
+    ] {
+        assert_eq!(
+            call(&addr, "POST", path, Some("test:Ada"), body),
+            (503, json!({"refused": "store-unreachable"})),
+            "{path}"
+        );
+    }
 }
 
 /// #8240 (release-look): the operator unlists and lists a created world by its directory row, with nobody's sign-in

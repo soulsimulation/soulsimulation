@@ -4105,6 +4105,8 @@ fn archiving(
                     detail: panic_said(panic.as_ref()),
                 })
             });
+            // Its open object went with it, however it ended; the next one counts its own.
+            measures::ARCHIVE_OPEN.set((0, 0));
             let Err(e) = ended else { return Ok(()) };
             let fault = refusal(e.clone());
             measures::ARCHIVE_FAULTS.count(&fault);
@@ -4256,8 +4258,11 @@ fn archive_parts(
             feed.cut
         );
     }
-    // How far its closed objects reach, for the log's compactor (#3837).
-    let publish = |a: &Archiver<Again>| closed(a.durable_cursor());
+    // How far its closed objects reach, for the log's compactor (#3837), and what the open one holds (#9795).
+    let publish = |a: &Archiver<Again>| {
+        measures::ARCHIVE_OPEN.set(a.packer.open_records());
+        closed(a.durable_cursor())
+    };
     publish(&a);
     let mut indexed = a.shelf.writes.bundles;
     // One that began anew publishes nothing of the day it is in until it has taken every part it had taken before, so what
@@ -7959,6 +7964,16 @@ mod tests {
             memory.list("").unwrap().into_iter().map(held).collect()
         }
 
+        /// The records, and their bytes, in the open object of an archiver that has taken every part.
+        fn open_object(&self) -> (u64, u64) {
+            let memory = directoryd::directory::store::Memory::default();
+            let mut a = self.open(&memory).unwrap();
+            for (n, p) in self.parts.iter().enumerate() {
+                a.push(n as u64, p.clone()).unwrap();
+            }
+            a.packer.open_records()
+        }
+
         /// The log cut at record `n` as the compactor cuts it: its writer gives the bytes back after its next sync.
         fn cut(&self, n: u64) {
             let mut reader = LogReader {
@@ -8025,7 +8040,13 @@ mod tests {
                 move || {
                     opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     BATCH_BYTES.set(4 << 10);
-                    open()
+                    match measures::ARCHIVE_OPEN.now() {
+                        (0, 0) => open(),
+                        left => Err(Refusal {
+                            name: "test-open-object-left",
+                            detail: format!("{left:?} counted between two archivers"),
+                        }),
+                    }
                 }
             };
             let minter = replica::ids::Minter::new(Scope([7; 16]));
@@ -8137,6 +8158,8 @@ mod tests {
         let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
         for fork in [false, true] {
             let world = Staged::new("archiver-panics", fork);
+            let open_object = world.open_object();
+            assert!(open_object.0 > 0, "some records are in no closed object");
             let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
             // The world's parts handed on, half of them while the archiver is at the first ones, with a panic staged at
             // the `early`th place from its start and at the `late`th once it has taken every part. How often it was
@@ -8158,11 +8181,15 @@ mod tests {
                     let none = waits.queued == 0 && waits.left.is_none();
                     none && measures::ARCHIVE.said() == "{\"state\":\"current\"}"
                 });
+                until("it counts its open object anew", || {
+                    measures::ARCHIVE_OPEN.now() == open_object
+                });
                 std::thread::sleep(std::time::Duration::from_millis(50));
                 let early = stage(late);
                 let opens = Arc::clone(&work.opens);
                 let (again, ended) = work.ends();
                 ended.expect("no panic ends it");
+                assert_eq!(measures::ARCHIVE_OPEN.now(), (0, 0), "it went with it");
                 world.is_whole(&again, &format!("fork {fork}, {name}"));
                 let mut reached = BTreeMap::new();
                 for (_, day, last) in INDEXES.lock().unwrap().iter().filter(|w| w.0 == public) {

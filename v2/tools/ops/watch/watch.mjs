@@ -36,6 +36,10 @@
 // or its tasks + TASKS_PER_WORLD over its task cap. The two share no code (one is Rust, one runs off the machine), so
 // both tests use the same table and each names the other.
 //
+// The table the worlds are reached by, judged here from the look's `routes` (routesFile()), each a state: `routes` when the
+// file cannot be read or has a row no reader can use; `routes lock` when a writer's lock is ROUTES_LOCK_MS old. A writer holds
+// it for a moment, and the next one takes over from one that surely died, so an old lock is one nobody may take by itself.
+//
 // A world's copies off the machine (#9769), judged here from the look's `kept` (copies()), each a state: `backup` when its
 // backup, its log, its history or its public stream's copy has been behind, its store has given no answer, or its backup
 // has not looked at its stores, for KEPT_MS (15 min); only the last does not heal by itself. Each reason has its own time: the world's own count, and only where it gives none (a start that waits for its
@@ -99,6 +103,7 @@ export const DISK_PCT = 10;
 export const DEGRADED_MS = 15 * 60_000;
 /** #9769: how long a world's copies off the machine may be behind before it is trouble. */
 export const KEPT_MS = 15 * 60_000;
+export const ROUTES_LOCK_MS = 3 * 60_000;  // a writer holds it for a moment; the next one waits 5 s
 const SHIPPED_MS = 60_000;   // a log whose oldest record waits no longer than this is shipped: a piece is at most 10 s old when it is sent
 export const NEW_WORLD_GB = 1;      // the directory's DIRECTORYD_FIT_NEW_BYTES default (#5491)
 export const RESERVE_GB = 2;        // its DIRECTORYD_FIT_RESERVE_BYTES default
@@ -168,6 +173,11 @@ function checksOf(inst, body, { memoryPct = MEMORY_PCT, diskPct = DISK_PCT, newW
   if (d?.total_bytes > 0) {
     const pct = (100 * d.free_bytes) / d.total_bytes;
     out[`disk on ${inst.name}`] = pct < diskPct ? `disk: ${Math.round(pct)} % free (${gb(d.free_bytes)} of ${gb(d.total_bytes)} GB), alert under ${diskPct} %` : null;
+  }
+  const r = body.routes;
+  if (r) {
+    out[`routes on ${inst.name}`] = r.file ? `routes: the table the worlds are reached by is ${r.file}` : r.bad_rows > 0 ? `routes: ${r.bad_rows} row${r.bad_rows === 1 ? '' : 's'} of the table cannot be used` : null;
+    out[`routes lock on ${inst.name}`] = r.lock?.age_ms >= ROUTES_LOCK_MS ? `routes lock: held for ${span(r.lock.age_ms)}: no world can be made, archived or restored` : null;
   }
   const n = room(body, { newWorldGb, reserveGb });
   if (n != null) out[`full on ${inst.name}`] = n < 1 ? 'full: no room for one more world (new worlds are refused)' : null;
@@ -325,7 +335,7 @@ export function transitions(prev, seen, instances, now) {
   // A world, memory or machine check that was down and is on no look of a reachable instance (moved, removed, a world's
   // gateway once the world stops) is no longer watched.
   for (const name of Object.keys(checks)) {
-    const m = /^(?:(?:restarts of |late ticks of |stream of |backup of |backup setting of |claim of |archive of )?world .+|memory|service .+|disk|full|backups|backup settings|claims|archives) on (.+)$/.exec(name);
+    const m = /^(?:(?:restarts of |late ticks of |stream of |backup of |backup setting of |claim of |archive of )?world .+|memory|service .+|disk|full|routes|routes lock|backups|backup settings|claims|archives) on (.+)$/.exec(name);
     if (m && !seen[name] && instances.includes(m[1]) && reachable(m[1])) {
       up.push({ name, gone: true, line: `- ${name} (no longer on the machine)` });
       delete checks[name];

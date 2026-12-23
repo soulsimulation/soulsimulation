@@ -13,8 +13,17 @@ import { glints } from './groups/glints.ts';
 import { halos } from './groups/halos.ts';
 import { detail } from './groups/detail.ts';
 import { surface } from './groups/surface.ts';
+import { ceramic } from './groups/ceramic.ts';
+import { plants } from './groups/plants.ts';
+import { ground } from './groups/ground.ts';
+import { bloom } from './groups/bloom.ts';
+import { occlusion } from './groups/occlusion.ts';
+import { air } from './groups/air.ts';
+import { bounce } from './groups/bounce.ts';
+import { motion } from './groups/motion.ts';
 
-export const LOOK_DEFAULTS = { subjects, light, environment, tone, glass, orbs, reflections, night, volume, glints, halos, detail, surface };
+export const LOOK_DEFAULTS = { subjects, light, environment, tone, glass, orbs, reflections, night, volume, glints, halos, detail, surface,
+  ceramic, plants, ground, bloom, occlusion, air, bounce, motion };
 export type LookRecord = typeof LOOK_DEFAULTS;
 /** Values over the defaults: some groups, some fields of them. */
 export type LookValues = { [G in keyof LookRecord]?: Partial<LookRecord[G]> };
