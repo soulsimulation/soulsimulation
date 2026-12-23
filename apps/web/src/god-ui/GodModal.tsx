@@ -7,6 +7,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { closeGod, presenceWord, sendCommand, showSection, ticketStatus, useGod, withdrawCommand, type Ticket } from './god-store.ts';
 import { flyTo } from './camera.ts';
+import { clockAt } from '../agent-presence.ts';
 import { copyText } from '../clipboard.ts';
 import './god-modal.css';
 import { useDraft } from '../input-draft.ts';
@@ -145,7 +146,8 @@ function GodConsole({ paired, tools, prayers }: { paired: boolean; tools: ReactN
     finally { setSending(false); box.current?.focus(); }
   };
   const log = inbox?.log ?? [];
-  const waiting = inbox?.queued ?? 0, connected = !!inbox?.connected;
+  // #9886: on a v2 world the agent's client says whether anybody reads its messages, and a command waits 15 minutes
+  const waiting = inbox?.queued ?? 0, v2 = !!inbox?.v2, connected = !!inbox?.connected, reads = connected && (!v2 || inbox?.presence === 'listening');
   return <div className="gm-console" data-god-console="1" data-agent-message="god">
     <form className="gm-compose" onSubmit={(e) => { e.preventDefault(); void send(); }}>
       <textarea ref={box} rows={2} aria-label="Command for your agent" placeholder={paired ? 'Tell your agent what to build or change…' : 'Write a command; it waits for your agent…'}
@@ -155,20 +157,31 @@ function GodConsole({ paired, tools, prayers }: { paired: boolean; tools: ReactN
     </form>
     <p className="gm-under" data-direct-chat="1">You can also give instructions directly in your agent’s chat.</p>
     <p className="gm-under">
-      {waiting > 0 ? <b data-queued={waiting}>{waiting === 1 ? '1 command' : `${waiting} commands`} {connected ? 'in the queue' : 'waiting for your agent'}</b>
-        : <span>{connected ? 'Your agent takes commands one at a time, in order.' : paired ? 'Commands wait here, in order, until your agent reconnects and starts listening.' : 'Commands wait here, in order, until your agent pairs and starts listening.'}</span>}
+      {waiting > 0 ? <b data-queued={waiting}>{waiting === 1 ? '1 command' : `${waiting} commands`} {reads ? 'in the queue' : 'waiting for your agent'}</b>
+        : <span>{v2 && !reads ? 'Your agent is not listening now. A command waits for it for 15 minutes.' : connected ? 'Your agent takes commands one at a time, in order.' : paired ? 'Commands wait here, in order, until your agent reconnects and starts listening.' : 'Commands wait here, in order, until your agent pairs and starts listening.'}</span>}
     </p>
     {error && <p className="gm-error" role="alert">{error}</p>}
     {inboxError && !inbox && <p className="gm-error">Your agent's commands could not be loaded. Retrying…</p>}
     <div className="gm-tools" data-god-tools="1">{tools}</div>
     {prayers}
     {inbox && !log.length && <p className="gm-empty">Nothing sent yet. Each command you send shows here with what happened to it.</p>}
-    {log.length > 0 && <ol className="gm-log" data-god-log="1" aria-label="Commands, newest first">{log.map((t) => <TicketRow key={t.id} t={t} now={now} unavailable={!connected} />)}</ol>}
+    {log.length > 0 && <ol className="gm-log" data-god-log="1" aria-label="Commands, newest first">{log.map((t, i) => <TicketRow key={t.id} t={t} now={now} unavailable={!reads} withdraws={!v2} resent={log.slice(0, i).some((x) => x.text === t.text)} />)}</ol>}
   </div>;
 }
 
-function TicketRow({ t, now, unavailable }: { t: Ticket; now: number; unavailable: boolean }) {
-  const s = ticketStatus(t), [busy, setBusy] = useState(false);
+/** #9886: what a v2 world's command came to when nobody answered it, as far as this page knows; null while it is open. */
+function endedLine(t: Ticket, key: string): string | null {
+  const by = t.until === undefined ? '' : clockAt(t.until);
+  if (key === 'lapsed') return `Your agent did not read this by ${by}, so it was dropped.`;
+  if (key === 'unanswered') return `Your agent read this but did not answer by ${by}. It may still be at work: look at the world before you send it again.`;
+  return key === 'unknown' ? `This page lost its connection after you sent this, so it can't tell whether your agent ${t.state === 'delivered' ? 'answered' : 'read'} it. Look at the world before you send it again.` : null;
+}
+
+/** `withdraws`: whether this world can take a command back (the old engine; a v2 world's mailbox cannot, #9886);
+ *  `resent`: whether a newer command says the same, so a lapsed one is not offered again. */
+function TicketRow({ t, now, unavailable, withdraws, resent }: { t: Ticket; now: number; unavailable: boolean; withdraws: boolean; resent: boolean }) {
+  const s = ticketStatus(t, now), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const ended = endedLine(t, s.key);
   const go = t.focus ? () => { const f = t.focus!; closeGod(); flyTo(f.x, f.y, f.z, { distance: Math.max(18, f.span * 1.6) }); } : null;
   const when = t.acknowledgedAt ?? t.deliveredAt ?? t.sentAt;
   const open = s.key === 'pending' || s.key === 'progress';
@@ -178,23 +191,26 @@ function TicketRow({ t, now, unavailable }: { t: Ticket; now: number; unavailabl
     <div className="gm-tbody">
       <p className="gm-cmd">{t.text}</p>
       {t.reply && <p className="gm-reply">{t.reply}</p>}
-      {s.key === 'pending' && unavailable && now - t.sentAt >= 8000 && <ListenerNotice />}
+      {s.key === 'pending' && unavailable && now - t.sentAt >= 8000 && <ListenerNotice until={t.until} />}
+      {ended && <p className="gm-note" data-ended={s.key}>{ended}</p>}
+      {error && !resent && <p className="gm-note" role="alert">{error}</p>}
       <div className="gm-tmeta">
         <span className="gm-status">{s.word}</span><span className="gm-when" title={new Date(when).toLocaleString()}>{ago(when, now)}</span>
         {go && <button type="button" className="gm-go" data-ticket-go={t.id} onClick={go} title="Fly the camera to it">{GO}<span>{t.focus!.label ? `Go to ${t.focus!.label}` : 'Go there'}{t.focus!.count > 1 ? ` +${t.focus!.count - 1}` : ''}</span></button>}
-        {open && <button type="button" className="gm-textbtn gm-withdraw" data-withdraw={t.id} disabled={busy} onClick={async () => { setBusy(true); try { await withdrawCommand(t.id); } catch { /* the next poll shows the truth */ } finally { setBusy(false); } }}>Withdraw</button>}
+        {s.key === 'lapsed' && !resent && <button type="button" className="gm-textbtn gm-withdraw" data-send-again={t.id} disabled={busy} onClick={async () => { setBusy(true); try { await sendCommand(t.text); setError(''); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }}>Send again</button>}
+        {open && withdraws && <button type="button" className="gm-textbtn gm-withdraw" data-withdraw={t.id} disabled={busy} onClick={async () => { setBusy(true); try { await withdrawCommand(t.id); } catch { /* the next poll shows the truth */ } finally { setBusy(false); } }}>Withdraw</button>}
       </div>
     </div>
   </li>;
 }
 
 /** A queued command stays intact; this only explains how to resume the agent's listener. */
-function ListenerNotice() {
+function ListenerNotice({ until }: { until?: number }) {
   const instruction = 'Start listening for this world’s God Mode commands.';
   const [copied, setCopied] = useState(false), [manual, setManual] = useState(false);
   useEffect(() => { if (!copied) return; const timer = setTimeout(() => setCopied(false), 2000); return () => clearTimeout(timer); }, [copied]);
   return <div className="gm-listener-notice" role="status">
-    <p>Your command is queued, but your agent doesn’t appear to be listening. In your agent’s chat, ask: ‘Start listening for this world’s God Mode commands.’</p>
+    <p>{until === undefined ? 'Your command is queued, but your agent doesn’t appear to be listening.' : `Your agent is not listening now. The command waits for it until ${clockAt(until)}.`} In your agent’s chat, ask: ‘Start listening for this world’s God Mode commands.’</p>
     <button type="button" className="gm-textbtn" onClick={async () => { if (await copyText(instruction)) setCopied(true); else setManual(true); }}>{copied ? 'Copied' : 'Copy instruction'}</button>
     {manual && <input className="gm-prompt" aria-label="Instruction for your agent" value={instruction} readOnly onFocus={(e) => e.target.select()} />}
   </div>;
