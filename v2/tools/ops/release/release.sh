@@ -2069,19 +2069,29 @@ remote() {
 
 # alone <command> [args]: a command that changes the worlds or New world holds $WORLDS_ROOT/release.lock from its first
 # line to its last, so nothing else on the machine (an operator's archive) works on a world meanwhile: it asks
-# `flock -n -s <the file> true`, which exits 1 while a release holds it. The lock is the operating system's, so a run
-# that dies lets it go; what such a run left half done is $RENAMING's to say. A second release is refused.
+# `flock -n -s <the file> true`, which exits 1 while a release holds it. A second release is refused, after 5 s.
+# The file is held by a process of its own that ends within half a second of this one, however this one ends, and is
+# given to no other: a program that outlives the run (one that hangs, a unit it started) can never hold it.
 alone() {
+  local me got
   case "$1 ${3:-}" in "move "* | "rollback "* | "placement run" | "reseed run" | "reseed-undo run") ;; *) return 0 ;; esac
   command -v flock > /dev/null || return 0
   mkdir -p "$WORLDS_ROOT"
-  exec 9>> "$WORLDS_ROOT/release.lock"
-  flock -n 9 || refuse "release.running: another release, or an operator's work on a world, holds release.lock: nothing changed"
+  me=$(exec sh -c 'echo $PPID') # this shell, which is not $$ in a pipe
+  read -r got < <(
+    trap '' HUP INT TERM PIPE
+    exec 9>> "$WORLDS_ROOT/release.lock"
+    if ! flock -w 5 9; then echo busy; exit 0; fi
+    echo held
+    exec < /dev/null > /dev/null 2>&1
+    while kill -0 "$me"; do sleep 0.5 9>&-; done
+  ) || true
+  [ "$got" = held ] || refuse "release.running: another release, or an operator's work on a world, holds release.lock: nothing changed"
 }
 
 main() {
   local cmd=${1:-}
-  alone "$@"
+  [ $# = 0 ] || alone "$@"
   shift || true
   case $cmd in
     checks | bundle | stage | verify | move | bodies | appearance | stream | mailbox | inbox | rollback | reseed | placement | news | publish | remote) "$cmd" "$@" ;;
