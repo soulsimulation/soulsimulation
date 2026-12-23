@@ -14,10 +14,12 @@ use axum::http::header::CACHE_CONTROL;
 use axum::http::{HeaderMap, HeaderValue, Uri};
 use axum::response::Response;
 use axum::routing::{get, post};
+use futures_util::{Sink, SinkExt};
 use replica::effects::Actor;
 use replica::encode::{Name, Value, decode, encode, from_hex};
 use replica::intent_decode::{LIMITS, decode as decode_intent};
 use replica::intents::{Answer, Hello, PROTOCOL, answer_hello};
+use tokio::sync::mpsc::Receiver;
 
 use crate::Gateway;
 use crate::floor;
@@ -83,8 +85,10 @@ const MESSAGE_MOST: usize = LIMITS.frame_bytes as usize;
 /// child's hash, 36 bytes each), with the client's own request number in place of the gateway's and the WebSocket
 /// header. tungstenite refuses to send a message over its write buffer's limit and the socket ends (1006 at the
 /// client); at 64 KiB a first sync stopped at a room of about 1,800 children (#3424). It bounds one message in
-/// flight, not memory held: each send is flushed before the next (`write_buffer_size(0)`).
-const SEND_MOST: usize = FRAME_MOST + 64;
+/// flight, not memory held: each send is flushed before the next, but for the items joined in one write ([`JOINED`]).
+const SEND_MOST: usize = JOINED + FRAME_MOST + 64;
+/// The items joined in one write ([`send_ready`]) are written once they pass this many bytes, and go on after it.
+const JOINED: usize = 16 << 10;
 /// How long a socket has to send its first frame and to sign in.
 const SIGN_IN_WITHIN: Duration = Duration::from_secs(10);
 /// The close of a socket that sent a message over [`MESSAGE_MOST`] (O8, #2805): 1009, Message Too Big, refused from
@@ -162,7 +166,7 @@ async fn upgrade(
         .is_some_and(|q| q.split('&').any(|p| p == crate::FREE));
     let mut res = ws
         .read_buffer_size(READ_BUFFER)
-        .write_buffer_size(0)
+        .write_buffer_size(JOINED)
         .max_write_buffer_size(SEND_MOST)
         .max_message_size(MESSAGE_MOST)
         .max_frame_size(MESSAGE_MOST)
@@ -361,7 +365,16 @@ async fn send_view(
     behind: &mut bool,
     message: Message,
 ) -> bool {
-    match tokio::time::timeout_at(probe.by(), socket.send(message)).await {
+    within(probe, behind, socket.send(message)).await
+}
+
+/// `sending`'s outcome if it comes within the probe's bound; else the socket fell behind.
+async fn within(
+    probe: &Probe,
+    behind: &mut bool,
+    sending: impl Future<Output = Result<(), axum::Error>>,
+) -> bool {
+    match tokio::time::timeout_at(probe.by(), sending).await {
         Ok(sent) => sent.is_ok(),
         Err(_) => {
             *behind = true;
@@ -378,13 +391,44 @@ async fn send_agent(
     behind: &tokio::sync::Notify,
     let_go: &mut bool,
 ) -> bool {
+    unless_let_go(behind, let_go, socket.send(message)).await
+}
+
+/// `sending`'s outcome, unless the socket is let go for a full queue meanwhile ([`send_agent`]).
+async fn unless_let_go(
+    behind: &tokio::sync::Notify,
+    let_go: &mut bool,
+    sending: impl Future<Output = Result<(), axum::Error>>,
+) -> bool {
     tokio::select! {
-        sent = socket.send(message) => sent.is_ok(),
+        sent = sending => sent.is_ok(),
         _ = behind.notified() => {
             *let_go = true;
             false
         }
     }
+}
+
+/// Sends `first`, and with it, as one write, the items that wait behind it in `more` now, in order. In a crowd a tick's
+/// items come together: each a write of its own is a packet of its own, now that a connection sends at once
+/// ([`crate::listed::prompt`]). `may` is asked before each of them: once it says no, the rest stay where they are.
+async fn send_ready<S: Sink<Message> + Unpin>(
+    socket: &mut S,
+    first: Vec<u8>,
+    more: Option<&mut Receiver<Vec<u8>>>,
+    may: impl Fn() -> bool,
+) -> Result<(), S::Error> {
+    socket.feed(binary(first)).await?;
+    if let Some(more) = more {
+        for _ in 0..more.len() {
+            if !may() {
+                break;
+            }
+            let Ok(item) = more.try_recv() else { break };
+            socket.feed(binary(item)).await?;
+        }
+    }
+    socket.flush().await
 }
 
 fn binary(frame: Vec<u8>) -> Message {
@@ -532,7 +576,7 @@ async fn serve(
     // 4. Intents in, the stream out; view items out once it subscribes, to this socket alone (`views.rs`). Until the
     // gateway stops: then the socket closes with 1012 (O16). Or until it is let go for a full queue, its stream's or
     // its view items': then it closes with 1013 `agent.behind` at once, what is still queued not sent (#4979).
-    let mut view: Option<(u64, tokio::sync::mpsc::Receiver<Vec<u8>>)> = None;
+    let mut view: Option<(u64, Receiver<Vec<u8>>)> = None;
     let mut closing = gw.closing.subscribe();
     // The newest sequence of an intent read from this socket (#4978): told when another takes the grant from it.
     let mut read = 0;
@@ -652,7 +696,9 @@ async fn serve(
             } => match item {
                 Some(frame) => {
                     if !crate::creator::permits(&gw,actor,authority) { let _=send(&mut socket,control(token::REFUSED)).await;break; }
-                    ok = send_agent(&mut socket, binary(frame), &behind, &mut let_go).await;
+                    let more = view.as_mut().map(|(_, items)| items);
+                    let may = || crate::creator::permits(&gw,actor,authority);
+                    ok = unless_let_go(&behind, &mut let_go, send_ready(&mut socket, frame, more, may)).await;
                 },
                 // Its view queue was full: let go, as a slow stream is.
                 None => {
@@ -776,7 +822,7 @@ async fn serve_view(gw: Arc<Gateway>, mut socket: WebSocket, presented: ViewToke
     };
     let mut ok = send(&mut socket, control(VIEW_STARTED)).await;
     let mut asked: Option<Value> = None;
-    let mut sub: Option<(u64, tokio::sync::mpsc::Receiver<Vec<u8>>)> = None;
+    let mut sub: Option<(u64, Receiver<Vec<u8>>)> = None;
     // W10 (#2802): the owner's box. Its grants' messages are told on `mail`, and its own puts answered there too.
     let (watching, reply, mut mail) = gw.watch(&view.grants);
     // #4078: how far behind its stream the socket is, and whether it fell further than the bound.
@@ -871,7 +917,9 @@ async fn serve_view(gw: Arc<Gateway>, mut socket: WebSocket, presented: ViewToke
             } => match item {
                 Some(frame) => {
                     if !allowed(&view,&authority) { send_view(&mut socket,&probe,&mut behind,refuse.clone()).await;break; }
-                    ok = send_view(&mut socket, &probe, &mut behind, binary(frame)).await;
+                    let more = sub.as_mut().map(|(_, items)| items);
+                    let may = || allowed(&view,&authority);
+                    ok = within(&probe, &mut behind, send_ready(&mut socket, frame, more, may)).await;
                 },
                 None => break,
             },
@@ -1051,6 +1099,8 @@ pub(crate) fn unix_us() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
 
     #[test]
     fn a_client_asks_the_world_for_hashes_and_records_only() {
@@ -1059,5 +1109,61 @@ mod tests {
         asked.insert(wire::ACTOR, Value::Bytes(vec![1]));
         asked.insert(wire::BODIES, Value::Uint(1));
         assert_eq!(of_a_client(asked), hashes);
+    }
+
+    /// A socket that keeps what it is given, and how much of it each write took.
+    #[derive(Default)]
+    struct Kept {
+        given: Vec<Message>,
+        writes: Vec<usize>,
+    }
+
+    impl Sink<Message> for Kept {
+        type Error = axum::Error;
+        fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), axum::Error>> {
+            Poll::Ready(Ok(()))
+        }
+        fn start_send(mut self: Pin<&mut Self>, m: Message) -> Result<(), axum::Error> {
+            self.given.push(m);
+            Ok(())
+        }
+        fn poll_flush(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Result<(), axum::Error>> {
+            let given = self.given.len();
+            self.writes.push(given);
+            Poll::Ready(Ok(()))
+        }
+        fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), axum::Error>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    /// #10045: the items that wait together go in one write, in order; none goes once it may not be seen.
+    #[tokio::test]
+    async fn items_that_wait_together_go_in_one_write_each_while_it_may_be_seen() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        for n in 1..=5u8 {
+            tx.try_send(vec![n]).unwrap();
+        }
+        let items =
+            |of: std::ops::RangeInclusive<u8>| of.map(|n| binary(vec![n])).collect::<Vec<_>>();
+        // The permission is gone after two more: the other three stay in the queue.
+        let (mut socket, asked) = (Kept::default(), std::cell::Cell::new(0));
+        let may = || asked.replace(asked.get() + 1) < 2;
+        send_ready(&mut socket, vec![0], Some(&mut rx), may)
+            .await
+            .unwrap();
+        assert_eq!((socket.given, socket.writes), (items(0..=2), vec![3]));
+        // The rest goes with the next, and one item with none behind it goes at once.
+        let mut socket = Kept::default();
+        send_ready(&mut socket, vec![2], Some(&mut rx), || true)
+            .await
+            .unwrap();
+        send_ready(&mut socket, vec![6], Some(&mut rx), || true)
+            .await
+            .unwrap();
+        assert_eq!((socket.given, socket.writes), (items(2..=6), vec![4, 5]));
     }
 }

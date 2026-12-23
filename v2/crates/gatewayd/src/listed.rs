@@ -16,8 +16,9 @@ use tokio::task::JoinHandle;
 /// The answer to a source the machines list does not name: written without reading anything, then closed.
 pub const NOT_LISTED: &[u8] = b"HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 21\r\nConnection: close\r\n\r\nnot-a-listed-machine\n";
 
-/// Each answer written to `stream` goes at once. As a connection comes, a small one written right after another is held
-/// until the first is acknowledged: a client heard its second answer a round trip late, or 40 ms late over loopback.
+/// Each answer written to `stream` goes at once (#10045). As a connection comes, a small one written right after another
+/// is held until the first is acknowledged: a client heard its second answer a round trip late, or 40 ms late over
+/// loopback.
 fn at_once(stream: &TcpStream) {
     let _ = stream.set_nodelay(true);
 }
@@ -201,7 +202,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A connection of either listener sends each answer at once, not once the one before it is acknowledged.
+    /// #10045: a connection of either listener sends each answer at once, not once the one before it is acknowledged.
     #[tokio::test]
     async fn a_connection_sends_each_answer_at_once() {
         async fn sends_at_once(
