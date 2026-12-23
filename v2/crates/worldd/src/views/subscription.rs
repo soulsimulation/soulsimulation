@@ -2192,6 +2192,25 @@ mod seed_speech_tests {
             whisper(&mut hub, 20, 100 + n, 3);
         }
         assert_eq!(hub.said.len(), SAID_KEPT);
+        // Twenty who were cut off for all of it, one of whom it was all said to: each looks through what is kept once,
+        // and is sent it within its own budget, as anything else.
+        let started = std::time::Instant::now();
+        for body in 3..23 {
+            assert_eq!(again(&mut hub, body, 20).0.is_empty(), body != 3);
+        }
+        let took = started.elapsed();
+        println!("i9515: twenty caught up from {SAID_KEPT} utterances in {took:?}");
+        assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+        let r = Request {
+            scopes: vec![Scope::Follow(id(3))],
+            level: Level::Counts,
+            budget: 8_000,
+        };
+        let sub = hub.subscribe_as(r, BTreeSet::from([id(3)])).unwrap();
+        hub.again(sub, 20).unwrap();
+        let sent: usize = hub.drain(sub).iter().map(|o| o.bytes.len()).sum();
+        assert!((1..=8_000).contains(&sent), "{sent} bytes at once");
+        hub.unsubscribe(sub);
         assert_eq!(again(&mut hub, 2, 12), (vec![], false));
         assert_eq!(again(&mut hub, 2, 13), (vec![], true));
     }

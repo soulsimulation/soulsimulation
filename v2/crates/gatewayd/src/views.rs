@@ -217,8 +217,12 @@ impl Views {
     fn connected(&self) -> mpsc::UnboundedReceiver<Vec<u8>> {
         let (tx, rx) = mpsc::unbounded_channel();
         let mut s = self.state();
-        for (frame, _, _, _, _, since) in s.subs.values() {
+        for (frame, tx_sub, _, _, _, since) in s.subs.values() {
             let again = since.and_then(|second| {
+                // The capture is told that the world was asked, for the world's word that all of it was sent.
+                let asked = encode(&Value::Map([(1, Value::Uint(12))].into())).ok()?;
+                let asked = encode(&Value::Map([(ITEM, Value::Bytes(asked))].into())).ok()?;
+                let _ = tx_sub.try_send(asked);
                 let Value::Map(mut m) = decode(frame).ok()?.value else {
                     return None;
                 };
