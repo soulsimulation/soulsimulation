@@ -9,14 +9,14 @@ defaults:
     shell: bash -eo pipefail {0}
 env:
   GH_TOKEN: ${{ github.token }}
-  RELEASE: cc501978d0a48e250147fe93d5dcc990006dfe6b
+  RELEASE: ff98602215143c4e08cb1ec0c46c8212e3c727f3
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, ref: cc501978d0a48e250147fe93d5dcc990006dfe6b }
+        with: { persist-credentials: false, ref: ff98602215143c4e08cb1ec0c46c8212e3c727f3 }
       - id: kept
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -60,7 +60,7 @@ jobs:
           tar -xzf kit/souls-kit-2.47.tar.gz -C kit
           export OLDBIN=$(dirname "$(find "$PWD/kit" -name worldd -type f | head -1)") OLDLIB=$(dirname "$(find "$PWD/kit" -name replica.js | head -1)")
           export NEWBIN=$PWD/out/bin NEWLIB=$PWD/out/lib OLDKINDS=$PWD/old/content/kinds NEWKINDS=$PWD/new/content/kinds HELD=$PWD/new/trial/held ARM=${{ matrix.arm }}
-          ONLY='petanque_piste' node new/trial/held.test.mjs
+          ONLY='shared_meal hall_lecture screen_lecture dance_floor petanque_piste sailboat' node new/trial/held.test.mjs
   play-new:
     needs: build
     strategy:
