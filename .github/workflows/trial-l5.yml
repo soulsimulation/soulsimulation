@@ -1,0 +1,44 @@
+name: trial-l5
+on:
+  push:
+    branches: ['trial/l5-generation-*']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+  CARGO_TARGET_DIR: /tmp/target
+jobs:
+  carried-both-ways:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: old, ref: v0.197, persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: 0.197's programs and this build's
+        run: |
+          pnpm install --frozen-lockfile > /tmp/install.log 2>&1 & p=$!
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --target wasm32-unknown-unknown --no-self-update
+          mkdir -p /tmp/old /tmp/new
+          (cd old/v2 && git rev-parse HEAD && cargo build --release --locked -q -p worldd -p gatewayd -p driver)
+          cp /tmp/target/release/{worldd,gatewayd,driver} /tmp/old/
+          (cd v2 && cargo build --release --locked -q -p worldd -p gatewayd)
+          cp /tmp/target/release/{worldd,gatewayd} /tmp/new/
+          sha256sum /tmp/old/worldd /tmp/new/worldd | cut -c1-16
+          cd v2
+          cargo install wasm-bindgen-cli --version "$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)" --locked --root /tmp/tools --quiet
+          cargo build -q -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          /tmp/tools/bin/wasm-bindgen --target web --out-dir /tmp/pkg /tmp/target/wasm32-unknown-unknown/release/replica.wasm
+          cd ..; wait $p
+          node v2/tools/import-eden/export/export.ts --out /tmp/facts.json | tail -2
+      - name: Written by 0.197, carried on by this build, then by 0.197 again, and read throughout
+        run: node v2/tools/bench/late-parts/trial-carry.mjs /tmp/facts.json /tmp/carry /tmp/old /tmp/new /tmp/pkg content/kinds
