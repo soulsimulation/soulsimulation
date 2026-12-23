@@ -168,10 +168,12 @@ pub(super) fn of(tree: &Tree, ground: Id) -> Option<Result<Fixed, String>> {
     if plain(tree.node(gh)?.kind().as_str()) != GROUND || crate::ground::scene::without_under() {
         return None;
     }
+    let clock = std::time::Instant::now();
     let was = KEPT.with(|k| k.borrow_mut().remove(&ground));
     let kept = again(tree, gh, was).ok()?;
     let fixed = kept.fixed.clone();
     KEPT.with(|k| k.borrow_mut().insert(ground, kept));
+    crate::m9440(0, clock.elapsed());
     #[cfg(debug_assertions)]
     assert!(
         Fixed::afresh(&tree.frozen(), ground).is_ok_and(|f| f == fixed),

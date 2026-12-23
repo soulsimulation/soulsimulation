@@ -448,8 +448,13 @@ fn fixed_seated(
     ground: Id,
 ) -> Result<(Fixed, Seated), String> {
     let fixed = Fixed::of(tree, ground)?;
+    let clock = std::time::Instant::now();
     let s = seated(tree, loads, ground, fixed.level())?;
-    Ok((with_seated(&fixed, &s), s))
+    sim::m9440(1, clock.elapsed());
+    let clock = std::time::Instant::now();
+    let all = with_seated(&fixed, &s);
+    sim::m9440(2, clock.elapsed());
+    Ok((all, s))
 }
 
 pub(super) fn lowering_occupied() -> Refusal {
@@ -8045,6 +8050,13 @@ impl Engine {
         town: &sim::walk::town::Town,
         now: Micros,
     ) {
+        let m = sim::M9440.with(|m| std::mem::take(&mut *m.borrow_mut()));
+        if m[0].0 > 0 {
+            eprintln!(
+                "worldd: m9440 {now} readings {:?} seated {:?} added {:?} us",
+                m[0], m[1], m[2]
+            );
+        }
         let versions = &town.versions;
         // #9440: read whole once, at the start's first tick, before anybody is here to wait for it: a carry's readings
         // from then on read only what has changed.

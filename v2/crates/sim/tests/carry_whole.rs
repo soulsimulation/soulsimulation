@@ -513,7 +513,18 @@ fn same_answers(im: &mut Import, step: usize) {
     let mut w = world(im);
     let tree = &mut im.tree;
     let clock = Instant::now();
+    let rss = || -> u64 {
+        let s = std::fs::read_to_string("/proc/self/statm").unwrap_or_default();
+        s.split(' ')
+            .nth(1)
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+            * 4
+    };
+    drop(Fixed::afresh(tree, w.ground).unwrap());
+    let before = rss();
     let whole = Fixed::of(tree, w.ground).unwrap();
+    println!("resident: {before} KB, with it kept {} KB", rss());
     println!(
         "{} boxes, first read in {:?}",
         whole.quads.len(),
