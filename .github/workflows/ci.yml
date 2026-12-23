@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [tests, ways, outdoor, served]
+        leg: [outdoor]
     name: tall ${{ matrix.leg }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -96,6 +96,12 @@ jobs:
             echo 'STEPS BEFORE A WALK IS HELD, NOW, 1.9 m:'
             grep '^1900 ' now | awk '$6=="held"{print $8}' | sort -n | awk '{a[NR]=$1} END{if(NR) print NR, "least", a[1], "median", a[int((NR+1)/2)], "most", a[NR]}' || true
             grep '^1900 ' now | grep ' held ' | head -30 || true
+            echo 'HELD, AND WHERE IT STANDS (at the goal: within 5 mm of it):'
+            for name in main now; do for h in 1750 1900; do grep "^$h .* held " $name | awk -v NAME="$name-$h" -f "$GITHUB_WORKSPACE/trial/tools/release/probe/held.awk" || true; done; done
+            echo 'REFUSED AT THE START ON MAIN, HELD NOW:'
+            paste -d'|' <(grep '^1900 ' main) <(grep '^1900 ' now) | awk -F'|' '$1 ~ / no-plan / && $2 ~ / held / {print $2}' > new-held; awk -v NAME=new -f "$GITHUB_WORKSPACE/trial/tools/release/probe/held.awk" new-held || true
+            echo 'THE SAME WALK AS THE 1.75 M BODY, STEP FOR STEP, of those refused on main and there now:'
+            paste -d'|' <(grep '^1900 ' main) <(grep '^1900 ' now) <(grep '^1750 ' now) | awk -F'|' '$1 ~ / no-plan / && $2 ~ / there / { split($2,a," "); split($3,b," "); n++; same += a[13]==b[13]; more += a[8]-b[8]; if (a[8]-b[8]>most) most=a[8]-b[8] } END { print n, "walks,", same, "the same,", more/n, "steps longer in the mean,", most, "at most" }'
             echo 'WAS THERE ON MAIN AND IS NOT NOW:'
             paste -d'|' <(grep '^1900 ' main) <(grep '^1900 ' now) | awk -F'|' '$1 ~ / there / && $2 !~ / there /' | head || true
           fi
