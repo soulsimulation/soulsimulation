@@ -1,0 +1,44 @@
+name: trial-undo
+on:
+  push:
+    branches: ['trial/9493-l20-undo']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+    working-directory: v2
+jobs:
+  undo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      BRAIN_MODE: fake
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-o1-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-o1-${{ runner.os }}-
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+      - name: With the line, every test of the undo
+        run: cargo test -p sim --locked --lib edit::undo 2>&1 | grep -a "^test \|test result\|panicked\|left:\|right:\|^error" | tail -80
+      - name: Without the line, and without each of its two fields
+        if: ${{ !cancelled() }}
+        run: |
+          f=crates/sim/src/edit/undo/mod.rs; cp $f /tmp/mod.rs
+          try() { echo "TRIAL $1"; cargo test -p sim --locked --lib edit::undo 2>&1 | grep -a "FAILED\|test result\|panicked\|field 16\|left:\|right:\|^error" | tail -20 || true; cp /tmp/mod.rs $f; }
+          sed -i '/F_LEFT_HELD, carry::F_LEFT_IN_AIR/d; /use crate::activity::carry;/d' $f; git diff --stat -- $f; try "without the line"
+          sed -i 's/\[carry::F_LEFT_HELD, carry::F_LEFT_IN_AIR\]/[carry::F_LEFT_HELD]/' $f; git diff --stat -- $f; try "without 167"
+          sed -i 's/\[carry::F_LEFT_HELD, carry::F_LEFT_IN_AIR\]/[carry::F_LEFT_IN_AIR]/' $f; git diff --stat -- $f; try "without 166"
+      - name: Clippy of both crates
+        if: ${{ !cancelled() }}
+        run: rustup component add clippy && cargo clippy -p sim -p worldd --locked --lib --tests -- -D warnings 2>&1 | tail -30
