@@ -168,9 +168,6 @@ fn i8122_the_words_the_client_reads_a_next_step_from() {
         ),
     ];
     for (what, source, words) in read {
-        assert!(
-            source.contains(words),
-            "{what}: the client reads {words:?}"
-        );
+        assert!(source.contains(words), "{what}: the client reads {words:?}");
     }
 }
