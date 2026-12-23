@@ -320,9 +320,10 @@ impl Engine {
                 .is_some_and(|ms| ms.iter().any(|m| m.body == body || m.soul == soul))
         };
         among(activity)
-            || self.activities.holder(body).is_some_and(|crew| {
-                steps::member_parent(t, crew) == Some(activity) && among(crew)
-            })
+            || self
+                .activities
+                .holder(body)
+                .is_some_and(|crew| steps::member_parent(t, crew) == Some(activity) && among(crew))
     }
 
     /// What a required carrier is told when its request to leave runs
