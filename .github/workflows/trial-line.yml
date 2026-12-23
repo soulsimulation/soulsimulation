@@ -1,0 +1,67 @@
+name: trial-line
+on:
+  push:
+    branches: ['trial/10083-line-l20']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  repeat:
+    strategy:
+      fail-fast: false
+      matrix: { part: [line] }
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      BRAIN_MODE: fake
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-o1-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-o1-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt --no-self-update
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The client's line for who stands in a load's way, on this world and on one without the rule
+        run: |
+          rustup target add wasm32-unknown-unknown --toolchain "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)"
+          mkdir -p /tmp/out; bad=0
+          (cd v2
+           cargo build --locked -p worldd -p gatewayd -p testworld
+           v=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+           cargo install wasm-bindgen-cli --version "$v" --locked --root target/tools --quiet
+           cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+           target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm) >/tmp/out/build.txt 2>&1 || { tail -40 /tmp/out/build.txt; exit 1; }
+          git clone -q --filter=blob:none https://github.com/soulsimulation/soul client
+          cd client && git checkout -q 0f19dcb8995199001def45e149c0fff5ae861eb1
+          npm install --no-audit --no-fund >/dev/null && node tools/kit.mjs fetch
+          export GATEWAYD=$PWD/../v2/target/debug/gatewayd TESTWORLD=$PWD/../v2/target/debug/testworld SOULS_REPLICA_PKG=$PWD/../v2/target/wasm-load/pkg
+          one() { n=$1; shift; echo "RUN $n: $*"; timeout 400 node --test "$@" >/tmp/out/$n.txt 2>&1; }
+          show() { grep -aE "^(ada|bo|cy) told|^. (pass|fail|skipped) |AssertionError|timed out|^ *(expected|actual|error):" /tmp/out/$1.txt | cut -c1-700 | head -40 || true; }
+          for k in 1 2 3; do WORLDD=$PWD/../v2/target/debug/worldd one line-$k src/carry/in-loads-way.world.test.mjs || { bad=1; echo "red: line-$k"; tail -60 /tmp/out/line-$k.txt | cut -c1-900; }; show line-$k; done
+          one units src/carry/load-waits.test.mjs src/daemon/stream-lines.test.mjs src/daemon/printed-commands.test.mjs || { bad=1; echo "red: units"; tail -60 /tmp/out/units.txt | cut -c1-600; }; show units
+          one kit src/carry/in-loads-way.world.test.mjs || { bad=1; echo "red: with the kit's own world"; }; show kit
+          # Without the rule in the world nobody is told, and the test must be red.
+          cd ../v2; f=crates/worldd/src/views/subscription.rs
+          grep -q 'members.extend(self.in_loads_way(e));' $f; sed -i 's/members.extend(self.in_loads_way(e));/let _ = self.in_loads_way(e);/' $f
+          cargo build --locked -p worldd >/tmp/out/build2.txt 2>&1 || { tail -30 /tmp/out/build2.txt; exit 1; }
+          cd ../client; WORLDD=$PWD/../v2/target/debug/worldd one without src/carry/in-loads-way.world.test.mjs && { bad=1; echo "green without the rule"; }; show without
+          exit $bad
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'out-${{ matrix.part }}', path: /tmp/out, retention-days: 7 }
