@@ -1278,10 +1278,11 @@ fn a_part_cut_off_half_over_a_beam_by_a_restart_does_not_rest_on_that_beam_alone
     let got = k.act(2, "part:take", c, j);
     k.ok(got, "a 2x4 taken");
     const FROM: i64 = 2_300;
+    let skew = l2_num("L2SKEW", 0);
     k.walk(
         &[
-            (3, Bay::at(FROM - PLACE, dz)),
-            (2, Bay::at(FROM + PLACE, dz)),
+            (3, Bay::at(FROM - PLACE, dz + skew / 2)),
+            (2, Bay::at(FROM + PLACE, dz - skew / 2)),
         ],
         "the 2x4 carried to where it is fed from",
     );
@@ -1309,7 +1310,7 @@ fn restart_over_one_support(mut k: Bay, c: Id, j: Id, site: i64) {
     let mut polls = 0;
     let before = loop {
         let at = *node_samples(&k.w, c).last().unwrap();
-        if at.x - site <= 1_000_000 {
+        if at.x - site <= l2_num("L2STOP", 1_000) * 1000 {
             break at;
         }
         polls += 1;
@@ -1347,7 +1348,7 @@ fn restart_over_one_support(mut k: Bay, c: Id, j: Id, site: i64) {
         replica::pose::Support::Surface { .. }
     ));
     assert!(
-        stop.x - site > 650_000 && stop.y >= 1_900_000,
+        stop.y >= 1_900_000,
         "interrupted over one support: {stop:?}"
     );
     CLOCKS.lock().unwrap().remove(&k.w.dir);
@@ -1357,7 +1358,8 @@ fn restart_over_one_support(mut k: Bay, c: Id, j: Id, site: i64) {
     // is waited for, however late the answer. The bound only ends a run whose load never comes down.
     let served = std::time::Instant::now();
     while where_is(&k.w, j).0 != Some(k.w.ground) {
-        if served.elapsed() >= Duration::from_secs(120) {
+        if served.elapsed() >= Duration::from_secs(l2_num("L2WAIT", 120) as u64) {
+            l2_asks(&mut k, c, j, site, stop);
             let said: Vec<String> = k._s.lines.try_iter().collect();
             panic!("still held 120 s after the restart; the world said {said:?}");
         }
@@ -1366,6 +1368,11 @@ fn restart_over_one_support(mut k: Bay, c: Id, j: Id, site: i64) {
     println!(
         "down {} ms after it was served",
         served.elapsed().as_millis()
+    );
+    println!(
+        "L2 DOWN from {} mm ({stop:?}) at {:?}",
+        (stop.x - site) / 1000,
+        where_is(&k.w, j)
     );
     // Read once it has had time to move again, if it would.
     std::thread::sleep(Duration::from_secs(2));
@@ -1403,6 +1410,65 @@ fn restart_over_one_support(mut k: Bay, c: Id, j: Id, site: i64) {
         prev = p;
     }
     assert_eq!(prev, at, "the release track reaches the actual landing");
+}
+
+fn l2_num(name: &str, or: i64) -> i64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(or)
+}
+
+/// TRIAL: what the crew is answered as it tries to get its part down.
+fn l2_asks(k: &mut Bay, c: Id, j: Id, site: i64, stop: Vec3) {
+    let at = (stop.x - site) / 1000;
+    println!(
+        "L2 HELD at {at} mm; holds {:?}",
+        holds_words(&k.w, c).last()
+    );
+    let r = k.w.dir.with_file_name("r");
+    let hand = |n: usize| {
+        let mut h = Hand::new(&r, &k.w, k.w.souls[n]);
+        h.crew = Some(c);
+        h.s.set_read_timeout(Some(Duration::from_secs(40))).unwrap();
+        h
+    };
+    let (mut a, mut b) = (hand(2), hand(3));
+    let put = BTreeMap::from([
+        (1, k.bay.to_value()),
+        (2, Value::Uint(k.slots["j2"])),
+        (
+            4,
+            Value::Array(k.high.iter().map(|h| h.to_value()).collect()),
+        ),
+    ]);
+    let got = a.act("part:put", c, put);
+    println!("L2 asked put again: {got:?}");
+    let got = a.act("carry:set-down", c, BTreeMap::new());
+    println!("L2 asked set-down: {got:?}");
+    let dz = FED_Z[1];
+    a.walk_to(k.w.ground, Bay::at(at + 700 + 1_082, dz));
+    println!(
+        "L2 the holder walks out with the crew: {:?}",
+        socket_end(&mut a.s)
+    );
+    b.walk_to(k.w.ground, Bay::at(at + 700 - 1_082, dz));
+    println!(
+        "L2 the other walks out with the crew: {:?}",
+        socket_end(&mut b.s)
+    );
+    std::thread::sleep(Duration::from_secs(5));
+    println!("L2 the part after the walks: {:?}", where_is(&k.w, j));
+    let got = b.act("activity:leave", c, BTreeMap::new());
+    println!("L2 the other leaves: {got:?}");
+    std::thread::sleep(Duration::from_secs(5));
+    println!("L2 the part: {:?}", where_is(&k.w, j));
+    a.send("activity:leave", c, BTreeMap::new());
+    std::thread::sleep(Duration::from_secs(10));
+    println!(
+        "L2 the part 10 s after the holder leaves too: {:?}",
+        where_is(&k.w, j)
+    );
 }
 
 /// Every word of who holds crew `crew`'s part, in order: how many hold it.

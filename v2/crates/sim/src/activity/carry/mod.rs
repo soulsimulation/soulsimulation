@@ -4844,6 +4844,21 @@ impl Carry {
         ];
         const RING: i64 = 100_000;
         let mut found = Vec::new();
+        static L2N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let l2w = std::env::var_os("L2W").is_some()
+            && detour.is_some()
+            && L2N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0;
+        let tell = |d: [i64; 2], why: &str| {
+            if l2w {
+                eprintln!("L2W place {} {} mm: {why}", d[0] / 1000, d[1] / 1000);
+            }
+        };
+        if l2w {
+            eprintln!(
+                "L2W search from {under:?} {turn:?} landing {landing:?} detour {} far {far}",
+                detour.is_some()
+            );
+        }
         let shifted = |d: [i64; 2]| landing.map(|p| [p[0] + d[0], p[1] + d[1]]);
         let (_, band) = load.as_held()?;
         let first = bodies(&landing);
@@ -4888,6 +4903,7 @@ impl Carry {
                     if let Some(extra) = detour.as_ref()
                         && !(extra.reaches)(d)
                     {
+                        tell(d, "out of the holder's reach");
                         continue;
                     }
                     let way = detour.is_some()
@@ -4896,6 +4912,7 @@ impl Carry {
                             free(&shifted([s * cx / 1_000_000, s * sz / 1_000_000]))
                         });
                     if !way {
+                        tell(d, "the way there is barred");
                         continue;
                     }
                     let target = shifted(d);
@@ -4910,10 +4927,19 @@ impl Carry {
                         )
                         || fixed.hit_but(&target, [top, band[1]], &[]).is_some()
                     {
+                        tell(
+                            d,
+                            &format!(
+                                "not borne there or a solid in its column: top {top} borne {} hit {:?}",
+                                borne_at_top(fixed, top, contact),
+                                fixed.hit_span(&target, [top, band[1]], &[])
+                            ),
+                        );
                         continue;
                     }
                     if let Some(extra) = detour.as_mut() {
                         if !rests(d, &target, below) {
+                            tell(d, "the holder's leg, lowering, or somebody at its rest");
                             continue;
                         }
                         let sweep = |a: Xz, b: Xz| -> Result<(), Option<Id>> {
@@ -4954,9 +4980,16 @@ impl Carry {
                             Ok(())
                         };
                         match sweep([0, 0], d) {
-                            Ok(()) => found.push(d),
-                            Err(None) => continue,
+                            Ok(()) => {
+                                tell(d, "FOUND");
+                                found.push(d)
+                            }
+                            Err(None) => {
+                                tell(d, "the sweep meets a solid");
+                                continue;
+                            }
                             Err(Some(id)) => {
+                                tell(d, &format!("the sweep meets somebody {id:?}"));
                                 if secondary.len() < most
                                     && let Some(m) = (extra.corner)(d, id, &landing, below)
                                     && sweep([0, 0], m).is_ok()
@@ -4978,7 +5011,14 @@ impl Carry {
                                 == i128::from(edge[1]) * i128::from(d[0])
                                 || free(&strip)
                         });
-                        if clear && rests(d, &target, below) {
+                        let bodies_ok = rests(d, &target, below);
+                        tell(
+                            d,
+                            &format!(
+                                "two holders' search: strips clear {clear}, nobody at its rest {bodies_ok}"
+                            ),
+                        );
+                        if clear && bodies_ok {
                             found.push(d);
                         }
                     }
