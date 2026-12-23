@@ -2192,6 +2192,100 @@ fn hand_over(p: &Pairing, garden: &Answer, b: replica::ids::Id) {
     *garden.write().unwrap() = owned_by(Some(b), 1);
 }
 
+/// The creator's request to build in `world` (any of its names), approved at `now`: the daemon's secret.
+fn creator_approved(p: &Pairing, grant: &str, world: &str, now: u64) -> String {
+    let secret = to_hex(&random::<32>());
+    let a = Ask {
+        secret_hash: sha256(secret.as_bytes()),
+        device: "studio laptop".into(),
+        label: "test agent".into(),
+        soul: Some(grant.into()),
+        scope: "creator".into(),
+        force: false,
+    };
+    let code = p.ask(&a, now).expect("asked").code;
+    p.ask_world(&code, world).expect("a world");
+    assert_eq!(p.approve("acct_owner", &code, now), Ok(grant.to_owned()));
+    secret
+}
+
+/// Garden and forest, both of one creator held by `acct_owner`: the creator's grant, and the two tokens files.
+fn one_creators_two_worlds(p: &mut Pairing) -> (String, PathBuf, PathBuf) {
+    use replica::ids::{Id, Scope};
+    let a = Id::new(Scope([1; 16]), 0).unwrap();
+    let garden: Answer = std::sync::Arc::new(std::sync::RwLock::new(owned_by(Some(a), 0)));
+    let file = two_worlds(p, garden, None);
+    let authority = |world| p.authority(Some(world)).unwrap().unwrap();
+    let grant = authority("garden").creator_grant();
+    let other = file
+        .parent()
+        .and_then(|d| d.parent())
+        .unwrap()
+        .join(authority("forest").instance)
+        .join("tokens");
+    p.register(&grant, "acct_owner").unwrap();
+    (grant, file, other)
+}
+
+#[test]
+fn i10094_two_worlds_of_one_creator_each_keep_their_approval() {
+    let (mut p, _) = store();
+    let (grant, garden_file, forest_file) = one_creators_two_worlds(&mut p);
+    let garden = creator_approved(&p, &grant, "garden", T0);
+    let forest = creator_approved(&p, &grant, "forest", T0 + 1);
+    // The newer approval is collected first; the older one, of another world, still stands.
+    let Poll::Token { token: second, .. } = p.poll(&forest, T0 + 10) else {
+        panic!("forest's approval collects")
+    };
+    let first = match p.poll(&garden, T0 + 10) {
+        Poll::Token { token, .. } => token,
+        other => panic!("garden's approval is lost: {other:?}"),
+    };
+    let holds = |file: &std::path::Path, token: &str| {
+        let text = std::fs::read_to_string(file).unwrap();
+        text.contains(&to_hex(&sha256(token.as_bytes())))
+    };
+    assert!(holds(&garden_file, &first) && !holds(&garden_file, &second));
+    assert!(holds(&forest_file, &second) && !holds(&forest_file, &first));
+    // A daemon whose answer was lost is handed its token again, whichever world was collected last.
+    for (secret, token) in [(&garden, &first), (&forest, &second)] {
+        assert!(
+            matches!(p.poll(secret, T0 + 20), Poll::Token { token: again, .. } if again == *token)
+        );
+    }
+}
+
+#[test]
+fn i10094_a_newer_approval_for_the_same_world_replaces_the_older_by_any_of_its_names() {
+    let (mut p, _) = store();
+    let (grant, file, _) = one_creators_two_worlds(&mut p);
+    let instance = p.authority(Some("garden")).unwrap().unwrap().instance;
+    for (n, (older, newer)) in [
+        ("garden", "garden"),
+        (instance.as_str(), "garden"),
+        ("garden", instance.as_str()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let at = T0 + 100 * n as u64;
+        let late = creator_approved(&p, &grant, older, at);
+        let latest = creator_approved(&p, &grant, newer, at + 1);
+        let Poll::Token { token, .. } = p.poll(&latest, at + 10) else {
+            panic!("the newer approval collects")
+        };
+        assert_eq!(
+            p.poll(&late, at + 10),
+            Poll::Refused("superseded".into(), None),
+            "{older}, then {newer}"
+        );
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains(&to_hex(&sha256(token.as_bytes()))));
+        // The token given before for this world is not handed out again.
+        assert_eq!(text.matches(&grant).count(), 1, "{text}");
+    }
+}
+
 #[test]
 fn a_handoff_between_a_passs_owner_read_and_its_write_is_never_written_over() {
     use replica::ids::{Id, Scope};
