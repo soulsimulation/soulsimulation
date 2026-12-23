@@ -50,6 +50,8 @@ pub const HARD_MS: i64 = if cfg!(feature = "heap-profile") {
 } else {
     15_000
 };
+/// How long the end of a wedged process waits for its note to be written (#9464).
+const NOTE_WITHIN: Duration = Duration::from_millis(500);
 /// Ticks a second.
 const RATE: i64 = 20;
 /// The wall clock read once at start, carried on by the monotonic clock: µs from the Unix epoch. The world's loop
@@ -123,15 +125,37 @@ impl Watch {
     }
 }
 
-/// Watches the heartbeat on its own thread: no tick for `limit_ms` is a stall, said and counted, and the world runs
-/// on; no tick for [`HARD_MS`] (or `limit_ms`, if longer) ends the process by name, and so, at once, does the clock's
-/// own `end` by a panic.
-pub fn watch(beat: Arc<Heartbeat>, end: ClockEnd, real: Real, limit_ms: i64) {
-    watch_to(beat, end, real, limit_ms, HARD_MS);
+/// Watches a served world's heartbeat on its own thread: no tick for `limit_ms` is a stall, said and counted, and the
+/// world runs on; no tick for [`HARD_MS`] (or `limit_ms`, if longer) ends the process by name, and so, at once, does the
+/// clock's own `end` by a panic. As it ends a tick that hangs it notes in `dir` the load the tick was setting down, if
+/// it was (#9464), so the next start does not do the same again.
+pub fn watch(
+    beat: Arc<Heartbeat>,
+    end: ClockEnd,
+    real: Real,
+    limit_ms: i64,
+    (dir, build, work): (PathBuf, String, Arc<worldd::stalled::Work>),
+) {
+    watch_then(beat, end, real, limit_ms, HARD_MS, move || {
+        let at = worldd::answers::now() / 1000;
+        let at = u64::try_from(at).unwrap_or(0);
+        worldd::stalled::note(&dir, &build, &work, at, NOTE_WITHIN);
+    });
 }
 
-/// [`watch`] with its hard limit given (`--watchdog-hard-ms`).
-pub fn watch_to(beat: Arc<Heartbeat>, end: ClockEnd, mut real: Real, limit_ms: i64, hard_ms: i64) {
+/// [`watch`] with its hard limit given (`--watchdog-hard-ms`), and no note.
+pub fn watch_to(beat: Arc<Heartbeat>, end: ClockEnd, real: Real, limit_ms: i64, hard_ms: i64) {
+    watch_then(beat, end, real, limit_ms, hard_ms, || {});
+}
+
+fn watch_then(
+    beat: Arc<Heartbeat>,
+    end: ClockEnd,
+    mut real: Real,
+    limit_ms: i64,
+    hard_ms: i64,
+    wedged: impl Fn() + Send + 'static,
+) {
     let stalls = &worldd::measures::STALLS;
     std::thread::spawn(move || {
         let mut w = Watch::new(limit_ms, hard_ms);
@@ -157,6 +181,7 @@ pub fn watch_to(beat: Arc<Heartbeat>, end: ClockEnd, mut real: Real, limit_ms: i
             match w.look(begun, quiet) {
                 Verdict::Wedged => {
                     use worldd::said::To;
+                    wedged();
                     worldd::said::exit(
                         EXIT_TICK_STALLED,
                         vec![

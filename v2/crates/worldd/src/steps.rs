@@ -5402,7 +5402,7 @@ impl Engine {
     /// Says on crew `activity` why kept leave `intent`'s step waits (`souls:member-waiting`), once per reason, into
     /// the activities' stream; `why` None, after a reason was said, says it waits no more (an empty reason). Its
     /// members are told it, as every one of them may read it ([`Engine::leave_told`]).
-    fn say_leave_wait(
+    pub(super) fn say_leave_wait(
         &mut self,
         tree: &mut Tree,
         activity: Id,

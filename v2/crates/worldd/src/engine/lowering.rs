@@ -177,6 +177,78 @@ pub(super) enum Departure<'a> {
     Forced(Option<Retirement<'a>>),
 }
 
+/// Whether one alone at a load must hold on to it ([`Engine::landing_owed`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Owed {
+    /// It may let go.
+    No,
+    /// Where the load may come down is still being judged, or a restart still sets it down: soon known.
+    Soon,
+    /// No place near takes the load. It is asked again when its crew changes or the load is down
+    /// ([`Engine::kept_changed`]); meanwhile the load itself is judged at a slowing pace ([`Slow`]).
+    Nowhere,
+}
+
+/// Why the last carrier's load was given no rest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NoRest {
+    /// Every place near was looked at, and none can take it.
+    Nowhere,
+    /// A place can take it, or the search found one, but nobody has judged yet what a load there would close.
+    Unjudged,
+}
+
+impl NoRest {
+    pub(super) fn rule(self) -> &'static str {
+        match self {
+            NoRest::Nowhere => "carry.no-clear-ground",
+            NoRest::Unjudged => UNJUDGED,
+        }
+    }
+}
+
+const UNJUDGED: &str = "carry.landing-unjudged";
+
+/// The shortest and the longest time between two judgings of a load that is asked slowly ([`Engine::slow_down`]).
+const SLOW_FROM: Micros = replica::time::MICROS_PER_SECOND;
+const SLOW_MOST: Micros = 60 * replica::time::MICROS_PER_SECOND;
+
+/// #9493: when a load held only by one whose client is lost, and that nothing takes, is judged again.
+pub(super) struct Slow {
+    /// How many were in its crew: a change starts it anew.
+    pub(super) crew: usize,
+    next: Micros,
+    pace: Micros,
+    /// Where each body stood that was in its way when it was judged last.
+    pub(super) near: BTreeMap<Id, Option<Vec3>>,
+}
+
+impl Slow {
+    fn new(crew: usize, now: Micros) -> Self {
+        Slow {
+            crew,
+            next: now,
+            pace: SLOW_FROM,
+            near: BTreeMap::new(),
+        }
+    }
+
+    fn moved(&self, c: &Controller) -> bool {
+        let at = |id: &Id| c.body(*id).map(|b| b.pose.position);
+        self.near.iter().any(|(id, was)| at(id) != *was)
+    }
+
+    fn judged(&mut self, c: &Controller, near: &BTreeSet<Id>, now: Micros) {
+        if self.moved(c) {
+            self.pace = SLOW_FROM;
+        }
+        self.next = now + self.pace;
+        self.pace = (self.pace * 2).min(SLOW_MOST);
+        let at = |id: &Id| c.body(*id).map(|b| b.pose.position);
+        self.near = near.iter().map(|id| (*id, at(id))).collect();
+    }
+}
+
 pub(super) struct Retirement<'a> {
     pub body: Id,
     pub live: &'a replica::apply::Replica,
@@ -247,12 +319,15 @@ impl Engine {
         now: Micros,
         retiring: Option<Retirement<'_>>,
         was_lowering: bool,
-    ) -> Option<([i64; 2], &'static str)> {
+    ) -> Result<([i64; 2], &'static str), NoRest> {
         let ground = carry.ground;
-        carry.check_box_current(tree).ok()?;
-        let here = carry.lowering_here()?;
-        let (at, Some(level)) = here else { return None };
-        let (fixed, _) = fixed_seated(tree, &self.loads, ground).ok()?;
+        let nowhere = || NoRest::Nowhere;
+        carry.check_box_current(tree).map_err(|_| nowhere())?;
+        let here = carry.lowering_here().ok_or_else(nowhere)?;
+        let (at, Some(level)) = here else {
+            return Err(NoRest::Nowhere);
+        };
+        let (fixed, _) = fixed_seated(tree, &self.loads, ground).map_err(|_| nowhere())?;
         let points = self.slot_points();
         let places = carry_room::PlacesNow {
             points: &*points,
@@ -264,9 +339,10 @@ impl Engine {
             crate::setdown::landing_blockers(tree, (&self.entries, now), c, ground, q, band)
                 .is_ok_and(|v| v.is_empty())
         };
-        let h = carry.hoist?;
-        self.return_room(tree, Some(c), carry, h.t1).ok()?;
-        let (_, high) = carry.lowering_outline(at, 0).ok()?;
+        let h = carry.hoist.ok_or_else(nowhere)?;
+        self.return_room(tree, Some(c), carry, h.t1)
+            .map_err(|_| nowhere())?;
+        let (_, high) = carry.lowering_outline(at, 0).map_err(|_| nowhere())?;
         let valid = |plan: &mut Carry, check_routes: bool| -> Result<(), &'static str> {
             if plan.descent_change(&fixed).map_err(|r| r.name)? != 0 {
                 return Err("carry.support-changed");
@@ -283,7 +359,7 @@ impl Engine {
             // nearby only if it takes no walking ground away. Reject
             // obviously tall candidates before doing a full preview.
             if check_routes && sim::ground::blocks(band[0], band[1], true, level) {
-                return Err("carry.landing-unjudged");
+                return Err(UNJUDGED);
             }
             plan.hoist.as_mut().expect("checked lowering").t1 = now;
             self.direct_landing_clear(tree, plan, now, check_routes)
@@ -298,23 +374,30 @@ impl Engine {
             // rely on its probe only while the same judgment holds.
             let fresh = prior && !h.clock.changed_rest;
             if missing && !fresh {
-                return None;
+                return Err(NoRest::Unjudged);
             }
             match valid(
                 carry,
                 check_routes && (h.clock.changed_rest || (was_lowering && !prior)),
             ) {
-                Ok(()) => return Some(([0, 0], "")),
+                Ok(()) => return Ok(([0, 0], "")),
                 Err(rule) => rule,
             }
         } else {
             "carry-load-blocked"
         };
         if missing {
-            return None;
+            return Err(NoRest::Unjudged);
         }
-        if at.1.rotate(Vec3::new(0, 1_000_000, 0)).ok()? != Vec3::new(0, 1_000_000, 0) {
-            return None;
+        // Whether a place failed only for want of a judgment, the one under it first.
+        let unjudged = std::cell::Cell::new(reason == UNJUDGED);
+        let none = || match unjudged.get() {
+            true => NoRest::Unjudged,
+            false => NoRest::Nowhere,
+        };
+        let up = Vec3::new(0, 1_000_000, 0);
+        if at.1.rotate(up).map_err(|_| none())? != up {
+            return Err(none());
         }
         let mut plan = carry.planning_copy();
         plan.track.clear();
@@ -326,7 +409,13 @@ impl Engine {
             plan.aside = Some(d);
             plan.release(tree, now, ground, Some(here), "souls:partner-left")
                 .is_ok()
-                && valid(plan, check_routes).is_ok()
+                && match valid(plan, check_routes) {
+                    Ok(()) => true,
+                    Err(rule) => {
+                        unjudged.set(unjudged.get() || rule == UNJUDGED);
+                        false
+                    }
+                }
         };
         let d = if straight && try_place(&mut plan, [0, 0]) {
             [0, 0]
@@ -338,22 +427,227 @@ impl Engine {
                     &fixed,
                     bodies,
                     |d, q, band| {
-                        (!check_routes || !sim::ground::blocks(band[0], band[1], true, level))
-                            && clear(q, band)
-                            && try_place(&mut plan, d)
+                        if !clear(q, band) {
+                            return false;
+                        }
+                        if check_routes && sim::ground::blocks(band[0], band[1], true, level) {
+                            unjudged.set(true);
+                            return false;
+                        }
+                        try_place(&mut plan, d)
                     },
                     1,
                 )
-                .ok()?
-                .first()
-                .copied()?
+                .ok()
+                .and_then(|v| v.first().copied())
+                .ok_or_else(none)?
         };
-        let mut end = plan.hoist?;
+        let mut end = plan.hoist.ok_or_else(none)?;
         end.transfer = h.transfer;
         end.by = h.by;
         end.t0 = h.t0;
         carry.hoist = Some(end);
-        Some((d, reason))
+        Ok((d, reason))
+    }
+
+    /// #9493: whether `body`, the last carrier of `activity`, must not let go yet: where its load may come down is not
+    /// judged, so letting go now would leave it in the air. Its hold stays as it is (it gets no order and is not moved),
+    /// and the load goes on down as with any carrier left holding. A load not on its way down yet is asked for from now
+    /// on. False when the answer is known: then the release is today's. One whose body stays (`retiring` none: its client
+    /// is lost) holds on where no place near can take the load, too: the load is looked at again, and somebody may join it.
+    /// Not only a question: a load whose landing is owed is put among those judged each tick, and a walk with it stops.
+    pub(super) fn landing_owed(
+        &mut self,
+        c: &Controller,
+        tree: &Tree,
+        activity: Id,
+        body: Id,
+        retiring: Option<Retirement<'_>>,
+        now: Micros,
+    ) -> Owed {
+        let last = match self.supported_return(tree, activity) {
+            Some(h) => h.holds.len() == 1 && h.of(body).is_some(),
+            None => {
+                self
+                .activities
+                .everyone(activity)
+                .is_some_and(|m| m.len() == 1 && m[0].body == body)
+                // One in the crew whose hands are not on the load holds nothing, and is never made a holder.
+                && super::holds_on(tree, activity).is_none_or(|h| h.of(body).is_some())
+            }
+        };
+        let landing = self.carry_landings.get(&activity).map(|(k, _)| k);
+        let Some(carry) = self.carries.get(&activity).or(landing).filter(|_| last) else {
+            return Owed::No;
+        };
+        let nowhere = match retiring {
+            None => Owed::Nowhere,
+            Some(_) => Owed::No,
+        };
+        // #9464: working it out has ended the world before, so it is not done here, and nobody else judges it unasked:
+        // one who leaves the world is let go at once and the load stays, one whose body stays holds on.
+        if self.left_out(&activity) {
+            return nowhere;
+        }
+        // #9464: a restart still sets it down, in its turn.
+        if self.owed.contains(&activity) {
+            return Owed::Soon;
+        }
+        let work = self.work.clone();
+        let _on = work.on(activity, carry.board);
+        let mut plan = carry.planning_copy();
+        let was_lowering = carry.lowering();
+        let here = self.kept.get(&activity).and_then(|k| k.1);
+        if !was_lowering {
+            if !self.judges {
+                return Owed::No;
+            }
+            // Every place near has been judged and refused.
+            if self.no_ground.contains(&activity) {
+                return nowhere;
+            }
+            // Straight down where nobody refused it, else the places beside are still being judged.
+            let straight = !self.landing_refused(activity)
+                && Fixed::of(tree, carry.ground).is_ok_and(|f| carry.release_borne(&f, here))
+                && self
+                    .release_onto(c, tree, carry, here.map(|h| h.0), now)
+                    .is_empty();
+            let ground = plan.ground;
+            if !straight {
+                self.bring_down(activity);
+                return Owed::Soon;
+            }
+            match plan.release(tree, now, ground, here, "souls:partner-left") {
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => return Owed::No,
+            }
+        }
+        let owed = match self.retirement_rest(c, tree, &mut plan, now, retiring, was_lowering) {
+            Ok(_) => Owed::No,
+            Err(NoRest::Unjudged) => Owed::Soon,
+            Err(NoRest::Nowhere) => nowhere,
+        };
+        if owed != Owed::No && !was_lowering {
+            self.bring_down(activity);
+        }
+        owed
+    }
+
+    /// What tells a waiting leave of `body` that its load may be down or judged by now, without judging it: the crew
+    /// whose load it alone holds, whether that is on its way down, and when its landing was last judged. None: no load.
+    pub fn alone_holding(&self, body: Id) -> Option<(Id, bool, Option<Micros>)> {
+        let alone = |a: &Id| {
+            let all = self.activities.everyone(*a);
+            all.is_some_and(|m| m.len() == 1 && m[0].body == body)
+        };
+        let mut held = self.carries.keys().chain(self.carry_landings.keys());
+        let a = *held.find(|a| alone(a))?;
+        let answers = self.probes.get(&a).into_iter().flatten();
+        let judged = answers
+            .filter_map(|p| p.answer.as_ref().map(|(t, _)| *t))
+            .max();
+        let down = self.carry_landings.contains_key(&a)
+            || self.carries.get(&a).is_some_and(Carry::lowering);
+        Some((a, down, judged))
+    }
+
+    /// #9493: crew `activity`'s load is held only by one whose client is lost, and no place takes it yet: from now on it
+    /// is judged again at a slowing pace ([`Slow`]), until its crew changes or it lies.
+    pub(super) fn slow_down(&mut self, activity: Id, now: Micros) {
+        let crew = self.activities.everyone(activity).map_or(0, <[_]>::len);
+        let slow = self
+            .slow
+            .entry(activity)
+            .or_insert_with(|| Slow::new(crew, now));
+        if slow.crew != crew {
+            *slow = Slow::new(crew, now);
+        }
+    }
+
+    /// Whether crew `activity`'s kept load is judged again at `now`: always, but for one that is asked slowly
+    /// ([`Engine::slow_down`]), whose time has not come while those in its way stand where they stood.
+    pub(super) fn slow_due(&self, c: &Controller, activity: Id, now: Micros) -> bool {
+        let Some(s) = self.slow.get(&activity) else {
+            return true;
+        };
+        let crew = self.activities.everyone(activity).map_or(0, <[_]>::len);
+        // One who came back and asks to leave is not kept waiting for it.
+        s.crew != crew || now >= s.next || s.moved(c) || self.waiting_leave(activity).is_some()
+    }
+
+    /// Crew `activity`'s kept load was judged at `now` and still has nowhere to go: the next time comes later.
+    pub(super) fn slow_judged(&mut self, c: &Controller, activity: Id, now: Micros) {
+        let near = self
+            .waiting_said
+            .get(&activity)
+            .cloned()
+            .unwrap_or_default();
+        if let Some(s) = self.slow.get_mut(&activity) {
+            s.judged(c, &near, now);
+        }
+    }
+
+    /// Crew `activity`'s load is judged and brought down from the next tick on, as when a carrier has left the others
+    /// holding ([`Engine::gone_down`]); a walk it is on stops.
+    fn bring_down(&mut self, activity: Id) {
+        if self.kept.contains_key(&activity) {
+            return;
+        }
+        let why = "souls:partner-left";
+        self.kept.insert(activity, (why, None));
+        if self.led.contains_key(&activity) {
+            self.broke.insert(activity, why);
+        }
+    }
+
+    /// #9493: whether the Soul of `body` cannot leave the world yet, holding alone a load that must first come down
+    /// ([`Engine::landing_owed`]): the crew's node says so once. One found held at a restart is not down either.
+    pub fn retire_owed(
+        &mut self,
+        live: &replica::apply::Replica,
+        bodies: &crate::bodies::Bodies,
+        unmapped: u64,
+        body: Id,
+        now: Micros,
+    ) -> bool {
+        let c = &bodies.runner.controller;
+        let owed = self.activities.ids().into_iter().find(|&activity| {
+            let retiring = Some(Retirement {
+                body,
+                live,
+                bodies,
+                unmapped,
+            });
+            let alone = |m: &[replica::activity::Member]| m.len() == 1 && m[0].body == body;
+            self.riding.iter().any(|(a, _)| *a == activity)
+                && self.activities.everyone(activity).is_some_and(alone)
+                || self.landing_owed(c, live.tree(), activity, body, retiring, now) != Owed::No
+        });
+        if let Some(activity) = owed {
+            self.say_owed(&mut live.tree().frozen(), activity, now);
+            self.collect(None);
+        }
+        owed.is_some()
+    }
+
+    /// Says on crew `activity` that its load is still held as where it may land is not judged yet, once.
+    pub(super) fn say_owed(&mut self, tree: &mut Tree, activity: Id, now: Micros) {
+        let landing = self.carry_landings.get(&activity).map(|(k, _)| k);
+        let carry = self.carries.get(&activity).or(landing);
+        let Some(load) = carry.map(|k| k.board) else {
+            return;
+        };
+        if self.no_ground.contains(&activity) || self.waiting_said.contains_key(&activity) {
+            return;
+        }
+        self.say_waiting(
+            tree,
+            (activity, load),
+            (UNJUDGED, "souls:partner-left"),
+            (None, None),
+            BTreeSet::new(),
+            (now, Actor::World, Cause::World),
+        );
     }
 
     /// A final retirement can succeed without fulfilling the explicit
@@ -555,6 +849,47 @@ mod tests {
         assert!(e.landing_refused(key));
     }
 
+    /// One leaving the world with a load that is left held waits for nothing: nobody judges it unasked.
+    #[test]
+    fn i9493_a_load_left_held_owes_one_who_leaves_the_world_no_landing() {
+        use crate::stalled::{Left, Tried};
+        for tried in [Tried::No, Tried::Asked, Tried::Fits, Tried::Ended] {
+            let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+            let key = act.target.unwrap();
+            let all = e.activities.everyone(key).unwrap().to_vec();
+            let mut b = crate::bodies::Bodies::new(town(&e, &tree, &act), 50_000).unwrap();
+            e.activities.next = tree.next();
+            assert!(e.gone_one(&mut tree, &mut c, all[0].soul, 5_000_000, 6_000_000));
+            b.runner.controller = c;
+            let left = Left {
+                load: Some(e.carries[&key].board),
+                build: String::new(),
+                tried,
+                at: 1,
+            };
+            e.left.insert(key, left);
+            // Seen quick beside the clock, it is set down in its turn.
+            let turn = tried == Tried::Fits;
+            if turn {
+                e.owed.insert(key);
+            }
+            let kept = e.kept.clone();
+            let live = replica::apply::Replica::restored(e.header.clone(), tree, 0);
+            let (body, c) = (all[1].body, &b.runner.controller);
+            let leaving = Some(Retirement {
+                body,
+                live: &live,
+                bodies: &b,
+                unmapped: 0,
+            });
+            let owed = e.landing_owed(c, live.tree(), key, body, leaving, 6_050_000);
+            assert_eq!(owed, if turn { Owed::Soon } else { Owed::No }, "{tried:?}");
+            let owed = e.landing_owed(c, live.tree(), key, body, None, 6_050_000);
+            assert_eq!(owed, if turn { Owed::Soon } else { Owed::Nowhere });
+            assert!(e.kept == kept, "nor is it put among those judged");
+        }
+    }
+
     #[test]
     fn i9351_a_tree_only_soul_and_both_walking_poses_need_their_own_judgment() {
         let (mut e, tree, c, act) = fixture(Some(Vec3::new(0, 0, 4_000_000)), 400_000);
@@ -601,7 +936,7 @@ mod tests {
         );
         assert!(
             e.retirement_rest(c, live.tree(), &mut carry, 6_050_000, None, true)
-                .is_none()
+                .is_err_and(|r| r == NoRest::Unjudged)
         );
         assert_eq!(
             e.retirement_checks(live.tree(), c, &carry, leaving()),
@@ -609,7 +944,7 @@ mod tests {
         );
         assert!(
             e.retirement_rest(c, live.tree(), &mut carry, 6_050_000, leaving(), true)
-                .is_none()
+                .is_err_and(|r| r == NoRest::Unjudged)
         );
 
         let mut judged = crate::buildsafe::judged(

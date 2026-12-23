@@ -461,6 +461,7 @@ impl Measures {
             );
         }
         clock_json(&mut o);
+        crate::stalled::json(&mut o);
         DISK.json(&mut o);
         if let Some((kinds, act)) = ENTRIES_MISSING.get() {
             let _ = write!(

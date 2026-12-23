@@ -5233,6 +5233,11 @@ fn serve(args: &[String]) -> R<()> {
     println!("{backup}");
     cfg.synced = Some(tx);
     cfg.synced_to = Some(Arc::clone(&synced_to));
+    // #9464: the load the run before ended itself on, if it did: this start leaves it held.
+    cfg.build = build_id();
+    cfg.note = worldd::stalled::read(&dir);
+    let work = cfg.work.clone();
+    let mut noted = Some(dir.clone());
     // A failed log or text store ends the process by name; the unit restarts the world from its log (#4134).
     cfg.halted = Some(answers::exit_on_halt());
     // E6's day, night and weather on the world's calendar in its own zone, written at the first tick of a world whose
@@ -5429,6 +5434,8 @@ fn serve(args: &[String]) -> R<()> {
     #[cfg(debug_assertions)]
     test_part_barrier(&mut cfg);
     #[cfg(debug_assertions)]
+    test_landing_held(&mut cfg);
+    #[cfg(debug_assertions)]
     test_seat_delay(&mut cfg);
     #[cfg(feature = "log-stall")]
     let store = crate::log_stall::Stalling::new(store);
@@ -5488,6 +5495,7 @@ fn serve(args: &[String]) -> R<()> {
             world.clock_end.clone(),
             world.real,
             crate::watchdog::LIMIT_MS,
+            (dir.clone(), build_id(), work),
         );
     }
     let views_dir = views.clone();
@@ -5536,6 +5544,10 @@ fn serve(args: &[String]) -> R<()> {
                     hand(s);
                 }
                 if to != i64::MIN {
+                    // The first tick is on the disk, and with it what the note said (#9464).
+                    if let Some(dir) = noted.take() {
+                        worldd::stalled::remove(&dir);
+                    }
                     stream_handed.handed_to(to);
                 }
             }
@@ -5877,6 +5889,27 @@ fn test_seat_delay(cfg: &mut Config) {
     cfg.test_part_checked(move |ready, _| {
         if ready.step == worldd::assembly::Step::Seated {
             std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
+    });
+}
+
+/// #9493: a debug build's held judgments of where a load may land: none of a landing comes back while the file
+/// `$WORLDD_TEST_LANDING_HELD` is there, and none asked before a load goes down while it holds a word. So a test decides
+/// when the world knows. Unset, nothing is installed; a release build has no such code.
+#[cfg(debug_assertions)]
+fn test_landing_held(cfg: &mut Config) {
+    use worldd::assembly::Step;
+    let Some(held) = std::env::var_os("WORLDD_TEST_LANDING_HELD").map(PathBuf::from) else {
+        return;
+    };
+    cfg.test_part_checked(move |ready, _| {
+        let waits = || match (ready.step, std::fs::read(&held)) {
+            (Step::GenericLanding, Ok(_)) => true,
+            (Step::Probe, Ok(word)) => !word.is_empty(),
+            _ => false,
+        };
+        while waits() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
     });
 }

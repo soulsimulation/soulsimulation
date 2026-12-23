@@ -527,6 +527,11 @@ impl Engine {
         now: Micros,
         busy: &impl Fn(Id, Id) -> bool,
     ) -> Option<(Place, Id)> {
+        // #9464: a restart sets down what it found held one load a tick first. A load it leaves held is kept, and its
+        // leave has it tried beside the clock ([`Engine::trials`]).
+        if self.restart_owes() {
+            return None;
+        }
         let carries = &self.carries;
         self.departures
             .returning
@@ -557,6 +562,8 @@ impl Engine {
         if self.kept.contains_key(&crew) {
             return None;
         }
+        let work = self.work.clone();
+        let _on = work.on(crew, self.departures.waiting[&id].load);
         let since = *self
             .departures
             .waiting
