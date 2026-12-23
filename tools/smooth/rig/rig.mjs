@@ -16,7 +16,7 @@ import { report } from './report.mjs';
 import { still } from './still.mjs';
 
 const { values: o, positionals } = parseArgs({ allowPositionals: true, options: { out: { type: 'string' }, name: { type: 'string', default: 'page' }, query: { type: 'string', multiple: true, default: [''] }, seconds: { type: 'string', default: '240' }, souls: { type: 'string', default: '6' },
-  report: { type: 'boolean', default: false }, pause: { type: 'string' }, hit: { type: 'string', default: '30' }, miss: { type: 'string', default: '190' }, trips: { type: 'string', default: 'fixed' }, 'browser-cpus': { type: 'string' }, control: { type: 'string', multiple: true, default: [] }, 'allow-software': { type: 'boolean', default: false }, view: { type: 'string', default: 'eye=0,16,36&at=0,0,0' } } });
+  report: { type: 'boolean', default: false }, film: { type: 'boolean', default: false }, pause: { type: 'string' }, hit: { type: 'string', default: '30' }, miss: { type: 'string', default: '190' }, trips: { type: 'string', default: 'fixed' }, 'browser-cpus': { type: 'string' }, control: { type: 'string', multiple: true, default: [] }, 'allow-software': { type: 'boolean', default: false }, view: { type: 'string', default: 'eye=0,16,36&at=0,0,0' } } });
 if (o.report) { if (o.pause) { for (const f of positionals) console.log(still(JSON.parse(readFileSync(f, 'utf8')))); process.exit(0); } console.log(report(positionals.map((f) => JSON.parse(readFileSync(f, 'utf8'))))); process.exit(0); }
 const ROOT = process.cwd(), OUT = resolve(o.out), HIT = Number(o.hit), MISS = Number(o.miss), sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 const log = (s) => console.error(`[rig ${new Date().toISOString().slice(11, 19)}] ${s}`), of = (p) => import(pathToFileURL(join(ROOT, p)).href);
@@ -40,7 +40,7 @@ async function thingsOf({ world, page }) {
   const player = wire.StreamPlayer.fromBaseline(await file(`../../../headers/${p.header}`), await file(`g/${p.generation}/baseline`));
   for (let n = 0; n <= p.newest; n++) player.playDeferred(await file(`g/${p.generation}/${n}`));
   const where = new Map(JSON.parse(readFileSync(join(world.dir, 'genesis.facts.json'), 'utf8')).things.filter((t) => t.parent === null).map((t) => [t.id, t.world]));
-  const out = cbor(player.snapshot()).flatMap((n) => { const origin = n.get(6)?.get?.(1), at = origin instanceof Uint8Array ? where.get(Buffer.from(origin).toString('utf8')) : undefined; return at ? [{ id: idText(n.get(1)), pos: at }] : []; });
+  const out = cbor(player.snapshot()).flatMap((n) => { const origin = n.get(6)?.get?.(1), at = origin instanceof Uint8Array ? where.get(Buffer.from(origin).toString('utf8')) : undefined; return at ? [{ id: idText(n.get(1)), pos: at, origin: Buffer.from(origin).toString('utf8') }] : []; });
   player.free();
   return out;
 }
@@ -49,6 +49,15 @@ function admit(world) {
   writeFileSync(file, [own, ...seeded.map((t) => `${t.slice(0, t.lastIndexOf('.'))} ${createHash('sha256').update(t).digest('hex')}`)].filter(Boolean).join('\n') + '\n');
 }
 const PAUSES = o.pause?.split(',').map(Number); let turn = 0, pair = 0;
+// the film: the cable car sets off every 180 s + its way (world time is unix time, s); the walker leaves the door 11 s after,
+// stands 3 s at the lower station as the car comes in, and walks back
+const CAR = 'e_3a251341', DOOR = 'e_5546f74e', CAR_FIRST = 1798038562.5107, CAR_EVERY = 203.978653;
+const nextCar = (after) => CAR_FIRST + Math.ceil((after - CAR_FIRST) / CAR_EVERY) * CAR_EVERY;
+const film = { door: null, stop: null, wake: null, back: null, car: null };
+const filmWait = () => { const now = Date.now() / 1000;
+  if (turn === 1) { film.door = now; film.car = nextCar(now + 25); return Math.max(0, (film.car + 11 - now) * 1000); }
+  if (turn === 2) { film.stop = now; return 3000; }
+  film.back ??= now; return 3_600_000; };
 function walkers(world, targets) {
   const meta = JSON.parse(readFileSync(join(world.dir, 'world/world.json'), 'utf8')), scope = Buffer.from(meta.souls_scope, 'hex');
   const tokens = readFileSync(join(world.dir, 'world/souls.tokens'), 'utf8').trim().split('\n'), counts = { signedIn: 0, sent: 0, refused: 0, ended: 0, closed: 0 };
@@ -56,7 +65,7 @@ function walkers(world, targets) {
     const counter = BigInt(/^soul-[0-9a-f]+-(\d+)\./.exec(token)[1]);
     let ws = null, seq = 0n, timer = null, step = 'hello', on = true, signed = false;
     const again = (ms) => { clearTimeout(timer); timer = setTimeout(walk, ms); };
-    const walk = () => { if (!on || ws.readyState !== 1) return; ws.send(wire.wireIntent(scope, counter, 'world:walk', ++seq, new Uint8Array(), BigInt(Number.MAX_SAFE_INTEGER), PAUSES ? targets[pair % targets.length][turn++ % 2] : targets[Math.floor(Math.random() * targets.length)])); counts.sent++; again(90_000); };
+    const walk = () => { if (!on || ws.readyState !== 1) return; ws.send(wire.wireIntent(scope, counter, 'world:walk', ++seq, new Uint8Array(), BigInt(Number.MAX_SAFE_INTEGER), PAUSES || o.film ? targets[pair % targets.length][turn++ % 2] : targets[Math.floor(Math.random() * targets.length)])); counts.sent++; again(o.film ? 900_000 : 90_000); };
     const open = () => {
       ws = new WebSocket(world.gateway); ws.binaryType = 'arraybuffer'; step = 'hello';
       ws.onopen = () => ws.send(wire.wireHello());
@@ -66,8 +75,8 @@ function walkers(world, targets) {
         const f = wire.wireFrame(new Uint8Array(m.data)).split(' ');
         if (f[0] === 'outcome' && step === 'outcome') { step = 'on'; if (!signed) { signed = true; counts.signedIn++; } again(Math.random() * 2000); return; }
         if (f[0] !== 'answer' || f[1] !== String(seq)) return;
-        if (f[3] === '2') { counts.refused++; pair++; } else if (f[3] === '1') counts.ended++; else if (f[3] !== '4') return;
-        again(PAUSES ? PAUSES[turn % PAUSES.length] : 300 + Math.random() * 1000);
+        if (f[3] === '2') { counts.refused++; pair++; if (o.film) log(`film: a walk refused: ${f.join(' ')}`); } else if (f[3] === '1') counts.ended++; else if (f[3] !== '4') return;
+        again(o.film ? filmWait() : PAUSES ? PAUSES[turn % PAUSES.length] : 300 + Math.random() * 1000);
       };
       ws.onclose = () => { clearTimeout(timer); if (on) { counts.closed++; timer = setTimeout(open, 1000 + Math.random() * 3000); } };
     };
@@ -167,6 +176,28 @@ const INIT = `(() => {
 const { chromium } = resolvePlaywright({ serverRoot: ROOT }) ?? {};
 browsersPath();
 let holding = '';   // the control of the run now going: what is held on purpose, every 16th part (8 s)
+// the film's camera: beside the lower station, the walker 5 m away, the car behind her
+const at = (position, target, fov) => ({ position, target, fov });
+const POSES = [at([-14.2, 1.75, -133.2], [-9.2, 1.15, -137.0], 42), at([-5.2, 1.75, -131.2], [-9.4, 1.2, -137.2], 42), at([-9.6, 1.75, -130.6], [-9.2, 1.3, -137.5], 42)];
+const SHOT = { schema: 'souls-shot/1', live: true, seconds: 1200, move: 'fixed', track: { schema: 'mars-camera-track/1', hz: 1, samples: [POSES[Number(process.env.POSE ?? 0)]] } };
+async function filming(pg) {
+  await pg.waitForFunction(() => !!window.__soulsShot, null, { timeout: 30_000 });
+  await pg.evaluate(() => window.__soulsShot.play());
+  while (film.door === null) await sleep(500);
+  log(`film: at the door ${JSON.stringify(film)}, the car sets off in ${(film.car - Date.now() / 1000).toFixed(1)} s`);
+  await sleep(4000); await pg.screenshot({ path: join(OUT, `${o.name}-pose.png`) });
+  await sleep((film.car + 9 - Date.now() / 1000) * 1000);
+  // a 2D copy of the picture after each frame, pushed to the recorder (tools/launch-video/capture.mjs's way)
+  await pg.evaluate(() => { const c = document.querySelector('canvas[aria-label="Live 3D view of the world"]'), k = Object.assign(document.createElement('canvas'), { width: c.width, height: c.height }), d = k.getContext('2d', { alpha: false });
+    const stream = k.captureStream(0), rec = new MediaRecorder(stream, { mimeType: ['video/webm;codecs=vp8', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m)), videoBitsPerSecond: 25e6 }), got = [], at = []; let on = true;
+    rec.ondataavailable = (e) => got.push(e.data); const step = () => { if (!on) return; d.drawImage(c, 0, 0); stream.getVideoTracks()[0].requestFrame(); at.push([performance.timeOrigin + performance.now(), window.__soulsLive.tick]); requestAnimationFrame(step); };
+    d.drawImage(c, 0, 0); rec.start(500); requestAnimationFrame(step);
+    window.__film = async () => { on = false; await new Promise((r) => { rec.onstop = r; rec.stop(); }); const b = new Uint8Array(await new Blob(got).arrayBuffer()); let t = ''; for (let i = 0; i < b.length; i += 32768) t += String.fromCharCode(...b.subarray(i, i + 32768)); return { at, size: [k.width, k.height], webm: btoa(t) }; }; });
+  await sleep((film.car + 29 - Date.now() / 1000) * 1000);
+  const f = await pg.evaluate(() => window.__film());
+  writeFileSync(join(OUT, `${o.name}.webm`), Buffer.from(f.webm, 'base64')); writeFileSync(join(OUT, `${o.name}-film.json`), JSON.stringify({ ...film, at: f.at, size: f.size }));
+  log(`film: ${f.at.length} frames, ${f.size}, ${JSON.stringify(film)}`);
+}
 let page = null, walk = null, server = null, watcher = null, servers = [];
 const end = async () => { walk?.stop(); watcher?.disconnect?.(); await page?.stop().catch(() => {}); await server?.close().catch(() => {}); servers.forEach((s) => s.close()); page = walk = server = watcher = null; };
 for (const s of ['SIGINT', 'SIGTERM']) process.once(s, async () => { await end(); process.exit(143); });
@@ -174,10 +205,12 @@ try {
   page = await startOldPage({ template: 'worlds/templates/eden-2026.json', dir: join(OUT, 'world'), pkg: PKG, bin: resolve(process.env.V2_BIN), log, timeoutMs: 600_000 });
   const bf = join(OUT, 'world', 'binding.json'), binding = JSON.parse(readFileSync(bf, 'utf8'));
   writeFileSync(bf, JSON.stringify({ ...binding, streamOriginDefault: 'https://stream.soul.game' }));
-  const all = (await thingsOf(page)).filter((n) => { const m = Math.hypot(n.pos[0], n.pos[2]); return m > 3000 && m <= 30_000; });
+  const things = await thingsOf(page), named = (x) => things.find((t) => t.origin === x)?.id;
+  if (o.film && !(named(CAR) && named(DOOR))) throw new Error('the film finds no car or door');
+  const all = things.filter((n) => { const m = Math.hypot(n.pos[0], n.pos[2]); return m > 3000 && m <= 30_000; });
   // stop and go: two groups of things 7 to 10 m apart, so that a walk takes about 5 s
   const pairs = all.flatMap((a, i) => all.slice(i + 1).filter((b) => { const d = Math.hypot(a.pos[0] - b.pos[0], a.pos[2] - b.pos[2]); return d >= 7000 && d <= 10_000; }).map((b) => [a.id, b.id, Math.hypot(a.pos[0], a.pos[2])])).sort((x, y) => x[2] - y[2]);
-  const near = PAUSES ? pairs.slice(0, 40) : all.map((n) => n.id);
+  const near = o.film ? [[named(DOOR), named(CAR)]] : PAUSES ? pairs.slice(0, 40) : all.map((n) => n.id);
   admit(page.world); await sleep(4000);
   walk = walkers(page.world, near);
   const asks = [], looks = [], files = [], gens = [];
@@ -197,13 +230,15 @@ try {
   if (!o['allow-software'] && /none|swiftshader|llvmpipe|software/i.test(renderer)) throw new Error('a software renderer: void');
   for (const [i, query] of o.query.entries()) {
     seed = 8085; holding = o.control[i] ?? '';
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, locale: 'en-US', ignoreHTTPSErrors: true });
+    const ctx = await browser.newContext({ viewport: o.film ? { width: 960, height: 780 } : { width: 1280, height: 720 }, locale: 'en-US', ignoreHTTPSErrors: true });
     await ctx.addInitScript(INIT);
+    if (o.film) await ctx.addInitScript(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (type, a) { return get.call(this, type, /webgl/.test(String(type)) ? { ...(a || {}), preserveDrawingBuffer: true } : a); }; });
+    if (o.film) await ctx.route((u) => u.pathname === '/__lv/shot.json', (x) => x.fulfill({ contentType: 'application/json', body: JSON.stringify(SHOT) }));
     const pg = await ctx.newPage(), errors = [], net = [];
     pg.on('pageerror', (x) => errors.push(String(x?.message ?? x).slice(0, 200)));
     const note = (r) => { const u = new URL(r.url()); if (!u.pathname.startsWith('/s/')) return; const t = r.timing(); net.push({ path: u.pathname, own: u.hostname !== 'stream.soul.game', sent: t.startTime, answered: t.responseStart < 0 ? null : t.startTime + t.responseStart, done: t.responseEnd < 0 ? null : t.startTime + t.responseEnd }); };
     pg.on('requestfinished', note); pg.on('requestfailed', note);
-    const url = new URL(page.page); url.port = f.port; url.search = [`hour=12:00`, o.view, query].filter(Boolean).join('&');
+    const url = new URL(page.page); url.port = f.port; url.search = [`hour=12:00`, o.film ? 'dpr=1&track=/__lv/shot.json' : '', o.view, query].filter(Boolean).join('&');
     await pg.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 180_000 });
     await pg.waitForFunction(worldArrived, null, { timeout: 180_000, polling: 250 });
     await pg.waitForFunction(() => window.__soulsLive?.newest != null && window.__soulsV2?.newestTo != null, null, { timeout: 60_000, polling: 250 });
@@ -217,7 +252,7 @@ try {
     if (holding === 'drawing') hold = setInterval(() => { holds.push(Date.now()); void pg.evaluate(() => { const t = performance.now(); while (performance.now() - t < 200); }).catch(() => {}); }, 8000);
     if (holding === 'world') { const pid = execFileSync('ps', ['-axo', 'pid=,pgid=,comm='], { encoding: 'utf8' }).split('\n').map((l) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter((m) => m && Number(m[2]) === page.world.pid && /worldd$/.test(m[3])).map((m) => Number(m[1])); if (pid.length !== 1) throw new Error(`the run's engine: ${pid.length} found`);
       hold = setInterval(() => { holds.push(Date.now()); process.kill(pid[0], 'SIGSTOP'); setTimeout(() => process.kill(pid[0], 'SIGCONT'), 700); }, 8000); }
-    await sleep(Number(o.seconds) * 1000);
+    if (o.film) await filming(pg); else await sleep(Number(o.seconds) * 1000);
     const d = await pg.evaluate(() => { const P = window.__rig, v = window.__soulsV2; P.on = false; return { c1: P.clock(), frames: P.frames, parts: P.parts, samples: P.samples, long: P.long, bodies: P.bodies, pointers: P.pointers, view: { error: v.error, lateParts: v.lateParts, lateSamples: v.lateSamples, direct: v.directAsks, early: v.earlyAsks, fallbacks: v.askFallbacks, looks: v.originLooks, lateTurns: v.lateTurns, unplaced: v.unplaced }, hidden: document.hidden, camera: document.querySelector('canvas[data-camera-mode]')?.dataset.cameraMode ?? null }; });
     if (hold) { clearInterval(hold); await sleep(800); }
     load.push(loadavg()[0]);
@@ -226,7 +261,7 @@ try {
     const run = { arm: `${o.name}${query ? ` ?${query}` : ''}`, n: i + 1, began, renderer, load, souls: Number(o.souls), trips: LIVE ? 'live' : `${HIT} / ${MISS} ms`, seconds: Number(o.seconds), errors, net, asks: asks.slice(from.asks), lookups: looks.slice(from.looks), files: files.slice(from.files), gens: gens.slice(from.gens), walks: { ...walk.counts }, control: holding, holds, c0, ...d };
     const file = join(OUT, `${o.name}-${i + 1}.json`); writeFileSync(file, JSON.stringify(run));
     log(`run ${run.arm} #${i + 1}: ${d.frames.length} frames, ${d.parts.length} parts, ${d.samples.length} samples, ${files.length} files seen, load ${load.map((x) => x.toFixed(1))}, errors ${errors.length}, ${d.view.error ?? 'no stream error'} -> ${file}`);
-    console.log(o.pause ? still(run) : report([run])); console.log();
+    if (!o.film) console.log(o.pause ? still(run) : report([run])); console.log();
   }
   const wl = readFileSync(join(page.world.dir, 'logs/worldd.log'), 'utf8').split('\n').filter((l) => /^stream-trace (part|step)/.test(l)); writeFileSync(join(OUT, `${o.name}-trace.log`), wl.join('\n'));
 } finally { await end(); }
