@@ -409,7 +409,7 @@ step cost node --test tools/ops/cost/cost.test.mjs
 step cutover-count node --test tools/ops/cutover/count.test.mjs
 # The release head's checks (the merge queue's ci run counts) and the reseed a release carries (0.133 R13). The bundle's
 # mcp.tar carries the client's modules with packages/ground's zod (#6198), so the bundle needs it installed. The bundle
-# exports Eden's facts too (#9562), which reads the packages linked as for showcase-plans below.
+# can export a template's facts too (#9562, EXPORTED), which reads the packages linked as for showcase-plans below.
 step ops-release bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages/ground zod@4.6.7 &&
   npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages zod@4.6.7 &&
   mkdir -p ../packages/node_modules/@souls && ln -sfn ../../ground ../packages/node_modules/@souls/ground &&

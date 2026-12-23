@@ -983,6 +983,7 @@ echo "$$" > "$o/$n/lineage"; echo "$(cat "$s/boot") lineage $$" > "$o/$n/templat
   writeFileSync(join(pkg, 'replica.js'), 'export function initSync() {}\n');   // #6198: mcp.tar carries the daemon's library
   const bundled = run(['bundle', out, sha, '0.143.0', bins, page, client, pkg]);
   assert.equal(bundled.status, 0, bundled.stdout + bundled.stderr);
+  assert.deepEqual(readdirSync(join(out, 'templates')).sort(), ['empty', 'pond-village'], 'no facts of Eden (#9562)');
   const env = { RELEASE_DATA: data, WORLDS_ROOT: join(data, 'worlds'), RELEASE_ETC: etc, RELEASE_LIB: lib, RELEASE_SERVICES: 'directory',
     RELEASE_HEALTH_S: '1', RELEASE_DIRECTORY_URL: 'http://directory.test', RELEASE_UNITS: units, PATH: `${shim}:${process.env.PATH}` };
   assert.equal(run(['stage', out], env).status, 0);
@@ -1064,11 +1065,9 @@ esac`);
   assert.match(check.stdout, /^placement: eden-2026 republished and dry-run forked: fork: lineage \d+ at sequence 7/m);
   assert.match(check.stdout, /^placement: mars-camp republished and dry-run forked: fork: lineage \d+ at sequence 7/m);
   // E105: the repository's empty template, which the catalogue does not hold yet, made from its facts and the kinds
-  assert.match(check.stdout, /templates: eden-2026 empty mars-camp pond-village \(from the repository: eden-2026 empty pond-village\)$/m);
+  assert.match(check.stdout, /templates: eden-2026 empty mars-camp pond-village \(from the repository: empty pond-village\)$/m);
   assert.match(check.stdout, /^placement: empty republished and dry-run forked: fork: lineage \d+ at sequence 7/m);
   assert.match(check.stdout, /run would rename into place: the library's worldd its ops\/ the pin \(was 1220[0-9a-f]{12}…\) eden-2026 empty mars-camp pond-village; check only, nothing changed/);
-  // #9562: what new Eden worlds start with, before and after; the catalogue's stand-in facts hold no things
-  assert.match(check.stdout, /^placement: eden-2026: facts before: none that can be read; after: \d{4} things, [1-9]\d{3} with settings, \d{4} naming an entry$/m);
   unchanged('a check');
   assert.deepEqual(restarts(), []);
 
@@ -1165,20 +1164,15 @@ esac`);
   assert.equal(readFileSync(join(tpl, 'pond-village/entry.json'), 'utf8'), '[0, 0]');
   assert.deepEqual(kinds(join(tpl, 'pond-village/entries')), kinds(join(repo, 'content/kinds')));
 
-  // #9562: Eden's template takes its facts from the repository, exported by the bundle: every def's settings are in
-  // them (without, the page draws each wood with trees the world does not have). What the repository does not say
-  // stays the catalogue's (its bodies, above; its entry point). What it replaced is kept whole.
-  const eden = JSON.parse(readFileSync(join(tpl, 'eden-2026/facts.json'), 'utf8'));
-  const woods = eden.things.filter((x) => x.entry === 'eden:woodland');
-  assert.ok(woods.length > 100 && woods.every((x) => JSON.parse(x.params).density > 0), `${woods.length} woods, each with its settings`);
-  assert.equal(readFileSync(join(tpl, 'eden-2026/entry.json'), 'utf8'), '[4000, -2500]', 'people arrive where they did');
-  assert.deepEqual(kinds(join(tpl, 'eden-2026/entries')), kinds(join(repo, 'content/kinds')));
-  const own = join(tpl, '.aside/eden-2026.own');
-  assert.equal(readFileSync(join(own, 'facts.json'), 'utf8'), '{"name": "eden-2026"}');
+  // #9562: this release carries no facts of Eden, so its template is made again from the catalogue's own, as before: a new
+  // Eden starts with the same bytes. What it replaced is kept whole, as its release made it.
+  const own = join(tpl, '.aside/eden-2026.own'), facts = (d) => readFileSync(join(d, 'facts.json'), 'utf8');
+  const parts = (d) => Object.fromEntries(readdirSync(d, { recursive: true }).map(String).sort().filter((f) => /^(entries|facts|entry|moves|bodies)/.test(f) && statSync(join(d, f)).isFile()).map((f) => [f, readFileSync(join(d, f), 'utf8')]));
+  assert.deepEqual(parts(join(tpl, 'eden-2026')), parts(own));
+  assert.deepEqual(parts(own), { 'bodies.json': '{"format": "souls/bodies/1", "bodies": []}', 'entries/mars.rack_bay.json': '{"kind": "mars:rack_bay"}', 'entry.json': '[4000, -2500]', 'facts.json': '{"name": "eden-2026"}' });
   assert.equal(readFileSync(join(own, 'template'), 'utf8'), 'pins old lineage old\n', 'as its release made it');
-  assert.equal(readFileSync(join(own, 'entries/mars.rack_bay.json'), 'utf8'), '{"kind": "mars:rack_bay"}', 'with its own kinds');
-  assert.deepEqual(readdirSync(join(own, 'entries')), ['mars.rack_bay.json']);
-  assert.match(ran.stdout, /^placement: eden-2026: the one it first replaced is kept for good in \.aside\/eden-2026\.own$/m);
+  assert.match(ran.stdout, /^placement: eden-2026: the first one is kept for good in \.aside\/eden-2026\.own$/m);
+  assert.equal(existsSync(join(lib, '.eden-2026.exported')), false);
   // No world that exists was touched: not a byte, not a time.
   assert.deepEqual(worldsNow(), worldsBefore);
 
@@ -1188,11 +1182,26 @@ esac`);
   assert.match(again.stdout, /already done by this release/);
   assert.equal(restarts().length, 4);
 
-  // Going back (#9562). A release from before it carries no facts of Eden: it makes the template again from the
-  // catalogue's, which are then the new ones, so nothing breaks and nothing goes back by itself.
+  // A release that carries facts of Eden (#9562): its template takes them and the release's kinds. What the repository
+  // does not say stays the catalogue's: where people arrive, its bodies. The first one stays the one that is kept.
   const without = () => { rmSync(join(data, 'releases', sha, 'templates/eden-2026'), { recursive: true, force: true }); rmSync(join(data, 'releases', sha, 'moved/placement')); };
-  const facts = (d) => readFileSync(join(d, 'facts.json'), 'utf8');
-  const repositorys = facts(join(tpl, 'eden-2026'));
+  const repositorys = '{"name": "the repository\'s Eden", "things": []}';
+  const carries = () => { without(); mkdirSync(join(data, 'releases', sha, 'templates/eden-2026')); writeFileSync(join(data, 'releases', sha, 'templates/eden-2026/facts.json'), repositorys); };
+  carries();
+  const placed = run(['placement', sha, 'run'], env);
+  assert.equal(placed.status, 0, placed.stdout + placed.stderr);
+  assert.match(placed.stdout, /^placement: eden-2026: facts before: none that can be read; after: 0 things, 0 with settings, 0 naming an entry$/m);
+  assert.doesNotMatch(placed.stdout, /kept for good/, 'it was kept before');
+  assert.equal(facts(join(tpl, 'eden-2026')), repositorys);
+  assert.equal(readFileSync(join(tpl, 'eden-2026/entry.json'), 'utf8'), '[4000, -2500]', 'people arrive where they did');
+  assert.equal(readFileSync(join(tpl, 'eden-2026/bodies.json'), 'utf8'), '{"format": "souls/bodies/1", "bodies": []}');
+  assert.deepEqual(kinds(join(tpl, 'eden-2026/entries')), kinds(join(repo, 'content/kinds')));
+  assert.equal(readFileSync(join(own, 'template'), 'utf8'), 'pins old lineage old\n', 'the first one, as its release made it');
+  assert.ok(existsSync(join(lib, '.eden-2026.exported')));
+  assert.deepEqual(worldsNow(), worldsBefore);
+
+  // Going back. A release that carries no facts of Eden makes the template again from the catalogue's, which are then the
+  // new ones, so nothing breaks and nothing goes back by itself.
   without();
   const older = run(['placement', sha, 'run'], env);
   assert.equal(older.status, 0, older.stdout + older.stderr);
@@ -1208,7 +1217,6 @@ esac`);
   assert.equal(facts(join(tpl, 'eden-2026')), '{"name": "eden-2026"}');
   assert.match(readFileSync(join(tpl, 'eden-2026/template'), 'utf8'), /^pins new lineage \d+$/m);
 
-  const carries = () => { without(); cpSync(join(out, 'templates/eden-2026'), join(data, 'releases', sha, 'templates/eden-2026'), { recursive: true }); };
   // Gone altogether: the catalogue's, the repository's by now, is never kept in its place.
   rmSync(own, { recursive: true });
   carries();
@@ -1766,6 +1774,45 @@ test('placement: switching back to a release from before #9562 finds the templat
   assert.equal(november.status, 0, november.stdout + november.stderr);
   olds('with the first one put back');
   assert.deepEqual(eden(), ['{"name": "eden-2026, November"}', '[4000, -2500]', '{"format": "souls/bodies/1", "bodies": []}']);
+});
+
+test('placement: a release without facts of Eden and then one with them end with the files that the second alone leaves (#9562)', () => {
+  const machine = (name) => { const p = placementMachine(name); p.put(join(p.etc, 'support-missing'), 'broken-folder-1\n'); return p; };
+  const carried = (p) => join(p.rel, 'templates/eden-2026'), NOVEMBER = { 'facts.json': '{"name": "eden-2026, November"}', 'entry.json': '[4000, -2500]', 'bodies.json': '{"format": "souls/bodies/1", "bodies": []}', 'entries/bench.json': '{"kind": "a:bench"}' };
+  const eden = (p, at = 'eden-2026') => Object.fromEntries(Object.keys(NOVEMBER).map((f) => [f, p.read(join(p.tpl, at, f))]));
+  // what stays: all but the previous of each rename, which is the last release's, and each template's fresh lineage
+  const stays = (p) => Object.fromEntries(Object.entries(p.all(p.lib)).filter(([f]) => !/\.prev(\/|$)/.test(f) && !/\.aside\/(eden-2026|mars-camp)\//.test(f)).map(([f, t]) => [f, t.replace(/^(pins new lineage )?\d+$/m, '$1n')]));
+  const once = machine('at-once');
+  assert.equal(once.place().status, 0);
+  once.whole('at once');
+
+  const p = machine('one-after-the-other');
+  const facts = readFileSync(join(carried(p), 'facts.json'));
+  rmSync(carried(p), { recursive: true });
+  const first = p.place(), steps = p.lines(p.renames);
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  assert.deepEqual(p.live(), Array(5).fill('after'));
+  assert.deepEqual(eden(p), NOVEMBER, 'new Eden worlds start as before, byte for byte');
+  assert.deepEqual(eden(p, '.aside/eden-2026.own'), NOVEMBER);
+  assert.equal(p.read(join(p.lib, '.eden-2026.exported')), null);
+  const second = () => { mkdirSync(carried(p)); writeFileSync(join(carried(p), 'facts.json'), facts); rmSync(join(p.rel, 'moved/placement')); return p.place(); };
+  const then = second();
+  assert.equal(then.status, 0, then.stdout + then.stderr);
+  p.whole('one after the other');
+  assert.deepEqual(stays(p), stays(once));
+
+  // The first, killed at each of its renames: a rerun ends as if it never had been.
+  assert.ok(steps.some((l) => l.includes('eden-2026.own')) && steps.length > 6, steps.join('\n'));
+  for (let n = 1; n <= steps.length; n++) {
+    const k = machine(`first-stopped-${n}`);
+    rmSync(carried(k), { recursive: true });
+    assert.notEqual(k.place('run', { STOP_AT: String(n) }).status, 0, steps[n - 1]);
+    const again = k.place();
+    assert.equal(again.status, 0, again.stdout + again.stderr);
+    assert.deepEqual([k.live(), eden(k), eden(k, '.aside/eden-2026.own')], [Array(5).fill('after'), NOVEMBER, NOVEMBER], steps[n - 1]);
+    assert.equal(k.read(join(k.tpl, '.aside/eden-2026.own/template')), 'pins old lineage old\n', steps[n - 1]);
+    k.running(steps[n - 1]);
+  }
 });
 
 // #6558: the front door, from a staged release's proxy.tar (the repository's files), on a machine whose live file is

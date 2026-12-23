@@ -6,9 +6,9 @@
 #
 # X2: the page folder holds only the body files (bodies.ts); the new page is not built, so v2/web's packages are
 # installed for the preparation's renderer closure (three, zod) alone. The bundle's appearance tool (install.sh
-# appearance) carries its named imports and refuses one that is not installed: zod, through @souls/ground; its template
-# facts are exported with @souls/world-compiler (#9562). Only that package and the ones it names, ground among them, are
-# installed. The chat-app connector's mcp.tar is the pinned client release with its own packages (#7361).
+# appearance) carries its named imports and refuses one that is not installed: zod, through @souls/ground; a template's
+# facts are exported, when release.sh names one (EXPORTED), with @souls/world-compiler (#9562). Only that package and
+# the ones it names, ground among them, are installed. The chat-app connector's mcp.tar is the pinned client release with its own packages (#7361).
 # Needs node and pnpm on the path.
 set -euo pipefail
 page=${1:?prepare.sh <page folder>}

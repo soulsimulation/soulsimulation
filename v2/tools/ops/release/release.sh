@@ -135,13 +135,13 @@
 #                                  ops/ (the previous: .worldd.prev, .ops.prev), the pin (.placement.json.prev) and each
 #                                  template (templates/.aside/<name>), and starts them again; if a rename fails or the
 #                                  directory is then unhealthy, all of it goes back. A failure before the renames
-#                                  changes nothing: the previous templates stay. An exported template (EXPORTED,
-#                                  #9562) takes its facts and kinds from the release and its entry point, moves and
-#                                  body catalogue from the catalogue's; what it first replaced stays for good, as it was,
-#                                  under templates/.aside/<name>.own. No world's folder is written. Before the renames
-#                                  `ops support-ship` puts each world's support in the bucket and its --check asks that
-#                                  every world has one: if not, or it cannot ask, nothing is renamed, `warn:
-#                                  release.placement-waits` says how many worlds ($ETC/support-check.txt names
+#                                  changes nothing: the previous templates stay. An exported template (EXPORTED, #9562;
+#                                  none now) takes its facts and kinds from the release and its entry point, moves and
+#                                  body catalogue from the catalogue's. The first copy of each of FIRST_KEPT stays for
+#                                  good, as its release made it, under templates/.aside/<name>.own. No world's folder is
+#                                  written. Before the renames `ops support-ship` puts each world's support in the bucket
+#                                  and its --check asks that every world has one: if not, or it cannot ask, nothing is
+#                                  renamed, `warn: release.placement-waits` says how many worlds ($ETC/support-check.txt names
 #                                  them: the log is public), it exits 0 and a rerun does it. A world with
 #                                  none to ship is named by the operator in $ETC/support-missing. A run killed between
 #                                  the renames is put back by the next one, which then does them again
@@ -165,8 +165,11 @@ export WORLDS_ROOT
 # production checkout, so each release refreshes this copy).
 ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar watch.tar mcp.tar proxy.tar)
 # The repository's templates kept as a genesis, not as facts (#9562), each `<name> <genesis> <map>`: `bundle` exports
-# their facts, so the generated 12 MB are never committed.
-EXPORTED=('eden-2026 worlds/templates/eden-2026.json content/worlds/eden/map.json')
+# their facts, so the generated 12 MB are never committed. None now: every template the repository holds no facts of is
+# made again from the catalogue's own facts.
+EXPORTED=()
+# Templates whose first copy, as the release before #9562 made it, `placement` keeps for good: .aside/<name>.own.
+FIRST_KEPT=(eden-2026)
 # The front door's files (#6558): proxy.tar, unpacked to $LIB/proxy by the move; Caddy's folder, whose
 # sites/soul-game.caddy is the live front door; the routes table its world lines are made from.
 FRONT_DOOR_FILES=(soul-game-moved.caddy moved-install.sh frontdoor-install.sh front-paths.json souls-game.caddy)
@@ -302,7 +305,7 @@ bundle() {
   done
   local name genesis map to
   to=$(cd "$out/templates" && pwd)
-  for t in "${EXPORTED[@]}"; do
+  for t in ${EXPORTED[@]+"${EXPORTED[@]}"}; do
     read -r name genesis map <<< "$t"
     mkdir -p "$to/$name"
     (cd "$(dirname "$0")/../../../.." && node v2/tools/import-eden/export/export.ts --template "$genesis" --map "$map" --out "$to/$name/facts.json") > /dev/null \
@@ -1915,18 +1918,20 @@ placement() {
   fi
   if [ "$pin" != "$h" ]; then node -e "$PIN" "$cfg" "$h" "$ETC/.placement.json.new"; fi
   for t in $names; do chmod -R u=rwX,go=rX "$next/$t/out/$t"; done
-  # What an exported template first replaced is kept for good, as it was, for a release that wants it back: .aside/<name>
-  # holds only the last release's. Once the repository's has been placed, the catalogue's is no longer that one.
-  for t in "${EXPORTED[@]}"; do
-    t=${t%% *}
-    if [ ! -d "$next/$t/out/$t" ] || [ ! -f "$rel/templates/$t/facts.json" ]; then continue; fi
-    if [ -e "$lib/.$t.exported" ]; then
-      [ -d "$tpl/.aside/$t.own" ] || echo "warn: release.template-own: $t: the one kept is gone, and the catalogue's is the repository's by now: none is kept in its place"
-      continue
+  # The first copy is kept for good, as it was, by the first of these releases, for one that wants it back: .aside/<name>
+  # holds only the last release's. Once the repository's facts have been placed (.<name>.exported), the catalogue's is no
+  # longer that one and is never kept in its place.
+  for t in "${FIRST_KEPT[@]}"; do
+    [ -d "$next/$t/out/$t" ] || continue
+    if [ ! -e "$lib/.$t.exported" ]; then
+      if [ -d "$tpl/$t" ] && [ ! -d "$tpl/.aside/$t.own" ]; then
+        cp -Rp "$tpl/$t" "$next/$t.own" || refuse "release.template-own: it could not be copied to keep; nothing renamed"
+        keep+=("$t")
+      fi
+      if [ -f "$rel/templates/$t/facts.json" ]; then echo "${sha:0:12} first placed the repository's $t (#9562)" > "$next/$t.exported"; fi
+    elif [ -f "$rel/templates/$t/facts.json" ] && [ ! -d "$tpl/.aside/$t.own" ]; then
+      echo "warn: release.template-own: $t: the one kept is gone, and the catalogue's is the repository's by now: none is kept in its place"
     fi
-    echo "${sha:0:12} first placed the repository's $t (#9562)" > "$next/$t.exported"
-    if [ -d "$tpl/$t" ]; then cp -Rp "$tpl/$t" "$next/$t.own" || refuse "release.template-own: it could not be copied to keep; nothing renamed"; fi
-    keep+=("$t")
   done
   now=$(for t in $names; do echo "$t $(hash "$next/$t/out/$t/template")"; done)
   # Then the renames, back to back, with nothing creating: no placement starts, one already placing finishes (a template
@@ -2019,15 +2024,15 @@ placement() {
   if [ -f "$lib/.worldd.new" ]; then put "$lib/.worldd.new" "$lib/worldd" "$lib/.worldd.prev"; fi
   if [ -d "$lib/.ops.new" ]; then put "$lib/.ops.new" "$lib/ops" "$lib/.ops.prev"; fi
   if [ -f "$ETC/.placement.json.new" ]; then put "$ETC/.placement.json.new" "$cfg" "$ETC/.placement.json.prev"; fi
-  for t in ${keep[@]+"${keep[@]}"}; do
+  for t in "${FIRST_KEPT[@]}"; do
     if [ -d "$next/$t.own" ]; then put "$next/$t.own" "$tpl/.aside/$t.own" "$tpl/.aside/.$t.own.prev"; fi
-    put "$next/$t.exported" "$lib/.$t.exported" "$lib/.$t.exported.prev"
+    if [ -f "$next/$t.exported" ]; then put "$next/$t.exported" "$lib/.$t.exported" "$lib/.$t.exported.prev"; fi
   done
   for t in $names; do put "$next/$t/out/$t" "$tpl/$t" "$tpl/.aside/$t"; done
   host_again
   resume
   echo "placement: renamed into place: ${plan[*]:-nothing}"
-  for t in ${keep[@]+"${keep[@]}"}; do [ ! -d "$tpl/.aside/$t.own" ] || echo "placement: $t: the one it first replaced is kept for good in .aside/$t.own"; done
+  for t in ${keep[@]+"${keep[@]}"}; do echo "placement: $t: the first one is kept for good in .aside/$t.own"; done
   if [ "$now" = "$was" ]; then
     echo "placement: the catalogue the directory reads is unchanged: not restarted"
     directory_answers

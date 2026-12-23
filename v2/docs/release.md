@@ -206,17 +206,15 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    the catalogue whether or not one was there, so the New world dialog offers it (`Empty plain`, first). A kind added
    to the library reaches every empty world made after the next release in its template, and one made before it by
    the release's move (a fork gets added kinds, above).
-   `eden-2026` is made from the repository too (#9562), but its genesis is an old-format file and its facts are
-   generated (12.7 MB), so `bundle` exports them (`EXPORTED` in `release.sh`: `worlds/templates/eden-2026.json` with
-   `content/worlds/eden/map.json`) and they are never committed. Its entry point, moves and body catalogue stay the
-   catalogue's. `placement`, a check too, prints for each repository template what a new world starts with before and
-   after (things, things with settings, added, removed). The template this first replaced is kept for good, as its
-   release made it, in `templates/.aside/eden-2026.own`; `.aside/eden-2026` holds only the last release's.
-   `rollback-v2.yml` leaves the templates alone, as below. A release cut without the `EXPORTED` line makes the template again from the
-   catalogue's facts, by then the repository's; with `.aside/eden-2026.own` copied back over `templates/eden-2026`
-   first, it makes the old one again, on its own build. **Going back to such a release** (its own `release.sh`, 0.197 or
-   older): first let this release's placement finish (`release.sh placement <sha> run` until it says so), then remove
-   the older release's mark, `releases/<its sha>/moved/placement`, or it says "already done" and changes nothing; run
+   `eden-2026` and `mars-camp` are made again from the catalogue's own facts, entries, entry point, moves and bodies: a new
+   world of them starts as before. `bundle` can also export a template's facts from an old-format genesis (#9562:
+   `EXPORTED` in `release.sh`, empty now); `placement` then takes those and the release's kinds, keeps the catalogue's
+   entry point, moves and bodies, and prints, in a check too, what a new world starts with before and after. The first
+   `eden-2026`, as the release before #9562 made it, is kept for good in `templates/.aside/eden-2026.own`;
+   `.aside/eden-2026` holds only the last release's.
+   `rollback-v2.yml` leaves the templates alone, as below. **Going back to a release from before #9562** (its own
+   `release.sh`, 0.197 or older): first let this release's placement finish (`release.sh placement <sha> run` until it
+   says so), then remove the older release's mark, `releases/<its sha>/moved/placement`, or it says "already done" and changes nothing; run
    its placement; and see that `souls-directory.service` answers, since that script does not start one a killed run
    had stopped. None of this writes a world that exists: a world made from
    a template has its own copy of it. With no entry point in the repository, the catalogue or `.aside/`, it is not made

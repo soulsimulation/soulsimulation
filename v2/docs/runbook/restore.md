@@ -70,10 +70,10 @@ enough) and claims nothing:
    <data root> --instance <instance> --support <folder>`. The template is a kept copy of it. Only one the repository
    holds whole (`worlds/templates/<name>/facts.json`: `empty`, `pond-village`) can also be made again at that
    release's commit, by `worldd seed` of that folder with `content/kinds` as its entries and `publish-template`. The
-   first `eden-2026`, from before releases made it from the repository (#9562), is kept whole on the machine, in
+   first `eden-2026`, as the release before #9562 made it, is kept whole on the machine, in
    `templates/.aside/eden-2026.own`: the template of a world made from it under the release that build is pinned to.
-   Nothing else gives back an `eden-2026` from before, or a `mars-camp`, which a release makes again from what the
-   machine's catalogue holds.
+   Nothing else gives back an older `eden-2026` or a `mars-camp`: a release makes them again from what the machine's
+   catalogue holds.
    If the template its release made does not fit either, the world's facts or header in the
    bucket are what is wrong: keep the bucket as it is and file an issue with the refusal's lines.
    A support given with `--support` is always used as given (`ops world-restore --from <folder> --from-only`).
