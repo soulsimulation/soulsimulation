@@ -10079,6 +10079,7 @@ impl Clock {
         // tell of. Asked first, so what is kept of a run nobody waits for (one the world started) goes with it.
         let told = self.forms.tellable(self.replica.tree(), id);
         let told = told.filter(|_| how == "done");
+        let given = self.forms.given_seat(self.replica.tree(), id);
         let Some(o) = self.open.get(&id) else { return };
         let (actor, sequence, body) = (o.actor, o.sequence, o.body);
         let noted = match &why {
@@ -10088,7 +10089,8 @@ impl Clock {
         // #5063: a done act whose move was made from afar says so on its end (field 8), which its receipt names.
         self.words_next = why.clone().filter(|_| how == "done");
         if how == "done" && self.words_next.is_none() {
-            self.words_next = self.chosen.remove(&id);
+            // #9767: the seat it was given of several equally near, when the act's own thing was named.
+            self.words_next = self.chosen.remove(&id).or(given);
         }
         self.act_next = told;
         self.note(id, FORM_ENDED, Some(&noted), now);

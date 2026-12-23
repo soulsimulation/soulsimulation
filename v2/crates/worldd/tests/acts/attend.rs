@@ -7,8 +7,8 @@
 //! it leaves; a listener who rises instead stays in the audience while it stands near (#7943: the listener's places
 //! are `here`, within 12 m), and leaves it once it walks off beyond that. The gathering lecture's `attend` selects its seat
 //! from the free slots `in` its `parent`, never a private one: a Soul nearer one bench is given that bench's nearest
-//! free seat; one standing as near both is refused `arg-ambiguous`, by name. A private bench, another Soul's body and
-//! an undeclared slot are refused by name.
+//! free seat; one standing as near both is given the seat of the bench with the lower id (#9767). A private bench,
+//! another Soul's body and an undeclared slot are refused by name.
 use super::*;
 
 const HALL_LECTURE: &str = "eden:hall_lecture";
@@ -1004,12 +1004,8 @@ fn e14b_a_soul_attends_the_halls_lecture_on_a_bench_seat_through_the_gateway() {
     };
     let (mut a, mut b) = (client(w1()), client(w2()));
 
-    // The bench nearest the lecture is private to someone else, so never chosen: of the other two, standing as near
-    // one as the other, and the lecture as far from both, the world cannot choose.
-    let ambiguous = a.act("eden:attend", Some(lecture()), BTreeMap::new());
-    println!("E14b gathering attend, seat left out, on the axis: {ambiguous:?}");
-    assert_eq!(ambiguous, Err("arg-ambiguous".to_owned()));
-
+    // The bench nearest the lecture is private to someone else, so never chosen (nor by a Soul as near the other two:
+    // `i9767_…`).
     // Nearer the west bench: its nearest free seat, `left` (not the nearer private bench's).
     let picked = b.act("eden:attend", Some(lecture()), BTreeMap::new());
     println!("E14b gathering attend, seat left out, west of the axis: {picked:?}");
@@ -1060,6 +1056,69 @@ fn e14b_a_soul_attends_the_halls_lecture_on_a_bench_seat_through_the_gateway() {
     assert_eq!(listeners(&r, hall_lecture()), 0);
     world.stop();
     let _ = std::fs::remove_file(&path);
+}
+
+/// #9767: a Soul as near a seat of the west bench as one of the east, both as far from the lecture, asks for a seat of the
+/// lecture with none named, and another asks in the same tick. Before, the first was refused `arg-ambiguous`, whatever
+/// it did until it had moved. The world takes the seat of the bench with the lower id, and the act's end says which;
+/// the other Soul gets a seat of its own, and its end says nothing of a choice, for its seat was the nearest.
+#[test]
+fn i9767_a_soul_as_near_two_free_seats_is_given_one_and_told_which() {
+    let (world, store, initial, _) = hall("even", true);
+    let ask = |soul| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        world
+            .events
+            .send(answers::Event::ArrivalAt {
+                tick: 1,
+                bytes: intent_bytes(soul, 1, "eden:attend", Some(lecture()), BTreeMap::new()),
+                reply: tx,
+            })
+            .unwrap();
+        rx
+    };
+    let asked = [ask(w1()), ask(w2())];
+    for tick in 1..=600 {
+        ran(&world, tick);
+    }
+    for (rx, who) in asked.iter().zip(["on the axis", "west of it"]) {
+        let answer = rx
+            .try_iter()
+            .filter(|f| answers::progress_of(f).is_none())
+            .map(|f| answer_in(&f).1)
+            .next();
+        println!("I9767 {who}: {answer:?}");
+        assert!(matches!(answer, Some(Ok(_))), "{who}: {answer:?}");
+    }
+    let r = replay(&initial, &store);
+    assert_eq!(parent(&r, w1()), (Some(west_bench()), Some(2)));
+    assert_eq!(parent(&r, w2()), (Some(west_bench()), Some(1)));
+    assert_eq!(listeners(&r, lecture()), 2);
+    let words = |body: Id| {
+        let mut out = Vec::new();
+        for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
+            if sim::recorder::is_input(&rec) {
+                continue;
+            }
+            for e in Part::read(&rec).unwrap().effects {
+                for ev in e.events.iter().flatten() {
+                    if ev.name.as_str() == answers::FORM_ENDED
+                        && ev.fields.get(&1) == Some(&body.to_value())
+                    {
+                        out.push(ev.fields.get(&8).cloned());
+                    }
+                }
+            }
+        }
+        out
+    };
+    let said = format!(
+        "eden:bench {}, seat right, one of several equally near",
+        replica::world_model::show(west_bench())
+    );
+    assert_eq!(words(w1()), vec![Some(Value::Bytes(said.into_bytes()))]);
+    assert_eq!(words(w2()), vec![None]);
+    world.stop();
 }
 
 /// Soul `soul`'s `souls:cancel` (#3705) of its own act `replaces`: how its agent stops what it is doing.
