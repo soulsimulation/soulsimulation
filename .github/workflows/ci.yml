@@ -63,9 +63,10 @@ jobs:
             cat $probe/ways.rs >> crates/sim/src/walk/town_local_tests.rs
             OUTDOOR_OUT="$RUNNER_TEMP/$name" cargo test --release --locked -p sim --lib trial_9691_outdoor -- --ignored --nocapture 2>&1 | tail -3
           done
-          # refused at the start on main, there now: the shortest from each place
+          # refused at the start on main, by way of a passage now: the shortest straight line from each place
           paste -d'|' <(grep '^1900 ' "$RUNNER_TEMP/main") <(grep '^1900 ' "$RUNNER_TEMP/now") \
-            | awk -F'|' '$1 ~ / no-plan / && $2 ~ / there / { split($2,a," "); if (a[8]>400) print a[8], a[2]","a[3]">"a[4]","a[5] }' | sort -n | awk '{ split($2,b,">"); if (!(b[1] in seen)) { seen[b[1]]; print } }' | head -4 | tee "$RUNNER_TEMP/pairs"
+            | awk -F'|' '$1 ~ / no-plan / && $2 ~ / legs-/ { split($2,a," "); n[a[2]","a[3]]++; print int(sqrt((a[2]-a[4])^2+(a[3]-a[5])^2)), a[2]","a[3]">"a[4]","a[5], a[6] } END { for (p in n) print "PASSAGE walks from", p, n[p] > "/dev/stderr" }' \
+            | sort -n | awk '{ split($2,b,">"); if (seen[b[1]]++ < 3) print }' | awk '{ split($2,b,">"); print seen[b[1]]++, $0 }' | sort -s -n -k1,1 | cut -d' ' -f2- | head -4 | tee "$RUNNER_TEMP/pairs"
           export PAIRS="$(awk '{print $2}' "$RUNNER_TEMP/pairs" | tr '\n' ' ')"
           cat $probe/served-9691.rs >> crates/worldd/tests/eden.rs
           for name in now main; do
