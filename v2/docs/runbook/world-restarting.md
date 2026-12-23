@@ -377,6 +377,8 @@ reads the world's whole log on the way, so an old world takes minutes and, meanw
   The next words said take the places of the lost ones, so an old event in the history can show a newer sentence.
   What was erased or hidden stays so.
 - **A second damaged place** is named by the next start: run it again.
+- **When it says that the world could not be read from the bucket,** nothing has changed and the world stays stopped. The
+  line above names the reason: mend that and run it again. `backup-sealed` is a copy that does not read:
 - **When it says that the copy does not read either,** nothing has changed and the world stays stopped. For `text:` run
   it again with `--no-copy`: the world comes back without the words from the damaged one on, and the kept file still has
   them. For `removed:` it refuses that, and also a damaged place past the copy's end, because words that were erased or
