@@ -1255,10 +1255,11 @@ impl Sight<'_> {
     }
 
     /// #9480: where `body` may walk to now to stand within a form's reach of `target` ([`within_reach`]), for a refusal
-    /// that says to walk to it: the place nearest the thing where a body may stand, joined on foot to where this one
-    /// stands, from which the thing is in reach wherever a walk there ends ([`skills::route::AT_GOAL`]). Lookups only, as
-    /// [`Sight::stand_within`]. None for a body in a slot (it rises first), a body as the thing, a thing on another floor,
-    /// no such place, or one somebody stands at: a walk there would end beside it, perhaps out of reach.
+    /// that says to walk to it: the place nearest the thing where a body may stand, on the floor the thing is on (the
+    /// open ground, or a building's from outside it), joined on foot to where this one stands, from which the thing is in
+    /// reach wherever a walk there ends ([`skills::route::AT_GOAL`]). Lookups only, as [`Sight::stand_within`]. None for a
+    /// body in a slot (it rises first), a body as the thing, no such place, or one somebody stands at: a walk there would
+    /// end beside it, perhaps out of reach.
     fn form_stand(&self, body: Id, target: Id) -> Option<replica::intents::Stand> {
         let seated = |b: &Moved| b.pose.support == replica::pose::Support::Slot;
         let me = self.bodies.get(&body)?;
@@ -1272,17 +1273,14 @@ impl Sight<'_> {
         let short = i128::from(skills::route::AT_GOAL);
         let (_, reach) = reach_measured(&entry, thing, thing, more);
         let within = i64::try_from(reach - short).ok()?.min(STAND_WITHIN_MOST);
-        let (floor, _) = self.body_on_floor(body, me);
         let (on, at) = self
             .with_view(body, |view| {
-                let keep = |f: Id| self.same_frame(f, floor);
-                let (on, p) = self.carry_now(view, target, Vec3::ZERO, &keep)?;
+                let (on, p) = self.carry_now(view, target, Vec3::ZERO, &|_| true)?;
                 let near = view.stand_near(on, p, within, None)?;
                 let from = (sim::walk::node_of(me), me.pose.position);
                 Some((on, view.stand_reached(on, near, from)?))
             })
-            .flatten()
-            .filter(|(on, _)| *on == floor)?;
+            .flatten()?;
         let there = carried_when(self.tree, Some(on), at, Some(self.now))?;
         let (gap, _) = reach_measured(&entry, there, thing, more);
         let room = i128::from(2 * replica::kinds::sizes::Size::Large.radius_mm() * 1_000);
