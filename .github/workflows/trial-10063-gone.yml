@@ -1,0 +1,88 @@
+name: trial-10063-gone
+on: { push: { branches: ['trial/10063-gone'] } }
+permissions: { contents: read }
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults: { run: { working-directory: v2 } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: cargo fmt -p gatewayd --check
+      - run: cargo test --locked -p gatewayd i10063 -- --nocapture
+      - if: always()
+        run: cargo clippy --locked -p gatewayd --all-targets -- -D warnings
+      - if: always()
+        run: cargo test --locked -p gatewayd
+      - name: Each part taken out, each expected red
+        if: always()
+        run: |
+          f=crates/gatewayd/src/inbox_runtime.rs; cp $f "$RUNNER_TEMP/kept.rs"; bad=0
+          red() { if cmp -s $f "$RUNNER_TEMP/kept.rs"; then echo "ARM $1: NOT CHANGED"; bad=1; return; fi
+            cargo test --locked -p gatewayd i10063 > "$RUNNER_TEMP/arm.txt" 2>&1 && { echo "ARM $1: GREEN"; bad=1; } || { echo "ARM $1: red"; grep -E "FAILED$|panicked|^error" -A1 "$RUNNER_TEMP/arm.txt" | head -12; }; cp "$RUNNER_TEMP/kept.rs" $f; }
+          sed -i 's/if unchanged \&\& waiting.is_empty()/if false \&\& unchanged \&\& waiting.is_empty()/' $f; red "never rests, as before"
+          sed -i 's/!gw.signed_in(grant) \&\& left/left/' $f; red "a client here does not count"
+          sed -i 's/r.name == name.trim() \&\& subscription/subscription/' $f; red "another name does not count"
+          sed -i 's/Owner::Bodiless => went_without || !self.gone(gw, grant),/Owner::Bodiless => true,/' $f; red "no body always rests"
+          sed -i 's/answered = None; \/\/ whatever.*$//' $f; red "a word leaves the answer standing"
+          sed -i 's/\&\& connection == gw.link.asks_bodies().0/\&\& connection < u64::MAX/' $f; red "another connection does not count"
+          exit $bad
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy: { fail-fast: false, matrix: { kind: [stay, leave] } }
+    env: { GH_TOKEN: '${{ secrets.SOUL_READ_TOKEN || github.token }}' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { fetch-depth: 0 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - run: pnpm --filter web build && pnpm build:viewer
+      - name: Build, with the gateway of before beside it
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          rustup target add wasm32-unknown-unknown
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -p driver
+          cargo build --release --locked -p supervisor
+          cargo build --release --locked -p assets --bin assets-check
+          cargo build --release --locked -p directoryd --bin register-world
+          v=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$v" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          cp target/release/gatewayd "$RUNNER_TEMP/gatewayd-after"
+          git fetch -q origin main; git checkout -q "$(git merge-base HEAD origin/main)" -- crates/gatewayd
+          cargo build --release --locked -p gatewayd
+          cp target/release/gatewayd "$RUNNER_TEMP/gatewayd-before"
+          cmp "$RUNNER_TEMP/gatewayd-before" "$RUNNER_TEMP/gatewayd-after" && exit 1
+          { echo "V2_BIN=$PWD/target/release"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+      - run: |
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && V2_REPLICA_PKG="$SOULS_REPLICA_PKG" npx vite build --logLevel warn)
+      - run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: Before and after, on this machine
+        env: { BRAIN_MODE: fake, GONE_KIND: '${{ matrix.kind }}' }
+        run: |
+          for w in before after; do
+            cp "$RUNNER_TEMP/gatewayd-$w" "$V2_BIN/gatewayd"
+            GONE_WHICH=$w timeout 1200 node tools/bench/memory-flat/run.mjs --out "$RUNNER_TEMP/gone-$w" --minutes 40 --warm 10 --restart 0 --souls 10 --clients 0 --hosted 0 --page no || echo "$w: exit $?"
+          done
+          grep -h MEASURED "$RUNNER_TEMP"/gone-*/run.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with: { name: 'gone-${{ matrix.kind }}', path: '${{ runner.temp }}/gone-*/run.log', retention-days: 14 }

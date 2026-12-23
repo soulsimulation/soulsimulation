@@ -25,7 +25,7 @@
 // slope.mjs reads it. Exits 1 when a process is over the bar or never seen, or when the world's history archive was not
 // running all through: a world without it is about 220 MB smaller, and its slope says nothing (#9795).
 import { spawn, execFileSync } from 'node:child_process';
-import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { connect } from 'node:net';
 import { cpus, loadavg } from 'node:os';
@@ -206,6 +206,24 @@ try {
     loop(`${seat.label} figures`, 60_000, async () => { const a = await seat.cli('status'); appendFileSync(join(out, 'clients.jsonl'), `${JSON.stringify({ m: minute(), client: seat.label, pid: a.pid, heapMb: (a.heapBytes ?? 0) / 1048576, rssMb: (a.rssBytes ?? 0) / 1048576 })}\n`); });
     loop('owner messages', 180_000, () => directory('/v1/mailbox/put', { soul: String(seat.soul).replace(/^s_/, 'soul-'), text: `How is it at the ${pick(WORDS)}?`, test_person: seat.label }));
   }
+  // Trial only (#10063): Souls that come for a moment and go, then the CPU of the world's sync thread and of the gateway.
+  if (process.env.GONE_KIND) (async () => {
+    let come = 0, gone = 0, bad = 0;
+    const until = async (n) => { await Promise.all([1, 2, 3, 4, 5, 6].map(async () => { while (come < n) {
+      const k = ++come; let seat = null;
+      try { seat = await pairSeat({ world: near, dir: join(out, 'visitors'), label: `visitor-${k}`, pkg }); await seat.join(); await seat.cli('act', 'wave'); if (process.env.GONE_KIND === 'leave') await seat.cli('act', 'life:leave'); await sleep(1500); gone++; }
+      catch (e) { bad++; if (bad < 4) say(`visitor-${k}: ${String(e.message).slice(0, 200)}`); if (bad > 40) return; come--; } finally { await seat?.stop().catch(() => {}); }
+    } })); };
+    const ticks = (file) => { const f = readFileSync(file, 'utf8').split(') ').pop().split(' '); return Number(f[11]) + Number(f[12]); };
+    const read = () => { const o = {}; for (const [name, pids] of services(ours(processes(), { root: process.pid, dir: out }))) if (/world \(worldd|gateway/.test(name)) for (const pid of pids) {
+      o[name] = (o[name] ?? 0) + ticks(`/proc/${pid}/stat`);
+      if (/worldd/.test(name)) for (const t of readdirSync(`/proc/${pid}/task`)) if (readFileSync(`/proc/${pid}/task/${t}/comm`, 'utf8').trim() === 'sync') o.sync = (o.sync ?? 0) + ticks(`/proc/${pid}/task/${t}/stat`);
+    } return o; };
+    const measure = async (label) => { await sleep(45_000); const a = read(), from = Date.now(); await sleep(75_000); const b = read(), s = (Date.now() - from) / 1000;
+      say(`MEASURED ${process.env.GONE_WHICH} ${process.env.GONE_KIND} ${label}: gone ${gone}, ${s.toFixed(0)} s, ${Object.keys(b).map((k) => `${k} ${((b[k] - (a[k] ?? 0)) / s).toFixed(1)} %`).join(', ')}`); };
+    await measure('none'); await until(16); await measure('16'); await until(128); say(`visitors ${come}, ${bad} tried again`); await measure('128');
+    await end(); process.exit(0);
+  })().catch((e) => { say(`gone: ${e.stack}`); process.exit(3); });
   let visit = 0;
   if (clients) loop('visits', 600_000, async () => {
     const seat = await pairSeat({ world: near, dir: join(out, 'visitors'), label: `visitor-${++visit}`, pkg });
