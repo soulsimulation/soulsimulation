@@ -488,6 +488,8 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
     let mut children = BTreeMap::new();
     let mut pending = String::new();
     let mut release = super::member_steps::SupportRelease::default();
+    // #6499: they take turns, so the second support is raised by the two who have had none, the third and the fourth.
+    let turns = [0, 2, 3, 1].map(|i| ms[i].clone());
     let mut saw_release_wait = false;
     let mut placed = BTreeMap::new();
     let mut assigned = BTreeMap::new();
@@ -527,7 +529,7 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
             for e in &part.effects {
                 let env = e.envelope;
                 let temporary = release
-                    .observe(e, parent, &ms)
+                    .observe(e, parent, &turns)
                     .unwrap_or_else(|why| panic!("{} us before {remaining} {last} {why}", env.at));
                 saw_release_wait |= temporary;
                 assert!(!matches!(env.actor, Actor::Creator(_)));
@@ -785,6 +787,20 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
         t.state_hashes_whole().unwrap(),
         replay.tree().state_hashes_whole().unwrap()
     );
+    let labels: BTreeMap<Id, String> = inverse
+        .iter()
+        .map(|(id, k)| (*id, slots[*k as usize - 1].0.clone()))
+        .collect();
+    let bodies: Vec<Id> = ms.iter().map(|m| m.body).collect();
+    pass(&w, Duration::from_secs(12));
+    super::crew_trace::print(&w, &format!("{tag}-stay"), &labels, &bodies, point(0, 0));
+    for h in &mut hands {
+        let got = h.act("activity:leave", parent, BTreeMap::new());
+        println!("CREW {tag} leave answered {} {}", got.kind, got.reason);
+        pass(&w, Duration::from_secs(1));
+    }
+    pass(&w, Duration::from_secs(10));
+    super::crew_trace::print(&w, &format!("{tag}-left"), &labels, &bodies, point(0, 0));
 }
 
 fn check_handoff(
