@@ -22,7 +22,10 @@ jobs:
         run: |
           f=crates/gatewayd/src/inbox_runtime.rs; cp $f "$RUNNER_TEMP/kept.rs"; bad=0
           red() { if cmp -s $f "$RUNNER_TEMP/kept.rs"; then echo "ARM $1: NOT CHANGED"; bad=1; return; fi
-            cargo test --locked -p gatewayd i10063 > "$RUNNER_TEMP/arm.txt" 2>&1 && { echo "ARM $1: GREEN"; bad=1; } || { grep -qE "could not compile" "$RUNNER_TEMP/arm.txt" && { echo "ARM $1: DOES NOT COMPILE"; bad=1; } || echo "ARM $1: red"; grep -E "FAILED$|panicked|^error" -A1 "$RUNNER_TEMP/arm.txt" | head -12; }; cp "$RUNNER_TEMP/kept.rs" $f; }
+            if ! cargo test --locked -p gatewayd --no-run > "$RUNNER_TEMP/arm.txt" 2>&1; then echo "ARM $1: DOES NOT BUILD"; bad=1
+            elif cargo test --locked -p gatewayd --lib i10063 > "$RUNNER_TEMP/arm.txt" 2>&1; then echo "ARM $1: GREEN"; bad=1
+            elif grep -q "test result: FAILED" "$RUNNER_TEMP/arm.txt"; then echo "ARM $1: red by"; grep -E "^test .*FAILED$|panicked" -A1 "$RUNNER_TEMP/arm.txt" | head -12
+            else echo "ARM $1: NO RESULT"; bad=1; fi; cp "$RUNNER_TEMP/kept.rs" $f; }
           sed -i 's/if unchanged \&\& waiting.is_empty()/if false \&\& unchanged \&\& waiting.is_empty()/' $f; red "never rests, as before"
           sed -i 's/!gw.signed_in(grant) \&\& left/left/' $f; red "a client here does not count"
           sed -i 's/r.name == name.trim() \&\& subscription/subscription/' $f; red "another name does not count"
