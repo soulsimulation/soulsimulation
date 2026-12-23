@@ -4223,6 +4223,8 @@ mod arrival_point;
 mod asked_places;
 #[path = "edit_served/body_family.rs"]
 mod body_family;
+#[path = "edit_served/clear_place.rs"]
+mod clear_place;
 #[path = "edit_served/closed_followed.rs"]
 mod closed_followed;
 #[path = "edit_served/closed_links.rs"]

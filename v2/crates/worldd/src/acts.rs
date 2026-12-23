@@ -705,7 +705,7 @@ fn free_place_of(
     entry: &Json,
     take: &Json,
     (anchor, now): (Option<Vec3>, Micros),
-    refuses: &dyn Fn(u64) -> bool,
+    refuses: &dyn Fn(u64) -> Option<Shut>,
 ) -> Result<String, NoPlace> {
     let most = |slot: u64| {
         let i = usize::try_from(slot).ok().and_then(|i| i.checked_sub(1));
@@ -731,18 +731,25 @@ fn free_place_of(
         let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
         Some(d(at.x, me.x) + d(at.z, me.z))
     };
-    let shut = |slot: u64| full(slot) || refuses(slot);
+    let shut = |slot: u64| full(slot) || refuses(slot).is_some();
     thing_slot_pick(entry, take, &shut, &far).ok_or_else(|| {
         let mut no = NoPlace::default();
         for slot in thing_slots(entry, take) {
-            if refuses(slot) {
-                no.unfit = true;
-            } else {
-                no.taken = true;
+            match refuses(slot) {
+                Some(Shut::Unfit) => no.unfit = true,
+                Some(Shut::Blocked) | None => no.taken = true,
             }
         }
         no
     })
+}
+
+/// Why the put would refuse a place, free or not: it does not take the thing, or something loose lies where it goes,
+/// which can be taken away as what is in a taken place can.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Shut {
+    Unfit,
+    Blocked,
 }
 
 /// Why no place is given: some that would take the thing are taken, some do not take it ([`NoPlace::unfit`]), or
@@ -784,21 +791,27 @@ fn put_there(f: &Json, key: &str, node: Id, all: &skills::form_runner::Args) -> 
 }
 
 /// Whether slot `slot` of `on` would refuse `thing` at the put ([`sim::forms::amounts::place_takes`], over the rules the
-/// put itself asks, [`sim::forms::Forms::rules`]; #8809): by kind, or a thing with solids into fixed ground. So a place
-/// the world chooses is never one the put refuses. Never for no thing.
+/// put itself asks, [`sim::forms::Forms::rules`]; #8809): by kind, or a thing with solids into fixed ground; else whether
+/// something loose lies where it goes ([`sim::forms::amounts::place_blocked`]). So a place the world chooses is never one
+/// the put refuses. Never for no thing.
 fn refused_there(
     tree: &Tree,
     rules: &replica::tree::Rules,
     thing: Option<Id>,
     on: Id,
     slot: u64,
-) -> bool {
-    thing.is_some_and(|t| sim::forms::amounts::place_takes(tree, rules, t, on, slot).is_some())
+) -> Option<Shut> {
+    use sim::forms::amounts::{place_blocked, place_takes};
+    let t = thing?;
+    if place_takes(tree, rules, t, on, slot).is_some() {
+        return Some(Shut::Unfit);
+    }
+    place_blocked(tree, rules, t, on, slot).map(|_| Shut::Blocked)
 }
 
 /// #8809: a place the caller names for argument `key` that would refuse `thing` at the put, refused before any walk by
 /// the put's own question ([`refused_there`]), after [`other_refused`] so a place kept from the Soul is never described:
-/// `child-not-admitted` with what the slot takes, or `solid-into-slot`.
+/// `child-not-admitted` with what the slot takes, `solid-into-slot`, or `place-blocked`.
 fn named_refused(
     tree: &Tree,
     kinds: &Json,
@@ -809,7 +822,8 @@ fn named_refused(
     slot: u64,
 ) -> Option<Refusal> {
     let show = replica::world_model::show;
-    let no = sim::forms::amounts::place_takes(tree, rules, thing, on, slot)?;
+    let no = sim::forms::amounts::place_takes(tree, rules, thing, on, slot)
+        .or_else(|| sim::forms::amounts::place_blocked(tree, rules, thing, on, slot))?;
     let rest = match no.name {
         "child-not-admitted" => no
             .detail
@@ -5869,7 +5883,7 @@ fn other_place(
     body: Id,
     (body_at, node_at): (Option<Vec3>, Option<Vec3>),
     is_body: &dyn Fn(Id) -> bool,
-    refuses: &dyn Fn(Id, u64) -> bool,
+    refuses: &dyn Fn(Id, u64) -> Option<Shut>,
     key: &str,
     now: Micros,
 ) -> R<Result<(Id, u64), NoPlace>> {
@@ -7543,7 +7557,7 @@ impl Acts {
                         continue;
                     }
                     let thing = put_there(f, key, *node, &all);
-                    let pick = |refuses: &dyn Fn(Id, u64) -> bool| {
+                    let pick = |refuses: &dyn Fn(Id, u64) -> Option<Shut>| {
                         other_place(
                             tree,
                             &self.kinds,
@@ -7589,20 +7603,22 @@ impl Acts {
                         pick(&refuses)
                     } else {
                         pick(&|on, s| {
-                            if refuses(on, s) {
-                                return true;
+                            if let Some(no) = refuses(on, s) {
+                                return Some(no);
                             }
                             let no = reached(on, s).is_err();
                             if no && !some_beside.get() {
                                 some_beside.set(by(on));
                             }
-                            no
+                            no.then_some(Shut::Unfit)
                         })
                     };
                     let mut beside = needs.is_empty();
                     if !beside && matches!(found, Ok(Err(_))) {
                         let looked = some_beside.get();
-                        found = pick(&|on, s| refuses(on, s) || looked && !by(on));
+                        found = pick(&|on, s| {
+                            refuses(on, s).or_else(|| (looked && !by(on)).then_some(Shut::Unfit))
+                        });
                         beside = looked && matches!(found, Ok(Ok(_)));
                     }
                     // #9075: a place on a thing riding one under way now is refused as away before it is measured, as
@@ -7793,13 +7809,13 @@ impl Acts {
                                     .is_err()
                             })
                     };
-                    let pick = |refuses: &dyn Fn(u64) -> bool| {
+                    let pick = |refuses: &dyn Fn(u64) -> Option<Shut>| {
                         free_place_of(tree, *node, entry, take, (anchor, now), refuses)
                     };
                     let mut found = if needs.is_empty() {
                         pick(&refuses)
                     } else {
-                        pick(&|s| refuses(s) || too_far(s))
+                        pick(&|s| refuses(s).or_else(|| too_far(s).then_some(Shut::Unfit)))
                     };
                     if !needs.is_empty() && found.is_err() {
                         found = pick(&refuses);
@@ -7812,7 +7828,16 @@ impl Acts {
                         Err(no) => {
                             // None of them takes it, free or not: waiting for one to be free would not help.
                             let unfit = thing.filter(|_| no.unfit && !no.taken);
-                            no_place = Some((key.clone(), unfit));
+                            // One of them is free but for something loose there: said, with what it is.
+                            let blocked = thing.filter(|_| no.taken).and_then(|t| {
+                                let rules = self.forms.rules();
+                                thing_slots(entry, take)
+                                    .filter_map(|s| {
+                                        named_refused(tree, &self.kinds, rules, key, t, *node, s)
+                                    })
+                                    .find(|r| r.name == "place-blocked")
+                            });
+                            no_place = Some((key.clone(), unfit, blocked));
                             break;
                         }
                     }
@@ -7989,10 +8014,11 @@ impl Acts {
                 first = Some(refusal("out-of-reach", words));
                 continue;
             }
-            if let Some((key, unfit)) = no_place {
-                first.get_or_insert(match unfit {
-                    Some(thing) => none_takes_refusal(&key, thing, *node),
-                    None => none_free_refusal(&key),
+            if let Some((key, unfit, blocked)) = no_place {
+                first.get_or_insert(match (blocked, unfit) {
+                    (Some(blocked), _) => blocked,
+                    (None, Some(thing)) => none_takes_refusal(&key, thing, *node),
+                    (None, None) => none_free_refusal(&key),
                 });
                 continue;
             }

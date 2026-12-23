@@ -271,6 +271,27 @@ impl Room {
         assert_eq!(got.kind, 1, "{verb} {named:?}: {got:?}");
     }
 
+    /// Soul `who` sets `thing` down on the top of `on`, where the world puts it.
+    pub(super) fn set_on(&mut self, who: usize, thing: &str, on: &str) {
+        let word = Value::Text(Name::new("place:on").unwrap());
+        let to = BTreeMap::from([(1, word), (2, self.made[on].to_value())]);
+        let got = self.hands[who].act("hands:set-down", self.made[thing], to);
+        assert_eq!(got.kind, 1, "{thing} set on {on}: {got:?}");
+    }
+
+    /// Where `thing` stands in what holds it, µm.
+    pub(super) fn at(&self, thing: &str) -> Vec3 {
+        let copy = served_copy(&self.w).0;
+        let tree = copy.tree();
+        let node = tree.node(tree.handle(self.made[thing]).unwrap()).unwrap();
+        node.place().expect("in the world").position
+    }
+
+    /// How a refusal names `thing`.
+    pub(super) fn said(&self, thing: &str) -> String {
+        replica::world_model::show(self.made[thing])
+    }
+
     fn on(&self, who: usize, on: &str) -> Id {
         match on {
             "me" => body_of(&self.w, self.w.souls[who]),
