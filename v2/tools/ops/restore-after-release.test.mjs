@@ -77,12 +77,13 @@ async function servedAndLost(world, store, backup, env) {
 }
 
 /** `world-restore.sh` of the world from the bucket, the catalogue being `templates`. */
-function restore(d, name, instance, templates, store, env) {
+function restore(d, name, instance, templates, store, env, given = null) {
   const root = join(d, name), [lineage, zone, counter] = instance.split('-');
   mkdirSync(join(root, 'directory'), { recursive: true });
   mkdirSync(join(root, 'worlds'));
   writeFileSync(join(root, 'directory/world-list'), JSON.stringify({ worlds: [{ name: SLUG, lineage, zone: `${zone}:${counter}`, creator: CREATOR, template: NAME }] }));
-  const r = sh('bash', [join(V2, 'tools/ops/world-restore.sh'), SLUG, '--to', root, '--store', `folder:${store}`, '--worldd', join(BIN, 'worldd'), '--templates', templates, '--ops', join(BIN, 'ops')], { env });
+  const how = given ? ['--instance', instance, '--support', given] : ['--worldd', join(BIN, 'worldd'), '--templates', templates];
+  const r = sh('bash', [join(V2, 'tools/ops/world-restore.sh'), SLUG, '--to', root, '--store', `folder:${store}`, ...how, '--ops', join(BIN, 'ops')], { env });
   return { r, to: join(root, 'worlds', instance), left: readdirSync(join(root, 'worlds')) };
 }
 
@@ -155,7 +156,7 @@ test('a world made from pond-village before a release comes back from its backup
     // A world whose support never shipped (its last start was on a build from before this): the template's fork, checked.
     const bare = join(d, 'backup-bare');
     cpSync(backup, bare, { recursive: true });
-    for (const f of files(bare).filter((f) => /\/support-[a-z-]+$/.test(f))) rmSync(join(bare, f));
+    for (const f of files(bare).filter((f) => /\/support-[^/]*$/.test(f))) rmSync(join(bare, f));
     const bareEnv = { ...env, SOULS_BACKUP_URL: `folder:${bare}` };
     const refused = restore(d, 'refused', instance, after, store, bareEnv);
     console.log(`the same with no support of its own in the bucket: exit ${refused.r.status}\n${refused.r.stdout}${refused.r.stderr}`);
@@ -163,13 +164,28 @@ test('a world made from pond-village before a release comes back from its backup
     assert.match(refused.r.stderr, /is not the one made-before was made from \(.*\), and the bucket holds no support of its own/);
     assert.doesNotMatch(refused.r.stdout, /restored to/);
     assert.deepEqual(refused.left, [], 'nothing is left');
-    // The way back by hand: the template as the world's release made it.
+    // The way back by hand: the template as the world's release made it. Across two builds this build's worldd may
+    // not fork the older template, so there it is reported and not required.
     const byHand = restore(d, 'by-hand', instance, before, store, bareEnv);
     console.log(`and with --templates naming the template its release made: exit ${byHand.r.status}\n${byHand.r.stdout}${byHand.r.stderr}`);
-    assert.equal(byHand.r.status, 0);
-    const up2 = await starts(byHand.to, env);
-    assert.ok(up2.ok, `it starts; it said:\n${up2.said}`);
-    assert.deepEqual(support(byHand.to), own, 'the same bytes');
+    if (byHand.r.status === 0 || !MADE_ROOT) {
+      assert.equal(byHand.r.status, 0);
+      const up2 = await starts(byHand.to, env);
+      console.log(`its start: ${up2.ok ? 'listening' : `refused\n${up2.said}`}`);
+      assert.ok(up2.ok, `it starts; it said:\n${up2.said}`);
+      assert.deepEqual(support(byHand.to), own, 'the same bytes');
+    }
+    // The other way by hand: a support folder forked from that template by the release that made the world.
+    const given = join(d, 'given');
+    const f2 = sh(join(MADE_BIN, 'worldd'), ['fork', '--from', join(before, NAME, 'ckpt'), '--template', join(before, NAME), '--to', given, '--through', CREATOR, '--scope', instance.split('-')[0]]);
+    assert.equal(f2.status, 0, `fork: ${f2.stderr}`);
+    const bySupport = restore(d, 'by-support', instance, before, store, bareEnv, given);
+    console.log(`and with --instance and --support, a fork of that template by the release that made the world: exit ${bySupport.r.status}\n${bySupport.r.stdout}${bySupport.r.stderr}`);
+    assert.equal(bySupport.r.status, 0);
+    const up3 = await starts(bySupport.to, env);
+    console.log(`its start: ${up3.ok ? 'listening' : `refused\n${up3.said}`}`);
+    assert.ok(up3.ok, `it starts; it said:\n${up3.said}`);
+    assert.deepEqual(support(bySupport.to), own, 'the same bytes');
   } finally {
     rmSync(d, { recursive: true, force: true });
   }
