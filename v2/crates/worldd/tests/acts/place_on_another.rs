@@ -2119,8 +2119,7 @@ fn i3915_what_goes_out_of_sight_meanwhile_is_answered_as_what_is_gone() {
             tray,
         ),
     ] {
-        let ask =
-            |goes| asked_while_its_holder_goes((verb, on, args.clone()), holds.clone(), goes);
+        let ask = |goes| asked_while_its_holder_goes((verb, on, args.clone()), holds.clone(), goes);
         let shut = ask(Some("test:shut_away"));
         let discarded = ask(Some("test:discard"));
         println!("#3915 {what}: shut away {shut:?}; discarded {discarded:?}");
