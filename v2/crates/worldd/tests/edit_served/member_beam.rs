@@ -412,6 +412,111 @@ fn i9356_only_a_still_open_leave_can_begin_the_checked_rest() {
     }
 }
 
+/// #9464: the world is stopped while a required carrier's leave waits and the load is still being lifted, so it is the
+/// restart's to set down (one held level is not: `member_wait`'s `-restart-` cases). Both hold it until it lies, and then
+/// the leave that waited is done.
+#[test]
+fn i9464_a_required_leave_waits_on_across_a_restart_and_is_done() {
+    required_leave_across_a_restart("member-beam-owed", false);
+}
+
+/// #9464: the same, the world having ended itself as it set that load down: the start leaves the load held, both hold it
+/// still, and the leave that waits has it worked out beside the clock, set down, and is done.
+#[test]
+fn i9464_a_required_leave_of_a_load_left_held_is_done() {
+    required_leave_across_a_restart("member-beam-left", true);
+}
+
+fn required_leave_across_a_restart(tag: &str, left: bool) {
+    use super::super::member_wait::leave_wire;
+    use worldd::engine::steps::pending_member_leave_answers;
+    let (mut y, parent, child, _, stock, _) = one_part(tag, false);
+    y.ok(0, "part:take", child, Yard::part(stock), "stock taken");
+    let limit = (world_tick(&y.w) + 4_000) * TICK_US;
+    leave_wire(&mut y.hands[5], parent, limit, false);
+    let kept = |w: &Seeded| pending_member_leave_answers(served_copy(w).0.tree()).len();
+    let end = Instant::now() + Duration::from_secs(20);
+    while kept(&y.w) == 0 {
+        assert!(Instant::now() < end, "the leave is kept");
+        pass(&y.w, Duration::from_millis(50));
+    }
+    let height = || where_is(&y.w, child).2.y;
+    let low = height();
+    while height() <= low {
+        assert!(Instant::now() < end, "it is lifted");
+        pass(&y.w, Duration::from_millis(50));
+    }
+    assert_eq!(where_is(&y.w, stock).0, Some(child), "still in their hands");
+    assert!(!phase(&y.w, stock, "souls:set-down"));
+    let tick = world_tick(&y.w);
+    drop(y._s);
+    y.hands.clear();
+    CLOCKS.lock().unwrap().remove(&y.w.dir);
+    if left {
+        let id = |id: Id| {
+            let scope = replica::encode::to_hex(&id.scope().0);
+            format!("{scope}-{}", id.counter())
+        };
+        let note = format!(
+            r#"{{"format":"souls/tick-stalled/1","build":"one","crew":"{}","load":"{}","at_unix_ms":7}}"#,
+            id(child),
+            id(stock)
+        );
+        std::fs::write(y.w.dir.join(worldd::stalled::FILE), note).unwrap();
+    }
+    y._s = super::member_part::restart_on_time_as(&y.w, tick, &[("WORLDD_BUILD", "one")]);
+    y._s.line("listening ", 120);
+    let w = &y.w;
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let members = tree_members(w, child);
+        if where_is(w, stock).0 != Some(child) {
+            break;
+        }
+        assert_eq!(members, Some(2), "both hold it while it is held");
+        assert!(Instant::now() < end, "it comes down");
+        pass(w, Duration::from_millis(50));
+    }
+    assert_eq!(where_is(w, stock).0, Some(w.ground));
+    // What the crew's node was ever told in field `of`, but for its clearing.
+    let told = |of: u64| -> Vec<Value> {
+        logged(w)
+            .iter()
+            .flat_map(|p| &p.effects)
+            .filter_map(|e| match &e.body {
+                replica::effects::Body::Changes(cs) => Some(cs),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|c| match &c.change {
+                replica::effects::Change::Set {
+                    node, field, to, ..
+                } if (*node, *field) == (child, of) => Some(to.clone()),
+                _ => None,
+            })
+            .filter(|to| *to != Value::Array(vec![]))
+            .collect()
+    };
+    let tried: Vec<_> = told(sim::activity::carry::F_LEFT_HELD)
+        .iter()
+        .filter_map(worldd::stalled::Left::read)
+        .filter(|l| l.load.is_some())
+        .map(|l| l.tried)
+        .collect();
+    use worldd::stalled::Tried;
+    let steps = match left {
+        true => vec![Tried::No, Tried::Fits],
+        false => vec![],
+    };
+    assert_eq!(tried, steps, "left held, then seen to be quick");
+    let by_restart = told(sim::activity::carry::F_SET_DOWN).len();
+    assert_eq!(by_restart, 1, "the restart's");
+    while kept(w) > 0 || tree_members(w, parent) != Some(1) {
+        assert!(Instant::now() < end, "the leave is done");
+        pass(w, Duration::from_millis(50));
+    }
+}
+
 fn direct_fit(y: &mut Yard, child: Id, site: Id, stock: Id, slot: u64) {
     y.ok(0, "part:take", child, Yard::part(stock), "stock taken");
     // Walk the load closer before asking for the fit. Both the Put and

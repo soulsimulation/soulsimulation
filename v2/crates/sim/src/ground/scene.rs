@@ -1149,7 +1149,7 @@ impl Xform {
     }
 }
 
-fn kind_of(tree: &Tree, h: Handle) -> String {
+pub(super) fn kind_of(tree: &Tree, h: Handle) -> String {
     tree.node(h)
         .map(|n| plain(n.kind().as_str()).to_owned())
         .unwrap_or_default()
@@ -1723,9 +1723,14 @@ fn borne(tree: &Tree, floor: Handle) -> bool {
 /// A floor's surfaces (N1's `F_SURFACES`, in the frame of the floor's thing), moved by `x`: none while it is not
 /// [`braced`].
 fn surfaces_of(tree: &Tree, floor: Handle, x: &Xform) -> Result<Vec<Surface>, String> {
-    if !braced(tree, floor) {
-        return Ok(Vec::new());
+    match braced(tree, floor) {
+        true => surfaces_held(tree, floor, x),
+        false => Ok(Vec::new()),
     }
+}
+
+/// [`surfaces_of`] a floor whether it is [`braced`] or not: where it is, or would be, ground.
+pub(crate) fn surfaces_held(tree: &Tree, floor: Handle, x: &Xform) -> Result<Vec<Surface>, String> {
     let Some(v) = tree
         .node(floor)
         .and_then(|n| n.fields().get(&F_SURFACES).cloned())
@@ -1968,7 +1973,7 @@ fn moved(x: &Xform, s: &Surface) -> Result<Surface, String> {
 /// How far from the origin of node `h` anything of it and below it can lie, µm, whatever way each is turned: never less
 /// than what [`solids_of`] and [`surfaces_of`] give, read from the plain numbers alone (no pose is composed). What is
 /// [`carried`] is not counted, as no reader of the ground's geometry counts it.
-fn span_of(tree: &Tree, h: Handle) -> i64 {
+pub(crate) fn span_of(tree: &Tree, h: Handle) -> i64 {
     let Some(n) = tree.node(h) else { return 0 };
     let size = |v: Option<&Value>| v.and_then(um).unwrap_or(0).saturating_abs();
     // Whole µm, rounded up: a pose rounds to the micrometre, and a millimetre covers both.

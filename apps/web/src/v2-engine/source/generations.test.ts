@@ -157,6 +157,20 @@ test('a live viewer whose old generation was pruned starts again from the newest
   assert.equal(snapshots, 2);
 });
 
+// #9486: a world sets a stream its build cannot continue aside and begins a new one. Its first generation is named by
+// the pointer with no hand-off, at a later record than the old stream reached; until then the pointer is the old one.
+test('a live viewer goes on by itself into a stream begun anew: the new baseline whole, then its parts', async () => {
+  const a = gen(0, 5), anew = gen(40, 2);
+  // On A at part 2; the pointer stays there while the world reads its log again; then it names the new stream.
+  const { parts, errors, snapshots, fetched, formats } = await viewer([a, anew], [pointerOf(a, 2), pointerOf(a, 2), pointerOf(anew, 0), pointerOf(anew, 1)]);
+  assert.deepEqual(errors, [], 'no stream-generation-gap, no hand-off refusal, nothing out of step');
+  assert.deepEqual(formats, [], 'the page is not told to reload');
+  assert.deepEqual(parts.map((p) => p.number), [0, 1, 2, 0, 1], 'the old stream as far as it was named, then the new one from its first part');
+  assert.equal(snapshots, 2, 'the new baseline is shown whole, once');
+  assert.ok(fetched.includes(`/a/b/c/d/g/${anew.id}/baseline`), 'the new baseline is fetched');
+  assert.ok(!fetched.includes(`/a/b/c/d/g/${a.id}/3`), 'no part of the old stream that was never named is asked for');
+});
+
 // #4535: the baseline's format (field 1) is what this page's bundle reads, or the page is told to reload for it.
 test('a baseline in a format this page reads plays; one with a field the page does not know plays too', async () => {
   const a = gen(0, 2, [[1, 1]]), b = gen(2, 2, [[1, 1], [5, 7]]);

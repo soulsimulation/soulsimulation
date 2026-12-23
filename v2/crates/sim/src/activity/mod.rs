@@ -490,6 +490,21 @@ pub fn wait_record(reason: &Refusal, tested: Option<Tested>) -> BTreeMap<u64, Va
     out
 }
 
+/// How a wait is said, besides its reason and what that was tested against ([`Activities::member_wait`]).
+#[derive(Clone, Copy, Debug)]
+pub struct WaitSaid<'a> {
+    /// Its record is written on the activity's node too ([`F_MEMBER_WAIT`]).
+    pub kept: bool,
+    /// The place of an interrupted delivery, and the words the node keeps of it.
+    pub summary: Option<(u64, &'a str)>,
+    /// A body is in the way and one of those told may not see it (#9545): `4: 1` as for any body, and on the event
+    /// `5: souls:somebody`. The node's record then has no 5.
+    pub somebody: bool,
+    /// The bodies whose leaves wait for this (#9545), or waited, when it says the wait is over: `9: [body, ...]` on the
+    /// event, left out when there are none.
+    pub leaving: &'a BTreeSet<Id>,
+}
+
 /// Who turns to face its activity's middle (#423, [`Activities::turns`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Turn {
@@ -2115,32 +2130,20 @@ impl Activities {
 
     /// A started activity's current reason it cannot advance; public evidence, never a script cursor. An empty reason
     /// says it waits no more. `tested` (#8717): what the refusal was tested against, where it states that, in the
-    /// record's own fields ([`wait_record`]). `kept`: the same record is written on the activity's node
-    /// ([`F_MEMBER_WAIT`]) in this effect, for a membership scope's own work.
+    /// record's own fields ([`wait_record`]). `said.kept`: the same record is written on the activity's node
+    /// ([`F_MEMBER_WAIT`]) in this effect, for a membership scope's own work. A point-in-time observation can name a
+    /// public obstacle; with `said.summary` only its cause and planned place stay on the node for later readers, and
+    /// field 8 on the event and the node identifies the place of an interrupted delivery. Its members are told the
+    /// event wherever they stand (#9545), so whoever writes it judges first what each of them may see.
     pub fn member_wait(
         &mut self,
         tree: &mut Tree,
         activity: Id,
         now: Micros,
-        reason: &Refusal,
-        tested: Option<Tested>,
-        kept: bool,
-    ) -> R<()> {
-        self.member_wait_as(tree, activity, now, (reason, tested), kept, None)
-    }
-
-    /// A point-in-time observation can name a public obstacle. Keep only its
-    /// cause and planned place on the node for later readers. Field 8 on
-    /// the event and the node identifies the place of an interrupted delivery.
-    pub fn member_wait_as(
-        &mut self,
-        tree: &mut Tree,
-        activity: Id,
-        now: Micros,
         (reason, tested): (&Refusal, Option<Tested>),
-        kept: bool,
-        summary: Option<(u64, &str)>,
+        said: WaitSaid<'_>,
     ) -> R<()> {
+        let (kept, summary) = (said.kept, said.summary);
         let live = self.live.get(&activity).ok_or_else(|| Refusal {
             name: "activity-missing",
             detail: show(activity),
@@ -2149,13 +2152,24 @@ impl Activities {
         if live.node.state != State::Started && !reason.name.is_empty() {
             return refuse("activity-not-started", show(activity));
         }
-        let record = wait_record(reason, tested);
+        let mut record = wait_record(reason, tested);
+        let somebody = said.somebody && !reason.name.is_empty();
+        if somebody {
+            record.insert(4, Value::Uint(1));
+        }
         let mut fields = BTreeMap::from([
             (1, activity.to_value()),
             (2, Value::Bytes(reason.name.as_bytes().to_vec())),
             (3, Value::Bytes(reason.detail.as_bytes().to_vec())),
         ]);
         fields.extend(record.iter().map(|(k, v)| (*k, v.clone())));
+        if somebody {
+            fields.insert(5, Value::Text(name("souls:somebody")));
+        }
+        if !said.leaving.is_empty() {
+            let who = said.leaving.iter().map(|b| b.to_value()).collect();
+            fields.insert(9, Value::Array(who));
+        }
         if let Some((slot, _)) = summary {
             fields.insert(8, Value::Uint(slot));
         }
