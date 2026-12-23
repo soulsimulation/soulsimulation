@@ -230,9 +230,10 @@ export class V2Bridge {
     return p.quietUntil === null ? t : Math.max(p.quietUntil, t);
   }
   private readonly frame: Omit<Frame, 'datetime'>;
-  /** #9799: each newest time of the world it was told, and how far it had drawn by then, world µs: to the end of the chunks made
-   *  of what the world had said, or to the playhead where that was further (the chunks past them are made again). */
-  private readonly told: [number, number][] = [];
+  /** #9799: how far it had drawn when a chunk first asked about a hold, by the hold's moment, world µs: to the end of the chunks made
+   *  of what the world had said, or to the playhead where that was further (the chunks past them are made again). By the ask, not by
+   *  what the world has told: a window of the past, or the state read anew, may know of a hold before its own time gets there. */
+  private readonly told = new Map<number, number>();
   private readonly hour: string | undefined;
 
   /** `hour` (HH:MM) shows the picture at that hour of the world's day; the world's clock is not changed. */
@@ -240,7 +241,8 @@ export class V2Bridge {
   private readonly chunk: number;
   private readonly keep: number;
   constructor(frame: Omit<Frame, 'datetime'>, hour?: string, chunk = CHUNK) {
-    this.frame = { ...frame, drawnTo: (t) => this.told.find(([to]) => to >= t)?.[1] ?? -Infinity }; this.hour = hour; this.chunk = chunk; this.keep = Math.round(KEEP_CHUNKS_US / (chunk * TICK_US));
+    const drawnTo = (t: number) => { let d = this.told.get(t); if (d === undefined) this.told.set(t, d = Math.max(this.whole, Math.ceil(this.head(performance.now()))) * TICK_US); return d; };
+    this.frame = { ...frame, drawnTo }; this.hour = hour; this.chunk = chunk; this.keep = Math.round(KEEP_CHUNKS_US / (chunk * TICK_US));
   }
 
   start(stream: string, make: () => Worker): void {
@@ -891,7 +893,6 @@ export class V2Bridge {
   private publish(why: 'part' | 'word' | 'state' | 'on' | 'heard'): void {
     const to = this.view.newestTo;
     if (to === null) return;
-    if (to > (this.told.at(-1)?.[0] ?? -Infinity)) this.told.push([to, Math.max(this.whole, Math.ceil(this.head(performance.now()))) * TICK_US]);
     // A body's samples come at its turns and steps, not every tick: a chunk is made once the world is BEHIND_US past its
     // end, so the sample after it is in and a walking body is not held at its last one.
     const whole = chunkEnd(to - BEHIND_US, this.chunk), bodies = this.bodies(), things = this.things();
@@ -949,7 +950,7 @@ export class V2Bridge {
     // samples kept a body: a minute of world time before the oldest chunk kept
     const cut = first * TICK_US - KEEP_CHUNKS_US - 60_000_000;
     keepPlaces(this.places, undefined, cut);
-    while (this.told.length && this.told[0][0] < cut) this.told.shift();
+    for (const t of this.told.keys()) if (t < cut) this.told.delete(t);
     for (const [id, t] of this.tracks) {
       if (t.gone !== null && t.gone < cut) { this.tracks.delete(id); continue; }
       let k = 0;

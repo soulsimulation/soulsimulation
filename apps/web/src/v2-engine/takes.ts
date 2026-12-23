@@ -340,11 +340,11 @@ function turnedAt(turns: readonly Turn[], t: number, last: { heading: number; at
  *  up to it and down from it in a tick at the least; it goes faster only where that is not enough. */
 function turnFrom(to: Turn & { by?: number }, from: number, t: number): number {
   const d = ((to.to - from) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
-  const takes = Math.abs(d) / TURN_RATE, has = to.by === undefined ? Infinity : (to.by - to.at) / 1e6, gone = (t - to.at) / 1e6;
+  const takes = Math.abs(d) / TURN_RATE, has = to.by === undefined ? Infinity : (to.by - to.at) / 1e6, gone = Math.max(0, (t - to.at) / 1e6);
   if (has < takes) {
     if (gone >= has) return from + d;
     const ramp = Math.min(has / 2, Math.max(TICK_US / 1e6, has - takes / 1.5)), rise = (s: number) => s * s / (2 * ramp * (has - ramp));
-    return from + d * (gone < ramp ? rise(Math.max(0, gone)) : gone > has - ramp ? 1 - rise(has - gone) : (gone - ramp / 2) / (has - ramp));
+    return from + d * (gone < ramp ? rise(gone) : gone > has - ramp ? 1 - rise(has - gone) : (gone - ramp / 2) / (has - ramp));
   }
   const u = Math.min(1, gone * TURN_RATE / Math.max(Math.abs(d), 1e-9));
   return from + d * u * u * (3 - 2 * u);

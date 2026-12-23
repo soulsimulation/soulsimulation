@@ -11,9 +11,13 @@ const MOST = { bytes: 256 << 20, nodes: 200_000, deep: 32, high: 64 };
 const KIND = /^[a-z0-9][a-z0-9_-]{0,59}:[a-z0-9][a-z0-9_.-]{0,99}$/i, FULL = /^[^@]+(?:@[0-9a-f]{2,80})?$/;
 /** The world node's fields a copy takes: its sky's palette and where new Souls arrive (`CARRIED` in import-eden's given.rs). */
 const WORLD_FIELDS = ['89', '92'];
+/** Where the world puts new Souls, on its root: `[x, z]` in mm (`replica::arrival::F_POINT`). The copy is seeded at it. */
+const POINT = '93';
+/** Kinds with no entry that are ground and house: what is in them is out in the open (`import_eden::GROUND`, `ROOM` ...). */
+const PLACES = new Set(['eden:ground', 'eden:floor', 'eden:room', 'eden:window']);
 /** Whose a thing is, by an id or a name, and whether only they may use it (`who_may.rs`): neither comes along. */
 const OWNER = '143', ACCESS = '144';
-/** Where a load lay before a crew took it up (`sim::activity::carry::F_ORIGIN`). */
+/** Where a load first lay, before any crew took it up (`sim::activity::carry::F_ORIGIN`). */
 const ORIGIN = '161';
 const plain = (kind) => kind.split('@')[0];
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -73,11 +77,12 @@ function laid(v) {
 }
 
 /** What of an export goes into the copy: `nodes` and `names` as the world's facts give them (`v2/tools/import-eden/src/
- *  given.rs`), `entries` the kinds its creator made, and `left`, how many of what stayed behind. Words a creator gave (a
+ *  given.rs`), `entries` the kinds its creator made, `at` where Souls arrive (mm; null when
+ *  it does not say), and `left`, how many of what stayed behind. Words a creator gave (a
  *  title, a calendar entry's) are named by their record in the file and by their hash in a world's facts, as its own
  *  names are. Throws in one sentence what is no export. */
 export function kept(file, entries = library()) {
-  const all = checked(file), left = { bodies: 0, running: 0, loads: [], laid: 0, closed: 0, private: 0, owners: 0, on: 0, fields: {}, kinds: [] };
+  const all = checked(file), left = { bodies: 0, running: 0, loads: [], laid: 0, closed: 0, private: 0, owners: 0, on: 0, fields: {}, kinds: [], unknown: [] };
   const known = new Map(entries.map((e) => [e.kind, keeps(e)])), own = new Map();
   const under = Map.groupBy(all, (n) => n.parent), gone = new Set(), of = new Map(all.map((n) => [n.id, n]));
   if (of.size !== all.length) throw new Error('two of its things have one id: the file was changed by hand');
@@ -99,7 +104,8 @@ export function kept(file, entries = library()) {
   }
   for (const e of own.values()) known.set(e.kind, keeps(e));
   // Souls and what they held. Then what they were doing together, whatever its kind: a body is a member of it, or its
-  // kind is the activity of an entry. What a crew was carrying is laid back where it lay, if that place is in the file.
+  // kind is the activity of an entry. What a crew was carrying is laid back where it first lay, if that place is in the file
+  // and, where it is a slot, free. On open ground nothing is asked: something may stand there by now.
   const doing = new Set(all.filter((n) => /_activity$/.test(plain(n.kind)) && known.has(plain(n.kind).slice(0, -9))).map((n) => n.id));
   for (const n of all) for (const l of n.links ?? []) {
     if (plain(l.type) === 'souls:body-of') { drop(n.id); left.bodies++; }
@@ -123,6 +129,8 @@ export function kept(file, entries = library()) {
   for (const id of gone) for (const n of on.get(id) ?? []) left.on += drop(n.id);
 
   const nodes = all.filter((n) => !gone.has(n.id)), here = new Set(nodes.map((n) => n.id));
+  // Of a kind with no entry nobody can say whether it is closed: what is in it stays, and the kind is named.
+  left.unknown = [...new Set(nodes.map((n) => plain(of.get(poses.get(n.id)?.frame ?? n.parent)?.kind ?? 'souls:')))].filter((k) => !k.startsWith('souls:') && !known.has(k) && !PLACES.has(k)).sort();
   const told = (n, l) => here.has(l.ends[0]) && here.has(l.ends[1]) && !l.ends.some((e) => known.get(plain(of.get(e).kind))?.links.has(plain(l.type).split(':')[1]));
   const links = new Map(nodes.map((n) => [n.id, (n.links ?? []).filter((l) => told(n, l))]));
   for (const some of links.values()) for (const l of some) here.add(l.id);
@@ -153,7 +161,8 @@ export function kept(file, entries = library()) {
     return out;
   };
   const out = nodes.map((n) => ({ id: n.id, kind: n.kind, parent: poses.get(n.id)?.frame ?? n.parent, fields: fieldsOf(n), ...(n.pose ? { pose: poses.get(n.id) ?? n.pose } : {}), ...(links.get(n.id).length ? { links: links.get(n.id) } : {}) }));
-  return { nodes: out, names: Object.fromEntries(names), entries: [...own.values()], left };
+  const at = all.find((n) => n.parent === null).fields?.[POINT];
+  return { nodes: out, names: Object.fromEntries(names), entries: [...own.values()], left, at: Array.isArray(at) && at.length === 2 && at.every(Number.isSafeInteger) ? at : null };
 }
 
 /** What stayed behind, in the words of the copy's `from` line. */
@@ -163,11 +172,12 @@ export function leftWords(count, left) {
   const out = [...n(left.bodies, 'Soul', ' and what they held'), ...n(left.running, 'thing', ' under way between Souls'), ...n(left.loads.length, 'load', ` of theirs${some(left.loads)}`),
     ...n(left.closed, 'closed thing').map((t) => `the contents of ${t}`), ...n(left.private, 'kept field'), ...n(left.owners, 'owner', ', and with them what is private'), ...n(left.on, 'thing', ' that stood on one of these'),
     ...n(left.kinds.length, 'made kind', ` this checkout has too${some(left.kinds)}`), ...(fields.length ? [`fields that name something not in the file${some(fields)}`] : [])];
-  return [n(count, 'thing')[0], ...n(left.laid, 'load', ' laid back where it lay')].join(', ') + (out.length ? `; left out: ${out.join(', ')}` : '');
+  return [n(count, 'thing')[0], ...n(left.laid, 'load', ' laid back where it first lay')].join(', ') + (out.length ? `; left out: ${out.join(', ')}` : '')
+    + (left.unknown.length ? `; came along, closed or not, for want of an entry here: what is in${some(left.unknown).replace(/[()]/g, '')}` : '');
 }
 
 /** Reads `from` once and writes into the copy's folder what it is seeded with: `facts.json`, an empty world's with the
- *  file's nodes, `kinds/`, the kinds its creator made, and `left`. A refusal names a kind or a field: no value, no id and
+ *  file's nodes, `kinds/`, the kinds its creator made, `at`, where Souls arrive (`<x>,<z>` in metres), and `left`. A refusal names a kind or a field: no value, no id and
  *  no path, since it may be pasted into an issue. */
 export function readExport(dir, from) {
   let text, file;
@@ -180,5 +190,6 @@ export function readExport(dir, from) {
   writeFileSync(join(dir, 'facts.json'), JSON.stringify({ ...JSON.parse(readFileSync(EMPTY, 'utf8')), nodes: world.nodes, names: world.names }));
   mkdirSync(join(dir, 'kinds'));
   world.entries.forEach((e, i) => writeFileSync(join(dir, 'kinds', `made-${i}.json`), JSON.stringify(e)));   // a name of ours: two kinds never share one
+  writeFileSync(join(dir, 'at'), (world.at ?? [0, 0]).map((mm) => (mm + Math.sign(mm) / 2) / 1000).join());   // `seed` cuts it to whole mm
   writeFileSync(join(dir, 'left'), `${leftWords(world.nodes.length, world.left)}\n`);
 }

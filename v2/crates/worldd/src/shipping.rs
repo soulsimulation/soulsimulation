@@ -37,7 +37,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use directoryd::directory::store::{Store, When};
 use directoryd::directory::{Claim, Directory};
@@ -351,6 +351,34 @@ impl Mark {
     /// A stop asks for every record that waits (#9732): from now on a piece is sealed at each poll, however young.
     pub fn ask(&self) {
         self.lock().asked = true;
+    }
+}
+
+/// For how long records have waited to reach the store, as an onlooker sees it (#9769): from the marks alone, so it goes
+/// on counting while the shipper waits for a store that gives no answer, or has not opened yet. It is at most the age of
+/// the oldest record that waits, and behind it by at most the time those before it took.
+#[derive(Debug, Default)]
+pub struct Waits {
+    /// Records `..until` were waiting at `since`.
+    until: u64,
+    since: Option<Instant>,
+}
+
+impl Waits {
+    /// At `now`: how many records wait, and for how long the oldest known to has.
+    pub fn look(&mut self, landed: u64, handed: u64, now: Instant) -> (u64, Duration) {
+        if landed >= handed {
+            self.since = None;
+            return (0, Duration::ZERO);
+        }
+        let since = match self.since {
+            Some(since) if landed < self.until => since,
+            _ => {
+                self.until = handed;
+                *self.since.insert(now)
+            }
+        };
+        (handed - landed, now.saturating_duration_since(since))
     }
 }
 

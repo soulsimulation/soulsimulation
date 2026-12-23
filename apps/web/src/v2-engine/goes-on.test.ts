@@ -217,3 +217,20 @@ test('#9799 a standing body that a still world turns to its hold is seen turning
     } finally { setCarryHeading(null); }
   }
 });
+
+test('#9799 a page of a still world that read the state anew, which holds the load already, begins the turn to it once', () => {
+  const apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))), deg = (r: number) => r * 180 / Math.PI;
+  // the state is there when the part with the hold should have been, and that part comes `late` ms after it
+  for (const late of [600, 900]) for (const wide of [90, 179, -179]) for (let phase = 1; phase <= 10; phase++) {
+    const wakes = +(16 + phase * 0.05).toFixed(2), hold = T0 + Math.round(wakes * S), to = wide * Math.PI / 180, read = (Math.floor(wakes * 2) / 2 + 0.5) * 1000 + 200;
+    const state = { t: 'snapshot', s: { nodes: [world, { ...walker, pos: [Math.round(11.9 * V * S), 0, 0], at: T0 + 11.9 * S }], removed: [] } } as unknown as M;
+    let knows = false;
+    try {
+      const r = page({ stops: 11.9, wakes, seconds: 19, late: (end) => (end > wakes ? late : 0), more: [{ at: read, m: state }], calls: [{ at: 0, run: () => setCarryHeading((_, t) => (knows && t >= hold ? to : null)) }, { at: read - 20, run: () => { knows = true; } }] });
+      const F = r.frames.filter((f) => f.now > 14_000 && f.yaw !== null), what = `the part ${late} ms after the state, held at ${wakes} s, ${wide} degrees`;
+      assert.ok(wakes - r.sec(F.filter((f) => f.now < read).at(-1)!) > 0.7, `${what}: known in time to turn at the page's own pace`);
+      F.forEach((f, i) => i && assert.ok(deg(apart(f.yaw!, F[i - 1]!.yaw!)) <= 22.6 * (f.tick - F[i - 1]!.tick) + 0.1, `${what}: ${deg(apart(f.yaw!, F[i - 1]!.yaw!)).toFixed(0)} degrees in one frame, ${((r.sec(f) - wakes) * 1000).toFixed(0)} ms from the hold`));
+      for (const f of F) if (r.sec(f) >= wakes) assert.ok(apart(f.yaw!, to) < 0.002, `${what}: ${((r.sec(f) - wakes) * 1000).toFixed(0)} ms after it`);
+    } finally { setCarryHeading(null); }
+  }
+});
