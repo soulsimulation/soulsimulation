@@ -361,8 +361,6 @@ fn a_rows_outer_ladders_are_offered_and_those_up_through_its_sheets_are_not() {
 fn a_joist_across_a_ladders_top_shuts_it_until_it_is_moved() {
     let mut site = Site::built(BAY.1);
     let ground = site.town.ground;
-    let lying = site.town.tree.handle(site.nodes["spare"]).unwrap();
-    let lying = site.town.tree.node(lying).unwrap().pose().unwrap();
     let first = ("frame_1".to_owned(), "back");
     let other = ("frame_2".to_owned(), "front");
     let over = |z: i64| standing(ground, [0, DECK + 1000, z]);
@@ -377,7 +375,7 @@ fn a_joist_across_a_ladders_top_shuts_it_until_it_is_moved() {
     let read = site.ladders(Size::Standard);
     assert_eq!((read[&first], read[&other]), ("open", "link-no-room"));
     assert!(site.decks_reached());
-    site.put("spare", lying);
+    site.put("spare", standing(ground, [12_000, 0, 30_000]));
     assert_eq!(site.ladders(Size::Standard)[&other], "open");
 }
 
