@@ -1,4 +1,4 @@
-// #9942: ripples, grains, pebbles, gathered dust and damp soil at walking distance.
+// #9942: ripples, crust, bedrock, stones and gathered sand at walking distance.
 // The record names the meshes that are ground. Each wears a copy of its own material that this file's patch draws sand on
 // (../ground/surface.ts); a picture from above (../ground/map.ts) tells it what stands where; stones and gathered sand are
 // real shapes (../ground/stones.ts). Nothing of it is on phones. What anybody walks on is not touched.
@@ -17,7 +17,7 @@ import { lookMatches } from './subjects.ts';
 export const ground = {
   /** Which meshes are bare ground (patterns as in `subjects`); none: nothing here is drawn. */
   of: [] as string[],
-  /** What grows: the soil at its foot is dark and damp, and less sand gathers there. */
+  /** What grows: less sand gathers at its foot, and fewer stones lie there. */
   plants: [] as string[],
   /** Which of them people rake and tread: no ripples or bedrock there, few stones, and more of the ground's own colour. */
   tended: [] as string[],
@@ -41,8 +41,8 @@ export const ground = {
   dustColor: '#ffffff', sandColor: '#ffffff', rockColor: '#ffffff', sand: 0, own: 1, ownTended: 1,
   /** How light tended ground is beside open land of the same make. */
   tendedLight: 1,
-  /** Fine dust near things, and dark damp soil near plants, 0 to 1. */
-  dust: 0, damp: 0,
+  /** Fine dust near things, 0 to 1. */
+  dust: 0,
   /** Metres: how much sand lies against a long wall (stones.ts keeps it low where a body can stand, and out of doorways).
    *  Against a post it is next to nothing. */
   drift: 0,
@@ -137,7 +137,7 @@ registerLookFrame({
     if (!detail) { detail = new GroundDetail(1024, Math.min(4, renderer.capabilities.getMaxAnisotropy())); detail.draw(renderer); u.uGroundDetail.value = detail.texture; }
     map ??= new GroundMap();
     if (changed) {
-      u.uGroundRelief.value.set(v.ripples, v.crust, v.lumps, v.grains); u.uGroundMix.value.set(v.border, v.dust, v.damp, v.sand); u.uGroundMore.value.set(v.sparkle, Math.cos(wind), Math.sin(wind), v.bedrock);
+      u.uGroundRelief.value.set(v.ripples, v.crust, v.lumps, v.grains); u.uGroundMix.value.set(v.border, v.dust, 0, v.sand); u.uGroundMore.value.set(v.sparkle, Math.cos(wind), Math.sin(wind), v.bedrock);
       u.uGroundCoarse.value = v.coarse; u.uGroundDust.value.set(v.dustColor); u.uGroundSand.value.set(v.sandColor); u.uGroundRock.value.set(v.rockColor); u.uGroundOwn.value.set(v.own, v.ownTended, 1 - v.skyline, v.tendedLight); const s = skylineUniforms; s.uRockAmount.value = v.skyline; s.uRockDust.value.set(v.dustColor); s.uRockSand.value.set(v.sandColor); s.uRockStone.value.set(v.rockColor); lookedAt = -Infinity; mapped = ''; driftOf = '';
     }
     sun.copy(light.sun.position).sub(light.sun.target.position).normalize(); u.uGroundSun.value.copy(sun);
@@ -150,7 +150,7 @@ registerLookFrame({
     const region = regionFor(camera.position, camera.getWorldDirection(forward), map.region ? map.height(target.x, target.z) ?? map.region.base : target.y, v.square, map.region), key = `${v.plants}|${v.tended}|${v.wind}|${seen}`;
     if (worn.length && (region !== map.region || (key !== mapped && (mapped === '' || now - mappedAt >= MAP_AGAIN_MS)))) {
       mapped = key; mappedAt = now; const all = worn.map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) }));
-      map.draw(renderer, region, all, standing, { contact: 0.3, gather: 1.25, damp: 0.95, wind }, detail.texture);
+      map.draw(renderer, region, all, standing, { contact: 0.3, gather: 1.25, growth: 0.95, wind }, detail.texture);
       u.uGroundColour.value = map.colour.texture; u.uGroundField.value = map.field.texture; u.uGroundLand.value = map.land.texture; u.uGroundFar.value = map.far.texture; u.uGroundBend.value = map.bend.texture; u.uGroundRegion.value.set(region.x, region.z, 1 / region.size, 1);
     }
     if (map.ready && driftOf !== `${map.version}|${v.drift}`) {

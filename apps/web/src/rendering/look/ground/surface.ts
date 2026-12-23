@@ -11,7 +11,7 @@ export const groundUniforms = {
   uGroundRegion: { value: new THREE.Vector4(0, 0, 1, 0) },
   /** Ripples, crust and clods, lumps, grains. */
   uGroundRelief: { value: new THREE.Vector4() },
-  /** Mixed border in metres, dust gathered at things, damp, share of dark sand. */
+  /** Mixed border in metres, dust gathered at things, free, share of dark sand. */
   uGroundMix: { value: new THREE.Vector4() },
   /** Sparkle, the wind's direction, bedrock. */
   uGroundMore: { value: new THREE.Vector4() },
@@ -120,7 +120,6 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   }
   if ( gMap < 1.0 ) land += ( 1.0 - gMap ) * texture2D( uGroundFar, ( gp - uGroundRegion.xy ) * ${(1 / FAR).toFixed(8)} + 0.5 ); // laid out from above too, coarsely
   float gather = smoothstep( 0.10, 0.70, field.g ), wild = 1.0 - tended, open = wild * ( 1.0 - gather );
-  float damp = uGroundMix.z * smoothstep( 0.06, 0.30, field.b * ( 0.6 + 0.8 * lumps2.z ) + ( fine.x - 0.5 ) * 0.16 );
   float steep = smoothstep( 0.96, 0.86, gN.y );
 
   // low humps and hollows of some nine metres that a low sun draws out
@@ -151,12 +150,12 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   float crusted = uGroundRelief.y * packed_ * ( 1.0 - steep ) * smoothstep( 0.46, 0.62, soft.x * 0.40 + fine.x * 0.40 + lumps2.z * 0.22 ) * SEEN( 0.10 ); vec4 crust = vec4( 0.0 );
   if ( crusted > 0.01 ) { crust = groundAt( gp, ${per(TILE.crust)}, ${f(LAYER.crust)}, vec2( 0.7431, 0.6691 ), vec2( 0.0 ) ); gS += crust.xy * crusted * 0.85; }
   float settled = uGroundRelief.z * ( 1.0 - 0.55 * gather ) * ( 1.0 - 0.45 * dune ) * ( 1.0 - 0.75 * rocky );
-  gS += lumps.xy * 0.58 * settled + lumps2.xy * 0.62 * settled + grains.xy * 0.55 * uGroundRelief.w * ( 1.0 - 0.6 * damp ) * ( 1.0 - 0.7 * rocky );
+  gS += lumps.xy * 0.58 * settled + lumps2.xy * 0.62 * settled + grains.xy * 0.55 * uGroundRelief.w * ( 1.0 - 0.7 * rocky );
 
   // rubble: stones of a hand to a forearm, as a pattern where real ones (stones.ts) are no longer drawn; in loose fields
   float strewn = 0.0, far_ = smoothstep( 0.015, 0.05, gPixel ) * SEEN( 0.55 ) * packed_ * smoothstep( 0.36, 0.58, land.w );
   if ( far_ > 0.0 ) { vec4 r = groundAt( gp, 1.0 / 29.0, ${f(LAYER.lumps)}, vec2( 0.5592, 0.8290 ), vec2( 0.13, 0.41 ) ); strewn = far_ * smoothstep( 0.32, 0.52, r.w ); gS += r.xy * 0.75 * far_; }
-  gS = mix( gS, rock.xy * 0.95 + gS * 0.35, rocky );
+  gS = mix( gS, rock.xy * 0.95 * SEEN( 0.14 ) + gS * 0.35, rocky );
   vec3 gBent = normalize( gN - ( vec3( gS.x, 0.0, gS.y ) - gN * dot( vec3( gS.x, 0.0, gS.y ), gN ) ) );
   normal = normalize( ( viewMatrix * vec4( gBent, 0.0 ) ).xyz );
 
@@ -195,14 +194,14 @@ float groundSparkle = 0.0, groundTouch = 0.0;
     gBase = mix( gBase, mix( stone, dust, 0.78 * dusty ), rocky ); gLight = mix( gLight, 1.0, 0.6 * rocky );
   }
   gBase = mix( gBase, uGroundSand * 0.80, strewn * 0.62 );
-  gBase *= gLight * mix( 1.0, uGroundOwn.w, tended ); gBase = mix( gBase, gBase * vec3( 0.42, 0.37, 0.36 ), damp );
+  gBase *= gLight * mix( 1.0, uGroundOwn.w, tended );
   gBase *= 1.0 - 0.30 * smoothstep( 0.16, 0.50, field.r ); // where a thing stands on it, little of the sky reaches the ground
   // the land goes on in a mesh and a picture that this does not reach: far off it is the page's own colour again
   diffuseColor.rgb = mix( gBase, groundOwn, uGroundOwn.z * smoothstep( 350.0, 1500.0, gFar ) );
-  roughnessFactor = mix( mix( 0.96, 0.84, gDark ), 0.62, damp * smoothstep( 0.3, 0.7, 1.0 - lumps.z * 0.5 ) );
+  roughnessFactor = mix( 0.96, 0.84, gDark );
 
   // a few grains are little mirrors: each faces its own way and flashes when the sun, the grain and the eye line up
-  float gNear = smoothstep( 0.012, 0.002, gPixel ) * uGroundMore.x * ( 1.0 - damp ) * ( 0.25 + 0.75 * gDark );
+  float gNear = smoothstep( 0.012, 0.002, gPixel ) * uGroundMore.x * ( 0.25 + 0.75 * gDark );
   if ( gNear > 0.0 ) {
     vec2 cell = floor( gp * 260.0 ); vec3 r = fract( sin( vec3( dot( cell, vec2( 127.1, 311.7 ) ), dot( cell, vec2( 269.5, 183.3 ) ), dot( cell, vec2( 419.2, 371.9 ) ) ) ) * 43758.5453 );
     vec3 facet = normalize( vec3( r.x - 0.5, 0.55, r.y - 0.5 ) ), half_ = normalize( uGroundSun + normalize( cameraPosition - gP ) );

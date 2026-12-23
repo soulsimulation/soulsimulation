@@ -8,7 +8,7 @@ export type StoneClass = { /** With a tail of sand in its lee. */ tail: boolean;
 export const CLASSES: readonly StoneClass[] = [
   { least: 0.005, most: 0.016, reach: 8, dense: 42, cell: 0.5, shapes: 1, detail: 0, shade: false, tail: false },
   { least: 0.015, most: 0.040, reach: 18, dense: 12, cell: 1, shapes: 3, detail: 2, shade: true, tail: false },
-  { least: 0.035, most: 0.075, reach: 38, dense: 3.8, cell: 3, shapes: 5, detail: 4, shade: true, tail: true },
+  { least: 0.035, most: 0.075, reach: 38, dense: 3.8, cell: 3, shapes: 5, detail: 4, shade: true, tail: false },
   // as large as a foot steps over: what is larger is the world's to place, or a body would walk through it
   { least: 0.075, most: 0.15, reach: 78, dense: 0.80, cell: 5, shapes: 6, detail: 7, shade: true, tail: true },
 ];
@@ -86,23 +86,25 @@ export function stoneMaterial(reach: number): THREE.MeshStandardMaterial {
 vStoneOwn = stoneOwn; vStoneKind = stoneKind;
 #ifdef USE_INSTANCING
 vStoneKind = fract( vStoneKind + instanceMatrix[ 3 ].xz * 7.31 );
-#endif`);
+#endif`)
+      .replace('#include <color_vertex>', '#include <color_vertex>\nvColor.rgb = color.rgb;'); // of this stone, not of the drawing it stands for
     else shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\n{ vec3 o = ( modelMatrix * instanceMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz; float s = 1.0 - smoothstep( ${(reach * 0.72).toFixed(2)}, ${reach.toFixed(2)}, distance( cameraPosition, o ) ); transformed *= s; vStoneOwn = position; vStoneKind = fract( o.xz * 7.31 ); }`);
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
 varying vec3 vStoneOwn; varying vec2 vStoneKind; uniform vec3 uStoneDust;
 float stoneHash( vec3 p ) { p = fract( p * 0.1031 ); p += dot( p, p.zyx + 31.32 ); return fract( ( p.x + p.y ) * p.z ); }
 float stoneNoise( vec3 p ) { vec3 i = floor( p ), t = p - i; t = t * t * ( 3.0 - 2.0 * t ); vec2 e = vec2( 0.0, 1.0 );
   return mix( mix( mix( stoneHash( i ), stoneHash( i + e.yxx ), t.x ), mix( stoneHash( i + e.xyx ), stoneHash( i + e.yyx ), t.x ), t.y ), mix( mix( stoneHash( i + e.xxy ), stoneHash( i + e.yxy ), t.x ), mix( stoneHash( i + e.xyy ), stoneHash( i + e.yyy ), t.x ), t.y ), t.z ); }
-/** How deep the stone's skin lies here: a grain, and on some stones the bubbles of lava. */
-float stoneSkin( vec3 p ) { float pits = vStoneKind.x < 0.38 ? smoothstep( 0.60, 0.80, stoneNoise( p * 9.0 + 5.0 ) ) : 0.0; return 0.55 * stoneNoise( p * 4.0 ) + 0.30 * stoneNoise( p * 11.0 + 3.0 ) - 0.9 * pits; }`)
+/** How deep the stone's skin lies here: a grain, and on a few stones the bubbles of lava. Each goes before it is smaller than two
+ *  points of the screen. */
+float stoneSkin( vec3 p, float px ) { float fine = smoothstep( 0.050, 0.018, px ), pits = vStoneKind.x < 0.22 ? smoothstep( 0.62, 0.92, stoneNoise( p * 9.0 + 5.0 ) ) : 0.0; return 0.55 * stoneNoise( p * 4.0 ) + fine * ( 0.22 * stoneNoise( p * 11.0 + 3.0 ) - 0.45 * pits ); }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 {
-  vec3 p = vStoneOwn + vStoneKind.xyy * 13.0; float px = length( fwidth( vStoneOwn ) ), near = smoothstep( 0.30, 0.06, px ), skin = stoneSkin( p );
+  vec3 p = vStoneOwn + vStoneKind.xyy * 13.0; float px = length( fwidth( vStoneOwn ) ), near = smoothstep( 0.13, 0.05, px ), skin = stoneSkin( p, px ), face = inverseTransformDirection( normal, viewMatrix ).y;
   vec3 sx = dFdx( - vViewPosition ), sy = dFdy( - vViewPosition ), r1 = cross( sy, normal ), r2 = cross( normal, sx ); float det = dot( sx, r1 ), size = length( sx ) / max( 1e-5, length( dFdx( vStoneOwn ) ) );
   vec2 dh = vec2( dFdx( skin ), dFdy( skin ) ) * 0.075 * size * near; vec3 grad = sign( det ) * ( dh.x * r1 + dh.y * r2 );
   normal = normalize( abs( det ) * normal - grad );
   // dark stone with a tone of its own; fine dust lies on what faces up, and rises from the ground
-  float up = inverseTransformDirection( normal, viewMatrix ).y, dusty = smoothstep( 0.35, 0.90, up + ( stoneNoise( p * 5.0 ) - 0.5 ) * 0.8 ) * ( 0.62 + 0.38 * vStoneKind.y );
+  float up = mix( face, inverseTransformDirection( normal, viewMatrix ).y, 0.3 ), dusty = smoothstep( 0.35, 0.90, up + ( stoneNoise( p * 5.0 ) - 0.5 ) * 0.8 ) * ( 0.62 + 0.38 * vStoneKind.y );
   dusty = max( dusty, 0.55 * smoothstep( 0.10, -0.30, vStoneOwn.y ) );
   diffuseColor.rgb *= mix( 1.0, 0.78 + 0.55 * clamp( skin + 0.1, 0.0, 1.0 ), near ); diffuseColor.rgb = mix( diffuseColor.rgb, uStoneDust, dusty * 0.8 );
 }`);
@@ -175,7 +177,7 @@ export class GroundStones {
         q.setFromUnitVectors(up, n); axis.set(hash(i, j, seed + 6) - 0.5, 0, hash(i, j, seed + 7) - 0.5).normalize(); turn.setFromAxisAngle(up, hash(i, j, seed + 8) * 6.2832);
         p.set(x, y, z);
         if (shade && stone && shades < CAP) { m.compose(p, q, one); shade.setMatrixAt(shades, m); stone.setXY(shades++, size * 0.86, size * (0.66 - sunk * 0.7)); }
-        if (tails && tailed < CAP) { tails.setMatrixAt(tailed++, m.compose(p, turnTo.copy(q).multiply(lee), long.set(size * (3.2 + 3.5 * hash(i, j, seed + 13)), size * (0.34 - 0.3 * sunk), size * 0.62))); }
+        if (tails && tailed < CAP) { tails.setMatrixAt(tailed++, m.compose(p, turnTo.copy(q).multiply(lee), long.set(size * (1.7 + 1.5 * hash(i, j, seed + 13)), size * (0.22 - 0.2 * sunk), size * 0.8))); }
         q.multiply(turn).multiply(turn.setFromAxisAngle(axis, (hash(i, j, seed + 9) - 0.5) * 0.7));
         p.addScaledVector(n, size * (0.42 - sunk)); s.setScalar(size); m.compose(p, q, s); mesh.setMatrixAt(counts[shape], m);
         const pick = hash(i, j, seed + 10), v = hash(i, j, seed + 12); // stones broken off the rock around, each a little its own

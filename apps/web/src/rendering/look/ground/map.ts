@@ -9,7 +9,7 @@ export type Region = { x: number; z: number; size: number; base: number };
 /** `tended`: raked and trodden, not blown over. */
 export type MapGround = { mesh: THREE.Mesh; tended: boolean };
 export type MapThing = { object: THREE.Mesh; plant: boolean };
-export type MapScales = { /** Metres: how far a thing's nearness reaches (contact, gathered sand, damp soil). */ contact: number; gather: number; damp: number; /** Gathered sand lies more on the side away from the wind (radians, 0 is towards +x). */ wind: number };
+export type MapScales = { /** Metres: how far a thing's nearness reaches (contact, gathered sand, what grows). */ contact: number; gather: number; growth: number; /** Gathered sand lies more on the side away from the wind (radians, 0 is towards +x). */ wind: number };
 const SIDE = 1024, LEE = 256;
 /** No ground here. */
 const NONE = -30000;
@@ -87,7 +87,7 @@ export class GroundMap {
   version = 0;
   /** Linear colour of the ground, and its height over `region.base`. */
   colour: THREE.WebGLRenderTarget;
-  /** Covered, gathered, damp, tended; each 0 to 1. */
+  /** Covered, gathered, plants, tended; each 0 to 1. */
   field: THREE.WebGLRenderTarget;
   /** Sand the wind drops behind large things, and hollows. */
   lee: THREE.WebGLRenderTarget;
@@ -142,7 +142,7 @@ export class GroundMap {
       renderer.setRenderTarget(this.things); renderer.setClearColor(0x000000, 0); renderer.render(tended, camera); renderer.autoClear = false; renderer.render(things, camera); renderer.autoClear = true;
     });
     const full = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>) => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: FULL, fragmentShader, uniforms, depthTest: false, depthWrite: false, toneMapped: false });
-    const split = full(SPLIT, { uFrom: { value: this.things.texture } }), width = new THREE.Vector3(scales.contact, scales.gather, scales.damp).divideScalar(texel), blur = full(BLUR, { uFrom: { value: null }, uStep: { value: new THREE.Vector2() }, uWidth: { value: width }, uShift: { value: new THREE.Vector2() }, uDone: { value: 0 }, uSlab: { value: this.things.texture } });
+    const split = full(SPLIT, { uFrom: { value: this.things.texture } }), width = new THREE.Vector3(scales.contact, scales.gather, scales.growth).divideScalar(texel), blur = full(BLUR, { uFrom: { value: null }, uStep: { value: new THREE.Vector2() }, uWidth: { value: width }, uShift: { value: new THREE.Vector2() }, uDone: { value: 0 }, uSlab: { value: this.things.texture } });
     drawFull(renderer, split, (draw) => draw(this.field));
     const solid = this.look(renderer, this.field); // what stands here, before it is blurred
     drawFull(renderer, blur, (draw) => {
