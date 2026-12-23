@@ -1526,6 +1526,8 @@ fn i9477_a_lifts_check_back_after_its_deadline_lifts_nothing() {
 /// seconds; and the same act asked again is done.
 #[test]
 fn i9477_every_part_act_ended_while_it_is_prepared_writes_nothing() {
+    // Every act that did something after it was answered as ended, so one run names them all.
+    let mut began = Vec::new();
     for (scene, alone, verb) in [
         (Scene::Part, false, "part:take"),
         (Scene::Lying, false, "part:raise"),
@@ -1570,12 +1572,11 @@ fn i9477_every_part_act_ended_while_it_is_prepared_writes_nothing() {
                 Ended::Due(_) => answers::TIMED_OUT,
                 Ended::Cancel(_) => answers::STOPPED,
             };
-            assert_eq!(answer.unwrap_err(), name, "{scene:?} {verb} {how:?}");
-            assert_eq!(
-                wrote, 0,
-                "{scene:?} {verb} {how:?}: nothing of it is written"
-            );
-            assert_eq!(now, was, "{scene:?} {verb} {how:?}: it has not moved");
+            if (answer.as_ref().err().map(String::as_str), wrote, now) != (Some(name), 0, was) {
+                began.push(format!("{scene:?} {verb} {how:?}"));
+                c.live.stop();
+                continue;
+            }
             let next = c.act(w1(), verb, args(), None);
             let rx = c.send(&next, 0);
             let next = c.answer(&rx);
@@ -1592,6 +1593,10 @@ fn i9477_every_part_act_ended_while_it_is_prepared_writes_nothing() {
             c.live.stop();
         }
     }
+    assert!(
+        began.is_empty(),
+        "answered as ended, and written: {began:?}"
+    );
 }
 
 /// #9477: two crews ask to lift in one tick, so their lifts are prepared and written as one part. One of the two acts
