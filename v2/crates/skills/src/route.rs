@@ -155,7 +155,7 @@ pub const DETOUR_TICKS: u32 = 60;
 pub const AT_DETOUR: i64 = 100_000;
 /// How far beyond two radii a way round passes a body at rest, µm.
 pub const PASS: i64 = 100_000;
-/// TRIAL, never merged: walks made, ways asked of the planner, ways round begun, kept to, points taken, ways asked for them.
+/// TRIAL, never merged: walks made, ways asked of the planner, ways round begun, points taken, ways asked for them.
 pub static COUNT: [std::sync::atomic::AtomicU64; 6] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 6];
 pub fn count(k: usize) {
@@ -1205,10 +1205,18 @@ impl Skill for Route {
         }
         // On a way round a body at rest (A2-2): its point, checked straight when it was found, until reached. A way out
         // through an opening (#7456) walks on to its second point once the first is reached.
+        // #9252: on the way from point to point round a body, another that has come into sight closes it: the next one
+        // from here.
+        let shut = !self.out
+            && self.round.is_some_and(|r| r.points > 0)
+            && self
+                .detour
+                .is_some_and(|(s, ..)| !clear_by(p, s, &near, space));
         let detour = match self.detour {
             Some((s, l, left))
                 if l == self.leg
                     && left > 0
+                    && !shut
                     && (len([s.x - p.x, s.z - p.z]) > AT_DETOUR || (self.out && inside)) =>
             {
                 self.detour = Some((s, l, left - 1));
@@ -1266,7 +1274,7 @@ impl Skill for Route {
             Some((s, l, left))
                 if l == self.leg
                     && !self.out
-                    && len([s.x - p.x, s.z - p.z]) <= AT_DETOUR
+                    && (shut || len([s.x - p.x, s.z - p.z]) <= AT_DETOUR)
                     && self.round.is_some() =>
             {
                 let on = self.on_round(host, (p, leg.to), (s, left), &near, space);
@@ -1782,6 +1790,11 @@ impl Skill for Route {
                             self.yielding = None;
                             // Stepped back: from there it looks for a way round the same body at once.
                             self.retry = back.then_some(*b);
+                        } else if !wait {
+                            // #9252: nothing from here, not even a step back: close round the body itself.
+                            self.detour = self
+                                .close_round(host, (p, aim), *b, &near, space)
+                                .map(|s| (s, self.leg, DETOUR_TICKS));
                         }
                     }
                 }
@@ -1873,6 +1886,24 @@ impl Route {
                     p.y,
                     b.z + side * r[1] * k * pass / l + d[1] * pass / 2 / l,
                 );
+                {
+                    let got = host.ask(&Ask::Toward { from: body, to: s });
+                    let got = match got {
+                        Some(Answer::Point(q)) => Some((q.x / 1000, q.z / 1000)),
+                        _ => None,
+                    };
+                    eprintln!(
+                        "WAY {} b{} p({},{}) round b{} side {side} k {k} s({},{}) clear {} toward {got:?}",
+                        host.now() / 1000,
+                        body.counter(),
+                        p.x / 1000,
+                        p.z / 1000,
+                        blocker.id.counter(),
+                        s.x / 1000,
+                        s.z / 1000,
+                        clear_to(p, s)
+                    );
+                }
                 // A walker on its way to wait its turn keeps closing on its link: a way round never takes it back.
                 if !clear_to(p, s) || (wait && len([aim.x - s.x, aim.z - s.z]) >= l) {
                     continue;
@@ -1984,15 +2015,12 @@ impl Route {
         if std::env::var("L2V").as_deref() == Ok("0") {
             return None;
         }
+        count(2);
         let q = b.position;
         self.rounded.retain(|(id, at)| *id != b.id || *at == q);
-        let kept = self.rounded.iter().any(|(id, _)| *id == b.id);
         let turn = i128::from(p.x - q.x) * i128::from(s.z - q.z)
             - i128::from(p.z - q.z) * i128::from(s.x - q.x);
-        if !no && !kept {
-            count(2);
-        }
-        (!no && !kept).then_some(Round {
+        (!no && !self.went_round(b.id)).then_some(Round {
             at: b,
             space,
             side: if turn < 0 { 1 } else { -1 },
@@ -2001,10 +2029,43 @@ impl Route {
         })
     }
 
-    /// At the point `s` of its way round a body at rest (#9252), `left` ticks of it left, the walker at `p`: the next
-    /// point round it and its ticks, while the world's way on to `to` still leads into the room that body keeps, as it
-    /// does wherever the shortest way leads between the body and a wall. The same point while the way on is still
-    /// looked for. None once the way on is clear of the body, once the body has moved, when it stands on `to` itself, or
+    /// Whether it kept to a way round body `b`.
+    fn went_round(&self, b: Id) -> bool {
+        self.rounded.iter().any(|(id, _)| *id == b)
+    }
+
+    /// The first point of a way close round `b` for a walker at `p` that finds no other way past it (#9252): of the
+    /// two ways round, the one whose point lies nearer `aim`.
+    fn close_round(
+        &mut self,
+        host: &mut dyn Host,
+        (p, aim): (Vec3, Vec3),
+        b: Near,
+        near: &[Near],
+        spacing: impl Fn(&Near) -> i64 + Copy,
+    ) -> Option<Vec3> {
+        let r = self.begin_round(b, spacing(&b), (p, p), false)?;
+        let (s, r) = [1, -1]
+            .into_iter()
+            .filter_map(|side| {
+                let r = Round {
+                    side,
+                    points: 1,
+                    ..r
+                };
+                Some((self.point_round(host, p, &r, near, spacing)?, r))
+            })
+            .min_by_key(|(s, _)| len([aim.x - s.x, aim.z - s.z]))?;
+        self.rounded.push((b.id, b.position));
+        self.round = Some(r);
+        Some(s)
+    }
+
+    /// At the point `s` of its way round a body at rest (#9252), or where that way closed, `left` ticks of it left, the
+    /// walker at `p`: the next point round it and its ticks, while the world's way on to `to` still leads into the room
+    /// of a body it went round, as it does wherever the shortest way leads between the body and a wall. Where another
+    /// body at rest stands beside it and closes that side, on round that one the same way. The same point while the way
+    /// on is still looked for. None once the way on is clear, once the body has moved, when it stands on `to` itself, or
     /// when neither side leads on.
     fn on_round(
         &mut self,
@@ -2024,7 +2085,7 @@ impl Route {
             return None;
         }
         let from = host.body();
-        count(5);
+        count(4);
         let Some(Answer::Point(aim)) = host.ask(&Ask::Toward { from, to }) else {
             return None;
         };
@@ -2033,18 +2094,35 @@ impl Route {
             self.round = Some(r);
             return left.checked_sub(1).map(|left| (s, left));
         }
-        if clear_by(p, aim, &[r.at], |_| r.space) {
+        let clear = |n: &Near, room| clear_by(p, aim, &[*n], |_| room);
+        if clear(&r.at, r.space)
+            && (near.iter())
+                .filter(|n| self.went_round(n.id))
+                .all(|n| clear(n, spacing(n)))
+        {
             return None;
-        }
-        if r.points == 0 {
-            count(3);
-            self.rounded.push((r.at.id, b));
         }
         while r.points < ROUND_MOST {
             r.points += 1;
-            if let Some(s) = self.point_round(host, p, &r, near, spacing) {
-                count(4);
-                self.round = Some(r);
+            let beside = |n: &&Near| {
+                let q = [n.position.x - b.x, n.position.z - b.z];
+                n.id != r.at.id && n.velocity == Vec3::ZERO && len(q) < r.space + spacing(n)
+            };
+            let next = std::iter::once(r)
+                .chain(near.iter().filter(beside).map(|n| Round {
+                    at: *n,
+                    space: spacing(n),
+                    ..r
+                }))
+                .find_map(|r| Some((self.point_round(host, p, &r, near, spacing)?, r)));
+            if let Some((s, on)) = next {
+                for n in [r.at, on.at] {
+                    if !self.went_round(n.id) {
+                        self.rounded.push((n.id, n.position));
+                    }
+                }
+                count(3);
+                self.round = Some(on);
                 return Some((s, DETOUR_TICKS));
             }
             if r.turned {
