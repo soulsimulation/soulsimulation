@@ -444,6 +444,16 @@ test('#9704 what is changed while a killed try left its mark never becomes the m
   }finally{await f.done();}
 });
 
+test('#9704 a log that was changed under a closed mark and takes longer to read than the oneshot has never stops a plain restore',async()=>{
+  const f=await archivedWorld();try{
+    const now=await f.pin('another build'),path=join(f.config.placement,'archives',f.id);
+    await json(path,{...await f.kept(),try:{build:now,request:f.phase.request,held:true,closed:true}});await f.log('one\nTWO\nthree\n');
+    await f.pin('bounded hash-pinned fixture; never executed');
+    const {logged}=f.options.ask;f.options.ask.logged=async(config,id,ms)=>{if(ms<=45_000)throw Error('archive-data-deadline');return logged(config,id,ms);};
+    assert.equal((await f.restore()).restored,true);assert.ok(!('try'in await f.kept()));
+  }finally{await f.done();}
+});
+
 test('#9704 a build is let through only by a program that said so, and a world is called archived only when it was seen down',async()=>{
   const f=await archivedWorld();try{
     const library=join(f.dir,'library');await mkdir(library,{recursive:true});

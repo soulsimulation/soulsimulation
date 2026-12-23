@@ -244,7 +244,8 @@ export async function archiveRequest(config,request,{getState=state,run=system,p
   try {
     const {world,build}=await identity(config,phase,store);
     saved=await retainedReceipt(config,phase,store);
-    if(saved.try)saved=await closeTry(config,phase,saved,closing,IN_ONESHOT); // killed: nothing took its mark away
+    // Killed: nothing took its mark away. One that is closed already is the command's to measure, which has the time.
+    if(saved.try&&!saved.try.closed)saved=await closeTry(config,phase,saved,closing,IN_ONESHOT);
     await checkSaved(config,phase,saved,store);
     const accepted=saved.accepted?.request===phase.request;
     let held=false;
