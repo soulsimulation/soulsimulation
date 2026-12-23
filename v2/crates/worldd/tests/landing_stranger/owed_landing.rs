@@ -43,15 +43,32 @@ fn passes_by(c: &mut Case) {
     }
 }
 
-/// A crew whose load is on its way down after its first carrier went, somebody walking by.
+/// While this file is there the world gets no judgment of where a load may land.
+fn no_judgment(c: &Case) -> PathBuf {
+    c.socket.with_file_name("landing-held")
+}
+
+/// The judgments come back again.
+fn judged_again(c: &Case) {
+    std::fs::remove_file(no_judgment(c)).unwrap();
+}
+
+/// A crew whose load is on its way down after its first carrier went, somebody walking by, and no judgment of its
+/// landing coming back from then on ([`judged_again`]).
 fn half_gone(tag: &str, envs: &[(&str, &str)], go: impl FnOnce(&mut Case)) -> (Case, Id) {
     let mut c = Case::new(tag);
-    restart_with(&mut c, envs);
+    let held = no_judgment(&c);
+    let held = held.to_str().unwrap();
+    restart_with(
+        &mut c,
+        &[envs, &[("WORLDD_TEST_LANDING_HELD", held)]].concat(),
+    );
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
     c.carry(Vec3::new(4 * M, 0, 0));
     c.walk(2, p(-4 * M, 8 * M));
     go(&mut c);
     going_down(&c, crew);
+    std::fs::write(held, "").unwrap();
     passes_by(&mut c);
     (c, crew)
 }
@@ -82,15 +99,16 @@ fn i9493_the_last_carrier_retires_while_somebody_walks_by() {
         c.hands[last].send_to("life:leave", None, BTreeMap::new());
         let told = socket_answer(&mut c.hands[last].s);
         println!("answered after {:?}", asked.elapsed());
+        assert_eq!(told.kind, 3, "accepted: {told:?}");
         let sent = c.hands[last].last.clone();
         c.hands[last].send_bytes(sent);
-        for _ in 0..if told.kind == 3 { 2 } else { 1 } {
+        judged_again(&c);
+        for _ in 0..2 {
             let got = socket_end(&mut c.hands[last].s);
             assert_eq!(got.kind, 1, "{got:?}");
         }
         println!("left after {:?}", asked.elapsed());
         comes_down(&c, "crate", 5);
-        assert_eq!(told.kind, 3, "accepted: {told:?}");
         assert!(!has_body(&c, last));
     }
 }
@@ -153,6 +171,9 @@ fn i9493_the_last_client_is_lost_while_somebody_walks_by() {
     for (tag, at_once) in [("owed-lost", false), ("owed-lost-at-once", true)] {
         let (c, crew, _socket) = both_lost(tag, at_once);
         let stood = [c.at(0), c.at(1)];
+        // Both have been away for long enough by now, and the load may not be left.
+        std::thread::sleep(Duration::from_secs(2));
+        judged_again(&c);
         comes_down(&c, "crate", 8);
         let end = Instant::now() + Duration::from_secs(20);
         while !members_of(&c.w, crew).is_empty() {
@@ -193,8 +214,11 @@ fn i9493_a_load_with_no_clear_ground_comes_down_once_there_is_some() {
             std::thread::sleep(Duration::from_millis(300));
         }
         here_are(&c, &mut socket, [false, false, true]);
-        let process = c.process.as_ref().unwrap();
-        process.line("worldd: carry.no-clear-ground", 20);
+        // A start says it before it listens, among the lines already read.
+        if !restarted {
+            let process = c.process.as_ref().unwrap();
+            process.line("worldd: carry.no-clear-ground", 20);
+        }
         std::thread::sleep(Duration::from_secs(4));
         assert!(!members_of(&c.w, crew).is_empty(), "the last one holds on");
         let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
