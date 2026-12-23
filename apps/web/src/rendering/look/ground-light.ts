@@ -316,21 +316,21 @@ export class GroundLight {
       for ( int i = 0; i < 49; i ++ ) { all[ i ] = texture2D( uFlat, vAt + vec2( i % 7 - 3, i / 7 - 3 ) * uReach / 3.0 ); smoothly += all[ i ].r; covered += all[ i ].g; }
       for ( int j = 0; j < 5; j ++ ) {
         float high = all[ 8 + j * 8 ].b, same = 0.0;
-        for ( int i = 0; i < 49; i ++ ) if ( all[ i ].g > 0.5 && abs( all[ i ].b - high ) < 0.1 ) same ++;
+        for ( int i = 0; i < 49; i ++ ) if ( all[ i ].g > 0.5 && abs( all[ i ].b - high ) < 0.06 ) same ++;
         level = max( level, same );
       }
       gl_FragColor = vec4( covered > 41.0 && ( smoothly > 34.0 || level > 23.0 ) ? 1.0 : 0.0, all[ 24 ].g, all[ 24 ].b, 1.0 );
     }`);
-  /** r height of the ground, g 1 under a roof and two or three steps round it, b height of what covers it, a 1 where anything does. Up in the maps is +z from here on. */
+  /** r height of the ground, g 1 under a roof and two or three steps round it (five where something covers it), b height of what covers it, a 1 where anything does. Up in the maps is +z from here on. */
   private readonly together = screen({ uDepth: { value: null }, uWide: { value: null }, uRoof: { value: null }, uReach: { value: 0 }, uTop: { value: 0 }, uFar: { value: 0 }, uLevel: { value: 0 } }, /* glsl */`
     uniform sampler2D uDepth, uWide, uRoof; uniform float uReach, uTop, uFar, uLevel;
     void main() {
-      vec2 at = vec2( vAt.x, 1.0 - vAt.y ); float d = texture2D( uDepth, at ).x, roof = 0.0, low = uTop + 100.0;
+      vec2 at = vec2( vAt.x, 1.0 - vAt.y ); float d = texture2D( uDepth, at ).x, roof = 0.0, low = uTop + 100.0; vec2 over = texture2D( uRoof, at ).rg;
+      float reach = uReach * ( over.g > 0.5 ? 2.0 : 1.0 ); // a cluttered ceiling beside a clear one is of the same house
       for ( int j = -4; j <= 4; j ++ ) for ( int i = -4; i <= 4; i ++ ) {
-        vec3 w = texture2D( uWide, at + vec2( i, j ) * uReach / 4.0 ).rgb;
+        vec3 w = texture2D( uWide, at + vec2( i, j ) * reach / 4.0 ).rgb;
         if ( w.r > 0.5 ) { roof = 1.0; if ( w.g > 0.99 ) low = min( low, w.b ); }
       }
-      vec2 over = texture2D( uRoof, at ).rg;
       gl_FragColor = vec4( d < 1.0 ? uTop - d * uFar : uLevel, roof, over.g > 0.5 ? over.r : low, over.g );
     }`);
   private understand(renderer: THREE.WebGLRenderer, { across, cut }: GroundLightTuning) {
