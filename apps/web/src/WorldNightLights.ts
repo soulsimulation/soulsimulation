@@ -280,6 +280,33 @@ export function collectNightSources(root:THREE.Object3D):NightSource[]{
   for(const a of list){if(!Array.isArray(a)||a.length<3)continue;v.set(+a[0],+a[1],+a[2]).applyMatrix4(o.matrixWorld);const s=nightSource(v.x,v.y,v.z,String(a[3]??'lamp'),a[4]===undefined?1:+a[4]);if(s)out.push(s);}});
  return out;
 }
+/** Where the light of each ground-anchored kind hangs above its anchor (metres), as its glow is drawn (atmosphere/halos.ts);
+ *  every other kind is published at the light itself. */
+const LIGHT_HEIGHT:Record<string,(scale:number)=>number>={lamp:s=>3.4*s-.2,'park-lamp':s=>3.4*s-.2,lantern:s=>1.4*s+.2,fire:()=>.55};
+export type PublishedLight={x:number;y:number;z:number;kind:string;scale:number;color?:string;
+ /** Its place in the published list. */
+ index:number;
+ /** It is carried, or it flickers or blinks: only the painted map follows that. */
+ live:boolean};
+/** The lights one object publishes (userData.edenLightSources), at the light itself, in world metres. */
+export function publishedLights(o:THREE.Object3D):PublishedLight[]{
+ const list=o.userData?.edenLightSources,out:PublishedLight[]=[];if(!Array.isArray(list)||!list.length)return out;
+ const v=new THREE.Vector3();o.updateWorldMatrix(true,false);
+ for(const [index,a] of list.entries()){if(!Array.isArray(a)||a.length<3)continue;
+  const kind=String(a[3]??'lamp'),scale=Number.isFinite(a[4])?+a[4]:1;v.set(+a[0],+a[1]+(LIGHT_HEIGHT[kind]?.(scale)??0),+a[2]).applyMatrix4(o.matrixWorld);
+  if([v.x,v.y,v.z].every(Number.isFinite))out.push({x:v.x,y:v.y,z:v.z,kind,scale,index,live:kind==='portable'||!!a[5]&&a[5]!=='steady',...(a[7]?{color:String(a[7])}:{})});}
+ return out;
+}
+/** #9600: a light shines through the look's light volume or through this painted map, never through both. `held` names the
+ *  published lights (lightKey) the volume shows now: whoever paints the map leaves those out. `pools` are lamps nobody
+ *  publishes that this page's tier has no volume for: painted with the rest (`y`: the lamp's own height). */
+export type NightShare={held:ReadonlySet<string>;pools:readonly (Omit<NightSource,'base'|'layer'>&{y:number})[]};
+export const lightKey=(l:{x:number;y:number;z:number})=>`${l.x.toFixed(2)},${l.y.toFixed(2)},${l.z.toFixed(2)}`;
+let nightShare:NightShare|null=null;
+/** Set by the look (rendering/look/groups/volume.ts); null, as always with the look off: every light is painted. A new
+ *  object each time it changes. */
+export function shareNightLights(share:NightShare|null){nightShare=share;}
+export function sharedNightLights(){return nightShare;}
 /** R4-LIVE: a god (new) world paints only its own lights (none of Eden's static layout). */
 export function paintOnlySources(sources:readonly NightSource[],bounds:NightBounds=NIGHT_MAP_BOUNDS){
  if(installedTexture){const data=installedTexture.image.data as Uint8Array;data.fill(0);if(sources.length)paintInto(data,sources,[],bounds);installedTexture.needsUpdate=true;useMap(installedTexture,bounds);}
