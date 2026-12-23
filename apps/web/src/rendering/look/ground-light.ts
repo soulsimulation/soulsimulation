@@ -297,7 +297,7 @@ export class GroundLight {
     this.quad.material = using; renderer.setRenderTarget(to as THREE.WebGLRenderTarget, layer); renderer.render(this.flatScene, this.flatCamera);
   }
 
-  // A roof is wide and closed, and smooth or level: leaves are neither, a rib is not wide.
+  // A roof is wide and closed, and flat (its ridge aside) or level: leaves are neither, and a broad rib is round.
   private readonly smooth = screen({ uRoof: { value: null }, uStep: { value: 0 } }, /* glsl */`
     uniform sampler2D uRoof; uniform float uStep;
     vec2 high( vec2 by ) { return texture2D( uRoof, vAt + by * uStep ).rg; }
@@ -305,7 +305,7 @@ export class GroundLight {
     float bend( float c, vec2 way ) { vec2 a = high( way ), b = high( - way ); return a.g * b.g > 0.5 ? abs( a.r + b.r - 2.0 * c ) : 0.0; }
     void main() {
       vec2 c = high( vec2( 0.0 ) );
-      gl_FragColor = vec4( c.g > 0.5 && max( bend( c.r, vec2( 1.0, 0.0 ) ), bend( c.r, vec2( 0.0, 1.0 ) ) ) < 0.35 ? 1.0 : 0.0, c.g, c.r, 1.0 );
+      gl_FragColor = vec4( c.g > 0.5 && max( bend( c.r, vec2( 1.0, 0.0 ) ), bend( c.r, vec2( 0.0, 1.0 ) ) ) < 0.1 ? 1.0 : 0.0, c.g, c.r, 1.0 );
     }`);
   private readonly closed = screen({ uFlat: { value: null }, uReach: { value: 0 } }, /* glsl */`
     uniform sampler2D uFlat; uniform float uReach;
@@ -316,10 +316,10 @@ export class GroundLight {
       for ( int i = 0; i < 49; i ++ ) { all[ i ] = texture2D( uFlat, vAt + vec2( i % 7 - 3, i / 7 - 3 ) * uReach / 3.0 ); smoothly += all[ i ].r; covered += all[ i ].g; }
       for ( int j = 0; j < 5; j ++ ) {
         float high = all[ 8 + j * 8 ].b, same = 0.0;
-        for ( int i = 0; i < 49; i ++ ) if ( all[ i ].g > 0.5 && abs( all[ i ].b - high ) < 0.2 ) same ++;
+        for ( int i = 0; i < 49; i ++ ) if ( all[ i ].g > 0.5 && abs( all[ i ].b - high ) < 0.1 ) same ++;
         level = max( level, same );
       }
-      gl_FragColor = vec4( covered > 41.0 && ( smoothly > 39.0 || level > 23.0 ) ? 1.0 : 0.0, all[ 24 ].g, all[ 24 ].b, 1.0 );
+      gl_FragColor = vec4( covered > 41.0 && ( smoothly > 34.0 || level > 23.0 ) ? 1.0 : 0.0, all[ 24 ].g, all[ 24 ].b, 1.0 );
     }`);
   /** r height of the ground, g 1 under a roof and two or three steps round it, b height of what covers it, a 1 where anything does. Up in the maps is +z from here on. */
   private readonly together = screen({ uDepth: { value: null }, uWide: { value: null }, uRoof: { value: null }, uReach: { value: 0 }, uTop: { value: 0 }, uFar: { value: 0 }, uLevel: { value: 0 } }, /* glsl */`
@@ -393,7 +393,7 @@ export class GroundLight {
       }
       // kept apart from here on, or the wide rays would mix a lawn into the room beside it
       vec4 sent = vec4( own * light, 1.0 ) * known; float roof = step( 0.5, g.g );
-      inTheOpen = sent * ( 1.0 - roof ); underRoof = sent * roof * step( 0.5, g.a );
+      inTheOpen = sent * ( 1.0 - roof ); underRoof = sent * roof * step( 0.9, textureLod( uGround, vAt, 1.0 ).a ); // not the strip under the eaves
     }`), { glslVersion: THREE.GLSL3 });
   /** The tone curve the materials wear, to be undone (groups/tone.ts). */
   tone = { curve: 'page', veil: 0 };
