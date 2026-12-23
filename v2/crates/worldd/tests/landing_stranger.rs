@@ -292,9 +292,11 @@ impl Case {
     }
 }
 
+include!("landing_stranger/early_answer.rs");
 include!("landing_stranger/positions.rs");
 include!("landing_stranger/released_map.rs");
 include!("landing_stranger/owed_landing.rs");
+include!("landing_stranger/waiting_leave.rs");
 
 fn distance(a: Vec3, b: Vec3) -> i64 {
     (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
@@ -1155,6 +1157,12 @@ fn a_set_down_that_would_cut_a_soul_off_is_refused_and_the_crew_walks_off() {
             !under(c.at(hand), rest),
             "the crate came down on body {hand}"
         );
+    }
+    // #9568: how long its landing's check waited, took and was left unread is said, with what came of it.
+    let process = c.process.as_ref().unwrap();
+    let said = process.line("worldd: carry.check: judge ", 5);
+    for part in ["act ", ": waited ", " ms, checked ", " ms, read after "] {
+        assert!(said.contains(part), "`{part}` is said: {said}");
     }
 }
 
@@ -2462,8 +2470,20 @@ fn i9354_the_last_carrier_of_a_rail_leaves_after_release() {
 
 /// A real checkpoint written after map admission and before the lift
 /// finishes. The served clock must read its own recovery extension.
+/// The lift takes 0.6 s, and on a slow machine it can be over before the world is stopped (#9548): then nothing was
+/// interrupted, the load is set down as after any restart, and the case is tried again in a new world.
 #[test]
 fn i9359_an_interrupted_lift_from_a_served_checkpoint() {
+    let reached = (1..=6).any(|n| {
+        let reached = stopped_during_a_lift();
+        println!("#9548: try {n}, stopped during the lift: {reached}");
+        reached
+    });
+    assert!(reached, "the world was never stopped during the lift");
+}
+
+/// One try of the case above: false, with nothing checked, when the lift was over before the world was stopped.
+fn stopped_during_a_lift() -> bool {
     use worldd::answers::LiftHistory;
     let entry = include_str!("../../../../content/kinds/construction/rack_upright.json")
         .replace("mars:rack_upright", "test:crate");
@@ -2489,6 +2509,17 @@ fn i9359_an_interrupted_lift_from_a_served_checkpoint() {
     let back = body_of(&c.w, c.w.souls[1]).to_value();
     let crew = c.lift_between("crate", vec![back], false);
     let path = c.w.dir.join("checkpoints");
+    let over = |c: &Case| {
+        logged(&c.w)
+            .iter()
+            .flat_map(|p| &p.effects)
+            .flat_map(|e| e.events.iter().flatten())
+            .any(|e| {
+                e.name.as_str() == "souls:carry-track"
+                    && e.fields.get(&1) == Some(&crew.to_value())
+                    && e.fields.get(&3) == Some(&Value::Text(Name::new("souls:lifted").unwrap()))
+            })
+    };
     let start = Instant::now();
     loop {
         if let Some(r) = answers::restore(&path).unwrap()
@@ -2500,13 +2531,19 @@ fn i9359_an_interrupted_lift_from_a_served_checkpoint() {
             );
             break;
         }
-        assert!(
-            start.elapsed() < Duration::from_secs(3),
-            "the admitted turn must reach the checkpoint writer"
-        );
+        if start.elapsed() > Duration::from_secs(3) {
+            assert!(
+                over(&c),
+                "the admitted turn must reach the checkpoint writer"
+            );
+            return false;
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
     c.process.take();
+    if over(&c) {
+        return false;
+    }
     let saved = answers::restore(&path).unwrap().unwrap();
     assert!(saved.rejected.is_empty());
     assert_ne!(
@@ -2532,4 +2569,5 @@ fn i9359_an_interrupted_lift_from_a_served_checkpoint() {
                 && e.fields.get(&1) == Some(&crew.to_value())
                 && e.fields.get(&3) == Some(&Value::Text(Name::new("souls:released").unwrap())))
     );
+    true
 }

@@ -3051,11 +3051,13 @@ impl Engine {
         keep: bool,
     ) -> R<()> {
         use sim::activity::Tested;
-        self.activities.next = tree.next();
+        // Its members are told it, and others read its node (#9545): nothing in it that one of them may not see.
+        let (told, none) = (
+            self.wait_told(tree, activity, reason, tested),
+            BTreeSet::new(),
+        );
         let Some((slot, summary)) = self.delivery_summary(tree, activity, reason) else {
-            return self
-                .activities
-                .member_wait(tree, activity, now, reason, tested, keep);
+            return self.say_wait(tree, activity, now, &told, &none, (keep, None));
         };
         let visible = match tested {
             Some(Tested::AtRest {
@@ -3067,18 +3069,12 @@ impl Engine {
             _ => false,
         };
         let event = if visible {
-            (reason, tested)
+            told
         } else {
-            (&summary, None)
+            wait_told::Told::plain(summary.clone())
         };
-        self.activities.member_wait_as(
-            tree,
-            activity,
-            now,
-            event,
-            keep,
-            Some((slot, &summary.detail)),
-        )
+        let kept = (keep, Some((slot, summary.detail.as_str())));
+        self.say_wait(tree, activity, now, &event, &none, kept)
     }
 
     fn build_wait(&mut self, tree: &mut Tree, activity: Id, next: Option<BuildWait>, now: Micros) {
@@ -4878,6 +4874,16 @@ pub(super) fn parked_leaves(tree: &Tree, activity: Id) -> R<Vec<Act>> {
         .collect())
 }
 
+/// The leaves kept on `activity`'s node, read by their shape alone: a row just written has no answer yet.
+pub(super) fn leaves_kept_on(tree: &Tree, activity: Id) -> Vec<Act> {
+    tree.handle(activity)
+        .and_then(|h| tree.node(h))
+        .and_then(|n| n.fields().get(&F_PARKED_LEAVES))
+        .and_then(|v| read_parked_shape(v).ok())
+        .map(|rows| rows.into_iter().map(|(a, _)| a).collect())
+        .unwrap_or_default()
+}
+
 /// Fills each new leave's answer in `effects` from `lookup` (the open request of that intent), as part of the same
 /// commit that keeps it: a whole batch is checked before any of it changes.
 pub fn append_member_leave_answers(
@@ -5394,7 +5400,8 @@ impl Engine {
     }
 
     /// Says on crew `activity` why kept leave `intent`'s step waits (`souls:member-waiting`), once per reason, into
-    /// the activities' stream; `why` None, after a reason was said, says it waits no more (an empty reason).
+    /// the activities' stream; `why` None, after a reason was said, says it waits no more (an empty reason). Its
+    /// members are told it, as every one of them may read it ([`Engine::leave_told`]).
     pub(super) fn say_leave_wait(
         &mut self,
         tree: &mut Tree,
@@ -5403,22 +5410,34 @@ impl Engine {
         why: Option<&Refusal>,
         now: Micros,
     ) {
-        let again = match why {
-            Some(r) => self.leave_said.insert(intent, r.name) == Some(r.name),
-            None => self.leave_said.remove(&intent).is_none(),
+        // Whose leaves wait for it (#9545): its own, and those of its crew nothing was said of by themselves (one leave
+        // of a crew is tried at a time). One asked since is told too.
+        let told = self.said_by_others(intent);
+        let mut leaving: BTreeSet<Id> = self
+            .leavers(tree, activity)
+            .into_iter()
+            .filter(|(id, body)| *id == intent || !told.contains(body))
+            .map(|(_, body)| body)
+            .collect();
+        let told = match (why, self.leave_said.get(&intent)) {
+            (None, None) => return,
+            (Some(r), Some(s)) if s.name == r.name && leaving.is_subset(&s.bodies) => return,
+            (Some(r), _) => {
+                let said = wait_told::LeaveSaid {
+                    crew: activity,
+                    name: r.name,
+                    bodies: leaving.clone(),
+                };
+                self.leave_said.insert(intent, said);
+                self.leave_told(tree, activity, r)
+            }
+            (None, Some(s)) => {
+                leaving = s.bodies.difference(&told).copied().collect();
+                self.leave_said.remove(&intent);
+                wait_told::Told::over()
+            }
         };
-        if again {
-            return;
-        }
-        let none = Refusal {
-            name: "",
-            detail: String::new(),
-        };
-        self.activities.next = tree.next();
-        if let Err(r) =
-            self.activities
-                .member_wait(tree, activity, now, why.unwrap_or(&none), None, false)
-        {
+        if let Err(r) = self.say_wait(tree, activity, now, &told, &leaving, (false, None)) {
             eprintln!("worldd: why a leave waits was not said: {r}");
         }
         // #9201: a joined build stands still while one of its members' leaves waits: the build says that reason too,
@@ -5465,7 +5484,6 @@ impl Engine {
     pub fn kept_leave_ended(&mut self, live: &Tree, intent: Id, now: Micros) -> Vec<Effect> {
         self.departures.forget(intent);
         self.kept_leaves.remove(&intent);
-        self.leave_said.remove(&intent);
         for acts in self.held.values_mut() {
             acts.retain(|a| a.id != intent);
         }
@@ -5474,6 +5492,7 @@ impl Engine {
         self.leave_waits.remove(&intent);
         let mut tree = live.frozen();
         let mut out = Vec::new();
+        let mut body = None;
         for activity in self.activities.ids() {
             // Read by shape only: a row whose answer does not read is cleared too.
             let row = tree
@@ -5493,16 +5512,21 @@ impl Engine {
                 e.envelope.actor = Actor::Soul(a.soul);
                 e
             }));
+            body = Some(a.body);
         }
+        let start = self.activities.stream.len();
+        self.leave_wait_ended(&mut tree, intent, body, now);
+        out.extend(self.activities.stream.drain(start..));
         out
     }
 
-    /// Whether leave `intent` is kept waiting on some activity: its request stays open past the act's deadline.
+    /// Whether leave `intent` is kept waiting on some activity: its request stays open past the act's deadline. So does
+    /// one whose wait ended in the tick before, which runs again in this one (#9559).
     pub fn member_leave_pending(&self, tree: &Tree, intent: Id) -> bool {
         self.held.iter().any(|(activity, acts)| {
             acts.iter().any(|a| a.id == intent && a.verb == Verb::Leave)
                 && parked_leaves(tree, *activity).is_ok_and(|ls| ls.iter().any(|l| l.id == intent))
-        })
+        }) || self.kept_leaves.contains(&intent) && self.rerun.iter().any(|a| a.id == intent)
     }
 
     /// After a restart, each leave kept waiting is held again and asked again each tick ([`Engine::reruns`]) against

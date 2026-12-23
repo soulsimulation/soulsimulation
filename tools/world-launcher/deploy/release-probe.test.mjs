@@ -11,6 +11,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { folder } from './probe-edits.stand-in.mjs';
 
 const PROBE = process.env.RELEASE_PROBE || join(dirname(fileURLToPath(import.meta.url)), 'release-probe.mjs');
 const BUILD = 'we-aaaaaaaaaaaa';
@@ -47,13 +48,13 @@ function origin({ isUp, builds = {}, siteBefore = null }) {
   return new Promise((yes) => server.listen(0, '127.0.0.1', () => yes({ url: `http://127.0.0.1:${server.address().port}`, close: () => { for (const s of sockets) s.destroy(); server.close(); } })));
 }
 
-async function probe(availability, { pages = '/w/eden/', phonePages = '/w/eden/', builds, siteBefore } = {}) {
+async function probe(availability, { pages = '/w/eden/', phonePages = '/w/eden/', builds, siteBefore, cli = null } = {}) {
   const out = mkdtempSync(join(tmpdir(), 'release-probe-'));
   // READY follows both watchers' first navigations. Browser startup cannot use up the outage.
   const isUp = () => availability === 'up' || (availability === 'recover' && existsSync(join(out, 'released')));
   const o = await origin({ isUp, builds, siteBefore });
   const child = spawn(process.execPath, [PROBE, '--origin', o.url, '--pages', pages, '--phone-pages', phonePages, '--out', out,
-    '--expect-build', BUILD, '--settle-s', '1', '--after-s', '4', '--arrive-every', '2', '--retry-s', '1', '--max-min', '2'], { env: { ...process.env, SIM_CHROME_LEASE: '' } });
+    '--expect-build', BUILD, '--settle-s', '1', '--after-s', '4', '--arrive-every', '2', '--retry-s', '1', '--max-min', '2', ...(cli ? ['--cli', cli, '--cli-every', '0.2'] : [])], { env: { ...process.env, SIM_CHROME_LEASE: '' } });
   let log = ''; child.stdout.on('data', (d) => { log += d; }); child.stderr.on('data', (d) => { log += d; });
   // release right after READY, as ship.sh does once the activation returns
   const t = setInterval(() => { if (existsSync(join(out, 'ready')) && !existsSync(join(out, 'released'))) writeFileSync(join(out, 'released'), ''); }, 200);
@@ -124,4 +125,22 @@ test('a v2 page across a release that lands: the site\'s new build, no false rol
   assert.equal(r.code, 0, r.log);
   assert.deepEqual(r.bar.builds, { 'desktop /w/v2/': `we-000000000000 -> ${BUILD}`, 'phone /w/v2/': `we-000000000000 -> ${BUILD}` });
   assert.deepEqual(r.bar.rolledBack, []);
+});
+
+// #9551: 0.194 to 0.197 passed with 0 of 84 to 100 edits placed: "lost 0, duplicates 0" of nothing.
+test('a creator\'s edits across the release: placed, none lost or done twice, all taken away', { timeout: 120_000 }, async (t) => {
+  const f = folder(); t.after(f.done);
+  const r = await probe('up', { pages: '/w/v2/', phonePages: '/w/v2/', cli: f.dir });
+  assert.equal(r.code, 0, r.log);
+  assert.ok(r.bar.cliPlaced > 0, r.log);
+  assert.deepEqual([r.bar.editsNotMeasured, r.bar.lost, r.bar.duplicates, r.bar.cliLeftAfterCleanup], [[], 0, 0, 0]);
+});
+
+test('no edit placed is not measured (exit 1), named with its refusal, though every page is well', { timeout: 120_000 }, async (t) => {
+  const f = folder({ refuse: 'true' }); t.after(f.done);
+  const r = await probe('up', { pages: '/w/v2/', phonePages: '/w/v2/', cli: f.dir });
+  assert.equal(r.code, 1, r.log);
+  assert.deepEqual([r.bar.cliPlaced, r.bar.lost, r.bar.duplicates, r.bar.unclean, r.bar.pass], [0, 0, 0, 0, false]);
+  assert.match(r.bar.editsNotMeasured[0], /^no edit was placed; \d+ of \d+ calls answered edit\.refused-here$/);
+  assert.match(r.log, /EDITS NOT MEASURED: no edit was placed/);
 });

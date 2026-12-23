@@ -89,6 +89,7 @@ mod route;
 #[path = "steps.rs"]
 pub mod steps;
 mod turning;
+mod wait_told;
 
 type R<T> = Result<T, Refusal>;
 
@@ -1113,9 +1114,10 @@ pub struct Engine {
     /// its row is cleared with its answer ([`Engine::kept_leave_ended`]).
     kept_leaves: BTreeSet<Id>,
     /// Why each kept holder's leave last waited, as the world said it ([`Engine::holder_leave_step`]), by intent.
-    leave_said: BTreeMap<Id, &'static str>,
+    leave_said: BTreeMap<Id, wait_told::LeaveSaid>,
     /// Live notices for blocked explicit returns, separate from a parked leave.
-    return_said: BTreeMap<Id, crate::assembly::Stated>,
+    /// Whose leaves wait with it, too.
+    return_said: BTreeMap<Id, (wait_told::Told, BTreeSet<Id>)>,
     /// The crews keeping their load held as breaking off would set it down on bodies outside them (#7250, #7259), and
     /// the bodies the world last said were in the way ([`Engine::say_waiting`]); forgotten when it breaks off or its
     /// carry goes on.
@@ -4112,6 +4114,16 @@ impl Engine {
         self.answering.values().any(|i| *i == id)
     }
 
+    /// #9568: whether the world has begun on set-down `id`: its landing is being judged off the clock (it may still be
+    /// refused), or its load is on its way down. One that only waits for the crew's lift to end has not begun.
+    pub(crate) fn set_down_begun(&self, id: Id) -> bool {
+        self.coming_down(id)
+            || self
+                .held
+                .iter()
+                .any(|(crew, acts)| self.probe_out(*crew) && acts.iter().any(|a| a.id == id))
+    }
+
     /// #9477: set-down `id` is answered before its load rests, held up on its way down too long after its deadline. From
     /// here the world brings the load down, as it does one whose landing was refused ([`Engine::landing_written`]):
     /// what is written of it later is the world's, never the act's. A landing still out is prepared again so.
@@ -5215,7 +5227,7 @@ impl Engine {
                         && !self.kept_leaves.contains(&a.id)
                         && self.required_leave(&tree, activity, a)
                     {
-                        self.say_obstructed_leave(&mut tree, activity, now)?;
+                        self.say_obstructed_leave(&mut tree, activity, a.body, now)?;
                     }
                     self.say_waiting(
                         &mut tree,
@@ -13345,6 +13357,28 @@ impl Engine {
     /// rule is asked of that place.
     pub fn offered_at(&self, offer: Id) -> Option<Id> {
         self.activities.offered_at(offer)
+    }
+
+    /// #9568: for the log, the load that `r`'s check is of, and the act that waits for it: the one it was prepared
+    /// for, else the crew's set-down on its way down, else the first act held on the crew.
+    pub(crate) fn check_is_for(&self, r: &crate::assembly::Ready) -> (Option<Id>, Option<Id>) {
+        use crate::assembly::Step;
+        let crew = &r.activity;
+        let load = match r.step {
+            Step::Probe => self
+                .probes
+                .get(crew)
+                .and_then(|ps| ps.iter().find(|p| p.pending.is_some()))
+                .map(|p| p.board),
+            Step::GenericLift => self.carry_commits.get(crew).map(|(c, _)| c.board),
+            Step::GenericLanding => self.carry_landings.get(crew).map(|(c, _)| c.board),
+            _ => None,
+        };
+        let act = r
+            .answer_intent()
+            .or_else(|| self.answering.get(crew).copied())
+            .or_else(|| self.held.get(crew)?.first().map(|a| a.id));
+        (load, act)
     }
 
     /// #8920: the load a prepared lift or take moves into its crew's slot, for the hiding rule asked again just before

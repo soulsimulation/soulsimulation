@@ -4982,20 +4982,64 @@ fn a_generation_the_writer_goes_on_into_is_byte_for_byte_the_one_it_would_start(
     {
         UNNAMES_NEW.set(unnames);
         START_ANEW.set(true);
-        let (started, starts, count) = goes_on_run(&h, parts, None);
+        let (started, starts, count) = goes_on_run(&h, parts, None, false);
         START_ANEW.set(false);
-        let (went_on, none, _) = goes_on_run(&h, parts, None);
+        let (went_on, none, _) = goes_on_run(&h, parts, None, false);
         assert!(started == went_on, "{parts} parts a generation");
         // One record is of a thing out of sight, so it makes no part.
         assert_eq!(starts, (count - 1) / parts, "changes of generation");
         assert_eq!(started.len() as u64, 1 + starts);
         assert_eq!(none, 0, "no start from a baseline");
         for at in 0..count {
-            let (again, ..) = goes_on_run(&h, parts, Some(at));
+            let (again, ..) = goes_on_run(&h, parts, Some(at), false);
             assert!(
                 started == again,
                 "{parts} parts, a restart after record {at}"
             );
+        }
+    }
+}
+
+/// What the kept field and the one beside it are set to in [`goes_on_run`], the first time and the second.
+fn goes_on_kept(n: u8) -> Id {
+    Id::new(Scope([0xD0 + n; 16]), 1).unwrap()
+}
+fn goes_on_open(n: u8) -> Id {
+    Id::new(Scope([0xE0 + n; 16]), 1).unwrap()
+}
+
+/// A generation the writer goes on into, in a world with a kept field, is byte for byte the one it would start from
+/// its baseline, with a restart after any record too; no file of any generation holds what the kept field was set
+/// to, and each holds, from its setting on, what the field beside it was.
+#[test]
+fn a_generation_the_writer_goes_on_into_keeps_a_kept_field_out() {
+    let h = header();
+    for parts in 1..=3 {
+        START_ANEW.set(true);
+        let (started, _, count) = goes_on_run(&h, parts, None, true);
+        START_ANEW.set(false);
+        let (went_on, none, _) = goes_on_run(&h, parts, None, true);
+        assert!(started == went_on, "{parts} parts a generation");
+        assert_eq!(none, 0, "no start from a baseline");
+        assert!(started.len() > 2, "generations change");
+        for at in 0..count {
+            let (again, ..) = goes_on_run(&h, parts, Some(at), true);
+            assert!(
+                started == again,
+                "{parts} parts, a restart after record {at}"
+            );
+        }
+        let named = |id: Id| {
+            let pat = encode(&id.to_value()).unwrap();
+            (went_on.values().flatten())
+                .filter(|(_, bytes)| {
+                    i3948_names(bytes, id) || bytes.windows(pat.len()).any(|w| w == pat)
+                })
+                .count()
+        };
+        for n in [1, 2] {
+            assert_eq!(named(goes_on_kept(n)), 0, "the kept field, set {n}");
+            assert!(named(goes_on_open(n)) > 0, "the field beside it, set {n}");
         }
     }
 }
@@ -5007,9 +5051,13 @@ fn goes_on_run(
     h: &Header,
     parts: u64,
     restart: Option<u64>,
+    kept: bool,
 ) -> (BTreeMap<String, Vec<(String, Vec<u8>)>>, u64, u64) {
     use replica::effects::TimerRec;
-    let d = scratch(&format!("goes-on-{parts}-{restart:?}-{}", START_ANEW.get()));
+    let d = scratch(&format!(
+        "goes-on-{parts}-{restart:?}-{}-{kept}",
+        START_ANEW.get()
+    ));
     let store = directoryd::directory::store::Memory::default();
     let words = Arc::new(
         Store::open_dir(
@@ -5037,7 +5085,7 @@ fn goes_on_run(
             }]),
         )
     };
-    let log = [
+    let mut log = vec![
         vec![
             w3e_create(h, 0, body, h.zone, everyone),
             w3e_create(h, 1, shelf, h.zone, everyone),
@@ -5084,6 +5132,33 @@ fn goes_on_run(
         i3948_move(h, 22, thing, shelf, n(15)),
         vec![i3948_set(24, thing, 10)],
     ];
+    // With a kept field in the world: it is set, beside one in the open, in each of the last two records.
+    let mut closed = i3948_closed(h);
+    if kept {
+        let entry = replica::rules::json::parse(
+            r#"{"state": {"kept": {"n": 43, "audience": {"rule": "owner"}}}}"#,
+        )
+        .unwrap();
+        let kind = replica::world_model::plain(h.kinds[0].as_str()).to_owned();
+        closed = Closed::of(&[
+            (kind, entry),
+            (
+                replica::world_model::plain(h.kinds[5].as_str()).to_owned(),
+                replica::rules::json::parse(
+                    r#"{"closed": {"audience": {"rule": "creator"}, "fields": []}}"#,
+                )
+                .unwrap(),
+            ),
+        ]);
+        let both = |seq, to: u8| {
+            vec![
+                change(seq, late, set(late, 43, goes_on_kept(to).to_value())),
+                change(seq + 1, late, set(late, 44, goes_on_open(to).to_value())),
+            ]
+        };
+        log.push(both(25, 1));
+        log.push(both(27, 2));
+    }
     let open = || {
         let mut w = PublicWriter::open_spooled(
             PublicStart {
@@ -5099,7 +5174,7 @@ fn goes_on_run(
                 history: None,
             },
             &store,
-            i3948_closed(h),
+            closed.clone(),
             Some((d.join("spool"), "store".to_owned())),
         )
         .unwrap();

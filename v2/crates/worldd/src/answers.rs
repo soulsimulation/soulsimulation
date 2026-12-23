@@ -135,8 +135,11 @@
 // worldd's real clock (`Real`): the one place the process reads time.
 #![allow(clippy::disallowed_methods)]
 
+mod check_times;
 mod owed_map;
 mod support_facts;
+
+use check_times::say_checked;
 
 use crate::acts::{self, Acts};
 use crate::bodies::{self, Ask, Asked, Bodies, Cut, HeldFrom, Placed};
@@ -1965,6 +1968,8 @@ struct Open {
     /// #8271: a creator's edit marked check only (`edit::wire::CHECK`): checked and judged as an edit is, answered
     /// as its commit would answer it, and nothing written: no part, no history, no input record and no log row.
     check: bool,
+    /// #9568: a set-down's deadline, until its asker is told that the world has begun on it (once, [`progress`]).
+    untold: Option<Micros>,
 }
 
 /// How long an accepted leave of the world waits at most, in world time, for the load the Soul holds alone to come down
@@ -2510,7 +2515,8 @@ enum CheckJob {
     /// were held: the walkers' maps prepared from them.
     Held(Box<(Id, Vec<Effect>, u64)>),
     /// A crew's take or seating (0.135 A2), with the replica's version when it was written.
-    Part(Box<(crate::assembly::Ready, u64)>),
+    /// With when it was sent (#9568).
+    Part(Box<(crate::assembly::Ready, u64, check_times::Times)>),
     /// #9369: the walkers' map of a load already let go where it lies.
     Owed(Box<owed_map::Ask>),
     Wear(Box<WearRequest>),
@@ -2774,6 +2780,7 @@ type SetDownChecked = (crate::setdown::Checked, Option<buildsafe::PreparedMaps>)
 type PartChecked = (
     crate::assembly::Ready,
     Result<Option<PartMaps>, crate::setdown::PartRefusal>,
+    Option<check_times::Times>,
 );
 /// A fallback landing can be written without a new walker map (#7128).
 /// The ordinary map stamp cannot order it against a ground put in the same
@@ -2962,6 +2969,29 @@ fn asks_a_part(o: &Open) -> bool {
     matches!(&o.intent, Value::Map(m)
         if matches!(m.get(&2), Some(Value::Text(verb)) if verb.as_str().starts_with("part:")))
 }
+
+/// The activity `o` asks to leave; none for any other act.
+fn asks_to_leave(o: &Open) -> Option<Id> {
+    let Value::Map(m) = &o.intent else {
+        return None;
+    };
+    match (m.get(&2), m.get(&3)) {
+        (Some(Value::Text(verb)), Some(target)) if verb.as_str() == "activity:leave" => {
+            replica::effects::read_id(target).ok()
+        }
+        _ => None,
+    }
+}
+
+/// What the Soul of a leave that wrote nothing is told (#9559), with the name `not-a-member`, when it is not in the
+/// activity ([`Engine::still_in`]; one that is keeps the bare `act.not-written`): the same for one that has left, one whose activity is over and one that was never in it, naming nothing.
+const NOT_IN_IT: &str = "you are not in it: you have left it already, it is over, or you never joined. There is nothing \
+    to let go";
+
+/// How long a kept leave is said to have left each time it is told that it waits (#9559), µs. It has no deadline but its
+/// own expiry. Once this passes with the world away, the gateway refuses it `act.timed-out` itself, though the leave is
+/// kept over the restart and goes through later: so it is much longer than the 10 s until the leave is told again.
+const LEAVE_SAID_FOR: Micros = 60_000_000;
 
 /// Whether a crew's part refused `name` at its commit is prepared again from the world as it is then (`Engine::retry`),
 /// not refused for it: its walkers' maps went stale, or (#7584) a body took a class its guards were not made for, so
@@ -3210,7 +3240,7 @@ pub const EXPECTED: u64 = 6;
 /// deadline and, for a walk, how long it is expected to take ([`EXPECTED`]). It is not the
 /// act's answer: that follows, by the deadline, and a repeat is never given this one. Sent, with no block, with the
 /// answers of the tick in which a form's run, a gateway walk's route or a gateway sit's, lie's or rise's move gets its
-/// deadline (W11, #4087).
+/// deadline (W11, #4087), or in which the world begins on a crew's set-down (#9568): it may still be refused.
 pub fn progress(
     version: &Value,
     actor: Actor,
@@ -4982,6 +5012,8 @@ impl Clock {
             self.new_opened.push(id);
         }
         self.reopening = None;
+        let untold =
+            matches!(&taken, Taken::Engine(a) if a.verb == engine::Verb::SetDown).then_some(due);
         self.open.insert(
             id,
             Open {
@@ -4995,6 +5027,7 @@ impl Clock {
                 waiters: vec![reply],
                 stamps,
                 check,
+                untold,
             },
         );
         // #5373: a loaded carrier's walk that names its crew is kept until it starts, to lead the crew.
@@ -5361,7 +5394,7 @@ impl Clock {
             match geometry {
                 Ok(effects) => r.effects.extend(effects),
                 Err(reason) => {
-                    self.seated.push((r, Err(reason.into())));
+                    self.seated.push((r, Err(reason.into()), None));
                     continue;
                 }
             }
@@ -5396,7 +5429,11 @@ impl Clock {
     /// A crew's part to the edit checker's thread, to have the walkers' maps prepared from it; refused by name, with
     /// nothing written, when there is no checker.
     fn part_job(&mut self, r: crate::assembly::Ready) {
-        let job = CheckJob::Part(Box::new((r, self.replica.version())));
+        let job = CheckJob::Part(Box::new((
+            r,
+            self.replica.version(),
+            check_times::Times::asked(),
+        )));
         let unsent = match &self.edits {
             Some(tx) => match tx.send(job) {
                 Ok(()) => {
@@ -5412,7 +5449,7 @@ impl Clock {
                 name: "edit.map-unchecked",
                 detail: "no checker for the walkers' maps".into(),
             };
-            self.seated.push((j.0, Err(refused.into())));
+            self.seated.push((j.0, Err(refused.into()), None));
         }
     }
 
@@ -5432,15 +5469,15 @@ impl Clock {
         &mut self,
         members: Vec<crate::assembly::Ready>,
         done: Result<Arc<Part>, crate::setdown::PartRefusal>,
-        town: Option<Arc<Part>>,
+        town: Option<(Arc<Part>, Option<sim::walk::town::Rebuilt>)>,
         now: Micros,
     ) {
         match done {
             Ok(part) => {
                 self.unsealed = true;
-                let town = town.unwrap_or_else(|| Arc::clone(&part));
+                let (town, mine) = town.unwrap_or_else(|| (Arc::clone(&part), None));
                 if let Some(w) = &self.walkers {
-                    w.committed(town, self.replica.version(), None);
+                    w.committed(town, self.replica.version(), mine);
                 }
                 self.receipts.index(&part.effects);
                 self.effects.extend(part.effects.iter().cloned());
@@ -5502,7 +5539,12 @@ impl Clock {
     /// rebuilt with it; then its intent is answered and the engine told, or refused by name, nothing written.
     fn crews_parts(&mut self, now: Micros) {
         let mut kept = Vec::new();
-        for (mut r, mut checked) in std::mem::take(&mut self.seated) {
+        for (mut r, mut checked, times) in std::mem::take(&mut self.seated) {
+            // #9568: read before anything below ends what it names.
+            let of = self
+                .engine
+                .as_ref()
+                .map_or((None, None), |e| e.check_is_for(&r));
             // A cancelled fit's callback belongs to that request alone. Even retry and
             // part_written would act on a replacement fit by the same crew.
             if r.step == crate::assembly::Step::ExplicitPut
@@ -5564,6 +5606,17 @@ impl Clock {
                         None
                     }
                 };
+                say_checked(
+                    &r,
+                    of,
+                    times.as_ref(),
+                    match &answer {
+                        Some(Ok(())) => "clear",
+                        Some(Err(_)) => "body-in-the-way",
+                        None => "unjudged",
+                    },
+                    now,
+                );
                 if let Some(e) = self.engine.as_mut() {
                     e.probe_answered(&r, answer, proof, now);
                 }
@@ -5590,6 +5643,7 @@ impl Clock {
                 if let Ok(Some(pm)) = &mut checked {
                     kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
                 }
+                say_checked(&r, of, times.as_ref(), "changed-or-occupied", now);
                 continue;
             }
             // #7128: a lift written after the tick it was prepared for starts now.
@@ -5709,8 +5763,17 @@ impl Clock {
             } else {
                 Vec::new()
             };
+            // #9568: the ground prepared for the part, for the checker's own town to install as it does an edit's: cut
+            // again there it would lack the crew's node, and that town would be built whole. Not while a load is owed
+            // its map: that town may hold the load already, and the walkers' ground, which this one follows, does not.
+            let mut mine = None;
+            let none_owed = !self.owed.any();
             let done = checked.and_then(|pm| {
-                let maps = pm.and_then(|pm| pm.maps);
+                let mut maps = pm.and_then(|pm| pm.maps);
+                mine = maps
+                    .as_mut()
+                    .and_then(|m| m.checker.take())
+                    .filter(|_| none_owed);
                 let owner = (r.step == crate::assembly::Step::GenericLanding).then_some(r.activity);
                 outside_lowering(self.engine.as_ref(), &self.replica, &r.effects, owner)?;
                 let (replica, structure) = (&mut self.replica, &self.structure);
@@ -5762,8 +5825,15 @@ impl Clock {
                     self.turns.0.insert(t.crew, t);
                 }
             }
+            say_checked(
+                &r,
+                of,
+                times.as_ref(),
+                done.as_ref().map_or_else(|e| e.name, |_| "written"),
+                now,
+            );
             if r.step == crate::assembly::Step::Together {
-                self.together_written(members, done, town, now);
+                self.together_written(members, done, town.map(|t| (t, mine)), now);
                 continue;
             }
             // A part whose walkers' maps went stale before its commit is prepared again from the world as it is then
@@ -5856,7 +5926,7 @@ impl Clock {
                         generic.then(|| Arc::clone(&part))
                     });
                     if let (Some(w), Some(town)) = (&self.walkers, town) {
-                        w.committed(town, self.replica.version(), None);
+                        w.committed(town, self.replica.version(), mine);
                     }
                     self.receipts.index(&part.effects);
                     self.effects.extend(part.effects.iter().cloned());
@@ -6613,6 +6683,7 @@ impl Clock {
                 waiters: vec![reply],
                 stamps,
                 check: false,
+                untold: None,
             },
         );
         if let Some(tx) = &self.edits
@@ -9454,6 +9525,17 @@ impl Clock {
                 self.run_started(a.id, due, Some(end), now);
             }
             let waits = self.engine.as_ref().is_some_and(|e| e.waits(a.id));
+            // #9568: a set-down's asker hears that the world has begun on it: its landing is being judged, or its load
+            // is on its way down. Its deadline stays, nothing is logged, and its own answer follows, done or refused.
+            if r.is_ok()
+                && self.engine.as_ref().is_some_and(|e| e.set_down_begun(a.id))
+                && let Some(o) = self.open.get_mut(&a.id)
+                && let Some(due) = o.untold.take()
+            {
+                let left = due.saturating_sub(now);
+                self.progress
+                    .push((a.id, o.waiters.clone(), actor, sequence, left, None));
+            }
             match r {
                 // A take or a seating is answered at its commit through the walkers' maps (0.135 A2); a lift that
                 // names where its front goes when its way comes back (0.135 R2).
@@ -9469,8 +9551,8 @@ impl Clock {
                 Err(t) => self.end(a.id, |c| c.told(actor, sequence, a.body, &t)),
             }
         }
-        // A parked departure can outlast the action deadline. Report the
-        // wait without moving that deadline or renewing the original intent.
+        // A kept leave outlasts the action deadline (#9559: any crew's, not only a joined build's). Report the wait
+        // without moving that deadline or renewing the original intent: its one end is its receipt or a refusal.
         if let Some(e) = self.engine.as_mut() {
             let interval = self.deadline.min(10_000_000);
             for id in e.departure_notices(now, interval) {
@@ -9486,7 +9568,7 @@ impl Clock {
                         o.waiters.clone(),
                         o.actor,
                         o.sequence,
-                        interval.min(o.expiry.saturating_sub(now)),
+                        LEAVE_SAID_FOR.min(o.expiry.saturating_sub(now)),
                         None,
                     ));
                 }
@@ -9610,7 +9692,20 @@ impl Clock {
             };
             let (actor, sequence) = (o.actor, o.sequence);
             let entries = self.receipts.entries(id).to_vec();
-            if entries.is_empty() {
+            let not_in_it = || {
+                let (Some(left), Some(e)) = (asks_to_leave(o), self.engine.as_ref()) else {
+                    return false;
+                };
+                let tree = self.replica.tree();
+                !e.still_in(tree, left, (o.body, self.soul_of(actor, o.body)))
+            };
+            if entries.is_empty() && not_in_it() {
+                let why = Refusal {
+                    name: "not-a-member",
+                    detail: NOT_IN_IT.to_owned(),
+                };
+                self.end(id, |c| c.refused(actor, sequence, &why));
+            } else if entries.is_empty() {
                 self.end(id, |c| c.refusal(actor, sequence, "act.not-written"));
             } else {
                 self.end(id, |_| Answer::Receipt {
@@ -13042,6 +13137,7 @@ pub fn start<S: Storage + 'static>(
                 waiters: Vec::new(),
                 stamps: Stamps::default(),
                 check: false,
+                untold: None,
             },
         );
     }
@@ -14495,7 +14591,13 @@ fn edit_checker(
                             break;
                         }
                         let copy = publisher.wait_for(edited, Duration::from_secs(1));
-                        town.on(&copy, buildsafe::open_ground(&copy), true);
+                        let own = town.on(&copy, buildsafe::open_ground(&copy), true);
+                        #[cfg(debug_assertions)]
+                        if let Some(own) = own {
+                            owed_map::compare_own(&copy, edited, own);
+                        }
+                        #[cfg(not(debug_assertions))]
+                        let _ = own;
                         continue;
                     }
                 };
@@ -14746,7 +14848,8 @@ fn edit_checker(
                     }
                     // A crew's take or seating (0.135 A2): the walkers' maps from its part, as a set-down's.
                     CheckJob::Part(job) => {
-                        let (r, planned) = *job;
+                        let (r, planned, mut times) = *job;
+                        times.begun();
                         let (snapshot, late) = match walkers.fresh(need, fresh_wait) {
                             Ok(s) => (s, false),
                             Err(s) => (s, true),
@@ -14887,7 +14990,11 @@ fn edit_checker(
                         if let Some(hook) = &part_checked {
                             hook(&r, part_maps_prepared(&checked));
                         }
-                        if events.send(Event::Part(Box::new((r, checked)))).is_err() {
+                        times.ended();
+                        if events
+                            .send(Event::Part(Box::new((r, checked, Some(times)))))
+                            .is_err()
+                        {
                             break;
                         }
                         continue;

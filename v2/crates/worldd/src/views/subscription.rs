@@ -53,9 +53,9 @@
 //!    open and hidden speakers alike, naming a Soul never tells whether it hides (#8962). A private turn takes no addressee. An offer goes to the
 //!    bodies asked, its answer to the asker, and its lapse to the bodies it names too
 //!    (`replica::activity::addressed`); an activity's join, start, leave, end and carry set-down
-//!    (and why its load may not come down yet, #8109: `replica::activity::TO_MEMBERS`, 0.135) to its members wherever
-//!    they stand: those it held as the entry was written and those the entry joins, and its end to those who left it
-//!    before too.
+//!    (and why its load may not come down yet, #8109, or it or a member's leave waits, #9545:
+//!    `replica::activity::TO_MEMBERS`, 0.135) to its members wherever they stand: those it held as the entry was
+//!    written and those the entry joins, and its end to those who left it before too.
 //!
 //! 6. **Audience** (T7 rule 5, T8): a subscriber is sent the public entries and those of the audience ids it is in
 //!    ([`Hub::subscribe_as`]; the gateway resolves them for its grant), never another audience's. An activity's

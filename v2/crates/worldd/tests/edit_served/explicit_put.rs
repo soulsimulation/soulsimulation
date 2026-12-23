@@ -1,6 +1,24 @@
 use super::*;
 fn prepare_put(tag: &str, stranger: bool) -> (Yard, Id, Id, Id, u64) {
+    prepare_put_beside(tag, stranger, false)
+}
+
+/// [`prepare_put`]; `kept`: Soul 7's body is one no other Soul may see (#9545).
+fn prepare_put_beside(tag: &str, stranger: bool, kept: bool) -> (Yard, Id, Id, Id, u64) {
     let (mut y, site, stock, slot) = supported(tag, false);
+    if kept {
+        y.walk(&[(6, (-4_000, -3_000))], "a body of its own");
+        let stopped = kept_holds::stop(&mut y, &[]);
+        let body = body_of(&y.w, y.w.souls[6]);
+        plant(&y.w, &[body], replica::who_may::F_ACCESS, Value::Uint(2));
+        kept_holds::start(&mut y, &stopped);
+        pass(&y.w, Duration::from_secs(1));
+        let (copy, _) = served_copy(&y.w);
+        for carrier in [0, 5] {
+            let private = replica::who_may::private_to(copy.tree(), body, y.w.souls[carrier]);
+            assert!(private.is_some(), "SETUP: kept from Soul {}", carrier + 1);
+        }
+    }
     assert_eq!(
         where_is(&y.w, stock),
         (Some(y.w.ground), None, y.at(-4000, 0))
@@ -121,7 +139,10 @@ fn cancel_fit(y: &Yard) {
 }
 fn cancel_pending(y: &Yard, index: usize) {
     let hand = &y.hands[index];
-    let mut cancel = Hand::new(&y.w.dir.with_file_name("s"), &y.w, hand.soul);
+    // A world started again listens at "r".
+    let [first, again] = ["s", "r"].map(|s| y.w.dir.with_file_name(s));
+    let socket = if again.exists() { again } else { first };
+    let mut cancel = Hand::new(&socket, &y.w, hand.soul);
     let i = Intent {
         actor: Actor::Soul(hand.soul),
         verb: Name::new("souls:cancel").unwrap(),
@@ -409,6 +430,11 @@ fn a_blocked_return_waits_with_both_carriers_then_recovers_held() {
     blocked_return("fit-block-back", Departure::Stay, false);
 }
 
+/// #9545: the one in the way is a body the carriers may not see: they are told that somebody is.
+#[test]
+fn i9545_a_return_blocked_by_one_the_carriers_may_not_see_says_somebody() {
+    blocked_return("fit-block-kept", Departure::Kept, false);
+}
 #[test]
 fn a_straight_blocked_return_keeps_its_public_deadline_current() {
     blocked_return("fit-block-straight", Departure::Stay, true);
@@ -561,6 +587,8 @@ fn i9397_restart_while_the_way_back_is_held_keeps_one_original_answer() {
 
 enum Departure {
     Stay,
+    /// #9545: as `Stay`, the one in the way kept from the carriers.
+    Kept,
     Probe,
     Leave,
     Gone,
@@ -574,7 +602,8 @@ enum Departure {
 fn blocked_return(tag: &str, departure: Departure, straight: bool) {
     use sim::activity::carry::grips;
     use worldd::engine::steps::pending_member_leave_answers;
-    let (mut y, crew, site, stock, slot) = prepare_put(tag, false);
+    let kept = matches!(departure, Departure::Kept);
+    let (mut y, crew, site, stock, slot) = prepare_put_beside(tag, false, kept);
     if straight {
         y.walk(
             &[(0, (-1_950, 850))],
@@ -680,7 +709,7 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
             }
         }
         assert!(moved[0] > 1);
-        if matches!(departure, Departure::Stay) {
+        if matches!(departure, Departure::Stay | Departure::Kept) {
             assert!(moved[1] > 1);
         }
         println!("straight return steps {moved:?}, farthest centre {peak} µm");
@@ -701,17 +730,48 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
             }
         }
         let blocker = body_of(&y.w, y.hands[6].soul);
-        assert_eq!(notes[0].1[&2], Value::Bytes(b"site.occupied".to_vec()));
+        // The check's own reason speaks of who is there: one kept from them leaves the general one.
+        let why = if kept {
+            "part.way-back-held"
+        } else {
+            "site.occupied"
+        };
+        let why = Value::Bytes(why.as_bytes().to_vec());
+        assert_eq!(notes[0].1[&2], why);
         assert_eq!(notes[0].1[&4], Value::Uint(1));
-        assert_eq!(notes[0].1[&5], blocker.to_value());
-        assert!((began..=began + 5_000_000).contains(&notes[0].0));
+        // #9545: named only to a crew each of whom may see it.
+        println!("K9545 {tag}: {:?}", notes[0].1);
+        let somebody = Value::Text(Name::new("souls:somebody").unwrap());
+        let who = if kept { somebody } else { blocker.to_value() };
+        assert_eq!(notes[0].1[&5], who);
+        let id = replica::world_model::show(blocker);
+        for (_, f) in &notes {
+            let Value::Bytes(words) = &f[&3] else {
+                panic!("its words: {f:?}")
+            };
+            let named = String::from_utf8_lossy(words).contains(&id);
+            assert!(!(kept && named), "its id is in no words: {f:?}");
+            assert!(!kept || f.values().all(|v| *v != blocker.to_value()));
+        }
+        // Whose leave waits for it: one asked once the wait was said has it said again, by name.
+        let leaves = matches!(departure, Departure::Leave | Departure::Withdraw);
+        let again = leaves && !notes[0].1.contains_key(&9);
+        assert_eq!(again, matches!(departure, Departure::Leave));
+        let mut of = notes.iter().filter_map(|(_, f)| Some((&f[&2], f.get(&9)?)));
+        if leaves {
+            let leaver = Value::Array(vec![body.to_value()]);
+            assert_eq!(of.next(), Some((&why, &leaver)));
+            assert_eq!(of.next(), Some((&Value::Bytes(Vec::new()), &leaver)));
+        }
+        assert_eq!(of.next(), None);
+        assert!(kept || (began..=began + 5_000_000).contains(&notes[0].0));
         assert_eq!(notes.last().unwrap().1[&2], Value::Bytes(Vec::new()));
         assert_eq!(
             notes
                 .iter()
-                .filter(|(_, f)| f.get(&2) == Some(&Value::Bytes(b"site.occupied".to_vec())))
+                .filter(|(_, f)| f.get(&2) == Some(&why))
                 .count(),
-            1
+            1 + usize::from(again)
         );
         (notes[0].0, notes.last().unwrap().0)
     };
@@ -866,10 +926,14 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
         );
         assert!(pending(&y).is_empty());
     }
+    let mut stays = Duration::from_secs(if kept { 8 } else { 35 });
     if matches!(departure, Departure::Leave) {
+        // The wait is said within five seconds: this one asks after that.
+        pass(&y.w, Duration::from_secs(6));
+        stays -= Duration::from_secs(6);
         y.hands[5].send("activity:leave", crew, BTreeMap::new());
     }
-    pass(&y.w, Duration::from_secs(35));
+    pass(&y.w, stays);
     assert_eq!(positions(&y), paused);
     assert_eq!(tree_members(&y.w, crew), Some(2));
     let said = held(&y);
@@ -893,7 +957,10 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
         said.until, first.until
     );
     assert!(said.until.is_some_and(|t| t > now) && said.until > first.until);
-    assert_eq!(said.until.map(|t| t - now), first.until.map(|t| t - began));
+    // The one kept from them needed a restart: that world runs on the machine's clock, not the one read here.
+    if !kept {
+        assert_eq!(said.until.map(|t| t - now), first.until.map(|t| t - began));
+    }
     assert_eq!(said.since, first.since);
     assert_eq!(said.holds, first.holds);
     if matches!(departure, Departure::Restart) {
@@ -958,7 +1025,11 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
     check_path(&y);
     if matches!(
         departure,
-        Departure::Stay | Departure::Probe | Departure::Withdraw | Departure::Held
+        Departure::Stay
+            | Departure::Kept
+            | Departure::Probe
+            | Departure::Withdraw
+            | Departure::Held
     ) {
         assert_eq!(held(&y).phase, grips::CARRY);
         assert_eq!(where_is(&y.w, stock).0, Some(crew));

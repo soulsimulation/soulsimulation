@@ -1493,6 +1493,7 @@ impl TownCopy {
         }
         let committed = std::mem::take(&mut self.pending);
         let mut whole = !matches!(&self.built, Some((_, g, _)) if *g == ground);
+        let mut why = "it has none on this open ground".to_string();
         if let Some((at, _, Some(town))) = &mut self.built {
             for Committed { part: p, map, late } in committed {
                 if after(&p) <= *at && !late {
@@ -1518,8 +1519,11 @@ impl TownCopy {
                         &town.basis(),
                         &p,
                     )
+                    .map_err(|e| why = format!("a part could not be cut on it: {e}"))
                     .ok()?;
-                    town.install(r, &p).ok()
+                    town.install(r, &p)
+                        .map_err(|e| why = format!("a part could not be installed: {}", e.name))
+                        .ok()
                 });
                 if installed.is_none() {
                     whole = true;
@@ -1533,13 +1537,15 @@ impl TownCopy {
                 kinds: self.kinds.clone(),
                 ..Rules::default()
             };
-            let town = ground.and_then(|g| {
+            let build = |g| {
                 let doors = Doors::new(copy.header().clone(), rules, copy.version());
                 let mut t = Town::new(copy.tree().frozen(), g, doors).ok()?;
                 // The seed's classes, prepared as the boot prepared them: one whole cut each, here, once (#6285).
                 t.prepare_classes(self.classes.iter().copied()).ok()?;
                 Some(t)
-            });
+            };
+            let town =
+                ground.and_then(|g| crate::measures::EDIT_CHECKS.town_built(&why, || build(g)));
             self.built = Some((copy.version(), ground, town));
         }
         crate::measures::EDIT_CHECKS.cuts(sim::edit::safety::cuts());

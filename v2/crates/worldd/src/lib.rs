@@ -9,6 +9,7 @@ pub mod answers;
 pub mod assembly;
 pub mod away;
 pub mod bodies;
+pub mod boot;
 pub mod buildsafe;
 pub mod carrier;
 pub mod checkers;
