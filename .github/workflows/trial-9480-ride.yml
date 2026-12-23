@@ -1,0 +1,45 @@
+name: trial-9480-ride
+on: { push: { branches: [trial/9480-ride] } }
+permissions: { contents: read }
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Checks
+        working-directory: v2
+        run: |
+          set +e
+          bad=0; B=5d272c6aa29f4a98b31795e875425c1f1f7d2dce; L="crates/sim/src/slots/mod.rs crates/worldd/src/acts.rs crates/worldd/src/needs.rs"
+          cargo fmt --all --check > /tmp/fmt.log 2>&1; f=$?; echo "EXIT fmt=$f"; head -120 /tmp/fmt.log
+          t() { n=$1; shift; "$@" > /tmp/$n.log 2>&1; r=$?; grep -E 'panicked|left:|right:|FAILED|failed|^error|test result|#9480|#9075' -A6 /tmp/$n.log | cut -c1-900 | head -170; echo "EXIT $n=$r"; }
+          cargo clippy --locked -p sim -p worldd --all-targets -- -D warnings 2>&1 | grep -E -A14 '^(error|warning)' | head -120; l=${PIPESTATUS[0]}; echo "EXIT clippy=$l"
+          git fetch -q --depth 1 origin $B
+          for p in $L; do cp $p /tmp/$(echo $p | tr / _); git show $B:v2/$p > $p; done
+          t before cargo test --locked -p worldd --test acts -- --nocapture --test-threads=1 arm_reach::i9
+          for p in $L; do cp /tmp/$(echo $p | tr / _) $p; touch $p; done
+          t after cargo test --locked -p worldd --test acts -- --nocapture --test-threads=1 arm_reach::i9; bad=$((bad + (r != 0)))
+          t trips cargo test --locked -p sim --test balloon_trip --test punt_boarding --test courses; bad=$((bad + (r != 0)))
+          t slots cargo test --locked -p sim --lib slots; bad=$((bad + (r != 0)))
+          t setdown cargo test --locked -p sim --lib setdown; bad=$((bad + (r != 0)))
+          t lib cargo test --locked -p worldd --lib; bad=$((bad + (r != 0)))
+          t acts cargo test --locked -p worldd --test acts; bad=$((bad + (r != 0)))
+          t land cargo test --locked -p worldd --test balloon_land --test stage_restart; bad=$((bad + (r != 0)))
+          echo "EXITS bad=$bad clippy=$l fmt=$f"; [ "$bad$l$f" = 000 ]
