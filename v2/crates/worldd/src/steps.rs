@@ -1737,14 +1737,16 @@ impl Engine {
                         )
                     };
                     let mut next = work(&free);
-                    // Whole crews take turns. Nobody waits for one: with no such work for those whose turn it is, the
-                    // others go.
+                    // Whole crews take turns. Nobody waits for one: with no such work for those whose turn it is, or no
+                    // ground that leads one of them to its place, the others go.
                     if let Ok((_, places)) = &next {
                         let (crew, mut turn) = (places.len(), free.clone());
                         by_turn(&mut turn, crew, &self.turns);
                         if turn.iter().zip(&free).any(|(a, b)| a.body != b.body)
                             && let Ok(work) = work(&turn)
                             && work.1.len() == crew
+                            && (turn.iter().zip(&work.1))
+                                .all(|(m, (node, at, _))| leads_to(b, m.body, *node, *at))
                         {
                             (next, free) = (Ok(work), turn);
                         }
@@ -2884,6 +2886,8 @@ impl Engine {
                 if parent.is_none() {
                     let members = self.activities.members(build).unwrap_or_default();
                     let joins = members.iter().map(|m| m.intent).collect();
+                    // #6499: its turn is over, so that others are tried for the next part.
+                    self.turns.entry(key.1).or_default().ended = Some(now);
                     let off = self.stations_off.entry(key.0).or_default();
                     off.retain(|s| (s.node, s.at) != (node, at));
                     off.push(StationOff {
