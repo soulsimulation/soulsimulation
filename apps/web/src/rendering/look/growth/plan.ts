@@ -159,7 +159,7 @@ function layLines(mine: readonly { s: Shape; rule: GrowthRule | null }[], d: Dic
   mine.forEach(({ s, rule }, i) => {
     if (!rule || !s.from || !s.to || (rule.as !== 'stem')) return;
     const c = d.fork(`branch${i}`), start = new THREE.Vector3(...s.from), end = new THREE.Vector3(...s.to), best = new THREE.Vector3(), p = new THREE.Vector3(); let least = Infinity, joint = 0, wood: Rgb | undefined;
-    for (const t of trunks) for (let n = 0; n <= 60; n++) { const e = t.curve.getPoint(n / 60, p).distanceTo(start); if (e < least && p.y < end.y - 0.1) { least = e; best.copy(p); joint = thickAt(t.r, t.taper, n / 60); wood = t.colour; } }
+    for (const t of trunks) for (let n = 0; n <= 60; n++) { const e = t.curve.getPointAt(n / 60, p).distanceTo(start); if (e < least && p.y < end.y - 0.1) { least = e; best.copy(p); joint = thickAt(t.r, t.taper, n / 60); wood = t.colour; } }
     if (least < start.distanceTo(end) * 1.5) start.copy(best); else joint = 0; const bud = budAt(s.to); if (bud) end.set(...into(bud));
     // it leaves the stem outward and turns up
     const knee = start.clone().lerp(end, 0.5); knee.y -= start.distanceTo(end) * c.between(0.06, 0.16);
@@ -174,7 +174,7 @@ export function balls(shapes: readonly Shape[], part: string, like: THREE.Buffer
   const all = shapes.filter((s) => s.kind === 'sphere' && !s.radial && lookMatches([part], { name: partOf(s) } as THREE.Material, null)); if (!all.length) return null;
   const own = like.getAttribute('color') as THREE.BufferAttribute | undefined, place: number[] = [], normal: number[] = [], color: number[] = [], index: number[] = [], v = new THREE.Vector3();
   for (const s of all) {
-    const g = new THREE.SphereGeometry(1, 20, 12), p = g.attributes.position, first = place.length / 3, [x, y, z] = s.scale ?? [1, 1, 1], r = s.r ?? 0.5;
+    const g = new THREE.SphereGeometry(1, 32, 18), p = g.attributes.position, first = place.length / 3, [x, y, z] = s.scale ?? [1, 1, 1], r = s.r ?? 0.5;
     for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); place.push(s.at[0] + v.x * r * x, s.at[1] + v.y * r * y, s.at[2] + v.z * r * z); v.set(v.x / x, v.y / y, v.z / z).normalize(); normal.push(v.x, v.y, v.z); if (own) for (let k = 0; k < own.itemSize; k++) color.push(own.getComponent(0, k)); }
     for (const i of g.index!.array) index.push(first + i);
   }

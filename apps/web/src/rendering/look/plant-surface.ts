@@ -108,23 +108,23 @@ diffuseColor.a = opacity;
 		plantRound = cells * 0.75; mottle = plantNoise( vec2( at.x * 11.0 + own * 5.0, at.y * 12.0 ) );
 		plantRound = cells * 2.0; mottle = 0.62 * mottle + 0.38 * plantNoise( vec2( at.x * 30.0, at.y * 32.0 ) );
 		if ( cells > 0.0 ) {
-			plantRound = cells * 0.25; scar = plantMark( vec2( at.x * 2.3 + own * 31.0, at.y * 4.0 ), vec2( 0.045, 0.22 ), 0.5 ) * show;
-			plantRound = cells * 0.75; pore = smoothstep( 0.0, 0.6, plantMark( vec2( at.x * 13.0 + 7.0 * plantNoise( vec2( at.x * 0.7, 4.0 ) ), at.y * 12.0 ), vec2( 0.1, 0.17 ), 0.22 ) ) * fine;
+			plantRound = cells * 0.25; scar = plantMark( vec2( at.x * 2.3 + own * 31.0, at.y * 4.0 ), vec2( 0.022, 0.11 ), 0.4 ) * plantShow( 0.03, pixel );
+			plantRound = cells * 0.75; pore = smoothstep( 0.0, 0.6, plantMark( vec2( at.x * 13.0 + 7.0 * plantNoise( vec2( at.x * 0.7, 4.0 ) ), at.y * 12.0 ), vec2( 0.05, 0.14 ), 0.16 ) ) * fine;
 			plantRound = cells * 0.5; float patchy = plantNoise( vec2( at.x * 6.0 + own * 53.0, at.y * 8.0 ) );
 			plantRound = cells * 2.0; patchy = 0.6 * patchy + 0.4 * plantNoise( vec2( at.x * 26.0, at.y * 32.0 ) );
 			lichen = smoothstep( 0.62, 0.72, patchy + 0.16 * exp( - max( high, 0.0 ) * 0.7 ) - 0.06 );
 		}
 		plantRound = cells;
 		float lip = smoothstep( 0.0, 0.3, scar ) - smoothstep( 0.3, 0.75, scar );
-		plantHigh = 0.0016 * ( fibre - 0.5 ) * fine + 0.004 * ( mottle - 0.5 ) * show + 0.005 * lip - 0.002 * smoothstep( 0.3, 0.8, scar ) + 0.0012 * pore + 0.0014 * lichen * show;
+		plantHigh = 0.0016 * ( fibre - 0.5 ) * fine + 0.004 * ( mottle - 0.5 ) * show + 0.0022 * lip - 0.0012 * smoothstep( 0.3, 0.8, scar ) + 0.0008 * pore + 0.0014 * lichen * show;
 		diffuseColor.rgb *= mix( 0.9, 1.08, mix( 0.5, mottle, show ) ) * mix( 0.96, 1.04, mix( 0.5, fibre, fine ) ) * mix( 0.9, 1.08, blot );
-		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 0.66, 0.56, 0.45 ), 0.75 * smoothstep( 0.35, 0.8, scar ) + 0.4 * pore );
-		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 1.16 + 0.015, 0.7 * lip );
+		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 0.66, 0.56, 0.45 ), 0.5 * smoothstep( 0.3, 0.9, scar ) + 0.28 * pore );
+		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 1.12, 0.35 * lip );
 		diffuseColor.rgb = mix( diffuseColor.rgb, mix( diffuseColor.rgb, vec3( 0.46, 0.5, 0.36 ), 0.6 ) * mix( 0.85, 1.1, mottle ), 0.4 * lichen );
 		plantRough = 0.84 + 0.1 * ( mottle - 0.5 ) + 0.08 * lichen;
 	}
 	// what light comes out as: the leaf's own colour, deeper, for it has gone all the way through
-	plantGlow = uPlant.x * pow( max( diffuseColor.rgb, vec3( 0.0 ) ), vec3( 0.8 ) ) * vec3( 0.8, 0.95, 0.66 ) * ( 1.0 - 0.45 * plantVein );
+	plantGlow = uPlant.x * pow( max( diffuseColor.rgb, vec3( 0.0 ) ), vec3( 0.8 ) ) * vec3( 0.84, 0.95, 0.78 ) * ( 1.0 - 0.45 * plantVein );
 	float lying = smoothstep( 0.2, 0.9, dot( normalize( vNormal ), normalize( vPlantUp ) ) ) * ( gl_FrontFacing ? 1.0 : 0.0 );
 	float dust = uPlant.w * smoothstep( uPlantDustHigh, 0.0, high ) * mix( 0.35, 0.9, lying ) * smoothstep( 0.25, 0.7, plantNoise( at * 16.0 ) * 0.6 + 0.4 * blot + 0.35 * smoothstep( uPlantDustHigh * 0.4, 0.0, high ) );
 	diffuseColor.rgb = mix( diffuseColor.rgb, uPlantDust, 0.75 * dust ); plantRough = mix( plantRough, 0.95, dust ); plantThin *= 1.0 - 0.7 * dust;

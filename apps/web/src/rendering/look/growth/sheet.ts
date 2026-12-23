@@ -90,6 +90,8 @@ export class Growth {
       if (Math.abs(a[o] - a[half]) + Math.abs(a[o + 1] - a[half + 1]) + Math.abs(a[o + 2] - a[half + 2]) > 1e-5) continue;
       for (let k = 3; k < 6; k++) { let sum = 0; for (let j = 0; j < around; j++) sum += a[o + j * PER + k]; for (let j = 0; j <= around; j++) a[o + j * PER + k] = sum; }
     }
+    // a flat blade of four sides: its edges take most of the upper face's way, or the whole blade would shade as if it were round
+    if (closed && around === 4 && skin !== SKIN.stem) for (let i = 0; i <= rows; i++) for (const j of [0, 2, 4]) { const o = (i * wide + j) * PER + 3, t = (i * wide + 1) * PER + 3, size = (x: number) => Math.hypot(a[x], a[x + 1], a[x + 2]) || 1, f = size(o), h = size(t); for (let k = 0; k < 3; k++) a[o + k] = a[o + k] / f + (0.8 * a[t + k]) / h; }
     for (let n = 0; n < count; n++) { const o = n * PER, q = (first + n) * 4, l = 127 / (Math.hypot(a[o + 3], a[o + 4], a[o + 5]) || 1); for (let k = 0; k < 3; k++) to.normal[q + k] = Math.round(a[o + 3 + k] * l); }
   }
   /** Adds the face, and its normal (as long as the face is large) to its corners. */
