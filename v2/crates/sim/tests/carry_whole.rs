@@ -661,7 +661,7 @@ fn same_answers(im: &mut Import, step: usize) {
 
 #[test]
 fn a_load_is_answered_alike_from_the_ground_kept_and_afresh() {
-    same_answers(&mut town(0), 13);
+    same_answers(&mut town(0), 5);
 }
 
 #[test]
