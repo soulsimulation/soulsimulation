@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { WorldFacts } from '../camera/world-facts.ts';
 import type { NodeRec, PartRec } from '../v2-engine/source/source.ts';
 import { falloff, specsOf } from './sound-plan.ts';
-import { strikesDue, strikesOf, type Struck } from './struck.ts';
+import { Strikes, strikesOf, type Struck } from './struck.ts';
 
 const KINDS = new URL('../../../../content/kinds/', import.meta.url), Q = 2 ** 30;
 const chime = readFileSync(new URL('music/wind_chime.json', KINDS));
@@ -20,8 +20,8 @@ const garden = (entry: Uint8Array = chime) => {
 const ring = (at: number, to: number) => ({ at, node: 'c1', field: 28, to });
 /** What the sound layer hears of `f`, looking every 100 ms of world time from `from` to `to` (µs). */
 const heard = (f: WorldFacts, from: number, to: number) => {
-  const out: Struck[] = []; let last: number | null = null;
-  for (let t = from; t <= to; t += 100_000) { out.push(...strikesDue(f.struck(), last, t)); last = t; }
+  const ear = new Strikes(), out: Struck[] = [];
+  for (let t = from; t <= to; t += 100_000) out.push(...ear.due(f.struck(), t));
   return out;
 };
 
@@ -42,18 +42,48 @@ test('a ring from before the page listened, over a jump, or of another field or 
   assert.deepEqual(f.struck(), [], 'the first look');
   f.part(part(1, [ring(1_500_000, 2), { at: 1_600_000, node: 'c1', field: 29, to: 1 }, { at: 1_600_000, node: 'ground', field: 28, to: 1 }, { at: 1_700_000, node: 'c1', name: 'souls:effect' }]));
   assert.deepEqual(f.struck().map((s) => s.at), [1_500_000]);
-  assert.deepEqual(strikesDue(f.struck(), null, 2_000_000), [], 'the first look of the sound layer');
-  assert.deepEqual(strikesDue(f.struck(), 1_000_000, 9_000_000), [], 'a tab that slept');
-  assert.deepEqual(strikesDue(f.struck(), 2_000_000, 1_600_000), [], 'a step back');
+  assert.deepEqual(new Strikes().due(f.struck(), 2_000_000), [], 'the first look of the sound layer');
+  const slept = new Strikes(); slept.due([], 1_000_000);
+  assert.deepEqual(slept.due(f.struck(), 9_000_000), [], 'a tab that slept');
+});
+
+test('a ring whose part comes after its moment was shown is heard, once', () => {
+  const f = garden(), ear = new Strikes();
+  assert.deepEqual(ear.due(f.struck(), 2_400_000), []);
+  f.part(part(1, [ring(1_500_000, 1), ring(2_600_000, 2)]));
+  assert.deepEqual(ear.due(f.struck(), 2_500_000).map((s) => s.at), [1_500_000], 'a second late');
+  assert.deepEqual(ear.due(f.struck(), 2_500_000), []);
+  assert.deepEqual(ear.due(f.struck(), 2_700_000).map((s) => s.at), [2_600_000]);
+  assert.deepEqual(ear.due(f.struck(), 1_000_000), [], 'nor again after a step back');
+  assert.deepEqual(ear.due(f.struck(), 2_700_000), []);
 });
 
 test('an effect that sets a value strikes on that value alone', () => {
   const entry = { state: { on: { n: 30 } }, looks: { table: [{ do: 'sound', sound: 'bell', mode: 'once', event: 'rang', level: 500, reach_mm: 9000 }] },
     forms: { ring: { effects: [{ change: 'set', field: 'on', to: true, event: 'rang' }] }, still: { effects: [{ change: 'set', field: 'on', to: false, event: 'stilled' }] } } };
-  assert.deepEqual(strikesOf(entry).map((s) => [s.field, s.to]), [[30, 1]]);
+  assert.deepEqual(strikesOf(entry).map((s) => [s.field, s.to, s.sounds.length]), [[30, 1, 1], [30, 0, 0]]);
   const f = garden(Buffer.from(JSON.stringify(entry)));
   f.part(part(1, [{ at: 1_200_000, node: 'c1', field: 30, to: 1 }, { at: 1_800_000, node: 'c1', field: 30, to: 0 }]));
   assert.deepEqual(f.struck().map((s) => s.at), [1_200_000]);
+});
+
+test('what the record cannot tell apart sounds nothing: two events of one change, a word, an argument, a transfer, a draw', () => {
+  const row = (event: string, sound: string) => ({ do: 'sound', sound, mode: 'once', event, level: 500, reach_mm: 9000 });
+  const of = (...effects: object[]) => strikesOf({ state: { n: { n: 30 }, m: { n: 31 } }, looks: { table: [row('a', 'bell'), row('a2', 'bell'), row('b', 'chime')] },
+    forms: Object.fromEntries(effects.map((e, i) => [`f${i}`, { effects: [e] }])) }).map((s) => [s.to, s.sounds.map((h) => h.sound).join()]);
+  const by = (event?: string) => ({ change: 'set', field: 'n', by: 1, event }), a = by('a');
+  assert.deepEqual(of(a), [[null, 'bell']]);
+  assert.deepEqual(of(a, by('a2')), [[null, 'bell']], 'they sound alike');
+  assert.deepEqual(of(a, by('b')), []);
+  assert.deepEqual(of(a, by('silent')), []);
+  assert.deepEqual(of({ change: 'set', field: 'n', to: 'waltz', event: 'a' }), [], 'a word');
+  assert.deepEqual(of({ change: 'set', field: 'n', to: { arg: 'which' }, event: 'a' }), [], 'an argument');
+  assert.deepEqual(of(a, { change: 'set', field: 'n', to: { arg: 'which' }, event: 'a' }), []);
+  assert.deepEqual(of(a, { change: 'transfer', field: 'n', from: 'this', into: 'this', into_field: 'm', amount: 1, event: 'a' }), []);
+  assert.deepEqual(of(a, { change: 'draw', outcomes: [{ name: 'x', weight: 1, event: 'a', set: [{ field: 'n', to: 3 }] }] }), []);
+  assert.deepEqual(of({ change: 'timer', form: 'f0', after_us: 1, event: 'a' }), []);
+  // put back to 0: a set to that value, and not one more
+  assert.deepEqual(of(a, { change: 'set', field: 'n', to: 0, event: 'reset' }), [[0, ''], [null, 'bell']]);
 });
 
 test('every shipped kind with a sound tied to an event has a set the page can hear it by', () => {

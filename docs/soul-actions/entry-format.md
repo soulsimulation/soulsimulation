@@ -1478,7 +1478,10 @@ cases are `packages/form-rules/cases/looks/`. Collision shapes never follow look
 A `sound` row says what is heard (SA-D7). `sound` is one of the page's own synthesised set (`sound-plan.ts`: water, bell, hum,
 chime, kettle and the rest) or `tune`; there are no audio files. `mode` is `loop` (default) or `once`. `reach_mm`, how far it
 carries, is required on every sound row. It is driven by a `field` (`at` or `range` + `to` give the loudness in permille, 0 is
-silent, so the sound stops when the field says so) or by a named `event` (with `level`, permille; played once from the record).
+silent, so the sound stops when the field says so) or by a named `event` (with `level`, permille; played once when it comes). The page hears an
+event by the change its effect makes, so only a `set` effect's event sounds, `by` or to a number, true or false: not one to
+a word or an argument, nor a timer's, a transfer's or a draw's, nor one of two that make the same change and sound
+unlike (#10095).
 A `tune` row names a tune by id (`tune`) or a mood tag (`mood`, which picks one from `content/tunes/tunes.json` by hashing the
 thing's id). The mood `dance` is the page's dance track instead (#8133): a kick on every beat of the world's, a clap on
 the second and fourth, the bass and a melody, heard while the row's field is true, as the dance floor and the dance hall

@@ -282,7 +282,7 @@ export class WorldFacts {
     // #10095: a set that names an event with a sound (a chime rung), heard once where its thing is
     if (t !== null) for (const h of happened) {
       const n = h.field !== undefined ? this.nodes.get(h.node) : undefined;
-      const hit = n && this.strikes(entryOf(n)).find((s) => s.field === h.field && (s.to === null || s.to === h.to)), place = hit ? this.pose(h.node)?.p : null;
+      const hit = n && this.strikes(entryOf(n)).find((s) => s.field === h.field && (s.to === null || s.to === h.to)), place = hit?.sounds.length ? this.pose(h.node)?.p : null;
       if (hit && place) this.strucks.push({ at: h.at, place, sounds: hit.sounds });
     }
     if (this.strucks.length > STRUCK_MOST) this.strucks = this.strucks.slice(-STRUCK_MOST);

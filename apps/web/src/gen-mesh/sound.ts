@@ -33,7 +33,7 @@ import tunesDoc from '../../../../content/tunes/tunes.json' with { type: 'json' 
 import { ambienceAt, condition, danceAudible, danceHits, endsGain, entryPlayers, tableOf, tunesNow, distanceTo, emittersOf, exposureAt, falloff, isDanceTrack, Movement, notesToSound, QueuedNotes, treeIndex, treesOf, type DanceHit, type Emitter, type Published, type Sounder, type Resident, type SoundKind, type Source, type TreeIndex } from './sound-plan.ts';
 import { nightOf } from './motion.ts';
 import { linkEnds } from './link-ends.ts';
-import { strikesDue } from './struck.ts';
+import { Strikes } from './struck.ts';
 import { sharedCoverProbe, type CoverProbe } from '../world-env.ts';
 import { arrivalOver } from '../arrival-marks.ts';
 import { audible, audioFocus } from '../audio-focus.ts';
@@ -158,10 +158,10 @@ function playTunes(host: Host, x: number, y: number, z: number) {
   for (const [k, t] of tuneDone) if (t < now - 2e6) tuneDone.delete(k);
 }
 // #10095: a sound tied to an event (a wind chime rung) is heard once, when the world time shown reaches it, at its thing.
-let struckTo: number | null = null;
+const strikes = new Strikes();
 function playStruck(host: Host, x: number, y: number, z: number) {
-  const now = typeof host.worldSeconds === 'number' ? host.worldSeconds * 1e6 : null, due = now === null ? [] : strikesDue(linkEnds()?.struck?.() ?? [], struckTo, now);
-  struckTo = now;
+  if (typeof host.worldSeconds !== 'number') return;
+  const due = strikes.due(linkEnds()?.struck?.() ?? [], host.worldSeconds * 1e6);
   if (!ctx || !master || settings.muted || !audible()) return;
   for (const s of due) for (const h of s.sounds) {
     const g = falloff(Math.hypot(s.place[0] - x, s.place[1] - y, s.place[2] - z), h.reach_mm / 1000, h.volume_permille / 1000);
