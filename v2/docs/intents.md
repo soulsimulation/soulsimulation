@@ -410,7 +410,7 @@ that thing's own entry; the numbered JSON surface writes it `{"node":"<id>","slo
 that its form selects from the free slots `in` its `parent` or `here` is chosen by the world in the selector's
 order; of two as far from the anchor, the one nearer the body, and of two as near it too, the one with the lower id,
 then the lower slot number (#9767: until then they were refused `arg-ambiguous`). The end of an act given one of
-several seats equally near names it (`souls:act-ended` field 8): `eden:bench <id>, seat right, one of several equally
+several seats equally near names it (`souls:act-ended` field 8): `eden:bench <id>, place right, one of several equally
 near`.
 Arbitrary JSON objects are refused. Duplicate argument names and incompatible physical move targets are refused rather than
 selecting the last value. Signed whole-number parameters keep their exact canonical T0 values, including nested

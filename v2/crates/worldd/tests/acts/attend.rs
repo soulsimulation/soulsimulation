@@ -1113,7 +1113,7 @@ fn i9767_a_soul_as_near_two_free_seats_is_given_one_and_told_which() {
         out
     };
     let said = format!(
-        "eden:bench {}, seat right, one of several equally near",
+        "eden:bench {}, place right, one of several equally near",
         replica::world_model::show(west_bench())
     );
     assert_eq!(words(w1()), vec![Some(Value::Bytes(said.into_bytes()))]);

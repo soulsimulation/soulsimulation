@@ -7938,7 +7938,7 @@ impl Acts {
                             None => self.told.remove(&intent.id),
                         };
                         match evenly {
-                            Some(seat) => self.evenly.insert(intent.id, seat),
+                            Some(place) => self.evenly.insert(intent.id, place),
                             None => self.evenly.remove(&intent.id),
                         };
                         match bodies.as_deref().and_then(|b| walk_driver(b, body)) {
@@ -8623,13 +8623,13 @@ impl Acts {
     }
 
     /// #9767: the seat `intent`'s act was given of several equally near, in words for the entry that ends it: the thing,
-    /// its kind and the seat's name (`eden:bench ab:12, seat right, one of several equally near`). Asked once, as the
+    /// its kind and the seat's name (`eden:bench ab:12, place right, one of several equally near`). Asked once, as the
     /// act ends.
     pub(crate) fn given_seat(&mut self, tree: &Tree, intent: Id) -> Option<String> {
         let (on, slot) = self.evenly.remove(&intent)?;
         let node = tree.node(tree.handle(on)?)?;
         Some(format!(
-            "{} {}, seat {}, one of several equally near",
+            "{} {}, place {}, one of several equally near",
             replica::world_model::plain(node.kind().as_str()),
             replica::world_model::show(on),
             slot_name(tree, &self.kinds, on, slot).unwrap_or_else(|| slot.to_string()),
