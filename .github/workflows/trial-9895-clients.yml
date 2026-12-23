@@ -25,6 +25,7 @@ jobs:
             files=src/daemon/pray.test.mjs; [ -f src/daemon/ops-prayers.test.mjs ] && files="$files src/daemon/ops-prayers.test.mjs src/cli/commands.test.mjs"
             cp "$GITHUB_WORKSPACE/v2/target/debug/directoryd" "$old"; sha256sum "$old"
             node tools/test.mjs $files > "$d.txt" 2>&1 || { red=1; echo "RED: $ref"; }
-            grep -E '^(✔|✖|ℹ (tests|pass|fail|skipped))|AssertionError|Error:|actual|expected|^\s+[+-] ' "$d.txt" | cut -c1-260 | head -80
+            grep -E '^ *(not ok|ok) |^# (tests|pass|fail|skipped) |^(✔|✖|ℹ)|AssertionError' "$d.txt" | cut -c1-260 | head -80 || tail -40 "$d.txt"
+            ! grep -qE '^ *not ok|^✖' "$d.txt" || grep -A25 -E '^ *not ok|^✖' "$d.txt" | cut -c1-260 | head -90
           done
           exit $red
