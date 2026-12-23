@@ -232,7 +232,11 @@ impl Round {
         for kind in kinds_of(&things) {
             let entry = entry_of(kind);
             let slots = match kind {
-                "eden:harvest_basket" | "eden:ash_hearth" | "eden:planter" | "eden:school_desk" | "eden:camp_soup_pot" => 1,
+                "eden:harvest_basket"
+                | "eden:ash_hearth"
+                | "eden:planter"
+                | "eden:school_desk"
+                | "eden:camp_soup_pot" => 1,
                 _ => 0,
             };
             rules.kinds.insert(
