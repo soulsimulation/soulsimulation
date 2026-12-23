@@ -324,8 +324,9 @@ dispatch. Start only when `gh run list --workflow release.yml --status in_progre
    Open the build when it prints `open now`, about a minute later, and only once all four agents have answered and their
    Souls stand at their stations: the crew lifts the first part a few seconds after the third has joined. A fourth who
    joins 30 s late costs nothing; without a fourth the three put up one frame and one of them cannot leave it. Nobody is
-   told to leave before the last part is in. The film ends ten seconds after the last has left, or by itself after a
-   minute without a part placed; then the take is over: nothing is taken out by force, and step 10 follows.
+   told to leave before the last part is in, and then only after about eight seconds, so that the film shows them step back
+   and look at it. The film ends ten seconds after the last has left, or by itself after a minute in which no part is
+   placed and nobody comes or leaves; then the take is over: nothing is taken out by force, and step 10 follows.
 10. Afterwards **O** ends the clients (`SOULS_HOME=$G node soul.mjs god quit`; `SOULS_HOME=$S node soul.mjs quit --soul <Name>`
     for each of the five), then **C** retires the world's Souls, for good, and archives the world (all its data is kept):
     `gh workflow run first-day.yml --ref main -f what=stage-archive -f world=<WORLD>`

@@ -13,7 +13,7 @@
 // stream.mjs), from which it reads the one build of the plan: opened, who is in it, the first part off the ground, each
 // part placed, who has left. One JSON line each, with its second of the film. Open the build at `open now`. It ends ten
 // seconds after the last member has left, or by itself, and says why: nothing began for --still seconds, everybody left,
-// or no part was placed for a minute once the first was lifted. A move of the camera starts with the first part off the
+// or, once the first part was lifted, a minute in which none was placed and nobody came or left. A move of the camera starts with the first part off the
 // ground, not with the film. The checkout must be the release the world runs (its replica package reads the stream).
 // The address is never printed: a staged world is unlisted (docs/release.md, "A world for a live sitting"). Never a
 // public world.
