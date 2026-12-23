@@ -4072,6 +4072,8 @@ fn archive_parts(
                 return a.flush();
             }
         }
+        // A bundle was written, so its day's index names it at once. One made again at a start is not written, and the
+        // index the store has names it already (#10008).
         if a.shelf.writes.bundles != indexed {
             a.shelf.flush()?;
             indexed = a.shelf.writes.bundles;

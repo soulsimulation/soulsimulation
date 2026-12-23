@@ -7,7 +7,7 @@ use archive::{
     Archiver, Segment, fetch, rebuild_bundles, restore, state_hash, stored_bundles, words,
     words_in_bundle, words_in_object,
 };
-use directoryd::directory::store::{Memory, Store};
+use directoryd::directory::store::{Memory, Store, When};
 use replica::effects::{Header, schema_hash};
 use replica::encode::{Name, Value, decode, encode, to_hex};
 use replica::history::Bundle;
@@ -521,7 +521,6 @@ fn w3c_initial_fork_base_matches_newest_checkpoint_and_complete_source() {
 
 #[test]
 fn w3c_actual_fork_base_physical_inputs_restart_store_only_and_rolling_seek() {
-    use directoryd::directory::store::When;
     use replica::encode::{Value, encode};
     use replica::history::{DAY, public_snapshot};
     use replica::views::Redactions;
@@ -2506,4 +2505,181 @@ fn a_forks_bundles_tell_nothing_of_a_kept_field() {
         without("kept-as-made") > 0 && without("kept-when-set") > 0,
         "as a build from before makes them"
     );
+}
+
+/// A store that keeps what was asked of it: each call's name and key.
+struct Asked {
+    store: Memory,
+    calls: RefCell<Vec<(&'static str, String)>>,
+}
+
+impl Asked {
+    fn note(&self, call: &'static str, key: &str) {
+        self.calls.borrow_mut().push((call, key.to_owned()));
+    }
+
+    /// The calls for a bundle, no day's index, since the last time this was asked.
+    fn for_bundles(&self) -> Vec<(&'static str, String)> {
+        let calls = self.calls.take().into_iter();
+        calls
+            .filter(|(call, k)| *call != "list" && k.contains("/bundles/") && !k.ends_with("/index"))
+            .collect()
+    }
+
+    /// Every public object, by its key.
+    fn public(&self) -> std::collections::BTreeMap<String, Vec<u8>> {
+        let keys = self.store.keys().into_iter();
+        keys.filter(|k| !k.contains("/archive/"))
+            .map(|k| {
+                let bytes = self.store.get(&k).unwrap().unwrap().bytes;
+                (k, bytes)
+            })
+            .collect()
+    }
+}
+
+impl Store for Asked {
+    fn get(&self, key: &str) -> archive::R<Option<directoryd::directory::store::Object>> {
+        self.note("get", key);
+        self.store.get(key)
+    }
+    fn put(&self, key: &str, bytes: &[u8], when: When) -> archive::R<String> {
+        self.note("put", key);
+        match self.store.put(key, bytes, when) {
+            // As a served world's store does: an index a start makes again is written over the one there.
+            Err(e)
+                if e.name == "precondition-failed"
+                    && when == When::Absent
+                    && (key.ends_with("/index") || key.contains("/history/")) =>
+            {
+                let there = self.store.get(key)?.expect("it is there");
+                self.store.put(key, bytes, When::Is(&there.etag))
+            }
+            done => done,
+        }
+    }
+    fn list(&self, prefix: &str) -> archive::R<Vec<String>> {
+        self.note("list", prefix);
+        self.store.list(prefix)
+    }
+    fn delete(&self, key: &str) -> archive::R<()> {
+        self.note("delete", key);
+        self.store.delete(key)
+    }
+}
+
+/// #10008: `run` archives the same world over again, as a start does. The store has every closed minute, so the second
+/// run neither sends one nor reads one back. What the store lacks is sent, whatever its day's index says; a minute it
+/// has that no index names is named again; and minutes under their start alone, as 0.197 wrote them for a world that is
+/// no fork, are put under their hash. Each time the public history ends as the first run left it.
+fn i10008_a_run_over_again_sends_only_what_is_not_there(run: impl Fn(&Asked)) {
+    use replica::history::DayIndex;
+    let store = Asked {
+        store: Memory::default(),
+        calls: RefCell::default(),
+    };
+    run(&store);
+    let whole = store.public();
+    let is_bundle = |k: &&String| k.contains("/bundles/") && !k.ends_with("/index");
+    let bundles: Vec<String> = whole.keys().filter(is_bundle).cloned().collect();
+    assert!(bundles.len() >= 4, "several minutes: {bundles:?}");
+    store.for_bundles();
+    let nothing: [(&str, String); 0] = [];
+
+    run(&store);
+    assert_eq!(store.for_bundles(), nothing, "no closed minute again");
+    assert!(store.public() == whole, "and the same history");
+
+    let lost = [&bundles[0], &bundles[2]];
+    for key in lost {
+        store.store.delete(key).unwrap();
+    }
+    run(&store);
+    let sent = lost.map(|k| ("put", k.clone()));
+    assert_eq!(store.for_bundles(), sent, "what the store lacks");
+    assert!(store.public() == whole, "and the same history");
+
+    let day = format!("{}index", &bundles[0][..bundles[0].rfind('/').unwrap() + 1]);
+    let write = |key: &str, bytes: &[u8]| {
+        let etag = store.store.get(key).unwrap().map(|o| o.etag);
+        let when = etag.as_deref().map_or(When::Absent, When::Is);
+        store.store.put(key, bytes, when).unwrap();
+    };
+    let mut index = DayIndex::read(&whole[&day]).unwrap();
+    index.bundles.truncate(1);
+    write(&day, &index.to_bytes().unwrap());
+    run(&store);
+    assert_eq!(store.for_bundles(), nothing, "they are there");
+    assert!(store.public() == whole, "and the index names them again");
+
+    let mut index = DayIndex::read(&whole[&day]).unwrap();
+    for (start, key, _) in &mut index.bundles {
+        let old = format!("{}{start:020}", &key[..key.rfind('/').unwrap() + 1]);
+        write(&old, &whole[key.as_str()]);
+        store.store.delete(key).unwrap();
+        *key = old;
+    }
+    write(&day, &index.to_bytes().unwrap());
+    run(&store);
+    assert!(store.public() == whole, "each under its hash, no other left");
+}
+
+#[test]
+fn i10008_a_world_started_again_sends_only_the_minutes_that_are_not_there() {
+    let queue = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
+    let q = queue.clone();
+    let mut w = script::world(
+        3,
+        10,
+        Some(Box::new(move |b: &[u8]| q.borrow_mut().push(b.to_vec()))),
+    );
+    for t in (0..360u64).chain(86_400..86_430) {
+        script::tick(&mut w, t * 20, 5, 7 * 20);
+    }
+    let parts = queue.borrow_mut().drain(..).collect::<Vec<_>>();
+    let root = w.tree.node(w.tree.root()).expect("root").id();
+    let kind = w.tree.node(w.tree.root()).expect("root").kind().clone();
+    // From its log's first part, and from a cut: the parts before it come from the archive's closed objects.
+    for cut in [0, parts.len() - 20] {
+        i10008_a_run_over_again_sends_only_what_is_not_there(|store| {
+            let mut a = Archiver::open(store, PREFIX, &w.header, root, kind.clone()).unwrap();
+            a.packer.set_target(20_000);
+            let from = if a.durable_cursor() == 0 { 0 } else { cut };
+            a.resume_public(from as u64).unwrap();
+            for (n, p) in parts.iter().enumerate().skip(from) {
+                a.push(n as u64, p.clone()).unwrap();
+            }
+            a.flush().unwrap();
+        });
+    }
+}
+
+#[test]
+fn i10008_a_fork_started_again_sends_only_the_minutes_that_are_not_there() {
+    use replica::effects::{Body, Change, ChangeRec};
+    use replica::world_model::Audience;
+    let (_scratch, mut fork, base) = w3c_fork("again");
+    let zone = fork.header.zone;
+    let mut raws = vec![fork.head.clone()];
+    for minute in 1..=6u64 {
+        let change = Change::Set {
+            node: zone,
+            field: 77,
+            to: Value::Uint(minute),
+            by: None,
+        };
+        let body = Body::Changes(vec![ChangeRec {
+            change,
+            rest: Default::default(),
+        }]);
+        let at = minute as i64 * 60_000_000;
+        raws.push(w3c_fork_effect(&mut fork, at, zone, Audience::Everyone, body));
+    }
+    i10008_a_run_over_again_sends_only_what_is_not_there(|store| {
+        let mut a = Archiver::open_based(store, PREFIX, &base).unwrap();
+        for (n, raw) in raws.iter().enumerate().skip(a.source_cursor() as usize) {
+            a.push(n as u64, raw.clone()).unwrap();
+        }
+        a.flush().unwrap();
+    });
 }

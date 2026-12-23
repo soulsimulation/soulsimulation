@@ -1335,9 +1335,10 @@ pub struct Shelf<S: Store> {
     etags: BTreeMap<String, String>,
     pub writes: Writes,
     based: bool,
-    /// #8939: the bundle objects a start found, each with its window's start, that this run has not written again.
-    /// Once the run has passed a window it did not write, its object is gone from its day's index and the store
-    /// ([`Shelf::drop_stale`]).
+    /// #8939: the bundle objects a start found, each with its window's start, that this run has not made again.
+    /// Once the run has passed a window it did not make, its object is gone from its day's index and the store
+    /// ([`Shelf::drop_stale`]). One it makes again is there as made, since a bundle's key names its hash, so it is
+    /// not sent again (#10008).
     stale: BTreeMap<String, i64>,
 }
 
@@ -1490,26 +1491,19 @@ impl<S: Store> Shelf<S> {
         Ok(())
     }
 
+    /// A window's bundle, the window closed or still open: written under its content hash, so a later publish of the
+    /// same window (or its close) never writes over it; the day index keeps one row per start, the newest. One that
+    /// the start found in the store is not written again (#10008).
     pub fn put(&mut self, b: &Bundle) -> R<()> {
-        self.put_keyed(b, b.observation.is_some())
-    }
-    /// An open window's bundle: written under its content hash, so a later publish of the same window (or its close)
-    /// never writes over it; the day index keeps one row per start, the newest.
-    pub fn put_open(&mut self, b: &Bundle) -> R<()> {
-        self.put_keyed(b, true)
-    }
-    fn put_keyed(&mut self, b: &Bundle, hashed: bool) -> R<()> {
         let day = day_of(b.start);
         if self.day.as_ref().is_some_and(|(ix, _)| ix.day != day) {
             self.write_index()?;
             self.day = None;
         }
-        let key = self.bundle_key(b, hashed);
-        self.stale.remove(&key);
-        if hashed {
+        let key = self.bundle_key(b);
+        if self.stale.remove(&key).is_none() {
             immutable_store(&self.store, &key, &bundle_stored(b))?;
-        } else {
-            put(&self.store, &key, &bundle_stored(b), None)?;
+            self.writes.bundles += 1;
         }
         self.index_row(Shelved {
             start: b.start,
@@ -1518,26 +1512,26 @@ impl<S: Store> Shelf<S> {
         })
     }
 
-    fn bundle_key(&self, b: &Bundle, hashed: bool) -> String {
-        let day = day_of(b.start);
-        if hashed {
-            format!(
-                "{}bundles/{day:08}/{:020}-{}",
-                self.prefix,
-                b.start,
-                replica::encode::to_hex(&b.hash())
-            )
-        } else {
-            format!("{}bundles/{day:08}/{:020}", self.prefix, b.start)
-        }
+    fn bundle_key(&self, b: &Bundle) -> String {
+        format!(
+            "{}bundles/{:08}/{:020}-{}",
+            self.prefix,
+            day_of(b.start),
+            b.start,
+            replica::encode::to_hex(&b.hash())
+        )
     }
 
     /// A bundle written under its content hash, which no index names yet (#7722): a re-derivation writes each one as
     /// it is made and keeps only its row, so what it holds does not grow with the history. Its day index is written
-    /// with [`Shelf::index_row`] once every bundle is made.
-    fn put_unindexed(&self, b: &Bundle) -> R<Shelved> {
-        let key = self.bundle_key(b, true);
-        immutable_store(&self.store, &key, &bundle_stored(b))?;
+    /// with [`Shelf::index_row`] once every bundle is made, and it stays in `stale` until then. One that the start
+    /// found in the store is not written again (#10008).
+    fn put_unindexed(&mut self, b: &Bundle) -> R<Shelved> {
+        let key = self.bundle_key(b);
+        if !self.stale.contains_key(&key) {
+            immutable_store(&self.store, &key, &bundle_stored(b))?;
+            self.writes.bundles += 1;
+        }
         Ok(Shelved {
             start: b.start,
             key,
@@ -1553,7 +1547,6 @@ impl<S: Store> Shelf<S> {
             self.write_index()?;
             self.day = None;
         }
-        self.writes.bundles += 1;
         if self.day.is_none() {
             let existing = if self.based {
                 self.store.get(&self.index_key(day))?
@@ -1786,7 +1779,7 @@ impl<S: Store> Archiver<S> {
         // 1,150 minutes of history passed its 2 GB limit before the open finished, at every restart.
         let mut rows = Vec::new();
         let mut unhashed = Vec::new();
-        let mut keep = |shelf: &Shelf<S>, made: Vec<Bundle>| -> R<()> {
+        let mut keep = |shelf: &mut Shelf<S>, made: Vec<Bundle>| -> R<()> {
             for b in made {
                 if b.observation.is_some() {
                     rows.push(shelf.put_unindexed(&b)?);
@@ -1809,13 +1802,13 @@ impl<S: Store> Archiver<S> {
                 reached = reached.max(part.effects.iter().map(|e| e.envelope.at).max());
                 let unseen = indexer.unseen(&part.effects, bundler.world());
                 keep(
-                    &self.shelf,
+                    &mut self.shelf,
                     bundler.feed_based(&self.header, first + offset as u64, raw)?,
                 )?;
                 views.extend(indexer.feed(&part.effects, &unseen, bundler.world())?);
             }
         }
-        keep(&self.shelf, bundler.finish()?.into_iter().collect())?;
+        keep(&mut self.shelf, bundler.finish()?.into_iter().collect())?;
         views.extend(indexer.clone().finish()?);
         // A removed event may leave an old mutable index with no surviving rows. Publish its canonical empty form.
         for key in self
@@ -1917,7 +1910,7 @@ impl<S: Store> Archiver<S> {
     /// Publish the existing open public window/index without inventing effects or forcing a private packing cut.
     pub fn publish_open(&mut self) -> R<()> {
         if let Some(bundle) = self.bundler.open_bundle()? {
-            self.shelf.put_open(&bundle)?;
+            self.shelf.put(&bundle)?;
         }
         for (k, v) in self.indexer.clone().finish()? {
             self.put_view(&k, &v)?;

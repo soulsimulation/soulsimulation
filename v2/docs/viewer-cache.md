@@ -38,8 +38,8 @@ price are the owner's (C4 on #2636).
    | Joined parts (`…/g/<generation>/<from>-<to>.parts`, item 6) | 200 | `public, max-age=31536000, immutable, no-transform` |
    | Joined words (`…/g/<generation>/<from>-<to>.words`, item 6) | 200 | `public, max-age=60, no-transform` |
    | The pointer (`<stream>/pointer`) | 200 | `public, max-age=1, no-transform` |
-   | A world's history object rewritten in place: `history/everyone/events/…`, `history/everyone/counts/…`, `bundles/<day>/index`, an open bundle `bundles/<day>/<start>` | 200, or 304 when `If-None-Match` names its ETag | `public, no-cache, no-transform` |
-   | A sealed bundle (`bundles/<day>/<start>-<sha256>`) or a world's history `header` | 200 | `public, max-age=31536000, immutable, no-transform` |
+   | A world's history object rewritten in place: `history/everyone/events/…`, `history/everyone/counts/…`, `bundles/<day>/index`, a bundle that has no hash in its key, as 0.197 and before wrote them (`bundles/<day>/<start>`) | 200, or 304 when `If-None-Match` names its ETag | `public, no-cache, no-transform` |
+   | A bundle (`bundles/<day>/<start>-<sha256>`) or a world's history `header` | 200 | `public, max-age=31536000, immutable, no-transform` |
    | One valid `Range` on an immutable file (a crossing reader asks for a baseline's first 16 bytes) | 206, those bytes of the decoded file, never encoded | `public, max-age=31536000, immutable, no-transform` |
    | A `Range` that starts past the end of an immutable file | 416, `Content-Range: bytes */<size>` | `no-store` |
    | Anything not there, a temporary file (`*.tmp`), a URL with a query string, a path outside the directory | 404, empty | `no-store` |
