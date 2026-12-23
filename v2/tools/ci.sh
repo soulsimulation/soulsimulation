@@ -12,7 +12,7 @@
 # `ci.sh quick` is the pre-push check, not a CI leg: format, no-kind-names and Clippy on the crates the branch changed,
 # about a minute, so a three-second rule never costs a CI run (docs/testing.md#pre-push-quick-check).
 # A leg builds what its own steps read: the WASM package (wasm_pkg) where a step loads it, the binaries the client
-# tests start, and the Rust test that writes a file a later step reads (rules: rust leg; hatch: sim leg).
+# tests start, and the Rust test that writes a file a later step reads (rules and hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
 case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-slots | wasm | client | optimised | speed-bars | facts-sim-[01] | facts-worldd-[0-6] | facts-tools | crowd-gate | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
@@ -75,13 +75,16 @@ no_kind_names() { step no-kind-names kind_names; }
 rust_checks() {
 step format cargo fmt --all --check
 no_kind_names
-step lints cargo clippy --workspace --all-targets --locked -- -D warnings
-# replica's WASM-only code (the wasm-bindgen export) is linted on its own target too.
-step lints-wasm cargo clippy -p replica --target wasm32-unknown-unknown --locked -- -D warnings
 # The architecture's own rules (K14, #2648): a self-test on seeded violations, then the tree (v2/tools/arch/README.md).
 step arch node tools/arch/check.mjs
 # No document or skill names a path that is gone (V3, #4039): a self-test, then docs/ and .claude/ on X8's delete list.
 step no-dead-paths node tools/ci/no-dead-paths.mjs
+}
+# On the sim leg, which every change to Rust code runs too: with them the rust leg took 15 to 18 minutes (#9490).
+lints() {
+step lints cargo clippy --workspace --all-targets --locked -- -D warnings
+# replica's WASM-only code (the wasm-bindgen export) is linted on its own target too.
+step lints-wasm cargo clippy -p replica --target wasm32-unknown-unknown --locked -- -D warnings
 }
 # `cargo test --workspace`, in seven parts that run on seven runners: sim's tests, worldd's tests in five parts, and
 # every other package's. worldd's tests/edit_served.rs runs in two halves on legs of its own (worldd-edit-0, -1): on
@@ -688,7 +691,9 @@ step replica-equal bash -c 'cargo run -p bench --release --bin replica-equal --l
 # Reads target/tmp/rules, which tests/rules.rs (tests_rest) writes.
 rules_equal() {
 # The form rules (R2, #2685): every case `cargo test` ran (tests/rules.rs: 10,000 generated, and the case files) through
-# the same WASM build in Node, giving the native answers byte for byte.
+# the same WASM build in Node, giving the native answers byte for byte. The test runs on the rust leg with its package's
+# others, and once more here, on the sim leg, which builds the package anyway: it writes the cases (#9490).
+step rules-cases cargo test -p replica --test rules --locked
 step rules-equal node --input-type=module -e '
   import { readFileSync } from "node:fs"; import { pathToFileURL } from "node:url";
   const r = await import(pathToFileURL("target/wasm-load/pkg/replica.js").href);
@@ -767,9 +772,12 @@ if [[ $leg == quick ]]; then quick; exit 0; fi
 # The legs. `all` keeps one order that satisfies every read above.
 on() { [[ $leg == all || $leg == "$1" ]]; }
 if on rust; then
-  rust_checks; tests_rest; small_node; small_node2; wasm_pkg; rules_equal
+  rust_checks; tests_rest; small_node; small_node2
+  # The cargo cache every leg restores is this leg's target folder: on the run that saves it (ci.yml), Clippy's builds
+  # and the WASM package are in it too.
+  [[ -z ${V2_SAVES_CACHE:-} ]] || { lints; wasm_pkg; }
 fi
-if on sim; then tests_sim; wasm_pkg; hatch; fi
+if on sim; then lints; tests_sim; wasm_pkg; hatch; rules_equal; fi
 if on worldd; then tests_worldd; tests_worldd_disk; fi
 if on worldd-long; then tests_worldd_long; fi
 if on worldd-slow; then tests_worldd_slow; fi

@@ -382,7 +382,11 @@ test('affected paths: a changelog fragment beside code selects nothing itself; b
 test('affected paths: the leg map matches what v2/tools/ci.sh runs in each leg', () => {
   const ci = readFileSync(fileURLToPath(new URL('../../v2/tools/ci.sh', import.meta.url)), 'utf8');
   // rust leg: the origin tests import the pinned client and the page; sim leg: the hatch step; wasm leg: tools/facts
-  assert.match(ci, /if on sim; then tests_sim; wasm_pkg; hatch; fi/);
+  assert.match(ci, /if on sim; then lints; tests_sim; wasm_pkg; hatch; rules_equal; fi/);
+  // #9490: Clippy and the form rules in WASM run on sim alone, so sim runs for every Rust file and every case they read
+  for (const f of ['v2/crates/replica/src/lib.rs', 'v2/tools/ops/src/main.rs', 'v2/Cargo.lock', 'v2/clippy.toml', 'packages/form-rules/cases/x.json']) {
+    assert.ok(V2_PATHS.sim.test(f) && V2_PATHS.rust.test(f), f);
+  }
   assert.match(ci, /node web\/src\/hatch\/hatch\.node\.mjs && node web\/src\/hatch\/hatch\.browser\.mjs/);
   const origin = readFileSync(fileURLToPath(new URL('../../v2/tools/origin/origin.test.mjs', import.meta.url)), 'utf8');
   assert.match(origin, /\.\.\/\.\.\/client\/test\/compat\/pinned\/source\.mjs/); assert.match(origin, /\.\.\/\.\.\/web\/src\//);
