@@ -475,6 +475,9 @@ fn burst(tag: &str, what: Restart, every: &str, whole: bool) {
             tell("the world listens");
         }
         Restart::WorldBack => {
+            // The last lines have come to the gateway and wait for their proof, which the world's next seal gives: they
+            // are proven by the world that comes back, after lines that have their numbers were said to it.
+            std::thread::sleep(Duration::from_millis(50));
             tell("the world is killed");
             drop(world.take());
             std::fs::remove_dir_all(&dir).unwrap();
