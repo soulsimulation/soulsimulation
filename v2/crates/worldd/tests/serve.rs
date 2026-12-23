@@ -1907,11 +1907,12 @@ fn a_panic_on_the_clock_ends_the_process_at_once_and_the_next_start_ticks_on() {
         std::fs::write(&once, "").expect("the panic is asked for");
         let status = w.child.wait().expect("it ends");
         let took = from.elapsed();
-        let said = w.line("worldd: clock-panicked: after tick ");
         println!(
-            "{start}: {status} {} ms after the panic was asked for; {said}",
+            "{start}: {status}, {} ms after the panic was asked for",
             took.as_millis()
         );
+        let said = w.line("worldd: clock-panicked: after tick ");
+        println!("{start}: {said}");
         assert_eq!(status.code(), Some(88), "{said}");
         assert!(
             took < Duration::from_secs(5),
