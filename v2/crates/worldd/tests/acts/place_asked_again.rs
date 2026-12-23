@@ -90,7 +90,10 @@ fn refused(what: &str, answer: Answer, reason: &str, when: &str) {
     assert_eq!(answer.len(), 1, "{what}: answered once");
     let why = answer[0].clone().expect_err(what);
     assert!(why.starts_with(&format!("{reason}: ")), "{what}: {why}");
-    assert!(why.contains(when) && why.contains("; next: "), "{what}: {why}");
+    assert!(
+        why.contains(when) && why.contains("; next: "),
+        "{what}: {why}"
+    );
 }
 
 const LANDING: &str = "it changed before you were done";
@@ -98,13 +101,7 @@ const ARRIVING: &str = "it changed while you were on your way";
 
 /// Two acts at a new `one`, the second sent `gap` ticks after the first (before it, when negative), the world run until
 /// both are over: their answers, in the order given.
-fn two(
-    one: One,
-    starts: [Vec3; 2],
-    acts: [&str; 2],
-    gap: i64,
-    ticks: i64,
-) -> (Game, [Answer; 2]) {
+fn two(one: One, starts: [Vec3; 2], acts: [&str; 2], gap: i64, ticks: i64) -> (Game, [Answer; 2]) {
     let mut g = Game::with_one(one, starts.to_vec());
     let k = usize::from(gap < 0);
     let first = asks(&mut g, k, acts[k], gap.abs().max(1));
@@ -133,17 +130,27 @@ fn i9214_a_chair_is_not_pushed_in_under_one_who_sat_down_meanwhile() {
     g.world.stop();
 }
 
-/// The push lands first: it is done, and the one on its way still gets the seat, is answered, and can leave it. A push
-/// lands too when the one who set off turned back: the chair is empty.
+/// The push lands first: it is done, and the one on its way is not left with nothing said. While the one who pushed
+/// still stands close behind the seat, the sit waits and both are told once (#8853); once that one has walked off, the
+/// other sits, is answered, and can stand up again. A push lands too when the one who set off turned back: the chair is
+/// empty.
 #[test]
 fn i9214_a_chair_is_pushed_in_while_it_is_empty_and_the_walker_is_not_left_waiting() {
-    let acts = ["test:sit", "test:push_in"];
-    let (mut g, [sits, push]) = two(CHAIR, [off(0, 14), off(0, -5)], acts, 5, 500);
-    println!("#9214 the push first: {sits:?}, {push:?}");
-    let pushed = g.when(|r| own(r).is_some());
-    let sat = g.when(|r| place_of(r, 0).is_some());
-    assert!(pushed < sat, "pushed in at {pushed}, sat at {sat}");
-    assert_eq!((push, sits), (vec![Ok(())], vec![Ok(())]), "both done");
+    let mut g = Game::with_one(CHAIR, vec![off(0, 14), off(0, -5)]);
+    let sits = asks(&mut g, 0, "test:sit", 5);
+    let push = asks(&mut g, 1, "test:push_in", 400);
+    assert_eq!(push(), vec![Ok(())], "pushed in");
+    assert_ne!(own(&g.now()), None);
+    let (waits, told) = (
+        g.events("souls:place-way-waits").len(),
+        g.events("souls:make-way").len(),
+    );
+    println!("#9214 the push first: waits {waits}, told to move {told}");
+    assert_eq!((waits, told), (1, 1), "both told, once");
+    assert_eq!(place_of(&g.now(), 0), None);
+    let away = g.sent_to(1, "eden:walk", Some(ground()), point(off(3, -5)), 400);
+    assert_eq!((away(), sits()), (vec![Ok(())], vec![Ok(())]), "both done");
+    assert_eq!(place_of(&g.now(), 0), Some(1), "it has the seat");
     g.rise(&[0]);
     assert_eq!(place_of(&g.now(), 0), None, "and it stands up again");
     g.world.stop();
@@ -176,15 +183,17 @@ fn i9214_a_push_and_a_sit_that_meet_never_leave_a_body_in_a_chair_pushed_under_i
         // Alone, the push would land `late` ticks after the body is handed to the seat.
         let (g, [sits, push]) = two(CHAIR, starts, acts, sat + late - pushed, 400);
         println!("#9214 {late} ticks apart: {sits:?}, {push:?}");
-        for w in g
-            .after_each_part(|r| (pushed_at(r), sat_at(r)))
-            .windows(2)
-        {
+        for w in g.after_each_part(|r| (pushed_at(r), sat_at(r))).windows(2) {
             let under = !w[0].0 && w[0].1 && w[1].0;
             assert!(!under, "pushed in under it, {late} ticks apart");
         }
         assert_eq!((sits.len(), push.len()), (1, 1), "both answered: {late}");
-        assert_eq!(sits, vec![Ok(())], "the sit needs only its seat: {late}");
+        // One asked while the push already has the chair in hand is told so at once.
+        if let Err(why) = &sits[0] {
+            assert!(why.starts_with("thing-reserved: "), "{late}: {why}");
+            assert!(why.contains("; next: "), "{late}: {why}");
+            assert_eq!(push, vec![Ok(())], "{late}");
+        }
         done.insert(push[0].is_ok());
         g.world.stop();
     }
@@ -232,7 +241,7 @@ fn i9214_a_mat_is_not_rolled_up_under_one_who_lay_down_meanwhile() {
             assert_eq!(own(&r).is_some(), done, "{verb}: only while it is empty");
             match done {
                 true => assert_eq!(rolled, vec![Ok(())], "{verb}"),
-                false => refused(verb, rolled, "footprint_occupied", LANDING),
+                false => refused(verb, rolled, "slot_taken", LANDING),
             }
             g.world.stop();
         }

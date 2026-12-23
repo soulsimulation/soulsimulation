@@ -3563,9 +3563,7 @@ mod tests {
             };
             let args = Args::new();
             let r = landing(
-                &tree,
-                &entries,
-                &[written],
+                (&tree, None, &entries, &[written], Some(&BTreeMap::new())),
                 id(4),
                 id(2),
                 (&entry, "join", &args),

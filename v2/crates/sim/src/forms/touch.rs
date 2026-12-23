@@ -5,8 +5,8 @@
 //! only when it could make the walk end wrong: it moves, takes or removes the thing, it takes or fills that place or one
 //! the walker's act needs empty, or it writes a field or a link that act needs or writes. Any other goes ahead (a tune
 //! called while listeners walk to their seats, a card played while a guest walks up). It is read from the acts' own
-//! entries, so it is one rule for every kind. An act the forms know only by its steps (no entry was given, or a long form's stages) counts as
-//! changing everything.
+//! entries, so it is one rule for every kind. An act the forms know only by its steps (no entry was given, or a long
+//! form's stages) counts as changing everything.
 //!
 //! What an act let in so, or one begun before, needs of the thing may still change before its effects land: a walker sits
 //! and writes its own, a member leaves (a leave waits on nobody), a timer fires. So what the act's needs read is kept as
