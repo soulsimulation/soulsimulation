@@ -29,17 +29,19 @@
 #   --ops         the release's `ops` (not in the install bundle): default this checkout's v2/target/release/ops,
 #                 from `cargo build -p ops --release` at the release's commit.
 #
-# Who claims is decided by how the folder is started, not here: `worldd serve --dir <folder>` with no store is a drill
-# copy that claims and ships nothing; started by its unit with the store, it takes the next epoch and the store refuses
-# the old writer. Never run this against production's folder or with a key that can write production's bucket in a
-# drill. The folder is left for the operator to place (its owner, its units: place-world.sh --resume --data-only).
+# Who claims is decided by how the folder is started, not here: `env -u SOULS_BACKUP_URL -u WORLDD_STORE -u
+# DIRECTORY_STORE_URL worldd serve --dir <folder>` is a drill copy that claims and ships nothing (with SOULS_BACKUP_URL
+# left set it ships its stores over a running world's: restore.md); started by its unit with the store, it takes the
+# next epoch and the store refuses the old writer. Never run this against production's folder or with a key that can
+# write production's bucket in a drill. The folder is left for the operator to place (its owner, its units:
+# place-world.sh --resume --data-only).
 set -euo pipefail
 
 die() {
   echo "world-restore: $*" >&2
   exit 2
 }
-usage() { sed -n '2,35s/^# \{0,1\}//p' "$0"; }
+usage() { sed -n '2,37s/^# \{0,1\}//p' "$0"; }
 
 [ "${1:-}" != --help ] && [ "${1:-}" != -h ] || { usage; exit 0; }
 SLUG=${1:-}
@@ -151,4 +153,4 @@ if [ -n "$ROW" ] && [ -z "$OWN" ]; then
 fi
 [ ! -e "$TO" ] || rmdir "$TO" || die "$TO is not empty: a restore never writes over a world"
 mv "$STAGE" "$TO"
-echo "world-restore: $SLUG restored to $TO; start it with no store for a drill copy, or by its unit to take it over"
+echo "world-restore: $SLUG restored to $TO; start it by its unit to take it over, or as a drill copy that ships nothing: env -u SOULS_BACKUP_URL -u WORLDD_STORE -u DIRECTORY_STORE_URL worldd serve --dir $TO"

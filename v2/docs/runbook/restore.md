@@ -90,19 +90,30 @@ right support from a wrong one: look at it before the world starts.
 3. **Keep the scratch folder until the restored world has run well.** The bucket holds only the newest copy of a
    world's support (a bucket with versions off, and R2 has none), and the world ships its folder's support over that
    copy at its first start. The scratch folder is then the only other one: if the support turns out to be wrong, stop
-   the world, move its folder away and do step 2 again, and its next start ships the right one again. The folder holds
-   the world's words and tokens: keep it on the machine, readable by root only, and remove it afterwards.
+   the world, move its folder away and do step 2 again, and its next start ships the right one again. **Do not run step
+   1 again, and never empty or start this folder:** the bucket may already hold the wrong support, and a refusal
+   `restore-folder-not-empty` means the right one is already here. If step 1 is needed again, give it another folder.
+   The folder holds the world's words and tokens: keep it on the machine, readable by root only, and remove it
+   afterwards.
 
 **A seed only when there is nothing better:** the bucket holds no support of the world (step 1 prints `support: none
-copied`), or a drill copy (`worldd serve --dir <folder>`, no store) does not start with it. Seed the facts the bucket
+copied`), or a drill copy (below) of a second restore with it does not start. Seed the facts the bucket
 holds on the world's build, as the release's reseed does (`worldd seed --facts <scratch>/facts.json ...`), and give that
 folder with `--support`. A seed takes today's entry of every kind, also of those the world kept its own of: places a
 Soul or a thing holds may then be gone or carry another number. So when step 1 did bring a support, compare first
 (`diff -rq <seed>/entries <scratch>/entries`), and prefer the world's own file of each kind that differs.
 
-**Who claims is decided by how the folder is started.** `worldd serve --dir <folder>` with no store is a drill copy: it
-claims nothing, ships nothing, and production's world is untouched. Started by its unit with the store, it takes the
-next epoch as any restart does (`shipping::take_over`), and the store then refuses the old writer (`claim-taken`).
+**Who claims is decided by how the folder is started.** A drill copy is started with no store and no bucket:
+
+    env -u SOULS_BACKUP_URL -u WORLDD_STORE -u DIRECTORY_STORE_URL worldd serve --dir <folder>
+
+It claims nothing, ships nothing, and production's world is untouched. The three settings must go, because the shell
+that ran the restore may have them: with either store setting the copy claims the world, and with `SOULS_BACKUP_URL`
+alone it claims nothing but still ships every one of its stores at once, so its older words, tokens and support replace
+those of a world that is running elsewhere. Look at what it says: `worldd: backup: no bucket (SOULS_BACKUP_URL is not
+set); its stores are not shipped`, and no line `shipping: epoch ...`. If it says anything else, stop it.
+Started by its unit with the store, a restored folder takes the next epoch as any restart does (`shipping::take_over`),
+and the store then refuses the old writer (`claim-taken`).
 Lost and not restored: the gateway's `receipts/` (usage counts) and its kept inbox (words kept 24 hours); `history/`
 and `views/` are rebuilt by the world; the gateway's `uploads/` is not shipped off the machine yet (#6590's
 inventory). Check: `cargo test -p ops --test world_restore` (a served world killed, its folder deleted, restored: the

@@ -104,15 +104,17 @@ function restore(d, name, instance, templates, store, env, given = null) {
   return { r, to: join(root, 'worlds', instance), left: readdirSync(join(root, 'worlds')) };
 }
 
-/** Whether the folder starts as a drill copy (no store): `worldd serve` until it listens, then stopped; else what it said. */
-async function starts(dir, env) {
-  const child = spawn(join(BIN, 'worldd'), ['serve', '--dir', dir, '--socket', join(dir, '..', 's')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+/** Whether the folder starts as a drill copy, by `restore.md`'s command in the shell that ran the restore (`env` names
+ *  the bucket): `worldd serve` until it listens, then stopped; else what it said. */
+async function starts(dir, env, serve = 0) {
+  const child = spawn('env', ['-u', 'SOULS_BACKUP_URL', '-u', 'WORLDD_STORE', '-u', 'DIRECTORY_STORE_URL', join(BIN, 'worldd'), 'serve', '--dir', dir, '--socket', join(dir, '..', 's')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let said = '', gone = null;
   child.stdout.on('data', (b) => (said += b));
   child.stderr.on('data', (b) => (said += b));
   child.on('exit', (code, signal) => (gone = `${code ?? signal}`));
   const end = Date.now() + 120_000;
   while (gone === null && !/listening/.test(said) && Date.now() < end) await sleep(200);
+  if (serve) await sleep(serve);
   const ok = gone === null && /listening/.test(said);
   child.kill('SIGKILL');
   while (gone === null) await sleep(50);
@@ -312,6 +314,18 @@ test('an imported world that kept an entry of its own comes back with it, and th
     console.log(`world-restore.sh --support <scratch>: exit ${back.r.status}\n${back.r.stdout}${back.r.stderr}`);
     assert.equal(back.r.status, 0);
     assert.deepEqual(differing(support(back.to), own), [], 'and so has the restored world');
+
+    // A drill copy, in a shell that names the store and the bucket: it sends nothing to either, and says so.
+    const sent = () => [store, backup].map((r) => files(r).map((f) => [f, createHash('sha256').update(readFileSync(join(r, f))).digest('hex')]));
+    const before = sent();
+    const drill = restore(d, 'drill', instance, null, store, env, scratch);
+    assert.equal(drill.r.status, 0, drill.r.stderr);
+    const up = await starts(drill.to, { ...env, SOULS_BACKUP_SHIP_S: '1', WORLDD_STORE: `folder:${store}` }, 3_000);
+    console.log(`a drill copy: ${up.ok ? 'listening' : 'refused'}\n${up.said}`);
+    assert.ok(up.ok, 'the drill copy starts');
+    assert.match(up.said, /^worldd: backup: no bucket \(SOULS_BACKUP_URL is not set\); its stores are not shipped$/m);
+    assert.doesNotMatch(up.said, /^shipping: epoch/m);
+    assert.deepEqual(sent(), before, 'and nothing in the store or the bucket has changed');
 
     // Started with its store, a restored world ships its support over the bucket's one copy.
     const servedAgain = async (name, from) => {

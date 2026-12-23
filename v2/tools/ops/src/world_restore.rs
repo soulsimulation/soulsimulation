@@ -49,8 +49,9 @@
 //!    Such a world's own support comes back with no `--from`; the folder that run writes is the `--from` of the restore
 //!    (its start checks no `boot`, and the bucket keeps one copy: `restore.md`, "An imported world").
 //!
-//! It claims nothing. **Who claims is decided by how the folder is started:** `worldd serve` with no store runs a drill
-//! copy that claims and ships nothing; with the store it takes the next epoch as any restart does
+//! It claims nothing. **Who claims is decided by how the folder is started:** `worldd serve` with no store and no
+//! `$SOULS_BACKUP_URL` runs a drill copy that claims and ships nothing (with that one set it ships its stores, claim or
+//! not: `restore.md`); with the store it takes the next epoch as any restart does
 //! ([`shipping::take_over`]), and the store then refuses the old writer (`claim-taken`). The folder must not exist or
 //! be empty: a restore never writes over a world.
 //!
