@@ -402,7 +402,7 @@ step ops-tools node --test tools/ops/cutover/eden-residents.test.mjs tools/ops/c
   tools/ops/cutover/souls-state.test.mjs tools/ops/cutover/state.test.mjs tools/ops/give-world.test.mjs \
   tools/ops/health/usage-counts.test.mjs tools/ops/memory-bounds.test.mjs tools/ops/seed-captured-state.test.mjs \
   tools/ops/store-new-env.test.mjs tools/ops/test-soul.test.mjs tools/ops/watch/look-token.test.mjs \
-  tools/ops/world-limits.test.mjs tools/origin/upgrade-refusal.test.mjs
+  tools/ops/world-limits.test.mjs tools/ops/world-stop.test.mjs tools/origin/upgrade-refusal.test.mjs
 # What a world costs (O11, #2721): the scripted hour, the sum check, a stopped world, the not-metered rule, the page.
 step cost node --test tools/ops/cost/cost.test.mjs
 # The cut-over's count of what a rollback leaves in the new system (X7, #2836).

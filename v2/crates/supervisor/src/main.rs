@@ -338,7 +338,9 @@ fn run(args: &[String]) -> Result<i32, String> {
                 for line in &record.unread {
                     eprintln!("alarms: damaged line {line}");
                 }
-                Daemon::new(record).telling(root.join("not-up.json")).run(&rx, waker.as_mut(), now_us);
+                Daemon::new(record)
+                    .telling(root.join("not-up.json"), supervisor::archive_fences())
+                    .run(&rx, waker.as_mut(), now_us);
                 Ok::<_, String>(())
             })??;
             Ok(0)

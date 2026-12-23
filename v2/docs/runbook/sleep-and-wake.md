@@ -53,8 +53,12 @@ the world says `awake`, or an operator says `stopped <world>`: its line in the r
 the line at once in memory; the record is written at the daemon's next idle second, so a crowd waking costs one
 write, and a write that fails is tried again. `wake <world>` for a world with no line is answered `no not-asleep` and
 starts nothing. So a world an operator stops stays stopped while agents at its gateway send intents:
-`world-stop.sh` sends `stopped` first (`supervisor stopped <world>`; best effort, a daemon that is not running holds
-no line), then stops the unit, and `world-start.sh` starts it again. Any other script that stops a world and leaves
+`world-stop.sh` sends `stopped` (`supervisor stopped <world>`), stops the unit, and sends `stopped` once more; only
+`world-start.sh` starts it again. The record outlives the daemon, so a stop it did not hear would leave the line, and an
+act would start the world later (#9931): the script waits up to 10 s for a daemon that is away, and `stopped` is `ok`
+only once the record is written. If the daemon does not take it, `stop.daemon-away` stops nothing and says what to do;
+if it went away after the first word, `stop.not-final` says the world may be started again. Both end with exit 1. On a
+machine with no alarm daemon installed the unit is stopped as before. Any other script that stops a world and leaves
 its gateway up must send `stopped` too, or a wake between its stop and its start starts the world. A stale line for
 a world that is up does no harm: starting a running unit does nothing, and its next `awake` removes it.
 
@@ -86,7 +90,8 @@ socket is group-writable and a world or a gateway running as souls can reach it.
   the watcher tells `not-waking` after a minute (#9931).
 - **A damaged line in the record costs only itself (#9931):** the daemon starts with every other line and says in its
   journal which it could not read. A line that still names its world means due now: the world is started, and sleeps
-  again by itself. One that names no world is left out; a world lost that way stays asleep until
+  again by itself. A record of which no line can be read still ends the daemon, and the watcher tells its service as
+  down. A line that names no world is left out; a world lost that way stays asleep until
   `world-start.sh <world>`.
 - **`awake` is answered** `alarm <due>` when the daemon's alarm made this start (the due time it was woken for), else
   `asked` (an intent's start, a unit's, or one a restarted daemon does not know): only `alarm <due>` shortens the
