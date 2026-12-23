@@ -17200,7 +17200,28 @@ mod resting_tests {
 
     #[test]
     fn i9440_the_test_world_is_given_what_it_was() {
-        alike_all_along(&testworld::generate(1, 200).unwrap().text);
+        // The test world's own things have their geometry: one of every shipped kind of thing stands on it without.
+        let all = entries();
+        let (mut kinds, mut things) = (String::new(), String::new());
+        for (k, (name, _)) in (all.obj().unwrap().iter())
+            .filter(|(_, e)| e.get("owner").and_then(Json::str) == Some("thing"))
+            .enumerate()
+        {
+            let (x, z) = (200_000 + 5_000 * (k % 20), 5_000 * (k / 20));
+            kinds += &format!(
+                r#"{{"ref": "x-{k}@1", "hash": "{k:04x}", "name": "{name}", "form": "point"}},"#
+            );
+            things += &format!(
+                r#"{{"id": "x_{k}", "def": "x-{k}@1", "ref": "x-{k}@1", "parent": null, "pose": [{x}, 0, {z}, 0],
+                "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "name": "x-{k}"}},"#
+            );
+        }
+        let mut text = testworld::generate(1, 200).unwrap().text;
+        for (key, more) in [("\"things\":[", things), ("\"kinds\":[", kinds)] {
+            let at = text.find(key).expect("the list") + key.len();
+            text.insert_str(at, &more);
+        }
+        alike_all_along(&text);
     }
 
     #[test]
