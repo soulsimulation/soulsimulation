@@ -922,7 +922,12 @@ impl EditChecks {
         last.0 = ground;
         if let Some(g) = ground.filter(|g| g.whole) {
             self.wholes.fetch_add(1, Ordering::Relaxed);
-            last.1 = Some(g.why.unwrap_or("a building that cannot be read alone"));
+            let why = g.why.unwrap_or("a building that cannot be read alone");
+            eprintln!(
+                "worldd: edit-check.ground-whole: an edit had the whole ground built, checked in {} ms: {why}",
+                total / 1000
+            );
+            last.1 = Some(why);
         }
         drop(last);
         self.checked.fetch_add(1, Ordering::Relaxed);
