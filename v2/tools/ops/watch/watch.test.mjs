@@ -207,6 +207,45 @@ test('#8431 a public stream that stopped, or still recovers 5 min after the star
   A.server.close();
 });
 
+test("#9923 kept words that cannot be read yet: one line with how many Souls' they are, asleep or awake, and one when none is left", async () => {
+  const a = machine();
+  a.set(W(1), { state: 'running' }); a.set(W(2), { state: 'asleep' }); a.set(W(3), { state: 'running' });
+  const inbox = join(a.root, 'worlds', W(2), 'inbox'), file = (n) => join(inbox, `${String(n).repeat(64)}.json`);
+  mkdirSync(inbox, { recursive: true });
+  for (const f of [file(1), `${file(1)}.pending`, join(inbox, 'heard')]) writeFileSync(f, 'said to one Soul');
+  const A = await instance('a', a), key = `words of world ${W(2)} on a`;
+  const aside = async () => Object.fromEntries((await (await fetch(A.inst.url, { headers: { authorization: 'Bearer look-token' } })).json()).worlds.map((w) => [w.world, w.words_aside]));
+  assert.deepEqual(await aside(), { [W(1)]: null, [W(2)]: 0, [W(3)]: null }, 'no folder is not known');
+  const sent = [], send = async (text) => (sent.push(text), true), anyones = [], open = Object.assign(async (text) => (anyones.push(text), true), { public: true });
+  const io = { sleep: async () => {}, env };
+  let state = await run([A.inst], {}, send, io);
+  assert.deepEqual(sent, []);
+  // Two files of one Soul and one of another; the gateway wrote the first Soul's inbox afresh since.
+  for (const f of [`${file(1)}.unread`, `${file(1)}.unread.2`, `${file(2)}.unread`]) writeFileSync(f, 'said to one Soul');
+  assert.equal((await aside())[W(2)], 2);
+  state = await run([A.inst], state, send, io);
+  assert.deepEqual(sent, [`Souls alert: a world or machine is in trouble\n- ${key}: kept words of 2 Souls cannot be read yet`]);
+  await run([A.inst], {}, open, io);
+  assert.equal(anyones.length, 1);
+  assert.match(anyones[0], /cannot be read yet$/);
+  for (const secret of [W(2), '1111', 'json', 'said']) assert.ok(!anyones[0].includes(secret), secret);
+  rmSync(`${file(2)}.unread`);
+  state = await run([A.inst], state, send, io);
+  assert.equal(sent.length, 1, 'told once, whatever the number does');
+  // A folder that cannot be listed says nothing: what was told stays.
+  rmSync(inbox, { recursive: true }); writeFileSync(inbox, '');
+  state = await run([A.inst], state, send, io);
+  assert.equal(sent.length, 1);
+  rmSync(inbox); mkdirSync(inbox); writeFileSync(`${file(1)}.unread`, '');
+  await run([A.inst], {}, send, io);
+  assert.match(sent[1], /kept words of 1 Soul cannot be read yet$/);
+  rmSync(`${file(1)}.unread`);
+  state = await run([A.inst], state, send, io);
+  assert.match(sent[2], new RegExp(`^Souls recovered:\n- ${key} \\(down since`));
+  assert.deepEqual(state.checks, {});
+  A.server.close();
+});
+
 test('#8431 a stream degraded for over 15 min is one alert, timed from the run that first saw it; serving is one recovery', async () => {
   const a = machine();
   a.set(W(1), { state: 'running', stream: { state: 'serving' } });

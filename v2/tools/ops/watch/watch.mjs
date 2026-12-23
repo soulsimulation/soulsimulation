@@ -47,6 +47,9 @@
 // each world. They are judged on the run's last look. "Recovered" is said only when a look has seen the good state itself:
 // a world that stops, starts again or cannot tell while it is told stays told. One that stops before it was told is not.
 //
+// `words` (#9923), a state, from the look's `words_aside`: the gateway set files of kept words aside at its start. It says
+// how many Souls' words that is, once, whether the world is awake or asleep, and is over when a look finds none.
+//
 // The day (#6527): `late ticks` (a state) when a world's ticks on time (tickShare(), from the look's `ticks` counters,
 // the difference between two runs) are under ON_TIME (99 %) on two runs in a row; a run whose counters fell (a
 // restart) is skipped and keeps the last verdict. And one daily message, the watcher's heartbeat: at the first run on
@@ -314,7 +317,7 @@ export function transitions(prev, seen, instances, now) {
   for (const [name, vals] of Object.entries(seen)) {
     if (vals.every((v) => typeof v === 'string') && (!checks[name] || (vals.every(held) && !held(checks[name].reason)))) {
       checks[name] = { since: now, reason: vals[LOOKS - 1] };
-      down.push({ name, line: `- ${name}: ${vals[LOOKS - 1]}${/^(late ticks|backups?|claims?|archives?) /.test(name) ? '' : ` (${LOOKS} looks over ${(GAP_MS * (LOOKS - 1)) / 1000} s)`}` });
+      down.push({ name, line: `- ${name}: ${vals[LOOKS - 1]}${/^(late ticks|words|backups?|claims?|archives?) /.test(name) ? '' : ` (${LOOKS} looks over ${(GAP_MS * (LOOKS - 1)) / 1000} s)`}` });
     } else if (vals.every((v) => v === null) && checks[name]) {
       up.push({ name, line: `- ${name} (down since ${stamp(checks[name].since)}, ${Math.round((now - checks[name].since) / 60_000)} min)` });
       delete checks[name];
@@ -323,7 +326,7 @@ export function transitions(prev, seen, instances, now) {
   // A world, memory or machine check that was down and is on no look of a reachable instance (moved, removed, a world's
   // gateway once the world stops) is no longer watched.
   for (const name of Object.keys(checks)) {
-    const m = /^(?:(?:restarts of |late ticks of |stream of |backup of |backup setting of |claim of |archive of )?world .+|memory|service .+|disk|full|backups|backup settings|claims|archives) on (.+)$/.exec(name);
+    const m = /^(?:(?:restarts of |late ticks of |words of |stream of |backup of |backup setting of |claim of |archive of )?world .+|memory|service .+|disk|full|backups|backup settings|claims|archives) on (.+)$/.exec(name);
     if (m && !seen[name] && instances.includes(m[1]) && reachable(m[1])) {
       up.push({ name, gone: true, line: `- ${name} (no longer on the machine)` });
       delete checks[name];
@@ -536,6 +539,9 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
   const degraded = {};
   for (const [name, body] of Object.entries(bodies)) {
     for (const w of body.worlds) {
+      // #9923: null is a folder that is not there or cannot be read, and an older look says nothing: what was told stays.
+      const n = w.words_aside;
+      seen[`words of world ${w.world} on ${name}`] = Array(LOOKS).fill(Number.isFinite(n) ? (n ? `kept words of ${n} Soul${n === 1 ? '' : 's'} cannot be read yet` : null) : undefined);
       if (!w.stream) continue;
       const key = `stream of world ${w.world} on ${name}`;
       let v = null;

@@ -82,8 +82,9 @@ fix.**
 | `claim` | claim is held by another process (`backup.state` is `claim-taken`), or its public stream's copy is written by one (`stream_backup.state` is `fenced`): told at once, for what this process writes is not in the world's copies any more |
 | `archive` | history archiver ended, on a refusal of its store or by a panic (`archive.state` is `stopped`): told at once. Only a store that does not answer is tried again, so no history is written any more, and the log on the disk is never cut, until the world is started again |
 | `backup setting` | machine's setting of the backup's bucket is gone (`backup.state` is `off`, and was not before): told at once. A world that never had one is not told: it has none by choice |
+| `words` | gateway set files of kept words aside at its start (`<name>.json.unread` in the world's `inbox` folder, #9923), awake or asleep: the message says how many Souls' words that is. Over when a look finds none |
 
-When half of a machine's worlds or more (two at least) say one of these four at once, it is one message for the machine
+When half of a machine's worlds or more (two at least) say one of the four before it at once, it is one message for the machine
 (`backups on <machine>`, `claims`, `archives`, `backup settings`) and none for each world. "Recovered" follows only when a
 look has seen the good state itself: `current`, and for a lost setting any state but `off`. A world that stops, starts
 again or cannot tell yet stays in trouble until then. A machine's message ends with the worlds that are awake: one that
@@ -100,6 +101,11 @@ has the refusal (`archive.fault`): mend its cause first, then restart the world;
 kept what is missing. Until then watch the disk. For `backup setting`, compare `SOULS_BACKUP_URL` in the settings the
 machine's worlds start with against what it was: a release or a hand took it away. Put it back and restart the worlds;
 each then ships everything it has.
+
+**What to do for `words`:** the gateway's journal names each file. When it is every Soul of a world, look at the folder's
+owner and rights first (`ls -ln`: the files belong to the user the gateway runs as, mode 600), and at whether an older
+build was put back. Put that right and restart that world's gateway: it takes back what it can read. Do it the same day.
+Never open one or copy it elsewhere; it holds words said to one Soul.
 
 **A step for the owner alone, and only when the bucket was taken away on purpose:** let the watcher forget what it knew.
 Between two of its runs, delete its state (`gh cache list --key watch-state-`, then `gh cache delete <that key>`). Its next
