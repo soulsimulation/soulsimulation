@@ -9765,6 +9765,110 @@ fn synced_ids(dir: &Path, soul: Option<Id>) -> std::collections::BTreeSet<Id> {
         .collect()
 }
 
+/// #9525: every place of a body on Eden's things as a start registers it ([`worldd::places::register`]): whether the
+/// point its walk ends at ([`sim::slots::PlaceAt::walk_end`]) is ground a body stands on, and whether a walk from the
+/// world's entry reaches it ([`sim::walk::town::View::sealed`], and [`Reached`]). Counted and printed; the two
+/// wardrobes whose walk ended in a pocket between their side, a wall and a bed, with reached ground in front of them,
+/// end on ground a walk reaches, and no more places end on sealed ground than the six stools that did before.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file (see the module doc)"]
+#[allow(clippy::disallowed_methods)]
+fn i9525_a_places_walk_ends_on_ground_a_walk_reaches_where_there_is_any() {
+    use replica::kinds::sizes::Size;
+    use replica::pose::Vec3;
+    use replica::world_model::{plain, show};
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(facts_path()).expect("the Eden facts file");
+    let im = import_eden::load(&text).expect("Eden loads");
+    let mut found = Vec::new();
+    entries(Path::new(&format!("{root}/content/kinds")), &mut found);
+    let _ = import_eden::clear_stand_points(&im, &mut found);
+    let named: BTreeMap<Id, String> = im.nodes.iter().map(|(k, v)| (*v, k.clone())).collect();
+    let tree = import_eden::load(&text).expect("Eden loads").tree;
+    let ground = im.nodes["ground"];
+    let reached = Reached::of(&tree, ground, Size::Standard);
+    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+    let next = im.tree.to_state().next;
+    let mut town = sim::walk::town::Town::new(
+        im.tree,
+        ground,
+        sim::links::Doors::new(header, im.rules, next),
+    )
+    .expect("the town");
+    town.set_entry(Vec3::ZERO);
+    let t0 = std::time::Instant::now();
+    let (places, ..) = worldd::places::register(&mut town, &found);
+    let took = t0.elapsed();
+    let view = town.view();
+    let (mut ok, mut no_ground, mut sealed, mut off_main) = (0usize, 0usize, 0usize, 0usize);
+    let mut bad: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for p in &places {
+        let Ok(end) = p.walk_end() else {
+            continue;
+        };
+        let n = tree.node(tree.handle(p.thing).unwrap()).unwrap();
+        let kind = plain(n.kind().as_str()).to_owned();
+        let stands = view.stand_near(p.floor, end, 1, None).is_some();
+        let (is_sealed, main) = (view.sealed(p.floor, end), reached.at(p.floor, end));
+        let why = match (stands, is_sealed, main) {
+            (false, ..) => {
+                no_ground += 1;
+                "no-ground"
+            }
+            (true, true, _) => {
+                sealed += 1;
+                "sealed"
+            }
+            (true, false, false) => {
+                off_main += 1;
+                "off-main"
+            }
+            _ => {
+                ok += 1;
+                continue;
+            }
+        };
+        bad.entry(format!("{kind} slot {} {why}", p.place.slot))
+            .or_default()
+            .push(format!(
+                "{} {}",
+                named.get(&p.thing).map_or("", |s| s.as_str()),
+                show(p.thing)
+            ));
+    }
+    println!(
+        "I9525P | places {} | end on ground a walk from the entry reaches {ok} | no ground at the end {no_ground} | \
+         sealed {sealed} | not sealed but off the main part {off_main} | register took {took:?}",
+        places.len()
+    );
+    for (k, v) in &bad {
+        println!("I9525P | {k}: {} e.g. {}", v.len(), v.join("; "));
+    }
+    assert!(
+        !bad.keys()
+            .any(|k| k.contains("wardrobe") && k.ends_with("sealed")),
+        "{bad:?}"
+    );
+    assert!(sealed <= 6, "{sealed} places end on sealed ground: {bad:?}");
+}
+
+/// #9525: the wardrobe of Eden's house 3 stands with a bed before its `stand` point and a pocket between its side, the
+/// wall and the bed. A Soul opens it, hides in it and steps out. Before, the walk of `hide_in` was sent into the pocket
+/// and refused `souls:no-way`.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i9525_a_soul_hides_in_a_wardrobe_with_a_pocket_beside_it() {
+    let facts = facts_path();
+    let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
+    let (wardrobe, lineage) = (im.nodes["e_3ef3bd87"], im.nodes["world"].scope());
+    let (_served, mut soul, _dir) = serve(&facts, "33.5,30.0", "i9525", lineage);
+    for verb in ["eden:open", "eden:hide_in", "eden:step_out"] {
+        let did = soul.act_said(verb, Some(wardrobe), BTreeMap::new(), 120_000_000);
+        println!("I9525S | {verb}: {did:?}");
+        did.unwrap_or_else(|e| panic!("{verb}: {e:?}"));
+    }
+}
+
 /// #7375 (Eden request 28, "hide in the wardrobe"): on a seeded Eden, Soul 2 opens the upstairs bedroom's wardrobe
 /// (e_032cfe40), so it is the wardrobe's opener, and Soul 1 hides in it by its own form; Soul 1's body stands in the
 /// wardrobe's `inside` place and the doors are shut, every opener's link dropped. Soul 2 syncs a copy that does not
