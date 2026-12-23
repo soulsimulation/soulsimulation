@@ -2137,6 +2137,30 @@ fn i9719_a_crew_a_restart_leaves_with_no_room_is_told_and_can_carry_its_load_on(
     assert_eq!((on, at.y), (Some(c.w.ground), 0), "{at:?}");
 }
 
+/// TRIAL: one leaves at once, still over the rail: what becomes of the crate, and what the one left can do.
+#[test]
+fn l2_one_leaves_over_the_rail() {
+    let (mut c, crew) = no_room_after_a_restart("l2-over-the-rail");
+    let first = logged(&c.w).len();
+    let from = c.at(0);
+    c.hands[1].send("activity:leave", crew, BTreeMap::new());
+    std::thread::sleep(Duration::from_secs(5));
+    println!(
+        "L2 5 s after one left: {:?}, members {}, words {:?}",
+        where_is(&c.w, c.nodes["crate"]),
+        members_of(&c.w, crew).len(),
+        waiting_words(&c, first)
+    );
+    let got = c.aim(0, Vec3::new(from.x - 4 * M, 0, from.z));
+    println!("L2 the one left walks on: {got:?}");
+    std::thread::sleep(Duration::from_secs(4));
+    println!(
+        "L2 then: {:?} at {:?}",
+        where_is(&c.w, c.nodes["crate"]),
+        c.at(0)
+    );
+}
+
 /// One of the two leaves as they carry it back, past the rail's end: it comes down there, on open ground.
 #[test]
 fn i9719_a_load_carried_on_after_a_restart_comes_down_when_one_leaves_on_the_way() {

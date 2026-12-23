@@ -480,7 +480,7 @@ index b79a838e64..b519bff3e9 100644
      fn i9355_the_bend_reserves_only_its_remaining_legs_and_stops_at_a_changed_site() {
          use super::super::{HOIST_TICK, hoist_time, leg_distance};
 diff --git a/v2/crates/worldd/src/engine.rs b/v2/crates/worldd/src/engine.rs
-index ef46f66e80..bc1e37f9d1 100644
+index ef46f66e80..cce06e19b9 100644
 --- a/v2/crates/worldd/src/engine.rs
 +++ b/v2/crates/worldd/src/engine.rs
 @@ -57,7 +57,7 @@ use replica::tree::{Handle, Rules, Tree};
@@ -594,7 +594,7 @@ index ef46f66e80..bc1e37f9d1 100644
              carry.aside = place;
              carry.bend = place.and_then(|d| bends.get(&d).copied());
              if checked_offset && place.is_some() {
-@@ -7417,12 +7446,21 @@ impl Engine {
+@@ -7417,12 +7446,24 @@ impl Engine {
                      self.kept.insert(activity, (why, here));
                      return None;
                  }
@@ -609,16 +609,19 @@ index ef46f66e80..bc1e37f9d1 100644
 -        if self.no_ground.insert(activity) {
 +        // A place out to be judged is looked for again at the same look: only one that took nothing is passed over.
 +        // One of the rings that is refused for somebody needs no other: it is said, and free once they have gone.
-+        let all = !refused.is_empty() || {
++        let all = if refused.is_empty() {
 +            let looked = between.map_or(0, |n| n.saturating_add(1));
 +            self.between.insert(activity, looked);
 +            looked >= SHIFTS
++        } else {
++            self.between.remove(&activity);
++            true
 +        };
 +        if all && self.no_ground.insert(activity) {
              eprintln!(
                  "worldd: carry.no-clear-ground: {} stays where it is, unsupported: no ground below it or beside it \
                   within its own length is clear ({})",
-@@ -7441,7 +7479,7 @@ impl Engine {
+@@ -7441,7 +7482,7 @@ impl Engine {
          self.kept.insert(activity, (why, here));
          if in_way.is_empty() && !refused.is_empty() {
              self.say_refused(tree, (activity, load), why, &refused, by);
@@ -627,7 +630,7 @@ index ef46f66e80..bc1e37f9d1 100644
              self.say_waiting(
                  tree,
                  (activity, load),
-@@ -8819,6 +8857,10 @@ impl Engine {
+@@ -8819,6 +8860,10 @@ impl Engine {
          if self.kept.get(&a).is_none_or(|k| k.0 != RESTARTED) {
              return None;
          }
@@ -638,7 +641,7 @@ index ef46f66e80..bc1e37f9d1 100644
          let when = match self.held_below(a) {
              Some(_) => "after another crew's load held under it",
              None if self.owed.contains(&a) => "in its turn",
-@@ -9057,7 +9099,10 @@ impl Engine {
+@@ -9057,7 +9102,10 @@ impl Engine {
              let carries = &self.carries;
              self.kept.retain(|a, _| carries.contains_key(a));
              self.waiting_said.retain(|a, _| carries.contains_key(a));
@@ -650,7 +653,7 @@ index ef46f66e80..bc1e37f9d1 100644
              self.slow.retain(|a, _| carries.contains_key(a));
              self.unjudged.retain(|a, _| carries.contains_key(a));
              self.refused.retain(|a| carries.contains_key(a));
-@@ -9247,7 +9292,7 @@ impl Engine {
+@@ -9247,7 +9295,7 @@ impl Engine {
                      self.kept_over(c, tr, carry, here, why, world)
                  };
                  let Some(mut carry) = kept else {
@@ -660,17 +663,24 @@ index ef46f66e80..bc1e37f9d1 100644
                      }
                      continue;
 diff --git a/v2/crates/worldd/src/engine/turning.rs b/v2/crates/worldd/src/engine/turning.rs
-index 1bb9650879..52d5a3d558 100644
+index 1bb9650879..59b8d73fda 100644
 --- a/v2/crates/worldd/src/engine/turning.rs
 +++ b/v2/crates/worldd/src/engine/turning.rs
-@@ -2859,6 +2859,10 @@ pub(crate) mod support_tests {
+@@ -2859,6 +2859,17 @@ pub(crate) mod support_tests {
          // Its turn came, and its landing is judged off the clock, or found no room.
          e.owed.clear();
          refused(walk(&e, &tree), "once it can rest there");
-+        // #9719: no place near takes it: only its crew can bring it to one, so the walk is taken.
++        // #9719: as long as places between the rings are still to be looked at, too. Once none near takes it, only its
++        // crew can bring it to one, and the walk is taken.
++        e.between.insert(key, super::super::SHIFTS - 1);
++        assert!(e.looks_on(key));
++        refused(walk(&e, &tree), "once it can rest there");
++        e.between.insert(key, super::super::SHIFTS);
++        assert!(!e.looks_on(key));
 +        e.no_ground.insert(key);
 +        assert_eq!(walk(&e, &tree), None);
 +        e.no_ground.clear();
++        e.between.clear();
          use crate::stalled::Tried;
          for (tried, next) in [
              (Tried::No, "carry:set-down tries"),
