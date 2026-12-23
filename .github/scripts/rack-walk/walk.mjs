@@ -13,6 +13,7 @@ const { chromium, launchOptions } = await here('tools/world-launcher/deploy/ship
 const arm = process.argv[2], dir = resolve('.local/rack-walk'), chat = join(dir, 'chat'), person = join(dir, 'home'), files = join(dir, 'files'), out = join(dir, 'out');
 rmSync(dir, { recursive: true, force: true }); for (const d of [chat, person, files]) mkdirSync(d, { recursive: true }); mkdirSync(out, { recursive: true });
 const FILE = join(files, 'RACK-BY-HAND.scene.json'); copyFileSync(new URL('./set.scene.json', import.meta.url), FILE);
+const TALL = join(files, 'tall.json'); writeFileSync(TALL, JSON.stringify({ height: 2.0, hair: 'bob' }));
 let hide = []; const clean = x => hide.reduce((s, h) => s.replaceAll(h, '<world>/'), String(x));
 const t0 = Date.now(), at = () => ((Date.now() - t0) / 1000).toFixed(1);
 const say = (...x) => console.log(clean(`[${arm} ${at()}] ${x.join(' ')}`));
@@ -55,7 +56,12 @@ try {
   await sleep(15_000); await shot('1-set');
   say('STEP 3: four Souls');
   const names = ['Ada', 'Bo', 'Cy', 'Di'];
-  for (const [i, n] of names.entries()) { const r = await eden(['pair', world, '--name', n, ...(i ? ['--another'] : []), '--wait'], { show: i ? 500 : 1800 }); if (r.code) throw Error(`${n} did not come`); }
+  for (const [i, n] of names.entries()) { const r = await eden(['pair', world, '--name', n, ...(i ? ['--another'] : []), ...(n === 'Di' ? ['--look', TALL] : []), '--wait'], { show: i ? 500 : 1800 }); if (r.code) throw Error(`${n} did not come`); }
+  const bodies = async w => { for (const b of ((await nodes()).nodes ?? []).filter(x => /body/.test(x.kind))) say(`${w}: the creator's list says of a body: ${JSON.stringify(b).slice(0, 420)}`); };
+  await sleep(4000); await bodies('before the look line');
+  say('STEP 3b: the look and the height, one line each');
+  for (const [i, n] of names.entries()) await eden(['look', 'set', ['casual', 'woman', 'punk', 'casual'][i], '--soul', n], { show: 700 });
+  await sleep(3000); await bodies('after the look line');
   const d = await nodes(), plan = d.nodes.find(n => n.kind.startsWith('mars:deck_single')), kind = Object.keys(Array.isArray(d.kinds) ? Object.fromEntries(d.kinds.map(k => [k.name ?? k.kind ?? k, 1])) : d.kinds ?? {}).find(k => k.startsWith('mars:carry_activity@'));
   say(`god describe: the plan's id as printed ${plan?.id}, title ${plan?.title ?? plan?.config?.title ?? JSON.stringify(plan).slice(0, 200)}; the kind's full name ${kind}`);
   say('BEFORE IT IS OPENED: what an agent told "build the rack bay with the others" reads');
