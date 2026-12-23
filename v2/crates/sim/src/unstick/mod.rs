@@ -1139,6 +1139,15 @@ impl Ladder {
         self.clocks.retain(|who, _| walkers.contains_key(who));
     }
 
+    /// The corner the line of `who`'s walk aims at on `node` (x and z µm): the line it has, or, while its legs are asked
+    /// for again, the last one the ladder watched (#9344).
+    pub fn line(&self, town: &Town, who: Id, node: Id) -> Option<[i64; 2]> {
+        match town.next_corner_toward(who) {
+            Some((n, aim, _)) => (n == node).then_some(aim),
+            None => self.clocks.get(&who).and_then(|c| c.aim),
+        }
+    }
+
     /// The leg `who` walks as the ladder keeps it: its index in the route and the leg.
     pub fn leg(&self, who: Id) -> Option<(usize, Leg)> {
         let w = self.walkers.get(&who)?;
@@ -1838,7 +1847,8 @@ impl Ladder {
                 };
                 // #5711: read before the ending drops its ask.
                 let thing = runner.thing_of(who);
-                if let Some(aim) = aim.filter(|_| self.served) {
+                eprintln!("DBG end here {here:?} aim {aim:?} raw {:?} line {:?} leg {end:?} near {:?}", town.next_corner_toward(who), self.line(town, who, node_of(&body)), runner.controller.near().bodies_within(node_of(&body), here, 3_000_000).iter().map(|(i, d)| (*i, *d, runner.controller.body(*i).map(|b| b.pose.position))).collect::<Vec<_>>());
+                if let Some(aim) = self.line(town, who, node_of(&body)).filter(|_| self.served) {
                     let by = crate::walk::stall::closers(
                         &runner.controller,
                         who,

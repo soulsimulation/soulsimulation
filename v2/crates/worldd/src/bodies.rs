@@ -3914,10 +3914,8 @@ impl Bodies {
     pub fn way_closed(&self, tree: &Tree, body: Id) -> Option<String> {
         let m = self.runner.controller.body(body)?;
         let (node, p) = (sim::walk::node_of(m), m.pose.position);
-        let (_, aim, _) = self
-            .town
-            .next_corner_toward(body)
-            .filter(|(n, ..)| *n == node)?;
+        eprintln!("DBG late here {p:?} raw {:?} line {:?} near {:?}", self.town.next_corner_toward(body), self.unstuck.ladder.line(&self.town, body, node), self.runner.controller.near().bodies_within(node, [p.x, p.z], 3_000_000).iter().map(|(i, d)| (*i, *d, self.runner.controller.body(*i).map(|b| b.pose.position))).collect::<Vec<_>>());
+        let aim = self.unstuck.ladder.line(&self.town, body, node)?;
         let by = sim::walk::stall::closers(&self.runner.controller, body, node, [p.x, p.z], aim);
         crate::acts::way_closed(&self.closed, tree, body, by)
     }

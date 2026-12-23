@@ -8511,7 +8511,7 @@ impl Acts {
         // the one hiding rule, no entry is written and the one who waits reads "somebody".
         let mut words = BTreeMap::new();
         for w in std::mem::take(&mut self.forms.in_way) {
-            let closed = crate::closed::Closed::of(self.kinds.obj().unwrap_or(&[]));
+            let closed = self.closed();
             let told = closed.tells_both(tree, w.by, w.waiter);
             if w.tell && told {
                 // #8941: the place's point, field 6, is public and logged ([`crate::unstick::place_shown`]).
