@@ -167,12 +167,13 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    nothing under the release's (data never rolls back), and the move removes what it staged. A change the world's
    state may no longer fit is held by name for that kind alone (a `kept:` line; the world keeps its own entry, and the
    release's other changes and added kinds are staged, #7412): a state field gone that a thing of the world carries, an
-   entry the world keeps may read or not everyone may see (the plan reads the world's things to tell; what a thing is
-   given between the plan and the restart stays on it, read by nothing), a new field whose number things hold an older
-   value under, one retyped, an enum value gone, an int's range narrowed, a slot gone, renumbered or admitting less, a role
-   gone, another owner. A world that would not
+   entry the world keeps may read or not everyone may see, or one of a kind with roles (the plan reads the world's
+   things to tell; what a thing is given between the plan and the restart stays on it, read by nothing), a new field
+   whose number things hold an older value under, one retyped, an enum value gone, an int's range narrowed, a slot
+   gone, renumbered or admitting less, a role gone, another owner. A world that would not
    build, would leave a pinned revision with no definition, or keeps no header is refused by name and nothing of it is
-   staged (`entries.<name>`). An entry only
+   staged (`entries.<name>`). A plan or stage that takes longer than `ENTRIES_WITHIN_S` (300 s; it reads the whole
+   world from its disk) is stopped and says `not upgraded`: the world deploys on its own entries. An entry only
    the world has is kept. An entry only the release has is added to every world (#4954), so a new Soul Action reaches
    it with the release, no reseed: `entries plan` lists each as `add <kind>`, and the world's next start defines its
    kinds in the world's history at its first tick (`kinds defined: ...`, each a `souls:kind` node naming the pin; the

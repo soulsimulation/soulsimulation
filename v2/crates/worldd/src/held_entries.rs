@@ -6,6 +6,8 @@
 //!
 //! - not everyone may see it (`open`): what says who may goes with the field, and a value may be written until the
 //!   restart that reads the new entry; or
+//! - the kind has roles: its open activity goes on over the restart, by the new entry's forms, from what the old one's
+//!   left in it; or
 //! - a thing of the kind carries it ([`Things`]). The value is never taken from the thing; or
 //! - an entry the world keeps may read it ([`reads`]): the world's own, one held itself, or a creator's.
 //!
@@ -25,6 +27,7 @@ use replica::encode::Value;
 use replica::kinds::defined;
 use replica::rules::json::{self, Value as Json};
 use replica::world_model::plain;
+use supervisor::deploy::write_whole;
 
 use crate::serve;
 
@@ -137,12 +140,26 @@ pub(crate) struct Kept {
 impl Kept {
     const FILE: &str = "entries.held";
 
-    /// From a plan's lines, `entries.<name>: <kind>: <why>` each.
-    pub fn of(held: &[String], pinned: usize) -> Kept {
-        let held = held.iter().filter_map(|h| {
-            let (name, rest) = h.split_once(": ")?;
-            let (kind, why) = rest.split_once(": ")?;
-            Some((kind.to_owned(), format!("{name}: {why}")))
+    /// From a plan's lines, `entries.<name>: <kind>: <why>` each: a kind held for more than one reason is listed once,
+    /// with the first and how many more (one of 31 places gone has 31).
+    pub fn of(lines: &[String], pinned: usize) -> Kept {
+        let mut reasons: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        for line in lines {
+            if let Some((name, rest)) = line.split_once(": ")
+                && let Some((kind, why)) = rest.split_once(": ")
+            {
+                reasons
+                    .entry(kind)
+                    .or_default()
+                    .push(format!("{name}: {why}"));
+            }
+        }
+        let held = reasons.into_iter().map(|(kind, why)| {
+            let more = match why.len() {
+                1 => String::new(),
+                n => format!(" (and {} more)", n - 1),
+            };
+            (kind.to_owned(), format!("{}{more}", why[0]))
         });
         Kept {
             held: held.collect(),
@@ -187,17 +204,14 @@ impl Kept {
     /// Kept in the world's folder, whole or not at all; no file when nothing is kept. A list that cannot be written is
     /// said and stops nothing: the plan's lines name the same.
     pub fn write(&self, dir: &Path) {
-        let (at, building) = (dir.join(Self::FILE), dir.join(format!(".{}.new", Self::FILE)));
         let done = if self.held.is_empty() && self.pinned == 0 {
-            match std::fs::remove_file(&at) {
+            match std::fs::remove_file(dir.join(Self::FILE)) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
                 _ => Ok(()),
             }
         } else {
             let text = format!("{{\"held\":{},\"pinned\":{}}}\n", self.rows(), self.pinned);
-            std::fs::write(&building, text)
-                .and_then(|()| std::fs::File::open(&building)?.sync_all())
-                .and_then(|()| std::fs::rename(&building, &at))
+            write_whole(dir, Self::FILE, &text)
         };
         if let Err(e) = done {
             eprintln!("worldd entries: {} not kept: {e}", Self::FILE);
@@ -211,8 +225,7 @@ pub(crate) fn tell(dir: &Path) {
     if kept.held.is_empty() && kept.pinned == 0 {
         return;
     }
-    let mut kinds: Vec<&str> = kept.held.iter().map(|(k, _)| k.as_str()).collect();
-    kinds.dedup();
+    let kinds: Vec<&str> = kept.held.iter().map(|(k, _)| k.as_str()).collect();
     eprintln!(
         "worldd: entries.held: {} kinds on the world's own entry, not the release's (health.json says why): {}; {} pinned",
         kinds.len(),
@@ -232,10 +245,10 @@ mod tests {
     fn i7412_what_a_world_keeps_is_listed_until_an_entry_of_it_is_taken() {
         let d = std::env::temp_dir().join(format!("souls-held-list-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        let line = |kind: &str| format!("entries.state-removed: {kind}: state field a is gone, and \"b\"");
-        let kinds = |d: &Path| -> Vec<String> {
-            Kept::read(d).held.into_iter().map(|(k, _)| k).collect()
-        };
+        let line =
+            |kind: &str| format!("entries.state-removed: {kind}: state field a is gone, and \"b\"");
+        let kinds =
+            |d: &Path| -> Vec<String> { Kept::read(d).held.into_iter().map(|(k, _)| k).collect() };
         Kept::of(&[line("x:a"), line("x:b")], 0).write(&d);
         assert_eq!(kinds(&d), ["x:a", "x:b"]);
         assert_eq!(
@@ -247,6 +260,9 @@ mod tests {
             .with(Kept::of(&[line("x:c")], 0), &offered)
             .write(&d);
         assert_eq!(kinds(&d), ["x:a", "x:c"], "x:b taken, x:a not offered");
+        let twice = Kept::of(&[line("x:a"), line("x:a"), line("x:a")], 0);
+        assert_eq!(twice.held.len(), 1);
+        assert!(twice.held[0].1.ends_with(" (and 2 more)"));
         Kept::of(&[], 3).write(&d);
         assert_eq!((kinds(&d).len(), Kept::read(&d).pinned), (0, 3));
         Kept::default().write(&d);
@@ -258,26 +274,24 @@ mod tests {
     #[test]
     fn i7412_a_thing_counts_for_its_kind_and_for_the_entry_it_borrows() {
         let mut t = Things::default();
-        let entry = Value::Text(Name::new("eden:chair").unwrap());
+        let entry = Value::Text(Name::new("test:stool").unwrap());
         t.add(
-            "mars:seat@00",
+            "test:sofa@00",
             &BTreeMap::from([(import_eden::F_ENTRY, entry), (62, Value::Uint(0))]),
         );
-        t.add("eden:chair@11", &BTreeMap::from([(62, Value::Uint(5))]));
-        t.add("eden:chair_activity@22", &BTreeMap::new());
-        assert_eq!(t.carrying("eden:chair", 62), 2);
-        assert_eq!(t.carrying("mars:seat", 62), 1);
-        assert_eq!(t.carrying("eden:chair", 63), 0);
-        assert_eq!(t.carrying("eden:bench", 62), 0);
+        t.add("test:stool@11", &BTreeMap::from([(62, Value::Uint(5))]));
+        t.add("test:stool_activity@22", &BTreeMap::new());
+        assert_eq!(t.carrying("test:stool", 62), 2);
+        assert_eq!(t.carrying("test:sofa", 62), 1);
+        assert_eq!(t.carrying("test:stool", 63), 0);
+        assert_eq!(t.carrying("test:bench", 62), 0);
     }
 
     #[test]
     fn i7412_an_entry_reads_a_field_of_another_kind() {
         let of = |text: &str| json::parse(text).unwrap();
-        let pours = of(
-            r#"{"state":{"level":{"n":28}},"forms":{"pour":{"effects":[
-                {"change":"transfer","field":"level","into_field":"soup"}]}}}"#,
-        );
+        let pours = of(r#"{"state":{"level":{"n":28}},"forms":{"pour":{"effects":[
+                {"change":"transfer","field":"level","into_field":"soup"}]}}}"#);
         assert!(reads(&pours, "soup"));
         assert!(reads(&pours, "level"), "the same name at both ends");
         assert!(!reads(&pours, "stand_mm"));
@@ -285,7 +299,7 @@ mod tests {
         assert!(!reads(&has, "level"), "only declared");
         let shows = of(r#"{"looks":{"shows":{"link":"follows","field":"slide"}}}"#);
         assert!(reads(&shows, "slide"));
-        let stock = of(r#"{"stock":{"books":{"kind":"eden:book","carries":["title"]}}}"#);
+        let stock = of(r#"{"stock":{"books":{"kind":"test:book","carries":["title"]}}}"#);
         assert!(reads(&stock, "title"));
         let runs = of(r#"{"forms":{"move":{"hatch":{"code":"x"}}}}"#);
         assert!(reads(&runs, "anything"), "code");

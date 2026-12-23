@@ -32,7 +32,12 @@ the machine, not a person. The code is `v2/crates/supervisor/src/deploy.rs`; the
    write the same bytes. A failed rehearsal leaves the pin where it was. When the release staged library entries for
    the world (`<world>/entries.next`, `worldd entries stage`, [release.md](../release.md)), the copy gets those
    instead of `entries/`, and after the pin they are swapped in just before the restart, in one step, so a deploy killed
-   there leaves the world one whole set (the world's own kept as `entries.before`); a canary rollback puts the world's own back only when the new build wrote no record.
+   there leaves the world one whole set (the world's own kept as `entries.before`); a canary rollback puts the world's
+   own back only when the new build wrote no record. While they change places `<world>/entries.swapping` says which set
+   goes out and to what name. A deploy killed there leaves that note, and the next stage or deploy finishes the renaming
+   by it: the world's own are `entries.before` again, never taken for the release's or removed. Where the folders do not
+   hold what the note says, both refuse `entries.swap-unsettled` and move nothing: look at `entries`, `entries.next` and
+   `entries.before`, put them right, and remove the note.
 2. **Canary.** The pin in the world's directory record is set to the new build (one conditional write, W8) and the
    world is restarted (`systemctl restart --no-block worldd@<world>`). It must serve its socket within the world's start bound
    (a real world loads its facts and replays its log): `start_within_s` from `world-limits.json`, which the install

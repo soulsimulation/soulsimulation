@@ -53,6 +53,8 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   says it once: `worldd: entries.put-back`. Otherwise it moves nothing and runs without those kinds: it says `worldd:
   entries.missing: … <n> kinds it cannot make …`, and `health.json` has `"entries":{"state":"missing","kinds":<n>,
   "do":"…"}` with the command to run while the world is stopped. The field is gone at the first start with entries.
+  This is decided: a world that stays down is worse than one with a hole. Its things of those kinds keep what the world
+  has recorded of them, an act or edit that needs their rules is refused, and they are whole again with the entries.
 - **A world on an old library entry** (#7412). `health.json` has `"entries_held":[{"kind":"…","why":"…"}]` for each kind
   whose new entry the last deploy, or the last `entries take`, did not give the world, and `"entries_pinned":<n>` for a
   fork, whose start pins its own. The world runs well on what it has. The reason says what holds it: a value on that many

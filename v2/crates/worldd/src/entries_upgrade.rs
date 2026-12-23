@@ -26,10 +26,10 @@
 //!   it (`entries.kind-unpaired`): a fork serves only under every pin its header holds.
 //! - A change is held, by name, where the world's state may no longer fit it: a state field gone that a thing of the
 //!   world carries, an entry it keeps may read or not everyone may see (`entries.state-removed`, as
-//!   [`crate::held_entries`] reads them from the world; any field gone from a body's), one given another number or type
-//!   (`entries.state-retyped`), a new one whose number a thing of the kind has a value under already
-//!   (`entries.state-number-held`), an enum value gone (`entries.state-value-removed`), an int's range narrowed
-//!   (`entries.state-narrowed`), a slot gone, renumbered or admitting less (`entries.slot-removed`,
+//!   [`crate::held_entries`] reads them from the world; any field gone from a body's entry, or from one with roles),
+//!   one given another number or type (`entries.state-retyped`), a new one whose number a thing of the kind has a
+//!   value under already (`entries.state-number-held`), an enum value gone (`entries.state-value-removed`), an int's
+//!   range narrowed (`entries.state-narrowed`), a slot gone, renumbered or admitting less (`entries.slot-removed`,
 //!   `entries.slot-renumbered`, `entries.slot-narrowed`), a role gone
 //!   (`entries.role-removed`) or another owner (`entries.owner-changed`). The world keeps its own entry of that kind,
 //!   so what holds it keeps its rules, and the release's other changes and added kinds are staged (#7412: one held
@@ -81,7 +81,9 @@ use replica::ids::sha256;
 use replica::rules::json::{self, Value as Json};
 use replica::world_model::plain;
 
-use supervisor::deploy::{Canary, ENTRIES_BEFORE, ENTRIES_NEXT, Probe, Rehearsal, rehearse};
+use supervisor::deploy::{
+    Canary, ENTRIES_BEFORE, ENTRIES_NEXT, Probe, Rehearsal, rehearse, settle_entries,
+};
 
 use crate::held_entries::{Kept, Things, open, reads};
 use crate::serve;
@@ -186,12 +188,16 @@ pub(crate) struct World<'a> {
 
 impl World<'_> {
     /// Why state field `field` (`was`) of `kind` may not go, if it may not. A body's never goes: a Soul may write it at
-    /// any moment. Nor does one not everyone may see, nor any while the world cannot be read.
+    /// any moment. Nor does one of a kind with roles, whose open activity goes on over the restart by the new entry's
+    /// forms from what the old one's left; nor one not everyone may see; nor any while the world cannot be read.
     fn holds(&self, kind: &str, old: &Json, field: &str, was: &Json) -> Option<String> {
         let n = int(was, "n").and_then(|n| u64::try_from(n).ok());
         let (Some(n), false) = (n, old.get("owner").and_then(Json::str) == Some("family")) else {
             return Some("things may hold it".into());
         };
+        if old.get("roles").is_some() {
+            return Some("an open activity of it may go by it".into());
+        }
         if !open(old, field, was) {
             return Some("things may hold it, for not everyone to see".into());
         }
@@ -287,7 +293,9 @@ pub(crate) fn unfit(
         let old_state = obj(old, "state");
         for (field, now) in new_state {
             let n = int(now, "n").and_then(|n| u64::try_from(n).ok());
-            let known = old_state.iter().any(|(f, was)| f == field || int(was, "n") == int(now, "n"));
+            let known = old_state
+                .iter()
+                .any(|(f, was)| f == field || int(was, "n") == int(now, "n"));
             let Some(n) = n.filter(|_| !known) else {
                 continue;
             };
@@ -297,7 +305,9 @@ pub(crate) fn unfit(
                     1 => "1 thing of this kind holds an older value under it".into(),
                     c => format!("{c} things of this kind hold an older value under it"),
                 },
-                Err(e) => format!("things may hold an older value under it (the world was not read: {e})"),
+                Err(e) => {
+                    format!("things may hold an older value under it (the world was not read: {e})")
+                }
             };
             out.push(format!(
                 "entries.state-number-held: {kind}: new state field {field} is number {n}, and {why}"
@@ -1017,15 +1027,22 @@ struct Left {
 }
 
 /// `plan`, or `stage` (for the deploy, or for [`take`]), its lines printed and its exit code.
-fn plan_or_stage(
-    act: &str,
-    dir: &Path,
-    world: &str,
-    kinds: &Path,
-    left: &mut Left,
-) -> i32 {
+fn plan_or_stage(act: &str, dir: &Path, world: &str, kinds: &Path, left: &mut Left) -> i32 {
     // A stage replaces what an earlier one left: only this release's entries go with this release's deploy.
+    // After a deploy killed as it swapped the entries, that may be the world's own set: it gets its name first (#9483).
     if act != "plan" {
+        match settle_entries(dir) {
+            Ok(Some(s)) if s.forward => println!(
+                "entries: {world}: an earlier deploy was killed as it swapped them: the release's are in; the world's \
+                 own kept in {ENTRIES_BEFORE}"
+            ),
+            Ok(_) => {}
+            Err(why) => {
+                let (name, why) = why.split_once(": ").unwrap_or((&why, ""));
+                println!("refused: {name}: {world}: {why}");
+                return 3;
+            }
+        }
         let _ = std::fs::remove_dir_all(dir.join(ENTRIES_NEXT));
     }
     let p = match plan(dir, kinds) {
@@ -1195,11 +1212,9 @@ mod tests {
     fn i7412_a_field_that_is_gone_holds_where_the_world_cannot_tell() {
         let of = |text: &str| json::parse(text).unwrap();
         let (unread, empty) = (Err("no log".to_owned()), Ok(Things::default()));
-        let why = |things: &R<Things>, owner: &str, field: &str| {
-            let old = of(&format!(
-                r#"{{"owner": "{owner}", "state": {{"gone": {field}}}}}"#
-            ));
-            let new = of(&format!(r#"{{"owner": "{owner}"}}"#));
+        let why = |things: &R<Things>, entry: &str, field: &str| {
+            let old = of(&format!(r#"{{{entry}, "state": {{"gone": {field}}}}}"#));
+            let new = of(&format!("{{{entry}}}"));
             let world = World {
                 things: &|| things,
                 kept: Vec::new(),
@@ -1209,15 +1224,19 @@ mod tests {
             assert_eq!(why.len() + dropped.len(), 1);
             why.concat()
         };
+        let (thing, family) = (r#""owner": "thing""#, r#""owner": "family""#);
         let numbered = r#"{"n": 62, "type": "int", "audience": {"rule": "everyone"}}"#;
-        assert_eq!(why(&empty, "thing", numbered), "");
-        let said = why(&unread, "thing", numbered);
+        assert_eq!(why(&empty, thing, numbered), "");
+        let said = why(&unread, thing, numbered);
         assert!(said.starts_with("entries.state-removed: a:b: "), "{said}");
         assert!(said.contains("not read: no log"), "{said}");
-        assert!(!why(&empty, "thing", r#"{"type": "int"}"#).is_empty());
-        assert!(!why(&empty, "family", numbered).is_empty());
-        let said = why(&empty, "thing", r#"{"n": 62, "type": "int"}"#);
+        assert!(!why(&empty, thing, r#"{"type": "int"}"#).is_empty());
+        assert!(!why(&empty, family, numbered).is_empty());
+        let said = why(&empty, thing, r#"{"n": 62, "type": "int"}"#);
         assert!(said.contains("not everyone"), "{said}");
+        let meal = r#""owner": "thing", "roles": {"diner": {"most": 4}}"#;
+        let said = why(&empty, meal, numbered);
+        assert!(said.contains("open activity"), "{said}");
     }
 
     /// #7412: a new field never reads what a thing kept under its number from an entry before the last.
@@ -1226,7 +1245,10 @@ mod tests {
         let of = |text: &str| json::parse(text).unwrap();
         let (unread, empty) = (Err("no log".to_owned()), Ok(Things::default()));
         let mut one = Things::default();
-        one.add("a:b@00", &BTreeMap::from([(62, replica::encode::Value::Uint(7))]));
+        one.add(
+            "a:b@00",
+            &BTreeMap::from([(62, replica::encode::Value::Uint(7))]),
+        );
         let one = Ok(one);
         let old = of(r#"{"owner": "thing", "state": {"level": {"n": 28, "type": "int"}}}"#);
         let why = |things: &R<Things>, n: u64| {
@@ -1242,7 +1264,10 @@ mod tests {
         assert_eq!(why(&empty, 62), "");
         assert_eq!(why(&one, 63), "");
         let said = why(&one, 62);
-        assert!(said.starts_with("entries.state-number-held: a:b: "), "{said}");
+        assert!(
+            said.starts_with("entries.state-number-held: a:b: "),
+            "{said}"
+        );
         assert!(said.contains("1 thing of this kind"), "{said}");
         assert!(why(&unread, 62).contains("not read: no log"));
     }
