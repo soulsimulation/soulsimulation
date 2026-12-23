@@ -1127,7 +1127,9 @@ fn w17_current_creator_confirmation_archive_restore_and_reservations_survive_rel
         .unwrap()
         .unwrap()
         .bytes;
-    let offer = w.offer_handoff("garden", person(1), None, 10).unwrap();
+    // An offer stands in an archive's way until it expires, by the wall clock.
+    let now = crate::accounts::serve::now();
+    let offer = w.offer_handoff("garden", person(1), None, now).unwrap();
     assert_eq!(
         archive::begin(&store, "garden", Some(person(1)), "garden", false)
             .unwrap_err()
@@ -1140,7 +1142,7 @@ fn w17_current_creator_confirmation_archive_restore_and_reservations_survive_rel
             offer["code"].as_str().unwrap(),
             "recipient",
             person(2),
-            11,
+            now + 1,
         )
         .unwrap();
     w.finish_handoff(&pending).unwrap();
@@ -1260,20 +1262,21 @@ fn i8083_the_operators_archive_looks_counts_again_and_goes_on() {
     let list = || store.get(KEY).unwrap().unwrap().bytes;
     let before = list();
     let (living, asked) = (Cell::new(2), Cell::new(0));
-    let others = || {
+    let count = |souls| archive::Living { souls, others: 1 };
+    let all = || {
         asked.set(asked.get() + 1);
-        Ok(living.get())
+        Ok(count(living.get()))
     };
-    let run = |confirm| archive::operator(&store, "garden", confirm, others);
+    let run = |confirm| archive::operator(&store, "garden", confirm, all);
 
     let (phase, souls) = run(None).unwrap();
-    assert_eq!((phase.state.as_str(), souls), ("active", Some(2)));
+    assert_eq!((phase.state.as_str(), souls), ("active", Some(count(2))));
     // Told of two, and a third came in since: refused with the new number, nothing changed.
     living.set(3);
     let refused = run(Some(("garden", 2))).unwrap_err();
     assert_eq!(
         (refused.name, refused.detail.as_str()),
-        ("archive-others-live-here", "3")
+        ("archive-souls-changed", "3")
     );
     let refused = run(Some(("Garden", 3))).unwrap_err();
     assert_eq!(refused.name, "archive-confirmation");
@@ -1281,9 +1284,34 @@ fn i8083_the_operators_archive_looks_counts_again_and_goes_on() {
         refuse("archive-souls-unknown", "no answer")
     });
     assert_eq!(unknown.unwrap_err().name, "archive-souls-unknown");
-    let missing = archive::operator(&store, "nowhere", None, others);
+    let missing = archive::operator(&store, "nowhere", None, all);
     assert_eq!(missing.unwrap_err().name, "world-missing");
     assert_eq!(list(), before, "a look or a refusal writes nothing");
+
+    // An offered handoff stands in the way while it can be accepted, for the operator as for the creator; one past its
+    // expiry does not.
+    let offer = |expires: u64| {
+        let mut value: Json = serde_json::from_slice(&list()).unwrap();
+        value["worlds"][0]["_handoff_offer"] = json!({"hash": "a", "expires": expires});
+        let etag = store.get(KEY).unwrap().unwrap().etag;
+        store
+            .put(KEY, &serde_json::to_vec(&value).unwrap(), When::Is(&etag))
+            .unwrap();
+    };
+    let now = crate::accounts::serve::now();
+    offer(now + 600);
+    let creators = || archive::begin(&store, "garden", Some(person(1)), "garden", false);
+    for refused in [
+        run(None),
+        run(Some(("garden", 3))),
+        creators().map(|p| (p, None)),
+    ] {
+        assert_eq!(refused.unwrap_err().name, "archive-handoff-pending");
+    }
+    assert!(!archive::would_begin(&store, "garden"));
+    offer(now - 1);
+    assert_eq!(run(None).unwrap().1, Some(count(3)));
+    assert!(archive::would_begin(&store, "garden"));
 
     let (begun, _) = run(Some(("garden", 3))).unwrap();
     assert_eq!(begun.state, "archiving");
