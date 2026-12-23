@@ -1,0 +1,68 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import type { Daylight } from '../../daylight.ts';
+import { LookNext, registerLookPass, type LookPass, type LookPassContext } from './index.ts';
+import { sceneFinish, type SceneDrawn } from '../WorldLook.ts';
+
+const FLOATS = { extensions: { has: () => true }, getContext: () => ({ getInternalformatParameter: () => [4, 2] }) };
+/** A view whose renderer only remembers what was filled, in order. */
+function view(tier: 'full' | 'phone' = 'full', device: object = FLOATS) {
+  const filled: (string | null)[] = [], shaders: string[] = [], scene = new THREE.Scene();
+  let to: THREE.WebGLRenderTarget | null = null;
+  const renderer = { ...device, toneMappingExposure: 1, renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) }, setRenderTarget: (t: typeof to) => { to = t; },
+    render: (s: THREE.Scene) => { filled.push(to ? `${to.width}x${to.height}` : null); shaders.push(((s.children[0] as THREE.Mesh).material as THREE.ShaderMaterial).fragmentShader); } } as unknown as THREE.WebGLRenderer;
+  const look = new LookNext({ worldId: 'w', tier, search: '?look=next', renderer, scene, available: true, worlds: {} });
+  const camera = new THREE.PerspectiveCamera(), light = { setLookScale() {} } as unknown as Daylight;
+  const draw = (width = 100, height = 60) => {
+    look.frame({ camera, light, daylight: 1, night: 0, hour: 12, dt: 0, seconds: 0, target: new THREE.Vector3(), shot: true });
+    const target = new THREE.WebGLRenderTarget(width, height, { depthTexture: new THREE.DepthTexture(width, height) });
+    return sceneFinish.get(scene)?.finish({ renderer, camera, target, output: null, contact: new THREE.Texture(), strength: 0.6 } satisfies SceneDrawn);
+  };
+  return { look, scene, draw, filled, shaders };
+}
+const pass = (over: Partial<LookPass> = {}) => {
+  const said: string[] = [], material = new THREE.ShaderMaterial();
+  const off = registerLookPass({ id: 'p', gives: 'light', wants: (r) => r.light.sun > 1, start: () => { said.push('start'); return () => said.push('undo'); },
+    draw: (ctx: LookPassContext) => { const to = ctx.map('p', 0.5); ctx.fill(material, to); return to.texture; }, ...over });
+  return { said, off };
+};
+
+void test('the scene is handed over only while the look is on, on full, a pass wants it and the device can', () => {
+  const { said, off } = pass();
+  try {
+    const { look, scene, draw } = view();
+    assert.equal(sceneFinish.has(scene), false, 'nobody wants it');
+    look.values({ light: { sun: 2 } }); assert.equal(sceneFinish.has(scene), true);
+    draw(); draw(); assert.deepEqual(said, ['start']);
+    look.set(false); assert.equal(sceneFinish.has(scene), false); assert.deepEqual(said, ['start', 'undo']);
+    look.set(true); draw(); look.values(null); assert.equal(sceneFinish.has(scene), false); assert.deepEqual(said, ['start', 'undo', 'start', 'undo']);
+    for (const other of [view('phone'), view('full', { ...FLOATS, extensions: { has: () => false } })]) { other.look.values({ light: { sun: 2 } }); assert.equal(sceneFinish.has(other.scene), false); }
+  } finally { off(); }
+});
+
+void test('maps follow the scene\'s size, the canvas comes last, and a pass that throws is left out, not the frame', (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const good = pass(), bad = pass({ id: 'q', gives: 'shade', ownContact: true, draw: () => { throw Error('no'); } });
+  try {
+    const { look, scene, draw, filled, shaders } = view(); look.values({ light: { sun: 2 } });
+    assert.equal(sceneFinish.get(scene)?.ownContact, true); assert.equal(draw(), true); assert.equal(sceneFinish.get(scene)?.ownContact, false, 'the page\'s own shading is back'); assert.deepEqual(filled, ['50x30', null]);
+    assert.ok(shaders[1].includes('lookEnlarge( tMap0, uMap0 )') && !shaders[1].includes('tMap1') && shaders[1].includes('tContact'));
+    draw(40, 20); assert.deepEqual(filled.slice(2), ['20x10', null]);
+    assert.equal(warn.mock.callCount(), 1); assert.deepEqual(bad.said, ['start', 'undo']);
+    look.dispose();
+  } finally { good.off(); bad.off(); }
+});
+
+void test('the share of sky and bounced light goes into the alpha of opaque lit materials, when a pass shades', () => {
+  const { off } = pass({ gives: 'shade' });
+  try {
+    const { look, scene } = view(), lit = [new THREE.MeshStandardMaterial(), new THREE.MeshLambertMaterial(), new THREE.MeshPhongMaterial(), new THREE.MeshToonMaterial()], not = [new THREE.MeshStandardMaterial({ transparent: true }), new THREE.MeshBasicMaterial()];
+    for (const m of [...lit, ...not]) scene.add(new THREE.Mesh(new THREE.BufferGeometry(), m));
+    look.values({ light: { sun: 2 } }); look.scan(scene);
+    const text = (m: THREE.Material, lib: 'standard' | 'lambert' | 'phong' | 'toon' | 'basic') => { const shader = { ...THREE.ShaderLib[lib], uniforms: {} } as unknown as Parameters<THREE.Material['onBeforeCompile']>[0]; m.onBeforeCompile(shader, null as unknown as THREE.WebGLRenderer); return shader.fragmentShader; };
+    for (const [i, lib] of (['standard', 'lambert', 'phong', 'toon'] as const).entries()) assert.ok(text(lit[i], lib).includes('gl_FragColor.a = 1.0 - lookPart;'), lib);
+    for (const [i, lib] of (['standard', 'basic'] as const).entries()) assert.ok(!text(not[i], lib).includes('uLookShare'), lib);
+    look.dispose();
+  } finally { off(); }
+});
