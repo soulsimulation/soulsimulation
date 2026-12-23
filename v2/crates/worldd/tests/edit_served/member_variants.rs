@@ -199,6 +199,19 @@ fn i9356_a_carrier_who_cannot_rest_its_part_here_carries_it_back_the_other_way_r
     run("a leave carried back, three quarters round", "i9356d", v);
 }
 
+/// As the first, the plan, its stock and everybody's places turned 30 degrees: the place back and each holder's
+/// place there are worked out off the world's axes. The way back is still straight; none with a turn is known.
+#[test]
+fn i9356_a_carrier_carries_its_part_back_in_a_build_turned_30_degrees() {
+    let v = Variant {
+        stock: Stock::Off(200, 1),
+        no_rest: true,
+        turned: 30_000,
+        ..PLAIN
+    };
+    run("a leave carried back, turned 30 degrees", "i9356t", v);
+}
+
 /// #9356: the same crew and frame, and a Soul that never joined stands where the frame lay, so there is no checked
 /// place to carry it back to. The two whose hands it needs ask to leave: each request waits, says so every 10 s, and
 /// at its own expiry is refused in words that say the Soul is still in the crew and still holds. A second request
