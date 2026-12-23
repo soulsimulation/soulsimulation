@@ -143,10 +143,37 @@ pub const ENTRIES_NEXT: &str = "entries.next";
 /// Where a deploy that took [`ENTRIES_NEXT`] keeps the entries it replaced: `<state>/entries.before`.
 pub const ENTRIES_BEFORE: &str = "entries.before";
 
+/// Two folders of one file system change places in one step (Linux and macOS): at every moment each name holds one of
+/// them, whole. A file system that cannot is [`no_exchange`].
+pub fn exchange(a: &Path, b: &Path) -> std::io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    Ok(renameat_with(CWD, a, CWD, b, RenameFlags::EXCHANGE)?)
+}
+
+/// Whether an [`exchange`] failed because the file system or the kernel has none.
+pub fn no_exchange(e: &std::io::Error) -> bool {
+    use rustix::io::Errno;
+    [Errno::INVAL, Errno::NOSYS, Errno::NOTSUP, Errno::OPNOTSUPP]
+        .iter()
+        .any(|n| e.raw_os_error() == Some(n.raw_os_error()))
+}
+
 /// Swaps `<state>/entries` for [`ENTRIES_NEXT`] (`forward`), the replaced ones kept as [`ENTRIES_BEFORE`], or back.
-/// Two renames in one folder; the world is restarted right after either, so it reads one whole set. When the second
-/// fails, the first is undone: the world is never left without `entries/`.
+/// The world is restarted right after either, so it reads one whole set. The two folders change places in one step
+/// ([`exchange`]) and the one taken out is then renamed, so a deploy killed at any moment leaves `entries/` whole, the
+/// old set or the new (#9483: between two renames there was none, and a world without starts with no kinds). On a file
+/// system without that step it is two renames. When the second step fails, the first is undone.
 pub fn swap_entries(state: &Path, forward: bool) -> std::io::Result<()> {
+    swap_by(state, forward, &exchange, &mut |_| {})
+}
+
+/// [`swap_entries`] by `exchange`; `at` is told each step done (the tests look at what a kill there would leave).
+fn swap_by(
+    state: &Path,
+    forward: bool,
+    exchange: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
+    at: &mut dyn FnMut(&str),
+) -> std::io::Result<()> {
     let (live, next, before) = (
         state.join("entries"),
         state.join(ENTRIES_NEXT),
@@ -155,14 +182,28 @@ pub fn swap_entries(state: &Path, forward: bool) -> std::io::Result<()> {
     // (where the live set goes, what comes in)
     let (out, cur) = if forward {
         let _ = std::fs::remove_dir_all(&before);
+        at("cleared");
         (&before, &next)
     } else {
         (&next, &before)
     };
-    std::fs::rename(&live, out)?;
-    std::fs::rename(cur, &live).inspect_err(|_| {
-        let _ = std::fs::rename(out, &live);
-    })
+    match exchange(&live, cur) {
+        Ok(()) => {
+            at("exchanged");
+            std::fs::rename(cur, out).inspect_err(|_| {
+                let _ = exchange(&live, cur);
+            })?;
+        }
+        Err(e) if no_exchange(&e) => {
+            std::fs::rename(&live, out)?;
+            std::fs::rename(cur, &live).inspect_err(|_| {
+                let _ = std::fs::rename(out, &live);
+            })?;
+        }
+        Err(e) => return Err(e),
+    }
+    at("named");
+    Ok(())
 }
 
 fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -2410,6 +2451,51 @@ mod tests {
         std::fs::remove_dir_all(state.join(ENTRIES_NEXT)).unwrap();
         assert!(swap_entries(&state, true).is_err());
         assert_eq!(read("entries"), "old", "never left without entries");
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+    /// #9483: at every step of a swap, forward or back, what a deploy killed there leaves is a whole `entries/`: the set
+    /// it had until the exchange, the other from then on. A second step that fails is undone, and a file system with no
+    /// exchange ends each way as one with it.
+    #[test]
+    fn i9483_a_deploy_killed_as_it_swaps_leaves_whole_entries() {
+        type By<'a> = &'a dyn Fn(&Path, &Path) -> std::io::Result<()>;
+        let state = std::env::temp_dir().join(format!("swap-killed-{}", std::process::id()));
+        let read = |d: &str| std::fs::read_to_string(state.join(d).join("a.json")).ok();
+        let write = |d: &str, text: &str| {
+            std::fs::create_dir_all(state.join(d)).unwrap();
+            std::fs::write(state.join(d).join("a.json"), text).unwrap();
+        };
+        let none = |_: &Path, _: &Path| -> std::io::Result<()> {
+            Err(std::io::Error::from(rustix::io::Errno::INVAL))
+        };
+        for (how, by) in [("exchange", &exchange as By), ("renames", &none as By)] {
+            let _ = std::fs::remove_dir_all(&state);
+            write("entries", "old");
+            write(ENTRIES_BEFORE, "older");
+            write(ENTRIES_NEXT, "new");
+            for (forward, was, is) in [(true, "old", "new"), (false, "new", "old")] {
+                let mut steps = Vec::new();
+                swap_by(&state, forward, by, &mut |step| {
+                    let want = if step == "cleared" { was } else { is };
+                    assert_eq!(read("entries").as_deref(), Some(want), "{how}: {step}");
+                    steps.push(step.to_owned());
+                })
+                .unwrap();
+                assert_eq!(steps.last().map(String::as_str), Some("named"));
+                assert_eq!(steps.contains(&"exchanged".to_owned()), how == "exchange");
+                let (kept, gone) = match forward {
+                    true => (ENTRIES_BEFORE, ENTRIES_NEXT),
+                    false => (ENTRIES_NEXT, ENTRIES_BEFORE),
+                };
+                assert_eq!((read(kept).as_deref(), read(gone)), (Some(was), None));
+            }
+            // Back with the released set's name taken: the swap fails, and the world has what it had.
+            write(ENTRIES_BEFORE, "older");
+            assert!(swap_by(&state, false, by, &mut |_| {}).is_err(), "{how}");
+            assert_eq!(read("entries").as_deref(), Some("old"), "{how}");
+            assert_eq!(read(ENTRIES_BEFORE).as_deref(), Some("older"), "{how}");
+        }
         let _ = std::fs::remove_dir_all(&state);
     }
 
