@@ -113,7 +113,8 @@ type ModelLike = {
   ground?(): { extent?: readonly number[] };
   editSeq?: number;
 };
-type LayerLike = { active: boolean; groundAt(x: number, z: number): number | null; groundPeek?(x: number, z: number): number | null; lightCandidates?(): Iterable<{ id: string }> | null; group: THREE.Object3D; movingLights?():Iterable<string>; lightObject?(id:string):THREE.Object3D|undefined; coverCandidates?(x: number, z: number): THREE.Object3D[] };
+type LayerLike = { active: boolean; groundAt(x: number, z: number): number | null; groundPeek?(x: number, z: number): number | null; lightCandidates?(): Iterable<{ id: string }> | null; group: THREE.Object3D; movingLights?():Iterable<string>; lightObject?(id:string):THREE.Object3D|undefined; coverCandidates?(x: number, z: number): THREE.Object3D[];
+  stirred?: { n: number; at: [number, number, number][] } };
 
 /** God worlds get Eden's living presentation: lamps that light at dusk with warm pools and halos, the sky, weather
  *  (scheduled, or the god's), and rain that stays out of god-built rooms. One per live view. */
@@ -136,10 +137,13 @@ const UPPER_STOREY = 2;
 const FLOOR_REACH = 1.2;
 const STOREY_PROBE = new THREE.Raycaster(), DOWN = new THREE.Vector3(0, -1, 0);
 /** #7613: the floor probes' time, ms: a scan probes the lights it has no floor for while this lasts, and the rest, with
- *  the 10 s refresh of every floor, are probed a few each frame for as long. Each probe casts at everything drawn round
+ *  those to ask again (`askFloors`), are probed a few each frame for as long. Each probe casts at everything drawn round
  *  the light (on Eden 2026, about 360 lights standing high at 2 to 3 ms each): all in one scan, the page stood still
  *  about 1.1 s every 10 s. */
 const FLOOR_BUDGET_MS = 3;
+/** #9705: a floor is asked again when something near its light came to rest, was taken up or went (the layer's `stirred`).
+ *  The safety net, for what tells nobody (a thing that never rests, a building site): each once in this time, spread evenly. */
+const FLOOR_ROUND_MS = 300_000;
 /** The floor under a light standing at (x, y, z): the lowest surface drawn (not the light itself) within FLOOR_REACH under
  *  it, when something is solid just under it (the floor or the furniture it stands on); else null. */
 function floorUnder(roots: THREE.Object3D[], own: THREE.Object3D | undefined, x: number, y: number, z: number): number | null {
@@ -205,10 +209,17 @@ export class GodWorldLiving {
   private moveVersion=0;
   private sourceScans=0;
   /** #7613: the floor under each light standing high (`floorUnder`), by light and place; those still to probe, or to
-   *  probe again (the 10 s refresh), with the time the current pass may spend; whether a probe found a floor changed. */
+   *  probe again (`askFloors`), with the time the current pass may spend; whether a probe found a floor changed. */
   private floors = new Map<string, number | null>();
   private floorQueue = new Map<string, { id: string; x: number; y: number; z: number }>();
   private floorUntil = 0;
+  /** #9705: the lights standing high, the longest unasked by the round first; the copy of the world they were asked in; the
+   *  layer's `stirred` count up to which they were asked, and at the last frame; when the round last asked one. */
+  private floorSpots = new Map<string, { id: string; x: number; y: number; z: number }>();
+  private floorsOf: unknown = null;
+  private stirAsked = 0;
+  private stirSeen = 0;
+  private roundAt = 0;
   private floorMoved = false;
   /** M01-style counter: floor probes run, for tests and the camera log. */
   floorProbes = 0;
@@ -248,14 +259,24 @@ export class GodWorldLiving {
     return floorUnder(this.layer.coverCandidates?.(x, z) ?? [this.layer.group], this.layer.lightObject?.(id), x, y, z);
   }
   /** The floor under a light standing high, as far as it is known: probed now while the scan's time lasts, else the last
-   *  answer (none: the ground) until a frame's probe gives it. `again`: the 10 s refresh, probed in the frames after. */
-  private floorAt(id: string, x: number, y: number, z: number, again: boolean, used: Set<string>): number | null {
+   *  answer (none: the ground) until a frame's probe gives it. */
+  private floorAt(id: string, x: number, y: number, z: number, used: Set<string>): number | null {
     const key = `${id}|${x.toFixed(3)}|${y.toFixed(3)}|${z.toFixed(3)}`; used.add(key);
-    const known = this.floors.has(key);
-    if (known && !again) return this.floors.get(key)!;
-    if (!known && performance.now() < this.floorUntil) { const f = this.probeFloor(id, x, y, z); this.floors.set(key, f); this.floorQueue.delete(key); return f; }
-    this.floorQueue.set(key, { id, x, y, z });
-    return known ? this.floors.get(key)! : null;
+    if (this.floors.has(key)) return this.floors.get(key)!;
+    const spot = { id, x, y, z }; this.floorSpots.set(key, spot);
+    if (performance.now() < this.floorUntil) { const f = this.probeFloor(id, x, y, z); this.floors.set(key, f); this.floorQueue.delete(key); return f; }
+    this.floorQueue.set(key, spot);
+    return null;
+  }
+  /** #9705: which floors to ask again: near what stirred up to the last frame (this frame's is not all in place yet), all
+   *  of them in a new copy of the world or when more stirred than the layer keeps, and one of the round when its time comes. */
+  private askFloors(nowMs: number) {
+    const s = this.layer.stirred, from = this.stirAsked, to = this.stirAsked = this.stirSeen; this.stirSeen = s?.n ?? 0;
+    if (this.model !== this.floorsOf || (s && s.n - from > 1024)) { this.floorsOf = this.model; for (const [key, q] of this.floorSpots) this.floorQueue.set(key, q); }
+    else if (s) for (let i = from; i < to; i++) { const [x, z, r] = s.at[i % 1024]; for (const [key, q] of this.floorSpots) if (Math.hypot(q.x - x, q.z - z) < r + 0.1) this.floorQueue.set(key, q); }
+    if (this.floorQueue.size || nowMs - this.roundAt < FLOOR_ROUND_MS / this.floorSpots.size) return;
+    this.roundAt = nowMs;
+    for (const [key, q] of this.floorSpots) { this.floorSpots.delete(key); this.floorSpots.set(key, q); this.floorQueue.set(key, q); break; }
   }
   /** A frame's share of the floors still to probe; when one changed, the next update scans again with it. */
   private probeFloors() {
@@ -275,7 +296,7 @@ export class GodWorldLiving {
     setClockNight(daylight === null ? null : 1 - Math.max(0, Math.min(1, daylight)));
     setNightLightStrength(daylight, this.pools.gain);
     const moved=this.movePortable();
-    this.probeFloors();
+    this.askFloors(nowMs); this.probeFloors();
     if (this.paintedShare !== sharedNightLights() && this.bounds) this.paint(nowMs, reducedMotion);
     if (this.patterns && this.renderer && (moved||(this.patterned&&(!reducedMotion || reducedMotion !== this.reduced)))) this.patterns.render(this.renderer, worldSeconds(nowMs / 1000), reducedMotion);
     this.reduced = reducedMotion;
@@ -298,8 +319,6 @@ export class GodWorldLiving {
     // every entity (~4,900 on Eden 2026, ~4% of a phone frame) runs only then (and every 10 s, to be safe)
     const seq = (this.layer as unknown as { seq?: unknown }).seq, s = this.scanned;
     if (typeof seq === 'number' && s && s.model === m && s.seq === seq && nowMs - s.at < 10_000) return;
-    // (#7613: nothing changed but the time: the 10 s refresh, whose floors are probed again in the frames after it)
-    const again = typeof seq === 'number' && !!s && s.model === m && s.seq === seq;
     const usedFloors = new Set<string>(); this.floorUntil = performance.now() + FLOOR_BUDGET_MS;
     this.scanned = typeof seq === 'number' ? { model: m, seq, at: nowMs } : null;
     this.scans++;
@@ -347,7 +366,7 @@ export class GodWorldLiving {
       const holder = e.in && e.in.parent !== 'world' ? m.entities.get(e.in.parent) : undefined;
       const held = !moving && holder ? m.worldPose(holder).y : null;
       const floor = moving ? null : held !== null && held - ground > UPPER_STOREY ? held
-        : p.y - ground > UPPER_STOREY ? this.floorAt(e.id, p.x, p.y, p.z, again, usedFloors) : null;
+        : p.y - ground > UPPER_STOREY ? this.floorAt(e.id, p.x, p.y, p.z, usedFloors) : null;
       const upper = floor !== null;
       for (const [i, light] of lights.entries()) {
         if (light.on === false) continue;
@@ -366,7 +385,7 @@ export class GodWorldLiving {
       }
     } };
     if (m.readPass) m.readPass(scan); else scan();
-    for (const key of this.floors.keys()) if (!usedFloors.has(key)) { this.floors.delete(key); this.floorQueue.delete(key); }
+    for (const key of this.floors.keys()) if (!usedFloors.has(key)) { this.floors.delete(key); this.floorSpots.delete(key); this.floorQueue.delete(key); }
     storeyLayers(upperPools);
     const bounds = worldNightBounds(m.constants?.extent, m.ground?.().extent);
     const sig = JSON.stringify([sources, marks, bounds, beacons]);
