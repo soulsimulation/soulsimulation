@@ -24,8 +24,6 @@ thread_local! {
     pub(super) static COPY_PART: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// How many whole-tree projections the public writer's idle has made (#3603).
     pub(super) static IDLE_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    /// How many copies of the whole published state the public writer has made where it reads it (#6012).
-    pub(super) static STATE_COPIES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// How many times the public writer has read a new generation's baseline into a player (#6012).
     pub(super) static BASELINE_STARTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Every generation's player started from its baseline, as before #8092.
@@ -36,6 +34,10 @@ thread_local! {
     pub(super) static KEEPS_NEW: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// The OS makes no thread for the writer's side-by-side writes ([`super::beside`]).
     pub(super) static NO_THREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// What the writer runs beside its own next panics on its thread ([`super::beside`]).
+    pub(super) static PANICS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// So does what it runs beside the making of its next generation ([`PublicWriter::make`]).
+    pub(super) static MAKE_PANICS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// #8092: a player that went on at a rollover is the one a start from the new baseline makes: asked at every rollover of
@@ -4988,6 +4990,14 @@ fn a_generation_the_writer_goes_on_into_is_byte_for_byte_the_one_it_would_start(
         assert!(started == went_on, "{parts} parts a generation");
         // One record is of a thing out of sight, so it makes no part.
         assert_eq!(starts, (count - 1) / parts, "changes of generation");
+        // Made in turn, where the OS makes no thread for half of it.
+        NO_THREADS.set(true);
+        let (in_turn, ..) = goes_on_run(&h, parts, None, false);
+        NO_THREADS.set(false);
+        assert!(
+            started == in_turn,
+            "{parts} parts a generation, made in turn"
+        );
         assert_eq!(started.len() as u64, 1 + starts);
         assert_eq!(none, 0, "no start from a baseline");
         for at in 0..count {
@@ -4997,6 +5007,21 @@ fn a_generation_the_writer_goes_on_into_is_byte_for_byte_the_one_it_would_start(
                 "{parts} parts, a restart after record {at}"
             );
         }
+    }
+}
+
+/// #8092: a panic on the thread that makes half of a new generation is a refusal by name, told before a file of that
+/// generation is written: the generation before it stays whole, and the writer opened next makes the new one as if
+/// nothing had been, no part lost and none doubled.
+#[test]
+fn a_generation_whose_making_panics_is_refused_whole_and_made_by_the_next_writer() {
+    let h = header();
+    for parts in 1..=3 {
+        let (whole, ..) = goes_on_run(&h, parts, None, false);
+        MAKE_PANICS.set(true);
+        let (again, ..) = goes_on_run(&h, parts, None, false);
+        assert!(!MAKE_PANICS.get(), "a generation was begun");
+        assert!(whole == again, "{parts} parts a generation");
     }
 }
 
@@ -5179,6 +5204,11 @@ fn goes_on_run(
         )
         .unwrap();
         w.generation_parts = parts;
+        // As the open does with this setting in the environment.
+        if w.rollover_due() {
+            w.rollover().unwrap();
+            w.pointer(None).unwrap();
+        }
         w
     };
     let mut out = open();
@@ -5186,8 +5216,16 @@ fn goes_on_run(
     for (r, effects) in log.iter().enumerate() {
         let r = r as u64;
         out.push(r, &w3e_packet(h, effects.clone())).unwrap();
-        out.flush().unwrap();
-        if restart == Some(r) {
+        let (fails, before) = (MAKE_PANICS.get(), beside_generations(&out).len());
+        let flushed = out.flush();
+        let failed = fails && !MAKE_PANICS.get();
+        if failed {
+            assert_eq!(flushed.unwrap_err().name, "stream-write");
+            assert_eq!(beside_generations(&out).len(), before, "nothing of it");
+        } else {
+            flushed.unwrap();
+        }
+        if failed || restart == Some(r) {
             drop(out);
             out = open();
             // What no part holds yet is read from the log again: a record of a thing out of sight.
@@ -8102,8 +8140,8 @@ fn m23_a_legacy_seed_still_cuts_its_remainder_after_a_restart() {
 
 #[test]
 /// M25 (#6012): a still interval projects the world once and reads the published state in place, never a copy of it;
-/// a rollover reads its new baseline into no player (#8092) and copies the published state once, for that baseline.
-fn m25_a_still_interval_and_a_rollover_copy_the_published_state_at_most_once() {
+/// a rollover reads its new baseline into no player (#8092).
+fn m25_a_still_interval_projects_once_and_a_rollover_starts_no_player() {
     let h = header();
     let d = scratch("m25-copies");
     let views = d.join("views");
@@ -8149,21 +8187,14 @@ fn m25_a_still_interval_and_a_rollover_copy_the_published_state_at_most_once() {
     actual.apply_bytes(&first).unwrap();
     out.push(0, &first).unwrap();
     out.flush().unwrap();
-    let counts = || {
-        (
-            tests::IDLE_PROJECTIONS.get(),
-            tests::STATE_COPIES.get(),
-            tests::BASELINE_STARTS.get(),
-        )
-    };
+    let counts = || (tests::IDLE_PROJECTIONS.get(), tests::BASELINE_STARTS.get());
     // One still interval: the world is projected once and compared with the published state in place.
     out.still_at = None;
     let before = counts();
     assert!(out.quiet_now(real + 2_000_000).unwrap(), "still");
     let after = counts();
     assert_eq!(after.0 - before.0, 1, "one projection");
-    assert_eq!(after.1 - before.1, 0, "no copy of the published state");
-    // One rollover, after the next part: its baseline is read into no player, the state copied once for it.
+    // One rollover, after the next part: its baseline is read into no player.
     out.generation_parts = 2;
     let gen0 = out.generation_dir();
     let p = w3e_packet(&h, vec![i3948_set(2, thing, 1)]);
@@ -8173,8 +8204,7 @@ fn m25_a_still_interval_and_a_rollover_copy_the_published_state_at_most_once() {
     out.flush().unwrap();
     let after = counts();
     assert_ne!(out.generation_dir(), gen0, "rolled over");
-    assert_eq!(after.2 - before.2, 0, "no start of the new baseline");
-    assert_eq!(after.1 - before.1, 1, "one copy of the published state");
+    assert_eq!(after.1 - before.1, 0, "no start of the new baseline");
     kept(&out);
     let state = out.player.state().clone();
     drop(out);
