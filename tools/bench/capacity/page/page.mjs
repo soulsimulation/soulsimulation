@@ -4,7 +4,7 @@
 // For each size it seeds Eden with that many Souls (V2_SEED_SOULS), serves it on this machine as soul.game does
 // (tools/playtest/arena/new-engine/old-page.mjs: worldd, gatewayd, the stream's origin, the built apps/web), signs the
 // Souls in with their seeded tokens and walks them among the things within --radius metres of where they stand
-// (`world:walk`, each a new one every 6 to 10 s: tools/bench/capacity/viewers/v2.mjs's walkers). No model is called.
+// (`world:walk`, one after another, with at most 4 s between). No model is called.
 // Then each arm opens the page in a fresh context, waits for arrival and --warm-sec, and measures --measure-sec:
 //   desktop   the desktop page, processor as it is
 //   laptop    the desktop page, processor slowed 2 times (how the owner's mid-laptop bar is read until one is named)
@@ -17,19 +17,19 @@
 //
 //   node tools/bench/capacity/page/page.mjs [--souls 12,50,200,500] [--tiers desktop,laptop,phone] [--cameras free,live]
 //        [--repeats 2] [--measure-sec 30] [--warm-sec 15] [--radius 30] [--profile-at 12,50,200,500] [--out <dir>]
-//        [--ab 'before=;after=x=1'] [--browser-cpus 0-7] [--allow-software]
+//        [--ab 'before=;after=x=1'] [--browser-cpus 0-7] [--hour 12:00] [--gather-sec 900] [--allow-software]
 // Needs what old-page.mjs needs (a built apps/web, `pnpm build:viewer`, caddy, the engine's release programs or V2_BIN).
 // --ab: every arm once per variant (its query added to the page's address), in ABBA order over the repeats.
-// --browser-cpus (Linux): the browser's own cores; run the whole command under `taskset` for the world's.
+// --hour: the picture's time of day (lamps cost at night). --browser-cpus (Linux): the browser's own cores; run the whole command under `taskset` for the world's.
 // Writes <out>/{results.json, REPORT.md}, a picture per arm and the profiles. Loopback only, never a live world.
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { availableParallelism, loadavg } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { startOldPage } from '../../../playtest/arena/new-engine/old-page.mjs';
-import { REPLICA_PKG } from '../../../playtest/arena/new-engine/seat.mjs';
 import { worldArrived } from '../../../playtest/lib/arrival.mjs';
 import { browsersPath, launchArgs, resolvePlaywright } from '../../../playtest/lib/platform.mjs';
 import { cbor, idText } from '../viewers/v2-stats.mjs';
@@ -38,7 +38,7 @@ import { costs, frameStats, quantile, table } from './page-stats.mjs';
 const ROOT = resolve(import.meta.dirname, '../../../..');
 const { values: o } = parseArgs({ options: { souls: { type: 'string', default: '12,50,200,500' }, tiers: { type: 'string', default: 'desktop,laptop,phone' }, cameras: { type: 'string', default: 'free,live' },
   repeats: { type: 'string', default: '2' }, 'measure-sec': { type: 'string', default: '30' }, 'warm-sec': { type: 'string', default: '15' }, radius: { type: 'string', default: '30' }, 'profile-at': { type: 'string', default: '12,50,200,500' },
-  out: { type: 'string' }, ab: { type: 'string' }, 'browser-cpus': { type: 'string' }, 'allow-software': { type: 'boolean', default: false } } });
+  out: { type: 'string' }, ab: { type: 'string' }, 'browser-cpus': { type: 'string' }, hour: { type: 'string', default: '12:00' }, 'gather-sec': { type: 'string', default: '900' }, 'allow-software': { type: 'boolean', default: false } } });
 const list = (s) => s.split(',').filter(Boolean), SIZES = list(o.souls).map(Number), TIERS = list(o.tiers), CAMERAS = list(o.cameras), REPEATS = Number(o.repeats), PROFILE_AT = new Set(list(o['profile-at']).map(Number));
 const TIER = { desktop: { slow: 1, context: { viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 }, query: '' }, laptop: { slow: 2, context: { viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 }, query: '' },
   phone: { slow: 4, context: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }, query: 'quality=phone' } };
@@ -47,16 +47,20 @@ const VARIANTS = o.ab ? o.ab.split(';').map((x) => { const k = x.indexOf('='); r
 const OUT = resolve(o.out ?? join(ROOT, '.local/bench/page', new Date().toISOString().replace(/[:.]/g, '-')));
 mkdirSync(OUT, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms))), log = (s) => console.error(`[page ${new Date().toISOString().slice(11, 19)}] ${s}`);
+// the engine's programs and the stream's reader: V2_BIN and V2_REPLICA_PKG, else this machine's shared build of this engine
+if (!process.env.V2_BIN || !process.env.V2_REPLICA_PKG) { const b = JSON.parse(execFileSync(process.execPath, [join(ROOT, 'v2/tools/dev/engine-build.mjs'), '--checkout', ROOT], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })); process.env.V2_BIN ??= b.bin; process.env.V2_REPLICA_PKG ??= b.pkg; }
+const REPLICA_PKG = resolve(process.env.V2_REPLICA_PKG);
 const wire = await import(pathToFileURL(join(REPLICA_PKG, 'replica.js')).href);
 wire.initSync({ module: readFileSync(join(REPLICA_PKG, 'replica_bg.wasm')) });
 
 // ------------------------------------------------------------------ the Souls
 /** The things that stand on the open ground now, from the world's own stream: [{id, pos: [x, y, z] mm}]. */
-async function thingsOf(world) {
-  const route = Object.values(JSON.parse(readFileSync(join(world.dir, 'routes.json'), 'utf8')).worlds)[0], base = new URL(route.stream, world.origin);
+async function thingsOf({ world, page }) {
+  const route = Object.values(JSON.parse(readFileSync(join(world.dir, 'routes.json'), 'utf8')).worlds)[0], base = new URL(route.stream, page);
   const file = async (f) => { const r = await fetch(new URL(f, base)); if (!r.ok) throw new Error(`${f}: ${r.status}`); return new Uint8Array(await r.arrayBuffer()); };
   let p = null;
   for (let i = 0; i < 240 && !(p?.generation && (p.newest ?? -1) >= 0); i++) { p = await file('pointer').then((b) => JSON.parse(wire.readPointer(b)), () => null); if (!(p?.newest >= 0)) await sleep(500); }
+  if (!(p?.newest >= 0)) throw new Error(`the stream at ${base} has no first part`);
   const player = wire.StreamPlayer.fromBaseline(await file(`../../../headers/${p.header}`), await file(`g/${p.generation}/baseline`));
   for (let n = 0; n <= p.newest; n++) player.playDeferred(await file(`g/${p.generation}/${n}`));
   // a thing of the import keeps its old id (its field 1): where it stands is in the facts the world was seeded from
@@ -65,20 +69,30 @@ async function thingsOf(world) {
   player.free();
   return out;
 }
-/** Every seeded Soul signed in and walking among `targets`. */
+/** The seeded Souls' grants, given back to the gateway: the directory of a local world writes the file with its own only. */
+function admit(world) {
+  const file = join(world.dir, 'world/tokens'), own = readFileSync(file, 'utf8').trim(), seeded = readFileSync(join(world.dir, 'world/souls.tokens'), 'utf8').trim().split('\n');
+  writeFileSync(file, [own, ...seeded.map((t) => `${t.slice(0, t.lastIndexOf('.'))} ${createHash('sha256').update(t).digest('hex')}`)].filter(Boolean).join('\n') + '\n');
+}
+/** Every seeded Soul signed in and walking among `targets`: a new walk 0 to 4 s after the last one ended, or after 90 s. */
 function walkers(world, targets) {
   const meta = JSON.parse(readFileSync(join(world.dir, 'world/world.json'), 'utf8')), scope = Buffer.from(meta.souls_scope, 'hex');
-  const tokens = readFileSync(join(world.dir, 'world/souls.tokens'), 'utf8').trim().split('\n'), counts = { signedIn: 0, sent: 0, accepted: 0, refused: 0, closed: 0 };
+  const tokens = readFileSync(join(world.dir, 'world/souls.tokens'), 'utf8').trim().split('\n'), counts = { signedIn: 0, sent: 0, refused: 0, ended: 0, as: {}, arrived: 0, closed: 0 };
   const stops = tokens.map((token) => {
     const counter = BigInt(/^soul-[0-9a-f]+-(\d+)\./.exec(token)[1]), ws = new WebSocket(world.gateway);
-    let seq = 0n, timer = null, step = 'hello', on = true;
+    let seq = 0n, timer = null, step = 'hello', on = true, arrived = false;
     ws.binaryType = 'arraybuffer';
-    const walk = () => { if (!on) return; ws.send(wire.wireIntent(scope, counter, 'world:walk', ++seq, new Uint8Array(), BigInt(Number.MAX_SAFE_INTEGER), targets[Math.floor(Math.random() * targets.length)])); counts.sent++; timer = setTimeout(walk, 6000 + Math.random() * 4000); };
+    const again = (ms) => { clearTimeout(timer); timer = setTimeout(walk, ms); };
+    const walk = () => { if (!on) return; ws.send(wire.wireIntent(scope, counter, 'world:walk', ++seq, new Uint8Array(), BigInt(Number.MAX_SAFE_INTEGER), targets[Math.floor(Math.random() * targets.length)])); counts.sent++; again(90_000); };
     ws.onopen = () => ws.send(wire.wireHello());
     ws.onmessage = (m) => {
       if (step === 'hello') { ws.send(wire.wireSignIn(token, new Uint8Array(), undefined)); step = 'outcome'; return; }
+      if (typeof m.data === 'string' || !m.data.byteLength) return; // a keep-alive
       const f = wire.wireFrame(new Uint8Array(m.data)).split(' ');
-      if (f[0] === 'outcome' && step === 'outcome') { step = 'on'; counts.signedIn++; timer = setTimeout(walk, Math.random() * 6000); } else if (f[0] === 'answer') { if (f[3] === '2') counts.refused++; else if (f[3] === '3') counts.accepted++; }
+      if (f[0] === 'outcome' && step === 'outcome') { step = 'on'; counts.signedIn++; again(Math.random() * 4000); return; }
+      if (f[0] !== 'answer' || f[1] !== String(seq)) return;
+      if (f[3] === '2') counts.refused++; else if (f[3] === '4') { counts.ended++; counts.as[f[4]] = (counts.as[f[4]] ?? 0) + 1; if (!arrived && f[4] === 'completed') { arrived = true; counts.arrived++; } } else return;
+      again(Math.random() * 4000);
     };
     ws.onclose = () => { if (on) counts.closed++; clearTimeout(timer); };
     return () => { on = false; clearTimeout(timer); ws.close(); };
@@ -190,16 +204,22 @@ try {
   if (!o['allow-software'] && /none|swiftshader|llvmpipe|software/i.test(res.renderer)) throw new Error('a software renderer: its times are no result (--allow-software to try the bench itself)');
   for (const souls of SIZES) {
     process.env.V2_SEED_SOULS = String(souls);
-    page = await startOldPage({ template: 'worlds/templates/eden-2026.json', dir: join(OUT, `w${souls}`), log, timeoutMs: 600_000 });
+    page = await startOldPage({ template: 'worlds/templates/eden-2026.json', dir: join(OUT, `w${souls}`), pkg: REPLICA_PKG, bin: resolve(process.env.V2_BIN), log, timeoutMs: 600_000 });
     // the Souls are seeded round the middle of the open ground (run.sh `--at 0,0`)
-    const near = (await thingsOf(page.world)).filter((n) => Math.hypot(n.pos[0], n.pos[2]) <= Number(o.radius) * 1000).map((n) => n.id);
+    const near = (await thingsOf(page)).filter((n) => Math.hypot(n.pos[0], n.pos[2]) <= Number(o.radius) * 1000).map((n) => n.id);
     log(`${souls} Souls; ${near.length} things within ${o.radius} m to walk to`);
     if (near.length < 2) throw new Error('nothing near the Souls to walk to');
+    admit(page.world);
+    await sleep(5000); // the gateway looks at the file every 2 s
     walk = walkers(page.world, near);
-    await sleep(20_000);
+    // they are seeded in a row along x, 2 m apart: up to --gather-sec until nearly all have walked in
+    for (const from = Date.now(); walk.counts.arrived < 0.95 * souls && Date.now() - from < Number(o['gather-sec']) * 1000;) await sleep(2000);
+    await sleep(10_000);
+    log(`walks: ${JSON.stringify(walk.counts)}`);
+    if (walk.counts.signedIn < souls) throw new Error(`${walk.counts.signedIn} of ${souls} Souls signed in`);
     const free = 'eye=0,16,36&at=0,0,0';
     for (let repeat = 1; repeat <= REPEATS; repeat++) for (const tier of TIERS) for (const camera of CAMERAS) for (const v of repeat % 2 ? VARIANTS : [...VARIANTS].reverse()) {
-      const q = [TIER[tier].query, camera === 'free' ? free : '', v.query].filter(Boolean).join('&'), name = [souls, tier, camera, v.name].filter(Boolean).join('-'), load = +loadavg()[0].toFixed(1);
+      const q = [`hour=${o.hour}`, TIER[tier].query, camera === 'free' ? free : '', v.query].filter(Boolean).join('&'), name = [souls, tier, camera, v.name].filter(Boolean).join('-'), load = +loadavg()[0].toFixed(1);
       let row;
       try { row = await arm(browser, `${page.page}${q ? `?${q}` : ''}`, tier, { shot: repeat === 1 ? join(OUT, `${name}.png`) : null, profile: repeat === 1 && PROFILE_AT.has(souls) && tier !== 'desktop' ? join(OUT, `${name}.cpuprofile`) : null }); }
       catch (e) { row = { error: String(e?.message ?? e).split('\n')[0].slice(0, 200) }; }
