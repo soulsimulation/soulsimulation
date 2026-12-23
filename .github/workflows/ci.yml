@@ -816,6 +816,96 @@ jobs:
           node tools/playtest/rack-bay/nightly.mjs --plan mars:shade_site --runs 1 || rc=1
           exit "$rc"
 
+  # Memory stays flat (#8107, #8111): one local world on Eden's template and everything that serves it, ten scripted Souls
+  # and two real clients for thirty minutes, each process's memory read every 15 s. From minute 10 a process whose
+  # memory climbs faster than the bar fails the job, which names it. The bar, MB an hour, from the steepest 20-minute
+  # slopes measured on 22 Dec: 25 for the world (11 in the two-hour run of #8107, 6 in a clean run of this job), 300 for
+  # the two real Soul clients together (203 and 90), 100 for each other process (19 here; its collectors swing more on a
+  # loaded machine). A stand-in leak of 10 MB a minute (--leak 10) read 553 and failed the job by name. The size at the
+  # end is not judged here: 20 minutes are too short. A slower leak is the two-hour run's to find.
+  # Daily and manual full runs only. tools/bench/memory-flat/run.mjs says what runs.
+  memory-flat:
+    needs: scope
+    if: needs.scope.outputs.any == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    # The pinned `soul` client's download, as smoke's (#7312).
+    env:
+      GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Same dest, store path and key as the qualify legs, so this job reads main's pnpm store entry (restore only).
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - name: Locate the pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: Restore pnpm store
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      # Restore only: this job pulls only web,runtime, and a save under the shared key would leave out the test set.
+      - name: Restore media cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - name: Pull media (web, runtime)
+        timeout-minutes: 15
+        run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - run: pnpm --filter web build
+      - name: The people's character set, which the page's start asks for
+        run: pnpm build:viewer
+      - name: Install the pinned Rust toolchain
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          rustup target add wasm32-unknown-unknown
+      # No cargo cache: it holds debug builds only (the facts-worldd legs' finding, #7648).
+      - name: Build the engine's programs, release, and replica's WASM package
+        timeout-minutes: 30
+        working-directory: v2
+        run: |
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -p driver
+          cargo build --release --locked -p supervisor
+          cargo build --release --locked -p assets --bin assets-check
+          cargo build --release --locked -p directoryd --bin register-world
+          bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/release"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+      # run.sh's own page, which the local world's front door serves the client files beside
+      - name: Build the engine's page
+        run: |
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && V2_REPLICA_PKG="$SOULS_REPLICA_PKG" npx vite build --logLevel warn)
+      - name: Install caddy
+        run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: Thirty minutes, ten Souls
+        env:
+          BRAIN_MODE: fake
+        run: |
+          node tools/bench/memory-flat/run.mjs --out "$RUNNER_TEMP/memory-flat" --minutes 30 --warm 10 --restart 0 \
+            --souls 10 --clients 2 --hosted 0 --page no --slope-mb-h '100,Soul client=300,world=25' --end-pct Infinity
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: memory-flat
+          path: |
+            ${{ runner.temp }}/memory-flat/samples.jsonl
+            ${{ runner.temp }}/memory-flat/clients.jsonl
+            ${{ runner.temp }}/memory-flat/run.log
+          if-no-files-found: warn
+          retention-days: 14
+
   # The release bundle (#6367): release-v2.yml's own install (v2/tools/ops/release/prepare.sh, the same file the release
   # runs) and its bundle step (release.sh bundle: the served client, the connector's mcp.tar, the manifest), without
   # cargo: the programs and the page's WASM are empty stand-ins (bundle-check.sh). A change that breaks the bundle, such
@@ -929,7 +1019,7 @@ jobs:
   # head, and the group's combined code must compile (B1-8).
   ci-ok:
     runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
-    needs: [scope, repo, client-moved, qualify, smoke, client-builds, release-bundle, group-check]
+    needs: [scope, repo, client-moved, qualify, smoke, client-builds, memory-flat, release-bundle, group-check]
     if: always()
     timeout-minutes: 5
     steps:
@@ -949,6 +1039,7 @@ jobs:
           SMOKE: ${{ needs.smoke.result }}
           SMOKE_SELECTED: ${{ needs.scope.outputs.smoke }}
           CLIENT_BUILDS: ${{ needs.client-builds.result }}
+          MEMORY_FLAT: ${{ needs.memory-flat.result }}
           GREEN: ${{ needs.scope.outputs.green }}
           EVENT: ${{ github.event_name }}
           GROUP: ${{ needs.group-check.result }}
@@ -969,5 +1060,6 @@ jobs:
           if [ "$ANY" = true ]; then test "$QUALIFY" = success; else test "$QUALIFY" = skipped; fi
           if [ "$SMOKE_SELECTED" = true ]; then test "$SMOKE" = success; else test "$SMOKE" = skipped; fi
           case "${CLIENT_BUILDS:-}" in failure|cancelled) echo "client-builds: $CLIENT_BUILDS (#9120)"; exit 1;; esac
+          case "${MEMORY_FLAT:-}" in failure|cancelled) echo "memory-flat: $MEMORY_FLAT (#8111)"; exit 1;; esac
           echo "release_bundle=$BUNDLE bundle_selected=$BUNDLE_SELECTED (#6367)"
           if [ "$BUNDLE_SELECTED" = true ]; then test "$BUNDLE" = success; else test "$BUNDLE" = skipped; fi

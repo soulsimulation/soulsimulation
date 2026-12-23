@@ -609,7 +609,7 @@ test('ci.yml: the window reaches the scope step, and a deferred run fails ci-ok'
 
 test('#9120: client-builds runs on the daily and manual full runs only, five bays and the shade, and its failure fails ci-ok', () => {
   const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
-  const job = workflow.slice(workflow.indexOf('\n  client-builds:'), workflow.indexOf('\n  release-bundle:'));
+  const job = workflow.slice(workflow.indexOf('\n  client-builds:'), workflow.indexOf('\n  memory-flat:'));
   assert.match(job, /if: needs\.scope\.outputs\.any == 'true' && \(github\.event_name == 'schedule' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.pr == ''\)\)/);
   assert.doesNotMatch(job, /continue-on-error/);
   const step = job.slice(job.indexOf('- name: Five bays'));
@@ -623,6 +623,17 @@ test('#9120: client-builds runs on the daily and manual full runs only, five bay
   }
   const ok = workflow.slice(workflow.indexOf('\n  ci-ok:'));
   assert.match(ok, /case "\$\{CLIENT_BUILDS:-\}" in failure\|cancelled\)[^\n]*exit 1;; esac/);
+});
+
+test('#8111: memory-flat runs on the daily and manual full runs only, with its bar written beside it, and its failure fails ci-ok', () => {
+  const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
+  const job = workflow.slice(workflow.indexOf('\n  memory-flat:'), workflow.indexOf('\n  release-bundle:'));
+  assert.match(job, /if: needs\.scope\.outputs\.any == 'true' && \(github\.event_name == 'schedule' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.pr == ''\)\)/);
+  assert.doesNotMatch(job, /continue-on-error/);
+  assert.match(job, /memory-flat\/run\.mjs --out \S+ --minutes 30 --warm 10 --restart 0 [\s\S]*--souls 10 [\s\S]*--slope-mb-h '\d+,Soul client=\d+,world=\d+' --end-pct Infinity\n/);
+  const ok = workflow.slice(workflow.indexOf('\n  ci-ok:'));
+  assert.match(ok, /MEMORY_FLAT: \$\{\{ needs\.memory-flat\.result \}\}/);
+  assert.match(ok, /case "\$\{MEMORY_FLAT:-\}" in failure\|cancelled\)[^\n]*exit 1;; esac/);
 });
 
 test('ci.yml: a merge group runs no test again; ci-ok there waits only for group-check (F1, B1-8)', () => {
@@ -901,7 +912,7 @@ test('a merge group compiles what it changed: v2 with cargo check, the web app w
   assert.match(job, /self-hosted/);
   assert.doesNotMatch(job, /cargo test|node --test|pnpm test/, 'compile only');
   const ok = workflow.slice(workflow.indexOf('\n  ci-ok:'));
-  assert.match(ok, /needs: \[scope, repo, client-moved, qualify, smoke, client-builds, release-bundle, group-check\]/, 'ci-ok waits for it');
+  assert.match(ok, /needs: \[scope, repo, client-moved, qualify, smoke, client-builds, memory-flat, release-bundle, group-check\]/, 'ci-ok waits for it');
   assert.match(ok, /merge_group \]; then [^\n]*test "\$GROUP" = success/, 'a merge group passes only when the group compiles');
 });
 
