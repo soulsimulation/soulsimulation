@@ -142,6 +142,10 @@ impl RebindTriangle {
         ];
         (0..3).all(|k| orient(self.vertices[k], self.vertices[(k + 1) % 3], p) >= 0)
     }
+    /// The numbers of its piece and its triangle on the prepared ground.
+    pub(crate) fn numbers(&self) -> (u32, u32) {
+        (self.piece, self.tri)
+    }
     /// Returns the unchanged current body with only the certified target indices substituted.
     pub fn rebind(&self, body: &Body) -> Option<Body> {
         self.permits(body).then_some(Body {
