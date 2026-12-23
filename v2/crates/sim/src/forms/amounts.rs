@@ -1632,9 +1632,9 @@ pub(crate) fn takes_there(
     Ok(())
 }
 
-/// Whether slot `slot` of `into` has room for a thing of `kind` ([`replica::tree::Rules::room_in`]): `thing`, scaled as it
-/// is, or one about to be made. Each one's sizes are its entry's: the one it borrows, else its kind's, else a creator's
-/// definition in the tree. Asked as a thing is put, so one that stands there already stays, and can be taken out.
+/// Whether slot `slot` of `into` has room for a thing of `kind` ([`replica::tree::Rules::room_in`]), each scaled as it is
+/// placed: `thing`, or one about to be made. Each one's sizes are its entry's: the one it borrows, else its kind's, else a
+/// creator's definition in the tree. Asked as a thing is put, so one that stands there already stays, and can be taken out.
 fn room_there(
     view: &View,
     rules: &replica::tree::Rules,
@@ -1648,11 +1648,17 @@ fn room_there(
             Some(Value::Text(t)) => t,
             _ => kind.clone(),
         };
-        if let Some(s) = rules.sizes.get(plain(entry.as_str())) {
-            return Some(s.clone());
-        }
-        let own = replica::kinds::defined::defined_named(view.tree, kind.as_str())?;
-        Some(Sizes::of(&own.entry))
+        let sizes = match rules.sizes.get(plain(entry.as_str())) {
+            Some(s) => s.clone(),
+            None => {
+                let own = replica::kinds::defined::defined_named(view.tree, kind.as_str())?;
+                Sizes::of(&own.entry)
+            }
+        };
+        Some(match node.and_then(|n| view.field(n, F_SCALE)) {
+            Some(Value::Uint(ppm)) => sizes.scaled(ppm),
+            _ => sizes,
+        })
     };
     let Some(holder) = view.kind(into).and_then(|of| sizes(Some(into), &of)) else {
         return Ok(());
@@ -1660,13 +1666,8 @@ fn room_there(
     if !holder.places.contains_key(&slot) {
         return Ok(());
     }
-    let ppm = match thing.and_then(|t| view.field(t, F_SCALE)) {
-        Some(Value::Uint(n)) => i128::from(n),
-        _ => 1_000_000,
-    };
-    let scaled = |v: i64| i64::try_from(i128::from(v) * ppm / 1_000_000).unwrap_or(i64::MAX);
     let size = sizes(thing, kind).and_then(|s| s.thing);
-    replica::tree::Rules::room_in(&holder, size.map(|s| s.map(scaled)), slot)
+    replica::tree::Rules::room_in(&holder, size, slot)
 }
 
 /// No kinds: a [`Cx`] given these asks no slot what it takes (a bench without a world's kinds).
