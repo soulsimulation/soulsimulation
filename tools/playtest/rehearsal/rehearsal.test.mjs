@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { cameraOf, castErrors, castNames, quietMinutes, readCast, soon } from './cast.mjs';
+import { cameraOf, castErrors, castNames, quietMinutes, readCast, wordsOf, soon } from './cast.mjs';
 import { runSteps, setOut, whereIs } from './steps.mjs';
 import { commandsOf, seatRow, tableOf } from './table.mjs';
 import { thingsIn } from './rehearse.mjs';
@@ -33,7 +33,7 @@ test('each act a cast sends is a form its thing has, and each argument one that 
   for (const n of castNames()) {
     const c = readCast(n);
     const acts = [...c.seats.flatMap((s) => s.stand_in ?? []), ...(c.scripted ?? []).flatMap((s) => s.steps ?? [])]
-      .flatMap((s) => [...(s.do ? [s.do] : []), ...(s.turns ?? [])]);
+      .flatMap(wordsOf);
     for (const words of acts) {
       const m = /^([a-z0-9_]+):\{(\w+)\}$/.exec(words[1] ?? '');
       if (words[0] !== 'act' || !m) continue;
@@ -91,6 +91,20 @@ test('steps: in their order, again while the thing is busy, a turn only when the
     startAt: 0, endAt: 200_000, things: { cards: T }, run, pause: async (ms) => { t += Math.max(1, ms); }, now: () => t });
   assert.deepEqual(sent.filter((w) => !w.startsWith('next')), [`act deal:${T}`, `act deal:${T}`, `act deal:${T}`, `act play:${T}`, `act play:${T}`]);
   assert.deepEqual(did.map((d) => [d.words[1], d.code, d.tries]), [['deal:{cards}', null, 3], ['play:{cards}', null, 1], ['play:{cards}', null, 1]]);
+});
+
+test('steps: a refusal that names another act is answered by it, in the same turn', async () => {
+  let t = 0;
+  const sent = [], mine = { what: 'your-turn', activity: T }, down = [3, 0];
+  const run = async (words) => {
+    if (words[0] === 'next') return mine;
+    sent.push(words[1]);
+    return words[1] === `play_card:${T}` && down.shift() === 3 ? { ok: false, code: 'stopped-locally', detail: 'three cards are down: play the fourth with play_fourth_card, then take_the_pile' } : { ok: true };
+  };
+  const turn = { do: ['act', 'play_card:{cards}'], told: { play_fourth_card: [['act', 'play_fourth_card:{cards}'], ['act', 'take_the_pile:{cards}']] } };
+  const did = await runSteps({ steps: [{ at_s: 0, until_s: 100, again: ['stopped-locally'], turns: [turn, turn] }], startAt: 0, endAt: 200_000, things: { cards: T }, run, pause: async (ms) => { t += Math.max(1, ms); }, now: () => t });
+  assert.deepEqual(sent, [`play_card:${T}`, `play_fourth_card:${T}`, `take_the_pile:${T}`, `play_card:${T}`]);
+  assert.deepEqual(did.map((d) => d.code), ['stopped-locally', null, null, null]);
 });
 
 const bash = (at, id, command, answer) => [{ type: 'assistant', at, message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] } },

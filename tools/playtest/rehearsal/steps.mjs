@@ -34,9 +34,16 @@ export const setOut = (steps, where) => steps.map((s) => (Number.isFinite(s.arri
  *  → [{at, words, code, tries}] */
 export async function runSteps({ steps, startAt, endAt, things, run, over = () => false, againFor = 60_000, pause = sleep, now = Date.now }) {
   const did = [];
-  const send = async (words, until, again) => {
+  const send = async (words, until, again, told = {}) => {
     for (let tries = 1; ; tries++) {
-      const code = codeOf(await run(bound(words, things)));
+      const answer = await run(bound(words, things)), code = codeOf(answer);
+      // a refusal that names another act (`told`: a word of it → the acts to send instead, one after another)
+      const instead = code ? Object.entries(told).find(([word]) => JSON.stringify(answer).includes(word))?.[1] : null;
+      if (instead) {
+        did.push({ at: now(), words, code, tries });
+        for (const w of instead) if (over() || await send(w, until, again)) return code;
+        return null;
+      }
       if (!code || !(AGAIN.includes(code) || again?.includes(code)) || now() + 2000 > until || over()) { did.push({ at: now(), words, code, tries }); return code; }
       await pause(2000);
     }
@@ -49,9 +56,10 @@ export async function runSteps({ steps, startAt, endAt, things, run, over = () =
     // the client's listener takes no less than 10 s
     for (let k = 0; k < s.turns.length && now() + 10_000 <= until && !over();) {
       const left = Math.min(60, Math.floor((until - now()) / 1000));
-      if (!myTurn(await run(['next', '--within', `${left}s`]), bound(s.turns[k], things)) || over()) continue;
+      const turn = Array.isArray(s.turns[k]) ? { do: s.turns[k] } : s.turns[k];
+      if (!myTurn(await run(['next', '--within', `${left}s`]), bound(turn.do, things)) || over()) continue;
       await pause((s.think_s ?? 0) * 1000);
-      await send(s.turns[k], until, s.again); k++;
+      await send(turn.do, until, s.again, turn.told); k++;
     }
   }
   return did;

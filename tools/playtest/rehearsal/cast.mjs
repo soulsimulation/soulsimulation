@@ -22,7 +22,8 @@
 // `{"at_s": 5, "do": ["act", "serve:{meal}"]}` (seconds from the event's start, `{name}` a thing's id), or `{"arrive_s": -30,
 // "to": "meal", "do": [...]}`, sent as long before that as the walk there is expected to take; again while the
 // world says `again` (codes); `{"at_s": 5, "until_s": 400, "turns": [[...], ...]}` sends the next command each time its
-// listener says the turn is its (`think_s`: so long after); `{"when": "event-started", "do": [...]}` is sent once its listener's lines say that (a seat
+// listener says the turn is its (`think_s`: so long after), and one of `turns` may be `{"do": [...], "told": {"play_fourth_card": [[...], ...]}}`:
+// a refusal that says that word is answered by those commands, one after another, in the same turn; `{"when": "event-started", "do": [...]}` is sent once its listener's lines say that (a seat
 // with `"listens": true`: its fake chat keeps the client's listener running; a live seat decides that itself). A scripted Soul with `after` acts once the take is over (a check, not a member).
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -34,8 +35,11 @@ export const CASTS = join(dirname(fileURLToPath(import.meta.url)), 'casts');
 const COMMANDS = /\b(whatson|soul\.mjs|--\w+|act|inspect|pending|listener|join_\w+|\w+_\w+)\b|[0-9a-f]{12,}|[a-z]+:[a-z0-9{]/;
 const num = (v) => Number.isFinite(v);
 
+/** Every command a step may send: its `do`, or its `turns` with what each sends when `told` another act. */
+export const wordsOf = (s) => (s.do ? [s.do] : (s.turns ?? []).flatMap((t) => (Array.isArray(t) || !t?.do ? [t] : [t.do, ...Object.values(t.told ?? {}).flat()])));
+
 const stepErrors = (steps, where, things) => (steps ?? []).flatMap((s, i) => {
-  const at = `${where}[${i}]`, words = s.do ? [s.do] : s.turns ?? [];
+  const at = `${where}[${i}]`, words = wordsOf(s);
   return [
     ...(num(s.at_s) || (s.when && s.do) || (num(s.arrive_s) && s.to in things) ? [] : [`${at}: at_s, seconds from the event's start; or arrive_s and to, one of the things`]),
     ...(!!s.do === !!s.turns || !words.length || !words.every((w) => Array.isArray(w) && w.length && w.every((x) => typeof x === 'string')) ? [`${at}: "do", one command's words, or "turns", a list of them`] : []),
