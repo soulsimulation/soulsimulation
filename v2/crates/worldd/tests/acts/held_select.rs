@@ -51,8 +51,8 @@ fn i7638_what_the_actor_holds_of_a_list_of_kinds_is_stowed_without_naming_it() {
     );
 }
 
-/// #8185, the postbox's `post` with no letter in hand or near: refused naming the letter's kind and "in hand", with
-/// the next step.
+/// #8185, the postbox's `post` with no letter in hand or near: refused naming the letter's kind. #8122: this world has
+/// no letter out anywhere, so the words say that, and never the step that cannot be done ("stand within 20 m of one").
 #[test]
 fn i8185_a_post_with_no_letter_names_the_letter_kind_and_in_hand() {
     let (run, mut a, _) = serve("i8185");
@@ -62,7 +62,7 @@ fn i8185_a_post_with_no_letter_names_the_letter_kind_and_in_hand() {
     assert_eq!(
         a.detail().as_deref(),
         Some(
-            "letter: no test:letter in hand or within 20 m; next: take one, or stand within 20 m of one"
+            "letter: no test:letter is out anywhere in this world now, so walking finds none; next: choose another act"
         )
     );
     run.stop();

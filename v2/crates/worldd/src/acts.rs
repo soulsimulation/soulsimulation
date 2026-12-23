@@ -4239,7 +4239,16 @@ pub const NONE_SELECTED: &str = "thing.none-selected";
 /// as `that holds <field>`. A place of another thing (`of: free_slots`, #8745) is said as the things it is sought on,
 /// `with a place free to you`. `unfit`: the thing to put there when places were found that do not take it, and whether
 /// others that do are taken; the words then say which of the two it is.
-fn sought(key: &str, select: &Json, kinds: &Json, far: bool, unfit: Option<(Id, bool)>) -> String {
+///
+/// `nowhere` (#8122): no thing of the selector's kinds is out anywhere in the world ([`Here::has_out`]). The words then
+/// never send the asker to stand near one: a step that cannot be done is not offered.
+fn sought(
+    key: &str,
+    select: &Json,
+    kinds: &Json,
+    (far, nowhere): (bool, bool),
+    unfit: Option<(Id, bool)>,
+) -> String {
     let ids: Vec<&str> = match select.get("kind") {
         None => Vec::new(),
         Some(Json::Arr(l)) => l.iter().filter_map(Json::str).collect(),
@@ -4326,6 +4335,11 @@ fn sought(key: &str, select: &Json, kinds: &Json, far: bool, unfit: Option<(Id, 
         }
     }
     let what = ids.join(" or ");
+    if nowhere && !far && !any && select.get("in").and_then(Json::str) == Some("here") {
+        return format!(
+            "{key}: no {what}{holds} is out anywhere in this world now, so walking finds none; next: choose another act"
+        );
+    }
     match (far, any) {
         (false, true) => format!("{key}: nothing{holds} {place}; next: {next}"),
         (false, false) => format!("{key}: no {what}{holds} {place}; next: {next}"),
@@ -4352,6 +4366,11 @@ pub const HERE_REACH_MM: i64 = 20_000;
 /// total order, so the order a cell keeps its nodes in reaches nothing.
 pub(crate) struct Here {
     cells: BTreeMap<(i64, i64), Vec<(replica::tree::Handle, Vec3)>>,
+    /// #8122: the kinds, by plain name and by entry, of the nodes with a place that lie in no closed container: what
+    /// is out in the world at all, wherever. Gathered on the walk that fills the cells, so a refusal that found none
+    /// near reads whether walking could find one without a second walk of the tree. What a closed container holds is
+    /// left out, as a `here` selector leaves it out: whether one is hidden there changes no word.
+    out: BTreeSet<String>,
 }
 
 impl Here {
@@ -4364,8 +4383,9 @@ impl Here {
     /// where a node sits in a slot that runs or has a course.
     pub(crate) fn of(tree: &Tree, kinds: &Json, now: Micros) -> Self {
         let mut cells: BTreeMap<(i64, i64), Vec<_>> = BTreeMap::new();
-        let mut stack = vec![(tree.root(), Vec3::ZERO)];
-        while let Some((h, above)) = stack.pop() {
+        let mut out = BTreeSet::new();
+        let mut stack = vec![(tree.root(), Vec3::ZERO, false)];
+        while let Some((h, above, shut)) = stack.pop() {
             let Some(n) = tree.node(h) else { continue };
             let still = world_at(tree, n.id());
             let runs = |parent, slot| {
@@ -4386,12 +4406,26 @@ impl Here {
                     .unwrap_or(above),
                 _ => above,
             };
-            stack.extend(tree.children(h).unwrap_or(&[]).iter().map(|c| (*c, step)));
+            let (kind, entry) = (plain(n.kind()), entry_of(&n));
+            let entry = entry.split_once('@').map_or(entry, |(p, _)| p);
+            let closed = kinds.get(kind).and_then(|e| e.get("closed")).is_some();
+            let below = tree.children(h).unwrap_or(&[]).iter();
+            stack.extend(below.map(|c| (*c, step, shut || closed)));
             if let Some(p) = still.and_then(|p| p.plus(step).ok()) {
                 cells.entry(Self::cell(p)).or_default().push((h, p));
+                for k in [kind, entry] {
+                    if !shut && !out.contains(k) {
+                        out.insert(k.to_owned());
+                    }
+                }
             }
         }
-        Self { cells }
+        Self { cells, out }
+    }
+
+    /// Whether a thing of one of `kinds` is out in the world, wherever: in no closed container.
+    fn has_out(&self, kinds: &[&str]) -> bool {
+        kinds.iter().any(|k| self.out.contains(*k))
     }
 
     fn cell(p: Vec3) -> (i64, i64) {
@@ -7085,14 +7119,22 @@ impl Acts {
                             if own
                                 || within_reach(tree, entry, body, (body_at, node_at), *node, more)
                             {
+                                // #8122: read from the cells the selector itself built; with none built (no
+                                // `here` set was read), nothing is said of the world.
+                                let ids: Vec<&str> = match select.get("kind") {
+                                    None => Vec::new(),
+                                    Some(Json::Arr(l)) => l.iter().filter_map(Json::str).collect(),
+                                    Some(k) => k.str().into_iter().collect(),
+                                };
+                                let nowhere = near.get().is_some_and(|h| !h.has_out(&ids));
                                 Err(refusal(
                                     NONE_SELECTED,
-                                    sought(&key, select, &self.kinds, false, unfit),
+                                    sought(&key, select, &self.kinds, (false, nowhere), unfit),
                                 ))
                             } else {
                                 Err(refusal(
                                     "out-of-reach",
-                                    sought(&key, select, &self.kinds, true, None),
+                                    sought(&key, select, &self.kinds, (true, false), None),
                                 ))
                             }
                         },
