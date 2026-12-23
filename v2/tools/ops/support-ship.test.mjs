@@ -356,7 +356,7 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     writeFileSync(join(m.backup, placed), sealed);
     const checked = m.ship(['--check']), all = `supports kept: 1, ${sealed.length} bytes`;
     assert.match(checked.of(asleep), new RegExp(`^fits \\S+: \\(made from pond-village; asleep; its folder is gone; the bucket's copy is whole; its log to record \\d+; the folder has none to compare; its supports kept: 1, ${sealed.length} bytes\\)$`));
-    assert.ok(checked.stdout.includes(` unread; ${all}; `), 'and how many there are in all, and how large');
+    assert.ok(checked.stdout.includes(`: 1; ${all}; `), 'and how many there are in all, and how large');
     const back = (into) => sh(join(BIN, 'ops'), ['world-restore', asleep, '--to', into, '--store', `folder:${store}`], { env: m.env });
     const to = join(d, 'back'), r = back(to);
     console.log(`ops world-restore, no --from: exit ${r.status}\n${r.stdout}${r.stderr}`);

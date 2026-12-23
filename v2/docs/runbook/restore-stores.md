@@ -105,6 +105,11 @@ v2/target/release/ops support-ship   # puts what is missing into the bucket, rea
 - The exit is 0 when every world fits, 1 when some are missing or lack their log, 3 when it could not ask (one `unread`
   world is enough, and so is a passphrase that opens nothing) or refused, 2 for wrong use. Worlds that the world list
   places on another machine are not looked at; the last line counts them.
+- Who holds a world's claim is told by the token in its folder (`claim`), which each start with a store writes. 0.197 and
+  before claim and do not write it. So a world that last ran on one of those, after a later build, has an old token when
+  it sleeps: the line says that another holds its claim, and only the bucket's copy is judged, in a release too. Its next
+  start on a later build mends that. A folder with no such file (restored, or only ever run by those) goes by its row in
+  the world list.
 - `fits` says nothing of the Souls' words or the gateway's uploads: a world ships those itself when it runs.
 - The log is looked at from the world's newest checkpoint on, each piece read, as a restore reads it. The checkpoint
   itself is only seen to be there. Only a restore into an empty folder shows that a world comes back.
