@@ -176,10 +176,24 @@ pub(super) struct Sweep {
     descent: Option<Box<Sweep>>,
     // Where a load going down comes to rest, and the heights it fills there.
     rest: Option<(Quad, [i64; 2])>,
+    // Where it hangs while its descent is stopped, by the world's own record of the refusal.
+    stopped: Option<Quad>,
 }
 
 impl Sweep {
     pub(super) fn held(tree: &Tree, carry: &Carry, samples: [Sample; 2]) -> Option<Self> {
+        let mut sweep = Self::reserved(tree, carry, samples)?;
+        if let Some(h) = carry.hoist.filter(|_| carry.lowering()) {
+            let outline = |at| carry.lowering_outline(at, 0).ok();
+            sweep.rest = outline(h.to);
+            sweep.stopped = outline(h.at)
+                .filter(|_| carry.descent_waiting())
+                .map(|(ring, _)| ring);
+        }
+        Some(sweep)
+    }
+
+    fn reserved(tree: &Tree, carry: &Carry, samples: [Sample; 2]) -> Option<Self> {
         let node = tree.node(tree.handle(carry.board)?)?;
         if node.parent() != Some(carry.activity) {
             return None;
@@ -205,7 +219,6 @@ impl Sweep {
             2 * (half.x + half.y + half.z)
         };
         down.reserve(correction)?;
-        down.rest = carry.lowering_outline(h.to, 0).ok();
         if over == h.at {
             return Some(down);
         }
@@ -295,6 +308,7 @@ impl Sweep {
             axes,
             descent: None,
             rest: None,
+            stopped: None,
         })
     }
 
@@ -380,7 +394,10 @@ impl Sweep {
             return false;
         };
         !self.enters_landing(walker)
-            && (self.clear(walker) || self.opens(walker) || self.leaves(walker))
+            && (self.clear(walker)
+                || self.opens(walker)
+                || self.leaves(walker)
+                || self.lets_out(walker))
             && crew.all(|id| {
                 body_path(tree, ground, c, &path, id, None)
                     .is_some_and(|other| apart(walker, other))
@@ -392,9 +409,6 @@ impl Sweep {
     /// [`cut_round`]), and it is wider than the distance [`Sweep::clear`] keeps. One let in there stood in the load's
     /// way and was kept from going on by the load, each waiting for the other. One already inside may go on or out.
     fn enters_landing(&self, p: Path) -> bool {
-        if self.descent.as_ref().is_some_and(|s| s.enters_landing(p)) {
-            return true;
-        }
         let Some((ring, [low, high])) = &self.rest else {
             return false;
         };
@@ -404,6 +418,49 @@ impl Sweep {
                 && cut_round(ring, [feet.x, feet.z], p.size.radius_mm())
         };
         inside(p.feet[1]) && !inside(p.feet[0])
+    }
+
+    /// #9652: a step out of the way of a load whose descent has stopped, by a body in its way as the step begins (one
+    /// the world set there meanwhile). Its descent goes on once that body is out, and every step was refused it, so
+    /// each waited for the other. The step takes it farther from the way the load has left, and no nearer to where the
+    /// load hangs or to where it comes to rest. While the load goes down nobody is let out like this.
+    fn lets_out(&self, p: Path) -> bool {
+        let (Some(hangs), Some((lies, _))) = (&self.stopped, &self.rest) else {
+            return false;
+        };
+        let stands = Path {
+            feet: [p.feet[0]; 2],
+            ..p
+        };
+        if self.clear(stands) {
+            return false;
+        }
+        // On the plan, along each side of the outline, which does not turn on its way down.
+        let sides = [1, 3].map(|k| [lies[k][0] - lies[0][0], lies[k][1] - lies[0][1]]);
+        let on_sides = |[x, z]: [i64; 2]| {
+            sides.map(|[u, w]| {
+                let long = (i128::from(u).pow(2) + i128::from(w).pow(2)).isqrt();
+                let along = i128::from(x) * i128::from(u) + i128::from(z) * i128::from(w);
+                (along / long.max(1), long / 2)
+            })
+        };
+        let [from, to] = [hangs, lies].map(|r| [0, 1].map(|i| r[0][i] / 2 + r[2][i] / 2));
+        let way = on_sides([to[0] - from[0], to[1] - from[1]]).map(|(n, _)| n.abs() / 2);
+        // How far a body's feet are past an outline of these sides about `middle`, `more` longer to each end, squared;
+        // and how far from its middle.
+        let far = |feet: Vec3, middle: [i64; 2], more: [i128; 2]| {
+            let [a, b] = on_sides([feet.x - middle[0], feet.z - middle[1]]);
+            let past = |(n, half): (i128, i128), more: i128| (n.abs() - half - more).max(0);
+            (
+                past(a, more[0]).pow(2) + past(b, more[1]).pow(2),
+                a.0.pow(2) + b.0.pow(2),
+            )
+        };
+        let [a, b] = p.feet;
+        let nearer = |middle| far(b, middle, [0; 2]).0 < far(a, middle, [0; 2]).0;
+        let middle = [0, 1].map(|i| from[i] / 2 + to[i] / 2);
+        let (was, is) = (far(a, middle, way), far(b, middle, way));
+        !nearer(from) && !nearer(to) && (is.0 > was.0 || is.0 == 0 && was.0 == 0 && is.1 > was.1)
     }
 
     /// Project the outsider's full upright cylinder, relative to the moving centre. Separating on
@@ -1057,6 +1114,155 @@ mod tests {
         let leaning = (Vec3::new(0, 1_000_000, 0), lean);
         let sweep = Sweep::new(&load, origin, [leaning; 2]).unwrap();
         assert!(!sweep.leaves(path(Vec3::ZERO, Vec3::new(0, 0, 70_000))));
+    }
+
+    /// #9652: a step from outside into the room a load needs where it comes to rest is held, though it stays clear of the
+    /// load by a radius; one that is inside may go on or out. A load lying below the knee cuts no ground round it: a
+    /// step there is held by nothing but the radius.
+    #[test]
+    fn i9652_a_step_into_the_room_of_a_landing_is_held_and_one_inside_may_go_out() {
+        // 0.6 m across x, 2 m along z and 0.6 m high, on its way from 0.75 m up to the floor.
+        let load = Load {
+            half: Vec3::new(300_000, 300_000, 1_000_000),
+            middle: Vec3::ZERO,
+            ..Load::board()
+        };
+        let origin = (Vec3::ZERO, Quat::IDENTITY);
+        let ring = [
+            [-300_000, -1_000_000],
+            [300_000, -1_000_000],
+            [300_000, 1_000_000],
+            [-300_000, 1_000_000],
+        ];
+        let down = |high: i64| {
+            let at = |y| (Vec3::new(0, y, 0), Quat::IDENTITY);
+            let mut s = Sweep::new(&load, origin, [at(1_050_000), at(300_000)]).unwrap();
+            s.reserve(0).unwrap();
+            s.rest = Some((ring, [0, high]));
+            s
+        };
+        let gap = |from: i64, to: i64| {
+            let at = |g: i64| Vec3::new(300_000 + g, 0, 0);
+            path(at(from), at(to))
+        };
+        let sweep = down(600_000);
+        for (from, to, held) in [
+            // As in the run that stopped the load: 347 mm off, a first step of 34 mm.
+            (347_000, 313_000, true),
+            (400_000, 345_000, false),
+            (400_000, 330_000, true),
+            (320_000, 300_000, false),
+            (300_000, 360_000, false),
+        ] {
+            let p = gap(from, to);
+            assert!(sweep.clear(p), "{from} to {to}: clear of the load itself");
+            assert_eq!(sweep.enters_landing(p), held, "{from} to {to}");
+        }
+        assert!(!down(BODY_LOW * 1000).enters_landing(gap(347_000, 313_000)));
+    }
+
+    /// #9652: a body in the way of a load that goes down, 1.2 m aside and then straight down, is let out by the crew's
+    /// own check once the world has refused the descent, half way down and half way across: each step that takes it
+    /// farther passes, one that keeps or shrinks how far it is does not, nor one toward the hanging load. While the
+    /// load goes down every such step is refused, as before.
+    #[test]
+    fn i9652_one_inside_walks_out_of_a_descent_that_has_stopped() {
+        use super::super::turning::support_tests::{fixture, town};
+        use sim::controller::Joint;
+        let start = Vec3::new(3_000_000, 0, 1_200_000);
+        for part in [1, 3] {
+            let (mut e, mut tree, c, act) = fixture(Some(start), 400_000);
+            let key = act.target.unwrap();
+            let town = town(&e, &tree, &act);
+            let who = c
+                .ids()
+                .find(|&id| c.body(id).unwrap().pose.position == start)
+                .unwrap();
+            let held = e.carries.get_mut(&key).unwrap();
+            held.load.half.y = 300_000;
+            held.load.rest = 300_000;
+            held.aside = Some([0, 1_200_000]);
+            let (ground, t0) = (held.ground, 6_020_000);
+            let (_, end) = held
+                .release(&tree, t0, ground, None, "souls:carry-blocked")
+                .unwrap()
+                .unwrap();
+            let now = t0 + (end - t0) * part / 4;
+            assert!(!held.lower(&mut tree, now, || unreachable!()).unwrap());
+            let h = held.hoist.unwrap();
+            let half = held.load.half;
+            println!(
+                "{part}: from {:?}, hangs {:?}, to {:?}",
+                h.from.0, h.at.0, h.to.0
+            );
+            assert!(h.at != h.from && h.at.0.y >= h.to.0.y, "under way");
+            let aside = h.at.0.z != h.to.0.z;
+            assert_eq!(aside, part == 1, "half way across, then half way down");
+            let to = h.to.0;
+            let step = |e: &mut Engine, x: i64, z: i64, dx: i64, dz: i64| {
+                let step = [(x, z), (x + dx, z + dz)].map(|(x, z)| {
+                    let mut m = *c.body(who).unwrap();
+                    m.pose.position = Vec3::new(to.x + x, 0, to.z + z);
+                    m
+                });
+                let mut joint = e.joint(&tree, &town.versions);
+                joint.crews(now + 50_000);
+                joint.passes(&c, step)
+            };
+            let edge = half.z + 100_000;
+            let out = [
+                (0, 0, 0, 50_000),
+                (0, 0, 50_000, 0),
+                (300_000, 50_000, 0, 50_000),
+                (0, edge, 0, 50_000),
+                (400_000, edge, 30_000, 40_000),
+                (half.x + 100_000, 0, 50_000, 0),
+            ];
+            let not = [
+                // Along the edge, back to it, under the load again, and back to its middle.
+                (400_000, edge, 50_000, 0),
+                (0, edge, 0, -50_000),
+                (0, half.z + 10_000, 0, -50_000),
+                (300_000, 50_000, -50_000, 0),
+                (300_000, 50_000, 0, 0),
+            ];
+            for &(x, z, dx, dz) in out.iter().chain(&not) {
+                assert!(
+                    !step(&mut e, x, z, dx, dz),
+                    "{part}: goes down, {x} {z} {dx} {dz}"
+                );
+            }
+            let refused = super::super::refusal(replica::edit::BURIES, "somebody is there");
+            let held = e.carries.get_mut(&key).unwrap();
+            assert!(!held.adjust_descent(now + 50_000, Err(refused)));
+            for (x, z, dx, dz) in out {
+                assert!(step(&mut e, x, z, dx, dz), "{part}: out, {x} {z} {dx} {dz}");
+            }
+            for (x, z, dx, dz) in not {
+                assert!(
+                    !step(&mut e, x, z, dx, dz),
+                    "{part}: not out, {x} {z} {dx} {dz}"
+                );
+            }
+            // One clear of it is let in no more than before.
+            let clear = half.z + 400_000;
+            assert!(!step(&mut e, 0, clear, 0, -100_000), "{part}: from outside");
+            if aside {
+                // Between where it hangs and where it goes: not toward the hanging load.
+                let hangs = h.at.0.z - to.z;
+                let near = hangs + half.z + 100_000;
+                assert!(!step(&mut e, 0, near, 0, -50_000), "toward the load");
+                assert!(step(&mut e, 0, near, 50_000, 0), "along it, out of its way");
+            }
+            let held = e.carries.get_mut(&key).unwrap();
+            assert!(held.adjust_descent(now + 100_000, Ok(0)));
+            for (x, z, dx, dz) in out {
+                assert!(
+                    !step(&mut e, x, z, dx, dz),
+                    "{part}: goes on, {x} {z} {dx} {dz}"
+                );
+            }
+        }
     }
 
     #[test]
