@@ -1010,8 +1010,8 @@ fn look(m: &Machine, p: &Place, logs: Option<&Bucket>) -> R<Look> {
     // The world as the bucket alone holds it, where this folder is not one to ship from.
     let bucket_alone = |broken: String, log: Log| -> R<Look> {
         // The log was looked at where the folder says it lies; a restore looks where the bucket says.
-        let astray = p.dir.exists()
-            && supervisor::generation(&p.dir).ok() != Some(shipped_label(m, p)?);
+        let astray =
+            p.dir.exists() && supervisor::generation(&p.dir).ok() != Some(shipped_label(m, p)?);
         let kept = match astray {
             true => Err("its generation names another place for the log".into()),
             false => kept(p, &there),
@@ -1314,7 +1314,11 @@ fn lacks(l: &Look) -> Option<String> {
         let label = *name == LABEL.0;
         out.push(format!(
             "not replaced, for the bucket's {name} {}{}{} and the folder has not",
-            if label { "names a place for the log" } else { "has " },
+            if label {
+                "names a place for the log"
+            } else {
+                "has "
+            },
             lost[..lost.len() - more].join(", "),
             if more > 0 {
                 format!(" and {more} more")
