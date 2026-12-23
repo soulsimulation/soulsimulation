@@ -15,6 +15,7 @@
       "starts": "act",
       "needs": [
         { "need": "state", "field": "fruit", "at_least": 1, "says": "already_empty" },
+        { "need": "not_in_hand", "says": "set_down_first" },
         { "need": "hand", "free": true },
         { "need": "within_reach", "point": "grip" }
       ],
@@ -38,6 +39,7 @@
   "text": {
     "card": "A basket for six tomatoes picked from a planter: take one out to eat it.",
     "already_empty": "The basket is empty: pick from a fruiting planter into it.",
+    "set_down_first": "A tomato is taken out of a basket that stands: it is in a hand now.",
     "garden": "garden",
     "harvest": "harvest"
   },

@@ -1,6 +1,6 @@
 {
  "format": "souls-form-cases/1",
- "about": "eden:ash_hearth (from #1761). Four measures of spent ash (ash, a count, 0 to 4) and a place for one eden:ash_bucket. With the hearth out and empty hands a Soul clears an amount of ash into the bucket on it for four seconds: a transfer of ash, so a hearth without that much refuses with not_enough and a bucket without room with no_room. Light needs the ash all cleared and names clear_ash. The original's words, by key: 'Put out the hearth before clearing its ash.', 'The hearth has no supported ash to clear.', 'Put down what you hold before clearing ash.', 'The ash bucket is full or has unsupported contents.', 'The hearth is already lit; put it out before cleaning.', 'Clear the hearth ash into a supported bucket before lighting it.', 'The hearth is already out; clear ash before lighting it.'",
+ "about": "eden:ash_hearth (from #1761). Four measures of spent ash (ash, a count, 0 to 4) and a place for one eden:ash_bucket. With the hearth out and empty hands a Soul clears an amount of ash into the bucket on it for four seconds: a transfer of ash, so a hearth without that much refuses with not_enough and a bucket without room with no_room. Light needs the ash all cleared and names clear_ash. The original's words, by key: 'Put out the hearth before clearing its ash.', 'The hearth has no supported ash to clear.', 'Put down what you hold before clearing ash.', 'The ash bucket is full or has unsupported contents.', 'The hearth is already lit; put it out before cleaning.', 'Clear the hearth ash into a supported bucket before lighting it.', 'The hearth is already out; clear ash before lighting it.' The bucket in the hand is set back on it (set_bucket).",
  "cases": [
   {
    "name": "clear_ash_every_need_met",
@@ -659,6 +659,9 @@
      "step": "put"
     }
    }
-  }
- ]
+  },
+    {"name": "set_bucket_every_need_met", "act": {"this": "h1", "form": "set_bucket", "args": {"bucket": "a1"}}, "state": {"actor": "b1", "nodes": {"h1": {"kind": "eden:ash_hearth", "slots": {"bucket": []}}, "a1": {"kind": "eden:ash_bucket", "fields": {"ash": 0}}, "b1": {"hands": {"left": "a1", "right": null}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "yes"}},
+    {"name": "set_bucket_not_held", "act": {"this": "h1", "form": "set_bucket", "args": {"bucket": "a1"}}, "state": {"actor": "b1", "nodes": {"h1": {"kind": "eden:ash_hearth", "slots": {"bucket": []}}, "a1": {"kind": "eden:ash_bucket", "fields": {"ash": 0}}, "b1": {"hands": {"left": null, "right": null}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "no", "reason": "not_held", "need": 0}},
+    {"name": "set_bucket_one_there_already", "act": {"this": "h1", "form": "set_bucket", "args": {"bucket": "a1"}}, "state": {"actor": "b1", "nodes": {"h1": {"kind": "eden:ash_hearth", "slots": {"bucket": ["a0"]}}, "a0": {"kind": "eden:ash_bucket", "fields": {"ash": 0}}, "a1": {"kind": "eden:ash_bucket", "fields": {"ash": 0}}, "b1": {"hands": {"left": "a1", "right": null}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "no", "need": 1}}
+  ]
 }

@@ -3991,6 +3991,21 @@ impl AboutLink {
     }
 }
 
+/// Puts the sets a form's code hatch answers (`sets`) in place of the form's own sets of those fields.
+fn answer_by(
+    effects: &mut Vec<skills::form_runner::Effect>,
+    sets: Vec<skills::form_runner::Effect>,
+) {
+    let answered = |field: &u64| {
+        sets.iter()
+            .any(|s| matches!(s, skills::form_runner::Effect::Set { field: f, .. } if f == field))
+    };
+    effects.retain(
+        |e| !matches!(e, skills::form_runner::Effect::Set { field, .. } if answered(field)),
+    );
+    effects.extend(sets);
+}
+
 /// The links form `form` of `entry`, the thing `node`'s, makes from its actor that name a distance ([`AboutLink`]).
 fn about_links(entry: &Json, form: &str, node: Id, body: Id) -> Vec<AboutLink> {
     let Some(kind) = entry.get("kind").and_then(Json::str) else {
@@ -4474,36 +4489,23 @@ pub const NONE_SELECTED: &str = "thing.none-selected";
 ///
 /// `nowhere` (#8122): no thing of the selector's kinds is out anywhere in the world ([`Here::has_out`]). The words then
 /// never send the asker to stand near one: a step that cannot be done is not offered.
+///
+/// `off`: the nearest there is within reach across the ground but on another floor ([`off_this_floor`]), which the
+/// selector passes over. The words then say so, and where it is: never that there is none near.
 fn sought(
     key: &str,
     select: &Json,
     kinds: &Json,
     (far, nowhere): (bool, bool),
     unfit: Option<(Id, bool)>,
+    off: Option<&OffFloor>,
 ) -> String {
     let ids: Vec<&str> = match select.get("kind") {
         None => Vec::new(),
         Some(Json::Arr(l)) => l.iter().filter_map(Json::str).collect(),
         Some(k) => k.str().into_iter().collect(),
     };
-    // A kind whose entry has a form that puts the thing itself in the actor's hand.
-    let takes = |k: &str| {
-        kinds
-            .get(k)
-            .and_then(|e| e.get("forms"))
-            .and_then(Json::obj)
-            .is_some_and(|f| {
-                f.iter().any(|(_, f)| {
-                    f.get("effects").and_then(Json::arr).is_some_and(|l| {
-                        l.iter().any(|e| {
-                            e.get("change").and_then(Json::str) == Some("reparent")
-                                && e.get("what").and_then(Json::str) == Some("this")
-                                && e.get("into").and_then(Json::str) == Some("actor_hand")
-                        })
-                    })
-                })
-            })
-    };
+    let takes = |k: &str| kinds.get(k).is_some_and(puts_in_hand);
     let any = ids.is_empty();
     let (one, some) = if any {
         ("something", "something")
@@ -4567,6 +4569,22 @@ fn sought(
         }
     }
     let what = ids.join(" or ");
+    if let Some(off) = off.filter(|_| !far) {
+        let what = if any {
+            format!("nothing{holds}")
+        } else {
+            format!("no {what}{holds}")
+        };
+        let (it, m, next) = (replica::world_model::show(off.thing), off.metres, off.next);
+        if off.carried {
+            return format!(
+                "{key}: {it}, which you carry, is not on this floor or ground; next: {next}"
+            );
+        }
+        return format!(
+            "{key}: {what} {place} on this floor or ground; the nearest, {it}, is {m} m away but not on it; next: {next}"
+        );
+    }
     // A thing sought near, never a place on one (`a_place`): whether a place is free to the asker is another rule.
     if nowhere && !far && !any && !a_place && select.get("in").and_then(Json::str) == Some("here") {
         return format!(
@@ -4583,6 +4601,19 @@ fn sought(
             "{key}: {what}{holds} {place} is told only within reach; next: walk to it, then ask again"
         ),
     }
+}
+
+/// Whether kind entry `entry` has a form that puts the thing itself in the actor's hand.
+fn puts_in_hand(entry: &Json) -> bool {
+    let is = |e: &Json, k: &str, v: &str| e.get(k).and_then(Json::str) == Some(v);
+    let into_hand = |e: &Json| {
+        is(e, "change", "reparent") && is(e, "what", "this") && is(e, "into", "actor_hand")
+    };
+    let forms = entry.get("forms").and_then(Json::obj).unwrap_or(&[]);
+    forms.iter().any(|(_, f)| {
+        let effects = f.get("effects").and_then(Json::arr).unwrap_or(&[]);
+        effects.iter().any(into_hand)
+    })
 }
 
 /// How far from the anchor a thing `here` may be, mm: today's reach for a thing a form uses nearby (a tap for a
@@ -4605,6 +4636,9 @@ pub(crate) struct Here {
     /// whether walking could find one without a second walk of the tree. A thing kept from anyone (a private
     /// audience, a closed container) is left out, as the selector leaves it out: whether one exists changes no word.
     out: BTreeSet<String>,
+    /// Of a kind not in `out` when the walk came by it, by the same names: what is as open, but in or on a thing that
+    /// is not everyone's (a public letter in a room shown to one Soul). Out for those who may be told of it alone.
+    kept: BTreeMap<String, Vec<Id>>,
 }
 
 impl Here {
@@ -4618,6 +4652,7 @@ impl Here {
     pub(crate) fn of(tree: &Tree, kinds: &Json, now: Micros) -> Self {
         let mut cells: BTreeMap<(i64, i64), Vec<_>> = BTreeMap::new();
         let mut out = BTreeSet::new();
+        let mut kept: BTreeMap<String, Vec<Id>> = BTreeMap::new();
         // The kinds whose entry closes what they hold, read once: a look-up in the entries is a scan of them.
         let closes: BTreeSet<&str> = kinds
             .obj()
@@ -4626,8 +4661,8 @@ impl Here {
             .filter(|(_, e)| e.get("closed").is_some())
             .map(|(k, _)| k.as_str())
             .collect();
-        let mut stack = vec![(tree.root(), Vec3::ZERO, false)];
-        while let Some((h, above, shut)) = stack.pop() {
+        let mut stack = vec![(tree.root(), Vec3::ZERO, (false, false))];
+        while let Some((h, above, (shut, private))) = stack.pop() {
             let Some(n) = tree.node(h) else { continue };
             let still = world_at(tree, n.id());
             let runs = |parent, slot| {
@@ -4652,22 +4687,36 @@ impl Here {
             let entry = entry.split_once('@').map_or(entry, |(p, _)| p);
             let closed = closes.contains(kind);
             let below = tree.children(h).unwrap_or(&[]).iter();
-            stack.extend(below.map(|c| (*c, step, shut || closed)));
+            let of_some = n.audience() != replica::world_model::Audience::Everyone;
+            let within = (shut || closed, private || of_some);
+            stack.extend(below.map(|c| (*c, step, within)));
             if let Some(p) = still.and_then(|p| p.plus(step).ok()) {
                 cells.entry(Self::cell(p)).or_default().push((h, p));
                 // Asked of a node only while its kind is not yet known to be out: a kind's first open thing settles it.
                 let new = [kind, entry].iter().any(|k| !out.contains(*k));
                 if !shut && new && named_here(tree, &n) {
-                    out.extend([kind.to_owned(), entry.to_owned()]);
+                    if private {
+                        for k in BTreeSet::from([kind, entry]) {
+                            kept.entry(k.to_owned()).or_default().push(n.id());
+                        }
+                    } else {
+                        out.extend([kind.to_owned(), entry.to_owned()]);
+                    }
                 }
             }
         }
-        Self { cells, out }
+        Self { cells, out, kept }
     }
 
-    /// Whether a thing of one of `kinds` is out in the world, wherever: in no closed container.
-    fn has_out(&self, kinds: &[&str]) -> bool {
-        kinds.iter().any(|k| self.out.contains(*k))
+    /// Whether a thing of one of `kinds` is out in the world, wherever: in no closed container, and in no place kept from
+    /// the asker, who is told of what `told` says.
+    fn has_out(&self, kinds: &[&str], told: &dyn Fn(Id) -> bool) -> bool {
+        let kept = |k: &&str| {
+            self.kept
+                .get(*k)
+                .is_some_and(|l| l.iter().any(|i| told(*i)))
+        };
+        kinds.iter().any(|k| self.out.contains(*k) || kept(k))
     }
 
     fn cell(p: Vec3) -> (i64, i64) {
@@ -5189,8 +5238,10 @@ enum NotOne {
     /// Not in the set `in` names: not in this thing, not in the hand, not beside it; or never one of what is near (a
     /// body, a room, the act's own thing, a thing in a closed container).
     Elsewhere,
-    /// Near by its sort, but too far off, or in another building.
+    /// Near by its sort, but too far off.
     Far,
+    /// Near enough across x and z, but not on the floor or ground the act's own thing is on.
+    OtherFloor,
     /// Of another kind than the selector's.
     Kind,
     /// It has no field of the selector's `has`.
@@ -5374,7 +5425,7 @@ impl<'a> Pickable<'a> {
                 _ => true,
             };
             if from.is_some() && !same {
-                return Err(NotOne::Far);
+                return Err(NotOne::OtherFloor);
             }
             if self.shut_in(n) {
                 return Err(NotOne::Elsewhere);
@@ -5483,7 +5534,8 @@ pub(crate) fn named_right(
                 format!("{it} is in {by}'s hand; next: ask {by} to give it"),
             ));
         }
-        return Err(refusal(NONE_SELECTED, not_one(key, &n, select, why, tree)));
+        let words = not_one(key, &n, select, why, (tree, kinds), (node, body));
+        return Err(refusal(NONE_SELECTED, words));
     }
     Ok(())
 }
@@ -5539,7 +5591,8 @@ fn not_one(
     thing: &replica::tree::NodeRef<'_>,
     select: &Json,
     why: NotOne,
-    tree: &Tree,
+    (tree, kinds): (&Tree, &Json),
+    (node, body): (Id, Id),
 ) -> String {
     let it = replica::world_model::show(thing.id());
     let within = HERE_REACH_MM / 1000;
@@ -5571,9 +5624,12 @@ fn not_one(
             )
         }
         (NotOne::Far, _) => {
-            format!(
-                "{key}: {it} is not within {within} m, or in another place; next: go near it, or bring it here"
-            )
+            format!("{key}: {it} is not within {within} m; next: go near it, or bring it here")
+        }
+        (NotOne::OtherFloor, _) => {
+            let next = onto_one_floor((tree, kinds), thing.id(), (node, body));
+            let next = next.unwrap_or("name another, or none, and one is chosen");
+            format!("{key}: {it} is near, but not on this floor or ground; next: {next}")
         }
         (NotOne::Elsewhere, Some("this")) => {
             format!("{key}: {it} is not in it; next: name one that is, or none, and one is chosen")
@@ -5590,6 +5646,92 @@ fn not_one(
             )
         }
     }
+}
+
+/// #8122: a thing a selector of what is near would pick, were it on the floor or ground the act's own thing is on.
+struct OffFloor {
+    thing: Id,
+    /// How far off it is, whole metres, at least one.
+    metres: i64,
+    /// The asker carries it itself: it stands on another floor than the act's own thing.
+    carried: bool,
+    /// What brings the two onto one floor.
+    next: &'static str,
+}
+
+/// Whether body `body` carries `id`: in its hand, or in what is there.
+fn carried_by(tree: &Tree, id: Id, body: Id) -> bool {
+    let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
+    id != body && std::iter::successors(Some(id), up).any(|n| n == body)
+}
+
+/// What brings `thing` and the act's own thing `node`, on two floors, onto one for the asker `body`: never a step that
+/// ends in the same refusal (the floor asked about is `node`'s, so walking to `thing` helps only one who carries
+/// `node`). None when neither can be carried.
+fn onto_one_floor(
+    (tree, kinds): (&Tree, &Json),
+    thing: Id,
+    (node, body): (Id, Id),
+) -> Option<&'static str> {
+    let takes = |id: Id| {
+        let entry = tree.handle(id).and_then(|h| tree.node(h));
+        entry.is_some_and(|n| entry_in(kinds, tree, &n).is_some_and(|e| puts_in_hand(&e)))
+    };
+    match () {
+        () if carried_by(tree, node, body) => Some("walk to it, then ask again"),
+        () if carried_by(tree, thing, body) || takes(thing) => {
+            Some("bring it here, then ask again")
+        }
+        () if takes(node) => Some("take this to it, then ask again"),
+        () => None,
+    }
+}
+
+/// The nearest thing `select` (`in: here`) would pick but that it is on another floor, in another building or out on the
+/// ground ([`NotOne::OtherFloor`]), for a refusal that found none: `None` when there is none, or none its asker may be
+/// told of. Told are only things everyone may see, out in the open, by the test the selector itself asks, none in
+/// another's hand and none in or on a thing kept from the asker (`told`, [`crate::closed::Closed::tells_of`]: a public
+/// letter in a room shown to one Soul): of any other nothing is said, not that there is one.
+fn off_this_floor(
+    (tree, kinds, bodies): (&Tree, &Json, Option<&Bodies>),
+    (near, told): (Option<&Here>, &dyn Fn(Id) -> bool),
+    select: &Json,
+    node: Id,
+    body: Id,
+    (body_at, node_at): (Option<Vec3>, Option<Vec3>),
+    now: Micros,
+) -> Option<OffFloor> {
+    if select.get("of").and_then(Json::str) != Some("things") {
+        return None;
+    }
+    let set = Pickable::of(tree, kinds, &[], select, node, body, now).ok()?;
+    let anchor = match select.get("anchor").and_then(Json::str) {
+        Some("this") => node_at.or_else(|| world_at(tree, node)),
+        _ => body_measured(tree, body, body_at),
+    }?;
+    let (d2, thing) = near?
+        .near(anchor)
+        .filter_map(|(h, _)| tree.node(*h))
+        .filter(|n| n.audience() == replica::world_model::Audience::Everyone)
+        .filter(|n| set.takes(n, Some(&[Some(anchor)])) == Err(NotOne::OtherFloor))
+        // (the floor is asked before the closed containers: asked again without it, each other condition holds)
+        .filter_map(|n| Some((set.takes(&n, None).ok()??, n.id())))
+        .filter(|(_, id)| !in_anothers_hand(tree, bodies, *id, body))
+        .filter(|(_, id)| told(*id))
+        .map(|(p, id)| {
+            let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+            let d2 = d(anchor.x, p.x) + d(anchor.y, p.y) + d(anchor.z, p.z);
+            (d2, id)
+        })
+        .min()?;
+    let metres = i64::try_from((d2.isqrt() + 500_000) / 1_000_000).ok()?;
+    let next = onto_one_floor((tree, kinds), thing, (node, body));
+    Some(OffFloor {
+        thing,
+        metres: metres.max(1),
+        carried: carried_by(tree, thing, body),
+        next: next.unwrap_or("choose another act"),
+    })
 }
 
 /// Things in a selector's order, each with its squared distance from the anchor (none for a thing with no place).
@@ -7252,6 +7394,62 @@ impl Acts {
         self.here = None;
     }
 
+    /// #9940: the refusal act `form` of `entry` at `node` would meet as its effects land, asked before anybody walks by the
+    /// landing's own rule ([`sim::forms::Forms::refused_ahead`]). A count past its limit names the act that moves it back,
+    /// where the entry has one (a full workbench's `tidy`).
+    #[allow(clippy::too_many_arguments)]
+    fn refused_ahead(
+        &mut self,
+        tree: &Tree,
+        bodies: &Bodies,
+        (body, node): (Id, Id),
+        (entry, form, all): (&Json, &str, &skills::form_runner::Args),
+        hatched: Option<&[skills::form_runner::Effect]>,
+        intent: &Intent,
+        now: Micros,
+    ) -> Option<Told> {
+        let steps = skills::form_runner::bind_with(entry, form, all).ok()?;
+        let mut effects = skills::form_runner::bind_effects_args(entry, form, all).ok()?;
+        if let Some(sets) = hatched {
+            answer_by(&mut effects, sets.to_vec());
+        }
+        let asking = sim::forms::ahead::Asking {
+            body,
+            node,
+            actor: intent.actor,
+            form: (entry, form),
+            steps: &steps,
+            effects: &effects,
+        };
+        let (n, refusal) =
+            self.forms
+                .refused_ahead(tree, &bodies.runner.controller, &self.mint, &asking, now)?;
+        let way = match effects.get(n) {
+            Some(skills::form_runner::Effect::Add { field, by }) => crate::needs::past_limit(
+                tree,
+                Some(bodies),
+                &self.kinds,
+                &self.forms.out,
+                body,
+                node,
+                (entry, form, all),
+                (*field, *by),
+                now,
+            ),
+            _ => None,
+        };
+        Some(match way {
+            Some(told) => Told {
+                refusal: Refusal {
+                    name: refusal.name,
+                    detail: told.refusal.detail,
+                },
+                ..told
+            },
+            None => Told::from(refusal),
+        })
+    }
+
     /// Starts the act's first candidate that starts (`(node, form)` in rank order) for intent `intent` on `body`, or
     /// the first refusal. A resend of an intent whose run is going joins it; one whose effects are logged gets them.
     #[allow(clippy::too_many_arguments)]
@@ -7750,15 +7948,28 @@ impl Acts {
                                     Some(Json::Arr(l)) => l.iter().filter_map(Json::str).collect(),
                                     Some(k) => k.str().into_iter().collect(),
                                 };
-                                let nowhere = near.get().is_some_and(|h| !h.has_out(&ids));
+                                // Read once at most, and only for a refusal that has a thing to ask it of.
+                                let closed = std::cell::LazyCell::new(|| self.closed());
+                                let told = |id: Id| closed.tells_of(tree, id, Some(body));
+                                let nowhere = near.get().is_some_and(|h| !h.has_out(&ids, &told));
+                                let off = off_this_floor(
+                                    (tree, &self.kinds, bodies.as_deref()),
+                                    (near.get(), &told),
+                                    select,
+                                    *node,
+                                    body,
+                                    (body_at, node_at),
+                                    now,
+                                );
+                                let (all, off) = ((false, nowhere), off.as_ref());
                                 Err(refusal(
                                     NONE_SELECTED,
-                                    sought(&key, select, &self.kinds, (false, nowhere), unfit),
+                                    sought(&key, select, &self.kinds, all, unfit, off),
                                 ))
                             } else {
                                 Err(refusal(
                                     "out-of-reach",
-                                    sought(&key, select, &self.kinds, (true, false), None),
+                                    sought(&key, select, &self.kinds, (true, false), None, None),
                                 ))
                             }
                         },
@@ -8117,6 +8328,7 @@ impl Acts {
             };
             // Who may, then every need of the form, decided by the world on its own state (#3888): an act whose
             // intent the forms already hold is its run or its receipt, never checked again.
+            let mut permitted = false;
             if !self.forms.known(intent.id) {
                 let audiences = BTreeMap::<Id, BTreeSet<Id>>::new();
                 // The binder's refusals and who may's come first, from the run's own path below: a form the binder or who
@@ -8128,7 +8340,7 @@ impl Acts {
                         .is_ok(),
                     Err(_) => false,
                 } || crate::needs::place_not_listed(&entry, form, &all);
-                let permitted = bound
+                permitted = bound
                     && self
                         .forms
                         .may_or_linking(tree, &audiences, &|_| None, body, *node, &entry, form)
@@ -8239,6 +8451,25 @@ impl Acts {
                     continue;
                 }
             };
+            // #9940: what the act's effects would be refused for as they land, whatever changes on the way, is told now.
+            if permitted
+                && let Some(b) = bodies.as_deref()
+                && let Some(e) = self.refused_ahead(
+                    tree,
+                    b,
+                    (body, *node),
+                    (&entry, form, &all),
+                    hatched.as_deref(),
+                    &intent,
+                    now,
+                )
+            {
+                if first.is_none() {
+                    next = e.next;
+                }
+                first.get_or_insert(e.refusal);
+                continue;
+            }
             let was = match thing {
                 Some(t) => self.toward.insert(body, t),
                 None => self.toward.remove(&body),
@@ -8297,7 +8528,13 @@ impl Acts {
                 sim::forms::Forms::to_role_place(w, body, *node, &entry, form, &mut steps);
                 if let Some((key, thing, stand, from)) = &to_stand {
                     for s in &mut steps {
-                        if let skills::form_runner::Step::WalkTo { point, at, on: Some(on), approach: false, .. } = s
+                        if let skills::form_runner::Step::WalkTo {
+                            point,
+                            at,
+                            on: Some(on),
+                            approach: false,
+                            ..
+                        } = s
                             && *on == *thing
                             && point.as_str() == key
                         {
@@ -8307,28 +8544,46 @@ impl Acts {
                 }
                 let mut effects = skills::form_runner::bind_effects_args(&entry, form, &all)?;
                 // #8375: a put or take walks to the stand point that reaches its place, the one the check above found.
-                let build = w.controller.build(body).unwrap_or(sim::slots::STANDARD_BUILD);
+                let build = w
+                    .controller
+                    .build(body)
+                    .unwrap_or(sim::slots::STANDARD_BUILD);
                 let grips = |t: Id| held.get(&t).cloned().unwrap_or_default();
-                sim::slots::hand_places::aim_walk(w.tree, *node, &entry, &effects, &grips, build, &mut steps)?;
+                sim::slots::hand_places::aim_walk(
+                    w.tree, *node, &entry, &effects, &grips, build, &mut steps,
+                )?;
                 if let Some(end) = own_end.and_then(|p| into_frame(w.tree, *node, p, now))
                     && let Some((_, at)) = own_walk(&mut steps)
                 {
                     *at = end;
                 }
                 if let Some(sets) = hatched {
-                    effects.retain(|e| {
-                        !matches!(e, skills::form_runner::Effect::Set { field, .. }
-                            if sets.iter().any(|s| matches!(s, skills::form_runner::Effect::Set { field: f, .. } if f == field)))
-                    });
-                    effects.extend(sets);
+                    answer_by(&mut effects, sets);
                 }
                 forms.may_or_linking(w.tree, &audiences, &|_| None, body, *node, &entry, form)?;
                 // A slot of another thing is checked as `Forms::commit` checks it (E14): no body, nothing private
                 // to another, a slot its kind declares or a seat the world holds.
                 forms.other_slots(w, body, &entry, form, &all)?;
-                let act = sim::forms::touch::Act { node: *node, entry: &entry, form, args: &all };
+                let act = sim::forms::touch::Act {
+                    node: *node,
+                    entry: &entry,
+                    form,
+                    args: &all,
+                };
                 forms.note(w.tree, intent.id, &act, Some((&steps, &effects)));
-                forms.start(w, body, *node, intent, steps, effects, Limits { on_spot, ..limits() }, now)
+                forms.start(
+                    w,
+                    body,
+                    *node,
+                    intent,
+                    steps,
+                    effects,
+                    Limits {
+                        on_spot,
+                        ..limits()
+                    },
+                    now,
+                )
             });
             match r {
                 Ok(a) => {
