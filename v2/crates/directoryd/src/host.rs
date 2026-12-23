@@ -149,7 +149,7 @@ impl Hosts {
     /// Waits until a probe brings `machine` back (#7736): on the probe's own signal, not a guess at its timing. `guard`
     /// only ends a wait for a probe that never does; whether it is up is the answer.
     #[cfg(test)]
-    fn wait_up(&self, machine: &str, guard: Duration) -> bool {
+    pub(crate) fn wait_up(&self, machine: &str, guard: Duration) -> bool {
         let (down, back) = &*self.down;
         let held = down.lock().unwrap_or_else(|e| e.into_inner());
         let (held, _) = back
