@@ -290,6 +290,10 @@ pub enum Kind {
     /// 12: what was addressed to this subscriber since the second it asked for has been sent (#9515), `{1: 12, 2: that
     /// second, 3: 1 when that is all of it, 0 when some of it is no longer kept here}`.
     Again = 12,
+    /// 13: some of what is being sent again is no longer kept here (#9515), `{1: 13, 2: the second it asked from}`: told
+    /// once, as soon as it is known, and before anything said after what is missing. The end is told all the same
+    /// ([`Kind::Again`]).
+    Lost = 13,
 }
 
 /// How many utterances the hub keeps to send again to one who missed them (#9515): some twenty minutes of 20 Souls
@@ -339,6 +343,8 @@ struct Behind {
     /// The second it asked from, and whether the hub still has all it heard since.
     since: i64,
     whole: bool,
+    /// It was told that some is missing ([`Kind::Lost`]).
+    told: bool,
 }
 
 struct Sub {
@@ -453,10 +459,16 @@ impl Sub {
             let queued = s.urgent.iter().skip(from);
             queued.map(|o| o.bytes.len() as u64).sum()
         };
-        let mut full = self.spent + bytes(self, 0);
         if b.next < gone {
             (b.next, b.whole) = (gone, false);
         }
+        if !b.whole && !std::mem::replace(&mut b.told, true) {
+            self.push_urgent(
+                Kind::Lost,
+                map(vec![(1, Value::Uint(13)), (2, int(b.since))]),
+            )?;
+        }
+        let mut full = self.spent + bytes(self, 0);
         // One more than fits, which goes first the next second.
         while full <= self.budget {
             let at = usize::try_from(b.next - gone).unwrap_or(usize::MAX);
@@ -1175,6 +1187,7 @@ impl Hub {
             next: self.gone + first as u64,
             since,
             whole,
+            told: false,
         });
         s.catch_up(&self.said, self.gone, self.words.as_deref())?;
         s.send(Vec::new());
@@ -2390,6 +2403,11 @@ mod seed_speech_tests {
                 ])
             };
             assert!(last == whole(1) || last == whole(0), "{last:?}");
+            // That some is missing is told before what there is.
+            let lost = out.iter().position(|o| o.kind == Kind::Lost);
+            let word = out.iter().position(|o| heard(&o.bytes).unwrap().is_some());
+            assert_eq!(lost.is_some(), last == whole(0));
+            assert!(lost.is_none_or(|at| word.is_none_or(|word| at < word)));
             (sequences, last == whole(1))
         };
         assert_eq!(again(&mut hub, 2, 5), (vec![], false), "nothing is known");
@@ -2569,6 +2587,8 @@ mod seed_speech_tests {
             let sub = hub.subscribe_as(r, BTreeSet::from([id(3)])).unwrap();
             hub.again(sub, 11).unwrap();
             let (mut got, mut told) = (Vec::new(), None);
+            // How many it had when it was told that some is missing.
+            let mut lost = None;
             let mut last = 0;
             for second in 12..200 {
                 let queued: usize = {
@@ -2588,6 +2608,9 @@ mod seed_speech_tests {
                         };
                         assert_eq!(told, None, "told once");
                         told = Some(m[&3] == Value::Uint(1));
+                    } else if o.kind == Kind::Lost {
+                        assert_eq!((lost, told), (None, None), "once, before the end");
+                        lost = Some(got.len());
                     }
                 }
                 if told.is_some() && got.last() == Some(&last) {
@@ -2599,6 +2622,9 @@ mod seed_speech_tests {
             assert!(got.is_sorted_by(|a, b| a < b), "in order, each once");
             let all = 2..=last;
             assert_eq!(all.eq(got.iter().copied()), whole, "{} sent", got.len());
+            // It is told just where the missing ones would have been.
+            let hole = got.windows(2).position(|w| w[0] + 1 != w[1]);
+            assert_eq!(lost, hole.map(|at| at + 1));
         }
     }
 }

@@ -1300,6 +1300,7 @@ fn take(m: &mut BTreeMap<u64, Value>, k: u64) -> R<Value> {
 /// A record read whole holds no key this build does not read (`checkpoint-record`): a key left in `m` once every
 /// key read is taken out is refused, never dropped. A build that read a newer build's record in part would run the
 /// world without what the key held, and its next checkpoint would leave it out for good (#5211: Eden's terrain).
+/// A key added to any record raises the checkpoint's format (`sim::checkpoint::FORMAT`), which a rollback asks (#9726).
 fn closed(m: &BTreeMap<u64, Value>, what: &str) -> R<()> {
     match m.keys().next() {
         None => Ok(()),
