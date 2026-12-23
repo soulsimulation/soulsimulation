@@ -241,7 +241,7 @@ test("#9923 kept words that cannot be read yet: one line with how many Souls' th
   assert.match(sent[1], /kept words of 1 Soul cannot be read yet$/);
   rmSync(`${file(1)}.unread`);
   state = await run([A.inst], state, send, io);
-  assert.match(sent[2], new RegExp(`^Souls recovered:\n- ${key} \\(down since`));
+  assert.match(sent[2], new RegExp(`^Souls recovered:\n- ${key}: no file stands aside any more, each taken back or let go \\(down since`));
   assert.deepEqual(state.checks, {});
   A.server.close();
 });

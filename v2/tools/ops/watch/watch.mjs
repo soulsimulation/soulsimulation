@@ -48,7 +48,8 @@
 // a world that stops, starts again or cannot tell while it is told stays told. One that stops before it was told is not.
 //
 // `words` (#9923), a state, from the look's `words_aside`: the gateway set files of kept words aside at its start. It says
-// how many Souls' words that is, once, whether the world is awake or asleep, and is over when a look finds none.
+// how many Souls' words that is, once, whether the world is awake or asleep, and is over when a look finds none: a
+// file is taken back once it can be read, or goes with its words, and the watcher cannot tell which.
 //
 // The day (#6527): `late ticks` (a state) when a world's ticks on time (tickShare(), from the look's `ticks` counters,
 // the difference between two runs) are under ON_TIME (99 %) on two runs in a row; a run whose counters fell (a
@@ -319,7 +320,8 @@ export function transitions(prev, seen, instances, now) {
       checks[name] = { since: now, reason: vals[LOOKS - 1] };
       down.push({ name, line: `- ${name}: ${vals[LOOKS - 1]}${/^(late ticks|words|backups?|claims?|archives?) /.test(name) ? '' : ` (${LOOKS} looks over ${(GAP_MS * (LOOKS - 1)) / 1000} s)`}` });
     } else if (vals.every((v) => v === null) && checks[name]) {
-      up.push({ name, line: `- ${name} (down since ${stamp(checks[name].since)}, ${Math.round((now - checks[name].since) / 60_000)} min)` });
+      const none = name.startsWith('words ') ? ': no file stands aside any more, each taken back or let go' : '';
+      up.push({ name, line: `- ${name}${none} (down since ${stamp(checks[name].since)}, ${Math.round((now - checks[name].since) / 60_000)} min)` });
       delete checks[name];
     }
   }

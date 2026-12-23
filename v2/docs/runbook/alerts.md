@@ -82,7 +82,7 @@ fix.**
 | `claim` | claim is held by another process (`backup.state` is `claim-taken`), or its public stream's copy is written by one (`stream_backup.state` is `fenced`): told at once, for what this process writes is not in the world's copies any more |
 | `archive` | history archiver ended, on a refusal of its store or by a panic (`archive.state` is `stopped`): told at once. Only a store that does not answer is tried again, so no history is written any more, and the log on the disk is never cut, until the world is started again |
 | `backup setting` | machine's setting of the backup's bucket is gone (`backup.state` is `off`, and was not before): told at once. A world that never had one is not told: it has none by choice |
-| `words` | gateway set files of kept words aside at its start (`<name>.json.unread` in the world's `inbox` folder, #9923), awake or asleep: the message says how many Souls' words that is. Over when a look finds none |
+| `words` | gateway set files of kept words aside at its start (`<name>.json.unread` in the world's `inbox` folder, #9923), awake or asleep: the message says how many Souls' words that is. Over when a look finds none: taken back, or gone with its words, which the message cannot tell |
 
 When half of a machine's worlds or more (two at least) say one of the four before it at once, it is one message for the machine
 (`backups on <machine>`, `claims`, `archives`, `backup settings`) and none for each world. "Recovered" follows only when a
