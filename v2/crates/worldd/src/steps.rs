@@ -5518,7 +5518,7 @@ impl Engine {
         let site = tree.node(tree.handle(plan)?)?;
         let ground = tree.handle(site.parent()?)?;
         let claims = crews.iter().filter_map(|a| named_load(tree, *a)).collect();
-        let loose = self.loose_stock(tree, ground, (plan, &members), &claims);
+        let loose = self.loose_stock(tree, ground, (plan, members), &claims);
         // A part a crew has taken on for its place is as good as lying ready: the last of its kind lies nowhere else.
         let ready = |place: u64| {
             let has = crews
