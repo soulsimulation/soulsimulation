@@ -11,7 +11,7 @@ const CARDS: u64 = 28;
 const NOTES: u64 = 40;
 /// The kept field of the kind the creator defines here, its owner's alone.
 const COINS: u64 = 28;
-/// A field of that kind with no audience written: everyone's.
+/// A field of that kind that is everyone's.
 const BEADS: u64 = 29;
 
 /// The values an entry writes to `field` of `node`.
@@ -267,7 +267,7 @@ async fn told_to_its_player_alone(name: &str, closed: bool) {
     assert_eq!(notes(soul(0)), kept, "who laid it down, a field held apart");
     assert_eq!(cards(soul(0)), None, "who laid it down is not");
     // A kind the creator defines in the running world, with a field its owner alone is told.
-    let purse = r#"{"format":"souls-entry/1","kind":"garden:purse","owner":"thing","state":{"coins":{"n":28,"type":"int","unit":"count","default":0,"min":0,"max":99,"audience":{"rule":"owner"}},"beads":{"n":29,"type":"int","unit":"count","default":0,"min":0,"max":99}},"geometry":{"bounds_mm":[200,200,200]},"text":{"name":"purse"}}"#;
+    let purse = r#"{"format":"souls-entry/1","kind":"garden:purse","owner":"thing","state":{"coins":{"n":28,"type":"int","unit":"count","default":0,"min":0,"max":99,"audience":{"rule":"owner"}},"beads":{"n":29,"type":"int","unit":"count","default":0,"min":0,"max":99,"audience":{"rule":"everyone"}}},"geometry":{"bounds_mm":[200,200,200]},"text":{"name":"purse"}}"#;
     let defined = replica::kinds::defined::read(purse.as_bytes(), &|_| false).unwrap();
     let mut define = at(
         1,
@@ -333,7 +333,7 @@ async fn told_to_its_player_alone(name: &str, closed: bool) {
     assert_eq!(
         held(&w, &socket, soul(0), purse, BEADS),
         Some(Value::Uint(3)),
-        "a field of a creator's kind with no audience written is everyone's"
+        "a field of a creator's kind that is everyone's is told"
     );
     // The log keeps every value, written for everyone as before.
     let log = logged(&w);
