@@ -10682,3 +10682,41 @@ fn i9074_a_large_soul_wears_a_named_preset_and_walks_upstairs() {
     let (node, _) = end.expect("the body's end");
     assert_eq!(node, up, "on the villa's upper floor");
 }
+
+/// #8061: a Soul 1.9 m tall, born round the campus quad as production Eden's Souls are, is told to climb the ladder in
+/// the barn 180 m off. It gets there and is on the ladder's holds, in its `top` place. Before, it was refused
+/// `souls:no-way` some 70 m on: a body over 1.8 m is held to the room over its head (#8397), and the walk's look
+/// straight ahead ended the walk where that line met something low, though the way there goes round it. A Soul of the
+/// standard height, from the same place, always got there.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i8061_a_tall_soul_climbs_the_barns_ladder_from_the_quad() {
+    let facts = facts_path();
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let im = import_eden::load(&text).expect("Eden loads");
+    let ladder = im.nodes[facts_id(&text, "barn-ladder").as_str()];
+    let (served, dir) = serve_arriving(&facts, "place-region-campus-quad", "i8061");
+    let mut soul = join(&dir, 2, im.nodes["world"].scope());
+    soul.0
+        .set_read_timeout(Some(Duration::from_secs(400)))
+        .unwrap();
+    let look = BTreeMap::from([(1, Value::Bytes(br#"{"height":1.9}"#.to_vec()))]);
+    let tall = soul.act("life:look", None, look);
+    println!("the look: {tall:?}");
+    let climbed = soul.act_said("eden:climb", Some(ladder), BTreeMap::new(), 400_000_000);
+    println!("the climb: {climbed:?}");
+    std::thread::sleep(Duration::from_secs(1));
+    let end = end_pose(&dir);
+    println!("the body's last place: {end:?}");
+    let frames = last_frames(&dir);
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+    tall.expect("the look is put on");
+    climbed.expect("the climb is done");
+    assert!(
+        frames
+            .values()
+            .any(|&(node, slot)| node == ladder && slot.is_some()),
+        "in the ladder's top place, on its holds: {frames:?}"
+    );
+}
