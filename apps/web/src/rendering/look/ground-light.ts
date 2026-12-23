@@ -28,11 +28,15 @@ const DEEP = 30, NO_HOOK = () => {}, PLAIN = THREE.Object3D.prototype.onBeforeRe
 
 /** Height of a layer over the grid's foot, metres. */
 export const layerHeight = (i: number, high: number) => NEAR * ((1 + high / NEAR) ** (i / (LAYERS - 1)) - 1);
-/** The middle of the map for a viewer here: further in the direction it looks, on a grid of whole cells, and kept until
- *  the viewer is well away from it. */
-export function groundMiddle(eye: { x: number; z: number }, target: { x: number; z: number }, across: number, was: { x: number; z: number } | null): { x: number; z: number } {
-  const dx = target.x - eye.x, dz = target.z - eye.z, far = Math.hypot(dx, dz) || 1, on = Math.min(1, across / 5 / far), step = across / 16;
-  const x = eye.x + dx * on, z = eye.z + dz * on;
+type Spot = { x: number; z: number };
+/** What the light is worked out around for a viewer here: some way on in the direction it looks. */
+export function groundAhead(eye: Spot, target: Spot, across: number): Spot {
+  const dx = target.x - eye.x, dz = target.z - eye.z, far = Math.hypot(dx, dz) || 1, on = Math.min(1, across / 5 / far);
+  return { x: eye.x + dx * on, z: eye.z + dz * on };
+}
+/** The map's own middle: on whole steps, and kept until the viewer is well away from it. */
+export function groundMiddle(eye: Spot, target: Spot, across: number, was: Spot | null): Spot {
+  const { x, z } = groundAhead(eye, target, across), step = across / 16;
   if (was && Math.max(Math.abs(x - was.x), Math.abs(z - was.z)) < across / 9) return was;
   return { x: Math.round(x / step) * step, z: Math.round(z / step) * step };
 }
@@ -103,6 +107,8 @@ type Grid = { target: THREE.WebGL3DRenderTarget; min: THREE.Vector3; size: THREE
 export const groundLight = {
   uGroundLight: { value: null as THREE.Data3DTexture | null },
   uGroundLightMin: { value: new THREE.Vector3() }, uGroundLightSize: { value: new THREE.Vector3(1, 1, 1) },
+  /** x and z: what the light is worked out around; w: metres from there to where it has faded out. */
+  uGroundLightAround: { value: new THREE.Vector4() },
   /** 0: nothing is looked up. */
   uGroundLightOn: { value: 0 },
 };
@@ -114,21 +120,25 @@ vec3 inGroundLight( vec3 world, vec3 least, vec3 size ) {
 }`;
 /** For a material's fragment shader: the light from below at `world` for a side facing `n`, to add to `irradiance`. */
 export const GROUND_LIGHT_GLSL = /* glsl */`
-uniform highp sampler3D uGroundLight; uniform vec3 uGroundLightMin, uGroundLightSize; uniform float uGroundLightOn;
+uniform highp sampler3D uGroundLight; uniform vec3 uGroundLightMin, uGroundLightSize; uniform vec4 uGroundLightAround; uniform float uGroundLightOn;
 ${IN_GRID}
 vec3 groundLightFor( vec3 world, vec3 n, bool hasSkyMap ) {
   float high = max( world.y - uGroundLightMin.y - ${UNDER.toFixed(1)}, 0.0 );
   // a slanted side looks at the ground in front of it
   vec3 at = inGroundLight( world + vec3( n.x, 0.0, n.z ) * min( 0.3 + 0.5 * high, 12.0 ), uGroundLightMin, uGroundLightSize );
-  if ( any( notEqual( at.xy, clamp( at.xy, 0.0, 1.0 ) ) ) ) return vec3( 0.0 );
+  float near = 1.0 - smoothstep( 0.7, 1.0, distance( world.xz, uGroundLightAround.xz ) / uGroundLightAround.w );
+  if ( near <= 0.0 ) return vec3( 0.0 );
   vec4 c = textureLod( uGroundLight, at, 0.0 );
-  return ( c.rgb + ( hasSkyMap ? 0.0 : c.a ) ) * ( 0.5 - 0.5 * n.y );
+  return ( c.rgb + ( hasSkyMap ? 0.0 : c.a ) ) * ( 0.5 - 0.5 * n.y ) * near;
 }`;
 
 export type GroundLightNow = { renderer: THREE.WebGLRenderer; scene: THREE.Scene; eye: THREE.Vector3; target: THREE.Vector3; light: Daylight; seconds: number; shot: boolean; tuning: GroundLightTuning;
   /** The lamps' grid (groups/volume.ts), or null. */
   lamps: { uVolume: { value: THREE.Data3DTexture | null }; uVolumeMin: { value: THREE.Vector3 }; uVolumeSize: { value: THREE.Vector3 }; uVolumeLight: { value: THREE.Color } } | null;
 };
+/** The share of the map's side at which the light has faded out around `groundAhead`: the map, wherever its own middle
+ *  is just then, reaches further, so nothing shows when it moves on. */
+export const FADED = 0.35;
 /** Seconds between two looks for things that came or went, and between two drawings because of one. */
 const LOOK_AGAIN = 3, DRAW_AGAIN = 10;
 /** Frames in which a `?shot` page settles. */
@@ -195,6 +205,7 @@ export class GroundLight {
       for (let i = 0; i < (all ? LAYERS : 2); i++) { this.gather(now, this.layer, all || shot ? 1 : EASE); this.layer = (this.layer + 1) % LAYERS; }
       this.filled = true;
       const u = groundLight; u.uGroundLight.value = this.grid.target.texture as THREE.Data3DTexture; u.uGroundLightMin.value.copy(this.grid.min); u.uGroundLightSize.value.copy(this.grid.size);
+      const around = groundAhead(now.eye, now.target, tuning.across); u.uGroundLightAround.value.set(around.x, 0, around.z, FADED * tuning.across);
       u.uGroundLightOn.value = tuning.strength > 0 ? 1 : 0;
     } finally { renderer.setRenderTarget(was, face, level); }
   }

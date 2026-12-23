@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { commonLevel, groundLight, groundMiddle, LAYERS, layerHeight, sortScene } from './ground-light.ts';
+import { commonLevel, FADED, groundAhead, groundLight, groundMiddle, LAYERS, layerHeight, sortScene } from './ground-light.ts';
 import './index.ts';
 import { lookPatches } from './registry.ts';
 import { resolveLook } from './record.ts';
@@ -16,6 +16,16 @@ void test('the map lies in front of the viewer, on whole steps, and stays until 
   assert.notEqual(next, at); assert.equal(next.x % 8, 0);
   assert.deepEqual(groundMiddle({ x: 0, z: 0 }, { x: 0, z: 0 }, 128, null), { x: 0, z: 0 }, 'looking straight down');
   assert.deepEqual(groundMiddle({ x: 0, z: 0 }, { x: 8, z: 0 }, 128, null), { x: 8, z: 0 }, 'not past what it looks at');
+});
+
+void test('the light has faded out before the end of the map, wherever the viewer is when the map moves on', () => {
+  let at: ReturnType<typeof groundMiddle> | null = null, most = 0;
+  for (let i = 0; i < 4000; i++) {
+    const turn = i * 0.013, eye = { x: i * 0.11, z: 30 * Math.sin(i / 90) }, target = { x: eye.x + 50 * Math.cos(turn), z: eye.z + 50 * Math.sin(turn) };
+    at = groundMiddle(eye, target, 128, at); const now = groundAhead(eye, target, 128);
+    most = Math.max(most, Math.abs(now.x - at.x), Math.abs(now.z - at.z));
+  }
+  assert.ok(most > 5 && most + FADED * 128 < 64, String(most));
 });
 
 void test('layers start at the ground, end at the top and lie closer together near the ground', () => {

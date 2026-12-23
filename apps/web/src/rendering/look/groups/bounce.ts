@@ -8,7 +8,8 @@ import { lookPatches, registerLookFrame, registerLookPatch } from '../registry.t
 export const bounce = {
   /** Strength of the light from below; 1 is physical, 0: no map, no lookup. */
   strength: 0,
-  /** Metres of ground in the map, along a side. Outside it the sky's light keeps its one colour of ground (#9591). */
+  /** Metres of ground in the map, along a side. The light from it fades out a third of that away from the viewer; there
+   *  the sky's light keeps its one colour of ground (#9591). */
   across: 128,
   /** Metres over the ground up to which things count as ground: beds, low plants, tables, but no canopy. */
   cut: 2.4,
