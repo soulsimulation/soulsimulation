@@ -766,16 +766,31 @@ fn validate_times(v: &Value) -> R<()> {
 }
 
 pub fn baseline(header: &Header, state: &State, record: u64) -> R<Vec<u8>> {
-    baseline_from_projection(header, project(header, state)?, record)
+    baseline_from_projection(header, &project(header, state)?, record)
 }
-pub fn baseline_from_projection(header: &Header, state: Value, record: u64) -> R<Vec<u8>> {
-    validate(header, &state)?;
-    encoded(&Value::Map(BTreeMap::from([
-        (1, Value::Uint(FORMAT)),
-        (2, Value::Bytes(header.hash().to_bytes())),
+/// The baseline of `state`, which is read in place, never copied; refused unless a reader takes it.
+pub fn baseline_from_projection(header: &Header, state: &Value, record: u64) -> R<Vec<u8>> {
+    validate(header, state)?;
+    baseline_bytes(header, state, record)
+}
+/// [`baseline_from_projection`]'s bytes, `{1: format, 2: header hash, 3: state, 4: record}`, for a caller that checks
+/// the state itself ([`validate_projection`]).
+pub fn baseline_bytes(header: &Header, state: &Value, record: u64) -> R<Vec<u8>> {
+    use crate::encode::{encode_into, head};
+    let mut out = head(5, 4);
+    for (k, v) in [
+        (1, &Value::Uint(FORMAT)),
+        (2, &Value::Bytes(header.hash().to_bytes())),
         (3, state),
-        (4, Value::Uint(record)),
-    ])))
+        (4, &Value::Uint(record)),
+    ] {
+        out.extend(head(0, k));
+        encode_into(&mut out, v, 1).map_err(|e| Refusal {
+            name: "encoding",
+            detail: e.to_string(),
+        })?;
+    }
+    Ok(out)
 }
 /// Integrity-bound observation, computed only after the producer canonically applied a whole source part.
 /// The delta replaces only changed top-level projection fields; no historical effects are manufactured.

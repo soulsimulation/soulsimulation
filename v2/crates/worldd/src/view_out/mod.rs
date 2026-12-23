@@ -2076,6 +2076,83 @@ fn same_but_version(published: &Value, current: &Value) -> bool {
         _ => published == current,
     }
 }
+/// The words of `refs` the public audience can read from `text`, then the place names `named` creates; and the
+/// references whose words it holds.
+fn read_words(
+    text: Option<&Store>,
+    names: Option<&crate::views::names::PublicNames>,
+    refs: std::collections::BTreeSet<Id>,
+    named: &Value,
+) -> R<(Vec<u8>, std::collections::BTreeSet<Id>)> {
+    let mut written = std::collections::BTreeSet::new();
+    let mut words = Vec::new();
+    if let Some(store) = text {
+        for r in refs {
+            let Ok(w) = store.read(r, &[]) else { continue };
+            written.insert(r);
+            words.push(Value::Array(vec![r.to_value(), Value::Bytes(w)]));
+        }
+    }
+    if let Some(names) = names {
+        words.extend(public_names(named, names).into_iter().map(|(key, text)| {
+            Value::Array(vec![Value::Bytes(key.to_vec()), Value::Bytes(text)])
+        }));
+    }
+    Ok((wire(Value::Array(words))?, written))
+}
+/// A whole state's words (a baseline's text), and the references among them a reader then holds (#7986).
+fn words_of(
+    text: Option<&Store>,
+    names: Option<&crate::views::names::PublicNames>,
+    state: &Value,
+) -> R<(Vec<u8>, std::collections::BTreeSet<Id>)> {
+    read_words(text, names, refs_of(state), state)
+}
+/// What a new generation is made of ([`PublicWriter::make`]).
+struct Made {
+    baseline: Vec<u8>,
+    /// The baseline's text, and the references a reader of it holds.
+    words: (Vec<u8>, std::collections::BTreeSet<Id>),
+    /// The published state's digest, worked out from the state itself.
+    digest: Vec<u8>,
+    /// The writer's copy as a checkpoint's records: the seed's field 10.
+    tree: Value,
+}
+/// A tree as a checkpoint's records, `{1: [[audience, state hash], ...], 2: [[hash, record], ...]}`: field 10 of a
+/// generation's seed.
+fn sealed(tree: &replica::tree::Tree) -> R<Value> {
+    let sealed = tree.seal_whole()?;
+    let audience = |a: Audience| match a {
+        Audience::Everyone => Value::Map(BTreeMap::from([(1, Value::Uint(1))])),
+        Audience::Of(id) => Value::Map(BTreeMap::from([(1, Value::Uint(2)), (2, id.to_value())])),
+    };
+    Ok(Value::Map(BTreeMap::from([
+        (
+            1,
+            Value::Array(
+                sealed
+                    .audiences
+                    .iter()
+                    .map(|(a, h, _)| Value::Array(vec![audience(*a), Value::Bytes(h.to_bytes())]))
+                    .collect(),
+            ),
+        ),
+        (
+            2,
+            Value::Array(
+                sealed
+                    .audiences
+                    .into_iter()
+                    .map(|(_, h, b)| (h, b))
+                    .chain(sealed.nodes)
+                    .map(|(h, b)| {
+                        Value::Array(vec![Value::Bytes(h.to_bytes()), Value::Bytes(b)])
+                    })
+                    .collect(),
+            ),
+        ),
+    ])))
+}
 fn wire(v: Value) -> R<Vec<u8>> {
     encode(&v).map_err(|e| fault("encoding", e.to_string()))
 }
@@ -2967,17 +3044,19 @@ impl PublicStart<'_> {
     }
 }
 impl<S: ObjectStore> PublicWriter<S> {
-    fn put(&self, bytes: &[u8]) -> R<Vec<u8>> {
-        let hash = replica::ids::sha256(bytes).to_vec();
+    /// Bytes given whole go to the spool as they are, never copied.
+    fn put<'b>(&self, bytes: impl Into<std::borrow::Cow<'b, [u8]>>) -> R<Vec<u8>> {
+        let bytes = bytes.into();
+        let hash = replica::ids::sha256(&bytes).to_vec();
         let key = format!("{}objects/{}", self.prefix, replica::encode::to_hex(&hash));
         if self.spool.is_some() {
-            self.send(Op::Object(key, bytes.to_vec()))?;
+            self.send(Op::Object(key, bytes.into_owned()))?;
             return Ok(hash);
         }
-        match self.store.put(&key, bytes, When::Absent) {
+        match self.store.put(&key, &bytes, When::Absent) {
             Ok(_) => {}
             Err(e) if e.name == "precondition-failed" => {
-                if self.store.get(&key)?.is_none_or(|o| o.bytes != bytes) {
+                if self.store.get(&key)?.is_none_or(|o| o.bytes != *bytes) {
                     return Err(fault("stream-immutable", "store bytes differ"));
                 }
             }
@@ -2990,7 +3069,7 @@ impl<S: ObjectStore> PublicWriter<S> {
     fn put_all_into(&self, objects: &[&[u8]], part: &mut PartFiles) -> R<()> {
         if self.spool.is_none() {
             for o in objects {
-                self.put(o)?;
+                self.put(*o)?;
             }
             return Ok(());
         }
@@ -3248,7 +3327,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         inside.seed(initial.tree());
         let baseline = replica::stream::public::baseline_from_projection(
             header,
-            shown(
+            &shown(
                 header,
                 Some((&closed, unnames_new())),
                 keeps_new().then_some(&inside),
@@ -3535,7 +3614,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                 };
                 opened = replica::stream::public::baseline_from_projection(
                     header,
-                    prefix,
+                    &prefix,
                     public_record,
                 )?;
                 w.set_baseline(&opened);
@@ -3570,7 +3649,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                 (8, Value::Bytes(legacy_header)),
                 (9, {
                     let at = w.text.as_ref().map(|s| s.list_entries());
-                    let (words, held) = w.words_held(w.player.state(), w.player.state())?;
+                    let (words, held) = w.words_held(w.player.state())?;
                     w.held = Some(held);
                     w.held_at = at;
                     Value::Bytes(w.put(&words)?)
@@ -3826,12 +3905,8 @@ impl<S: ObjectStore> PublicWriter<S> {
         Ok((words, held))
     }
     /// A whole state's words (a baseline's text), and the references among them a reader then holds (#7986).
-    fn words_held(
-        &self,
-        value: &Value,
-        named: &Value,
-    ) -> R<(Vec<u8>, std::collections::BTreeSet<Id>)> {
-        self.words_read(replica::audience::references(value), named)
+    fn words_held(&self, value: &Value) -> R<(Vec<u8>, std::collections::BTreeSet<Id>)> {
+        words_of(self.text.as_deref(), self.names.as_deref(), value)
     }
     /// The words of `refs` the public audience can read, then the place names `named` creates; and the references
     /// whose words it holds.
@@ -3840,25 +3915,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         refs: std::collections::BTreeSet<Id>,
         named: &Value,
     ) -> R<(Vec<u8>, std::collections::BTreeSet<Id>)> {
-        let mut written = std::collections::BTreeSet::new();
-        let words = if let Some(store) = &self.text {
-            refs.into_iter()
-                .filter_map(|r| {
-                    let w = store.read(r, &[]).ok()?;
-                    written.insert(r);
-                    Some(Value::Array(vec![r.to_value(), Value::Bytes(w)]))
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let mut words = words;
-        if let Some(names) = &self.names {
-            words.extend(public_names(named, names).into_iter().map(|(key, text)| {
-                Value::Array(vec![Value::Bytes(key.to_vec()), Value::Bytes(text)])
-            }));
-        }
-        Ok((wire(Value::Array(words))?, written))
+        read_words(self.text.as_deref(), self.names.as_deref(), refs, named)
     }
     fn generation_dir(&self) -> PathBuf {
         self.dir
@@ -3982,13 +4039,37 @@ impl<S: ObjectStore> PublicWriter<S> {
     }
     /// The next generation's baseline: the public state now, at the source cursor (#3825).
     fn generation_baseline(&self) -> R<Vec<u8>> {
-        #[cfg(test)]
-        tests::STATE_COPIES.set(tests::STATE_COPIES.get() + 1);
         replica::stream::public::baseline_from_projection(
             &self.header,
-            self.player.state().clone(),
+            self.player.state(),
             self.cursor,
         )
+    }
+    /// What the next generation is made of, `state` being the public state it begins with. Each step reads the state,
+    /// the writer's copy or the words' store and writes to none, so they run beside each other: this thread, which cuts
+    /// no part meanwhile, waits for the longest of them, not for their sum (#8092: 0.4 s on Eden). A step the OS makes no
+    /// thread for is done here in turn.
+    fn make(&self, state: &Value) -> R<Made> {
+        use replica::stream::public::{baseline_bytes, digest_in, validate_projection};
+        let (header, cursor) = (&self.header, self.cursor);
+        let (published, format) = (self.player.state(), self.baseline_id().1);
+        let tree = self.canonical.tree();
+        let (text, names) = (self.text.as_deref(), self.names.as_deref());
+        std::thread::scope(|s| {
+            let words = beside(s, move || words_of(text, names, state));
+            let checked = beside(s, move || validate_projection(header, state));
+            let digest = beside(s, move || digest_in(format, published));
+            let tree = beside(s, move || sealed(tree));
+            let baseline = baseline_bytes(header, state, cursor);
+            let words = words.join("a generation's words panicked")?;
+            checked.join("a generation's check panicked")?;
+            Ok(Made {
+                baseline: baseline?,
+                words,
+                digest: digest.join("a generation's digest panicked")?,
+                tree: tree.join("a generation's seed panicked")?,
+            })
+        })
     }
     /// Starts the next generation from `baseline` (#3825), keeping how a live viewer crosses over: the old
     /// generation, the public version and part count it ends at, and its state's digest, which the new baseline's is.
@@ -4001,11 +4082,11 @@ impl<S: ObjectStore> PublicWriter<S> {
         #[cfg(test)]
         tests::BASELINE_STARTS.set(tests::BASELINE_STARTS.get() + 1);
         let player = PublicPlayer::start(self.header.stored(), baseline.as_ref())?;
-        let handoff = self.handoff_now()?;
+        let handoff = self.handoff(self.player.hash()?);
         self.next_generation_with(baseline.as_ref(), Some(player), handoff, text, switch)
     }
     /// [`PublicWriter::next_generation`] with its player already started from `baseline` (#6012); `None`: the writer's
-    /// own goes on, `baseline` being made of its state (#8092). `handoff` is [`PublicWriter::handoff_now`]'s.
+    /// own goes on, `baseline` being made of its state (#8092). `handoff` is [`PublicWriter::handoff`]'s.
     fn next_generation_with(
         &mut self,
         baseline: &[u8],
@@ -4064,27 +4145,26 @@ impl<S: ObjectStore> PublicWriter<S> {
         let (unnames, keeps) = (unnames_new(), keeps_new());
         let switch = !self.hides || self.unnames != unnames || self.keeps != keeps || self.fresh;
         let was = (self.hides, self.unnames, self.keeps);
-        // A new generation's baseline text holds every public name, as the first baseline's does (#3574). The state
-        // is lent to the words and the baseline, copied once at most (#6012).
+        // A new generation's baseline text holds every public name, as the first baseline's does (#3574).
         let at = self.text.as_ref().map(|s| s.list_entries());
-        let (baseline, words) = if switch {
-            let state = shown(
+        let begun;
+        let state = if switch {
+            begun = shown(
                 &self.header,
                 Some((&self.closed_kinds, unnames)),
                 keeps.then_some(&self.inside),
                 self.canonical.tree(),
             )?;
-            let words = self.words_held(&state, &state)?;
-            let baseline = replica::stream::public::baseline_from_projection(
-                &self.header,
-                state,
-                self.cursor,
-            )?;
-            (baseline, words)
+            &begun
         } else {
-            let words = self.words_held(self.player.state(), self.player.state())?;
-            (self.generation_baseline()?, words)
+            self.player.state()
         };
+        let Made {
+            baseline,
+            words,
+            digest,
+            tree,
+        } = self.make(state)?;
         let (words, held) = words;
         let text = self.put(&words)?;
         let closed_at = crate::answers::now();
@@ -4099,7 +4179,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                 Value::Array(self.live.iter().map(|h| Value::Bytes(h.clone())).collect()),
             ),
         ])))?)?;
-        let handoff = self.handoff_now()?;
+        let handoff = self.handoff(digest);
         // The next generation's player. The writer's own goes on when the baseline is made of its very state, in its
         // generation's format, and the state's digest, worked out here, is the one its last part claimed (#8092):
         // decoding, checking and hashing the baseline just encoded took a third of the time no part is cut. Else one
@@ -4124,9 +4204,8 @@ impl<S: ObjectStore> PublicWriter<S> {
             };
         (self.hides, self.unnames, self.keeps) = (true, unnames, keeps);
         let seed_hash = {
-            let seed =
-                self.generation_seed(&baseline, &text, crosses.then_some(&handoff), &record)?;
-            self.put(&seed)?
+            let handoff = crosses.then_some(&handoff);
+            self.put(self.generation_seed(&baseline, &text, handoff, &record, tree)?)?
         };
         let manifest = wire(Value::Map(BTreeMap::from([
             (1, Value::Bytes(seed_hash.clone())),
@@ -4230,7 +4309,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         let baseline = replica::stream::public::baseline_from_projection(
             &self.header,
             // As the rollover makes it, by the rules a new generation begins with: the same bytes, so the same address.
-            shown(
+            &shown(
                 &self.header,
                 Some((&self.closed_kinds, unnames_new())),
                 keeps_new().then_some(&self.inside),
@@ -4259,14 +4338,14 @@ impl<S: ObjectStore> PublicWriter<S> {
         Ok(false)
     }
     /// How a live viewer crosses from the current generation (#3825): its id, the public version and part count it
-    /// ends at, and its state's digest.
-    fn handoff_now(&self) -> R<(Vec<u8>, u64, u64, Vec<u8>)> {
-        Ok((
+    /// ends at, and its state's `digest`, worked out from the state itself.
+    fn handoff(&self, digest: Vec<u8>) -> (Vec<u8>, u64, u64, Vec<u8>) {
+        (
             self.baseline_id().0.to_vec(),
             self.player.version(),
             self.player.next(),
-            self.player.hash()?,
-        ))
+            digest,
+        )
     }
     /// A generation's recovery seed (#3833): the fields of the first seed (`1` header, `3` source cursor, `4`
     /// baseline, `9` its words; no checkpoint, bootstrap or legacy), and what the writer carries at the rollover: `10`
@@ -4280,42 +4359,8 @@ impl<S: ObjectStore> PublicWriter<S> {
         text: &[u8],
         handoff: Option<&(Vec<u8>, u64, u64, Vec<u8>)>,
         record: &[u8],
+        tree: Value,
     ) -> R<Vec<u8>> {
-        let sealed = self.canonical.tree().seal_whole()?;
-        let audience = |a: Audience| match a {
-            Audience::Everyone => Value::Map(BTreeMap::from([(1, Value::Uint(1))])),
-            Audience::Of(id) => {
-                Value::Map(BTreeMap::from([(1, Value::Uint(2)), (2, id.to_value())]))
-            }
-        };
-        let tree = Value::Map(BTreeMap::from([
-            (
-                1,
-                Value::Array(
-                    sealed
-                        .audiences
-                        .iter()
-                        .map(|(a, h, _)| {
-                            Value::Array(vec![audience(*a), Value::Bytes(h.to_bytes())])
-                        })
-                        .collect(),
-                ),
-            ),
-            (
-                2,
-                Value::Array(
-                    sealed
-                        .audiences
-                        .into_iter()
-                        .map(|(_, h, b)| (h, b))
-                        .chain(sealed.nodes)
-                        .map(|(h, b)| {
-                            Value::Array(vec![Value::Bytes(h.to_bytes()), Value::Bytes(b)])
-                        })
-                        .collect(),
-                ),
-            ),
-        ]));
         let mut m = BTreeMap::from([
             (1, Value::Bytes(self.header.stored().to_vec())),
             (2, Value::Bytes(Vec::new())),

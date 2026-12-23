@@ -24,8 +24,6 @@ thread_local! {
     pub(super) static COPY_PART: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// How many whole-tree projections the public writer's idle has made (#3603).
     pub(super) static IDLE_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    /// How many copies of the whole published state the public writer has made where it reads it (#6012).
-    pub(super) static STATE_COPIES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// How many times the public writer has read a new generation's baseline into a player (#6012).
     pub(super) static BASELINE_STARTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Every generation's player started from its baseline, as before #8092.
@@ -8102,8 +8100,8 @@ fn m23_a_legacy_seed_still_cuts_its_remainder_after_a_restart() {
 
 #[test]
 /// M25 (#6012): a still interval projects the world once and reads the published state in place, never a copy of it;
-/// a rollover reads its new baseline into no player (#8092) and copies the published state once, for that baseline.
-fn m25_a_still_interval_and_a_rollover_copy_the_published_state_at_most_once() {
+/// a rollover reads its new baseline into no player (#8092).
+fn m25_a_still_interval_projects_once_and_a_rollover_starts_no_player() {
     let h = header();
     let d = scratch("m25-copies");
     let views = d.join("views");
@@ -8152,7 +8150,6 @@ fn m25_a_still_interval_and_a_rollover_copy_the_published_state_at_most_once() {
     let counts = || {
         (
             tests::IDLE_PROJECTIONS.get(),
-            tests::STATE_COPIES.get(),
             tests::BASELINE_STARTS.get(),
         )
     };
@@ -8162,8 +8159,7 @@ fn m25_a_still_interval_and_a_rollover_copy_the_published_state_at_most_once() {
     assert!(out.quiet_now(real + 2_000_000).unwrap(), "still");
     let after = counts();
     assert_eq!(after.0 - before.0, 1, "one projection");
-    assert_eq!(after.1 - before.1, 0, "no copy of the published state");
-    // One rollover, after the next part: its baseline is read into no player, the state copied once for it.
+    // One rollover, after the next part: its baseline is read into no player.
     out.generation_parts = 2;
     let gen0 = out.generation_dir();
     let p = w3e_packet(&h, vec![i3948_set(2, thing, 1)]);
@@ -8173,8 +8169,7 @@ fn m25_a_still_interval_and_a_rollover_copy_the_published_state_at_most_once() {
     out.flush().unwrap();
     let after = counts();
     assert_ne!(out.generation_dir(), gen0, "rolled over");
-    assert_eq!(after.2 - before.2, 0, "no start of the new baseline");
-    assert_eq!(after.1 - before.1, 1, "one copy of the published state");
+    assert_eq!(after.1 - before.1, 0, "no start of the new baseline");
     kept(&out);
     let state = out.player.state().clone();
     drop(out);
