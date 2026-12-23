@@ -46,8 +46,9 @@ pub(super) struct LeaveSaid {
 
 impl Engine {
     /// Whether every member of `activity` may be told of `id`, a body or a thing: it and all it is in are open to
-    /// them, and unless it is one of them, it is in no closed container and private to nobody else
-    /// ([`Engine::visible_beside`]). What is not in the world is not told of.
+    /// them, it is in no closed container and, unless it is one of them, it is private to nobody. Not even to one of
+    /// them: who stands near reads the wait too, a build's is on its node, and others join later
+    /// ([`Engine::open_obstacle`]). What is not in the world is not told of.
     fn told_of(&self, tree: &Tree, activity: Id, id: Id) -> bool {
         use replica::world_model::Audience;
         let node = |id: Id| tree.handle(id).and_then(|h| tree.node(h));
@@ -61,7 +62,8 @@ impl Engine {
             at = n.parent();
         }
         shown_as(tree, Some(&self.closed), id) == id
-            && (self.member(activity, id) || self.visible_beside(tree, activity, id))
+            && (self.member(activity, id)
+                || !matches!(replica::who_may::ownership(tree, id), Some((_, true, _))))
     }
 
     fn is_body(&self, tree: &Tree, id: Id) -> bool {

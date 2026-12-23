@@ -1128,8 +1128,8 @@ mod tests {
         );
     }
 
-    /// Marks `node` private, and nobody's.
-    fn mark_private(e: &Engine, tree: &mut Tree, node: Id) {
+    /// Sets one of `node`'s marks of whose it is.
+    fn mark(e: &Engine, tree: &mut Tree, node: Id, field: u64, to: Value) {
         use replica::effects::{Body, Change, ChangeRec, Envelope, Part, Rest};
         let set = Effect {
             envelope: Envelope {
@@ -1143,8 +1143,8 @@ mod tests {
             body: Body::Changes(vec![ChangeRec {
                 change: Change::Set {
                     node,
-                    field: replica::who_may::F_ACCESS,
-                    to: Value::Uint(2),
+                    field,
+                    to,
                     by: None,
                 },
                 rest: Rest::new(),
@@ -1184,7 +1184,7 @@ mod tests {
             e.return_blocker(&tree, a, &original(Some(Tested::Body(act.id)))),
             hidden
         );
-        // A thing in the way is named by the same rule: not when it is private to somebody else.
+        // A thing in the way is named by the same rule: not when it is private, though it be a member's own.
         let thing = holds_on(&tree, a).unwrap().load;
         let at_rest = |thing| Some(Tested::AtRest { thing, loose: true });
         let open = e.return_blocker(&tree, a, &original(at_rest(Some(thing))));
@@ -1193,14 +1193,20 @@ mod tests {
         let said = refusal("site.occupied", format!("{} is there", show(thing)));
         assert_eq!(e.wait_told(&tree, a, &said, None).refusal, said);
         let mut private = tree.frozen();
-        mark_private(&e, &mut private, thing);
-        let kept = e.return_blocker(&private, a, &original(at_rest(Some(thing))));
-        assert_eq!(kept.tested, at_rest(None));
-        assert_eq!(kept.refusal, hidden.refusal);
-        assert_eq!(
-            e.wait_told(&private, a, &said, None).refusal.detail,
-            "something is there"
-        );
+        for (field, to) in [
+            (replica::who_may::F_ACCESS, Value::Uint(2)),
+            (replica::who_may::F_OWNER, act.soul.to_value()),
+        ] {
+            mark(&e, &mut private, thing, field, to);
+            let kept = e.return_blocker(&private, a, &original(at_rest(Some(thing))));
+            assert_eq!(kept.tested, at_rest(None));
+            assert_eq!(kept.refusal, hidden.refusal);
+            // A build's own wait, and its node, say it by the same judge.
+            assert_eq!(
+                e.wait_told(&private, a, &said, None).refusal.detail,
+                "something is there"
+            );
+        }
         let parent = tree
             .node(tree.handle(body).unwrap())
             .unwrap()

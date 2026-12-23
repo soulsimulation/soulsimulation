@@ -3051,7 +3051,7 @@ impl Engine {
         keep: bool,
     ) -> R<()> {
         use sim::activity::Tested;
-        // Its members are told it (#9545): nothing in it that one of them may not see.
+        // Its members are told it, and others read its node (#9545): nothing in it that one of them may not see.
         let (told, none) = (
             self.wait_told(tree, activity, reason, tested),
             BTreeSet::new(),

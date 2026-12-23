@@ -680,7 +680,8 @@ A crew already reporting a refusal keeps that reason while it checks again.
 | 9 | on the event of a crew, the bodies whose leaves wait for this reason, or waited for it when the reason is empty. Absent when there are none |
 
 A body inside a closed container is never named: the outermost such container is, as the thing in the way. What a
-member may not see is in neither the fields nor the words, which say "somebody" or "something" there.
+member may not see is in neither the fields nor the words, which say "somebody" or "something" there. Nor is anything
+private but a member's own body, whoever owns it: others near read the event, and a build's wait is on its node.
 
 The world waits 10 s for a thing that cannot be carried away and 60 s for anything else, counted from the first refusal
 for that cause, and at most 60 s over all causes. Both start again when the crew brings the part nearer. A put that is
