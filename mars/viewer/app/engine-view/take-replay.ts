@@ -625,7 +625,10 @@ export class TakePeople {
       // Known empty predecessors establish entry. A first already-held snapshot never supplies a fictitious pickup.
       if(!known&&before.heldEntries?.entries.length===0)known=true;
       // #8856: a reach that ends, or that a walk or another move cuts short, gives up both arms, full or empty
-      const hands:('left'|'right')[]=before.activity==='reach'&&before.stood&&(after.activity!=='reach'||placeAt.has(at))?['left','right']:heldArmHands(before,after);
+      const hands:('left'|'right')[]=before.activity==='reach'&&before.stood&&(after.activity!=='reach'||placeAt.has(at))?['left','right']:heldArmHands(before,after)
+        // #9637: at the end of a walk the reaching hand is on the thing's place just before and just after it is handed over, and the
+        // body still goes its last step: eased from its pose on the body it went on with it, 12 cm past the thing
+        .filter(hand=>!(before.activity==='reach'&&after.activity==='reach'&&before.walk>=.5&&before.handAt&&after.handAt?.every((x,axis)=>x===before.handAt![axis])&&hand===(after.gestureHand??'right')));
       const changed=a!==b||before.activity!==after.activity||before.baseActivity!==after.baseActivity||before.seatHeight!==after.seatHeight||placeAt.has(at);
       if(!changed||!hands.length)continue;
       // #8653: the same thing held the same way on both sides is no pickup: a change of what the body does is eased from
