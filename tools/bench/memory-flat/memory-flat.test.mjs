@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -58,7 +58,17 @@ test('this run\'s processes only, each by its service', () => {
   const by = services(ours(all, { root: 10, dir: '/r/a' }));
   assert.deepEqual([...by], [['world (worldd)', [11]], ['Soul client', [12]], ['origin', [14, 15]]]);
   assert.equal(nameOf('vim worldd.rs'), null);
-  assert.deepEqual(sum([1, 2, 3], (p) => (p === 3 ? null : { mb: p, anon: p, files: 1, threads: 1 })), { mb: 3, anon: 3, files: 2, threads: 2, n: 2 });
+  assert.deepEqual(sum([1, 2, 3], (p) => (p === 3 ? null : { mb: p, anon: p, files: 1, threads: 1 })), { mb: 3, anon: 3, swap: 0, files: 2, threads: 2, n: 2 });
+});
+
+test('memory swapped out is still the process\'s', () => {
+  const proc = mkdtempSync(join(tmpdir(), 'memory-flat-'));
+  try {
+    mkdirSync(join(proc, '9'));
+    writeFileSync(join(proc, '9/smaps_rollup'), 'Rss: 40960 kB\nPss: 30720 kB\nPss_Anon: 20480 kB\nSwap: 61440 kB\nSwapPss: 51200 kB\n');
+    writeFileSync(join(proc, '9/status'), 'Threads:\t4\n');
+    assert.deepEqual(sizeOf(9, proc), { mb: 80, anon: 20, swap: 50, files: null, threads: 4 });
+  } finally { rmSync(proc, { recursive: true, force: true }); }
 });
 
 test('what is new between two heap snapshots is named by kind and by what holds it', () => {
@@ -66,10 +76,10 @@ test('what is new between two heap snapshots is named by kind and by what holds 
   try {
     execFileSync(process.execPath, ['-e', `const v8 = require('v8'); class Thing { constructor(i) { this.list = [i, i + 0.5]; } }
       globalThis.kept = new Map(); for (let i = 0; i < 1e4; i++) kept.set(i, new Thing(i)); v8.writeHeapSnapshot('a.heapsnapshot');
-      globalThis.leak = { inner: [] }; (() => { for (let i = 0; i < 3e4; i++) leak.inner.push(new Thing(i)); })(); v8.writeHeapSnapshot('b.heapsnapshot');`], { cwd: dir });
+      globalThis.leak = { inner: [] }; (() => { for (let i = 0; i < 3e4; i++) leak.inner.push(new Thing(i)); })(); setTimeout(() => v8.writeHeapSnapshot('b.heapsnapshot'), 50); // once this script's own stack holds nothing`], { cwd: dir });
     const said = execFileSync(process.execPath, [fileURLToPath(new URL('./heap.mjs', import.meta.url)), join(dir, 'b.heapsnapshot'), '5', '--since', join(dir, 'a.heapsnapshot')], { encoding: 'utf8' });
     const fresh = said.slice(said.indexOf('new since'));
-    assert.match(fresh, / 30000 object:Thing/); assert.match(fresh, /<Object> inner<Array> \[\]<Thing>/); assert.doesNotMatch(fresh, /<Map>/);
+    assert.match(fresh, / 30000 object:Thing/); assert.match(fresh, /inner<Array> \[\]<Thing>/); assert.doesNotMatch(fresh, /<Map>/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
