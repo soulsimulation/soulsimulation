@@ -82,17 +82,18 @@ fix.**
 | `backup` | copies off the machine have been behind, or their store has given no answer, for 15 minutes (#9769): `health.json`'s `backup` (its stores), `shipping` (its log), `archive` (its history) and `stream_backup` (its public stream's copy), each by its own `behind_s`; a start that waits for its store, by the time since the run that first saw it. It heals by itself, but for `its backup has stopped looking at its stores`: its thread has ended no look at them for 15 minutes (`backup.last_pass_s`; one a second is right), so it hangs or has panicked, and what `backup.state` says is old |
 | `claim` | claim is held by another process (`backup.state` is `claim-taken`), or its public stream's copy is written by one (`stream_backup.state` is `fenced`): told at once, for what this process writes is not in the world's copies any more |
 | `archive` | history archiver ended for good (`archive.state` is `stopped`): told at once. A store that refuses, a full disk and a panic it gets over by itself (#9833; `behind` meanwhile). So this says that the history does not fit together (an object missing or damaged, a hole, a record this build does not read), or that another process holds the world's claim. No history is written any more, and the log on the disk is never cut. A restart may not mend it, and the world may not come up again |
+| `word store` | words have been held back, or the files that keep them damaged, for 15 minutes (#9986, `health.json` `kept_words`). The next save mends them when the saved copy has what is missing; after 15 minutes it did not, and a person has to. A word that is lost for good is not told: nothing can be done |
 | `backup setting` | machine's setting of the backup's bucket is gone (`backup.state` is `off`, and was not before): told at once. A world that never had one is not told: it has none by choice |
 | `words` | gateway set files of kept words aside at its start (`<name>.json.unread` in the world's `inbox` folder, #9923), awake or asleep: the message says how many Souls' words that is, and comes again when there are twice as many. Or that folder is there and cannot be opened: then the gateway does not start either (`service down`), and this says why. Over when a look finds none: taken back, or gone with its words, which the message cannot tell |
 
-When half of a machine's worlds or more (two at least) say one of the four before it at once, it is one message for the machine
-(`backups on <machine>`, `claims`, `archives`, `backup settings`) and none for each world. "Recovered" follows only when a
+When half of a machine's worlds or more (two at least) say one of the five before it at once, it is one message for the machine
+(`backups on <machine>`, `claims`, `archives`, `word stores`, `backup settings`) and none for each world. "Recovered" follows only when a
 look has seen the good state itself: `current`, and for a lost setting any state but `off`. A world that stops, starts
 again or cannot tell yet stays in trouble until then. A machine's message ends with the worlds that are awake: one that
 sleeps through it is looked at afresh when it wakes.
 
-**What to do for `backup`, `claim` and `archive`:** [restore-stores.md](restore-stores.md) says what each state of a
-backup means. For one world, read its journal for `backup: not shipped` and `the archive is behind`. For the machine,
+**What to do for `backup`, `claim`, `archive` and `word store`:** [restore-stores.md](restore-stores.md) says what each
+state of a backup means, and what to do about damaged words. For one world, read its journal for `backup: not shipped` and `the archive is behind`. For the machine,
 the store or the bucket is what gives no answer: its provider's status and the keys in `secrets.env` first. The worlds
 go on and ship what waits by themselves once it answers; a restart ships nothing sooner. Only a backup that has
 stopped looking at its stores needs one: look for `thread 'backup' panicked` in the world's journal first and keep it,
@@ -117,10 +118,10 @@ Between two of its runs, delete its state (`gh cache list --key watch-state-`, t
 run is a first run: worlds without a bucket are not told, no "recovered" is sent, and other trouble that stands is told
 once more. (Only the listing has been run so far, not the delete.)
 
-**Where these four are told in full.** The owner's own channel gets the whole sentence. The public issue `Souls watcher`,
+**Where these five are told in full.** The owner's own channel gets the whole sentence. The public issue `Souls watcher`,
 which is the channel while no Discord channel is set, says only `<world>: its saved copies need a look, since <when>` (for
 a machine's message `half or more of the worlds on <machine>: their saved copies need a look`) and later `its saved
-copies are in order again`: once for all four together, so neither the words nor their number say which. While a
+copies are in order again`: once for all five together, so neither the words nor their number say which. While a
 machine's line stands none of its worlds is said to be in order, for it may be among those meant. "Since" is the run that
 told it, not when the trouble began, for the four differ in that. To read what is wrong, run this on the machine, as
 `souls` or root. It reads the files the look reads, opens no port, writes nothing and wakes no world:
@@ -173,9 +174,12 @@ named by its world's public name.
 (`v2/tools/ops/proxy/route-config.mjs`), by rename, and `worlds.json.before` beside it is the table as it was before the
 last change.
 
-- **The table is damaged or gone.** Compare the two files. Where only the last change is missing from `.before`, copy
+- **The table is damaged or gone.** Look at the date of `.before` first: after a release was switched back and forth it can
+  be more than one change old. Compare the two files. Where only the last change is missing from `.before`, copy
   it (`cp -p`) to `worlds.json.mended`, put that change in, and `mv` it over `worlds.json`: a reader never sees half a file. An
-  archived world's row must say `"archived": true`. The programs read it again by themselves; restart nothing.
+  archived world's row must say `"archived": true`. The site and the launcher read it again by themselves; restart neither. The
+  connector for chat apps reads it only at its start: if `journalctl -u souls-mcp` says `the last list stays`, run
+  `systemctl restart souls-mcp` once the table is mended (this ends its open sessions).
 - **A row is bad.** Mend that row the same way. The writers refuse to publish beside it, so it is never dropped.
 - **The lock is old.** `readlink worlds.json.lock` names its owner: `pid`, and since when. A folder in its place was
   left by a build from before the lock had an owner. Only when no placing, archiving or switching runs
