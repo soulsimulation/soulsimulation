@@ -1004,8 +1004,8 @@ fn decide(
     // Decided here, once, for every word said below.
     let kept = |at: Option<Id>, field: &str| {
         let id = at.unwrap_or(node);
-        // What the refusal of a form the world starts tells is told to everyone: nothing of a thing in a closed container.
-        if by_world && id != node && closed.hides(tree, id) {
+        // What the refusal of a form the world starts tells is told to everyone: only of what everyone may see.
+        if by_world && id != node && closed.hidden_from_all(tree, id) {
             return true;
         }
         let kind = match tree.handle(id).and_then(|h| tree.node(h)) {

@@ -3866,13 +3866,14 @@ impl ToldAct {
         })
     }
 
-    /// Whether its thing and those its arguments name are kept from nobody: neither closed containers nor in one, and not
-    /// marked private. One gone from the tree is kept from nobody: it was there as the act began, when this was asked
+    /// Whether its thing and those its arguments name are kept from nobody: neither closed containers nor in one, shown to
+    /// everyone, and not marked private. One gone from the tree is kept from nobody: it was there as the act began, when this was asked
     /// first, and a missing name would tell that the act took it.
     fn open(&self, tree: &Tree, closed: &Closed) -> bool {
         std::iter::once(&self.node).chain(&self.with).all(|id| {
             tree.handle(*id).is_none()
                 || !closed.holds(tree, *id)
+                    && crate::closed::shown_to_all(tree, *id)
                     && replica::who_may::ownership(tree, *id).is_none_or(|(_, private, _)| !private)
         })
     }
@@ -5890,9 +5891,9 @@ pub(crate) fn tells_stand(
         && p.about.is_none_or(seen)
 }
 
-/// The thing inside a closed container, seen by anybody or not ([`Closed::hides`]), that form `form` on
-/// `node` puts the actor's own body in a place of (an effect that reparents `actor`): `node`, or the thing of a place an
-/// argument names (#8878).
+/// The thing not everyone may see, whoever asks ([`Closed::hidden_from_all`]), that form `form` on `node` puts the
+/// actor's own body in a place of (an effect that reparents `actor`): `node`, or the thing of a place an argument names
+/// (#8878).
 fn into_out_of_sight(
     tree: &Tree,
     closed: &Closed,
@@ -5915,14 +5916,21 @@ fn into_out_of_sight(
     });
     std::iter::once(node)
         .chain(slots)
-        .find(|t| closed.hides(tree, *t))
+        .find(|t| closed.hidden_from_all(tree, *t))
 }
 
-/// `place-out-of-sight`'s words: why a body may not sit or lie on `on`, and the way on.
-fn out_of_sight_words(on: Id) -> String {
+/// `place-out-of-sight`'s words: why a body may not sit or lie on `on`, `shut` in a closed container or not shown to all,
+/// and the way on.
+fn out_of_sight_words(on: Id, shut: bool) -> String {
+    let (why, next) = match shut {
+        true => (
+            "is inside a closed container",
+            "take it out, then ask again",
+        ),
+        false => ("is not shown to everyone", "choose another place"),
+    };
     format!(
-        "{} is inside a closed container: a body there would show everybody where it is; next: take it out, then ask \
-         again",
+        "{} {why}: a body there would show everybody where it is; next: {next}",
         replica::world_model::show(on)
     )
 }
@@ -7542,7 +7550,10 @@ impl Acts {
             if by_soul
                 && let Some(on) = into_out_of_sight(tree, &self.closed, entry, form, *node, &all)
             {
-                first.get_or_insert(refusal("place-out-of-sight", out_of_sight_words(on)));
+                first.get_or_insert(refusal(
+                    "place-out-of-sight",
+                    out_of_sight_words(on, self.closed.hides(tree, on)),
+                ));
                 continue;
             }
             let mut ambiguous = None;

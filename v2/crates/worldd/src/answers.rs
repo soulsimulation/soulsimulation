@@ -3787,14 +3787,14 @@ impl Clock {
         Some(out)
     }
 
-    /// `words` as everyone may read them, for an entry of the log: a thing in a closed container is not named (#9226).
+    /// `words` as everyone may read them, for an entry of the log: they name only what everyone may see (#9226, #3915).
     fn unsaid_to_all(&self, words: &str) -> Option<String> {
-        if self.closed.is_empty() {
+        if self.containers.is_empty() {
             return None;
         }
         let tree = self.replica.tree();
         crate::closed::unsaid(tree, &self.containers, words, &[], &|id| {
-            self.closed.hides(tree, id)
+            self.closed.hidden_from_all(tree, id)
         })
     }
 
