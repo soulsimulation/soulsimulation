@@ -2,16 +2,17 @@
 //! takes it.
 //!
 //! 1. **A place is looked for beside the clock** ([`Search`]), on a copy of the world and a thread of its own, so a slow
-//!    one holds up nothing and never ends the world (#9464). It looks at [`LOOKS`] places at most: straight down, then
-//!    ring by ring to the load's own length, each judged as a crew's break-off judges it (`Carry::release_borne`).
+//!    one holds up nothing and never ends the world (#9464), and one that finds none costs the clock next to nothing.
+//!    It looks at [`LOOKS`] places at most: straight down, then ring by ring to the load's own length, each judged as a
+//!    crew's break-off judges it (`Carry::release_borne`).
 //! 2. **The clock takes the first place with nobody in the way**, anywhere between where the load hangs and where it will
 //!    lie, and sends one change through the walkers' maps and their guards ([`crate::assembly::Step::LetDown`]): the
 //!    load lies there, and its node no longer says it hangs. No crew is made for it and nobody holds it.
 //! 3. **Just before it is written** the live world is asked all of it again ([`Engine::still_lets_down`]).
 //!
 //! The whole world has one search a second at most, the load that has waited longest first; each load has one in 1 s to
-//! 60 s, and none while a restart still owes a crew's load or while somebody is under it. One that leans is only
-//! counted: setting it upright takes hands.
+//! 60 s, sooner once somebody who was in its way has moved, and none while a restart still owes a crew's load. While
+//! somebody is under it no place is taken. One that leans is only counted: setting it upright takes hands.
 use super::lowering::{F_LEFT_IN_AIR, Slow, let_go_at, pose_now};
 use super::*;
 use replica::kinds::solid::Solid;
@@ -92,6 +93,29 @@ pub(super) struct LettingDown {
 struct Without {
     tree: Tree,
     fixed: Fixed,
+}
+
+impl Without {
+    /// `tree` without `h`, and its ground's fixed geometry and seated parts as they are then. It reads the whole ground,
+    /// so a search does it on its own thread.
+    fn of(
+        mut tree: Tree,
+        mut log: sim::slots::hands::Log,
+        loads: &BTreeMap<String, Load>,
+        h: &Hanging,
+        now: Micros,
+    ) -> R<Without> {
+        use replica::effects::{Body, Change, ChangeRec, Rest};
+        let load = h.carry.board;
+        let gone = Body::Changes(vec![ChangeRec {
+            change: Change::Remove { node: load },
+            rest: Rest::new(),
+        }]);
+        log.write(&mut tree, now, vec![(load, h.carry.audience, gone)])?;
+        let (fixed, _) = fixed_seated(&tree, loads, h.carry.ground)
+            .map_err(|e| refusal("carry.ground-unread", e))?;
+        Ok(Without { tree, fixed })
+    }
 }
 
 /// Where a load hangs, on its ground.
@@ -263,21 +287,10 @@ impl Engine {
         Some(Hanging { carry, lay, middle })
     }
 
-    /// The world `live` without `h`, and its ground's fixed geometry and seated parts as they are then.
+    /// The world `live` without `h`.
     fn world_without(&self, live: &Tree, h: &Hanging, now: Micros) -> R<Without> {
-        use replica::effects::{Body, Change, ChangeRec, Rest};
-        let (load, ground) = (h.carry.board, h.carry.ground);
-        let mut tree = live.frozen();
-        let (header, rules) = (self.header.clone(), self.rules.clone());
-        let gone = Body::Changes(vec![ChangeRec {
-            change: Change::Remove { node: load },
-            rest: Rest::new(),
-        }]);
-        let part = vec![(load, h.carry.audience, gone)];
-        sim::slots::hands::Log::new(header, rules, tree.next()).write(&mut tree, now, part)?;
-        let (fixed, _) = fixed_seated(&tree, &self.loads, ground)
-            .map_err(|e| refusal("carry.ground-unread", e))?;
-        Ok(Without { tree, fixed })
+        let log = sim::slots::hands::Log::new(self.header.clone(), self.rules.clone(), live.next());
+        Without::of(live.frozen(), log, &self.loads, h, now)
     }
 
     /// The bodies anywhere `h` passes on its way to `place`.
@@ -378,34 +391,37 @@ impl Engine {
             .map(|(id, _)| *id);
         if let Some(load) = due {
             self.in_air.down.next = now + LOOK_LEAST;
-            let near = self.look_for(live, c, load, now).unwrap_or_else(|r| {
+            if let Err(r) = self.look_for(live, load, now) {
                 eprintln!("worldd: no place is looked for {}: {r}", show(load));
-                BTreeSet::new()
-            });
+            }
             if let Some(k) = self.in_air.loads.get_mut(&load) {
                 k.looked = Some(now);
-                k.slow.judged(c, &near, now);
+                k.slow.judged(c, &BTreeSet::new(), now);
             }
         }
     }
 
-    /// Begins a search for `load`, unless somebody is under it: who.
-    fn look_for(&mut self, live: &Tree, c: &Controller, load: Id, now: Micros) -> R<BTreeSet<Id>> {
+    /// Begins a search for `load`.
+    fn look_for(&mut self, live: &Tree, load: Id, now: Micros) -> R<()> {
         let (Some(h), Some(at)) = (self.hanging(live, load), pose_now(live, load)) else {
-            return Ok(BTreeSet::new());
+            return Ok(());
         };
-        let w = self.world_without(live, &h, now)?;
-        let under = self.under_it(&w, live, c, &h, now)?;
-        if !under.is_empty() {
-            return Ok(under);
-        }
+        let (tree, loads) = (live.frozen(), self.loads.clone());
+        let log = sim::slots::hands::Log::new(self.header.clone(), self.rules.clone(), tree.next());
         let (tx, rx) = channel();
         std::thread::Builder::new()
             .name("let-down-search".into())
             .spawn(move || {
                 #[cfg(debug_assertions)]
                 test_slow(load);
-                let _ = tx.send(h.places(&w));
+                let places = match Without::of(tree, log, &loads, &h, now) {
+                    Ok(w) => h.places(&w),
+                    Err(r) => {
+                        eprintln!("worldd: no place is found for {}: {r}", show(load));
+                        Vec::new()
+                    }
+                };
+                let _ = tx.send(places);
             })
             .map_err(|e| refusal("carry.no-thread", e.to_string()))?;
         self.in_air.down.search = Some(Search {
@@ -414,12 +430,16 @@ impl Engine {
             since: now,
             back: Mutex::new(rx),
         });
-        Ok(under)
+        Ok(())
     }
 
     /// Sends `f`'s load to the first of its places that still takes it with nobody in the way, [`JUDGED`] a tick.
     fn try_places(&mut self, live: &Tree, c: &Controller, mut f: Found, now: Micros) {
         let load = f.load;
+        // Nothing takes it: the live world need not be read for that.
+        if f.places.is_empty() && f.near.is_empty() {
+            return;
+        }
         let still = pose_now(live, load).is_some_and(|at| at == f.at);
         let Some(h) = self.hanging(live, load).filter(|_| still) else {
             return;
