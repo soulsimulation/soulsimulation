@@ -11,7 +11,7 @@ use replica::encode::{Value, decode, encode, from_hex};
 use replica::ids::{Hash, Purpose};
 use replica::rules::json::{self, Value as Json};
 use replica::sync::wire;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::unix::fs::OpenOptionsExt;
@@ -780,8 +780,10 @@ impl Runtime {
             }
         }
     }
-    /// Bounded metadata descent under this grant. No public speech stream is read. Ownership must be proven at
-    /// least as recently as the candidate event before it can be retained; a stale seal fails closed.
+    /// Whose body, asked of the world under this grant ([`wire::BODIES`]): one question, however large the world. The
+    /// world finds the records by its links and withholds as it does any; that one of them alone is this Soul's public
+    /// body is judged here. No public speech stream is read. Ownership must be proven at least as recently as the
+    /// candidate event before it can be retained; a stale seal fails closed.
     async fn resolve(&self, gw: &Gateway, grant: Grant, name: &str, minimum: u64) -> Owner {
         let unanswered = AtomicBool::new(false);
         match tokio::time::timeout(
@@ -814,23 +816,24 @@ impl Runtime {
             unanswered.store(true, Ordering::Relaxed);
             return None;
         };
-        let (cursor, hashes) = loop {
+        // #9509: the world is asked for this Soul's bodies alone, not for every record it has.
+        let (cursor, records) = loop {
             let raw = asked(
                 gw.link
-                    .passive(grant, BTreeMap::from([(wire::IDS, Value::Array(vec![]))]))
+                    .passive(grant, BTreeMap::from([(wire::BODIES, Value::Uint(1))]))
                     .await,
             )?;
-            let root = decode(&raw).ok()?.value;
-            let root = map(&root)?;
-            let cursor = crate::resume::Cursor::from_value(root.get(&1)?)?;
+            let answer = decode(&raw).ok()?.value;
+            // A refusal by name (an older world's, which knows no such question) has no version: not proven.
+            let answer = map(&answer)?;
+            let cursor = crate::resume::Cursor::from_value(answer.get(&1)?)?;
             if cursor.sequence < minimum {
                 // The view tier may publish before the sync tier's next 250 ms seal. Retain the bounded candidate
                 // while waiting for ownership at its version; the enclosing deadline still fails closed.
                 tokio::time::sleep(Duration::from_millis(250)).await;
                 continue;
             }
-            let (_, hashes) = replica::sync::read_hashes(root).ok()?;
-            break (cursor, hashes);
+            break (cursor, array(answer.get(&wire::BODIES)?)?.to_vec());
         };
         let stream = Hash::of(
             Purpose::Header,
@@ -841,74 +844,19 @@ impl Runtime {
             ]))
             .ok()?,
         );
-        let mut queue: VecDeque<_> = hashes.into_iter().flatten().collect();
-        let mut seen = BTreeSet::new();
-        let mut bytes = 0usize;
         let mut found = None;
-        while !queue.is_empty() {
-            if seen.len() > 16_384 || bytes > 16 * 1024 * 1024 {
+        for record in records {
+            let Value::Bytes(record) = record else {
                 return None;
-            }
-            let mut batch = Vec::new();
-            while batch.len() < 64
-                && let Some(h) = queue.pop_front()
-            {
-                if seen.insert(h.clone()) {
-                    batch.push(h);
-                }
-            }
-            if batch.is_empty() {
-                continue;
-            }
-            let raw = asked(
-                gw.link
-                    .passive(
-                        grant,
-                        BTreeMap::from([(
-                            wire::RECORDS,
-                            Value::Array(batch.iter().cloned().map(Value::Bytes).collect()),
-                        )]),
-                    )
-                    .await,
-            )?;
-            let v = decode(&raw).ok()?.value;
-            let records = replica::sync::read_records(map(&v)?).ok()?;
-            if records.len() != batch.len() {
-                return None;
-            }
-            for (hash, record) in batch.iter().zip(records) {
-                bytes += record.len();
-                if record.is_empty() {
-                    continue;
-                }
-                let v = decode(&record).ok()?.value;
-                let m = map(&v)?;
-                // Only public body ownership can establish an inbox recipient.
-                let public =
-                    matches!(m.get(&5),Some(Value::Map(a)) if a.get(&1)==Some(&Value::Uint(1)));
-                let purpose = if public {
-                    Purpose::StatePublic
-                } else {
-                    Purpose::StatePrivate
-                };
-                if Hash::of(purpose, &record).to_bytes() != *hash {
+            };
+            let v = decode(&record).ok()?.value;
+            // Only public body ownership can establish an inbox recipient.
+            let public = matches!(map(&v)?.get(&5), Some(Value::Map(a)) if a.get(&1) == Some(&Value::Uint(1)));
+            if public && let Some(r) = Recipient::from_record(grant, name, &record) {
+                if found.is_some() {
                     return None;
                 }
-                if public && let Some(r) = Recipient::from_record(grant, name, &record) {
-                    if found.is_some() {
-                        return None;
-                    }
-                    found = Some(r);
-                }
-                if let Some(children) = m.get(&10).and_then(array) {
-                    for child in children {
-                        if let Value::Bytes(h) = child {
-                            queue.push_back(h.clone());
-                        } else {
-                            return None;
-                        }
-                    }
-                }
+                found = Some(r);
             }
         }
         found.map(|r| (r, stream, cursor.sequence))
@@ -1037,6 +985,167 @@ mod retention_tests {
                 .unwrap();
         }
         (path, runtime, gw, grant, token)
+    }
+    /// #9509: a proof is one question, for the bodies of the Soul the token names, and proves only one clear answer:
+    /// one public body tied to that Soul alone. None, another's, two, one that is not public, one tied to two Souls, an
+    /// older world's refusal and an answer of another shape prove nothing; one sealed before the word is asked again.
+    #[tokio::test]
+    async fn a_body_is_proven_by_one_clear_answer_to_one_question() {
+        use replica::ids::Version;
+        use std::sync::atomic::AtomicU64;
+        let (path, runtime, gw, grant, _) = fixture("whose-body");
+        let Grant::Actor(Actor::Soul(me)) = grant else {
+            unreachable!()
+        };
+        let other = Id::new(Scope([5; 16]), 2).unwrap();
+        let body = |n, owners: &[Id], audience: Value| {
+            let body = Id::new(Scope([6; 16]), n).unwrap();
+            let links = (owners.iter().enumerate())
+                .map(|(k, owner)| {
+                    let link = replica::effects::LinkState {
+                        ty: replica::encode::Name::new("souls:body-of").unwrap(),
+                        ends: [body, *owner],
+                        owner: replica::world_model::End::First,
+                        audience: replica::world_model::Audience::Everyone,
+                    };
+                    let id = Id::new(Scope([8; 16]), n * 10 + k as u64).unwrap();
+                    Value::Array(vec![id.to_value(), link.to_value()])
+                })
+                .collect();
+            let record = Value::Map(BTreeMap::from([
+                (1, body.to_value()),
+                (
+                    2,
+                    Value::Text(replica::encode::Name::new("test:human").unwrap()),
+                ),
+                (5, Value::Map(BTreeMap::from([(1, audience)]))),
+                (6, Value::Map(BTreeMap::new())),
+                (9, Value::Array(links)),
+            ]));
+            Value::Bytes(encode(&record).unwrap())
+        };
+        let everyone = || Value::Uint(1);
+        let mine = |n| body(n, &[me], everyone());
+        let given = |records| BTreeMap::from([(wire::BODIES, Value::Array(records))]);
+        let refusal = Value::Text(replica::encode::Name::new("sync-ask").unwrap());
+        let cases = [
+            ("its body", given(vec![mine(1)]), true),
+            (
+                "its body beside another's",
+                given(vec![mine(1), body(2, &[other], everyone())]),
+                true,
+            ),
+            ("none", given(vec![]), false),
+            (
+                "another's",
+                given(vec![body(1, &[other], everyone())]),
+                false,
+            ),
+            ("two of its own", given(vec![mine(1), mine(2)]), false),
+            (
+                "one tied to two Souls",
+                given(vec![body(1, &[me, other], everyone())]),
+                false,
+            ),
+            (
+                "one not public",
+                given(vec![body(1, &[me], Value::Uint(2))]),
+                false,
+            ),
+            (
+                "bytes that do not read",
+                given(vec![Value::Bytes(vec![0xff])]),
+                false,
+            ),
+            ("no records", given(vec![Value::Uint(3)]), false),
+            ("no list", BTreeMap::from([(wire::BODIES, mine(1))]), false),
+            (
+                "an older world's refusal",
+                BTreeMap::from([(wire::REFUSED, refusal)]),
+                false,
+            ),
+        ];
+        let answer = Arc::new(Mutex::new(BTreeMap::new()));
+        let (asks, sealed) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(100)));
+        // #7515: the socket in the system's temporary folder, never under the checkout, whose path can be too long.
+        let socket = std::env::temp_dir().join(format!("souls-i9509-{}", std::process::id()));
+        let _ = std::fs::remove_file(&socket);
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let (says, counted, version) = (answer.clone(), asks.clone(), sealed.clone());
+        let world = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            while let Ok((mut socket, _)) = listener.accept().await {
+                while let Ok(len) = socket.read_u32().await {
+                    let mut raw = vec![0; len as usize];
+                    socket.read_exact(&mut raw).await.unwrap();
+                    let Value::Map(m) = decode(&raw).unwrap().value else {
+                        continue;
+                    };
+                    let Some(n) = m.get(&wire::ASK) else { continue };
+                    let asked = BTreeMap::from([
+                        (wire::ASK, n.clone()),
+                        (wire::ACTOR, Value::Bytes(grant.key())),
+                        (wire::BODIES, Value::Uint(1)),
+                    ]);
+                    assert_eq!(m, asked, "for the token's Soul, and nothing else");
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    let mut reply: BTreeMap<u64, Value> = says.lock().unwrap().clone();
+                    reply.insert(wire::ASK, n.clone());
+                    if !reply.contains_key(&wire::REFUSED) {
+                        let at = Version {
+                            lineage: Scope([7; 16]),
+                            zone: other,
+                            epoch: 1,
+                            sequence: version.load(Ordering::SeqCst),
+                        };
+                        reply.insert(1, at.to_value());
+                    }
+                    let out = encode(&Value::Map(reply)).unwrap();
+                    socket.write_u32(out.len() as u32).await.unwrap();
+                    socket.write_all(&out).await.unwrap();
+                }
+            }
+        });
+        let link = tokio::spawn(crate::world_link::run(gw.clone(), socket.clone()));
+        *answer.lock().unwrap() = given(vec![mine(1)]);
+        for _ in 0..200 {
+            if let Owner::Proven(..) = runtime.resolve(&gw, grant, "words", 0).await {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        for (what, says, proven) in cases {
+            *answer.lock().unwrap() = says;
+            let before = asks.load(Ordering::SeqCst);
+            match runtime.resolve(&gw, grant, "words", 100).await {
+                Owner::Proven(r, _, at) => {
+                    assert!(proven, "{what} proves nothing");
+                    assert_eq!((r.principal, at), (me, 100), "{what}");
+                }
+                Owner::Refused => assert!(!proven, "{what} is a proof"),
+                Owner::Unanswered => panic!("{what} was answered"),
+            }
+            assert_eq!(
+                asks.load(Ordering::SeqCst),
+                before + 1,
+                "{what}: one question"
+            );
+        }
+        // Sealed before the word: asked again until the world has sealed it.
+        *answer.lock().unwrap() = given(vec![mine(1)]);
+        let before = asks.load(Ordering::SeqCst);
+        let later = async {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            sealed.store(101, Ordering::SeqCst);
+        };
+        let (owner, ()) = tokio::join!(runtime.resolve(&gw, grant, "words", 101), later);
+        assert!(matches!(owner, Owner::Proven(_, _, 101)));
+        assert!(asks.load(Ordering::SeqCst) > before + 1);
+        gw.closing.send_replace(true);
+        link.abort();
+        world.abort();
+        let _ = std::fs::remove_file(socket);
+        let _ = std::fs::remove_dir_all(path);
     }
     /// #7147: one folder, two runtimes. The second is refused by name while the first holds it and waits; the first
     /// keeps writing words through its writer meanwhile; once it has gone, the second opens the folder and every word
