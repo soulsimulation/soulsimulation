@@ -932,7 +932,11 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   asked before anything of the act is done, again as a walk to a seat ends, and again as the effects land if it was moved
   since. Otherwise it is refused by name with the next step: `thing.none-selected`, or `held-by-another` when it is in
   another's hand. One the actor names and can't see is `thing-missing`; one the world picks by itself needs not be seen
-  (a search of a closed stump finds what is in it). `here` is judged where the act takes the actor, so a thing a step
+  (a search of a closed stump finds what is in it). A `kind` the selector does not list, such as one a creator defines, is
+  right by name where the form's use of the thing says what it has to be: a form that only moves an amount into it or out
+  of it takes any that declares that field, and one that only puts it into a place, or takes it out of this thing into
+  the hand, leaves its kind to the place's own list. A form that does anything else with it (`remove`: a log on a fire),
+  or nothing, takes the kinds it lists and things that borrow the entry of one. `here` is judged where the act takes the actor, so a thing a step
   walks to is near however far off it is when asked. A thing shown to the actor alone may be named, though the world
   never picks one. An argument only the steps name (a point to turn to) is not limited so. The world asks this; the rules
   (`@souls/form-rules`) do not yet.
