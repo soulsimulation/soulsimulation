@@ -5,14 +5,14 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { pinnedClient } from '../test/compat/pinned/source.mjs';
+import { pinnedClient } from './pinned/source.mjs';
 import { mirrorOf } from './mirror.mjs';
 
 const client = await pinnedClient();
 const { Keep } = await client.module('sync/keep.mjs');
 const { belowOf, encode, hashOf } = await client.module('sync/apply.mjs');
 const { decode, idText, sequenceOf } = await client.module('brief/copy.mjs');
-const pkg = process.env.SOULS_REPLICA_PKG ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../target/wasm-load/pkg');
+const pkg = process.env.SOULS_REPLICA_PKG ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../../target/wasm-load/pkg');
 const wire = await import(pathToFileURL(join(pkg, 'replica.js')).href);
 wire.initSync({ module: readFileSync(join(pkg, 'replica_bg.wasm')) });
 

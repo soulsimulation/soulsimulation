@@ -9,7 +9,7 @@ import { createConnection, createServer } from 'node:net';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pinnedClient } from '../test/compat/pinned/source.mjs';
-import { mirrorOf } from './mirror.mjs';
+import { mirrorOf } from '../test/compat/mirror.mjs';
 // #6739: the client the world serves, the pinned release (pinnedClient), never an older copy of the client.
 const client = await pinnedClient();
 const { request } = await client.module('daemon/client.mjs');

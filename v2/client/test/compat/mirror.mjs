@@ -1,6 +1,7 @@
 // A second copy of the world kept beside a daemon's, from the frames that go by on its socket and nothing else: what the
-// relays of `speech.test.mjs` and `ground-walk.test.mjs` read (soulsimulation/soulsimulation#8347). The view's entries are
-// applied by the pinned client's own keeper, as the daemon applies them; this is what the world's answers do to it.
+// relays of `served/speech.test.mjs` and `served/ground-walk.test.mjs` read (soulsimulation/soulsimulation#8347). The
+// view's entries are applied by the pinned client's own keeper, as the daemon applies them; this is what the world's
+// answers do to it.
 //
 // The daemon asks for hashes for two reasons, and its frames do not say which: to compare its whole copy, or to fetch one
 // body that came near (`sync/near.mjs`), when it leaves whatever else differs alone. Taken as a compare, a body's fetch
