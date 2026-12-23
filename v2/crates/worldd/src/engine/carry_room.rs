@@ -176,8 +176,7 @@ pub(super) struct Sweep {
     descent: Option<Box<Sweep>>,
     // Where a load going down comes to rest, and the heights it fills there.
     rest: Option<(Quad, [i64; 2])>,
-    // Where it hangs while its descent is stopped, by the world's own record of the refusal ([`Carry::descent_waiting`]).
-    // A set-down straight down that only its landing's check holds back is not stopped by this record (#9665).
+    // Where it hangs while its descent is stopped, by the world's own record of the refusal ([`Carry::descent_stopped`]).
     stopped: Option<Quad>,
 }
 
@@ -188,7 +187,7 @@ impl Sweep {
             let outline = |at| carry.lowering_outline(at, 0).ok();
             sweep.rest = outline(h.to);
             sweep.stopped = outline(h.at)
-                .filter(|_| carry.descent_waiting())
+                .filter(|_| carry.descent_stopped())
                 .map(|(ring, _)| ring);
         }
         Some(sweep)
@@ -424,8 +423,7 @@ impl Sweep {
     /// #9652: a step out of the way of a load whose descent has stopped, by a body in its way as the step begins (one
     /// the world set there meanwhile). Its descent goes on once that body is out, and every step was refused it, so
     /// each waited for the other. The step takes it farther from the way the load has left, and no nearer to where the
-    /// load hangs or to where it comes to rest. While the load goes down nobody is let out like this, nor from under a
-    /// load that is stopped only by its landing's check, as one set down straight down is (#9665).
+    /// load hangs or to where it comes to rest. While the load goes down nobody is let out like this.
     fn lets_out(&self, p: Path) -> bool {
         let (Some(hangs), Some((lies, _))) = (&self.stopped, &self.rest) else {
             return false;
