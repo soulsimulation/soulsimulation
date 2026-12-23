@@ -16,7 +16,7 @@ export const ceramic = {
   of: [] as readonly string[],
   /** The clear glaze: how much of it (0 to 1), and how blurred its highlight is. */
   coat: 1,
-  coatRough: 0.1,
+  coatRough: 0.14,
   /** Roughness of the clay body under it. */
   bodyRough: 0.55,
   /** Depth of the waves, pinholes and orange peel in the glaze; 0: flat. */
@@ -40,7 +40,7 @@ export const ceramic = {
   dust: 0.45,
   dustColour: '#b07a50',
   /** Rust that water drew down steep sides, in long threads. */
-  threads: 0.5,
+  threads: 0.35,
   /** Casting joints across a limb: metres between them, about, and their width. Only where the asset says how far along a
    *  limb a vertex lies (a glTF `_SPAN`, metres, below 0 where limbs meet, and `_ALONG`, the direction and how sure). */
   joints: 7,

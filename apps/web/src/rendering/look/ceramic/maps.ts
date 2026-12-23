@@ -19,6 +19,8 @@ vec2 way( vec2 p, float n, float s ) { return hash2( p, n, s ) * 2.0 - 1.0; }
 float noise( vec2 p, float n, float s ) { vec2 i = floor( p ), f = p - i, u = f * f * f * ( f * ( f * 6.0 - 15.0 ) + 10.0 );
 	return mix( mix( dot( way( i, n, s ), f ), dot( way( i + vec2( 1, 0 ), n, s ), f - vec2( 1, 0 ) ), u.x ), mix( dot( way( i + vec2( 0, 1 ), n, s ), f - vec2( 0, 1 ) ), dot( way( i + 1.0, n, s ), f - 1.0 ), u.x ), u.y ); }
 float fbm( vec2 at, float n, float s ) { float v = 0.0, a = 0.6; for ( int i = 0; i < 4; i ++ ) { v += a * noise( at * n, n, s ); n *= 2.0; a *= 0.5; s += 3.7; } return v; }
+// a melt levels its small waves first: hardly anything finer than twice n, or its shine looks like foil
+float melt( vec2 at, float n, float s ) { return 0.6 * noise( at * n, n, s ) + 0.09 * noise( at * n * 2.0, n * 2.0, s + 3.7 ); }
 // x: distance to the border between cells (in cells), y: a number of the cell's own, z: distance to the cell's point
 vec3 cells( vec2 p, float n, float s ) { vec2 i = floor( p ), f = p - i, mg, mr; float md = 9.0;
 	for ( int y = -1; y <= 1; y ++ ) for ( int x = -1; x <= 1; x ++ ) { vec2 g = vec2( x, y ), r = g + hash2( i + g, n, s ) - f; float d = dot( r, r ); if ( d < md ) { md = d; mr = r; mg = g; } }
@@ -40,7 +42,7 @@ float dots( vec2 at, float n, float s, float share, float least, float most ) { 
 	return d; }
 float pits( vec2 at ) { return min( dots( at, 34.0, 11.0, 0.22, 0.0016, 0.0062 ), dots( at, 90.0, 12.0, 0.10, 0.0010, 0.0022 ) ); }
 float height( vec2 at ) { float p = pits( at );
-	float h = 0.00015 * fbm( at, 76.0, 21.0 ) + 0.00042 * fbm( at, 17.0, 22.0 );                        // orange peel, and a slower swim
+	float h = 0.00012 * melt( at, 76.0, 21.0 ) + 0.00055 * melt( at, 17.0, 22.0 );                        // orange peel, and a slower swim
 	h -= 0.0016 * ( 1.0 - smoothstep( 0.2, 1.0, p ) ) - 0.00022 * smoothstep( 1.0, 0.8, abs( p - 1.25 ) * 3.0 ) * step( p, 1.7 );        // a pinhole and its lip
 	return h; }
 void main() { float e = 0.7 / uPx, h = height( vAt ); vec2 slope = vec2( height( vAt + vec2( e, 0 ) ) - h, height( vAt + vec2( 0, e ) ) - h ) / ( e * TILE );
@@ -50,7 +52,7 @@ void main() { float e = 0.7 / uPx, h = height( vAt ); vec2 slope = vec2( height(
 
 const BROAD = /* glsl */`
 float height( vec2 at ) { vec2 bent = at + 0.02 * vec2( fbm( at, 4.0, 41.0 ), fbm( at, 4.0, 42.0 ) );
-	return 0.022 * fbm( at, 5.0, 43.0 ) + 0.0050 * fbm( bent, 19.0, 44.0 ) + 0.0007 * fbm( bent, 71.0, 45.0 ); }
+	return 0.024 * melt( at, 5.0, 43.0 ) + 0.0060 * melt( bent, 19.0, 44.0 ) + 0.0010 * melt( bent, 71.0, 45.0 ); }
 void main() { float e = 1.0 / uPx, h = height( vAt ); vec2 slope = vec2( height( vAt + vec2( e, 0 ) ) - h, height( vAt + vec2( 0, e ) ) - h ) / ( e * TILE );
 	vec2 bent = vAt + 0.012 * vec2( fbm( vAt, 6.0, 51.0 ), fbm( vAt, 6.0, 52.0 ) );
 	float run = noise( bent * vec2( 17.0, 5.0 ), 85.0, 53.0 ) + 0.5 * noise( bent * vec2( 44.0, 11.0 ), 484.0, 54.0 ), blot = fbm( vAt, 11.0, 55.0 ) + 0.4 * fbm( vAt, 96.0, 56.0 );

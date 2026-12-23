@@ -18,7 +18,7 @@ uniform vec4 uCeramicMore;
 uniform vec4 uCeramicFar;
 uniform vec3 uCeramicDeep, uCeramicClay, uCeramicStain, uCeramicIron, uCeramicDust;
 varying vec2 vCeramicBend; varying float vCeramicSpan; varying vec4 vCeramicAlong;
-vec2 ceramicSkin; float ceramicMade = 0.0;`;
+vec2 ceramicSkin; vec4 ceramicGlint; float ceramicMade = 0.0;`;
 
 /* A map is read on the (at most three) planes the surface faces; planes with little share are not read. Side planes keep
  * their second coordinate upright, so runs hang and rings lie level. */
@@ -87,6 +87,9 @@ const SURFACE = /* glsl */`{${PLACE}
 	vec3 cSlope = cBroad * uCeramicCoat.z, cSmall = cFine * uCeramicCoat.z * cNear;
 	vec3 cSkin = cSlope + cSmall + cJointSlope; cSkin -= dot( cSkin, cN ) * cN;
 	clearcoatNormal = normalize( ( viewMatrix * vec4( normalize( cN - cSkin ), 0.0 ) ).xyz );
+	// a lamp is small and near: on every pinhole's wall it would be a spark of its own, so its glints follow the slow waves only, and know no pinholes
+	vec3 cCalm = cSlope + 0.2 * cSmall; cCalm -= dot( cCalm, cN ) * cN;
+	cCalm = normalize( ( viewMatrix * vec4( normalize( cN - cCalm ), 0.0 ) ).xyz );
 	normal = normalize( normal - ( viewMatrix * vec4( cSkin * mix( 0.7, 1.3, cBreak ), 0.0 ) ).xyz );
 	// relief too small for a pixel, or changing fast from one to the next, widens the highlight instead
 	vec3 cTurnX = dFdx( clearcoatNormal ), cTurnY = dFdy( clearcoatNormal );
@@ -94,6 +97,8 @@ const SURFACE = /* glsl */`{${PLACE}
 	ceramicSkin = vec2( uCeramicCoat.x * ( 1.0 - 0.92 * cBreak ) * ( 1.0 - 0.85 * cDust ) * ( 1.0 - 0.8 * cPit ) * ( 1.0 - 0.7 * cJoint ),
 		sqrt( pow2( uCeramicCoat.y + 0.05 * ( cSlow.y - 0.5 ) + 0.10 * cLine + 0.35 * cDust ) + cLost ) );
 	roughnessFactor = mix( mix( uCeramicCoat.w, 0.86, cBreak ), 0.95, cDust ); metalnessFactor = 0.0;
+	vec3 cCalmX = dFdx( cCalm ), cCalmY = dFdy( cCalm );
+	ceramicGlint = vec4( cCalm, mix( sqrt( pow2( uCeramicCoat.y ) + 0.012 * ( 1.0 - cNear ) + min( 0.2, 0.5 * ( dot( cCalmX, cCalmX ) + dot( cCalmY, cCalmY ) ) ) ), roughnessFactor, max( cBreak, cDust ) ) );
 	ceramicMade = cNear;
 }`;
 
@@ -111,7 +116,7 @@ export function patchGlaze(shader: LookShader, common: string): boolean {
 }
 
 /** The lamps' glints (#9601) read `normal` and `material.roughness`: between these two they fall on the glaze. */
-export const glintsOnGlaze = (shader: LookShader) => insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', 'vec3 ceramicKeptN = normal; float ceramicKeptR = material.roughness; normal = clearcoatNormal; material.roughness = mix( material.roughness, material.clearcoatRoughness, material.clearcoat );', 'before');
+export const glintsOnGlaze = (shader: LookShader) => insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', 'vec3 ceramicKeptN = normal; float ceramicKeptR = material.roughness; normal = ceramicGlint.xyz; material.roughness = ceramicGlint.w;', 'before');
 export const glintsDone = (shader: LookShader) => insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', 'normal = ceramicKeptN; material.roughness = ceramicKeptR;', 'before');
 
 /** What holds the panes: rubber, bars, fixings. Colour, roughness and metal are the record's; here they get wear, and dust
