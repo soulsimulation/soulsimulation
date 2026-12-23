@@ -4,10 +4,11 @@ use replica::kinds::sizes::Size;
 use replica::pose::Quat;
 use sim::edit::safety::Who;
 
-/// Where a load was let go in the air with nobody left at it (#9493), a field of the load's own node: `[pose]`, as
-/// [`replica::pose::Pose::to_value`] writes it, set as the last carrier goes and no place near takes the load; `[]` once
-/// it is anywhere else: taken up, moved by a creator, or down. Only while the load is at that very pose is it one that
-/// hangs: where a thing is says nothing of why, and a creator may want one in the air. 167: the next free after 166.
+/// Where and when a load was let go in the air with nobody left at it (#9493), a field of the load's own node:
+/// `[pose, world time in µs]`, the pose as [`replica::pose::Pose::to_value`] writes it, set as the last carrier goes and
+/// no place near takes the load; `[]` once it is anywhere else: taken up, moved by a creator, or down. Only while the
+/// load is at that very pose is it one that hangs: where a thing is says nothing of why, and a creator may want one in
+/// the air. 167: the next free after 166.
 pub(crate) const F_LEFT_IN_AIR: u64 = 167;
 
 /// The loads that hang in the air with nobody at them (#9493), read from their nodes at a start.
@@ -15,8 +16,20 @@ pub(crate) const F_LEFT_IN_AIR: u64 = 167;
 pub(super) struct LeftInAir {
     /// Whether this start has read them yet.
     read: bool,
-    /// Each, and the tick it was let go in: its node says so from the next one on.
+    /// Each, and the world time it was let go at: its node says so from the next tick on.
     loads: BTreeMap<Id, Micros>,
+}
+
+/// Where and when `load`'s node says it was let go in the air ([`F_LEFT_IN_AIR`]).
+fn let_go_at(tree: &Tree, load: Id) -> Option<(Value, Micros)> {
+    let n = tree.node(tree.handle(load)?)?;
+    let Value::Array(said) = n.fields().get(&F_LEFT_IN_AIR)? else {
+        return None;
+    };
+    match said.as_slice() {
+        [at, Value::Uint(since)] => Some((at.clone(), Micros::try_from(*since).ok()?)),
+        _ => None,
+    }
 }
 
 /// Where `load` is now, as [`F_LEFT_IN_AIR`] holds it.
@@ -32,7 +45,7 @@ fn pose_now(tree: &Tree, load: Id) -> Option<Value> {
         orientation: at.orientation,
         support: at.support,
     };
-    Some(Value::Array(vec![pose.to_value()]))
+    Some(pose.to_value())
 }
 
 /// The existing assignment expressed relative to its standing holder.
@@ -50,7 +63,11 @@ impl Engine {
     pub(super) fn left_in_the_air(&mut self, tree: &mut Tree, load: Id, now: Micros) {
         let said = pose_now(tree, load)
             .ok_or_else(|| refusal("node-missing", show(load)))
-            .and_then(|at| self.set_goal(tree, now, load, vec![(F_LEFT_IN_AIR, at)]));
+            .and_then(|at| {
+                let since = Value::Uint(u64::try_from(now).unwrap_or(0));
+                let said = Value::Array(vec![at, since]);
+                self.set_goal(tree, now, load, vec![(F_LEFT_IN_AIR, said)])
+            });
         match said {
             Ok(()) => {
                 self.in_air.loads.insert(load, now);
@@ -61,13 +78,8 @@ impl Engine {
 
     /// #9493: which loads still hang where they were let go, at the start of the tick at `now`: read from every node once
     /// a start, then each compared with where it is. One that is anywhere else hangs no more, and its node no longer
-    /// says so. Their number is in `health.json`.
+    /// says so. Their number and how long the first of them has hung are in `health.json`.
     pub(super) fn count_in_the_air(&mut self, live: &Tree, tree: &mut Option<Tree>, now: Micros) {
-        let says = |t: &Tree, load: Id| {
-            let n = t.node(t.handle(load)?)?;
-            let at = n.fields().get(&F_LEFT_IN_AIR)?;
-            (*at != Value::Array(Vec::new())).then(|| at.clone())
-        };
         if !std::mem::replace(&mut self.in_air.read, true) && live.ever_held(F_LEFT_IN_AIR) {
             let mut stack = vec![live.root()];
             while let Some(h) = stack.pop() {
@@ -75,17 +87,17 @@ impl Engine {
                 let Some(id) = live.node(h).map(|n| n.id()) else {
                     continue;
                 };
-                if says(live, id).is_some() {
-                    self.in_air.loads.insert(id, now);
+                if let Some((_, since)) = let_go_at(live, id) {
+                    self.in_air.loads.insert(id, since);
                 }
             }
         }
         if !self.in_air.loads.is_empty() {
             let loads = std::mem::take(&mut self.in_air.loads);
             for (load, since) in loads {
-                let said = says(live, load);
+                let said = let_go_at(live, load);
                 let hangs = match &said {
-                    Some(_) => said == pose_now(live, load),
+                    Some((at, _)) => Some(at) == pose_now(live, load).as_ref(),
                     // Just let go: what it says is not applied yet.
                     None => now < since + replica::time::MICROS_PER_SECOND,
                 };
@@ -100,10 +112,9 @@ impl Engine {
                 }
             }
         }
-        crate::measures::LOADS_IN_AIR.store(
-            self.in_air.loads.len() as u64,
-            std::sync::atomic::Ordering::Relaxed,
-        );
+        let loads = &self.in_air.loads;
+        let oldest = loads.values().min().map_or(0, |since| now - since);
+        crate::measures::loads_in_air(loads.len(), oldest);
     }
 
     pub(super) fn offset_holder(

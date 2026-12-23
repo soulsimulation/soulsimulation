@@ -1,13 +1,19 @@
 // #9493: a load let go in the air with nobody at it: the world knows it, and no other.
 
-/// How many loads the world's `health.json` says hang in the air: none while it is not written.
-fn in_the_air(c: &Case) -> Option<u64> {
+/// What the world's `health.json` says of the loads that hang in the air (`count`, `oldest_s`): none while it is not
+/// written.
+fn in_the_air_of(c: &Case, what: &str) -> Option<u64> {
     let text = std::fs::read_to_string(c.w.dir.join("health.json")).ok()?;
     let health = json::parse(&text).ok()?;
-    match health.get("loads_in_air") {
-        Some(json::Value::Int(n)) => u64::try_from(*n).ok(),
+    match health.get("loads_in_air")?.get(what)? {
+        json::Value::Int(n) => u64::try_from(*n).ok(),
         _ => None,
     }
+}
+
+/// How many loads the world says hang in the air.
+fn in_the_air(c: &Case) -> Option<u64> {
+    in_the_air_of(c, "count")
 }
 
 /// Waits until the world's health says `n` loads hang in the air.
@@ -113,11 +119,19 @@ fn i9493_a_load_left_in_the_air_is_counted_and_found_again_after_a_restart() {
     let (mut c, at, _) = hangs("in-air");
     says_in_the_air(&c, 1);
     let said = left_there(&c).expect("its node says where");
-    assert!(matches!(&said, Value::Array(v) if v.len() == 1), "{said:?}");
+    assert!(
+        matches!(&said, Value::Array(v) if v.len() == 2),
+        "{said:?}"
+    );
+    std::thread::sleep(Duration::from_secs(5));
+    let hung = in_the_air_of(&c, "oldest_s").unwrap();
+    assert!(hung >= 3, "it has hung for {hung} s");
     c.process.take();
     std::fs::remove_file(c.w.dir.join("health.json")).unwrap();
     restart_with(&mut c, &[]);
     says_in_the_air(&c, 1);
+    let since = in_the_air_of(&c, "oldest_s").unwrap();
+    assert!(since >= hung, "counted on from {hung} s: {since} s");
     assert_eq!(where_is(&c.w, c.nodes["crate"]).2, at);
     assert_eq!(left_there(&c), Some(said));
 }
@@ -167,4 +181,21 @@ fn i9493_a_load_a_crew_had_carried_and_a_creator_raised_is_never_touched() {
         restart_with(&mut c, &[]);
     }
     assert_eq!(left_there(&c), None);
+}
+
+/// Its carriers come back into the world and take it up again from where it hangs: it hangs no more.
+#[test]
+fn i9493_a_load_left_in_the_air_can_be_taken_up_again() {
+    let (mut c, at, _) = hangs("in-air-taken");
+    says_in_the_air(&c, 1);
+    for hand in [0, 1] {
+        c.hands[hand].send_to("life:join", None, BTreeMap::new());
+        let got = socket_end(&mut c.hands[hand].s);
+        assert_eq!(got.kind, 1, "Soul {hand} comes back: {got:?}");
+    }
+    let crew = c.crew("crate", Vec3::new(at.x, 0, at.z), &crate_entry());
+    let (parent, ..) = where_is(&c.w, c.nodes["crate"]);
+    assert_eq!(parent, Some(crew), "it is in the crew's hands");
+    says_in_the_air(&c, 0);
+    assert_eq!(left_there(&c), Some(Value::Array(Vec::new())));
 }
