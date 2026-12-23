@@ -34,4 +34,5 @@ jobs:
         env: { CARRY_ALL: old }
         run: node v2/tools/bench/late-parts/trial-carry.mjs /tmp/facts.json /tmp/alone /tmp/old /tmp/new /tmp/pkg content/kinds
       - name: Written by 0.197, carried on by this build, then by 0.197 again, and read throughout
+        if: always()
         run: node v2/tools/bench/late-parts/trial-carry.mjs /tmp/facts.json /tmp/carry /tmp/old /tmp/new /tmp/pkg content/kinds

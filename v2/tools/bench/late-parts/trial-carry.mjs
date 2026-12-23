@@ -107,12 +107,14 @@ const back = page.parts.filter((p, i) => i && p.from < page.parts[i - 1].to), ga
 console.log(`\nthe page: ${page.parts.length} parts drawn of ${all.reduce((a, x) => a + x.parts, 0)} in ${all.length} generations; whole pictures ${page.whole}; baselines read ${whole.length}; said ${JSON.stringify(page.said.slice(0, 8))}`);
 check(!lacks.length, `it read every part of every generation${lacks.length ? `: ${lacks.slice(0, 9)}` : ''}`);
 // A part closed by a record that is past its half second holds that record and ends at its time (`sp.to = sp.to.max(..)`);
-// the next begins on its own half second. So an overlap is that record's time into the half second, and never more.
+// the next begins on its own half second. And a world that starts again writes what its log held of a half second, then
+// the rest of it in another part. So a part begins on the half second the last one ended in, never before: 0.197 alone
+// does both (run 51344915922), and is held to the same rule here.
 const HALF = 500_000, whose = (i) => begins.findLast(([n]) => n <= i)[1], over = back.map((p) => { const i = page.parts.indexOf(p); return [i, page.parts[i - 1], p]; });
 console.log(`the first part each start of the world gave: ${begins.slice(1).map(([i, name]) => `${name}: number ${page.parts[i]?.number}, begins ${((page.parts[i]?.from - page.parts[i - 1]?.to) / 1e6).toFixed(3)} s after the last one's end`).join('; ')}`);
 for (const [i, a, b] of over) console.log(`  begins ${(a.to - b.from) / 1000} ms before the last one ended: part ${i}, written by ${whose(i)}: [${a.from}, ${a.to}] then [${b.from}, ${b.to}]`);
 for (const [k, [n, name]] of begins.entries()) { const end = begins[k + 1]?.[0] ?? page.parts.length; console.log(`  ${name}: ${over.filter(([i]) => i >= n && i < end).length} of ${end - n} parts`); }
-check(over.every(([, a, b]) => b.from === Math.floor(a.to / HALF) * HALF && a.to % HALF !== 0), `each of the ${over.length} parts that begin before the last one ended begins on the half second its closing record fell in`);
+check(over.every(([, a, b]) => b.from === Math.floor((a.to - 1) / HALF) * HALF), `each of the ${over.length} parts that begin before the last one ended begins on the half second that one ended in`);
 check(page.parts.every((p, i) => !i || p.to > page.parts[i - 1].to), 'every part ends after the one before it');
 check(!gaps.length, `none drawn twice or out of order${gaps.length ? `; after a gap ${gaps.length}: ${gaps.slice(0, 5).map((p) => p.number)}` : ''}`);
 check(whole.length === 1 + apart.length, `it read a baseline at its start and at the ${apart.length} changes with no hand-off alone`);
