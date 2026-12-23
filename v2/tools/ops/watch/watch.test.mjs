@@ -557,11 +557,14 @@ test("#9853 the look says how the directory's copies stand only where a token gu
   writeFileSync(m.directoryFile, JSON.stringify({ at_unix_ms: t - 30_000, backup: { state: 'behind', stores_behind: 1, behind_s: 60, last_pass_s: 2, other_writer: false, accounts: 7 }, more: 'x' }));
   const kept = { state: 'behind', stores_behind: 1, behind_s: 90, last_pass_s: 32, other_writer: false };
   assert.deepEqual((await look(m.root, { ...at, systemctl: null })).directory, kept);
+  const other = await instance('a', m), url = new URL(other.inst.url);   // for its address alone
+  c.after(() => { other.server.close(); other.server.closeAllConnections(); });
   for (const [token, want] of [['look-token', kept], ['', null]]) {
     const server = serve({ root: m.root, ...at, systemctl: null, token });
     c.after(() => { server.close(); server.closeAllConnections(); });
-    await new Promise((r) => server.listen(0, r));
-    const r = await fetch(`http://localhost:${server.address().port}/ops/watch`, { headers: { authorization: `Bearer ${token}` } });
+    await new Promise((r) => server.listen(0, url.hostname, r));
+    url.port = server.address().port;
+    const r = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
     assert.deepEqual((await r.json()).directory, want, token || 'no token');
   }
   // Not where `souls-directory` does not run: what its file says is of another time.
