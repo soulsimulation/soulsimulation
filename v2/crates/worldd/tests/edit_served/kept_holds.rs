@@ -262,8 +262,10 @@ fn sent_onto(y: &mut Yard, k: usize, body: Id, what: &str) -> Vec<String> {
     wrong
 }
 
-/// Holder `body` asks to walk 1.5 m from its part's middle. What its walk is answered, and how far it went (um).
-fn walks_off(y: &mut Yard, crew: Id, body: Id, what: &str) -> (Got, i64) {
+/// Soul `k`, a holder in `crew`, asks to walk 1.5 m from its part's middle. What its walk is answered, and how far it
+/// went (um).
+fn walks_off(y: &mut Yard, crew: Id, k: usize, what: &str) -> (Got, i64) {
+    let body = body_of(&y.w, y.w.souls[k]);
     let middle = hold(&y.w, crew).expect("a hold").place.2;
     let at = body_at(&y.w, body);
     let (dx, dz) = ((at.x - middle.x) as f64, (at.z - middle.z) as f64);
@@ -273,9 +275,6 @@ fn walks_off(y: &mut Yard, crew: Id, body: Id, what: &str) -> (Got, i64) {
         y: at.y,
         z: at.z + (dz / d * 1_500_000.0) as i64,
     };
-    let k = (0..y.w.souls.len())
-        .find(|k| body_of(&y.w, y.w.souls[*k]) == body)
-        .expect("a Soul's body");
     let ground = y.w.ground;
     y.hands[k].walk_to(ground, to);
     let got = socket_end(&mut y.hands[k].s);
@@ -630,7 +629,7 @@ fn i7773_a_last_holder_with_no_claims_is_bound_until_it_lays_the_part_down_or_is
         let body = body_of(&y.w, y.w.souls[k]);
         let part = hold(&y.w, crew).expect("held").part;
         assert_eq!(hold(&y.w, crew).unwrap().linked, [body].into());
-        let (walk, went) = walks_off(&mut y, crew, body, tag);
+        let (walk, went) = walks_off(&mut y, crew, k, tag);
         let ground = y.w.ground;
         let p = BTreeMap::from([(1, kind.clone())]);
         let other = y.act(k, "activity:propose", ground, p, "another act");

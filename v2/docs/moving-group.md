@@ -66,6 +66,8 @@ with one of them steering. Those six tasks build on this page and define no grou
     is stored. Each member of a crew takes its claims again on its own (#7773). One whose claims do not come back
     is taken out by the world once the crew's load is down (`souls:activity-ended`, why `souls:claims-not-restored`);
     where the part it holds stands only by it, it holds on and is named (`souls:hold-kept`, the same why).
+    Until it is let go, its walk and any act that is not the crew's are refused `in-a-crew`: it lays the part down
+    (`part:unseat`) and leaves, or one who joins the crew relieves it.
 
 ## The fixtures, and the six tasks
 
