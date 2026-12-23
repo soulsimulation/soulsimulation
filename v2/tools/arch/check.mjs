@@ -82,7 +82,8 @@ export const ALLOWED = {
   machines: ['serde_json'],
   // O1 (#2730): the launcher reads a world's pin from its directory record.
   // O7 (#2804): the rehearsal reads a world's log and writes its scratch copy (K4's log).
-  supervisor: ['replica', 'directoryd', 'sim'],
+  // rustix: two folders of a world change places in one step of the file system (#9483); std has no such call.
+  supervisor: ['replica', 'directoryd', 'sim', 'rustix'],
   // Uploads (G6, #2747): PNG pixel data inflated with a bound on its output; the child's rlimits on Linux; G1's commit
   // and K4's log in its tests.
   assets: ['replica', 'miniz_oxide', 'libc', 'sim'],
