@@ -2,6 +2,10 @@
 //! timber shade (not a rack) and on a rack bay: one may go, its hold ending as it does; the other, the last, stays
 //! until the first is back, or leaves.
 use super::*;
+use crate::heard::Views;
+
+#[path = "holds_told.rs"]
+mod holds_told;
 
 /// Two Souls holding one standing part with one crew.
 struct Pair {
@@ -253,20 +257,20 @@ fn i9470_a_last_holder_out_of_reach_walks_back_to_its_part_and_nowhere_else() {
     p.stands(site, "held");
 }
 
-/// With every point its end is reached from taken, a member that holds nothing is told who stands where it would: by id,
-/// or as somebody when that body is kept from it. Once that one has gone, it is told where to stand and nobody's name.
-#[test]
-fn i9470_with_no_clear_point_left_it_is_told_who_stands_in_its_way() {
-    let mut p = Pair::new("k9470-w", true);
+/// The end's own place, past the end of the shade's part, where Soul 1 stands in [`surrounded`].
+const OWN: (i64, i64) = (1_250, -1_500);
+
+/// Soul 2 has walked away from the part it held with Soul 3, and every point it reaches its end from is taken: Soul 1
+/// (the body answered) stands on the end's own place, Souls 5 to 7 between its posts and on either side of it.
+fn surrounded(tag: &str) -> (Pair, Id) {
+    let mut p = Pair::new(tag, true);
     p.sends(0, FAR[0]);
     assert_eq!(p.ends(0).kind, 1, "one of two may go");
-    // The end's own place, past the end of the part; the others stand between its posts and on either side of it.
-    let own = (1_250, -1_500);
     let round = [(4, (400, -1_500)), (5, (800, -900)), (6, (800, -2_100))];
     p.y.walk(&round, "round its end");
-    p.y.walk(&[(0, own)], "on the end's own place");
+    p.y.walk(&[(0, OWN)], "on the end's own place");
     let first = body_of(&p.y.w, p.y.w.souls[0]);
-    for (k, (x, z)) in [(0, own)].into_iter().chain(round) {
+    for (k, (x, z)) in [(0, OWN)].into_iter().chain(round) {
         let at = body_at(&p.y.w, body_of(&p.y.w, p.y.w.souls[k]));
         let off = sim::spots::flat(at, p.y.at(x, z));
         assert!(
@@ -275,6 +279,26 @@ fn i9470_with_no_clear_point_left_it_is_told_who_stands_in_its_way() {
             k + 1
         );
     }
+    (p, first)
+}
+
+/// `body` marked private by its creator, while the world is stopped.
+fn kept_from_the_crew(p: &mut Pair, body: Id) {
+    let stopped = stop(&mut p.y, &[p.crew]);
+    let private = replica::who_may::F_ACCESS;
+    plant(&p.y.w, &[body], private, Value::Uint(2));
+    start(&mut p.y, &stopped);
+    pass(&p.y.w, Duration::from_secs(1));
+    let (copy, _) = served_copy(&p.y.w);
+    let kept = replica::who_may::private_to(copy.tree(), body, p.y.w.souls[1]);
+    assert!(kept.is_some(), "SETUP: kept from the one that is told");
+}
+
+/// With every point its end is reached from taken, a member that holds nothing is told who stands where it would: by id,
+/// or as somebody when that body is kept from it. Once that one has gone, it is told where to stand and nobody's name.
+#[test]
+fn i9470_with_no_clear_point_left_it_is_told_who_stands_in_its_way() {
+    let (mut p, first) = surrounded("k9470-w");
     let tells = |p: &mut Pair, to: (i64, i64), what: &str| {
         p.y.walk(&[(1, to)], what);
         pass(&p.y.w, Duration::from_millis(200));
@@ -282,21 +306,12 @@ fn i9470_with_no_clear_point_left_it_is_told_who_stands_in_its_way() {
         println!("K9470 k9470-w: {what}: told to stand at {got:?}");
         got
     };
-    let place = p.y.at(own.0, own.1);
+    let place = p.y.at(OWN.0, OWN.1);
     let got = tells(&mut p, (2_500, -3_500), "all taken");
     assert_eq!(got, (place, Some(first.to_value())), "who is in the way");
 
     // The same body kept from it by its creator's mark.
-    let stopped = stop(&mut p.y, &[p.crew]);
-    let private = replica::who_may::F_ACCESS;
-    plant(&p.y.w, &[first], private, Value::Uint(2));
-    start(&mut p.y, &stopped);
-    pass(&p.y.w, Duration::from_secs(1));
-    {
-        let (copy, _) = served_copy(&p.y.w);
-        let kept = replica::who_may::private_to(copy.tree(), first, p.y.w.souls[1]);
-        assert!(kept.is_some(), "SETUP: kept from the one that is told");
-    }
+    kept_from_the_crew(&mut p, first);
     let from = logged(&p.y.w).len();
     let got = tells(&mut p, (2_500, -4_000), "all taken, one kept from it");
     let somebody = Value::Text(Name::new("souls:somebody").unwrap());
@@ -312,7 +327,7 @@ fn i9470_with_no_clear_point_left_it_is_told_who_stands_in_its_way() {
     p.y.walk(&[(0, (4_500, -1_500))], "the one in the way goes");
     let got = tells(&mut p, (2_500, -3_500), "its own place is clear");
     assert_eq!(got, (place, None), "a point, and nobody in the way");
-    p.y.walk(&[(1, own)], "to the point the world named");
+    p.y.walk(&[(1, OWN)], "to the point the world named");
     pass(&p.y.w, Duration::from_millis(200));
     assert_eq!(p.named(), p.bodies([0, 1]), "both hold it again");
     holders_were_there(&p.y.w);
@@ -345,6 +360,8 @@ fn the_other_goes_too(tag: &str, gone: bool) {
         assert_eq!(p.named(), p.bodies([0, 1]), "SETUP: not yet gone for good");
         std::mem::forget(gw);
     }
+    // What the one that walks, the one that stays and a Soul beside them are sent (#9552).
+    let views = gone.then(|| Views::of(&p.y.w, &p.y.w.dir.with_file_name("s"), &[1, 2, 4]));
     let from = logged(&p.y.w).len();
     let far = (4_500, -4_000);
     p.sends(0, far);
@@ -380,6 +397,20 @@ fn the_other_goes_too(tag: &str, gone: bool) {
     // The first comes back and holds: the one that waited to go is let go.
     p.y.walk(&[(1, p.at[0])], "back beside the part");
     pass(&p.y.w, Duration::from_secs(2));
+    if let Some(views) = views {
+        let written = crate::heard::in_log(&p.y.w, word).pop().unwrap();
+        let got = views.heard(written.at, word);
+        let count: Vec<usize> = got.iter().map(Vec::len).collect();
+        assert_eq!(
+            count,
+            [0, 1, 0],
+            "told to the one that holds it, not to the member that does not nor to one beside: {got:?}"
+        );
+        let f = &got[1][0].fields;
+        assert_eq!(f, &said[0].fields, "as it was written");
+        assert_eq!(f.get(&4), Some(&soul.to_value()), "it is the one missing");
+        assert_eq!(f.get(&5), Some(&leaver.to_value()), "whom it is said to");
+    }
     if !gone {
         assert_eq!(p.ends(1).kind, 1, "its leave goes through");
         assert_eq!(p.named(), p.bodies([0]), "held by the one that came back");
