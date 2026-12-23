@@ -75,6 +75,7 @@ pub mod agents;
 pub mod bulk;
 pub mod control;
 pub mod creator;
+pub mod directory;
 pub mod entries;
 pub mod floor;
 pub mod gate;

@@ -204,7 +204,8 @@
       "effects": [
         { "change": "set", "field": "stage", "to": "bare", "event": "cleared" },
         { "change": "set", "field": "fruit", "to": 0, "event": "fruit_cleared" },
-        { "change": "set", "field": "ripening", "to": 0, "rate": 1, "event": "ripening_restarted" }
+        { "change": "set", "field": "ripening", "to": 0, "rate": 1, "event": "ripening_restarted" },
+        { "change": "set", "field": "tray", "to": 1, "event": "tray_refilled" }
       ]
     },
     "wilt": {
@@ -218,7 +219,8 @@
       "effects": [
         { "change": "set", "field": "stage", "to": "bare", "event": "wilted" },
         { "change": "set", "field": "fruit", "to": 0, "event": "fruit_spoiled" },
-        { "change": "set", "field": "ripening", "to": 0, "rate": 1, "event": "ripening_restarted" }
+        { "change": "set", "field": "ripening", "to": 0, "rate": 1, "event": "ripening_restarted" },
+        { "change": "set", "field": "tray", "to": 1, "event": "tray_refilled" }
       ]
     }
   },
