@@ -16958,6 +16958,7 @@ mod joint_tests {
         let fixture = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
         let header = Header::read(&fixture).unwrap();
         let rules = Rules {
+            sizes: Default::default(),
             kinds: BTreeMap::new(),
             souls: BTreeSet::new(),
             audiences: BTreeMap::new(),
@@ -16992,6 +16993,7 @@ mod joint_tests {
         let fixture = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
         let header = Header::read(&fixture).unwrap();
         let rules = Rules {
+            sizes: Default::default(),
             kinds: BTreeMap::new(),
             souls: BTreeSet::new(),
             audiences: BTreeMap::new(),
@@ -17147,6 +17149,7 @@ mod joint_tests {
     fn engine() -> Engine {
         let fixture = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
         let rules = Rules {
+            sizes: Default::default(),
             kinds: BTreeMap::new(),
             souls: BTreeSet::new(),
             audiences: BTreeMap::new(),
@@ -17411,6 +17414,7 @@ mod one_frame_tests {
         assert_ne!(inside, f, "the floor's frame is not the open ground's");
         let fixture = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
         let rules = Rules {
+            sizes: Default::default(),
             kinds: BTreeMap::new(),
             souls: BTreeSet::new(),
             audiences: BTreeMap::new(),
@@ -17544,6 +17548,7 @@ mod hand_over_tests {
         };
         let fixture = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
         let rules = Rules {
+            sizes: Default::default(),
             kinds: BTreeMap::new(),
             souls: BTreeSet::new(),
             audiences: BTreeMap::new(),
@@ -17589,6 +17594,7 @@ mod hand_over_tests {
         let carry = {
             let header = Header::read(&fixture).unwrap();
             let rules = Rules {
+                sizes: Default::default(),
                 kinds: BTreeMap::new(),
                 souls: BTreeSet::new(),
                 audiences: BTreeMap::new(),
@@ -17826,6 +17832,7 @@ mod body_in_the_way {
     fn the_closed_kinds_are_read_with_no_assembly() {
         let fixture = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
         let rules = Rules {
+            sizes: Default::default(),
             kinds: BTreeMap::new(),
             souls: BTreeSet::new(),
             audiences: BTreeMap::new(),
@@ -17857,6 +17864,7 @@ mod body_in_the_way {
         use replica::rules::json::{Value as J, parse};
         let fixture = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
         let rules = Rules {
+            sizes: Default::default(),
             kinds: BTreeMap::new(),
             souls: BTreeSet::new(),
             audiences: BTreeMap::new(),
