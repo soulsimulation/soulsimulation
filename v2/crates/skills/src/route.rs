@@ -1790,7 +1790,7 @@ impl Skill for Route {
                             self.yielding = None;
                             // Stepped back: from there it looks for a way round the same body at once.
                             self.retry = back.then_some(*b);
-                        } else if !wait {
+                        } else if !wait && !head_on && !ending {
                             // #9252: nothing from here, not even a step back: close round the body itself.
                             self.detour = self
                                 .close_round(host, (p, aim), *b, &near, space)
