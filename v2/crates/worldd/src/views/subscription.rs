@@ -348,6 +348,8 @@ struct Sub {
     /// Counts by cell were not sent this second: every table is sent whole next second.
     resync: bool,
     urgent: VecDeque<Out>,
+    /// The first inbox to listen for its body in this run, or no inbox at all (#9515, [`Hub::again`]).
+    new: bool,
     /// What it asked to be sent again and was not yet ([`Hub::again`]): until it has it all, what is said to it now waits
     /// its turn in the hub too.
     behind: Option<Behind>,
@@ -716,6 +718,11 @@ pub struct Hub {
     /// not run. Nobody heard of one from this log, so who asks from one heard of it before the world went back to an
     /// older state. At most [`SAID_KEPT`].
     holes: VecDeque<(i64, i64)>,
+    /// The newest second of the log this run began with ([`Hub::log_ends`]; the least there is, if no record of it was
+    /// read), and for each body the newest second reached when a Soul's inbox first listened for it since (#9515): it
+    /// has heard nothing of this run before that.
+    log_end: Option<i64>,
+    listens: BTreeMap<Id, i64>,
     nodes: BTreeMap<Id, NodeSecond>,
     /// Every node's counts by cell at the last world second, and the grid's size.
     tables: BTreeMap<Id, (i64, Table)>,
@@ -1063,6 +1070,7 @@ impl Hub {
             tables: BTreeSet::new(),
             resync: false,
             urgent: VecDeque::new(),
+            new: true,
             behind: None,
             out: Vec::new(),
             spent: 0,
@@ -1086,6 +1094,13 @@ impl Hub {
                 }
             }
         }
+        // So a Soul's kept inbox listens: for its body alone, at counts.
+        if let [Scope::Follow(body)] = s.scopes[..]
+            && s.asked == Level::Counts
+        {
+            s.new = !self.listens.contains_key(&body);
+            self.listens.entry(body).or_insert(self.reached);
+        }
         // Initial grants and scopes use the same urgent budget without waiting for another world commit.
         s.send(Vec::new());
         // An ended one's number is used again: the list is as long as the most held at once (#8107).
@@ -1103,16 +1118,35 @@ impl Hub {
     /// here.
     ///
     /// A second this world has not reached was heard of it before it went back to an older state: what it has is sent
-    /// from the first, and is not all. Nor is it all from a second it has no tick of, though it is past it by now.
+    /// from the first, and is not all. Nor is it all from a second it has no tick of, though it is past it by now; nor
+    /// from one after the end of the log this run began with, for an inbox that has not listened in this run, whatever
+    /// was written then (a world that starts runs the ticks it owes at their own past times): it heard that second of a
+    /// world that is no more, and is sent all that was said since the log's end.
     pub fn again(&mut self, sub: usize, since: i64) -> R<()> {
         let ahead = since > self.reached;
         let hole = self.holes.iter().any(|(a, b)| (*a..=*b).contains(&since));
-        let whole = !ahead && !hole && self.said_from.is_some_and(|from| from <= since);
         let Some(s) = self.subs.get_mut(sub).and_then(Option::as_mut) else {
             return Ok(());
         };
+        // From when it listened: a word it had may be of the second before, and is heard up to the one before that.
+        let listened = match s.scopes[..] {
+            [Scope::Follow(body)] if !s.new => self.listens.get(&body).map(|at| at - 2),
+            _ => None,
+        };
+        let gone = |end: &i64| since > *end && listened.is_none_or(|at| since < at);
+        let end = self.log_end.filter(gone);
+        if let (Some(_), [Scope::Follow(body)]) = (end, &s.scopes[..]) {
+            // Asked again before it could note that, it is told again.
+            let at = self.listens.entry(*body).or_insert(since);
+            *at = (*at).max(since.saturating_add(3));
+        }
+        let whole = !ahead
+            && !hole
+            && end.is_none()
+            && self.said_from.is_some_and(|from| from <= since);
         // Each is kept with the newest second reached, so their seconds never go back.
-        let first = self.said.partition_point(|(s, _)| !ahead && *s < since);
+        let from = end.map_or(since, |end| end + 1);
+        let first = self.said.partition_point(|(s, _)| !ahead && *s < from);
         s.behind = Some(Behind {
             next: self.gone + first as u64,
             since,
@@ -1121,6 +1155,11 @@ impl Hub {
         s.catch_up(&self.said, self.gone, self.words.as_deref())?;
         s.send(Vec::new());
         Ok(())
+    }
+
+    /// The log this run began with has been read: what is read from now on is of this run (#9515).
+    pub fn log_ends(&mut self) {
+        self.log_end = Some(self.said_from.map_or(i64::MIN, |_| self.reached));
     }
 
     /// Ends a subscription.
@@ -2395,6 +2434,41 @@ mod seed_speech_tests {
         assert!(!again(&mut hub, 2, 14).1, "before the oldest run held");
         assert!(again(&mut hub, 2, 41).1);
         assert!(again(&mut hub, 2, 41 + 10 * runs).1);
+        // The same log, and a world that starts from it in second 40: it writes first what it owed (its sky changed in
+        // second 25). It is told where the log ended: no inbox heard it after that, whatever was written there.
+        let restarted = || {
+            let mut hub = Hub::new();
+            whisper(&mut hub, 13, 4_998, 2);
+            whisper(&mut hub, 14, 4_999, 2);
+            hub.log_ends();
+            whisper(&mut hub, 25, 5_000, 4);
+            whisper(&mut hub, 40, 5_001, 2);
+            whisper(&mut hub, 41, 5_002, 2);
+            hub
+        };
+        for second in [15, 23, 24, 25, 26, 38, 39, 40, 41] {
+            let mut hub = restarted();
+            // Told so again when it asks again, having lost what it was sent; then it hears this run.
+            for _ in 0..2 {
+                let sent = vec![5_001, 5_002];
+                assert_eq!(again(&mut hub, 2, second), (sent, false), "{second}");
+            }
+            whisper(&mut hub, 50, 5_003, 2);
+            assert_eq!(again(&mut hub, 2, 50), (vec![5_003], true), "{second}");
+        }
+        let mut hub = restarted();
+        assert_eq!(again(&mut hub, 2, 14), (vec![4_999, 5_001, 5_002], true));
+        // It listened from second 41 on, and may have had a word of second 40, so all before that.
+        assert_eq!(again(&mut hub, 2, 39), (vec![5_001, 5_002], true));
+        assert_eq!(again(&mut hub, 3, 39), (vec![], false), "its own alone");
+        // Nothing of the log was read, as after a checkpoint: nothing is known of any second before this run.
+        for second in [24, 25, 26, 40] {
+            let mut hub = Hub::new();
+            hub.log_ends();
+            whisper(&mut hub, 25, 5_000, 4);
+            whisper(&mut hub, 40, 5_001, 2);
+            assert_eq!(again(&mut hub, 2, second), (vec![5_001], false), "{second}");
+        }
     }
 
     /// #9515: one who missed more than its budget holds is sent it over the seconds that follow, in order and each once,
