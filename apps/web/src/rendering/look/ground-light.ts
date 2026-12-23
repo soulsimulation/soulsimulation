@@ -3,11 +3,11 @@
 //
 //   seen   colour and height of the ground from above, and the lowest roof over it: the scene drawn with its own programs
 //          under one even white light, a quarter a frame, when the viewer has moved on or something large came or went
-//   lit    the light that ground sends back, every frame: sun times both shadow maps, sky where nothing covers it, lamps
+//   lit    the light that ground sends back, every frame, in the open and under roofs apart: sun times both shadow maps, sky where nothing covers it, lamps
 //   light  the grid: 16 rays down from each cell, wide ones from a blurred level of `lit`; two layers a frame, eased in
 //
 // "Ground" is what stands less than `cut` metres over the lowest surface around the viewer. Ribs, canopies and roofs are
-// higher and never count. Under a roof (wide, closed and smooth) a cell sees only ground under a roof, and above it none:
+// higher and never count. Under a roof (wide and closed, and smooth or level) a cell sees only ground under a roof, and above it none:
 // a lawn does not light the room behind the wall. Where the grid knows nothing it changes nothing.
 import * as THREE from 'three';
 import { GRADE_A } from '../../atmosphere/grade.ts';
@@ -73,8 +73,8 @@ export function sortScene(scene: THREE.Object3D): { left: THREE.Object3D[]; clea
 
 const QUAD = 'varying vec2 vAt;\nvoid main() { vAt = position.xy * 0.5 + 0.5; gl_Position = vec4( position.xy, 0.0, 1.0 ); }';
 const screen = (uniforms: Record<string, THREE.IUniform>, fragmentShader: string) => new THREE.ShaderMaterial({ uniforms, vertexShader: QUAD, fragmentShader: `varying vec2 vAt;\n${fragmentShader}`, blending: THREE.NoBlending, depthTest: false, depthWrite: false, toneMapped: false });
-const map = (size: number, mipmaps: boolean, type: THREE.TextureDataType = THREE.HalfFloatType) => {
-  const t = new THREE.WebGLRenderTarget(size, size, { type, depthBuffer: false, generateMipmaps: mipmaps, minFilter: mipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter, magFilter: THREE.LinearFilter, colorSpace: THREE.NoColorSpace });
+const map = (size: number, mipmaps: boolean, type: THREE.TextureDataType = THREE.HalfFloatType, count = 1) => {
+  const t = new THREE.WebGLRenderTarget(size, size, { type, count, depthBuffer: false, generateMipmaps: mipmaps, minFilter: mipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter, magFilter: THREE.LinearFilter, colorSpace: THREE.NoColorSpace });
   return t;
 };
 /** The height of whatever is drawn, and the lowest of it: the depth test runs backwards. */
@@ -151,7 +151,7 @@ const COMES_UP = 1.5;
 export class GroundLight {
   /** Drawings from above so far, for tests and the curious. */
   drawings = 0;
-  private readonly lit = map(LIT, true);
+  private readonly lit = map(LIT, true, THREE.HalfFloatType, 2);
   private readonly roof = map(LIT, false);
   private readonly flat = map(LIT / 2, false);
   private readonly wide = map(LIT / 2, false);
@@ -297,7 +297,7 @@ export class GroundLight {
     this.quad.material = using; renderer.setRenderTarget(to as THREE.WebGLRenderTarget, layer); renderer.render(this.flatScene, this.flatCamera);
   }
 
-  // A roof is wide, closed and smooth: leaves are none of these, a rib is not wide.
+  // A roof is wide and closed, and smooth or level: leaves are neither, a rib is not wide.
   private readonly smooth = screen({ uRoof: { value: null }, uStep: { value: 0 } }, /* glsl */`
     uniform sampler2D uRoof; uniform float uStep;
     vec2 high( vec2 by ) { return texture2D( uRoof, vAt + by * uStep ).rg; }
@@ -305,30 +305,40 @@ export class GroundLight {
     float bend( float c, vec2 way ) { vec2 a = high( way ), b = high( - way ); return a.g * b.g > 0.5 ? abs( a.r + b.r - 2.0 * c ) : 0.0; }
     void main() {
       vec2 c = high( vec2( 0.0 ) );
-      gl_FragColor = vec4( c.g > 0.5 && max( bend( c.r, vec2( 1.0, 0.0 ) ), bend( c.r, vec2( 0.0, 1.0 ) ) ) < 0.35 ? 1.0 : 0.0, c.g, 0.0, 1.0 );
+      gl_FragColor = vec4( c.g > 0.5 && max( bend( c.r, vec2( 1.0, 0.0 ) ), bend( c.r, vec2( 0.0, 1.0 ) ) ) < 0.35 ? 1.0 : 0.0, c.g, c.r, 1.0 );
     }`);
   private readonly closed = screen({ uFlat: { value: null }, uReach: { value: 0 } }, /* glsl */`
     uniform sampler2D uFlat; uniform float uReach;
-    void main() { // most of a square of that many metres
-      float sum = 0.0;
-      for ( int j = -3; j <= 3; j ++ ) for ( int i = -3; i <= 3; i ++ ) sum += texture2D( uFlat, vAt + vec2( i, j ) * uReach / 3.0 ).r;
-      gl_FragColor = vec4( sum > 39.0 ? 1.0 : 0.0, texture2D( uFlat, vAt ).g, 0.0, 1.0 );
+    // nothing open in a square of that many metres, and either smooth or, as a ceiling with lamps, beams and a stair is,
+    // for the most part at one height
+    void main() {
+      vec4 all[ 49 ]; float covered = 0.0, smoothly = 0.0, level = 0.0;
+      for ( int i = 0; i < 49; i ++ ) { all[ i ] = texture2D( uFlat, vAt + vec2( i % 7 - 3, i / 7 - 3 ) * uReach / 3.0 ); smoothly += all[ i ].r; covered += all[ i ].g; }
+      for ( int j = 0; j < 5; j ++ ) {
+        float high = all[ 8 + j * 8 ].b, same = 0.0;
+        for ( int i = 0; i < 49; i ++ ) if ( all[ i ].g > 0.5 && abs( all[ i ].b - high ) < 0.2 ) same ++;
+        level = max( level, same );
+      }
+      gl_FragColor = vec4( covered > 41.0 && ( smoothly > 39.0 || level > 23.0 ) ? 1.0 : 0.0, all[ 24 ].g, all[ 24 ].b, 1.0 );
     }`);
-  /** r height of the ground, g 1 under a roof, b height of what covers it, a 1 where anything does. Up in the maps is +z from here on. */
+  /** r height of the ground, g 1 under a roof and a step round it, b height of what covers it, a 1 where anything does. Up in the maps is +z from here on. */
   private readonly together = screen({ uDepth: { value: null }, uWide: { value: null }, uRoof: { value: null }, uReach: { value: 0 }, uTop: { value: 0 }, uFar: { value: 0 }, uLevel: { value: 0 } }, /* glsl */`
     uniform sampler2D uDepth, uWide, uRoof; uniform float uReach, uTop, uFar, uLevel;
     void main() {
-      vec2 at = vec2( vAt.x, 1.0 - vAt.y ); float d = texture2D( uDepth, at ).x, roof = 0.0;
-      for ( int j = -4; j <= 4; j ++ ) for ( int i = -4; i <= 4; i ++ ) roof = max( roof, texture2D( uWide, at + vec2( i, j ) * uReach / 4.0 ).r );
+      vec2 at = vec2( vAt.x, 1.0 - vAt.y ); float d = texture2D( uDepth, at ).x, roof = 0.0, low = uTop + 100.0;
+      for ( int j = -4; j <= 4; j ++ ) for ( int i = -4; i <= 4; i ++ ) {
+        vec3 w = texture2D( uWide, at + vec2( i, j ) * uReach / 4.0 ).rgb;
+        if ( w.r > 0.5 ) { roof = 1.0; if ( w.g > 0.99 ) low = min( low, w.b ); }
+      }
       vec2 over = texture2D( uRoof, at ).rg;
-      gl_FragColor = vec4( d < 1.0 ? uTop - d * uFar : uLevel, roof, over.g > 0.5 ? over.r : uTop + 100.0, over.g );
+      gl_FragColor = vec4( d < 1.0 ? uTop - d * uFar : uLevel, roof, over.g > 0.5 ? over.r : low, over.g );
     }`);
   private understand(renderer: THREE.WebGLRenderer, { across, cut }: GroundLightTuning) {
     const { level } = this.next.place;
     this.smooth.uniforms.uRoof.value = this.roof.texture; this.smooth.uniforms.uStep.value = 1 / across; this.fill(renderer, this.smooth, this.flat);
     this.closed.uniforms.uFlat.value = this.flat.texture; this.closed.uniforms.uReach.value = 1.5 / across; this.fill(renderer, this.closed, this.wide);
     const u = this.together.uniforms; u.uDepth.value = this.next.colour.depthTexture; u.uWide.value = this.wide.texture; u.uRoof.value = this.roof.texture;
-    u.uReach.value = 2 / across; u.uTop.value = level + cut; u.uFar.value = cut + DEEP; u.uLevel.value = level; this.fill(renderer, this.together, this.next.ground);
+    u.uReach.value = 1.5 / across; u.uTop.value = level + cut; u.uFar.value = cut + DEEP; u.uLevel.value = level; this.fill(renderer, this.together, this.next.ground);
   }
 
   /** A new place: what the grid knew stays where it was in the world. */
@@ -349,12 +359,13 @@ export class GroundLight {
     this.grid = to; this.other = from;
   }
 
-  private readonly shine = screen({
+  private readonly shine = Object.assign(screen({
     uColour: { value: null }, uGround: { value: null }, uMin: { value: new THREE.Vector2() }, uAcross: { value: 1 }, uVeil: { value: 0 }, uNeutral: { value: 0 },
     uSun: { value: new THREE.Color() }, tMoving: { value: null }, tStill: { value: null }, uMoving: { value: new THREE.Matrix4() }, uStill: { value: new THREE.Matrix4() },
     uSky: { value: null }, uSkyLod: { value: 0 }, uSkyPower: { value: 0 }, uPlainSky: { value: new THREE.Color() },
     uVolume: { value: null }, uVolumeMin: { value: new THREE.Vector3() }, uVolumeSize: { value: new THREE.Vector3(1, 1, 1) }, uVolumeLight: { value: new THREE.Color(0, 0, 0) },
   }, /* glsl */`
+    layout( location = 0 ) out vec4 inTheOpen; layout( location = 1 ) out vec4 underRoof;
     uniform sampler2D uColour, uGround; uniform vec2 uMin; uniform float uAcross, uVeil, uNeutral, uSkyLod, uSkyPower;
     uniform vec3 uSun, uPlainSky, uVolumeMin, uVolumeSize, uVolumeLight; uniform mat4 uMoving, uStill;
     uniform highp sampler2DShadow tMoving, tStill; uniform samplerCube uSky; uniform highp sampler3D uVolume;
@@ -380,8 +391,10 @@ export class GroundLight {
         vec3 at = ( world + vec3( 0.0, 0.5, 0.0 ) - uVolumeMin ) / uVolumeSize;
         if ( all( equal( at, clamp( at, 0.0, 1.0 ) ) ) ) { vec4 v = textureLod( uVolume, at, 0.0 ); light += max( 0.0, 0.25 * v.w + 0.5 * v.y ) * uVolumeLight; }
       }
-      gl_FragColor = vec4( own * light, 1.0 ) * known;
-    }`);
+      // kept apart from here on, or the wide rays would mix a lawn into the room beside it
+      vec4 sent = vec4( own * light, 1.0 ) * known; float roof = step( 0.5, g.g );
+      inTheOpen = sent * ( 1.0 - roof ); underRoof = sent * roof * step( 0.5, g.a );
+    }`), { glslVersion: THREE.GLSL3 });
   /** The tone curve the materials wear, to be undone (groups/tone.ts). */
   tone = { curve: 'page', veil: 0 };
   private relight({ renderer, scene, light, lamps, tuning }: GroundLightNow) {
@@ -399,12 +412,12 @@ export class GroundLight {
   }
 
   private readonly rays = Object.assign(screen({
-    uLit: { value: null }, uGround: { value: null }, uMin: { value: new THREE.Vector3() }, uAcross: { value: 1 }, uHigh: { value: 0 }, uStrength: { value: 1 },
+    uOpen: { value: null }, uUnder: { value: null }, uGround: { value: null }, uMin: { value: new THREE.Vector3() }, uAcross: { value: 1 }, uHigh: { value: 0 }, uStrength: { value: 1 },
     uSky: { value: null }, uSkyLod: { value: 0 }, uSkyPower: { value: 0 }, uPlainGround: { value: new THREE.Color() },
   }, /* glsl */`
-    uniform vec3 uPlainGround; uniform sampler2D uLit, uGround; uniform vec3 uMin; uniform float uAcross, uHigh, uStrength, uSkyLod, uSkyPower; uniform samplerCube uSky;
+    uniform vec3 uPlainGround; uniform sampler2D uOpen, uUnder, uGround; uniform vec3 uMin; uniform float uAcross, uHigh, uStrength, uSkyLod, uSkyPower; uniform samplerCube uSky;
     // a level of the map without its squares showing: a B-spline over 4 by 4 texels, in four lookups
-    vec4 litAt( vec2 at, float lod ) {
+    vec4 litAt( sampler2D uLit, vec2 at, float lod ) {
       lod = max( 0.0, floor( lod + 0.5 ) ); if ( lod < 1.0 ) return textureLod( uLit, at, 0.0 );
       float size = ${LIT.toFixed(1)} / exp2( lod ); vec2 p = at * size - 0.5, f = fract( p ), i = p - f, g = 1.0 - f;
       vec2 w0 = g * g * g / 6.0, w3 = f * f * f / 6.0, w1 = 2.0 / 3.0 - 0.5 * f * f * ( 2.0 - f ), w2 = 1.0 - w0 - w1 - w3;
@@ -412,8 +425,7 @@ export class GroundLight {
       return a.y * ( a.x * textureLod( uLit, x, lod ) + b.x * textureLod( uLit, vec2( y.x, x.y ), lod ) ) + b.y * ( a.x * textureLod( uLit, vec2( x.x, y.y ), lod ) + b.x * textureLod( uLit, y, lod ) );
     }
     void main() {
-      vec4 here = textureLod( uGround, vAt, 0.0 ); float wall = textureLod( uGround, vAt, 2.0 ).g;
-      float inside = smoothstep( 0.02, 0.2, wall ), y = max( uHigh, here.r + 0.05 );
+      vec4 here = textureLod( uGround, vAt, 0.0 ); float inside = smoothstep( 0.1, 0.5, textureLod( uGround, vAt, 1.0 ).g ), y = max( uHigh, here.r + 0.05 );
       vec4 sum = vec4( 0.0 );
       for ( int i = 0; i < 16; i ++ ) { // as many rays towards each part of the ground as a side that faces down gets light from it
         float part = ( float( i ) + 0.5 ) / 16.0, slant = sqrt( part / ( 1.0 - part ) ), turn = float( i ) * 2.39996323;
@@ -422,8 +434,8 @@ export class GroundLight {
         vec2 at = vAt + way * drop; float lod = log2( max( 1.0, 0.3 * drop * ( 1.0 + slant ) / uAcross * ${LIT.toFixed(1)} ) );
         if ( any( notEqual( at, clamp( at, 0.0, 1.0 ) ) ) ) continue;
         // walls: from under a roof one sees ground under a roof, from the open none of it
-        float roof = textureLod( uGround, at, min( lod, 2.0 ) ).g;
-        sum += litAt( at, lod ) * mix( 1.0 - roof, roof, inside );
+        if ( inside < 1.0 ) sum += ( 1.0 - inside ) * litAt( uOpen, at, lod );
+        if ( inside > 0.0 ) sum += inside * litAt( uUnder, at, lod );
       }
       float known = smoothstep( 0.05, 0.4, sum.a / 16.0 ) * ( 1.0 - inside * smoothstep( -0.2, 0.2, uHigh - here.b ) );
       vec3 granted = uSkyPower > 0.0 ? textureLod( uSky, vec3( 0.0, -1.0, 0.0 ), uSkyLod ).rgb * uSkyPower : vec3( 0.0 );
@@ -431,7 +443,7 @@ export class GroundLight {
     }`), { blending: THREE.CustomBlending, blendSrc: THREE.ConstantAlphaFactor, blendDst: THREE.OneMinusConstantAlphaFactor, blendAlpha: 1 });
   private gather({ tuning, renderer, light }: GroundLightNow, layer: number, ease: number) {
     const u = this.rays.uniforms, s = this.shine.uniforms;
-    u.uLit.value = this.lit.texture; u.uGround.value = this.seen.ground.texture; u.uMin.value.copy(this.grid.min); u.uAcross.value = tuning.across; u.uHigh.value = this.grid.min.y + layerHeight(layer, tuning.high); u.uStrength.value = tuning.strength;
+    [u.uOpen.value, u.uUnder.value] = this.lit.textures; u.uGround.value = this.seen.ground.texture; u.uMin.value.copy(this.grid.min); u.uAcross.value = tuning.across; u.uHigh.value = this.grid.min.y + layerHeight(layer, tuning.high); u.uStrength.value = tuning.strength;
     u.uSky.value = s.uSky.value; u.uSkyLod.value = s.uSkyLod.value; u.uSkyPower.value = s.uSkyPower.value;
     (u.uPlainGround.value as THREE.Color).copy(light.hemi.groundColor).multiplyScalar(light.hemi.intensity);
     this.rays.blendAlpha = ease; const { autoClear } = renderer; renderer.autoClear = false;

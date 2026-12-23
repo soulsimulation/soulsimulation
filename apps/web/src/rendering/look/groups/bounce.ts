@@ -13,7 +13,7 @@ export const bounce = {
   across: 128,
   /** Metres over the ground up to which things count as ground: beds, low plants, tables, but no canopy. */
   cut: 2.4,
-  /** Metres over that in which a wide, closed, smooth surface is the roof of a room. */
+  /** Metres over that in which a wide, closed surface is the roof of a room. */
   roof: 6,
   /** Metres up to which the light is worked out; higher up it is as there. */
   high: 60,
