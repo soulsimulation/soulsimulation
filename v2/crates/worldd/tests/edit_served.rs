@@ -322,6 +322,72 @@ fn seed(d: &Path, text: &str, souls: u64, at: (i64, i64)) -> Seeded {
     seed_entries(d, text, souls, at, None)
 }
 
+/// TRIAL: a world 0.196 serves is stopped, moved to the test's entries and served by this build; its Souls connect again.
+fn trial_move(w: &Seeded, s: &mut Served, hands: &mut [Hand], clocked: bool) {
+    let old = w.dir.with_file_name("old-serve");
+    if !old.exists() {
+        return;
+    }
+    let _ = s.child.kill();
+    let _ = s.child.wait();
+    let (code, said) = entries_cmd("stage", &w.dir, &w.dir.with_file_name("entries"));
+    println!("MOVED FROM 0.196: {said}");
+    assert_eq!(code, 0);
+    assert!(!said.contains("kept: "), "all taken");
+    for k in ["deck_beam", "rack_upright_12ft", "two_by_four"] {
+        assert!(said.contains(&format!("change mars:{k} ")), "{k}");
+    }
+    supervisor::deploy::swap_entries(&w.dir, true).unwrap();
+    std::fs::remove_file(&old).unwrap();
+    let socket = w.dir.with_file_name("moved");
+    *s = match clocked {
+        true => serve_clocked(w, &socket),
+        false => serve_with(w, &socket, None),
+    };
+    s.line("listening ", 120);
+    for h in hands {
+        let mut new = Hand::new(&socket, w, h.soul);
+        new.sequence = h.sequence;
+        new.crew = h.crew.take();
+        *h = new;
+    }
+}
+
+/// TRIAL: the entries of `set` as 0.196 had them (`OLD_KINDS`), but those a test wrote itself.
+fn old_set(d: &Path, set: &Path) -> PathBuf {
+    fn files(at: &Path, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(at).unwrap().flatten() {
+            if e.path().is_dir() {
+                files(&e.path(), out);
+            } else {
+                out.push(e.path());
+            }
+        }
+    }
+    let now = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let was = PathBuf::from(std::env::var_os("OLD_KINDS").unwrap());
+    let (mut ours, mut shipped) = (Vec::new(), Vec::new());
+    files(set, &mut ours);
+    files(&now, &mut shipped);
+    let to = d.join("old-entries");
+    std::fs::create_dir_all(&to).unwrap();
+    for f in ours {
+        let bytes = std::fs::read(&f).unwrap();
+        let name = f.file_name().unwrap();
+        let same = shipped
+            .iter()
+            .find(|s| s.file_name() == Some(name) && std::fs::read(s).unwrap() == bytes);
+        match same.map(|s| was.join(s.strip_prefix(&now).unwrap())) {
+            Some(old) if old.exists() => {
+                std::fs::copy(old, to.join(name)).unwrap();
+            }
+            Some(_) => println!("not in 0.196: {name:?}"),
+            None => std::fs::write(to.join(name), bytes).unwrap(),
+        }
+    }
+    to
+}
+
 fn seed_entries(
     d: &Path,
     text: &str,
@@ -345,7 +411,11 @@ fn seed_entries(
         .map(|n| n.kind().clone())
         .expect("a thing with solids on the open ground");
     let dir = d.join("w");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_worldd"));
+    // TRIAL: seeded by 0.196's own program with 0.196's own entries; moved to these below.
+    let born = std::env::var_os("OLD_WORLDD").filter(|_| entries.is_some());
+    let old_entries = born.as_ref().map(|_| old_set(d, entries.unwrap()));
+    let program = born.clone().unwrap_or(env!("CARGO_BIN_EXE_worldd").into());
+    let mut command = Command::new(program);
     command
         .args(["seed", "--facts"])
         .arg(&facts)
@@ -357,7 +427,7 @@ fn seed_entries(
             "--at",
             &format!("{},{}", at.0, at.1),
         ]);
-    if let Some(entries) = entries {
+    if let Some(entries) = old_entries.as_deref().or(entries) {
         command.arg("--entries").arg(entries);
     }
     let out = command.output().expect("seed runs");
@@ -366,6 +436,20 @@ fn seed_entries(
         "seed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+    let later = std::env::var_os("OLD_LATER").is_some();
+    if born.is_some() && later {
+        std::fs::write(d.join("old-serve"), "").unwrap();
+    }
+    if born.is_some() && !later {
+        let (code, said) = entries_cmd("stage", &dir, entries.unwrap());
+        println!("BORN ON 0.196: {said}");
+        assert_eq!(code, 0);
+        assert!(!said.contains("kept: "), "all taken");
+        for k in ["deck_beam", "plywood_sheet", "rack_upright_12ft", "stair_flight", "two_by_four"] {
+            assert!(said.contains(&format!("change mars:{k} ")), "{k}");
+        }
+        supervisor::deploy::swap_entries(&dir, true).unwrap();
+    }
     let meta = json::parse(&std::fs::read_to_string(dir.join("world.json")).unwrap()).unwrap();
     let scope: [u8; 16] = from_hex(meta.get("souls_scope").and_then(json::Value::str).unwrap())
         .unwrap()
@@ -469,7 +553,10 @@ fn serve_env(w: &Seeded, socket: &Path, bucket: Option<&Path>, envs: &[(&str, &s
 
 /// [`serve_env`], with the store as `worldd serve` is told it.
 fn serve_store(w: &Seeded, socket: &Path, store: Option<&str>, envs: &[(&str, &str)]) -> Served {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_worldd"));
+    let old = w.dir.with_file_name("old-serve").exists();
+    let program = std::env::var_os("OLD_WORLDD").filter(|_| old);
+    println!("SERVED BY {}", if old { "0.196" } else { "this build" });
+    let mut command = Command::new(program.unwrap_or(env!("CARGO_BIN_EXE_worldd").into()));
     command.envs(envs.iter().copied());
     command
         .args(["serve", "--dir"])
