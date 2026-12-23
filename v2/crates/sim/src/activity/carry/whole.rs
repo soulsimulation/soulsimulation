@@ -189,6 +189,14 @@ pub(super) fn of(tree: &Tree, ground: Id) -> Option<Result<Fixed, String>> {
 }
 
 fn again(tree: &Tree, gh: Handle, was: Option<Kept>) -> Result<Kept, String> {
+    let clock = std::time::Instant::now();
+    let mut parts: Vec<(&str, u128, usize)> = Vec::new();
+    let mut mark = 0;
+    let mut part = |what: &'static str, n: usize| {
+        let t = clock.elapsed().as_micros();
+        parts.push((what, t - mark, n));
+        mark = t;
+    };
     let ground = tree.node(gh).ok_or("the ground")?;
     let fields = Arc::clone(ground.shared_fields());
     let slots = |f: &Fields| f.get(&F_SLOTS).cloned();
@@ -231,7 +239,9 @@ fn again(tree: &Tree, gh: Handle, was: Option<Kept>) -> Result<Kept, String> {
         kept.children.insert(c, child);
     }
     about.extend(old.values().filter(|k| k.shaped).map(|k| k.fill));
+    part("nodes looked at, changed children read", kids.len());
     let doorways = Scene::ground_doorways(tree, gh)?;
+    part("doorways", doorways.len());
     let everywhere = changed || doorways != kept.doorways;
     changed = everywhere || !about.is_empty();
     if changed {
@@ -244,15 +254,19 @@ fn again(tree: &Tree, gh: Handle, was: Option<Kept>) -> Result<Kept, String> {
         }
         let fills: Vec<(Handle, [i64; 4])> =
             kids.iter().map(|c| (*c, kept.children[c].fill)).collect();
+        part("who is in reach", fills.len());
+        let mut floors = 0;
         let among = |b: [i64; 4]| -> Vec<Handle> {
             let near = fills.iter().filter(|(_, f)| meets(*f, b));
             near.map(|(c, _)| *c).collect()
         };
         for l in kept.children.values_mut().flat_map(|k| &mut k.lowest) {
             if l.boxes.is_none() {
+                floors += 1;
                 l.boxes = Some(on_lowest(tree, gh, l.floor, Some(&among))?);
             }
         }
+        part("floors read again", floors);
         // As a reading afresh has them: each child's own, in their order, then the lowest floors' by who holds them.
         let mut lowest: Vec<&Lowest> = kept.children.values().flat_map(|k| &k.lowest).collect();
         lowest.sort_by_key(|l| l.of);
@@ -263,9 +277,17 @@ fn again(tree: &Tree, gh: Handle, was: Option<Kept>) -> Result<Kept, String> {
             .into_iter()
             .flat_map(|l| l.boxes.iter().flatten())
             .copied();
-        let (quads, heights) = own.chain(on_floors).unzip();
+        let (quads, heights): (Vec<Quad>, Vec<[i64; 2]>) = own.chain(on_floors).unzip();
+        part(
+            "the list put together, each box over the ground",
+            quads.len(),
+        );
         kept.fixed = Fixed::with_heights(quads, heights);
+        part("the cells", 0);
         kept.doorways = doorways;
+    }
+    if changed && kids.len() > 1000 {
+        println!("PART {parts:?}");
     }
     Ok(kept)
 }

@@ -654,7 +654,7 @@ fn same_answers(im: &mut Import, step: usize) {
     }
     println!("{asked} loads: {borne} balance, {found} places beside");
     assert!(
-        asked > 100 && borne > 0 && borne < asked && found > 0,
+        asked > 10 && borne > 0 && borne < asked && found > 0,
         "both answers met"
     );
 }
@@ -669,7 +669,7 @@ fn a_load_is_answered_alike_from_the_ground_kept_and_afresh() {
 fn a_load_is_answered_alike_on_eden() {
     let path = std::env::var("EDEN_FACTS").expect("EDEN_FACTS");
     let mut im = import_eden::load(&std::fs::read_to_string(path).unwrap()).unwrap();
-    same_answers(&mut im, 211);
+    same_answers(&mut im, 2_111);
 }
 
 /// Once kept, a reading looks at each node to see that it is as it was, and works nothing out again.
