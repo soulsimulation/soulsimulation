@@ -268,9 +268,9 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     writeFileSync(join(m.backup, facts), good);
 
     // A folder that lost a file `boot` does not name is whole by all that can be asked, and poorer than the bucket's copy.
-    const names = join(m.dir(archived), 'header.kinds'), kept = readFileSync(names);
+    const names = join(m.dir(archived), 'world.kinds'), kept = readFileSync(names);
     rmSync(names);
-    assert.match(m.ship(['--in-release']).of(archived), /^missing \S+: there but does not fit: support; not replaced, for the bucket's support has header\.kinds and the folder has not \(/);
+    assert.match(m.ship(['--in-release']).of(archived), /^missing \S+: there but does not fit: support; not replaced, for the bucket's support has world\.kinds and the folder has not \(/);
     writeFileSync(names, kept);
     assert.deepEqual(bucket(), at1);
 
