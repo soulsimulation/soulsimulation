@@ -8,6 +8,8 @@
 //! - gateway → world: `{1: n, 2: request, 3: [audience id, ...]}` subscribes under the gateway's number `n`, as one
 //!   who is in those audiences (the gateway resolves them for the socket's grant); a request is
 //!   [`Request::from_value`]'s form. `{1: n}` alone ends it. A subscribe under a number in use replaces it.
+//!   With `4: world second` it is sent again what was addressed to it from then on (`Hub::again`, #9515): the gateway
+//!   asks so for an away Soul's kept inbox after a gap, and never passes on a client's own.
 //! - world → gateway: `{1: n, 2: item}`, one of R4's items as its bytes, or `{1: n, 3: name}` when the request is
 //!   refused (`subscribe-unread`, `budget-below-minimum`, `no-scope`).
 //!
@@ -297,6 +299,7 @@ mod tests {
                     .into(),
                 ),
                 audiences: Value::Array(Vec::new()),
+                since: None,
                 out,
             })
             .unwrap();
