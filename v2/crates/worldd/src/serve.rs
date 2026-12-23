@@ -4226,8 +4226,9 @@ fn off_machine(
             // Only a store that does not answer is waited for. Any other refusal (`restart-gap`, another machine's
             // claim, a record that does not decode) ends the process by name, as before R17: serving on with no claim
             // would number new records over ones already off the machine.
-            let (shipper, token) = until_answered("shipping", &measures::SHIPPING, || patiently(&claim))
-                .unwrap_or_else(|e| refused_at_start(e));
+            let (shipper, token) =
+                until_answered("shipping", &measures::SHIPPING, || patiently(&claim))
+                    .unwrap_or_else(|e| refused_at_start(e));
             // The claim is held: the archive may write, and the backup of the world's stores.
             own.set(token, &folder);
             claiming.store(true, std::sync::atomic::Ordering::SeqCst);

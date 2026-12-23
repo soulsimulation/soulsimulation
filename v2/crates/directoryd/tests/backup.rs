@@ -218,6 +218,9 @@ fn a_store_that_could_not_ship_ships_once_the_bucket_answers() {
     assert_eq!(log.matches("backup: shipping again").count(), 1, "{log}");
 }
 
+/// What another program does to the bucket in between.
+type Once = Box<dyn FnOnce(&Memory)>;
+
 /// A store that refuses every write of `key` while `left` is not 0, counting it down. Such a write may have arrived all
 /// the same (`lands`), and take its time (`takes`, added to the test's clock). `puts` names every write asked, in order.
 struct Refuses {
@@ -229,7 +232,7 @@ struct Refuses {
     clock: Rc<Cell<u64>>,
     puts: RefCell<Vec<String>>,
     /// Done once, as the shipper asks for a write of `key` and before it is judged, or (`at_read`) as it asks to read it.
-    meanwhile: RefCell<Option<Box<dyn FnOnce(&Memory)>>>,
+    meanwhile: RefCell<Option<Once>>,
     at_read: bool,
 }
 
@@ -552,11 +555,7 @@ fn a_copy_that_another_ships_while_ours_is_on_its_way_is_never_replaced() {
         }
         let mut said = Said::default();
         let pass = shipper.due(&|| 300 * S);
-        let failed: Vec<_> = pass
-            .failed
-            .iter()
-            .map(|(n, e)| (&n[..], e.name))
-            .collect();
+        let failed: Vec<_> = pass.failed.iter().map(|(n, e)| (&n[..], e.name)).collect();
         said.lines(&pass);
         if lands {
             assert_eq!(failed, [("facts", "store-unreachable")], "{tag}");
@@ -584,7 +583,10 @@ fn a_copy_that_another_ships_while_ours_is_on_its_way_is_never_replaced() {
                     .filter(|l| l.contains(": facts (")),
             );
             let Standing(behind) = said.standing(pass.at_us);
-            assert!(s < 302 || behind.contains(&("claim-taken", s - 300)), "{tag}: {behind:?}");
+            assert!(
+                s < 302 || behind.contains(&("claim-taken", s - 300)),
+                "{tag}: {behind:?}"
+            );
         }
         // Said at the first refusal, which in the last case came before this loop.
         assert_eq!(told.len(), usize::from(!at_read), "{told:?}");

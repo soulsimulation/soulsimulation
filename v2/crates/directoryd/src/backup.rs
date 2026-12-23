@@ -556,6 +556,9 @@ pub fn object_key(e: &Entry) -> String {
 /// that store's failure, tried again like any other.
 pub type May = Box<dyn Fn() -> R<()> + Send>;
 
+/// Told how the stores stand after each pass that did something.
+pub type Told = Box<dyn Fn(&Standing) + Send>;
+
 /// Ships a machine's stores: each when it has changed, at most every `ship_s` seconds. The clock is the caller's.
 pub struct Shipper<S: Store> {
     pub bucket: S,
@@ -885,7 +888,7 @@ pub struct With {
     pub hooks: BTreeMap<String, Hook>,
     pub may: Option<May>,
     /// Told after each pass how the stores stand.
-    pub standing: Option<Box<dyn Fn(&Standing) + Send>>,
+    pub standing: Option<Told>,
 }
 
 /// Starts `program`'s shipper on a thread of its own: once a second it ships each of `shipper.stores` whose time has

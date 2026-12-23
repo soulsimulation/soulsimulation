@@ -4024,13 +4024,19 @@ fn i9580_only_the_folder_that_holds_the_claim_writes_the_backup() {
     assert!(std::fs::read_dir(&store).is_err(), "planted (not as root)");
     change(&copy, 3);
     wait("the refusal is said", &|| {
-        said(&b, "backup: not shipped", ": claim-unread: the world's store: ")
+        said(
+            &b,
+            "backup: not shipped",
+            ": claim-unread: the world's store: ",
+        )
     });
     wait("its state", &|| state(&copy, "claim-unread"));
     assert_eq!(facts(), theirs, "nothing was written meanwhile");
     mode(0o755);
     wait("the change in the bucket", &|| facts() != theirs);
-    wait("it is said", &|| said(&b, "backup: shipping again: facts", ""));
+    wait("it is said", &|| {
+        said(&b, "backup: shipping again: facts", "")
+    });
     wait("its state", &|| state(&copy, "current"));
     b.kill();
 
@@ -4041,7 +4047,10 @@ fn i9580_only_the_folder_that_holds_the_claim_writes_the_backup() {
     println!("{}", b.line("shipping: epoch 3 "));
     wait("the change in the bucket", &|| facts() != last);
     wait("its state", &|| state(&copy, "current"));
-    assert!(!said(&b, "backup: not shipped", ""), "a start is no failure");
+    assert!(
+        !said(&b, "backup: not shipped", ""),
+        "a start is no failure"
+    );
     b.kill();
     let _ = std::fs::remove_dir_all(&d);
 }
