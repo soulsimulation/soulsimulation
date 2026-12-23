@@ -898,7 +898,6 @@ jobs:
             .local/memory-flat/samples.jsonl
             .local/memory-flat/clients.jsonl
             .local/memory-flat/run.log
-            .local/memory-flat/logs/
           if-no-files-found: warn
           retention-days: 14
 
