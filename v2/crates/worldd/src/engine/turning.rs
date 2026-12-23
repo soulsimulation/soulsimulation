@@ -2867,7 +2867,27 @@ pub(crate) mod support_tests {
         e.between.insert(key, super::super::SHIFTS);
         assert!(!e.looks_on(key));
         e.no_ground.insert(key);
+        // Not known to hold it as they must, they would leave it behind: refused, with what they can do.
+        refused(walk(&e, &tree), "cannot carry it on");
+        refused(walk(&e, &tree), "try: activity:leave");
+        e.carries.get_mut(&key).unwrap().span = 3_000_000;
         assert_eq!(walk(&e, &tree), None);
+        // Nor can too few of them.
+        let takes = std::mem::replace(&mut e.carries.get_mut(&key).unwrap().load.crew, 3);
+        refused(walk(&e, &tree), "cannot carry it on");
+        e.carries.get_mut(&key).unwrap().load.crew = takes;
+        // The walk takes the load along: it is kept no more, though no landing of it is being judged.
+        let (kept, said, judged) = (
+            e.kept.clone(),
+            e.waiting_said.clone(),
+            e.kept_judged.clone(),
+        );
+        e.no_break_off(key);
+        e.walked(&tree, &mut c, front, act.id, 6_000_000, true, None, None);
+        assert!(!e.kept.contains_key(&key));
+        (e.kept, e.waiting_said, e.kept_judged) = (kept, said, judged);
+        e.led.clear();
+        e.carries.get_mut(&key).unwrap().span = 0;
         e.no_ground.clear();
         e.between.clear();
         use crate::stalled::Tried;

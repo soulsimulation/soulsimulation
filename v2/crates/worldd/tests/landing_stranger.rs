@@ -2089,20 +2089,23 @@ fn i9306_a_restarted_crate_balances_or_moves_clear_before_it_comes_down() {
     }
 }
 
-/// #9719: a restart finds a crate over a rail 2 mm wide, walls on both sides: nowhere near does it lie flat or balance.
-/// Its crew is told so, once, and is not kept there for good. Returns the crew, still holding it.
+/// #9719: a rail 2 mm wide with walls on both sides: a crate held over it lies flat and balances nowhere near.
+fn no_room(d: &Path, text: String) -> String {
+    with_boxes(
+        d,
+        text,
+        &[
+            ("rail", p(4 * M, 8 * M + 162_000), [2_500, 1], 300),
+            ("north", p(4 * M, 8 * M + 1_800_000), [2_500, 50], 1_500),
+            ("south", p(4 * M, 8 * M - 1_800_000), [2_500, 50], 1_500),
+        ],
+    )
+}
+
+/// #9719: a restart finds a crate where there is [`no_room`]. Its crew is told so, once, and is not kept there for good.
+/// Returns the crew, still holding it.
 fn no_room_after_a_restart(tag: &str) -> (Case, Id) {
-    let mut c = Case::new_with(tag, |d, text| {
-        with_boxes(
-            d,
-            text,
-            &[
-                ("rail", p(4 * M, 8 * M + 162_000), [2_500, 1], 300),
-                ("north", p(4 * M, 8 * M + 1_800_000), [2_500, 50], 1_500),
-                ("south", p(4 * M, 8 * M - 1_800_000), [2_500, 50], 1_500),
-            ],
-        )
-    });
+    let mut c = Case::new_with(tag, no_room);
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
     c.carry(Vec3::new(4 * M, 0, 0));
     let first = logged(&c.w).len();
@@ -2144,7 +2147,7 @@ fn i9719_a_load_carried_on_after_a_restart_comes_down_when_one_leaves_on_the_way
     let from = c.at(0);
     c.hands[0].walk_to(c.w.ground, Vec3::new(from.x - 6 * M, 0, from.z));
     let end = Instant::now() + Duration::from_secs(20);
-    while c.at(0).x > M {
+    while c.at(0).x > from.x - 3_200_000 {
         assert!(Instant::now() < end, "the crew stands at {:?}", c.at(0));
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -2152,7 +2155,54 @@ fn i9719_a_load_carried_on_after_a_restart_comes_down_when_one_leaves_on_the_way
     comes_down(&c, "crate", 20);
     let (_, _, at) = where_is(&c.w, c.nodes["crate"]);
     assert_eq!(at.y, 0);
-    assert!((-2 * M..1_200_000).contains(&at.x), "{at:?}");
+    assert!(at.x < p(1_200_000, 0).x, "past the rail: {at:?}");
+}
+
+/// One of the two leaves with no room below: the one left cannot carry the crate on. Its walk is refused with the step
+/// it can take, its leave; that one is taken, the crate stays where it was held, and it walks where it likes.
+#[test]
+fn i9719_one_left_with_no_room_after_a_restart_is_told_to_leave_and_is_free() {
+    let (mut c, crew) = no_room_after_a_restart("crate-no-room-alone");
+    let load = c.nodes["crate"];
+    let from = c.at(0);
+    let got = c.hands[1].act("activity:leave", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "the first leave: {got:?}");
+    assert_eq!(where_is(&c.w, load).0, Some(crew), "still held");
+    let away = Vec3::new(from.x - 4 * M, 0, from.z);
+    let got = c.aim(0, away);
+    assert_ne!(got.kind, 1, "a walk that leaves the crate behind: {got:?}");
+    let next = format!("try: activity:leave {}", replica::world_model::show(crew));
+    assert!(
+        got.why.contains("in-a-crew") && got.why.contains(&next),
+        "{got:?}"
+    );
+    assert!(distance(c.at(0), from) < 50_000, "it stood still");
+    let got = c.hands[0].act("activity:leave", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "the step it was told: {got:?}");
+    assert_eq!(where_is(&c.w, load).0, Some(c.w.ground), "out of the crew");
+    c.hands[0].crew = None;
+    c.walk(0, away);
+    assert!(distance(c.at(0), away) < 50_000, "free: {:?}", c.at(0));
+}
+
+/// Both leave where there is no room, one right after the other: the last one's leave is taken and waits, the crew told
+/// why, while places are looked at, and then it is free.
+#[test]
+fn i9719_the_last_ones_leave_waits_with_its_reason_while_places_are_looked_at() {
+    let mut c = Case::new_with("crate-no-room-both", no_room);
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let first = logged(&c.w).len();
+    c.hands[1].send("activity:leave", crew, BTreeMap::new());
+    let got = c.hands[0].act("activity:leave", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "{got:?}");
+    let words = waiting_words(&c, first);
+    assert!(!words.is_empty(), "no reason was said");
+    assert_eq!(where_is(&c.w, c.nodes["crate"]).0, Some(c.w.ground));
+    c.hands[0].crew = None;
+    let away = Vec3::new(c.at(0).x - 4 * M, 0, c.at(0).z);
+    c.walk(0, away);
+    assert!(distance(c.at(0), away) < 50_000, "free: {:?}", c.at(0));
 }
 
 /// A crew asks to set down at the same unbalanced shelf. It stays put

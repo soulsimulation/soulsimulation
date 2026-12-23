@@ -193,6 +193,9 @@ The break-offs the world starts itself are judged the same way (#7259): carriers
 part brought back to carriers who are apart, and a carry found riding after a restart. While a body outside the crew
 stands where the load would come down, the carry is kept, its load held where its last sample had it (or where it was
 found); it never steps while kept, is judged again each tick, and breaks off as it would have once the place is clear.
+Where no ground near has room for it, a walk of its crew ends that: they carry it on, after a restart too once every
+place was looked at (#9719). Too few left to carry it are refused the walk and told to leave: the leave is taken at
+once, or once every place was looked at, and the load stays where it is held.
 A carrier gone from the world (a retire, a Soul whose client is gone) is not kept while its load can come down:
 nobody holds its end (#7270). With a body outside the crew where it would land, it is set down on the nearest clear
 ground beside: no body in it (its carriers' too), reached straight across at the height it is held without meeting a

@@ -7272,6 +7272,46 @@ impl Engine {
         self.between.get(&a).is_some_and(|n| *n < SHIFTS)
     }
 
+    /// #9719: whether crew `a`'s load is kept as no place near takes it, or none has been found yet.
+    fn without_ground(&self, a: Id) -> bool {
+        self.no_ground.contains(&a) || self.looks_on(a)
+    }
+
+    /// #9719: whether those in crew `a` can carry its load on from where it is held: as many as it takes, their
+    /// distance known. One left alone cannot, nor a crew a restart found not holding it ([`Engine::ready_to_walk`]).
+    fn carries_on(&self, a: Id) -> bool {
+        let held = |m: usize, k: &Carry| k.span > 0 && m >= 2 && m as u64 >= k.load.crew;
+        let crew = self.activities.members(a).map_or(0, <[_]>::len);
+        self.carries.get(&a).is_some_and(|k| held(crew, k))
+    }
+
+    /// #9719: carry `k`, found at `here` by a restart and with no ground near, is made ready for its crew to walk it to
+    /// some ([`Engine::held_as_lifted`]): only by a whole crew whose every member holds it.
+    fn ready_to_walk(
+        &self,
+        t: &Tree,
+        c: &Controller,
+        k: &mut Carry,
+        here: (Vec3, replica::pose::Quat),
+        now: Micros,
+    ) -> Option<()> {
+        let crew = self.activities.members(k.activity)?;
+        let h = holds_on(t, k.activity)?;
+        if h.phase != grips::CARRY
+            || h.load != k.board
+            || h.holds.len() != crew.len()
+            || crew.iter().any(|m| h.of(m.body).is_none())
+            || (crew.len() as u64) < k.load.crew
+        {
+            return None;
+        }
+        let reach = |b| {
+            let build = c.build(b).unwrap_or(replica::kinds::sizes::Build::STANDARD);
+            sim::slots::standing_reach(build)
+        };
+        self.held_as_lifted(t, c, reach, k, (crew, &h), here, now)
+    }
+
     /// Probe the unshifted landing only if it balances, then nearby alternatives: on the rings first, and once they
     /// have none, at each later judging one of the looks between them too (#9719), each place by the same checks. That
     /// there is no ground is said once every look found none.
@@ -7461,6 +7501,14 @@ impl Engine {
             self.between.remove(&activity);
             true
         };
+        // Only its crew can bring it to ground now: its walk is taken from here on ([`Engine::restart_holds`]).
+        if all
+            && why == RESTARTED
+            && carry.span == 0
+            && let Some((at, _)) = here
+        {
+            let _ = self.ready_to_walk(tree, c, &mut carry, at, now);
+        }
         if all && self.no_ground.insert(activity) {
             eprintln!(
                 "worldd: carry.no-clear-ground: {} stays where it is, unsupported: no ground below it or beside it \
@@ -14281,6 +14329,21 @@ impl Engine {
         if let Some(why) = self.restart_holds(a) {
             return Some(bound(why));
         }
+        // #9719: with too few left to carry it on it would stay behind. Nobody joins a crew whose load is up, so what
+        // is left to them is to let go: taken at once where no place near takes it, else as soon as that is known.
+        if self.without_ground(a) && !self.carries_on(a) {
+            return Some(refusal(
+                "in-a-crew",
+                format!(
+                    "{} carries {what} with crew {}: no ground near is found to set it down on, and those left in the \
+                     crew cannot carry it on, so this walk is not taken; try: activity:leave {} (you are free then, \
+                     and it stays where it is held)",
+                    show(body),
+                    show(a),
+                    show(a)
+                ),
+            ));
+        }
         if self.carries.get(&a).is_none_or(Carry::lowering) {
             // #5665: a load the world is setting down is said so; a part on another track (an assembly's step) keeps
             // main's words.
@@ -14600,7 +14663,8 @@ impl Engine {
         if walk && let Some(a) = crew.or_else(|| self.front_of(body)) {
             // #7408: a carry kept as its landing was judged, or refused, goes on held with its crew's walk: nothing
             // rests where it would cut a Soul off, and the crew can always move on.
-            if self.no_break_off(a) {
+            // #9719: so does one no ground was found for: its crew carries it to some.
+            if self.no_break_off(a) || self.without_ground(a) && self.carries_on(a) {
                 self.kept.remove(&a);
                 self.waiting_said.remove(&a);
             }
