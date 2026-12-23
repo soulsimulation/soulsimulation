@@ -206,7 +206,7 @@ pub(crate) fn start(
             for soul in clients.gone(now) {
                 withhold.let_go(soul);
             }
-            measures::SYNCS.redactions(withhold.held());
+            measures::SYNCS.redactions(withhold.held(), withhold.left_out().len());
             match r {
                 ToSync::Parts(_) | ToSync::Presence(_) => {}
                 #[cfg(test)]
@@ -268,7 +268,7 @@ pub(crate) fn start(
                         Ok(mut src) => sync::answer(&mut src, &[place], &ask, now),
                         Err(e) => refused(&e),
                     };
-                    measures::SYNCS.redactions(withhold.held());
+                    measures::SYNCS.redactions(withhold.held(), withhold.left_out().len());
                     if matches!(a.get(&wire::REFUSED), Some(Value::Text(t)) if t.as_str() == "sync-unknown-hash")
                     {
                         measures::SYNCS.unknown_hash();
@@ -950,6 +950,105 @@ mod tests {
                 "the creator's copy holds the building's children"
             );
         }
+    }
+
+    /// #10015: one field's record that does not read is left out of every Soul's copy, and named once; all the rest of
+    /// the world is in it, the thing it belongs to and its other fields with it.
+    #[test]
+    fn a_fields_record_that_does_not_read_is_left_out_and_the_rest_comes() {
+        use replica::effects::{Body, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
+        use replica::world_model::Audience;
+        let generated = testworld::generate(1, 8).expect("the synthetic world");
+        let mut im = import_eden::load(&generated.text).expect("the imported world");
+        let building = im.nodes["building"];
+        let node = |h| im.tree.node(h).unwrap();
+        let (root, b) = (node(im.tree.root()).id(), im.tree.handle(building).unwrap());
+        let kind = plain(node(b).kind().as_str()).to_owned();
+        let floor = node(im.tree.children(b).unwrap()[0]).id();
+        let ground = im.tree.handle(node(b).parent().unwrap()).unwrap();
+        let other = (im.tree.children(ground).unwrap().iter())
+            .map(|h| node(*h).id())
+            .find(|id| *id != building)
+            .expect("a thing in the open");
+        // Two fields, each enough for a record of its own (`tree::FIELD_APART`), one naming the floor, which is inside.
+        let header = import_eden::header(root, &im.rules).unwrap();
+        let rows = |last: Id| {
+            let row = |id: Id| Value::Array(vec![Value::Uint(7), id.to_value(), root.to_value()]);
+            Value::Array([[root; 40].as_slice(), &[last]].concat().into_iter().map(row).collect())
+        };
+        let set = |(field, to)| ChangeRec {
+            change: Change::Set {
+                node: other,
+                field,
+                to,
+                by: None,
+            },
+            rest: Rest::new(),
+        };
+        let effect = Effect {
+            envelope: Envelope {
+                sequence: im.tree.next(),
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: other,
+            },
+            body: Body::Changes([(201, rows(floor)), (207, rows(root))].map(set).to_vec()),
+            events: None,
+            rest: Rest::new(),
+        };
+        let part = Value::Map(BTreeMap::from([
+            (1, Value::Bytes(header.hash().to_bytes())),
+            (2, Value::Array(vec![effect.to_value()])),
+        ]));
+        let part = Part::read(&encode(&part).unwrap()).unwrap();
+        let before = im.tree.seal().unwrap();
+        im.tree.apply(&header, &part).expect("applied");
+        let after = im.tree.seal().unwrap();
+        let lost = (after.nodes.iter().zip(&after.ids))
+            .find(|(_, id)| **id == (other, 201))
+            .map(|((h, _), _)| h.to_bytes())
+            .expect("the field's own record");
+        let all: Vec<(Vec<u8>, &[u8])> = (before.nodes.iter().chain(&after.nodes))
+            .map(|(h, r)| (h.to_bytes(), r.as_slice()))
+            .collect();
+        let holding = |but: Option<&Vec<u8>>| {
+            let mut kept = Records::default();
+            let held = all.iter().filter(|(h, _)| Some(h) != but);
+            kept.extend(held.map(|(h, r)| (h.as_slice(), *r)));
+            kept
+        };
+        let rule = parse(r#"{"closed": {"audience": {"rule": "creator"}, "fields": []}}"#).unwrap();
+        let closed = Closed::of(&[(kind, rule)]);
+        // The things a copy has a record of, and which of the two fields.
+        let read = |copy: &sync::Copy| {
+            let (mut things, mut fields) = (BTreeSet::new(), BTreeSet::new());
+            for h in copy.reach().unwrap() {
+                let Ok(Value::Map(m)) = decode(copy.record(&h).unwrap()).map(|d| d.value) else {
+                    continue;
+                };
+                things.extend(m.get(&1).and_then(|v| replica::effects::read_id(v).ok()));
+                if let Some(Value::Map(f)) = m.get(&6) {
+                    fields.extend(f.keys().copied().filter(|n| [201, 207].contains(n)));
+                }
+            }
+            (things, fields)
+        };
+        let [one, two] = [1, 2].map(|n| Some(Actor::Soul(Id::new(Scope([9; 16]), n).unwrap())));
+        let mut w = Withhold::new(closed.clone());
+        let (things, fields) = read(&sync_as(&im.tree, &holding(None), &mut w, one));
+        assert_eq!(fields, BTreeSet::from([201, 207]));
+        assert!(things.contains(&other) && w.left_out().is_empty());
+
+        let (short, mut w) = (holding(Some(&lost)), Withhold::new(closed));
+        for asker in [one, two, one] {
+            let copy = sync_as(&im.tree, &short, &mut w, asker);
+            assert_eq!(read(&copy), (things.clone(), BTreeSet::from([207])));
+            assert_eq!(*w.left_out(), BTreeSet::from([lost.clone()]), "named once");
+        }
+        let asked = withheld(&im.tree, &short, &mut w, 1, one, false).records(&[lost]);
+        assert_eq!(asked.unwrap(), [Vec::<u8>::new()], "nor by its hash");
     }
 
     /// #9213: a thing in the open lists a link to a token beside it, one to a floor of a closed building and one to
