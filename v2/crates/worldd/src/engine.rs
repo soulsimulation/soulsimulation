@@ -7579,6 +7579,14 @@ impl Engine {
             // where it is held, on the ground and out of the crew, unsupported.
             if last && let Some(mut carry) = self.carries.remove(&activity) {
                 self.kept.remove(&activity);
+                let rule = match self.no_ground.contains(&activity) {
+                    true => lowering::NoRest::Nowhere.rule(),
+                    false => lowering::NoRest::Unjudged.rule(),
+                };
+                eprintln!(
+                    "worldd: {rule}: {} stays where it is, unsupported as its last carrier goes",
+                    show(carry.board)
+                );
                 let transfer = self
                     .mint
                     .mint()
