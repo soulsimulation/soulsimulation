@@ -53,7 +53,7 @@ pub(super) struct LeaveSaid {
     refused: Option<(&'static str, Way)>,
     /// What it waits for instead, not said yet, and since when.
     since: Option<((&'static str, Way), Micros)>,
-    /// The step of another leave it was told with went through: its next refusal is said, whatever it is.
+    /// Another leave of its crew waits no more: its next refusal is said, whatever it is ([`Engine::one_is_over`]).
     again: bool,
 }
 
@@ -259,15 +259,21 @@ impl Engine {
         intent: Id,
     ) -> Option<BTreeSet<Id>> {
         self.leave_said.remove(&intent)?;
-        for its in self.leave_said.values_mut().filter(|s| s.crew == crew) {
-            its.again = true;
-        }
+        self.one_is_over(crew);
         Some(
             self.leavers(tree, crew)
                 .remove(&intent)
                 .into_iter()
                 .collect(),
         )
+    }
+
+    /// It is said that a leave of crew `crew` waits no more. A client that keeps one wait for a crew drops it then, so
+    /// the next refusal of each other leave of the crew is said, though it was told that before.
+    fn one_is_over(&mut self, crew: Id) {
+        for its in self.leave_said.values_mut().filter(|s| s.crew == crew) {
+            its.again = true;
+        }
     }
 
     /// Whose leaves of crew `crew` wait, by intent: the rows kept on it, and on the build it works for.
@@ -323,7 +329,7 @@ impl Engine {
     }
 
     /// Kept leave `intent` has ended: its crew is told that what was said of it is over, when its member is still
-    /// there to be told. Another leave its word was said of too waits on.
+    /// there to be told. Another leave its word was said of too waits on, and is told so ([`Engine::one_is_over`]).
     pub(super) fn leave_wait_ended(
         &mut self,
         tree: &mut Tree,
@@ -341,6 +347,7 @@ impl Engine {
         if let Err(r) = self.say_wait(tree, said.crew, now, &Told::over(), &of, (false, None)) {
             eprintln!("worldd: that a leave waits no more was not said: {r}");
         }
+        self.one_is_over(said.crew);
     }
 }
 

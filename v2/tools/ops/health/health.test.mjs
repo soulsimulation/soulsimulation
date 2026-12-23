@@ -287,14 +287,14 @@ test('#8091: a row and the history carry how late parts were named and ticks beg
     writeFileSync(join(root, 'worlds', w, 'health.json'), JSON.stringify({ at_unix_ms: t, ticks: { count: 9, p99_us: 900 }, over_budget: 0, ...more })); };
   const named = (count, over, max_us) => ({ count, mean_us: 9000, p50_us: 8000, p99_us: 61_000, max_us, over_250_ms: over, over_500_ms: over ? 1 : 0 });
   const lag = { count: 9, mean_us: 300, p50_us: 200, p99_us: 2100, max_us: 90_000, overruns: 2 };
-  put(W1, { stream_named: named(14_400, 12, 800_000), tick_lag: lag, loads_in_air: { count: 2, oldest_s: 4000 } });
+  put(W1, { stream_named: named(14_400, 12, 800_000), tick_lag: lag, loads_in_air: { count: 2, oldest_s: 4000, leaning_needs_crew: 1, not_looked_yet: 0 } });
   put(W2, { stream_named: named(0, 0, 0), tick_lag: lag });
   put(SLEEPER, {});
   const rows = [W1, W2, SLEEPER].map((w) => worldRow(root, w, t));
   assert.deepEqual(rows.map((r) => r.parts), [{ count: 14_400, over_250: 12, over_500: 1, p99_ms: 61, max_ms: 800 },
     { count: 0, over_250: 0, over_500: 0, p99_ms: 61, max_ms: 0 }, null]);
   assert.deepEqual(rows.map((r) => r.tick_lag), [{ overruns: 2, p99_ms: 2.1, max_ms: 90 }, { overruns: 2, p99_ms: 2.1, max_ms: 90 }, null]);
-  assert.deepEqual(rows.map((r) => r.loads_in_air), [{ count: 2, oldest_s: 4000 }, null, null]); // #9493
+  assert.deepEqual(rows.map((r) => r.loads_in_air), [{ count: 2, oldest_s: 4000, leaning_needs_crew: 1, not_looked_yet: 0 }, null, null]); // #9493
   const samples = sampleLines(rows, t).trim().split('\n').map((l) => JSON.parse(l)), late = ({ pn, p250, p500, pmax, tmax, to }) => [pn, p250, p500, pmax, tmax, to];
   assert.deepEqual(samples.map(late), [[14_400, 12, 1, 800, 90, 2], [0, 0, 0, 0, 90, 2], Array(6).fill(undefined)]);
   assert.ok(!('pn' in samples[2]), 'an old world\'s line is as it was');
