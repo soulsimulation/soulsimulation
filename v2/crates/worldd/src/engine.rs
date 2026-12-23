@@ -1121,6 +1121,8 @@ pub struct Engine {
     probes: BTreeMap<Id, Vec<Probe>>,
     /// The carries kept as no ground below or beside their load is clear (#7270, #7353), said once.
     no_ground: BTreeSet<Id>,
+    /// Since when a Soul leaving the world waits for the load it holds alone to come down (#9493), by crew and body.
+    owed_since: BTreeMap<(Id, Id), Micros>,
     /// Whether the open ground's fixed geometry was read once since the start (#9440).
     ground_read: bool,
     /// Whether a checker judges landings off the clock (#7353): with none (an engine driven without one), a load goes
@@ -3956,6 +3958,7 @@ impl Engine {
             landing_waits: BTreeMap::new(),
             probes: BTreeMap::new(),
             no_ground: BTreeSet::new(),
+            owed_since: BTreeMap::new(),
             ground_read: false,
             judges: false,
             unjudged: BTreeMap::new(),
@@ -7580,21 +7583,22 @@ impl Engine {
             self.fixed.remove(&carry.ground);
             let found = self.retirement_rest(c, tree, &mut carry, now, retiring, was_lowering);
             self.probes.remove(&activity);
-            let rest = found.map(|r| r.0);
+            let rest = found.ok().map(|r| r.0);
             if rest != Some([0, 0]) {
                 self.waiting_said.remove(&activity);
                 self.say_waiting(
                     tree,
                     (activity, carry.board),
-                    (found.map_or("carry.no-clear-ground", |r| r.1), why),
+                    (found.map_or_else(|r| r.rule(), |r| r.1), why),
                     (None, rest),
                     BTreeSet::new(),
                     w,
                 );
             }
-            if rest.is_none() {
+            if let Err(r) = found {
                 eprintln!(
-                    "worldd: carry.no-clear-ground: {} stays where it is, unsupported at last retirement",
+                    "worldd: {}: {} stays where it is, unsupported at last retirement",
+                    r.rule(),
                     show(carry.board)
                 );
                 let transfer = self
@@ -9823,6 +9827,10 @@ impl Engine {
             || self.carry_landings.contains_key(&activity)
             || self.raising.contains_key(&activity)
             || self.raise_parked(activity);
+        // #9493: its body still has the load, and where the load may land is not judged yet: it holds on until it is down.
+        if carried && self.landing_owed(c, tree, activity, m.body, None, now) {
+            return Left::Again;
+        }
         if carried
             && let Err(r) = self.carrier_leaves(
                 c,

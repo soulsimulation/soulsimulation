@@ -2685,10 +2685,10 @@ pub(crate) mod support_tests {
             // low beam in the open and only the tilt prevents landing.
             assert!(
                 e.retirement_rest(&Controller::new(), &tree, &mut carry, 6_050_000, None, true)
-                    .is_none()
+                    .is_err()
             );
             let rest = e.retirement_rest(&c, &tree, &mut carry, 6_050_000, None, true);
-            assert_eq!(rest.map(|r| r.0), can_land.then_some([0, 0]));
+            assert_eq!(rest.ok().map(|r| r.0), can_land.then_some([0, 0]));
             if !can_land {
                 assert_eq!(carry.hoist.unwrap().at, h.at);
                 e.retirement_reply(&tree, &carry, Some(h), false);

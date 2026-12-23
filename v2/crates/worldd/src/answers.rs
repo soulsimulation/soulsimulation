@@ -2120,6 +2120,9 @@ struct Clock {
     /// #9369: the loads let go without the walkers' map, and their maps back since the last tick.
     owed: owed_map::Owing,
     owed_back: Vec<owed_map::Back>,
+    /// #9493: Souls' leaves of the world that wait for the load each holds alone to come down, taken again each tick
+    /// as they came: nothing of one is written, so a restart meanwhile only asks its client to send it again.
+    leaves_waiting: Vec<(Vec<u8>, Vec<u8>, Reply, Stamps)>,
     /// Crews' takes and seatings with their maps, committed (or refused) at the next tick (0.135 A2).
     seated: Vec<PartChecked>,
     ground_writes: GroundWrites,
@@ -4178,6 +4181,11 @@ impl Clock {
                     &a,
                     (vec![reply], stamps),
                 );
+            }
+            if reopened.is_none() && self.leave_waits(soul, now) {
+                self.leaves_waiting
+                    .push((bytes.to_vec(), key, reply, stamps));
+                return;
             }
             return self.leave(
                 soul,
@@ -7089,6 +7097,25 @@ impl Clock {
                 &a,
                 (vec![reply], stamps),
             );
+        }
+    }
+
+    /// #9493: whether `soul` cannot leave the world yet: it alone holds a load whose landing is not judged
+    /// ([`Engine::retire_owed`]). Letting go now would leave the load in the air.
+    fn leave_waits(&mut self, soul: Id, now: Micros) -> bool {
+        let body = self.life.as_ref().and_then(|l| l.life.body_of(soul));
+        match (body, self.engine.as_mut(), self.bodies.as_ref()) {
+            (Some(body), Some(e), Some(b)) => {
+                e.retire_owed(&self.replica, b, self.ground_writes.unmapped, body, now)
+            }
+            _ => false,
+        }
+    }
+
+    /// The leaves that waited, taken again.
+    fn leaves_again(&mut self, now: Micros) {
+        for (bytes, key, reply, stamps) in std::mem::take(&mut self.leaves_waiting) {
+            self.arrival_as(&bytes, Some(key), reply, stamps, now);
         }
     }
 
@@ -10978,6 +11005,7 @@ impl Clock {
         let open = &self.open;
         self.receipts.trim(now, |id| open.contains_key(&id));
         self.births(now);
+        self.leaves_again(now);
         self.notices(now, words_durable);
         self.tell_states();
         for (bytes, reply, stamps) in std::mem::take(&mut self.pending) {
@@ -13150,6 +13178,7 @@ pub fn start<S: Storage + 'static>(
         held_back: Vec::new(),
         owed: owed_map::Owing::default(),
         owed_back: Vec::new(),
+        leaves_waiting: Vec::new(),
         seated: Vec::new(),
         ground_writes: GroundWrites::default(),
         together: BTreeMap::new(),

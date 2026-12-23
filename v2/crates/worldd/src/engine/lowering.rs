@@ -177,6 +177,29 @@ pub(super) enum Departure<'a> {
     Forced(Option<Retirement<'a>>),
 }
 
+/// Why the last carrier's load was given no rest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NoRest {
+    /// Every place near was looked at, and none can take it.
+    Nowhere,
+    /// A place can take it, or the search found one, but nobody has judged yet what a load there would close.
+    Unjudged,
+}
+
+impl NoRest {
+    pub(super) fn rule(self) -> &'static str {
+        match self {
+            NoRest::Nowhere => "carry.no-clear-ground",
+            NoRest::Unjudged => UNJUDGED,
+        }
+    }
+}
+
+/// How long a Soul leaving the world waits at most, in world time, for the load it holds alone to come down (#9493).
+/// Coming down and its judgment take about two seconds; past this it leaves as it did before.
+const LEAVE_OWED_MOST: Micros = 30 * replica::time::MICROS_PER_SECOND;
+const UNJUDGED: &str = "carry.landing-unjudged";
+
 pub(super) struct Retirement<'a> {
     pub body: Id,
     pub live: &'a replica::apply::Replica,
@@ -247,12 +270,15 @@ impl Engine {
         now: Micros,
         retiring: Option<Retirement<'_>>,
         was_lowering: bool,
-    ) -> Option<([i64; 2], &'static str)> {
+    ) -> Result<([i64; 2], &'static str), NoRest> {
         let ground = carry.ground;
-        carry.check_box_current(tree).ok()?;
-        let here = carry.lowering_here()?;
-        let (at, Some(level)) = here else { return None };
-        let (fixed, _) = fixed_seated(tree, &self.loads, ground).ok()?;
+        let nowhere = || NoRest::Nowhere;
+        carry.check_box_current(tree).map_err(|_| nowhere())?;
+        let here = carry.lowering_here().ok_or_else(nowhere)?;
+        let (at, Some(level)) = here else {
+            return Err(NoRest::Nowhere);
+        };
+        let (fixed, _) = fixed_seated(tree, &self.loads, ground).map_err(|_| nowhere())?;
         let points = self.slot_points();
         let places = carry_room::PlacesNow {
             points: &*points,
@@ -264,9 +290,10 @@ impl Engine {
             crate::setdown::landing_blockers(tree, (&self.entries, now), c, ground, q, band)
                 .is_ok_and(|v| v.is_empty())
         };
-        let h = carry.hoist?;
-        self.return_room(tree, Some(c), carry, h.t1).ok()?;
-        let (_, high) = carry.lowering_outline(at, 0).ok()?;
+        let h = carry.hoist.ok_or_else(nowhere)?;
+        self.return_room(tree, Some(c), carry, h.t1)
+            .map_err(|_| nowhere())?;
+        let (_, high) = carry.lowering_outline(at, 0).map_err(|_| nowhere())?;
         let valid = |plan: &mut Carry, check_routes: bool| -> Result<(), &'static str> {
             if plan.descent_change(&fixed).map_err(|r| r.name)? != 0 {
                 return Err("carry.support-changed");
@@ -283,7 +310,7 @@ impl Engine {
             // nearby only if it takes no walking ground away. Reject
             // obviously tall candidates before doing a full preview.
             if check_routes && sim::ground::blocks(band[0], band[1], true, level) {
-                return Err("carry.landing-unjudged");
+                return Err(UNJUDGED);
             }
             plan.hoist.as_mut().expect("checked lowering").t1 = now;
             self.direct_landing_clear(tree, plan, now, check_routes)
@@ -298,23 +325,30 @@ impl Engine {
             // rely on its probe only while the same judgment holds.
             let fresh = prior && !h.clock.changed_rest;
             if missing && !fresh {
-                return None;
+                return Err(NoRest::Unjudged);
             }
             match valid(
                 carry,
                 check_routes && (h.clock.changed_rest || (was_lowering && !prior)),
             ) {
-                Ok(()) => return Some(([0, 0], "")),
+                Ok(()) => return Ok(([0, 0], "")),
                 Err(rule) => rule,
             }
         } else {
             "carry-load-blocked"
         };
         if missing {
-            return None;
+            return Err(NoRest::Unjudged);
         }
-        if at.1.rotate(Vec3::new(0, 1_000_000, 0)).ok()? != Vec3::new(0, 1_000_000, 0) {
-            return None;
+        // Whether a place failed only for want of a judgment, the one under it first.
+        let unjudged = std::cell::Cell::new(reason == UNJUDGED);
+        let none = || match unjudged.get() {
+            true => NoRest::Unjudged,
+            false => NoRest::Nowhere,
+        };
+        let up = Vec3::new(0, 1_000_000, 0);
+        if at.1.rotate(up).map_err(|_| none())? != up {
+            return Err(none());
         }
         let mut plan = carry.planning_copy();
         plan.track.clear();
@@ -326,7 +360,13 @@ impl Engine {
             plan.aside = Some(d);
             plan.release(tree, now, ground, Some(here), "souls:partner-left")
                 .is_ok()
-                && valid(plan, check_routes).is_ok()
+                && match valid(plan, check_routes) {
+                    Ok(()) => true,
+                    Err(rule) => {
+                        unjudged.set(unjudged.get() || rule == UNJUDGED);
+                        false
+                    }
+                }
         };
         let d = if straight && try_place(&mut plan, [0, 0]) {
             [0, 0]
@@ -338,22 +378,133 @@ impl Engine {
                     &fixed,
                     bodies,
                     |d, q, band| {
-                        (!check_routes || !sim::ground::blocks(band[0], band[1], true, level))
-                            && clear(q, band)
-                            && try_place(&mut plan, d)
+                        if !clear(q, band) {
+                            return false;
+                        }
+                        if check_routes && sim::ground::blocks(band[0], band[1], true, level) {
+                            unjudged.set(true);
+                            return false;
+                        }
+                        try_place(&mut plan, d)
                     },
                     1,
                 )
-                .ok()?
-                .first()
-                .copied()?
+                .ok()
+                .and_then(|v| v.first().copied())
+                .ok_or_else(none)?
         };
-        let mut end = plan.hoist?;
+        let mut end = plan.hoist.ok_or_else(none)?;
         end.transfer = h.transfer;
         end.by = h.by;
         end.t0 = h.t0;
         carry.hoist = Some(end);
-        Some((d, reason))
+        Ok((d, reason))
+    }
+
+    /// #9493: whether `body`, the last carrier of `activity`, must not let go yet: where its load may come down is not
+    /// judged, so letting go now would leave it in the air. Its hold stays as it is (it gets no order and is not moved),
+    /// and the load goes on down as with any carrier left holding. A load not on its way down yet is asked for from now
+    /// on. False when the answer is known: then the release is today's. One whose body stays (`retiring` none: its client
+    /// is lost) holds on where no place near can take the load, too: each tick looks again, and somebody may join it.
+    pub(super) fn landing_owed(
+        &mut self,
+        c: &Controller,
+        tree: &Tree,
+        activity: Id,
+        body: Id,
+        retiring: Option<Retirement<'_>>,
+        now: Micros,
+    ) -> bool {
+        let last = match self.supported_return(tree, activity) {
+            Some(h) => h.holds.len() == 1 && h.of(body).is_some(),
+            None => self
+                .activities
+                .everyone(activity)
+                .is_some_and(|m| m.len() == 1 && m[0].body == body),
+        };
+        let landing = self.carry_landings.get(&activity).map(|(k, _)| k);
+        let Some(carry) = self.carries.get(&activity).or(landing).filter(|_| last) else {
+            return false;
+        };
+        let mut plan = carry.planning_copy();
+        let was_lowering = carry.lowering();
+        let here = self.kept.get(&activity).and_then(|k| k.1);
+        if !was_lowering {
+            if !self.judges {
+                return false;
+            }
+            // Every place near has been judged and refused.
+            if self.no_ground.contains(&activity) {
+                return retiring.is_none();
+            }
+            // Straight down where nobody refused it, else the places beside are still being judged.
+            let straight = !self.landing_refused(activity)
+                && Fixed::of(tree, carry.ground).is_ok_and(|f| carry.release_borne(&f, here))
+                && self
+                    .release_onto(c, tree, carry, here.map(|h| h.0), now)
+                    .is_empty();
+            let ground = plan.ground;
+            if !straight {
+                self.bring_down(activity);
+                return true;
+            }
+            match plan.release(tree, now, ground, here, "souls:partner-left") {
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => return false,
+            }
+        }
+        let stays = retiring.is_none();
+        let owed = match self.retirement_rest(c, tree, &mut plan, now, retiring, was_lowering) {
+            Ok(_) => false,
+            Err(NoRest::Unjudged) => true,
+            Err(NoRest::Nowhere) => stays,
+        };
+        if owed && !was_lowering {
+            self.bring_down(activity);
+        }
+        owed
+    }
+
+    /// Crew `activity`'s load is judged and brought down from the next tick on, as when a carrier has left the others
+    /// holding ([`Engine::gone_down`]); a walk it is on stops.
+    fn bring_down(&mut self, activity: Id) {
+        if self.kept.contains_key(&activity) {
+            return;
+        }
+        let why = "souls:partner-left";
+        self.kept.insert(activity, (why, None));
+        if self.led.contains_key(&activity) {
+            self.broke.insert(activity, why);
+        }
+    }
+
+    /// #9493: whether the Soul of `body` waits to leave the world until the load it holds alone is down
+    /// ([`Engine::landing_owed`]), at most [`LEAVE_OWED_MOST`] from when it was first asked.
+    pub fn retire_owed(
+        &mut self,
+        live: &replica::apply::Replica,
+        bodies: &crate::bodies::Bodies,
+        unmapped: u64,
+        body: Id,
+        now: Micros,
+    ) -> bool {
+        let (carries, landings) = (&self.carries, &self.carry_landings);
+        self.owed_since
+            .retain(|(a, _), _| carries.contains_key(a) || landings.contains_key(a));
+        let c = &bodies.runner.controller;
+        self.activities.ids().into_iter().any(|activity| {
+            let retiring = Some(Retirement {
+                body,
+                live,
+                bodies,
+                unmapped,
+            });
+            if !self.landing_owed(c, live.tree(), activity, body, retiring, now) {
+                return false;
+            }
+            let since = *self.owed_since.entry((activity, body)).or_insert(now);
+            now - since < LEAVE_OWED_MOST
+        })
     }
 
     /// A final retirement can succeed without fulfilling the explicit
@@ -601,7 +752,7 @@ mod tests {
         );
         assert!(
             e.retirement_rest(c, live.tree(), &mut carry, 6_050_000, None, true)
-                .is_none()
+                .is_err_and(|r| r == NoRest::Unjudged)
         );
         assert_eq!(
             e.retirement_checks(live.tree(), c, &carry, leaving()),
@@ -609,7 +760,7 @@ mod tests {
         );
         assert!(
             e.retirement_rest(c, live.tree(), &mut carry, 6_050_000, leaving(), true)
-                .is_none()
+                .is_err_and(|r| r == NoRest::Unjudged)
         );
 
         let mut judged = crate::buildsafe::judged(
