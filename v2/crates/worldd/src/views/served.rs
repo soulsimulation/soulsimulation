@@ -8,6 +8,8 @@
 //! - gateway → world: `{1: n, 2: request, 3: [audience id, ...]}` subscribes under the gateway's number `n`, as one
 //!   who is in those audiences (the gateway resolves them for the socket's grant); a request is
 //!   [`Request::from_value`]'s form. `{1: n}` alone ends it. A subscribe under a number in use replaces it.
+//!   With `4: world second` it is sent again what was addressed to it from then on (`Hub::again`, #9515): the gateway
+//!   asks so for an away Soul's kept inbox after a gap, and never passes on a client's own.
 //! - world → gateway: `{1: n, 2: item}`, one of R4's items as its bytes, or `{1: n, 3: name}` when the request is
 //!   refused (`subscribe-unread`, `budget-below-minimum`, `no-scope`).
 //!
@@ -19,12 +21,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use replica::effects::{Part, Refusal, read_id};
 use replica::encode::{Name, Value, decode, encode};
 use replica::ids::Id;
 
+use super::placed::PlacesAt;
 use super::subscription::{Hub, Request};
 
 type R<T> = Result<T, Refusal>;
@@ -33,12 +37,14 @@ type R<T> = Result<T, Refusal>;
 const FRAME_MOST: usize = 64 * 1024;
 
 enum Cmd {
-    Record(Vec<u8>),
+    Record(Vec<u8>, Option<Arc<PlacesAt>>),
     Subscribe {
         conn: u64,
         n: u64,
         request: Value,
         audiences: Value,
+        /// The world second from which it is sent again what was addressed to it (#9515).
+        since: Option<i64>,
         out: Sender<Vec<u8>>,
     },
     End {
@@ -60,7 +66,13 @@ pub struct Feed {
 impl Feed {
     /// One tick's record (a T6 part), once it is on the disk. Never waits.
     pub fn record(&self, bytes: Vec<u8>) {
-        let _ = self.tx.send(Cmd::Record(bytes));
+        self.record_with(bytes, None);
+    }
+
+    /// One tick's record, with where the places bodies are held in are when it measures from them (#9150,
+    /// [`super::placed`]). Never waits.
+    pub fn record_with(&self, bytes: Vec<u8>, placed: Option<Arc<PlacesAt>>) {
+        let _ = self.tx.send(Cmd::Record(bytes, placed));
     }
 }
 
@@ -99,7 +111,10 @@ fn run(mut hub: Hub, rx: &Receiver<Cmd>) {
     let mut subs: BTreeMap<(u64, u64), Held> = BTreeMap::new();
     while let Ok(cmd) = rx.recv() {
         match cmd {
-            Cmd::Record(bytes) => {
+            Cmd::Record(bytes, placed) => {
+                if let Some(at) = placed {
+                    hub.placed(at);
+                }
                 let read = Part::read(&bytes).and_then(|p| hub.tick(&p));
                 if let Err(e) = read {
                     eprintln!("worldd: view tier: a record was not read: {e}");
@@ -121,6 +136,7 @@ fn run(mut hub: Hub, rx: &Receiver<Cmd>) {
                 n,
                 request,
                 audiences: a,
+                since,
                 out,
             } => {
                 if let Some((i, _)) = subs.remove(&(conn, n)) {
@@ -129,6 +145,11 @@ fn run(mut hub: Hub, rx: &Receiver<Cmd>) {
                 let made = Request::from_value(&request)
                     .and_then(|r| Ok((r, audiences(&a)?)))
                     .and_then(|(r, a)| hub.subscribe_as(r, a));
+                if let (Ok(i), Some(since)) = (&made, since)
+                    && let Err(e) = hub.again(*i, since)
+                {
+                    eprintln!("worldd: view tier: nothing was sent again: {e}");
+                }
                 match made {
                     Ok(i) => {
                         let sent = hub.drain(i).into_iter().all(|o| {
@@ -224,6 +245,10 @@ pub fn serve(feed: &Feed, conn: u64, mut stream: UnixStream) {
                 n,
                 request,
                 audiences: m.remove(&3).unwrap_or(Value::Array(Vec::new())),
+                since: match m.remove(&4) {
+                    Some(Value::Uint(s)) => i64::try_from(s).ok(),
+                    _ => None,
+                },
                 out: out.clone(),
             },
             None => Cmd::End { conn, n },
@@ -248,7 +273,6 @@ mod tests {
     use replica::intents::{Intent, Target};
     use sim::log::Mem;
     use std::collections::BTreeMap;
-    use std::sync::Arc;
     use std::time::Duration;
 
     const LINEAGE: Scope = Scope([9; 16]);
@@ -275,6 +299,7 @@ mod tests {
                     .into(),
                 ),
                 audiences: Value::Array(Vec::new()),
+                since: None,
                 out,
             })
             .unwrap();

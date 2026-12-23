@@ -3,7 +3,7 @@
 //
 //   node tools/world-launcher/deploy/release-probe.mjs --origin https://soul.game \
 //        --pages /worlds/w/eden-2026/,/w/eden/ [--phone-pages /worlds/w/eden-2026/,/w/eden/] --out <dir> \
-//        [--cli <god dir>[,<god dir>…]] [--cli-every 1] [--arrive-every 6] [--after-s 60] [--expect-build we-<sha12>] [--max-min 20]
+//        [--cli <folder>[,<folder>…]] [--cli-every 1] [--arrive-every 6] [--after-s 60] [--expect-build we-<sha12>] [--max-min 20]
 //   … wait for <dir>/ready, release, then: touch <dir>/released → the probe watches --after-s more seconds (default 60),
 //   stops by itself and writes <dir>/report.json + a summary. (touch <dir>/stop or Ctrl-C aborts early: the bar then fails.)
 //
@@ -19,11 +19,13 @@
 // (Bad Gateway, Service Unavailable, a raw JSON error, …) and for "Reconnecting". Every --arrive-every seconds a fresh
 // visitor opens one of the pages in a new tab (round robin, both devices) and must get a 2xx/3xx page with no error
 // text within 10 s: a visitor arriving mid-release.
-// CLI loop (optional; a god folder per world, as `eden-god.mjs register` + `pair`/`mint` leave it): `place barrel
-// --free --name z1-<run>-<n>`, one call started per --cli-every seconds (default 1, under the edit rate limit). A call that fails is retried up to 3 times (as an agent would); a retry
-// that finds the name already taken counts as landed. At the end `export` lists the world: lost = a name the CLI said it
-// placed that is missing, duplicate = a name placed twice. Every placed barrel is then removed (`select --name z1-<run>-* --remove`, bulk) unless
-// --keep-edits. Unclean = a CLI failure whose output is not the CLI's own sentence (an HTML page, a stack trace).
+// Edits (optional; `--cli`: a creator's Souls folder per world, as tools/release/probe-creator.mjs leaves it): a barrel
+// named z1-<run>-<n> placed through the served client (`eden.mjs god place`), one call started per --cli-every seconds
+// (default 1). A call that fails is retried up to 3 times, as an agent would, the world read first. At the end the
+// client's export lists the world: lost = an edit answered as placed that is missing, duplicate = a name placed twice.
+// Every barrel is then removed unless --keep-edits. Unclean = a call that answered no line of JSON (a crash, an HTML page).
+// #9551: a folder that placed nothing, or nothing from the release on, is `editsNotMeasured`, named with its commonest
+// refusal, and fails the bar: "lost 0" of none is no result (probe-edits.mjs).
 //
 // A page the new engine runs (it has `window.__soulsV2`) opens no world socket (0.133): its build is the site's
 // (/__sim/healthz) at its mark and at the end, and its stream must advance from its mark to the end with no reader error,
@@ -38,7 +40,7 @@
 // fail the visitor bar (exit 1) and neither is a rollback (#1414). A watcher's error pages before it is watched (READY,
 // or its first load) are reported (errorPagesBeforeReady) and do not count against the release; arrivals always count.
 //
-// Bar (G9): errorPages 0, every arrival loaded (document 2xx/3xx within 30 s), lost 0, unclean 0, every reconnect <= 6500 ms
+// Bar (G9): errorPages 0, every arrival loaded (document 2xx/3xx within 30 s), edits measured, lost 0, unclean 0, every reconnect <= 6500 ms
 // (RECONNECT_BAR_MS), no page reloaded, watched >= --after-s after the release ended.
 // A reconnect is close -> first message on the next socket, in two parts (#1583): retryMs, the page's own wait before it
 // tries again (50-150 ms after a 1001 handover close), and heldMs, the launcher holding that upgrade until the new world
@@ -48,8 +50,8 @@
 import { createRequire } from 'node:module';
 import { recordWorldSockets } from './socket-observer.mjs';
 import { launchOptions } from './ship/browser.mjs';
-import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { editLoop, failureCodes, notMeasured } from './probe-edits.mjs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { cpus, loadavg } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -62,7 +64,6 @@ const pages = (flag('pages') ?? '').split(',').filter(Boolean);
 const phonePages = (flag('phone-pages') ?? flag('pages') ?? '').split(',').filter(Boolean);
 const out = flag('out');
 const cliDirs = (flag('cli') ?? '').split(',').filter(Boolean);
-const cliBin = resolve(flag('cli-bin', join(ROOT, 'tools/god-skill/eden-god.mjs')));
 const arriveEvery = Number(flag('arrive-every', 6)) * 1000;
 const maxMs = Number(flag('max-min', 20)) * 60_000;
 const settleMs = Number(flag('settle-s', 20)) * 1000;
@@ -192,58 +193,6 @@ async function arrive(ctx, device, path) {
   return a;
 }
 
-// ---------- CLI loop
-const run = (dir, args, timeout = 240_000) => new Promise((yes) => {
-  const s = Date.now();
-  // EDEN_GOD_TRACE: every HTTP request of the call on stderr (method, path, status, ms, retries), kept for slow calls
-  execFile(process.execPath, [cliBin, ...args], { cwd: dir, timeout, maxBuffer: 64 << 20, env: { ...process.env, EDEN_GOD_TRACE: '1' } }, (err, stdout, stderr) => yes({ code: err ? (err.code ?? 1) : 0, ms: Date.now() - s, out: `${stdout}${stderr}`.trim() }));
-});
-async function cliLoop(dir, runId, stopped) {
-  const c = { dir, calls: 0, placed: [], failures: [], retries: 0, slowestMs: 0, unclean: 0 };
-  let lastStart = 0;
-  for (let n = 1; !stopped(); n++) {
-    const name = `z1-${runId}-${n}`;
-    let landed = false;
-    for (let attempt = 0; attempt < 4 && !landed; attempt++) {
-      if (attempt) { c.retries++; await new Promise((r) => setTimeout(r, 1000)); }
-      const wait = lastStart + cliEvery - Date.now(); if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-      lastStart = Date.now();
-      const startAt = at(), r = await run(dir, ['place', 'barrel', '--free', '--name', name]); c.calls++;
-      c.slowestMs = Math.max(c.slowestMs, r.ms);
-      if (r.ms > 5000) (c.slow ??= []).push({ name, startAt, at: new Date(t0 + startAt).toISOString(), ms: r.ms, code: r.code, out: r.out.slice(-1500) });
-      if (r.code === 0 && /placed /.test(r.out)) { landed = true; c.placed.push({ name, at: at(), ms: r.ms, attempt }); break; }
-      if (attempt && /already|taken|exists|duplicate/i.test(r.out)) { landed = true; c.placed.push({ name, at: at(), ms: r.ms, attempt, byRetry: true }); break; }
-      const clean = !/<html|<!doctype|\n\s+at .*\(|Error: |TypeError/i.test(r.out.replace(/^\[trace\] .*$/gm, ''));
-      if (!clean) c.unclean++;
-      c.failures.push({ name, at: at(), ms: r.ms, code: r.code, clean, out: r.out.slice(-300) });
-    }
-    if (!landed) c.failures.push({ name, at: at(), gaveUp: true });
-  }
-  // what is in the world now
-  const file = join(out, `export-${slugOf(dir)}.json`);
-  const ex = await run(dir, ['export', file]);
-  let names = [];
-  try { names = (JSON.stringify(JSON.parse(readFileSync(file, 'utf8'))).match(new RegExp(`z1-${runId}-\\d+`, 'g')) ?? []); } catch (e) { c.exportError = `${ex.out.slice(-200)} ${e.message}`; }
-  const count = new Map(); for (const n of names) count.set(n, (count.get(n) ?? 0) + 1);
-  c.lost = c.placed.filter((p) => !count.has(p.name)).map((p) => p.name);
-  c.duplicates = [...count].filter(([, k]) => k > 1).map(([n]) => n);
-  c.inWorld = count.size;
-  // remove what this run placed (names z1-<run>-<n>, nothing else): one bulk batch per pass (`select --name --remove`,
-  // up to 256 things), until none is left; then export again and count what remains. (`clear` only reads, so before
-  // this the barrels stayed; a multi-name `remove` is one batch and is refused whole when any one name is missing.)
-  if (!keepEdits && (c.placed.length || c.inWorld)) {
-    c.cleanup = { passes: 0, out: [] };
-    for (let i = 0; i < 8; i++) {
-      const r = await run(dir, ['select', '--name', `z1-${runId}-*`, '--remove', '--note', `release probe ${runId} cleanup`]); c.cleanup.passes++;
-      c.cleanup.out.push(r.out.slice(-200));
-      if (r.code !== 0 || !/^removed /m.test(r.out) || !/first 256 only/.test(r.out)) break;
-    }
-    const after = await run(dir, ['export', file]);
-    try { c.cleanup.left = new Set(JSON.stringify(JSON.parse(readFileSync(file, 'utf8'))).match(new RegExp(`z1-${runId}-\\d+`, 'g')) ?? []).size; } catch (e) { c.cleanup.error = `${after.out.slice(-200)} ${e.message}`; }
-  }
-  return c;
-}
-
 // ---------- main
 let stopping = false;
 let releasedAt = null, stoppedAt = null, readyAt = null;
@@ -265,7 +214,7 @@ try {
   for (const w of report.watchers) if (okStatus(w.status)) await mark(w); else say(`${w.device} ${w.path}: answered ${w.status}; retrying every ${retryMs / 1000} s`);
   readyAt = at();
   const runId = Date.now().toString(36);
-  const clis = cliDirs.map((d) => cliLoop(resolve(d), runId, stopped));
+  const clis = cliDirs.map((d) => editLoop({ dir: resolve(d), runId, stopped, at, every: cliEvery, keep: keepEdits, file: resolve(out, `export-${slugOf(d)}.json`) }));
   writeFileSync(join(out, 'ready'), iso());
   say(`READY (${join(out, 'ready')}): release now; when it has ended: touch ${RELEASED}`);
   const targets = [...pages.map((p) => ['desktop', p]), ...(ctxs.phone ? phonePages.map((p) => ['phone', p]) : [])];
@@ -308,7 +257,7 @@ report.bar = {
   arrivals: report.arrivals.length, arrivalsSlowestGotoMs: Math.max(0, ...report.arrivals.map((a) => a.gotoMs ?? 0)),
   arrivalsBusy: report.arrivals.filter((a) => a.busy).length, arrivalsNotLoaded: report.arrivals.filter((a) => a.error).map((a) => `${a.device} ${a.path} +${(a.at / 1000).toFixed(1)}s: ${a.error}`),
   cliCalls: report.cli.reduce((n, c) => n + c.calls, 0), cliPlaced: report.cli.reduce((n, c) => n + c.placed.length, 0),
-  cliFailures: report.cli.reduce((n, c) => n + c.failures.length, 0), cliRetries: report.cli.reduce((n, c) => n + c.retries, 0),
+  cliFailures: report.cli.reduce((n, c) => n + c.failures.length, 0), cliFailureCodes: failureCodes(report.cli), cliRetries: report.cli.reduce((n, c) => n + c.retries, 0),
   lost: report.cli.reduce((n, c) => n + (c.lost?.length ?? 0), 0), duplicates: report.cli.reduce((n, c) => n + (c.duplicates?.length ?? 0), 0),
   unclean: report.cli.reduce((n, c) => n + c.unclean, 0), cliLeftAfterCleanup: report.cli.reduce((n, c) => n + (c.cleanup?.left ?? 0), 0), cliSlowestMs: Math.max(0, ...report.cli.map((c) => c.slowestMs)),
   pageStallMaxMs: Math.max(0, ...report.watchers.flatMap((w) => (w.stalls ?? []).map(([x, y]) => y - x))),
@@ -325,7 +274,9 @@ b.streamStuck = report.watchers.filter((w) => w.v2 && w.marked && (!(w.streamAtE
   .map((w) => `${w.device} ${w.path}: stream ${w.streamAtEnd?.error ? `failed (${String(w.streamAtEnd.error).slice(0, 80)})` : `did not advance (${w.streamAtMark?.to ?? null} -> ${w.streamAtEnd?.to ?? null})`}`);
 b.noBuild = report.watchers.filter((w) => w.marked && w.buildAtEnd == null).map((w) => `${w.device} ${w.path}: loaded${w.loadedAt > (readyAt ?? 0) ? ` late (+${(w.loadedAt / 1000).toFixed(1)}s)` : ''}, but no world socket welcome named a build`);
 b.rolledBack = report.watchers.filter((w) => w.buildAtEnd != null && !landed(w)).map((w) => `${w.device} ${w.path}: serves ${w.buildAtEnd}${expectBuild ? `, not ${expectBuild}` : ' (unchanged)'}`);
-b.pass = b.errorPages === 0 && b.notLoaded.length === 0 && b.noBuild.length === 0 && b.streamStuck.length === 0 && b.arrivalsNotLoaded.length === 0 && b.lost === 0 && b.unclean === 0 && b.notResumed === 0 && b.reconnectMaxMs <= RECONNECT_BAR_MS && b.reloaded.length === 0
+// #9551: a folder whose edits were not placed measured nothing: "lost 0" of none is never a pass
+b.editsNotMeasured = report.cli.map((c) => notMeasured(c, releasedAt)).filter(Boolean);
+b.pass = b.errorPages === 0 && b.notLoaded.length === 0 && b.noBuild.length === 0 && b.streamStuck.length === 0 && b.arrivalsNotLoaded.length === 0 && b.editsNotMeasured.length === 0 && b.lost === 0 && b.unclean === 0 && b.notResumed === 0 && b.reconnectMaxMs <= RECONNECT_BAR_MS && b.reloaded.length === 0
   && b.watchedAfterReleaseMs !== null && b.watchedAfterReleaseMs >= afterMs;
 report.endedAt = iso(); report.host.end = hostLoad(); b.hostLoad = [report.host.start.load1, report.host.end.load1];
 writeFileSync(join(out, 'report.json'), JSON.stringify(report, null, 2) + '\n');
@@ -337,6 +288,7 @@ if (b.watchedAfterReleaseMs === null) console.log(`  never told the release ende
 else if (b.watchedAfterReleaseMs < afterMs) console.log(`  watched only ${b.watchedAfterReleaseMs} ms after the release (need ${afterMs})`);
 for (const r of [...b.notLoaded, ...b.noBuild]) console.log(`  UNKNOWN BUILD: ${r}`);
 for (const r of b.streamStuck) console.log(`  STREAM STUCK: ${r}`);
+for (const r of b.editsNotMeasured) console.log(`  EDITS NOT MEASURED: ${r}`);
 if (b.rolledBack.length) { console.log('  ROLLED BACK: the release did not land on every page'); for (const r of b.rolledBack) console.log(`    ${r}`); }
 say(`${b.pass ? 'PASS' : 'FAIL'}${b.rolledBack.length ? ' (visitors), but the release ROLLED BACK' : ''}`);
 // a rollback wins over any visitor failure: ship.sh stops on 3, and records 1 as "the release is live"

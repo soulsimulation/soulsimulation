@@ -105,6 +105,35 @@ node tools/client-eval/every-act.mjs run --dir .local/every-act/<fresh> --seats 
 node tools/client-eval/every-act.mjs table .local/every-act/eden.json --dir .local/every-act/<that run> --md .local/every-act/eden.md
 ```
 
+## What the world says against what happens (#8122)
+
+`legible.mjs` runs the same sweep and adds three readings to each act's first try: whether an act the world refused was
+one the client's own check found nothing against; what following the refusal's own next step comes to (`cured` in so
+many commands, `not-cured`, `step-refused`, `loop`, `found-none`, or no step a command takes: `words`, `wait`, `other`,
+`none`); and whether a done act's effect, as its entry names it, shows in the Soul's reads. `--provoke` runs, in place of
+the sweep, nineteen refusals two Souls bring about on purpose (a taken seat, full hands, a thing in another's hand, a wrong
+word, a thing that is not there). Nightly-sized: about forty minutes for Eden with eight Souls, six for `--provoke`.
+
+```sh
+node tools/client-eval/legible.mjs run --dir .local/legible/<fresh> --seats 8 --out .local/legible/eden.json --md .local/legible/eden.md
+node tools/client-eval/legible.mjs run --provoke --dir .local/legible/<fresh> --out .local/legible/provoked.json
+node tools/client-eval/legible.mjs table .local/legible/before.json .local/legible/after.json   # side by side
+```
+
+## The old acts after the library grows (#8645)
+
+`library-growth/addition.json` is eight kinds with words near old ones (a second bench, cup, lamp, radio, kettle, stool,
+bookcase, game table), for a test world only: `--add <that file>` on `every-act.mjs run`, `errands.mjs run --engine v2`
+or `search/run.mjs --world eden` has the world's creator define and place them before a Soul pairs. Run each with and
+without it, twice. `library-growth/requests.json` holds requests in an owner's words, the same in both arms; one
+scripted Soul asks `find` and tries the act wanted on each thing in the answer's order, so this measures what the world
+and the client offer and accept, not how a mind chooses.
+
+```sh
+node tools/client-eval/every-act.mjs run --requests tools/client-eval/library-growth/requests.json [--add tools/client-eval/library-growth/addition.json] --dir .local/<fresh> --out .local/<name>.json
+node tools/client-eval/library-growth/requests.mjs compare --before .local/a.json,.local/b.json --after .local/c.json,.local/d.json
+```
+
 ## Two routes, one fact (#8125, S8)
 
 `routes.mjs` checks that what a Soul reads about another Soul agrees across the routes that say it. On a local world

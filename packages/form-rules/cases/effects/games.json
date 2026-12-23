@@ -247,7 +247,7 @@
     },
     {
       "name": "cards_sit_in_draw_play_lay_down_leave",
-      "about": "A Soul sits in at the card table, takes up a hand, draws two cards, plays one onto the table, lays the hand down and leaves.",
+      "about": "A Soul sits in at the card table, draws the table's hand, takes up a placed hand, draws two cards, plays one onto the table, lays the hand down and leaves.",
       "state": {
         "actor": "b1",
         "nodes": {
@@ -260,12 +260,27 @@
       "do": [
         {
           "act": {"this": "t1", "form": "sit_in", "args": {"seat": "south"}},
-          "receipt": "rc1",
+          "receipt": "rc0",
           "expect": {
             "verdict": "yes",
             "changes": [
               {"change": "link", "node": "t1", "link": "player", "n": 1, "end": "b1"},
-              {"change": "reparent", "node": "b1", "to": {"node": "t1", "slot": "south"}},
+              {"change": "reparent", "node": "b1", "to": {"node": "t1", "slot": "south"}}
+            ],
+            "events": [
+              {"event": "eden:joined_the_game", "node": "t1", "changes": [0]},
+              {"event": "eden:sat_down", "node": "t1", "changes": [1]}
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {"this": "t1", "form": "draw_a_hand"},
+          "receipt": "rc1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {"change": "set", "node": "t1", "field": "cards", "n": 28, "to": 47},
               {
                 "change": "create",
                 "node": "rc1.0",
@@ -275,10 +290,8 @@
               }
             ],
             "events": [
-              {"event": "eden:joined_the_game", "node": "t1", "changes": [0]},
-              {"event": "eden:sat_down", "node": "t1", "changes": [1]},
-              {"event": "eden:gave_the_hand_back", "node": "t1", "changes": []},
-              {"event": "eden:was_dealt_a_hand", "node": "t1", "changes": [2]}
+              {"event": "eden:drew_a_hand", "node": "t1", "changes": [0]},
+              {"event": "eden:drew_a_hand", "node": "t1", "changes": [1]}
             ],
             "timers": []
           }
@@ -299,7 +312,7 @@
           "expect": {
             "verdict": "yes",
             "changes": [
-              {"change": "set", "node": "t1", "field": "cards", "n": 28, "to": 51, "by": -1},
+              {"change": "set", "node": "t1", "field": "cards", "n": 28, "to": 46, "by": -1},
               {"change": "set", "node": "h1", "field": "cards", "n": 28, "to": 1, "by": 1}
             ],
             "events": [{"event": "eden:drew_a_card", "node": "h1", "changes": [0, 1]}],
@@ -312,7 +325,7 @@
           "expect": {
             "verdict": "yes",
             "changes": [
-              {"change": "set", "node": "t1", "field": "cards", "n": 28, "to": 50, "by": -1},
+              {"change": "set", "node": "t1", "field": "cards", "n": 28, "to": 45, "by": -1},
               {"change": "set", "node": "h1", "field": "cards", "n": 28, "to": 2, "by": 1}
             ],
             "events": [{"event": "eden:drew_a_card", "node": "h1", "changes": [0, 1]}],
@@ -326,7 +339,7 @@
             "verdict": "yes",
             "changes": [
               {"change": "set", "node": "h1", "field": "cards", "n": 28, "to": 1, "by": -1},
-              {"change": "set", "node": "t1", "field": "cards", "n": 28, "to": 51, "by": 1}
+              {"change": "set", "node": "t1", "field": "cards", "n": 28, "to": 46, "by": 1}
             ],
             "events": [{"event": "eden:played_a_card", "node": "h1", "changes": [0, 1]}],
             "timers": []
@@ -350,6 +363,8 @@
             "changes": [
               {"change": "unlink", "node": "t1", "link": "player", "n": 1, "end": "b1"},
               {"change": "reparent", "node": "b1", "to": {"node": "room"}},
+              {"change": "set", "node": "rc1.0", "field": "cards", "n": 28, "to": 0, "by": -5},
+              {"change": "set", "node": "t1", "field": "cards", "n": 28, "to": 51, "by": 5},
               {"change": "remove", "node": "rc1.0"}
             ],
             "events": [
@@ -357,7 +372,8 @@
               {"event": "eden:passed_the_pile", "node": "t1", "changes": []},
               {"event": "eden:left_the_game", "node": "t1", "changes": [0]},
               {"event": "eden:stood_up", "node": "t1", "changes": [1]},
-              {"event": "eden:gave_the_hand_back", "node": "t1", "changes": [2]}
+              {"event": "eden:put_the_cards_back", "node": "t1", "changes": [2, 3]},
+              {"event": "eden:gave_the_hand_back", "node": "t1", "changes": [4]}
             ],
             "timers": []
           }

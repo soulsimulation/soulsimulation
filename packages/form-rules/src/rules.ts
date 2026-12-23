@@ -24,6 +24,7 @@ export const REASONS = Object.freeze([
   'no_free_hand',
   'hand_not_empty',
   'not_holding_kind',
+  'holding_kind',
   'not_held',
   'in_hand',
   'not_linked',
@@ -71,6 +72,7 @@ export type Need = {
   /** A `hand` need: every hand holds nothing. */
   empty?: boolean;
   holds?: string;
+  holds_none?: string;
   /** The words of this need's refusal: a key of the entry's text table, returned on a `no` (SA-F6b). */
   says?: string;
   /** `held_by_actor` and `moves`: the thing argument the need is about (default, for held: this thing). */
@@ -372,11 +374,11 @@ export function decide(input: Input): Verdict {
   const noneSelected = 'none' in chosen ? chosen.none : null;
   const args = 'args' in chosen ? chosen.args : { ...(act.args ?? {}) };
   // A field or value argument is one of the form's own choices, so a form never writes a field it does not name; a
-  // slot argument that lists its choices (`of`: a role's own places, #7036) is one of them too.
+  // slot or part argument that lists its choices (`of`: a role's own places, #7036; a meal's bowls) is one of them too.
   const takes: Takes = form.takes && typeof form.takes === 'object' ? form.takes : {};
   for (const name of sorted(takes)) {
     const t = takes[name];
-    if (!t || !(t.type === 'field' || t.type === 'value' || (t.type === 'slot' && t.of !== undefined)) || !has(args, name)) continue;
+    if (!t || !(t.type === 'field' || t.type === 'value' || ((t.type === 'slot' || t.type === 'part') && t.of !== undefined)) || !has(args, name)) continue;
     if (!Array.isArray(t.of) || !t.of.includes(args[name] as string)) return bad(-1, 'not_a_choice', { arg: name, value: (args[name] ?? null) as unknown });
   }
   // The asker's `sees` lists the audiences it belongs to: `owner`, `creator`, and `linked:<link type>` for each link
@@ -420,6 +422,16 @@ export function decide(input: Input): Verdict {
     }
     return true;
   });
+  // #8880: whether the actor holds what form `f`'s `hand` needs of a kind (`holds` by the name as written, `holds_none`
+  // without the revision). A form that joins only one who holds a thing is no way in for one who holds none.
+  const handsReady = (f: Form): boolean => (f.needs ?? []).every((m) => {
+    if (m.need !== 'hand' || (typeof m.holds !== 'string' && typeof m.holds_none !== 'string')) return true;
+    const h = actor?.hands && typeof actor.hands === 'object' ? actor.hands : {};
+    const held = Object.values(h).filter((id): id is string => typeof id === 'string').map((id) => (has(nodes, id) ? nodes[id]?.kind : undefined));
+    if (typeof m.holds === 'string') return held.includes(m.holds);
+    const plain = (k: unknown) => (typeof k === 'string' ? k.split('@')[0] : null);
+    return !held.some((k) => plain(k) === plain(m.holds_none));
+  });
   // The form the actor starts to do form `name` (#8183): the form itself when anyone or its holder may start it, or the
   // actor is an end of the link its `who` names; when the actor is not, a form of this thing that anyone may start
   // and that makes the actor an end of that link (join a side, then score), while the link has room. `null`: no way,
@@ -438,7 +450,7 @@ export function decide(input: Input): Verdict {
     if (!def || !whole(def.most) || (Array.isArray(list) ? list.length : 0) >= def.most) return null;
     return sorted(entry.forms).find((g) => {
       const j = entry.forms![g];
-      return g !== act.form && j.who === 'anyone' && j.starts === 'act' && fixReady(j) &&
+      return g !== act.form && j.who === 'anyone' && j.starts === 'act' && fixReady(j) && handsReady(j) &&
         (j.effects ?? []).some((e) => e.change === 'link' && e.link === type && e.from === 'actor');
     }) ?? null;
   };
@@ -549,12 +561,21 @@ export function decide(input: Input): Verdict {
   // form that undoes another need of this act comes after every other fix, or is none (`standing`). A form that needs no argument
   // (one the world does not choose by a `select`) comes first, then name order; a fix that needs arguments names them in
   // `takes` (#5980: switch_off, not show, which needs words).
+  // #8934: a form that needs held a kind this act needs held by nobody is no fix to one who holds none, when no thing of
+  // that kind lies loose anywhere in the state: there is none to pick up and start it with (a card table's give_back,
+  // to one who holds no table hand, with none lying about). With one loose, take it, then the form is the way (d4); to
+  // one who holds it (this act refused `holding_kind`), it is too. The loose lists are scanned for the fix only, not
+  // the verdict, so they are not added to what was read.
+  const plainKind = (k: unknown) => (typeof k === 'string' ? k.split('@')[0] : null);
+  const looseKinds = new Set(Object.values(nodes).flatMap((n) => (Array.isArray(n?.loose) ? n.loose : [])).map((id) => plainKind(has(nodes, id) ? nodes[id]?.kind : undefined)));
+  const heldByNone = (form?.needs ?? []).filter((m) => m.need === 'hand' && typeof m.holds_none === 'string').map((m) => plainKind(m.holds_none)).filter((k) => !looseKinds.has(k));
+  const holdsBarred = (f: Form): boolean => (f.needs ?? []).some((m) => m.need === 'hand' && typeof m.holds === 'string' && heldByNone.includes(plainKind(m.holds)));
   const formFix = (meets: (e: Effect, f: Form, k: number) => boolean, anyone = false): Fix | null => {
     let first: Fix | null = null;
     let instead: Fix | null = null;
     for (const name of sorted(entry.forms)) {
       const f = entry.forms![name];
-      if (name === act.form || f.starts !== 'act' || !fixReady(f) || !(f.effects ?? []).some((e, k) => meets(e, f, k))) continue;
+      if (name === act.form || f.starts !== 'act' || !fixReady(f) || (holdsBarred(f) && !handsReady(f)) || !(f.effects ?? []).some((e, k) => meets(e, f, k))) continue;
       if ((losesRole(f) && !losesRole(form)) || takesFromOthers(f)) continue;
       const stands = standing(f, anyone);
       if (stands === 'never') continue;
@@ -776,6 +797,41 @@ export function decide(input: Input): Verdict {
       const h = hands();
       if (typeof h === 'string') return { ok: false, no: bad(i, h) };
       const names = sorted(h);
+      // #8880: no hand holds a thing of the kind, compared by the kind's name without its revision (as the effects
+      // that take a held thing compare). A held thing whose kind is not known is refused, never passed.
+      if (has(n, 'holds_none')) {
+        const kind = n.holds_none;
+        if (typeof kind !== 'string' || has(n, 'free') || has(n, 'empty') || has(n, 'holds')) return { ok: false, no: bad(i, 'malformed_need') };
+        const plain = (k: string) => k.split('@')[0];
+        for (const k of names) {
+          const id = h[k];
+          if (typeof id !== 'string') continue;
+          const held = has(nodes, id) ? nodes[id]?.kind : undefined;
+          if (typeof held !== 'string') return { ok: false, no: bad(i, 'no_such_kind', { node: id }) };
+          if (plain(held) !== plain(kind)) continue;
+          // The fix, in order: a form ready now that needs this kind held and makes every link and change of place this
+          // act makes (it does the act with the thing held); then one that removes what is held of the kind; then put.
+          const holdsIt = (f: Form) => (f.needs ?? []).some((m) => m && m.need === 'hand' && typeof m.holds === 'string' && plain(m.holds) === plain(kind));
+          const moves = (form.effects ?? []).filter((a) => a && ['link', 'unlink', 'reparent'].includes(a.change as string));
+          const same = (a: Effect, b: Effect) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every((x) => x === 'event' || JSON.stringify((a as Record<string, unknown>)[x]) === JSON.stringify((b as Record<string, unknown>)[x]));
+          // It stands in for this act, so it is not judged by what it undoes of this act's needs (it joins as this would).
+          let instead: Fix | null = null;
+          for (const name of moves.length ? sorted(entry.forms) : []) {
+            const f = entry.forms![name];
+            if (name === act.form || f.starts !== 'act' || !fixReady(f) || !handsReady(f) || !holdsIt(f) || !moves.every((a) => (f.effects ?? []).some((b) => b && same(a, b)))) continue;
+            const via = startBy(name, f);
+            if (via !== name) continue;
+            const takes = f.takes && typeof f.takes === 'object' && !Array.isArray(f.takes) ? f.takes : {};
+            const needed = sorted(takes).filter((x) => !has(takes[x], 'select'));
+            const fix: Fix = needed.length ? { form: name, takes: needed } : { form: name };
+            if (!needed.length) { instead = fix; break; }
+            instead ??= fix;
+          }
+          const removes = formFix((e, f) => handsReady(f) && e.change === 'remove' && typeof (e.what as { held?: unknown } | undefined)?.held === 'string' && plain((e.what as { held: string }).held) === plain(kind));
+          return { ok: false, no: { verdict: 'no', reason: 'holding_kind', need: i, detail: { kind }, fix: instead ?? removes ?? { step: 'put' }, read } };
+        }
+        return { ok: true };
+      }
       if (n.free === true) {
         if (names.some((k) => h[k] === null || h[k] === undefined)) return { ok: true };
         return { ok: false, no: { verdict: 'no', reason: 'no_free_hand', need: i, detail: {}, fix: names.length ? { step: 'put' } : null, read } };
@@ -981,6 +1037,11 @@ export function decide(input: Input): Verdict {
     const transfers = (form!.effects ?? []).filter((e) => e && e.change === 'transfer');
     if (!transfers.length) return { ok: false, no: bad(i, 'no_transfer') };
     for (const e of transfers) {
+      if (e.from && typeof e.from === 'object' && has(e.from, 'held')) {
+        const out = heldMoves(i, which, e);
+        if (out) return out;
+        continue;
+      }
       const m = measure(kinds, nodes, act.this, args, e, state.now_us);
       if ('bad' in m) return { ok: false, no: bad(i, m.bad, m.detail) };
       for (const [node, def] of [[m.from, m.fromDef], [m.into, m.intoDef]] as const) {
@@ -998,6 +1059,48 @@ export function decide(input: Input): Verdict {
       }
     }
     return { ok: true };
+  }
+
+  // #8880: a transfer out of what the actor holds of a kind into this thing (`"from": {"held": <kind>}`), measured as
+  // the effect moves it: every thing of that kind in its hands with the field, in the target's unit, counts as one
+  // amount above its least. `room` refuses a move that would not fit whole, so nothing is moved in part.
+  function heldMoves(i: number, which: 'room' | 'enough', e: Effect): Outcome | null {
+    const kind = (e.from as { held?: unknown }).held, field = typeof e.field === 'string' ? e.field : '';
+    if (typeof kind !== 'string' || e.into !== 'this' || has(e, 'into_field')) return { ok: false, no: bad(i, 'malformed_transfer', {}) };
+    const intoDef = has(entry!.state, field) ? entry!.state![field] : undefined;
+    if (!intoDef || intoDef.type !== 'int') return { ok: false, no: bad(i, 'no_such_field', { node: act.this, field }) };
+    if (!sees(audienceOf(entry!, field, intoDef))) return { ok: 'unknown', unknown: { verdict: 'unknown', need: i, node: act.this, field, read } };
+    const there = has(self!.fields, field) ? self!.fields![field] : intoDef.default;
+    if (!whole(there) || there < 0) return { ok: false, no: bad(i, 'not_whole_number', { node: act.this, field }) };
+    let room: number | null = null;
+    if (has(intoDef, 'max')) {
+      if (!whole(intoDef.max) || intoDef.max < there) return { ok: false, no: bad(i, 'over_capacity', { node: act.this, field }) };
+      room = intoDef.max - there;
+    }
+    const plain = (k: unknown) => (typeof k === 'string' ? k.split('@')[0] : null);
+    const h = actor?.hands && typeof actor.hands === 'object' ? actor.hands : {};
+    const ids = [...new Set(Object.values(h).filter((id): id is string => typeof id === 'string' && has(nodes, id) && plain(nodes[id].kind) === plain(kind)))].sort();
+    let total = 0;
+    for (const id of ids) {
+      const k = nodes[id].kind, def = k && has(kinds, k) && has(kinds[k].state, field) ? kinds[k].state![field] : undefined;
+      if (!def || def.type !== 'int' || def.unit !== intoDef.unit) continue;
+      const v = has(nodes[id].fields, field) ? nodes[id].fields![field] : def.default;
+      if (!whole(v)) continue;
+      if (!sees(audienceOf(kinds[k!], field, def))) return { ok: 'unknown', unknown: { verdict: 'unknown', need: i, node: id, field, read } };
+      read.push([`${id}/field/${def.n}`, v]);
+      total += Math.max(0, v - (whole(def.min) ? def.min : 0));
+    }
+    read.push([`${act.this}/field/${intoDef.n}`, there]);
+    let asked: unknown = e.amount;
+    if (e.amount === 'room') {
+      if (room === null) return { ok: false, no: bad(i, 'no_capacity', { node: act.this, field }) };
+      asked = room;
+    } else if (e.amount && typeof e.amount === 'object' && has(e.amount, 'arg')) asked = args[(e.amount as { arg: string }).arg];
+    if (!whole(asked) || asked < 0) return { ok: false, no: bad(i, 'not_whole_number', { amount: e.amount ?? null }) };
+    const moved = Math.min(asked, total);
+    if (which === 'room' && room !== null && moved > room) return { ok: false, no: { verdict: 'no', reason: 'no_room', need: i, detail: { node: act.this, field, room, amount: moved }, fix: null, read } };
+    if (which === 'enough' && moved < asked) return { ok: false, no: { verdict: 'no', reason: 'not_enough', need: i, detail: { node: state.actor, field, has: moved, amount: asked }, fix: null, read } };
+    return null;
   }
 
   function link(n: Need, i: number, wantLinked: boolean): Outcome {

@@ -36,10 +36,10 @@
 //!   `support.none` (the part, and what it would hang by), each part named by its kind's name and id, each brace by its
 //!   entry's name. The verdict is computed each time, never stored.
 //! - **Nothing leaves with someone on it** (racks T6, T9): a part taken out of its assembly, or removed from it, while
-//!   anything is on it is refused `part.stood-on`, naming what is on it and the part. On it: a child of the part that
-//!   is not a crew holding it (a body in a standing place the part gives, a thing in its slot), and whoever or
-//!   whatever is on a floor the part holds (a body standing on a seated sheet; a floor's rooms, windows and places
-//!   are the floor's own). What leaves in the same change does not count. With `support.none` under it, nobody is
+//!   anything is on it is refused `part.stood-on`, naming the part and what is on it (by [`named`]; "something" for what a
+//!   closed part holds), with the next step. On it: a child of the part that is not a crew holding it (a body in a
+//!   standing place the part gives, a thing in its slot), and whoever or whatever is on a floor the part holds (a body
+//!   standing on a seated sheet; a floor's rooms, windows and places are the floor's own). What leaves in the same change does not count. With `support.none` under it, nobody is
 //!   left standing on nothing: the part under a body's feet stays, and so does every part that one rests on.
 //!
 //! - **A part moved by a transfer** (B19, `crate::activity::seating`): a leave and arrive inside the zone is read as
@@ -59,6 +59,7 @@ mod shade_tests;
 #[cfg(test)]
 mod tests;
 
+use crate::activity::carry::grips::{F_GRIPS, Holds};
 use replica::activity::{F_STATE, MEMBER};
 use replica::effects::{Actor, Body, Change, Effect, Refusal, TransferRec};
 use replica::encode::Value;
@@ -66,7 +67,7 @@ use replica::ids::Id;
 use replica::kinds::Kinds;
 use replica::pose::Frame;
 use replica::tree::Tree;
-use replica::world_model::{plain, show};
+use replica::world_model::{Audience, named, plain, show};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
@@ -225,7 +226,14 @@ pub struct Structure {
     connectors: BTreeMap<String, BTreeSet<(String, String)>>,
     /// The kinds a standing part admits among its children, by plain name: its crews (B19's holders, 0.135 A2).
     crews: BTreeSet<String>,
+    /// The closed kinds, by plain name (an entry's `closed` section, but one everyone sees into): what is in one is
+    /// never named (#8774).
+    closed: BTreeSet<String>,
     checks: std::sync::Arc<AtomicU64>,
+    /// #8809: every kind the rule read and what each takes, as a commit's rules hold them (none for the default): the
+    /// write's last check that a thing put into a slot is taken there ([`Structure::admits`]). Held once, as the clock
+    /// holds this rule, so a world with no bodies asks too.
+    takes: std::sync::Arc<replica::tree::Rules>,
 }
 
 /// One assembly as the rule sees it: its parts and their places, the joints between them, and the activities on its
@@ -236,8 +244,11 @@ struct Assembly {
     parts: BTreeMap<Id, (Role, Option<u64>)>,
     /// link → (a part, the part it is joined down to): a beam and a frame, a cloth and a rail, a sheet and a joist
     joints: BTreeMap<Id, (Id, Id)>,
-    /// activity → (the part it holds, started, membership links)
-    acts: BTreeMap<Id, (Id, bool, BTreeSet<Id>)>,
+    /// activity → (the part it holds, started, membership link → its member's body)
+    acts: BTreeMap<Id, (Id, bool, BTreeMap<Id, Id>)>,
+    /// activity → the bodies its holds name on the part it holds ([`F_GRIPS`], not released; #9084): only those of its
+    /// members hold the part; released or on another load, none (#9096); none said, none (#9110).
+    hands: BTreeMap<Id, BTreeSet<Id>>,
     /// activity → the holders its kept hold stands for ([`F_KEPT`]).
     kept: BTreeMap<Id, u64>,
 }
@@ -246,6 +257,31 @@ fn uint(v: Option<&Value>) -> Option<u64> {
     match v {
         Some(Value::Uint(n)) => Some(*n),
         _ => None,
+    }
+}
+
+/// The refusal of a take of `part` while `on` is on it (#8774), with the next step of whoever asked for it.
+pub fn part_stood_on(tree: &Tree, part: Id, on: Id, closed: bool) -> Refusal {
+    let mut r = on_part(tree, part, on, closed);
+    r.detail.push_str("; next: ask again once nothing is on it");
+    r
+}
+
+/// What is on `part`, by [`named`], with no next step: a build says it to members who ask for nothing. A thing not
+/// everyone may see is "something", as is all a closed part holds (`closed`).
+pub fn on_part(tree: &Tree, part: Id, on: Id, closed: bool) -> Refusal {
+    let node = tree.handle(on).and_then(|h| tree.node(h));
+    let hidden_thing = node.is_some_and(|n| {
+        n.audience() != Audience::Everyone && plain(n.kind().as_str()) != "souls:body"
+    });
+    let on = if closed || hidden_thing {
+        "something".to_owned()
+    } else {
+        named(tree, &BTreeSet::from([on]))
+    };
+    Refusal {
+        name: "part.stood-on",
+        detail: format!("{on} is on {}", show(part)),
     }
 }
 
@@ -327,7 +363,10 @@ impl Structure {
                     .and_then(|f| uint(Some(&f.default)))
             })
         };
-        let mut s = Structure::default();
+        let mut s = Structure {
+            takes: std::sync::Arc::new(replica::tree::Rules::of_kinds(kinds.admits())),
+            ..Structure::default()
+        };
         for k in defs.iter().filter(|k| k.joins()) {
             let set = k
                 .points
@@ -440,6 +479,15 @@ impl Structure {
                 },
             );
         }
+        s.closed = entry
+            .iter()
+            .filter(|(_, e)| {
+                e.get("closed")
+                    .and_then(|c| c.get("audience")?.get("rule")?.str())
+                    .is_some_and(|rule| rule != "everyone")
+            })
+            .map(|(k, _)| plain(k).to_owned())
+            .collect();
         // A standing part's crew: a kind its entry names among its children (a frame admits the crew that holds it).
         for k in &defs {
             if s.stands(k.name.as_str()) {
@@ -594,6 +642,21 @@ impl Structure {
 
     /// Checks the changes of `effects`, as if applied to `tree`, against the rule: the first part of a touched
     /// assembly left unsupported is refused (see the module's notes). A part touching no assembly is not checked.
+    /// #8809: the write's last check, by kind alone ([`replica::tree::Rules::admits_written`]): each thing a part puts
+    /// into a slot is one that slot takes, else the part is refused `child-not-admitted`. A put is judged before this,
+    /// where it is refused alone; this catches a writer that does not. Never asked with the default rule.
+    pub fn admits(&self, tree: &Tree, effects: &[Effect]) -> R<()> {
+        if self.takes.kinds.is_empty() {
+            return Ok(());
+        }
+        self.takes.admits_written(tree, effects)
+    }
+
+    /// The kinds rules the rule read ([`Structure::admits`]): what a put asks before it is written.
+    pub fn takes(&self) -> &replica::tree::Rules {
+        &self.takes
+    }
+
     pub fn check(&self, tree: &Tree, effects: &[Effect]) -> R<()> {
         if self.plans.is_empty() {
             return Ok(());
@@ -737,14 +800,10 @@ impl Structure {
                 continue;
             }
             if let Some(on) = Self::on_it(tree, part, &leaving) {
-                return Err(Refusal {
-                    name: "part.stood-on",
-                    detail: format!(
-                        "{} is on {}; it stays where it is until nothing is on it",
-                        show(on),
-                        show(part)
-                    ),
-                });
+                // Who takes the part sees the part, and so what is on it, but not what a closed part holds.
+                let closed =
+                    node(part).is_some_and(|n| self.closed.contains(plain(n.kind().as_str())));
+                return Err(part_stood_on(tree, part, on, closed));
             }
         }
         Ok(())
@@ -800,6 +859,7 @@ impl Structure {
                 let Some(n) = tree.node(a) else { continue };
                 if let Some((started, members)) = Self::act(tree, n.id()) {
                     b.acts.insert(n.id(), (p, started, members));
+                    b.hands_of(n.id(), n.fields().get(&F_GRIPS));
                     b.kept
                         .insert(n.id(), uint(n.fields().get(&F_KEPT)).unwrap_or(0));
                 }
@@ -809,7 +869,7 @@ impl Structure {
     }
 
     /// Whether `node` is an activity as the tree holds it: started, and its membership links.
-    fn act(tree: &Tree, node: Id) -> Option<(bool, BTreeSet<Id>)> {
+    fn act(tree: &Tree, node: Id) -> Option<(bool, BTreeMap<Id, Id>)> {
         let n = tree.handle(node).and_then(|h| tree.node(h))?;
         let state = uint(n.fields().get(&F_STATE))?;
         let members = tree
@@ -817,7 +877,7 @@ impl Structure {
             .unwrap_or(&[])
             .iter()
             .filter(|e| tree.ty(e).as_str() == MEMBER)
-            .map(|e| e.link)
+            .map(|e| (e.link, e.other))
             .collect();
         Some((state == STARTED, members))
     }
@@ -1110,7 +1170,8 @@ impl Structure {
                     && let Some(state) = uint(fields.get(&F_STATE))
                 {
                     b.acts
-                        .insert(*node, (pose.frame.node, state == STARTED, BTreeSet::new()));
+                        .insert(*node, (pose.frame.node, state == STARTED, BTreeMap::new()));
+                    b.hands_of(*node, fields.get(&F_GRIPS));
                 }
             }
             Change::Remove { node } => {
@@ -1119,6 +1180,7 @@ impl Structure {
                 }
                 b.drop_part(*node);
                 b.acts.remove(node);
+                b.hands.remove(node);
             }
             Change::Reparent { node, from, pose } => {
                 if from.node == at && pose.frame.node != at {
@@ -1138,15 +1200,15 @@ impl Structure {
                 } else if b.acts.get(node).is_some_and(|a| a.0 == from.node) {
                     // An activity that held a part leaves it (B19: a hold becomes a carry again).
                     b.acts.remove(node);
+                    b.hands.remove(node);
                 } else if b.parts.contains_key(&pose.frame.node)
                     && let Some(a) = Self::act(tree, *node)
                 {
                     // An activity comes to a part (B19: a carry becomes a hold), with its members.
                     b.acts.insert(*node, (pose.frame.node, a.0, a.1));
-                    let kept = tree
-                        .handle(*node)
-                        .and_then(|h| tree.node(h))
-                        .and_then(|n| uint(n.fields().get(&F_KEPT)));
+                    let n = tree.handle(*node).and_then(|h| tree.node(h));
+                    b.hands_of(*node, n.as_ref().and_then(|n| n.fields().get(&F_GRIPS)));
+                    let kept = n.as_ref().and_then(|n| uint(n.fields().get(&F_KEPT)));
                     b.kept.insert(*node, kept.unwrap_or(0));
                 }
             }
@@ -1155,6 +1217,13 @@ impl Structure {
             } if *field == F_KEPT => {
                 if b.acts.contains_key(node) {
                     b.kept.insert(*node, uint(Some(to)).unwrap_or(0));
+                }
+            }
+            Change::Set {
+                node, field, to, ..
+            } if *field == F_GRIPS => {
+                if b.acts.contains_key(node) {
+                    b.hands_of(*node, Some(to));
                 }
             }
             Change::Set {
@@ -1170,9 +1239,9 @@ impl Structure {
                         b.joints.insert(*link, j);
                     }
                 } else if ty.as_str() == MEMBER {
-                    for end in ends {
-                        if let Some(a) = b.acts.get_mut(end) {
-                            a.2.insert(*link);
+                    for (end, other) in [(ends[0], ends[1]), (ends[1], ends[0])] {
+                        if let Some(a) = b.acts.get_mut(&end) {
+                            a.2.insert(*link, other);
                         }
                     }
                 }
@@ -1214,12 +1283,31 @@ impl Assembly {
         }
     }
 
+    /// #9084: who holds `part`: each started activity on it counts its members whose hands are on it (its holds name
+    /// them; none while it says no holds, #9110), and the holders its kept hold stands for. A member whose hands are
+    /// elsewhere, a helper that joined holding a joist, holds nothing: no remaining holder is invented.
     fn holders(&self, part: Id) -> usize {
         self.acts
             .iter()
             .filter(|(_, a)| a.0 == part && a.1)
-            .map(|(id, a)| a.2.len() + self.kept.get(id).copied().unwrap_or(0) as usize)
+            .map(|(id, a)| {
+                let on = self.hands.get(id).map_or(0, |hands| {
+                    a.2.values().filter(|b| hands.contains(b)).count()
+                });
+                on + self.kept.get(id).copied().unwrap_or(0) as usize
+            })
             .sum()
+    }
+
+    /// #9084, #9096: activity `act`'s holds, its field [`F_GRIPS`] `grips`, read by
+    /// [`crate::activity::carry::grips::holders_of`]: the bodies they name while on the part it holds and not released;
+    /// released or on another load, nobody; none said, nobody (#9110).
+    fn hands_of(&mut self, act: Id, grips: Option<&Value>) {
+        let on = self.acts.get(&act).and_then(|a| {
+            crate::activity::carry::grips::holders_of(grips.and_then(Holds::read).as_ref(), a.0)
+        });
+        // #9110: none said, nobody.
+        self.hands.insert(act, on.unwrap_or_default());
     }
 
     /// The parts a part is joined down to: a bearing part's standing parts, a resting part's parts under it.

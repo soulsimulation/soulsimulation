@@ -132,11 +132,10 @@ fn lowest(entry: &json::Value, pose: (Vec3, Quat)) -> i64 {
 }
 
 /// Where `load` lies on the floor now: its last change of parent's pose, else where the facts placed it.
-fn lies(dir: &Path, facts: &str, load: Id) -> (Vec3, Quat) {
+fn lies(dir: &Path, im: &import_eden::Import, load: Id) -> (Vec3, Quat) {
     if let Some(p) = moves_of(dir, load).last() {
         return (p.position, p.orientation);
     }
-    let im = import_eden::load(facts).unwrap();
     let place = im
         .tree
         .node(im.tree.handle(load).unwrap())
@@ -474,7 +473,16 @@ async fn hoist_crews_of_two_four_and_six_lift_and_set_down_on_tracks() {
     let socket = d.join("s");
     let (dir, souls, served) = seed_and_serve(&d, &facts, (44, -18), &socket, 6);
     served.line("listening ", 180);
-    let im = import_eden::load(&facts).unwrap();
+    // Import as seed does. The tall frame's floors take node ids before the loose rail.
+    let entries: Vec<_> = std::fs::read_dir(d.join("entries"))
+        .unwrap()
+        .map(|file| {
+            let path = file.unwrap().path();
+            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            (name, std::fs::read_to_string(path).unwrap())
+        })
+        .collect();
+    let im = import_eden::load_with(&facts, &entries).unwrap();
     let (ground, beam, rail, tall) = (
         im.nodes["ground"],
         im.nodes["yard-beam-4"],
@@ -520,7 +528,7 @@ async fn hoist_crews_of_two_four_and_six_lift_and_set_down_on_tracks() {
             true => north_places(at, &l, n),
             false => crew_places(at, &l, n),
         };
-        let lay = lies(&dir, &facts, load);
+        let lay = lies(&dir, &im, load);
         let carry = crewed(&mut crew[..n], &dir, ground, &places).await;
         lift_and_set_down(&mut crew[..n], &dir, carry, load).await;
         let (t0, t1) = lifted(name, &dir, (carry, load), &entry, lay);
@@ -545,7 +553,7 @@ async fn hoist_crews_of_two_four_and_six_lift_and_set_down_on_tracks() {
 }
 
 /// `worldd serve` again on the world's folder `dir` (a restart), on `socket`.
-fn serve_again(dir: &Path, socket: &Path) -> Served {
+pub(super) fn serve_again(dir: &Path, socket: &Path) -> Served {
     let mut child = Command::new(env!("CARGO_BIN_EXE_worldd"))
         .args(["serve", "--dir"])
         .arg(dir)
@@ -594,7 +602,7 @@ async fn hoist_a_lift_let_go_mid_way_and_one_cut_off_by_a_restart_end_at_rest() 
     let entry = construction("rack_beam.json");
 
     // The back lets go as soon as the lift is answered, well inside its 0.6 s or more.
-    let lay = lies(&dir, &facts, beam);
+    let lay = lies(&dir, &im, beam);
     let carry = gather(&mut a, &mut b, &dir, ground, beam, &entry, beam_at(), true).await;
     a.act("carry:lift", carry, BTreeMap::from([(1, beam.to_value())]))
         .await
@@ -639,7 +647,7 @@ async fn hoist_a_lift_let_go_mid_way_and_one_cut_off_by_a_restart_end_at_rest() 
         .expect("the front leaves");
 
     // A restart mid-lift.
-    let lay = lies(&dir, &facts, beam);
+    let lay = lies(&dir, &im, beam);
     let carry = gather(&mut a, &mut b, &dir, ground, beam, &entry, beam_at(), true).await;
     a.act("carry:lift", carry, BTreeMap::from([(1, beam.to_value())]))
         .await
@@ -752,7 +760,7 @@ async fn check_grip_height(tag: &str, hover: [i64; 2], target: i64) {
     let ground = im.nodes["ground"];
     let beam = im.nodes["yard-beam-4"];
     let entry = construction("rack_beam.json");
-    let lay = lies(&dir, &facts, beam);
+    let lay = lies(&dir, &im, beam);
     assert_eq!(lowest(&entry, lay), 0);
     let lineage = im.nodes["world"].scope();
     let (url, tokens) = gateway(&socket, &ids).await;
@@ -896,7 +904,7 @@ async fn check_grip_height(tag: &str, hover: [i64; 2], target: i64) {
     let centre = |(position, orientation): (Vec3, Quat)| {
         position.plus(orientation.rotate(middle).unwrap()).unwrap()
     };
-    let position = lies(&dir, &facts, beam);
+    let position = lies(&dir, &im, beam);
     let (from, to) = (centre(lay), centre(position));
     let low = lowest(&entry, position);
     eprintln!("{tag} released centre {to:?}, underside {low} µm");

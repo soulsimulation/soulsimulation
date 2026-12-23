@@ -1,0 +1,292 @@
+// #9493: a load whose last carrier goes before the world knows where it may land still comes down.
+
+/// Waits until crew `crew`'s load is on its way down.
+fn going_down(c: &Case, crew: Id) {
+    let end = Instant::now() + Duration::from_secs(20);
+    let said = || {
+        let parts = logged(&c.w);
+        let events = parts.iter().flat_map(|p| &p.effects);
+        events.flat_map(|e| e.events.iter().flatten()).any(|v| {
+            v.name.as_str() == "souls:carry-track"
+                && v.fields.get(&1) == Some(&crew.to_value())
+                && matches!(v.fields.get(&3), Some(Value::Text(p)) if p.as_str() == "souls:set-down")
+        })
+    };
+    while !said() {
+        assert!(Instant::now() < end, "the load never started down");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The load lies on the ground at its foot, within `secs`.
+fn comes_down(c: &Case, load: &str, secs: u64) {
+    let end = Instant::now() + Duration::from_secs(secs);
+    loop {
+        let (parent, slot, at) = where_is(&c.w, c.nodes[load]);
+        if (parent, slot) == (Some(c.w.ground), None) && at.y < 100_000 {
+            return;
+        }
+        let place = (parent == Some(c.w.ground), slot, at);
+        assert!(Instant::now() < end, "the load stays up: {place:?}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Soul 2 is walking, so whatever was judged with it standing is out of date.
+fn passes_by(c: &mut Case) {
+    let at = c.at(2);
+    c.hands[2].walk_to(c.w.ground, Vec3::new(at.x, 0, at.z - 6 * M));
+    let end = Instant::now() + Duration::from_secs(5);
+    while c.at(2) == at {
+        assert!(Instant::now() < end, "Soul 2 never set off");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// While this file is there no landing's judgment comes back, and none at all while it holds a word.
+fn no_judgment(c: &Case) -> PathBuf {
+    c.socket.with_file_name("landing-held")
+}
+
+/// The judgments come back again.
+fn judged_again(c: &Case) {
+    std::fs::remove_file(no_judgment(c)).unwrap();
+}
+
+/// A crew whose load is on its way down after its first carrier went, somebody walking by, and no judgment of its
+/// landing coming back from then on ([`judged_again`]).
+fn half_gone(tag: &str, envs: &[(&str, &str)], go: impl FnOnce(&mut Case)) -> (Case, Id) {
+    let mut c = Case::new(tag);
+    let held = no_judgment(&c);
+    std::fs::write(&held, "").unwrap();
+    let held = held.to_str().unwrap();
+    restart_with(
+        &mut c,
+        &[envs, &[("WORLDD_TEST_LANDING_HELD", held)]].concat(),
+    );
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    c.walk(2, p(-4 * M, 8 * M));
+    go(&mut c);
+    going_down(&c, crew);
+    std::fs::write(held, "all").unwrap();
+    passes_by(&mut c);
+    (c, crew)
+}
+
+/// `first` has left the world, its load is on its way down and somebody walks by.
+fn one_retired(tag: &str, first: usize) -> (Case, Id) {
+    half_gone(tag, &[], |c| {
+        c.hands[first].send_to("life:leave", None, BTreeMap::new());
+        let got = socket_end(&mut c.hands[first].s);
+        assert_eq!(got.kind, 1, "{got:?}");
+    })
+}
+
+/// Whether the Soul still has its body.
+fn has_body(c: &Case, soul: usize) -> bool {
+    let (copy, _) = served_copy(&c.w);
+    let t = copy.tree();
+    (t.links_at(c.w.souls[soul]).iter()).any(|e| t.ty(e).as_str() == "souls:body-of")
+}
+
+/// The last carrier leaves the world too: it is told at once that its leave is accepted, sent again it is the same
+/// leave, and it leaves once the load is down.
+#[test]
+fn i9493_the_last_carrier_retires_while_somebody_walks_by() {
+    for [first, last] in [[0, 1], [1, 0]] {
+        let (mut c, _) = one_retired("owed-retire", first);
+        let asked = Instant::now();
+        c.hands[last].send_to("life:leave", None, BTreeMap::new());
+        let told = socket_answer(&mut c.hands[last].s);
+        println!("answered after {:?}", asked.elapsed());
+        assert_eq!(told.kind, 3, "accepted: {told:?}");
+        let sent = c.hands[last].last.clone();
+        c.hands[last].send_bytes(sent);
+        judged_again(&c);
+        for _ in 0..2 {
+            let got = socket_end(&mut c.hands[last].s);
+            assert_eq!(got.kind, 1, "{got:?}");
+        }
+        println!("left after {:?}", asked.elapsed());
+        comes_down(&c, "crate", 5);
+        assert!(!has_body(&c, last));
+    }
+}
+
+/// The world is killed while an accepted leave waits: sent again, it is the same leave, and the load comes down.
+#[test]
+fn i9493_an_accepted_leave_goes_on_after_a_restart() {
+    let (mut c, _) = one_retired("owed-retire-restart", 0);
+    c.hands[1].send_to("life:leave", None, BTreeMap::new());
+    let got = socket_answer(&mut c.hands[1].s);
+    assert_eq!(got.kind, 3, "accepted: {got:?}");
+    // The row that keeps it goes out with the next thing the world writes.
+    std::thread::sleep(Duration::from_millis(200));
+    let sent = c.hands[1].last.clone();
+    c.process.take();
+    assert!(has_body(&c, 1), "it had not left yet");
+    restart_with(&mut c, &[]);
+    c.hands[1].send_bytes(sent);
+    let got = socket_end(&mut c.hands[1].s);
+    assert_eq!(got.kind, 1, "{got:?}");
+    comes_down(&c, "crate", 8);
+    assert!(!has_body(&c, 1));
+}
+
+/// The intents the world's log says it was handed, in order, and the hash of what the world did.
+fn handed(w: &Seeded) -> (Vec<Id>, [u8; 32]) {
+    use sim::recorder::{self, Input};
+    let log = std::fs::read(w.dir.join("log")).unwrap();
+    let records = sim::log::recover(&log).unwrap().records;
+    let ids = recorder::inputs(&records).unwrap().into_iter();
+    let ids = ids.flat_map(|(_, inputs)| inputs).filter_map(|i| match i {
+        Input::Intent { id, .. } => Some(id),
+        _ => None,
+    });
+    (ids.collect(), recorder::effect_hash(&records))
+}
+
+/// A build before this one records an accepted leave a second time under its number when its owner sends it again after
+/// a switch back. Every start since reads such a log: the leave is done once, the world is the one it was, and no
+/// number is given twice.
+#[test]
+fn i9493_a_leave_recorded_twice_is_one_leave() {
+    use sim::recorder::{self, Input};
+    let (mut c, _) = one_retired("owed-recorded-twice", 0);
+    c.hands[1].send_to("life:leave", None, BTreeMap::new());
+    let got = socket_answer(&mut c.hands[1].s);
+    assert_eq!(got.kind, 3, "accepted: {got:?}");
+    std::thread::sleep(Duration::from_millis(200));
+    let sent = c.hands[1].last.clone();
+    c.process.take();
+    let leave = *handed(&c.w).0.last().unwrap();
+    let before = handed(&c.w);
+    let store = sim::log::FileStore::open(&c.w.dir.join("log")).unwrap();
+    let (mut log, found) = sim::log::Log::open(store, 1).unwrap();
+    let last = recorder::inputs(&found.records).unwrap().last().unwrap().0;
+    let again = Input::Intent {
+        id: leave,
+        soul: body_of(&c.w, c.w.souls[1]),
+        verb: Name::new("life:leave").unwrap(),
+        words: None,
+    };
+    recorder::append(&mut log, last + 1, &[again]).unwrap();
+    drop(log.close());
+    let twice = handed(&c.w);
+    assert_eq!(twice.0.iter().filter(|i| **i == leave).count(), 2);
+    assert_eq!(twice.1, before.1, "an input is not an effect");
+    restart_with(&mut c, &[]);
+    c.hands[1].send_bytes(sent);
+    let got = socket_end(&mut c.hands[1].s);
+    assert_eq!(got.kind, 1, "{got:?}");
+    comes_down(&c, "crate", 8);
+    assert!(!has_body(&c, 1));
+    let is = |c: &Case| served_copy(&c.w).0.tree().to_state();
+    // What the kill cut short is over after one start.
+    restart_stranger(&mut c);
+    c.process.take();
+    let was = is(&c);
+    for _ in 0..2 {
+        restart_stranger(&mut c);
+        c.process.take();
+        assert_eq!(is(&c), was, "a start changes nothing of it");
+    }
+    restart_stranger(&mut c);
+    c.walk(2, p(-6 * M, 8 * M));
+    let (ids, _) = handed(&c.w);
+    let given: std::collections::BTreeSet<Id> = ids.iter().copied().collect();
+    assert_eq!(given.len() + 1, ids.len(), "only the leave is there twice");
+}
+
+/// Tells the world which of the three clients are here.
+fn here_are(c: &Case, socket: &mut UnixStream, on: [bool; 3]) {
+    let rows: Vec<(String, bool)> = (c.w.souls.iter().zip(on))
+        .map(|(s, on)| {
+            let scope = replica::encode::to_hex(&s.scope().0);
+            (format!("soul-{scope}-{}", s.counter()), on)
+        })
+        .collect();
+    let frame = worldd::away::frame(&rows, true);
+    let long = u32::try_from(frame.len()).unwrap();
+    socket.write_all(&long.to_be_bytes()).unwrap();
+    socket.write_all(&frame).unwrap();
+}
+
+const SOON: &[(&str, &str)] = &[("WORLDD_GONE_AFTER_MS", "1500")];
+
+/// Both clients are lost, the second half a second after the first, or both told in one frame.
+fn both_lost(tag: &str, at_once: bool) -> (Case, Id, UnixStream) {
+    let mut socket = None;
+    let (c, crew) = half_gone(tag, SOON, |c| {
+        let mut s = connect_socket(&c.socket);
+        here_are(c, &mut s, [true, true, true]);
+        std::thread::sleep(Duration::from_millis(300));
+        if !at_once {
+            here_are(c, &mut s, [false, true, true]);
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        here_are(c, &mut s, [false, false, true]);
+        socket = Some(s);
+    });
+    (c, crew, socket.unwrap())
+}
+
+#[test]
+fn i9493_the_last_client_is_lost_while_somebody_walks_by() {
+    for (tag, at_once) in [("owed-lost", false), ("owed-lost-at-once", true)] {
+        let (c, crew, _socket) = both_lost(tag, at_once);
+        let stood = [c.at(0), c.at(1)];
+        // Both have been away for long enough by now, and the load may not be left.
+        std::thread::sleep(Duration::from_secs(2));
+        judged_again(&c);
+        comes_down(&c, "crate", 8);
+        let end = Instant::now() + Duration::from_secs(20);
+        while !members_of(&c.w, crew).is_empty() {
+            assert!(Instant::now() < end, "the lost clients never left the crew");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!([c.at(0), c.at(1)], stood, "nobody was moved");
+    }
+}
+
+/// The world is killed while the last lost client's body still has the load.
+#[test]
+fn i9493_a_load_still_to_land_comes_down_after_a_restart() {
+    let (mut c, _, _socket) = both_lost("owed-restart", false);
+    std::thread::sleep(Duration::from_millis(500));
+    restart_stranger(&mut c);
+    comes_down(&c, "crate", 8);
+}
+
+/// No place near can take the load, and both clients are lost: it stays in the last one's hands, not in the air with
+/// nobody, and comes down once the stranger under it has walked off. So too when the world was killed and started again
+/// without them.
+#[test]
+fn i9493_a_load_with_no_clear_ground_comes_down_once_there_is_some() {
+    for restarted in [false, true] {
+        let tag = ["owed-no-ground", "owed-no-ground-restart"][usize::from(restarted)];
+        let (mut c, crew, stood) = held_over_a_stranger(tag, SOON);
+        if restarted {
+            restart_with(&mut c, SOON);
+        }
+        let mut socket = connect_socket(&c.socket);
+        if !restarted {
+            here_are(&c, &mut socket, [true, true, true]);
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        here_are(&c, &mut socket, [false, false, true]);
+        // A start says it before it listens, among the lines already read.
+        if !restarted {
+            let process = c.process.as_ref().unwrap();
+            process.line("worldd: carry.no-clear-ground", 20);
+        }
+        std::thread::sleep(Duration::from_secs(4));
+        assert!(!members_of(&c.w, crew).is_empty(), "the last one holds on");
+        let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+        assert_eq!(parent, Some(crew), "the load is held");
+        assert_eq!(c.at(2), stood, "the stranger was not moved");
+        c.walk(2, Vec3::new(stood.x - 2 * M, 0, stood.z));
+        comes_down(&c, "crate", 10);
+    }
+}

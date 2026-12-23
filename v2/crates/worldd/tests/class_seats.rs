@@ -16,6 +16,9 @@
 //!   (`eden:join_the_party`, the form the client's `join` sends): it ends seated, and then leaves
 //!   (`eden:leave_the_party`): it rises.
 //!
+//! - Served (#9137): at a full card table and a full meal table, each seat a Soul leaves is taken by the next one while
+//!   the one who left stands still.
+//!
 //! `cargo test -p worldd --test class_seats -- --nocapture` from `v2/` (the served test: four worlds at once, about
 //! half a minute).
 
@@ -838,4 +841,315 @@ fn a_large_guest_whose_way_out_is_taken_rises_beside_it_and_walks_away() {
     if let Err(e) = out {
         panic!("{e}");
     }
+}
+
+/// #8729: the party scene with two walls, 0.9 m apart, along the way to the cake's standing place (the host's: 1.6 m
+/// short of the table's middle, `eden:party`'s `by_the_cake`), from 0.5 m south of the table's near end to 2.3 m
+/// short of it. A standard body (radius 280 mm) walks between them; a large one (500 mm) has no ground there, nor within
+/// its walk's reach of the cake's place (520 mm): the walls' outer faces are 650 mm off, the open end 1.9 m.
+fn alcove_facts() -> String {
+    let text = party_facts();
+    let last = "[390,-1140,6,6,0,755,1755,0,0]]";
+    assert_eq!(
+        text.matches(last).count(),
+        1,
+        "the party table's last solid"
+    );
+    text.replacen(
+        last,
+        "[390,-1140,6,6,0,755,1755,0,0],[550,-2350,100,1150,0,-1,1500,0,0],[-550,-2350,100,1150,0,-1,1500,0,0]]",
+        1,
+    )
+}
+
+/// One world of `class` in [`alcove_facts`]'s scene: its Soul walks to a start west of the table, puts on its body and
+/// asks to host the party (`eden:host_the_party`, a walk to the cake's place, then standing in it): the host's end, and
+/// the classes the world's published place classes say cannot take the cake's place.
+fn hosts(class: &str, height: i64) -> (Result<(), String>, Vec<String>) {
+    let text = alcove_facts();
+    let im = import_eden::load(&text).expect("the scene loads");
+    let d = scratch(&format!("c8729{}", &class[..2]));
+    let (served, socket, body) = serve(&d, &text, "-5,-1", class, height, 1);
+    let lineage = im.nodes["world"].scope();
+    let ground = im.nodes["ground"];
+    let mut s = connect(&socket);
+    let out = (|| {
+        walk_to(&mut s, lineage, ground, body, 1, -5_000_000, 1_000_000)
+            .map_err(|e| format!("never at its start: {e}"))?;
+        if class != "standard" {
+            let words = BTreeMap::from([(
+                worldd::words::WORDS,
+                Value::Bytes(class.as_bytes().to_vec()),
+            )]);
+            let mut worn = Err(String::new());
+            for n in 0..10 {
+                std::thread::sleep(Duration::from_secs(1));
+                worn = act(
+                    &mut s,
+                    lineage,
+                    body,
+                    2 + n,
+                    skills::wear::VERB,
+                    None,
+                    BTreeMap::from([(1, Value::Map(words.clone()))]),
+                );
+                if !worn
+                    .as_ref()
+                    .is_err_and(|e| e.starts_with("body-change-stale"))
+                {
+                    break;
+                }
+            }
+            worn.map_err(|e| format!("never in its body: {e}"))?;
+        }
+        act(
+            &mut s,
+            lineage,
+            body,
+            20,
+            "eden:host_the_party",
+            Some(im.nodes[TABLE]),
+            BTreeMap::new(),
+        )?;
+        last_row(&d.join("w"), |(_, pose, _)| pose.support == Support::Slot)
+            .map(|_| ())
+            .map_err(|e| format!("hosting, but not in the cake's place: {e}"))
+    })();
+    let fact = std::fs::read_to_string(d.join("w").join(worldd::place_classes::FILE))
+        .ok()
+        .and_then(|t| json::parse(&t).ok());
+    let cannot = fact
+        .as_ref()
+        .and_then(|f| f.get("places"))
+        .and_then(Json::arr)
+        .into_iter()
+        .flatten()
+        .filter(|p| p.get("slot").and_then(Json::str) == Some("at_the_cake"))
+        .filter_map(|p| p.get("cannot").and_then(Json::arr))
+        .flatten()
+        .filter_map(|c| c.str().map(str::to_owned))
+        .collect();
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    (out, cannot)
+}
+
+/// #8729: a large body asking to host where no ground holds a large body within its walk's reach of the cake's place is
+/// refused with the reason (its size: no place a large body can stand, though a standard one can) and a next step, as
+/// the published place classes say (they name large for the place). A standard body hosts there. On main the large
+/// body's walk was sent to the bare point, off its walk map, and refused "no route to … destination-gone".
+#[test]
+fn i8729_a_body_too_large_for_a_place_is_told_why_and_what_next() {
+    let ((standard, std_cannot), (large, large_cannot)) = std::thread::scope(|sc| {
+        let a = sc.spawn(|| hosts("standard", 1_750));
+        let b = sc.spawn(|| hosts("large", 2_500));
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    println!("HOST standard | {standard:?} | cannot {std_cannot:?}");
+    println!("HOST large | {large:?} | cannot {large_cannot:?}");
+    standard.expect("a standard body hosts at the cake");
+    assert!(std_cannot.is_empty(), "a standard body can take the place");
+    assert_eq!(
+        large_cannot,
+        ["large"],
+        "the place classes name large for the cake's place"
+    );
+    let e = large.expect_err("a large body has no place to stand at the cake");
+    assert!(
+        e.starts_with(sim::planner::NO_WAY),
+        "refused as no way there: {e}"
+    );
+    for gone in ["destination-gone", "no route"] {
+        assert!(!e.contains(gone), "not a missing route ({gone}): {e}");
+    }
+    for words in [
+        "no place to stand within",
+        "room for a standard body, not a large one",
+        "next: another place a large body can use",
+        "or a smaller body",
+    ] {
+        assert!(e.contains(words), "the refusal says \"{words}\": {e}");
+    }
+}
+
+/// #9137: two tables with their own seats, 12 m apart, and a bench: Eden's card table for four at (-6, 3) m and its
+/// shared meal for six at (6, 3) m, exported as [`party_facts`] is (`tools/playtest/join-once`'s `writeScene`) and put
+/// on its ground.
+fn turnover_facts() -> String {
+    let text = party_facts();
+    let two = include_str!("fixtures/turnover-tables.facts.json").trim();
+    let start = text.find(r#""kinds":["#).unwrap();
+    let end = text.find(r#","doors":"#).unwrap();
+    format!(
+        "{}{}{}",
+        &text[..start],
+        &two[1..two.len() - 1],
+        &text[end..]
+    )
+}
+
+/// Every event of the served world's log under `dir`: its name and the world time it was written at, µs, in log order.
+fn events(dir: &Path) -> Vec<(String, i64)> {
+    let bytes = std::fs::read(dir.join("log")).unwrap();
+    let mut out = Vec::new();
+    for r in sim::log::recover(&bytes).unwrap().records {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        let Ok(p) = replica::effects::Part::read(&r) else {
+            continue;
+        };
+        for e in &p.effects {
+            for ev in e.events.iter().flatten() {
+                out.push((ev.name.as_str().to_owned(), e.envelope.at));
+            }
+        }
+    }
+    out
+}
+
+/// #9137: the seat turnover of a gathering, at the table `thing` of [`turnover_facts`] at (`x`, 3) m with `seats`
+/// seats. One Soul more than it seats: all but one sit down (`join`), so it is full. Then, `seats` times, one seated
+/// gets up (`leave`) and stands still where its rise left it, and the one without a seat joins, naming none: it is
+/// given the freed one. Each is seated within 10 s of the leave, no sit waits on a body in its way, nobody is asked
+/// to move, and the one who left has not moved.
+fn turnover(
+    thing: &str,
+    x: i64,
+    seats: u32,
+    join: &str,
+    leave: &str,
+) -> Result<Vec<String>, String> {
+    let text = turnover_facts();
+    let im = import_eden::load(&text).expect("the scene loads");
+    let d = scratch(&format!("c9137{seats}"));
+    let at = format!("{},-2", x / 1_000_000);
+    let (served, socket, first) = serve(&d, &text, &at, "standard", 1_750, seats + 1);
+    let lineage = im.nodes["world"].scope();
+    let (ground, table) = (im.nodes["ground"], im.nodes[thing]);
+    let dir = d.join("w");
+    let mut s = connect(&socket);
+    let who = |k: u32| Id::new(first.scope(), u64::from(k) + 1).unwrap();
+    // The first walk is that Soul's intent 1; every act after it is numbered on from here.
+    let mut seq = 1;
+    let mut said = Vec::new();
+    let out = (|| {
+        let mut act_of = |s: &mut UnixStream, k: u32, verb: &str| {
+            seq += 1;
+            act(s, lineage, who(k), seq, verb, Some(table), BTreeMap::new())
+        };
+        // Each Soul's body, by the seat it is first found in: the only one seated there that is nobody else's.
+        let bodies = std::cell::RefCell::new(BTreeMap::<u32, Id>::new());
+        let seated = |k: u32| {
+            let mut bodies = bodies.borrow_mut();
+            let (b, pose, _) = last_row(&dir, |(b, pose, stance)| {
+                bodies
+                    .get(&k)
+                    .map_or(!bodies.values().any(|o| o == b), |own| own == b)
+                    && pose.support == Support::Slot
+                    && *stance == Some(Stance::Sit)
+            })
+            .map_err(|e| format!("{k} joined, but is not seated: {e}"))?;
+            bodies.insert(k, b);
+            Ok::<_, String>(pose.frame.slot)
+        };
+        for k in 0..seats {
+            act_of(&mut s, k, join).map_err(|e| format!("{k} never sat down: {e}"))?;
+            seated(k)?;
+        }
+        walk_to(
+            &mut s,
+            lineage,
+            ground,
+            who(seats),
+            1,
+            x - 2_600_000,
+            500_000,
+        )
+        .map_err(|e| format!("the one without a seat never came near: {e}"))?;
+        let mut next = seats;
+        for k in 0..seats {
+            let slot = seated(k)?;
+            act_of(&mut s, k, leave).map_err(|e| format!("{k} never got up: {e}"))?;
+            let body = bodies.borrow()[&k];
+            let stood = || {
+                last_row(&dir, |(r, pose, _)| {
+                    *r == body && pose.support != Support::Slot
+                })
+                .map(|(_, pose, _)| (pose.position.x, pose.position.z))
+                .map_err(|e| format!("{k} got up, but does not stand: {e}"))
+            };
+            let before = stood()?;
+            act_of(&mut s, next, join)
+                .map_err(|e| format!("{next} not seated in {slot:?}, {k} at {before:?}: {e}"))?;
+            let given = seated(next)?;
+            if given != slot {
+                return Err(format!(
+                    "{next} was given {given:?}, not the freed {slot:?}"
+                ));
+            }
+            let after = stood()?;
+            if after != before {
+                return Err(format!("{k} moved from {before:?} to {after:?}"));
+            }
+            // The last two forms that ended are the leave and then the join.
+            let ended: Vec<i64> = events(&dir)
+                .iter()
+                .filter(|e| e.0 == "souls:form-ended")
+                .map(|e| e.1)
+                .collect();
+            let [.., left, sat] = ended[..] else {
+                return Err(format!("{} forms ended", ended.len()));
+            };
+            let took = sat - left;
+            said.push(format!(
+                "slot {slot:?}: {k} left it and stands at {before:?}; {next} sat in it {} ms later",
+                took / 1000
+            ));
+            if !(0..=10_000_000).contains(&took) {
+                return Err(format!("{next} sat down {took} µs after {k} had left"));
+            }
+            next = k;
+        }
+        let asked = |n: &&(String, i64)| n.0.ends_with(":make-way") || n.0.ends_with("way-waits");
+        match events(&dir).iter().filter(asked).count() {
+            0 => Ok(()),
+            n => Err(format!("{n} sits waited on a body in the way")),
+        }
+    })();
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    out.map_err(|e| format!("{thing}: {e}\n{}", said.join("\n")))
+        .map(|()| said)
+}
+
+/// #9137: on the card gathering's main (19 Dec) the one who got up stood on its seat's stand point, and the next one's
+/// join of that seat was refused `place-way-taken` for as long as it stood there.
+#[test]
+fn a_seat_left_at_a_full_table_is_taken_by_the_next_while_the_one_who_left_stands_still() {
+    let tables = [
+        ("e_5f056e19", -6_000_000, 4, "eden:sit_in", "eden:leave"),
+        (
+            "e_b859319b",
+            6_000_000,
+            6,
+            "eden:join_diner",
+            "eden:leave_diner",
+        ),
+    ];
+    let ends: Vec<_> = std::thread::scope(|sc| {
+        let runs: Vec<_> = tables
+            .iter()
+            .map(|&(t, x, n, join, leave)| sc.spawn(move || turnover(t, x, n, join, leave)))
+            .collect();
+        runs.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    let mut wrong = Vec::new();
+    for end in ends {
+        match end {
+            Ok(said) => println!("TURNOVER\n{}", said.join("\n")),
+            Err(e) => wrong.push(e),
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

@@ -4,8 +4,10 @@ Every world runs on the new engine, `v2/` (`worldd`, its rules in `v2/crates/sim
 the eleven trunk contracts in [TRUNK.md](../../v2/docs/TRUNK.md), among them the [world model](../../v2/docs/world-model.md),
 [intents](../../v2/docs/intents.md), [time](../../v2/docs/time.md), [views](../../v2/docs/views.md) and
 [durability](../../v2/docs/durability.md). The core is deterministic (a fixed tick, randomness only from the world
-RNG), and every change applies or is refused with a named reason. This page holds the one contract written here
-rather than under `v2/docs`: taking part, which binds it ([AGENTS.md](../../AGENTS.md#engine-invariants)).
+RNG), and every change applies or is refused with a named reason. This page holds the two contracts written here
+rather than under `v2/docs`: taking part, which binds it ([AGENTS.md](../../AGENTS.md#engine-invariants)), and
+replay.
+What a Soul can stand on and climb, and what holds an assembly up, is one model too: [support and access](support-and-access.md).
 
 ## Taking part in an activity
 
@@ -30,5 +32,42 @@ identities, bodies, valid support, geometry/map agreement, pending authority and
 animation continuation is not required: admitted return to a checkpoint or a named pause with demonstrated
 recovery is acceptable. No save editing or restart loop counts as recovery. See [group builds](group-builds.md),
 [intent rule 5](../../v2/docs/intents.md) and the [preserved V2 backlog](group-builds-v2.md).
+
+## Replay
+
+A recording is a world's log: a checkpoint, the input records after it and the effect records after it. To replay
+it is to run the same build in lockstep from that checkpoint, giving each recorded input at the tick the recording
+gives it.
+
+**Promised.** Two lockstep runs of one build, given the same inputs at the same ticks, write the same effect records.
+A replay of a free-running world's recording writes the same effect records as the world did, up to the first tick at
+which the world's clock went on without a result it had asked another thread for (a check of an act, an edit, an undo,
+a set-down or a look change; maps prepared for a part; a way for a lift), or to the first check (of an act, or by the
+edit checker) that read a copy other than the one a lockstep run pins: for a first check, the copy of the tick before
+its own; for a re-check or an edit checker's job, its tick's own copy — if that is sooner. A free-running clock never
+waits for such a result, nor pins the copy a check reads. A lockstep clock waits for every one, and pins every copy.
+
+**Recorded.** Everything handed to the clock from outside the world, with the tick that took it: intents, births,
+presence, the mapping to real time; and the two readings of the machine the clock itself makes: which planner
+batches a tick found back (`Planned`) and the newest tick due when a tick ran late (`Late`).
+
+**Not recorded.** The tick at which a result from another thread is taken. What that check read: the bodies of
+which tick, and which published copy. A refusal that comes from the checker's own waiting or its line
+(`edit.stale`, `edit.checker-busy`).
+
+**So, past that tick,** a replay may commit an act at an earlier tick than the world did, commit an edit the world
+refused `act.timed-out`, or refuse by another name. Such a difference is this limit, not evidence of a fault.
+Nothing here changes what a live world does: every change applies or is refused by name, and a result that comes
+back after its act was answered is dropped.
+
+**Checkpoints.** When a checkpoint is sealed and written depends on the machine: the log's progress to the disk,
+and whether an earlier checkpoint is still waiting for it. That changes where a recording may start, never what the
+world decided: a checkpoint is the state the effect records before it give, and no effect record follows from when
+it was taken.
+
+**When this changes.** Before any tool replays a served world's recording on the real loop, the tick each late
+result was taken at and what it was checked on become recorded inputs, and a lockstep replay holds each result to
+its tick. The two designs, and every input found, are on #8711; the tests named `i8670_known_limit_` and
+`i8711_known_limit_` show the limit.
 
 This is the current approved contract, not a claim that every implementation has passed it.

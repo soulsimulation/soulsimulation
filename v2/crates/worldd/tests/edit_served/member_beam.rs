@@ -50,6 +50,30 @@ fn supported_for(
     right: bool,
     before_frames: impl FnOnce(&mut Yard),
 ) -> (Yard, Id, Id, u64) {
+    supported_sized(tag, shade, floating, right, None, before_frames)
+}
+
+/// [`supported_for`], the world given `bodies` as its catalogue of body presets when named (#8486).
+fn supported_sized(
+    tag: &str,
+    shade: bool,
+    floating: bool,
+    right: bool,
+    bodies: Option<&str>,
+    before_frames: impl FnOnce(&mut Yard),
+) -> (Yard, Id, Id, u64) {
+    supported_seeded(tag, shade, floating, right, bodies, None, before_frames)
+}
+
+fn supported_seeded(
+    tag: &str,
+    shade: bool,
+    floating: bool,
+    right: bool,
+    bodies: Option<&str>,
+    setup: Option<(Id, (i64, i64))>,
+    before_frames: impl FnOnce(&mut Yard),
+) -> (Yard, Id, Id, u64) {
     let d = scratch(tag);
     let (facts, slots) = if shade {
         super::super::shade::shade_world(&d, true)
@@ -102,6 +126,9 @@ fn supported_for(
         ((x - 4_000) / 1000, (z - 5_000) / 1000),
         Some(&entries),
     );
+    if let Some(bodies) = bodies {
+        std::fs::write(w.dir.join("bodies.json"), bodies).unwrap();
+    }
     if floating {
         let hash = "31".repeat(32);
         let bodies = format!(
@@ -118,6 +145,9 @@ fn supported_for(
         row.push(json::Value::s("hover"));
         set(&mut world, "souls", json::Value::Arr(rows));
         std::fs::write(path, world.to_json()).unwrap();
+    }
+    if let Some((id, _)) = setup {
+        static_creator(&w, id);
     }
     let socket = d.join("s");
     let server = serve_clocked(&w, &socket);
@@ -141,7 +171,10 @@ fn supported_for(
             let put = BTreeMap::from([(1, y.id(site).to_value()), (2, Value::Uint(y.slots[slot]))]);
             y.ok(a, "part:put", crew, put, "seat the bent");
             y.leave(b, crew);
-            y.walk(&[(b, (-2_500, 3 * dz))], "clear the approach");
+            let away = setup
+                .filter(|_| b == 4)
+                .map_or((-2_500, 3 * dz), |(_, point)| point);
+            y.walk(&[(b, away)], "clear the approach");
         }
     } else {
         before_frames(&mut y);
@@ -184,16 +217,17 @@ fn one_part(tag: &str, shade: bool) -> (Yard, Id, Id, Id, Id, u64) {
     let (on, at, center) = where_is(&y.w, stock);
     assert_eq!((on, at), (Some(y.w.ground), None));
     assert_eq!(center, y.at(-4_000, 0));
-    let offsets = if shade {
-        let entry = json::parse(include_str!(
-            "../../../../../content/kinds/carpentry/timber_rail.json"
-        ))
-        .unwrap();
-        let [back, front] = sim::activity::carry::Load::of(&entry).unwrap().places();
-        [[0, front], [0, back]]
+    // #9070: where the part's entry stands its crew (`crew`), as the world's build reads it: its carriers as far along
+    // it as `carry_mm` says, `put_off_mm` off its line on opposite sides (the front on its left, -x here), so a test
+    // fails if the build stands them anywhere else.
+    let crew = entry_crew(if shade {
+        "carpentry/timber_rail.json"
     } else {
-        [[-450_000, 850_000], [450_000, -850_000]]
-    };
+        "construction/deck_beam.json"
+    });
+    let [back, front] = crew.carry_mm.expect("its carriers' places");
+    let off = crew.put_off_mm.expect("its stop off a place's line") * 1_000;
+    let offsets = [[-off, front[2] * 1_000], [off, back[2] * 1_000]];
     for ((m, i), [dx, dz]) in members.members.iter().zip([0, 5]).zip(offsets) {
         assert_eq!(m.soul, y.hands[i].soul);
         assert_eq!(y.hands[i].sequence, 1);
@@ -290,6 +324,197 @@ fn worker_leaving_the_parent_during_a_lift_keeps_the_parent_request() {
     let left = socket_end(&mut y.hands[5].s);
     assert_eq!(left.kind, 1, "{left:?}");
     assert_eq!(where_is(&y.w, stock).0, Some(y.w.ground));
+}
+
+/// The clearance verdict is ready at the same tick in all three
+/// worlds. Only the first request may begin to lower on that tick.
+#[test]
+fn i9356_only_a_still_open_leave_can_begin_the_checked_rest() {
+    use super::super::member_wait::leave_wire;
+    use worldd::engine::steps::pending_member_leave_answers;
+    let mut ready = 0;
+    for stop in ["keep", "expire", "cancel"] {
+        let (mut y, parent, child, _, stock, _) = one_part(&format!("member-beam-{stop}"), false);
+        y.ok(0, "part:take", child, Yard::part(stock), "stock taken");
+        let w = &y.w;
+        let start = world_tick(w);
+        let limit = (start + if stop == "expire" { ready } else { 400 }) * TICK_US;
+        leave_wire(&mut y.hands[5], parent, limit, false);
+        let advance = || pass(w, Duration::from_millis(50));
+        if stop == "keep" {
+            while !phase(w, stock, "souls:set-down") {
+                assert!(world_tick(w) - start < 80);
+                advance();
+            }
+            ready = world_tick(w) - start;
+            assert!(ready > 1);
+            // The second required hand also asks to go while the
+            // first request is lowering the load.
+            y.hands[0].send("activity:leave", parent, BTreeMap::new());
+            advance();
+            assert_eq!(
+                pending_member_leave_answers(served_copy(w).0.tree()).len(),
+                2
+            );
+            while where_is(w, stock).0 == Some(child) {
+                assert!(world_tick(w) - start < 160);
+                for id in [child, parent] {
+                    assert_eq!(tree_members(w, id), Some(2));
+                }
+                advance();
+            }
+            assert_eq!(where_is(w, stock).0, Some(w.ground));
+            for i in [0, 5] {
+                assert_eq!(socket_end(&mut y.hands[i].s).kind, 1);
+            }
+            assert!(pending_member_leave_answers(served_copy(w).0.tree()).is_empty());
+            eprintln!(
+                "i9356 rest started +{ready}, both left +{}",
+                world_tick(w) - start
+            );
+        } else {
+            while world_tick(w) - start < ready - 1 {
+                advance();
+            }
+            assert_eq!(
+                pending_member_leave_answers(served_copy(w).0.tree()).len(),
+                1
+            );
+            if stop == "cancel" {
+                leave_wire(&mut y.hands[5], parent, limit, true);
+            }
+            advance();
+            let mut replies = vec![socket_end(&mut y.hands[5].s)];
+            if stop == "cancel" {
+                replies.push(socket_end(&mut y.hands[5].s));
+                replies.sort_by_key(|r| r.kind);
+                assert_eq!(replies.remove(0).kind, 1);
+            }
+            let end = replies.pop().unwrap();
+            assert_eq!(end.kind, 2, "{end:?}");
+            assert_eq!(
+                end.reason,
+                if stop == "cancel" {
+                    answers::STOPPED
+                } else {
+                    "intent.expired"
+                }
+            );
+            assert_eq!(world_tick(w), start + ready);
+            assert!(!phase(w, stock, "souls:set-down"));
+            assert_eq!(where_is(w, stock).0, Some(child));
+            assert!(pending_member_leave_answers(served_copy(w).0.tree()).is_empty());
+            for id in [child, parent] {
+                assert_eq!(tree_members(w, id), Some(2));
+            }
+            eprintln!("i9356 {} at +{ready} before set-down", end.reason);
+        }
+    }
+}
+
+/// #9464: the world is stopped while a required carrier's leave waits and the load is still being lifted, so it is the
+/// restart's to set down (one held level is not: `member_wait`'s `-restart-` cases). Both hold it until it lies, and then
+/// the leave that waited is done.
+#[test]
+fn i9464_a_required_leave_waits_on_across_a_restart_and_is_done() {
+    required_leave_across_a_restart("member-beam-owed", false);
+}
+
+/// #9464: the same, the world having ended itself as it set that load down: the start leaves the load held, both hold it
+/// still, and the leave that waits has it worked out beside the clock, set down, and is done.
+#[test]
+fn i9464_a_required_leave_of_a_load_left_held_is_done() {
+    required_leave_across_a_restart("member-beam-left", true);
+}
+
+fn required_leave_across_a_restart(tag: &str, left: bool) {
+    use super::super::member_wait::leave_wire;
+    use worldd::engine::steps::pending_member_leave_answers;
+    let (mut y, parent, child, _, stock, _) = one_part(tag, false);
+    y.ok(0, "part:take", child, Yard::part(stock), "stock taken");
+    let limit = (world_tick(&y.w) + 4_000) * TICK_US;
+    leave_wire(&mut y.hands[5], parent, limit, false);
+    let kept = |w: &Seeded| pending_member_leave_answers(served_copy(w).0.tree()).len();
+    let end = Instant::now() + Duration::from_secs(20);
+    while kept(&y.w) == 0 {
+        assert!(Instant::now() < end, "the leave is kept");
+        pass(&y.w, Duration::from_millis(50));
+    }
+    let height = || where_is(&y.w, child).2.y;
+    let low = height();
+    while height() <= low {
+        assert!(Instant::now() < end, "it is lifted");
+        pass(&y.w, Duration::from_millis(50));
+    }
+    assert_eq!(where_is(&y.w, stock).0, Some(child), "still in their hands");
+    assert!(!phase(&y.w, stock, "souls:set-down"));
+    let tick = world_tick(&y.w);
+    drop(y._s);
+    y.hands.clear();
+    CLOCKS.lock().unwrap().remove(&y.w.dir);
+    if left {
+        let id = |id: Id| {
+            let scope = replica::encode::to_hex(&id.scope().0);
+            format!("{scope}-{}", id.counter())
+        };
+        let note = format!(
+            r#"{{"format":"souls/tick-stalled/1","build":"one","crew":"{}","load":"{}","at_unix_ms":7}}"#,
+            id(child),
+            id(stock)
+        );
+        std::fs::write(y.w.dir.join(worldd::stalled::FILE), note).unwrap();
+    }
+    y._s = super::member_part::restart_on_time_as(&y.w, tick, &[("WORLDD_BUILD", "one")]);
+    y._s.line("listening ", 120);
+    let w = &y.w;
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let members = tree_members(w, child);
+        if where_is(w, stock).0 != Some(child) {
+            break;
+        }
+        assert_eq!(members, Some(2), "both hold it while it is held");
+        assert!(Instant::now() < end, "it comes down");
+        pass(w, Duration::from_millis(50));
+    }
+    assert_eq!(where_is(w, stock).0, Some(w.ground));
+    // What the crew's node was ever told in field `of`, but for its clearing.
+    let told = |of: u64| -> Vec<Value> {
+        logged(w)
+            .iter()
+            .flat_map(|p| &p.effects)
+            .filter_map(|e| match &e.body {
+                replica::effects::Body::Changes(cs) => Some(cs),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|c| match &c.change {
+                replica::effects::Change::Set {
+                    node, field, to, ..
+                } if (*node, *field) == (child, of) => Some(to.clone()),
+                _ => None,
+            })
+            .filter(|to| *to != Value::Array(vec![]))
+            .collect()
+    };
+    let tried: Vec<_> = told(sim::activity::carry::F_LEFT_HELD)
+        .iter()
+        .filter_map(worldd::stalled::Left::read)
+        .filter(|l| l.load.is_some())
+        .map(|l| l.tried)
+        .collect();
+    use worldd::stalled::Tried;
+    let steps = match left {
+        true => vec![Tried::No, Tried::Fits],
+        false => vec![],
+    };
+    assert_eq!(tried, steps, "left held, then seen to be quick");
+    let by_restart = told(sim::activity::carry::F_SET_DOWN).len();
+    assert_eq!(by_restart, 1, "the restart's");
+    while kept(w) > 0 || tree_members(w, parent) != Some(1) {
+        assert!(Instant::now() < end, "the leave is done");
+        pass(w, Duration::from_millis(50));
+    }
 }
 
 fn direct_fit(y: &mut Yard, child: Id, site: Id, stock: Id, slot: u64) {
@@ -439,7 +664,9 @@ fn a_joined_follow_names_its_own_member_and_keeps_a_distinct_order_id() {
     }
 }
 
-// The refused distance is a synthetic negative control. A served take at actual stations is the positive.
+// #9070: the rail's carriers stand where its entry's `crew` says (`carry_mm` along it, `put_off_mm` off its line on
+// opposite sides, the front on its left), as the world's build stands them; both reach their authored hands from
+// there. The refused distance is a synthetic negative control. A served take at actual stations is the positive.
 #[test]
 fn rail_stations_leave_both_authored_hands_in_reach() {
     use sim::activity::carry::{Load, grips};
@@ -448,17 +675,19 @@ fn rail_stations_leave_both_authored_hands_in_reach() {
     let entry = json::parse(bytes).unwrap();
     let load = Load::of(&entry).unwrap();
     let grips = grips::grips_of(&entry).unwrap();
-    let [back, front] = load.places();
-    let station = |i, z| Stood {
+    let said = entry_crew("carpentry/timber_rail.json");
+    let [back, front] = said.carry_mm.unwrap().map(|p| p[2] * 1000);
+    let off = said.put_off_mm.unwrap() * 1000;
+    let station = |i, x, z| Stood {
         body: Id::new(Scope([8; 16]), i).unwrap(),
-        feet: Vec3::new(0, 0, z),
+        feet: Vec3::new(x, 0, z),
         reach: 2_060_000,
     };
     let crew = Crew {
         load: &load,
         grips: &grips,
-        front: station(1, front),
-        back: station(2, back),
+        front: station(1, -off, front),
+        back: station(2, off, back),
         sides: &[],
     };
     let mut carriers = crew.carriers(load.held().unwrap()).unwrap();
@@ -478,7 +707,7 @@ fn rail_stations_leave_both_authored_hands_in_reach() {
         .into_iter()
         .min()
         .unwrap();
-    carriers[0].feet.z = sign * (inner + 795_000);
+    carriers[0].feet = Vec3::new(0, 0, sign * (inner + 795_000));
     let r = out_of_reach(&carriers, held).unwrap_err();
     assert_eq!(r.name, "part.grip-out-of-reach");
     assert!(r.detail.contains("795 mm"), "{r:?}");
@@ -537,6 +766,42 @@ fn member_shade_rail_after_joins() {
             "one rail does not free either bent"
         );
     }
+}
+
+/// #9278 away from the rack. A free body stops a carrier of the lifted
+/// rail. Leave it there through the set-down and pass-over, then walk it off.
+#[test]
+fn i9278_a_rail_set_down_for_a_bystander_goes_onto_both_bents_after_it_leaves() {
+    use super::member_part::{passed_over, recover_after};
+
+    let (mut y, site, stock, slot) = supported("ms-rail-wait", true);
+    y.walk(&[(2, (-2_800, 963))], "beside the rail's way");
+    let body = body_of(&y.w, y.hands[2].soul);
+    let stood = body_at(&y.w, body);
+    let who = replica::world_model::show(body);
+    let members = [1, 0, 5];
+    let parent = join(&mut y, site, &members, 6);
+    let why = "part.way-blocked";
+    until(&y.w, || reason(&y.w, why).is_some());
+    let (build, words) = reason(&y.w, why).unwrap();
+    assert_eq!(build, parent);
+    assert!(words.contains(&who), "{words}");
+    assert!(phase(&y.w, stock, "souls:lifted"));
+    assert!(!phase(&y.w, stock, "souls:set-down"));
+    pass(&y.w, Duration::from_secs(60));
+    until(&y.w, || passed_over(&y.w, why).is_some());
+    let said = passed_over(&y.w, why).unwrap();
+    assert!(
+        said.contains(&format!(
+            "place {slot} is passed over until {who} has moved"
+        )),
+        "{said}"
+    );
+    assert_eq!(body_at(&y.w, body), stood);
+    recover_after(&mut y, (site, stock, slot), &members, (2, (-2_800, 5_000)));
+    let mut both = [y.id("timber-bent-1"), y.id("timber-bent-2")];
+    both.sort();
+    assert_eq!(y.joined(stock), both);
 }
 
 // Two fresh holders stay with the supports through the first connection.
@@ -1554,4 +1819,133 @@ fn holding_stance_blocked_fit_refuses_until_spare_releases() {
     y.ok(0, "part:put", crew, args, "retry the same connection");
     assert_eq!(where_is(&y.w, stock).1, Some(slot));
     assert_eq!(y.joined(stock), frames(&y));
+}
+
+#[path = "kept_holds.rs"]
+mod kept_holds;
+
+#[path = "clear_of_carriers.rs"]
+mod clear_of_carriers;
+
+/// #9405. The former helper has already left its bent. The rail is still
+/// beside that helper when a carrier asks to leave the build.
+#[test]
+fn a_former_helper_can_walk_away_from_the_side_of_a_held_rail() {
+    use worldd::engine::steps::pending_member_leave_answers;
+    let author = creator(0xe9);
+    let (mut y, site, stock, _) = supported_seeded(
+        "rail-out",
+        true,
+        false,
+        false,
+        None,
+        Some((author.0, (-2477, 4381))),
+        |_| {},
+    );
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let socket = y.w.dir.parent().unwrap().join("s");
+    let (_, rules) = served_copy(&y.w);
+    let blocks = [-1, 1].map(|sign| {
+        let mut op = on_ground(
+            &y.w,
+            &rules,
+            "mars:pallet_crates",
+            ((x - 1600) * 1000, (z + sign * 1840) * 1000),
+        );
+        let Op::Place { name, .. } = &mut op else {
+            unreachable!()
+        };
+        *name = if sign < 0 { 1 } else { 2 };
+        op
+    });
+    let ids = super::member_bay::place(&y.w, &socket, author, &blocks);
+    let parent = join(&mut y, site, &[1, 0, 5], 6);
+    let w = &y.w;
+    let helper = body_of(w, y.hands[4].soul);
+    let bents = [y.id("timber-bent-1"), y.id("timber-bent-2")];
+    let start = world_tick(w);
+    while where_is(w, stock).0 == Some(w.ground) {
+        assert!(world_tick(w) - start < 600);
+        pass(w, Duration::from_millis(500));
+    }
+    let lifted = world_tick(w);
+    while world_tick(w) - lifted < 450 {
+        pass(w, Duration::from_millis(500));
+    }
+    super::member_bay::edit_from(
+        w,
+        &socket,
+        author,
+        100,
+        &[Op::Remove {
+            node: Ref::Node(ids[&2]),
+        }],
+        false,
+    );
+    assert!(served_copy(w).0.tree().handle(ids[&2]).is_none());
+    // The crew is held on approach. Let it keep trying the turn before
+    // the carrier asks to leave. No request has been sent to the helper.
+    while reason(w, "member.crew-held-up").is_none() {
+        assert!(world_tick(w) - start < 2400);
+        pass(w, Duration::from_millis(500));
+    }
+    assert_eq!(reason(w, "member.crew-held-up").unwrap().0, parent);
+    pass(w, Duration::from_secs(19));
+    let child = where_is(w, stock).0.unwrap();
+    assert_ne!(child, w.ground);
+    assert_ne!(child, site);
+    let before = body_at(w, helper);
+    assert_eq!(y.hands[4].crew, None);
+    y.hands[0].send("activity:leave", parent, BTreeMap::new());
+    pass(w, Duration::from_secs(5));
+    assert_eq!(tree_members(w, parent), Some(3));
+    assert_eq!(bents.map(|b| crews_on(w, b)), [(1, 0), (1, 0)]);
+    assert_eq!(body_at(w, helper), before);
+    assert_eq!(where_is(w, stock).0, Some(child));
+    assert!(logged(w).iter().flat_map(|p| &p.effects).any(|e| {
+        e.envelope.node == child
+            && e.events
+                .iter()
+                .flatten()
+                .any(|v| v.name.as_str() == "souls:set-down-waiting")
+    }));
+    let pending = pending_member_leave_answers(served_copy(w).0.tree());
+    assert_eq!(pending.len(), 1);
+    let leave = &pending[0];
+    assert_eq!(leave.request.actor, Actor::Soul(y.hands[0].soul));
+    assert_eq!(leave.request.sequence, y.hands[0].sequence);
+    let goal = Vec3::new(before.x + 600_000, 0, before.z - 300_000);
+    y.hands[4].walk_to(w.ground, goal);
+    pass(w, Duration::from_secs(6));
+    let now = body_at(w, helper);
+    assert!(
+        (now.x - goal.x).pow(2) + (now.z - goal.z).pow(2) < 80_000_i64.pow(2),
+        "{before:?} {now:?}"
+    );
+    assert_eq!(where_is(w, stock).0, Some(w.ground));
+    assert_eq!(tree_members(w, parent), Some(2));
+    assert_eq!(bents.map(|b| crews_on(w, b)), [(1, 0), (1, 0)]);
+    assert!(pending_member_leave_answers(served_copy(w).0.tree()).is_empty());
+    for i in [0, 4] {
+        let got = socket_end(&mut y.hands[i].s);
+        assert_eq!(got.kind, 1, "{got:?}");
+    }
+    assert_eq!(
+        logged(w)
+            .iter()
+            .flat_map(|p| &p.effects)
+            .filter(|e| e.envelope.node == parent
+                && e.envelope.cause == replica::effects::Cause::Intent(leave.intent)
+                && e.events
+                    .iter()
+                    .flatten()
+                    .any(|v| v.name.as_str() == "souls:activity-left"))
+            .count(),
+        1
+    );
+    y.hands[0].s.set_nonblocking(true).unwrap();
+    assert!(
+        matches!(y.hands[0].s.read(&mut [0]),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock)
+    );
+    super::super::member_wait::replayed_state(w, &served_copy(w).0);
 }

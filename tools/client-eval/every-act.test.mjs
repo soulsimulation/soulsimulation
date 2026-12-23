@@ -196,7 +196,7 @@ test('#8531: an amount refused, and a thing gone, are stated rules only by the n
   assert.equal(refused('no_room', "Creel (c-1)'s fish has room for 0; the act puts in 1: This creel already holds one fish; release it before catching again.; next: release").result, 'refused');
   assert.equal(refused('not_enough', "Drill press (d-1)'s cutter uses is 0; the act takes 1, and no act the world's kinds offer refills it; next: find another like Drill press (d-1) that has cutter uses left").result, 'refused');
   assert.equal(refused('not_enough', 'its heat is 0; the act takes 1: Toast the side facing the fire before turning the skewer.; next: toast, an act of eden:marshmallow_fire (find one)').result, 'refused');
-  assert.equal(refused('thing-missing', 'cd:11402 is not in the world (gone since it was seen, or never was); next: find one like it, then ask again').result, 'refused');
+  assert.equal(refused('thing-missing', 'cd:11402 is not in the world as you see it (gone since it was seen, out of sight, or never was); next: find one like it, then ask again').result, 'refused');
   // words with no next step are no way, whatever the client's `try`: it named another cell of the same spent press
   assert.equal(refused('not_enough', "Drill press (d-1)'s cutter uses is 0; the act takes 1", { act: 'bore_cell_5:p-1' }).why, 'no-way-named');
   // the answers before #8531, each with the `try` it had, are defects still: the words move a try, not this list
@@ -208,4 +208,11 @@ test('#8531: an amount refused, and a thing gone, are stated rules only by the n
   const local = (detail) => judge({ ok: false, code: 'stopped-locally', sent: false, dropped: [{ reason: 'no_room', detail, facts: { node: 'c-1', field: 'fish', room: 0, amount: 1 } }], try: { act: 'release:p-1' } });
   assert.equal(local("Creel (c-1)'s fish has room for 0; the act puts in 1; next: release").result, 'refused');
   assert.equal(local("Creel (c-1)'s fish has room for 0; the act puts in 1").why, 'no-way-named');
+});
+
+test('judge: a reserved thing is refused by a stated rule with its way out, waiting (#8722)', () => {
+  const reserved = judge({ phase: 'refused', code: 'thing-reserved', detail: 'cloth-bound volume (a1-3) is held by Wren (b2-0); next: wait until it is free, then ask again' });
+  assert.deepEqual([reserved.result, reserved.code], ['refused', 'thing-reserved']);
+  // the same code with no way out named is still a defect
+  assert.equal(judge({ phase: 'refused', code: 'thing-reserved', detail: 'cloth-bound volume is held by Wren' }).why, 'no-way-named');
 });

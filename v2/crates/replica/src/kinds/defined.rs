@@ -76,9 +76,9 @@ pub const BOARD_MOST_MM: i64 = 4_000;
 /// The sections of a record: those the kind loader numbers, those the form runner reads (`forms`,
 /// `roles`), those beside its meaning, and `from`, the short file a record is written from (#6478): the same
 /// sections as a written entry's, so an activity from a short file is defined as it is written (#7307).
-const SECTIONS: [&str; 19] = [
+const SECTIONS: [&str; 20] = [
     "from", "format", "kind", "owner", "state", "links", "points", "slots", "children", "geometry",
-    "motion", "loose", "forms", "roles", "looks", "text", "card", "howtos", "ground",
+    "motion", "loose", "forms", "roles", "looks", "text", "card", "howtos", "ground", "crew",
 ];
 /// Namespaces never a creator's.
 const RESERVED: [&str; 2] = ["souls", "eden"];
@@ -263,12 +263,26 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
                     };
                     only(o, &["floor", "stage", "ends"], &p)?;
                     if let Some(f) = v.get("floor") {
-                        let n = f.str().unwrap_or("now");
-                        if n == "now"
-                            || (r.get(n).is_none()
-                                && links.and_then(|l| l.get(n)).and_then(Json::obj).is_none())
-                        {
-                            return at(format!("{p}.floor"), "names a role or a link of this kind");
+                        let link =
+                            |n: &str| links.and_then(|l| l.get(n)).filter(|l| l.obj().is_some());
+                        let named = f.str().is_some_and(|n| {
+                            n != "now" && (r.get(n).is_some() || link(n).is_some())
+                        });
+                        // #8648: `{"held": "<link>"}`, whoever holds the one thing at that link's end.
+                        let held = f.obj().filter(|o| o.len() == 1).is_some()
+                            && f.get("held")
+                                .and_then(Json::str)
+                                .and_then(link)
+                                .is_some_and(|l| {
+                                    l.get("from").and_then(Json::str) == Some("thing")
+                                        && l.get("most") == Some(&Json::Int(1))
+                                });
+                        if !named && !held {
+                            return at(
+                                format!("{p}.floor"),
+                                "names a role or a link of this kind, or is {\"held\": \"<link>\"}, a link \
+                                 of most 1 from a thing: whoever holds that thing has the floor",
+                            );
                         }
                     }
                     for (k, ty, why) in [
@@ -305,11 +319,15 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
             only(
                 o,
                 &[
-                    "need", "least", "turns", "places", "move", "on_beat", "follows", "open",
-                    "part", "turn", "leads",
+                    "need", "least", "turns", "crew", "places", "move", "on_beat", "follows",
+                    "open", "part", "turn", "leads",
                 ],
                 &p,
             )?;
+            // #5434: a role whose members are apart from the activity's crew says `crew: false`.
+            if v.get("crew").is_some_and(|c| *c != Json::Bool(false)) {
+                return at(format!("{p}.crew"), "false, or left out");
+            }
             if let Some(l) = v.get("least") {
                 let most = match link.and_then(|l| l.get("most")) {
                     Some(Json::Int(n)) => *n,
@@ -596,6 +614,8 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     {
         return invalid(format!("a creator's kind has no {key} section"));
     }
+    // #9006: where its crew stands, as a boot kind's entry says it.
+    super::crew::Crew::read(&entry).or_else(invalid)?;
     let name = entry.get("kind").and_then(Json::str).unwrap_or("");
     let Some((ns, _)) = name.split_once(':') else {
         return invalid("kind is namespace:name");
@@ -1526,6 +1546,34 @@ pub fn slots_of(entry: &Json) -> Option<Value> {
     (!rows.is_empty()).then_some(Value::Array(rows))
 }
 
+/// How slot `n` of a thing with `fields` is turned in the thing's axes, millidegrees about +y: as the thing's own slots
+/// field ([`slots_of`]) has it, else its `yaw_mdeg` in the `entry` it reads its slots from, else 0. The page faces a body
+/// in a slot by the same row, so a thing keeps the turn it was placed with when its entry changes.
+pub fn slot_yaw(fields: &BTreeMap<u64, Value>, entry: &Json, n: u64) -> i64 {
+    let int = |v: &Value| match v {
+        Value::Uint(u) => i64::try_from(*u).ok(),
+        Value::Nint(u) => i64::try_from(*u).ok().map(|u| -u - 1),
+        _ => None,
+    };
+    let own = match fields.get(&crate::select::F_SLOTS) {
+        Some(Value::Array(rows)) => rows.iter().find_map(|r| match r {
+            Value::Array(r) if r.first() == Some(&Value::Uint(n)) => {
+                Some(r.get(4).and_then(int).unwrap_or(0))
+            }
+            _ => None,
+        }),
+        _ => None,
+    };
+    let written = || {
+        let k = usize::try_from(n).ok()?.checked_sub(1)?;
+        match entry.get("slots")?.obj()?.get(k)?.1.get("yaw_mdeg")? {
+            Json::Int(m) => i64::try_from(*m).ok(),
+            _ => None,
+        }
+    };
+    own.or_else(written).unwrap_or(0)
+}
+
 /// The places of slot `n` (numbered 1, 2, ... in the entry's order, as [`slots_of`] numbers them) of an entry, `[x, y, z]`
 /// mm in the thing's frame (#7748): its `places_mm`, one for each thing it admits, else its `at_mm` alone. `None` when
 /// the slot names no point. What a slot of several holds stands at these, each at its own, never all at one.
@@ -1676,6 +1724,28 @@ mod tests {
         read(text.as_bytes(), &|_| false)
     }
 
+    /// #9006: a creator's kind may say where its crew stands, as a boot kind's entry does; a malformed one is refused
+    /// naming its path.
+    #[test]
+    fn i9006_a_creators_kind_says_where_its_crew_stands() {
+        let beam = |crew: &str| {
+            read(
+                format!(
+                    r#"{{"format": "souls-entry/1", "kind": "yard:beam", "owner": "thing",
+                        "geometry": {{"bounds_mm": [51, 102, 2743]}}, "crew": {crew}}}"#
+                )
+                .as_bytes(),
+                &|_| false,
+            )
+        };
+        assert!(beam(r#"{"carry_mm": [[0, 0, -760], [0, 0, 760]], "put_off_mm": 450}"#).is_ok());
+        let Err((name, why)) = beam(r#"{"put_off_mm": -1}"#) else {
+            panic!("refused")
+        };
+        assert_eq!(name, "kind.invalid");
+        assert!(why.starts_with("crew.put_off_mm:"), "{why}");
+    }
+
     #[test]
     fn a_kinds_own_solids_are_field_12s_rows() {
         let rows = solids("[[-572, 0, 38, 38, 0, 0, 2438], [572, 0, 38, 38, 0, 0, 2438]]").unwrap();
@@ -1748,6 +1818,37 @@ mod tests {
         ] {
             assert_eq!(with(bad).unwrap_err().0, "kind.invalid", "{bad}");
         }
+    }
+
+    /// #9310: a slot is turned as the thing's own row of it says, a stored one kept when the entry has changed since; with
+    /// no row, as the entry says; with neither, not at all.
+    #[test]
+    fn i9310_a_slot_is_turned_as_its_things_own_row_says_else_as_its_entry_does() {
+        let entry = json::parse(
+            r#"{"slots": {"near": {"at_mm": [0, 460, -620]}, "far": {"at_mm": [0, 460, 620], "yaw_mdeg": 180000}}}"#,
+        )
+        .unwrap();
+        let with = |rows: Option<Value>| -> BTreeMap<u64, Value> {
+            rows.into_iter()
+                .map(|r| (crate::select::F_SLOTS, r))
+                .collect()
+        };
+        let turns = |f: &BTreeMap<u64, Value>| [1, 2, 3].map(|n| slot_yaw(f, &entry, n));
+        assert_eq!(turns(&with(None)), [0, 180_000, 0]);
+        assert_eq!(turns(&with(slots_of(&entry))), [0, 180_000, 0]);
+        let row = |n: u64, yaw: Value| {
+            Value::Array(vec![
+                Value::Uint(n),
+                Value::Uint(0),
+                Value::Uint(460),
+                Value::Uint(620),
+                yaw,
+                Value::Uint(1),
+            ])
+        };
+        // Placed before its entry turned the far one; and a row turned the other way round.
+        let old = Value::Array(vec![row(2, Value::Uint(0)), row(1, Value::Nint(89_999))]);
+        assert_eq!(turns(&with(Some(old))), [-90_000, 0, 0]);
     }
 
     /// #7748 (review): the engine's definition check refuses what the entry check does: a thing slot of several at one
@@ -1964,7 +2065,8 @@ mod tests {
         let toast = |roles: &str, more: &str| {
             format!(
                 r#"{{"format": "souls-entry/1", "kind": "yard:toast", "owner": "thing",
-                    "links": {{"host": {{"n": 1, "from": "body", "most": 1}}, "guest": {{"n": 2, "from": "body", "most": 2}}}},
+                    "links": {{"host": {{"n": 1, "from": "body", "most": 1}}, "guest": {{"n": 2, "from": "body", "most": 2}},
+                              "mic": {{"n": 3, "from": "thing", "most": 1}}, "mics": {{"n": 4, "from": "thing", "most": 2}}}},
                     "slots": {{"head": {{"admits": "body", "most": 1, "at_mm": [0, 0, -900]}}}},
                     "geometry": {{"bounds_mm": [3000, 100, 3000]}},
                     "forms": {{"wave": {{"who": "anyone", "starts": "act", "needs": [], "steps": [], "effects": []}}}},
@@ -1979,6 +2081,13 @@ mod tests {
             "{:?}",
             read(toast(good, "").as_bytes(), &|_| false).err()
         );
+        for floor in [r#""host""#, r#""mic""#, r#"{"held": "mic"}"#] {
+            let roles = format!(r#"{{"now": {{"floor": {floor}}}}}"#);
+            assert!(
+                read(toast(&roles, "").as_bytes(), &|_| false).is_ok(),
+                "{floor}"
+            );
+        }
         let refused = |text: String| {
             read(text.as_bytes(), &|_| false)
                 .err()
@@ -2029,6 +2138,15 @@ mod tests {
             ),
             (r#"{"lasts_s": 0}"#, "roles.lasts_s"),
             (r#"{"now": {"floor": "nobody"}}"#, "roles.now.floor"),
+            // #8648: a floor that goes with a held thing names one link of most 1 from a thing, and nothing else
+            (r#"{"now": {"floor": {"held": "none"}}}"#, "roles.now.floor"),
+            (r#"{"now": {"floor": {"held": "host"}}}"#, "roles.now.floor"),
+            (r#"{"now": {"floor": {"held": "mics"}}}"#, "roles.now.floor"),
+            (r#"{"now": {"floor": {"held": 1}}}"#, "roles.now.floor"),
+            (
+                r#"{"now": {"floor": {"held": "mic", "or": "host"}}}"#,
+                "roles.now.floor",
+            ),
             (
                 r#"{"Host": {"need": "required", "places": {"in": "this", "slots": ["head"]}}}"#,
                 "roles.Host",

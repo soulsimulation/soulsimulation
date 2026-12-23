@@ -763,18 +763,23 @@ pub fn addressed(name: &str, fields: &BTreeMap<u64, Value>) -> Option<BTreeSet<I
 }
 
 /// The events of an activity its members are told wherever they stand (0.135): a join (an offer's answer of yes), its
-/// start, a leave, its end (`souls:activity-ended`, at a member's body), its expiry, a carry's set-down, (#5412) a
-/// crew's `souls:activity-ready` and (#8306) the world's word that it could not let a member out at an end
+/// start, a leave, its end (`souls:activity-ended`, at a member's body), its expiry, a carry's set-down, (#8109) why
+/// its load may not come down yet, (#9545) why its work or a member's leave waits, (#5412) a crew's
+/// `souls:activity-ready` and (#8306) the world's word that it could not let a member out at an end
 /// (`souls:not-released`, at that member's body, to it alone), each with
 /// the activity in field 1 or as the node it is written at. The view tier addresses each to the bodies that were
 /// members as it was written and those it made members (`worldd`'s hub keeps the membership links).
-pub const TO_MEMBERS: [&str; 9] = [
+pub const TO_MEMBERS: [&str; 11] = [
     "souls:activity-joined",
     "souls:activity-started",
     "souls:activity-left",
     "souls:activity-ended",
     "souls:activity-expired",
     "souls:carry-set-down",
+    // #8109: why its load may not come down yet, with a member's leave waiting for that.
+    "souls:set-down-waiting",
+    // #9545: why an activity's work, or the leave of one of its members, waits.
+    "souls:member-waiting",
     // #5412: a crew ready for its load's next step.
     "souls:activity-ready",
     // #5378: a member whose Soul's client was away too long, taken out.

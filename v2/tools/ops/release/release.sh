@@ -142,6 +142,8 @@ set -euo pipefail
 
 DATA=${RELEASE_DATA:-/var/lib/souls}
 WORLDS_ROOT=${WORLDS_ROOT:-$DATA/worlds}
+# the longest one world's `worldd entries plan|stage` may take, seconds
+ENTRIES_WITHIN_S=${ENTRIES_WITHIN_S:-300}
 LIB=${RELEASE_LIB:-/usr/local/lib/souls}
 ETC=${RELEASE_ETC:-/etc/souls}
 UNITS=${RELEASE_UNITS:-/etc/systemd/system}
@@ -485,17 +487,23 @@ bodies_worlds() {
 # One world's `worldd entries <plan|stage>`, by this release's worldd on this release's kinds; its status (3: refused).
 # A stage writes <world>/entries.next only; the world's deploy swaps it in (or a stage that finds nothing removes it).
 entries_world() {
-  local act=$1 rel=$2 w=$3 f=$WORLDS_ROOT/worlds/$3 bin out s=0
+  local act=$1 rel=$2 w=$3 f=$WORLDS_ROOT/worlds/$3 bin out s=0 within
   bin=$WORLDS_ROOT/builds/$(artifact "$rel/manifest.json" worldd)/worldd
   if [ ! -d "$f/entries" ] || [ ! -d "$rel/reseed/kinds" ]; then
-    [ "$act" != stage ] || rm -rf "$f/entries.next"
+    [ "$act" != stage ] || [ -e "$f/entries.swapping" ] || rm -rf "$f/entries.next"
     if [ ! -d "$f/entries" ]; then echo "entries: $w: kept: no entries"; else echo "entries: $w: kept: this release carries no kinds (staged by an older release-v2)"; fi
     return 0
   fi
-  out=$("$bin" entries "$act" --dir "$f" --kinds "$rel/reseed/kinds" 2>&1) || s=$?
+  # it reads the whole world from its disk (9 s for Eden's): one that does not come back is stopped, having staged nothing
+  if command -v timeout > /dev/null; then within=(timeout -k 5 "$ENTRIES_WITHIN_S"); else within=(env); fi
+  out=$("${within[@]}" "$bin" entries "$act" --dir "$f" --kinds "$rel/reseed/kinds" 2>&1) || s=$?
   # the build's own lines (its rides, punts, stand points and header) are the world's start's to print, not this
   grep -E '^(entries|kept|refused|worldd entries)' <<< "$out" || true
-  [ "$s" = 0 ] || [ "$s" = 3 ] || echo "entries: $w: not upgraded: worldd entries $act exited $s"
+  case $s in
+    0 | 3) ;;
+    124 | 137) echo "entries: $w: not upgraded: worldd entries $act stopped (exit $s; it has $ENTRIES_WITHIN_S s)" ;;
+    *) echo "entries: $w: not upgraded: worldd entries $act exited $s" ;;
+  esac
   return "$s"
 }
 
@@ -875,8 +883,9 @@ move() {
     if "$rel/bin/deploy" "$w" "$worldd" --window-s "${RELEASE_WINDOW_S:-60}" $leave | tee "$rel/deploy.out"; then
       if [ "$(tail -n 1 "$rel/deploy.out")" = MovedAsleep ]; then echo asleep > "$rel/moved/$w"; else touch "$rel/moved/$w"; fi
     else
-      # never left for a later deploy to take
-      rm -rf "$WORLDS_ROOT/worlds/$w/entries.next"
+      # never left for a later deploy to take; but one killed as it swapped them (its note stands, #9483) may have put
+      # the world's own there: the next stage, or deploy, gives them their name
+      [ -e "$WORLDS_ROOT/worlds/$w/entries.swapping" ] || rm -rf "$WORLDS_ROOT/worlds/$w/entries.next"
       # A world other than the canary whose rehearsal failed was never pinned or restarted: it keeps its build and
       # serves, and the other worlds move. Any other failure, and the canary's, stops the move here.
       if [ "$w" != "$canary" ] && grep -q '^NotDeployed { why: "rehearsal\.' <(tail -n 1 "$rel/deploy.out"); then
@@ -1374,6 +1383,11 @@ rollback() {
   [ -n "$rel" ] || refuse "rollback.from-unknown: no staged release has worldd $from"
   rel=$(dirname "$rel")
   [ -f "$WORLDS_ROOT/builds/$to/worldd" ] || refuse "rollback.to-missing: $to is not on this machine"
+  # The library of the release that brought <to>, when it is still staged: a kind <to> cannot read whose earlier
+  # entry the world does not keep (a world made since) is taken from it (#9512).
+  local was kinds=()
+  was=$(grep -l "\"name\":\"worldd\",\"hash\":\"$to\"" "$DATA"/releases/*/manifest.json 2> /dev/null | head -1 || true)
+  if [ -n "$was" ] && [ -d "$(dirname "$was")/reseed/kinds" ]; then kinds=(--kinds "$(dirname "$was")/reseed/kinds"); fi
   directory_env
   for w in "$@"; do
     echo "rollback: $w to ${to:0:16}… from ${from:0:16}…"
@@ -1385,7 +1399,7 @@ rollback() {
       continue
     fi
     # a sleeper is pinned back and stays asleep (#6586)
-    if "$rel/bin/deploy" rollback "$w" "$to" --from "$from" --leave-asleep; then
+    if "$rel/bin/deploy" rollback "$w" "$to" --from "$from" --leave-asleep --entries-within-s "$ENTRIES_WITHIN_S" ${kinds[@]+"${kinds[@]}"}; then
       rm -f "$rel/moved/$w"
     else
       status=3

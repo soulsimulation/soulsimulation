@@ -177,3 +177,29 @@ export function seatFindings(entry) {
   }
   return out;
 }
+
+/** The farthest in from an end of a load its end grip may be, µm: carry/mod.rs `GRIP_REACH` less `END_CLEAR` (a body's radius
+ *  and its clearance, 0.34 m), as sim's own test holds every load of the library to (carry/tests.rs, e202). */
+export const END_GRIP_IN = rustConst('../activity/carry/mod.rs', 'GRIP_REACH') - 340_000;
+
+/** Why a crew cannot lift a thing of this entry (#8802), as carry/mod.rs `Load::of` reads a load: `state.carry_crew` says how
+ *  many carry it, and it has a grip for each, the outermost two apart along the side it is carried along (the one they are farthest apart on, #8885) and near its ends. Null when a crew can. */
+export function crewGripFault(entry) {
+  const crew = entry.state?.carry_crew?.default, sides = entry.geometry?.bounds_mm;
+  if (!Number.isInteger(crew) || crew < 2) return { path: 'state.carry_crew', reason: 'two Souls move it, and it does not say how many carry it', fix: 'add state.carry_crew, a count whose default is 2 (or more)' };
+  if (!Array.isArray(sides)) return { path: 'geometry.bounds_mm', reason: 'two Souls move it, and it does not say how large it is', fix: 'add geometry.bounds_mm' };
+  // #8885: the side it is carried along is the one its outermost grips are farthest apart on; its longest side breaks a tie
+  // (`Load::of`'s order: how far apart, the longest side, the longer side, x before y before z).
+  const all = gripsOf(entry), longest = sides.indexOf(Math.max(...sides));
+  const apart = (i) => (all.length ? Math.max(...all.map((g) => g[i])) - Math.min(...all.map((g) => g[i])) : 0);
+  const order = (i) => [apart(i), i === longest ? 1 : 0, sides[i], 3 - i];
+  const before = (a, b) => { const k = a.findIndex((v, n) => v !== b[n]); return k >= 0 && a[k] > b[k]; };
+  const axis = [1, 2].reduce((best, i) => (before(order(i), order(best)) ? i : best), 0);
+  const half = sides[axis] * 500, middle = axis === 1 ? half : 0;
+  const along = all.map((g) => g[axis] - middle).sort((a, b) => a - b);
+  const fix = `add a "grip" point at each end of the side it is carried along, at most ${END_GRIP_IN / 1000} mm in from the end, where its shape can be held (a level side carries it standing, its height lays it lengthways), or say "fixed" when it does not move`;
+  if (along.length < crew) return { path: 'points', reason: `two Souls move it, and it has ${along.length} grip${along.length === 1 ? '' : 's'} for a crew of ${crew}`, fix };
+  if (along.at(-1) <= along[0]) return { path: 'points', reason: `two Souls move it, and its outermost grips are not apart along one of its sides`, fix };
+  if (half + along[0] > END_GRIP_IN || half - along.at(-1) > END_GRIP_IN) return { path: 'points', reason: `two Souls move it, and its outermost grips are ${(half + along[0]) / 1000} and ${(half - along.at(-1)) / 1000} mm in from its ends`, fix };
+  return null;
+}

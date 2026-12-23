@@ -110,6 +110,23 @@ const LACKS: [(Mask, &str); 4] = [
     (SWIM, "link-needs-swim"),
 ];
 
+/// #9074: the next step a too-narrow link's words end with ([`Map::too_narrow_words`]), after "walk somewhere else".
+/// A world that holds a body catalogue says it in its own presets' names, or that none fits (worldd `bodies.rs`).
+pub const WEAR_STEP: &str = ", or wear a smaller body";
+
+/// #9040: whether a route's refusal `e` is a missing way, not a body off its ground or lacking an ability: `no-route`
+/// naming no ability the body lacks (`link-needs-*`, or `door-needs-hands` at a shut door), or the raised top a
+/// `no-route` is said as when the way's end is high over the ground (`crate::walk::town::TOP_TOO_HIGH`: a building's
+/// upper floor no way fits). Only such a refusal is answered with a narrower link on another class's way.
+pub fn no_way(e: &Refusal) -> bool {
+    (e.name == "no-route" || e.name == crate::walk::town::TOP_TOO_HIGH)
+        && !LACKS
+            .iter()
+            .map(|(_, why)| *why)
+            .chain(["door-needs-hands"])
+            .any(|why| e.detail.contains(why))
+}
+
 /// What a link's move needs of a body (a shut door needs hands besides).
 pub fn needs(kind: Kind) -> Mask {
     match kind {
@@ -812,7 +829,19 @@ impl Map {
             open = open.on(t);
         }
         let cuts = open.cut_all(1);
-        let map = Map::build_cut(tree, ground, size, version, &open, tops.as_ref(), &cuts, 1)?.0;
+        let room = crate::links::WHOLE_BODY;
+        let map = Map::build_cut(
+            tree,
+            ground,
+            size,
+            version,
+            &open,
+            tops.as_ref(),
+            &cuts,
+            1,
+            room,
+        )?
+        .0;
         Ok((map, tops))
     }
 
@@ -820,7 +849,8 @@ impl Map {
     /// with the buildings it read, before their floors were joined, the open ground's gates last, and the joins found
     /// between their floors ([`crate::links::floor_joins`]) (S5: the town assembles from the same cut, reads and joins). `tops` is its
     /// terrain with the tops of its ground cover and low boxes ([`crate::ground::scene::Terrain::with_tops`]), the
-    /// height a body stands at there: a link's end on the open ground stands on it (#6817).
+    /// height a body stands at there: a link's end on the open ground stands on it (#6817). `room`: each building is
+    /// read with the room check ([`Building::read_checked`], #8412) or by its crossings' ends alone.
     #[allow(clippy::too_many_arguments)]
     pub fn build_cut(
         tree: &Tree,
@@ -831,6 +861,7 @@ impl Map {
         tops: Option<&crate::ground::scene::Terrain>,
         cuts: &[((i32, i32), crate::ground::Patch)],
         threads: usize,
+        room: bool,
     ) -> Result<Cut, String> {
         let radius = size.radius_mm();
         let gh = tree.handle(ground).ok_or("no such ground")?;
@@ -931,7 +962,7 @@ impl Map {
                     doors: &gdoors,
                     terrain: tops,
                 };
-                Building::read_sized(tree, id, Some(open), radius)
+                Building::read_checked(tree, id, Some(open), radius, room)
             };
             // Thread `t` reads every `threads`th building from the `t`th, so neighbouring big buildings (a street of
             // them) spread over the threads, not all on one (#7618); the reads are put back in the buildings' order.
@@ -2622,6 +2653,20 @@ impl Map {
         }
     }
 
+    /// #8950: the words a refused route says of link `id` (`link <id>: link-too-narrow: ...`, with both widths and the
+    /// next step) when it is too narrow for this map's class, as [`blocked_by`] judges it; none for any other link.
+    pub fn too_narrow_words(&self, id: Id) -> Option<String> {
+        let l = self.links.iter().position(|k| k.id == id && !k.gone)?;
+        let link = &self.links[l];
+        (link.kind != Kind::Ladder && too_narrow(link.width, self.size.radius_mm())).then(|| {
+            format!(
+                "link {}: link-too-narrow{}",
+                show(id),
+                self.widths(l as u32, "link-too-narrow")
+            )
+        })
+    }
+
     /// For a link too narrow for this map's class: its door, if one stands in it, and both widths.
     fn widths(&self, l: u32, why: &str) -> String {
         let link = &self.links[l as usize];
@@ -2632,12 +2677,18 @@ impl Map {
         let door = link
             .door
             .map_or(String::new(), |d| format!(" (door {})", show(d)));
+        // #8950: one flight of stairs, said as one ("the flight of stairs is", never "the stairs is").
+        let what = match link.kind {
+            crate::links::Kind::Stairs => "flight of stairs".to_owned(),
+            k => format!("{k:?}").to_lowercase(),
+        };
+        // #9074: short enough that an answer's detail (`replica::intents::DETAIL_MOST`, 240 bytes) holds the next step
+        // whole, with the world's presets named in it (worldd `bodies.rs`): before, the step was the part cut.
         format!(
-            ": the {}{door} is {} mm wide; a {} body is {} mm wide, {} mm with its clearance",
-            format!("{:?}", link.kind).to_lowercase(),
+            ": the {what}{door} is {} mm wide; a {} body needs {} mm with its clearance; next: walk somewhere \
+             else{WEAR_STEP}",
             link.width / 1000,
             self.size.name(),
-            2 * r,
             2 * (r + MARGIN)
         )
     }

@@ -485,18 +485,196 @@ pub const ANSWER_TIMES: u64 = 3;
 /// The most bytes of a refusal's detail an answer carries (its field 8).
 pub const DETAIL_MOST: usize = 240;
 
-/// A refusal's detail as an answer carries it: printable, on one line, at most [`DETAIL_MOST`] bytes cut at a
-/// character; None when nothing is left.
+/// Where an answer's words say what to do next, last (`<why>; next: <step>`).
+pub const NEXT_STEP: &str = "; next: ";
+
+/// What ends words cut to fit [`DETAIL_MOST`], so a reader can tell they were cut.
+pub const CUT_MARK: &str = "…";
+
+/// A refusal's detail as an answer carries it: printable, on one line, at most [`DETAIL_MOST`] bytes; None when
+/// nothing is left. Words over it are cut at a word and end in [`CUT_MARK`], and a next step is kept whole (#9085):
+/// words that hold [`NEXT_STEP`] lose the part before it, cut at a word, and keep `; next: <step>` whole. A step with no
+/// room left for the mark before it is said alone, `next: <step>`, whole; only one over the cap alone is cut, at a word,
+/// with the mark.
 pub fn answer_detail(text: &str) -> Option<String> {
-    let mut out = String::new();
-    for c in text.chars().map(|c| if c.is_control() { ' ' } else { c }) {
-        if out.len() + c.len_utf8() > DETAIL_MOST {
+    let text: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let text = text.trim();
+    if text.len() <= DETAIL_MOST {
+        return (!text.is_empty()).then(|| text.to_owned());
+    }
+    let out = match text.rfind(NEXT_STEP) {
+        Some(at) if text.len() - at + CUT_MARK.len() <= DETAIL_MOST => {
+            let step = &text[at..];
+            format!(
+                "{}{step}",
+                cut_at_word(&text[..at], DETAIL_MOST - step.len())
+            )
+        }
+        Some(at) => {
+            let step = text[at..].trim_start_matches([';', ' ']);
+            if step.len() <= DETAIL_MOST {
+                step.to_owned()
+            } else {
+                cut_at_word(step, DETAIL_MOST)
+            }
+        }
+        None => cut_at_word(text, DETAIL_MOST),
+    };
+    (!out.is_empty()).then_some(out)
+}
+
+/// `text` within `most` bytes with [`CUT_MARK`] at its end: cut at the last word that fits whole (at a character when
+/// its first word does not), the spaces and `,;:` before the cut left out.
+fn cut_at_word(text: &str, most: usize) -> String {
+    let room = most.saturating_sub(CUT_MARK.len());
+    let mut end = 0;
+    for (i, c) in text.char_indices() {
+        if i + c.len_utf8() > room {
             break;
         }
-        out.push(c);
+        end = i + c.len_utf8();
     }
-    let out = out.trim().to_owned();
-    (!out.is_empty()).then_some(out)
+    let whole = text[end..].chars().next().is_none_or(char::is_whitespace);
+    let kept = match text[..end].rfind(char::is_whitespace) {
+        Some(space) if !whole => &text[..space],
+        _ => &text[..end],
+    };
+    format!(
+        "{}{CUT_MARK}",
+        kept.trim_end_matches(|c: char| c.is_whitespace() || ",;:".contains(c))
+    )
+}
+
+/// A refusal's place to stand (its field 9, #8833): the node to stand on (the open ground, a floor of a building, a
+/// deck, the floor of a thing that moves), the point in that node's own frame, µm, and whether the refused act is to
+/// be asked again from there. As `{1: node, 2: [x, y, z], 3: 1}`, 3 left out when standing there is the whole step.
+/// The node says the storey and the building by being that node, and a point in a moving frame stays true while the
+/// thing moves. The height is the point's own: a node's pieces at one point on the plan are told apart by it. It is
+/// followed by the walk intent that exists: a walk whose target is the node and whose point is this one, unless it is
+/// `carried`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stand {
+    pub on: Id,
+    pub at: [i64; 3],
+    pub again: bool,
+    /// Not a walk target (field 4): the asker is in a seat that runs and the seat carries it there. It waits for the
+    /// stop, then asks again; a walk to this node and point is not the step.
+    pub carried: bool,
+}
+
+impl Stand {
+    pub fn to_value(self) -> Value {
+        let mut m = vec![
+            (1, self.on.to_value()),
+            (2, Value::Array(self.at.iter().map(|n| int(*n)).collect())),
+        ];
+        if self.again {
+            m.push((3, Value::Uint(1)));
+        }
+        if self.carried {
+            m.push((4, Value::Uint(1)));
+        }
+        map(m)
+    }
+
+    /// The value read back; `None` for anything that is not one.
+    pub fn from_value(v: &Value) -> Option<Stand> {
+        let Value::Map(m) = v else { return None };
+        let on = read_id(m.get(&1)?).ok()?;
+        let Value::Array(p) = m.get(&2)? else {
+            return None;
+        };
+        let p: Vec<i64> = p.iter().map(|n| read_int(n).ok()).collect::<Option<_>>()?;
+        Some(Stand {
+            on,
+            at: p.try_into().ok()?,
+            again: m.get(&3) == Some(&Value::Uint(1)),
+            carried: m.get(&4) == Some(&Value::Uint(1)),
+        })
+    }
+
+    /// The words that say it ([`stand_words`]): the open ground's (`open`), or with its height and its node.
+    pub fn clause(&self, open: bool) -> String {
+        stand_words(self.at, (!open).then_some(self.on))
+    }
+}
+
+/// The one place a point to stand at is put in words, in whole mm: `stand at (x, z) mm` on the open ground (`on` is
+/// none), where the plan alone says where; on any other node its height and the node too, `stand at (x, y, z) mm on
+/// <node>`.
+pub fn stand_words(at: [i64; 3], on: Option<Id>) -> String {
+    let [x, y, z] = at.map(|n| n / 1000);
+    match on {
+        None => format!("stand at ({x}, {z}) mm"),
+        Some(node) => format!(
+            "stand at ({x}, {y}, {z}) mm on {}",
+            crate::world_model::show(node)
+        ),
+    }
+}
+
+/// A refusal's next step as a fact (its field 10, #9480), written by the code that refuses beside its words, from the
+/// one value its `; next:` is made of: an act the asker sends, or a wait. As `{1: act, 2: this, 3: [[argument, value],
+/// ...]}`, 3 left out when it takes none, or `{4: seconds}`. It names only the thing asked of, one the act was decided
+/// with (given, or chosen by the world for an argument left out), or the asker's own body, never one a closed container
+/// keeps from the asker, and only an act the refusing rules found nothing against as they refused. No step is
+/// no answer about steps: the words may still name one (what is not one act of the asker's, or was not judged).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NextStep {
+    /// Form `act`, by its plain name, of node `this`.
+    Act {
+        act: Name,
+        this: Id,
+        args: BTreeMap<Name, StepArg>,
+    },
+    /// Whole seconds until the world itself has made what was asked possible: then the same act again.
+    Wait { s: u64 },
+}
+
+/// An argument of a [`NextStep::Act`]: a choice or a place of the thing's own by its name, a number, or a thing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepArg {
+    Name(Name),
+    Int(i64),
+    Thing(Id),
+}
+
+impl NextStep {
+    pub fn to_value(&self) -> Value {
+        let (act, this, args) = match self {
+            NextStep::Wait { s } => return map(vec![(4, Value::Uint(*s))]),
+            NextStep::Act { act, this, args } => (act, this, args),
+        };
+        let mut m = vec![(1, Value::Text(act.clone())), (2, this.to_value())];
+        if !args.is_empty() {
+            let args = args.iter().map(|(k, v)| {
+                let v = match v {
+                    StepArg::Name(n) => Value::Text(n.clone()),
+                    StepArg::Int(n) => int(*n),
+                    StepArg::Thing(id) => id.to_value(),
+                };
+                Value::Array(vec![Value::Text(k.clone()), v])
+            });
+            m.push((3, Value::Array(args.collect())));
+        }
+        map(m)
+    }
+
+    /// Every id it names.
+    pub fn ids(&self) -> impl Iterator<Item = Id> + '_ {
+        let (this, args) = match self {
+            NextStep::Act { this, args, .. } => (Some(*this), Some(args)),
+            NextStep::Wait { .. } => (None, None),
+        };
+        let given = args.into_iter().flatten().filter_map(|(_, v)| match v {
+            StepArg::Thing(id) => Some(*id),
+            _ => None,
+        });
+        this.into_iter().chain(given)
+    }
 }
 
 /// How an intent is answered (rules 8 and 9). The zone's writer mints an id for each intent it reads (T3, from its
@@ -519,7 +697,10 @@ pub enum Answer {
     /// failing operation, 8: detail}`: 6 left out when empty; 7, an edit's operation by its place in the batch (rule
     /// 15), left out when none; 8, the refusal's own words for a person or an agent (`together.too-far`'s distances),
     /// UTF-8 bytes (a text is a name), at most [`DETAIL_MOST`], left out when it has none. A client acts on the
-    /// reason; the detail is for reading.
+    /// reason; the detail is for reading. `9: stand`, the place to stand that is the refusal's next step ([`Stand`],
+    /// #8833), left out when it has none: a fact, so no client reads a point out of the words. `10: next`, the
+    /// refusal's next step ([`NextStep`], #9480), left out when the code that refused states none. An answer goes to
+    /// the asker alone.
     Refused {
         actor: Actor,
         sequence: u64,
@@ -528,6 +709,8 @@ pub enum Answer {
         changed: Vec<Id>,
         op: Option<u64>,
         detail: Option<String>,
+        stand: Option<Stand>,
+        next: Option<Box<NextStep>>,
     },
     /// `{1: actor, 2: sequence, 3: 3, 4: intent id}`: a move accepted, to be resolved.
     Accepted {
@@ -543,6 +726,15 @@ pub enum Answer {
     },
     /// `{3: 5, 4: reason}`: bytes refused before an actor and a sequence were read (too large, not a record).
     Unread { reason: Name },
+    /// `{1: actor, 2: sequence, 3: 6, 4: [edit, ...], 5: older}`: the edits the world keeps for undo (#8862,
+    /// `edit::kept`), newest first, and how many older ones it keeps. Only the world's creator is ever given one, only
+    /// for asking (`edit::wire::KEPT`), and it is neither logged nor kept.
+    Kept {
+        actor: Actor,
+        sequence: u64,
+        edits: Vec<crate::edit::kept::Edit>,
+        older: u64,
+    },
 }
 
 impl Answer {
@@ -580,6 +772,8 @@ impl Answer {
                 changed,
                 op,
                 detail,
+                stand,
+                next,
             } => {
                 let mut m = head(a, sequence, 2);
                 m.push((4, Value::Text(reason.clone())));
@@ -596,6 +790,8 @@ impl Answer {
                         .as_ref()
                         .map(|d| (8, Value::Bytes(d.as_bytes().to_vec()))),
                 );
+                m.extend(stand.map(|s| (9, s.to_value())));
+                m.extend(next.as_ref().map(|n| (10, n.to_value())));
                 map(m)
             }
             Answer::Accepted {
@@ -618,6 +814,18 @@ impl Answer {
             }
             Answer::Unread { reason } => {
                 map(vec![(3, Value::Uint(5)), (4, Value::Text(reason.clone()))])
+            }
+            Answer::Kept {
+                actor: a,
+                sequence,
+                edits,
+                older,
+            } => {
+                let mut m = head(a, sequence, 6);
+                let edits = edits.iter().map(crate::edit::kept::Edit::to_value);
+                m.push((4, Value::Array(edits.collect())));
+                m.push((5, Value::Uint(*older)));
+                map(m)
             }
         }
     }

@@ -178,6 +178,8 @@ fn rules(rack: &Rack, souls: &[Id]) -> Rules {
         kinds,
         souls: souls.iter().copied().collect(),
         audiences: BTreeMap::new(),
+        plain: Default::default(),
+        lends: Default::default(),
     }
 }
 
@@ -293,6 +295,7 @@ fn built(rack: &Rack, build: &Build) -> (Replica, Header, Assembly, Minter) {
             fields: BTreeMap::from([(F_STATE, Value::Uint(2))]),
         });
         let mut links = Vec::new();
+        let mut bodies = Vec::new();
         for _ in 0..build.holders[k] {
             let (body, link) = (id(), id());
             changes.push(Change::Link {
@@ -303,7 +306,9 @@ fn built(rack: &Rack, build: &Build) -> (Replica, Header, Assembly, Minter) {
                 audience: Audience::Everyone,
             });
             links.push(link);
+            bodies.push(body);
         }
+        changes.push(super::shade_tests::held_by(act, *f, &bodies));
         holds[k] = Some((act, links));
     }
     let (mut beams, mut joints) = (Vec::new(), Vec::new());
@@ -814,7 +819,8 @@ fn family() -> Family {
 }
 
 /// A hold: two roles, each taking its body's hands.
-fn hold() -> ActivityKind {
+/// With `stay`, a third role, `test:stay` (#5434: apart from the crew).
+fn hold_with(stay: bool) -> ActivityKind {
     let role = |r: &str| {
         Value::Map(BTreeMap::from([
             (1, Value::Text(n(r))),
@@ -833,7 +839,10 @@ fn hold() -> ActivityKind {
         (2, Value::Uint(1)),
         (
             3,
-            Value::Array(vec![role("test:footer"), role("test:lifter")]),
+            Value::Array(match stay {
+                true => vec![role("test:footer"), role("test:lifter"), role("test:stay")],
+                false => vec![role("test:footer"), role("test:lifter")],
+            }),
         ),
         (4, Value::Uint(60_000_000)),
         (5, Value::Uint(400_000)),
@@ -843,13 +852,18 @@ fn hold() -> ActivityKind {
 
 /// A frame of the bay held by two Souls through B5's activity, the hold started; then one of them leaves.
 fn leave_one(crew: u64) -> Result<(), (String, String, Id)> {
+    leave_with(crew, false)
+}
+
+/// [`leave_one`]; with `stay`, a third member has joined the hold in a role apart from its crew (#5434).
+fn leave_with(crew: u64, stay: bool) -> Result<(), (String, String, Id)> {
     let rack = rack(5_791, crew);
     let mut mint = Minter::new(Scope([0x19; 16]));
     let mut id = || mint.mint().expect("an id");
     let root = id();
     let (bay, frame) = (id(), id());
-    let bodies = [id(), id()];
-    let souls = [id(), id()];
+    let bodies = [id(), id(), id()];
+    let souls = [id(), id(), id()];
     let bytes = header(root, &rack);
     let h = Header::read(&bytes).expect("a header");
     let rules = rules(&rack, &souls);
@@ -916,7 +930,7 @@ fn leave_one(crew: u64) -> Result<(), (String, String, Id)> {
         .expect("added");
     }
     let next = tree.to_state().next;
-    let mut acts = Activities::new(h, rules, next, vec![hold()]);
+    let mut acts = Activities::new(h, rules, next, vec![hold_with(stay)]);
     let mut intents = Minter::new(Scope([0x20; 16]));
     let mut ask = |k: usize, at| Ask {
         soul: souls[k],
@@ -927,7 +941,11 @@ fn leave_one(crew: u64) -> Result<(), (String, String, Id)> {
     let act = acts
         .propose(&mut tree, &mut mint, ask(0, 1_000), &n(HOLD), frame)
         .expect("proposed");
-    for (k, role) in ["test:footer", "test:lifter"].iter().enumerate() {
+    let roles: &[&str] = match stay {
+        true => &["test:footer", "test:lifter", "test:stay"],
+        false => &["test:footer", "test:lifter"],
+    };
+    for (k, role) in roles.iter().enumerate() {
         acts.join(
             &mut tree,
             &mut mint,
@@ -942,6 +960,14 @@ fn leave_one(crew: u64) -> Result<(), (String, String, Id)> {
     }
     acts.start(&mut tree, &mut c, ask(0, 3_000), act)
         .expect("started");
+    // #9110: its holds name both, as a world writes them when a hold crew starts on a standing part.
+    acts.carry_grips(
+        &mut tree,
+        act,
+        &super::shade_tests::held(frame, &bodies[..2]),
+        (3_000, Actor::World, Cause::World),
+    )
+    .expect("held");
     acts.structure = rack.structure;
     let (mut moves, mut due) = (Moves::new(), DueList::new());
     let before = tree.to_state();
@@ -959,10 +985,24 @@ fn leave_one(crew: u64) -> Result<(), (String, String, Id)> {
         Ok(_) => Ok(()),
         Err(r) => {
             assert_eq!(tree.to_state(), before, "a refusal changes nothing");
-            assert_eq!(acts.members(act).map(<[_]>::len), Some(2), "still both");
+            assert_eq!(
+                acts.everyone(act).map(<[_]>::len),
+                Some(roles.len()),
+                "still all"
+            );
             Err((r.name.to_owned(), r.detail, frame))
         }
     }
+}
+
+/// #5434: a frame held by two with a third member apart from the crew (it would take a load from another level). One
+/// of the two holders leaves: refused `support.holders`, as with no third member, because one apart holds nothing up.
+/// The holders of a part are those its holds name (#9110), and no hold names one apart from the crew.
+#[test]
+fn i5434_a_member_apart_from_the_crew_does_not_hold_a_frame_up() {
+    let (name, detail, _) = leave_with(2, true).expect_err("refused");
+    println!("crew 2 and one apart, one of the two leaves: {name}: {detail}");
+    assert_eq!(name, "support.holders");
 }
 
 #[test]
@@ -1180,6 +1220,7 @@ fn t4_each_empty_slots_waits_agree_with_the_rule_on_a_put_there() {
                     audience: Audience::Everyone,
                     fields: BTreeMap::from([(F_STATE, Value::Uint(2))]),
                 });
+                let mut bodies = Vec::new();
                 for _ in 0..2 {
                     let (body, link) = (mint.mint().expect("an id"), mint.mint().expect("an id"));
                     changes.push(Change::Link {
@@ -1189,7 +1230,9 @@ fn t4_each_empty_slots_waits_agree_with_the_rule_on_a_put_there() {
                         owner: End::Second,
                         audience: Audience::Everyone,
                     });
+                    bodies.push(body);
                 }
+                changes.push(super::shade_tests::held_by(act, part, &bodies));
             }
             for f in seated(pk) {
                 changes.push(Change::Link {
@@ -1228,4 +1271,69 @@ fn t4_each_empty_slots_waits_agree_with_the_rule_on_a_put_there() {
         Value::Map(BTreeMap::new())
     );
     assert_eq!(ft12.structure.waits(live.tree(), bay.root), None, "no bay");
+}
+
+/// #8928: the wiring from the world's entries to the rules a write is asked by ([`Structure::from_entries`] to
+/// `Rules::of_kinds`). One entry, a tray with a place for jars and one for trays; a tree that pins the tray under
+/// another hash than the entry's kind has, as a running world's facts do (B20). The write refuses a tray put into the
+/// jars' place, saying what it takes, and writes one into the trays' place (the control): the tree's kind is found by
+/// its plain name, which only the rules' index finds.
+#[test]
+fn i8928_the_write_finds_a_kind_its_tree_pins_under_another_hash() {
+    use replica::world_model::{parse_kinds, parse_world};
+    let tray = r#"{"format":"souls-entry/1","kind":"test:tray","owner":"thing",
+      "slots":{"jars":{"kinds":["test:jar"],"at_mm":[0,0,0]},"trays":{"kinds":["test:tray"],"at_mm":[300,0,0]}}}"#;
+    let structure = Structure::from_entries(&super::entries_of(&[("tray".into(), tray.into())]));
+    let takes = structure.takes();
+    let (held, kind) = takes.kinds.iter().next().expect("the tray's kind");
+    let slot = |of: &str| {
+        *kind
+            .slots
+            .iter()
+            .find(|(_, l)| l.contains(of))
+            .expect("a place")
+            .0
+    };
+    let (jars, trays) = (slot("test:jar"), slot("test:tray"));
+    let kinds = parse_kinds(&format!(
+        "{{1: \"test:ground\", 2: \"place\", 11: [\"thing\"]}}\n\
+         {{1: \"test:tray\", 2: \"thing\", 6: {{{jars}: [\"thing\"], {trays}: [\"thing\"]}}}}"
+    ))
+    .expect("kinds");
+    let world = "{1: [], 2: {}, 3: [{1: 1, 2: \"test:ground\"}, {1: 10, 2: \"test:tray\", 3: 1}, \
+        {1: 11, 2: \"test:tray\", 3: 1}], 4: []}";
+    let (tree, _) = Tree::load(&parse_world(&kinds, world).expect("a world")).expect("loads");
+    let id = |n: u64| Id::new(replica::ids::FIXTURE_SCOPE_A, n).expect("an id");
+    let pinned = tree
+        .node(tree.handle(id(10)).expect("the tray"))
+        .expect("a node")
+        .kind()
+        .as_str()
+        .to_owned();
+    assert_ne!(&pinned, held, "the tree pins the tray under another hash");
+    let put = |slot: u64| {
+        let created = Change::Create {
+            node: id(20),
+            kind: n(&pinned),
+            pose: pose(id(10), Some(slot)),
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let moved = Change::Reparent {
+            node: id(11),
+            from: Frame {
+                node: id(1),
+                slot: None,
+            },
+            pose: pose(id(10), Some(slot)),
+        };
+        [created, moved]
+            .map(|c| structure.admits(&tree, &[effect(1, id(10), Actor::World, vec![c])]))
+    };
+    for no in put(jars) {
+        let no = no.expect_err("the jars' place");
+        assert_eq!(no.name, "child-not-admitted");
+        assert!(no.detail.contains("it takes test:jar"), "{}", no.detail);
+    }
+    assert_eq!(put(trays), [Ok(()), Ok(())], "the trays' place");
 }

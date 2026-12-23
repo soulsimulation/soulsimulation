@@ -25,12 +25,14 @@ export function shortened(programme, minutes = 1) {
 
 /**
  * What a seat does with one `whatson` answer: nothing while it is already where `next` sends it (or `next` is no
- * join), else leave where it is (its join's `to_go`) and then the join. → [words, ...]
+ * join), else leave where it is (its join's `to_go`) and then the join. `next` is the command alone, or the command and
+ * a remark: in backticks, or after two spaces and a bracket as older clients print it. → [words, ...]
  */
 export function stepFor(seat, answer) {
-  const go = /^join (\S+)$/.exec(String(answer?.next ?? '').trim());
+  const next = String(answer?.next ?? '').trim(), said = /^`([^`]+)`/.exec(next)?.[1] ?? next.split(/\s{2,}\(/)[0];
+  const go = /^join (\S+)( [a-z][\w-]*)?$/.exec(said);
   if (!go || seat.in === go[1]) return [];
-  return [...(seat.in ? [String(seat.toGo ?? `leave ${seat.in}`).split(' ')] : []), ['join', go[1]]];
+  return [...(seat.in ? [String(seat.toGo ?? `leave ${seat.in}`).split(' ')] : []), said.split(' ')];
 }
 
 /**

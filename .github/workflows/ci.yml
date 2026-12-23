@@ -14,11 +14,13 @@
 # Pull request and push runs never run the qualify legs ci-scope.mjs marks `heavy: true` (lightOnly): the
 # full battery runs once a day on main (schedule, 06:23 UTC), on a manual run, and before a release in the remote gate,
 # not per change (Gene, 18 Nov: startup mode). A push to main runs the light set its paths pick. Push
-# runs share one concurrency group, `ci-main`, where a newer push cancels an older one still running; the daily run has
-# its own group, `ci-daily`, and is never cancelled (docs/testing.md#ci-window). GitHub creates scheduled runs hours
+# runs share one concurrency group, `ci-main`: the one under way finishes, and of those waiting GitHub keeps the newest
+# (#9490: when each merge cancelled it, 47 of 60 runs were cancelled on 22 Dec and the cargo cache went unsaved); the daily
+# run has its own group, `ci-daily`, and is never cancelled (docs/testing.md#ci-window). GitHub creates scheduled runs hours
 # late under load, and may drop one (#6736: none on 9 Dec, 8 Dec's at 18:47 UTC), so the schedule has two later times
 # as backups; a scheduled run stands down (cancels itself, which tells the merge train nothing) when a full-scope run
-# on main started in the 20 hours before it, so the battery still runs about once a day.
+# on main started in the 20 hours before it, so the battery still runs about once a day. After a red one, one more goes
+# ahead if main has moved, so a fix is proven the same day (#5540).
 name: ci
 on:
   pull_request:
@@ -40,9 +42,16 @@ permissions:
   contents: read
 concurrency:
   group: ${{ github.event_name == 'push' && 'ci-main' || github.event_name == 'schedule' && 'ci-daily' || format('ci-{0}', github.event.pull_request.number || inputs.pr || github.ref) }}
-  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 # tools/assets pull keeps its content-addressed download cache in its default ~/.cache/sim-assets: on a self-hosted
 # runner that persists on the host's disk across jobs; on a GitHub-hosted one, the media cache steps below carry it.
+# #8947: every cargo build here (the v2 legs, decoder, ops-tools, smoke, group-check) keeps line numbers only, not full
+# debug info: a panic's backtrace still names each file and line, and v2/target (46 GB on 20 Dec) and the cargo cache
+# made from it (8.3 GB, near the repository's 10 GB) shrink. The cache key's `lt` names that setting, and its `o1` the
+# packages v2/Cargo.toml's dev profile optimises (#9490): a change to either is a new key and one cold build, never a
+# restored target built another way.
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 jobs:
   # scope, repo and ci-ok (and the required security, fragment and merge_group proof jobs) run on
   # CI_LIGHT_RUNNER when set (a label, or a JSON label list), else GitHub-hosted. Unset it to go back to hosted runners.
@@ -68,21 +77,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       # #6736: the schedule's later times are backups. A scheduled run stands down when an earlier full-scope run on
-      # main (scheduled, or by hand with no PR) started in the last 20 hours and was not cancelled: it cancels itself.
-      # Only earlier runs count, so two backups GitHub creates together never both stand down.
+      # main (scheduled, or by hand with no PR) started in the last 20 hours and is green or still going: it cancels
+      # itself. After a red one it runs if main has moved since, once (#5540; release-nightly.mjs standDown).
       - name: One full run a day
         if: github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          since=$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ)
-          earlier=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&created=>=$since&per_page=100" \
-            --jq "[.workflow_runs[] | select(.id < $GITHUB_RUN_ID and (.event == \"schedule\" or .event == \"workflow_dispatch\") and .conclusion != \"cancelled\") | .id] | first // empty")
-          if [ -n "$earlier" ]; then
-            echo "run $earlier on main is today's full run; this scheduled run stands down"
+          set -o pipefail
+          why=$(for event in schedule workflow_dispatch; do
+            gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --event "$event" --branch main --limit 30 --json databaseId,event,status,conclusion,createdAt,updatedAt,headSha,url || exit 1
+          done | jq -s add | node .github/scripts/release-nightly.mjs stand-down)
+          if [ -n "$why" ]; then
+            echo "$why; this scheduled run stands down"
             gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
             sleep 120
             echo "::error::the cancel did not take"; exit 1
@@ -119,7 +129,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       # #1462: a removed or renamed gate test is declared in tools/test-harness/renames.json in the same change, and a
       # newly skipped one in quarantine.json, so a release never blocks on an intended rewrite (docs/testing/remote-gate.md#renames)
@@ -170,6 +180,7 @@ jobs:
           tools/worlds/purpose.test.mjs
           tools/test-harness/e2e-controls/controls.test.mjs
           v2/tools/ops/runbook-check.test.mjs
+          .github/scripts/tool-tests.test.mjs
 
   # The client moved (#6216): its source, skill and build live in soulsimulation/soul, and this repository serves the
   # soul release v2/client/release.json pins. A PR may change under v2/client/ only the world's side, the paths below;
@@ -211,9 +222,6 @@ jobs:
     # 21 Nov, job wall time in minutes, p95/max): v2 10.0/29.6 (a cold cargo build) -> 45;
     # packages 9.2/9.3 and web 8.0/8.1 -> 20; types-web, client-cli
     # and soul-tools all under 2.3 -> 15, room for a cold install. Re-measure before tightening.
-    # A `report` leg (ci-scope.mjs: v2-worldd-rack, #6397) only reports: its failure does not fail qualify, so ci-ok,
-    # which reads qualify's result, does not count it.
-    continue-on-error: ${{ matrix.report || false }}
     timeout-minutes: ${{ matrix.kind == 'launcher' && 40 || matrix.kind == 'v2' && 45 || matrix.kind == 'decoder' && 30 || matrix.kind == 'mars-engine' && 30 || matrix.kind == 'packages' && 20 || matrix.kind == 'web' && 20 || 15 }}
     strategy:
       fail-fast: false
@@ -221,6 +229,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
+      # The cargo legs fill a hosted runner's disk: the restored cargo cache (about 10 GB compressed) unpacks into
+      # v2/target, the build adds to it, and the cache save writes its archive to the same disk ("No space left on
+      # device", 20 Dec). Free the toolchains these jobs never use (.NET, Android, Haskell, CodeQL, Swift, Boost)
+      # first, when under 60 GB is free: clearing took 1.4 to 1.7 minutes of every leg on runners with 86 GB free, and a leg
+      # writes about 31 (#9490). GitHub-hosted only: a self-hosted runner's disk is not this job's to clear.
+      - name: Free disk on a hosted runner
+        if: runner.environment == 'github-hosted' && (matrix.kind == 'v2' || matrix.kind == 'decoder' || matrix.kind == 'ops-tools')
+        run: |
+          df -h /
+          free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
+          if [ "$free" -ge 60 ]; then echo "$free GB free: nothing cleared"; exit 0; fi
+          start=$SECONDS
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
+            /usr/share/swift /usr/local/share/boost
+          echo "freed in $((SECONDS - start)) s"
+          df -h /
       # pnpm's version comes from package.json `packageManager` (pnpm@10.27.0). The `v2` job (Rust only) skips the install,
       # but for the legs marked `pnpm` (the facts legs export with the workspace's packages, #6365).
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -228,7 +252,7 @@ jobs:
         # Instances on one host share a user and home, so the default dest would collide between concurrent jobs (#1162).
         with: { dest: '${{ runner.temp }}/setup-pnpm' }
       # The v2 job too: its web steps run TypeScript, which needs Node 22.18 or later.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       # The pnpm store cache, GitHub-hosted only, saved only on main. The store sits under PNPM_HOME (the dest above,
       # in runner.temp), and actions/cache versions an entry by its path: setup-node's `cache: pnpm` made one copy per
@@ -268,13 +292,14 @@ jobs:
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal --no-self-update
           cargo --version
-      # Every v2 leg restores the one cache (about 7.6 GB of the repo's 10 GB, so no cache per leg); only the rust leg,
-      # which builds most of the workspace's dependencies, saves it, on a miss, after its checks (below). Not the worldd
-      # and tools facts legs: they build only in release, which the cache (debug builds) holds none of, and its 9 GB took
-      # them 3 to 7 minutes to restore for nothing (#7648).
+      # Every v2 leg restores the one cache (8.3 GB of the repo's 10 GB on 20 Dec, before line tables only, so no cache
+      # per leg); only the rust leg, which builds most of the workspace's dependencies, saves it, on main and on a miss,
+      # after its checks (below). Not the worldd
+      # and tools facts legs, nor the speed bars': they build only in release, which the cache (debug builds) holds none
+      # of, and its 9 GB took them 3 to 7 minutes to restore for nothing (#7648).
       - name: Restore cargo cache
         id: cargo-cache
-        if: (matrix.kind == 'v2' && !startsWith(matrix.leg, 'facts-worldd-') && matrix.leg != 'facts-tools') || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
+        if: (matrix.kind == 'v2' && !startsWith(matrix.leg, 'facts-worldd-') && matrix.leg != 'facts-tools' && matrix.leg != 'speed-bars' && matrix.leg != 'crowd-gate') || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -282,8 +307,22 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             v2/target
-          key: v2-cargo-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
-          restore-keys: v2-cargo-${{ runner.os }}-
+          key: v2-cargo-lt-o1-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-o1-${{ runner.os }}-
+      # The `soul` releases v2/client/release.json names, kept by hash (v2/client/pin.mjs reads the file's hash before it
+      # uses one, so a kept file is never trusted): a test asks GitHub only for a release not kept yet. With no cache the
+      # client leg failed when `gh release download` got no answer, on a change that had nothing to do with it (#9490).
+      # A pin that moves restores the releases before it. Saved on main only, by the client leg, which reads every one.
+      - name: Restore the soul releases
+        id: soul-releases
+        if: matrix.kind == 'v2' && contains(fromJSON('["client","optimised","rust","wasm"]'), matrix.leg)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .local/soul-releases/*.tar
+            .local/soul-releases/before-*.json
+          key: soul-releases-${{ hashFiles('v2/client/release.json') }}
+          restore-keys: soul-releases-
       # GitHub-hosted only (a self-hosted runner keeps ~/.cache/sim-assets on disk). The path must have no `.` or `..`
       # segment, or actions/cache refuses to save it. Saved below, right after a pull on main, whatever the tests do; a
       # PR or merge-queue ref restores main's cache (its own entries would be scoped to that ref and only evict main's).
@@ -311,6 +350,20 @@ jobs:
         with:
           path: ~/.cache/sim-assets
           key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+      # #8759: worldd's full-disk tests (ci.sh tests_worldd_disk) each fill a 64 MiB file system named after the test.
+      # On a hosted runner only, a machine of this job's own; on any other none is mounted, and the tests fail.
+      - name: Small file systems for the full-disk tests
+        if: matrix.kind == 'v2' && matrix.leg == 'worldd' && runner.environment == 'github-hosted'
+        run: |
+          disks=$RUNNER_TEMP/small-disks
+          for t in o10_a_full_disk_never_freezes_a_world o10_b_a_low_disk_is_said_before_it_is_full w5634_a_full_disk_ends_the_world_whatever_stderr_is; do
+            mkdir -p "$disks/$t"
+            sudo mount -t tmpfs -o "size=64m,mode=700,uid=$(id -u),gid=$(id -g)" tmpfs "$disks/$t"
+          done
+          echo "WORLDD_SMALL_DISKS=$disks" >> "$GITHUB_ENV"
+      - name: Disk before the checks
+        if: matrix.kind == 'v2' || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
+        run: df -h /
       - name: Run assigned checks
         env:
           CHECK_KIND: ${{ matrix.kind }}
@@ -320,6 +373,8 @@ jobs:
           # The v2 legs' full-run steps (v2/tools/ci.sh `full`: the nightly tests, the speed bars) on a manual full run
           # too; the daily run sets them by its event.
           V2_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.pr == '' && '1' || '' }}
+          # The rust leg, on the run that saves the cargo cache below, also builds what the other legs find in it (ci.sh).
+          V2_SAVES_CACHE: ${{ matrix.kind == 'v2' && matrix.leg == 'rust' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' && '1' || '' }}
           # The pick-up's and the v2-client leg's download of a `soul` release (v2/client/pin.mjs; the served set's A2
           # bundles the pinned client). Without a token `gh release download` meets the unauthenticated rate limit.
           # This run's own token reads only this repository; while soulsimulation/soul is internal, SOUL_READ_TOKEN
@@ -329,7 +384,7 @@ jobs:
           # 0.159: ops-tools starts the pinned release's chat-app connector as souls-mcp.service starts it.
           # #7364: web and decoder (creator-build's placeOps), v2-rust (origin's pair address) and v2-wasm (facts-history's
           # `history`) read the pinned client too.
-          GH_TOKEN: ${{ (contains(fromJSON('["pickup","playtest","playtest-nightly","client-cli","launcher","launcher-fast","ops-tools","web","decoder"]'), matrix.kind) || (matrix.kind == 'v2' && contains(fromJSON('["client","worldd-nightly","rust","wasm"]'), matrix.leg))) && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
+          GH_TOKEN: ${{ (contains(fromJSON('["pickup","playtest","playtest-nightly","client-cli","launcher","launcher-fast","ops-tools","web","decoder"]'), matrix.kind) || (matrix.kind == 'v2' && contains(fromJSON('["client","optimised","worldd-nightly","rust","wasm"]'), matrix.leg))) && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
         shell: bash
         run: |
           case "$CHECK_KIND" in
@@ -342,11 +397,16 @@ jobs:
               # draws people (issue #395). Build it as the first run does, then fail if the set is missing.
               pnpm build:viewer
               node tools/assets/mars-web.mjs --check
+              # the build settings' own test, and the bundle comparison's, which reads the build above (#8840)
+              node --test apps/web/vite.test.ts tools/test-harness/bundle-budget/budget.test.mjs tools/test-harness/bundle-budget/bundle-gate.test.mjs
               ;;
             packages)
               # --no-bail: every package's tests run and a red one fails the job at the end; with pnpm's default the first
               # red package stopped the rest (28 Nov: camera's red left conformance and others unrun).
               pnpm -r --no-bail --filter '!./mars/viewer' test
+              # the tools' and the renderer's tests too slow for a pull request (tool-tests.mjs SLOW, #8840)
+              mapfile -t files < <(node .github/scripts/tool-tests.mjs nightly | grep .)
+              node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=2 "${files[@]}"
               ;;
             web)
               # V4-web: every apps/web unit test, TSX included. The root build first, as V2-build-root does before V4 in
@@ -379,6 +439,11 @@ jobs:
               # this leg's share of tools/world-launcher/*.test.mjs, soul/*.test.mjs and deploy/caddy/*.test.mjs (test-legs.mjs)
               list=$(node .github/scripts/test-legs.mjs launcher "$TEST_LEG"); mapfile -t files <<< "$list"
               echo "launcher leg $TEST_LEG: ${#files[@]} files"
+              # Playwright's full Chromium, not the headless shell: deploy/release-probe.test.mjs launches it, and runs on
+              # this leg since every test file runs in some job (#8845; #9030).
+              if printf '%s\n' "${files[@]}" | grep -q 'deploy/release-probe.test.mjs'; then
+                pnpm --filter @souls/web exec playwright install chromium
+              fi
               node --test --test-concurrency=1 "${files[@]}"
               ;;
             launcher-fast)
@@ -388,6 +453,10 @@ jobs:
               read -ra files <<< "$TESTS"
               PATH="$(bash .github/scripts/install-caddy.sh):$PATH"; export PATH # as the launcher legs (#7684)
               echo "launcher-fast: ${#files[@]} files"
+              # A change to the release probe brings its full Chromium test into this leg (#9426).
+              if [[ " ${files[*]} " == *" tools/world-launcher/deploy/release-probe.test.mjs "* ]]; then
+                pnpm --filter @souls/web exec playwright install chromium
+              fi
               timeout 600 node --test --test-concurrency=1 "${files[@]}"
               ;;
             ops-tools)
@@ -407,6 +476,9 @@ jobs:
             mars-engine)
               # V3-mars-engine: the renderer's engine modules the page imports (mars/viewer/engine), formerly the native leg
               pnpm test:mars
+              # the renderer's tests beside its sources (tool-tests.mjs rendererTests, #8840)
+              mapfile -t files < <(node .github/scripts/tool-tests.mjs renderer | grep .)
+              node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=4 "${files[@]}"
               ;;
             soul-tools)
               # #1111: not a gate step; picked by ci-scope.mjs from its own paths
@@ -414,12 +486,20 @@ jobs:
               # the launcher test that reads content/kinds
               node --test --test-concurrency=4 tools/world-launcher/soul/card-search.test.mjs
               node --test tools/physical-manifest/check.test.mjs
+              # the tools' own tests (tool-tests.mjs toolTests, #8840)
+              mapfile -t files < <(node .github/scripts/tool-tests.mjs list | grep .)
+              BRAIN_MODE=fake node --test --test-concurrency=4 "${files[@]}"
+              python3 -B tools/cdn/install_key_test.py
               ;;
             kinds)
               # The kinds' case files: the entry format and its gates (check, look, prove), and form-rules' own tests over
               # packages/form-rules/cases. Picked only by content/kinds, packages/form-rules and tools/entry (ci-scope.mjs).
               node --test --test-concurrency=4 tools/entry/*.test.mjs
               node --test --test-concurrency=4 packages/form-rules/src/*.test.ts
+              # #8654: two playtest tests read the entries themselves (a face's shape, a form's effects) and need no
+              # media, so a change to an entry runs them here; the playtest job, picked only by tools/playtest, did not
+              # (#9183 changed a display's face and its own run never ran the first).
+              node --test tools/playtest/join-once/join-once.test.mjs tools/playtest/gathering/rehearse.test.mjs
               ;;
             playtest)
               # tools/playtest's unit tests (#6669), picked by tools/playtest changes (ci-scope.mjs) and the full runs; the
@@ -469,6 +549,13 @@ jobs:
                 echo "::error::a decoder test skipped: SOULS_REPLICA_PKG must hold the built replica package (#5744)"; exit 1
               fi
               ;;
+            floaters)
+              # #8771: the Little Martians model tools, an npm package of their own: installed from its lock file with no
+              # install scripts, then the model build on a made-up archive, the preview's bundle and the policy table.
+              npm ci --prefix tools/floaters --ignore-scripts --no-audit --no-fund
+              node --test tools/floaters/floaters.test.mjs
+              node tools/floaters/policy-table.mjs
+              ;;
             pickup)
               # K36b (#6094): the served client is the `soul` release v2/client/release.json names. Fetched and checked
               # by hash (gh, with GH_TOKEN), its kit's protocol the world's; then the compatibility tests against
@@ -479,8 +566,32 @@ jobs:
               ;;
             *) echo "unknown check kind: $CHECK_KIND"; exit 1 ;;
           esac
+      # What the checks left on the disk, failed or not, so a full disk can be read from the log.
+      - name: Disk after the checks
+        id: disk-after
+        if: always() && (matrix.kind == 'v2' || matrix.kind == 'decoder' || matrix.kind == 'ops-tools')
+        env:
+          SAVES: ${{ matrix.kind == 'v2' && matrix.leg == 'rust' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        run: |
+          df -h /
+          # Two calls: in one, GNU du counts v2/target/debug in its first argument and then skips every path under it.
+          du -sh v2/target/* 2>/dev/null || true
+          du -sh v2/target/debug/* 2>/dev/null || true
+          # A leg that saves drops cargo's incremental state first: a fresh checkout rebuilds the workspace's own
+          # crates whatever it says, and the next restore would carry it on into every leg.
+          if [ "$SAVES" = true ]; then rm -rf v2/target/debug/incremental; df -h /; fi
+          target=$(du -sm v2/target 2>/dev/null | cut -f1); free=$(df -m --output=avail / | tail -1)
+          echo "v2/target: ${target:-0} MB; free: $free MB"
+          # The save below writes its zstd archive to this disk before uploading it (on 20 Dec a 9.8 GB archive
+          # unpacked to a 46 GB target): leave it a quarter of the target and 2 GB besides.
+          if [ "$SAVES" = true ]; then
+            if [ "$free" -gt $(( ${target:-0} / 4 + 2048 )) ]; then echo "room=true" >> "$GITHUB_OUTPUT"
+            else echo "::warning::too little disk to save the cargo cache ($free MB free, v2/target $target MB)"; fi
+          fi
+      # Saved from main only, as the pnpm and media caches are: one entry is about 10 GB, the repository's whole cache
+      # budget, so an entry saved from a pull request (readable only by that pull request) evicts main's.
       - name: Save cargo cache
-        if: matrix.kind == 'v2' && matrix.leg == 'rust' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: matrix.kind == 'v2' && matrix.leg == 'rust' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' && steps.disk-after.outputs.room == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -488,7 +599,27 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             v2/target
-          key: v2-cargo-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          key: v2-cargo-lt-o1-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+      - name: Save the soul releases
+        if: matrix.kind == 'v2' && matrix.leg == 'client' && github.ref == 'refs/heads/main' && steps.soul-releases.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .local/soul-releases/*.tar
+            .local/soul-releases/before-*.json
+          key: soul-releases-${{ hashFiles('v2/client/release.json') }}
+      # #8114: the night's crowd figures (every bar of four scenes) and the gate's log, kept for the next comparison.
+      - name: Keep the crowd gate's table
+        if: always() && matrix.leg == 'crowd-gate'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crowd-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .local/crowd-gate/crowd-gate.json
+            .local/crowd-gate/crowd-gate.log
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 90
       - name: Retain synthetic join failure diagnostics
         if: failure() && matrix.kind == 'v2'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -530,7 +661,7 @@ jobs:
       # Same dest, store path and key as the qualify legs, so this job reads main's pnpm store entry (restore only).
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { dest: '${{ runner.temp }}/setup-pnpm' }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - name: Locate the pnpm store
         id: pnpm-store
@@ -584,8 +715,8 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             v2/target
-          key: v2-cargo-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
-          restore-keys: v2-cargo-${{ runner.os }}-
+          key: v2-cargo-lt-o1-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-o1-${{ runner.os }}-
       - name: Build the engine's programs
         timeout-minutes: 30
         working-directory: v2
@@ -633,6 +764,173 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # A bay and the shade built through real clients (#9120): four released Soul clients with fake minds on a local world
+  # each send `look`, one `join`, wait, and one `leave`; the bay five times, the shade once. A run that fails, that is
+  # over six minutes or that met a client error fails the job; each writes a row to the summary, and a red run's rows go
+  # to the "Nightly battery" issue (nightly-report). Daily and manual full runs only: about 8 minutes of builds, then
+  # the runs one after another (32 minutes in all on 21 Dec). Release programs, as on soul.game: a debug world does not keep real time (old-page.mjs).
+  client-builds:
+    needs: scope
+    if: needs.scope.outputs.any == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    # The pinned `soul` client's download, as smoke's (#7312).
+    env:
+      GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Same dest, store path and key as the qualify legs, so this job reads main's pnpm store entry (restore only).
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: Locate the pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: Restore pnpm store
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      # Restore only: this job pulls only web,runtime, and a save under the shared key would leave out the test set.
+      - name: Restore media cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - name: Pull media (web, runtime)
+        timeout-minutes: 15
+        run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - run: pnpm --filter web build
+      - name: The people's character set, which the page's start asks for
+        run: pnpm build:viewer
+      - name: Install the pinned Rust toolchain
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          rustup target add wasm32-unknown-unknown
+      # No cargo cache: it holds debug builds only (the facts-worldd legs' finding, #7648).
+      - name: Build the engine's programs, release, and replica's WASM package
+        timeout-minutes: 30
+        working-directory: v2
+        run: |
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -p assets --bin assets-check
+          cargo build --release --locked -p directoryd --bin register-world
+          bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/release"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+      # run.sh's own page, which the local world's front door serves the client files beside
+      - name: Build the engine's page
+        run: |
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && V2_REPLICA_PKG="$SOULS_REPLICA_PKG" npx vite build --logLevel warn)
+      - name: Install caddy
+        run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: Five bays, then the shade
+        env:
+          BRAIN_MODE: fake
+        run: |
+          rc=0
+          node tools/playtest/rack-bay/nightly.mjs --plan mars:deck_single --runs 5 || rc=1
+          node tools/playtest/rack-bay/nightly.mjs --plan mars:shade_site --runs 1 || rc=1
+          exit "$rc"
+
+  # Memory stays flat (#8107, #8111): one local world on Eden's template and everything that serves it, ten scripted Souls
+  # and two real clients for thirty minutes, each process's memory read every 15 s. From minute 10 a process whose
+  # memory climbs faster than the bar fails the job, which names it. The bar, MB an hour, from the steepest 20-minute
+  # slopes measured on 22 Dec: 25 for the world (11 in the two-hour run of #8107, 6 in a clean run of this job), 300 for
+  # the two real Soul clients together (203 and 90), 100 for each other process (19 here; its collectors swing more on a
+  # loaded machine). A stand-in leak of 10 MB a minute (--leak 10) read 553 and failed the job by name. The size at the
+  # end is not judged here: 20 minutes are too short. A slower leak is the two-hour run's to find.
+  # Daily and manual full runs only. tools/bench/memory-flat/run.mjs says what runs.
+  memory-flat:
+    needs: scope
+    if: needs.scope.outputs.any == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    # The pinned `soul` client's download, as smoke's (#7312).
+    env:
+      GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Same dest, store path and key as the qualify legs, so this job reads main's pnpm store entry (restore only).
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - name: Locate the pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: Restore pnpm store
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      # Restore only: this job pulls only web,runtime, and a save under the shared key would leave out the test set.
+      - name: Restore media cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - name: Pull media (web, runtime)
+        timeout-minutes: 15
+        run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - run: pnpm --filter web build
+      - name: The people's character set, which the page's start asks for
+        run: pnpm build:viewer
+      - name: Install the pinned Rust toolchain
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          rustup target add wasm32-unknown-unknown
+      # No cargo cache: it holds debug builds only (the facts-worldd legs' finding, #7648).
+      - name: Build the engine's programs, release, and replica's WASM package
+        timeout-minutes: 30
+        working-directory: v2
+        run: |
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -p driver
+          cargo build --release --locked -p supervisor
+          cargo build --release --locked -p assets --bin assets-check
+          cargo build --release --locked -p directoryd --bin register-world
+          bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/release"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+      # run.sh's own page, which the local world's front door serves the client files beside
+      - name: Build the engine's page
+        run: |
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && V2_REPLICA_PKG="$SOULS_REPLICA_PKG" npx vite build --logLevel warn)
+      - name: Install caddy
+        run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: Thirty minutes, ten Souls
+        env:
+          BRAIN_MODE: fake
+        run: |
+          node tools/bench/memory-flat/run.mjs --out "$RUNNER_TEMP/memory-flat" --minutes 30 --warm 10 --restart 0 \
+            --souls 10 --clients 2 --hosted 0 --page no --slope-mb-h '100,Soul client=300,world=25' --end-pct Infinity
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: memory-flat
+          path: |
+            ${{ runner.temp }}/memory-flat/samples.jsonl
+            ${{ runner.temp }}/memory-flat/clients.jsonl
+            ${{ runner.temp }}/memory-flat/run.log
+          if-no-files-found: warn
+          retention-days: 14
+
   # The release bundle (#6367): release-v2.yml's own install (v2/tools/ops/release/prepare.sh, the same file the release
   # runs) and its bundle step (release.sh bundle: the served client, the connector's mcp.tar, the manifest), without
   # cargo: the programs and the page's WASM are empty stand-ins (bundle-check.sh). A change that breaks the bundle, such
@@ -646,7 +944,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { dest: '${{ runner.temp }}/setup-pnpm' }
@@ -671,7 +969,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - id: what
         name: What the group changed
@@ -716,21 +1014,24 @@ jobs:
           echo "install and tsc: $(( $(date +%s) - start )) s"
 
   # A red full run (the daily run on main, a manual run with no `pr`) posts one comment on the "Nightly battery" issue,
-  # naming each failed job and the tests that failed in it (.github/scripts/nightly-report.mjs, #5536). Green or
-  # cancelled, nothing is posted. It stays above ci-ok: ci-scope.test.mjs reads ci-ok's script to the end of the file.
+  # naming each failed or cut-off job and the tests that failed in it (.github/scripts/nightly-report.mjs, #5536). A
+  # green run, and one that stood down, post no such comment. The daily run, red or green, also keeps the one comment that
+  # counts the clean nights of the bay builds (#6503). It stays above ci-ok: ci-scope.test.mjs reads ci-ok's script to the end of the file.
   nightly-report:
     needs: [ci-ok]
-    if: always() && needs.ci-ok.result == 'failure' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
+    if: always() && (needs.ci-ok.result == 'failure' || github.event_name == 'schedule') && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
     runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
       actions: read
+      # read: a job's annotations say whether its time limit or a cancel stopped it
+      checks: read
       issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { sparse-checkout: .github/scripts }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - env:
           GH_TOKEN: ${{ github.token }}
@@ -743,7 +1044,7 @@ jobs:
   # head, and the group's combined code must compile (B1-8).
   ci-ok:
     runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
-    needs: [scope, repo, client-moved, qualify, smoke, release-bundle, group-check]
+    needs: [scope, repo, client-moved, qualify, smoke, client-builds, memory-flat, release-bundle, group-check]
     if: always()
     timeout-minutes: 5
     steps:
@@ -762,6 +1063,8 @@ jobs:
           UNSCOPED: ${{ needs.scope.outputs.unscoped }}
           SMOKE: ${{ needs.smoke.result }}
           SMOKE_SELECTED: ${{ needs.scope.outputs.smoke }}
+          CLIENT_BUILDS: ${{ needs.client-builds.result }}
+          MEMORY_FLAT: ${{ needs.memory-flat.result }}
           GREEN: ${{ needs.scope.outputs.green }}
           EVENT: ${{ github.event_name }}
           GROUP: ${{ needs.group-check.result }}
@@ -781,5 +1084,7 @@ jobs:
           if [ "$GREEN" = true ]; then test "$REPO" = skipped; else test "$REPO" = success; fi
           if [ "$ANY" = true ]; then test "$QUALIFY" = success; else test "$QUALIFY" = skipped; fi
           if [ "$SMOKE_SELECTED" = true ]; then test "$SMOKE" = success; else test "$SMOKE" = skipped; fi
+          case "${CLIENT_BUILDS:-}" in failure|cancelled) echo "client-builds: $CLIENT_BUILDS (#9120)"; exit 1;; esac
+          case "${MEMORY_FLAT:-}" in failure|cancelled) echo "memory-flat: $MEMORY_FLAT (#8111)"; exit 1;; esac
           echo "release_bundle=$BUNDLE bundle_selected=$BUNDLE_SELECTED (#6367)"
           if [ "$BUNDLE_SELECTED" = true ]; then test "$BUNDLE" = success; else test "$BUNDLE" = skipped; fi

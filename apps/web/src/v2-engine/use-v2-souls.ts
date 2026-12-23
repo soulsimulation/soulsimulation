@@ -10,6 +10,10 @@ import { apiPath } from '../world-path.ts';
 import type { Souls } from '../useSouls.ts';
 import { watchCameraStream } from '../camera/stream-tap.ts'; // C08: the new camera reads the same stream (?camera=new)
 import type { V2Bridge } from './bridge.ts';
+import { followsConnection, PlayDelay } from '../play-delay.ts';
+import { framesAt, handOver } from './hand-over.ts';
+import { setHandStep } from './hand-step.ts';
+import { wireHands } from './picture-hands.ts';
 import { StreamLife, streamNotice } from './stream-health.ts';
 import { EdgeLog, setKindFields, WorldState, type LayerLike } from './world-state.ts';
 import { CreatorKinds, setHeldKinds } from './creator-kinds.ts';
@@ -20,8 +24,7 @@ import { oldViews } from './source/scene-offer.ts';
 import { KIND_BOUNDS, KIND_LOOKS_URL, KIND_PLANS, KIND_STATE_URL } from './source/kind-bounds.ts';
 import { setKindEntries } from './kind-entries.ts';
 import {setCarryPage,setNativeBodyEntities} from './carry-page.ts';
-import { bundledEntries, CarriedParts, HAND_AHEAD } from './take-parts.ts';
-import { TICK_US } from './takes.ts';
+import { bundledEntries, CarriedParts } from './take-parts.ts';
 import { setAssetSource } from '../gen-mesh/gltf-assets.ts';
 import { historyBase, setV2History, V2History } from './history.ts';
 import { streamReadUrl } from './stream-cdn.ts';
@@ -73,12 +76,14 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
     const looks = entryLooks(KIND_BOUNDS, KIND_PLANS);
     for (const [k, v] of bundledEntries(import.meta.glob('../../../../content/kinds/construction/*.json', { eager: true }))) looks.set(k, v);
     const parts = new CarriedParts(kinds, looks); setCarryPage(parts);
+    const step = wireHands(parts, world, kinds, edges, () => s.current?.takes?.chunks ?? []); // #8850: a thing in or out of a hand, on the picture's own frame
     // a content kind with its own shape draws as it, in its state, once the build's looks file is here (kind-bounds.ts)
     if (KIND_LOOKS_URL) void fetch(KIND_LOOKS_URL).then((r) => (r.ok ? r.json() : null)).then((all: Record<string, unknown> | null) => {
       if (stopped || !all) return;
       const enc = new TextEncoder();
       const entries = new Map(Object.entries(all).map(([k, e]) => [k, enc.encode(JSON.stringify(e))]));
       parts.addLooks(entries);
+      kinds.addFollows(all); // #9130: a face that follows a thing, where the world's own scene draws either
       setKindEntries(entries); // #6832: the soundscape reads a thing's looks table by its kind (camera/world-facts.ts)
     }).catch(() => {});
     // each kind's state fields, which name a thing's fields so its old def draws them (a fire lit or out, a lamp on or off)
@@ -96,12 +101,14 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       const modules = Promise.all([import('./bridge.ts'), import('./reader.ts')]); modules.catch(() => {});
       const early = takeEarlyScene();
       const scene = !oldViews() ? null : await (early ?? fetch(apiPath('/v1/scene')).then((r) => (r.ok ? r.json() : null)).catch(() => null)) as { renderSceneRef?: { rulesVersion?: string } } | null;
-      const [{ V2Bridge }, { makeReader, makeHistoryReader }] = await modules;
+      const [{ V2Bridge, PLAY_DELAY }, { makeReader, makeHistoryReader }] = await modules;
       if (stopped) return;
       // `hour=HH:MM`, as on the v2 page: the light of the picture only, the world's clock unchanged
       const hour = /^([01]\d|2[0-3]):[0-5]\d$/.exec(new URLSearchParams(location.search).get('hour') ?? '')?.[0];
       const frame = { rulesVersion: scene?.renderSceneRef?.rulesVersion ?? 'souls-v2/1', ...(scene?.renderSceneRef ? { renderSceneRef: scene.renderSceneRef } : {}) };
-      bridge = new V2Bridge(frame, hour);
+      const made = bridge = new V2Bridge(frame, hour);
+      if (followsConnection(location.search)) made.view.follow = new PlayDelay(PLAY_DELAY); // #8093
+      made.onTakes = () => handOver(made, st, setNativeBodyEntities); // #8088: before start, a reader started early has parts in hand
       // K4: a thing on a course (a balloon) and its riders move where its course has them: the reader's worker posts the
       // places with each part (course-samples.ts), so the page never loads the replica itself
       bridge.thingKey = (origin, at) => {
@@ -123,7 +130,8 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       // time to Live: the reader the page's first phase started (early-stream.ts), with all it has read so far, else a new one
       // #5006: Build's catalogue reads the kinds the world pins from the header the reader reads (creator-build.ts)
       const read = streamReadUrl(stream, PAGE_CONFIG, location.search);
-      bridge.start(read, () => watchHeader(fromStream.watch(parts.watch(kinds.watch(found.watch(world.watch(watchCameraStream((claimEarlyReader(read, replica) as unknown as Worker | null) ?? makeReader(replica))))))), new URL(read, location.href).href));
+      // #8850: `parts` hears each message before the two that ask it what to keep (`keeps`)
+      bridge.start(read, () => watchHeader(fromStream.watch(kinds.watch(found.watch(world.watch(parts.watch(watchCameraStream((claimEarlyReader(read, replica) as unknown as Worker | null) ?? makeReader(replica))))))), new URL(read, location.href).href));
       // #6359: the reader pauses once the page has been hidden 30 s, and reads at once when it is shown; a pause the page
       // asked for is no stall, so the stream's life clock is held while it lasts and starts again from the return
       if (pausesWhenHidden(location.search)) unwatchHidden = watchHidden(document, () => { paused = true; bridge?.hidden(true); }, () => {
@@ -152,17 +160,14 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
     const t = setInterval(() => {
       if (bridge) {
         const v = bridge.view;
-        setNativeBodyEntities(bridge.nativeBodies);
-        st.takes = v.takes;
+        handOver(bridge, st, setNativeBodyEntities);
         if (v.takes.chunks.length) arrivalMark('stream-first-take');   // the speed probes: when the page has its first live chunk
         // what the Souls said aloud, and (R3) private turns with their words withheld: one list while neither changes
         if (v.speech !== seenSpeech || v.conversations !== seenTurns) { seenSpeech = v.speech; seenTurns = v.conversations; said = v.conversations.length ? [...v.speech, ...v.conversations] : v.speech; }
         st.ticker = v.ticker; // R3: what the Souls did (take-talk.ts)
-        conn.replica.tick = v.takes.serverTick;
         // the replica's entities as the old socket keeps them: who is in the world now (search and follow read them)
         const newest = v.takes.chunks.at(-1)?.take as { finalState?: { entities?: Record<string, unknown> } } | undefined;
         if (newest?.finalState?.entities && newest.finalState.entities !== lastEntities) conn.replica.entities = (lastEntities = newest.finalState.entities) as typeof conn.replica.entities;
-        conn.anchor = { tick: v.takes.serverTick, at: Date.now() - (performance.now() - v.takes.receivedAt) };
         if (v.souls !== lastSouls) {
           lastSouls = v.souls;
           // B3-3: the card's name, description and what it is doing now, from the stream; its body is awake unless the world
@@ -174,27 +179,17 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
         // a new part, a still world's pointer moving its time on (B2-3) or a catch-up's word (#4684): the stream alive
         life.see(v, performance.now());
         if (paused && life.lastPartAt !== null) life.lastPartAt = performance.now();
-        // K1, K5: the moving frames where the page draws now (the newest chunk's end, less the play delay, and the time
-        // since): the creator's kinds and the world's own things both move with them
-        const moving = parts.frames((v.takes.serverTick - v.takes.playDelay) * TICK_US + (performance.now() - v.takes.receivedAt) * 1000, HAND_AHEAD);
-        world.frames(moving);
-        const diff = world.next((window as unknown as { __soulsEntity?: { layer?: LayerLike } }).__soulsEntity?.layer, Date.now());
-        // what the Souls said aloud (take-speech.ts; the speech layer and dialogue dock read it as public) and the world
-        // diffs, in one log: a diff is never dropped when the speech changes
-        st.edge = edges.step(said, diff) as typeof st.edge;
-        kinds.apply(moving, []);
-        kinds.showPlans = buildTakesClicks(); // #5508: a plan is drawn only while its creator's Build is open
-        const made = kinds.next((window as unknown as { __soulsEntity?: { layer?: LayerLike } }).__soulsEntity?.layer, Date.now(), diff?.seq);
-        if (made) st.edge = edges.step(said, made) as typeof st.edge;
+        // K1, K5: the moving frames where the page draws now (hand-over.ts framesAt)
+        st.edge = step((window as unknown as { __soulsEntity?: { layer?: LayerLike } }).__soulsEntity?.layer, framesAt(v.takes, performance.now()), Date.now(), said, buildTakesClicks()) as typeof st.edge;
       }
       // one visible state for every way the stream can fail or stall: the page's own status line (LiveWorld, ViewerFrame)
-      st.streamNotice = streamNotice({ failed, reloading: bridge?.view.reloading !== undefined, error: bridge?.view.error ?? null, errorAtParts, errorAt, parts: life.parts, startedAt, lastPartAt: life.lastPartAt, now: performance.now(), catching: !!bridge?.view.catching });
+      st.streamNotice = streamNotice({ failed, reloading: bridge?.view.reloading !== undefined, error: bridge?.view.error ?? null, errorAtParts, errorAt, parts: life.parts, startedAt, lastPartAt: life.lastPartAt, now: performance.now(), catching: !!bridge?.view.catching, outOfStep: bridge?.view.outOfStep });
       // #6578: the shell renders again only when something a render reads has changed (each by identity; the notice is a
       // string). The anchor, the replica's tick and the moving frames are read through the ref each frame and need none.
       const now = [st.takes, said, st.ticker, st.edge, st.streamNotice, lastSouls, lastEntities, st.kernel];
       if (now.some((x, i) => x !== shown[i])) { shown = now; force((n) => n + 1); }
     }, 200);
-    return () => { stopped = true; clearInterval(t); unwatchHidden?.(); setCarryPage(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); setBuildFound(null); releaseHeldKinds(); forgetAllText(); };
+    return () => { stopped = true; clearInterval(t); unwatchHidden?.(); setCarryPage(null); setHandStep(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); setBuildFound(null); releaseHeldKinds(); forgetAllText(); };
   }, [stream]);
   return s.current;
 }

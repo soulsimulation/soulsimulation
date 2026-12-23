@@ -655,6 +655,8 @@ fn tree_rules() -> TreeRules {
         ]),
         souls: (1..=MOST_SOULS).map(soul).collect(),
         audiences: BTreeMap::new(),
+        plain: Default::default(),
+        lends: Default::default(),
     }
 }
 
@@ -717,6 +719,18 @@ fn floor() -> Id {
     import_eden::load(&w.text)
         .expect("the test world loads")
         .nodes["building/floor-0"]
+}
+
+/// A point of the open ground 2.5 m outside the building's front door (#9121): a short walk from [`indoors`], through
+/// a room's door and the front door.
+fn out_front() -> Vec3 {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let im = import_eden::load(&w.text).expect("the test world loads");
+    let h = |name: &str| im.tree.handle(im.nodes[name]).unwrap();
+    sim::ground::scene::xform_to(&im.tree, h("building/floor-0"), h("ground"))
+        .unwrap()
+        .point(Vec3::new(-5_000_000, 0, -8_500_000))
+        .unwrap()
 }
 
 /// Where Souls 1 and 2 stand indoors (0.135 G3): 0.6 m apart in a room of the building's ground floor, in its axes.
@@ -793,6 +807,7 @@ fn bodies_built(
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })?;
     Ok(b)
 }
@@ -2308,6 +2323,125 @@ fn r1_two_souls_walk_hand_in_hand_until_either_lets_go() {
     println!(
         "r1: Soul 2's walk let go for both; held again, Soul 1's leave let go and ended Soul 2's order"
     );
+    run.stop();
+}
+
+/// #9121: hand in hand through a doorway. Souls 1 and 2 hold hands in a room of the building's ground floor; Soul 1
+/// walks out of the building to the open ground west of the square. The world walks Soul 2 after it through the
+/// doors, and when Soul 1 has arrived both stand on the open ground within 1.5 m of each other, still holding hands:
+/// no hand came free and nobody left (main: Soul 2's place is lost once Soul 1 is through the first door, and the
+/// hold ends for both).
+#[test]
+fn i9121_two_souls_hand_in_hand_go_out_through_a_door_and_still_hold() {
+    let run = serve_indoors("hand-in-hand-door");
+    let (mut a, mut b) = (run.client(1), run.client(2));
+    let len = |a: Vec3, b: Vec3| {
+        ((((a.x - b.x) as i128).pow(2) + ((a.z - b.z) as i128).pow(2)).isqrt()) as i64
+    };
+    let hold = run.created(&a.offer(HOLD_AT, 2).expect("Soul 1 offers to hold hands"));
+    b.act("activity:accept", Some(hold), &[])
+        .expect("Soul 2 accepts");
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert_eq!(run.touches().len(), 2, "both hold a hand");
+    let lefts = run.lefts();
+    // Near the door: an act is answered when its walk is done, and the client waits 20 s for an answer.
+    let to = out_front();
+    a.act("eden:walk", Some(ground()), &[(1, walk_to(to.x, to.z))])
+        .expect("Soul 1 walks out to the open ground");
+    let outside = |n: u64| {
+        run.last_pose(n)
+            .filter(|p| p.frame.node == ground())
+            .map(|p| p.position)
+    };
+    let mut together = None;
+    for _ in 0..180 {
+        std::thread::sleep(Duration::from_millis(500));
+        if let (Some(l), Some(f)) = (outside(1), outside(2))
+            && len(l, to) <= 1_000_000
+            && len(l, f) <= 1_500_000
+        {
+            together = Some(len(l, f));
+            break;
+        }
+        assert!(
+            run.ended().is_empty(),
+            "a hand came free on the way: Soul 1 at {:?}, Soul 2 at {:?}",
+            run.last_pose(1).map(|p| (p.frame.node, p.position)),
+            run.last_pose(2).map(|p| (p.frame.node, p.position)),
+        );
+    }
+    let gap = together.unwrap_or_else(|| {
+        panic!(
+            "not together outside within 90 s: Soul 1 at {:?}, Soul 2 at {:?}",
+            run.last_pose(1).map(|p| (p.frame.node, p.position)),
+            run.last_pose(2).map(|p| (p.frame.node, p.position)),
+        )
+    });
+    std::thread::sleep(Duration::from_millis(1_000));
+    println!(
+        "#9121: out through the door hand in hand; {} mm apart on the open ground",
+        gap / 1000
+    );
+    assert!(run.ended().is_empty(), "both still hold hands");
+    assert_eq!(run.lefts(), lefts, "nobody left");
+    run.stop();
+}
+
+/// #9121: a leader that goes through a room's door and stops soon after keeps its partner. Souls 1 and 2 hold hands
+/// in the south room; Soul 1 walks through the door to the stair hall (the same floor) and stops against the wall
+/// about 2.5 m on, where its partner cannot come straight: the door's side is between them. The world walks Soul 2
+/// round through the door, and 10 s on both stand within 1.5 m of each other on that floor, still holding hands.
+/// (Before: the gap passed the place's reach with both on one floor, no walk was given, and the hold ended for both.)
+#[test]
+fn i9121_a_leader_that_stops_just_past_a_rooms_door_keeps_its_partner() {
+    let run = serve_indoors("hand-in-hand-room-door");
+    let (mut a, mut b) = (run.client(1), run.client(2));
+    let len = |a: Vec3, b: Vec3| {
+        ((((a.x - b.x) as i128).pow(2) + ((a.z - b.z) as i128).pow(2)).isqrt()) as i64
+    };
+    let hold = run.created(&a.offer(HOLD_AT, 2).expect("Soul 1 offers to hold hands"));
+    b.act("activity:accept", Some(hold), &[])
+        .expect("Soul 2 accepts");
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert_eq!(run.touches().len(), 2, "both hold a hand");
+    let lefts = run.lefts();
+    // The door is at (-2 m, -3 m) of the floor, 1.2 m wide; the leader stops beside the wall it is in.
+    let to = Vec3::new(-2_800_000, 0, -5_300_000);
+    a.act("eden:walk", Some(floor()), &[(1, walk_to(to.x, to.z))])
+        .expect("Soul 1 walks through the room's door");
+    let on_floor = |n: u64| {
+        run.last_pose(n)
+            .filter(|p| p.frame.node == floor())
+            .map(|p| p.position)
+    };
+    let mut worst = 0;
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(500));
+        if let (Some(l), Some(f)) = (on_floor(1), on_floor(2)) {
+            worst = worst.max(len(l, f));
+        }
+        assert!(
+            run.ended().is_empty(),
+            "a hand came free: Soul 1 at {:?}, Soul 2 at {:?}",
+            on_floor(1),
+            on_floor(2),
+        );
+    }
+    let (l, f) = (
+        on_floor(1).expect("Soul 1 on the floor"),
+        on_floor(2).expect("Soul 2 on the floor"),
+    );
+    println!(
+        "#9121: through a room's door and stopped; Soul 1 {} mm from where it walked to, Soul 2 {} mm from it, at \
+         most {} mm on the way",
+        len(l, to) / 1000,
+        len(l, f) / 1000,
+        worst / 1000
+    );
+    assert!(len(l, to) <= 1_000_000, "Soul 1 arrived: {l:?}");
+    assert!(len(l, f) <= 1_500_000, "beside it again: {} µm", len(l, f));
+    assert!(run.ended().is_empty(), "both still hold hands");
+    assert_eq!(run.lefts(), lefts, "nobody left");
     run.stop();
 }
 

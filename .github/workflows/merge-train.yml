@@ -81,10 +81,15 @@
 # The work always runs from the default branch's copy (workflow_dispatch --ref main), so a PR cannot change the train
 # that merges it. PR events (pull_request, pull_request_review) only relay: they hold no secret, check nothing out and
 # dispatch main's copy with GITHUB_TOKEN (actions: write), passing the PR number for a queue exit (#1597:
-# pull_request_target is blocked by GitHub's default policy from 2026-12-02). Limits of the relay: a fork PR's token is
-# read-only and GitHub runs no pull_request workflow for a PR with a merge conflict, so those events relay nothing. The
-# PR is still picked up by the next train run (each run re-reads the whole merge:ready queue, and a dropped PR that
-# still has the label is retried there); a manual dispatch of merge-train.yml on main starts one by hand.
+# pull_request_target is blocked by GitHub's default policy from 2026-12-02). Limit of the relay: GitHub runs no
+# pull_request workflow for a PR with a merge conflict, so its events relay nothing. The PR is still picked up by the
+# next train run (each run re-reads the whole merge:ready queue, and a dropped PR that still has the label is retried
+# there); a manual dispatch of merge-train.yml on main starts one by hand.
+#
+# Forks
+# The train takes only this repository's own branches. A fork's PR is skipped whatever its labels, with one line in the
+# train's log and nothing on the PR, and its events relay nothing. A maintainer merges it, naming the commit they read:
+#   gh pr merge <n> --squash --auto --match-head-commit <sha>
 name: merge-train
 on:
   pull_request:
@@ -113,9 +118,10 @@ jobs:
   # (tools/proof/gate.mjs).
   kick:
     if: >-
+      github.event.pull_request.head.repo.full_name == github.repository && (
       (github.event_name == 'pull_request_review' && github.event.review.state == 'approved') ||
       (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'merge:ready') ||
-      (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'approved:maintainer')
+      (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'approved:maintainer'))
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
@@ -130,7 +136,7 @@ jobs:
   # merge:ready removed, or the queue dropped the PR: relay the PR number to main's queue-exit below.
   relay-exit:
     if: >-
-      github.event_name == 'pull_request' &&
+      github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
       (github.event.action == 'dequeued' || (github.event.action == 'unlabeled' && github.event.label.name == 'merge:ready'))
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -173,7 +179,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - run: |
           case "$ACTION:$PR" in unlabeled:*|dequeued:*) ;; *) echo "::error::exit must be unlabeled or dequeued"; exit 1;; esac
@@ -219,7 +225,7 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
           token: ${{ secrets.MERGE_TRAIN_TOKEN || github.token }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
 
       - name: Pick the next PR
@@ -255,17 +261,11 @@ jobs:
           HEAD_REF: ${{ steps.pick.outputs.head_ref }}
           HEAD_SHA: ${{ steps.pick.outputs.head_sha }}
           BASE_REF: ${{ steps.pick.outputs.base_ref }}
-          SAME_REPO: ${{ steps.pick.outputs.same_repo }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           say() { echo "status=$1" >> "$GITHUB_OUTPUT"; echo "rebase: $1"; }
-          if [ "$SAME_REPO" != true ]; then
-            git fetch --no-tags origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "+refs/pull/${{ steps.pick.outputs.pr }}/head:refs/remotes/pr/head"
-            if git merge-base --is-ancestor "origin/$BASE_REF" "$HEAD_SHA"; then say current; else say behind-fork; fi
-            exit 0
-          fi
           git fetch --no-tags origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "+refs/heads/$HEAD_REF:refs/remotes/origin/$HEAD_REF"
           if [ "$(git rev-parse "origin/$HEAD_REF")" != "$HEAD_SHA" ]; then say moved; exit 0; fi
           git checkout -q -B train "origin/$HEAD_REF"
@@ -283,7 +283,7 @@ jobs:
         id: resolve
         if: steps.rebase.outputs.status == 'conflict' && env.HAS_CLAUDE == 'true'
         continue-on-error: true
-        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           prompt: |
@@ -335,7 +335,7 @@ jobs:
       - name: Needs a manual rebase
         id: needs_rebase
         if: >-
-          steps.rebase.outputs.status == 'behind-no-token' || steps.rebase.outputs.status == 'behind-fork' ||
+          steps.rebase.outputs.status == 'behind-no-token' ||
           (steps.rebase.outputs.status == 'conflict' && steps.verify.outputs.ok != 'true') ||
           steps.conflict.outputs.status == 'conflict'
         env:
@@ -349,7 +349,6 @@ jobs:
             echo
             case "$STATUS" in
               behind-no-token) echo "The train has no \`MERGE_TRAIN_TOKEN\`, and a push with the default token would not re-run CI." ;;
-              behind-fork) echo "The train does not push to branches in forks." ;;
               conflict)
                 echo "Conflicting files:"; sed 's/^/- `/; s/$/`/' "$RUNNER_TEMP/conflicts.txt"
                 if [ -s "$RUNNER_TEMP/conflict-note.md" ]; then echo; echo "Resolution attempt:"; cat "$RUNNER_TEMP/conflict-note.md"; fi ;;

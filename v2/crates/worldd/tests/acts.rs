@@ -63,6 +63,7 @@ fn full(plain: &str, n: u8) -> String {
 
 const PLACE: &str = "souls:place";
 const WALKER: &str = "test:walker";
+const BODY: &str = "souls:body";
 const VESSEL: &str = "test:vessel";
 const RACK: &str = "test:rack";
 const PLANK: &str = "test:plank";
@@ -117,6 +118,20 @@ fn kinds() -> Vec<(&'static str, String)> {
         CUT_FLOWER,
         // #8301: the shared meal's bread, Eden's roll by its own name.
         "eden:bread_roll",
+        // #8745: a board and its papers, and a made-up table that sorts tags onto hooks, and a closed
+        // locker.
+        "eden:collage_board",
+        "eden:collage_paper",
+        "test:pegs",
+        "test:sorter",
+        "test:tag",
+        "test:locker",
+        "test:cup_rail",
+        "test:tray",
+        // #8809: a board whose cells take mosaic tiles alone.
+        "eden:mosaic_board",
+        // #9150: a Soul's body by the name the view tier follows bodies by.
+        BODY,
     ]
     .iter()
     .enumerate()
@@ -312,6 +327,13 @@ fn tree_rules() -> TreeRules {
         hands,
         fields: Default::default(),
     };
+    let only = |slots: &[&[&str]]| Kind {
+        slots: (1..)
+            .zip(slots)
+            .map(|(s, l)| (s, l.iter().map(|k| (*k).to_owned()).collect()))
+            .collect(),
+        ..k("thing", &[], &[], None)
+    };
     TreeRules {
         kinds: BTreeMap::from([
             (
@@ -319,8 +341,9 @@ fn tree_rules() -> TreeRules {
                 k("place", &["body", "thing", PAIR, CARRY], &[], None),
             ),
             (fullname(WALKER), k("family", &[], &[1, 2], None)),
+            (fullname(BODY), k("family", &[], &[1, 2], None)),
             (fullname(VESSEL), k("thing", &[], &[], Some(1))),
-            (fullname(RACK), k("thing", &[], &[1], None)),
+            (fullname(RACK), k("thing", &[], &[1, 2, 3], None)),
             (fullname(PLANK), k("thing", &[], &[], Some(2))),
             (fullname(PAIR), k("activity", &[], &[], None)),
             (fullname(CARRY), k("activity", &[], &[1], None)),
@@ -342,6 +365,32 @@ fn tree_rules() -> TreeRules {
                 k("place", &["body", "thing", PAIR, CARRY], &[], None),
             ),
             (fullname(WALLS), k("thing", &[], &[], None)),
+            // #8745: the board's six patches, the hooks and the body's place beside them, and the locker's shelf.
+            (
+                fullname("eden:collage_board"),
+                k("thing", &[], &[1, 2, 3, 4, 5, 6], Some(1)),
+            ),
+            (
+                fullname("eden:collage_paper"),
+                k("thing", &[], &[], Some(1)),
+            ),
+            (
+                fullname("test:pegs"),
+                Kind {
+                    slots: BTreeMap::from([
+                        (1, BTreeSet::from(["thing".to_owned()])),
+                        (2, BTreeSet::from(["thing".to_owned()])),
+                        (3, BTreeSet::from(["family".to_owned()])),
+                    ]),
+                    ..k("thing", &[], &[], None)
+                },
+            ),
+            (fullname("test:sorter"), k("thing", &[], &[], None)),
+            (fullname("test:tag"), k("thing", &[], &[], Some(1))),
+            (fullname("test:locker"), k("thing", &[], &[1], None)),
+            // Places that take some kinds alone: no tag on the rail, and one in a tray's second place.
+            (fullname("test:cup_rail"), only(&[&["test:cup"]])),
+            (fullname("test:tray"), only(&[&["test:cup"], &["test:tag"]])),
             (
                 fullname(WHEEL),
                 Kind {
@@ -380,6 +429,8 @@ fn tree_rules() -> TreeRules {
         ]),
         souls: [w1(), w2()].into(),
         audiences: BTreeMap::new(),
+        plain: Default::default(),
+        lends: Default::default(),
     }
 }
 
@@ -414,6 +465,10 @@ fn entries() -> Json {
         &r#"{ "format": "souls-entry/1", "kind": "test:vessel", "owner": "thing",
       "points": { "grip": { "role": "grip", "at_mm": [0, 100, 0] } },
       "forms": { "take": { "who": "anyone", "steps": [{ "step": "take", "move": "press", "at": "grip" }] },
+        "pick_it_up": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }], "steps": [],
+          "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "picked_up" }] },
+        "rinse": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "empty": true }], "steps": [],
+          "effects": [{ "change": "timer", "form": "hum", "after_us": 2000000, "event": "rinsed" }] },
         "sip": { "who": "anyone", "steps": [{ "step": "move", "move": "consume", "at": "grip" }] },
         "chime": { "who": "anyone", "starts": "act", "steps": [],
           "effects": [{ "change": "timer", "form": "hum", "after_us": 2000000, "event": "will_hum" }] },
@@ -469,6 +524,11 @@ fn entries() -> Json {
           "needs": [{ "need": "state", "field": "ringing", "is": false }],
           "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "echoed" }] },
         "strike": { "who": "anyone", "starts": "act", "steps": [],
+          "needs": [{ "need": "state", "field": "ringing", "is": false }],
+          "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" }] },
+        "ring_later": { "who": "anyone", "starts": "act", "steps": [],
+          "effects": [{ "change": "timer", "form": "echo", "after_us": 1000000, "event": "will_echo" }] },
+        "strike_round": { "who": "anyone", "starts": "act", "steps": [{ "step": "walk_to", "point": "yonder" }],
           "needs": [{ "need": "state", "field": "ringing", "is": false }],
           "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" }] },
         "fade": { "who": "world", "starts": "timer", "steps": [],
@@ -527,7 +587,15 @@ fn entries() -> Json {
       "geometry": { "bounds_mm": [760, 360, 240] },
       "forms": { "take": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }],
         "steps": [{ "step": "take" }],
-        "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } },
+        "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] },
+        "take_here": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }],
+        "steps": [{ "step": "take", "from": "here" }],
+        "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] },
+        "take_nearest": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }],
+        "takes": { "item": { "type": "thing", "select": { "of": "things", "kind": "test:can", "in": "here",
+          "anchor": "me", "order": "nearest", "rank": 1 } } },
+        "steps": [], "effects": [{ "change": "reparent", "what": { "arg": "item" }, "into": "actor_hand",
+          "event": "taken" }] } },
       "motion": { "how": "one_hand" }, "loose": { "ever": true } }"#,
     )
     .unwrap();
@@ -734,13 +802,18 @@ fn world_of(g: Id, changes: Vec<(Id, Change)>) -> Replica {
         .into_iter()
         .enumerate()
         .map(|(k, (node, change))| {
+            // An entry's audience is that of what it creates: a thing kept from most is written in an entry of its own.
+            let audience = match &change {
+                Change::Create { audience, .. } => *audience,
+                _ => Audience::Everyone,
+            };
             Effect {
                 envelope: Envelope {
                     sequence: k as u64,
                     at: 0,
                     cause: Cause::World,
                     actor: Actor::World,
-                    audience: Audience::Everyone,
+                    audience,
                     node,
                 },
                 body: Body::Changes(vec![ChangeRec {
@@ -851,6 +924,7 @@ fn circle_place(ground: Id) -> sim::slots::PlaceAt {
         floor: ground,
         more: import_eden::more_places(Vec3::ZERO, 2, Some([3_000_000, 3_000_000]), None),
         turns: Vec::new(),
+        yaw: 0,
     }
 }
 
@@ -895,6 +969,7 @@ fn bar_places(ground: Id) -> Vec<sim::slots::PlaceAt> {
             floor: ground,
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         })
         .collect()
 }
@@ -958,6 +1033,7 @@ fn sofa_places(ground: Id) -> Vec<sim::slots::PlaceAt> {
             floor: ground,
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         })
         .collect()
 }
@@ -1064,6 +1140,17 @@ impl Client {
         }
     }
 
+    /// The last answer's next step (its field 10), as it is on the wire, when it has one (#9480).
+    fn next(&self) -> Option<Value> {
+        let Value::Map(m) = decode(&self.4).ok()?.value else {
+            return None;
+        };
+        match m.get(&2)? {
+            Value::Map(a) => a.get(&10).cloned(),
+            _ => None,
+        }
+    }
+
     /// Waits for the progress answer of the act just sent (C20: sent in the tick its run starts).
     fn started(&mut self) {
         let mut len = [0u8; 4];
@@ -1102,6 +1189,20 @@ fn serve_on(tag: &str, store: Mem) -> (Run, Client, Client) {
 }
 
 /// [`serve_on`], the world given bodies only when `with_bodies` (a world with none takes forms with no steps).
+/// [`serve`] of world `made` in place of [`world`].
+fn serve_made(tag: &str, made: Replica) -> (Run, Client, Client) {
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
+    cfg.engine = Some((
+        tree_rules(),
+        vec![
+            activity(PAIR, ["test:first", "test:second"]),
+            activity(CARRY, ["test:front", "test:back"]),
+        ],
+    ));
+    serve_world(tag, made, entries(), cfg, Mem::with(Vec::new()))
+}
+
 fn serve_as(tag: &str, store: Mem, with_bodies: bool) -> (Run, Client, Client) {
     let mut cfg = Config::new(LINEAGE, 1);
     if with_bodies {
@@ -1644,7 +1745,7 @@ fn c24_a_forms_timer_fires_and_starts_its_form_with_the_world_as_actor() {
         if r.tree().timers().len() == 1 {
             println!("{now} µs: pending {:?}", r.tree().timers().values().next());
         }
-        ended.extend(acts.ended());
+        ended.extend(acts.ended(r.tree()));
         fired.append(&mut acts.fired);
     }
     println!("timer entries: {timers:?}\nfired: {fired:?}\nended: {ended:?}");
@@ -1724,7 +1825,7 @@ fn i6369_a_take_lowers_the_stock_and_its_restock_comes_600_s_after_the_last_take
                     acts.forms.logged(e);
                 }
             }
-            ended.extend(acts.ended());
+            ended.extend(acts.ended(r.tree()));
             acts.fired.clear();
         }
         ended
@@ -1871,7 +1972,7 @@ fn i3991_fired_timers_are_kept_one_tick_over_a_long_run() {
                 acts.forms.logged(e);
             }
         }
-        let _ = acts.ended();
+        let _ = acts.ended(r.tree());
     }
     println!("#3991 fired over {tick} ticks: {total}, most kept at once: {most}");
     assert!(total > 10_000, "the timer fired again and again: {total}");
@@ -1971,8 +2072,12 @@ fn i4575_two_souls_asking_for_a_place_at_once_are_given_different_places() {
     run.stop();
 }
 
+#[path = "acts/arm_reach.rs"]
+mod arm_reach;
 #[path = "acts/attend.rs"]
 mod attend;
+#[path = "acts/blocked_by_whom.rs"]
+mod blocked_by_whom;
 #[path = "acts/borrowed.rs"]
 mod borrowed;
 #[path = "acts/crank_lamp.rs"]
@@ -1985,6 +2090,8 @@ mod crowd_gate;
 mod crowd_seat_reach;
 #[path = "acts/crowded_take.rs"]
 mod crowded_take;
+#[path = "acts/display_follows.rs"]
+mod display_follows;
 #[path = "acts/door_swing.rs"]
 mod door_swing;
 #[path = "acts/effect_refused.rs"]
@@ -1995,6 +2102,8 @@ mod form_walk_bodies;
 mod form_walk_marks;
 #[path = "acts/hand_place.rs"]
 mod hand_place;
+#[path = "acts/hands_full.rs"]
+mod hands_full;
 #[path = "acts/held_by_another.rs"]
 mod held_by_another;
 #[path = "acts/held_select.rs"]
@@ -2015,12 +2124,18 @@ mod mid_turn_copy;
 mod named_args;
 #[path = "acts/no_reach.rs"]
 mod no_reach;
+#[path = "acts/place_on_another.rs"]
+mod place_on_another;
+#[path = "acts/put_reach.rs"]
+mod put_reach;
 #[path = "acts/reopened.rs"]
 mod reopened;
 #[path = "acts/seat_held.rs"]
 mod seat_held;
 #[path = "acts/seat_out_of_reach.rs"]
 mod seat_out_of_reach;
+#[path = "acts/seated_hearing.rs"]
+mod seated_hearing;
 #[path = "acts/shipped_hatch.rs"]
 mod shipped_hatch;
 #[path = "acts/sloped_ground.rs"]
@@ -2234,7 +2349,14 @@ fn w10_a_bare_take_walks_to_its_thing_then_takes_it_in_reach() {
     );
     assert!(!near.expect("within reach: taken").is_empty());
     assert_eq!(parent(&r, near_can()).0, Some(w1()), "in the body's hand");
-    assert_eq!(at(&r, w1()), before, "taken where the body stands");
+    // #8860: 1.5 m is beyond its arm (a grip 305 mm up is reached from 864 mm across the ground): it steps closer.
+    let near_gap = (i128::from(at(&r, w1()).x - at1().x).pow(2)
+        + i128::from(at(&r, w1()).z - (at1().z - 1_500_000)).pow(2))
+    .isqrt();
+    assert!(
+        near_gap <= 864_000,
+        "taken from within its arm: {near_gap} µm"
+    );
     let can = at(&r, beyond_can());
     let beyond = a.act("test:take", Some(beyond_can()), none());
     let r = run.replay();
@@ -2373,6 +2495,16 @@ fn lockstep_from(
     make: fn() -> Result<Bodies, replica::effects::Refusal>,
     store: Mem,
 ) -> Run {
+    lockstep_kinds(built, make, store, entries())
+}
+
+/// [`lockstep_from`] with the world's entries `kinds` (#8971: the test entries and one more).
+fn lockstep_kinds(
+    built: Replica,
+    make: fn() -> Result<Bodies, replica::effects::Refusal>,
+    store: Mem,
+    kinds: Json,
+) -> Run {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| make()));
@@ -2384,7 +2516,7 @@ fn lockstep_from(
         ],
     ));
     let rules = Rules {
-        kinds: entries().into(),
+        kinds: kinds.into(),
         moves: Json::Obj(Vec::new()),
     };
     let world = answers::start(built, rules, store.clone(), cfg).expect("the world starts");
@@ -3183,6 +3315,7 @@ fn n1_a_body_found_off_the_ground_walks_out() {
         y0: 0,
         y1: 2_000_000,
         loose: false,
+        lying: false,
     });
     let patch = cut_floor(&scene, HUMAN_RADIUS, GroundTurn::NONE).expect("the new ground");
     b.town
@@ -3900,6 +4033,7 @@ fn lift_place(ground: Id) -> (sim::slots::PlaceAt, sim::courses::rides::SeatRun)
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     };
     let seats = BTreeMap::from([(1, place.clone())]);
     let at = lift_at();
@@ -4070,10 +4204,15 @@ fn n14_a_soul_rides_a_cabin_gets_off_at_the_far_stop_and_boards_again_through_th
         .unwrap()
         .position;
     let high = Vec3::new(lift_at().x, 0, lift_at().z + 3_200_000);
-    println!("N14 stands at {p:?}, the far stand point {high:?}");
+    // #8853: on the ground a walk's room (560 mm) from the far stop's stand point, clear of the cabin's place there for
+    // the next to board.
+    let (dx, dz) = (i128::from(p.x - high.x), i128::from(p.z - high.z));
+    let off = (dx * dx + dz * dz).isqrt() as i64;
+    println!("N14 stands at {p:?}, {off} µm from the far stand point {high:?}");
+    assert!(p.y.abs() <= 10_000, "on the ground: y {}", p.y);
     assert!(
-        (p.x - high.x).abs() <= 300_000 && (p.z - high.z).abs() <= 300_000,
-        "at the far stop's stand point"
+        (560_000 - 300_000..=560_000 + 300_000).contains(&off),
+        "a walk's room from the far stop's stand point: {off} µm"
     );
     // While the cabin is on its way back, a board is refused before any walk, saying when it is back.
     at(21_000);
@@ -4126,6 +4265,12 @@ fn n14_an_act_refused_while_the_lift_is_under_way_says_when_its_trip_ends() {
         said.ends_with("; its under way becomes false in 5 s, when its trip ends; next: wait 5 s, then ask again"),
         "names the wait as its next step: {said}"
     );
+    // #9480: and as a fact, the words' own seconds.
+    assert_eq!(
+        b.next(),
+        Some(Value::Map([(4, Value::Uint(5))].into())),
+        "{said}"
+    );
     run.stop();
 }
 
@@ -4147,6 +4292,34 @@ fn a_refused_state_need_says_when_the_worlds_own_timer_changes_it() {
             && !said.contains('{'),
         "says it in words, with the wait as its next step: {said}"
     );
+    // #9480: the act the words name, on the thing asked of, as a fact; sent as told, the world takes it.
+    let hush = [(1, Value::Text(name("hush"))), (2, rack().to_value())];
+    assert_eq!(a.next(), Some(Value::Map(hush.into())), "{said}");
+    a.act("test:hush", Some(rack()), none()).expect("hushed");
+    // One the rules do not refuse for a need states none.
+    let missing = a.act("test:strike", Some(id(9_999)), none());
+    assert!(missing.is_err() && a.next().is_none(), "{missing:?}");
+    run.stop();
+}
+
+/// #9480: an act refused as its walk ends, a need of it changed on the way, says its next step as a fact too: one walks
+/// to strike the quiet rack, the rack rings by its own timer meanwhile, and the refusal names the act that quiets it.
+#[test]
+fn i9480_a_need_changed_on_the_way_names_its_step_as_a_fact() {
+    let (run, mut a, _) = serve("i9480");
+    let none = BTreeMap::new;
+    a.act("test:ring_later", Some(rack()), none())
+        .expect("it will ring in 1 s");
+    let late = a.act("test:strike_round", Some(rack()), none());
+    let said = a.detail().unwrap_or_default();
+    println!("#9480 on arrival: {late:?} {said} {:?}", a.next());
+    assert_eq!(late, Err("field_differs".to_owned()));
+    assert!(
+        said.starts_with("it changed ") && said.ends_with("; next: hush"),
+        "{said}"
+    );
+    let hush = [(1, Value::Text(name("hush"))), (2, rack().to_value())];
+    assert_eq!(a.next(), Some(Value::Map(hush.into())), "{said}");
     run.stop();
 }
 
@@ -4209,6 +4382,7 @@ fn wheel_places(ground: Id) -> Vec<(sim::slots::PlaceAt, sim::courses::rides::Se
                     floor: ground,
                     more: Vec::new(),
                     turns: Vec::new(),
+                    yaw: 0,
                 },
             )
         })
@@ -5007,7 +5181,9 @@ fn i8531_an_act_on_a_thing_gone_says_so_and_the_way_on() {
     println!("#8531 an act on a thing gone: {refused:?}: {words}");
     assert_eq!(refused, Err("thing-missing".to_owned()));
     assert!(
-        words.contains(" is not in the world (gone since it was seen, or never was)")
+        words.contains(
+            " is not in the world as you see it (gone since it was seen, out of sight, or never was)"
+        )
             && words.contains("; next: find one like it"),
         "what is missing and the way on: {words}"
     );

@@ -5,7 +5,8 @@
 //
 // A family is a folder of content/kinds. Prints one JSON line per file with its findings, then a summary line, and
 // exits 1 if any entry has a finding. Each finding is {rule, form, field, path, reason, fix}: the rule broken, the
-// form and field at fault, and the smallest change that passes. Everything the format (format.mjs) already refuses
+// form and field at fault, and the smallest change that passes. An entry may also have `warnings` (WARNINGS), of the
+// same shape: true of a correct entry, worth a look, and never a refusal. Everything the format (format.mjs) already refuses
 // is reported under the rule it breaks; the rules the format cannot see are checked here. Nothing here reads a
 // float or a clock, and nothing here names a part of today's engine. Rules, and which the format already makes
 // impossible to break: docs/soul-actions/entry-format.md ("The check gate").
@@ -14,11 +15,15 @@ import {existsSync, readFileSync} from 'node:fs';
 import {join, relative} from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as F from './format.mjs';
-import {reachFindings, seatFindings} from './reach.mjs';
+import {crewGripFault, reachFindings, seatFindings} from './reach.mjs';
 import {KIT_ROLES} from '../../packages/generators/src/kit.ts';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const KINDS_DIR = join(ROOT, 'content/kinds');
+
+/** Kinds that stood without crew grips when the rule came (#8802), by name: the list only gets shorter (its ceiling: motion.test.mjs). */
+const GRIPLESS = JSON.parse(readFileSync(new URL('./cases/no-crew-grips.json', import.meta.url), 'utf8'));
+export const NO_CREW_GRIPS = Object.freeze(Object.values(GRIPLESS).filter(Array.isArray).flat());
 
 export const RULES = Object.freeze({
   exact: 'needs are plain data and exact: no float, nothing in ticks',
@@ -29,6 +34,7 @@ export const RULES = Object.freeze({
   bounded: 'state is bounded and counted at its maximum',
   'way-out': 'every chain of needs has a way out that needs nothing',
   moves: 'every kind says how it moves and how long it lasts loose',
+  crew: 'a kind that says two Souls move it has grips a crew can lift it by',
   card: 'every kind has a card: one line of purpose, at most 80 characters',
   'no-labels': 'no card carries a label such as "quiet" or "cosy"',
   shape: 'the entry is well formed (the format\'s own rules)',
@@ -36,6 +42,12 @@ export const RULES = Object.freeze({
   refs: 'every kind it refers to is loaded, and kinds do not refer to each other in a circle',
   drawn: 'every part its shape gives a role has a role the page\'s kit draws (KIT_ROLES)',
   reach: 'a body reaches every place a hand puts at or takes from, from a stand point or seat of its kind',
+});
+
+/** What is worth a look in an entry that passes: printed beside its findings, never counted as one. */
+export const WARNINGS = Object.freeze({
+  'seat-holds-thing': 'an act that seats a Soul and also changes its thing keeps every other act off the whole thing from the walk to it on',
+  'part-any-place': 'an act\'s "part" that lists no choices offers every place of the thing: its seats, points and areas alike',
 });
 
 /** What "cheap" means, counted at the maximum. A kind over any of these is refused before it runs. */
@@ -162,6 +174,13 @@ function rules(entry) {
     if (entry.loose === undefined) add('moves', 'loose', 'the kind does not say how long it lasts loose', 'add "loose": {"ever": true}, or {"us": <microseconds>} for a stated time');
   }
 
+  // crew (#8802): what says two Souls move it can be lifted by them, as the world reads a load; else it answers `lift-not-a-load`.
+  if (entry.owner === 'thing' && entry.motion?.how === 'two_souls') {
+    const f = crewGripFault(entry), listed = NO_CREW_GRIPS.includes(entry.kind);
+    if (f && !listed) add('crew', f.path, f.reason, f.fix);
+    if (!f && listed) add('crew', 'points', 'a crew can lift it now, and it is still listed as having no grips', 'take it out of tools/entry/cases/no-crew-grips.json');
+  }
+
   // card: a kind has one line of purpose, short enough to read at a glance.
   if (entry.card === undefined) add('card', 'card', 'the kind has no card', 'add "card": {"text": "<key>"} naming a text entry that says what it is for, in one line');
   else if (typeof entry.text?.[entry.card.text] === 'string' && [...entry.text[entry.card.text]].length > CARD_MOST) add('card', `text.${entry.card.text}`, `the card is ${[...entry.text[entry.card.text]].length} characters, over ${CARD_MOST}`, `shorten it to at most ${CARD_MOST} characters: what it is and what can be done`);
@@ -251,13 +270,51 @@ function stateBytes(entry) {
   return n;
 }
 
+/**
+ * #9210: the acts that give the body a place on the thing and do more to it than that. The world holds only the place
+ * for an act that takes a place and nothing else, so several Souls come to one thing at once; for one that does more
+ * it holds the whole thing from the walk on, and whoever asks meanwhile is refused. The world's own reading of the
+ * same two lists is `slots_taken` (v2/crates/sim/src/forms/mod.rs). An act in `stages` is not read: it uses its thing
+ * over all of them, so it holds the whole of it by its own nature (no shipped kind seats a body by one).
+ */
+export function warnings(entry) {
+  const out = [];
+  // An act's `part` with no choices (`of`) may name any place of the thing: a table's seats and bread for its bowls.
+  const sorts = [...new Set([...Object.keys(entry.areas ?? {}).slice(0, 1).map(() => 'areas'), ...Object.values(entry.points ?? {}).map(p => `${p.role} points`), ...Object.keys(entry.slots ?? {}).slice(0, 1).map(() => 'slots')])];
+  for (const [fn, f] of Object.entries(entry.forms ?? {})) {
+    if ((f.starts ?? 'act') === 'act' && sorts.length > 1) for (const [an, a] of Object.entries(f.takes ?? {})) if (a.type === 'part' && !a.of) out.push({
+      rule: 'part-any-place', form: fn, field: 'takes', path: `forms.${fn}.takes.${an}`,
+      reason: `"${an}" names no choices, so an agent is offered every place of the thing for it (${sorts.join(', ')})`,
+      fix: 'list the places that fit in "of"',
+    });
+    const steps = f.steps ?? [], effects = f.effects ?? [];
+    const placed = e => e.change === 'reparent' && e.what === 'actor' && (isArg(e.into) || Object.hasOwn(entry.slots ?? {}, e.into));
+    if ((f.starts ?? 'act') !== 'act' || f.stages || !(steps.some(s => s.step === 'sit') || effects.some(placed))) continue;
+    // moves made where the body stands, once it has walked to a standing place, are the body's own (a dancer's)
+    const walked = steps.findLastIndex(s => s.step === 'walk_to'), stands = !steps.some(s => s.step === 'sit');
+    const ownStep = (s, i) => ['walk_to', 'sit', 'rise', 'wait'].includes(s.step) || (s.step === 'move' && stands && i > walked && s.at === undefined && s.on === undefined);
+    const ownEffect = e => (e.change === 'reparent' && e.what === 'actor') || (e.change === 'set' && e.by === undefined)
+      || (e.change === 'link' && !(isObj(e.from) && 'next' in e.from)) || (e.change === 'unlink' && e.from !== 'all' && e.to === undefined);
+    const step = steps.findIndex((s, i) => !ownStep(s, i)), effect = effects.findIndex(e => !ownEffect(e));
+    if (step < 0 && effect < 0) continue;
+    const path = effect >= 0 ? `forms.${fn}.effects.${effect}` : `forms.${fn}.steps.${step}`;
+    const what = effect >= 0 ? `the effect "${effects[effect].change}"${typeof effects[effect].field === 'string' ? ` on "${effects[effect].field}"` : ''}` : `the step "${steps[step].step}"`;
+    out.push({
+      rule: 'seat-holds-thing', form: fn, field: where(path).field, path,
+      reason: `"${fn}" gives the body a place and also changes the thing (${what}), so the whole thing is held from the walk to it until the act ends: nobody else can take another place, or do anything here, meanwhile`,
+      fix: `let "${fn}" only take the place, and make the change in an act of its own that whoever is in the place is offered next`,
+    });
+  }
+  return out;
+}
+
 /** Check one entry's text. */
 export function checkText(text) {
   const {entry, errors} = F.parseEntry(text);
-  if (!entry) return {entry, findings: errors.map(finding)};
+  if (!entry) return {entry, findings: errors.map(finding), warnings: []};
   const findings = [...errors, ...F.validateEntry(entry)].map(finding);
   if (!findings.length) findings.push(...rules(entry));
-  return {entry, findings};
+  return {entry, findings, warnings: findings.length ? [] : warnings(entry)};
 }
 
 /** A `create` that sets the made thing's fields: each is a field of the made kind, and each value (or each choice of a
@@ -341,8 +398,8 @@ else if (isMain) {
   const files = args.length ? args.flatMap(resolve) : all;
   const rows = checkFiles(files, [...new Set([...all, ...files])]);
   let bad = 0;
-  for (const r of rows) { if (r.findings.length) bad++; console.log(JSON.stringify({file: relative(ROOT, r.file), kind: r.entry?.kind, ok: !r.findings.length, ...(r.entry && F.hatchesOf(r.entry).length ? {hatches: F.hatchesOf(r.entry).length, waiting_for_engine: true} : {}), findings: r.findings})); }
+  for (const r of rows) { if (r.findings.length) bad++; console.log(JSON.stringify({file: relative(ROOT, r.file), kind: r.entry?.kind, ok: !r.findings.length, ...(r.entry && F.hatchesOf(r.entry).length ? {hatches: F.hatchesOf(r.entry).length, waiting_for_engine: true} : {}), findings: r.findings, ...(r.warnings.length ? {warnings: r.warnings} : {})})); }
   const hatches = rows.reduce((n, r) => n + (r.entry ? F.hatchesOf(r.entry).length : 0), 0);
-  console.log(JSON.stringify({checked: rows.length, refused: bad, ok: bad === 0, hatches, waiting_for_engine: rows.filter(r => r.entry && F.hatchesOf(r.entry).length).length}));
+  console.log(JSON.stringify({checked: rows.length, refused: bad, ok: bad === 0, warned: rows.filter(r => r.warnings.length).length, hatches, waiting_for_engine: rows.filter(r => r.entry && F.hatchesOf(r.entry).length).length}));
   process.exitCode = bad ? 1 : 0;
 }

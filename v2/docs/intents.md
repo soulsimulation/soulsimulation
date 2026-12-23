@@ -66,7 +66,9 @@ prove interrupted pending operations or crash replay.
    planned walk, `worldd::follow_walks`, #7183), a place beside it, or a place at an offset from it on the
    plan, `[x, z]` µm, parameter 4, as a carry's crew keeps its places from its front, turning toward the offset at the
    leader's goal as it nears it, `[goal x, goal z, x, z]`, parameter 5; a place at most 20 m away) and standing in a queue (`souls:queue`, its target, and
-   the act taken at its head as a parameter: "queue for this seat and sit"), and taking part in an activity.
+   the act taken at its head as a parameter: "queue for this seat and sit"; or, #9143, a line for a role: the act is
+   one the Soul sends itself, with the role's link and how many it takes as parameters 2 and 3, `sim::orders`), and
+   taking part in an activity.
    A Soul that joins a started activity asks for that activity's moves until it leaves. Each move the world gives
    it names its join as the cause. Leave is always accepted. Joined construction may keep it pending until the
    next physically safe operation checkpoint through general activity/entry semantics, not whole-building
@@ -110,12 +112,48 @@ prove interrupted pending operations or crash replay.
    writes one node); 6 is an edit's (rule 15), left out when empty. A refusal is `{.., 3: 2, 4: reason, 5: version
    now, 6: [node, ...], 7: operation, 8: detail}`, naming what changed since its basis (6 left out when empty), for an
    edit, the operation that failed by its place in the batch (7 left out when none), and the refusal's own words
-   (8: UTF-8 bytes, at most 240, left out when it has none; `together.too-far`'s say how far apart and how far the
+   (8: UTF-8 bytes, at most 240, left out when it has none; words over 240 are cut at a word and end in `…`, and a
+   next step, last after `; next: `, is kept whole: the words before it are cut, and only a step over 240 alone is cut,
+   with the words before it left out (#9085); `together.too-far`'s say how far apart and how far the
    move reaches, and a form whose move is out of reach says how far its thing is and the move's reach, `look: 31200 mm
    to <id>, reach 20000 mm`; an aimed move at a thing it does not see adds `, not in sight`, or past 60 m `, sight 60000
    mm`). An aimed move at a thing seen beyond its reach, within 60 m, is made from afar (#5063): its act's end
    (`souls:act-ended`, which the receipt names) carries its words in field 8, `look: from afar, 31200 mm to <id>, reach
-   20000 mm`. A client acts on the reason; the detail is for reading. Bytes refused before an actor and a sequence are read get `{3: 5, 4: reason}`. How an act
+   20000 mm`. The end of a done act also says which act it was and at what thing (#8122: field 12, `namespace:form` as
+   bytes, and 13, the thing's id), to every reader of that entry. So it says it only at a
+   thing all of whose acts are everyone's: every field and link the forms of its kind read, need or write has the
+   audience `everyone`, and every kind they name is known. One kept act silences its kind, so a missing name does not
+   tell which act it was. Nor is an act named whose thing, or a thing it was given, is a closed container or in one or
+   is marked private, as it began or as it ended: at a kind whose acts are named, that silence tells that such a thing
+   was given. A reader is then told that an act ended and not which. A client acts on the
+   reason; the detail is for reading. The world decides by every link and every member there is,
+   and says only what the asker's copy has (#9226): an id, in 8 or in 6, of a node a closed container keeps from the
+   asking Soul is not told; 8 says `something you cannot see` for it (`role-taken`: `eden:one by something you cannot
+   see`), and the refusal stands. In a refusal that says something is not there (`…-missing`, `…-gone`,
+   `…-unknown`) an id the asker gave in its own request is said back as given, hidden or not, as one that never was is:
+   the words never tell which. A holder is not said, whatever ids the asker sent along. A refusal whose next step is to stand
+   somewhere says where as a fact too (#8833), `9: {1: node, 2: [x, y, z], 3: 1, 4: 1}`, left out when it has none: the
+   node to stand on (the open ground, a floor of a building, a deck, the floor of a thing that moves; it says the
+   storey and the building by being that node), the point in that node's own frame, µm (true while a moving thing
+   moves; its height tells a node's pieces at one point on the plan apart), and 3 when the refused act is to be asked
+   again from there, left out when standing there is the whole step. With 4 it is no walk target: the asker is in a
+   seat that runs, its seat carries it there, and it waits for the stop and then asks again (3 is there too).
+   Without 4 the command is the walk that exists: a walk whose target is 1 and whose point is 2, which asks what a
+   walk to the node
+   asks: a node a closed container keeps from the asker is `node-missing`, one no body stands on `no-surface`. The
+   place is the walk's own for the asker's body, so it tells nothing a walk to the same thing would not, and it is
+   left out, with its clause of the words, when a closed container keeps what the refusal is about from the asker, or
+   keeps the asker from the places of the node to stand on. Its words are made from the same value: `stand at (x, z)
+   mm` on the open ground, `stand at (x, y, z) mm on <node>` elsewhere; words cut at 240 bytes keep this clause, the next step, and the field is whole.
+   It is in the answer alone, which goes to its asker; no event carries it. Today a set-down
+   out of reach carries one (as its place is chosen, and again as it is written, where the body stood), a rider's set-down
+   while its seat runs (the ride and the stand point of the stop it gets off at next, in the ride's own axes, with 4), and a crew's lift or take whose asker is the carrier out of reach of its
+   grip (the other carrier's answer has the words alone), and a join of an activity on an assembly from too far off
+   (`together.too-far`: ground beside the assembly, within the join's distance of its nearest place, with 3), and an act
+   that says to walk to its thing because what it seeks is told only within reach (#9480: ground in reach of that
+   thing, with 3; its words stay `walk to it, then ask again` and name no point). That one is left out where no way on
+   foot leads near the thing, where somebody stands at the place, and for a thing under way or in a hand.
+   Bytes refused before an actor and a sequence are read get `{3: 5, 4: reason}`. How an act
    ends later (done, failed, timed out) is I4's. A form's act is due by its run's start plus its steps' own time (its
    walk, moves and pauses, C20), a walk's by its planned route's time from when it is planned (C29), and a sit's, a
    lie's or a rise's by a form's move step's time from when its move starts. Each is answered in progress in the tick
@@ -124,6 +162,25 @@ prove interrupted pending operations or crash replay.
    `6: µs expected`, its route at its gait with none of the deadline's margin (#6621): the time to tell an agent. A
    bare sit or lie from beyond its reach walks to its place first (#7253), so it is answered in progress twice: when
    that walk's route is planned (with its walk's deadline and expected time), then when its move starts.
+   A leave the world keeps until it can let the Soul go (#9559, `moving-group.md`) is answered in progress as it is kept
+   and every 10 s from then on. It has no deadline but its own expiry, so 5 is that, at most 60 s: a gateway whose world
+   is away for less than that does not give the leave up.
+   A crew's set-down is answered so once, to its asker alone, as its landing goes to be judged or its load starts down
+   (#9568): its deadline stays the one it got on arrival, and its receipt or refusal follows as before.
+   A refusal whose next step is one act of the asker's own, or a wait, says it as a fact too (#9480), `10: {1: act, 2:
+   node, 3: [[argument, value], ...]}` or `10: {4: seconds}`: the act by its plain name, the thing it is done on, and
+   its arguments (a choice or a place of the thing's own as a name, a number, or a thing by its id; 3 left out when it
+   gives none). A wait is the seconds until the world itself has made the asked act possible, which is then asked again.
+   It is made of the one value the words after `; next: ` are, never read out of them, so a name in the words cannot
+   make one. It is one step, with no list and no ranking, and names only what the asked act was decided with (its
+   thing, the things it was given or the world chose for an argument it left out) or the asker's own body. Where both
+   an act and a wait would do, it is the act; the words say both. An act is told only when the rules that refused,
+   asked of that act on the same world by one who sees only what is everyone's, say yes: a field or a link the kind
+   keeps from others never shows in whether there is a step. It is left out when it names a thing or a body a closed
+   container keeps from the asker, whoever chose it. **Left out means "read the words", never "there is no step"**: a
+   thing to find, a hand to empty, an argument to choose, a wait of no known length and another Soul's act are in the
+   words alone. The world checks the step as any act when it is sent.
+   Today the refusals of a kind's needs (`worldd::needs`) carry one.
 9. **A move inside a joint activity is accepted, then resolved:** `{.., 3: 3, 4: intent id}`, then `{.., 3: 4, 4:
    outcome}`; a miss is an outcome, not a refusal. Its parameter may name one of the activity's next beats, at most
    about two seconds ahead (B8): a parameter of a move already accepted, not an order waiting on the world.
@@ -155,7 +212,10 @@ kind's `proposal_lasts`, unchanged), or started, when the joiner's role claims a
 not joined while its load is lifted (`carry-lifted`). A join at a full role is refused `role-taken` naming who holds
 it and the free places (`free: mars:back, mars:side (4)`), one at a full activity `activity-full`. A joiner stands within its
 role's `within` (else the largest of its kind's roles') twice over of the activity's first member, on one floor, or is
-refused `together.too-far`; one resting in a seat or a standing slot (a speaker at a lectern) is at its seat, on the floor
+refused `together.too-far`; an activity on an assembly (a build on its plan) is joined from as near to the assembly as
+well, whichever is nearer (#9184): on the plan to the nearest of its places, filled or open, on the floor it stands on, its
+opener being one who walks about with the work, and that refusal names where to stand beside it (answer field 9); one
+resting in a seat or a standing slot (a speaker at a lectern) is at its seat, on the floor
 the seat stands on (E106), and one riding a seat that moves is read in the ride's frame. A lapsed proposal is gone and is proposed again.
 
 While a crew's load is lifted (#5373) its carriers are bound to it: a walk names the crew in parameter 4 (it leads the
@@ -165,9 +225,11 @@ whole crew), any other walk or act is refused `in-a-crew` (try `activity:leave`)
 `[bay, slot]`, refused for a filled slot or one that does not admit the load, and `[]` once a part is seated there or
 the load is set down. Its parameter 3 names the crew's load while the crew holds none and was opened on none (#5412):
 written in the same entry to field 149, `[load]`, and set to `[]` with the goal or once the crew holds anything;
-refused `goal.load-unknown` for a thing not in the world and `goal.load-not-the-crews` when the crew holds or was
+answered `thing-missing` for a thing not in the world (or kept from the Soul in a closed container) and `goal.load-not-the-crews` when the crew holds or was
 opened on another. The crew's load is the part it holds, else the part or load it was opened on, else field 149; with
-none known, only a filled slot is refused.
+none known, only a filled slot is refused. Field 163 says whether the crew has held anything since its goal was
+named (#8910): `[]` when the goal is named with empty hands, `[1]` from its first hold, so a restart after its load is
+set down ends its goal as it would have, and one before it first holds keeps it.
 After a restart sets a crew's load down (#5665), its node's field 151 is `[load, why]` until the crew holds anything
 again or its own lift, take, put or set-down runs: a walk that still names the crew is refused, never walked as its
 Soul's own, `in-a-crew` while the load goes down and `crew.load-set-down` once it is down, each saying the load was set
@@ -201,10 +263,10 @@ member of an activity: at the same two minutes it stands up by the world's rise,
 rise to the seat's stand point), and the form's links end as the seat is left, as at any rise. Its seat is then free. A
 seat of the form's own thing (a sleeper in its tent) and a plain sit or lie, which links nothing, are left to the
 wind-down, so a Soul asleep in its tent or its bed stays asleep. A body its form handed into a standing slot and linked
-(#5774: a speaker at a lectern, a dealer at a card game's deck, a player at a pool table's side, a Soul on a stage spot)
+(#5774: a speaker at a lectern, a DJ at a dance floor's deck, a player at a pool table's side, a Soul on a stage spot)
 steps off it the same way at the same two minutes, by the slot's own step down (#5669), and its links end with the hold.
 A seated member of a role near its thing (`places: {"in": "here", "within_mm"}`: a lecture's listener, a party's
-guest, a meal's diner, a card game's player, #7943) keeps its links when it stands up off its seat while it stays in
+guest, #7943) keeps its links when it stands up off its seat while it stays in
 the thing's place within `within_mm` (the role's place as its part reads it: the same place, measured from what the
 thing stands on), so it may stand to use something there and sit back down (its join again keeps the one link it
 holds). It loses them when it goes beyond that, told at the thing `souls:activity-ended` why `souls:out-of-reach`, by
@@ -218,7 +280,7 @@ place in one of the thing's own forms (a pool table's `rack`, a pétanque `gathe
 several places (a pétanque circle) only the body that leaves loses them.
 Once off, the world walks the body about 1 m on, away from the slot's thing (else to its left or right, else it stays),
 by the walk every walk intent takes, so it is not left where the next Soul stands to take the slot (a lectern's or a
-card game's deck's stand point is the slot's own point). A Soul that acts again before that walk starts keeps control and is not
+dance floor's deck's stand point is the slot's own point). A Soul that acts again before that walk starts keeps control and is not
 walked. A gone speaker no longer keeps the lectern, and the lecture can pass to another speaker or lapse. The hold is
 read back from the world after a restart too; a restart between the step off and the walk on leaves the body standing
 where it stepped off.
@@ -275,7 +337,20 @@ where it stepped off.
     creator (`edit.not-the-creator`), checks the rest off the clock thread and answers each batch once (rule 8): a
     receipt mapping each name to the id the world minted, or the refusal's name and the operation that failed (a
     thing whose solid would stand through another's: `edit.overlaps-thing`, #8001). Code:
-    `replica::edit::wire`. This adds a kind and two optional answer fields and changes no other kind's bytes
+    `replica::edit::wire`. With `8: page` and nothing else it is no edit but a question (#8862): which edits the
+    world still keeps for undo, the newest with `[]`, else those before the edit of that `first` with `[first]` (#8936
+    changed this from `8: first` with 0 for the newest: the edit of the world's first effect is told with `first` 0,
+    so 0 could not mean the newest; a bare integer is now refused). It is answered at once
+    to its asker alone, `{1: actor, 2: sequence, 3: 6, 4: [edit, ...], 5: older}` (`replica::edit::kept`: when, what,
+    which thing, in what, whether that is a closed container, whether it was undone or redone since, and by whom; at
+    most 64, the older ones counted), or refused `edit.not-the-creator`: only the world's creator is told, since the
+    public event index keeps silent on a closed container. Who that is the world reads each 30 s, so a hand-over counts
+    within that time; before its first read it refuses `edit.creator-not-read-yet`, which means ask again. An undo's or
+    redo's receipt lists its own entries (rule 8), and the edit it turned is the one whose `first` is among them.
+    Nothing is written: no part, no log row, no kept answer, and the creator's own mailbox calls it a question, not an
+    edit (#8881). The history is in memory, so a start has none. A world
+    before it refuses the question unread, `intent.edit-not-a-batch`.
+    This adds a kind and two optional answer fields and changes no other kind's bytes
     (`goldens.txt`): additive, as the coordinator decided on #3362, so the protocol stays version 1.
 16. **A set-down is a form verb, `hands:set-down`** (E4's caller, #3604): its target is the thing the actor's body
     holds, parameter 1 the placement word by its placements name under `place:` (`place:next_to`; here when
@@ -287,7 +362,13 @@ where it stepped off.
     `edit.would-bury`, `edit.overlaps-thing` where it would rest inside another thing's solid, ...). A place on the ground is kept clear of each standing body exactly as the map step cuts
     that body's own size class's ground round the thing (its radius, the cut's room and the grid's rounding,
     `ground::cut_round`; #6320): a medium, large or giant holder is never left off its own ground. With no such place
-    near, the refusal says to move and try again, or to set it down on a surface. Code: `worldd::setdown`; the
+    near, the refusal says to move and try again, or to set it down on a surface. It is put down only within the
+    reach a form's own put has (#8798: 1.5 m and what the body's size adds, `acts::reach_um`), on the plan from where
+    the body stands, sits or lies to the nearest point of the thing's outline where it would go. The reach is asked when
+    the place is chosen and again at the tick that writes it. Past it the refusal is `out-of-reach`: how far it is, how
+    far the body reaches, and a point to stand at from which the same words choose the same place; the thing stays in
+    the hand. `here` looks for a place only within the reach. What the world itself sets down (a leave's, a crew's) is
+    not asked this. Code: `worldd::setdown`; the
     daemon's `set-down` command sends it.
 
 **Step 0.** The five orders are ranked fallbacks, a held stance, follow, standing in a queue and taking part.

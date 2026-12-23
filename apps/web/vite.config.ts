@@ -5,6 +5,7 @@ import { worldListPrefetchScript } from './src/world-list-prefetch.ts';
 import { rewritePhasedHtml } from './src/phased-entry.ts';
 import { bodySlotsOf } from './src/v2-engine/take-bodies.ts';
 import { planPlaces, type PlanPlaces } from './src/v2-engine/plan-entry.ts';
+import { writtenFields } from './src/v2-engine/written-fields.ts';
 import { anonymousHello } from '../../packages/client/src/hello.ts';
 import { PWA_MANIFEST, pwaHeadTags, pwaManifest, type PwaIcons } from './src/pwa-manifest.ts';
 import { archiveMonths, changelogHtml, parseChangelog } from './src/changelog-page.ts';
@@ -246,6 +247,20 @@ function checkChunks(): Plugin {
 //   react chunk (same requests). A change to a module in it still renames it and its importers, as before.
 // What is eager vs lazy does not change. checkChunks fails the build if phase one would load a phase-two chunk.
 type ModuleGraph = { getModuleInfo(id: string): { code: string | null; importers: readonly string[]; importedIds: readonly string[]; dynamicallyImportedIds: readonly string[]; dynamicImporters: readonly string[] } | null };
+/** #8654: what a board face reads of its entry beyond its state: the links it names and the words of its text table
+ *  it uses, for the page's looks file (board-words.ts `boardOf`). Nothing for an entry with no board. */
+function boardFacts(e: { links?: unknown; text?: unknown; looks?: { shape?: unknown } }): { links?: unknown; text?: Record<string, string> } {
+  const faces = (e.looks?.shape as { faces?: { shows?: { board?: unknown } }[] } | undefined)?.faces ?? [];
+  const b = faces.map((f) => f?.shows?.board).find((x) => x && typeof x === 'object');
+  if (!b) return {};
+  const keys = new Set<string>();
+  // a board's words are under `says` and `idle`; the other strings name fields and links
+  const walk = (v: unknown) => { if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if ((k === 'says' || k === 'idle') && typeof x === 'string') keys.add(x); else walk(x); } };
+  walk(b);
+  const text = Object.fromEntries(Object.entries((e.text ?? {}) as Record<string, unknown>).filter(([k, v]) => keys.has(k) && typeof v === 'string')) as Record<string, string>;
+  return { links: e.links ?? {}, text };
+}
+
 function vendorGroups() {
   const pkg = (id: string) => id.match(/\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?((?:@[^/]+\/)?[^/]+)\//)?.[1];
   const isReact = (id: string) => ['react', 'react-dom', 'scheduler'].includes(pkg(id) ?? '');
@@ -310,9 +325,10 @@ function vendorGroups() {
  *  (world-state.ts), fetched with the looks. `KIND_PLANS` (#5508), and a plan's looks: the places that say it is a plan.
  *  `KIND_JOINS` (#7967): how many bodies may join a thing at once, by its links from bodies (Explore's gatherings).
  *  `KIND_COVER` (#8371): what a kind says it is as ground cover (its entry's `ground`), for the page's ground cover. */
-/** #7925: an entry's stand points (where a body stands to use the thing): the camera shoots a thing from that side. */
-const stands = (points: Record<string, { role?: unknown }> | undefined) => {
-  const out = Object.fromEntries(Object.entries(points ?? {}).filter(([, p]) => p?.role === 'stand'));
+/** #7925: an entry's stand points (where a body stands to use the thing): the camera shoots a thing from that side. #8653:
+ *  and its grip: a hand takes a thing and puts it down by it (bridge.ts `gripAt`). */
+const pagePoints = (points: Record<string, { role?: unknown }> | undefined) => {
+  const out = Object.fromEntries(Object.entries(points ?? {}).filter(([, p]) => p?.role === 'stand' || p?.role === 'grip'));
   return Object.keys(out).length ? out : null;
 };
 export function kindBounds(): Plugin {
@@ -345,13 +361,18 @@ export function kindBounds(): Plugin {
         const plan = planPlaces(e);
         if (plan) plans[e.kind] = plan;
         // #5766: a text field only where a face of its look shows it (a slide), for world-state.ts to hand its words on
-        const shown = new Set(((e.looks?.shape as { faces?: { shows?: unknown }[] } | undefined)?.faces ?? []).map((x) => x?.shows));
+        // #9129: a face that shows one slide of a deck (`shows: {"field", "slide"}`) names the deck's text field, and the
+        // int field that says which slide: the table gives that field's number as the text field's fifth value
+        const decks = new Map<string, string>();
+        for (const x of ((e.looks?.shape as { faces?: { shows?: unknown }[] } | undefined)?.faces ?? [])) { const s = x?.shows as { link?: unknown; field?: unknown; slide?: unknown } | null; if (s && typeof s === 'object' && !('link' in s) && typeof s.field === 'string' && typeof s.slide === 'string') decks.set(s.field, s.slide); }
+        const shown = new Set<unknown>([...((e.looks?.shape as { faces?: { shows?: unknown }[] } | undefined)?.faces ?? []).map((x) => x?.shows), ...decks.keys()]);
         for (const [k, f] of Object.entries((e.state ?? {}) as Record<string, { n?: unknown; type?: unknown; default?: unknown; values?: unknown }>)) {
           if (typeof f?.n !== 'number' || (f.type !== 'bool' && f.type !== 'int' && f.type !== 'enum' && !(f.type === 'text' && shown.has(k)))) continue;
           const d = typeof f.default === 'boolean' ? Number(f.default) : typeof f.default === 'number' || typeof f.default === 'string' ? f.default : null;
-          (state[e.kind] ??= {})[k] = [f.n, f.type, d, ...(Array.isArray(f.values) ? [f.values] : [])];
+          const pick = decks.has(k) ? (e.state as Record<string, { n?: unknown }>)[decks.get(k)!]?.n : undefined;
+          (state[e.kind] ??= {})[k] = [f.n, f.type, d, ...(Array.isArray(f.values) ? [f.values] : typeof pick === 'number' ? [[]] : []), ...(typeof pick === 'number' ? [pick] : [])];
         }
-        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), ...(stands(e.points) ? { points: stands(e.points) } : {}), geometry: { bounds_mm: e.geometry.bounds_mm }, looks: { shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
+        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), ...(pagePoints(e.points) ? { points: pagePoints(e.points) } : {}), geometry: { bounds_mm: e.geometry.bounds_mm }, ...boardFacts(e), ...(writtenFields(e).length ? { written: writtenFields(e) } : {}), looks: { shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
       }
       const url = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-looks.json', source: JSON.stringify(looks) })}` : 'null';
       const stateUrl = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-state.json', source: JSON.stringify(state) })}` : 'null';

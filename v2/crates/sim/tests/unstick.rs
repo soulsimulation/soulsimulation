@@ -397,6 +397,7 @@ fn solid(x0: i64, z0: i64, x1: i64, z1: i64) -> Solid {
         y0: 0,
         y1: 2_000_000,
         loose: false,
+        lying: false,
     }
 }
 
@@ -595,6 +596,18 @@ fn a4_make_way_steps_aside_only_a_still_body_with_no_order_to_stay() {
 /// at 15 s, naming a next step.
 #[test]
 fn e16_a_walker_never_squeezes_through_a_carried_board() {
+    board_across_the_corridor(false);
+}
+
+/// #8776: the same board with its outline, as a world's crew holds it, and a third of its carriers standing on the
+/// walker's goal: no point left on its way can be stood on. It is answered the same way: it waits, and its order ends
+/// `goal-unreachable` by name at 15 s, short of the board.
+#[test]
+fn e8776_a_walk_with_no_point_left_to_stand_on_ends_by_name() {
+    board_across_the_corridor(true);
+}
+
+fn board_across_the_corridor(covered: bool) {
     use replica::encode::Value;
     use replica::host::F_SHOULDER;
     let (mut s, n) = Scene::new("a board held across the 0.9 m corridor");
@@ -605,15 +618,25 @@ fn e16_a_walker_never_squeezes_through_a_carried_board() {
         s.c.stay(id(k));
     }
     let y = body_of(&s, id(1)).pose.position.y + 500_000;
-    let board = sim::host::Carried::new(
+    let mut carriers = vec![id(3), id(4)];
+    if covered {
+        s.still(5, f1, v(3_400_000, 0));
+        s.c.stay(id(5));
+        carriers.push(id(5));
+    }
+    let mut board = sim::host::Carried::new(
         id(900),
         f1,
         ([0, 600_000], [0, -600_000]),
         100_000,
         y,
         Vec3::ZERO,
-        vec![id(3), id(4)],
+        carriers,
     );
+    if covered {
+        let (x, z) = (100_000, 600_000);
+        board.outline = Some(([[x, z], [x, -z], [-x, -z], [-x, z]], [y, y + 100_000]));
+    }
     let points = board.points.clone();
     s.c.carrying(vec![board]);
     let (mut closest, mut furthest, mut named) = (i64::MAX, i64::MIN, None);
@@ -642,7 +665,8 @@ fn e16_a_walker_never_squeezes_through_a_carried_board() {
         _ => None,
     });
     println!(
-        "E16 board: rungs {rungs:?}; named at the shoulder turn {named:?}; furthest x {furthest} um, closest to the \
+        "E16 board, its end covered {covered}: rungs {rungs:?}; named at the shoulder turn {named:?}; furthest x \
+         {furthest} um, closest to the \
          board {closest} um; ended {ended:?}"
     );
     let shoulder = rungs
@@ -666,6 +690,112 @@ fn e16_a_walker_never_squeezes_through_a_carried_board() {
         closest >= room - 5_000,
         "the board keeps its whole space: {closest} um (two radii and slack {room})"
     );
+}
+
+/// #8776: a body beside the ring's solid middle, near its corner, with a standing crew's held board across its way
+/// round that corner and a carrier in reach of the corner itself. The far side of the board is open, so its walk to
+/// the middle's other side goes round the crew and arrives.
+#[test]
+fn e8776_a_corner_a_carrier_covers_is_gone_round() {
+    use testworld::{RING_MIDDLE, RING_X};
+    let corner = [(RING_X + RING_MIDDLE / 2) * 1000, -RING_MIDDLE / 2 * 1000];
+    let at = |x: i64, z: i64| v(corner[0] + x, corner[1] + z);
+    let (mut s, n) = Scene::new("a corner a carrier covers");
+    let g = n["ground"];
+    let goal = at(-8_000_000, -1_500_000);
+    s.walker(1, g, at(410_000, 636_000), g, goal);
+    let crew = [(3, at(2_674_000, 163_000)), (4, at(560_000, 0))];
+    for (k, p) in crew {
+        let b = stand(&s.t, id(k), g, p);
+        s.c.add_body(common::humanoid(), b).expect("a carrier");
+        s.c.stay(id(k));
+    }
+    let (front, back) = (
+        [corner[0] + 2_228_000, corner[1] + 129_000],
+        [corner[0] + 404_000, corner[1] - 11_000],
+    );
+    let mut board = sim::host::Carried::new(
+        id(900),
+        g,
+        (front, back),
+        19_000,
+        0,
+        Vec3::ZERO,
+        crew.map(|c| id(c.0)).to_vec(),
+    );
+    board.outline = Some((
+        [
+            [front[0], front[1] + 19_000],
+            [front[0], front[1] - 19_000],
+            [back[0], back[1] - 19_000],
+            [back[0], back[1] + 19_000],
+        ],
+        [900_000, 990_000],
+    ));
+    s.c.carrying(vec![board]);
+    let mut east = i64::MIN;
+    while s.c.now < LIMIT && !s.l.done(&s.c) {
+        s.l.step(&mut s.c, &mut s.t)
+            .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+        east = east.max(body_of(&s, id(1)).pose.position.x - corner[0]);
+        for (k, c) in crew {
+            assert_eq!(body_of(&s, id(k)).pose.position, c, "no carrier is moved");
+        }
+    }
+    let left = dist(body_of(&s, id(1)).pose.position, goal);
+    let done = arrived(&s.c, id(1));
+    println!(
+        "#8776 corner: {east} um east of the corner at most, {left} um from its goal; arrived {done:?}"
+    );
+    assert!(done.is_some(), "it arrives");
+    assert!(east > 2_674_000, "round the crew's far end: {east} um");
+    assert!(left <= 300_000, "at its goal: {left} um");
+}
+
+/// #8774: a board 2 m by 1.2 m held still across the same corridor. A walker already under it walks out to its goal,
+/// though the points that stand for the board lie on every side of it; one beside it is held off as before and never
+/// comes under it.
+#[test]
+fn i8774_a_walker_under_a_held_board_walks_out_and_one_beside_it_is_held_off() {
+    for (from, to, out) in [(300_000, 3_400_000, true), (2_500_000, -1_500_000, false)] {
+        let (mut s, n) = Scene::new("a board held over the 0.9 m corridor");
+        let f1 = n["building/floor-1"];
+        s.walker(1, f1, v(from, 0), f1, v(to, 0));
+        let y = body_of(&s, id(1)).pose.position.y;
+        let (long, wide) = (1_000_000, 600_000);
+        let mut board = sim::host::Carried::new(
+            id(900),
+            f1,
+            ([long, 0], [-long, 0]),
+            wide,
+            y,
+            Vec3::ZERO,
+            vec![id(3), id(4)],
+        );
+        let ring = [[long, wide], [long, -wide], [-long, -wide], [-long, wide]];
+        board.outline = Some((ring, [y + 900_000, y + 940_000]));
+        let points = board.points.clone();
+        s.c.carrying(vec![board]);
+        let mut closest = i64::MAX;
+        while s.c.now < LIMIT && !s.l.done(&s.c) {
+            s.l.step(&mut s.c, &mut s.t)
+                .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+            let p = body_of(&s, id(1)).pose.position;
+            for q in &points {
+                closest = closest.min(dist(v(p.x, p.z), v(q.x, q.z)));
+            }
+        }
+        let p = body_of(&s, id(1)).pose.position;
+        println!("#8774: from {from} um it ends at {p:?}, {closest} um at the closest");
+        if out {
+            // A walk is there within that much of its goal.
+            let there = skills::route::AT_GOAL;
+            assert!((p.x - to).abs() <= there, "it walks out: {p:?}");
+        } else {
+            let room = 2 * skills::route::ROOM + skills::route::SLACK;
+            assert!(closest >= room - 5_000, "{closest} um, room {room}");
+        }
+    }
 }
 
 /// #5711's step back on N2's test world: bodies at rest (none walking), each added to a runner with no skill, on the
@@ -737,6 +867,39 @@ fn s5711_a_step_back_never_crosses_a_wall() {
         }
         None => assert_eq!(at, from, "it stays where it stands"),
     }
+}
+
+/// #9248: one just off the ground where the stair's queue stands (#9251), with another in its room on the far side:
+/// straight back is onto that ground, so it steps to its side instead.
+#[test]
+fn i9248_a_step_back_keeps_off_the_ground_where_a_stairs_queue_stands() {
+    use skills::route::QUEUE_GROUND;
+    let (mut s, n) = Scene::new("a step back by the stair's head");
+    let f1 = n["building/floor-1"];
+    // The stair's head is at x -3.259 m, z 0.
+    let head = |z| v(-3_259_000, z);
+    let z = (0..100)
+        .map(|k| k * 50_000)
+        .find(|&z| !s.t.view().in_passage_by(f1, head(z), QUEUE_GROUND))
+        .expect("the ground ends");
+    s.still(300, f1, head(z));
+    s.still(301, f1, head(z + 325_000));
+    let b = *body_of(&s, id(300));
+    let goal = head(z + 2_000_000);
+    let taken = [(head(z + 325_000), Size::Standard)];
+    let straight =
+        sim::unstick::back_out(&s.t, f1, (head(z), Size::Standard), goal, &taken, |to| {
+            s.t.may_walk_to(&b, to)
+        })
+        .expect("a step back");
+    let to =
+        s.l.step_back(&mut s.c, &s.t, id(300), id(10_300), SPEED, goal, None)
+            .expect("a step");
+    println!("#9248 the ground ends at z {z} um; straight back {straight:?}, stepped to {to:?}");
+    let queue = |p| s.t.in_passage_by(&b, f1, p, QUEUE_GROUND);
+    assert!(queue(straight), "SETUP: straight back is on that ground");
+    assert!(!queue(to), "it stepped onto that ground: {to:?}");
+    assert!(dist(to, head(z + 325_000)) >= 560_000 - 1_000, "{to:?}");
 }
 
 /// #6376: the ladder's step back reads each body's class from the controller. A medium walker refused 325 mm short
@@ -926,4 +1089,124 @@ fn s7557_stepping_back_ends_a_walk_only_near_its_goal() {
             assert!(short, "{name}: ended short beside the still body");
         }
     }
+}
+
+/// #9251: the place beyond the stair is full: one stands at the walker's goal upstairs, by the stair's head, and six
+/// round them, all by their own order. The walk never counts as arrived where it shuts the stair, and it does not go on
+/// for good either: its order ends, as near as the crowd allows or by a name that says why, and the walker is off the
+/// stair. (An order the ladder ends by name ends where its walker stands, which may be in the way: #9193.)
+#[test]
+fn i9251_a_walk_to_a_full_place_beyond_the_stair_ends() {
+    for far in [1_600_000, 1_800_000, 2_000_000, 2_300_000] {
+        let (mut s, n) = Scene::new("a full place beyond the stair");
+        let (f0, f1) = (n["building/floor-0"], n["building/floor-1"]);
+        // The stair's head is at x -3.259 m, z 0.
+        let goal = v(-3_259_000, far);
+        let round = [
+            (0, 0),
+            (600, 0),
+            (-600, 0),
+            (300, 520),
+            (-300, 520),
+            (300, -520),
+            (-300, -520),
+        ];
+        for (k, (dx, dz)) in round.into_iter().enumerate() {
+            let at = Vec3::new(goal.x + dx * 1000, 0, goal.z + dz * 1000);
+            s.still(800 + k as u64, f1, at);
+            s.c.stay(id(800 + k as u64));
+        }
+        s.walker(1, f0, v(-6_000_000, 2_000_000), f1, goal);
+        assert!(s.refused.is_empty(), "planned: {:?}", s.refused);
+        let (ends, last) = run(&mut s, true);
+        let b = *body_of(&s, id(1));
+        let p = b.pose.position;
+        let shuts = s.t.view().in_passage(sim::walk::node_of(&b), p);
+        println!(
+            "#9251 goal {} mm from the stair: {:?}, at ({}, {}, {}) mm, in the way {shuts}",
+            far / 1000,
+            ends[0].1,
+            p.x / 1000,
+            p.y / 1000,
+            p.z / 1000
+        );
+        assert!(!matches!(ends[0].1, End::Stuck), "its order ends");
+        assert!(last <= 25_000_000, "it ends at {last} us");
+        assert!(p.y > 2_900_000, "off the stair, upstairs: {p:?}");
+        if matches!(ends[0].1, End::Arrived(_)) {
+            assert!(!shuts, "done where it shuts the stair: {p:?}");
+        }
+    }
+}
+
+/// #9251: eight Souls are sent to one point 1.5 m inside a door, on the ground where a queue for it stands. They are
+/// meant to stand there: each order ends as the crowd round the point lets it, as before, none by name, and none in the
+/// door's way for having come through it.
+#[test]
+fn i9251_eight_sent_to_one_point_by_a_door_all_end() {
+    // The front door's inner end is at x -5 m, z -5.559 m; an inner door's at x -2.441 m, z 3 m.
+    let front = v(-5_000_000, -4_059_000);
+    for (what, goal, outside, bound) in [
+        ("inside the front door", front, false, 16_000_000),
+        ("in through the front door", front, true, 21_000_000),
+        (
+            "by an inner door",
+            v(-3_941_000, 3_000_000),
+            false,
+            6_000_000,
+        ),
+    ] {
+        let (mut s, n) = Scene::new("eight sent to one point");
+        let (g, f0) = (n["ground"], n["building/floor-0"]);
+        for k in 0..8 {
+            let (col, row) = (k % 4 * 800_000, k / 4 * 800_000);
+            let (node, at) = if outside {
+                (g, v(-70_000_000 + col, -5_000_000 - row))
+            } else {
+                (f0, v(-6_000_000 + col, 1_500_000 + row))
+            };
+            s.walker(1 + k as u64, node, at, f0, goal);
+        }
+        assert!(s.refused.is_empty(), "planned: {:?}", s.refused);
+        let (ends, last) = run(&mut s, true);
+        println!("{}", report(what, &ends, last));
+        assert!(
+            ends.iter().all(|(_, e)| matches!(e, End::Arrived(_))),
+            "{what}: {ends:?}"
+        );
+        assert!(last <= bound, "{what}: the last ends at {last} us");
+    }
+}
+
+/// #9251: every free point of a landing lies in the stair's way: others stand on all the clear ground by their own
+/// order. A walk to a taken place there may not end in the way, and does not go on for good: its order ends by name.
+#[test]
+fn i9251_with_no_clear_ground_beyond_the_stair_the_order_ends_by_name() {
+    let (mut s, n) = Scene::new("no clear ground beyond the stair");
+    let (f0, f1) = (n["building/floor-0"], n["building/floor-1"]);
+    let goal = v(-3_259_000, 1_600_000);
+    let mut stand_there = 0;
+    for x in -8..=2 {
+        for z in -15..=9 {
+            let at = Vec3::new(goal.x + x * 570_000, 0, goal.z + z * 570_000);
+            let frame = Frame {
+                node: f1,
+                slot: None,
+            };
+            let ground = s.t.surfaces[&f1].place(id(800), frame, at, Quat::IDENTITY);
+            if ground.is_ok() && !s.t.view().in_passage(f1, at) {
+                s.still(800 + stand_there, f1, at);
+                s.c.stay(id(800 + stand_there));
+                stand_there += 1;
+            }
+        }
+    }
+    s.walker(1, f0, v(-6_000_000, 2_000_000), f1, goal);
+    let (ends, last) = run(&mut s, true);
+    println!("{stand_there} stand there; {}", report(s.name, &ends, last));
+    assert!(
+        matches!(&ends[0].1, End::Named(_, name) if name == "goal-unreachable"),
+        "its order ends by name: {ends:?}"
+    );
+    assert!(last <= 25_000_000, "it ends at {last} us");
 }

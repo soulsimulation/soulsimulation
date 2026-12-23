@@ -26,6 +26,7 @@ const FIX = {
   bounded: () => mk(2, 'bounded', e => { delete e.links.listener.most; }),
   'way-out': () => mk(0, 'way-out', e => { e.forms.switch_on.needs.find(n => n.field === 'heating').is = true; }),
   moves: () => mk(0, 'moves', e => { delete e.motion; }),
+  crew: () => mk(1, 'crew', e => { delete e.points.grip_left; }),
   card: () => mk(0, 'card', e => { delete e.card; }),
   'no-labels': () => mk(0, 'no-labels', e => { e.text.card = 'A cosy kettle for quiet afternoons.'; }),
   hatch: () => mk(0, 'hatch', e => { e.text.why_hatch = 'a function'; e.forms.judge = {who: 'anyone', starts: 'act', needs: [], steps: [], effects: [], hatch: {module: `prov-1220${'ab'.repeat(32)}`, reads: [{field: 'water'}], steps_most: 10, answers: 'verdict', why: 'why_hatch'}}; }),
@@ -51,6 +52,44 @@ test('A1: one fixture per rule fails with that rule\'s finding and nothing else'
     assert.equal(r.status, 1, `${rule}: exits non-zero`);
     assert.ok(r.stdout.includes(`"rule":"${rule}"`), `${rule}: named in the output`);
   }
+});
+
+test('#9210: an act that gives a Soul a place and also changes its thing is warned about, by name, and not refused', () => {
+  // a bench that counts who has sat on it: no game, and correct, but two can no longer walk up to it at once
+  const bench = (fn) => mk(1, 'counting-bench', e => { e.state = {...e.state, sat: {n: 28, type: 'int', min: 0, max: 1000, default: 0, unit: 'count', audience: {rule: 'everyone'}}}; fn(e); });
+  const count = {change: 'set', field: 'sat', by: 1, event: 'counted'};
+  const counts = C.checkText(bench(e => { e.forms.sit.effects.push(count); }));
+  assert.deepEqual(counts.findings, []);
+  assert.deepEqual(counts.warnings.map(w => [w.rule, w.form, w.path]), [['seat-holds-thing', 'sit', `forms.sit.effects.${ex(1).forms.sit.effects.length}`]]);
+  assert.match(counts.warnings[0].reason, /"sit".*"set" on "sat".*whole thing is held/);
+  assert.match(counts.warnings[0].fix, /an act of its own/);
+  // the way out it names passes: the count is an act of its own
+  const apart = C.checkText(bench(e => { e.forms.count_me = {who: 'anyone', starts: 'act', needs: [], steps: [], effects: [count]}; }));
+  assert.deepEqual([apart.findings, apart.warnings], [[], []]);
+  // a value the sitter sets is the same whoever sets it: the world holds only the place for it
+  assert.deepEqual(C.checkText(bench(e => { e.forms.sit.effects.push({change: 'set', field: 'sat', to: 1, event: 'counted'}); })).warnings, []);
+  const file = join(dir, 'counting-bench.json');
+  writeFileSync(file, bench(e => { e.forms.sit.effects.push(count); }));
+  const r = run(file);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(r.stdout.includes('"warnings":[{"rule":"seat-holds-thing","form":"sit"'), r.stdout);
+});
+
+test('#9210: a dancer\'s moves on its own place are no change to the floor, and four sit in at the card table at once', () => {
+  const of = f => C.checkText(readFileSync(`${root}content/kinds/${f}.json`, 'utf8')).warnings;
+  assert.deepEqual([of('together/dance_floor'), of('games/card_table'), of('seating/bench')], [[], [], []]);
+});
+
+test('a part that lists no places is worth a look where the thing has places of more than one sort, and passes', () => {
+  const gate = change => { const e = JSON.parse(readFileSync(`${root}content/kinds/containers/field_gate.json`, 'utf8')); change(e.forms.open.takes.side); return C.checkText(JSON.stringify(e)); };
+  const bare = gate(side => { delete side.of; });
+  assert.deepEqual(bare.findings, []);
+  assert.deepEqual(bare.warnings.map(w => [w.rule, w.path]), [['part-any-place', 'forms.open.takes.side']]);
+  assert.match(bare.warnings[0].reason, /stand points, grip points/);
+  assert.deepEqual(gate(() => {}).warnings, []);
+  // rooms alone: any of them fits, so nothing is said
+  assert.deepEqual(C.checkText(readFileSync(`${root}content/kinds/places/house.json`, 'utf8')).warnings, []);
+  for (const of of [[], ['front', 'front'], ['cellar'], 'front']) assert.ok(gate(side => { side.of = of; }).findings.some(x => x.path === 'forms.open.takes.side.of'), JSON.stringify(of));
 });
 
 test('card: a card with a purpose text over 80 characters is refused, with the field and the fix', () => {

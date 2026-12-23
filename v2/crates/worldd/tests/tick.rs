@@ -180,6 +180,7 @@ fn bodies_ticked(
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })?;
     Ok(b)
 }
@@ -446,6 +447,16 @@ fn a2_a3_ten_minutes_replayed_and_a_kill_restarted() {
     k.stop();
 }
 
+/// The record of the newest checkpoint written whole in `dir` (`ckpt-<record>`; one being written is `.tmp`), 0 for none.
+fn newest_checkpoint(dir: &std::path::Path) -> u64 {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.strip_prefix("ckpt-")?.parse().ok())
+        .max()
+        .unwrap_or(0)
+}
+
 /// K18c (#3176) A1 and A2: a world with checkpoints walks a body to the chair and sits it, then writes more; stopped
 /// and started again on the same log and checkpoints, it starts from the newest checkpoint and reads only the log after
 /// it, with the last logged state; the seated body is in its seat again, held: another's sit is refused `seat-taken`
@@ -476,6 +487,19 @@ fn k18c_a1_a2_restart_from_the_newest_checkpoint_seated_stays_seated() {
         vec![(walker, chair())],
         "seated before the stop"
     );
+    // #9101: the checkpoint the log's bytes made due is handed to its writer at a tick's start once the log is on the
+    // disk up to its record (#5739); in lockstep the clock runs ahead of the log's sync, so on a loaded machine none
+    // past the start was on the disk at the stop. The world runs on a tick at a time until one past its start is.
+    let mut t = end.tick;
+    while newest_checkpoint(&dir) == 0 {
+        assert!(
+            t < end.tick + 60_000,
+            "a checkpoint past the start is written"
+        );
+        t += 1;
+        run_to(&w, t);
+        std::thread::sleep(Duration::from_millis(1));
+    }
     w.stop();
     // More log after the newest checkpoint, wherever the log's sync let it fall: the same log run on with no
     // checkpoints taken (a full replay, the seat restored), a switch_off logged.
@@ -931,6 +955,79 @@ impl sim::clock::Clock for Hand {
     fn sleep_until(&mut self, _: i64) {}
 }
 
+/// A clock on which each of the next readings takes 60 ms, longer than a tick; with none left it stands.
+struct Costly(Arc<std::sync::Mutex<(i64, u32)>>);
+
+impl sim::clock::Clock for Costly {
+    fn now(&mut self) -> i64 {
+        let mut c = self.0.lock().unwrap();
+        if c.1 > 0 {
+            *c = (c.0 + 60_000, c.1 - 1);
+        }
+        c.0
+    }
+
+    fn sleep_until(&mut self, _: i64) {}
+}
+
+/// #8091 A2: the served loop's ticks say in `health.json` how late each began and how many took longer than a tick
+/// (`tick_lag`). Forty readings of 60 ms: each tick that has one after it overruns, and the ticks owed begin later and
+/// later. The clock then stands, the world catches up, and nothing more is counted.
+#[test]
+fn i8091_an_overrun_and_the_late_ticks_after_it_are_in_the_health_file() {
+    let clock = Arc::new(std::sync::Mutex::new((50_000, 0)));
+    let mut cfg = Config::new(LINEAGE, 1);
+    assert_eq!(cfg.tick, Duration::from_millis(50));
+    cfg.clock = Some(Box::new(Costly(clock.clone())));
+    cfg.bodies = Some(Box::new(|p: &Placed| bodies(p, false)));
+    let w = answers::start(
+        lamp_world().replica,
+        toggles::rules(),
+        Mem::with(Vec::new()),
+        cfg,
+    )
+    .unwrap();
+    let m = w.measures.clone().expect("the world's measures");
+    let says = || {
+        let h = replica::rules::json::parse(&m.health(0)).expect("the health file");
+        let lag = h.get("tick_lag").cloned().expect("tick_lag");
+        ["count", "max_us", "overruns"].map(|k| match lag.get(k) {
+            Some(replica::rules::json::Value::Int(n)) => *n,
+            other => panic!("tick_lag.{k}: {other:?}"),
+        })
+    };
+    // Every tick due by the clock where it stands has run, and the turn that ran the last of them is over.
+    let settled = |tick: i64| {
+        for _ in 0..30_000 {
+            if run_to(&w, 0).tick >= tick {
+                run_to(&w, 0);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("tick {tick} within 30 s");
+    };
+    settled(1);
+    assert_eq!(says()[1..], [0, 0], "on time: no lag, no overrun");
+    clock.lock().unwrap().1 = 40;
+    while clock.lock().unwrap().1 > 0 {
+        run_to(&w, 0);
+    }
+    settled((50_000 + 40 * 60_000) / 50_000);
+    let [count, max, overruns] = says();
+    println!("#8091: {count} ticks, the latest {max} us late, {overruns} overruns");
+    assert!(overruns >= 1, "an overrun is counted");
+    assert!(max >= 60_000, "and the ticks owed after it: {max} us");
+    assert!(count > overruns, "the catch-up's ticks are counted too");
+    run_to(&w, 0);
+    assert_eq!(
+        says(),
+        [count, max, overruns],
+        "a turn with no tick counts nothing"
+    );
+    w.stop();
+}
+
 /// The recorder's `Late` inputs: each tick the live run ran late and counted its acts' open time from past its start.
 fn late(log: &[u8]) -> BTreeMap<u64, u64> {
     let records = recover(log).unwrap().records;
@@ -984,9 +1081,13 @@ struct Behind {
 
 impl Behind {
     fn start(open: i64) -> Self {
+        Self::on(late_config(open, BTreeMap::new(), BTreeMap::new()))
+    }
+
+    /// [`Behind::start`] on `cfg` (#9041: a world whose chair's seat runs with a cabin).
+    fn on(mut cfg: Config) -> Self {
         let store = Mem::with(Vec::new());
         let hand = Arc::new(std::sync::Mutex::new(LATE_TICK));
-        let mut cfg = late_config(open, BTreeMap::new(), BTreeMap::new());
         cfg.clock = Some(Box::new(Hand(hand.clone())));
         let world =
             answers::start(lamp_world().replica, toggles::rules(), store.clone(), cfg).unwrap();
@@ -1039,8 +1140,12 @@ struct Replayed {
 /// The free run's `log` replayed in lockstep to its last tick, given `fed` as its late ticks ([`Config::late`]): the
 /// effects it wrote, the state it ends in, its answers to the recorded intents and the late ticks it recorded.
 fn replay_late(log: &[u8], open: i64, fed: BTreeMap<u64, u64>) -> Replayed {
+    replay_late_on(log, late_config(open, planned(log), fed))
+}
+
+/// [`replay_late`] on `cfg`, the replay's world as the free run's was, with its planned routes and late ticks.
+fn replay_late_on(log: &[u8], mut cfg: Config) -> Replayed {
     let again = Mem::with(Vec::new());
-    let mut cfg = late_config(open, planned(log), fed);
     cfg.lockstep = true;
     let r = answers::start(lamp_world().replica, toggles::rules(), again.clone(), cfg).unwrap();
     let answers: Vec<_> = script(log).into_iter().map(|(t, b)| at(&r, t, b)).collect();
@@ -1170,6 +1275,234 @@ fn i8614_a_replay_without_the_late_input_ends_an_act_otherwise() {
     assert_eq!(
         with, recorded,
         "given it back, the replay ends as the live run did"
+    );
+}
+
+/// #9041: how long the chair's cabin stands at each of its stops, µs ([`cabin_config`]).
+const CABIN_DWELL: i64 = 20_000_000;
+
+/// #9041: [`late_config`]'s world with the chair's seat on a cabin (N14): from world time 0 it stands at the chair's
+/// own stop for [`CABIN_DWELL`], runs 3 m north at 1 m/s, stands at the far stop as long and comes back.
+fn cabin_config(open: i64, planned: BTreeMap<u64, u64>, late: BTreeMap<u64, u64>) -> Config {
+    let mut cfg = late_config(open, planned, late);
+    cfg.bodies = Some(Box::new(move |p: &Placed| {
+        use sim::courses::{Course, Shape, Station};
+        let mut b = bodies_ticked(p, false, LATE_TICK)?;
+        let at = b.slots.place(chair()).expect("the chair").clone();
+        let far = Vec3::new(at.point.x, at.point.y, at.point.z + 3_000_000);
+        let course = Course {
+            stations: vec![
+                Station {
+                    at: at.point,
+                    dwell: CABIN_DWELL,
+                },
+                Station {
+                    at: far,
+                    dwell: CABIN_DWELL,
+                },
+            ],
+            shape: Shape::ThereAndBack,
+            speed: 1_000_000,
+            t0: 0,
+            within: 3 * CABIN_DWELL,
+        };
+        let there = PlaceAt {
+            turns: Vec::new(),
+            point: far,
+            ..at.clone()
+        };
+        let slot = at.place.slot;
+        b.slots.run(
+            chair(),
+            slot,
+            &course,
+            vec![(0, at), (1, there)],
+            &std::collections::BTreeSet::from([0]),
+        )?;
+        Ok(b)
+    }));
+    cfg
+}
+
+/// #9041: [`replay_late_on`] run `extra` ticks past the log's last, its acts' answers read as they stand then (an act
+/// still open is `Err("open")`, its progress answers counted).
+fn replay_late_past(log: &[u8], mut cfg: Config, extra: i64) -> Replayed {
+    let again = Mem::with(Vec::new());
+    cfg.lockstep = true;
+    let r = answers::start(lamp_world().replica, toggles::rules(), again.clone(), cfg).unwrap();
+    let asked: Vec<_> = script(log).into_iter().map(|(t, b)| at(&r, t, b)).collect();
+    let ran = run_to(&r, last_tick(log) + extra);
+    let answers = asked
+        .iter()
+        .map(|a| {
+            let frames: Vec<Vec<u8>> = a.try_iter().collect();
+            let progress = frames.iter().filter(|f| answers::is_progress(f)).count();
+            match frames.iter().find(|f| !answers::is_progress(f)) {
+                Some(f) => answer_frame(f),
+                None => Err(format!("open, {progress} progress answers")),
+            }
+        })
+        .collect();
+    r.stop();
+    let records = recover(&bytes(&again)).unwrap().records;
+    Replayed {
+        effects: recorder::effect_hash(&records),
+        state: ran.state.to_vec(),
+        answers,
+        late: late(&bytes(&again)),
+    }
+}
+
+/// The ticks of `log` at which an intent was taken.
+fn intent_ticks(log: &[u8]) -> std::collections::BTreeSet<u64> {
+    let records = recover(log).unwrap().records;
+    recorder::inputs(&records)
+        .unwrap()
+        .into_iter()
+        .filter(|(_, inputs)| {
+            inputs
+                .iter()
+                .any(|i| matches!(i, recorder::Input::Intent { .. }))
+        })
+        .map(|(tick, _)| tick)
+        .collect()
+}
+
+/// #9041 (#9016): a `Late` input that only the slots read. The chair's seat runs with a cabin ([`cabin_config`]). A
+/// Soul is told to sit on it at tick 20, on time, while the cabin stands at the chair's stop; ten ticks on, the clock
+/// passes 25 s in one step, when the cabin stands at its far stop. The Soul's walk to the chair ends in the catch-up,
+/// at a tick that starts while the cabin still stands at the chair's stop, and no intent is taken at that tick: the
+/// seat is judged where the clock has the cabin (`Slots::judged`), away, and the sit is refused. The slots' reading of
+/// the clock is that tick's `Late` input, and the only one. Replayed in lockstep with it, the replay gives the same
+/// answer, state and effects; without it the seat is judged at the tick's start, the sit's own run starts, and the
+/// replay ends in another state with other effects.
+#[test]
+fn i9041_a_late_only_the_slots_read_replays_in_lockstep_and_without_it_the_seat_is_taken() {
+    const OPEN: i64 = 300_000;
+    const TAKEN: i64 = 20;
+    const JUMP: i64 = 30;
+    const BEHIND: i64 = 2_500;
+    let walker = pairs()[0].0;
+    let live = Behind::on(cabin_config(OPEN, BTreeMap::new(), BTreeMap::new()));
+    // In hand before its tick (a round trip after it), so the clock never runs that tick before the world has it.
+    let sit = live.taken_late(TAKEN, 0, intent(walker, 1, "eden:sit", Some(chair()), None));
+    for tick in TAKEN + 1..=JUMP {
+        live.reach(tick);
+    }
+    live.reach(JUMP + BEHIND);
+    for tick in JUMP + BEHIND + 1..=JUMP + BEHIND + 200 {
+        live.reach(tick);
+    }
+    let sat = last_answer(&sit, "sit on the cabin's seat");
+    let log = live.stop();
+    let recorded = as_recorded(&log, vec![sat.clone()]);
+    println!("#9041 free-running: {recorded:?}");
+    let clock = ((JUMP + BEHIND) * LATE_TICK) as u64;
+    assert!(
+        sat.is_err(),
+        "the sit is refused: its cabin is away by the clock: {sat:?}"
+    );
+    let [(tick, due)]: [(u64, u64); 1] = recorded
+        .late
+        .clone()
+        .into_iter()
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap_or_else(|l| panic!("one Late input: {l:?}"));
+    assert_eq!(due, clock, "the clock's time, read");
+    assert!(
+        tick > JUMP as u64 && (tick as i64) * LATE_TICK < CABIN_DWELL,
+        "a tick of the catch-up that starts while the cabin stands at the chair's stop: {tick}"
+    );
+    let taken = intent_ticks(&log);
+    assert!(
+        !taken.contains(&tick),
+        "no intent is taken at tick {tick}: only the slots read the clock ({taken:?})"
+    );
+    let replayed = |fed| replay_late_on(&log, cabin_config(OPEN, planned(&log), fed));
+    let with = replayed(recorded.late.clone());
+    println!("#9041 replayed with its Late input: {with:?}");
+    assert_eq!(
+        with, recorded,
+        "the replay gives the same answer, ends in the same state and writes the same effects"
+    );
+    let without = replay_late_past(&log, cabin_config(OPEN, planned(&log), BTreeMap::new()), 0);
+    println!("#9041 replayed without it: {without:?}");
+    // Judged at the tick's start, the cabin at the chair's stop: the seat is taken and the sit's own run starts after
+    // its walk (a progress answer for each run), not refused. It is still open at the log's last tick, which the live
+    // run reached with the sit long refused.
+    assert_eq!(
+        without.answers,
+        [Err("open, 2 progress answers".to_owned())],
+        "judged at the tick's start: the sit's run starts"
+    );
+    assert!(without.late.is_empty(), "and records no Late input");
+    assert_ne!(without.state, recorded.state, "it ends in another state");
+    assert_ne!(
+        without.effects, recorded.effects,
+        "and writes other effects"
+    );
+}
+
+/// #8670: a lockstep run of #8614's world given `fed` as its late ticks ([`Config::late`]), acts open two ticks: the
+/// switcher's switch_on is taken at tick 100 and the walker's sit at tick 101, the tick after. The sit's answer and
+/// the late ticks the run recorded.
+fn sit_at_the_tick_after_100(
+    fed: BTreeMap<u64, u64>,
+) -> (Result<Vec<u64>, String>, BTreeMap<u64, u64>) {
+    const OPEN: i64 = 2 * LATE_TICK;
+    let p = pairs();
+    let store = Mem::with(Vec::new());
+    let mut cfg = late_config(OPEN, BTreeMap::new(), fed.clone());
+    cfg.lockstep = true;
+    let w = answers::start(lamp_world().replica, toggles::rules(), store.clone(), cfg).unwrap();
+    let switch = at(
+        &w,
+        100,
+        intent(p[1].0, 1, "r2:switch_on", Some(p[1].1), None),
+    );
+    let sit = at(&w, 101, intent(p[0].0, 1, "eden:sit", Some(chair()), None));
+    run_to(&w, 900);
+    let (switched, sat) = (last_answer(&switch, "switch_on"), last_answer(&sit, "sit"));
+    w.stop();
+    let recorded = late(&bytes(&store));
+    println!("#8670 fed {fed:?}: switch_on {switched:?}, sit {sat:?}, recorded {recorded:?}");
+    (sat, recorded)
+}
+
+/// #8670's negative control for #8614's recorded input: a `Late` input speaks of its own tick only. Acts here are
+/// open two ticks, so a sit taken on time ends `act.timed-out` (its approach outlasts that), and one counted from 2 s
+/// past its tick lands ([`i8614_a_replay_without_the_late_input_ends_an_act_otherwise`]). A lockstep run is fed a
+/// late tick, 100, which takes an act, and the tick after it takes the sit. Fed nothing for the sit's tick, the sit
+/// is counted from that tick's own start: it times out as it does with no late tick at all, and the run records the
+/// one `Late` input it was fed. What tick 100 counted from is not kept for tick 101.
+///
+/// A free run cannot record this pair as it stands (its clock never goes back, so a tick that starts before an
+/// earlier tick's newest tick due is late itself and says so); a recording put together by hand, or one that crosses
+/// a restart whose clock was stepped back, can.
+#[test]
+fn i8670_a_late_tick_fed_to_lockstep_leaves_the_next_tick_counting_from_its_own_start() {
+    let due = ((100 + 200) * LATE_TICK) as u64;
+    let timed_out = Err(answers::TIMED_OUT.to_owned());
+    // No late tick: the sit, taken on time, ends two ticks on.
+    let (sat, recorded) = sit_at_the_tick_after_100(BTreeMap::new());
+    assert_eq!(sat, timed_out, "taken on time, the sit times out");
+    assert!(recorded.is_empty(), "and no Late input is recorded");
+    // Both ticks late: where the sit is counted from decides its end.
+    let both = BTreeMap::from([(100, due), (101, due)]);
+    let (sat, recorded) = sit_at_the_tick_after_100(both.clone());
+    assert!(sat.is_ok(), "counted from 2 s on, the sit lands: {sat:?}");
+    assert_eq!(recorded, both, "and both Late inputs are recorded");
+    // Tick 100 late, tick 101 ordinary.
+    let one = BTreeMap::from([(100, due)]);
+    let (sat, recorded) = sit_at_the_tick_after_100(one.clone());
+    assert_eq!(
+        sat, timed_out,
+        "the tick after a late one counts from its own start"
+    );
+    assert_eq!(
+        recorded, one,
+        "and the run records the Late input it was fed, no other"
     );
 }
 

@@ -21,9 +21,9 @@
 #              (#1969) waits for publish's tag (job `feed`, #6353)
 #   eyes       (eyes=gpu-runner, the default) the browser checks (probe, walks, poster, stall) on a `souls-timed` runner
 #              with its GPU: ship/eyes.mjs --gpu hardware, handed over by commit status exactly as on a workstation (#1438).
-#              It refuses SwiftShader: no hardware GL renderer fails the checks. The release-probe god folder comes from
-#              SIM_PROBE_GOD_JSON, so the job runs in the `production` environment (main only), reads only that secret,
-#              keeps it in its per-run directory and removes the directory when it ends
+#              It refuses SwiftShader: no hardware GL renderer fails the checks. The probe's edits are the look's test
+#              person's, signed in by the same ticket (#9551, tools/release/probe-creator.mjs), so the job runs in the
+#              `production` environment (main only); the creator's folder is in its per-run directory, removed at the end
 #   first-day (real ships only, after the look) the naive-agent first day on the real address: first-day.yml, called
 #              (#8027); the test person signed in by the look's ticket. Gates nothing
 #   publish   (real ships only) compiles changes/ into CHANGELOG.md (same section, same date), tags v<version> on the
@@ -54,7 +54,7 @@
 # A dry run takes no backup (nothing goes live, so there is nothing to roll back) and runs no install.sh. It leaves the
 # staged release directory with its dependencies on the host, which a later real ship of the same build reuses.
 #
-# Secrets: DEPLOY_SSH_KEY, SIM_DEPLOY_KNOWN_HOSTS, SIM_PROBE_GOD_JSON (the release-probe world's god file) in the
+# Secrets: DEPLOY_SSH_KEY and SIM_DEPLOY_KNOWN_HOSTS, and the look's CLERK_SECRET_KEY, in the
 #          production environment. Vars or secrets: SIM_DEPLOY_HOST, SIM_DEPLOY_USER. Optional var: SIM_ORIGIN
 #          (default https://soul.game). The run's public artifact holds only result files that pass
 #          tools/proof/publication.mjs; ship.log (which can name the host) never leaves the runner.
@@ -177,13 +177,13 @@ jobs:
             [ -n "${!name}" ] || missing+=("$name")
           done
           if [ ${#missing[@]} -gt 0 ]; then
-            echo "::error::Release is not configured. Missing: ${missing[*]}. Add them under Settings > Secrets and variables > Actions (SIM_DEPLOY_HOST/SIM_DEPLOY_USER may be variables). DEPLOY_SSH_KEY, SIM_DEPLOY_KNOWN_HOSTS and SIM_PROBE_GOD_JSON belong to the production environment."
+            echo "::error::Release is not configured. Missing: ${missing[*]}. Add them under Settings > Secrets and variables > Actions (SIM_DEPLOY_HOST/SIM_DEPLOY_USER may be variables). DEPLOY_SSH_KEY and SIM_DEPLOY_KNOWN_HOSTS belong to the production environment."
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
       # the client check runs inline.mjs --check, which needs Node 22's stripTypeScriptTypes
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - id: refs
         name: Release head and label
@@ -280,7 +280,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { ref: '${{ needs.preflight.outputs.sha }}', persist-credentials: false }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - name: Receipts and accepted exceptions for this head
         env:
@@ -327,7 +327,6 @@ jobs:
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           SIM_DEPLOY_KNOWN_HOSTS: ${{ secrets.SIM_DEPLOY_KNOWN_HOSTS }}
-          SIM_PROBE_GOD_JSON: ${{ secrets.SIM_PROBE_GOD_JSON }}
           SIM_DEPLOY_HOST: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
           SIM_DEPLOY_USER: ${{ vars.SIM_DEPLOY_USER || secrets.SIM_DEPLOY_USER }}
         run: |
@@ -335,15 +334,15 @@ jobs:
           [ -z "$SIM_DEPLOY_HOST" ] || echo "::add-mask::$SIM_DEPLOY_HOST"
           [ -z "$SIM_DEPLOY_USER" ] || echo "::add-mask::$SIM_DEPLOY_USER"
           missing=()
-          for name in DEPLOY_SSH_KEY SIM_DEPLOY_KNOWN_HOSTS SIM_PROBE_GOD_JSON; do [ -n "${!name}" ] || missing+=("$name"); done
+          for name in DEPLOY_SSH_KEY SIM_DEPLOY_KNOWN_HOSTS; do [ -n "${!name}" ] || missing+=("$name"); done
           if [ ${#missing[@]} -gt 0 ]; then
-            echo "::error::The production environment is missing: ${missing[*]} (a restricted deploy key, the host's known_hosts line, the release-probe world's god file)."
+            echo "::error::The production environment is missing: ${missing[*]} (a restricted deploy key and the host's known_hosts line)."
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { ref: '${{ needs.preflight.outputs.sha }}', fetch-depth: 0, persist-credentials: false }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - name: Pull media
@@ -398,12 +397,13 @@ jobs:
             gh release download "$TAG" -R "$REPO" -p accepted-exceptions.json -D "$x" || { echo "::error::no accepted-exceptions.json in $TAG"; exit 1; }
             echo "SHIP_EXCEPTIONS=$x/accepted-exceptions.json" >> "$GITHUB_ENV"
           fi
-      - name: Probe world
+      - name: The probe's creator
+        if: ${{ inputs.eyes == 'runner' }}
         env:
-          SIM_PROBE_GOD_JSON: ${{ secrets.SIM_PROBE_GOD_JSON }}
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          SIM_FIRST_DAY_USER: ${{ vars.SIM_FIRST_DAY_USER || secrets.SIM_FIRST_DAY_USER }}
         run: |
-          install -d -m 700 "$RUNNER_TEMP/release-probe"
-          printf '%s' "$SIM_PROBE_GOD_JSON" > "$RUNNER_TEMP/release-probe/.eden-god.json" && chmod 600 "$RUNNER_TEMP/release-probe/.eden-god.json"
+          node tools/release/probe-creator.mjs --site "$SIM_ORIGIN" --dir "$RUNNER_TEMP/release-probe" || echo "::warning title=release probe::no creator's seat (above): the probe will fail with its edits not measured"
           echo "SHIP_PROBE_CLI=$RUNNER_TEMP/release-probe" >> "$GITHUB_ENV"
       - name: Changelog page for this release
         env:
@@ -590,8 +590,8 @@ jobs:
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (inputs.eyes_only || (inputs.eyes == 'gpu-runner' && !inputs.receipts_only && !inputs.feed_only && (needs.receipts.result == 'success' || ((inputs.dry_run || inputs.gate == 'report') && needs.receipts.result == 'skipped')) && (needs.v2-move.result == 'success' || (!inputs.v2 && needs.v2-move.result == 'skipped')))) }}
     runs-on: [self-hosted, souls-timed]
     timeout-minutes: 150   # setup, up to 45 min for the ship job's handover, the 60-min release window, the checks
-    # SIM_PROBE_GOD_JSON is a production-environment secret, which reaches only a job in that environment (main only).
-    # This job reads that one secret, keeps it in its per-run directory and removes the directory when it ends.
+    # CLERK_SECRET_KEY (the look's) is a production-environment secret, which reaches only a job in that environment (main
+    # only). One step reads it, to seat the probe's creator; the seat stays in the per-run directory, removed at the end.
     environment: ${{ !inputs.eyes_only && 'production' || '' }}
     permissions:
       contents: read
@@ -633,7 +633,7 @@ jobs:
         with: { ref: '${{ needs.preflight.outputs.sha }}', persist-credentials: false }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { dest: '${{ env.PER_RUN }}/setup-pnpm' }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - run: pnpm install --frozen-lockfile --store-dir "$npm_config_store_dir"
       - name: Chromium, Pillow and gh
@@ -662,14 +662,17 @@ jobs:
           fi
           gh --version | head -1 || true
           nvidia-smi --query-gpu=name,driver_version --format=csv,noheader || echo "nvidia-smi: not available"
-      - name: Probe world
+      # #9551: the creator whose edits the probe measures: the test person of the look, by the same ticket, seated in the
+      # checks' own standing world with the client the site serves. No seat does not stop the release half way (the
+      # engine has moved): the probe then fails after the activation, its edits named not measured.
+      - name: The probe's creator
         if: ${{ !inputs.eyes_only }}
         env:
-          SIM_PROBE_GOD_JSON: ${{ secrets.SIM_PROBE_GOD_JSON }}
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          SIM_FIRST_DAY_USER: ${{ vars.SIM_FIRST_DAY_USER || secrets.SIM_FIRST_DAY_USER }}
         run: |
-          [ -n "$SIM_PROBE_GOD_JSON" ] || { echo "::error::the production environment holds no SIM_PROBE_GOD_JSON"; exit 1; }
-          install -d -m 700 "$PER_RUN/release-probe"
-          printf '%s' "$SIM_PROBE_GOD_JSON" > "$PER_RUN/release-probe/.eden-god.json" && chmod 600 "$PER_RUN/release-probe/.eden-god.json"
+          export HOME="$PER_RUN/home"
+          node tools/release/probe-creator.mjs --site "$SIM_ORIGIN" --dir "$PER_RUN/release-probe" || echo "::warning title=release probe::no creator's seat (above): the probe will fail with its edits not measured"
       - name: Eyes
         id: eyes
         env:
@@ -793,7 +796,7 @@ jobs:
       # worlds read from the CDN"). It reports; it never fails the release.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { ref: "${{ needs.preflight.outputs.sha }}", sparse-checkout: "tools/release\ntools/lib", sparse-checkout-cone-mode: true }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - name: Worlds on the CDN
         continue-on-error: true
@@ -843,7 +846,7 @@ jobs:
         with: { ref: '${{ needs.preflight.outputs.sha }}', persist-credentials: false }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { dest: '${{ env.PER_RUN }}/setup-pnpm' }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - name: Playwright's Chromium and a hardware GL renderer
         run: |
@@ -938,7 +941,7 @@ jobs:
         with: { ref: '${{ needs.preflight.outputs.sha }}', persist-credentials: false }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { dest: '${{ env.PER_RUN }}/setup-pnpm' }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - name: Playwright's Chromium and a hardware GL renderer
         run: |
@@ -1012,7 +1015,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { ref: '${{ needs.preflight.outputs.sha }}', fetch-depth: 0, persist-credentials: false }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - name: SSH
         env:
@@ -1061,7 +1064,7 @@ jobs:
       # token may not create a ref whose commit changed a workflow file since the last tag.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { ref: main, fetch-depth: 0, token: "${{ secrets.MERGE_TRAIN_TOKEN || github.token }}" }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - name: Changelog, tag and GitHub Release
         env:

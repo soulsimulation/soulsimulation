@@ -26,15 +26,7 @@ struct Served {
 impl Served {
     /// The first line starting with `prefix`, within `secs`.
     fn line(&self, prefix: &str, secs: u64) -> String {
-        let end = Instant::now() + Duration::from_secs(secs);
-        while let Some(left) = end.checked_duration_since(Instant::now()) {
-            match self.lines.recv_timeout(left) {
-                Ok(l) if l.starts_with(prefix) => return l,
-                Ok(_) => {}
-                Err(_) => break,
-            }
-        }
-        panic!("no line {prefix:?}");
+        world_child::line(&self.lines, self.child.id(), prefix, secs)
     }
 }
 
@@ -109,17 +101,29 @@ fn serve_with(w: &Seeded, socket: &Path, bucket: Option<&Path>) -> Served {
 }
 
 fn serve_env(w: &Seeded, socket: &Path, bucket: Option<&Path>, envs: &[(&str, &str)]) -> Served {
+    serve_options(w, socket, bucket, envs, &[])
+}
+
+fn serve_options(
+    w: &Seeded,
+    socket: &Path,
+    bucket: Option<&Path>,
+    envs: &[(&str, &str)],
+    options: &[&str],
+) -> Served {
     let mut command = Command::new(env!("CARGO_BIN_EXE_worldd"));
     command.envs(envs.iter().copied());
     command
         .env("BRAIN_MODE", "fake")
+        .env("WORLDD_TEST_MAP", "1")
         .env("DATA_DIR", &w.dir)
         .env("TMPDIR", w.dir.parent().unwrap());
     command
         .args(["serve", "--dir"])
         .arg(&w.dir)
         .arg("--socket")
-        .arg(socket);
+        .arg(socket)
+        .args(options);
     if let Some(bucket) = bucket {
         command
             .arg("--store")
@@ -399,6 +403,8 @@ struct Hand {
     sequence: u64,
     /// The crew this Soul last acted in ([`crew_mark`]).
     crew: Option<Id>,
+    /// The last intent as it was sent.
+    last: Vec<u8>,
 }
 
 fn crew_mark(crew: &mut Option<Id>, verb: &str, target: Option<Id>, p: &mut BTreeMap<u64, Value>) {
@@ -430,6 +436,7 @@ impl Hand {
             lineage: w.root.scope(),
             sequence: 0,
             crew: None,
+            last: Vec::new(),
         }
     }
 
@@ -455,10 +462,15 @@ impl Hand {
             reflex: false,
         };
         let bytes = encode(&i.to_value()).unwrap();
+        self.send_bytes(bytes);
+    }
+
+    fn send_bytes(&mut self, bytes: Vec<u8>) {
         self.s
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
             .unwrap();
         self.s.write_all(&bytes).unwrap();
+        self.last = bytes;
     }
 
     fn act(&mut self, verb: &str, target: Id, parameters: BTreeMap<u64, Value>) -> Got {
@@ -534,8 +546,12 @@ fn where_is(w: &Seeded, id: Id) -> (Option<Id>, Option<u64>, Vec3) {
 fn axes_of(w: &Seeded, id: Id) -> (Vec3, Vec3, Vec3) {
     let (copy, _) = served_copy(w);
     let t = copy.tree();
-    let x = sim::ground::scene::xform_to(t, t.handle(id).expect("the node"), t.handle(w.ground).unwrap())
-        .expect("on the ground");
+    let x = sim::ground::scene::xform_to(
+        t,
+        t.handle(id).expect("the node"),
+        t.handle(w.ground).unwrap(),
+    )
+    .expect("on the ground");
     let axis = |v: Vec3| x.rot.rotate(v).expect("a turn");
     (x.pos, axis(Vec3::new(M, 0, 0)), axis(Vec3::new(0, 0, M)))
 }

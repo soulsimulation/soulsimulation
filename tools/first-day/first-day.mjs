@@ -47,7 +47,7 @@ import { readJsonl } from '../playtest/lib/jsonl.mjs';
 import { SeatRefused, refusedLine } from '../lib/seat-refusal.mjs';
 import { naiveFolder, walkHome, personEnv, hideSignIn, signInRoute, agentFlags, say, liveSession, contamination, turnSummary, stopAgentProcesses, tally, measureFetches, readBytes, handLog } from './agent.mjs';
 import { pairToApproval } from './pairing.mjs';
-import { openBrowser, watchConsole, pageState, waitLive, shot, publicShot, accountShown, openTimed, readCard, approveCard, thingIds, godConnected, cameraOnThings, thingsOnPage, openGod, closeGod, followSoul } from './page.mjs';
+import { openBrowser, watchConsole, pageState, waitLive, shot, publicShot, accountShown, openTimed, readCard, approveCard, thingIds, godConnected, cameraOnThings, clearSide, settingsMissing, thingsOnPage, openGod, closeGod, followSoul } from './page.mjs';
 import { checkStep, arrivalChecks, mine, soulClocks, seenDone, placedChecks } from './checks.mjs';
 import { judgeAll } from './judge.mjs';
 import { company } from './company.mjs';
@@ -174,8 +174,10 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
     }
     path.thingsAtDrawn = before.size;
     s.seconds = path.tDrawn ?? `>${s.limitSec}`;
+    const plain = live == null ? null : await settingsMissing(wp);   // #9562: trees and colours the world does not have
     s.shots = [await capture(wp, 'W1', 'after')];
-    s.checks = [{ check: 'world-drawn', ok: live != null, detail: live != null ? `Live ${path.tDrawn} s after Create, ${before.size} things in the page's state` : `not Live in ${s.limitSec} s (${wp.url()})`, severity: 'major' }];
+    s.checks = [{ check: 'world-drawn', ok: live != null, detail: live != null ? `Live ${path.tDrawn} s after Create, ${before.size} things in the page's state` : `not Live in ${s.limitSec} s (${wp.url()})`, severity: 'major' },
+      ...(live != null ? [{ check: 'settings-carried', ok: !plain, detail: plain ?? 'the things carry their settings', severity: 'minor' }] : [])];
     steps.push(s);
     if (live == null) return skip('W2', 'the new world was not drawn');
 
@@ -247,6 +249,9 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
       const on = await cameraOnThings(wp, asked ? [asked] : placed);
       path.placedIds = placed.slice(0, 20); path.placedAt = on?.at?.map((v) => Math.round(v * 10) / 10) ?? null;
       s.notes = [on?.looking ? `the camera was put on ${asked ? `the ${WORLD_FIRST_KIND.asked}, of` : 'the'} ${placed.length} new thing(s), at ${path.placedAt.join(', ')}` : `the camera could not be put on the new thing(s)${on ? `, at ${path.placedAt.join(', ')}: the page kept its own shot` : ': no place on the page'}`];
+      // #9562: from a side where nothing stands in front of it
+      const side = on?.looking ? await clearSide(wp, asked ?? placed[0]) : null;
+      if (side && (side.turned || side.seen < 0.75)) s.notes.push(`${side.before.by ?? 'something'} stood in front of it (${Math.round(side.before.seen * 100)} % seen); the camera ${side.turned ? `went ${side.turned} degrees round it (${Math.round(side.seen * 100)} % seen)` : 'found no better side'}`);
       await sleep(1500);
     }
     s.shots = [await capture(wp, 'W3', 'after')];

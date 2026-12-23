@@ -65,6 +65,46 @@ test('a refusal is answered by name; a stale weather is sent once more against t
   assert.equal((await undo as { reason: string }).reason, 'undo.nothing', 'the panel\'s note shows the refusal\'s name');
 });
 
+// #8936: the newest is asked with {8: []}, those before an edit with {8: [first]} (a `first` may be 0). The name is kept.
+test('#8862: the kept edits are asked with {8: first}; a world that does not know the question refuses it unread, and no edit waits on it', async () => {
+  const { s, sent } = signedIn();
+  const asked = s.edit({ kept: null });
+  assert.deepEqual([...(dec(sent.at(-1)!).get(4) as Map<number, unknown>)], [[8, []]]);
+  s.frame(encode(new Map<number, unknown>([[1, version(9)], [2, new Map<number, unknown>([[2, 100], [3, 6], [4, []], [5, 2]])]])));
+  assert.deepEqual(await asked, { t: 'kept', sequence: 100, version: version(9), edits: [], older: 2 });
+  const undo = s.edit({ undo: 'undo' }), again = s.edit({ kept: 0 });
+  assert.deepEqual([...(dec(sent.at(-1)!).get(4) as Map<number, unknown>)], [[8, [0]]], 'before the edit of first 0, not the newest');
+  // the bytes a world before the question answered with
+  s.frame(Uint8Array.from(Buffer.from('a102a203050477696e74656e742e656469742d6e6f742d612d6261746368', 'hex')));
+  assert.equal((await again as { reason: string }).reason, 'intent.edit-not-a-batch');
+  s.frame(answer(101, 1, 12));
+  assert.equal((await undo).t, 'receipt', 'the undo is answered by its own receipt');
+});
+
+test('#8881: with more edits left undone than one page holds, those redone since are read too', async () => {
+  // 100 edits made at 1 to 100, undone at 201 to 300 (the newest first), the oldest 30 redone at 401 to 430. The world
+  // tells the undone ones first, the next to redo at their head, then the rest, newest first.
+  const made = (n: number) => ({ at: n, by: 'me', turnedBy: 'me', things: [], more: 0 });
+  const undone = Array.from({ length: 70 }, (_, k) => ({ ...made(31 + k), first: 1_270 - k, state: 'undone', turned: 270 - k }));
+  const redone = Array.from({ length: 30 }, (_, k) => ({ ...made(30 - k), first: 1_430 - k, state: 'redone', turned: 430 - k }));
+  const pages = (all: { first: number }[]) => {
+    const asked: (number | null)[] = [];
+    const edit = async ({ kept }: { kept: number | null }) => {
+      asked.push(kept);
+      const rest = all.slice(kept === null ? 0 : all.findIndex((e) => e.first === kept) + 1);
+      return { t: 'kept', sequence: 1, version: null, edits: rest.slice(0, 64), older: Math.max(0, rest.length - 64) };
+    };
+    return { asked, read: (from: number) => V2Creator.prototype.kept.call({ open: async () => ({ edit }) } as never, from) };
+  };
+  const world = pages([...undone, ...redone]);
+  const told = (await world.read(350))!; // between the undoing and the redoing
+  assert.equal(told.filter((e) => e.state === 'redone').length, 30);
+  assert.deepEqual(world.asked, [null, undone[63]!.first]);
+  const old = pages(Array.from({ length: 100 }, (_, k) => ({ ...made(100 - k), first: 100 - k, state: 'made', turned: null })));
+  assert.equal((await old.read(90))!.length, 64);
+  assert.deepEqual(old.asked, [null], 'one page when its last was made before that time');
+});
+
 test('edits are numbered by the clock, never below the last, so the creator\'s agent (also by the clock) and the page never lock each other out', async () => {
   const sent: Uint8Array[] = [];
   let now = 5_000;

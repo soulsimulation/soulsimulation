@@ -3,7 +3,9 @@
 //! evaluator ([`replica::rules::decide_parts`], the function the client's check and a page run in WASM) over the
 //! world's own live state: the tree's fields, links and slots, the bodies' seats and hands. An unmet need is refused
 //! by its reason's name (`not_linked`, `slot_taken`, ...), with words from the need in the detail ([`words`], #8188),
-//! before any effect, walk or reservation. A resend of an intent already accepted is not checked again: its run, or its receipt, stands.
+//! before any effect, walk or reservation. What the form needs of the thing's own fields and links is decided once more
+//! as the body's walk to its place ends ([`still`], #9214), and once more as its effects land, when another has changed it
+//! since ([`landing`]). A resend of an intent already accepted is not checked again: its run, or its receipt, stands.
 //!
 //! This module only states the world as R2's input (`{kinds, act, state, asker}`, the asker the world, who sees
 //! everything); it decides nothing itself. What it states:
@@ -29,18 +31,30 @@
 //! runner measures the reach again at the hand step's contact (`out-of-reach`), so what is left here is a bare `put`
 //! and a form done on a thing already held.
 //!
+//! **The next step as a fact** (#9480). The words' `; next:` and the step a refusal carries beside them
+//! ([`Told::next`]) are made of one value, the fix R2 names or the act found here ([`Way`]). The step is stated only
+//! when it is one act the asker sends as it is, on the thing asked of, a thing the act was decided with or its own body,
+//! and these same rules, asked of that act on the same input, find nothing against it by what everyone may see
+//! ([`Asked::act_now`]); or the seconds after which the world itself meets the need. Anything else (a thing to find, a
+//! hand to empty, an argument to choose, another Soul's act) stays in the words alone.
+//!
 //! Deterministic: ordered maps only, no clock but the world's `now`, no float.
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
-use replica::effects::Refusal;
-use replica::encode::Value as Cbor;
+use replica::effects::{Effect, Refusal, Told};
+use replica::encode::{Name, Value as Cbor};
 use replica::ids::Id;
+use replica::intents::{NextStep, StepArg};
 use replica::pose::Vec3;
 use replica::rules::json::Value;
 use replica::rules::{REASONS, decide_parts};
 use replica::time::Micros;
 use replica::tree::Tree;
+use replica::who_may::who_may_parts;
+use replica::world_model::Audience;
+use sim::forms::amounts::{ends_now, field_now, in_slot_now, kind_now};
 use skills::form_runner::{Arg, Args, Step};
 
 use crate::bodies::Bodies;
@@ -125,14 +139,58 @@ struct State<'a> {
     /// The actor's body and its Soul.
     body: Id,
     soul: Option<Id>,
+    /// What this tick's acts already wrote, not in the tree yet (#9210): what the actor's hands hold is read after it, so
+    /// a Soul that asks twice in one tick is answered the second time by what the first gave it, or took from it.
+    out: &'a [Effect],
+    /// The things' own fields and links are read after `out` too: asked as an act's effects land ([`landing`]).
+    written: bool,
     now: Micros,
     nodes: BTreeMap<String, Value>,
     /// The records of the kinds the world defines that the act reads (a creator's, #7636), by plain name: R2 reads
     /// them as it reads the world's entries.
     defined: BTreeMap<String, Value>,
+    /// #8761: the links, as `(node, link name)`, with an end the asker could not read by looking: a link of another
+    /// audience than everyone's or the asker's own, as who may reads it (`sim::forms::may`). R2 judges by every end,
+    /// whatever its audience; a refusal's words name the ends of none of these.
+    hidden: RefCell<Hidden>,
 }
 
+/// The links whose ends a refusal does not name, as `(node, link name)`.
+type Hidden = BTreeSet<(String, String)>;
+
 impl State<'_> {
+    /// #8761: whether the links of type `ty` at `id` that this tick's entries `out` write are all ones the asker could
+    /// read by looking, and there is one: false when none is found, so a link read from nowhere is never public.
+    fn written_seen(&self, out: &[Effect], id: Id, ty: &str) -> bool {
+        use replica::effects::{Body, Change};
+        let mut links = out
+            .iter()
+            .filter_map(|e| match &e.body {
+                Body::Changes(cs) => Some(cs.iter().map(|c| &c.change)),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|c| match c {
+                Change::Link {
+                    ty: t,
+                    ends,
+                    audience,
+                    ..
+                } if t.as_str() == ty && ends.contains(&id) => Some(*audience),
+                _ => None,
+            })
+            .peekable();
+        links.peek().is_some() && links.all(|a| self.sees(a))
+    }
+
+    /// Whether the asker (the actor's Soul, or its body with none) reads a record of audience `a` by looking.
+    fn sees(&self, a: Audience) -> bool {
+        match a {
+            Audience::Everyone => true,
+            Audience::Of(of) => Some(of) == self.soul || of == self.body,
+        }
+    }
+
     fn entry(&self, kind: &str) -> Option<&Value> {
         self.kinds.get(plain(kind))
     }
@@ -154,6 +212,10 @@ impl State<'_> {
         }
         if let Some(out) = self.record(id) {
             self.nodes.insert(k, Value::Obj(out));
+        } else if let Some(kind) = kind_now(self.tree, self.out, id) {
+            let kind = plain(kind.as_str()).to_owned();
+            self.nodes
+                .insert(k, Value::object([("kind", Value::s(&kind))]));
         }
         if let Some(n) = self.tree.handle(id).and_then(|h| self.tree.node(h)) {
             let kind = plain(import_eden::entry_name(n.kind().as_str(), n.fields())).to_owned();
@@ -188,23 +250,35 @@ impl State<'_> {
                     Some(Value::Int(n)) => u64::try_from(*n).ok(),
                     _ => None,
                 };
-                if let Some(v) = num
-                    .and_then(|n| stored.get(&n))
-                    .and_then(|v| field(def, v, self.now))
-                {
+                let v = num.and_then(|n| match self.written {
+                    true => field_now(self.tree, self.out, id, n).map(std::borrow::Cow::Owned),
+                    false => stored.get(&n).map(std::borrow::Cow::Borrowed),
+                });
+                if let Some(v) = v.and_then(|v| field(def, &v, self.now)) {
                     fields.push((name.clone(), v));
                 }
             }
             let mut links = Vec::new();
             for (name, _) in entry.get("links").and_then(Value::obj).unwrap_or(&[]) {
                 let ty = replica::audience::link_type(&kind, name);
-                let ends: Vec<Value> = self
+                let out = if self.written { self.out } else { &[] };
+                let ends = ends_now(self.tree, out, id, &ty);
+                // #8761: a holder the asker could not read by looking is never named. A link the tree does not hold
+                // yet (written this tick) keeps the audience its entry in `out` gives it; one whose entry is not
+                // found there is kept as private, never as public.
+                let at: Vec<_> = self
                     .tree
                     .links_at(id)
                     .iter()
                     .filter(|e| self.tree.ty(e).as_str() == ty)
-                    .map(|e| self.end(e.other))
                     .collect();
+                let unread = ends.iter().any(|o| !at.iter().any(|e| e.other == *o));
+                if (unread && !self.written_seen(out, id, &ty))
+                    || at.iter().any(|e| !self.sees(e.audience))
+                {
+                    self.hidden.borrow_mut().insert((key(id), name.clone()));
+                }
+                let ends: Vec<Value> = ends.into_iter().map(|other| self.end(other)).collect();
                 links.push((name.clone(), Value::Arr(ends)));
             }
             let children: Vec<(Option<u64>, Id)> = self
@@ -277,47 +351,29 @@ impl State<'_> {
         Some(out)
     }
 
-    /// The actor's body: its family's hands, each its occupant (a child of the hand's slot) or null; a two-handed
-    /// thing held fills a second hand. Returns what the hands hold.
+    /// The actor's body: its family's hands, each its occupant (a child of the hand's slot) or null. A hand that is not
+    /// free by [`sim::slots::hands::free_of`] holds what takes it: a two-handed thing held fills a second hand, and a
+    /// crew's load or a part held up the hands its grip takes (#8867), so a need of a free hand is decided as a take
+    /// is. Returns what the hands hold, a load not among them: it is the crew's, never the actor's to put or use.
     fn actor(&mut self) -> Vec<Id> {
-        let hands: Vec<u64> = self
+        let all: Vec<sim::slots::hands::Hand> = self
             .bodies
             .and_then(|b| b.runner.controller.claims(self.body))
-            .map(|c| {
-                sim::slots::hands::hands(c.family())
-                    .iter()
-                    .map(|h| h.slot)
-                    .collect()
-            })
+            .map(|c| sim::slots::hands::hands(c.family()))
             .unwrap_or_default();
-        let mut held: Vec<Option<Id>> = hands
-            .iter()
-            .map(|s| sim::slots::hands::in_slot(self.tree, self.body, *s))
-            .collect();
-        let two = |s: &Self, t: Id| {
-            let kind = s.tree.handle(t).and_then(|h| s.tree.node(h));
-            kind.and_then(|n| s.entry(n.kind().as_str()).cloned())
-                .and_then(|e| {
-                    e.get("motion")
-                        .and_then(|m| m.get("how"))
-                        .and_then(Value::str)
-                        .map(|h| h == "two_hands")
-                })
-                .unwrap_or(false)
-        };
+        let in_slot = |slot: u64| in_slot_now(self.tree, self.out, self.body, slot);
+        let held: Vec<Option<Id>> = all.iter().map(|h| in_slot(h.slot)).collect();
         let things: Vec<Id> = held.iter().flatten().copied().collect();
-        for t in &things {
-            if two(self, *t)
-                && let Some(free) = held.iter_mut().find(|h| h.is_none())
-            {
-                *free = Some(*t);
-            }
-        }
-        let hands = hands
-            .iter()
-            .zip(&held)
-            .map(|(s, h)| (s.to_string(), h.map_or(Value::Null, |t| Value::Str(key(t)))))
-            .collect();
+        let two = |s: &Self, t: Id| two_handed(s.tree, s.out, s.kinds, t);
+        let on = sim::slots::hands::on_load(self.tree, self.body);
+        let free = sim::slots::hands::free_of(
+            &all,
+            in_slot,
+            |t| if two(self, t) { 2 } else { 1 },
+            on.map_or(0, |on| on.hands),
+        );
+        let two_handed: Vec<Id> = things.iter().filter(|t| two(self, **t)).copied().collect();
+        let hands = hands_read(&all, &held, &free, &two_handed);
         // A body that is a node of the tree is read as one (a form done on the body itself reads its kind).
         let mut out = self
             .record(self.body)
@@ -347,6 +403,55 @@ impl State<'_> {
     }
 }
 
+/// What a hand that is on a crew's load, or on a part held up, reads as to R2 (#8867): full, holding nothing of its own.
+/// Not the load's id: the load is its crew's, so `who: holder` and a choice among things in hand never take it for the
+/// actor's.
+fn load_in_hand() -> Value {
+    Value::Bool(true)
+}
+
+/// Whether thing `t` of `tree` is held in two hands, by the `motion` of the entry (of `kinds`, by plain name) it goes by,
+/// as its record is read (#8935): the one it borrows (field 27), else its own kind's. One `out` made is asked by its kind.
+fn two_handed(tree: &Tree, out: &[Effect], kinds: &Value, t: Id) -> bool {
+    let Some(own) = kind_now(tree, out, t) else {
+        return false;
+    };
+    let entry = |kind: &str| kinds.get(plain(kind));
+    let borrowed = tree.handle(t).and_then(|h| tree.node(h));
+    borrowed
+        .and_then(|n| entry(import_eden::entry_name(own.as_str(), n.fields())))
+        .or_else(|| entry(own.as_str()))
+        .and_then(|e| e.get("motion"))
+        .and_then(|m| m.get("how"))
+        .and_then(Value::str)
+        == Some("two_hands")
+}
+
+/// The actor's hands as R2 reads them (#8867), each by its slot: what the hand's slot holds (`held`), else, for a hand
+/// that is not `free`, the two-handed thing held in another hand that takes it too (of `two_handed`, in order), else
+/// [`load_in_hand`]; a free hand null.
+fn hands_read(
+    all: &[sim::slots::hands::Hand],
+    held: &[Option<Id>],
+    free: &[sim::slots::hands::Hand],
+    two_handed: &[Id],
+) -> Vec<(String, Value)> {
+    let mut second = two_handed.iter();
+    all.iter()
+        .zip(held)
+        .map(|(h, t)| {
+            let v = match t {
+                Some(t) => Value::Str(key(*t)),
+                None if free.iter().any(|f| f.slot == h.slot) => Value::Null,
+                None => second
+                    .next()
+                    .map_or_else(load_in_hand, |t| Value::Str(key(*t))),
+            };
+            (h.slot.to_string(), v)
+        })
+        .collect()
+}
+
 /// The form with the needs the world leaves to the move taken out, and the index each kept need had.
 fn decided_needs(entry: &Value, form: &str) -> Option<(Value, Vec<usize>)> {
     let f = entry.get("forms")?.get(form)?;
@@ -371,28 +476,162 @@ fn decided_needs(entry: &Value, form: &str) -> Option<(Value, Vec<usize>)> {
     Some((e, kept))
 }
 
-/// Whether `body` meets every need of form `form` of `entry` (the thing `node`'s kind, with the act's complete
-/// arguments `args`) as the world stands: `Ok`, or the first unmet need refused by its reason's name, with words from
-/// the need in the detail ([`words`]). A need R2 cannot decide on the world's input is not
-/// refused here (`unknown`). See the module doc.
+/// The needs that read the thing's own fields and links, asked again as a walk to it ends ([`still`], #9214). The rest
+/// are the body's own (its hands), which a walk does not change, or the place's, which the sit itself asks.
+const OF_THE_THING: [&str; 8] = [
+    "state", "linked", "unlinked", "enough", "room", "sum", "any", "most_per",
+];
+
+/// Whether what form `form` needs of the thing's own fields and links still holds as `body` gets there (#9214): as
+/// [`check`], on the thing as it is now, the refusal's words saying it changed during the walk.
 #[allow(clippy::too_many_arguments)]
-pub fn check(
+pub fn still(
     tree: &Tree,
     bodies: Option<&Bodies>,
     kinds: &Value,
+    out: &[Effect],
     body: Id,
     node: Id,
     entry: &Value,
     form: &str,
     args: &Args,
     now: Micros,
-) -> Result<(), Refusal> {
+) -> Result<(), Told> {
+    let e = of_the_thing(entry, form);
+    check(tree, bodies, kinds, out, body, node, &e, form, args, now)
+        .map_err(|r| changed(r, "while you were on your way"))
+}
+
+/// Whether what form `form` needs of the thing's own fields and links still holds as its effects land (#9214): as
+/// [`still`], on the thing as this tick's entries `out` leave it, those of an act that landed just before counted. No
+/// body's hands or seat are read: none of these needs asks for them.
+pub fn landing(
+    tree: &Tree,
+    kinds: &Value,
+    out: &[Effect],
+    body: Id,
+    node: Id,
+    (entry, form, args): (&Value, &str, &Args),
+    now: Micros,
+) -> Result<(), Told> {
+    let e = of_the_thing(entry, form);
+    decide(
+        (tree, None, kinds, out, true),
+        body,
+        node,
+        &e,
+        form,
+        args,
+        now,
+    )
+    .map_err(|r| changed(r, "before you were done"))
+}
+
+/// `entry` with only the needs of `form` that read the thing's own fields and links ([`OF_THE_THING`]).
+fn of_the_thing(entry: &Value, form: &str) -> Value {
+    let mut e = entry.clone();
+    if let Value::Obj(o) = &mut e
+        && let Some((_, Value::Obj(fs))) = o.iter_mut().find(|(k, _)| k == "forms")
+        && let Some((_, Value::Obj(f))) = fs.iter_mut().find(|(k, _)| k == form)
+        && let Some((_, Value::Arr(needs))) = f.iter_mut().find(|(k, _)| k == "needs")
+    {
+        needs.retain(|n| {
+            let need = n.get("need").and_then(Value::str);
+            need.is_some_and(|n| OF_THE_THING.contains(&n))
+        });
+    }
+    e
+}
+
+/// Refusal `t` of a need that held when the act was asked: it says so, and what to do next (its own step, if it has
+/// one).
+fn changed(t: Told, when: &str) -> Told {
+    let r = &t.refusal;
+    let next = match r.detail.contains("; next: ") {
+        true => "",
+        false => "; next: look at it again and ask for what it offers now",
+    };
+    let refusal = Refusal {
+        name: r.name,
+        detail: format!("it changed {when}: {}{next}", r.detail),
+    };
+    Told { refusal, ..t }
+}
+
+/// Whether `body` meets every need of form `form` of `entry` (the thing `node`'s kind, with the act's complete
+/// arguments `args`) as the world stands: `Ok`, or the first unmet need refused by its reason's name, with words from
+/// the need in the detail ([`words`]). A need R2 cannot decide on the world's input is not
+/// refused here (`unknown`). `out` is what this tick's acts wrote so far, not in the tree yet: what it puts in the
+/// actor's hands counts as held. See the module doc.
+#[allow(clippy::too_many_arguments)]
+pub fn check(
+    tree: &Tree,
+    bodies: Option<&Bodies>,
+    kinds: &Value,
+    out: &[Effect],
+    body: Id,
+    node: Id,
+    entry: &Value,
+    form: &str,
+    args: &Args,
+    now: Micros,
+) -> Result<(), Told> {
+    let world = (tree, bodies, kinds, out, false);
+    decide(world, body, node, entry, form, args, now)
+}
+
+/// Whether a `part` or a `slot` argument form `f` takes lists its choices (`of`), so R2 is asked though the form needs
+/// nothing.
+fn lists_places(f: &Value) -> bool {
+    f.get("takes")
+        .and_then(Value::obj)
+        .unwrap_or(&[])
+        .iter()
+        .any(|(_, t)| {
+            matches!(t.get("type").and_then(Value::str), Some("part" | "slot"))
+                && t.get("of").is_some()
+        })
+}
+
+/// Whether `args` gives a `part` argument of form `form` a name its own list (`of`) does not have: refused by R2 with
+/// what the list has ([`check`]), before the name is looked for among the thing's places.
+pub(crate) fn place_not_listed(entry: &Value, form: &str, args: &Args) -> bool {
+    args.iter().any(|(key, a)| {
+        let take = entry
+            .get("forms")
+            .and_then(|f| f.get(form))
+            .and_then(|f| f.get("takes"))
+            .and_then(|t| t.get(key))
+            .filter(|t| t.get("type").and_then(Value::str) == Some("part"));
+        let of = take.and_then(|t| t.get("of")).and_then(Value::arr);
+        match (of, a) {
+            (Some(of), Arg::Name(n)) => !of.iter().any(|x| x.str() == Some(n.as_str())),
+            _ => false,
+        }
+    })
+}
+
+/// The world an act's needs are decided on: its tree, its bodies, the kinds' entries, what this tick wrote, and whether
+/// the things' fields and links are read after that too.
+type On<'a> = (&'a Tree, Option<&'a Bodies>, &'a Value, &'a [Effect], bool);
+
+/// [`check`], on `world`.
+fn decide(
+    (tree, bodies, kinds, out, written): On<'_>,
+    body: Id,
+    node: Id,
+    entry: &Value,
+    form: &str,
+    args: &Args,
+    now: Micros,
+) -> Result<(), Told> {
     let Some(f) = entry.get("forms").and_then(|fs| fs.get(form)) else {
         return Ok(());
     };
     if f.get("needs")
         .and_then(Value::arr)
         .is_none_or(<[Value]>::is_empty)
+        && !lists_places(f)
     {
         return Ok(());
     }
@@ -407,9 +646,12 @@ pub fn check(
         kinds,
         body,
         soul,
+        out,
+        written,
         now,
         nodes: BTreeMap::new(),
         defined: BTreeMap::new(),
+        hidden: RefCell::new(Hidden::new()),
     };
     let held = s.actor();
     s.add(node);
@@ -452,6 +694,8 @@ pub fn check(
         act_args.push((name.clone(), v));
     }
     let needs = f.get("needs").and_then(Value::arr).unwrap_or(&[]);
+    // The far end of each link a `state` need reads through, by the link's name.
+    let mut far_ends: BTreeMap<&str, Id> = BTreeMap::new();
     // A `state` need read through a link reads the place at the link's far end; `most_per` reads the siblings.
     for n in needs {
         let what = n.get("need").and_then(Value::str);
@@ -467,6 +711,7 @@ pub fn check(
                 .map(|e| e.other);
             if let Some(far) = far {
                 s.add(far);
+                far_ends.insert(link, far);
             }
         }
         if what == Some("most_per")
@@ -528,6 +773,7 @@ pub fn check(
         ("form".into(), Value::s(form)),
         ("args".into(), Value::Obj(act_args)),
     ]);
+    let hidden = s.hidden.take();
     let state = Value::Obj(vec![
         ("actor".into(), Value::Str(key(body))),
         ("nodes".into(), Value::Obj(s.nodes.into_iter().collect())),
@@ -577,8 +823,12 @@ pub fn check(
             sim::slots::hands::holder_other_than(&bodies?.runner.controller, at, body)
         })
         .map(replica::world_model::show);
-    // The kinds the world itself defines (#7636), read only for a refused amount: its way out may be their act.
-    let own = if matches!(reason, "not_enough" | "no_room") {
+    // The kinds the world itself defines (#7636), read only for a refused amount, whose way out may be their act, and a
+    // count this entry's acts for one link move, which their act may move too (#8721).
+    let need = i.and_then(|i| needs.get(i));
+    let own = if matches!(reason, "not_enough" | "no_room")
+        || sole_movers(entry, need, reason, &verdict).is_some()
+    {
         Value::Obj(
             replica::kinds::defined::nodes(tree)
                 .into_iter()
@@ -591,8 +841,30 @@ pub fn check(
     } else {
         Value::Null
     };
-    let words = words(
-        i.and_then(|i| needs.get(i)),
+    // What the asker is told of the refusal: without a value of a field that is not theirs to read ([`kept_out`]).
+    // Decided here, once, for every word said below.
+    let kept = |at: Option<Id>, field: &str| {
+        let id = at.unwrap_or(node);
+        let kind = match tree.handle(id).and_then(|h| tree.node(h)) {
+            Some(n) => plain(import_eden::entry_name(n.kind().as_str(), n.fields())).to_owned(),
+            None => match kind_now(tree, out, id) {
+                Some(k) => plain(k.as_str()).to_owned(),
+                None => return true,
+            },
+        };
+        match by_kind.get(&kind).or_else(|| kinds.get(&kind)) {
+            Some(e) => crate::closed::field_kept(tree, (&kind, e), field, id, soul),
+            // The body's own fields are the engine's, with no entry of a kind.
+            None => id != body,
+        }
+    };
+    let far = need
+        .and_then(|n| n.get("link"))
+        .and_then(Value::str)
+        .map(|l| far_ends.get(l).copied());
+    let verdict = kept_out(&verdict, far, &kept);
+    let (words, step) = words(
+        need,
         reason,
         &verdict,
         &Asked {
@@ -601,17 +873,42 @@ pub fn check(
             state: &state,
             kinds: [&by_kind, kinds, &own],
             holder,
+            hidden: &hidden,
         },
     );
+    things.push(body);
+    let next = step.and_then(|s| s.sent(&things)).filter(|(this, step)| {
+        // One done where the body stands (`hand_reach`), out of its reach, is not taken now either.
+        let (NextStep::Act { act, .. }, Some(e)) = (step, state_entry(&state, &by_kind, *this))
+        else {
+            return false;
+        };
+        let args = step_args(step);
+        hand_reach(
+            tree,
+            e,
+            act.as_str(),
+            &args,
+            body,
+            (None, None),
+            *this,
+            (0, None),
+        )
+        .is_ok()
+    });
+    let mut next = next.map(|(_, step)| step);
     // When the world itself changes the need's field (R2's `changes`, #8184): said after the words, its wait one more
     // way out beside the fix's step. A form the world starts is asked by nobody, so its refusal
     // (`souls:timer-refused`) names no step, and keeps the change as data.
     let changes = verdict.get("detail").and_then(|d| d.get("changes"));
     let by_world = f.get("who").and_then(Value::str) == Some("world");
-    let words = match words.split_once("; next: ") {
+    let words = match words.rsplit_once("; next: ") {
         Some((said, _)) if by_world => said.to_owned(),
         _ => words,
     };
+    if by_world {
+        next = None;
+    }
     let detail = match changes {
         Some(c) if by_world => format!(
             "{words} {}",
@@ -623,7 +920,10 @@ pub fn check(
             .and_then(Value::str)
             .and_then(|field| changes_said(field, c))
         {
-            Some(when) => with_wait(&words, &when),
+            Some((when, wait)) => {
+                next = next.or(wait.map(|s| NextStep::Wait { s }));
+                with_wait(&words, &when)
+            }
             None => words,
         },
         None => words,
@@ -648,16 +948,38 @@ pub fn check(
             Some(sim::controller::Stance::Stand) => "standing",
             _ => "sitting",
         };
-        return Err(Refusal {
+        return Err(Told::from(Refusal {
             name: "resource-held",
             detail: format!(
                 "{} is held {held} by {} ({detail}); try again once that ends: a rise ends it",
                 replica::world_model::show(body),
                 replica::world_model::show(thing)
             ),
-        });
+        }));
     }
-    Err(Refusal { name, detail })
+    if let Some(r) = left_by_the_crew(name, body, sim::slots::hands::on_load(tree, body)) {
+        return Err(r.into());
+    }
+    Err(Told {
+        refusal: Refusal { name, detail },
+        place: None,
+        next: next.map(Box::new),
+    })
+}
+
+/// #8867: a hand on a crew's load, or on a part held up (`on`), is freed by leaving the crew, never by a put: a need of
+/// a free hand, or of every hand empty (#8935), refused while it is so is said with the crew's way out
+/// ([`sim::slots::hands::hands_on_load`]) in place of R2's `put`. Any other refusal, or a body on no load: `None`.
+fn left_by_the_crew(
+    name: &'static str,
+    body: Id,
+    on: Option<sim::slots::hands::OnLoad>,
+) -> Option<Refusal> {
+    if !matches!(name, "no_free_hand" | "hand_not_empty") {
+        return None;
+    }
+    let detail = sim::slots::hands::hands_on_load(body, on?).detail;
+    Some(Refusal { name, detail })
 }
 
 /// An id as R2's input keys it (`key`: its whole scope, then its counter) in its short form, `aa:3`, as every other
@@ -734,13 +1056,180 @@ struct Asked<'a> {
     act: &'a Value,
     state: &'a Value,
     /// The kinds by name: those R2 was given, every one the world is built with, and those the world itself defines
-    /// (#7636; read only for a refused amount, which looks for an act among them all).
+    /// (#7636; read only for a refused amount or a count one act moves, which look for an act among them all).
     kinds: [&'a Value; 3],
     /// The other body holding the thing R2's `take` fix names, by its short id.
     holder: Option<String>,
+    /// The links whose ends the words never name ([`State::hidden`], #8761).
+    hidden: &'a Hidden,
+}
+
+/// A refusal's way on, one value for its words' `; next:` and, where it is one act the asker sends and the rules take
+/// it now, its step as a fact (#9480).
+struct Way {
+    words: String,
+    step: Option<ActNow>,
+}
+
+impl From<String> for Way {
+    /// A way that is words alone.
+    fn from(words: String) -> Way {
+        Way { words, step: None }
+    }
+}
+
+/// An act the rules find nothing against now ([`Asked::act_now`]), its ids as R2's input keys them.
+#[derive(Debug, PartialEq)]
+struct ActNow {
+    form: String,
+    this: Value,
+    /// Each argument, and whether it is a thing.
+    args: Vec<(String, Value, bool)>,
+}
+
+impl ActNow {
+    /// The step as it is told, and the thing it is done on: none when it names anything but `named` (the things the act
+    /// was decided with, which the words may name too, and the asker's body), or gives an argument no step carries.
+    fn sent(self, named: &[Id]) -> Option<(Id, NextStep)> {
+        let id = |v: &Value| named.iter().find(|id| v.str() == Some(&key(**id))).copied();
+        let this = id(&self.this)?;
+        let mut args = BTreeMap::new();
+        for (k, v, thing) in &self.args {
+            let arg = match v {
+                v if *thing => StepArg::Thing(id(v)?),
+                Value::Str(s) => StepArg::Name(Name::new(s)?),
+                Value::Int(n) => StepArg::Int(i64::try_from(*n).ok()?),
+                _ => return None,
+            };
+            args.insert(Name::new(k)?, arg);
+        }
+        let act = Name::new(&self.form)?;
+        Some((this, NextStep::Act { act, this, args }))
+    }
+}
+
+/// The arguments of `step` as the form's binder reads them.
+fn step_args(step: &NextStep) -> Args {
+    let NextStep::Act { args, .. } = step else {
+        return Args::new();
+    };
+    let arg = |a: &StepArg| match a {
+        StepArg::Name(n) => Arg::Name(n.as_str().to_owned()),
+        StepArg::Int(n) => Arg::Int(*n),
+        StepArg::Thing(id) => Arg::Node(*id),
+    };
+    args.iter()
+        .map(|(k, a)| (k.as_str().to_owned(), arg(a)))
+        .collect()
+}
+
+/// The entry of node `id` of R2's `state`, among `kinds`.
+fn state_entry<'a>(state: &Value, kinds: &'a Value, id: Id) -> Option<&'a Value> {
+    kinds.get(state.get("nodes")?.get(&key(id))?.get("kind")?.str()?)
 }
 
 impl Asked<'_> {
+    /// #8761: whether the words may name who is at link `name` of `id`: the asker could read that link by looking.
+    fn names(&self, id: Option<&Value>, name: &str) -> bool {
+        let id = id.and_then(Value::str).unwrap_or_default();
+        !self.hidden.contains(&(id.to_owned(), name.to_owned()))
+    }
+
+    /// #9480: form `form` of `this` with `args`, when the rules the refused act was decided by find nothing against it on
+    /// the same input: who may start it, each of its needs but its reach (the world walks the body there), and every
+    /// argument it takes given or chosen by a `select`. Asked as one who sees only what is everyone's, so a step told or
+    /// left out says nothing of a field or a link the kind keeps from others. `None` for anything less than a yes: what
+    /// the input cannot say is not a step.
+    fn act_now(&self, form: &str, this: &Value, args: Vec<(String, Value)>) -> Option<ActNow> {
+        let kind = self.node(Some(this))?.get("kind")?.str()?;
+        let entry = match self.is_this(this) {
+            true => self.entry,
+            false => self.kinds.iter().find_map(|k| k.get(kind))?,
+        };
+        let f = entry.get("forms")?.get(form)?;
+        let takes = f.get("takes").and_then(Value::obj).unwrap_or(&[]);
+        let given = |k: &str| args.iter().any(|(a, _)| a == k);
+        let ready = f.get("starts").and_then(Value::str) == Some("act")
+            && takes
+                .iter()
+                .all(|(k, t)| given(k) || t.get("select").is_some());
+        // A count over this thing's siblings (`most_per`) is a yes when the input states none, which only a refused act
+        // with such a need has it state.
+        let counts = f.get("needs").and_then(Value::arr).is_some_and(|ns| {
+            ns.iter()
+                .any(|n| n.get("need").and_then(Value::str) == Some("most_per"))
+        });
+        let stated = || {
+            let nodes = self.state.get("nodes").and_then(Value::obj);
+            nodes.unwrap_or(&[]).iter().any(|(_, n)| {
+                let children = n.get("children").and_then(Value::arr);
+                children.unwrap_or(&[]).contains(this)
+            })
+        };
+        if !ready || (counts && !stated()) {
+            return None;
+        }
+        let entry = decided_needs(entry, form).map_or_else(|| entry.clone(), |(e, _)| e);
+        let mut kinds: Vec<(String, Value)> = self.kinds[0]
+            .obj()?
+            .iter()
+            .filter(|(k, _)| k != kind)
+            .cloned()
+            .collect();
+        kinds.push((kind.to_owned(), entry));
+        let kinds = Value::Obj(kinds);
+        let act = Value::object([
+            ("this", this.clone()),
+            ("form", Value::s(form)),
+            ("args", Value::Obj(args.clone())),
+        ]);
+        let asker = Value::object([("sees", Value::Arr(vec![Value::s("everyone")]))]);
+        let yes = |v: Value| v.get("verdict").and_then(Value::str) == Some("yes");
+        let input = (Some(&kinds), Some(&act), Some(self.state), Some(&asker));
+        if !yes(who_may_parts(input.0, input.1, input.2, input.3))
+            || !yes(decide_parts(input.0, input.1, input.2, input.3))
+        {
+            return None;
+        }
+        let args = args.into_iter().map(|(k, v)| {
+            let ty = takes.iter().find(|(t, _)| *t == k).map(|(_, t)| t);
+            let ty = ty.and_then(|t| t.get("type")).and_then(Value::str);
+            // A place of this thing's own goes by its name alone.
+            let v = match (v.get("node"), v.get("slot")) {
+                (Some(n), Some(slot)) if n == this => slot.clone(),
+                _ => v,
+            };
+            (k, v, matches!(ty, Some("thing" | "text")))
+        });
+        Some(ActNow {
+            form: form.to_owned(),
+            this: this.clone(),
+            args: args.collect(),
+        })
+    }
+
+    /// The things the asked act gave that form `form` of `this` takes too, by the same argument: another act on what the
+    /// asker is already about.
+    fn carried(&self, form: &str, this: &Value) -> Vec<(String, Value)> {
+        let kind = self.node(Some(this)).and_then(|n| n.get("kind"));
+        let entry = match self.is_this(this) {
+            true => Some(self.entry),
+            false => kind
+                .and_then(Value::str)
+                .and_then(|kind| self.kinds.iter().find_map(|k| k.get(kind))),
+        };
+        let takes = entry
+            .and_then(|e| e.get("forms")?.get(form)?.get("takes"))
+            .and_then(Value::obj)
+            .unwrap_or(&[]);
+        let given = self.act.get("args");
+        takes
+            .iter()
+            .filter(|(_, t)| t.get("type").and_then(Value::str) == Some("thing"))
+            .filter_map(|(k, _)| Some((k.clone(), given?.get(k)?.clone())))
+            .collect()
+    }
+
     fn node(&self, id: Option<&Value>) -> Option<&Value> {
         self.state.get("nodes")?.get(id?.str()?)
     }
@@ -834,7 +1323,7 @@ impl Asked<'_> {
     /// or sets its own field by a step that way. Else a form of `node` itself, said with the thing it is done on. Never
     /// the form asked, and only forms an actor starts. `None`: none of these does (another kind's act, a fire's or a
     /// tap's, is [`Self::moved_elsewhere`]'s to find).
-    fn moves_field(&self, node: &Value, field: &str, up: bool) -> Option<String> {
+    fn moves_field(&self, node: &Value, field: &str, up: bool) -> Option<Way> {
         let this = self.act.get("this")?;
         let asked = self.act.get("form").and_then(Value::str);
         let given = self.act.get("args");
@@ -920,13 +1409,46 @@ impl Asked<'_> {
             })
         };
         if let Some(name) = offered(self.entry, this, true) {
-            return Some(name);
+            let step = self.act_now(&name, this, self.carried(&name, this));
+            return Some(Way { words: name, step });
         }
         if node == this {
             return None;
         }
         let entry = self.kinds.iter().find_map(|k| k.get(kind?))?;
-        offered(entry, node, false).map(|name| format!("{name} on {}", said(node)))
+        offered(entry, node, false).map(|name| Way {
+            words: format!("{name} on {}", said(node)),
+            step: self.act_now(&name, node, self.carried(&name, node)),
+        })
+    }
+
+    /// #8721: the acts that move this thing's own count the way the refused need asks ([`sole_movers`]), and whose they
+    /// are, as a fact: "rises only by <form>, which is for its <link> (<ends>)". R2 names no fix there. Never that one of
+    /// them may start it now, which this input cannot say (it holds no node for a link's other end), nor that asking
+    /// again works. None where nobody holds the link, the actor does, or another kind's act moves it too.
+    fn others_move(&self, movers: &Movers<'_>) -> Option<String> {
+        let Movers {
+            link, field, up, ..
+        } = *movers;
+        let this = self.act.get("this")?;
+        let ends = self.ends(Some(this), "links", link);
+        if ends.is_empty() || self.is_among(ends) || self.moved_elsewhere(this, field, up).is_ok() {
+            return None;
+        }
+        let who: Vec<String> = ends.iter().map(said).collect();
+        // #8761: who that is, only where the asker could read the link by looking; else the role alone.
+        let who = if self.names(Some(this), link) {
+            format!(" ({})", listed(&who))
+        } else {
+            String::new()
+        };
+        Some(format!(
+            "{} only by {}, which {} for its {}{who}",
+            if up { "rises" } else { "falls" },
+            listed(&movers.forms),
+            if movers.forms.len() == 1 { "is" } else { "are" },
+            link.replace('_', " "),
+        ))
     }
 
     /// #8531: where neither this thing nor `node` offers the act that moves `node`'s field `field` up or down
@@ -1039,12 +1561,13 @@ impl Asked<'_> {
 
     /// What R2's fix for a refusal says to do next, as words: the same form with the arguments that differ, another
     /// form with the arguments it needs given (R2's `takes`, their names), or a hand or walk step by the client's own
-    /// command for it (`pick_up`, as the client's `take` step is asked). None where that step would be refused in
-    /// turn: a thing in another's hand, or more hands than the body has.
-    fn next(&self, fix: Option<&Value>) -> Option<String> {
+    /// command for it (`pick_up`, as the client's `take` step is asked). A thing in another's hand names its holder's
+    /// give, or the wait, instead (#8721). None where the step would be refused in turn: more hands than the body has.
+    fn next(&self, fix: Option<&Value>) -> Option<Way> {
         let fix = fix?;
         if let Some(form) = fix.get("form").and_then(Value::str) {
             let given = self.act.get("args");
+            let this = self.act.get("this").unwrap_or(&Value::Null);
             let other: Vec<String> = fix
                 .get("args")
                 .and_then(Value::obj)
@@ -1054,7 +1577,12 @@ impl Asked<'_> {
                 .map(|(k, v)| format!("{k} {}", self.arg(v)))
                 .collect();
             if !other.is_empty() {
-                return Some(format!("{form} with {}", listed(&other)));
+                // R2 gives the asked act's arguments whole, the one that differs in place.
+                let args = fix.get("args").and_then(Value::obj).unwrap_or(&[]).to_vec();
+                return Some(Way {
+                    words: format!("{form} with {}", listed(&other)),
+                    step: self.act_now(form, this, args),
+                });
             }
             let takes: Vec<String> = fix
                 .get("takes")
@@ -1065,37 +1593,52 @@ impl Asked<'_> {
                 .map(|t| t.replace('_', " "))
                 .collect();
             return Some(match takes.as_slice() {
-                [] => form.to_owned(),
-                many => format!("{form} (give its {})", many.join(" and ")),
+                [] => Way {
+                    words: form.to_owned(),
+                    step: self.act_now(form, this, self.carried(form, this)),
+                },
+                many => format!("{form} (give its {})", many.join(" and ")).into(),
             });
         }
         let step = fix.get("step").and_then(Value::str)?;
         let of = |k: &str| fix.get(k).map(said);
         Some(match step {
-            "put" => "put down what you hold".to_owned(),
+            "put" => "put down what you hold".to_owned().into(),
             "take" => {
-                if self.holder.is_some() {
-                    return None;
-                }
                 let thing = fix.get("thing");
                 let kind = fix
                     .get("kind")
                     .or_else(|| self.node(thing)?.get("kind"))
                     .and_then(Value::str);
                 let fills = kind.map_or(Some(1), |k| self.fills(k))?;
-                // A kind by its exact id, with no article, as every refusal names one.
-                let take = format!(
-                    "pick_up {}",
-                    of("thing")
-                        .or_else(|| of("kind"))
-                        .unwrap_or_else(|| "it".to_owned())
-                );
+                // In another body's hand: a pick up would be refused in turn, so the way out is the holder's give,
+                // in the words a take of the same thing is refused with (`held-by-another`, #8721); a give into
+                // hands too full is refused too, so they are emptied first.
+                let take = match &self.holder {
+                    Some(h) => format!("ask {h} to give it, or wait until it is free"),
+                    // A kind by its exact id, with no article, as every refusal names one.
+                    None => format!(
+                        "pick_up {}",
+                        of("thing")
+                            .or_else(|| of("kind"))
+                            .unwrap_or_else(|| "it".to_owned())
+                    ),
+                };
                 match self.hands() {
                     Some((_, all)) if all < fills => return None,
                     Some((free, _)) if free < fills => {
-                        format!("put down what you hold, then {take}")
+                        format!("put down what you hold, then {take}").into()
                     }
-                    _ => take,
+                    _ => {
+                        // The act of the body's own the words name, on a thing the fix names.
+                        let step = thing
+                            .filter(|_| self.holder.is_none())
+                            .zip(self.state.get("actor"))
+                            .and_then(|(t, me)| {
+                                self.act_now("pick_up", me, vec![("thing".to_owned(), t.clone())])
+                            });
+                        Way { words: take, step }
+                    }
                 }
             }
             "walk_to" => format!(
@@ -1103,17 +1646,178 @@ impl Asked<'_> {
                 of("point")
                     .or_else(|| of("thing"))
                     .unwrap_or_else(|| "it".to_owned())
-            ),
-            other => other.replace('_', " "),
+            )
+            .into(),
+            other => other.replace('_', " ").into(),
         })
     }
+}
+
+/// The forms that alone move a count of a thing's own one way ([`sole_movers`]).
+struct Movers<'a> {
+    forms: Vec<String>,
+    /// The link whose holders alone may start them.
+    link: &'a str,
+    field: &'a str,
+    /// Whether the count must rise.
+    up: bool,
+}
+
+/// #8721: where a need on this thing's own whole-number field is short of its `at_least` or over its `at_most` and R2
+/// names no fix: the forms of `entry` that move the field that way, all for the one link their `who` names (#9298: the
+/// card table's pile rises by two acts of the turn's holder). None where a form for anyone else may move it too (a field
+/// an argument names counts), where one of them does not surely move this thing's own (another thing's, a rate), or where
+/// the field changes by itself. A transfer raises the field it lands in and lowers the one it comes out of (#8854).
+fn sole_movers<'a>(
+    entry: &'a Value,
+    need: Option<&Value>,
+    reason: &str,
+    verdict: &'a Value,
+) -> Option<Movers<'a>> {
+    let d = verdict.get("detail")?;
+    if reason != "field_differs"
+        || !matches!(verdict.get("fix"), None | Some(Value::Null))
+        || need.is_some_and(|n| n.get("link").is_some())
+        || d.get("node").is_some()
+    {
+        return None;
+    }
+    let field = d.get("field")?.str()?;
+    let (Value::Int(found), wanted) = (d.get("found")?, d.get("wanted")?) else {
+        return None;
+    };
+    let up = match (wanted.get("at_least"), wanted.get("at_most")) {
+        (Some(Value::Int(n)), _) if found < n => true,
+        (_, Some(Value::Int(n))) if found > n => false,
+        _ => return None,
+    };
+    if entry.get("state")?.get(field)?.get("type")?.str()? != "int" {
+        return None;
+    }
+    // Whether an effect moves the field that way: by the sign of a step or the size of a value.
+    let way = |e: &Value| match (e.get("by"), e.get("to")) {
+        (Some(Value::Int(b)), _) => Some(*b != 0 && (*b > 0) == up),
+        (_, Some(Value::Int(t))) => Some(t != found && (t > found) == up),
+        _ => None,
+    };
+    let effects = |f: &'a Value| f.get("effects").and_then(Value::arr).unwrap_or(&[]);
+    // Whether an effect moves this thing's own field that way: surely, surely not, or not said (none).
+    let moves = |e: &Value| -> Option<bool> {
+        let change = e.get("change").and_then(Value::str);
+        let mut named = e.get("field");
+        let mut own = change == Some("set")
+            && ["of", "node", "on", "rate"]
+                .iter()
+                .all(|k| e.get(k).is_none());
+        let mut that_way = way(e);
+        if change == Some("transfer") {
+            let end = if up { "into" } else { "from" };
+            if up {
+                named = e.get("into_field").or(named);
+            }
+            own = e.get(end).and_then(Value::str) == Some("this");
+            that_way = Some(true);
+        }
+        let named = named?;
+        if named.str().is_some_and(|n| n != field) || that_way == Some(false) {
+            return Some(false);
+        }
+        (own && named.str().is_some() && that_way == Some(true)).then_some(true)
+    };
+    let may = |e: &Value| e.get("field").is_some() && moves(e) != Some(false);
+    let mut movers = Movers {
+        forms: Vec::new(),
+        link: "",
+        field,
+        up,
+    };
+    let forms = entry.get("forms")?.obj()?.iter();
+    for (name, f) in forms.filter(|(_, f)| effects(f).iter().any(may)) {
+        let link = f.get("who")?.get("link")?.str()?;
+        let surely = effects(f).iter().any(|e| moves(e) == Some(true));
+        let same = movers.forms.is_empty() || movers.link == link;
+        if !surely || !same || f.get("starts")?.str()? != "act" {
+            return None;
+        }
+        movers.link = link;
+        movers.forms.push(name.clone());
+    }
+    (!movers.forms.is_empty()).then_some(movers)
+}
+
+/// The id a node's [`key`] names.
+fn unkey(k: &str) -> Option<Id> {
+    let (scope, counter) = k.split_once(':')?;
+    let mut s = [0u8; 16];
+    if scope.len() != 32 || !scope.is_ascii() {
+        return None;
+    }
+    for (i, b) in s.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&scope[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Id::new(replica::ids::Scope(s), counter.parse().ok()?)
+}
+
+/// What a refusal's detail keeps of a field kept from its asker: which field or fields, of which node, what is wanted
+/// of them, and what was wrong with an argument. Nothing else of the detail is told: every other key may hold a value.
+const TOLD: [&str; 6] = ["field", "fields", "node", "wanted", "what", "arg"];
+
+/// Verdict `verdict` as its asker is told it: when a field its detail names is kept from the asker (`kept`, of the
+/// node the detail names, of the far end `far` of the link the need reads through, else of the thing itself; a node
+/// that cannot be read is kept), the detail holds only its [`TOLD`] keys and says `kept`; so the words say what is wanted
+/// and by which act, never the value. A form of the world that will be refused on the way (`stops`) is of the node
+/// the need reads, and is told without the value of its own field in the same way. Any other verdict is as it was.
+fn kept_out(
+    verdict: &Value,
+    far: Option<Option<Id>>,
+    kept: &dyn Fn(Option<Id>, &str) -> bool,
+) -> Value {
+    let mut out = verdict.clone();
+    let Some(d) = verdict.get("detail") else {
+        return out;
+    };
+    let at = match (far, d.get("node")) {
+        (Some(far), _) => far.map(Some),
+        (None, Some(n)) => n.str().and_then(unkey).map(Some),
+        (None, None) => Some(None),
+    };
+    let fields: Vec<&str> = (d.get("field").into_iter())
+        .chain(d.get("fields").and_then(Value::arr).unwrap_or(&[]))
+        .filter_map(Value::str)
+        .collect();
+    let hold = !fields.is_empty() && fields.iter().any(|f| at.is_none_or(|at| kept(at, f)));
+    let stops = d.get("changes").and_then(|c| c.get("stops"));
+    let stops_kept = stops
+        .and_then(|s| s.get("field"))
+        .and_then(Value::str)
+        .is_some_and(|f| at.is_none_or(|at| kept(at, f)));
+    let Value::Obj(o) = &mut out else { return out };
+    let Some((_, Value::Obj(d))) = o.iter_mut().find(|(k, _)| k == "detail") else {
+        return out;
+    };
+    if hold {
+        d.retain(|(k, _)| TOLD.contains(&k.as_str()));
+        d.push(("kept".into(), Value::Bool(true)));
+    } else if stops_kept
+        && let Some((_, Value::Obj(c))) = d.iter_mut().find(|(k, _)| k == "changes")
+        && let Some((_, Value::Obj(s))) = c.iter_mut().find(|(k, _)| k == "stops")
+    {
+        s.retain(|(k, _)| k != "found");
+    }
+    out
 }
 
 /// An unmet need's refusal in words from the need (#8188): what is wrong, the kind's own words for it (its `says`, read
 /// from the entry's `text`), and the next step R2's fix names. Never the need's index or R2's JSON: an agent reads
 /// these words and acts on them. `need` is the form's need R2 refused (none: the form as a whole), `verdict` R2's,
-/// `asked` the act and the world R2 decided it on.
-fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> String {
+/// `asked` the act and the world R2 decided it on. With them, the step they name last as a fact, when it is one act the
+/// rules take now ([`Asked::act_now`], #9480).
+fn words(
+    need: Option<&Value>,
+    reason: &str,
+    verdict: &Value,
+    asked: &Asked,
+) -> (String, Option<ActNow>) {
     let d = verdict.get("detail");
     let get = |k: &str| d.and_then(|d| d.get(k));
     let text = |k: &str| get(k).map(said).unwrap_or_default();
@@ -1125,8 +1829,31 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
     let own_slot =
         reason == "slot_taken" && asked.is_among(asked.ends(get("node"), "slots", &text("slot")));
     // The act that refills or empties an amount (#8531), when the reason is one.
-    let mut way = None;
+    let mut way: Option<Way> = None;
+    // A field kept from the asker ([`kept_out`]): what is wanted of it, never what it is.
+    let is_kept = matches!(get("kept"), Some(Value::Bool(true)));
+    let whose_field = || {
+        let field = text("field").replace('_', " ");
+        match (of_need("link"), get("node")) {
+            (Some(l), _) => format!("its {}'s {field}", l.replace('_', " ")),
+            (None, Some(n)) if !asked.is_this(n) => format!("{}'s {field}", said(n)),
+            _ => format!("its {field}"),
+        }
+    };
     let mut out = match reason {
+        "field_differs" if is_kept && get("fields").is_some() => {
+            let names: Vec<String> = (get("fields").and_then(Value::arr).unwrap_or(&[]).iter())
+                .map(|f| said(f).replace('_', " "))
+                .collect();
+            let (names, want) = (listed(&names), wanted(get("wanted")));
+            match need.and_then(|n| n.get("need")).and_then(Value::str) {
+                Some("any") => format!("at least one of its {names} must {want}"),
+                _ => format!("its {names} together must {want}"),
+            }
+        }
+        "field_differs" if is_kept => {
+            format!("{} must {}", whose_field(), wanted(get("wanted")))
+        }
         // Several fields of the thing read together (a `sum`, whose `found` is the total, or an `any`).
         "field_differs" if get("fields").is_some() => {
             let names: Vec<String> = get("fields")
@@ -1203,10 +1930,30 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
         "bad_input" if text("what") == "argument_missing" => {
             format!("it needs its {} argument", text("arg"))
         }
-        "bad_input" => format!(
-            "the form's need cannot be decided here: {}",
-            text("what").replace('_', " ")
-        ),
+        // An argument's own list names what fits (a `field`, a `value`, a listed slot or part).
+        "bad_input" => {
+            let what = text("what");
+            let of: Vec<&str> = asked
+                .act
+                .get("form")
+                .and_then(Value::str)
+                .filter(|_| what == "not_a_choice")
+                .and_then(|f| asked.entry.get("forms")?.get(f))
+                .and_then(|f| f.get("takes")?.get(&text("arg"))?.get("of")?.arr())
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(Value::str)
+                .collect();
+            if of.is_empty() {
+                format!(
+                    "the form's need cannot be decided here: {}",
+                    what.replace('_', " ")
+                )
+            } else {
+                way = Some("ask again with one of these".to_owned().into());
+                format!("its {} is one of {}", text("arg"), of.join(", "))
+            }
+        }
         // A state need read through a link with nothing at its far end: the thing is in no such place.
         "not_linked" if of_need("need") == Some("state") => format!(
             "it has no {link} to read its {} from",
@@ -1223,6 +1970,8 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
         "already_linked" => match asked.ends(this, "links", &link) {
             [] => format!("its {link} place is taken"),
             ends if asked.is_among(ends) => format!("you are already its {link}"),
+            // #8761: a link the asker could not read by looking is said by its role alone.
+            _ if !asked.names(this, &link) => format!("its {link} place is taken"),
             ends => format!(
                 "its {link} place is taken by {}",
                 ends.iter().map(said).collect::<Vec<_>>().join(", ")
@@ -1236,7 +1985,25 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
             if own_slot {
                 format!("you are already in {whose} {}", text("slot"))
             } else {
-                format!("{whose} {} is taken", text("slot"))
+                // A place the act may take instead is R2's fix, said as the next step; with none, the place itself is waited
+                // for. Who is in it is not said: a look shows it to whoever may see.
+                let another = !matches!(verdict.get("fix"), None | Some(Value::Null));
+                if !another {
+                    way = Some(
+                        "wait until it is free (look at it to see who is in it), then ask again"
+                            .to_owned()
+                            .into(),
+                    );
+                }
+                match text("slot") {
+                    slot if slot.is_empty() => {
+                        format!("none of {whose} places this act could take is free")
+                    }
+                    slot if another => format!("{whose} {slot} is taken"),
+                    slot => {
+                        format!("{whose} {slot} is taken, and this act can take no other place now")
+                    }
+                }
             }
         }
         "not_held" => {
@@ -1247,6 +2014,8 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
             }
         }
         "not_holding_kind" => format!("you hold no {}", text("kind")),
+        // #8880: the actor's own hands, read by kind; never which thing, nor whose table it came from.
+        "holding_kind" => format!("you hold a {} already", text("kind")),
         "in_hand" => format!("it is in the hand of {}", text("node")),
         // How many it takes and how many the body has free: one hand may be free where two are needed.
         "no_free_hand" => {
@@ -1276,9 +2045,10 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
             // The act that moves it: of this thing or of that one, else of another kind that takes such a thing. With
             // none, the way on is another thing like it, by its own published field; and that no act does is said
             // only when every form of the kinds was judged and none may (`moved_elsewhere`).
-            let found = asked
-                .moves_field(node, &field, up)
-                .map_or_else(|| asked.moved_elsewhere(node, &field, up), Ok);
+            let found = asked.moves_field(node, &field, up).map_or_else(
+                || asked.moved_elsewhere(node, &field, up).map(Way::from),
+                Ok,
+            );
             let field = field.replace('_', " ");
             let like = if asked.is_this(node) {
                 "it".to_owned()
@@ -1292,9 +2062,9 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
                 }
                 Err(open) => {
                     way = Some(if up {
-                        format!("find another like {like} that has {field} left")
+                        format!("find another like {like} that has {field} left").into()
                     } else {
-                        format!("find another like {like} with room for {field}")
+                        format!("find another like {like} with room for {field}").into()
                     });
                     match (open, up) {
                         (true, _) => "",
@@ -1303,7 +2073,11 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
                     }
                 }
             };
-            if up {
+            if is_kept && up {
+                format!("{whose} {field} is not enough for this act{none}")
+            } else if is_kept {
+                format!("{whose} {field} has no room for what this act puts in{none}")
+            } else if up {
                 format!(
                     "{whose} {field} is {}; the act takes {}{none}",
                     text("has"),
@@ -1341,18 +2115,93 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
             .unwrap_or(key);
         out.push_str(&format!(": {says}"));
     }
-    if let Some(step) = way.or_else(|| asked.next(verdict.get("fix")))
+    // A count of this thing's own that only acts for others move, and R2 names no fix (#8721): said as a fact.
+    if let Some(movers) = sole_movers(asked.entry, need, reason, verdict)
+        && let Some(fact) = asked.others_move(&movers)
+    {
+        out.push_str(&format!("; its {} {fact}", movers.field.replace('_', " ")));
+    }
+    // #8122: a count the fix's act moves one fixed step at a time: how many times it takes from where the count stands.
+    let often = way
+        .is_none()
+        .then(|| times(asked.entry, need, reason, verdict))
+        .flatten();
+    let mut step = None;
+    if let Some(way) = way.or_else(|| asked.next(verdict.get("fix")))
         && !own_slot
     {
-        out.push_str(&format!("; next: {step}"));
+        out.push_str(&format!("; next: {}", way.words));
+        if let Some(n) = often {
+            out.push_str(&format!(", {n} times"));
+        }
+        // The act once: asked again after it, the refusal states what is then left.
+        step = way.step;
     }
-    out
+    (out, step)
+}
+
+/// #8122: how many times the act R2's fix names must be done before the refused need holds, where that is a fact of
+/// the entry and of the count as it stands: the need is on a whole-number field of the thing's own, short of its
+/// `at_least` or over its `at_most`; the fix is a form of this thing with nothing more to give (no argument, no other
+/// thing, nobody else's); and of that form's effects exactly one touches the field, a `set` of its own by a fixed whole
+/// step that way. The times are the distance over the step, rounded up. None for one time, and wherever any of this
+/// is not said (a value set outright, a rate, an amount moved between things, a field an argument names): then the
+/// words name the act alone, as before. The words before it already say what the count must reach, so one who finds
+/// it changed by another knows what is left.
+fn times(entry: &Value, need: Option<&Value>, reason: &str, verdict: &Value) -> Option<i128> {
+    let (d, fix) = (verdict.get("detail")?, verdict.get("fix")?);
+    if reason != "field_differs"
+        || need.is_some_and(|n| n.get("link").is_some())
+        || ["node", "fields"].iter().any(|k| d.get(k).is_some())
+        || fix.obj()?.iter().any(|(k, _)| k != "form")
+    {
+        return None;
+    }
+    let (form, field) = (fix.get("form")?.str()?, d.get("field")?.str()?);
+    let (Value::Int(found), wanted) = (d.get("found")?, d.get("wanted")?) else {
+        return None;
+    };
+    let gap = match (wanted.get("at_least"), wanted.get("at_most")) {
+        (Some(Value::Int(n)), _) if found < n => n - found,
+        (_, Some(Value::Int(n))) if found > n => n - found,
+        _ => return None,
+    };
+    if entry.get("state")?.get(field)?.get("type")?.str()? != "int" {
+        return None;
+    }
+    let f = entry.get("forms")?.get(form)?;
+    // A form answered by code (its `hatch`) writes what its effects do not show: the entry vouches for no number.
+    if f.get("hatch").is_some() {
+        return None;
+    }
+    // Every effect that may touch the field: one whose field is this one or is not a plain name, and any transfer.
+    let mut touch = f.get("effects")?.arr()?.iter().filter(|e| {
+        let named = e.get("field").or_else(|| e.get("into_field"));
+        named.is_some_and(|n| n.str().is_none_or(|n| n == field))
+            || e.get("change").and_then(Value::str) == Some("transfer")
+    });
+    let (Some(e), None) = (touch.next(), touch.next()) else {
+        return None;
+    };
+    let own = e.get("change")?.str()? == "set"
+        && e.get("field")?.str()? == field
+        && ["of", "node", "on", "rate", "to"]
+            .iter()
+            .all(|k| e.get(k).is_none());
+    let Value::Int(by) = e.get("by")? else {
+        return None;
+    };
+    if !own || *by == 0 || (*by > 0) != (gap > 0) {
+        return None;
+    }
+    let n = (gap.abs() + by.abs() - 1) / by.abs();
+    (n > 1).then_some(n)
 }
 
 /// The words of a refusal with the world's own change after them ([`changes_said`]): one `next:`, last, the fix's step
 /// and then the wait, "next: hush, or wait 2 s, then ask again".
 fn with_wait(words: &str, when: &str) -> String {
-    match (words.split_once("; next: "), when.split_once("; next: ")) {
+    match (words.rsplit_once("; next: "), when.rsplit_once("; next: ")) {
         (Some((said, step)), Some((change, wait))) => {
             format!("{said}{change}; next: {step}, or {wait}")
         }
@@ -1365,8 +2214,9 @@ fn with_wait(words: &str, when: &str) -> String {
 /// When the world itself next changes a refused need's field (R2's `changes`, #8184), as words: what it becomes, in
 /// how many seconds and by what (the trip under way ending, or a form the world starts), then the wait as the next
 /// step when that, or a later change on the way, meets the need; or, when a form the world starts will be refused on
-/// the way (`stops`), what that form lacks. None when `changes` says neither.
-fn changes_said(field: &str, changes: &Value) -> Option<String> {
+/// the way (`stops`), what that form lacks. None when `changes` says neither. With them, the seconds of that wait
+/// (#9480).
+fn changes_said(field: &str, changes: &Value) -> Option<(String, Option<u64>)> {
     let whole = |v: &Value, k: &str| match v.get(k) {
         Some(Value::Int(n)) => Some(*n),
         _ => None,
@@ -1374,6 +2224,7 @@ fn changes_said(field: &str, changes: &Value) -> Option<String> {
     let plain = |v: &Value| v.str().map_or_else(|| v.to_json(), str::to_owned);
     let spaced = |f: &str| f.replace('_', " ");
     let mut out = String::new();
+    let mut wait = None;
     if let (Some(in_s), Some(to)) = (whole(changes, "in_s"), changes.get("to")) {
         let by = match changes.get("form").and_then(Value::str) {
             Some(form) => format!("by the world's {form}"),
@@ -1385,10 +2236,16 @@ fn changes_said(field: &str, changes: &Value) -> Option<String> {
             plain(to)
         );
         match whole(changes, "met_in_s") {
-            Some(met) if met > in_s => out.push_str(&format!(
-                ", and as needed in {met} s; next: wait {met} s, then ask again"
-            )),
-            Some(_) => out.push_str(&format!("; next: wait {in_s} s, then ask again")),
+            Some(met) if met > in_s => {
+                wait = Some(met);
+                out.push_str(&format!(
+                    ", and as needed in {met} s; next: wait {met} s, then ask again"
+                ));
+            }
+            Some(_) => {
+                wait = Some(in_s);
+                out.push_str(&format!("; next: wait {in_s} s, then ask again"));
+            }
             None => out.push_str(", which is not as needed"),
         }
     }
@@ -1403,16 +2260,25 @@ fn changes_said(field: &str, changes: &Value) -> Option<String> {
                 k => format!("{} {}", spaced(k), plain(v)),
             })
             .collect();
-        out.push_str(&format!(
-            "; the world's {} in {} s will be refused: its {} will be {} then, and must be {}",
-            stops.get("form").and_then(Value::str)?,
+        let form = stops.get("form").and_then(Value::str)?;
+        let (in_s, field) = (
             whole(stops, "in_s")?,
             spaced(stops.get("field").and_then(Value::str)?),
-            plain(stops.get("found")?),
-            wanted.join(" and ")
-        ));
+        );
+        let wanted = wanted.join(" and ");
+        out.push_str(&match stops.get("found") {
+            Some(found) => format!(
+                "; the world's {form} in {in_s} s will be refused: its {field} will be {} then, and must be {wanted}",
+                plain(found)
+            ),
+            // A field kept from the asker ([`kept_out`]): what it must be, never what it will be.
+            None => format!(
+                "; the world's {form} in {in_s} s will be refused: its {field} must be {wanted} then"
+            ),
+        });
     }
-    (!out.is_empty()).then_some(out)
+    let wait = wait.and_then(|s| u64::try_from(s).ok());
+    (!out.is_empty()).then_some((out, wait))
 }
 
 /// Whether bound steps do their hand step where the body stands: a [`Step::Hand`] with no walk, move or seat before
@@ -1431,7 +2297,10 @@ fn by_hand_here(steps: &[Step]) -> bool {
 /// Whether `body` may do form `form` of `entry` on `node` (with the act's complete arguments `args`) from where it
 /// stands (see the module doc, #4086): `Ok` for a form that walks or moves before its hand step, or has none, and for
 /// a thing within the body's reach (`more`, µm, how much further than a standard body it reaches, #6521); else `out_of_reach`, with the walk to the thing that would work. A body or a thing
-/// whose place the world cannot read is not refused here (unknown is not no).
+/// whose place the world cannot read is not refused here (unknown is not no). The body is measured at `body_at` and
+/// the thing at `node_at` when given (a rider and a target in a seat that runs, where their seats are now, #8971,
+/// #8990), else where the tree has them. `back`: when the thing is on a thing under way on its own course, when that
+/// next rests at a stop (none: never long enough to board), with the act's world time (#9075).
 #[allow(clippy::too_many_arguments)]
 pub fn hand_reach(
     tree: &Tree,
@@ -1439,19 +2308,56 @@ pub fn hand_reach(
     form: &str,
     args: &Args,
     body: Id,
-    body_at: Option<Vec3>,
+    (body_at, node_at): (Option<Vec3>, Option<Vec3>),
     node: Id,
-    more: i64,
+    (more, back): (i64, Option<(Option<i64>, i64)>),
 ) -> Result<(), Refusal> {
     let Ok(steps) = skills::form_runner::bind_with(entry, form, args) else {
         return Ok(());
     };
+    let at = (body_at, node_at);
     if !by_hand_here(&steps)
-        || crate::acts::world_at(tree, body).or(body_at).is_none()
-        || crate::acts::world_at(tree, node).is_none()
-        || crate::acts::within_reach(tree, entry, body, body_at, node, more)
+        || crate::acts::body_measured(tree, body, body_at).is_none()
+        || node_at
+            .or_else(|| crate::acts::world_at(tree, node))
+            .is_none()
+        || crate::acts::within_reach(tree, entry, body, at, node, more)
     {
         return Ok(());
+    }
+    // #8971: a body a moving thing carries walks nowhere: it is told how far, and a rider's next step.
+    let frame = tree.handle(body).and_then(|h| tree.node(h)).and_then(|n| {
+        Some(replica::pose::Frame {
+            node: n.parent()?,
+            slot: Some(n.slot()?),
+        })
+    });
+    if frame.is_some_and(|f| sim::reach::rides(tree, f)) {
+        let gap = crate::acts::reach_gap_of(tree, entry, body, at, node, more);
+        return Err(Refusal {
+            name: "out_of_reach",
+            detail: skills::form_runner::out_of_ride(node, gap),
+        });
+    }
+    // #9075: a thing on a thing under way on its own course (a punt out on its loop) is waited for until that thing
+    // rests at a stop; one that never rests that long is said so; one at rest anywhere is walked to.
+    if let Some((rest, now)) = back {
+        let show = replica::world_model::show(node);
+        let detail = match rest {
+            Some(t) => format!(
+                "the form's hand step is done where the body stands, and {show} is beyond its reach, on a thing under \
+                 way: at rest at a stop at {t} us, in {} s; next: wait for it, then ask again",
+                (t.saturating_sub(now) + 999_999) / 1_000_000
+            ),
+            None => format!(
+                "the form's hand step is done where the body stands, and {show} is beyond its reach, on a thing under \
+                 way that never rests at a stop long enough to board; next: choose a thing not on it"
+            ),
+        };
+        return Err(Refusal {
+            name: "out_of_reach",
+            detail,
+        });
     }
     Err(Refusal {
         name: "out_of_reach",
@@ -1470,6 +2376,256 @@ pub fn hand_reach(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A refusal's words alone ([`super::words`]).
+    fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> String {
+        super::words(need, reason, verdict, asked).0
+    }
+
+    /// #8867: a hand on a crew's load reads as full but holds nothing of the actor's own. A form of the load that only
+    /// its holder may start (`who: holder`) is not the actor's, and a need of a free hand is not met; a thing the actor
+    /// does hold, in hand or as a two-handed thing's second hand, is still read as its own.
+    #[test]
+    fn i8867_a_hand_on_a_load_holds_nothing_of_the_actors() {
+        let scope = replica::ids::Scope([0x86; 16]);
+        let id = |n| Id::new(scope, n).unwrap();
+        let (actor, load, crate_) = (id(1), id(2), id(3));
+        use sim::slots::hands::Hand;
+        let hand = |slot| Hand {
+            resource: replica::encode::Name::new(&format!("test:hand-{slot}")).unwrap(),
+            slot,
+        };
+        let all = [hand(1), hand(2)];
+        let p = |s: &str| replica::rules::json::parse(s).unwrap();
+        let kinds = p(r#"{"test:plank": {"kind": "test:plank", "forms": {
+            "spin": {"who": "holder", "starts": "act", "needs": [{"need": "hand", "free": true}], "steps": []}}}}"#);
+        // Both hands on the load; one on the load and one free; a two-handed thing held, no load.
+        // What the hands' slots hold, the hands free, the two-handed things held, and how the hands read.
+        type Row<'a> = (&'a [Option<Id>], &'a [Hand], &'a [Id], [Value; 2]);
+        let rows: [Row; 3] = [
+            (&[None, None], &[], &[], [load_in_hand(), load_in_hand()]),
+            (
+                &[None, None],
+                &[hand(1)],
+                &[],
+                [Value::Null, load_in_hand()],
+            ),
+            (
+                &[Some(crate_), None],
+                &[],
+                &[crate_],
+                [Value::Str(key(crate_)), Value::Str(key(crate_))],
+            ),
+        ];
+        for (held, free, two, want) in rows {
+            let hands = hands_read(&all, held, free, two);
+            let read: Vec<Value> = hands.iter().map(|(_, v)| v.clone()).collect();
+            assert_eq!(read, want, "{held:?} {free:?}");
+            assert!(
+                !read.contains(&Value::Str(key(load))),
+                "the load is never the actor's: {read:?}"
+            );
+            let state = Value::object([
+                ("actor", Value::Str(key(actor))),
+                (
+                    "nodes",
+                    Value::Obj(vec![
+                        (
+                            key(actor),
+                            Value::object([
+                                ("kind", Value::s("souls:body")),
+                                ("hands", Value::Obj(hands)),
+                            ]),
+                        ),
+                        (key(load), Value::object([("kind", Value::s("test:plank"))])),
+                    ]),
+                ),
+            ]);
+            let act = Value::object([("this", Value::Str(key(load))), ("form", Value::s("spin"))]);
+            let may = replica::who_may::who_may_parts(
+                Some(&kinds),
+                Some(&act),
+                Some(&state),
+                Some(&Value::s("world")),
+            );
+            println!(
+                "#8867 {read:?}: who may spin the load: {:?}",
+                may.get("verdict")
+            );
+            assert_eq!(
+                may.get("verdict").and_then(Value::str),
+                Some("no"),
+                "a hand on the load is not its holder's: {read:?}"
+            );
+        }
+    }
+
+    /// #8935: a thing that borrows a two-handed entry (field 27) is two-handed in the actor's hands, as its record
+    /// reads it, though its own kind's entry says nothing; one of its own two-handed kind is too, and one that borrows
+    /// a one-handed entry is not, whatever its own kind's entry says.
+    #[test]
+    fn i8935_a_borrowed_entry_says_the_hands() {
+        let kinds = replica::world_model::parse_kinds(
+            r#"
+{1: "test:ground", 2: "place", 11: ["thing"]}
+{1: "test:crate", 2: "thing"}
+{1: "test:box", 2: "thing"}
+{1: "test:mug", 2: "thing"}
+"#,
+        )
+        .expect("the kinds");
+        let world = r#"{1: [], 2: {}, 3: [
+            {1: 1, 2: "test:ground"},
+            {1: 2, 2: "test:box", 3: 1, 6: {27: "test:crate"}},
+            {1: 3, 2: "test:crate", 3: 1},
+            {1: 4, 2: "test:crate", 3: 1, 6: {27: "test:mug"}},
+            {1: 5, 2: "test:box", 3: 1}
+        ], 4: []}"#;
+        let draft = replica::world_model::parse_world(&kinds, world).expect("the world");
+        let (tree, _) = Tree::load(&draft).expect("loads");
+        let entries = replica::rules::json::parse(
+            r#"{"test:crate": {"kind": "test:crate", "motion": {"how": "two_hands"}},
+                "test:box": {"kind": "test:box"},
+                "test:mug": {"kind": "test:mug", "motion": {"how": "one_hand"}}}"#,
+        )
+        .expect("the entries");
+        let id = |n| Id::new(replica::ids::FIXTURE_SCOPE_A, n).unwrap();
+        for (n, what, want) in [
+            (2, "a box borrowing the crate's entry", true),
+            (3, "a crate", true),
+            (4, "a crate borrowing the mug's entry", false),
+            (5, "a box", false),
+        ] {
+            assert_eq!(two_handed(&tree, &[], &entries, id(n)), want, "{what}");
+        }
+    }
+
+    /// #9480: ids, names and numbers are told; anything else leaves no step.
+    #[test]
+    fn i9480_a_step_names_only_what_the_act_was_decided_with() {
+        let id = |n| Id::new(replica::ids::Scope([0x94; 16]), n).unwrap();
+        let of = |args: Vec<(&str, Value, bool)>| ActNow {
+            form: "brush".into(),
+            this: Value::Str(key(id(1))),
+            args: args
+                .into_iter()
+                .map(|(k, v, thing)| (k.to_owned(), v, thing))
+                .collect(),
+        };
+        let thing = |n| Value::Str(key(id(n)));
+        let step = of(vec![
+            ("with", thing(2), true),
+            ("way", Value::s("along"), false),
+        ]);
+        let (this, step) = step.sent(&[id(1), id(2)]).expect("both are named");
+        assert_eq!(this, id(1));
+        assert_eq!(step.ids().collect::<Vec<_>>(), [id(1), id(2)]);
+        // A thing, or the thing it is done on, the act was not decided with; a choice that is no name; a yes or no.
+        for (args, named) in [
+            (vec![("with", thing(3), true)], vec![id(1), id(2)]),
+            (vec![], vec![id(2)]),
+            (vec![("way", Value::s("two words"), false)], vec![id(1)]),
+            (vec![("way", Value::Bool(true), false)], vec![id(1)]),
+        ] {
+            assert!(of(args).sent(&named).is_none());
+        }
+    }
+
+    /// #9480: a need of a field kept from others, met or not, leaves the same answer: no step, so its absence says
+    /// nothing of the field. The same need of a field that is everyone's gives the step when it is met.
+    #[test]
+    fn i9480_a_step_says_nothing_of_a_field_kept_from_the_asker() {
+        let p = |t: &str| replica::rules::json::parse(t).unwrap();
+        let steps = |audience: &str, secret: bool| {
+            let entry = p(&format!(
+                r#"{{ "format": "souls-entry/1", "kind": "test:chest", "owner": "thing",
+                "state": {{ "shut": {{ "n": 28, "type": "bool", "default": true, "audience": {{ "rule": "everyone" }} }},
+                  "secret": {{ "n": 29, "type": "bool", "default": false, "audience": {{ "rule": "{audience}" }} }} }},
+                "forms": {{ "open": {{ "who": "anyone", "starts": "act",
+                  "needs": [{{ "need": "state", "field": "secret", "is": true }}], "steps": [], "effects": [] }} }} }}"#
+            ));
+            let kinds = Value::object([("test:chest", entry.clone())]);
+            let act = p(r#"{"this": "c1", "form": "look", "args": {}}"#);
+            let state = p(&format!(
+                r#"{{"actor": "b1", "now_us": 0, "moves": {{}}, "nodes": {{ "b1": {{"hands": {{"left": null, "right": null}}}},
+                  "c1": {{"kind": "test:chest", "fields": {{"secret": {secret}}}}} }} }}"#
+            ));
+            let asked = Asked {
+                entry: &entry,
+                act: &act,
+                state: &state,
+                kinds: [&kinds, &kinds, &Value::Null],
+                holder: None,
+                hidden: &Hidden::new(),
+            };
+            asked.act_now("open", &Value::s("c1"), Vec::new()).is_some()
+        };
+        assert_eq!([true, false].map(|s| steps("everyone", s)), [true, false]);
+        assert_eq!([true, false].map(|s| steps("owner", s)), [false, false]);
+    }
+
+    /// #9480: a step whose own need counts over the thing's siblings (`most_per`) is told only where the input states
+    /// them: unstated, the rules count this thing alone and find room the world does not.
+    #[test]
+    fn i9480_a_step_that_counts_siblings_is_told_only_where_they_are_stated() {
+        let p = |t: &str| replica::rules::json::parse(t).unwrap();
+        let entry = p(
+            r#"{ "format": "souls-entry/1", "kind": "test:note", "owner": "thing",
+            "links": { "author": { "n": 1, "from": "soul", "most": 1, "most_per": 1, "per": "parent",
+              "audience": { "rule": "everyone" } } },
+            "forms": { "pin": { "who": "anyone", "starts": "act",
+              "needs": [{ "need": "most_per", "link": "author" }], "steps": [], "effects": [] } } }"#,
+        );
+        let kinds = Value::object([("test:note", entry.clone())]);
+        let act = p(r#"{"this": "n1", "form": "look", "args": {}}"#);
+        let step = |board: &str, other: &str| {
+            let state = p(&format!(
+                r#"{{"actor": "b1", "now_us": 0, "moves": {{}}, "nodes": {{ "b1": {{"hands": {{"left": null}}}}{board},
+                  "n1": {{"kind": "test:note", "links": {{"author": []}}}},
+                  "n2": {{"kind": "test:note", "links": {{"author": [{other}]}}}} }} }}"#
+            ));
+            let asked = Asked {
+                entry: &entry,
+                act: &act,
+                state: &state,
+                kinds: [&kinds, &kinds, &Value::Null],
+                holder: None,
+                hidden: &Hidden::new(),
+            };
+            asked.act_now("pin", &Value::s("n1"), Vec::new()).is_some()
+        };
+        let board = r#", "parent of n1": {"children": ["n1", "n2"]}"#;
+        assert!(step(board, ""), "none has one yet");
+        assert!(!step(board, r#""b1""#), "the actor has its one");
+        assert!(!step("", r#""b1""#), "the siblings are not stated");
+        assert!(!step("", ""), "nor is it guessed when there is room");
+    }
+
+    /// #8935: a need of every hand empty refused while a hand is on a crew's load names the way out, leaving the
+    /// crew, as a need of a free hand does (#8867), never a put; a body on no load, or another refusal, keeps R2's.
+    #[test]
+    fn i8935_hands_on_a_load_are_freed_by_leaving_the_crew() {
+        let id = |n| Id::new(replica::ids::Scope([0x89; 16]), n).unwrap();
+        let on = sim::slots::hands::OnLoad {
+            activity: id(1),
+            load: id(2),
+            hands: 1,
+        };
+        for name in ["no_free_hand", "hand_not_empty"] {
+            let said = left_by_the_crew(name, id(3), Some(on)).map(|r| r.detail);
+            println!("#8935 {name}: {said:?}");
+            let said = said.unwrap_or_else(|| panic!("{name}: the crew's way out"));
+            assert!(
+                said.contains("activity:leave") && !said.contains("put"),
+                "{name}: {said}"
+            );
+            assert!(
+                left_by_the_crew(name, id(3), None).is_none(),
+                "{name}, no load"
+            );
+        }
+        assert!(left_by_the_crew("not_held", id(3), Some(on)).is_none());
+    }
 
     /// #7616: a state need read through a link names the link by the entry's kind, so a thing of another namespace
     /// that borrows the entry finds the links the entry's forms made.
@@ -1500,8 +2656,138 @@ mod tests {
             state: input.get("state").unwrap_or(&none),
             kinds: [&none, &none, &none],
             holder: None,
+            hidden: &Hidden::new(),
         };
         words(need, reason, verdict, &asked)
+    }
+
+    /// A refusal's words about a field kept from the asker say what is wanted of it and never a value: what it is, what
+    /// several come to, what it has or has room for, the amount as cut down to it, what the world will make of it,
+    /// and what it will be when a form of the world is refused. For an asker the field is told to, the verdict is the
+    /// one it was, so its words are the same bytes.
+    #[test]
+    fn a_refusal_says_no_value_of_a_field_kept_from_the_asker() {
+        let p = |s: &str| replica::rules::json::parse(s).unwrap();
+        let other = "0123456789abcdef0123456789abcdef:7";
+        let cases = [
+            (
+                r#"{"need": "state", "field": "count", "at_least": 3}"#,
+                r#"{"reason": "field_differs", "detail": {"field": "count", "found": 41, "wanted": {"at_least": 3}}}"#.to_owned(),
+                "its count must be at least 3",
+            ),
+            (
+                r#"{"need": "state", "field": "count", "is": 41}"#,
+                r#"{"reason": "field_differs", "detail": {"field": "count", "found": 41, "wanted": {"is": 41}, "already": true}}"#.to_owned(),
+                "its count must be 41",
+            ),
+            (
+                r#"{"need": "state", "field": "count", "at_most": 3, "link": "home"}"#,
+                r#"{"reason": "field_differs", "detail": {"field": "count", "found": 41, "wanted": {"at_most": 3}}}"#.to_owned(),
+                "its home's count must be at most 3",
+            ),
+            (
+                r#"{"need": "state", "field": "count", "at_most": 3}"#,
+                format!(r#"{{"reason": "field_differs", "detail": {{"node": "{other}", "field": "count", "found": 41, "wanted": {{"at_most": 3}}}}}}"#),
+                "01:7's count must be at most 3",
+            ),
+            (
+                r#"{"need": "sum", "fields": ["count", "spare"], "at_least": 50}"#,
+                r#"{"reason": "field_differs", "detail": {"fields": ["count", "spare"], "found": 41, "wanted": {"at_least": 50}, "after_moves": true}}"#.to_owned(),
+                "its count and spare together must be at least 50",
+            ),
+            (
+                r#"{"need": "any", "fields": ["count", "spare"], "not": 41}"#,
+                r#"{"reason": "field_differs", "detail": {"fields": ["count", "spare"], "found": [41, 41], "wanted": {"not": 41}}}"#.to_owned(),
+                "at least one of its count and spare must not be 41",
+            ),
+            (
+                r#"{"need": "enough", "field": "count"}"#,
+                format!(r#"{{"reason": "not_enough", "detail": {{"node": "{other}", "field": "count", "has": 41, "amount": 99}}}}"#),
+                "01:7's count is not enough for this act",
+            ),
+            (
+                r#"{"need": "room", "field": "count"}"#,
+                format!(r#"{{"reason": "no_room", "detail": {{"node": "{other}", "field": "count", "room": 41, "amount": 41}}}}"#),
+                "01:7's count has no room for what this act puts in",
+            ),
+        ];
+        let input = p(r#"{"act": {"this": "0123456789abcdef0123456789abcdef:1"}}"#);
+        for (need, verdict, kept_words) in &cases {
+            let (need, verdict) = (p(need), p(verdict));
+            let reason = verdict.get("reason").and_then(Value::str).unwrap();
+            let far = need.get("link").map(|_| Some(unkey(other).unwrap()));
+            // Told the field: the verdict it was.
+            let told = kept_out(&verdict, far, &|_, _| false);
+            assert_eq!(told.to_json(), verdict.to_json());
+            // Not told it: no value, in the detail or in the words.
+            let cut = kept_out(&verdict, far, &|_, field| field == "count");
+            assert!(
+                !cut.to_json().contains("41")
+                    || need.get("is").is_some()
+                    || need.get("not").is_some(),
+                "{}",
+                cut.to_json()
+            );
+            let left = cut.get("detail").and_then(Value::obj).unwrap();
+            for (k, _) in left {
+                assert!(k == "kept" || TOLD.contains(&k.as_str()), "{k}");
+            }
+            let w = say(Some(&need), reason, &cut, &p("{}"), &input);
+            assert!(w.starts_with(kept_words), "{w}");
+        }
+        // The node the detail names is asked, the far end of the need's link, else the thing itself; one that cannot
+        // be read is kept.
+        let at = std::cell::RefCell::new(Vec::new());
+        let note = |id: Option<Id>, _: &str| {
+            at.borrow_mut().push(id);
+            false
+        };
+        let far = unkey("fedcba9876543210fedcba9876543210:9").unwrap();
+        kept_out(&p(&cases[0].1), None, &note);
+        kept_out(&p(&cases[3].1), None, &note);
+        kept_out(&p(&cases[0].1), Some(Some(far)), &note);
+        assert_eq!(*at.borrow(), vec![None, unkey(other), Some(far)]);
+        let unread = p(
+            r#"{"reason": "field_differs", "detail": {"node": "nowhere", "field": "count", "found": 41, "wanted": {"is": 1}}}"#,
+        );
+        for cut in [
+            kept_out(&unread, None, &|_, _| false),
+            kept_out(&p(&cases[0].1), Some(None), &|_, _| false),
+        ] {
+            assert!(cut.get("detail").unwrap().get("found").is_none());
+        }
+        // Only what is listed is told: a key not known here is not.
+        let later = p(
+            r#"{"reason": "field_differs", "detail": {"field": "count", "wanted": {"at_least": 3}, "later": 41}}"#,
+        );
+        let cut = kept_out(&later, None, &|_, _| true);
+        assert!(!cut.to_json().contains("41"), "{}", cut.to_json());
+        // What the world will make of the field, and a form of the world that will be refused on the way.
+        let changes = r#""changes": {"in_s": 2, "to": 41, "form": "fill", "stops": {"form": "sprout", "in_s": 60, "field": "water", "found": 41, "wanted": {"at_least": 50}}}"#;
+        let verdict = p(&format!(
+            r#"{{"reason": "field_differs", "detail": {{"field": "count", "found": 41, "wanted": {{"at_least": 50}}, {changes}}}}}"#
+        ));
+        let cut = kept_out(&verdict, None, &|_, field| field == "count");
+        assert!(!cut.to_json().contains("41"), "{}", cut.to_json());
+        let cut = kept_out(&verdict, None, &|_, field| field == "water");
+        let c = cut.get("detail").unwrap().get("changes").unwrap();
+        assert!(c.get("stops").unwrap().get("found").is_none());
+        assert_eq!(
+            c.get("to"),
+            Some(&Value::Int(41)),
+            "the field told is as it was"
+        );
+        // The form's field is asked of the node the need reads: the far end of its link.
+        at.borrow_mut().clear();
+        kept_out(&verdict, Some(Some(far)), &note);
+        assert_eq!(*at.borrow(), vec![Some(far), Some(far)]);
+        let cut = kept_out(&verdict, Some(None), &|_, _| false);
+        assert!(!cut.to_json().contains("41"), "no far end: kept");
+        assert_eq!(
+            changes_said("count", c).unwrap().0,
+            "; its count becomes 41 in 2 s, by the world's fill, which is not as needed; the world's sprout in 60 s \
+             will be refused: its water must be at least 50 then"
+        );
     }
 
     /// #8188: the refusals of the every-act sweep (#8123) that reached the agent as `need n (what) {json}`, each read
@@ -1553,6 +2839,36 @@ mod tests {
               "fix": {"form": "stop"}}"#);
         let w = say(Some(&need), "field_differs", &verdict, &p("{}"), &p("{}"));
         assert_eq!(w, "its music is happy; it must be silent; next: stop");
+        // #9085: the kind author's own words come first and may be long; cut to an answer's 240 bytes, the step stays.
+        let guitar = p(&format!(
+            r#"{{"text": {{"loud": "{}"}}}}"#,
+            "The guitar is still ringing from the last song, and a sad one cannot start over it. "
+                .repeat(4)
+        ));
+        let verdict = p(r#"{"verdict": "no", "reason": "field_differs", "need": 2,
+              "detail": {"field": "music", "found": "happy", "wanted": {"is": "silent"}},
+              "fix": {"form": "stop"}, "says": "loud"}"#);
+        let w = say(Some(&need), "field_differs", &verdict, &guitar, &p("{}"));
+        assert!(
+            w.len() > replica::intents::DETAIL_MOST && w.ends_with("; next: stop"),
+            "{w}"
+        );
+        let said = replica::intents::answer_detail(&w).unwrap();
+        assert!(said.len() <= replica::intents::DETAIL_MOST, "{said}");
+        assert!(
+            said.starts_with("its music is happy; it must be silent: The guitar"),
+            "{said}"
+        );
+        assert!(said.ends_with("…; next: stop"), "{said}");
+        // An author's own words that hold "; next: " leave the step, the last, as the step (as `answer_detail` reads it).
+        assert_eq!(
+            with_wait(
+                "it is wet: Wait; next: dry it; next: stop",
+                "; its rain becomes 0 in 2 s, when its trip ends; next: wait 2 s, then ask again"
+            ),
+            "it is wet: Wait; next: dry it; its rain becomes 0 in 2 s, when its trip ends; next: stop, or wait 2 s, \
+             then ask again"
+        );
         // A bass guitar not in hand (`held_by_actor`, an empty detail), and a yes-or-no field.
         let verdict = p(
             r#"{"verdict": "no", "reason": "not_held", "need": 0, "detail": {},
@@ -1626,6 +2942,7 @@ mod tests {
                     if kinds.obj().is_some() { &empty } else { &none },
                 ],
                 holder: None,
+                hidden: &Hidden::new(),
             };
             let reason = verdict
                 .get("reason")
@@ -1705,6 +3022,7 @@ mod tests {
             state: input.get("state").unwrap(),
             kinds: [&kinds, &kinds, &own],
             holder: None,
+            hidden: &Hidden::new(),
         };
         assert_eq!(
             words(None, "not_enough", &short, &asked),
@@ -1725,6 +3043,7 @@ mod tests {
                 state: input.get("state").unwrap(),
                 kinds: [&kinds, &kinds, &own],
                 holder: None,
+                hidden: &Hidden::new(),
             };
             assert_eq!(
                 words(None, "not_enough", &short, &asked),
@@ -1760,6 +3079,8 @@ mod tests {
     }
 
     /// #8188: R2's own verdict on real kinds, said as the agent reads it (`says` of each case, its `about` the rule).
+    /// #9480: and each case whose words name a next step has it as a fact too (`step`), the same act the words name, or
+    /// says why there is none (`no_step`).
     #[test]
     fn i8188_real_verdicts_in_words() {
         let p = |s: &str| replica::rules::json::parse(s).unwrap();
@@ -1773,11 +3094,15 @@ mod tests {
                 include_str!("../../../../content/kinds/panel_drilling/drilling_panel.json"),
                 include_str!("../../../../content/kinds/food/tea_caddy.json"),
                 include_str!("../../../../content/kinds/games/chess_table.json"),
+                include_str!("../../../../content/kinds/games/card_table.json"),
+                include_str!("../../../../content/kinds/play/petanque_piste.json"),
                 include_str!("../../../../content/kinds/gathering/lecture.json"),
                 include_str!("../../../../content/kinds/kitchen/pot.json"),
                 include_str!("../../../../content/kinds/land/sand_garden.json"),
                 include_str!("../../../../content/kinds/music/guitar.json"),
                 include_str!("../../../../content/kinds/puzzles/abacus.json"),
+                include_str!("../../../../content/kinds/rest/piano.json"),
+                include_str!("../../../../content/kinds/containers/field_gate.json"),
                 include_str!("../../../../content/kinds/seating/bench.json"),
                 include_str!("../../../../content/kinds/seating/sofa.json"),
                 include_str!("../../../../content/kinds/storage/provision_rack.json"),
@@ -1808,16 +3133,38 @@ mod tests {
                     .and_then(|n| n.get(usize::try_from(*i).ok()?)),
                 _ => None,
             };
-            let w = words(
+            // #8761: a case's `hidden` lists the links the asker could not read by looking, as `[node, link]`.
+            let hidden: Hidden = case
+                .get("hidden")
+                .and_then(Value::arr)
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(|l| {
+                    let l = l.arr()?;
+                    Some((l.first()?.str()?.to_owned(), l.get(1)?.str()?.to_owned()))
+                })
+                .collect();
+            // The world always states the kind of the actor's body.
+            let mut state = state.clone();
+            let actor = state.get("actor").and_then(Value::str).unwrap().to_owned();
+            if let Value::Obj(s) = &mut state
+                && let Some((_, Value::Obj(nodes))) = s.iter_mut().find(|(k, _)| k == "nodes")
+                && let Some((_, Value::Obj(me))) = nodes.iter_mut().find(|(k, _)| *k == actor)
+                && !me.iter().any(|(k, _)| k == "kind")
+            {
+                me.push(("kind".into(), Value::s("eden:humanoid")));
+            }
+            let (w, step) = super::words(
                 need,
                 verdict.get("reason").and_then(Value::str).unwrap_or(""),
                 &verdict,
                 &Asked {
                     entry,
                     act,
-                    state,
+                    state: &state,
                     kinds: [&kinds, &kinds, &Value::Obj(Vec::new())],
                     holder: case.get("holder").map(said),
+                    hidden: &hidden,
                 },
             );
             let says = case.get("says").and_then(Value::str).unwrap();
@@ -1828,15 +3175,204 @@ mod tests {
                     verdict.to_json()
                 ));
             }
+            let step = step.map(|s| {
+                let mut args: Vec<_> = s.args.into_iter().map(|(k, v, _)| (k, v)).collect();
+                args.sort_by(|a, b| a.0.cmp(&b.0));
+                // What the words name last begins with the act the fact names.
+                let named = w
+                    .rsplit_once("; next: ")
+                    .map(|(_, n)| n)
+                    .unwrap_or_default();
+                assert_eq!(named.split([' ', ',']).next(), Some(s.form.as_str()), "{w}");
+                let step = Value::object([
+                    ("act", Value::Str(s.form)),
+                    ("this", s.this),
+                    ("args", Value::Obj(args)),
+                ]);
+                step.to_json()
+            });
+            let want = case.get("step").map(Value::to_json);
+            let listed = want.is_some() || case.get("no_step").is_some();
+            if step != want || listed != w.contains("; next: ") {
+                wrong.push(format!(
+                    "{w}\n  step {step:?}, want {want:?} (or a `no_step` that says why, where the words name one)"
+                ));
+            }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// #9454: a listed place, of a `part` or a `slot`, is asked about in a form that needs nothing; and where the entry
+    /// has no list to say, none is said.
+    #[test]
+    fn i9454_a_listed_place_is_asked_about_without_needs_and_an_empty_list_is_not_said() {
+        let p = |s: &str| replica::rules::json::parse(s).unwrap();
+        for (take, asks) in [
+            (r#"{"type": "part", "of": ["latch"]}"#, true),
+            (r#"{"type": "slot", "of": ["left"]}"#, true),
+            (r#"{"type": "part"}"#, false),
+            (r#"{"type": "slot"}"#, false),
+            (r#"{"type": "value", "of": ["a"]}"#, false),
+        ] {
+            let form = p(&format!(r#"{{"takes": {{"side": {take}}}}}"#));
+            assert_eq!(lists_places(&form), asks, "{take}");
+        }
+        let verdict = p(
+            r#"{"reason": "bad_input", "detail": {"what": "not_a_choice", "arg": "side"}, "fix": null}"#,
+        );
+        let none = p("{}");
+        let (act, state) = (p(r#"{"this": "g1", "form": "open"}"#), p("{}"));
+        let said = |of: &str| {
+            let entry = p(&format!(
+                r#"{{"forms": {{"open": {{"takes": {{"side": {{"type": "part"{of}}}}}}}}}}}"#
+            ));
+            let asked = Asked {
+                entry: &entry,
+                act: &act,
+                state: &state,
+                kinds: [&none, &none, &none],
+                holder: None,
+                hidden: &Hidden::new(),
+            };
+            words(None, "bad_input", &verdict, &asked)
+        };
+        assert_eq!(
+            said(r#", "of": ["latch", "hinge"]"#),
+            "its side is one of latch, hinge; next: ask again with one of these"
+        );
+        for of in ["", r#", "of": []"#] {
+            assert_eq!(
+                said(of),
+                "the form's need cannot be decided here: not a choice"
+            );
+        }
+    }
+
+    /// #8122: the times a fix's act takes are said where the entry's step and the count as it stands give them, and
+    /// nowhere else. A made-up thing that is no pack of food: a wall of 6 courses, laid one at a time.
+    #[test]
+    fn i8122_the_times_a_step_takes_are_read_from_the_entry() {
+        let p = |s: &str| replica::rules::json::parse(s).unwrap();
+        let entry = |effect: &str, ty: &str| {
+            p(&format!(
+                r#"{{"state": {{"courses": {{"type": "{ty}"}}}}, "forms": {{"lay": {{"who": "anyone",
+                "starts": "act", "effects": [{effect}]}}}}}}"#
+            ))
+        };
+        let verdict = |found: i32, wanted: &str, fix: &str| {
+            p(&format!(
+                r#"{{"reason": "field_differs", "detail": {{"field": "courses", "found": {found}, "wanted": {wanted}}}, "fix": {fix}}}"#
+            ))
+        };
+        let step = |by: i32| format!(r#"{{"change": "set", "field": "courses", "by": {by}}}"#);
+        let lay = r#"{"form": "lay"}"#;
+        let of = |e: &Value, v: &Value| times(e, None, "field_differs", v);
+        let up = verdict(2, r#"{"at_least": 6}"#, lay);
+        assert_eq!(of(&entry(&step(1), "int"), &up), Some(4));
+        assert_eq!(of(&entry(&step(3), "int"), &up), Some(2), "rounded up");
+        assert_eq!(of(&entry(&step(4), "int"), &up), None, "once is not said");
+        assert_eq!(of(&entry(&step(-1), "int"), &up), None, "the other way");
+        let down = verdict(5, r#"{"at_most": 1}"#, lay);
+        assert_eq!(of(&entry(&step(-1), "int"), &down), Some(4));
+        // Not a fact of the entry: a value set outright, a field an argument names, a second effect on it, a rate, a
+        // fix that needs more than the act (an argument, another thing, another's act), a field that is no count.
+        let outright = r#"{"change": "set", "field": "courses", "to": 6}"#;
+        assert_eq!(of(&entry(outright, "int"), &up), None);
+        let named = r#"{"change": "set", "field": {"arg": "which"}, "by": 1}"#;
+        assert_eq!(of(&entry(named, "int"), &up), None);
+        let twice = format!("{}, {}", step(1), step(1));
+        assert_eq!(of(&entry(&twice, "int"), &up), None);
+        let rate = r#"{"change": "set", "field": "courses", "by": 1, "rate": 2}"#;
+        assert_eq!(of(&entry(rate, "int"), &up), None);
+        for fix in [
+            r#"{"form": "lay", "args": {"n": 1}}"#,
+            r#"{"form": "lay", "this": "v2"}"#,
+            r#"{"form": "lay", "by": "mason"}"#,
+            r#"{"step": "put"}"#,
+            "null",
+        ] {
+            let v = verdict(2, r#"{"at_least": 6}"#, fix);
+            assert_eq!(of(&entry(&step(1), "int"), &v), None, "{fix}");
+        }
+        assert_eq!(of(&entry(&step(1), "timed"), &up), None);
+        let hatched = p(
+            r#"{"state": {"courses": {"type": "int"}}, "forms": {"lay": {"who": "anyone", "starts": "act",
+            "hatch": "mason", "effects": [{"change": "set", "field": "courses", "by": 1}]}}}"#,
+        );
+        assert_eq!(of(&hatched, &up), None, "code answers it");
+        // On a need read through a link the count is another thing's: not said.
+        let through = p(r#"{"need": "state", "link": "site", "field": "courses"}"#);
+        let e = entry(&step(1), "int");
+        assert_eq!(times(&e, Some(&through), "field_differs", &up), None);
+    }
+
+    /// #8721: the acts that alone move a count are named when the entry says so and all are for one link, never on less.
+    #[test]
+    fn i8721_the_sole_mover_is_read_from_the_entry() {
+        let p = |s: &str| replica::rules::json::parse(s).unwrap();
+        let verdict = p(
+            r#"{"reason": "field_differs", "detail": {"field": "n", "found": 1, "wanted": {"at_least": 3}}, "fix": null}"#,
+        );
+        let of = |ty: &str, effect: &str, more: &str| {
+            let entry = p(&format!(
+                r#"{{"state": {{"n": {{"type": "{ty}"}}}}, "forms": {{"add": {{"who": {{"link": "turn"}},
+                "starts": "act", "effects": [{effect}]}}{more}}}}}"#
+            ));
+            sole_movers(&entry, None, "field_differs", &verdict)
+                .map(|m| format!("{} {} {} {}", m.forms.join("+"), m.link, m.field, m.up))
+        };
+        let step = r#"{"change": "set", "field": "n", "by": 1}"#;
+        let one = Some("add turn n true".to_owned());
+        assert_eq!(of("int", step, ""), one);
+        let other = |e: &str| format!(r#", "other": {{"starts": "act", "effects": [{e}]}}"#);
+        let falls = other(r#"{"change": "set", "field": "n", "to": 0}"#);
+        assert_eq!(of("int", step, &falls), one, "a reset to 0 raises nothing");
+        let named = other(r#"{"change": "set", "field": {"arg": "cell"}, "to": {"arg": "v"}}"#);
+        assert_eq!(of("int", step, &named), None, "a field an argument names");
+        assert_eq!(of("int", step, &other(step)), None, "a second mover");
+        // #9298: a second for the same link's holders is named beside the first; for another link's it is not the only one.
+        let of_link = |link: &str| {
+            format!(
+                r#", "other": {{"who": {{"link": "{link}"}}, "starts": "act", "effects": [{step}]}}"#
+            )
+        };
+        let two = Some("add+other turn n true".to_owned());
+        assert_eq!(of("int", step, &of_link("turn")), two);
+        assert_eq!(of("int", step, &of_link("top")), None, "another's act");
+        assert_eq!(
+            of("timed", step, ""),
+            None,
+            "a field that changes by itself"
+        );
+        let out = r#"{"change": "transfer", "field": "n", "from": "this", "into": {"arg": "to"}}"#;
+        assert_eq!(of("int", out, ""), None, "an amount that leaves it");
+        // #8854: between two fields of this thing, the one it lands in rises and the one it comes out of does not.
+        let lands = r#"{"change": "transfer", "field": "m", "from": "this", "into": "this", "into_field": "n"}"#;
+        assert_eq!(of("int", lands, ""), one, "an amount that lands in it");
+        let leaves = r#"{"change": "transfer", "field": "n", "from": "this", "into": "this", "into_field": "m"}"#;
+        assert_eq!(
+            of("int", lands, &other(leaves)),
+            one,
+            "one that comes out of it raises nothing"
+        );
+        assert_eq!(of("int", step, &other(lands)), None, "a second mover");
+        let theirs = r#"{"change": "set", "of": {"arg": "to"}, "field": "n", "by": 1}"#;
+        assert_eq!(of("int", theirs, ""), None, "another thing's");
     }
 
     /// #8184: a change the world makes in time reads as what the field becomes, when and by what, and the wait as the
     /// next step only when waiting brings what the need asks.
     #[test]
     fn a_change_in_time_is_said_with_the_wait_when_it_meets_the_need() {
-        let said = |c: &str| changes_said("under_way", &replica::rules::json::parse(c).unwrap());
+        let both = |c: &str| changes_said("under_way", &replica::rules::json::parse(c).unwrap());
+        // #9480: the seconds as a number are the words' own, and none where they name no wait.
+        let said = |c: &str| {
+            let (words, wait) = both(c)?;
+            let named = words.split_once("; next: wait ").map(|(_, w)| w);
+            let named = named.and_then(|w| w.split(' ').next()?.parse().ok());
+            assert_eq!(wait, named, "{words}");
+            Some(words)
+        };
         assert_eq!(
             said(r#"{"trip_end":true,"to":false,"in_s":5,"met_in_s":5}"#).unwrap(),
             "; its under way becomes false in 5 s, when its trip ends; next: wait 5 s, then ask again"
@@ -1881,6 +3417,161 @@ mod tests {
         assert_eq!(
             with_wait("it is ringing; it must not be; next: hush", stops),
             format!("it is ringing; it must not be{stops}; next: hush")
+        );
+    }
+
+    /// #8761: a refusal names who is at a link only where the asker could read that link by looking. A made-up kind
+    /// whose `player` is held by another Soul: through a link everyone sees, the outsider is told who holds it;
+    /// through one shown to an audience the outsider is not in, only that the place is taken. The verdict is the same.
+    #[test]
+    fn i8761_a_private_links_holder_is_not_named() {
+        let kinds = replica::world_model::parse_kinds(&format!(
+            "{}\n{{1: \"test:stand\", 2: \"thing\"}}",
+            replica::world_model::FIXTURE_KINDS
+        ))
+        .expect("the kinds");
+        let entry = replica::rules::json::parse(
+            r#"{"kind": "test:stand",
+                "links": {"player": {"n": 1, "from": "soul", "most": 1, "audience": {"rule": "everyone"}}},
+                "forms": {"join": {"who": "anyone", "starts": "act",
+                    "needs": [{"need": "unlinked", "link": "player"}], "steps": []}}}"#,
+        )
+        .expect("the entry");
+        let entries = Value::object([("test:stand", entry.clone())]);
+        let said = |audience: &str| {
+            let world = format!(
+                r#"{{1: [100, 101], 2: {{9: [100]}}, 3: [
+                    {{1: 1, 2: "souls:place"}},
+                    {{1: 2, 2: "test:stand", 3: 1}},
+                    {{1: 3, 2: "souls:body", 3: 1}},
+                    {{1: 4, 2: "souls:body", 3: 1}}
+                ], 4: [
+                    {{1: 5, 2: "souls:body-of", 3: [3, 100], 4: 0, 5: "everyone"}},
+                    {{1: 6, 2: "souls:body-of", 3: [4, 101], 4: 0, 5: "everyone"}},
+                    {{1: 7, 2: "test:player", 3: [100, 2], 4: 1, 5: {audience}}}
+                ]}}"#
+            );
+            let draft = replica::world_model::parse_world(&kinds, &world).expect("the world");
+            let (tree, _) = Tree::load(&draft).expect("loads");
+            let id = |n| Id::new(replica::ids::FIXTURE_SCOPE_A, n).unwrap();
+            let r = check(
+                &tree,
+                None,
+                &entries,
+                &[],
+                id(4),
+                id(2),
+                &entry,
+                "join",
+                &Args::new(),
+                0,
+            )
+            .expect_err("the place is taken");
+            let r = r.refusal;
+            println!("#8761 link shown to {audience}: {}: {}", r.name, r.detail);
+            assert_eq!(r.name, "already_linked");
+            r.detail
+        };
+        let holder = replica::world_model::show(
+            Id::new(replica::world_model::FIXTURE_SCOPE_SOULS, 100).unwrap(),
+        );
+        let open = said("\"everyone\"");
+        assert!(
+            open.contains("its player place is taken by") && open.contains(&holder),
+            "a link everyone sees names its holder: {open}"
+        );
+        let private = said("9");
+        assert!(
+            private.contains("its player place is taken") && !private.contains(&holder),
+            "a link the asker cannot read names the role alone: {private}"
+        );
+    }
+
+    /// #8761, the same tick: one act's entry links a Soul as `player` and is not in the tree yet; another act, landing
+    /// in that tick, is refused by it. The link keeps the audience its entry gives it: one the asker is not in names
+    /// the role alone, one everyone sees names the holder.
+    #[test]
+    fn i8761_a_private_link_written_this_tick_is_not_named() {
+        use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Envelope, Rest};
+        let kinds = replica::world_model::parse_kinds(&format!(
+            "{}\n{{1: \"test:stand\", 2: \"thing\"}}",
+            replica::world_model::FIXTURE_KINDS
+        ))
+        .expect("the kinds");
+        let entry = replica::rules::json::parse(
+            r#"{"kind": "test:stand",
+                "links": {"player": {"n": 1, "from": "soul", "most": 1, "audience": {"rule": "everyone"}}},
+                "forms": {"join": {"who": "anyone", "starts": "act",
+                    "needs": [{"need": "unlinked", "link": "player"}], "steps": []}}}"#,
+        )
+        .expect("the entry");
+        let entries = Value::object([("test:stand", entry.clone())]);
+        let world = r#"{1: [100, 101], 2: {9: [100]}, 3: [
+                {1: 1, 2: "souls:place"},
+                {1: 2, 2: "test:stand", 3: 1},
+                {1: 3, 2: "souls:body", 3: 1},
+                {1: 4, 2: "souls:body", 3: 1}
+            ], 4: [
+                {1: 5, 2: "souls:body-of", 3: [3, 100], 4: 0, 5: "everyone"},
+                {1: 6, 2: "souls:body-of", 3: [4, 101], 4: 0, 5: "everyone"}
+            ]}"#;
+        let draft = replica::world_model::parse_world(&kinds, world).expect("the world");
+        let (tree, _) = Tree::load(&draft).expect("loads");
+        let id = |n| Id::new(replica::ids::FIXTURE_SCOPE_A, n).unwrap();
+        let soul = Id::new(replica::world_model::FIXTURE_SCOPE_SOULS, 100).unwrap();
+        let ty = replica::audience::link_type("test:stand", "player");
+        let said = |audience: Audience| {
+            let written = Effect {
+                envelope: Envelope {
+                    sequence: tree.next(),
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience,
+                    node: id(2),
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change: Change::Link {
+                        link: id(7),
+                        ty: replica::encode::Name::new(&ty).expect("a name"),
+                        ends: [soul, id(2)],
+                        owner: replica::world_model::End::Second,
+                        audience,
+                    },
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            };
+            let args = Args::new();
+            let r = landing(
+                &tree,
+                &entries,
+                &[written],
+                id(4),
+                id(2),
+                (&entry, "join", &args),
+                0,
+            )
+            .expect_err("the place was taken in this tick")
+            .refusal;
+            println!(
+                "#8761 link written this tick for {audience:?}: {}: {}",
+                r.name, r.detail
+            );
+            assert_eq!(r.name, "already_linked");
+            r.detail
+        };
+        let holder = replica::world_model::show(soul);
+        let open = said(Audience::Everyone);
+        assert!(
+            open.contains("its player place is taken by") && open.contains(&holder),
+            "a link everyone sees, written this tick, names its holder: {open}"
+        );
+        let private = said(Audience::Of(id(9)));
+        assert!(
+            private.contains("its player place is taken") && !private.contains(&holder),
+            "a link the asker cannot read, written this tick, names the role alone: {private}"
         );
     }
 }

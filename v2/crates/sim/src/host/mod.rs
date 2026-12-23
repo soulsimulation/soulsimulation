@@ -123,13 +123,43 @@ pub trait Geometry {
     fn reach_more(&self, _body: Id) -> i64 {
         0
     }
-    /// Whether `body` is within a hand's reach of `node` ([`Host::within_reach`], #4086); `None` by default.
-    fn within_reach(&self, _body: Id, _node: Id) -> Option<bool> {
+    /// Whether `body` is within a hand's reach of `node` ([`Host::within_reach`], #4086), by [`Geometry::reach_gap`].
+    fn within_reach(&self, body: Id, node: Id) -> Option<bool> {
+        self.reach_gap(body, node).map(|(gap, reach)| gap <= reach)
+    }
+    /// How far `node` is from `body` and how far its hand reaches to it, µm: what a hand's reach is judged by, never told
+    /// as it is ([`Geometry::reach_told`]); `None` by default.
+    fn reach_gap(&self, _body: Id, _node: Id) -> Option<(i64, i64)> {
         None
     }
+    /// [`Geometry::reach_gap`] as far as `body`'s Soul may be told it ([`Host::reach_told`]): all of it by default.
+    fn reach_told(&self, body: Id, node: Id) -> Option<(i64, i64)> {
+        self.reach_gap(body, node)
+    }
+    /// How a hand of `body` gets to `node` to take it ([`Host::hand_reach`], #8860); `None` by default.
+    fn hand_reach(
+        &self,
+        _body: Id,
+        _node: Id,
+        _from: Option<Vec3>,
+        _held: replica::host::Held,
+    ) -> Option<replica::host::HandReach> {
+        None
+    }
+    /// A place `body` may be told to stand at ([`Host::stand_told`], #8860); `None` by default.
+    fn stand_told(&self, _body: Id, _at: Vec3) -> Option<replica::host::Stand> {
+        None
+    }
+    /// One take from where no arm reaches ([`Host::took_beyond_arm`], #8860); not counted by default.
+    fn took_beyond_arm(&self) {}
     /// Where one surface step would put `body` ([`Host::step_position`]).
     fn step_position(&self, _body: Id, _input: ControllerInput, _dt: Micros) -> Option<Vec3> {
         None
+    }
+    /// Whether a body at `at` of the floor `body` stands on is in the way of a link ([`Host::in_passage`], #9251);
+    /// `false` by default.
+    fn in_passage(&self, _body: Id, _at: Vec3, _more: i64) -> bool {
+        false
     }
     /// How far apart `body` and `other` keep at rest, µm ([`Host::apart`], #7359); `None` by default.
     fn apart(&self, _body: Id, _other: Id) -> Option<i64> {
@@ -396,14 +426,43 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
         self.geometry.within_reach(self.body, node)
     }
 
+    fn reach_told(&self, node: Id) -> Option<(i64, i64)> {
+        self.count();
+        self.geometry.reach_told(self.body, node)
+    }
+
     fn reach_more(&self) -> i64 {
         self.count();
         self.geometry.reach_more(self.body)
     }
 
+    fn hand_reach(
+        &self,
+        node: Id,
+        from: Option<Vec3>,
+        held: replica::host::Held,
+    ) -> Option<replica::host::HandReach> {
+        self.count();
+        self.geometry.hand_reach(self.body, node, from, held)
+    }
+
+    fn stand_told(&self, at: Vec3) -> Option<replica::host::Stand> {
+        self.count();
+        self.geometry.stand_told(self.body, at)
+    }
+
+    fn took_beyond_arm(&self) {
+        self.geometry.took_beyond_arm();
+    }
+
     fn step_position(&self, input: ControllerInput, dt: Micros) -> Option<Vec3> {
         self.count();
         self.geometry.step_position(self.body, input, dt)
+    }
+
+    fn in_passage(&self, at: Vec3, more: i64) -> bool {
+        self.count();
+        self.geometry.in_passage(self.body, at, more)
     }
 
     fn apart(&self, other: Id) -> Option<i64> {
@@ -792,6 +851,9 @@ fn along_end(links: &impl Links, body: &Moved, link: Id, track: &Track) -> Vec<E
 /// Skills on bodies in the controller over a town, a tick at a time (T9c #3127).
 pub struct Runner {
     pub controller: Controller,
+    /// #8844: a slot's point as the world's entries give it, for a body seated in a place its thing lists no point
+    /// for: a follower is kept clear of it there ([`Town::guard_followers`]). Set by the world from its entries.
+    pub slot_points: Option<std::sync::Arc<crate::setdown::SlotPoints>>,
     /// Each body's own fields: set by its skill's entries and by the world's rules (N10's ladder). The tree does not
     /// hold bodies yet.
     pub fields: BTreeMap<Id, BTreeMap<u64, Value>>,
@@ -1014,6 +1076,8 @@ pub struct Wants {
     pub marks: Option<Vec<Mark>>,
     /// The walks waiting for their place: the body as it stood, its target and its order.
     pub places: Vec<(Moved, Target, Id)>,
+    /// Only larger walks whose refusal may name a smaller preset. Keyed by order.
+    pub narrow: BTreeMap<Id, crate::planner::NarrowAsk>,
     /// The walkers that need a new line and whose straight way to the leg's end was not clear: the body as it stood
     /// and the leg's end.
     pub lines: Vec<(Moved, Vec3)>,
@@ -1044,6 +1108,8 @@ pub struct Planned {
     pub map: Option<std::sync::Arc<crate::ground::Versions>>,
     /// Each walk given an answer: its order, then its place and legs, or a refusal's name.
     pub places: BTreeMap<Id, (Id, Placed)>,
+    /// Optional width evidence belonging to the same walk refusal, keyed by body.
+    pub narrow: BTreeMap<Id, crate::planner::Narrow>,
     /// The walks whose granted place a change of the ground took away in the planner's spot tables (A2-5): planned
     /// again.
     pub revoked: Vec<Id>,
@@ -1086,6 +1152,7 @@ impl Planned {
             .is_none_or(|map| !std::sync::Arc::ptr_eq(map, current))
         {
             self.places.clear();
+            self.narrow.clear();
             self.lines.clear();
             self.reach.clear();
             self.forms.clear();
@@ -1106,7 +1173,14 @@ impl Planned {
             self.keep_map(map);
             self.map = Some(std::sync::Arc::clone(map));
         }
+        // Even a later answer without advice supersedes the earlier refusal's advice.
+        if !self.narrow.is_empty() {
+            for body in later.places.keys() {
+                self.narrow.remove(body);
+            }
+        }
         self.places.extend(later.places);
+        self.narrow.extend(later.narrow);
         self.lines.extend(later.lines);
         self.reach.extend(later.reach);
         for (key, answer) in later.forms {
@@ -1203,6 +1277,12 @@ impl Geometry for Here<'_> {
         )
     }
 
+    fn in_passage(&self, body: Id, at: Vec3, more: i64) -> bool {
+        self.controller
+            .body(body)
+            .is_some_and(|b| self.town.in_passage_by(crate::walk::node_of(b), at, more))
+    }
+
     fn apart(&self, body: Id, other: Id) -> Option<i64> {
         // A pair taking its places for a touch keeps the ordinary passing guard;
         // its roles set the distance between them, as in the spot tables (#5605).
@@ -1268,7 +1348,8 @@ impl Geometry for Here<'_> {
 
 /// The other bodies not carried across a link, on `body`'s node within `radius` of it (x and z), in id order, as
 /// the controller's index holds them: where the mover left them at the end of the last tick (N16). Then the points of
-/// each load being carried over that node within `radius` ([`Carried`]), unless `body` carries it, in load order.
+/// each load being carried over that node within `radius` ([`Carried`]), unless `body` carries it or stands under it, in
+/// load order.
 fn near(
     controller: &Controller,
     carried: &[Carried],
@@ -1301,6 +1382,13 @@ fn near(
             if high <= feet || low >= feet + me.height_mm * 1000 {
                 continue;
             }
+        }
+        // #8774: one already under the load has its points on every side and could take no step at all. Where it may
+        // step is then the load's own check, tick by tick.
+        if c.outline
+            .is_some_and(|(ring, _)| crate::ground::scene::within(&ring, p, 0))
+        {
+            continue;
         }
         for q in &c.points {
             if i128::from(q.x - p[0]).pow(2) + i128::from(q.z - p[1]).pow(2) <= r {
@@ -1497,6 +1585,7 @@ impl Runner {
     pub fn new(tick: Micros) -> Runner {
         Runner {
             controller: Controller::new(),
+            slot_points: None,
             fields: BTreeMap::new(),
             runs: Vec::new(),
             staying: BTreeSet::new(),
@@ -1666,13 +1755,14 @@ impl Runner {
     /// Every body's mark as it stands now, for the turns and the spot tables. Read on the runner's threads (N17b):
     /// each mark reads one body alone.
     fn marks(&self) -> Vec<Mark> {
-        let (controller, fields, staying, asks, granted, crews, places_of, memberships) = (
+        let (controller, fields, staying, asks, granted, crews, holders, places_of, memberships) = (
             &self.controller,
             &self.fields,
             &self.staying,
             &self.asks,
             &self.granted,
             &self.crews,
+            &self.holders,
             &self.places_of,
             &self.activity_memberships,
         );
@@ -1721,11 +1811,13 @@ impl Runner {
                 rests: !running.contains(&b.id)
                     && !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)),
                 crew: crews.contains(&b.id),
+                // #7773: a restored holder may have no claim; the world's contacts say it holds.
                 holds: crews.contains(&b.id)
                     && !running.contains(&b.id)
-                    && controller
-                        .claims(b.id)
-                        .is_some_and(|k| !k.running().is_empty()),
+                    && (holders.contains(&b.id)
+                        || controller
+                            .claims(b.id)
+                            .is_some_and(|k| !k.running().is_empty())),
                 place_of,
                 place_partner: partners.get(&b.id).copied(),
             }
@@ -1995,18 +2087,34 @@ impl Runner {
             followers,
             &mut staged.controls,
             self.tick,
-            &|id, other| {
-                if !self.carried.iter().any(|load| load.carriers.contains(&id)) {
-                    return Town::follow_room(&self.activity_memberships, id, other);
-                }
-                // A common build or activity gives no permission to touch another worker.
-                if self.shares_claim(id, other) {
-                    return None;
-                }
-                let a = self.controller.build(id)?.size;
-                let b = self.controller.build(other)?.size;
-                Some(a.apart_mm(b) * 1000 + skills::route::SLACK)
-            },
+            (self.slot_points.as_deref(), self.now),
+            &|id, other| self.order_room(id, other),
+        )
+    }
+
+    /// How far apart a standing follow keeps `id` from `other`; none for a body it shares its load or activity with.
+    fn order_room(&self, id: Id, other: Id) -> Option<i64> {
+        if !self.carried.iter().any(|load| load.carriers.contains(&id)) {
+            return Town::follow_room(&self.activity_memberships, id, other);
+        }
+        // A common build or activity gives no permission to touch another worker.
+        if self.shares_claim(id, other) {
+            return None;
+        }
+        let a = self.controller.build(id)?.size;
+        let b = self.controller.build(other)?.size;
+        Some(a.apart_mm(b) * 1000 + skills::route::SLACK)
+    }
+
+    /// #8776: whether a body stands where [`Runner::guard_order_inputs`] would stop `id`'s follow on its straight way
+    /// to `to`, by the same room and the same reading of where each body is.
+    pub fn follow_way_held(&self, town: &Town, id: Id, to: Vec3) -> Result<bool, Refusal> {
+        town.follower_way_held(
+            &self.controller,
+            id,
+            to,
+            (self.slot_points.as_deref(), self.now),
+            &|id, other| self.order_room(id, other),
         )
     }
 
@@ -2015,15 +2123,11 @@ impl Runner {
         self.crews.contains(&body)
     }
 
-    /// Whether `body` takes part in anything with other bodies now, as the world last said: a member of a live
-    /// activity ([`Runner::activity_memberships`]), in a crew ([`Runner::crews`]), holding another body
-    /// ([`Runner::holding_each_other`]) or carrying a load ([`Runner::carrying`]).
-    pub fn takes_part(&self, body: Id) -> bool {
+    /// Whether other bodies hold `body` where it is now, as the world last said: in a crew ([`Runner::crews`]), holding
+    /// another body ([`Runner::holding_each_other`]) or carrying a load ([`Runner::carrying`]). Being a member of an
+    /// activity is not enough (#9248): a listener or a player whose own walk ends inside another's room steps out of it.
+    pub fn held_to_others(&self, body: Id) -> bool {
         self.in_crew(body)
-            || self
-                .activity_memberships
-                .get(&body)
-                .is_some_and(|a| !a.is_empty())
             || self.held_pairs.iter().any(|&(a, b)| a == body || b == body)
             || self.carried.iter().any(|l| l.carriers.contains(&body))
     }
@@ -2317,6 +2421,7 @@ impl Runner {
             &self.activity_memberships,
             &mut staged.controls,
             self.tick,
+            (self.slot_points.as_deref(), self.now),
         );
         joint.steer(&self.controller, &mut staged.controls, at, &|id| {
             self.asks.get(&id).map(|a| a.1)

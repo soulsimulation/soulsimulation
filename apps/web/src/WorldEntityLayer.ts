@@ -4,6 +4,8 @@ import { heldKindOf, entityId } from './v2-engine/held-kind.ts';
 import {handActuatorFrame,knockContacts,opPoint,HAND_REACH_SECONDS,LOCK_TURN_SECONDS,type HandActuatorMotion} from '../../../mars/viewer/engine/social/hand-motion.ts';
 import {lockPose, paletteTint, applyLook} from './gen-mesh/vocab-look.ts';
 import { drawnMove, still } from './v2-engine/drawn-frame.ts';
+import { handStep } from './v2-engine/hand-step.ts';
+import type { LayerLike } from './v2-engine/world-state.ts';
 import {frozenMatrixWorld} from './rendering/FrozenMatrixWorld.ts';
 // The entity world's picture (spec <eden4>/28 §8): terrain baked from the
 // same ground recipe the server uses, water, a horizon ring, and one mesh per
@@ -25,6 +27,7 @@ import {buildKit} from './gen-mesh/kit.mesh.ts';
 import {isSprayShape} from './fx/water.ts';
 import { meshFor, type MeshBuilder, type MeshCtx } from './gen-mesh/index.ts';
 import { clearBuildingPrefetch, prefetchBuilding } from './gen-mesh/building.mesh.ts';
+import { buildSliceMs, nextTask } from './next-task.ts';
 import { MaterialLib } from './gen-mesh/materials.ts';
 import { animate, glowKind, hasMotion, quantizeGlow, steadyGlowAt, syncLightGlow } from './gen-mesh/motion.ts';
 import { hasFlames } from './fx/flames.ts';
@@ -69,9 +72,8 @@ const SEAT_ON_PART_M = 0.15;
 
 export type EntitySnapshot = { contract: string; worldId: string; seq: number; counter?: number; seed?: string; constants: WorldModel['constants']; state: WorldModel['state']; ground: Ground; defs: StoredDef[]; entities: Entity[]; tiles: Record<string, string>; assetBytes?: Record<string, number>; builds?: PublicSite[]; buildsRev?: number; now?: number };
 /** #8364 `handed`: the things this diff takes into a hand or sets down from one, drawn there and gone at once (no drop or
- *  rise): the hand has them the moment the layer has not, and the other way round; from take tick `handTick`, which the
- *  diff waits for (applyEdge), as the bodies draw the hand's change at it. */
-type DiffMsg = { type: 'edge'; kind: 'world-diff'; seq: number; handed?: string[]; handTick?: number; diff: { upserts: Entity[]; removes: string[]; defs: StoredDef[]; tiles: string[]; world?: Partial<WorldModel['state']> }; ground?: Ground; defs?: StoredDef[] };
+ *  rise): the hand has them the moment the layer has not, and the other way round (#8850: on the frame itself, `hands`). */
+type DiffMsg = { type: 'edge'; kind: 'world-diff'; seq: number; handed?: string[]; inPlace?: string[]; diff: { upserts: Entity[]; removes: string[]; defs: StoredDef[]; tiles: string[]; world?: Partial<WorldModel['state']> }; ground?: Ground; defs?: StoredDef[] };
 
 const SECTOR_TILES = 4;              // 4×4 tiles (256 m) per terrain mesh
 const TERRAIN_STEP = 2;              // metres between terrain vertices in the picture
@@ -662,11 +664,11 @@ export class WorldEntityLayer {
       // P7 (phone): only the sectors near the arrival are baked at full detail before the card; the rest are drawn from a
       // coarse direct sample (no tile bakes, ~1/16 of the height samples) and refined during the fill
       // lane L3: the first build's playa mottling runs in a worker (terrain-mottle.ts); PERF-SNAPSHOT: a sector per step, in slices
-      let until = performance.now() + BUILD_SLICE_MS;
+      let until = performance.now() + buildSliceMs(0);
       const ringAt: [number, number][] = [[pose.eye[0], pose.eye[2]], [pose.target[0], pose.target[2]]];
       for (const _ of this.terrainSteps(undefined, true, this.ring ? { at: ringAt, r: this.ring.inner } : progressiveNearM() === null ? undefined : { at: [[pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]]], r: COARSE_BEYOND_M, view }, this.ring ? { at: ringAt, r: this.ring.outer + SECTOR_TILES * TILE_M } : undefined)) {
         if (performance.now() < until) continue;
-        await nextTask(); if (signal.aborted || this.model !== m) return; until = performance.now() + BUILD_SLICE_MS;
+        const waited = await nextTask(); if (signal.aborted || this.model !== m) return; until = performance.now() + buildSliceMs(waited);
       }
       await nextTask(); if (signal.aborted || this.model !== m) return;
       this.rebuildWater();
@@ -679,8 +681,8 @@ export class WorldEntityLayer {
       let far = near === null ? -1 : sorted.dist!.findIndex((d) => d > near);
       if (this.ring) {
         // PERF-STREAM: every thing into the ring (slices: 50,000 records), then only the arrival camera's ring is built now
-        let until = performance.now() + BUILD_SLICE_MS, n = 0;
-        for (const e of snap.entities) { const def = m.resolvedDef(e.def); if (def) this.ringSet(e, def); if ((++n & 1023) === 0 && performance.now() >= until) { await nextTask(); if (signal.aborted || this.model !== m) return; until = performance.now() + BUILD_SLICE_MS; } }
+        let until = performance.now() + buildSliceMs(0), n = 0;
+        for (const e of snap.entities) { const def = m.resolvedDef(e.def); if (def) this.ringSet(e, def); if ((++n & 1023) === 0 && performance.now() >= until) { const waited = await nextTask(); if (signal.aborted || this.model !== m) return; until = performance.now() + buildSliceMs(waited); } }
         this.streamEye.set(pose.eye[0], pose.eye[1], pose.eye[2]); this.streamEyeSet = true;
         const { enter } = this.ring.update(pose.eye[0], pose.eye[2], true);
         sorted = enter.flatMap((id) => { const e = m.entities.get(id); return e ? [e] : []; }); far = -1;
@@ -691,15 +693,16 @@ export class WorldEntityLayer {
       // before the poster; the fill then draws the next things in view, then the near ones behind or beside it (arrival-view.ts)
       const { list: all, first: nearCount, inView = nearCount } = view && keyOf && byId ? viewFirst(sorted, far < 0 ? sorted.length : far, arrivalSeen(m, view, keyOf, byId, true), FILL_AHEAD) : { list: sorted, first: far < 0 ? sorted.length : far, inView: undefined };
       (window as unknown as { __soulsViewFirst?: unknown }).__soulsViewFirst = { near: far < 0 ? sorted.length : far, seen: nearCount, wedge: view, eager: eagerShas().length, eagerKB: Math.round(Object.values(eagerSizes).reduce((a, b) => a + b, 0) / 1e3) };   // probes
+      let waited = 0;   // #8116: a step runs as long as it waited for its turn
       for (let i = 0; i < all.length;) {
         if (i >= nearCount && !this.filling) { this.active = true; this.building = false; this.filling = true; this.fill = this.fillRest(m, all, i, pending, signal, workersLater, inView); return; }
-        const until = performance.now() + BUILD_SLICE_MS;
+        const until = performance.now() + buildSliceMs(waited); waited = 0;
         // #7047: the ground a thing drapes on is baked a tile per step (groundReady), and a builder with steps builds it in
         // parts (partsReady), before it is drawn
         m.readPass(() => { while (i < all.length && !pending.has(all[i].id)) { if (!this.groundReady(all[i], until) || !this.partsReady(all[i], until)) break; this.draw(all[i++], false); this.dropParts(); if (performance.now() >= until) break; } });
         const wait = i < all.length ? pending.get(all[i].id) : undefined;
         if (wait) await Promise.race([wait, new Promise((r) => setTimeout(r, 3000))]).then(() => pending.delete(all[i].id));
-        else if (i < all.length) await nextTask();
+        else if (i < all.length) waited = await nextTask();
         if (signal.aborted || this.model !== m) return;
       }
       this.active = true;
@@ -745,17 +748,21 @@ export class WorldEntityLayer {
     this.depictedTick = depictedTick;
     if (this.immutable || !this.model || this.building || this.filling) return;
     for(const m of msgs)if(m.kind==='world-diff'&&typeof m.seq==='number')this.bufferedSeq=Math.max(this.bufferedSeq,m.seq);
+    this.hands(depictedTick);
     for (const m of msgs) {
       // CE8: attention hints keep the current rev; the sites layer parses each message once.
       if (m.kind === 'world-build') { if ((m as { event?: unknown }).event === 'attention' || (typeof m.rev === 'number' && m.rev > this.sites.maxRev)) this.sites.apply(m); continue; }
       if (m.kind !== 'world-diff' || typeof m.seq !== 'number' || m.seq <= this.seq) continue;
       if (lightDiffAhead(this.model,m,depictedTick)||wateringDiffAhead(this.model,m,depictedTick)||itemDiffAhead(this.model,m,depictedTick)) return;
-      // #8364: a thing into or out of a hand changes on the tick the hand does
-      { const h = (m as { handTick?: unknown }).handTick; if (typeof h === 'number' && h > depictedTick) return; }
       this.stats.edgeSeen++;
       if (m.seq > this.seq + 1) { void this.resync(); return; }  // a gap: something was missed; take the whole picture again
-      try { this.applyDiff(m as unknown as DiffMsg); this.stats.applied++; } catch (e) { this.stats.lastError = String(e); this.seq = m.seq; }
+      try { this.applyDiff(m as unknown as DiffMsg); this.stats.applied++; this.hands(depictedTick, true); } catch (e) { this.stats.lastError = String(e); this.seq = m.seq; }
     }
+  }
+  /** #8364, #8850: a thing into or out of a hand changes on the tick the hand does: what the stream has for the frame about to
+   *  be drawn, outside the log of diffs, so it waits for none (picture-hands.ts). */
+  private hands(tick: number, again = false) {
+    for (const d of handStep(this as unknown as LayerLike, tick, again)) try { this.applyDiff({ ...d, seq: this.seq } as unknown as DiffMsg); } catch (e) { this.stats.lastError = String(e); }
   }
   onContextChanged?:()=>void;
   /** #6519: one edit's drop-ins start one after another in the order it lists them, ARRIVAL_STEP_S apart and all within
@@ -777,7 +784,7 @@ export class WorldEntityLayer {
       this.sites.apply(d);
       if(contextChanged&&(d as DiffMsg&{by?:string}).by!=='engine')this.onContextChanged?.();
       for (const def of [...(d.defs ?? []), ...d.diff.defs]) { this.model.defs.set('sha:' + def.hash, def); this.model.defs.set(def.ref, def); if (def.ref.startsWith('core-')) this.model.defs.set('core/' + def.ref.slice(5), def); }
-      const handed = new Set(d.handed ?? []);
+      const handed = new Set(d.handed ?? []), inPlace = new Set(d.inPlace ?? []); // #8653: `inPlace` things appear where they are, with no drop
       for (const id of d.diff.removes) { this.touched.add(id); this.model.delete(id); this.undraw(id, held.has(id) ? SITE_REFINEMENT.removalDelaySeconds : 0, handed.has(id)); }
       const existingParents = new Set(d.diff.upserts.map(e => e.in.parent).filter(id => this.model!.entities.has(id)));
       for (const e of d.diff.upserts) this.touched.add(e.id);
@@ -792,7 +799,7 @@ export class WorldEntityLayer {
       if (d.diff.world) { const before = JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null); this.model.state = { ...this.model.state, ...d.diff.world } as WorldModel['state']; if (JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null) !== before) { this.rebuildTerrain(); this.buildHorizon(); } }   // #8148: a creator's palette, live
       if (d.ground) this.sites.refreshAll(true); else this.sites.refitDiff(d);
       this.arriving = [];
-      try { for (const e of d.diff.upserts) this.draw(e, !handed.has(e.id), false, existingParents.has(e.in.parent)); } finally { this.stagger(this.arriving); this.arriving = null; }
+      try { for (const e of d.diff.upserts) this.draw(e, !handed.has(e.id) && !inPlace.has(e.id), false, existingParents.has(e.in.parent)); } finally { this.stagger(this.arriving); this.arriving = null; }
       // children ride with a moved parent: refresh their targets without easing
       const upserted = new Set(d.diff.upserts.map(e => e.id));
       for (const e of d.diff.upserts) for (const cid of this.model.subtree(e.id).slice(1)) { const c = this.model.entities.get(cid); if (c && !upserted.has(cid)) this.draw(c, false); }
@@ -1967,7 +1974,6 @@ export class WorldEntityLayer {
   private material(key: string, make: () => THREE.Material) { let m = this.materials.get(key); if (!m) { m = make(); this.materials.set(key, m); } return m; }
 }
 
-const BUILD_SLICE_MS = 50;
 /** Experimental `?stream=<m>` ring hysteresis and per-frame time slices. */
 const STREAM_OUTER_RATIO = 1.3, STREAM_SLICE_MS = 6, STREAM_SECTOR_MS = 4;
 /** A resync's draws run during play: short slices, the main thread free between them (applyDelta). */
@@ -2085,14 +2091,6 @@ function paramsOf(e: Entity, def: StoredDef): MeshCtx['params'] {
   const defaults: Record<string, unknown> = {};
   for (const [k, f] of Object.entries({ ...(gen?.params ?? {}), ...def.params })) if ((f as { default?: unknown }).default !== undefined) defaults[k] = (f as { default?: unknown }).default;
   return { ...defaults, ...(e.params ?? {}) } as MeshCtx['params'];
-}
-/** Continue after every other queued task: at background priority where the browser has a task scheduler (Chrome: the
- *  socket's large join messages are read in many small tasks, each needing a turn), else after one message task. */
-function nextTask(priority: 'background' | 'user-visible' = 'background'): Promise<void> {
-  const sched = (globalThis as { scheduler?: { postTask?: (f: () => void, o: { priority: string }) => Promise<void> } }).scheduler;
-  if (sched?.postTask) return sched.postTask(() => {}, { priority });
-  if (typeof MessageChannel === 'undefined') return new Promise((r) => setTimeout(r, 0));
-  return new Promise((r) => { const ch = new MessageChannel(); ch.port1.onmessage = () => { ch.port1.close(); r(); }; ch.port2.postMessage(0); });
 }
 /** A cached snapshot (the server's snapshot cache or an edge copy, lanes W1/O2) says how old it is: its `now` is moved on by that. */
 function ageNow(snap: { now?: number }, r: Response) { const age = Number(r.headers.get('age')) || 0; if (age > 0 && typeof snap.now === 'number') snap.now += age * 1000; }

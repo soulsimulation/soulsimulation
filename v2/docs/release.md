@@ -16,7 +16,7 @@ gateway: [gateway-upgrade.md](runbook/gateway-upgrade.md) (O16); the machine's l
 
 `release-v2.yml` refuses a head where any of these has no successful run, one line per check by name
 (`refused: release.missing-check: <name> has not passed at <sha>`). The list is read from between the markers below;
-change it here. The merge queue's green `ci` run at the head counts for `ci-ok` and the seven v2 legs (0.133 R13): a
+change it here. The merge queue's green `ci` run at the head counts for `ci-ok` and the eight v2 legs (0.133 R13): a
 pull request enters the queue only with `ci-ok` green at its own head, which needs every v2 leg its paths select, the
 queue's run checks that the combined code compiles, and the queued commit lands on main as itself. Main's own push run
 is often cancelled by the next merge and runs no leg its paths do not select, so a merged fix needs no re-run. Plainly:
@@ -25,11 +25,13 @@ that tree (`cargo check`).
 `scrub-guard` and `gitleaks` must still pass at the head (the queue runs them).
 
 <!-- release-checks -->
-- `v2-rust`: one of the seven CI legs that together run `v2/tools/ci.sh` (`.github/scripts/ci-scope.mjs` `V2_LEGS`)
+- `v2-rust`: one of the nine CI legs that together run `v2/tools/ci.sh` (`.github/scripts/ci-scope.mjs` `V2_LEGS`)
 - `v2-sim`: another of those legs
 - `v2-worldd`: another of those legs
 - `v2-worldd-long`: another of those legs (worldd's long test files, ci.sh `WORLDD_LONG`)
-- `v2-worldd-edit`: another of those legs (worldd's tests/edit_served.rs)
+- `v2-worldd-slow`: another of those legs (worldd's slow test files, ci.sh `WORLDD_SLOW`)
+- `v2-worldd-edit-0`: another of those legs (one half of worldd's tests/edit_served.rs)
+- `v2-worldd-edit-1`: another of those legs (the other half)
 - `v2-wasm`: another of those legs
 - `v2-client`: another of those legs
 - `ci-ok`: the light set of every change (build and types, bundle, smoke, affected tests)
@@ -164,10 +166,14 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    leaves the world's own; one rolled back by its canary puts the world's own back only when the new build wrote
    nothing under the release's (data never rolls back), and the move removes what it staged. A change the world's
    state may no longer fit is held by name for that kind alone (a `kept:` line; the world keeps its own entry, and the
-   release's other changes and added kinds are staged, #7412): a state field gone or retyped, an enum value gone, an
-   int's range narrowed, a slot gone, renumbered or admitting less, a role gone, another owner. A world that would not
+   release's other changes and added kinds are staged, #7412): a state field gone that a thing of the world carries, an
+   entry the world keeps may read or not everyone may see, or one of a kind with roles (the plan reads the world's
+   things to tell; what a thing is given between the plan and the restart stays on it, read by nothing), a new field
+   whose number things hold an older value under, one retyped, an enum value gone, an int's range narrowed, a slot
+   gone, renumbered or admitting less, a role gone, another owner. A world that would not
    build, would leave a pinned revision with no definition, or keeps no header is refused by name and nothing of it is
-   staged (`entries.<name>`). An entry only
+   staged (`entries.<name>`). A plan or stage that takes longer than `ENTRIES_WITHIN_S` (300 s; it reads the whole
+   world from its disk) is stopped and says `not upgraded`: the world deploys on its own entries. An entry only
    the world has is kept. An entry only the release has is added to every world (#4954), so a new Soul Action reaches
    it with the release, no reseed: `entries plan` lists each as `add <kind>`, and the world's next start defines its
    kinds in the world's history at its first tick (`kinds defined: ...`, each a `souls:kind` node naming the pin; the
@@ -255,9 +261,16 @@ gh workflow run rollback-v2.yml --ref main -f to=<good build> -f from=<live buil
 
 Each world goes back by `deploy rollback`: its pin must be `from` (`rollback.wrong-from` otherwise, changing nothing),
 the old build must read every schema the new one writes (`rollback.schema-unread`), then the pin goes back, the world
-restarts and the probe must be answered. `from` must be a build some staged release brought
+restarts and the probe must be answered. A switch back to a build that does not read the public stream format the
+new one writes is never refused for it: the rollback's output says `public view: down for a world whose stream the
+new build began …` (`worldd schemas` names the formats, #9486) and goes on. Such a world has no viewers until it runs a
+build that reads its stream ([world-restarting.md](runbook/world-restarting.md)). `from` must be a build some staged release brought
 (`rollback.from-unknown`), and `to` must be on the machine. Code rolls back; data never does. The gateway goes back by
 running `gateway-upgrade` with its old build ([gateway-upgrade.md](runbook/gateway-upgrade.md)).
+
+The entries the old build cannot read are put back on the way, from the world's `entries.before` or the old release's
+library, within 300 s; what is put back, what is held and why is in the rollback's output, and none of it stops the
+rollback ([deploy-and-roll-back.md](runbook/deploy-and-roll-back.md)).
 
 A fork that has taken the release's added kinds (#6802) does not start on a build from before #6802: once the new
 build has written a record (the first tick's definitions are one), the deploy keeps the release's entries, and an

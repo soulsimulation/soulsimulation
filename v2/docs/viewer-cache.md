@@ -53,10 +53,33 @@ price are the owner's (C4 on #2636).
 3. **The pointer's max-age is half a period, rounded up to a whole second.** `max-age` takes whole seconds
    (RFC 9111), and half of V1's 0.5 s period rounds down to 0, which would send every pointer read to the origin. One
    second is the shortest that keeps the origin's pointer reads per cache node at about one a second whatever the
-   readers. The cost is up to one second of extra lateness, which the two-second playback delay absorbs (the pilot
-   below). A period of 2 s or more gets `max-age` of half of it.
-4. **A part is never asked for before it exists, except by the check.** Readers ask for the pointer, then only parts
-   it names, so a 404 is rare; it is never kept, so part N+1 asked a moment early is still served once written.
+   readers. The cost is up to one second of extra lateness in what only the pointer says: quiet time, the anchor, a new
+   generation, and the parts for a reader that waits to be told of them (the pilot's readers below). The page does not
+   wait for it while parts come (item 4). A period of 2 s or more gets `max-age` of half of it.
+4. **The page asks for the next part when it is due, and now and then a moment too early** (#8089,
+   `apps/web/src/v2-engine/source/part-ask.ts`). In a moving world it asks for part N+1 by its number, at the end of
+   that part's half second plus a lag it learns, and reads the pointer about once a second beside that. The 404 to an
+   early ask is `no-store`: no cache may keep it, and every early ask reaches the origin. So the lag settles where
+   about one ask in thirty is early, a part gets at most five asks (60, 120, 240 and 480 ms apart, each varied by a
+   fifth), and after them the page waits for the pointer. A still world, one whose pointer
+   says quiet for the whole of the next half second, gets none. **Each time a world stops moving
+   every viewer asks for a part that is not written: up to five requests each, within about a second, all at the
+   origin** (1,000 viewers: up to 5,000).
+   **At a new generation the page reads the pointer from the site's own origin, past the cache** (#8096). The pointer
+   says how many parts the generation before had (`legacyNext`). When the next part's number is that count, the page
+   asks the origin for the pointer instead of the part, at a random moment in the 200 ms that end a quarter second
+   before the part is due: one request a viewer, at most four more, spread, while it still names the old generation
+   (1,000 viewers: about 1,000 a change, some two minutes apart; it was up to 5,000). In a world's first generation
+   no pointer gives a count, and the page takes the writer's 240 (`GENERATION_PARTS`); a wrong guess costs one read. No
+   part is asked for while the origin is read, so it has one second, and it is read nowhere else: a part that is only
+   late is asked for again, and a generation that ends at another count is found by the cache's pointer. A line too slow
+   for one ask at a time goes back to the pointer for 4 s, then 8, 16 and 30 while it stays slow. A cache that does keep a 404 hides
+   that part from its readers for as long: the page then stops asking ahead until it is loaded again, and counts it
+   (`askFallbacks`). The words of a part got this way may not be there yet: their 404 is final only once the pointer
+   names the part. `?ask=pointer` on a world's page keeps to the parts the pointer names, as the pilot's readers do.
+   **What a page cannot play it does not ask for over and over** (#8808). A part it refuses: it takes the generation's
+   baseline and parts once more, at a random moment in the next 4 s, since every viewer of the world meets that part at once; refused again, it reads the pointer alone, ever less often (up to 10 s apart), until the
+   next generation. A baseline in a format it does not know: it takes the first bytes only, reloads, then waits the same way.
 5. **No query strings.** A query string would multiply a cache's keys; the origin answers it with a 404.
 6. **Joined parts and words, for a page that joins (#5239).** A page that has just put a generation's baseline in place
    reads that generation's parts and words in a few joined objects, which the origin makes of the generation's own
@@ -78,12 +101,13 @@ price are the owner's (C4 on #2636).
      baseline is due after 240 parts (2 minutes), and a generation grows past that only while the writer still has
      something open. Reads for words of the parts after the cut-off (only when one names words the page lacks), and for
      parts written meanwhile, are extra.
-   - **Sent straight from the files.** Nothing is built, packed, kept or written for a joined object. Each answer reads
+   - **Sent straight from the files.** Nothing is built, packed, kept or written for joined parts. Each answer reads
      its files in order through one buffer of at most 16 KB, filled again only once the connection has taken what it
      holds. So an answer holds that one buffer however large its object is, many worlds joining at once hold one each,
-     and none is turned away for being busy. A joined object is never compressed: it is its files' bytes, plus 4 bytes
-     a file (a part under 16 KiB is sent as it is on its own too). A cache in front keeps each as its header says, so
-     the origin sends it about once for each cache location.
+     and none is turned away for being busy. Joined parts are never compressed: they are their files' bytes, plus 4 bytes
+     a file (a part under 16 KiB is sent as it is on its own too). Joined words alone are packed, as brotli for a reader
+     that accepts it, once for the files an object holds, and kept in memory (#7960). A cache in front keeps each as its
+     header says, so the origin sends it about once for each cache location.
    - **A file that goes, or is not the one looked up, while an answer is sent** cuts the answer short of its
      `Content-Length`. A cache doesn't keep it, and the page reads the parts still missing on their own.
    - **Joined words** are read from their files for every request, so removed words leave a joined object as soon as

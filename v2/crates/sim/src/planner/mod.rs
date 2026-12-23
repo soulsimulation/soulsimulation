@@ -47,12 +47,50 @@ use crate::walk::World;
 use crate::walk::town::{Rebuilt, Town};
 use replica::effects::{Part, Refusal};
 use replica::ids::Id;
+use replica::kinds::sizes::Size;
 use replica::pose::{Support, Vec3};
+use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::Duration;
+
+/// Intermediate preset classes in the world, once each. No preset names cross the queue.
+#[derive(Clone, Debug)]
+pub struct NarrowAsk {
+    pub abilities: crate::routes::Mask,
+    pub classes: BTreeSet<Size>,
+}
+
+/// #9337: optional evidence for a refused walk, valid only at the same starting point and goal.
+#[derive(Clone, Debug)]
+pub struct Narrow {
+    pub order: Id,
+    pub from: (Id, Vec3),
+    pub target: crate::spots::Target,
+    pub size: Size,
+    pub abilities: crate::routes::Mask,
+    pub words: String,
+    pub reach: BTreeSet<Size>,
+}
+
+impl Narrow {
+    /// After the batch's map check, the walk and the body's relevant state must still match.
+    pub fn matches(
+        &self,
+        town: &Town,
+        body: &crate::mover::Body,
+        order: Id,
+        target: crate::spots::Target,
+    ) -> bool {
+        self.order == order
+            && self.target == target
+            && self.from == (body.pose.frame.node, body.pose.position)
+            && self.size == town.size_of(body.id)
+            && self.abilities == town.water.has(body.id)
+    }
+}
 
 /// A walk's refusal when its walker stands on no ground now: the ground changed under it after the tick that asked.
 pub const GROUND_CHANGED: &str = "walk.ground-changed";
@@ -340,6 +378,16 @@ impl Planner {
                 || Some(Err(FAILED)),
             );
             if let Some(r) = placed {
+                if matches!(r, Err("spot-none-free"))
+                    && let Some(ask) = w.narrow.get(order)
+                    // Advice is optional. A failed search must not replace the actual refusal.
+                    && let Some(proof) = self.isolated(
+                        |me| me.narrow(body, *target, *order, ask, &mut out.searched),
+                        || None,
+                    )
+                {
+                    out.narrow.insert(body.id, proof);
+                }
                 out.places.insert(body.id, (*order, r));
             }
         }
@@ -431,6 +479,53 @@ impl Planner {
         Some(r)
     }
 
+    /// #8950, #9040: only a missing way that a standard body has can be blamed on width.
+    fn narrow(
+        &mut self,
+        body: &crate::mover::Body,
+        target: crate::spots::Target,
+        order: Id,
+        ask: &NarrowAsk,
+        searched: &mut u64,
+    ) -> Option<Narrow> {
+        let size = self.town.size_of(body.id);
+        if size <= Size::Standard || self.town.water.has(body.id) != ask.abilities {
+            return None;
+        }
+        let mut plan = |class| {
+            let view = self.town.view_for_size(class).ok()?;
+            *searched += 1;
+            Some(view.plan(body, target.node, target.point()))
+        };
+        if !plan(size)?.is_err_and(|e| crate::routes::no_way(&e)) {
+            return None;
+        }
+        let legs = plan(Size::Standard)?.ok()?;
+        let words = self.town.view_for(body.id).ok()?.too_narrow_on(&legs)?;
+        // #9074: small fits inside standard. A larger class can fit this link but fail at a later one.
+        let mut reach = BTreeSet::from([Size::Small, Size::Standard]);
+        for &class in &ask.classes {
+            if class > Size::Standard
+                && class < size
+                && let Ok(view) = self.town.view_for_size(class)
+            {
+                *searched += 1;
+                if view.plan(body, target.node, target.point()).is_ok() {
+                    reach.insert(class);
+                }
+            }
+        }
+        Some(Narrow {
+            order,
+            from: (body.pose.frame.node, body.pose.position),
+            target,
+            size,
+            abilities: ask.abilities,
+            words,
+            reach,
+        })
+    }
+
     /// A form question's answer: its walk's legs or its line, from where the body stands, or the planner's refusal.
     fn form(&mut self, q: &FormQuestion, searched: &mut u64) -> FormResult {
         self.fault(q.body.id);
@@ -460,7 +555,17 @@ impl Planner {
                 let (floor, to) = match view.walk_end(node, at, reach, ring, door, aim, Some(&body))
                 {
                     Ok(end) => end,
-                    Err(why) => return FormResult::Walk(Err(no_way(why))),
+                    Err(why) => {
+                        let end = Wanted {
+                            node,
+                            at,
+                            reach,
+                            ring,
+                            door,
+                            aim,
+                        };
+                        return FormResult::Walk(Err(self.no_stand(&body, why, end)));
+                    }
                 };
                 let on = replica::world_model::show(floor);
                 match view.plan(&body, floor, to) {
@@ -478,6 +583,87 @@ impl Planner {
             }
             FormQuery::Line { to } => FormResult::Line(self.town.line(&body, to)),
         }
+    }
+
+    /// A form's walk with no end for `body` (`why`, [`View::walk_end`]'s words), refused with a next step that works
+    /// (#8729): where the default body's class has a place to stand there and this body's larger class has none for
+    /// any walker (the published place classes' own rule), the reason is the body's size, and it is said so, with
+    /// another place (the place classes name each place a class cannot take) or a smaller body as the next step.
+    /// Never a missing route. Otherwise the no-way's own words. It names nothing the walk's end did not name already.
+    ///
+    /// [`View::walk_end`]: crate::walk::town::View::walk_end
+    fn no_stand(&mut self, body: &crate::mover::Body, why: String, end: Wanted<'_>) -> Refusal {
+        let size = self.town.size_of(body.id);
+        if size.radius_mm() <= Size::Standard.radius_mm() {
+            return no_way(why);
+        }
+        // Any walker's end, as the published place classes judge it (`worldd::place_classes`): none for this class
+        // (not only none this walker reaches), and one for the default body's.
+        let ends = |size: Size, reach: i64| {
+            self.town.view_for_size(size).is_ok_and(|v| {
+                v.walk_end(end.node, end.at, reach, end.ring, end.door, end.aim, None)
+                    .is_ok()
+            })
+        };
+        if !room_for_standard(size, end.reach, ends) {
+            return no_way(why);
+        }
+        Refusal {
+            name: NO_WAY,
+            detail: too_large(&why, size, end.is_to_a_place(size)),
+        }
+    }
+}
+
+/// Whether a walk of `reach` (µm, the asker's: its class's extra reach included, [`Size::reach_more_mm`]) has no end
+/// for any walker of class `size` and one for a standard body at a standard body's reach (#8944): a standard body is
+/// probed with its own reach, never the larger class's, so "room for a standard body" is said only where a standard
+/// body would itself be let walk. A walk planned by an arm's reach (from the shoulder, scaled with the body's height,
+/// `crate::slots::hand_places`) has no class extra in it, so for a tall large or giant body the standard probe can be
+/// longer than a standard body's own arm and could say room where it has none; that is never told today, since the
+/// form runner does not tell an arm-planned walk's no-way (it plans again wider, `skills::form_runner`).
+fn room_for_standard(size: Size, reach: i64, mut ends: impl FnMut(Size, i64) -> bool) -> bool {
+    let standard = reach
+        .saturating_sub(size.reach_more_mm().saturating_mul(1000))
+        .max(0);
+    !ends(size, reach) && ends(Size::Standard, standard)
+}
+
+/// The words of a walk refused for a body of class `size` too large for where it ends, after the walk end's own `why`:
+/// the reason and the next step. Only a walk to a published place (`place`: a seat's, judged by the place classes)
+/// points at the place classes; another (an approach to a thing in a narrow gap, a set-down's footprint) asks for
+/// somewhere with room. Kept within a refusal's [`replica::intents::DETAIL_MOST`] bytes for the walk end's longest
+/// words within a kilometre of its floor's origin (the test says so), so the next step is not cut off.
+fn too_large(why: &str, size: Size, place: bool) -> String {
+    let (standard, class) = (Size::Standard.name(), size.name());
+    let next = if place {
+        format!("another place a {class} body can use (see place classes)")
+    } else {
+        format!("somewhere with room for a {class} body")
+    };
+    format!("{why}: room for a {standard} body, not a {class} one; next: {next}, or a smaller body")
+}
+
+/// Where a form's walk was asked to end: [`FormQuery::Walk`]'s point, reach, footprint, door and aim.
+#[derive(Clone, Copy)]
+struct Wanted<'a> {
+    node: Id,
+    at: Vec3,
+    reach: i64,
+    ring: Option<(&'a [Vec3], bool)>,
+    door: Option<Id>,
+    aim: Option<Vec3>,
+}
+
+impl Wanted<'_> {
+    /// Whether this is a walk to take a published place (`worldd::place_classes`): a seat's walk, with no footprint
+    /// and no aim, within a sit's reach ([`skills::form_runner::SIT_REACH`]) and the class's extra.
+    fn is_to_a_place(&self, size: Size) -> bool {
+        self.ring.is_none()
+            && self.aim.is_none()
+            && self.reach
+                == skills::form_runner::SIT_REACH
+                    .saturating_add(size.reach_more_mm().saturating_mul(1000))
     }
 }
 
@@ -833,5 +1019,90 @@ mod tests {
         // The same batch answered without a panic is the answer's own.
         let (q, panicked) = answer_batch(&w, |_| Planned::default());
         assert!(!panicked && q.places.is_empty() && q.lines.is_empty());
+    }
+
+    /// #8944: a standard body is probed at a standard body's reach, never the larger class's. Where the only place a
+    /// standard body could stand lies between its own reach and the asker's (220 mm more for large, 1,020 for giant),
+    /// the refusal does not say there is room for a standard body: one would itself be refused.
+    #[test]
+    fn i8944_a_standard_body_is_probed_at_its_own_reach() {
+        let sit = skills::form_runner::SIT_REACH;
+        for size in [Size::Large, Size::Giant] {
+            let asked = sit + size.reach_more_mm() * 1000;
+            // A standard body's nearest place to stand is 100 mm past its own reach; none for the larger class.
+            let mut probed = Vec::new();
+            let beyond = |s: Size, reach: i64| {
+                probed.push((s, reach));
+                s == Size::Standard && reach >= sit + 100_000
+            };
+            assert!(
+                !room_for_standard(size, asked, beyond),
+                "{}: no room said where a standard body is refused too",
+                size.name()
+            );
+            assert_eq!(probed, [(size, asked), (Size::Standard, sit)]);
+            // Within its own reach: there is room for a standard body, and it is said.
+            let within = |s: Size, reach: i64| s == Size::Standard && reach >= sit;
+            assert!(room_for_standard(size, asked, within), "{}", size.name());
+            // Where the larger class has an end, the size is not the reason.
+            assert!(!room_for_standard(size, asked, |_, _| true));
+            // A reach with no class extra in it (an arm's) is never below 0 for the standard body.
+            let mut least = i64::MAX;
+            room_for_standard(size, 100_000, |_, r| {
+                least = least.min(r);
+                false
+            });
+            assert_eq!(least, 0);
+        }
+    }
+
+    /// #8944: the refusal's words stay within a refusal's 240 bytes for the walk end's longest words, so its next step
+    /// is never cut; only a walk to a published place points at the place classes.
+    #[test]
+    fn i8944_the_too_large_words_fit_and_point_where_they_can() {
+        let floor = replica::world_model::show(Id::new(Scope([0xff; 16]), (1 << 53) - 1).unwrap());
+        let km = -1_000_000;
+        let reach = (skills::form_runner::REACH + Size::Giant.reach_more_mm() * 1000) / 1000;
+        let longest = [
+            format!("no place to stand within {reach} mm of [{km}, {km}, {km}] mm in {floor}"),
+            format!("[{km}, {km}, {km}] mm in {floor} is on no floor a body walks"),
+        ];
+        for why in &longest {
+            for size in [Size::Medium, Size::Large, Size::Giant] {
+                for place in [true, false] {
+                    let words = too_large(why, size, place);
+                    assert!(
+                        words.len() <= replica::intents::DETAIL_MOST,
+                        "{} bytes: {words}",
+                        words.len()
+                    );
+                    assert_eq!(
+                        replica::intents::answer_detail(&words).as_deref(),
+                        Some(words.as_str()),
+                        "carried whole"
+                    );
+                    assert!(words.ends_with(", or a smaller body"));
+                    assert_eq!(words.contains("see place classes"), place, "{words}");
+                }
+            }
+        }
+        // A seat's walk is to a published place; an approach (an aim), a set-down's footprint (a ring) or another
+        // reach is not.
+        let ring = [Vec3::ZERO; 3];
+        let want = |reach, ring, aim| Wanted {
+            node: id(1),
+            at: Vec3::ZERO,
+            reach,
+            ring,
+            door: None,
+            aim,
+        };
+        let sit = skills::form_runner::SIT_REACH + Size::Large.reach_more_mm() * 1000;
+        assert!(want(sit, None, None).is_to_a_place(Size::Large));
+        assert!(!want(sit, None, None).is_to_a_place(Size::Giant));
+        assert!(!want(sit, None, Some(Vec3::ZERO)).is_to_a_place(Size::Large));
+        assert!(!want(sit, Some((&ring[..], false)), None).is_to_a_place(Size::Large));
+        let approach = skills::form_runner::APPROACH_REACH + Size::Large.reach_more_mm() * 1000;
+        assert!(!want(approach, None, None).is_to_a_place(Size::Large));
     }
 }

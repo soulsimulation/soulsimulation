@@ -7,6 +7,7 @@ import { REPO_ROOT } from '../../lib/paths.mjs';
 import { isMain } from '../../lib/is-main.mjs';
 import { answersOf, finalBySequence } from '../observer/new-engine/receipts.mjs';
 import { readPlan } from './v1-build-plan.mjs';
+import { setupParts } from './build-setup.mjs';
 import { sharedRun } from '../lib/served-run.mjs';
 
 const LIST_ORIGIN = { x: 4, z: 8.5 };
@@ -87,9 +88,24 @@ const PUBLIC_REFUSALS = new Set([
   'activity-expired', 'activity-full', 'activity-missing', 'already-member', 'cancelled',
   'carry-holding', 'carry-lifted', 'carry-grip-out-of-reach', 'command-no-answer', 'command-unavailable',
   'edit.not-the-creator', 'edit.overlaps-thing', 'edit.stale', 'edit.would-bury', 'edit.would-cut-off',
-  'interrupted', 'role-taken', 'role-unknown', 'scene.format', 'scene.kind-missing', 'scene.no-room',
+  'daemon-not-answering', 'daemon-not-started', 'interrupted', 'not-connected', 'role-taken', 'role-unknown',
+  'scene.format', 'scene.kind-missing', 'scene.no-room',
   'scene.unknown', 'scene.where', 'site.occupied', 'unread', 'walk.stopped-short',
 ]);
+
+// The codes a client or its command gives, no word of the world's: each is a client error, and fails the run (#9120).
+const CLIENT_ERRORS = new Set(['command-no-answer', 'command-unavailable', 'daemon-not-answering', 'daemon-not-started',
+  'interrupted', 'not-connected', 'other']);
+// The count also names a code of the world's own families, or two or more plain words joined: no host, path or name.
+const COUNTED = /^(?:(?:activity|carry|edit|goal|part|scene|seat|site|slot|walk)\.[a-z]+(?:-[a-z]+)*|[a-z]+(?:-[a-z]+)+)$/;
+const countedCode = answer => {
+  const code = answer?.code ?? answer?.receipt?.reason ?? answer?.reason;
+  return PUBLIC_REFUSALS.has(code) || (code?.length <= 40 && COUNTED.test(code)) ? code : 'other';
+};
+const codeOf = answer => {
+  const code = answer?.code ?? answer?.receipt?.reason ?? answer?.reason;
+  return PUBLIC_REFUSALS.has(code) ? code : 'other';
+};
 
 function fault(step, code, detail, place) {
   return Object.assign(new Error(code), { step, code, detail, place });
@@ -97,8 +113,8 @@ function fault(step, code, detail, place) {
 
 function checked(answer, step) {
   if (answer?.ok !== true) {
-    const reason = answer?.code ?? answer?.receipt?.reason ?? answer?.reason;
-    throw fault(step, PUBLIC_REFUSALS.has(reason) ? reason : 'command-failed');
+    const code = codeOf(answer);
+    throw fault(step, code === 'other' ? 'command-failed' : code);
   }
   return answer;
 }
@@ -227,8 +243,7 @@ function eventAnswer(reply, step) {
   return reply.cursor;
 }
 
-function terminalIntent(reply, index) {
-  const step = index === 0 ? 'propose' : `join ${index}`;
+function terminalIntent(reply, step) {
   eventAnswer(reply, step);
   const answers = finalBySequence(answersOf(reply));
   if (answers.size > 1) throw fault(step, 'extra-controller-intent');
@@ -261,15 +276,28 @@ function onePart(plan, place) {
   return place?.startsWith('sheet') ? 'deck_kinds::member_part::member_sheet' : null;
 }
 
-/** Rehearse through the normal Souls and creator commands. The harness owns all resources it makes. */
-export async function rehearse({ plan, list, dir, harness, buildMs = BUILD_MS }) {
+/** Rehearse through the normal Souls and creator commands: each builder sends `look`, one `join`, waits, and one
+ *  `leave`. `seconds` run from the first of them to the last leave's answer. Every refusal and client error the run met
+ *  is counted by code, passed or not. The harness owns all resources it makes. `onError` hears the error itself, which the
+ *  report never carries: its words may hold a path. */
+export async function rehearse({ plan, list, dir, harness, buildMs = BUILD_MS, onReady, onError }) {
   let step = 'start', place, placed = new Map(), started, activity;
-  const acts = [];
+  const acts = [], refusals = {}, clientErrors = {};
+  const count = (into, code) => { into[code] = (into[code] ?? 0) + 1; };
+  // A command that is not ok is counted once. One the world refused names its intent, and is counted from the client's
+  // feed at the end; the rest are counted here, as the client's own error or as a refusal the client told at once.
+  const heard = answer => {
+    if (answer?.ok === true || Number.isSafeInteger(answer?.sequence)) return answer;
+    const code = countedCode(answer);
+    count(CLIENT_ERRORS.has(code) ? clientErrors : refusals, code);
+    return answer;
+  };
+  const watched = [];
   let report;
   try {
     const slots = commandsByKind(list, plan);
     const expectedJoints = plan === 'mars:deck_single' ? 24 : 6;
-    const { god, addSeat } = await harness.start();
+    const { god, addSeat, page } = await harness.start();
     step = 'scene place';
     const site = await placeSite({ list, plan, at: LOCAL_AT, god, dir });
     const seats = [];
@@ -278,7 +306,9 @@ export async function rehearse({ plan, list, dir, harness, buildMs = BUILD_MS })
     const cursors = [];
     for (const [i, label] of labels.entries()) {
       step = `pair ${label}`;
-      const seat = await addSeat(label);
+      const made = await addSeat(label);
+      const seat = { ...made, cli: async (...words) => heard(await made.cli(...words)),
+        ...(made.run ? { run: async (...a) => { const out = await made.run(...a); heard(out.answer); return out; } } : {}) };
       if (!ID.test(seat.body ?? '') || seats.some(s => clientId(s.body) === clientId(seat.body))) throw fault(step, 'seat-body');
       seats.push(seat);
       step = `walk ${label}`;
@@ -289,10 +319,12 @@ export async function rehearse({ plan, list, dir, harness, buildMs = BUILD_MS })
         if (at && Math.hypot(at[0] - points[i][0], at[2] - points[i][2]) <= 0.05) return true;
       });
       cursors.push(eventAnswer(await seat.cli('events'), step));
+      watched.push({ seat: made, from: cursors[i] });
     }
     const before = checked(await god('describe'), 'describe');
     if (nearbyActivity(before, site).length) throw fault('propose', 'activity-already-present');
 
+    await onReady?.({ page, site });
     started = Date.now();
     const deadline = started + buildMs;
     const call = (seat, ...words) => {
@@ -301,7 +333,8 @@ export async function rehearse({ plan, list, dir, harness, buildMs = BUILD_MS })
       return seat.run ? seat.run(words, Math.min(PROCESS_MS, left)).then(r => r.answer) : seat.cli(...words);
     };
     const describe = () => god.run ? call(god, 'describe') : god('describe');
-    const auditSeat = async i => terminalIntent(await call(seats[i], 'events', '--since', String(cursors[i])), i);
+    const auditSeat = async (i, asked = i === 0 ? 'propose' : `join ${i}`) =>
+      terminalIntent(await call(seats[i], 'events', '--since', String(cursors[i])), asked);
     step = 'propose';
     checked(await call(seats[0], 'act', '--request-json', JSON.stringify(site.open)), step);
     acts.push(await until(step, deadline, () => auditSeat(0)));
@@ -314,6 +347,8 @@ export async function rehearse({ plan, list, dir, harness, buildMs = BUILD_MS })
       }
     });
     for (let i = 1; i < seats.length; i++) {
+      step = `look ${i}`;
+      checked(await call(seats[i], 'look'), step);
       step = `join ${i}`;
       const answer = checked(await call(seats[i], 'join', activity), step);
       if (!answer.pending && clientId(answer.joined) !== activity) throw fault(step, 'join-target');
@@ -350,19 +385,39 @@ export async function rehearse({ plan, list, dir, harness, buildMs = BUILD_MS })
       if (count !== expectedJoints) throw fault('joints', 'joint-count');
       return count;
     });
-    report = { ok: true, plan, activity, placed: placed.size, joints, acts: acts.length, seconds: (Date.now() - started) / 1000 };
+    place = undefined;
+    let left = 0;
+    for (let i = 1; i < seats.length; i++) {
+      step = `leave ${i}`;
+      cursors[i] = eventAnswer(await call(seats[i], 'events', '--since', String(cursors[i])), step);
+      checked(await call(seats[i], 'leave', activity), step);
+      await until(step, deadline, () => auditSeat(i, step));
+      left++;
+    }
+    report = { ok: true, plan, activity, placed: placed.size, joints, acts: acts.length, left, seconds: (Date.now() - started) / 1000 };
   } catch (error) {
+    onError?.(error);
     const failedPlace = error.place ?? place;
     report = { ok: false, plan, placed: placed.size, acts: acts.length,
       ...(started === undefined ? {} : { seconds: (Date.now() - started) / 1000 }),
       failed: { step: error.step ?? step, code: error.step ? error.code : 'rehearsal-failed',
         detail: error.step ? error.detail : undefined, place: failedPlace, onePart: onePart(plan, failedPlace) } };
   } finally {
+    // The world's refusals of the builders' own intents: read from each client's feed, whatever ended the run.
+    for (const { seat, from } of watched) {
+      const reply = await seat.cli('events', '--since', String(from)).catch(() => null);
+      if (reply?.ok !== true) { heard(reply); continue; }
+      for (const { outcome, reason } of finalBySequence(answersOf(reply)).values()) {
+        if (outcome === 'refused' || outcome === 'unread' || (outcome === 'resolved' && reason !== 'completed')) {
+          count(refusals, countedCode({ code: reason ?? outcome }));
+        }
+      }
+    }
     try { await harness.close(); } catch {
       report = { ...report, ok: false, cleanup: 'cleanup-failed' };
     }
   }
-  return report;
+  return { ...report, refusals, clientErrors };
 }
 
 const execute = promisify(execFile);
@@ -417,6 +472,27 @@ async function stopHome(home) {
       if (error.code !== 'ESRCH') throw error;
     }
   }
+}
+
+/** One rehearsal of `plan` on a local world of its own with the released client and fake minds, its scratch under
+ *  .local and removed after (kept when something of it could not be stopped). */
+export async function rehearseLocal({ plan, list = setupParts(plan), signal, buildMs, onReady, onError }) {
+  const dir = await scratchDir();
+  let result;
+  try {
+    result = await rehearse({ plan, list, dir, buildMs, onReady, onError, harness: await simulatedHarness(dir, signal) });
+  } finally {
+    if (!result?.cleanup) await rm(dir, { recursive: true, force: true });
+  }
+  return result;
+}
+
+async function scratchDir() {
+  const local = join(REPO_ROOT, '.local');
+  await mkdir(local, { recursive: true, mode: 0o700 });
+  // A linked .local could move disposable homes outside the checkout.
+  if (await realpath(local) !== local) throw fault('scratch', 'scratch-not-local');
+  return mkdtemp(join(local, 'rack-site-'));
 }
 
 async function simulatedHarness(dir, signal) {
@@ -482,6 +558,7 @@ async function simulatedHarness(dir, signal) {
       });
       return {
         god,
+        page: world,
         async addSeat(label) {
           const run = await pair(label, false);
           const cli = async (...words) => (await run(words)).answer;
@@ -507,9 +584,9 @@ async function simulatedHarness(dir, signal) {
 
 function input(argv) {
   const usage = () => fault('arguments', 'usage',
-    'site.mjs place --god <executable or JSON argv> --list <file> --plan <kind> --at <x,z> | site.mjs local --list <file> --plan <kind>');
+    'site.mjs place --god <executable or JSON argv> --list <file> --plan <kind> --at <x,z> | site.mjs local --list <file> --plan <kind> | site.mjs list --plan <kind>');
   const [verb, ...words] = argv;
-  const allowed = verb === 'place' ? ['--god', '--list', '--plan', '--at'] : verb === 'local' ? ['--list', '--plan'] : [];
+  const allowed = verb === 'place' ? ['--god', '--list', '--plan', '--at'] : verb === 'local' ? ['--list', '--plan'] : verb === 'list' ? ['--plan'] : [];
   if (!allowed.length || words.length !== allowed.length * 2) throw usage();
   const opts = new Map();
   for (let i = 0; i < words.length; i += 2) {
@@ -518,7 +595,7 @@ function input(argv) {
   }
   const plan = opts.get('--plan');
   if (!Object.hasOwn(SITES, plan)) throw usage();
-  if (verb === 'local') return { verb, plan, listFile: opts.get('--list') };
+  if (verb === 'local' || verb === 'list') return { verb, plan, listFile: opts.get('--list') };
   const xy = opts.get('--at');
   if (!/^-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?$/.test(xy)) throw usage();
   const [x, z] = xy.split(',').map(Number);
@@ -531,26 +608,19 @@ function input(argv) {
 
 async function main(argv, signal) {
   const { verb, plan, at, god, listFile } = input(argv);
+  // the plan's own site list, for --list: the deck's fixture, the shade's rows made from its plan (#8291)
+  if (verb === 'list') return setupParts(plan);
   let list;
   try { list = JSON.parse(await readFile(listFile, 'utf8')); } catch { throw fault('list', 'list-unreadable'); }
   commandsByKind(list, plan);
-  const local = join(REPO_ROOT, '.local');
-  await mkdir(local, { recursive: true, mode: 0o700 });
-  // A linked .local could move disposable homes outside the checkout.
-  if (await realpath(local) !== local) throw fault('scratch', 'scratch-not-local');
-  const dir = await mkdtemp(join(local, 'rack-site-'));
-  let result;
+  if (verb === 'local') return rehearseLocal({ plan, list, signal });
+  const dir = await scratchDir();
   try {
-    if (verb === 'local') {
-      result = await rehearse({ plan, list, dir, harness: await simulatedHarness(dir, signal) });
-    } else {
-      const run = command(god[0], god.slice(1), { signal });
-      result = { ok: true, ...await placeSite({ plan, list, at, dir, god: async (...words) => (await run(words)).answer }) };
-    }
+    const run = command(god[0], god.slice(1), { signal });
+    return { ok: true, ...await placeSite({ plan, list, at, dir, god: async (...words) => (await run(words)).answer }) };
   } finally {
-    if (!result?.cleanup) await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true });
   }
-  return result;
 }
 
 if (isMain(import.meta.url)) {
@@ -560,7 +630,7 @@ if (isMain(import.meta.url)) {
   process.once('SIGTERM', abort);
   main(process.argv.slice(2), controller.signal).then(result => {
     console.log(JSON.stringify(result));
-    if (!result.ok) process.exitCode = 1;
+    if (!Array.isArray(result) && !result.ok) process.exitCode = 1;
   }).catch(error => {
     console.log(JSON.stringify({ ok: false, failed: error.step ?
       { step: error.step, code: error.code, detail: error.detail, place: error.place } : { code: 'site-failed' } }));

@@ -63,7 +63,7 @@ test('checks: the merge queue\'s green ci run at the head counts for ci-ok and t
   const env = { PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r' };
   const refused = run(['checks', sha], { ...env, QUEUED: '0' });
   assert.equal(refused.status, 3, refused.stdout + refused.stderr);
-  for (const n of ['ci-ok', 'v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-long', 'v2-worldd-edit', 'v2-wasm', 'v2-client']) assert.match(refused.stdout, new RegExp(`release.missing-check: ${n} `));
+  for (const n of ['ci-ok', 'v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-long', 'v2-worldd-slow', 'v2-worldd-edit-0', 'v2-worldd-edit-1', 'v2-wasm', 'v2-client']) assert.match(refused.stdout, new RegExp(`release.missing-check: ${n} `));
   const passed = run(['checks', sha], { ...env, QUEUED: '1' });
   assert.equal(passed.status, 0, passed.stdout + passed.stderr);
   assert.match(passed.stdout, /merge queue's ci run passed/);
@@ -778,6 +778,7 @@ test('entries: plan lists each world\'s changes and changes nothing; the move st
   exe(join(bins, 'worldd'), [
     'case "$1" in schemas) exit 0 ;; entries) ;; *) exit 1 ;; esac',
     '[ -d "$6/body" ] || exit 1',
+    '[ -z "$SLOW_ENTRIES" ] || exec sleep 60',
     'echo "ride: a ride line the world prints"',
     'echo "entries: ${4##*/}: change eden:humanoid aaaaaaaaaaaa..bbbbbbbbbbbb (eden.humanoid.json)"',
     'if [ "$2" = stage ]; then mkdir -p "$4/entries.next"; echo new > "$4/entries.next/eden.humanoid.json"; echo "entries: ${4##*/}: 1 staged, 0 unchanged"; fi',
@@ -790,6 +791,7 @@ test('entries: plan lists each world\'s changes and changes nothing; the move st
     'f="$WORLDS_ROOT/worlds/$1"',
     `if [ -d "$f/entries.next" ]; then echo "$1 rehearsed $(cat "$f/entries.next/eden.humanoid.json")" >> "${deployed}"; else echo "$1 rehearsed own" >> "${deployed}"; fi`,
     '[ -z "$FAIL_DEPLOY" ] || exit 1',
+    '[ -z "$KILL_DEPLOY" ] || { echo note > "$f/entries.swapping"; exit 137; }',
     'if [ -d "$f/entries.next" ]; then mv "$f/entries" "$f/entries.before"; mv "$f/entries.next" "$f/entries"; fi',
   ].join('\n'));
   exe(join(bins, 'gateway-upgrade'), 'exit 0');
@@ -824,6 +826,14 @@ test('entries: plan lists each world\'s changes and changes nothing; the move st
   assert.equal(read(worlds, 'up/entries/eden.humanoid.json'), 'old\n', 'a plan changes nothing');
   assert.equal(existsSync(join(worlds, 'up/entries.next')), false, 'a plan stages nothing');
 
+  // One that does not come back is stopped, says so, and stops nothing else.
+  if (spawnSync('timeout', ['--version']).status === 0) {
+    const slow = run(['entries', 'stage', sha], { ...env, SLOW_ENTRIES: '1', ENTRIES_WITHIN_S: '1' });
+    assert.equal(slow.status, 0, slow.stdout + slow.stderr);
+    assert.match(slow.stdout, /^entries: up: not upgraded: worldd entries stage stopped \(exit 124; it has 1 s\)$/m);
+    assert.equal(existsSync(join(worlds, 'up/entries.next')), false, 'nothing staged');
+  }
+
   // A failed deploy leaves the world's own entries and nothing staged.
   const failed = run(['move', sha, 'up'], { ...env, FAIL_DEPLOY: '1' });
   assert.equal(failed.status, 3, failed.stdout + failed.stderr);
@@ -831,6 +841,12 @@ test('entries: plan lists each world\'s changes and changes nothing; the move st
   assert.equal(read(worlds, 'up/entries/eden.humanoid.json'), 'old\n');
   assert.equal(existsSync(join(worlds, 'up/entries.next')), false);
   assert.deepEqual(read(deployed).trim().split('\n'), ['up rehearsed new'], 'the deploy rehearsed the release\'s entries');
+
+  // One killed as it swaps them (#9483): entries.next may be the world's own by then, and stays for the next look.
+  const killed = run(['move', sha, 'up'], { ...env, KILL_DEPLOY: '1' });
+  assert.equal(killed.status, 3, killed.stdout + killed.stderr);
+  assert.equal(existsSync(join(worlds, 'up/entries.next')), true, 'left as the kill left it');
+  rmSync(join(worlds, 'up/entries.swapping'));
 
   rmSync(deployed);
   const moved = run(['move', sha, 'up'], env);
@@ -857,11 +873,11 @@ test('rollback refuses a build from before #4954 for a world on a store generati
   const old = run(['rollback', toOld, from, fresh, kept], env);
   assert.equal(old.status, 3, old.stdout + old.stderr);
   assert.match(old.stdout, new RegExp(`refused: rollback\\.generation: ${fresh} is on store generation g/20261125T010000Z/, which 1220000000000000… cannot read`));
-  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [`deploy rollback ${kept} ${toOld} --from ${from} --leave-asleep`], 'only the world on no generation');
+  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [`deploy rollback ${kept} ${toOld} --from ${from} --leave-asleep --entries-within-s 300`], 'only the world on no generation');
   rmSync(log);
   const ok = run(['rollback', to, from, fresh], env);
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
-  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [`deploy rollback ${fresh} ${to} --from ${from} --leave-asleep`]);
+  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [`deploy rollback ${fresh} ${to} --from ${from} --leave-asleep --entries-within-s 300`]);
 });
 
 test('move: a world whose rehearsal fails keeps its build and the other worlds move; the canary\'s, or any later failure, stops the move', async () => {

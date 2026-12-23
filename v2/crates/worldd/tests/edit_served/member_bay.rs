@@ -3,7 +3,7 @@ use super::member_unloaded::flat;
 use super::*;
 use replica::effects::{Body, Cause, Change, Effect, Part, read_id};
 use replica::rules::json::Value as J;
-use replica::world_model::plain;
+use replica::world_model::{plain, show};
 use sim::activity::carry::{F_GOAL, F_LOAD, Load, grips};
 use skills::wear::{BODY, Catalogue};
 use std::collections::BTreeSet;
@@ -34,16 +34,18 @@ fn a_retained_holder_does_not_keep_its_old_pickup() {
     );
 }
 
-fn install_presets(w: &Seeded, roster: [&str; 4]) -> Catalogue {
+pub(super) fn install_presets(w: &Seeded, roster: [&str; 4]) -> Catalogue {
     let text = format!(
         r#"{{"format":"souls/bodies/1","bodies":[
           {{"preset":"medium","hash":"{}","size":"medium","height":2000,"hover":0}},
           {{"preset":"large","hash":"{}","size":"large","height":2500,"hover":0}},
-          {{"preset":"floater","hash":"{}","size":"large","height":1450,"hover":1450}}
+          {{"preset":"floater","hash":"{}","size":"large","height":1450,"hover":1450}},
+          {{"preset":"tall","hash":"{}","size":"standard","height":2000,"hover":0}}
         ]}}"#,
         "61".repeat(32),
         "62".repeat(32),
-        "63".repeat(32)
+        "63".repeat(32),
+        "64".repeat(32)
     );
     let catalogue = Catalogue::read(&text).unwrap();
     std::fs::write(w.dir.join("bodies.json"), text).unwrap();
@@ -63,7 +65,7 @@ fn install_presets(w: &Seeded, roster: [&str; 4]) -> Catalogue {
     catalogue
 }
 
-fn pinned(file: &Path, expected: &str) -> J {
+pub(super) fn pinned(file: &Path, expected: &str) -> J {
     let bytes = std::fs::read(file).unwrap();
     assert_eq!(
         replica::encode::to_hex(&replica::ids::sha256(&bytes)),
@@ -72,7 +74,7 @@ fn pinned(file: &Path, expected: &str) -> J {
     json::parse(std::str::from_utf8(&bytes).unwrap()).unwrap()
 }
 
-fn field<'a>(v: &'a J, k: &str) -> &'a str {
+pub(super) fn field<'a>(v: &'a J, k: &str) -> &'a str {
     v.get(k).unwrap().str().unwrap()
 }
 fn num(v: &J) -> i64 {
@@ -84,19 +86,19 @@ fn num(v: &J) -> i64 {
 fn mm(v: &J) -> i64 {
     (v.to_json().parse::<f64>().unwrap() * 1000.).round() as i64
 }
-fn slot_kind(v: &J) -> &str {
+pub(super) fn slot_kind(v: &J) -> &str {
     let [k] = v.get("kinds").unwrap().arr().unwrap() else {
         panic!("one admitted kind")
     };
     k.str().unwrap()
 }
 type Slots = [(String, J)];
-fn number(slots: &Slots, k: &str) -> u64 {
+pub(super) fn number(slots: &Slots, k: &str) -> u64 {
     1 + slots.iter().position(|v| v.0 == k).unwrap() as u64
 }
 
 // Ground offsets in mm, in the creator's order. Row labels describe staging, not assignment.
-fn staging(slots: &Slots, root: &Path, deck: bool) -> Vec<(String, i64, i64, i64)> {
+pub(super) fn staging(slots: &Slots, root: &Path, deck: bool) -> Vec<(String, i64, i64, i64)> {
     if !deck {
         return slots
             .iter()
@@ -134,13 +136,44 @@ fn staging(slots: &Slots, root: &Path, deck: bool) -> Vec<(String, i64, i64, i64
         .collect()
 }
 
-fn place(w: &Seeded, socket: &Path, author: (Id, Actor), ops: &[Op]) -> BTreeMap<u64, Id> {
+pub(super) fn place(
+    w: &Seeded,
+    socket: &Path,
+    author: (Id, Actor),
+    ops: &[Op],
+) -> BTreeMap<u64, Id> {
+    edit_from(w, socket, author, 1, ops, false)
+}
+
+/// [`place`] by a creator who has edited before, its first number `first`.
+pub(super) fn edit_from(
+    w: &Seeded,
+    socket: &Path,
+    author: (Id, Actor),
+    first: u64,
+    ops: &[Op],
+    while_moving: bool,
+) -> BTreeMap<u64, Id> {
+    let got = try_edit_from(w, socket, author, first, ops, while_moving);
+    assert_eq!(got.kind, 1, "staging {got:?}");
+    got.names
+}
+
+/// The same request where refusal is under test.
+pub(super) fn try_edit_from(
+    w: &Seeded,
+    socket: &Path,
+    author: (Id, Actor),
+    first: u64,
+    ops: &[Op],
+    while_moving: bool,
+) -> Got {
     let mut maker = connect_socket(socket);
     maker
         .set_read_timeout(Some(Duration::from_secs(60)))
         .unwrap();
     let mut basis = 0;
-    for seq in 1..=20 {
+    for seq in first..first + 20 {
         let bytes = edit_batch_intent(w, author.1, seq, basis, ops.to_vec());
         maker
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
@@ -148,12 +181,13 @@ fn place(w: &Seeded, socket: &Path, author: (Id, Actor), ops: &[Op]) -> BTreeMap
         maker.write_all(&bytes).unwrap();
         clock_sent(&maker, clock_of(&w.dir).as_ref(), author.0, seq);
         let got = socket_end(&mut maker);
-        if got.reason == "edit.stale" {
+        // The test stages its obstruction with a crew already moving. A stale check
+        // changed no part of the yard. Submit the same edit against the current world.
+        if got.reason == "edit.stale" || (while_moving && got.reason == "edit.body-stale") {
             basis = got.version;
             continue;
         }
-        assert_eq!(got.kind, 1, "staging {got:?}");
-        return got.names;
+        return got;
     }
     panic!("stale setup")
 }
@@ -744,6 +778,7 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
             .members,
         ms
     );
+    holders_were_there(&w);
     let (replay, _) = served_copy(&w);
     assert_eq!(copy.version(), replay.version());
     assert_eq!(
@@ -784,6 +819,16 @@ fn check_handoff(
             let part = Part::read(&bytes).unwrap();
             if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
                 for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    // The raise begins while its frame is still held above the ground: nobody climbs beside it.
+                    if members.iter().any(|m| m.body == id) {
+                        let stood = poses.get(&id).map_or(pose.position.y, |p: &Vec3| p.y);
+                        assert_eq!(
+                            pose.position.y,
+                            stood,
+                            "{} leaves the ground",
+                            replica::world_model::show(id)
+                        );
+                    }
                     poses.insert(id, pose.position);
                 }
             }
@@ -896,8 +941,25 @@ fn joist_idle_clearance_allows_leave_while_exits_are_occupied() {
     joist_idle_clearance(ClearanceTrial::BoxedLeave);
 }
 
+/// #9239: a crew far off is sent to the place its joist is fed from. Once that is picked another Soul walks onto the
+/// lead's place there, and stands on it for four seconds: the put is judged as the world is then, so the crew keeps
+/// clear of that body, the joist is not set in through it, and it is seated when the body is gone.
+#[test]
+fn joist_way_taken_by_another_on_the_way_is_never_gone_through() {
+    joist_idle_clearance(ClearanceTrial::Taken(true));
+}
+
+/// #9185: the same for longer than the crew's walk to its place is tried: it is refused by name, and tried again as soon
+/// as the body has moved. Meanwhile the crew has set its joist down and the build says who is in the way (#9201).
+#[test]
+fn joist_way_taken_past_the_last_try_is_walked_once_it_is_free() {
+    joist_idle_clearance(ClearanceTrial::Taken(false));
+}
+
 #[derive(PartialEq, Eq)]
 enum ClearanceTrial {
+    /// For four seconds, or until the build says that the place could not be reached.
+    Taken(bool),
     Joined,
     Departed,
     Occupied,
@@ -907,6 +969,19 @@ enum ClearanceTrial {
     BoxedLeave,
 }
 
+/// The ground point of a `souls:member-step`.
+fn step_to(v: &Value) -> Vec3 {
+    let Value::Array(p) = v else {
+        panic!("ground point")
+    };
+    let n = |i: usize| match p[i] {
+        Value::Uint(n) => i64::try_from(n).unwrap(),
+        Value::Nint(n) => -1 - i64::try_from(n).unwrap(),
+        _ => panic!("ground coordinate"),
+    };
+    Vec3::new(n(0), n(1), n(2))
+}
+
 fn joist_idle_clearance(trial: ClearanceTrial) {
     use std::fs;
     let depart = trial == ClearanceTrial::Departed;
@@ -914,7 +989,10 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
     let small = trial == ClearanceTrial::Small;
     let boxed = matches!(trial, ClearanceTrial::Boxed | ClearanceTrial::BoxedLeave);
     let reserved = trial == ClearanceTrial::Reserved;
+    let taken = matches!(trial, ClearanceTrial::Taken(_));
     let d = scratch(match trial {
+        ClearanceTrial::Taken(true) => "joist-way-taken",
+        ClearanceTrial::Taken(_) => "joist-way-taken-long",
         ClearanceTrial::BoxedLeave => "joist-idle-boxed-leave",
         ClearanceTrial::Boxed => "joist-idle-boxed",
         ClearanceTrial::Reserved => "joist-idle-reserved",
@@ -984,7 +1062,14 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
 
     let point = |dx, dz| Vec3::new(x * 1000 + dx, 0, z * 1000 + dz);
     let mut opener = Hand::new(&socket, &w, w.souls[4]);
-    opener.walk_to(w.ground, point(-10_000_000, -7_500_000));
+    opener.walk_to(
+        w.ground,
+        match taken {
+            // 2 m from where the lead will stand, clear of everybody's way.
+            true => point(3_451_000, -3_200_000),
+            false => point(-10_000_000, -7_500_000),
+        },
+    );
     assert_eq!(socket_end(&mut opener.s).kind, 1);
     let mut crew = [0, 1, 2, 3].map(|n| Hand::new(&socket, &w, w.souls[n]));
     let (_, rules) = served_copy(&w);
@@ -1064,16 +1149,12 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
         assert_eq!(where_is(&w, apple).0, Some(bodies[3]));
     }
 
-    // A separate walker reserves the first point at lift time. The place
-    // planner offers the idle member a nearby spot short of the request.
-    let outside = point(1_020_000, -7_150_000);
+    // A separate walker reserves the first point at lift time, from where it
+    // stands 12 m off. The place planner offers the idle member a nearby spot
+    // short of the request. The world picks the idle member's place once the
+    // crew's first put is answered, up to 2.4 s after the lift ends (#9186:
+    // 1,129 places at 24 a tick), and the walker is still on its way then.
     let contested = point(1_020_000, -2_950_000);
-    if reserved {
-        opener.walk_to(w.ground, outside);
-        let got = socket_end(&mut opener.s);
-        assert_eq!(got.kind, 1, "outside approach: {got:?}");
-    }
-
     let mut outside_crew = Vec::new();
     if boxed {
         for (i, at) in [
@@ -1141,9 +1222,18 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
     let mut stopped_at: Option<[Vec3; 2]> = None;
     let mut personal_walk = false;
 
-    let mut remaining = 45_000u64;
+    // Where the lead stands to feed the joist in (`Taken`), and when the other Soul came to stand there and went.
+    let lead_place = point(3_451_000, -1_172_000);
+    let mut stood: Option<i64> = None;
+    let mut build_said = false;
+    let mut gone = None;
+    let mut remaining = if taken { 60_000u64 } else { 45_000 };
     while remaining > 0 {
-        let ms = if reserved && !sent { 50 } else { 250 };
+        let ms = if (reserved || taken) && !sent {
+            50
+        } else {
+            250
+        };
         pass(&w, Duration::from_millis(ms));
         remaining = remaining.saturating_sub(ms);
         let rows = logged_all(&w);
@@ -1178,6 +1268,14 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
                         bodies[i].counter(),
                         feet[3]
                     );
+                    if stood.is_some() && gone.is_none() {
+                        let on = body_at(&w, body_of(&w, opener.soul));
+                        let gap = flat(*worker, on);
+                        assert!(
+                            gap >= room,
+                            "through the other Soul: {gap} µm, {worker:?} and {on:?}"
+                        );
+                    }
                 }
             }
             for e in &part.effects {
@@ -1204,19 +1302,18 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
                             assert_eq!(e.envelope.node, parent);
                             assert_eq!(e.envelope.actor, Actor::Soul(idle.soul));
                             assert_eq!(e.envelope.cause, Cause::Intent(idle.intent));
-                            let Value::Array(p) = &f[&5] else {
-                                panic!("ground point")
-                            };
-                            let n = |i: usize| match p[i] {
-                                Value::Uint(n) => i64::try_from(n).unwrap(),
-                                Value::Nint(n) => -1 - i64::try_from(n).unwrap(),
-                                _ => panic!("ground coordinate"),
-                            };
-                            let at = Vec3::new(n(0), n(1), n(2));
+                            let at = step_to(&f[&5]);
                             let old = parking.replace(at);
                             if !reserved {
                                 assert!(old.is_none());
                             } else if !refused {
+                                if old.is_none() {
+                                    let on = body_at(&w, body_of(&w, opener.soul));
+                                    assert!(
+                                        flat(on, contested) > 2_000_000,
+                                        "the walker is still on its way as the place is picked: {on:?}"
+                                    );
+                                }
                                 assert_eq!(at, contested);
                                 if old.is_some() {
                                     retries += 1;
@@ -1228,15 +1325,31 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
                             }
                         }
                         "souls:member-waiting"
-                            if reserved
-                                && e.envelope.node == parent
+                            if (taken || (reserved && e.envelope.node == parent))
                                 && f.get(&2)
                                     == Some(&Value::Bytes(
                                         b"member.place-unreachable".to_vec(),
                                     )) =>
                         {
-                            assert_eq!(parking, Some(contested));
-                            assert_eq!(approaches, 0);
+                            if reserved {
+                                assert_eq!(parking, Some(contested));
+                                assert_eq!(approaches, 0);
+                            }
+                            if taken && e.envelope.node == parent {
+                                // #9202: the build's words and its stated fact name the same body, the one on the
+                                // lead's place.
+                                let on = body_of(&w, opener.soul);
+                                let Some(Value::Bytes(words)) = f.get(&3) else {
+                                    panic!("the build's words: {f:?}")
+                                };
+                                let words = String::from_utf8_lossy(words).into_owned();
+                                eprintln!("the build says {words:?}, tested {:?}", f.get(&5));
+                                let named = format!("{} is in the way", show(on));
+                                assert!(words.contains(&named), "{words}");
+                                assert_eq!(f.get(&5), Some(&on.to_value()));
+                                assert_eq!(f.get(&8), Some(&Value::Uint(target)));
+                                build_said = true;
+                            }
                             refused = true;
                         }
                         "souls:member-step" if lifted && read_id(&f[&2]).unwrap() == bodies[0] => {
@@ -1244,6 +1357,13 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
                                 assert!(redirected, "wait for clearance even between retries");
                             }
                             assert!(!boxed || opened, "lead before exit opened");
+                            if taken {
+                                let to = step_to(&f[&5]);
+                                assert!(
+                                    flat(to, lead_place) <= worldd::bodies::ON_PLACE,
+                                    "the place the other Soul stands on is the lead's: {to:?}"
+                                );
+                            }
                             approaches += 1;
                             if !controlled {
                                 let at = parking
@@ -1292,6 +1412,27 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
             }
             opened = true;
         }
+        if taken && parking.is_some() {
+            let on = body_at(&w, body_of(&w, opener.soul));
+            if !sent {
+                assert_eq!(approaches, 0, "the crew has not set off yet");
+                opener.walk_to(w.ground, lead_place);
+                sent = true;
+            } else if stood.is_none() && flat(on, lead_place) <= sim::orders::ARRIVED {
+                stood = Some(world_tick(&w));
+            } else if let Some(at) = stood
+                && gone.is_none()
+                && match trial {
+                    ClearanceTrial::Taken(false) => refused,
+                    _ => world_since(&w, at) >= Duration::from_secs(4),
+                }
+            {
+                assert!(approaches > 0, "the crew came while it stood there");
+                assert!(!fitted, "set in with a body on the lead's place");
+                opener.walk_to(w.ground, point(3_451_000, -7_000_000));
+                gone = Some(world_tick(&w));
+            }
+        }
         if reserved && lift && !sent {
             opener.walk_to(w.ground, contested);
             sent = true;
@@ -1336,6 +1477,10 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
         }
     }
     assert!(!boxed || (waiting && opened));
+    assert!(
+        !taken || gone.is_some(),
+        "the other Soul came to stand there: {stood:?}"
+    );
     let live = served_copy(&w).0;
     eprintln!(
         "joist departure={depart} lifted={lifted} left={left} closest={closest} feet={feet:?}"
@@ -1344,6 +1489,17 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
     assert!(approaches > 0, "loaded lead took the fitting approach");
     assert!(fitted, "the original joist seats after physical clearance");
     assert_eq!(in_slot(live.tree(), site, target), Some(stock));
+    if let Some(gone) = gone {
+        let after = world_since(&w, gone);
+        eprintln!("seated {after:?} after the other Soul went, refused {refused}");
+        // Its walk off the place, the crew's last metres and the set-in: far less than the minute a stalled put waits.
+        assert!(
+            after < Duration::from_secs(20),
+            "{after:?} with the way free"
+        );
+        assert_eq!(refused, trial == ClearanceTrial::Taken(false));
+        assert_eq!(build_said, refused, "the build says it too");
+    }
     if controlled {
         assert!(left && parking.is_none() && personal_walk);
         assert!(

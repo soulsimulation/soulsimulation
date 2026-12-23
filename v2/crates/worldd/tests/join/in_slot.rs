@@ -231,6 +231,8 @@ fn tree_rules() -> TreeRules {
         ]),
         souls: (1..=4).map(soul).collect(),
         audiences: BTreeMap::new(),
+        plain: Default::default(),
+        lends: Default::default(),
     }
 }
 
@@ -312,6 +314,7 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })?;
     b.add_place(PlaceAt {
         thing: chair(),
@@ -321,6 +324,7 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })?;
     b.add_place(PlaceAt {
         thing: upper_chair(),
@@ -330,6 +334,7 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
         floor: upstairs,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })?;
     let pose = Pose {
         frame: Frame {

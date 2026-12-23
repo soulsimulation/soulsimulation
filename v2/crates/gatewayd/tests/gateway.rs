@@ -93,6 +93,8 @@ async fn world(listener: UnixListener, answered: Arc<AtomicUsize>) {
                     changed: Vec::new(),
                     op: None,
                     detail: None,
+                    stand: None,
+                    next: None,
                 }
             } else if i.sequence >= 100 {
                 sequence += 1;
@@ -104,6 +106,8 @@ async fn world(listener: UnixListener, answered: Arc<AtomicUsize>) {
                     changed: Vec::new(),
                     op: None,
                     detail: None,
+                    stand: None,
+                    next: None,
                 }
             } else {
                 sequence += 1;

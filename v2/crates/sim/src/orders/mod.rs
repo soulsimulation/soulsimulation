@@ -4,10 +4,14 @@
 //! - **One intent starts one.** [`Orders::accept`] reads an order intent and starts its skill (`skills::orders`) on
 //!   the body under a driver of its own, claiming what the skill's shape claims (B1, T9). Its record is an entry on
 //!   the body carrying K13b's [`ORDER`] event (`{1: intent, 2: verb, 3: target node, 4: [0, 0, 0], 5: expiry}`) with
-//!   the intent itself as field 6, so the log alone hands it back after a restart ([`Orders::resume`]).
+//!   the intent itself as field 6, so the log alone hands it back after a restart ([`Orders::resume`]). It is for
+//!   everyone, but where its target may not be named ([`Where::thing_named`]: a closed container or a thing in one)
+//!   it is for the ordering body alone (#9055); the world's log keeps it whole either way. So is every entry the order
+//!   writes once its target may not be named, its end among them, whenever that is found (#9076).
 //! - **Ends, each a named effect** (K13b's [`ORDER_ENDED`]): [`EXPIRED`] at its expiry, [`CANCELLED`] by a
 //!   `souls:cancel` naming its sequence, [`REPLACED`] by an intent whose field 10 names it, [`TARGET_GONE`] when the
-//!   leader or the slot is gone, and [`DISPLACED`] when another claim took what it held (B2's cancel rules: a body
+//!   leader or the slot is gone (a queue's thing carried into a closed container its Soul does not see into is gone
+//!   for it, #9076), and [`DISPLACED`] when another claim took what it held (B2's cancel rules: a body
 //!   that walks away has left its queue). A queue's head that took its slot ends [`DONE`].
 //! - **Every input it produces is logged** as an entry on the body whose cause is the order's intent and whose actor
 //!   is the order's Soul: each controller input of its skill when it changes ([`INPUT`]), the stance a hold sets, and
@@ -24,6 +28,17 @@
 //! change wakes the line, nothing polls the slot. The head then walks onto the stand point and takes the slot by the
 //! act its order names, once ([`Take`]); the world commits it (B3) and the next body is the head. A bare queue (no act
 //! named) keeps the head spot and takes nothing: what to do there is the agent's.
+//!
+//! **A line for a role** (#9143). The act at the head may be one the world does not commit itself (any verb but a
+//! slot's sit or lie: a role's join, an entry's form). Such an order names the role it waits for, the link whose
+//! holders fill it, and how many it takes (parameters 2 and 3; the world checks both against the thing's entry before
+//! the order is read). The world says when the role has room ([`Orders::freed`]); the head is then *offered* the act:
+//! [`TAKE`] is written once with the act and the time the offer stands until ([`OFFER`], or the order's expiry if
+//! sooner), and the head keeps its place. Its Soul's own act takes the role, through the ordinary path, and the world
+//! then ends the order [`DONE`] ([`Orders::end_by`]). A head that has not taken it when the offer lapses is ended
+//! [`LAPSED`], and the next is the head: one that does not answer costs the line that long and no more. Each body of
+//! such a line is told its place ([`PLACE`]) when it joins and whenever it changes. One thing has one such line: an
+//! order for another role of a thing others already wait at is refused `order-line-role`.
 //!
 //! Not here: the gateway's path from an arriving intent (I4 hands an order here), ranked fallbacks (I5), plans (I9),
 //! reflexes (R9), a ride's boarding point (E7).
@@ -87,15 +102,47 @@ pub const DISPLACED: &str = "souls:order-displaced";
 pub const NO_WAY: &str = "souls:no-way";
 /// A queue's head took its slot.
 pub const DONE: &str = "souls:done";
+/// #9143: how long the head of a line for a role is offered the role, µs of world time.
+pub const OFFER: Micros = 20_000_000;
+/// #9143: the head of a line for a role did not take the role while it was offered: its order's end, by name.
+pub const LAPSED: &str = "souls:order-offer-lapsed";
+/// #9143: the Soul of a body in a line for a role has been away too long: its order's end, by name.
+pub const AWAY: &str = "souls:order-away";
+/// #9143: what an order tells the Soul whose order it is, and nobody else: its record, its place in a line, what it
+/// is offered and its end. Each names the order, not a body, in field 1, so a view sends it by this list
+/// (`worldd::views::subscription`), whatever the level of that Soul's view (#9271). An order's other entries (its
+/// inputs, its waits) are for the log.
+pub const TO_ITS_SOUL: [&str; 4] = [
+    crate::host::restart::ORDER,
+    crate::host::restart::ORDER_ENDED,
+    PLACE,
+    TAKE,
+];
+/// #9143: a body's place in a line for a role, written when it joins and when it changes: `{1: intent, 2: place}`,
+/// 1 the head.
+pub const PLACE: &str = "souls:order-place";
+
+/// Whether the world itself commits `act` when a line's head takes its slot: a slot's sit or lie. Any other act is
+/// the head's Soul's own to send once it is offered (#9143).
+pub fn commits(act: &Name) -> bool {
+    matches!(act.as_str().rsplit(':').next(), Some("sit" | "lie"))
+}
 /// An input an order produced: `{1: intent, 2: velocity [x, y, z] µm/s}` or `{1: intent, 3: stance}`.
 pub const INPUT: &str = "souls:order-input";
-/// The act a queue's head took: `{1: intent, 2: slot's thing, 3: act}`.
+/// The act a queue's head took: `{1: intent, 2: slot's thing, 3: act}`; 2 only where [`Where::thing_named`] (#9020).
+/// For an act the world does not commit (#9143) it is the offer of that act to the head, with `5: until`, the world
+/// time the offer stands until.
 pub const TAKE: &str = "souls:order-take";
 /// A queue's head on the stand point of its freed slot whose sit would be refused for its way (P4e R1: a body still
 /// in it, `place-way-taken`, or crossing it, `place-way-crossing`): it waits at the head of its line and is offered the
-/// slot again each tick, once the way is clear. `{1: intent, 2: slot's thing, 3: the refusal's name, 4: its words}`,
-/// written when the reason changes: the order's last reason, for its Soul's agent to read why it waits.
+/// slot again each tick, once the way is clear. `{1: intent, 2: slot's thing, 3: the refusal's name (`souls:` before
+/// it, as `souls:place-way-taken`: a world takes text only as a namespaced name), 4: its words}`,
+/// written when the reason changes: the order's last reason, for the log ([`TO_ITS_SOUL`]). Where the thing
+/// may not be named ([`Where::thing_named`], #9020), 2 is left out and the words begin with who is in the way.
 pub const WAITS: &str = "souls:order-waits";
+/// A body standing still in the way of a queue's head is told so (#8853): the stalled walk's event, written where
+/// [`WAITS`] is.
+pub const MAKE_WAY: &str = "souls:make-way";
 
 fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
     Err(Refusal {
@@ -145,7 +192,12 @@ pub enum What {
         turn: Option<([i64; 2], [i64; 2])>,
     },
     /// Stand in line for the slot of `slot` (the target), and take it at the head by `act` (parameter 1), if named.
-    Queue { slot: Id, act: Option<Name> },
+    /// `role` (#9143, parameters 2 and 3): the link whose holders fill the role waited for, and how many it takes.
+    Queue {
+        slot: Id,
+        act: Option<Name>,
+        role: Option<(Name, u64)>,
+    },
 }
 
 /// An order as accepted.
@@ -180,6 +232,40 @@ pub trait Where: Ground {
     fn way(&self, _c: &Controller, _body: Id, _thing: Id) -> Option<Refusal> {
         None
     }
+    /// The body standing still in the way [`Where::way`] refuses for (#8853), if it is a still one. None by default.
+    fn way_still(&self, _c: &Controller, _body: Id, _thing: Id) -> Option<Id> {
+        None
+    }
+    /// What the make-way for [`Where::way_still`]'s body may name of `body`'s way into `thing` (#8995), as a waiting
+    /// sit's does: whether the thing (field 4), and the place its line runs to (field 6: the floor it is reached from
+    /// and the point in that floor's frame, µm), each only where the world's hiding rule lets anyone read it. By
+    /// default the thing, and no place.
+    fn way_named(&self, _c: &Controller, _body: Id, _thing: Id) -> (bool, Option<(Id, Vec3)>) {
+        (true, None)
+    }
+    /// Whether a queue's own public entries may name the thing its line is for (#9020): [`WAITS`]' field 2 and its
+    /// words (field 4), and [`TAKE`]'s field 2, by the rule [`Where::way_named`] names its thing by. Asked of any
+    /// order's target too: where it says no, the order's own record ([`ORDER`]) is written for the ordering body alone
+    /// (#9055). By default yes.
+    fn thing_named(&self, _thing: Id) -> bool {
+        true
+    }
+    /// Whether `thing` is in a closed container whose audience leaves out the Soul of `body` (#9076): for that body, a
+    /// thing that is not there. A queue's thing carried in while the queue is open ends it [`TARGET_GONE`], as a thing
+    /// taken away does; a queue whose Soul sees in goes on, its entries its body's own. By default, whenever it may not
+    /// be named: closed, on a doubt.
+    fn kept_from(&self, thing: Id, _body: Id) -> bool {
+        !self.thing_named(thing)
+    }
+}
+
+/// Who an order's entry is for: everyone, or its body alone where it is private (#9055, #9076).
+fn audience(o: &Order, private: bool) -> Audience {
+    if private {
+        Audience::Of(o.body)
+    } else {
+        Audience::Everyone
+    }
 }
 
 /// A queue's head taking its slot by the act its order names: the world commits it (B3).
@@ -198,9 +284,27 @@ struct Open {
     last: Option<ControllerInput>,
     /// The way refusal its queue last waited for (P4e), so [`WAITS`] is written when it changes.
     waits: Option<Refusal>,
+    /// The still bodies its queue's wait has told (#8853): each once.
+    told: std::collections::BTreeSet<Id>,
     /// A follow the world has paused while it walks the body after its leader by a planned walk (#7183): no skill
     /// runs and no driver holds the legs; its record stays open until the world takes it up again or ends it.
     paused: bool,
+    /// #9076: its target may not be named ([`Where::thing_named`]) since it began or since a tick found it so: every
+    /// entry it writes from then on, its end among them, is its body's own, as its record is (#9055). It stays so.
+    private: bool,
+    /// #9143: the head of a line for a role is offered the role until this world time.
+    offered: Option<Micros>,
+    /// #9143: the place in its line it was last told ([`PLACE`]); 0, none yet.
+    placed: usize,
+}
+
+/// What an order names as its target: the leader of a follow, the thing a queue is for, the body itself for a hold.
+fn target(o: &Order) -> Id {
+    match &o.what {
+        What::Hold { .. } => o.body,
+        What::Follow { leader, .. } => *leader,
+        What::Queue { slot, .. } => *slot,
+    }
 }
 
 struct Line {
@@ -338,13 +442,27 @@ pub fn read(intent: &Intent, id: Id, now: Micros) -> R<Order> {
             }
         }
         QUEUE => {
-            has(&[1])?;
+            has(&[1, 2, 3])?;
             let act = match p.get(&1) {
                 None => None,
                 Some(Value::Text(n)) => Some(n.clone()),
                 _ => return bad("the act at the head is a verb"),
             };
-            What::Queue { slot: node()?, act }
+            let role = match (p.get(&2), p.get(&3)) {
+                (None, None) => None,
+                (Some(Value::Text(link)), Some(Value::Uint(most))) if *most > 0 => {
+                    Some((link.clone(), *most))
+                }
+                _ => return bad("a role is its link's name (2) and how many it takes (3)"),
+            };
+            if act.as_ref().is_some_and(|a| !commits(a)) && role.is_none() {
+                return bad("an act the world does not commit names the role it waits for");
+            }
+            What::Queue {
+                slot: node()?,
+                act,
+                role,
+            }
         }
         _ => return refuse("order-unknown", verb.to_owned()),
     };
@@ -364,6 +482,8 @@ pub struct Orders {
     open: BTreeMap<Id, Open>,
     runs: Vec<Run>,
     lines: BTreeMap<Id, Line>,
+    /// #9143: by thing, the body that was offered its role and has sent the act that takes it.
+    taking: BTreeMap<Id, Taking>,
     /// Each queueing body's spot ([`F_LINE`]), as its skill reads it.
     fields: BTreeMap<Id, BTreeMap<u64, Value>>,
     /// The effects written, in order: each order's record, inputs and end.
@@ -371,6 +491,18 @@ pub struct Orders {
     sequence: u64,
     tree: Tree,
     minter: Minter,
+    /// Each body's last ended order: its intent and the reason it ended by (#8776). Not kept over a restart.
+    ended: BTreeMap<Id, (Id, String)>,
+}
+
+/// #9143: the head of a line for a role has sent the act that takes it: its order is done, and until the role's link
+/// is its own, or [`OFFER`] has passed, the role is offered to nobody else.
+struct Taking {
+    body: Id,
+    soul: Option<Id>,
+    link: Name,
+    most: u64,
+    until: Micros,
 }
 
 impl Default for Orders {
@@ -413,7 +545,7 @@ fn isqrt(n: i128) -> i128 {
     if n <= 0 { 0 } else { n.isqrt() }
 }
 
-fn apart(a: Vec3, b: Vec3) -> i64 {
+pub(crate) fn apart(a: Vec3, b: Vec3) -> i64 {
     let (dx, dz) = (i128::from(b.x - a.x), i128::from(b.z - a.z));
     i64::try_from(isqrt(dx * dx + dz * dz)).unwrap_or(i64::MAX)
 }
@@ -428,12 +560,19 @@ impl Orders {
             open: BTreeMap::new(),
             runs: Vec::new(),
             lines: BTreeMap::new(),
+            taking: BTreeMap::new(),
             fields: BTreeMap::new(),
             log: Vec::new(),
             sequence: 0,
             tree: Tree::start(root, named("souls:orders")),
             minter,
+            ended: BTreeMap::new(),
         }
+    }
+
+    /// The last order that ended on `body`: its intent, and the reason it ended by.
+    pub fn ended(&self, body: Id) -> Option<(Id, &str)> {
+        self.ended.get(&body).map(|(i, r)| (*i, r.as_str()))
     }
 
     /// The open order on `body`, if any.
@@ -451,24 +590,16 @@ impl Orders {
         self.open.get(&body).is_some_and(|o| o.paused)
     }
 
-    /// Pauses `body`'s open follow along a trail (not beside, not at a place) while the world walks the body after
-    /// its leader by a planned walk, the leader standing on another node (#7183: through a doorway, up a stair, which
-    /// a trail never crosses). Its skill stops and its legs are released for the walk; its record stays open, so
-    /// expiry, a leader gone and a cancel still end it. False, and nothing changed, for any other order.
+    /// Pauses `body`'s open follow along a trail or beside its leader (not at a place) while the world walks the body
+    /// after its leader by a planned walk, the leader standing on another node (#7183: through a doorway, up a stair,
+    /// which a follow never crosses; #9121: hand in hand too). Its skill stops and its legs are released for the
+    /// walk; its record stays open, so expiry, a leader gone and a cancel still end it. False, and nothing changed,
+    /// for any other order: a place at an offset is a carry crew's, whose way through a door is its carry's.
     pub fn pause(&mut self, c: &mut Controller, body: Id) -> bool {
         let Some(o) = self.open.get_mut(&body) else {
             return false;
         };
-        if o.paused
-            || !matches!(
-                o.order.what,
-                What::Follow {
-                    beside: None,
-                    at: None,
-                    ..
-                }
-            )
-        {
+        if o.paused || !matches!(o.order.what, What::Follow { at: None, .. }) {
             return false;
         }
         o.paused = true;
@@ -574,14 +705,36 @@ impl Orders {
         self.entry(o, at, ev);
     }
 
+    /// [`Orders::entry_for`], for everyone, or for `o`'s body alone while it is open and private (#9076).
     fn entry(&mut self, o: &Order, at: Micros, ev: Event) {
+        let private = self
+            .open
+            .get(&o.body)
+            .is_some_and(|x| x.order.intent == o.intent && x.private);
+        self.entry_for(o, at, ev, audience(o, private));
+    }
+
+    /// [`Orders::entry`], for `audience`.
+    fn entry_for(&mut self, o: &Order, at: Micros, ev: Event, audience: Audience) {
+        // #9056: a text a world refuses (rule 10, `text-not-a-name`: a bare refusal name) would make it refuse the tick's
+        // whole batch of order effects, dropping every other order's end, take and input with it, and no sim test
+        // commits a batch to see that. Every text an order effect logs is a name, and a sim test that writes one that
+        // is not fails here.
+        debug_assert_eq!(
+            std::iter::once(&Value::Text(ev.name.clone()))
+                .chain(ev.fields.values())
+                .find_map(replica::effects::not_a_name),
+            None,
+            "a text in {} that a world refuses (#9056)",
+            ev.name.as_str()
+        );
         self.log.push(Effect {
             envelope: Envelope {
                 sequence: self.sequence,
                 at,
                 cause: Cause::Intent(o.intent),
                 actor: o.actor,
-                audience: Audience::Everyone,
+                audience,
                 node: o.body,
             },
             body: Entry::Changes(Vec::new()),
@@ -687,6 +840,19 @@ impl Orders {
             What::Queue { slot, .. } if w.slot(*slot).is_none() => {
                 refuse("order-target-gone", show(*slot))
             }
+            // #9143: one thing has one line for one role.
+            What::Queue { slot, role, .. }
+                if self.lines.get(slot).is_some_and(|l| {
+                    l.bodies.first().and_then(|b| self.open.get(b)).is_some_and(
+                        |o| !matches!(&o.order.what, What::Queue { role: r, .. } if r == role),
+                    )
+                }) =>
+            {
+                refuse(
+                    "order-line-role",
+                    "others wait at this thing for another role, or for a place to sit on it",
+                )
+            }
             _ => Ok(()),
         }
     }
@@ -716,12 +882,9 @@ impl Orders {
             What::Queue { .. } => Box::new(Queue { until }),
         };
         let driver = c.claim(body, &skill.shape())?;
+        let to = target(&order);
+        let private = to != body && !w.thing_named(to);
         if record {
-            let to = match &order.what {
-                What::Hold { .. } => body,
-                What::Follow { leader, .. } => *leader,
-                What::Queue { slot, .. } => *slot,
-            };
             let mut ev = restart::Order {
                 intent: order.intent,
                 body,
@@ -740,7 +903,10 @@ impl Orders {
                 ev.fields
                     .insert(7, Value::Array(vec![Value::Uint(1), int(tick)]));
             }
-            self.entry(&order, now, ev);
+            // #9055: its 3 and its intent (6) name the target, so where that may not be named (a closed container or a
+            // thing in one) the record is the ordering body's own, as an act's words are. The world keeps it whole: a
+            // restart reads its own log whatever an entry's audience.
+            self.entry_for(&order, now, ev, audience(&order, private));
         }
         // The claim cancelled any order this body held before (B2): it ends now, displaced.
         self.sweep(c, w, now);
@@ -786,7 +952,11 @@ impl Orders {
                 driver,
                 last: None,
                 waits: None,
+                told: std::collections::BTreeSet::new(),
                 paused: false,
+                private,
+                offered: None,
+                placed: 0,
             },
         );
         Ok(())
@@ -835,15 +1005,109 @@ impl Orders {
         }
     }
 
-    /// Whether the slot's head has an act to take it by.
+    /// Whether the slot's head has an act the world commits to take it by: it walks onto the stand point for it. A
+    /// head offered an act of its own (#9143) keeps its place in the line.
     fn head_takes(&self, slot: Id) -> bool {
         let Some(head) = self.lines.get(&slot).and_then(|l| l.bodies.first()) else {
             return false;
         };
         matches!(
             self.open.get(head).map(|o| &o.order.what),
-            Some(What::Queue { act: Some(_), .. })
+            Some(What::Queue { act: Some(a), .. }) if commits(a)
         )
+    }
+
+    /// #9143: each line for a role: its thing, the role's link, how many it takes, and whether the world last said
+    /// it has room ([`Orders::freed`]).
+    pub fn role_lines(&self) -> Vec<(Id, Name, u64, bool)> {
+        self.lines
+            .iter()
+            .filter_map(|(thing, l)| {
+                let head = self.open.get(l.bodies.first()?)?;
+                match &head.order.what {
+                    What::Queue {
+                        role: Some((link, most)),
+                        ..
+                    } => Some((*thing, link.clone(), *most, l.free)),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+
+    /// #9143: whether `body` is the head of the line at `thing` and is offered its role now.
+    pub fn offered(&self, body: Id, thing: Id) -> bool {
+        self.lines
+            .get(&thing)
+            .is_some_and(|l| l.bodies.first() == Some(&body))
+            && self.open.get(&body).is_some_and(|o| o.offered.is_some())
+    }
+
+    /// #9143: the role waited for at `thing`, its link and how many it takes: its line's, or the one a body is
+    /// taking there.
+    pub fn role_at(&self, thing: Id) -> Option<(Name, u64)> {
+        let line = self
+            .lines
+            .get(&thing)
+            .and_then(|l| self.open.get(l.bodies.first()?))
+            .and_then(|o| match &o.order.what {
+                What::Queue { role, .. } => role.clone(),
+                _ => None,
+            });
+        line.or_else(|| self.taking.get(&thing).map(|t| (t.link.clone(), t.most)))
+    }
+
+    /// #9143: the offered head `body` of the line at `thing` has sent the act that takes its role: its order ends
+    /// [`DONE`] and the role is kept for it ([`Orders::taker`]) until its link is seen ([`Orders::settled`]) or
+    /// [`OFFER`] has passed. False, and nothing done: it is not that line's offered head.
+    pub fn took(
+        &mut self,
+        c: &mut Controller,
+        w: &dyn Where,
+        body: Id,
+        thing: Id,
+        now: Micros,
+    ) -> bool {
+        if !self.offered(body, thing) {
+            return false;
+        }
+        let Some((link, most)) = self.role_at(thing) else {
+            return false;
+        };
+        let soul = match self.open.get(&body).map(|o| o.order.actor) {
+            Some(Actor::Soul(s)) => Some(s),
+            _ => None,
+        };
+        self.end(c, w, body, DONE, now);
+        self.taking.insert(
+            thing,
+            Taking {
+                body,
+                soul,
+                link,
+                most,
+                until: now.saturating_add(OFFER),
+            },
+        );
+        true
+    }
+
+    /// #9143: the body the role at `thing` is kept for, and its Soul.
+    pub fn taker(&self, thing: Id) -> Option<(Id, Option<Id>)> {
+        self.taking.get(&thing).map(|t| (t.body, t.soul))
+    }
+
+    /// #9143: each thing whose role is kept for a body that is taking it, with the role's link.
+    pub fn takings(&self) -> Vec<(Id, Name)> {
+        self.taking
+            .iter()
+            .map(|(thing, t)| (*thing, t.link.clone()))
+            .collect()
+    }
+
+    /// #9143: the body taking the role at `thing` holds it now (or the role is gone): nothing is kept for it.
+    pub fn settled(&mut self, thing: Id) {
+        self.taking.remove(&thing);
     }
 
     /// Ends `body`'s open order by `reason`, written as its [`ORDER_ENDED`] effect: its skill stops, its driver is
@@ -852,6 +1116,7 @@ impl Orders {
         let Some(o) = self.open.remove(&body) else {
             return;
         };
+        self.ended.insert(body, (o.order.intent, reason.to_owned()));
         self.runs
             .retain(|r| !(r.body == body && r.driver == o.driver));
         let _ = c.release(body, o.driver);
@@ -869,7 +1134,7 @@ impl Orders {
             }
         }
         let ev = restart::ended(o.order.intent, reason);
-        self.entry(&o.order, now, ev);
+        self.entry_for(&o.order, now, ev, audience(&o.order, o.private));
     }
 
     /// Ends each order whose driver no longer holds its claim: another claim took it (B2).
@@ -902,6 +1167,12 @@ impl Orders {
     pub fn taken(&mut self, w: &dyn Where, slot: Id) {
         if let Some(l) = self.lines.get_mut(&slot) {
             l.free = false;
+            // #9143: an offer does not outlive the room it was for; the head is offered again when there is room.
+            for b in l.bodies.clone() {
+                if let Some(o) = self.open.get_mut(&b) {
+                    o.offered = None;
+                }
+            }
             self.place(w, slot);
         }
     }
@@ -923,7 +1194,14 @@ impl Orders {
         w: &dyn Where,
         now: Micros,
     ) -> (Vec<Take>, crate::host::Staged) {
+        // #9076: an order whose target may no longer be named writes its body's own entries from here on.
+        for o in self.open.values_mut() {
+            let to = target(&o.order);
+            o.private |= to != o.order.body && !w.thing_named(to);
+        }
         self.sweep(c, w, now);
+        // #9143: a role is kept for the one taking it no longer than an offer stands.
+        self.taking.retain(|_, t| now < t.until);
         let due: Vec<(Id, &'static str)> = self
             .open
             .iter()
@@ -931,7 +1209,10 @@ impl Orders {
                 let gone = match &o.order.what {
                     What::Hold { .. } => false,
                     What::Follow { leader, .. } => c.body(*leader).is_none(),
-                    What::Queue { slot, .. } => w.slot(*slot).is_none(),
+                    // #9076: a thing that may no longer be named, kept from this body's Soul, is gone for it.
+                    What::Queue { slot, .. } => {
+                        w.slot(*slot).is_none() || (!w.thing_named(*slot) && w.kept_from(*slot, *b))
+                    }
                 };
                 // A body on another floor than its line's has no way to it on this one (B7c): ended by name.
                 let elsewhere = match &o.order.what {
@@ -944,6 +1225,9 @@ impl Orders {
                 };
                 if now >= o.order.expires {
                     Some((*b, EXPIRED))
+                } else if o.offered.is_some_and(|until| now >= until) {
+                    // #9143: the head did not take the role it was offered: the next is the head.
+                    Some((*b, LAPSED))
                 } else if gone {
                     Some((*b, TARGET_GONE))
                 } else if elsewhere {
@@ -977,6 +1261,26 @@ impl Orders {
             let What::Queue { act: Some(act), .. } = &order.what else {
                 continue;
             };
+            if !commits(act) {
+                // #9143: the head is offered the act, once, where it stands; its Soul sends it. Not while the one
+                // before it is still taking the role.
+                let offered = self.open.get(&head).is_some_and(|o| o.offered.is_some());
+                if !offered && !self.taking.contains_key(&slot) {
+                    let (order, act) = (order.clone(), act.clone());
+                    let until = order.expires.min(now.saturating_add(OFFER));
+                    let mut fields = vec![(1, order.intent.to_value())];
+                    if w.thing_named(slot) {
+                        fields.push((2, slot.to_value()));
+                    }
+                    fields.push((3, Value::Text(act)));
+                    fields.push((5, Value::Uint(u64::try_from(until).unwrap_or(0))));
+                    self.write(&order, now, TAKE, fields);
+                    if let Some(o) = self.open.get_mut(&head) {
+                        o.offered = Some(until);
+                    }
+                }
+                continue;
+            }
             let there = c
                 .body(head)
                 .is_some_and(|b| node_of(b) == floor && apart(b.pose.position, stand) <= ARRIVED);
@@ -985,6 +1289,9 @@ impl Orders {
             }
             // A head whose sit would be refused for its way waits at the head of its line, legs still held, and is
             // offered the slot again the next tick (P4e R1, main 29 Nov): never dropped by a refused take.
+            // #9020: the entries below are public and logged, so a thing that is a closed container or in one is named
+            // in none of them, by the rule the make-way names it by (field 4 there, [`Where::way_named`]).
+            let shown = w.thing_named(slot);
             if let Some(r) = w.way(c, head, slot) {
                 let order = order.clone();
                 let again = self
@@ -992,17 +1299,60 @@ impl Orders {
                     .get(&head)
                     .is_some_and(|o| o.waits.as_ref() == Some(&r));
                 if !again {
-                    self.write(
-                        &order,
-                        now,
-                        WAITS,
-                        vec![
-                            (1, order.intent.to_value()),
-                            (2, slot.to_value()),
-                            (3, Value::Text(named(r.name))),
-                            (4, Value::Bytes(r.detail.as_bytes().to_vec())),
-                        ],
-                    );
+                    // The words begin with the thing (`<thing>: <who> stands in the way; ...`): left off when it is not
+                    // named. Words that name it elsewhere are said without it.
+                    let thing = show(slot);
+                    let words = match r.detail.strip_prefix(&format!("{thing}: ")) {
+                        _ if shown => r.detail.as_str(),
+                        Some(rest) => rest,
+                        None if r.detail.contains(&thing) => {
+                            "its way is not clear; it waits at the head of its line until it is"
+                        }
+                        None => r.detail.as_str(),
+                    };
+                    let mut fields = vec![(1, order.intent.to_value())];
+                    if shown {
+                        fields.push((2, slot.to_value()));
+                    }
+                    // A world takes text only as a namespaced name (`text-not-a-name`): the refusal's own name under
+                    // `souls:`, as an order's end names its reason ([`restart::ended`]). Bare, the world refused the
+                    // whole batch, this wait and the make-way written with it.
+                    let reason = match r.name.contains(':') {
+                        true => r.name.to_owned(),
+                        false => format!("souls:{}", r.name),
+                    };
+                    fields.push((3, Value::Text(named(&reason))));
+                    fields.push((4, Value::Bytes(words.as_bytes().to_vec())));
+                    self.write(&order, now, WAITS, fields);
+                    // #8853: a body standing still in the head's way is told so, by the event a stalled walk and a
+                    // waiting sit tell one by, on the one who waits: 1 the head, 2 its order, 3 the still body, 4 the
+                    // thing, 5 until (its order's expiry: the head waits at most that long), 6 the place its line
+                    // runs to (#8995). 4 and 6 only where the world's hiding rule lets anyone read them
+                    // ([`Where::way_named`]). The head's wait is its order's, unchanged.
+                    if let Some(by) = w.way_still(c, head, slot)
+                        && self.open.get_mut(&head).is_some_and(|o| o.told.insert(by))
+                    {
+                        let (thing, to) = w.way_named(c, head, slot);
+                        let mut fields = vec![
+                            (1, head.to_value()),
+                            (2, order.intent.to_value()),
+                            (3, by.to_value()),
+                        ];
+                        if thing {
+                            fields.push((4, slot.to_value()));
+                        }
+                        fields.push((5, Value::Uint(u64::try_from(order.expires).unwrap_or(0))));
+                        if let Some((on, p)) = to {
+                            let stand = replica::intents::Stand {
+                                on,
+                                at: [p.x, p.y, p.z],
+                                again: false,
+                                carried: false,
+                            };
+                            fields.push((6, stand.to_value()));
+                        }
+                        self.write(&order, now, MAKE_WAY, fields);
+                    }
                 }
                 if let Some(o) = self.open.get_mut(&head) {
                     o.waits = Some(r);
@@ -1010,16 +1360,12 @@ impl Orders {
                 continue;
             }
             let (order, act) = (order.clone(), act.clone());
-            self.write(
-                &order,
-                now,
-                TAKE,
-                vec![
-                    (1, order.intent.to_value()),
-                    (2, slot.to_value()),
-                    (3, Value::Text(act.clone())),
-                ],
-            );
+            let mut fields = vec![(1, order.intent.to_value())];
+            if shown {
+                fields.push((2, slot.to_value()));
+            }
+            fields.push((3, Value::Text(act.clone())));
+            self.write(&order, now, TAKE, fields);
             if let Some(l) = self.lines.get_mut(&slot) {
                 l.free = false;
             }
@@ -1052,6 +1398,30 @@ impl Orders {
                 _ => EXPIRED.to_owned(),
             };
             self.end(c, w, *b, &reason, now);
+        }
+        // #9143: each body of a line for a role is told its place when it joins and when it changes.
+        let mut tell = Vec::new();
+        for l in self.lines.values() {
+            for (i, b) in l.bodies.iter().enumerate() {
+                let waits = self.open.get(b).filter(|o| {
+                    matches!(&o.order.what, What::Queue { role: Some(_), .. }) && o.placed != i + 1
+                });
+                if waits.is_some() {
+                    tell.push((*b, i + 1));
+                }
+            }
+        }
+        for (b, place) in tell {
+            let Some(o) = self.open.get_mut(&b) else {
+                continue;
+            };
+            o.placed = place;
+            let order = o.order.clone();
+            let fields = vec![
+                (1, order.intent.to_value()),
+                (2, Value::Uint(u64::try_from(place).unwrap_or(0))),
+            ];
+            self.write(&order, now, PLACE, fields);
         }
         (takes, staged)
     }

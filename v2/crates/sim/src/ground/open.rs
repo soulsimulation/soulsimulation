@@ -21,13 +21,17 @@
 //!   changed square lies outside the squares cut so far.
 
 use super::Turn;
-use super::scene::{Doorway, Scene, TREAD_DEPTH, Terrain, Xz};
-use super::{Meet, OpenGround, Piece, SQUARE, Wet, prepare};
+use super::scene::{
+    Doorway, F_WHILE_JOINED, FLOOR, Scene, TREAD_DEPTH, Terrain, Xz, kind_of, looks_about,
+    may_fill, span_of, surfaces_held, xform_to,
+};
+use super::{Meet, OpenGround, Piece, SQUARE, Wet, prepare_on};
 use replica::ids::Id;
+use replica::pose::Vec3;
 use replica::tree::{Handle, Tree};
 use replica::world_model::show;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// How far past a changed child's bounds its squares are cut again, µm, at least: more than a standard body's radius
 /// with its margin, which a box is grown by. A larger body's cut reaches further ([`affect`]).
@@ -55,6 +59,87 @@ const DOOR_REACH: i64 = 3_000_000;
 struct Part {
     scene: Arc<Scene>,
     bb: Option<[i64; 4]>,
+    /// What its floors that may depend on what stands about them ([`looks_about`]) cover, as they were read: a change
+    /// of its floors reads it again.
+    about: Option<[i64; 4]>,
+}
+
+impl Part {
+    /// The ground `gh`'s child at `h`, read on `terrain`.
+    fn of(tree: &Tree, gh: Handle, h: Handle, terrain: Option<&Terrain>) -> Result<Part, String> {
+        let scene = Scene::of_child(tree, gh, h, terrain)?;
+        Ok(Part {
+            bb: bounds(&scene),
+            scene: Arc::new(scene),
+            about: floors_about(tree, gh, h).unwrap_or_else(|_| Some(may_fill(tree, gh, h))),
+        })
+    }
+
+    /// Whether it reads as `other` does.
+    fn reads_as(&self, other: &Part) -> bool {
+        format!("{:?}", self.scene) == format!("{:?}", other.scene)
+    }
+
+    /// Whether what reaches one of `fills` may change its floors, by the rule a carried load's ground is kept by
+    /// (#9440): a tread keeps clear of what lies within two treads' depth of its floor, and no floor asks further.
+    fn may_see(&self, fills: &[[i64; 4]]) -> bool {
+        self.about.is_some_and(|b| {
+            let b = grow(b, 2 * TREAD_DEPTH);
+            fills.iter().any(|f| meets(&b, f))
+        })
+    }
+}
+
+/// Whom an edit of the ground's children may reach beside them (#9451).
+#[derive(Default)]
+pub struct Beside {
+    /// How far the children that hold the change may reach, before it and after ([`Index::fills`]).
+    pub fills: Vec<[i64; 4]>,
+    /// The change touches the open ground only by what stands beside it ([`Index::seen_beside`]): what it changed
+    /// itself is all on a floor.
+    pub only: bool,
+    /// The children read after the change, each once for every body size: a child's scene is the same in each.
+    read: Mutex<BTreeMap<Id, Arc<OnceLock<Option<Part>>>>>,
+}
+
+impl Beside {
+    /// The ground `gh`'s child `k` as the change left it, on the terrain it left: every asker's is that one, for
+    /// [`Index::seen_beside`] asks only of a change that leaves the ground's own as it was. `None`: it cannot be read.
+    fn part(&self, after: &Tree, gh: Handle, k: Id, terrain: Option<&Terrain>) -> Option<Part> {
+        // The sizes are cut on threads of their own: the first to ask reads it, and the others wait for that one.
+        let of = {
+            let mut read = self.read.lock().unwrap_or_else(|p| p.into_inner());
+            read.entry(k).or_default().clone()
+        };
+        of.get_or_init(|| (after.handle(k)).and_then(|h| Part::of(after, gh, h, terrain).ok()))
+            .clone()
+    }
+}
+
+/// The bounds, on the ground `gh`, of the floors of the thing at `h`, and of those in it, that may depend on what
+/// stands about them, one that is no ground now for what lies over it among them. `None`: it has none.
+fn floors_about(tree: &Tree, gh: Handle, h: Handle) -> Result<Option<[i64; 4]>, String> {
+    let mut bb = None;
+    if kind_of(tree, h) != FLOOR {
+        for &c in tree.children(h).unwrap_or(&[]) {
+            if let Some(b) = floors_about(tree, gh, c)? {
+                bb = Some(join(bb, b));
+            }
+        }
+    } else if looks_about(tree, h, gh) {
+        let of = (tree.node(h).and_then(|n| n.parent())).and_then(|p| tree.handle(p));
+        for s in surfaces_held(tree, h, &xform_to(tree, of.ok_or("a floor")?, gh)?)? {
+            ring_bb(&mut bb, &s.ring);
+        }
+    }
+    Ok(bb)
+}
+
+/// Whether the thing at `h` holds a floor that is one only while joined ([`F_WHILE_JOINED`]).
+fn holds_joined(tree: &Tree, h: Handle) -> bool {
+    let marked = |h| (tree.node(h)).is_some_and(|n| n.fields().contains_key(&F_WHILE_JOINED));
+    tree.ever_held(F_WHILE_JOINED)
+        && (marked(h) || (tree.children(h).unwrap_or(&[]).iter()).any(|&c| holds_joined(tree, c)))
 }
 
 /// The open ground's scene by child (see the module's notes). Cheap to clone.
@@ -105,6 +190,24 @@ impl Index {
     /// Each child's part of the open ground's scene, in no set order (#6290: the box what stands on it covers).
     pub fn scenes(&self) -> impl Iterator<Item = &Scene> {
         self.parts.values().map(|p| &*p.scene)
+    }
+
+    /// #8852: the boxes of each child's part of the scene whose bounds meet `bb` (x and z, µm: least, then most), but
+    /// `skip`'s, in the open ground's frame: the boxes that stand near a point on it, read without the tree.
+    pub fn solids_near(
+        &self,
+        bb: [i64; 4],
+        skip: Id,
+    ) -> impl Iterator<Item = &super::scene::Solid> {
+        self.parts
+            .iter()
+            .filter(move |(k, p)| {
+                **k != skip
+                    && p.bb.is_some_and(|b| {
+                        b[0] <= bb[2] && bb[0] <= b[2] && b[1] <= bb[3] && bb[1] <= b[3]
+                    })
+            })
+            .flat_map(|(_, p)| p.scene.solids.iter())
     }
 
     /// The child of the ground whose part of the scene holds the doorway `link` (a step off one of its floors, a
@@ -311,15 +414,7 @@ impl Index {
         let mut parts = BTreeMap::new();
         for &c in tree.children(gh).ok_or("the ground")? {
             let id = tree.node(c).ok_or("a node that is gone")?.id();
-            let scene = Scene::of_child(tree, gh, c, terrain.as_deref())?;
-            let bb = bounds(&scene);
-            parts.insert(
-                id,
-                Part {
-                    scene: Arc::new(scene),
-                    bb,
-                },
-            );
+            parts.insert(id, Part::of(tree, gh, c, terrain.as_deref())?);
         }
         let gates = Scene::ground_doorways(tree, gh)?;
         let waters = Arc::new(water_order(tree, gh, &parts));
@@ -368,13 +463,64 @@ impl Index {
         ids.iter().filter_map(|&n| self.child_of(tree, n)).collect()
     }
 
+    /// How far each child of the ground holding one of the nodes `ids` may reach in `tree` ([`may_fill`]).
+    pub fn fills(&self, tree: &Tree, ids: &[Id]) -> Vec<[i64; 4]> {
+        let Some(gh) = tree.handle(self.ground) else {
+            return Vec::new();
+        };
+        let kids = self.children(tree, ids).into_iter();
+        kids.filter_map(|k| Some(may_fill(tree, gh, tree.handle(k)?)))
+            .collect()
+    }
+
+    /// How far the nodes `ids` themselves may reach in `tree`, for a change that touches no open ground (#9451): what
+    /// else their children of the ground hold is as it was. Not so where a child holds a floor that is one only while
+    /// joined: what lies over that floor says whether it is there, all of it, so the child counts whole.
+    pub fn fills_alone(&self, tree: &Tree, ids: &[Id]) -> Vec<[i64; 4]> {
+        let Some(gh) = tree.handle(self.ground) else {
+            return Vec::new();
+        };
+        let alone = |&n: &Id| {
+            let k = tree.handle(self.child_of(tree, n)?)?;
+            let h = tree.handle(n)?;
+            let whole = || may_fill(tree, gh, k);
+            if h == k || holds_joined(tree, k) {
+                return Some(whole());
+            }
+            let at = xform_to(tree, h, gh).and_then(|x| x.point(Vec3::ZERO));
+            Some(at.map_or_else(
+                |_| whole(),
+                |at| grow([at.x, at.z, at.x, at.z], span_of(tree, h)),
+            ))
+        };
+        ids.iter().filter_map(alone).collect()
+    }
+
+    /// Whether a floor of the ground's children reads otherwise in `after` for a change on a floor that reaches
+    /// `beside`'s fills (#9451): a crate set on one thing's floor cuts back the treads of the floor beside
+    /// it. The change touches the open ground then, though all it changed stands on a floor. One that cannot be read
+    /// counts as reading otherwise.
+    pub fn seen_beside(&self, after: &Tree, beside: &Beside) -> bool {
+        let Some(gh) = after.handle(self.ground) else {
+            return true;
+        };
+        let near = |(_, p): &(&Id, &Part)| p.may_see(&beside.fills);
+        self.parts.iter().filter(near).any(|(k, p)| {
+            let now = beside.part(after, gh, *k, self.terrain.as_deref());
+            now.is_none_or(|now| !now.reads_as(p))
+        })
+    }
+
     /// The squares the nodes `changed` change, cut again from the tree `after` (`before`: the children of the ground
     /// that held them in the tree they were changed on, [`Index::children`]), for a body of `radius` mm; `cut`: the squares cut so far, with their meets. `None` when the whole open
     /// ground must be built again, with why (see the module's notes). `terrain`: the change sets the ground's tiles
-    /// too ([`crate::ground::terrain_only`]), cut again where they differ (#8366).
+    /// too ([`crate::ground::terrain_only`]), cut again where they differ (#8366). `beside`: whom the change may
+    /// reach beside it.
+    #[allow(clippy::too_many_arguments)]
     pub fn recut(
         &self,
         before: &BTreeSet<Id>,
+        beside: &Beside,
         after: &Tree,
         changed: &[Id],
         radius: i64,
@@ -411,16 +557,19 @@ impl Index {
             let old = parts.remove(&k);
             let new = match after.handle(k) {
                 Some(h) if after.node(h).and_then(|n| n.parent()) == Some(self.ground) => {
-                    let scene = Scene::of_child(after, gh, h, now.as_deref())
-                        .map_err(|_| "a child that cannot be read")?;
-                    let bb = bounds(&scene);
-                    Some(Part {
-                        scene: Arc::new(scene),
-                        bb,
-                    })
+                    let new = beside.part(after, gh, k, now.as_deref());
+                    Some(new.ok_or("a child that cannot be read")?)
                 }
                 _ => None,
             };
+            // Its part of the open ground is as it was: only what stands beside it reads otherwise (below).
+            if beside.only
+                && let (Some(old), Some(new)) = (&old, &new)
+                && new.reads_as(old)
+            {
+                parts.insert(k, new.clone());
+                continue;
+            }
             for p in old.iter().chain(&new) {
                 // A place's outline only widens the squares cut (`OpenGround::squares`), which the town's edge check
                 // reads ([`crate::walk::town`]'s `inner`); a water is cut with its squares when every other water
@@ -439,42 +588,52 @@ impl Index {
         // water, a place's outline or ground cover and reads otherwise is built whole, as a change to it is).
         // So are the children over terrain that changed (#8366): what is ground cover, a tread or a box's top is read
         // on the terrain under it.
+        // What stands on a child's floors is in no part of the scene, and a tread keeps clear of it all the same: who
+        // may see the change is asked by how far it may reach, not by its part's bounds alone (#9451).
         let reach = 2 * TREAD_DEPTH;
-        let near: Vec<Id> = parts
-            .iter()
-            .filter(|(k, p)| {
-                !kids.contains(k)
-                    && p.bb
-                        .is_some_and(|b| changed_bbs.iter().any(|c| meets(&grow(b, reach), c)))
-            })
-            .map(|(k, _)| *k)
-            .collect();
-        let mut reread = Vec::new();
-        for k in near {
-            let h = after.handle(k).ok_or("a child that cannot be read")?;
-            let scene = Scene::of_child(after, gh, h, now.as_deref())
-                .map_err(|_| "a child that cannot be read")?;
-            let old = &parts[&k];
-            if format!("{scene:?}") == format!("{:?}", old.scene) {
-                continue;
-            }
-            for x in [&scene, &*old.scene] {
-                if !x.waters.is_empty() || !x.areas.is_empty() || !x.covers.is_empty() {
-                    return Err("a water, a place's outline or ground cover");
+        // One read again may hold a floor that is one only while joined, and that floor may have come or gone: who
+        // stands about it is asked in turn.
+        let (mut fills, mut again) = (beside.fills.clone(), Vec::new());
+        let (mut asked, mut reread) = (kids.clone(), Vec::new());
+        loop {
+            let near: Vec<Id> = parts
+                .iter()
+                .filter(|(k, p)| {
+                    !asked.contains(k)
+                        && (p.may_see(&fills)
+                            || p.bb.is_some_and(|b| {
+                                changed_bbs.iter().any(|c| meets(&grow(b, reach), c))
+                            }))
+                })
+                .map(|(k, _)| *k)
+                .collect();
+            let known = fills.len();
+            for k in near {
+                asked.insert(k);
+                let new = (beside.part(after, gh, k, now.as_deref()))
+                    .ok_or("a child that cannot be read")?;
+                let old = &parts[&k];
+                if new.reads_as(old) {
+                    continue;
                 }
+                for x in [&new.scene, &old.scene] {
+                    if !x.waters.is_empty() || !x.areas.is_empty() || !x.covers.is_empty() {
+                        return Err("a water, a place's outline or ground cover");
+                    }
+                }
+                if let Some(h) = after.handle(k).filter(|&h| holds_joined(after, h)) {
+                    fills.push(may_fill(after, gh, h));
+                }
+                reread.push(k);
+                again.extend(old.bb);
+                again.extend(new.bb);
+                parts.insert(k, new);
             }
-            reread.push(k);
-            let bb = bounds(&scene);
-            changed_bbs.extend(old.bb);
-            changed_bbs.extend(bb);
-            parts.insert(
-                k,
-                Part {
-                    scene: Arc::new(scene),
-                    bb,
-                },
-            );
+            if fills.len() == known {
+                break;
+            }
         }
+        changed_bbs.append(&mut again);
         // The ground's doorways are placed by the buildings they lead into (`Scene::ground_doorways`): read again, and
         // where one changed, the squares about it before and after are cut again with the change (S13).
         let gates = Scene::ground_doorways(after, gh).map_err(|_| "the ground's doorways")?;
@@ -596,8 +755,9 @@ impl Index {
                     .cloned(),
             );
             let terrain = scene.terrain.clone();
+            let only = squares.iter().copied().collect();
             let mut open = OpenGround(
-                prepare(&scene, radius, Turn::NONE).map_err(|_| "the scene")?,
+                prepare_on(&scene, radius, Turn::NONE, Some(&only)).map_err(|_| "the scene")?,
                 None,
             );
             open.1 = terrain;

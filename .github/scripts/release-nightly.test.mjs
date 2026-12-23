@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FIELDS, MAX_AGE_HOURS, STAND_DOWN_HOURS, fullRun, verdict } from './release-nightly.mjs';
+import { FIELDS, MAX_AGE_HOURS, fullRun, standDown, verdict } from './release-nightly.mjs';
 
 const SCRIPT = fileURLToPath(new URL('./release-nightly.mjs', import.meta.url));
 const NOW = '2026-12-08T14:00:00Z';
@@ -95,12 +95,39 @@ test('#8017: a run cancelled for any other reason is judged, not skipped, and sk
   stops([run(9, 'schedule', 'cancelled', '2026-12-12T21:00:00Z'), run(4, 'schedule', 'success', '2026-12-12T09:00:00Z', 31)], /^Nightly: success .* 37\.0 h old \(1 newer run stood down, skipped\)/);
 });
 
-test('#8017: the stand-down rule here is ci.yml\'s', () => {
+test('#5540: a scheduled run stands down for a green or unfinished full run; after a red one it runs once more, if main moved', () => {
+  const now = new Date('2026-12-20T17:27:00Z');
+  const why = (...runs) => standDown(runs, { id: 9, sha: 'new', now });
+  // 20 Dec: the run of 12:38 was red, main moved, and nothing ran main in full until the next day
+  const red = run(7, 'schedule', 'failure', '2026-12-20T12:38:00Z', 46);
+  assert.equal(why(red), '');
+  assert.match(why({ ...red, headSha: 'new' }), /^run 7 was red at this same commit$/);
+  assert.match(why(red, run(8, 'schedule', 'failure', '2026-12-20T16:00:00Z', 46)), /^main had 2 full runs in 20 hours, all red$/);
+  assert.match(why(red, run(8, 'workflow_dispatch', 'success', '2026-12-20T16:00:00Z', 46)), /^run 8 on main is today's full run \(success\)$/);
+  assert.match(why(run(8, 'schedule', '', '2026-12-20T17:20:00Z')), /still going/);
+  // a leg cut off at its time limit ends the run cancelled: red; a run that stood down says nothing
+  assert.match(why(red, run(8, 'schedule', 'cancelled', '2026-12-20T14:00:00Z', 46)), /2 full runs/);
+  assert.equal(why(red, run(8, 'schedule', 'cancelled', '2026-12-20T17:00:00Z')), '');
+  assert.equal(why({ ...run(8, 'schedule', 'cancelled', '2026-12-20T14:00:00Z', 46), headSha: 'new' }), '', 'cut off at this commit: 17 Dec, the next run passed there');
+  // none in the window, and a later run never counts
+  assert.equal(why(run(7, 'schedule', 'success', '2026-12-19T21:00:00Z', 40), run(10, 'schedule', 'success', '2026-12-20T17:26:00Z')), '');
+});
+
+test('#5540: as ci.yml runs it, the script prints why, or nothing', () => {
+  const ask = (runs) => execFileSync(process.execPath, [SCRIPT, 'stand-down'], { input: JSON.stringify(runs), encoding: 'utf8', env: { PATH: process.env.PATH, GITHUB_RUN_ID: '9', GITHUB_SHA: 'new' } });
+  const start = new Date(Date.now() - 3_600_000).toISOString();
+  assert.match(ask([run(7, 'schedule', 'success', start, 40)]), /^run 7 on main is today's full run/);
+  assert.equal(ask([run(7, 'schedule', 'failure', start, 46)]), '');
+});
+
+test('#8017, #5540: ci.yml asks the stand-down rule here, with the fields it reads', () => {
   const ci = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
   const step = /- name: One full run a day[\s\S]*?(?=\n      (?:- |#))/.exec(ci)?.[0] ?? '';
   assert.match(step, /if: github\.event_name == 'schedule'/);
-  assert.ok(step.includes(`date -u -d '${STAND_DOWN_HOURS} hours ago'`), 'the same window');
-  assert.ok(step.includes(String.raw`.id < $GITHUB_RUN_ID and (.event == \"schedule\" or .event == \"workflow_dispatch\") and .conclusion != \"cancelled\"`), 'the same earlier runs');
+  assert.match(step, /set -o pipefail/);
+  assert.match(step, /for event in schedule workflow_dispatch; do/);
+  assert.equal(/--json (\S+)/.exec(step)[1], FIELDS);
+  assert.match(step, /\| jq -s add \| node \.github\/scripts\/release-nightly\.mjs stand-down\)/);
 });
 
 test('release-v2.yml\'s preflight pipes main\'s scheduled and hand-started ci runs into it, with pipefail; release.yml passes the reason', () => {

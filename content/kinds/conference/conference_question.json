@@ -3,6 +3,8 @@
   "kind": "eden:conference_question",
   "owner": "thing",
   "points": {
+    "grip_left": { "role": "grip", "at_mm": [-280, 900, 0], "hand_offsets_mm": [[0, 0, -230], [0, 0, 230]] },
+    "grip_right": { "role": "grip", "at_mm": [280, 900, 0], "hand_offsets_mm": [[0, 0, -230], [0, 0, 230]] },
     "front": {
       "role": "stand",
       "at_mm": [
@@ -159,6 +161,56 @@
           "field": "answered",
           "to": true,
           "event": "question_marked_answered"
+        },
+        {
+          "change": "unlink",
+          "link": "asker",
+          "from": "actor",
+          "event": "stand_freed"
+        }
+      ]
+    },
+    "take_down_question": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "unlinked",
+          "link": "asker",
+          "says": "question_pending"
+        },
+        {
+          "need": "state",
+          "field": "pending",
+          "is": true,
+          "says": "no_question"
+        },
+        {
+          "need": "state",
+          "field": "answered",
+          "is": false,
+          "says": "already_answered"
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "words",
+          "to": null,
+          "event": "question_taken_down"
+        },
+        {
+          "change": "set",
+          "field": "pending",
+          "to": false,
+          "event": "request_hidden"
+        },
+        {
+          "change": "set",
+          "field": "answered",
+          "to": false,
+          "event": "answer_mark_cleared"
         }
       ]
     }
@@ -279,20 +331,21 @@
     ]
   },
   "text": {
-    "card": "Post a question, mark it answered, then withdraw your request.",
+    "card": "Post a question and mark it answered; or withdraw it.",
     "conference": "conference",
-    "howto_question": "Post one question while the stand is free, from where you are: you point at the stand and keep your seat and your place in the talk. The stand must be within your reach to point at (20 m, or in sight); out of reach you are refused, and walk nearer first. Amber marks your pending question; anyone reads it and who asked with inspect of the stand. Use mark_answered to declare it answered; green keeps your question on the stand until you withdraw it. Only its author may mark or withdraw it.",
-    "question_pending": "Another Soul's question is pending on this stand: inspect the stand to read it and who asked. Only its author can withdraw it; post yours once the stand is free.",
-    "question_yours": "Your own question is still on this stand. Use withdraw_question before you post another.",
+    "howto_question": "Post one question while the stand is free, from where you are: you point at the stand and keep your seat and your place in the talk. The stand must be within your reach to point at (20 m, or in sight); out of reach you are refused, and walk nearer first. Amber marks your pending question; anyone reads it and who asked with inspect of the stand. Use mark_answered to declare it answered; it stays on the stand in green and the stand is free: the next question takes its place. withdraw_question takes back one not answered. Only its author may mark or withdraw it. An unanswered question becomes free when its author leaves the talk, the speaker steps down, the author goes over 30 m away or their client stays away. You may then post yours or use take_down_question. Outside a single public talk only distance and absence apply.",
+    "question_pending": "Another Soul's question is pending on this stand: inspect the stand to read it and who asked. Only its author can withdraw it while they are here; post yours once it is answered or withdrawn, or its author has gone.",
+    "question_yours": "Your own question is still on this stand. Use mark_answered or withdraw_question before you post another.",
     "no_question": "No question is pending. Use post_question to request one.",
     "only_author": "Only the author may mark this question answered.",
-    "already_answered": "You have already marked this question answered. Withdraw it when you are finished."
+    "already_answered": "This question is already marked answered."
   },
   "card": {
     "text": "card",
     "category": "conference"
   },
   "state": {
+    "carry_crew": { "n": 31, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } },
     "words": {
       "n": 28,
       "type": "text",
@@ -323,8 +376,25 @@
       "n": 1,
       "from": "body",
       "most": 1,
+      "within_mm": 30000,
+      "while_member": { "roles": ["listener", "speaker"], "lead": "speaker" },
       "audience": {
         "rule": "everyone"
+      }
+    },
+    "mic": {
+      "n": 2,
+      "from": "thing",
+      "most": 1,
+      "audience": {
+        "rule": "everyone"
+      }
+    }
+  },
+  "roles": {
+    "now": {
+      "floor": {
+        "held": "mic"
       }
     }
   },
@@ -340,6 +410,9 @@
         },
         {
           "form": "withdraw_question"
+        },
+        {
+          "form": "take_down_question"
         }
       ]
     }

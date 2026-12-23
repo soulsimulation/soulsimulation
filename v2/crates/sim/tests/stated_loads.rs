@@ -81,13 +81,20 @@ fn only_a_stated_crew_makes_a_load_or_a_raise_that_must_read() {
     let pulls = r#""a": { "role": "grip", "at_mm": [-200, 1000, 250] }, "b": { "role": "grip", "at_mm": [200, 1000, 250] }"#;
     let crew = |field: &str| format!(r#""{field}": {{ "type": "int", "default": 2 }}"#);
     assert_eq!(Load::stated(&entry("", pulls)), Ok(None));
-    let why = Load::stated(&entry(&crew("carry_crew"), pulls))
+    // #8885: under a stated crew the same two grips, apart along a level side, state a load carried along that side
+    // standing; two grips at one place are apart along no side and do not read.
+    let standing = Load::stated(&entry(&crew("carry_crew"), pulls))
+        .expect("it reads")
+        .expect("a stated load");
+    assert_eq!((standing.long.y, standing.half_length), (0, 450_000));
+    let one_place = r#""a": { "role": "grip", "at_mm": [0, 1000, 250] }, "b": { "role": "grip", "at_mm": [0, 1000, 250] }"#;
+    let why = Load::stated(&entry(&crew("carry_crew"), one_place))
         .expect_err("a stated load that does not read");
-    assert!(why.contains("apart along its longest side"), "{why}");
+    assert!(why.contains("apart along one of its sides"), "{why}");
     // A crew that holds it, with grips, states a load too (the crew `Load::of` falls back on); without grips, none.
-    let why = Load::stated(&entry(&crew("hold_crew"), pulls))
+    let why = Load::stated(&entry(&crew("hold_crew"), one_place))
         .expect_err("a held load that does not read");
-    assert!(why.contains("apart along its longest side"), "{why}");
+    assert!(why.contains("apart along one of its sides"), "{why}");
     assert_eq!(
         Load::stated(&entry(
             &crew("hold_crew"),

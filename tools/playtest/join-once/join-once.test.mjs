@@ -61,22 +61,6 @@ test('#5382: the party has the same shape: a required host at the cake in the th
   assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/party@1', 'core/bench@1', 'core/bench@1']);
 });
 
-test('#5383: the card game has the same shape: a required dealer at the deck in the thing, players who sit near, one form in and one out each', () => {
-  const e = entryOf(CASES.game);
-  assert.deepEqual(e.roles.dealer, { need: 'required', places: { in: 'this', slots: ['at_the_deck'] } });
-  assert.equal(e.slots.at_the_deck.at_mm[1], 0, 'the dealer stands at floor height');
-  assert.deepEqual(e.roles.player, { need: 'optional', places: { in: 'here', posture: 'sit', within_mm: 6000 } });
-  const links = (f, change) => (f.effects ?? []).filter((x) => x.change === change && x.from === 'actor').map((x) => x.link);
-  for (const [role, enter, exit] of [['dealer', 'take_the_deck', 'stop_dealing'], ['player', 'sit_in_to_play', 'leave_the_game']]) {
-    assert.equal(e.forms[enter].who, 'anyone');
-    assert.deepEqual(links(e.forms[enter], 'link'), [role]);
-    assert.deepEqual(e.forms[exit].who, { link: role });
-    assert.deepEqual(links(e.forms[exit], 'unlink'), [role]);
-  }
-  const { template } = sceneOf(CASES.game);
-  assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/card_game@1', 'core/bench@1', 'core/bench@1']);
-});
-
 test('#5430: the dance floor: a required DJ at the deck in the thing, dancers who stand on the floor\'s own spots, one form in and one out each', () => {
   const e = entryOf(CASES.dance);
   // #8133: the DJ's part, `play_music` on the beat (a band player's, #8134) while the music plays, as the dancers' is their dance
@@ -126,7 +110,16 @@ test('#5430: the dance floor: a required DJ at the deck in the thing, dancers wh
 test('#5380: the conference: a required speaker at the lectern, listeners who sit near, one Soul one role, listeners facing the speaker', () => {
   const e = entryOf(CASES.conference);
   assert.deepEqual(e.roles.speaker, { need: 'required', leads: ['listener'], places: { in: 'this', slots: ['lectern'] } });
-  assert.equal(e.roles.listener.places.posture, 'sit');
+  assert.deepEqual(e.roles.listener, { need: 'optional', places: { in: 'here', posture: 'sit', within_mm: 12000 } });
+  assert.equal(e.slots.lectern.at_mm[1], 0, 'the speaker stands at floor height');
+  // one form in and one out for each role: the way in for anyone, the way out for the one who holds the role
+  const links = (f, change) => (f.effects ?? []).filter((x) => x.change === change && x.from === 'actor').map((x) => x.link);
+  for (const [role, enter, exit] of [['speaker', 'take_the_lectern', 'step_down'], ['listener', 'attend', 'leave']]) {
+    assert.equal(e.forms[enter].who, 'anyone');
+    assert.deepEqual(links(e.forms[enter], 'link'), [role]);
+    assert.deepEqual(e.forms[exit].who, { link: role });
+    assert.deepEqual(links(e.forms[exit], 'unlink'), [role]);
+  }
   // one Soul, one role (#5788: a listener took the lectern): each joining form needs the actor off the other role
   assert.deepEqual(e.forms.take_the_lectern.needs.at(-1), { need: 'unlinked', link: 'listener', end: 'actor' });
   assert.deepEqual(e.forms.attend.needs.at(-1), { need: 'unlinked', link: 'speaker', end: 'actor' });
@@ -176,7 +169,8 @@ test('#5881: one lecture with any aid beside it: each aid shows and clears from 
       for (const f of [show, clear]) assert.deepEqual(f.steps, [{ step: 'move', move: 'point', at: f.steps[0].at, from: 'here' }]);
       assert.deepEqual(show.effects[0], { change: 'set', field, to: { arg: 'words' }, event: 'shown' });
       assert.deepEqual(clear.effects, [{ change: 'set', field, to: null, event: 'cleared' }]);
-      assert.equal(e.looks.shape.faces.filter((f) => f.shows === field).length, 1, `${e.kind} draws ${field}`);
+      // #9130: a display's face may follow a linked thing and show its own words (`else`) while it follows nothing
+      assert.equal(e.looks.shape.faces.filter((f) => f.shows === field || f.shows?.else === field).length, 1, `${e.kind} draws ${field}`);
       assert.deepEqual(speaker.then.slice(0, 2), ['act', 'show:{aid}']);
       assert.deepEqual(speaker.beforeLeave, ['act', 'clear:{aid}', '--wait']);
     }
@@ -268,25 +262,35 @@ test('#8132: the card table: four sit in, one deals, four cards in turn round th
     const form = t.words[1].split(':')[0];
     assert.ok(e.forms[form], `${form} is a form of the card table`);
     if (form === 'deal') { assert.equal(turn, null); turn = t.person; pile = 0; }
-    if (form === 'play_card') { assert.equal(turn, t.person, `${t.person} plays on its own turn`); assert.ok(pile < 4); pile++; top = t.person; turn = order[(order.indexOf(t.person) + 1) % order.length]; }
-    if (form === 'take_the_pile') { assert.equal(top, t.person, 'the card on top takes the pile'); assert.equal(pile, 4); winner = t.person; turn = null; }
+    if (form === 'play_card') { assert.equal(turn, t.person, `${t.person} plays on its own turn`); assert.ok(pile < 3, 'the fourth card has its own act'); pile++; top = t.person; turn = order[(order.indexOf(t.person) + 1) % order.length]; }
+    if (form === 'play_fourth_card') { assert.equal(turn, t.person, `${t.person} plays on its own turn`); assert.equal(pile, 3); pile++; top = t.person; }
+    if (form === 'take_the_pile') { assert.equal(turn, t.person, 'and holds the turn (#9298)'); assert.equal(top, t.person, 'the card on top takes the pile'); assert.equal(pile, 4); winner = t.person; turn = null; }
     if (t.floor) assert.equal(t.floor, turn === observer ? 'you' : turn, `after ${t.person} ${form}`);
   }
   assert.equal(pile, 4, 'four cards, one each');
   assert.equal(winner, 'Dov');
   assert.deepEqual(c.turns.at(-1).inspect.linked.winner, [winner], 'the winner is read from the table after the last turn');
   assert.deepEqual(c.turns.at(-1).inspect.linked.player, order, 'the players in joining order');
+  // #9298: the two acts play the same card and never both apply; only the one before the fourth passes the turn
+  const downTo = (form) => e.forms[form].needs.filter((n) => n.field === 'pile').reduce((r, n) => [Math.max(r[0], n.at_least ?? 0), Math.min(r[1], n.at_most ?? 4)], [0, 4]);
+  assert.deepEqual([downTo('play_card'), downTo('play_fourth_card'), downTo('take_the_pile')], [[0, 2], [3, 3], [4, 4]]);
+  assert.deepEqual(e.forms.play_fourth_card.effects, e.forms.play_card.effects.filter((x) => x.link !== 'turn'), 'the same effects, but for the turn');
   const { template } = sceneOf(c);
   assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/card_table@1']);
-  // #8219: the hand each holds is the table's own kind, made by its sit-in in a hand and given back by its leave; a hand
+  // #8219: the hand each holds is the table's own kind, made in a hand by its draw and given back by its leave; a hand
   // of cards a creator placed is another kind, kept for ever, which the table neither makes nor takes
-  assert.ok(e.forms.sit_in.effects.some((x) => x.change === 'create' && x.kind === c.holds && x.into === 'actor_hand'), 'sitting in deals a hand of cards into a hand');
-  assert.ok(e.forms.sit_in.needs.some((n) => n.need === 'hand' && n.free === true), 'with both hands full, sitting in is refused with a reason');
-  assert.ok(!e.forms.sit_in.effects.some((x) => x.change === 'set' && x.field === 'cards'), 'sitting in takes nothing from the pack');
+  assert.ok(e.forms[c.draws].effects.some((x) => x.change === 'create' && x.kind === c.holds && x.into === 'actor_hand'), 'the draw puts a hand of cards into a hand');
+  assert.ok(e.forms.sit_in.effects.every((x) => x.change === 'link' || x.change === 'reparent'), 'sitting in takes the seat alone, so four sit in at once (#9210)');
+  assert.ok(e.forms[c.draws].needs.some((n) => n.need === 'hand' && n.free === true), 'with both hands full, the draw is refused with a reason');
+  // #8854: every card is in one place: the hand comes out of the pack, and what is left of it goes back first
+  const dealt = e.forms[c.draws].effects.find((x) => x.change === 'create').set.find((x) => x.field === 'cards').to;
+  assert.equal(e.forms[c.draws].effects.find((x) => x.change === 'set' && x.field === 'cards')?.by, -dealt, 'the draw takes the hand out of the pack');
+  const out = e.forms.leave.effects, back = out.findIndex((x) => x.change === 'transfer' && x.from?.held === c.holds && x.into === 'this');
+  assert.ok(back >= 0 && back < out.findIndex((x) => x.change === 'remove'), 'leaving puts the cards back in the pack before the hand is taken');
   assert.ok(e.forms.leave.effects.some((x) => x.change === 'remove' && x.what?.held === c.holds), 'leaving gives the hand back');
   const kindAt = (f) => JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/games', f), 'utf8'));
   assert.equal(kindAt('table_hand.json').kind, c.holds);
-  assert.deepEqual(kindAt('table_hand.json').loose, { us: 60_000_000 }, 'a table hand put down is gone after a minute');
+  assert.deepEqual(kindAt('table_hand.json').loose, { ever: true }, 'a table hand put down stays: its cards came out of the pack (#8854)');
   assert.deepEqual(kindAt('card_hand.json').loose, { ever: true }, 'a placed hand of cards is kept for ever, however it is taken up');
   assert.ok(!JSON.stringify(e.forms).includes('eden:card_hand'), 'the table names no placed hand of cards');
   assert.deepEqual(heldOf({ holding: [{ id: 'n1', kind: `${c.holds}@3` }, { id: 'n2', kind: 'eden:cup@1' }] }, c.holds).map((h) => h.id), ['n1']);

@@ -578,7 +578,9 @@ fn spans(y0: i64, y1: i64, floor: i64) -> bool {
 /// there ([`scene::low`]), higher than a stride clears ([`scene::STRIDE`]) and walked `round` (#5916: a bucket, a
 /// crate's lid, or any such low box no top carries), never into. A low box wide enough on the open ground is stood on
 /// ([`scene::box_tops`]); one no higher than a stride (a beam lying on the ground) is stepped over.
-fn blocks(y0: i64, y1: i64, round: bool, floor: i64) -> bool {
+/// A caller checking a proposed loose box uses `round = true`: no
+/// walkable top is supplied by a load just taken out of a crew.
+pub fn blocks(y0: i64, y1: i64, round: bool, floor: i64) -> bool {
     spans(y0, y1, floor)
         || (round && y0 < y1 && scene::low(y1 - floor) && y1 - floor > scene::STRIDE)
 }
@@ -604,6 +606,17 @@ pub fn cut_round(ring: &[[i64; 2]; 4], p: [i64; 2], radius: i64) -> bool {
 }
 
 fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
+    prepare_on(s, radius, t, None)
+}
+
+/// [`prepare`], for a cut of the squares `only` alone (#8366): what hangs over the open ground is worked out on no
+/// other square. `None`: on every square.
+fn prepare_on(
+    s: &Scene,
+    radius: i64,
+    t: Turn,
+    only: Option<&BTreeSet<(i32, i32)>>,
+) -> Result<Grown, String> {
     let q = quat(t.yaw_mdeg)?;
     let d = radius + CUT_ROOM;
     let g = |p: [i64; 2]| on_grid(&q, &t, p);
@@ -653,12 +666,13 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
         };
         // A roof can clear only part of its footprint. A change under its
         // middle must never close a distant, unchanged square (#8387).
+        // On a terrain every box that can span a body is cut against it, square by square, from the ground under
+        // that square alone ([`Headroom::prepare`]). Before, the lowest sample of the box's tiles decided whether
+        // it was (#8713): a pond dug elsewhere in a tile changed how a whole build cut the squares of every box
+        // there, which a cut about the pond never reads again.
         let contour = s.open
             && top > BODY_LOW * 1000
-            && (b.y0 - lift >= BODY_HIGH * 1000
-                || s.terrain.as_ref().is_some_and(|t| {
-                    t.may_fit(bb.map(|v| i64::from(v) * 1000), b.y0 - BODY_HIGH * 1000)
-                }));
+            && (s.terrain.is_some() || b.y0 - lift >= BODY_HIGH * 1000);
         boxes.push((gr, b.y0 - lift, top, bb, !stood, contour));
     }
     let mut never = Vec::new();
@@ -789,7 +803,7 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
         ));
     }
     Ok(Grown {
-        headroom: Headroom::prepare(s, &boxes)?,
+        headroom: Headroom::prepare(s, &boxes, only)?,
         levels,
         boxes,
         never,
@@ -803,15 +817,19 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
 }
 
 /// Cuts `subj` (already the walkable area before boxes) at floor height `y`, keeping to `window` when given.
+/// `whole` on the terrain's dry ground: the outlines of the boxes this square is cut round whole
+/// ([`Headroom::cut`]). The boxes cut against the terrain are the headroom's to take, in part there or whole here,
+/// with every other box in one difference.
 fn cut_level(
     g: &Grown,
     subj: IntShapes<i32>,
     y: i64,
     window: Option<[i32; 4]>,
-    terrain: bool,
+    whole: Option<Vec<Vec<P>>>,
 ) -> IntShapes<i32> {
     let hit = |b: &[i32; 4]| window.is_none_or(|w| meets_box(b, &w));
-    let mut clip: Vec<Vec<P>> = Vec::new();
+    let terrain = whole.is_some();
+    let mut clip: Vec<Vec<P>> = whole.unwrap_or_default();
     for (r, y0, y1, bb, round, contour) in &g.boxes {
         if !(terrain && *contour) && blocks(*y0, *y1, *round, y) && hit(bb) {
             clip.push(r.clone());
@@ -1020,7 +1038,7 @@ pub fn cut_floor(s: &Scene, radius: i64, t: Turn) -> Result<Patch, String> {
             .collect();
         edges_grown_but(&floor, g.d, &here, &mut shrink);
         let floor = shapes_op(&floor, &shrink, OverlayRule::Difference);
-        let shapes = cut_level(&g, floor, *y, None, false);
+        let shapes = cut_level(&g, floor, *y, None, None);
         let first = patch.pieces.len() as u32;
         meets(&g, &shapes, first, *y, None, &mut patch.meets);
         patch
@@ -1196,8 +1214,8 @@ impl OpenGround {
             let on: Vec<Vec<P>> = on.into_iter().flatten().collect();
             open = shapes_op(&open, &on, OverlayRule::Union);
         }
-        let open = g.headroom.cut((i, j), self.1.as_ref(), open);
-        let shapes = cut_level(g, open, 0, Some(w), self.1.is_some());
+        let (open, whole) = g.headroom.cut((i, j), self.1.as_ref(), open);
+        let shapes = cut_level(g, open, 0, Some(w), self.1.is_some().then_some(whole));
         let mut meets_out = Vec::new();
         meets(&self.0, &shapes, 0, 0, Some(w), &mut meets_out);
         let pieces = shapes.iter().map(|sh| piece(sh, 0, Ground::Dry)).collect();
@@ -1278,7 +1296,7 @@ impl OpenGround {
                 if shapes.is_empty() {
                     continue;
                 }
-                let shapes = cut_level(g, shapes, 0, Some(w), false);
+                let shapes = cut_level(g, shapes, 0, Some(w), None);
                 out.extend(shapes.iter().map(|sh| (water, piece(sh, y, ground))));
             }
         }
@@ -1429,6 +1447,26 @@ pub fn terrain_only(part: &Part, ground: Id) -> bool {
     tiles
 }
 
+/// The things in `parent` that hold a standing place ([`scene::F_WHILE_JOINED`]). In a world that never held one its
+/// children are not read.
+fn standing_in(tree: &Tree, parent: Id) -> Vec<Id> {
+    if !tree.ever_held(scene::F_WHILE_JOINED) {
+        return Vec::new();
+    }
+    let things = tree.handle(parent).and_then(|h| tree.children(h));
+    let mut out = Vec::new();
+    for &c in things.unwrap_or(&[]) {
+        let held = tree.children(c).unwrap_or(&[]).iter().any(|&f| {
+            tree.node(f)
+                .is_some_and(|n| n.fields().contains_key(&scene::F_WHILE_JOINED))
+        });
+        if let Some(n) = tree.node(c).filter(|_| held) {
+            out.push(n.id());
+        }
+    }
+    out
+}
+
 fn changed_with(before: &Tree, part: &Part, ends: bool) -> Vec<Id> {
     let mut ids = Vec::new();
     for e in &part.effects {
@@ -1452,27 +1490,14 @@ fn changed_with(before: &Tree, part: &Part, ends: bool) -> Vec<Id> {
                 if before.handle(*node).is_some_and(solid) {
                     ids.push(*node);
                 }
-                // A standing place beside it, in the parent it leaves or the one it goes to, is there only while
-                // nothing lies over it (racks T6, `scene::braced`): its thing's ground is read again.
+                // A standing place beside it, in the parent it leaves or the one it goes to, is there only while a
+                // part lies under it and nothing over it (racks T6, `scene::braced`): its thing's ground is read again.
                 let from = before
                     .handle(*node)
                     .and_then(|h| before.node(h))
                     .and_then(|n| n.parent());
                 for p in [from, Some(pose.frame.node)].into_iter().flatten() {
-                    for &c in before
-                        .handle(p)
-                        .and_then(|h| before.children(h))
-                        .unwrap_or(&[])
-                    {
-                        let held = before.children(c).unwrap_or(&[]).iter().any(|&f| {
-                            before
-                                .node(f)
-                                .is_some_and(|n| n.fields().contains_key(&scene::F_WHILE_JOINED))
-                        });
-                        if let Some(n) = before.node(c).filter(|_| held) {
-                            ids.push(n.id());
-                        }
-                    }
+                    ids.extend(standing_in(before, p));
                 }
                 continue;
             }
@@ -1482,9 +1507,18 @@ fn changed_with(before: &Tree, part: &Part, ends: bool) -> Vec<Id> {
             match &c.change {
                 // A node made with no field a scene is read from (a chalk mark set down, E4 #2772) cuts no ground.
                 Change::Create { fields, .. } if !SHAPE.iter().any(|f| fields.contains_key(f)) => {}
-                Change::Create { node, .. }
-                | Change::Remove { node }
-                | Change::Reparent { node, .. } => ids.push(*node),
+                // As a transfer's, a standing place beside a part a creator places, removes or moves is read again.
+                Change::Create { node, pose, .. } | Change::Reparent { node, pose, .. } => {
+                    ids.push(*node);
+                    ids.extend(standing_in(before, pose.frame.node));
+                }
+                Change::Remove { node } => {
+                    ids.push(*node);
+                    let parent = before.handle(*node).and_then(|h| before.node(h));
+                    if let Some(p) = parent.and_then(|n| n.parent()) {
+                        ids.extend(standing_in(before, p));
+                    }
+                }
                 Change::Set { node, field, .. } | Change::Rows { node, field, .. }
                     if SHAPE.contains(field) =>
                 {
@@ -1582,6 +1616,7 @@ mod cut_round_tests {
                 y0: 0,
                 y1: 2_438_000,
                 loose: false,
+                lying: false,
             }],
             ..Scene::default()
         };

@@ -7,7 +7,7 @@ description = "The world process (Engine v2, #2635): its clock and watchdog (K7,
 
 [dependencies]
 replica = { path = "../replica" }
-rustix = { version = "1", default-features = false, features = ["fs", "time", "std"] }
+rustix = { version = "1", default-features = false, features = ["fs", "process", "time", "std"] }
 # D6: a SIGTERM or SIGINT says so before the world ends (src/stopped.rs).
 libc = "0.2"
 sim = { path = "../sim" }
@@ -42,6 +42,8 @@ heap-profile = ["dep:dhat"]
 log-stall = []
 
 [dev-dependencies]
+# A test ends the process group it started by the system call (#8748, tests/end_group).
+rustix = { version = "1", default-features = false, features = ["process", "std"] }
 # O20b (#3523): a served world's shipped stores read back by O20's restore, as O12's restore runs it.
 backup = { path = "../../tools/ops/backup" }
 # G1e (#3532): a served world's creator edits it through a real gateway (tests/edit_served.rs).

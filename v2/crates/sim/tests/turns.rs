@@ -467,6 +467,75 @@ fn a5_a_body_staying_on_the_stair_is_left_out_and_passed() {
     assert_eq!(w.pose.position, at, "it stays");
 }
 
+/// How many walkers have arrived and stand within 1.5 m of one of the stair's ends (#9251): nearer it than any place
+/// they were sent to, so each stopped short there.
+fn by_the_ends(r: &Run) -> usize {
+    let line =
+        &r.t.buildings
+            .iter()
+            .find_map(|b| b.link(r.stair))
+            .unwrap()
+            .line;
+    let ends = [line[0], line[line.len() - 1]];
+    r.c.controller
+        .bodies()
+        .filter(|b| arrived(&r.c, b.id).is_some())
+        .filter(|b| ends.iter().any(|e| dist(*e, b.pose.position) < 1_500_000))
+        .count()
+}
+
+/// A5 over seeds 1 to `seeds`, four at a time: how many walkers arrive in all, and how many of them rest by the stair's
+/// ends. One line for each seed that leaves someone over.
+fn many_a5(seeds: u64) -> (usize, usize) {
+    let next = std::sync::atomic::AtomicU64::new(1);
+    let work = || {
+        let (mut arrive, mut ends) = (0, 0);
+        loop {
+            let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if seed > seeds {
+                return (arrive, ends);
+            }
+            let r = swap(seed, true, true, false);
+            if r.arrived < 100 {
+                println!("seed {seed}: {} of 100 arrive", r.arrived);
+            }
+            arrive += r.arrived;
+            ends += by_the_ends(&r);
+        }
+    };
+    std::thread::scope(|s| {
+        let all: Vec<_> = (0..4).map(|_| s.spawn(work)).collect();
+        all.into_iter()
+            .map(|t| t.join().unwrap())
+            .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
+    })
+}
+
+/// #9251: a guard against a collapse of the stair under load. Before, walkers counted as arrived where the crowd held
+/// them, up to 3 m short of their places, by the stair's ends, and shut in whoever was let in next: 919 of these
+/// thousand arrived, 62 of them resting by the ends. Now 994 and 6. Any change to the walk sends every body another way,
+/// so ten seeds swing by some tens: the closer bar is the nightly run's, below.
+#[test]
+fn i9251_ten_seeds_of_the_stair() {
+    let (arrive, ends) = many_a5(10);
+    println!("stair, ten seeds: {arrive} of 1000 arrive, {ends} of them rest by the stair's ends");
+    assert!(arrive >= 950, "{arrive} of 1000 arrive");
+    assert!(ends < 20, "{ends} rest by the stair's ends");
+}
+
+/// #9251: the same over a hundred seeds, at least 9800 of ten thousand (9204 before, 9829 now). The nightly run writes
+/// the last line in its summary (`v2/tools/ci.sh worldd-nightly`). The seeds are fixed: a night under the bar means
+/// somebody changed the walk, not chance.
+#[test]
+#[ignore = "a hundred seeds of A5: nightly, ci.sh worldd-nightly (#9251)"]
+fn i9251_a_hundred_seeds_of_the_stair() {
+    let (arrive, ends) = many_a5(100);
+    println!(
+        "stair, a hundred seeds: {arrive} of 10000 arrive, {ends} of them rest by the stair's ends"
+    );
+    assert!(arrive >= 9800, "{arrive} of 10000 arrive");
+}
+
 /// #6263 A1 and A2: a crossing of a link taken in turns lands only on a free spot. A body stands still by its own order
 /// where the stair lands a walker, and the stair's end has no other spot: the walker is not let in (the owner counts the
 /// body in the end's room, review of #6263) and waits at the stair's foot, never carried; once that body walks off, the
@@ -770,7 +839,14 @@ fn c6263_a_carry_in_turns_is_never_set_down_on_a_body_that_came_to_its_landing()
 /// stepped out of every body's room.
 #[test]
 fn c6263_q0_q3_a_held_carry_ends_on_a_surface_whatever_its_order() {
-    for mode in 0..4u32 {
+    use sim::unstick::Unstick;
+    use skills::route::QUEUE_GROUND;
+    // Q4 repeats Q0 with a third body beside the first exit from the
+    // queue, outside the ordinary step's room scan (#9248).
+    // Q5 similarly blocks Q3's first exit on the return floor.
+    let mut exits = [Vec3::ZERO; 4];
+    for mode in 0..=5u32 {
+        let returns = matches!(mode, 3 | 5);
         let (t0, nodes) = town();
         let (f0, f1) = (nodes["building/floor-0"], nodes["building/floor-1"]);
         let l = t0
@@ -810,30 +886,100 @@ fn c6263_q0_q3_a_held_carry_ends_on_a_surface_whatever_its_order() {
                 .expect("a body");
             c.stay(third);
         }
+        let extra = if returns {
+            Vec3::new(-4_850_000, 0, 1_300_000)
+        } else {
+            Vec3::new(-2_900_000, lands.1.y, 2_700_000)
+        };
+        if mode == 4 {
+            assert!(flat(extra, exits[0]) < 560_000);
+            assert!(flat(extra, lands.1) > sim::unstick::BACK_MAX + 560_000);
+            let other = stand(&t, third, f1, extra);
+            assert!(t.walk_spot(&other, f1, extra).is_some());
+            c.add_body(humanoid(), other).expect("third body");
+            c.stay(third);
+        }
+        let mut stepping = None;
+        let mut peak = 0;
+        let mut steps = 0;
         let start = c.now;
         let mut placed = false;
-        for _ in 0..1_200 {
+        for elapsed in 0..1_200 {
             if c.now - start == 3_000_000 {
                 match mode {
-                    0 => c.end_order(walker),
+                    0 | 4 => c.end_order(walker),
                     1 => c.stay(walker),
                     _ => {}
                 }
             }
+            let logged = ladder.log.len();
             ladder.step(&mut c, &mut t).expect("a step");
+            for e in &ladder.log[logged..] {
+                if let Rung::StepAside {
+                    body,
+                    node,
+                    from,
+                    to,
+                } = e.rung
+                    && body == walker
+                {
+                    let w = c.controller.body(walker).unwrap();
+                    assert!(t.walks_straight(w, to));
+                    assert!(t.walk_spot(w, node, to).is_some());
+                    assert!(!t.in_passage_by(w, node, to, QUEUE_GROUND));
+                    assert!(flat(from, to) <= sim::unstick::BACK_MAX + QUEUE_GROUND);
+                    stepping = Some((node, from, to));
+                }
+            }
+            if let Some((floor, prev, to)) = stepping {
+                let at = c.controller.body(walker).unwrap().pose.position;
+                let d = flat(prev, at);
+                assert!(t.legal(floor, at), "Q{mode}: off ground {at:?}");
+                if mode >= 4 {
+                    assert!(flat(at, extra) >= sim::unstick::BACK_SQUEEZE);
+                }
+                peak = peak.max(d);
+                if d != 0 {
+                    steps += 1;
+                }
+                stepping = (at != to).then_some((floor, at, to));
+            }
+            if mode == 4 && elapsed == 600 {
+                // Nobody has to move the third body for the exit to work.
+                let p = c.controller.body(walker).unwrap().pose.position;
+                assert!(flat(p, lands.1) >= 560_000 && flat(p, extra) >= 560_000);
+                c.staying.remove(&third);
+                assert!(c.controller.remove(third));
+            }
             let ended = ladder
                 .log
                 .iter()
                 .any(|r| r.who == walker && matches!(r.rung, Rung::Ended { .. }));
-            if mode == 3 && !placed && ended && c.controller.carrying(walker).is_some() {
+            if returns && !placed && ended && c.controller.carrying(walker).is_some() {
                 c.add_body(humanoid(), stand(&t, third, f0, began))
                     .expect("a body");
                 c.stay(third);
+                if mode == 5 {
+                    assert!(flat(extra, exits[3]) < 560_000);
+                    assert!(flat(extra, began) > sim::unstick::BACK_MAX + 560_000);
+                    let other = stand(&t, id(4), f0, extra);
+                    assert!(t.walk_spot(&other, f0, extra).is_some());
+                    c.add_body(humanoid(), other).expect("fourth body");
+                    c.stay(id(4));
+                }
                 placed = true;
             }
         }
         let w = *c.controller.body(walker).expect("the walker");
         let node = sim::walk::node_of(&w);
+        if mode < 4 {
+            exits[mode as usize] = w.pose.position;
+        }
+        assert!(stepping.is_none() && steps > 0, "Q{mode}: step ended");
+        println!("#9248 Q{mode} {steps} steps, peak {peak} um per tick");
+        assert!(peak <= SPEED * TICK / 1_000_000 + 2);
+        assert_eq!(node, if returns { f0 } else { f1 });
+        assert!(!t.in_passage_by(&w, node, w.pose.position, QUEUE_GROUND));
         let nearest = c
             .controller
             .bodies()
@@ -868,7 +1014,7 @@ fn c6263_q0_q3_a_held_carry_ends_on_a_surface_whatever_its_order() {
             nearest.is_none_or(|d| d >= 2 * sim::ground::HUMAN_RADIUS * 1000),
             "Q{mode}: stepped out of every body's room"
         );
-        if mode == 3 {
+        if returns {
             assert!(placed, "Q3: the start is taken during the carry back");
         }
     }

@@ -2,7 +2,7 @@
 //! Opaque parent ids are references, not nodes. Hashes bind continuity; the canonical producer authorizes data.
 use super::{Played, StreamPart, int, read_map, refuse};
 use crate::effects::{
-    Body, Change, Header, LinkState, NodeState, Part, Refusal, State, TransferRec, read_id,
+    Body, Change, Flight, Header, LinkState, NodeState, Part, Refusal, State, TransferRec, read_id,
 };
 use crate::encode::{Name, Value, encode};
 use crate::ids::{Hash, Id, Purpose, Sha256, sha256};
@@ -11,13 +11,21 @@ use crate::time::{Tempo, TickRate, TimeEffect, Timeline};
 use crate::world_model::{Audience, DEPTH_LIMIT, End};
 use std::collections::{BTreeMap, BTreeSet};
 type R<T> = Result<T, Refusal>;
-/// The baseline format written now: its generation's parts carry packed contexts ([`context_with`]). A page whose
-/// bundle reads only [`PLAIN_FORMAT`] reloads at the baseline (`apps/web/src/v2-engine/stream-format.ts`, #4535), so it
-/// never meets a packed context.
-pub const FORMAT: u64 = 2;
-/// The baseline format before packed contexts: a generation begun with it keeps plain contexts to its end, so a page
-/// that reads only this format plays it through (a world restarted onto this build goes on in its generation).
+/// The baseline format written now: its generation's parts carry packed contexts ([`context_with`]) and bucketed
+/// digests ([`digest`], #8923). A page whose bundle does not read it reloads at the baseline
+/// (`apps/web/src/v2-engine/stream-format.ts`, #4535), so it never meets a digest it cannot work out.
+pub const FORMAT: u64 = 3;
+/// The baseline format of packed contexts and whole-projection digests ([`whole_digest`]), before #8923: a generation
+/// begun with it keeps them to its end (a world restarted onto this build goes on in its generation), and the next
+/// one is [`FORMAT`]'s, with no hand-off.
+pub const PACKED_FORMAT: u64 = 2;
+/// The baseline format before packed contexts: a generation begun with it keeps plain contexts and whole-projection
+/// digests to its end, so a page that reads only this format plays it through.
 pub const PLAIN_FORMAT: u64 = 1;
+/// The refusal of a baseline whose format this build does not read (#9486): a reader built before that format. A world
+/// served by such a build has no viewers until it runs one that reads it (its stream stays degraded, by this name); a
+/// page reloads for its new bundle before it gets here (`stream-format.ts`).
+pub const UNREAD_FORMAT: &str = "public-stream-format";
 /// A context record's own format, its field 1, whether it travels plain or packed.
 const CONTEXT: u64 = 1;
 /// A packed context's field 1: `{1: PACKED, 2: the plain context's bytes, lz-packed}`.
@@ -89,8 +97,167 @@ fn encoded(v: &Value) -> R<Vec<u8>> {
         detail: e.to_string(),
     })
 }
+// --- The projection's digest (#8923) -----------------------------------------------------------------------------
+
+/// How many buckets each keyed field's rows are split into, by id ([`bucket`]).
+pub const BUCKETS: usize = 256;
+/// SHA-256 of no bytes: an empty bucket's hash.
+const EMPTY: [u8; 32] = [
+    0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24,
+    0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c, 0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55,
+];
+/// What the digest's bytes begin with: its name and format.
+const DIGEST_NAME: &[u8] = b"souls/public-digest/3";
+/// What the hash of a keyed field whose rows are out of id order begins with ([`digest`], #8967).
+const UNORDERED_NAME: &[u8] = b"souls/public-digest/3/unordered";
+
+/// The bucket of a keyed row, by its id: FNV-1a over the scope's 16 bytes and the counter's 8 (big-endian), its two
+/// halves folded together to one byte. Ids made one after another fall in different buckets.
+pub fn bucket(id: Id) -> usize {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in id.scope().0.iter().chain(id.counter().to_be_bytes().iter()) {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    let h = h ^ (h >> 32);
+    ((h ^ (h >> 16) ^ (h >> 8)) & 0xff) as usize
+}
+
+/// A projection's digest (#8923), whose cost follows the rows changed: each keyed field (2, 3, 4, 6, 8, 9, in that
+/// order) is split into [`BUCKETS`] buckets by id ([`bucket`]); a bucket's hash is the SHA-256 of its rows' encodings
+/// (`[id, value]`, each as it stands in the projection's encoding), one after another in the order the field lists
+/// them (id order); a field's hash is the SHA-256 of its 256 bucket hashes in bucket order; the digest is the SHA-256
+/// of [`DIGEST_NAME`], field 1's encoding, field 7's, then the six field hashes. A producer that keeps its rows ([`Projection`]) hashes again only the buckets an effect changed; a reader
+/// works it out from the whole state, as before. A projection without exactly the public fields has none.
+///
+/// Buckets bind the order of rows within a bucket only (#8967). A keyed field whose rows are not in strictly increasing
+/// id order, which no producer makes, is hashed instead as the SHA-256 of [`UNORDERED_NAME`] then its rows' encodings
+/// in the order the field lists them: its digest is never the one of the same rows in id order, and each order has its
+/// own, as with the whole-projection digest.
 pub fn digest(v: &Value) -> R<Vec<u8>> {
+    let m = map(v)?;
+    if m.len() != 8 || m.keys().any(|k| ![1, 2, 3, 4, 6, 7, 8, 9].contains(k)) {
+        return bad("public projection fields");
+    }
+    let mut b = Buckets::new();
+    for (slot, k) in KEYED.iter().enumerate() {
+        b.rows(slot, field(m, *k)?)?;
+    }
+    Ok(b.finish(&encoded(field(m, 1)?)?, &encoded(field(m, 7)?)?))
+}
+
+/// The digest of generations begun before #8923 ([`PLAIN_FORMAT`], [`PACKED_FORMAT`]): SHA-256 of the projection's
+/// whole encoding.
+pub fn whole_digest(v: &Value) -> R<Vec<u8>> {
     Ok(sha256(&encoded(v)?).to_vec())
+}
+
+/// The digest a generation whose baseline names `format` uses: [`digest`] for [`FORMAT`], else [`whole_digest`].
+pub fn digest_in(format: Option<u64>, v: &Value) -> R<Vec<u8>> {
+    if format == Some(FORMAT) {
+        digest(v)
+    } else {
+        whole_digest(v)
+    }
+}
+
+/// A keyed field's hash: SHA-256 of its buckets' hashes, in bucket order.
+fn field_hash(buckets: impl Iterator<Item = [u8; 32]>) -> [u8; 32] {
+    let mut h = Sha256::new();
+    for b in buckets {
+        h.update(&b);
+    }
+    h.finish()
+}
+
+/// The digest's top: [`DIGEST_NAME`], field 1's and field 7's encodings, then each keyed field's hash.
+fn digest_top(next: &[u8], time: &[u8], hashes: impl Iterator<Item = [u8; 32]>) -> Vec<u8> {
+    let mut h = Sha256::new();
+    h.update(DIGEST_NAME);
+    h.update(next);
+    h.update(time);
+    for x in hashes {
+        h.update(&x);
+    }
+    h.finish().to_vec()
+}
+
+/// The buckets of a projection's keyed fields, each taking its rows' encodings in order: how a whole state's
+/// [`digest`] is worked out. A field whose rows are out of id order has its hash in order instead (#8967).
+struct Buckets {
+    buckets: Vec<Option<Sha256>>,
+    buf: Vec<u8>,
+    /// Each field's last id taken one row at a time ([`Buckets::row`]).
+    last: [Option<Id>; KEYED.len()],
+    /// The hash of each field out of id order ([`UNORDERED_NAME`]).
+    unordered: [Option<[u8; 32]>; KEYED.len()],
+}
+impl Buckets {
+    fn new() -> Buckets {
+        Buckets {
+            buckets: (0..KEYED.len() * BUCKETS).map(|_| None).collect(),
+            buf: Vec::new(),
+            last: [None; KEYED.len()],
+            unordered: [None; KEYED.len()],
+        }
+    }
+    /// The row of id `id` encoded as `b`, in the keyed field at `slot` of [`KEYED`]: refused unless its id is past the
+    /// field's last (#8967), one comparison a row. Rows given one at a time come from a state in id order.
+    fn row(&mut self, slot: usize, id: Id, b: &[u8]) -> R<()> {
+        if self.last[slot].replace(id).is_some_and(|last| last >= id) {
+            return bad("keyed rows out of id order");
+        }
+        self.buckets[slot * BUCKETS + bucket(id)]
+            .get_or_insert_with(Sha256::new)
+            .update(b);
+        Ok(())
+    }
+    /// Each row of the keyed field `v`, at `slot`: into its bucket, or, the rows out of id order (one comparison a
+    /// row), all into the field's hash in order (#8967).
+    fn rows(&mut self, slot: usize, v: &Value) -> R<()> {
+        let rows = arr(v)?;
+        let mut previous = None;
+        let mut ordered = true;
+        for row in rows {
+            let (id, _) = id_value(row)?;
+            ordered &= previous.is_none_or(|p| p < id);
+            previous = Some(id);
+        }
+        let mut whole = (!ordered).then(|| {
+            let mut h = Sha256::new();
+            h.update(UNORDERED_NAME);
+            h
+        });
+        let mut buf = std::mem::take(&mut self.buf);
+        for row in rows {
+            buf.clear();
+            // Two containers down, as a row stands in the projection.
+            crate::encode::encode_into(&mut buf, row, 2).map_err(|e| Refusal {
+                name: "encoding",
+                detail: e.to_string(),
+            })?;
+            match &mut whole {
+                Some(h) => h.update(&buf),
+                None => self.row(slot, id_value(row)?.0, &buf)?,
+            }
+        }
+        self.buf = buf;
+        self.unordered[slot] = whole.map(Sha256::finish);
+        Ok(())
+    }
+    fn finish(self, next: &[u8], time: &[u8]) -> Vec<u8> {
+        let mut buckets = self
+            .buckets
+            .into_iter()
+            .map(|h| h.map_or(EMPTY, Sha256::finish));
+        let fields: Vec<[u8; 32]> = (0..KEYED.len())
+            .map(|slot| {
+                let ordered = field_hash(buckets.by_ref().take(BUCKETS));
+                self.unordered[slot].unwrap_or(ordered)
+            })
+            .collect();
+        digest_top(next, time, fields.into_iter())
+    }
 }
 fn pairs(v: &Value) -> R<BTreeMap<Id, Value>> {
     Ok(pair_refs(v)?
@@ -275,30 +442,15 @@ pub fn project(header: &Header, state: &State) -> R<Value> {
     if let Some(v) = raw.get(&4) {
         for (id, v) in pairs(v)? {
             let f = &state.in_flight[&id];
-            let mut v = map(&v)?.clone();
-            let nodes = pairs(&v[&5])?
-                .into_iter()
-                .filter(|(i, _)| f.nodes.get(i).is_some_and(|n| public(n.audience)))
-                .collect::<BTreeMap<_, _>>();
-            let links = pairs(&v[&6])?
-                .into_iter()
-                .filter(|(i, _)| {
-                    f.links.get(i).is_some_and(|l| {
-                        public(l.audience)
-                            && nodes.contains_key(&l.ends[usize::from(l.owner == End::Second)])
-                            && l.ends
-                                .iter()
-                                .all(|i| audiences.get(i).is_none_or(|a| public(*a)))
-                    })
-                })
-                .collect();
-            if f.nodes.get(&f.root).is_some_and(|n| public(n.audience)) {
-                v.insert(5, paired(nodes));
-                v.insert(6, paired(links));
-                flights.insert(id, Value::Map(v));
-            } else {
-                opaque.extend(nodes);
-                opaque_links.extend(links);
+            let audience = |i: &Id| audiences.get(i).copied();
+            match flight_shown(f, v, &audience)? {
+                Shown::Flight(v) => {
+                    flights.insert(id, v);
+                }
+                Shown::Opaque(nodes, links) => {
+                    opaque.extend(nodes);
+                    opaque_links.extend(links);
+                }
             }
         }
     }
@@ -318,6 +470,56 @@ pub fn project(header: &Header, state: &State) -> R<Value> {
     let value = Value::Map(out);
     validate(header, &value)?;
     Ok(value)
+}
+
+/// A flight as a public projection holds it: under field 4 whole when its root is public, else its public nodes and
+/// their links among the opaque ones (fields 8 and 9).
+enum Shown {
+    Flight(Value),
+    Opaque(BTreeMap<Id, Value>, BTreeMap<Id, Value>),
+}
+
+/// Whether a public projection shows flying node `n`.
+fn flight_node_shown(n: &NodeState) -> bool {
+    public(n.audience)
+}
+
+/// Whether a public projection shows link `l` of `f`: public, owned by a node it shows, and no end of another
+/// audience (`audience` is an end's, as [`audience_of`] reads it).
+fn flight_link_shown(
+    f: &Flight,
+    l: &LinkState,
+    audience: &dyn Fn(&Id) -> Option<Audience>,
+) -> bool {
+    public(l.audience)
+        && f.nodes
+            .get(&l.ends[usize::from(l.owner == End::Second)])
+            .is_some_and(flight_node_shown)
+        && l.ends.iter().all(|i| audience(i).is_none_or(public))
+}
+
+/// `f`, whose value in the state layout is `v`, as a public projection holds it.
+fn flight_shown(f: &Flight, v: Value, audience: &dyn Fn(&Id) -> Option<Audience>) -> R<Shown> {
+    let mut v = map(&v)?.clone();
+    let nodes = pairs(&v[&5])?
+        .into_iter()
+        .filter(|(i, _)| f.nodes.get(i).is_some_and(flight_node_shown))
+        .collect::<BTreeMap<_, _>>();
+    let links = pairs(&v[&6])?
+        .into_iter()
+        .filter(|(i, _)| {
+            f.links
+                .get(i)
+                .is_some_and(|l| flight_link_shown(f, l, audience))
+        })
+        .collect();
+    Ok(if f.nodes.get(&f.root).is_some_and(flight_node_shown) {
+        v.insert(5, paired(nodes));
+        v.insert(6, paired(links));
+        Shown::Flight(Value::Map(v))
+    } else {
+        Shown::Opaque(nodes, links)
+    })
 }
 
 /// The kinds a world's creator defined that a public observation can check (#3697): each named by a public
@@ -428,38 +630,12 @@ fn validate(header: &Header, value: &Value) -> R<()> {
         }
     }
     for (_, v) in pair_refs(field(m, 4)?)? {
-        let f = map(v)?;
-        if f.len() != 6 {
-            return bad("flight fields");
-        };
-        let root = read_id(field(f, 1)?)?;
-        let lineage = bytes(field(f, 2)?)?;
-        if lineage.len() != 16 {
-            return bad("flight lineage");
-        };
-        read_id(field(f, 3)?)?;
-        Pose::from_value(field(f, 4)?).map_err(|e| Refusal {
-            name: "public-stream-record",
-            detail: e.name().into(),
-        })?;
-        let ns = pair_refs(field(f, 5)?)?;
-        if !ns.contains_key(&root) {
-            return bad("public flight root missing");
-        };
-        for (id, v) in &ns {
-            let n = NodeState::read(v)?;
-            validate_node(header, &defined, *id, &n)?;
-            if all.insert(*id, n).is_some() {
+        validate_flight(header, &defined, v, &mut |id, n| {
+            if all.insert(id, n).is_some() {
                 return bad("duplicate flight node");
             }
-        }
-        for (_, v) in pair_refs(field(f, 6)?)? {
-            let l = LinkState::read(v)?;
-            if !public(l.audience) || !ns.contains_key(&l.ends[usize::from(l.owner == End::Second)])
-            {
-                return bad("private flight link or missing public owner");
-            }
-        }
+            Ok(())
+        })?;
     }
     for n in all.values() {
         let mut parent = n.parent;
@@ -503,6 +679,45 @@ fn validate(header: &Header, value: &Value) -> R<()> {
         }
     }
     validate_times(field(m, 7)?)
+}
+
+/// Checks one flight of a public projection's field 4, handing `each` its nodes, read, in turn.
+fn validate_flight(
+    header: &Header,
+    defined: &BTreeSet<String>,
+    v: &Value,
+    each: &mut dyn FnMut(Id, NodeState) -> R<()>,
+) -> R<()> {
+    let f = map(v)?;
+    if f.len() != 6 {
+        return bad("flight fields");
+    };
+    let root = read_id(field(f, 1)?)?;
+    let lineage = bytes(field(f, 2)?)?;
+    if lineage.len() != 16 {
+        return bad("flight lineage");
+    };
+    read_id(field(f, 3)?)?;
+    Pose::from_value(field(f, 4)?).map_err(|e| Refusal {
+        name: "public-stream-record",
+        detail: e.name().into(),
+    })?;
+    let ns = pair_refs(field(f, 5)?)?;
+    if !ns.contains_key(&root) {
+        return bad("public flight root missing");
+    };
+    for (id, v) in &ns {
+        let n = NodeState::read(v)?;
+        validate_node(header, defined, *id, &n)?;
+        each(*id, n)?;
+    }
+    for (_, v) in pair_refs(field(f, 6)?)? {
+        let l = LinkState::read(v)?;
+        if !public(l.audience) || !ns.contains_key(&l.ends[usize::from(l.owner == End::Second)]) {
+            return bad("private flight link or missing public owner");
+        }
+    }
+    Ok(())
 }
 
 /// A projection's time effects (field 7): each read, and the mappings among them a timeline.
@@ -638,50 +853,145 @@ pub fn apply_observation(header: &Header, before: &Value, delta: &Value) -> R<Va
 /// A projection's keyed fields, in key order: each `[[id, value], ...]` in id order.
 const KEYED: [u64; 6] = [2, 3, 4, 6, 8, 9];
 
-/// What one effect may change in a public projection (#5577), read from its body: the nodes it writes (and of them
-/// the ones it makes), the links and timers it sets or clears, and whether it adds time effects.
+/// What one effect may change in a public projection (#5577), read from its body and the state before it: the nodes
+/// it writes (and of them the ones it makes), the links and timers it sets or clears, the flights it starts or ends,
+/// and whether it adds time effects. An effect that takes nodes out or moves a subtree (#8908) also names, from the
+/// state before it, every node it takes or brings back, the links they own or that end at them, the timers on them and
+/// the flights holding a link to them; it is `aloft`, so each node and link is also looked for in flight.
 pub struct Touched {
     nodes: BTreeSet<Id>,
     made: BTreeSet<Id>,
     links: BTreeSet<Id>,
     timers: BTreeSet<Id>,
+    flights: BTreeSet<Id>,
     time: bool,
+    aloft: bool,
 }
 
-/// What `e` may change in a public projection, or `None` for an effect that takes nodes out or moves a subtree
-/// between zones (a remove, a transfer): a projection after it is worked out whole.
-pub fn touched(e: &crate::effects::Effect) -> Option<Touched> {
+impl Touched {
+    /// `flight`, which the effect starts or ends, with its nodes and links.
+    fn flight(&mut self, id: Id, f: &Flight) {
+        self.flights.insert(id);
+        self.nodes.extend(f.nodes.keys());
+        self.links.extend(f.links.keys());
+    }
+
+    /// `gone`, nodes no longer anywhere after the effect, with what names them in `before`: the links at them, the
+    /// flights holding such a link, and their timers. `None` for a node that defines a kind.
+    fn gone(&mut self, before: &State, gone: &BTreeSet<Id>) -> Option<()> {
+        let flying = |id: &Id| before.in_flight.values().find_map(|f| f.nodes.get(id));
+        if gone.iter().any(|id| {
+            before
+                .nodes
+                .get(id)
+                .or_else(|| flying(id))
+                .is_some_and(|n| crate::kinds::defined::is_definition(n.kind.as_str()))
+        }) {
+            return None;
+        }
+        self.nodes.extend(gone);
+        self.links.extend(before.links.touching(gone));
+        for (fid, f) in &before.in_flight {
+            for (lid, l) in &f.links {
+                if l.ends.iter().any(|e| gone.contains(e)) {
+                    self.links.insert(*lid);
+                    self.flights.insert(*fid);
+                }
+            }
+        }
+        self.timers.extend(
+            before
+                .timers
+                .iter()
+                .filter(|(_, t)| gone.contains(&t.node))
+                .map(|(id, _)| *id),
+        );
+        Some(())
+    }
+
+    fn change(&mut self, before: &State, c: &Change) -> Option<()> {
+        match c {
+            Change::Create { node, .. } => {
+                self.nodes.insert(*node);
+                self.made.insert(*node);
+            }
+            Change::Reparent { node, .. }
+            | Change::Set { node, .. }
+            | Change::Rows { node, .. } => {
+                self.nodes.insert(*node);
+            }
+            Change::Motion(m) => {
+                self.nodes.insert(m.node);
+            }
+            Change::Link { link, .. } | Change::Unlink { link } => {
+                self.links.insert(*link);
+            }
+            Change::Remove { node } => {
+                self.aloft = true;
+                self.gone(before, &before.subtree(*node).ok()?)?;
+            }
+        }
+        Some(())
+    }
+}
+
+/// What `e` may change in a public projection, read from it and from `before`, the state it applies to; `None` where
+/// that cannot be told (a node that defines a kind taken out, a transfer `before` does not hold): a projection after it
+/// is worked out whole.
+pub fn touched(e: &crate::effects::Effect, before: &State) -> Option<Touched> {
     let mut t = Touched {
         nodes: BTreeSet::new(),
         made: BTreeSet::new(),
         links: BTreeSet::new(),
         timers: BTreeSet::new(),
+        flights: BTreeSet::new(),
         time: false,
+        aloft: false,
     };
     match &e.body {
         Body::Changes(cs) => {
             for c in cs {
-                match &c.change {
-                    Change::Create { node, .. } => {
-                        t.nodes.insert(*node);
-                        t.made.insert(*node);
+                t.change(before, &c.change)?;
+            }
+        }
+        Body::Transfer(r) => {
+            t.aloft = true;
+            let id = r.transfer();
+            match r {
+                // Its nodes and links are read where it flies, after it.
+                TransferRec::Leave { .. } => {
+                    t.flights.insert(id);
+                }
+                TransferRec::Arrive { .. } if before.arrived.contains(&id) => {}
+                TransferRec::Arrive { carried, .. } => match before.in_flight.get(&id) {
+                    // Another flight hanging from this one's nodes: the arrival may lengthen its frame chain, which
+                    // only the whole projection checks.
+                    Some(f)
+                        if before.in_flight.iter().any(|(o, g)| {
+                            *o != id
+                                && g.nodes
+                                    .get(&g.root)
+                                    .and_then(|r| r.parent)
+                                    .is_some_and(|p| f.nodes.contains_key(&p))
+                        }) =>
+                    {
+                        return None;
                     }
-                    Change::Reparent { node, .. }
-                    | Change::Set { node, .. }
-                    | Change::Rows { node, .. } => {
-                        t.nodes.insert(*node);
+                    Some(f) => t.flight(id, f),
+                    None => {
+                        for c in carried {
+                            t.change(before, &c.change)?;
+                        }
                     }
-                    Change::Motion(m) => {
-                        t.nodes.insert(m.node);
-                    }
-                    Change::Link { link, .. } | Change::Unlink { link } => {
-                        t.links.insert(*link);
-                    }
-                    Change::Remove { .. } => return None,
+                },
+                TransferRec::Return { .. } => t.flight(id, before.in_flight.get(&id)?),
+                TransferRec::Settle { .. } => {
+                    let f = before.in_flight.get(&id)?;
+                    t.flight(id, f);
+                    t.gone(before, &f.nodes.keys().copied().collect())?;
                 }
             }
         }
-        Body::Transfer(_) => return None,
         Body::Time(_) => t.time = true,
         Body::Timers(rs) => {
             for r in rs {
@@ -773,7 +1083,7 @@ fn audience_of(state: &State, id: Id) -> Option<Audience> {
 /// from those rows alone. The bytes are [`project`]'s, [`digest`]'s and [`observation_delta`]'s.
 pub struct Projection {
     next: u64,
-    rows: BTreeMap<u64, BTreeMap<Id, Vec<u8>>>,
+    rows: BTreeMap<u64, Keyed>,
     time: Vec<u8>,
     defined: BTreeSet<String>,
     seen_next: u64,
@@ -787,7 +1097,7 @@ impl Projection {
     pub fn new(header: &Header, state: &State, value: Value) -> R<Projection> {
         let mut p = Projection {
             next: 0,
-            rows: KEYED.map(|k| (k, BTreeMap::new())).into(),
+            rows: KEYED.map(|k| (k, Keyed::new())).into(),
             time: Vec::new(),
             defined: BTreeSet::new(),
             seen_next: 0,
@@ -885,25 +1195,83 @@ impl Projection {
                 return None;
             }
         }
-        for id in &t.nodes {
-            let n = state.nodes.get(id)?;
-            if crate::kinds::defined::is_definition(n.kind.as_str()) {
+        // A flight the effect starts, with the nodes and links it holds after it (#8908).
+        let mut aloft = (BTreeSet::new(), BTreeSet::new());
+        for f in t.flights.iter().filter_map(|id| state.in_flight.get(id)) {
+            aloft
+                .0
+                .extend(f.nodes.keys().filter(|i| !t.nodes.contains(i)));
+            aloft
+                .1
+                .extend(f.links.keys().filter(|i| !t.links.contains(i)));
+        }
+        // The one flight holding `id` among its nodes (or its links), if any; `None` when more than one, or a node is
+        // also live, which a projection refuses or keeps only one of.
+        let holding = |id: &Id, node: bool| -> Option<Option<&Flight>> {
+            let mut fs = state.in_flight.values().filter(|f| {
+                if node {
+                    f.nodes.contains_key(id)
+                } else {
+                    f.links.contains_key(id)
+                }
+            });
+            let f = fs.next();
+            (fs.next().is_none() && !(node && f.is_some() && state.nodes.contains_key(id)))
+                .then_some(f)
+        };
+        for id in t.nodes.iter().chain(&aloft.0) {
+            let n = match state.nodes.get(id) {
+                Some(n) => Some(n),
+                None if t.aloft => None,
+                None => return None,
+            };
+            if let Some(n) = n
+                && crate::kinds::defined::is_definition(n.kind.as_str())
+            {
                 return None;
             }
-            let row = if public(n.audience) {
-                if t.made.contains(id) && !chain_ends(state, n.parent) {
-                    return None;
+            let row = match n {
+                Some(n) if public(n.audience) => {
+                    if (t.aloft || t.made.contains(id)) && !chain_ends(state, n.parent) {
+                        return None;
+                    }
+                    validate_node(header, &self.defined, *id, n).ok()?;
+                    let v = crate::audience::scrub(n.to_value(), redactions);
+                    validate_node(header, &self.defined, *id, &NodeState::read(&v).ok()?).ok()?;
+                    Some(row_bytes(pair(*id, v)).ok()?)
                 }
-                validate_node(header, &self.defined, *id, n).ok()?;
-                let v = crate::audience::scrub(n.to_value(), redactions);
-                validate_node(header, &self.defined, *id, &NodeState::read(&v).ok()?).ok()?;
-                Some(row_bytes(pair(*id, v)).ok()?)
-            } else {
-                None
+                _ => None,
             };
             rows.push((2, *id, row));
+            if !t.aloft {
+                continue;
+            }
+            // Among the opaque flying nodes (field 8): a public one of a flight whose root is not.
+            let row = match holding(id, true)? {
+                Some(f) => {
+                    let n = &f.nodes[id];
+                    if crate::kinds::defined::is_definition(n.kind.as_str()) {
+                        return None;
+                    }
+                    if flight_node_shown(n) && !chain_ends(state, n.parent) {
+                        return None;
+                    }
+                    if !f.nodes.get(&f.root).is_some_and(flight_node_shown) && flight_node_shown(n)
+                    {
+                        validate_node(header, &self.defined, *id, n).ok()?;
+                        let v = crate::audience::scrub(n.to_value(), redactions);
+                        let read = NodeState::read(&v).ok()?;
+                        validate_node(header, &self.defined, *id, &read).ok()?;
+                        Some(row_bytes(pair(*id, v)).ok()?)
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            };
+            rows.push((8, *id, row));
         }
-        for id in &t.links {
+        for id in t.links.iter().chain(&aloft.1) {
             let row = match state.links.get(id) {
                 Some(l)
                     if public(l.audience)
@@ -925,6 +1293,47 @@ impl Projection {
                 _ => None,
             };
             rows.push((3, *id, row));
+            if !t.aloft {
+                continue;
+            }
+            // Among the opaque flying links (field 9): one a flight whose root is not public shows.
+            let audience = |i: &Id| audience_of(state, *i);
+            let row = match holding(id, false)? {
+                Some(f)
+                    if !f.nodes.get(&f.root).is_some_and(flight_node_shown)
+                        && flight_link_shown(f, &f.links[id], &audience) =>
+                {
+                    let l = &f.links[id];
+                    let owner = l.ends[usize::from(l.owner == End::Second)];
+                    let v = crate::audience::scrub(l.to_value(), redactions);
+                    let r = LinkState::read(&v).ok()?;
+                    if !public(r.audience) || r.ends[usize::from(r.owner == End::Second)] != owner {
+                        return None;
+                    }
+                    Some(row_bytes(pair(*id, v)).ok()?)
+                }
+                _ => None,
+            };
+            rows.push((9, *id, row));
+        }
+        // A flight whose root is public, whole (field 4).
+        for id in &t.flights {
+            let row = match state.in_flight.get(id) {
+                Some(f) => {
+                    let audience = |i: &Id| audience_of(state, *i);
+                    match flight_shown(f, f.to_value(), &audience).ok()? {
+                        Shown::Flight(v) => {
+                            validate_flight(header, &self.defined, &v, &mut |_, _| Ok(())).ok()?;
+                            let v = crate::audience::scrub(v, redactions);
+                            validate_flight(header, &self.defined, &v, &mut |_, _| Ok(())).ok()?;
+                            Some(row_bytes(pair(*id, v)).ok()?)
+                        }
+                        Shown::Opaque(..) => None,
+                    }
+                }
+                None => None,
+            };
+            rows.push((4, *id, row));
         }
         for id in &t.timers {
             let row = match state.timers.get(id) {
@@ -1030,26 +1439,13 @@ impl Projection {
         Ok(Value::Map(delta))
     }
 
-    /// [`digest`] of the projection, hashed from the kept rows in order.
+    /// [`digest`] of the projection (#8923): only the buckets changed since it was last worked out are hashed again.
     pub fn digest(&self) -> Vec<u8> {
-        use crate::encode::head;
-        let mut h = Sha256::new();
-        h.update(&head(5, 8));
-        for k in [1, 2, 3, 4, 6, 7, 8, 9] {
-            h.update(&head(0, k));
-            match k {
-                1 => h.update(&head(0, self.next)),
-                7 => h.update(&self.time),
-                _ => {
-                    let rows = &self.rows[&k];
-                    h.update(&head(4, rows.len() as u64));
-                    for b in rows.values() {
-                        h.update(b);
-                    }
-                }
-            }
-        }
-        h.finish().to_vec()
+        digest_top(
+            &crate::encode::head(0, self.next),
+            &self.time,
+            KEYED.iter().map(|k| self.rows[k].hash()),
+        )
     }
 
     /// The projection whole, read back from its rows.
@@ -1058,10 +1454,103 @@ impl Projection {
         for (k, rows) in &self.rows {
             m.insert(
                 *k,
-                Value::Array(rows.values().map(|b| decoded(b)).collect::<R<_>>()?),
+                Value::Array(
+                    rows.in_order()
+                        .into_iter()
+                        .map(|(_, b)| decoded(b))
+                        .collect::<R<_>>()?,
+                ),
             );
         }
         Ok(Value::Map(m))
+    }
+}
+
+/// A keyed field's rows as a [`Projection`] keeps them (#8923): each row's encoding by id, in its [`bucket`], with
+/// each bucket's hash and the field's once worked out, forgotten when a row in it changes.
+struct Keyed {
+    buckets: Vec<BTreeMap<Id, Vec<u8>>>,
+    hashes: std::cell::RefCell<Vec<Option<[u8; 32]>>>,
+    field: std::cell::Cell<Option<[u8; 32]>>,
+}
+
+impl Keyed {
+    fn new() -> Keyed {
+        Keyed {
+            buckets: (0..BUCKETS).map(|_| BTreeMap::new()).collect(),
+            hashes: std::cell::RefCell::new(vec![Some(EMPTY); BUCKETS]),
+            field: std::cell::Cell::new(None),
+        }
+    }
+    fn get(&self, id: &Id) -> Option<&Vec<u8>> {
+        self.buckets[bucket(*id)].get(id)
+    }
+    fn insert(&mut self, id: Id, b: Vec<u8>) -> Option<Vec<u8>> {
+        let i = bucket(id);
+        self.forget(i);
+        self.buckets[i].insert(id, b)
+    }
+    fn remove(&mut self, id: &Id) -> Option<Vec<u8>> {
+        let i = bucket(*id);
+        self.forget(i);
+        self.buckets[i].remove(id)
+    }
+    fn forget(&mut self, i: usize) {
+        #[cfg(test)]
+        if stale::on() {
+            return;
+        }
+        self.hashes.get_mut()[i] = None;
+        self.field.set(None);
+    }
+    fn keys(&self) -> impl Iterator<Item = &Id> {
+        self.buckets.iter().flat_map(|b| b.keys())
+    }
+    /// Every row, in id order.
+    fn in_order(&self) -> Vec<(&Id, &Vec<u8>)> {
+        let mut all: Vec<_> = self.buckets.iter().flat_map(|b| b.iter()).collect();
+        all.sort_unstable_by_key(|(id, _)| **id);
+        all
+    }
+    /// The field's hash, worked out again where a row in it changed.
+    fn hash(&self) -> [u8; 32] {
+        if let Some(h) = self.field.get() {
+            return h;
+        }
+        let h = field_hash(self.hashes().into_iter());
+        self.field.set(Some(h));
+        h
+    }
+    /// Each bucket's hash, worked out again where a row in it changed.
+    fn hashes(&self) -> Vec<[u8; 32]> {
+        let mut hashes = self.hashes.borrow_mut();
+        for (i, h) in hashes.iter_mut().enumerate() {
+            if h.is_none() {
+                let rows = &self.buckets[i];
+                *h = Some(if rows.is_empty() {
+                    EMPTY
+                } else {
+                    let mut s = Sha256::new();
+                    for b in rows.values() {
+                        s.update(b);
+                    }
+                    s.finish()
+                });
+            }
+        }
+        hashes.iter().map(|h| h.expect("worked out")).collect()
+    }
+}
+
+/// Test only: a [`Keyed`] never forgets a bucket's hash, so the property test is shown to catch a stale one.
+#[cfg(test)]
+mod stale {
+    thread_local!(static ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    pub(super) fn on() -> bool {
+        ON.with(|c| c.get())
+    }
+    pub(super) fn set(on: bool) {
+        ON.with(|c| c.set(on));
     }
 }
 
@@ -1073,10 +1562,11 @@ pub fn context(
     duplicates: &[(u64, Id)],
     changed: &[(Id, u64)],
 ) -> R<Vec<u8>> {
+    let format = baseline_format(baseline);
     context_with(
         baseline,
-        &digest(before)?,
-        &digest(after)?,
+        &digest_in(format, before)?,
+        &digest_in(format, after)?,
         context_delta(before, after)?,
         record,
         duplicates,
@@ -1114,7 +1604,7 @@ pub fn context_delta(before: &Value, after: &Value) -> R<Value> {
 }
 
 /// [`context`] from the digests of the states before and after and the delta between them, already worked out (#3799):
-/// the same bytes. In a generation whose baseline is [`FORMAT`] the context travels packed, `{1: 2, 2: lz-packed plain
+/// the same bytes. In a generation whose baseline is [`FORMAT`] or [`PACKED_FORMAT`] the context travels packed, `{1: 2, 2: lz-packed plain
 /// context}` (it was some 60% of a busy world's part bytes, its node rows and ids repeating part after part); in any
 /// other (a [`PLAIN_FORMAT`] one) it stays plain, so a page that reads only that format plays it to its end.
 pub fn context_with(
@@ -1160,8 +1650,8 @@ pub fn context_of(
         duplicates,
         changed,
     )?;
-    // Packed only where the baseline names FORMAT; any other baseline keeps the form every reader reads.
-    if format != Some(FORMAT) {
+    // Packed only where the baseline names PACKED_FORMAT or FORMAT; any other keeps the form every reader reads.
+    if format != Some(FORMAT) && format != Some(PACKED_FORMAT) {
         return Ok(plain);
     }
     encoded(&Value::Map(BTreeMap::from([
@@ -1856,6 +2346,84 @@ fn in_place(
 /// [`digest`] of `state` with `plan` in place of what it replaces (#3799), each node row (key 2) from its encoding in
 /// `enc`: the same bytes hashed in pieces, so a part that moves a few nodes encodes only their rows.
 fn streamed_digest(state: &Value, enc: &[Vec<u8>], plan: Option<&Plan>) -> R<Vec<u8>> {
+    streamed_digest_in(Some(FORMAT), state, enc, plan)
+}
+
+/// [`streamed_digest`] in the digest of a generation of `format` ([`digest_in`]).
+fn streamed_digest_in(
+    format: Option<u64>,
+    state: &Value,
+    enc: &[Vec<u8>],
+    plan: Option<&Plan>,
+) -> R<Vec<u8>> {
+    if format == Some(FORMAT) {
+        streamed_bucketed(state, enc, plan)
+    } else {
+        streamed_whole(state, enc, plan)
+    }
+}
+
+/// [`digest`] of `state` with `plan` in place, each node row from its encoding in `enc` (or the plan's row): the rows
+/// put into their buckets one by one, in the order [`streamed_whole`] hashes them.
+fn streamed_bucketed(state: &Value, enc: &[Vec<u8>], plan: Option<&Plan>) -> R<Vec<u8>> {
+    let m = map(state)?;
+    if m.len() != 8 || m.keys().any(|k| ![1, 2, 3, 4, 6, 7, 8, 9].contains(k)) {
+        return bad("public projection fields");
+    }
+    let mut b = Buckets::new();
+    for (slot, k) in KEYED.iter().enumerate() {
+        let v = field(m, *k)?;
+        match (*k, plan) {
+            // Rows out of id order, as they stand (#8967): a plan is made only for a state in id order.
+            (2, None) if !in_id_order(arr(v)?) => b.rows(slot, v)?,
+            (2, _) => {
+                let rows = arr(v)?;
+                if rows.len() != enc.len() {
+                    return bad("row encodings");
+                }
+                let over: BTreeMap<usize, &Value> = plan
+                    .map(|p| p.rows.iter().map(|(i, v)| (*i, v)).collect())
+                    .unwrap_or_default();
+                let added: &[(usize, Value)] = plan.map_or(&[], |p| &p.added);
+                let gone: BTreeSet<usize> = plan.map_or_else(BTreeSet::new, |p| {
+                    p.removed.iter().map(|(at, ..)| *at).collect()
+                });
+                let mut made = added.iter().peekable();
+                for (i, e) in enc.iter().enumerate() {
+                    while let Some((_, row)) = made.next_if(|(at, _)| *at == i) {
+                        b.row(slot, id_value(row)?.0, &encoded(row)?)?;
+                    }
+                    if gone.contains(&i) {
+                        continue;
+                    }
+                    match over.get(&i) {
+                        Some(row) => b.row(slot, id_value(row)?.0, &encoded(row)?)?,
+                        None => b.row(slot, id_value(&rows[i])?.0, e)?,
+                    }
+                }
+                for (_, row) in made {
+                    b.row(slot, id_value(row)?.0, &encoded(row)?)?;
+                }
+            }
+            (
+                6,
+                Some(Plan {
+                    timers: Some(t), ..
+                }),
+            ) => b.rows(slot, t)?,
+            (3, Some(Plan { links: Some(l), .. })) => b.rows(slot, l)?,
+            _ => b.rows(slot, v)?,
+        }
+    }
+    let next = match plan {
+        Some(p) => encoded(&p.v1)?,
+        None => encoded(field(m, 1)?)?,
+    };
+    Ok(b.finish(&next, &encoded(field(m, 7)?)?))
+}
+
+/// [`whole_digest`] of `state` with `plan` in place (#3799): the generations before #8923.
+fn streamed_whole(state: &Value, enc: &[Vec<u8>], plan: Option<&Plan>) -> R<Vec<u8>> {
     use crate::encode::head;
     let m = map(state)?;
     let over: BTreeMap<usize, &Value> = plan
@@ -1909,6 +2477,23 @@ fn streamed_digest(state: &Value, enc: &[Vec<u8>], plan: Option<&Plan>) -> R<Vec
     Ok(h.finish().to_vec())
 }
 
+// Legacy validated projections may retain unsorted array rows. Binary-search plans require
+// sorted live/opaque ids; the whole path preserves acceptance and canonicalizes changed rows. The projection reader and
+// the public player (#9027) both play a state out of order whole.
+fn rows_in_id_order(state: &Value) -> R<bool> {
+    for key in [2, 8] {
+        let mut previous = None;
+        for row in arr(field(map(state)?, key)?)? {
+            let id = read_id(&arr(row)?[0])?;
+            if previous.is_some_and(|p| p >= id) {
+                return Ok(false);
+            }
+            previous = Some(id);
+        }
+    }
+    Ok(true)
+}
+
 /// Read-only history observation state. It uses the stream reader's validated plans and row
 /// encodings, without inventing a stream part or relaxing the genuine history cursor checks.
 /// The current SHA-256 format still hashes every cached byte; unsupported deltas use whole validation.
@@ -1928,28 +2513,13 @@ impl<'a> ProjectionReader<'a> {
         Ok(Self {
             header,
             digest: digest(&state)?,
-            ordered: Self::ordered(&state)?,
+            ordered: rows_in_id_order(&state)?,
             state,
             enc: None,
             frames: std::cell::RefCell::new(None),
             fast_rows: 0,
             whole_rows: 0,
         })
-    }
-    // Legacy validated projections may retain unsorted array rows. Binary-search plans require
-    // sorted live/opaque ids; the whole path preserves acceptance and canonicalizes changed rows.
-    fn ordered(state: &Value) -> R<bool> {
-        for key in [2, 8] {
-            let mut previous = None;
-            for row in arr(field(map(state)?, key)?)? {
-                let id = read_id(&arr(row)?[0])?;
-                if previous.is_some_and(|p| p >= id) {
-                    return Ok(false);
-                }
-                previous = Some(id);
-            }
-        }
-        Ok(true)
     }
     pub fn state(&self) -> &Value {
         &self.state
@@ -2018,7 +2588,7 @@ impl<'a> ProjectionReader<'a> {
             if actual != after {
                 return bad("history observation result digest");
             }
-            self.ordered = Self::ordered(&next)?;
+            self.ordered = rows_in_id_order(&next)?;
             self.state = next;
             self.digest = actual;
             self.enc = None;
@@ -2095,8 +2665,11 @@ pub struct PublicPlayer {
     header: Header,
     baseline: Vec<u8>,
     state: Value,
-    /// `digest(&state)`, kept with it (#3799): a part's prior digest is checked against it, not worked out again.
+    /// The state's digest in its generation's format ([`digest_in`]), kept with it (#3799): a part's prior digest is
+    /// checked against it, not worked out again.
     digest: Vec<u8>,
+    /// The generation's baseline format, which names its digest (#8923).
+    format: Option<u64>,
     /// Each node row's encoding (key 2), once worked out, kept as rows change in place (#3799).
     enc: Option<Vec<Vec<u8>>>,
     /// Each live node's link rows as a node query lists them, by node, once worked out (#3799): links change only in
@@ -2111,15 +2684,25 @@ pub struct PublicPlayer {
     record: u64,
     /// `digest` is the newest part's claim, not yet worked out from `state` (parts played deferred, #3822).
     unverified: bool,
+    /// Whether the state's node and opaque rows are in id order, as an in-place plan's binary search needs (#9027): a
+    /// state out of order (a baseline no writer makes, but one [`validate`] takes) is played whole, as the projection
+    /// reader plays it, never updated in place.
+    ordered: bool,
 }
 impl PublicPlayer {
     pub fn start(header: &[u8], baseline: &[u8]) -> R<Self> {
         let header = Header::read(header)?;
         let mut m = read_map(baseline, "public baseline")?;
-        if m.len() != 4
-            || ![PLAIN_FORMAT, FORMAT].contains(&uint(field(&m, 1)?)?)
-            || bytes(field(&m, 2)?)? != header.hash().to_bytes()
-        {
+        let format = uint(field(&m, 1)?)?;
+        // #9486: a format this build does not read is said by its number, before anything else of the baseline is
+        // looked at: a later format may hold other fields.
+        if ![PLAIN_FORMAT, PACKED_FORMAT, FORMAT].contains(&format) {
+            return refuse(
+                UNREAD_FORMAT,
+                format!("baseline format {format}: this build reads {PLAIN_FORMAT} to {FORMAT}"),
+            );
+        }
+        if m.len() != 4 || bytes(field(&m, 2)?)? != header.hash().to_bytes() {
             return bad("baseline identity");
         }
         // The state is taken out of the decoded baseline, not copied (#6011).
@@ -2130,10 +2713,12 @@ impl PublicPlayer {
             .into_keys()
             .map(|i| (i, version))
             .collect();
+        let ordered = rows_in_id_order(&state)?;
         Ok(Self {
             header,
             baseline: sha256(baseline).to_vec(),
-            digest: digest(&state)?,
+            digest: digest_in(Some(format), &state)?,
+            format: Some(format),
             enc: None,
             incident: std::cell::RefCell::new(None),
             frames: std::cell::RefCell::new(None),
@@ -2144,6 +2729,7 @@ impl PublicPlayer {
             events: Vec::new(),
             record: uint(field(&m, 4)?)?,
             unverified: false,
+            ordered,
         })
     }
     pub fn state(&self) -> &Value {
@@ -2232,21 +2818,27 @@ impl PublicPlayer {
         }
         // A row the in-place checks refuse is left to the whole cut, which decides (#3697: a producer then leaves out
         // what it cannot place).
-        if !matches!(
-            in_place(&self.header, &self.state, &delta, &self.frames),
-            Ok(Some(_))
-        ) {
+        if !self.ordered
+            || !matches!(
+                in_place(&self.header, &self.state, &delta, &self.frames),
+                Ok(Some(_))
+            )
+        {
             return Ok(None);
         }
         Ok(Some(Value::Map(delta)))
     }
     /// The digest of the state `delta` (from [`PublicPlayer::row_delta`]) would make, the state left as it is.
     pub fn digest_with(&mut self, delta: &Value) -> R<Vec<u8>> {
+        if !self.ordered {
+            return bad("not an in-place delta");
+        }
         let Some(plan) = in_place(&self.header, &self.state, map(delta)?, &self.frames)? else {
             return bad("not an in-place delta");
         };
         self.encodings()?;
-        streamed_digest(
+        streamed_digest_in(
+            self.format,
             &self.state,
             self.enc.as_deref().unwrap_or_default(),
             Some(&plan),
@@ -2276,7 +2868,12 @@ impl PublicPlayer {
         &self.events
     }
     pub fn hash(&self) -> R<Vec<u8>> {
-        digest(&self.state)
+        digest_in(self.format, &self.state)
+    }
+    /// The state's digest as a generation of `format` works it out ([`digest_in`]): a writer rolling over into a
+    /// generation of another format checks the state is the same in the old one's digest (#8923).
+    pub fn hash_in(&self, format: Option<u64>) -> R<Vec<u8>> {
+        digest_in(format, &self.state)
     }
     pub fn play(&mut self, bytes_: &[u8]) -> R<Played> {
         self.play_digest(bytes_, true)
@@ -2301,6 +2898,27 @@ impl PublicPlayer {
         self.next = 0;
         Ok(())
     }
+    /// Goes on as [`PublicPlayer::start`] would from the baseline a writer has just made of this very state (#8092):
+    /// `generation` is that baseline's SHA-256 and `record` its record. The state and its digest stay, neither decoded
+    /// nor worked out again; all else is as a start leaves it, so the next part is cut and checked as a new viewer
+    /// plays it: every node last changed at the baseline's version (a viewer that crosses knows more), nothing sampled
+    /// yet, and nothing worked out from the state kept.
+    pub fn go_on(&mut self, generation: &[u8], digest: &[u8], record: u64) -> R<()> {
+        let version = self.version();
+        let changed = arr(field(map(&self.state)?, 2)?)?
+            .iter()
+            .map(|row| Ok((read_id(&arr(row)?[0])?, version)))
+            .collect::<R<_>>()?;
+        self.cross(generation, digest)?;
+        self.changed = changed;
+        self.samples = Vec::new();
+        self.events = Vec::new();
+        self.record = record;
+        self.enc = None;
+        self.incident.replace(None);
+        self.frames.replace(None);
+        Ok(())
+    }
     /// Works out the state's digest when parts were played deferred since it was last worked out, and refuses the
     /// state (`stream-digest`) unless it is the digest the newest part claimed.
     pub fn verify(&mut self) -> R<()> {
@@ -2308,8 +2926,8 @@ impl PublicPlayer {
             return Ok(());
         }
         let actual = match self.enc.as_deref() {
-            Some(enc) => streamed_digest(&self.state, enc, None)?,
-            None => digest(&self.state)?,
+            Some(enc) => streamed_digest_in(self.format, &self.state, enc, None)?,
+            None => digest_in(self.format, &self.state)?,
         };
         if actual != self.digest {
             return refuse(
@@ -2349,7 +2967,11 @@ impl PublicPlayer {
         // In place (#3799, #4192): a delta of the version and rows of live nodes, links and timers, no node coming or
         // going and no flight changing, is checked row by row (a moved node with the frames under it), and its rows
         // are swapped into the state, swapped back on any refusal.
-        let plan = in_place(&self.header, &self.state, map(field(&c, 5)?)?, &self.frames)?;
+        // Only on a state in id order (#9027): its rows are found by a binary search.
+        let plan = match self.ordered {
+            true => in_place(&self.header, &self.state, map(field(&c, 5)?)?, &self.frames)?,
+            false => None,
+        };
         let whole = match &plan {
             Some(_) => None,
             None => Some(self.whole_next(&c)?),
@@ -2360,7 +2982,7 @@ impl PublicPlayer {
             Some(p) => {
                 self.encodings()?;
                 let enc = self.enc.as_deref().unwrap_or_default();
-                Some(streamed_digest(&self.state, enc, Some(p))?)
+                Some(streamed_digest_in(self.format, &self.state, enc, Some(p))?)
             }
             None => None,
         };
@@ -2380,6 +3002,7 @@ impl PublicPlayer {
             (Ok((digest, changes, part, version)), whole) => {
                 match (whole, &plan) {
                     (Some(w), _) => {
+                        self.ordered = rows_in_id_order(&w)?;
                         self.state = w;
                         self.enc = None;
                         self.incident.replace(None);
@@ -2453,7 +3076,7 @@ impl PublicPlayer {
         let next = whole.unwrap_or(&self.state);
         let next_digest = match in_place_digest {
             Some(d) => d,
-            None => digest(next)?,
+            None => digest_in(self.format, next)?,
         };
         if bytes(field(c, 4)?)? != next_digest || sp.hash.as_deref() != Some(bytes(field(c, 4)?)?) {
             return bad("context result digest");
@@ -2935,6 +3558,39 @@ mod w16_snapshot_tests {
     use crate::effects::{FIXTURE_HEADER, fixture_bytes};
     use crate::ids::Scope;
     use crate::pose::{Frame, Quat, Support, Vec3};
+
+    /// #9486: a baseline of a later format is refused by its number, whatever else it holds, and under a name of its
+    /// own, so a world's health tells it from a damaged baseline of a format it reads.
+    #[test]
+    fn a_baseline_of_a_format_this_build_does_not_read_is_refused_by_its_number() {
+        let header = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
+        let state = State::start(header.zone, header.kinds[0].clone());
+        let good = baseline(&header, &state, 0).unwrap();
+        let mut later = read_map(&good, "public baseline").unwrap();
+        later.insert(1, Value::Uint(FORMAT + 1));
+        later.insert(9, Value::Uint(0)); // a field this build has never heard of
+        let e = PublicPlayer::start(header.stored(), &encoded(&Value::Map(later)).unwrap())
+            .err()
+            .expect("a later format is refused");
+        assert_eq!(e.name, UNREAD_FORMAT);
+        assert_eq!(
+            e.detail,
+            format!(
+                "baseline format {}: this build reads 1 to {FORMAT}",
+                FORMAT + 1
+            )
+        );
+        // A baseline of a format it reads, with another header's hash, is still the old refusal.
+        let mut other = read_map(&good, "public baseline").unwrap();
+        other.insert(2, Value::Bytes(vec![0; 34]));
+        let e = PublicPlayer::start(header.stored(), &encoded(&Value::Map(other)).unwrap())
+            .err()
+            .expect("another header's baseline is refused");
+        assert_eq!(
+            (e.name, e.detail.as_str()),
+            ("public-stream-record", "baseline identity")
+        );
+    }
 
     #[test]
     fn w16_snapshot_matches_exact_node_queries_with_opaque_frames_and_ordered_self_links() {
@@ -3510,6 +4166,17 @@ mod deferred_effect_tests {
         moving: u64,
         count: u64,
     ) -> (Header, Vec<u8>, Vec<Vec<u8>>) {
+        fixture_edited(format, bodies, moving, count, &|_| {})
+    }
+    // The same stream from a baseline whose state `edit` changed (#9027: its rows out of id order), its first part's
+    // prior digest that state's.
+    fn fixture_edited(
+        format: u64,
+        bodies: u64,
+        moving: u64,
+        count: u64,
+        edit: &dyn Fn(&mut Value),
+    ) -> (Header, Vec<u8>, Vec<Vec<u8>>) {
         let header = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
         let mut state = State::start(header.zone, header.kinds[0].clone());
         let creates = (1..=bodies)
@@ -3529,10 +4196,14 @@ mod deferred_effect_tests {
         state.apply(&header, &initial).unwrap();
         let mut base = read_map(&baseline(&header, &state, state.next).unwrap(), "base").unwrap();
         base.insert(1, Value::Uint(format));
+        edit(base.get_mut(&3).unwrap());
         let base = encoded(&Value::Map(base)).unwrap();
         let mut parts = Vec::new();
         for step in 1..=count {
-            let before = project(&header, &state).unwrap();
+            let mut before = project(&header, &state).unwrap();
+            if step == 1 {
+                edit(&mut before);
+            }
             let start = state.next;
             let at = step as i64 * 500_000;
             let effects = (1..=moving)
@@ -3590,7 +4261,7 @@ mod deferred_effect_tests {
                 first: start,
                 entries: moving,
                 part: part.stored().to_vec(),
-                hash: Some(digest(&after).unwrap()),
+                hash: Some(digest_in(Some(format), &after).unwrap()),
                 gaps: Vec::new(),
                 carried: Vec::new(),
             };
@@ -3599,6 +4270,61 @@ mod deferred_effect_tests {
             parts.push(encoded(&Value::Map(wire)).unwrap());
         }
         (header, base, parts)
+    }
+
+    /// #9027: a baseline whose node rows are out of id order, which no writer makes but `validate` takes, is played
+    /// whole, as the projection reader plays it, never updated in place by a binary search over rows out of order: its
+    /// parts play to the same state and digest as from the same rows in order, and once a part played whole has put
+    /// the rows back in id order, the next one plays in place. The last two rows are swapped, so the search still
+    /// finds each moving body's row and an in-place plan is made, which the digest then refuses (#8967).
+    #[test]
+    fn i9027_a_baseline_out_of_id_order_is_played_whole_then_in_place() {
+        let swapped = |v: &mut Value| {
+            let Value::Map(m) = v else { panic!("a state") };
+            let Some(Value::Array(rows)) = m.get_mut(&2) else {
+                panic!("node rows")
+            };
+            let n = rows.len();
+            rows.swap(n - 2, n - 1);
+        };
+        let (header, base, parts) = fixture(5, 3, 3);
+        let (_, out_of_order, unordered_parts) = fixture_edited(FORMAT, 5, 3, 3, &swapped);
+        let mut ordered = PublicPlayer::start(header.stored(), &base).unwrap();
+        let mut player = PublicPlayer::start(header.stored(), &out_of_order).unwrap();
+        assert!(!player.ordered && ordered.ordered);
+        assert_ne!(
+            player.digest(),
+            ordered.digest(),
+            "rows out of order: a digest of their own"
+        );
+        let mut next = PublicPlayer::start(header.stored(), &base).unwrap();
+        next.play(&parts[0]).unwrap();
+        let moved = arr(field(map(next.state()).unwrap(), 2).unwrap())
+            .unwrap()
+            .iter()
+            .find(|r| read_id(&arr(r).unwrap()[0]).unwrap() == id(1))
+            .unwrap()
+            .clone();
+        let delta = Value::Map(BTreeMap::from([
+            (1, Value::Uint(next.version())),
+            (2, Value::Array(vec![moved])),
+        ]));
+        assert!(
+            ordered.digest_with(&delta).is_ok(),
+            "in order, a moved row plays in place"
+        );
+        assert_eq!(
+            player.digest_with(&delta).unwrap_err().detail,
+            "not an in-place delta"
+        );
+        for (i, (a, b)) in parts.iter().zip(&unordered_parts).enumerate() {
+            ordered.play(a).unwrap();
+            player.play(b).unwrap_or_else(|e| panic!("part {i}: {e:?}"));
+            assert!(player.ordered, "part {i}: back in id order");
+            assert_eq!(player.state(), ordered.state(), "part {i}");
+            assert_eq!(player.digest(), ordered.digest(), "part {i}");
+            assert_eq!(player.samples(), ordered.samples(), "part {i}");
+        }
     }
 
     #[test]
@@ -3814,8 +4540,10 @@ mod deferred_effect_tests {
 
     #[test]
     fn packed_contexts_play_exactly_as_plain_ones_and_only_in_a_packed_generation() {
-        let (header, packed_base, packed) = fixture_in(FORMAT, 200, 120, 12);
+        // Packed against plain in the same digest (#8923: FORMAT's digest is another; it packs as PACKED_FORMAT does).
+        let (header, packed_base, packed) = fixture_in(PACKED_FORMAT, 200, 120, 12);
         let (_, plain_base, plain) = fixture_in(PLAIN_FORMAT, 200, 120, 12);
+        let (_, new_base, new) = fixture_in(FORMAT, 200, 120, 12);
         let ctx = |p: &[u8]| bytes(&read_map(p, "part").unwrap()[&10]).unwrap().to_vec();
         // Each generation's form: packed under FORMAT, plain (as a page of format 1 reads it) under PLAIN_FORMAT.
         for p in &plain {
@@ -3848,7 +4576,18 @@ mod deferred_effect_tests {
             assert_eq!(x.events(), y.events());
             assert_eq!((x.state(), x.digest()), (y.state(), y.digest()));
         }
-        assert_eq!(baseline_format(&packed_base), Some(FORMAT));
+        // FORMAT's generation packs too, and plays to the same state under its own digest.
+        let mut w = PublicPlayer::start(header.stored(), &new_base).unwrap();
+        for a in &new {
+            let c = read_map(&ctx(a), "packed").unwrap();
+            assert_eq!((c.len(), &c[&1]), (2, &Value::Uint(PACKED)));
+            w.play(a).unwrap();
+        }
+        assert_eq!(w.state(), x.state());
+        assert_eq!(w.digest(), digest(x.state()).unwrap());
+        assert_ne!(w.digest(), x.digest(), "the generations' digests differ");
+        assert_eq!(baseline_format(&new_base), Some(FORMAT));
+        assert_eq!(baseline_format(&packed_base), Some(PACKED_FORMAT));
         assert_eq!(baseline_format(&plain_base), Some(PLAIN_FORMAT));
         // A packed context that does not unpack is refused, as a damaged plain one is.
         let mut wire = read_map(&packed[0], "part").unwrap();
@@ -4178,8 +4917,9 @@ mod m22_projection_tests {
             let mut before = whole(&state).unwrap();
             let mut p = Projection::new(&header, &state, before.clone()).unwrap();
             for e in &part.effects {
+                let prior = state.clone();
                 state.apply_entry(&header, e).unwrap();
-                let told = touched(e).and_then(|t| p.rows(&header, &state, redactions, &t));
+                let told = touched(e, &prior).and_then(|t| p.rows(&header, &state, redactions, &t));
                 let Ok(after) = whole(&state) else {
                     assert!(told.is_none(), "{name}: told alone where the whole refuses");
                     refused += 1;
@@ -4274,6 +5014,17 @@ mod field_rows_tests {
     #[test]
     fn a_node_changed_in_some_rows_of_a_field_goes_as_those_rows_and_reads_back_whole() {
         let ground = |b: &[u8], n: u64| BTreeMap::from([(25, tiles(b)), (7, Value::Uint(n))]);
+        // Rows too small for a cells row to be smaller: written whole in either setting.
+        let little = |b: &[u8]| {
+            let rows = b.iter().zip(0..).map(|(b, k)| {
+                Value::Array(vec![
+                    Value::Uint(k),
+                    Value::Uint(0),
+                    Value::Bytes(vec![*b; 4]),
+                ])
+            });
+            BTreeMap::from([(25, Value::Array(rows.collect())), (7, Value::Uint(0))])
+        };
         let mut changed = [1u8; 32];
         changed[4] = 2;
         changed[20] = 3;
@@ -4281,23 +5032,40 @@ mod field_rows_tests {
             (1, ground(&[1; 32], 0)),
             (2, ground(&[1; 32], 0)),
             (3, ground(&[1; 2], 0)),
+            (4, little(&[1; 2])),
         ]);
         let after = projection(vec![
             (1, ground(&changed, 0)),
             (2, ground(&changed, 1)),
             (3, ground(&[1, 2], 0)),
+            (4, little(&[1, 2])),
         ]);
         let delta = context_delta(&before, &after).unwrap();
         let small = compacted(&before, delta.clone()).unwrap();
         let m = map(&small).unwrap();
+        // The two rows whole, or as their changed cells where this run writes cells rows
+        // (`crate::edit::cells::writing`, off unless a run turns it on by name).
+        // Node 3's one row is half its field whole, and far under half of it as its cells.
+        let writing = crate::edit::cells::writing();
+        let sent = |n: u64, rows: Vec<Value>| {
+            Value::Array(vec![id(n).to_value(), Value::Uint(25), Value::Array(rows)])
+        };
+        let moved = if writing {
+            let cells = |was: &[u8], now: &[u8]| {
+                let c = crate::edit::changed_rows_as(&tiles(was), &tiles(now), true).unwrap();
+                assert!(c.iter().all(crate::edit::cells::in_place));
+                c
+            };
+            let two = cells(&[1; 32], &changed);
+            assert_eq!(two.len(), 2);
+            vec![sent(1, two), sent(3, cells(&[1; 2], &[1, 2]))]
+        } else {
+            vec![sent(1, vec![row(4, 2), row(20, 3)])]
+        };
         assert_eq!(
             m[&FIELD_ROWS],
-            Value::Array(vec![Value::Array(vec![
-                id(1).to_value(),
-                Value::Uint(25),
-                Value::Array(vec![row(4, 2), row(20, 3)]),
-            ])]),
-            "node 1 as its two rows"
+            Value::Array(moved),
+            "node 1 as its two rows, and node 3 as its one where that is its cells"
         );
         let whole: Vec<Id> = arr(&m[&2])
             .unwrap()
@@ -4306,8 +5074,12 @@ mod field_rows_tests {
             .collect();
         assert_eq!(
             whole,
-            vec![id(2), id(3)],
-            "node 2 changed in another field too, node 3's one row is half its field: both whole"
+            if writing {
+                vec![id(2), id(4)]
+            } else {
+                vec![id(2), id(3), id(4)]
+            },
+            "node 2 changed in another field too; node 4's one row, and node 3's whole, is half its field: each whole"
         );
         assert!(encoded(&small).unwrap().len() + (28 << 10) < encoded(&delta).unwrap().len());
         assert_eq!(expanded(&before, &small).unwrap(), delta, "read back whole");
@@ -4336,6 +5108,46 @@ mod field_rows_tests {
         assert!(expanded(&before, &none).is_err());
     }
 
+    /// #8380: field rows that hold cells rows read back whole on the state they were made on, and are refused on any
+    /// other: an amount is never added to bytes it was not made on, nor a second time.
+    #[test]
+    fn a_cells_delta_played_on_another_state_is_refused_and_never_applied() {
+        let ground = |b: &[u8]| BTreeMap::from([(25, tiles(b)), (7, Value::Uint(0))]);
+        let mut changed = [1u8; 32];
+        changed[4] = 2;
+        changed[20] = 3;
+        let before = projection(vec![(1, ground(&[1; 32]))]);
+        let after = projection(vec![(1, ground(&changed))]);
+        let cells = crate::edit::changed_rows_as(&tiles(&[1; 32]), &tiles(&changed), true).unwrap();
+        assert!(cells.iter().all(crate::edit::cells::in_place));
+        let whole = context_delta(&before, &after).unwrap();
+        let Value::Map(mut small) = whole.clone() else {
+            panic!("a delta is a map")
+        };
+        small.insert(2, Value::Array(Vec::new()));
+        small.insert(
+            FIELD_ROWS,
+            Value::Array(vec![Value::Array(vec![
+                id(1).to_value(),
+                Value::Uint(25),
+                Value::Array(cells),
+            ])]),
+        );
+        let small = Value::Map(small);
+        assert_eq!(expanded(&before, &small).unwrap(), whole, "read back whole");
+        // Another state: one of the two rows holds other bytes. The state after the delta: a second time.
+        let mut other = [1u8; 32];
+        other[20] = 9;
+        for (what, state) in [
+            ("another state", projection(vec![(1, ground(&other))])),
+            ("a second time", after.clone()),
+        ] {
+            let kept = state.clone();
+            assert!(expanded(&state, &small).is_err(), "{what}");
+            assert_eq!(state, kept, "{what}: the state is as it was");
+        }
+    }
+
     /// The keyed rows of `delta` merged into `before`, as a whole cut's reader merges them, unvalidated.
     fn apply_observation_unchecked(before: &Value, delta: &Value) -> Value {
         let mut next = map(before).unwrap().clone();
@@ -4348,5 +5160,797 @@ mod field_rows_tests {
             next.insert(*k, value);
         }
         Value::Map(next)
+    }
+}
+
+#[cfg(test)]
+mod aloft_rows_tests {
+    //! #8908: an effect that takes nodes out or moves a subtree is told row by row, and its rows are the whole
+    //! projection's, in worlds of mixed audiences, flights whose root is not public, links into flights and timers on
+    //! flying nodes.
+    use super::*;
+    use crate::effects::{
+        Actor, Cause, ChangeRec, Effect, Envelope, FIXTURE_HEADER, Rest, TimerRec, fixture_bytes,
+    };
+    use crate::ids::Scope;
+    use crate::pose::{Frame, Quat, Support, Vec3};
+    use crate::views::Redactions;
+
+    struct Rng(u64);
+    impl Rng {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 >> 11) as usize % n
+        }
+        fn pick(&mut self, of: &[Id]) -> Option<Id> {
+            (!of.is_empty()).then(|| of[self.below(of.len())])
+        }
+    }
+
+    fn pose(node: Id, slot: Option<u64>) -> Pose {
+        Pose {
+            frame: Frame { node, slot },
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: slot.map_or(
+                Support::Surface {
+                    surface: node,
+                    height: 0,
+                },
+                |_| Support::Slot,
+            ),
+        }
+    }
+
+    /// One candidate effect on `state`: what the history might do next; the state refuses many.
+    fn propose(r: &mut Rng, header: &Header, kind: &Name, state: &State, n: &mut u64) -> Effect {
+        let mut id = || {
+            *n += 1;
+            Id::new(Scope([0x7a; 16]), *n).unwrap()
+        };
+        let private = Audience::Of(Id::new(Scope([0x7b; 16]), 1).unwrap());
+        let audience = |r: &mut Rng| {
+            if r.below(4) == 0 {
+                private
+            } else {
+                Audience::Everyone
+            }
+        };
+        let live: Vec<Id> = state.nodes.keys().copied().collect();
+        let flying: Vec<Id> = state.in_flight.keys().copied().collect();
+        let of = |i: &Id| {
+            state
+                .nodes
+                .get(i)
+                .map_or(Audience::Everyone, |n| n.audience)
+        };
+        let mark = Id::new(Scope([0x5a; 16]), 1).unwrap();
+        let (node, aud, body) = match r.below(20) {
+            0..=2 => {
+                let parent = r.pick(&live).unwrap();
+                let a = audience(r);
+                let mut fields = BTreeMap::new();
+                if r.below(3) == 0 {
+                    fields.insert(900, Value::Map(BTreeMap::from([(21, mark.to_value())])));
+                }
+                let make = Change::Create {
+                    node: id(),
+                    kind: kind.clone(),
+                    pose: pose(parent, None),
+                    audience: a,
+                    fields,
+                };
+                (parent, a, Body::Changes(vec![rec(make)]))
+            }
+            3 | 4 => {
+                // A link between two nodes, either end owning it; now and then to a flying node.
+                let a = r.pick(&live).unwrap();
+                let b = match r.pick(&flying) {
+                    Some(f) if r.below(3) == 0 => {
+                        let ns: Vec<Id> = state.in_flight[&f].nodes.keys().copied().collect();
+                        r.pick(&ns).unwrap()
+                    }
+                    _ => r.pick(&live).unwrap(),
+                };
+                let la = audience(r);
+                let owner = if r.below(2) == 0 {
+                    End::First
+                } else {
+                    End::Second
+                };
+                let ends = if owner == End::First { [a, b] } else { [b, a] };
+                let link = Change::Link {
+                    link: id(),
+                    ty: Name::new("souls:member").unwrap(),
+                    ends,
+                    owner,
+                    audience: la,
+                };
+                (a, la, Body::Changes(vec![rec(link)]))
+            }
+            5 => {
+                let node = r.pick(&live).unwrap();
+                let rec = if r.below(3) == 0 && !state.timers.is_empty() {
+                    let ts: Vec<Id> = state.timers.keys().copied().collect();
+                    let timer = r.pick(&ts).unwrap();
+                    let node = state.timers[&timer].node;
+                    return effect(
+                        state,
+                        node,
+                        of(&node),
+                        Body::Timers(vec![TimerRec::Clear { timer }]),
+                    );
+                } else {
+                    TimerRec::Set {
+                        timer: id(),
+                        due: 1_000,
+                        name: Name::new("souls:wake").unwrap(),
+                    }
+                };
+                (node, of(&node), Body::Timers(vec![rec]))
+            }
+            6 => {
+                let node = r.pick(&live).unwrap();
+                (
+                    node,
+                    of(&node),
+                    Body::Changes(vec![rec(Change::Remove { node })]),
+                )
+            }
+            12 => {
+                // A public definition of a kind at the root.
+                let make = Change::Create {
+                    node: id(),
+                    kind: Name::new(&crate::kinds::defined::kind().0).unwrap(),
+                    pose: pose(state.root, None),
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::from([(1, Value::Text(Name::new(DEFINED).unwrap()))]),
+                };
+                (
+                    state.root,
+                    Audience::Everyone,
+                    Body::Changes(vec![rec(make)]),
+                )
+            }
+            13 => {
+                // A thing of the defined kind: refused while no definition stands at the root.
+                let parent = r.pick(&live).unwrap();
+                let a = audience(r);
+                let make = Change::Create {
+                    node: id(),
+                    kind: Name::new(DEFINED).unwrap(),
+                    pose: pose(parent, None),
+                    audience: a,
+                    fields: BTreeMap::new(),
+                };
+                (parent, a, Body::Changes(vec![rec(make)]))
+            }
+            14 => {
+                // Two changes, the second taking out what the first wrote at.
+                let x = r.pick(&live).unwrap();
+                let first = if r.below(2) == 0 {
+                    Change::Create {
+                        node: id(),
+                        kind: kind.clone(),
+                        pose: pose(x, None),
+                        audience: of(&x),
+                        fields: BTreeMap::new(),
+                    }
+                } else {
+                    Change::Link {
+                        link: id(),
+                        ty: Name::new("souls:member").unwrap(),
+                        ends: [x, r.pick(&live).unwrap()],
+                        owner: End::First,
+                        audience: of(&x),
+                    }
+                };
+                let gone = Change::Remove { node: x };
+                (x, of(&x), Body::Changes(vec![rec(first), rec(gone)]))
+            }
+            15 => {
+                // An arrival from another zone, carrying its subtree as a create and a link.
+                let parent = r.pick(&live).unwrap();
+                let a = audience(r);
+                let made = id();
+                let carried = vec![
+                    rec(Change::Create {
+                        node: made,
+                        kind: kind.clone(),
+                        pose: pose(parent, None),
+                        audience: a,
+                        fields: BTreeMap::new(),
+                    }),
+                    rec(Change::Link {
+                        link: id(),
+                        ty: Name::new("souls:member").unwrap(),
+                        ends: [made, r.pick(&live).unwrap()],
+                        owner: End::First,
+                        audience: a,
+                    }),
+                ];
+                let arrive = TransferRec::Arrive {
+                    transfer: id(),
+                    carried,
+                };
+                (parent, a, Body::Transfer(arrive))
+            }
+            7 | 17..=19 if !flying.is_empty() => {
+                let t = r.pick(&flying).unwrap();
+                let f = &state.in_flight[&t];
+                let root = f.nodes[&f.root].audience;
+                let from = f.nodes[&f.root].parent.unwrap_or(state.root);
+                let rec = match r.below(4) {
+                    0 => TransferRec::Return {
+                        transfer: t,
+                        reason: Name::new("souls:refused").unwrap(),
+                    },
+                    1 => TransferRec::Settle { transfer: t },
+                    _ => {
+                        return effect(
+                            state,
+                            f.pose.frame.node,
+                            root,
+                            Body::Transfer(TransferRec::Arrive {
+                                transfer: t,
+                                carried: Vec::new(),
+                            }),
+                        );
+                    }
+                };
+                (from, root, Body::Transfer(rec))
+            }
+            _ => {
+                let node = r.pick(&live).unwrap();
+                let to = r.pick(&live).unwrap();
+                // Now and then to another zone, so that it only settles here.
+                let zone = if r.below(5) == 0 {
+                    Id::new(Scope([0x7e; 16]), 1).unwrap()
+                } else {
+                    header.zone
+                };
+                let leave = TransferRec::Leave {
+                    transfer: id(),
+                    node,
+                    lineage: header.lineage,
+                    zone,
+                    pose: pose(to, (r.below(2) == 0).then_some(1)),
+                };
+                (node, of(&node), Body::Transfer(leave))
+            }
+        };
+        effect(state, node, aud, body)
+    }
+
+    /// The kind a history's definitions name.
+    const DEFINED: &str = "test:made@1";
+
+    fn rec(change: Change) -> ChangeRec {
+        ChangeRec {
+            change,
+            rest: Rest::new(),
+        }
+    }
+
+    fn effect(state: &State, node: Id, audience: Audience, body: Body) -> Effect {
+        Effect {
+            envelope: Envelope {
+                sequence: state.next,
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience,
+                node,
+            },
+            body,
+            events: None,
+            rest: Rest::new(),
+        }
+    }
+
+    /// Each accepted effect of `seed`'s history, `steps` candidates long: the rows told alone are the whole
+    /// projection's. The counts of transfers and removes told alone, by sort.
+    fn history(seed: u64, steps: usize, redactions: &Redactions) -> BTreeMap<&'static str, usize> {
+        let header = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
+        let root = header
+            .kinds
+            .iter()
+            .find(|k| k.as_str().starts_with("souls:place@"))
+            .unwrap();
+        let kind = header.kinds.iter().find(|k| *k != root).unwrap().clone();
+        // As the archiver works it out: projected, scrubbed, then checked again.
+        let whole = |s: &State| {
+            let v = redactions.scrub(project(&header, s)?);
+            validate_projection(&header, &v)?;
+            Ok::<_, Refusal>(v)
+        };
+        let mut state = State::start(header.zone, root.clone());
+        let mut before = whole(&state).unwrap();
+        let mut p = Projection::new(&header, &state, before.clone()).unwrap();
+        let (mut r, mut n, mut told_alone) = (Rng(seed | 1), 0, BTreeMap::new());
+        for _ in 0..steps {
+            let e = propose(&mut r, &header, &kind, &state, &mut n);
+            let mut after_state = state.clone();
+            if after_state.apply_entry(&header, &e).is_err() {
+                continue;
+            }
+            let told =
+                touched(&e, &state).and_then(|t| p.rows(&header, &after_state, redactions, &t));
+            let Ok(after) = whole(&after_state) else {
+                assert!(
+                    told.is_none(),
+                    "seed {seed}: told alone where the whole refuses"
+                );
+                // A producer stops at the refusal; the history goes on without the effect.
+                *told_alone.entry("refused").or_default() += 1;
+                continue;
+            };
+            let private = |a: Audience| a != Audience::Everyone;
+            let flight = match &e.body {
+                Body::Transfer(r) => state.in_flight.get(&r.transfer()),
+                _ => None,
+            };
+            let sort = match &e.body {
+                Body::Transfer(TransferRec::Leave { .. }) => "leave",
+                Body::Transfer(TransferRec::Arrive { carried, .. }) if !carried.is_empty() => {
+                    "carried arrive"
+                }
+                Body::Transfer(TransferRec::Arrive { .. }) => "arrive",
+                Body::Transfer(TransferRec::Return { .. }) => "return",
+                Body::Transfer(TransferRec::Settle { .. }) => "settle",
+                Body::Changes(cs) if cs.len() == 2 => match cs[0].change {
+                    Change::Create { .. } => "create, remove",
+                    _ => "link, remove",
+                },
+                Body::Changes(cs) if matches!(cs[0].change, Change::Remove { .. }) => "remove",
+                _ => "other",
+            };
+            if told.is_some() {
+                *told_alone.entry(sort).or_default() += 1;
+                let f = flight.filter(|_| matches!(sort, "arrive" | "settle"));
+                if let Some(f) = f {
+                    if sort == "arrive" && f.nodes.get(&f.root).is_some_and(|n| private(n.audience))
+                    {
+                        *told_alone.entry("arrive, private root").or_default() += 1;
+                    }
+                    let under = state.nodes.get(&f.pose.frame.node);
+                    if sort == "arrive" && under.is_some_and(|n| private(n.audience)) {
+                        *told_alone.entry("arrive under private").or_default() += 1;
+                    }
+                    let reached = |l: &LinkState| {
+                        l.ends
+                            .iter()
+                            .any(|i| f.nodes.get(i).is_some_and(|n| private(n.audience)))
+                    };
+                    if sort == "settle" && state.links.values().any(reached) {
+                        *told_alone.entry("settle, private end").or_default() += 1;
+                    }
+                }
+            } else if sort != "other" {
+                *told_alone.entry("whole").or_default() += 1;
+                let by = match sort {
+                    "leave" => "whole: leave",
+                    "arrive" => "whole: arrive",
+                    "settle" => "whole: settle",
+                    "remove" => "whole: remove",
+                    _ => "whole: other",
+                };
+                *told_alone.entry(by).or_default() += 1;
+            }
+            let opaque = |v: &Value| !arr(&map(v).unwrap()[&8]).unwrap().is_empty();
+            if opaque(&after) {
+                *told_alone.entry("opaque").or_default() += 1;
+            }
+            let rows =
+                told.unwrap_or_else(|| p.whole(&header, &after_state, after.clone()).unwrap());
+            let mut a = map(&after).unwrap().clone();
+            let mut b = map(&before).unwrap().clone();
+            a.remove(&1);
+            b.remove(&1);
+            assert_eq!(
+                p.changes(&rows),
+                a != b,
+                "seed {seed}: changes after {:?}",
+                e.body
+            );
+            p.commit(rows);
+            assert_eq!(
+                p.value().unwrap(),
+                after,
+                "seed {seed}: value after {:?}",
+                e.body
+            );
+            assert_eq!(p.digest(), digest(&after).unwrap(), "seed {seed}: digest");
+            assert_eq!(
+                p.observe().unwrap(),
+                observation_delta(&header, &before, &after).unwrap(),
+                "seed {seed}: delta"
+            );
+            before = after;
+            state = after_state;
+        }
+        told_alone
+    }
+
+    /// An arrival that hangs another flight deeper (#8908's read): a chain n1..n32 and m1..m14 under the root; n20
+    /// leaves (flight B), then n2 with n3..n19 leaves for m14 (flight A) and arrives there. B's chain, through n19, is
+    /// now too deep for a public projection: the whole refuses, and the rows are never told alone.
+    #[test]
+    fn an_arrival_that_lengthens_another_flight_s_chain_is_not_told_alone() {
+        let header = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
+        let root_kind = header
+            .kinds
+            .iter()
+            .find(|k| k.as_str().starts_with("souls:place@"))
+            .unwrap();
+        let kind = header
+            .kinds
+            .iter()
+            .find(|k| *k != root_kind)
+            .unwrap()
+            .clone();
+        let id = |c: char, k: u64| Id::new(Scope([c as u8; 16]), k).unwrap();
+        let mut state = State::start(header.zone, root_kind.clone());
+        let apply = |state: &mut State, node: Id, body: Body| {
+            let e = effect(state, node, Audience::Everyone, body);
+            let before = state.clone();
+            state.apply_entry(&header, &e).unwrap();
+            (e, before)
+        };
+        for (c, n) in [('n', 32), ('m', 14)] {
+            let mut parent = header.zone;
+            for k in 1..=n {
+                let make = Change::Create {
+                    node: id(c, k),
+                    kind: kind.clone(),
+                    pose: pose(parent, None),
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                };
+                apply(&mut state, parent, Body::Changes(vec![rec(make)]));
+                parent = id(c, k);
+            }
+        }
+        let leave = |transfer: Id, node: Id, to: Id| {
+            Body::Transfer(TransferRec::Leave {
+                transfer,
+                node,
+                lineage: header.lineage,
+                zone: header.zone,
+                pose: pose(to, None),
+            })
+        };
+        let (b, a) = (id('t', 1), id('t', 2));
+        apply(&mut state, id('n', 20), leave(b, id('n', 20), header.zone));
+        apply(&mut state, id('n', 2), leave(a, id('n', 2), id('m', 14)));
+        let p = Projection::new(&header, &state, project(&header, &state).unwrap()).unwrap();
+        let arrive = Body::Transfer(TransferRec::Arrive {
+            transfer: a,
+            carried: Vec::new(),
+        });
+        let (e, before) = apply(&mut state, id('m', 14), arrive);
+        let refused = project(&header, &state).unwrap_err();
+        assert_eq!(refused.detail, "public frame depth");
+        let redactions = Redactions::default();
+        let told = touched(&e, &before).and_then(|t| p.rows(&header, &state, &redactions, &t));
+        assert!(told.is_none(), "told alone where the whole refuses");
+    }
+
+    fn all_told(redactions: &Redactions) {
+        let mut sum: BTreeMap<&str, usize> = BTreeMap::new();
+        for seed in 1..=12 {
+            for (k, v) in history(seed, 400, redactions) {
+                *sum.entry(k).or_default() += v;
+            }
+        }
+        println!("{sum:?}");
+        for sort in [
+            "leave",
+            "arrive",
+            "return",
+            "settle",
+            "remove",
+            "opaque",
+            "whole",
+            "carried arrive",
+            "create, remove",
+            "link, remove",
+            "arrive, private root",
+            "arrive under private",
+            "settle, private end",
+        ] {
+            assert!(sum.get(sort).is_some_and(|n| *n > 0), "{sort}: {sum:?}");
+        }
+    }
+
+    #[test]
+    fn transfers_and_removes_are_told_row_by_row_as_the_whole_projection() {
+        all_told(&Redactions::default());
+    }
+
+    #[test]
+    fn transfers_and_removes_are_told_row_by_row_with_a_reference_redacted() {
+        all_told(&Redactions::new([Id::new(Scope([0x5a; 16]), 1).unwrap()]));
+    }
+}
+
+#[cfg(test)]
+mod bucketed_digest_tests {
+    use super::*;
+    use crate::effects::{FIXTURE_HEADER, fixture_bytes};
+
+    /// splitmix64: the test's own random numbers, the same on every machine.
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        }
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+    }
+
+    fn id(scope: u8, n: u64) -> Id {
+        Id::new(crate::ids::Scope([scope; 16]), n).unwrap()
+    }
+    fn row_value(r: &mut Rng) -> Value {
+        let mut m = BTreeMap::from([(1, Value::Uint(r.below(1000)))]);
+        if r.below(2) == 0 {
+            m.insert(
+                2,
+                Value::Bytes((0..r.below(40)).map(|_| r.below(256) as u8).collect()),
+            );
+        }
+        Value::Map(m)
+    }
+
+    /// A projection held as a plain model, field by field, rows by id: what the digest is worked out from whole.
+    fn whole_value(next: u64, time: &Value, rows: &BTreeMap<u64, BTreeMap<Id, Value>>) -> Value {
+        let mut m = BTreeMap::from([(1, Value::Uint(next)), (7, time.clone())]);
+        for k in KEYED {
+            m.insert(k, paired(rows[&k].clone()));
+        }
+        Value::Map(m)
+    }
+
+    /// Random edits to a kept projection (rows made, changed and taken out in every keyed field, field 1 and field 7
+    /// changed, ids from several scopes, some edits that change nothing), committed one by one or several together:
+    /// after each commit the kept digest is the one worked out from the whole projection, from a model kept apart
+    /// from it. The number of mismatches seen.
+    fn random_edits(seed: u64, steps: usize) -> usize {
+        let header = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
+        let state = State::start(header.zone, header.kinds[0].clone());
+        let mut r = Rng(seed);
+        let mut rows: BTreeMap<u64, BTreeMap<Id, Value>> =
+            KEYED.iter().map(|k| (*k, BTreeMap::new())).collect();
+        for _ in 0..300 {
+            let k = KEYED[r.below(6) as usize];
+            rows.get_mut(&k)
+                .unwrap()
+                .insert(id(r.below(3) as u8, r.below(2000)), row_value(&mut r));
+        }
+        let (mut next, mut time) = (1, Value::Array(Vec::new()));
+        let mut p = Projection::new(&header, &state, whole_value(next, &time, &rows)).unwrap();
+        let mut wrong = 0;
+        for _ in 0..steps {
+            for _ in 0..=r.below(3) {
+                let k = KEYED[r.below(6) as usize];
+                let field = rows.get_mut(&k).unwrap();
+                match r.below(4) {
+                    0 | 1 => {
+                        field.insert(id(r.below(3) as u8, r.below(2000)), row_value(&mut r));
+                    }
+                    2 => {
+                        if let Some(i) = field
+                            .keys()
+                            .nth(r.below(field.len().max(1) as u64) as usize)
+                        {
+                            let i = *i;
+                            field.remove(&i);
+                        }
+                    }
+                    _ => {
+                        // Written again as it is: nothing changes.
+                    }
+                }
+            }
+            if r.below(4) == 0 {
+                next += 1;
+            }
+            if r.below(8) == 0 {
+                time = Value::Array(vec![Value::Uint(r.below(100))]);
+            }
+            let whole = whole_value(next, &time, &rows);
+            let told = p.whole(&header, &state, whole.clone()).unwrap();
+            p.commit(told);
+            if p.digest() != digest(&whole).unwrap() {
+                wrong += 1;
+            }
+            assert_eq!(p.value().unwrap(), whole, "seed {seed}: the kept rows");
+        }
+        wrong
+    }
+
+    /// The property (#8923): the digest kept bucket by bucket equals the one worked out whole, after random edits.
+    #[test]
+    fn kept_digest_is_the_whole_digest_after_random_edits() {
+        for seed in 1..=12 {
+            assert_eq!(random_edits(seed, 120), 0, "seed {seed}");
+        }
+    }
+
+    /// Negative control: a projection that never forgets a changed bucket's hash is caught by the same property.
+    #[test]
+    fn a_stale_bucket_hash_is_caught() {
+        stale::set(true);
+        let wrong: usize = (1..=4).map(|seed| random_edits(seed, 50)).sum();
+        stale::set(false);
+        assert!(wrong > 0, "a stale bucket hash went unseen");
+    }
+
+    fn small() -> Value {
+        let rows: BTreeMap<u64, BTreeMap<Id, Value>> = KEYED
+            .iter()
+            .map(|k| {
+                (
+                    *k,
+                    (1..=40)
+                        .map(|n| (id(7, n * 3 + k), Value::Uint(n)))
+                        .collect(),
+                )
+            })
+            .collect();
+        whole_value(9, &Value::Array(Vec::new()), &rows)
+    }
+    fn with(v: &Value, k: u64, f: impl FnOnce(&mut Vec<Value>)) -> Value {
+        let mut m = map(v).unwrap().clone();
+        let Some(Value::Array(rows)) = m.get_mut(&k) else {
+            unreachable!()
+        };
+        f(rows);
+        Value::Map(m)
+    }
+
+    /// #8967: a projection whose keyed rows are out of id order never has the digest of the same rows in id order,
+    /// whether the two rows swapped lie in different buckets (which the buckets alone did not tell apart) or in one,
+    /// or an id is there twice; each order has its own digest, and the whole and the streamed digest agree.
+    #[test]
+    fn rows_out_of_id_order_never_have_the_ordered_digest() {
+        let v = small();
+        let streamed = |w: &Value| {
+            let enc: Vec<Vec<u8>> = arr(field(map(w).unwrap(), 2).unwrap())
+                .unwrap()
+                .iter()
+                .map(|r| encoded(r).unwrap())
+                .collect();
+            streamed_digest(w, &enc, None).unwrap()
+        };
+        let d = digest(&v).unwrap();
+        assert_eq!(streamed(&v), d, "in id order: the same digest");
+        let mut seen = BTreeSet::from([d]);
+        for k in KEYED {
+            let ids: Vec<Id> = arr(field(map(&v).unwrap(), k).unwrap())
+                .unwrap()
+                .iter()
+                .map(|r| id_value(r).unwrap().0)
+                .collect();
+            let apart = (1..ids.len())
+                .find(|j| bucket(ids[0]) != bucket(ids[*j]))
+                .expect("two rows in different buckets");
+            let together = (1..ids.len()).find(|j| bucket(ids[0]) == bucket(ids[*j]));
+            let mut cases = vec![(
+                with(&v, k, |rows| rows.swap(0, apart)),
+                "two rows in different buckets swapped",
+            )];
+            if let Some(j) = together {
+                cases.push((
+                    with(&v, k, |rows| rows.swap(0, j)),
+                    "two rows in one bucket swapped",
+                ));
+            }
+            cases.push((
+                with(&v, k, |rows| rows.swap(apart, apart + 1)),
+                "two neighbours swapped",
+            ));
+            cases.push((
+                with(&v, k, |rows| {
+                    let first = rows[0].clone();
+                    rows.insert(1, first);
+                }),
+                "an id twice",
+            ));
+            for (w, what) in cases {
+                let got = digest(&w).unwrap();
+                assert_eq!(streamed(&w), got, "field {k}, {what}: whole and streamed");
+                assert!(seen.insert(got), "field {k}, {what}: a digest of its own");
+            }
+        }
+    }
+
+    /// The same world gives the same digest; a changed row, a row more or less, a row's id, field 1 or field 7
+    /// changes it; so does the same row in another keyed field.
+    #[test]
+    fn a_changed_row_changes_the_digest_and_the_same_world_keeps_it() {
+        let v = small();
+        let d = digest(&v).unwrap();
+        assert_eq!(digest(&v.clone()).unwrap(), d, "the same world");
+        let mut seen = BTreeSet::from([d.clone()]);
+        let mut differs = |w: Value, what: &str| {
+            assert!(
+                seen.insert(digest(&w).unwrap()),
+                "{what} changes the digest"
+            );
+        };
+        for k in KEYED {
+            differs(
+                with(&v, k, |r| {
+                    r[5] = pair(id_value(&r[5]).unwrap().0, Value::Uint(999))
+                }),
+                &format!("a changed row in field {k}"),
+            );
+            differs(
+                with(&v, k, |r| {
+                    r.remove(7);
+                }),
+                &format!("a row gone from field {k}"),
+            );
+            differs(
+                with(&v, k, |r| r.push(pair(id(9, 1), Value::Uint(1)))),
+                &format!("a row made in field {k}"),
+            );
+        }
+        differs(
+            with(&v, 2, |r| r[3] = pair(id(8, 3), Value::Uint(4))),
+            "a row's id",
+        );
+        let mut m = map(&v).unwrap().clone();
+        m.insert(1, Value::Uint(10));
+        differs(Value::Map(m), "field 1");
+        let mut m = map(&v).unwrap().clone();
+        m.insert(7, Value::Array(vec![Value::Uint(1)]));
+        differs(Value::Map(m), "field 7");
+        // Field 3's rows moved to field 9 whole, with nothing else changed.
+        let mut m = map(&v).unwrap().clone();
+        let three = m.insert(3, Value::Array(Vec::new())).unwrap();
+        m.insert(9, three);
+        differs(Value::Map(m), "rows moved to another field");
+        // Not a projection: no digest.
+        let mut m = map(&v).unwrap().clone();
+        m.remove(&4);
+        assert_eq!(
+            digest(&Value::Map(m)).unwrap_err().detail,
+            "public projection fields"
+        );
+    }
+
+    /// Ids made one after another spread over the buckets.
+    #[test]
+    fn ids_in_a_row_spread_over_the_buckets() {
+        let mut counts = vec![0usize; BUCKETS];
+        for n in 0..25_600 {
+            counts[bucket(id(1, n))] += 1;
+        }
+        let (least, most) = (counts.iter().min().unwrap(), counts.iter().max().unwrap());
+        assert!(*least >= 50 && *most <= 160, "{least}..{most}");
+    }
+
+    /// A generation of an older format keeps the whole-projection digest; this one's is the bucketed one.
+    #[test]
+    fn the_digest_follows_the_generation_s_format() {
+        let v = small();
+        assert_eq!(digest_in(Some(FORMAT), &v).unwrap(), digest(&v).unwrap());
+        for f in [PLAIN_FORMAT, PACKED_FORMAT] {
+            assert_eq!(
+                digest_in(Some(f), &v).unwrap(),
+                sha256(&encoded(&v).unwrap()).to_vec()
+            );
+        }
+        assert_ne!(digest(&v).unwrap(), whole_digest(&v).unwrap());
     }
 }

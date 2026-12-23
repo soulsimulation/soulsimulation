@@ -117,7 +117,11 @@ export function namedLocation(nodes: ReadonlyMap<string, NamedNode>, n: NamedNod
  *  only when it is a place (`placeScale`); one place named twice (a quarter's zone and its area, given one label) is
  *  listed once; two places with one label each say the place they are in ("notice board, Commons"). */
 export function namedLocations(nodes: ReadonlyMap<string, NamedNode> | null, query = ''): NamedLocation[] {
-  if (!nodes) return [];
+  return nodes ? inOrder(placeLife(nodes, placesOf(nodes)).filter((l) => locationMatches(l, query))) : [];
+}
+const inOrder = (l: NamedLocation[]) => l.sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
+/** The same places without what is on in each. */
+function placesOf(nodes: ReadonlyMap<string, NamedNode>): NamedLocation[] {
   const storeys = new Set<string>();
   for (const c of nodes.values()) if (c.parent !== null && /:floor$/.test(plain(c.kind))) storeys.add(c.parent);
   const found: { loc: NamedLocation; n: NamedNode }[] = [];
@@ -127,11 +131,11 @@ export function namedLocations(nodes: ReadonlyMap<string, NamedNode> | null, que
     const loc = namedLocation(nodes, n);
     if (loc) found.push({ loc, n });
   }
-  return placeLife(nodes, distinctLabels(nodes, found)).filter((l) => locationMatches(l, query)).sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
+  return distinctLabels(nodes, found);
 }
 
 /** #7967: a gathering is a thing this many bodies or more may join at once (its entry's links from bodies, `KIND_JOINS`):
- *  a party (13), a shared meal, a card game, a dance floor; not a bench, a bed or a see-saw. */
+ *  a party (13), a shared meal, a dance floor; not a bench, a bed or a see-saw. */
 export const GATHERING_BODIES = 6;
 const plainKind = (n: NamedNode) => plain(typeof n.fields?.[27] === 'string' ? (n.fields[27] as string) : n.kind);   // an imported thing borrows an entry (field 27)
 /** Where a node stands (m, the world's x and z): a thing where it is placed; a body (placedOf leaves bodies out) at its
@@ -217,7 +221,7 @@ function distinctLabels(nodes: ReadonlyMap<string, NamedNode>, found: readonly {
 }
 
 /** What the named locations say now (ids, names, aliases, descriptions): a page compares it to know when to list again. */
-export const namedSignature = (nodes: ReadonlyMap<string, NamedNode> | null) => JSON.stringify(namedLocations(nodes).map((l) => [l.id, l.label, l.aliases, l.what ?? null]));
+export const namedSignature = (nodes: ReadonlyMap<string, NamedNode> | null) => JSON.stringify((nodes ? inOrder(placesOf(nodes)) : []).map((l) => [l.id, l.label, l.aliases, l.what ?? null]));
 
 /** The listed rows a named location stands for: its imported place's row (`context:<origin>`), when it has one. */
 const staleRows = (named: readonly NamedLocation[]) => new Set(named.flatMap((l) => [...(l.origin ? [l.origin] : []), ...(l.alsoOrigins ?? [])].map((o) => `context:${o}`)));

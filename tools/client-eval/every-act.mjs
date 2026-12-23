@@ -19,6 +19,8 @@
 //     [--seats 6] [--kinds eden:bed,eden:sofa] [--out <table.json>] [--md <table.md>]
 //   node tools/client-eval/every-act.mjs table <table.json> --dir <its run dir> [--out <t.json>] [--md <t.md>]
 //     (judge a finished run again from its seats' command logs, after RULES changed)
+//   --add <addition.json>: the world's creator first adds those kinds and things (library-growth/addition.mjs, #8645)
+//   --requests <requests.json>: in place of the sweep, scripted Souls make those requests (library-growth/requests.mjs)
 //   SOUL_CLIENT_RELEASE=<dist>/release.json serves a client built from soulsimulation/soul (`node tools/release.mjs
 //     build --version <v> --out <dist>`) in place of the pinned one (#7282)
 //
@@ -63,7 +65,8 @@ export const RULES = {
   'held-by-another': 'the thing is in another Soul\'s hand, with who and what to ask (`next: ask <them> to give it`)',
   not_enough: 'an amount the act takes is not there (a drill press out of cutter uses), with what it has, what the act takes, and the world\'s own next step: the act that refills it, else another thing like it (#8531)',
   no_room: 'an amount the act puts in has no room (a creel already holding its fish), with the room, the amount, and the world\'s own next step: the act that empties it, else another thing like it (#8531)',
-  'thing-missing': 'the thing is not in the world (gone since it was seen, a loaf cut up, or never was), with the world\'s own next step: find one like it (#8531)',
+  'thing-missing': 'the thing is not in the world as the Soul sees it (gone since it was seen, a loaf cut up, out of sight in a closed container, or never was), with the world\'s own next step: find one like it (#8531)',
+  'thing-reserved': 'another Soul\'s act holds the thing for now, with who holds it and the next step (`next: wait until it is free, then ask again`, #8722)',
 };
 
 /** Codes whose stated reason is itself what to do (go round the thing named, board elsewhere): no `try` is needed. */
@@ -222,7 +225,7 @@ export async function catalog(seat) {
 }
 
 /** Back to standing, empty-handed, in nothing. */
-async function settle(seat) {
+export async function settle(seat) {
   await seat.cli('stop');
   const look = await seat.cli('look');
   if (!/^standing/.test(String(look.doing ?? 'standing'))) await seat.cli('act', 'rise', '--wait');
@@ -422,7 +425,9 @@ export async function offerTogether(seat, other, kind, thingId, { tries = 20, pa
 
 /** Tries every offer of one kind with `seat` (and `team`'s other Souls, when its entry asks for more), in its how-to's
  *  order first; → rows */
-export async function tryKind(seat, k, catalogNearest, { entry = null, team = [seat], prefer = [] } = {}) {
+/** `probe` (legible.mjs, #8122): `before(who, id)` reads what the Soul can see before an act's first try, and
+ *  `after(who, {...})` what it sees once the act is answered, and may take the answer's own next step; its fields join the row. */
+export async function tryKind(seat, k, catalogNearest, { entry = null, team = [seat], prefer = [], probe = null } = {}) {
   const offers = (k.offers ?? []).filter((o) => !NOT_ACTS.has(o));
   const base = { kind: k.kind, count: k.count ?? null };
   if (!offers.length) return [];
@@ -481,8 +486,10 @@ export async function tryKind(seat, k, catalogNearest, { entry = null, team = [s
     const { args, missing } = entry ? argsFromFacts(entry, act, offered.get(act), parts, step.args) : { args: argsFor(offered.get(act), parts), missing: null };
     if (missing) return { ...base, seat: who.name, thing: thing.name ?? null, id: thing.id, act, result: 'not-set-up', why: missing };
     if (!arrived.has(who.name)) { arrived.add(who.name); await finish(who, await who.cli('act', `walk:${thing.id}`, 'gait=run', '--wait')); }
+    const before = probe && !retry ? await probe.before(who, thing.id) : null;
     let a = await finish(who, await who.cli('act', `${act}:${thing.id}`, ...args, '--wait'));
     let v = judge(a, RULES, { actor: who.name });
+    const seen = before ? await probe.after(who, { id: thing.id, act, args, a, v, before, form: entry?.forms?.[act] ?? null, state: entry?.state ?? null }) : null;
     // a held thing the form's selector wants (#6217): fetched, then the act once more
     const held = Object.values(entry?.forms?.[act]?.takes ?? {}).find((t) => t?.select?.in === 'held')?.select;
     let fetched = null;
@@ -500,7 +507,7 @@ export async function tryKind(seat, k, catalogNearest, { entry = null, team = [s
     // an argument the offer's usage gives as optional (`[stand=<slot>]`), refused as missing
     v = { ...v, ...argDefect(v.code, a?.detail, offered.get(act)?.usage) };
     if (a?.phase === 'running' || a?.stillRunning) await who.cli('stop');
-    return { ...base, seat: who.name, thing: thing.name ?? null, id: thing.id, act, ...(args.length ? { args } : {}), ...(fetched ? { fetched } : {}), ...v, ...(a?.ongoing ? { ongoing: true } : {}), ...(retry ? { retried: true } : {}), ms: Date.now() - t };
+    return { ...base, seat: who.name, thing: thing.name ?? null, id: thing.id, act, ...(args.length ? { args } : {}), ...(fetched ? { fetched } : {}), ...v, ...(seen ? { probe: seen } : {}), ...(a?.ongoing ? { ongoing: true } : {}), ...(retry ? { retried: true } : {}), ms: Date.now() - t };
   };
   // first pass; a refused act is tried once more after the rest (`lie` then `get_up`; `leave` once `attend` is done)
   for (let i = 0; i < pending.length; i++) {
@@ -510,7 +517,7 @@ export async function tryKind(seat, k, catalogNearest, { entry = null, team = [s
   }
   for (const { act, first } of second) {
     const row = await tried(act, true);
-    rows.push(row.result === 'done' ? row : { ...row, firstCode: first.code ?? first.why });
+    rows.push({ ...row, ...(row.result === 'done' ? {} : { firstCode: first.code ?? first.why }), ...(first.probe ? { probe: first.probe } : {}) });
   }
   for (const other of team.slice(1)) if (arrived.has(other.name)) await settle(other);
   await settle(seat);
@@ -561,9 +568,10 @@ export function markdown(rows, s = summary(rows)) {
 }
 
 /** The sweep on a fresh world in `dir`; → {rows, summary, ms} */
-/** `setup({world, dir, log})` runs once the world is up, before any Soul pairs (a creator applying plans, #6217);
- *  `prefer` maps a kind to the names of its things to try first. */
-export async function run({ dir, template = TEMPLATE, seats: nSeats = 6, kinds: only = null, log = console.log, progress = null, setup = null, prefer = null }) {
+/** `setup({world, dir, log, env})` runs once the world is up, before any Soul pairs (a creator applying plans, #6217;
+ *  `env`: the engine build's `V2_BIN` and `V2_REPLICA_PKG`, empty when V2_BIN is given); a setup that throws stops the
+ *  sweep with its reason (#8722). `prefer` maps a kind to the names of its things to try first. */
+export async function run({ dir, template = TEMPLATE, seats: nSeats = 6, kinds: only = null, log = console.log, progress = null, setup = null, prefer = null, instead = null, probe = null }) {
   const { startWorld, stopWorld } = await import('../playtest/arena/new-engine/world.mjs');
   const { served } = await import(pathToFileURL(join(REPO_ROOT, 'v2/client/pin.mjs')).href);
   dir = resolve(dir);
@@ -588,11 +596,12 @@ export async function run({ dir, template = TEMPLATE, seats: nSeats = 6, kinds: 
   let door = null, set = null;
   const seats = [];
   try {
-    set = await setup?.({ world, dir, log }) ?? null;
+    set = await setup?.({ world, dir, log, env }) ?? null;
     door = await front(clientDir, world.base);
     const site = `${door.url}/w/${world.world}/`;
     for (let i = 0; i < nSeats; i++) seats.push(await pairSeat({ client: join(clientDir, 'soul.mjs'), site, directory: world.directory, dir, name: NAMES[i] }));
     log(`${seats.length} Souls paired through the pinned client`);
+    if (instead) return { ...await instead({ seats, log }), ms: Date.now() - t0, set };
     const all = await catalog(seats[0]);
     const nearest = new Map(all.map((k) => [k.kind, k.nearest ?? null]));
     const queue = all.filter((k) => (k.offers ?? []).some((o) => !NOT_ACTS.has(o)) && (!only || only.includes(k.kind)))
@@ -604,7 +613,7 @@ export async function run({ dir, template = TEMPLATE, seats: nSeats = 6, kinds: 
     const rows = [];
     const one = async (team, k) => {
       let got;
-      try { got = await tryKind(team[0], k, nearest.get(k.kind), { entry: entries.get(k.kind) ?? null, team, prefer: prefer?.get(k.kind) ?? [] }); } catch (e) {
+      try { got = await tryKind(team[0], k, nearest.get(k.kind), { entry: entries.get(k.kind) ?? null, team, prefer: prefer?.get(k.kind) ?? [], probe }); } catch (e) {
         got = (k.offers ?? []).filter((o) => !NOT_ACTS.has(o)).map((act) => ({ kind: k.kind, thing: null, act, result: 'defect', why: 'sweep-error', reason: String(e?.message ?? e).slice(0, 160) }));
       }
       rows.push(...got);
@@ -645,7 +654,14 @@ if (isMain(import.meta.url)) {
     if (existsSync(join(dir, 'world'))) { console.error('--dir: use a fresh folder'); process.exit(2); }
     mkdirSync(dir, { recursive: true });
     const rowsFile = join(dir, 'rows.jsonl');
-    const { rows, summary: s, ms } = await run({ dir, template: opt('template') ?? TEMPLATE, seats: Number(opt('seats') ?? 6), kinds: opt('kinds')?.split(','),
+    const setup = opt('add') ? (await import('./library-growth/addition.mjs')).adding(resolve(opt('add'))) : null;
+    if (opt('requests')) {
+      const { requesting, startsOf } = await import('./library-growth/requests.mjs'), asked = JSON.parse(readFileSync(opt('requests'), 'utf8'));
+      const r = await run({ dir, template: opt('template') ?? TEMPLATE, seats: startsOf(asked).length, setup, instead: requesting(asked, { added: !!opt('add'), sweep: { finish, judge, heldIds, catalog, tryOf } }) });
+      writeFileSync(opt('out') ?? join(dir, 'requests.json'), JSON.stringify({ schema: 'souls-library-requests/1', added: !!opt('add'), ran_s: Math.round(r.ms / 1000), catalog: r.catalog, rows: r.rows }, null, 1) + '\n');
+      process.exit(0);
+    }
+    const { rows, summary: s, ms } = await run({ dir, template: opt('template') ?? TEMPLATE, seats: Number(opt('seats') ?? 6), kinds: opt('kinds')?.split(','), setup,
       progress: (r) => appendFileSync(rowsFile, JSON.stringify(r) + '\n') });
     console.log(JSON.stringify(s, null, 2));
     console.log(`ran in ${Math.round(ms / 1000)} s`);
@@ -653,7 +669,7 @@ if (isMain(import.meta.url)) {
     const client = JSON.parse(readFileSync(process.env.SOUL_CLIENT_RELEASE ?? join(REPO_ROOT, 'v2/client/release.json'), 'utf8')).version;
     write(rows, s, { commit, date: new Date().toISOString().slice(0, 10), template: opt('template') ?? TEMPLATE, client, ran_s: Math.round(ms / 1000) });
   } else {
-    console.error('usage: every-act.mjs run --dir .local/<fresh> [--template <t>] [--seats n] [--kinds a,b] [--out t.json] [--md t.md] | table <t.json> [--dir <run dir>] [--out t.json] [--md t.md]');
+    console.error('usage: every-act.mjs run --dir .local/<fresh> [--template <t>] [--seats n] [--kinds a,b] [--add a.json] [--requests r.json] [--out t.json] [--md t.md] | table <t.json> [--dir <run dir>] [--out t.json] [--md t.md]');
     process.exit(2);
   }
 }

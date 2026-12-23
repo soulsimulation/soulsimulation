@@ -200,8 +200,9 @@ fn put_holders_another_body_on_the_site_is_still_refused_with_a_next_step() {
 }
 
 /// The strangers' reach refusals (T7: "would stand 707 mm from its grip; at most 700"): the front's crew walk east is
-/// sent into the stand again until the back is held up more than 0.72 m off its span, each end then 0.36 m beyond its
-/// place and out of reach of its grip. A put that lays the frame 0.8 m to its outer side and 0.55 m west (so the back
+/// sent into the stand again until a carrier stands out of reach of its grip, the crew still holding the frame. The
+/// world says so itself: a turn asked there is refused `part.grip-out-of-reach` (#6502). That comes before the 0.7 m of
+/// drift at which the hold ends. A put that lays the frame 0.8 m to its outer side and 0.55 m west (so the back
 /// walks clear of the stand) is not refused `part.grip-out-of-reach`: each end is judged at its place, walked there as
 /// the frame is set down, and the frame lies there.
 #[test]
@@ -212,18 +213,31 @@ fn put_holders_carriers_off_their_places_out_of_reach_are_walked_to_them() {
     let (f0, b0) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
     let span = apart_mm(f0, b0) * 1000;
     let stretch = |c: &StandCrew| apart_mm(body_at(&c.w, c.fb), body_at(&c.w, c.bb)) * 1000 - span;
-    for _ in 0..5 {
-        if stretch(&c) >= 720_000 {
-            break;
-        }
+    let turn = BTreeMap::from([(3, Value::Array(vec![int(984_808), int(0), int(173_648)]))]);
+    let mut out = None;
+    for _ in 0..6 {
         let f = body_at(&c.w, c.fb);
         let (end, _) = c.led(v3(f.x + 3 * M, 0, f.z), span);
         println!("the front's crew walk east again: {end:?}");
         assert_eq!(end.reason, "souls:crew-held-up", "{end:?}");
+        pass(&c.w, Duration::from_secs(1));
+        c.hands[1].send("carry:turn", c.crew, turn.clone());
+        let got = socket_end(&mut c.hands[1].s);
+        println!("held up {} µm over its span: {got:?}", stretch(&c));
+        // Within reach the turn is refused for the post beside the back, and the crew is walked on.
+        if got.reason == "carry-turn-blocked" {
+            continue;
+        }
+        out = Some(got);
+        break;
     }
-    let s = stretch(&c);
-    println!("held up {s} µm over its span");
-    assert!(s >= 720_000, "out of reach: {s} µm");
+    let out = out.expect("a carrier out of reach");
+    assert_eq!(out.reason, "part.grip-out-of-reach", "{out:?}");
+    assert_eq!(
+        where_is(&c.w, c.fa).0,
+        Some(c.crew),
+        "the crew still holds the frame"
+    );
     let node = where_is(&c.w, c.crew).2;
     println!(
         "front {:?} back {:?} node {node:?}",

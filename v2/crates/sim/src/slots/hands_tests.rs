@@ -19,6 +19,7 @@ use replica::tree::{Rules, Tree};
 use replica::world_model::Audience;
 use replica::world_model::{parse_kinds, parse_world};
 
+use super::hands::{free_for_grip, on_load};
 use super::{Cx, Holding, Log, Slots, hands, in_slot};
 use crate::controller::Controller;
 use crate::ground::Piece;
@@ -28,11 +29,11 @@ use crate::timers::DueList;
 
 const FAMILIES: &str = include_str!("../../../replica/fixtures/bodies/families.diag");
 
-/// The kinds: one place, a two-handed walker, a handless family, two things held in one hand, a stand with one slot,
+/// The kinds: one place, a walker of two hands that wears a thing in a third slot, a handless family, two things held in one hand, a stand with one slot,
 /// a table with two, a thing with a point to press, and a crate held in two hands (#5608). Section 18 says how a thing moves.
 const KINDS: &str = r#"
 {1: "test:ground", 2: "place", 11: ["body", "thing"]}
-{1: "test:walker", 2: "family", 6: {1: ["thing"], 2: ["thing"]}}
+{1: "test:walker", 2: "family", 6: {1: ["thing"], 2: ["thing"], 3: ["thing"]}}
 {1: "test:hound", 2: "family"}
 {1: "test:mug", 2: "thing", 18: {1: "one_hand"}}
 {1: "test:pole", 2: "thing", 18: {1: "one_hand"}}
@@ -648,7 +649,7 @@ fn i5275_a_thing_in_another_bodys_hand_is_refused_held_by_another_naming_the_hol
     assert_eq!(w.log.parts.len(), parts, "nothing written");
     assert_eq!(w.parent(mug), (Some(holder), slot), "the mug stays");
     // The forms' take effect, at its contact.
-    let slots: Vec<u64> = hands(&w.family).iter().map(|h| h.slot).collect();
+    let slots = hands(&w.family);
     let limits = crate::forms::amounts::Limits::default();
     let stocks = crate::forms::Stocks::new();
     let effect = |body: Id| {
@@ -666,12 +667,14 @@ fn i5275_a_thing_in_another_bodys_hand_is_refused_held_by_another_naming_the_hol
             controller: &w.c,
             node: mug,
             reserved: &[],
+            used: &[],
             now: 2_000_000,
             stocks: &stocks,
             timed: &Default::default(),
             within_reach: &|_| None,
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
+            rules: &crate::forms::amounts::NO_RULES,
         }
         .entries(
             &mut Minter::new(Scope([0x52; 16])),
@@ -818,7 +821,7 @@ fn i8632_a_thing_gone_by_contact_is_named_by_its_kind_and_one_never_there_by_its
     let mut w = world();
     let never = id(99);
     let unknown = format!(
-        "{} is not in the world (gone since it was seen, or never was); next: find one like it, then ask again",
+        "{} is not in the world as you see it (gone since it was seen, out of sight, or never was); next: find one like it, then ask again",
         show(never)
     );
     let r = w
@@ -850,4 +853,271 @@ fn i8632_a_kind_reads_without_namespace_and_revision() {
         "a kind with no name of its own names nothing: {}",
         unnamed.detail
     );
+}
+
+/// #8800: a carrier's hands, asked for a grip of one hand and of two: by what its hands hold, a thing worn in none.
+#[test]
+fn i8800_a_grip_asks_for_the_hands_the_carrier_has_free() {
+    const NEXT: &str = "{1: 10, 2: \"test:hound\", 3: 9, 4: 1}";
+    let walker = id(2);
+    let all = hands(&families().0);
+    assert_eq!(all.len(), 2);
+    let load = id(8);
+    // What the walker has, and whether a grip of one hand and of two is free.
+    let rows = [
+        ("", [true, true]),
+        ("{1: 11, 2: \"test:crate\", 3: 2, 4: 3}", [true, true]),
+        ("{1: 11, 2: \"test:mug\", 3: 2, 4: 1}", [true, false]),
+        ("{1: 11, 2: \"test:mug\", 3: 2, 4: 2}", [true, false]),
+        ("{1: 11, 2: \"test:crate\", 3: 2, 4: 1}", [false, false]),
+        (
+            "{1: 11, 2: \"test:mug\", 3: 2, 4: 1}, {1: 12, 2: \"test:pole\", 3: 2, 4: 2}",
+            [false, false],
+        ),
+    ];
+    for (more, free) in rows {
+        let text = match more {
+            "" => WORLD.to_owned(),
+            _ => WORLD.replace(NEXT, &format!("{NEXT}, {more}")),
+        };
+        let (tree, rules) = load_world(&text);
+        for (need, free) in [1, 2].into_iter().zip(free) {
+            let r = free_for_grip(&tree, &rules, walker, &all, need, load);
+            println!("#8800 {more:?}, a grip of {need}: {r:?}");
+            assert_eq!(r.is_ok(), free, "{more}: a grip of {need}");
+            let Err(r) = r else { continue };
+            assert_eq!(r.name, "hands-full");
+            let show = replica::world_model::show;
+            for said in [show(walker), show(id(11)), show(load)] {
+                assert!(r.detail.contains(&said), "{}", r.detail);
+            }
+            assert!(r.detail.contains("next:"), "{}", r.detail);
+        }
+    }
+}
+
+/// #8800: whose hands are on a part already, in its crew's slot or held up with the crew's node under it, is asked for no
+/// free hand to unseat or lower it, so a crew that also holds something can always end its hold. Let go, it is asked.
+#[test]
+fn i8800_hands_on_the_part_already_are_not_asked_for() {
+    use crate::activity::carry::grips::{F_GRIPS, HELD, Hold, Holds, RELEASED};
+    use replica::world_model::{End, Link, Node};
+    const MORE: &str = r#"
+{1: "test:post", 2: "thing", 11: ["thing"]}
+{1: "test:crew", 2: "thing", 6: {1: ["thing"]}}
+"#;
+    let (walker, held, post, crew) = (id(2), id(11), id(12), id(13));
+    let all = hands(&families().0);
+    let rows = [
+        (Some(post), HELD, true),
+        (None, HELD, true),
+        (Some(post), RELEASED, false),
+    ];
+    for (under, phase, on) in rows {
+        let kinds = parse_kinds(&format!("{KINDS}{MORE}")).expect("the kinds");
+        let mut draft = parse_world(&kinds, WORLD).expect("the world");
+        let holds = Holds {
+            load: post,
+            phase: phase.to_owned(),
+            since: 0,
+            until: None,
+            holds: vec![Hold {
+                body: walker,
+                grip: "high".to_owned(),
+                at: Vec3::ZERO,
+                hands: [Vec3::new(0, 1, 0), Vec3::new(0, 2, 0)],
+            }],
+        };
+        let fields = Value::Map(holds.fields(crew).expect("the holds"));
+        // In the crew's slot when its node is not under it.
+        let (at, slot) = under.map_or((crew, Some(1)), |_| (id(1), None));
+        for (node, kind, parent, slot, fields) in [
+            (held, "test:crate", walker, Some(1), BTreeMap::new()),
+            (post, "test:post", at, slot, BTreeMap::new()),
+            (
+                crew,
+                "test:crew",
+                under.unwrap_or(id(1)),
+                None,
+                BTreeMap::from([(F_GRIPS, fields)]),
+            ),
+        ] {
+            let full = |k: &&String| replica::world_model::plain(k) == kind;
+            draft.nodes.push(Node {
+                id: node,
+                kind: kinds.keys().find(full).expect("its kind").clone(),
+                parent: Some(parent),
+                slot,
+                audience: Audience::Everyone,
+                fields,
+            });
+        }
+        draft.links.push(Link {
+            id: id(14),
+            ty: replica::activity::MEMBER.to_owned(),
+            ends: [walker, crew],
+            owner: End::Second,
+            audience: Audience::Everyone,
+        });
+        let (tree, rules) = Tree::load(&draft).expect("loads");
+        let found = on_load(&tree, walker).map(|o| (o.activity, o.load, o.hands));
+        assert_eq!(found, on.then_some((crew, post, 2)), "{under:?} {phase}");
+        let asked = free_for_grip(&tree, &rules, walker, &all, 2, post);
+        println!("#8800 {under:?} {phase}: {asked:?}");
+        assert_eq!(asked.is_ok(), on, "{under:?} {phase}");
+        // Another part it would have to have its hands free for.
+        let other = free_for_grip(&tree, &rules, walker, &all, 2, id(7));
+        assert_eq!(other.map_err(|r| r.name), Err("hands-full"));
+    }
+}
+
+/// #8867: one answer to which hands are free. A hand on a crew's load, or on a part it holds up, is not free, by the hands
+/// its grip takes: a grip of two leaves none, a grip of one leaves the other. Let go, both are free again.
+#[test]
+fn i8867_a_hand_on_a_load_is_not_free() {
+    use super::hands::free_hands;
+    use crate::activity::carry::grips::{F_GRIPS, HELD, Hold, Holds, RELEASED};
+    use replica::world_model::{End, Link, Node};
+    const MORE: &str = r#"
+{1: "test:post", 2: "thing", 11: ["thing"]}
+{1: "test:crew", 2: "thing", 6: {1: ["thing"]}}
+"#;
+    let (walker, post, crew) = (id(2), id(12), id(13));
+    let all = hands(&families().0);
+    let two = [Vec3::new(0, 1, 0), Vec3::new(0, 2, 0)];
+    let one = [Vec3::ZERO, Vec3::ZERO];
+    // Where the post is (in the crew's slot, or held up with the crew's node under it), the hold's phase and its grip,
+    // and how many of the walker's two hands are free.
+    let rows = [
+        (false, HELD, two, 0),
+        (true, HELD, two, 0),
+        (false, HELD, one, 1),
+        (false, RELEASED, two, 2),
+    ];
+    for (up, phase, grip, free) in rows {
+        let kinds = parse_kinds(&format!("{KINDS}{MORE}")).expect("the kinds");
+        let mut draft = parse_world(&kinds, WORLD).expect("the world");
+        let holds = Holds {
+            load: post,
+            phase: phase.to_owned(),
+            since: 0,
+            until: None,
+            holds: vec![Hold {
+                body: walker,
+                grip: "high".to_owned(),
+                at: Vec3::ZERO,
+                hands: grip,
+            }],
+        };
+        let fields = Value::Map(holds.fields(crew).expect("the holds"));
+        let (at, slot, under) = if up {
+            (id(1), None, post)
+        } else {
+            (crew, Some(1), id(1))
+        };
+        for (node, kind, parent, slot, fields) in [
+            (post, "test:post", at, slot, BTreeMap::new()),
+            (
+                crew,
+                "test:crew",
+                under,
+                None,
+                BTreeMap::from([(F_GRIPS, fields)]),
+            ),
+        ] {
+            let full = |k: &&String| replica::world_model::plain(k) == kind;
+            draft.nodes.push(Node {
+                id: node,
+                kind: kinds.keys().find(full).expect("its kind").clone(),
+                parent: Some(parent),
+                slot,
+                audience: Audience::Everyone,
+                fields,
+            });
+        }
+        draft.links.push(Link {
+            id: id(14),
+            ty: replica::activity::MEMBER.to_owned(),
+            ends: [walker, crew],
+            owner: End::Second,
+            audience: Audience::Everyone,
+        });
+        let (tree, rules) = Tree::load(&draft).expect("loads");
+        let found = free_hands(&tree, &rules, walker, &all).len();
+        println!("#8867 up {up}, {phase}, a grip of {:?}: {found} free", grip);
+        assert_eq!(found, free, "up {up}, {phase}, {grip:?}");
+    }
+}
+
+/// #8935: a thing that borrows another kind's entry (field 27) is held by that entry's hands: a box of a kind that
+/// says nothing of hands, borrowing the two-handed crate's, leaves the walker no hand free, as its record reads it. The
+/// control: the box borrowing nothing fills one hand.
+#[test]
+fn i8935_a_borrowed_two_handed_entry_fills_both_hands() {
+    let walker = id(2);
+    let kinds = format!("{KINDS}{{1: \"test:box\", 2: \"thing\"}}\n");
+    let kinds = parse_kinds(&kinds).expect("the kinds");
+    for (what, fields, free) in [
+        (
+            "borrowing the crate's entry",
+            r#", 6: {27: "test:crate"}"#,
+            0,
+        ),
+        ("borrowing nothing", "", 1),
+    ] {
+        let text = WORLD.replace(
+            r#"{1: 10, 2: "test:hound", 3: 9, 4: 1}"#,
+            &format!(
+                r#"{{1: 10, 2: "test:hound", 3: 9, 4: 1}}, {{1: 11, 2: "test:box", 3: 2, 4: 1{fields}}}"#
+            ),
+        );
+        let (tree, rules) =
+            Tree::load(&parse_world(&kinds, &text).expect("the world")).expect("loads");
+        let all = hands(&families().0);
+        assert_eq!(
+            in_slot(&tree, walker, all[0].slot),
+            Some(id(11)),
+            "{what}: in hand"
+        );
+        let left = super::free_hands(&tree, &rules, walker, &all);
+        println!("#8935 a box {what}: {} hand(s) free", left.len());
+        assert_eq!(left.len(), free, "a box {what}");
+    }
+}
+
+/// #8935: the rules a form asks of a hand ([`crate::forms::Forms::rules`]) are built from the world's entries. A world
+/// that imported a kind wrote its line without the entry's section 18, so the entry's kind goes by another hash
+/// (`<kind>@<hash>`) than the world's thing: a two-handed joist held still leaves no hand free by the form's rules.
+/// Before, they found no kind of the thing's name and counted one hand.
+#[test]
+fn i8935_a_forms_rules_carry_the_hands_of_a_world_thing() {
+    let walker = id(2);
+    let kinds = format!("{KINDS}{{1: \"test:joist\", 2: \"thing\"}}\n");
+    let kinds = parse_kinds(&kinds).expect("the kinds");
+    let text = WORLD.replace(
+        r#"{1: 10, 2: "test:hound", 3: 9, 4: 1}"#,
+        r#"{1: 10, 2: "test:hound", 3: 9, 4: 1}, {1: 11, 2: "test:joist", 3: 2, 4: 1}"#,
+    );
+    let (tree, _) = Tree::load(&parse_world(&kinds, &text).expect("the world")).expect("loads");
+    let mut entries = replica::kinds::Kinds::default();
+    let names = entries.load(&[(
+        "joist",
+        r#"{1: "test:joist", 2: "thing", 18: {1: "two_hands"}}"#,
+    )]);
+    assert!(entries.refused().is_empty(), "{:?}", entries.refused());
+    let held = tree.node(tree.handle(id(11)).expect("held")).expect("held");
+    assert_ne!(
+        names[0].as_str(),
+        held.kind().as_str(),
+        "the entry's kind goes by another hash than the world's"
+    );
+    let mut forms = crate::forms::Forms::new();
+    forms.kinds(&entries);
+    let all = hands(&families().0);
+    let left = super::free_hands(&tree, forms.rules(), walker, &all);
+    println!(
+        "#8935 a form's rules: {} hand(s) free with the joist held",
+        left.len()
+    );
+    assert!(left.is_empty(), "{left:?}");
 }

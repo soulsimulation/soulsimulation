@@ -20,7 +20,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use replica::edit::wire as edits;
 use replica::encode::{Value, decode, to_hex};
+use replica::intents::Intent;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
@@ -498,6 +500,18 @@ pub fn id_like(id: &str) -> bool {
     (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+/// What the owner reads in place of the verb when their world's creator's agent only asks which edits the world keeps for
+/// undo (#8862): it is sent under the edits' verb and changes nothing (#8881).
+pub const ASKS_KEPT: &str = "a question (which edits can be undone or redone)";
+
+/// What the owner is told an intent of their agent's is ([`doing`]'s `verb`): its verb, or that it only asks.
+pub fn told_as(intent: &Intent) -> &str {
+    match intent.verb.as_str() {
+        edits::VERB if edits::kept_asked(&intent.parameters).is_some() => ASKS_KEPT,
+        verb => verb,
+    }
+}
+
 /// W10's `{"doing": …}` frame: an intent of the agent's, by sequence and verb, at a phase, with the outcome's name.
 pub fn doing(sequence: u64, verb: &str, phase: &str, outcome: Option<&str>) -> String {
     let outcome = outcome.map_or(String::new(), |o| format!(r#","outcome":"{o}""#));
@@ -521,7 +535,8 @@ pub fn phase_of(frame: &[u8]) -> Option<(u64, &'static str, Option<String>)> {
         _ => None,
     };
     match a.remove(&3)? {
-        Value::Uint(1) => Some((sequence, "receipt", None)),
+        // 6 answers the question which edits are kept for undo (#8862): it has ended too.
+        Value::Uint(1 | 6) => Some((sequence, "receipt", None)),
         Value::Uint(2) => Some((sequence, "refused", named(a.remove(&4)))),
         Value::Uint(3) => Some((sequence, "accepted", None)),
         Value::Uint(4) => Some((sequence, "resolved", named(a.remove(&4)))),

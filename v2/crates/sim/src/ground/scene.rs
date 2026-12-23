@@ -81,8 +81,8 @@ pub fn solids_for_entry(entry: &replica::rules::json::Value) -> Result<Option<Va
             .collect(),
     )])))
 }
-/// A floor that is ground only while a part joined to its thing sits at its height (racks T6: a frame's standing place,
-/// there while a beam braces the frame at that level; [`braced`]). Import-eden's `F_WHILE_JOINED`.
+/// A floor that is ground only while a part of the same assembly lies under it, its top at the floor's height (racks T6:
+/// a standing place; [`braced`]). Import-eden's `F_WHILE_JOINED`.
 pub const F_WHILE_JOINED: u64 = 104;
 /// A thing given no box under its slots ([`under_slots`]): its kind's entry says `geometry.under: "open"`.
 pub use replica::kinds::defined::F_UNDER_OPEN;
@@ -114,6 +114,9 @@ pub struct Solid {
     /// A box of a thing whose kind can be carried (#5916), as its kind's record says at each read
     /// ([`replica::kinds::defined::carried_of`], #5983): never a top a body stands on.
     pub loose: bool,
+    /// A loose one that rides no slot: it lies by itself, where a hand put it down (#8555). A part seated in what is
+    /// built is no such thing, however low.
+    pub lying: bool,
 }
 
 /// A doorway at this node: the link, its centre, a metre along its wall (`along`) and through it (`across`), its
@@ -317,8 +320,6 @@ const TOP_CELL: i64 = 4_000_000;
 
 #[derive(Clone)]
 struct Tile {
-    /// Lower bound for the raw terrain in this tile, µm.
-    low: i64,
     /// Samples a side, n + 1.
     n: usize,
     /// (n + 1)² heights, µm: a row of x for each z.
@@ -445,6 +446,16 @@ fn chord_point(from: [i128; 2], to: [i128; 2], at: ChordAt) -> Result<[i128; 2],
             .ok_or(())
     };
     Ok([coordinate(0)?, coordinate(1)?])
+}
+
+// The same bounds test as top_over(), evaluated at an exact rational point: a ring holds
+// no point outside its bounds, so only a cover the point can be in is tested by its ring.
+fn chord_within(bounds: &[i64; 4], p: [i128; 2], denominator: i128) -> Result<bool, ()> {
+    let scale = |v: i64| i128::from(v).checked_mul(denominator).ok_or(());
+    Ok(scale(bounds[0])? <= p[0]
+        && p[0] <= scale(bounds[2])?
+        && scale(bounds[1])? <= p[1]
+        && p[1] <= scale(bounds[3])?)
 }
 
 // The same half-open crossing rule as inside(), evaluated at an exact rational point.
@@ -645,9 +656,10 @@ impl Terrain {
                     let height = |at: ChordAt| -> Result<i64, ()> {
                         let point = chord_point(from, to, at)?;
                         let mut height = base;
-                        for (ring, top, _) in &self.tops.list {
+                        for (ring, top, bounds) in &self.tops.list {
                             if *top > height
                                 && i128::from(*top) - i128::from(base) <= i128::from(STEP) * 1000
+                                && chord_within(bounds, point, at.1)?
                                 && chord_inside(ring, point, at.1)?
                             {
                                 height = *top;
@@ -764,17 +776,11 @@ impl Terrain {
             if n == 0 || n * n != c.len() || h.len() != (n + 1) * (n + 1) * 4 {
                 return Err("a terrain tile's heights and classes do not agree".into());
             }
-            let heights: Vec<i64> = h
+            let heights = h
                 .chunks_exact(4)
                 .map(|b| i64::from(i32::from_le_bytes([b[0], b[1], b[2], b[3]])) * 1000)
                 .collect();
             let tile = Tile {
-                // With truncated cell spacing the last cell may extrapolate.
-                low: if side % (n as i64) == 0 {
-                    *heights.iter().min().unwrap()
-                } else {
-                    i64::MIN
-                },
                 n,
                 heights,
                 classes: c.clone(),
@@ -993,13 +999,63 @@ impl Terrain {
         i64::try_from((sum + d / 2).div_euclid(d)).ok()
     }
 
-    /// Cheap rejection for solids that block the entire grown footprint.
-    /// No tile gives the same zero-height fallback as the contour below.
-    pub(super) fn may_fit(&self, [x, z, u, v]: [i64; 4], limit: i64) -> bool {
-        let tile = |p: i64| p.div_euclid(self.side);
-        (tile(x - 1)..=tile(u)).any(|i| {
-            (tile(z - 1)..=tile(v)).any(|j| self.tiles.get(&(i, j)).map_or(0, |t| t.low) <= limit)
-        })
+    /// Where a rectangle (µm) first crosses a tile or sample boundary: the part before it and the rest. `None`
+    /// when it lies in one cell, where the terrain is one bilinear patch, bounded by its four corners. Both sides
+    /// of a seam retain their own interpolant.
+    fn split(&self, b: [i64; 4]) -> Option<([i64; 4], [i64; 4])> {
+        let [x, z, ..] = b;
+        let tile = self.at(x, z);
+        let outer = !self
+            .tiles
+            .contains_key(&(x.div_euclid(self.side), z.div_euclid(self.side)));
+        let edge = |p: i64| {
+            let offset = p.rem_euclid(self.side);
+            let end = p - offset + self.side;
+            // At an outer seam Terrain::at may use the preceding
+            // tile right on the edge. Keep that row or column alone.
+            if outer && offset == 0 {
+                return p + 1;
+            }
+            let Some(tile) = tile.as_ref().map(|a| a.tile) else {
+                return end;
+            };
+            let s = self.side / tile.n as i64;
+            let next = offset / s + 1;
+            if next >= tile.n as i64 {
+                end
+            } else {
+                p - offset + next * s
+            }
+        };
+        for k in 0..2 {
+            let split = edge(b[k]);
+            if split <= b[k + 2] {
+                let (mut left, mut right) = (b, b);
+                left[k + 2] = split - 1;
+                right[k] = split;
+                return Some((left, right));
+            }
+        }
+        None
+    }
+
+    /// The terrain's own heights at a rectangle's four corners, µm: 0 where no tile lies.
+    fn at_corners(&self, [x, z, u, v]: [i64; 4]) -> [i64; 4] {
+        [(x, z), (x, v), (u, z), (u, v)].map(|(x, z)| self.terrain_at(x, z).unwrap_or(0))
+    }
+
+    /// A height the terrain lies nowhere below in a rectangle (µm), µm: the lowest corner of its parts, each in
+    /// one cell, 0 where no tile lies. It reads the samples under the rectangle alone, and exactly what
+    /// [`Terrain::above`] reads there: over a limit this is above, `above` finds the whole rectangle high (#8713).
+    pub(super) fn lowest(&self, b: [i64; 4]) -> i64 {
+        let (mut low, mut rest) = (i64::MAX, vec![b]);
+        while let Some(b) = rest.pop() {
+            match self.split(b) {
+                Some((left, right)) => rest.extend([left, right]),
+                None => low = self.at_corners(b).into_iter().fold(low, i64::min),
+            }
+        }
+        low
     }
 
     /// Portions of a rectangle (µm) whose terrain can rise above a limit. A
@@ -1007,45 +1063,14 @@ impl Terrain {
     /// straddling the contour, conservatively enclosing it to 32 mm.
     pub(super) fn above(&self, b: [i64; 4], limit: i64, mut high: impl FnMut([i64; 4])) {
         fn visit(t: &Terrain, b: [i64; 4], limit: i64, high: &mut impl FnMut([i64; 4])) {
-            let [x, z, u, v] = b;
-            // Split at each tile or sample boundary before using the corner
-            // bound. Both sides of a seam retain their own interpolant.
-            let tile = t.at(x, z);
-            let outer = !t
-                .tiles
-                .contains_key(&(x.div_euclid(t.side), z.div_euclid(t.side)));
-            let edge = |p: i64| {
-                let offset = p.rem_euclid(t.side);
-                let end = p - offset + t.side;
-                // At an outer seam Terrain::at may use the preceding
-                // tile right on the edge. Keep that row or column alone.
-                if outer && offset == 0 {
-                    return p + 1;
-                }
-                let Some(tile) = tile.as_ref().map(|a| a.tile) else {
-                    return end;
-                };
-                let s = t.side / tile.n as i64;
-                let next = offset / s + 1;
-                if next >= tile.n as i64 {
-                    end
-                } else {
-                    p - offset + next * s
-                }
-            };
-            for k in 0..2 {
-                let split = edge(b[k]);
-                if split <= b[k + 2] {
-                    let (mut left, mut right) = (b, b);
-                    left[k + 2] = split - 1;
-                    right[k] = split;
-                    visit(t, left, limit, high);
-                    visit(t, right, limit, high);
-                    return;
-                }
+            // Split at each tile or sample boundary before using the corner bound.
+            if let Some((left, right)) = t.split(b) {
+                visit(t, left, limit, high);
+                visit(t, right, limit, high);
+                return;
             }
-            let heights =
-                [(x, z), (x, v), (u, z), (u, v)].map(|(x, z)| t.terrain_at(x, z).unwrap_or(0));
+            let [x, z, u, v] = b;
+            let heights = t.at_corners(b);
             if heights.iter().all(|h| *h <= limit) {
                 return;
             }
@@ -1124,7 +1149,7 @@ impl Xform {
     }
 }
 
-fn kind_of(tree: &Tree, h: Handle) -> String {
+pub(super) fn kind_of(tree: &Tree, h: Handle) -> String {
     tree.node(h)
         .map(|n| plain(n.kind().as_str()).to_owned())
         .unwrap_or_default()
@@ -1269,8 +1294,9 @@ pub fn slot_points(tree: &Tree, h: Handle, frame: Handle) -> Result<Vec<(u64, Ve
         let Some(n) = r.first().and_then(int).and_then(|n| u64::try_from(n).ok()) else {
             continue;
         };
-        if let Some(p) = slot_point(tree, h, n) {
-            out.push((n, x.point(p)?));
+        let at = |k: usize| r.get(k).and_then(um);
+        if let (Some(px), Some(py), Some(pz)) = (at(1), at(2), at(3)) {
+            out.push((n, x.point(Vec3::new(px, py, pz))?));
         }
     }
     Ok(out)
@@ -1347,6 +1373,11 @@ thread_local! {
     static UNDER_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Whether [`without_under_boxes`] is on, on this thread.
+pub(crate) fn without_under() -> bool {
+    UNDER_OFF.with(|c| c.get())
+}
+
 /// Runs `f` with no box under any thing's slots on this thread: the ground as before them, for a check that compares
 /// the two (no piece of ground newly sealed off). The engine never calls it.
 pub fn without_under_boxes<R>(f: impl FnOnce() -> R) -> R {
@@ -1378,6 +1409,7 @@ fn solids_with_tops(
         return Ok(());
     }
     let loose = replica::kinds::defined::carried_of(tree, node.kind().as_str(), fields);
+    let lying = loose && node.slot().is_none();
     out.extend(
         replica::kinds::solid::now(fields, x.pos, x.rot)?
             .into_iter()
@@ -1386,6 +1418,7 @@ fn solids_with_tops(
                 y0: b.y0,
                 y1: b.y1,
                 loose,
+                lying,
             }),
     );
     if let Some(tops) = tops.as_deref_mut() {
@@ -1397,6 +1430,7 @@ fn solids_with_tops(
                     y0: b.y0,
                     y1: b.y1,
                     loose,
+                    lying,
                 }),
         );
     }
@@ -1416,6 +1450,7 @@ fn solids_with_tops(
             y0: y0 + lift,
             y1: y1 + lift,
             loose,
+            lying,
         };
         if let Some(tops) = tops {
             tops.push(infill.clone());
@@ -1549,12 +1584,10 @@ fn off_one_line(legs: &[([Xz; 4], i64, i64)]) -> bool {
 /// top rather than standing in a row.
 const OFF_LINE: i64 = 100_000;
 
-/// Whether floor `floor` is ground now: every floor is, but one marked [`F_WHILE_JOINED`] only while a part linked
-/// to its thing, beside it in the same parent (a beam beside a frame in its bay, joined to it), sits at the floor's
-/// height in the thing's frame, within half that part's own height (its walk boxes', none: exactly), and while
-/// nothing else in that parent lies over it within a standing body's height ([`BODY_HIGH`]): a box of another part,
-/// or another part's floor (a sheet's top). A frame's standing place is there while a beam braces the frame at that
-/// level, and gone once the beam comes out; one on a frame's inner face, under a deck, is never there.
+/// Whether floor `floor` is ground now: every floor is, but one marked [`F_WHILE_JOINED`] only while a part seated in
+/// the same assembly as its thing lies under its middle, that part's top at the floor's height ([`borne`],
+/// #9140), and while nothing else in that parent lies over it within a standing body's height
+/// ([`BODY_HIGH`]): a box of another part, or another part's floor (a sheet's top).
 pub fn braced(tree: &Tree, floor: Handle) -> bool {
     let marked = tree
         .node(floor)
@@ -1562,7 +1595,7 @@ pub fn braced(tree: &Tree, floor: Handle) -> bool {
     if !marked {
         return true;
     }
-    joined_at(tree, floor) && headroom(tree, floor)
+    borne(tree, floor) && headroom(tree, floor)
 }
 
 /// A floor's rectangle in the frame of its thing's parent: [x0, z0, x1, z1] and its height, µm (none for a floor with
@@ -1650,78 +1683,54 @@ fn headroom(tree: &Tree, floor: Handle) -> bool {
     true
 }
 
-/// Whether floor `floor` is not marked [`F_WHILE_JOINED`], or a part joined to its thing sits at its height (see
-/// [`braced`]).
-fn joined_at(tree: &Tree, floor: Handle) -> bool {
-    let Some(n) = tree.node(floor) else {
-        return false;
-    };
-    if !n.fields().contains_key(&F_WHILE_JOINED) {
-        return true;
-    }
-    let Some(y) = n
-        .fields()
-        .get(&F_SURFACES)
-        .and_then(|v| row(v).first())
-        .and_then(|s| row(s).first())
-        .and_then(um)
+/// How far, µm, a part's top may lie off a standing place's height and still bear it: under what a foot shows.
+const TOP_OFF: i64 = 10_000;
+
+/// Whether something lies under a body in the middle of floor `floor`, its feet on it (see [`braced`]): a box of a part
+/// seated beside the floor's thing in the same parent holds the floor's middle, seen from above, and ends at the
+/// floor's height.
+fn borne(tree: &Tree, floor: Handle) -> bool {
+    let Some(thing) = tree
+        .node(floor)
+        .and_then(|n| n.parent())
+        .and_then(|p| tree.handle(p))
     else {
         return false;
     };
-    let Some((thing, th)) = n.parent().and_then(|p| Some((p, tree.handle(p)?))) else {
+    let Some(parent) = tree
+        .node(thing)
+        .and_then(|n| n.parent())
+        .and_then(|p| tree.handle(p))
+    else {
         return false;
     };
-    let parent = tree.node(th).and_then(|t| t.parent());
-    tree.links_at(thing).iter().any(|e| {
-        let Some((_, ends, ..)) = tree.link(e.link) else {
-            return false;
-        };
-        let other = if ends[0] == thing { ends[1] } else { ends[0] };
-        let Some(oh) = tree.handle(other) else {
-            return false;
-        };
-        let Some(o) = tree.node(oh) else {
-            return false;
-        };
-        let Some(ph) = parent.filter(|p| o.parent() == Some(*p) && o.slot().is_some()) else {
-            return false;
-        };
-        let Some(ph) = tree.handle(ph) else {
-            return false;
-        };
-        // Both read in the parent's frame: the part's place, and the floor's height on its thing.
-        let (Ok(at), Ok(on)) = (xform_to(tree, oh, ph), xform_to(tree, th, ph)) else {
-            return false;
-        };
-        let Ok(level) = on.point(Vec3::new(0, y, 0)) else {
-            return false;
-        };
-        // Half the part's own height, from its walk boxes ([cx, cz, hx, hz, yaw, y0, y1, ...] mm).
-        let half = o
-            .fields()
-            .get(&F_SOLIDS)
-            .map(|v| {
-                row(v)
+    let Some((bb, y)) = plan_in_parent(tree, floor, parent) else {
+        return false;
+    };
+    let mid = [(bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2];
+    tree.children(parent).unwrap_or(&[]).iter().any(|&part| {
+        part != thing
+            && tree.node(part).is_some_and(|n| n.slot().is_some())
+            && !carried(tree, part)
+            && solids_under(tree, part, parent).is_ok_and(|boxes| {
+                boxes
                     .iter()
-                    .filter_map(|b| match row(b) {
-                        [_, _, _, _, _, y0, y1, ..] => Some(um(y1)? - um(y0)?),
-                        _ => None,
-                    })
-                    .max()
-                    .unwrap_or(0)
-                    / 2
+                    .any(|b| b.y0 < y && (b.y1 - y).abs() <= TOP_OFF && within(&b.ring, mid, 0))
             })
-            .unwrap_or(0);
-        (at.pos.y - level.y).abs() <= half
     })
 }
 
 /// A floor's surfaces (N1's `F_SURFACES`, in the frame of the floor's thing), moved by `x`: none while it is not
 /// [`braced`].
 fn surfaces_of(tree: &Tree, floor: Handle, x: &Xform) -> Result<Vec<Surface>, String> {
-    if !braced(tree, floor) {
-        return Ok(Vec::new());
+    match braced(tree, floor) {
+        true => surfaces_held(tree, floor, x),
+        false => Ok(Vec::new()),
     }
+}
+
+/// [`surfaces_of`] a floor whether it is [`braced`] or not: where it is, or would be, ground.
+pub(crate) fn surfaces_held(tree: &Tree, floor: Handle, x: &Xform) -> Result<Vec<Surface>, String> {
     let Some(v) = tree
         .node(floor)
         .and_then(|n| n.fields().get(&F_SURFACES).cloned())
@@ -1848,7 +1857,7 @@ fn xz_bounds(pts: &[Xz]) -> [i64; 4] {
 }
 
 /// Whether bounds `a` and `b` meet (edges included).
-fn meets(a: [i64; 4], b: [i64; 4]) -> bool {
+pub(crate) fn meets(a: [i64; 4], b: [i64; 4]) -> bool {
     a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
 }
 
@@ -1906,7 +1915,7 @@ pub fn box_over_lowest(t: Option<&Terrain>, b: &Solid) -> i64 {
 }
 
 /// Whether box `b` is at least [`FOOTPRINT`] wide both ways (its two sides, compared squared).
-pub(crate) fn wide(b: &Solid) -> bool {
+pub fn wide(b: &Solid) -> bool {
     let side = |a: Xz, c: Xz| {
         let (dx, dz) = (i128::from(c[0] - a[0]), i128::from(c[1] - a[1]));
         dx * dx + dz * dz
@@ -1961,6 +1970,78 @@ fn moved(x: &Xform, s: &Surface) -> Result<Surface, String> {
     })
 }
 
+/// How far from the origin of node `h` anything of it and below it can lie, µm, whatever way each is turned: never less
+/// than what [`solids_of`] and [`surfaces_of`] give, read from the plain numbers alone (no pose is composed). What is
+/// [`carried`] is not counted, as no reader of the ground's geometry counts it.
+pub(crate) fn span_of(tree: &Tree, h: Handle) -> i64 {
+    let Some(n) = tree.node(h) else { return 0 };
+    let size = |v: Option<&Value>| v.and_then(um).unwrap_or(0).saturating_abs();
+    // Whole µm, rounded up: a pose rounds to the micrometre, and a millimetre covers both.
+    let long = |x: i64, y: i64, z: i64| {
+        let [x, y, z] = [x, y, z].map(|v| v as f64);
+        (x * x + y * y + z * z).sqrt() as i64 + 1_000
+    };
+    let (mut x, mut y, mut z) = (0, 0, 0);
+    for r in n.fields().get(&F_SOLIDS).map(row).unwrap_or_default() {
+        // [cx, cz, hx, hz, yaw, y0, y1]
+        let r = row(r);
+        let half = size(r.get(2)) + size(r.get(3));
+        x = x.max(size(r.first()) + half);
+        z = z.max(size(r.get(1)) + half);
+        y = y.max(size(r.get(5))).max(size(r.get(6)));
+    }
+    for r in n.fields().get(&F_SURFACES).map(row).unwrap_or_default() {
+        let r = row(r);
+        y = y.max(size(r.first()));
+        for p in r.get(1).map(row).unwrap_or_default().iter().map(row) {
+            x = x.max(size(p.first()));
+            z = z.max(size(p.get(1)));
+        }
+    }
+    // Half as far again: the box round a tilted one's shadow has corners farther than any of its own, by up to the
+    // diagonal of a square.
+    let mut far = match x + y + z {
+        0 => 0,
+        _ => long(x, y, z) / 2 * 3 + 2,
+    };
+    for &c in tree.children(h).unwrap_or_default() {
+        let Some(k) = tree.node(c) else { continue };
+        let at = match k.slot().map(|sl| slot_point(tree, h, sl)) {
+            Some(None) => continue,
+            Some(Some(p)) => p,
+            None => Vec3::ZERO,
+        };
+        let p = k.place().map_or(Vec3::ZERO, |p| p.position);
+        let off = long(at.x + p.x, at.y + p.y, at.z + p.z);
+        far = far.max(off + span_of(tree, c));
+    }
+    far
+}
+
+/// A box on the open ground `ground`'s plan that holds all the geometry of its child `c` (x and z, µm: least, then
+/// most), wider than it is: what lies outside it need not be read (its boxes, its floors and all it holds).
+pub(crate) fn may_fill(tree: &Tree, ground: Handle, c: Handle) -> [i64; 4] {
+    let Some(n) = tree.node(c) else {
+        return [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
+    };
+    let p = n.place().map_or(Vec3::ZERO, |p| p.position);
+    let at = n.slot().and_then(|sl| slot_point(tree, ground, sl));
+    let at = at.map_or(p, |s| Vec3::new(s.x + p.x, s.y + p.y, s.z + p.z));
+    let r = span_of(tree, c);
+    // A path or area thing's own geometry is the ground's, not from where it stands.
+    let shaped = n.fields().contains_key(&F_OUTLINE) || n.fields().contains_key(&F_LINE);
+    let own = [
+        at.x.saturating_sub(r),
+        at.z.saturating_sub(r),
+        at.x.saturating_add(r),
+        at.z.saturating_add(r),
+    ];
+    match shaped {
+        true => [own[0].min(-r), own[1].min(-r), own[2].max(r), own[3].max(r)],
+        false => own,
+    }
+}
+
 /// What another thing on the ground about a floor's treads is to them (#5906).
 #[derive(Clone, Copy)]
 enum Near {
@@ -1971,6 +2052,10 @@ enum Near {
     /// The landing before a doorway onto the ground: [`TREAD_DEPTH`] each side of it, its width.
     Landing,
 }
+
+/// Who of the open ground's children may reach a box (x and z, µm: least, then most), in their order, for a reader that
+/// keeps how far each reaches ([`may_fill`]); with none, each is asked.
+pub(crate) type Among<'a> = Option<&'a dyn Fn([i64; 4]) -> Vec<Handle>>;
 
 /// Another thing's geometry about a floor's treads: its points, the lowest and highest it reaches, and what it is.
 type Nearby = (Vec<Xz>, i64, i64, Near);
@@ -1986,6 +2071,7 @@ fn near_of(
     floor: Handle,
     to_ground: &Xform,
     own: &[Surface],
+    among: Among,
 ) -> Result<Vec<Nearby>, String> {
     let thing = tree
         .node(floor)
@@ -2014,7 +2100,16 @@ fn near_of(
             && pts.iter().map(|p| p[1]).max().is_some_and(|z| z >= bb[1])
     };
     let mut out = Vec::new();
-    let mut stack: Vec<Handle> = tree.children(ground).ok_or("a node that is gone")?.to_vec();
+    // Only what may reach that far is read: every raised floor once read every box of the whole ground.
+    let mut stack: Vec<Handle> = match among {
+        Some(among) => among(bb),
+        None => {
+            let kids = tree.children(ground).ok_or("a node that is gone")?.iter();
+            kids.copied()
+                .filter(|&c| meets(may_fill(tree, ground, c), bb))
+                .collect()
+        }
+    };
     while let Some(h) = stack.pop() {
         if h == thing || carried(tree, h) {
             continue;
@@ -2212,6 +2307,23 @@ fn others_of(tree: &Tree, floor: Handle) -> Result<Vec<Other>, String> {
     Ok(others)
 }
 
+/// Whether the scene of `floor`, a floor of a thing on the open ground `ground`, may depend on more than what the
+/// ground's child it is in holds: one with no room, which may be ground cover by the terrain under it ([`cover_of`]) or
+/// have treads, which keep clear of what stands about them ([`treads_of`]), or that is a floor only while nothing lies over it, where its thing lies on the ground itself ([`braced`]).
+pub(crate) fn looks_about(tree: &Tree, floor: Handle, ground: Handle) -> bool {
+    let kids = tree.children(floor).unwrap_or(&[]);
+    let up = |h: Handle| {
+        tree.node(h)
+            .and_then(|n| n.parent())
+            .and_then(|p| tree.handle(p))
+    };
+    let joined = tree
+        .node(floor)
+        .is_some_and(|n| n.fields().contains_key(&F_WHILE_JOINED));
+    !kids.iter().any(|&c| kind_of(tree, c) == ROOM)
+        || joined && up(floor).and_then(up) == Some(ground)
+}
+
 /// The treads up onto the floor `floor` of a thing standing on the open ground (#5906), in the thing's frame
 /// (`to_ground` moves it into the ground's, on the terrain `t`). A floor that holds no room (a deck, a stage, a
 /// platform), at each edge of a surface whose top lies more than a [`STEP`] above the ground at the edge's middle and
@@ -2230,6 +2342,7 @@ fn treads_of(
     ground: Handle,
     to_ground: &Xform,
     t: Option<&Terrain>,
+    among: Among,
 ) -> Result<Vec<Surface>, String> {
     let kids = tree.children(floor).ok_or("a node that is gone")?;
     if kids.iter().any(|&c| kind_of(tree, c) == ROOM) {
@@ -2283,7 +2396,7 @@ fn treads_of(
                 continue;
             }
             if near.is_none() {
-                let all = near_of(tree, ground, floor, to_ground, &own)?;
+                let all = near_of(tree, ground, floor, to_ground, &own, among)?;
                 let boxes = Boxes::of(all.iter().map(|o| bounds_of(&o.0)).collect());
                 near = Some((all, boxes));
             }
@@ -2432,6 +2545,57 @@ fn cover_of(
     Ok(low.then_some(s))
 }
 
+/// #8774: the surfaces of the floors `thing` holds, in the frame of `node`: none where it does not lie on that node.
+pub fn floors_held(tree: &Tree, thing: Id, node: Id) -> Vec<Surface> {
+    let (Some(top), Some(frame)) = (tree.handle(thing), tree.handle(node)) else {
+        return Vec::new();
+    };
+    let kids = tree.children(top).unwrap_or(&[]).iter();
+    let mut floors = kids.filter(|c| kind_of(tree, **c) == FLOOR).peekable();
+    if floors.peek().is_none() {
+        return Vec::new();
+    }
+    let Ok(x) = xform_to(tree, top, frame) else {
+        return Vec::new();
+    };
+    let of = floors.filter_map(|f| surfaces_of(tree, *f, &x).ok());
+    of.flatten().collect()
+}
+
+/// Whether feet at `at` are on one of `floors`, in one frame: inside its outline, or within `room` µm of it, and within
+/// a [`STEP`] of its top (what stands under a high floor is not on it).
+pub fn stood_on(floors: &[Surface], at: Vec3, room: i64) -> bool {
+    floors
+        .iter()
+        .any(|s| (s.y - at.y).abs() <= STEP * 1000 && within(&s.ring, [at.x, at.z], room))
+}
+
+/// #8774: the first of `bodies` (each a body, the node it stands on and where its feet are there) on a floor `thing`
+/// holds: on the floor's own node, or, where the floor is ground cover, on the ground it lies on ([`stood_on`]).
+pub fn on_floor_of(
+    tree: &Tree,
+    thing: Id,
+    bodies: impl Iterator<Item = (Id, Id, Vec3)>,
+) -> Option<Id> {
+    let kids = tree.children(tree.handle(thing)?)?.iter();
+    let own: Vec<Id> = kids
+        .filter(|c| kind_of(tree, **c) == FLOOR)
+        .filter_map(|c| Some(tree.node(*c)?.id()))
+        .collect();
+    if own.is_empty() {
+        return None;
+    }
+    // Read once for each node a body stands on.
+    let mut held: BTreeMap<Id, Vec<Surface>> = BTreeMap::new();
+    let mut on = bodies.filter(|(_, node, at)| {
+        let floors = held
+            .entry(*node)
+            .or_insert_with(|| floors_held(tree, thing, *node));
+        own.contains(node) || stood_on(floors, *at, 0)
+    });
+    on.next().map(|(body, ..)| body)
+}
+
 /// Every thing in the subtree at `top` (itself included), in the frame `frame`: its boxes, and, when `footprints` is
 /// given, the floors it holds as footprints, or as cover when they are ground cover. A door standing in a doorway is the link's, never an obstacle. Floors are
 /// not walked into when footprints are taken (their things stand on those floors, not here).
@@ -2475,7 +2639,7 @@ fn things_below_on(
                     let thing = n.parent().and_then(|p| tree.handle(p)).ok_or("a floor")?;
                     let x = xform_to(tree, thing, frame)?;
                     f.extend(surfaces_of(tree, h, &x)?);
-                    let treads = treads_of(tree, h, frame, &x, t)?;
+                    let treads = treads_of(tree, h, frame, &x, t, None)?;
                     for s in &treads {
                         f.push(moved(&x, s)?);
                     }
@@ -2507,6 +2671,40 @@ fn things_below_on(
                 .iter()
                 .copied(),
         );
+    }
+    Ok(())
+}
+
+/// The boxes of [`Scene::of_child`], in its order, for `top`, a child of the open ground `ground`: no floor's surfaces,
+/// treads or doorways are read for them.
+pub(crate) fn solids_on(
+    tree: &Tree,
+    top: Handle,
+    ground: Handle,
+    out: &mut Vec<Solid>,
+) -> Result<(), String> {
+    if kind_of(tree, top) == PLACE {
+        return Ok(());
+    }
+    let mut stack = vec![top];
+    while let Some(h) = stack.pop() {
+        let n = tree.node(h).ok_or("a node that is gone")?;
+        let k = plain(n.kind().as_str());
+        if carried(tree, h) || k == FLOOR {
+            continue;
+        }
+        let f = n.fields();
+        if k != ROOM && k != WINDOW && k != PLACE && !f.contains_key(&F_OPEN_DOOR_LINK) {
+            // A path or area thing at the root of the open ground carries world-frame geometry (N1's export).
+            let shaped = f.contains_key(&F_OUTLINE) || f.contains_key(&F_LINE);
+            let x = match shaped && h == top {
+                true => Xform::IDENTITY,
+                false => xform_to(tree, h, ground)?,
+            };
+            solids_of(tree, h, &x, out)?;
+        }
+        let kids = tree.children(h).ok_or("a node that is gone")?;
+        stack.extend(kids.iter().copied());
     }
     Ok(())
 }
@@ -2650,7 +2848,7 @@ pub fn cut_at(
 }
 
 /// The boxes of `part` with the pose `place`, `turn` in the frame `to`, in the frame of the ground `g`.
-fn site_boxes(
+pub fn site_boxes(
     tree: &Tree,
     g: Handle,
     part: Id,
@@ -3007,6 +3205,25 @@ impl Scene {
     /// has no ground, and nor has a floor that is ground cover on the open ground (`ground-cover`): it is walked as the
     /// open ground, so a body on it stays on the open ground and crossing its edge is no transfer.
     pub fn of(tree: &Tree, id: Id) -> Result<Scene, String> {
+        Scene::of_among(tree, id, None)
+    }
+
+    /// [`Scene::of`] with every child of the open ground looked at for what stands about a floor's treads, however far
+    /// it is: what [`may_fill`] leaves out must change nothing (#9440). For the tests; the engine never calls it.
+    pub fn of_looking_everywhere(tree: &Tree, id: Id) -> Result<Scene, String> {
+        let mut top = tree.handle(id);
+        while let Some(n) = top.and_then(|h| tree.node(h)) {
+            if plain(n.kind().as_str()) == GROUND {
+                break;
+            }
+            top = n.parent().and_then(|p| tree.handle(p));
+        }
+        let every = top.and_then(|h| tree.children(h)).unwrap_or_default();
+        Scene::of_among(tree, id, Some(&|_| every.to_vec()))
+    }
+
+    /// [`Scene::of`] for a reader that keeps how far each of the open ground's children reaches.
+    pub(crate) fn of_among(tree: &Tree, id: Id, among: Among) -> Result<Scene, String> {
         let h = tree.handle(id).ok_or("no such node")?;
         let mut s = Scene::default();
         match kind_of(tree, h).as_str() {
@@ -3060,7 +3277,7 @@ impl Scene {
                 let mut treads = Vec::new();
                 if let Some(g) = on_ground {
                     let to_ground = xform_to(tree, thing, g)?;
-                    treads = treads_of(tree, h, g, &to_ground, s.terrain.as_ref())?;
+                    treads = treads_of(tree, h, g, &to_ground, s.terrain.as_ref(), among)?;
                     s.surfaces.extend(treads.iter().cloned());
                 }
                 s.seams = seams_of(tree, h);

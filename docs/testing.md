@@ -98,15 +98,35 @@ worse, is in the same pull request as the change that moves it, with one line sa
 ## Crowd gate
 
 `v2/tools/bench/crowd-gate/run.sh [--fast]` serves Eden 2026 in lockstep in one process, with standard, medium and
-large bodies (5 : 5 : 1), and runs three scenes of ten world-minutes (`mingle-24`, `event-60`, `indoors-12`) over three
+large bodies (5 : 5 : 1), and runs four scenes of ten world-minutes (`mingle-24`, `event-60`, `indoors-12`, and
+`gather-50`: 10, 35 and 5 bodies all called to one place, twice) over three
 seeds (`--fast`: one). It prints a table per scene against absolute bars (answers, stalls, stuck orders, bodies too
 close at rest and walking, walked length, sunk or off-ground bodies, the same digest twice) and one line,
 `crowd-gate: PASS` or `crowd-gate: FAIL`, and writes `.local/crowd-gate/crowd-gate.json`. It needs Eden's facts
-(`node v2/tools/import-eden/export/export.ts`), so it is a local and nightly command, not part of a pull request's `ci`.
+(`node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json`), so it is a local and nightly
+command, not part of a pull request's `ci`.
 The bars live in `v2/crates/worldd/tests/acts/crowd_gate.rs`; one changes only with one line saying why.
+
+Every night (`v2-crowd-gate`, a leg of its own) it runs three seeds; the table is in the run's summary and the report is
+the run's artifact `crowd-gate-<run>`. The leg does not fail for a bar that main misses already: it lists it as missed.
+It fails when the run did not finish, a scene or a bar is missing, the world had a fault, or a figure is over its limit in
+`v2/tools/bench/crowd-gate/limits.json` (`check.mjs`). A limit is what the three worst of many recorded seeds
+give together on one commit of main: the run is deterministic, but any change to the walk sends every body another way,
+as another seed does. It is never under the bar itself, so a bar main meets fails the leg only when it is missed.
+A change that makes a figure better records new limits in the same pull request (`check.mjs --record`). Every bar is
+read in world time from the log, so the machine's speed moves none of them; the tick's wall time (`tick p99`) does
+depend on the machine, and nothing judges it.
 
 - A walking or crowd pull request quotes the gate's table before and after the change.
 - A walking issue is filed only for a gate FAIL, or for a Soul stuck on a real or served world.
+
+## The stair under load
+
+Every night (on `v2-worldd-nightly`) `i9251_a_hundred_seeds_of_the_stair` (`v2/crates/sim/tests/turns.rs`) has a hundred
+walkers change places over one stair while one more stands on it, a hundred times. The run's summary says how many of
+the ten thousand arrive and how many rest by the stair's ends; the leg fails under 9800. Every pull request runs ten of
+the seeds, as a guard against a collapse only (950 of a thousand): ten seeds swing by some tens with any change to the
+walk.
 
 ## Bundle gate
 
@@ -238,8 +258,8 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
   from (`groupChecks` in `.github/scripts/ci-scope.mjs`). It runs on the self-hosted pool with its toolchain and cargo
   target kept per runner, and `ci-ok` waits for it. The push to main that lands it runs its paths' light set; that,
   the daily full run and the remote gate are the net after merging.
-- **`tools/playtest`'s own unit tests** run in the light `playtest` leg when a file under `tools/playtest` changes, and
-  in the daily full run; the few over a minute each run in `playtest-nightly`, daily only. Every `*.test.mjs` there is
+- **`tools/playtest`'s own unit tests** run in the light `playtest` leg when a file under `tools/playtest`, a kind
+  (`content/kinds`) or an activity's short file (`content/activities`) changes, and in the daily full run; the few over a minute each run in `playtest-nightly`, daily only. Every `*.test.mjs` there is
   in one of the two, or listed in `LEFT_OUT` in `.github/scripts/playtest-tests.mjs` with why (#6669).
 - **`proof-ok` and `fragment` never block.** Both report success on every PR and merge group: no proof tier, journal
   entry, maintainer sign-off or changelog fragment is required. `fragment` logs a warning for a malformed fragment.
@@ -269,6 +289,9 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
 - **The decoder tests run in the `decoder` leg.** It builds the replica WASM package, sets `SOULS_REPLICA_PKG` and runs
   the two tests that skip without it (`canonical-appearance.test.mjs`, `creator-build.test.ts`), failing if either skips;
   only a change to `v2/crates/replica/`, `v2/Cargo.lock` or those tests' files picks it, and the daily full run (#5744).
+- **The Little Martians model tools run in the `floaters` leg** (#8771). `tools/floaters` is an npm package outside the
+  pnpm workspace: the leg installs it from its lock file with install scripts off, rebuilds the models from a made-up
+  archive, bundles the preview page and runs the policy table. Only a change in that folder picks it, and the daily run.
 - **The release bundle is built in the `release-bundle` job** (#6367): the release job's own install
   (`v2/tools/ops/release/prepare.sh`) and `release.sh bundle` with stand-ins for the cargo programs
   (`bundle-check.sh`), so an import the release's install set lacks fails its own PR. A change to what the bundle reads
@@ -297,9 +320,21 @@ quickly only the newest main commit is tested. The full battery, every leg, runs
 at 06:23 UTC (`schedule` in `ci.yml`), in its own group, `ci-daily`, which nothing cancels. A manual run
 (`gh workflow run ci.yml --ref main`) is full scope too. Main's CI blocks nothing: the merge queue doesn't read it. A
 red daily run gets a same-day fix lane: a red full run (daily, or manual with no `pr`) posts one comment on the open
-issue titled "Nightly battery", naming each failed job and the tests that failed in it (`nightly-report` in `ci.yml`,
-`.github/scripts/nightly-report.mjs`). GitHub starts the scheduled run hours late (between 14:44 and 18:29 UTC, 22 to
-28 Nov). Cancelled runs say nothing. The merge train's `mainCiState` (used only when the
+issue titled "Nightly battery", one line for each failing test, those main's last red run did not have first
+(`nightly-report` in `ci.yml`, `.github/scripts/nightly-report.mjs`). The schedule's two later times stand down after a
+green full run; after a red one, one more full run goes ahead if main has moved (`release-nightly.mjs` `standDown`). Each
+full run also builds a bay five times and the shade once through real clients (job `client-builds`,
+`tools/playtest/rack-bay/nightly.mjs`, #9120): four released Soul clients with fake minds on a local world each send
+`look`, one `join`, wait, and one `leave`. A run fails on an empty place, a missing joint, a client error or more than
+six minutes, and writes a row with its time, client errors and refusals by code to the run's summary. It also runs one local
+world with ten Souls for thirty minutes and fails when a process's memory keeps climbing, naming it (job `memory-flat`,
+`tools/bench/memory-flat/run.mjs`, #8111). The daily run on
+main, red or green, keeps one comment on the "Nightly battery" issue up to date: every bay build of the night, those of
+the engine alone and those of the real clients, in one table, and for how many nights in a row all of them passed
+(#6503). A build set aside as a known gap makes a night not clean. GitHub starts the scheduled run hours late (between 14:44 and 18:29 UTC, 22 to
+28 Nov). The later scheduled times are backups: such a run cancels itself within a minute when the day's full run is
+green or still going, or after two red ones, and its page says "No result" and why. A job that a cancel stopped is
+reported as no result, never as a failure; one stopped at its time limit is a failure. The merge train's `mainCiState` (used only when the
 merge queue is off) reads the newest completed full run, daily or manual, and a red light push after it still counts.
 The release gate's CI evidence takes the fullest successful run at the exact candidate: a daily or manual run on main,
 then a push, then a merge group. A candidate with only a light run there leaves the heavy steps to the remote gate,
@@ -317,27 +352,42 @@ or repeats a file. The old engine's Soul Action test legs were retired in #2839.
 `tools/soul-trace`, `tools/world-launcher/soul`, `content`, `packages/form-rules`) and by every full-scope run, and a failure blocks through
 `ci-ok`.
 
-**Engine v2 (`v2/`).** Seven parallel CI legs build and test the Rust workspace under `v2/` with `v2/tools/ci.sh <leg>`,
-on the toolchain `v2/rust-toolchain.toml` pins, with a cargo cache keyed on that file and `v2/Cargo.lock` (every leg
-restores it; `v2-rust` saves it on a miss); they skip the pnpm install. `v2-rust` runs format, Clippy, the small checks
+**Every test file runs in some job** (#8840). `.github/scripts/tool-tests.test.mjs`, in the `repo` job, reads the commands
+of the jobs and fails with the name of each `*.test.*` file that none of them runs. `soul-tools` also runs the tests in
+the tools' folders that need no Rust, media, ffmpeg or browser (`TOOL_DIRS` in `.github/scripts/tool-tests.mjs`), and
+`mars-engine` those beside the renderer's sources. The few too slow for a pull request (`SLOW`) run daily, in `packages`.
+What only a person starts is listed by name with its reason (`BY_HAND` in `.github/scripts/tests-not-run.mjs`).
+
+**Engine v2 (`v2/`).** Nine parallel CI legs build and test the Rust workspace under `v2/` with `v2/tools/ci.sh <leg>`,
+on the toolchain `v2/rust-toolchain.toml` pins, with a cargo cache keyed on that file and `v2/Cargo.lock` (every cargo build in `ci.yml` keeps line numbers only,
+`CARGO_PROFILE_DEV_DEBUG=line-tables-only`, which the key's `lt` names, so the target and the cache stay small, #8947; every leg
+restores it; `v2-rust` saves it on main, on a miss: an entry saved from a pull request would evict main's); they skip the pnpm install. `v2-rust` runs format, Clippy, the small checks
 and every package's tests but sim's and worldd's; `v2-sim` and `v2-worldd` run those two packages' tests, all but
-worldd's `tests/edit_served.rs`, which runs on its own as `v2-worldd-edit` (about 23 minutes on 29 Nov: in one job
-worldd's tests came within minutes of the 45-minute limit), and worldd's long test files (`v2/tools/ci.sh`
-`WORLDD_LONG`, about 16 minutes on 7 Dec), which run as `v2-worldd-long` (#6793). A test over about 5 minutes is
+worldd's `tests/edit_served.rs`, which runs in two halves, every second test of its list each, as `v2-worldd-edit-0` and
+`-1` (31 to 39 minutes in one job on 21 Dec, and past the 45-minute limit on a slow runner, #9266), and worldd's long test files (`v2/tools/ci.sh`
+`WORLDD_LONG`, about 16 minutes on 7 Dec), which run as `v2-worldd-long` (#6793), and its slow ones (`WORLDD_SLOW`,
+about 19 minutes on 20 Dec: with them `v2-worldd` took 42 to 44 of its 45 minutes), which run as `v2-worldd-slow`
+(#8947). A new test file runs in `v2-worldd`; one that takes minutes there moves to a list by its time in that job's
+log. The tests that fill a disk are
+`#[ignore = "needs a small file system …"]`, so a plain `cargo test` counts them as ignored, never as passed; `v2-worldd`
+runs them by that reason, each on a 64 MiB file system `ci.yml` mounts for it, and fails if one is missing or any of
+them did not run (#8759). A test over about 5 minutes is
 `#[ignore = "nightly: …"]` and runs only in the daily full run and a manual full run (`v2/tools/ci.sh` `full`, by name,
-on a leg of its own, `v2-worldd-nightly`, which only those runs have): the real-grips step-out, about 15 minutes (on
-2 Dec, after edit_served's 23 minutes in one job, the nightly tests ran into its 45-minute limit). The rack tests a3
-and a4 (the bay builds, about 6 and 15 to 23 minutes) are `#[ignore = "rack: …"]`: on those runs they run on
-`v2-worldd-rack`, which `ci-ok` does not count and which writes one line per test to the run's summary (passed, or
-failed with the panic's first line); the rack lane brings one back to the blocking set by changing its reason back to
-`nightly:` (#6397). Ten more legs only those runs have, `v2-facts-sim-0` and `-1`, `v2-facts-worldd-0` to `-6` (`ci.sh facts-<crate>-<k>`:
+on a leg of its own, `v2-worldd-nightly`, which only those runs have): the joined build of a bay
+in seven variants and the shade (`edit_served/member_variants.rs`, #6503), each of which writes a row (places, joints,
+leaves, longest stop with no reason published, ticks with a body over loose stock) to the run's summary and, on a red
+run, to the "Nightly battery" comment. An edit_served test marked `#[ignore = "gap: #n"]` fails for that open issue and
+does not run; it has a row there too, NOT PROVED with the issue's number, so a green leg is not every build proved. No test
+only reports: a leg that runs a test fails with it, and a red full run comments on the "Nightly battery" issue, naming each
+job that failed or was cut off at its time limit (`.github/scripts/nightly-report.mjs`, #9136). Ten more legs only those runs have, `v2-facts-sim-0` and `-1`, `v2-facts-worldd-0` to `-6` (`ci.sh facts-<crate>-<k>`:
 each every second or seventh chosen test) and `v2-facts-tools` (the tools' crates' facts tests, #7648), so each leg keeps about 15 minutes under the 45-minute limit on a hosted runner;
 #6365), export Eden's (with Eden's map for worldd's, so each thing names its entry), the Mars camp's and the Mars campus's facts files with
 `v2/tools/import-eden/export/export.ts` (so they run the pnpm install) and run every test whose ignore reason starts
 `needs … facts`, chosen by that reason and checked by count; a measure starts its reason `a measure:` and stays out, and
 a test that fails is set aside as `fails: #<issue>, …` with its issue open. Each writes "facts tests: N ran, M set aside"
 to the job summary. On those runs only, `v2-worldd-slots` runs `tests/slot_exits.rs`'s served tests, `#[ignore]`
-for their own world each, one at a time (about 14 minutes; #5695; on `v2-worldd` they took it past 45 minutes, #6793).
+for their own world each, one at a time (about 14 minutes; #5695; on `v2-worldd` they took it past 45 minutes, #6793), and `v2-speed-bars` asserts the
+wall-clock bounds in release (a miss warns; on `v2-client` their build took it to 45 minutes, #5540).
 `v2-wasm` compares WASM with native answers. `v2-client` drives the pinned client through pairing, movement and
 owner messages. It also tests the served-set switch, calendar, climbing, ground walking and speech
 (`v2/client/served/`). The [client repository's served-world suite](https://github.com/soulsimulation/soul/blob/main/served/e2e/world.test.mjs)
@@ -472,6 +522,42 @@ tool refuses to run outside CI, because it installs a real OS job. Restart and l
 
 ```sh
 gh workflow run away-native.yml --ref main -f idle_minutes=60
+```
+
+## Memory over hours (#8107)
+
+`node tools/bench/memory-flat/run.mjs --out <folder>` (Linux) runs one local world on Eden's template with everything
+that serves it, 20 scripted Souls, two real Soul clients, two hosted ones and one open page for two hours, with a world
+restart at minute 60, and reads each process's memory every 15 s: the world's own bytes in use, proportional set size
+with swapped pages for the others. The table gives each process at minute 20 and at the end, and its slope: the
+least-squares line of the 5-minute medians. A process passes under 5 MB an hour and within 10 % of minute 20. `slope.mjs
+<folder>` makes the table again from a run's samples, also while it runs. Pin it to cores of its own (`taskset -c`): the
+file has the machine's load beside every reading.
+
+`--snapshots <minute>,<minute>` keeps heap snapshots, and `heap.mjs <snapshot>` names their largest holders. A run that is
+judged takes none: a Node process is two to three times its size from its first snapshot on.
+
+`client.mjs` measures one real Soul client, one after another for each client source named, idle or with `--busy <n>`
+scripted Souls around it.
+
+## The page with many Souls (#8116)
+
+`node tools/bench/capacity/page/page.mjs` measures the world's page in a real browser with 12, 50, 200 and 500 Souls
+walking in a local Eden, seeded and served as soul.game serves one (fake minds). It opens the page as a desktop, as a
+laptop (the processor slowed twice) and as a phone (slowed four times), with the free view and with the live director
+(`--cameras free,follow` adds one Soul's own link), and writes when the loading card lifts, how long bodies stand as
+plain figures after it, frame times, long tasks, draws, triangles, memory, the time until the first Soul moves and a processor
+profile by source file, with the owner's bars marked. It needs a graphics card: a software renderer ends the run.
+
+The Souls first walk in from where they are seeded, for up to `--gather-sec` (900). `--hour` (12:00) is the time of day
+the page shows: lamps cost at night. A page that does not arrive in five minutes is a result: its row says so, with a
+picture and a profile of the wait, and a page slowed as much or more is not waited for again at that size. `--out` is a
+fresh folder each time.
+
+```sh
+pnpm --filter @souls/web exec vite build --sourcemap   # names in the profile; a plain build works too
+CUDA_VISIBLE_DEVICES=0 node tools/bench/capacity/page/page.mjs --out .local/page-bench
+node tools/bench/capacity/page/page.mjs --souls 50 --repeats 4 --ab 'off=some=0;on=some=1'   # one change, before and after
 ```
 
 ## Away at scale (#5888)

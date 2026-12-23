@@ -28,8 +28,32 @@ thread_local! {
     pub(super) static STATE_COPIES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// How many times the public writer has read a new generation's baseline into a player (#6012).
     pub(super) static BASELINE_STARTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Every generation's player started from its baseline, as before #8092.
+    pub(super) static START_ANEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// What [`unnames_new`] answers in these tests: on, as #9226 and #9247 were written, unless a test turns it off.
+    pub(super) static UNNAMES_NEW: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// What [`keeps_new`] answers in these tests: on, unless a test turns it off.
+    pub(super) static KEEPS_NEW: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// The OS makes no thread for the writer's side-by-side writes ([`super::beside`]).
     pub(super) static NO_THREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// #8092: a player that went on at a rollover is the one a start from the new baseline makes: asked at every rollover of
+/// every test here.
+pub(super) fn as_started(went_on: &PublicPlayer, header: &[u8], baseline: &[u8]) {
+    let started = PublicPlayer::start(header, baseline).expect("a baseline that starts");
+    let all = |p: &PublicPlayer| {
+        assert!(p.samples().is_empty() && p.events().is_empty());
+        (
+            (p.next(), p.version(), p.record(), p.digest().to_vec()),
+            p.snapshot().expect("a snapshot"),
+        )
+    };
+    assert_eq!(all(went_on), all(&started));
+    assert!(
+        went_on.state() == started.state(),
+        "the state the baseline holds"
+    );
 }
 
 fn header() -> Header {
@@ -205,12 +229,29 @@ fn a_player_plays_every_part_and_holds_the_same_state() {
     let _ = fs::remove_dir_all(&root);
 }
 
-/// The child of the kill test: writes big parts until it is killed. Does nothing unless `V1_KILL_DIR` is set.
+/// The kill test's child, ended (killed and reaped) when dropped (#8902): on every way out of a round, a failed
+/// assertion's unwinding included, so that no child is left writing parts.
+struct Ended(std::process::Child);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The child of the kill test: writes big parts until it is killed, or until its parent, the test that named itself in
+/// `V1_KILL_PARENT`, is gone (#8902: a parent killed outright, as a cancelled run is, drops no [`Ended`]; named, not
+/// read at the child's start, since a parent may be gone before then). Does nothing unless `V1_KILL_DIR` is set.
 #[test]
 fn kill_child() {
     let Ok(root) = std::env::var("V1_KILL_DIR") else {
         return;
     };
+    let parent: u32 = std::env::var("V1_KILL_PARENT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .expect("the parent's id");
     let h = header();
     let mut w = Writer::create(Path::new(&root), &h, &key(&h), (0, 0)).expect("a writer");
     let n = ids();
@@ -239,6 +280,9 @@ fn kill_child() {
     // a write (packing a part in a debug build takes far longer than writing it).
     let last = fs::read(w.dir().join("3")).expect("part 3");
     for i in 4u64.. {
+        if std::os::unix::process::parent_id() != parent {
+            return;
+        }
         write_whole(&w.dir().join(i.to_string()), &last).expect("written");
     }
 }
@@ -252,19 +296,22 @@ fn a_writer_killed_mid_write_leaves_no_broken_part() {
     let (mut parts, mut temps) = (0, 0);
     for round in 0..20u64 {
         let root = base.join(round.to_string());
-        let mut child = Command::new(&exe)
-            .args(["view_out::tests::kill_child", "--exact", "--test-threads=1"])
-            .env("V1_KILL_DIR", &root)
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .expect("the child");
+        let mut child = Ended(
+            Command::new(&exe)
+                .args(["view_out::tests::kill_child", "--exact", "--test-threads=1"])
+                .env("V1_KILL_DIR", &root)
+                .env("V1_KILL_PARENT", std::process::id().to_string())
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .expect("the child"),
+        );
         // On the child, not the wall clock (on a loaded machine a debug child takes longer than a fixed sleep to pack its
         // parts): killed once it is rewriting the last part (its part 4 is there), at a moment that varies by round.
         let dir = root.join(stream::dir(&h, &key(&h)));
         let until = std::time::Instant::now() + Duration::from_secs(60);
         while !dir.join("4").exists() {
             assert!(
-                child.try_wait().expect("the child's state").is_none(),
+                child.0.try_wait().expect("the child's state").is_none(),
                 "the child ended before its rewrites"
             );
             assert!(
@@ -274,8 +321,8 @@ fn a_writer_killed_mid_write_leaves_no_broken_part() {
             std::thread::sleep(Duration::from_millis(5));
         }
         std::thread::sleep(Duration::from_millis((round * 37) % 50));
-        child.kill().expect("killed");
-        let _ = child.wait();
+        child.0.kill().expect("killed");
+        let _ = child.0.wait();
         let hb = fs::read(root.join(stream::header_path(&h))).expect("the header");
         Header::read(&hb).expect("the header is whole");
         for (name, bytes) in files(&dir) {
@@ -4096,6 +4143,203 @@ fn i3948_a_closed_containers_contents_stay_out_of_the_public_stream_until_taken_
 }
 
 #[test]
+/// #9226: a node in the open whose fields name a thing in the closed crate is public without it, in the baseline, in
+/// the state after each part and in every entry: named when the thing is hidden, written again while it is, and whole
+/// once it is out. A reader plays each part, so its state is the one whose digest the part gives.
+fn i9226_a_field_that_names_a_hidden_thing_is_public_without_it() {
+    let h = header();
+    let d = scratch("i9226-named");
+    let views = d.join("views");
+    let store = directoryd::directory::store::Memory::default();
+    let id = |n| Id::new(Scope([0x92; 16]), n).unwrap();
+    let (crate_, hidden, beside) = (id(1), id(2), id(3));
+    let mut actual = Replica::start(h.stored()).unwrap();
+    let name = |seq, field, to| {
+        let change = ChangeRec {
+            change: set(beside, field, to),
+            rest: Rest::new(),
+        };
+        w3e_effect(seq, beside, Audience::Everyone, Body::Changes(vec![change]))
+    };
+    let both = |n| Value::Array(vec![crate_.to_value(), hidden.to_value(), id(n).to_value()]);
+    let built = w3e_packet(
+        &h,
+        vec![
+            i3948_create(&h, 0, crate_, h.zone, 5),
+            i3948_create(&h, 1, hidden, crate_, 3),
+            i3948_create(&h, 2, beside, h.zone, 3),
+            name(3, 41, both(3)),
+        ],
+    );
+    actual.apply_bytes(&built).unwrap();
+    let start = PublicStart {
+        root: &views,
+        header: &h,
+        key: key(&h),
+        initial: actual.frozen(),
+        record: 0,
+        checkpoint: None,
+        text: None,
+        names: None,
+        clock_seed: None,
+        history: None,
+    };
+    let mut out = PublicWriter::open_hiding(start, &store, i3948_closed(&h)).unwrap();
+    let baseline = out.baseline.clone();
+    assert!(!i3948_names(&baseline, hidden) && i3948_names(&baseline, crate_));
+    let header_bytes = fs::read(views.join(stream::header_path(&h))).unwrap();
+    let mut viewer = PublicPlayer::start(&header_bytes, &baseline).unwrap();
+    let folder = out.generation_dir();
+    let mut part = |record: u64, effects: Vec<Effect>| {
+        let p = w3e_packet(&h, effects);
+        actual.apply_bytes(&p).unwrap();
+        out.push(record, &p).unwrap();
+        out.flush().unwrap();
+        let bytes = fs::read(folder.join(record.to_string())).unwrap();
+        viewer.play(&bytes).unwrap();
+        (bytes, i3948_holds(&viewer, hidden))
+    };
+    // Written again while the thing is inside, and beside it a field that is its id alone: one entry each.
+    let (p, held) = part(
+        0,
+        vec![name(4, 41, both(1)), name(5, 42, hidden.to_value())],
+    );
+    assert!(!held && !i3948_names(&p, hidden));
+    let entries = Part::read(&StreamPart::read(&p).unwrap().part).unwrap();
+    assert_eq!(
+        entries.effects.len(),
+        1,
+        "the entry that says nothing else is left out"
+    );
+    assert!(
+        i3948_names(&p, crate_),
+        "the other things it names are told"
+    );
+    let transfer = |n| Id::new(Scope([0x93; 16]), n).unwrap();
+    let (_, held) = part(1, i3948_move(&h, 6, hidden, h.zone, transfer(1)));
+    assert!(held, "taken out");
+    let (p, held) = part(2, vec![name(8, 41, both(3))]);
+    assert!(held && i3948_names(&StreamPart::read(&p).unwrap().part, hidden));
+    let (p, held) = part(3, i3948_move(&h, 9, hidden, crate_, transfer(2)));
+    assert!(!held && !i3948_names(&StreamPart::read(&p).unwrap().part, hidden));
+    let (p, held) = part(4, vec![name(11, 43, Value::Array(vec![both(3), both(1)]))]);
+    assert!(!held && !i3948_names(&p, hidden));
+    // A generation begun before the rule keeps naming it, and the next one starts without, with no hand-off.
+    let old = out.generation_dir();
+    (out.unnames, out.generation_parts) = (false, 6);
+    let p = w3e_packet(&h, vec![name(12, 41, both(3))]);
+    out.push(5, &p).unwrap();
+    out.flush().unwrap();
+    assert!(i3948_names(&fs::read(old.join("5")).unwrap(), hidden));
+    assert_ne!(out.generation_dir(), old, "rolled over");
+    assert!(out.unnames && out.handoff.is_none());
+    let next = fs::read(out.generation_dir().join("baseline")).unwrap();
+    assert!(!i3948_names(&next, hidden) && i3948_names(&next, crate_));
+}
+
+#[test]
+/// #9226: a node in the open that names a thing has another row once the thing is inside a closed container or out of
+/// it, though nothing wrote to that node. A thing's parent changes only by a leave and an arrive (a set that changes
+/// it is refused, `crosses-nodes`), which the cut works out whole; one made inside, or removed there, in a cut with
+/// something else to tell, is a cut by rows. After each, the viewer's state is the one a fresh generation would start from, and the parts are the same
+/// bytes as with every cut whole.
+fn i9226_a_row_that_names_a_hidden_thing_changes_when_the_thing_goes_in_or_out() {
+    let (rows, rows_whole) = i9226_run(true);
+    let (whole, whole_whole) = i9226_run(false);
+    assert!(rows == whole, "the cuts by rows differ from the whole cuts");
+    assert_eq!((rows_whole, whole_whole), (3, 6));
+}
+
+fn i9226_run(incremental: bool) -> (Vec<Vec<u8>>, u64) {
+    let h = header();
+    let d = scratch(&format!("i9226-in-and-out-{incremental}"));
+    let views = d.join("views");
+    let store = directoryd::directory::store::Memory::default();
+    let id = |n| Id::new(Scope([0x94; 16]), n).unwrap();
+    let transfer = |n| Id::new(Scope([0x95; 16]), n).unwrap();
+    let (crate_, thing, beside, late) = (id(1), id(2), id(3), id(4));
+    let mut actual = Replica::start(h.stored()).unwrap();
+    let change = |seq, node, change| {
+        let rest = Rest::new();
+        let changes = vec![ChangeRec { change, rest }];
+        w3e_effect(seq, node, Audience::Everyone, Body::Changes(changes))
+    };
+    let names = Value::Array(vec![thing.to_value(), late.to_value(), crate_.to_value()]);
+    let built = w3e_packet(
+        &h,
+        vec![
+            i3948_create(&h, 0, crate_, h.zone, 5),
+            i3948_create(&h, 1, thing, h.zone, 3),
+            i3948_create(&h, 2, beside, h.zone, 3),
+            change(3, beside, set(beside, 41, names)),
+        ],
+    );
+    actual.apply_bytes(&built).unwrap();
+    let start = PublicStart {
+        root: &views,
+        header: &h,
+        key: key(&h),
+        initial: actual.frozen(),
+        record: 0,
+        checkpoint: None,
+        text: None,
+        names: None,
+        clock_seed: None,
+        history: None,
+    };
+    let mut out = PublicWriter::open_hiding(start, &store, i3948_closed(&h)).unwrap();
+    out.incremental = incremental;
+    let header_bytes = fs::read(views.join(stream::header_path(&h))).unwrap();
+    let mut viewer = PublicPlayer::start(&header_bytes, &out.baseline).unwrap();
+    let folder = out.generation_dir();
+    let (mut all, before) = (Vec::new(), out.whole_cuts);
+    // Whether the viewer's row of `beside` names `of`, after `effects`.
+    // Each cut has an entry of the crate's own besides, told to all.
+    let mut names_after = |mut effects: Vec<Effect>, of: Id, when: &str| {
+        let next = effects[effects.len() - 1].envelope.sequence + 1;
+        effects.push(change(next, crate_, set(crate_, 42, Value::Uint(next))));
+        let p = w3e_packet(&h, effects);
+        actual.apply_bytes(&p).unwrap();
+        out.push(all.len() as u64, &p).unwrap();
+        out.flush().unwrap();
+        let bytes = fs::read(folder.join(all.len().to_string())).unwrap();
+        viewer.play(&bytes).unwrap();
+        all.push(bytes);
+        let fresh = out.shown(out.canonical.tree()).unwrap();
+        assert!(
+            *viewer.state() == fresh,
+            "{when}: not a fresh baseline's state"
+        );
+        let Value::Map(state) = viewer.state() else {
+            unreachable!("a public state is a map")
+        };
+        let Some(Value::Array(rows)) = state.get(&2) else {
+            unreachable!("its node rows")
+        };
+        let row = rows
+            .iter()
+            .find(|r| matches!(r, Value::Array(p) if p[0] == beside.to_value()));
+        i3948_names(
+            &encode(row.expect("the row of the one beside")).unwrap(),
+            of,
+        )
+    };
+    let into = |seq, n| i3948_move(&h, seq, thing, crate_, transfer(n));
+    assert!(!names_after(into(4, 1), thing, "put in"));
+    let out_again = i3948_move(&h, 7, thing, h.zone, transfer(2));
+    assert!(names_after(out_again, thing, "taken out"));
+    // One in the open named before it is made, then one made inside.
+    let made = vec![i3948_create(&h, 10, late, crate_, 3)];
+    assert!(!names_after(made, late, "made inside"));
+    let gone = change(12, late, Change::Remove { node: late });
+    names_after(vec![gone], late, "removed inside");
+    assert!(!names_after(into(14, 3), thing, "put in again"));
+    let gone = change(17, thing, Change::Remove { node: thing });
+    names_after(vec![gone], thing, "removed inside after it was public");
+    (all, out.whole_cuts - before)
+}
+
+#[test]
 /// #7471: what a thing in a closed container holds is kept out with it. A holder with a thing in hand goes into the
 /// crate: an entry about the held thing is not published, as the holder's is not. Taken out again, with what it holds,
 /// entries about the held thing are published as usual.
@@ -4252,7 +4496,13 @@ fn i3948_a_hide_beside_a_public_change_still_leaves_the_public_state() {
         assert_eq!(i3948_holds(&out.player, thing), held);
         assert_eq!(
             out.player.state(),
-            &shown(&h, Some(&i3948_closed(&h)), actual.tree()).unwrap()
+            &shown(
+                &h,
+                Some((&i3948_closed(&h), true)),
+                Some(&out.inside),
+                actual.tree()
+            )
+            .unwrap()
         );
     }
 }
@@ -4714,6 +4964,244 @@ fn removes_are_cuts_by_rows_with_the_same_bytes_as_whole_cuts() {
     assert!(rows == whole, "the cuts by rows differ from the whole cuts");
     assert_eq!(whole_whole, 7, "every reference cut is whole");
     assert_eq!(rows_whole, 0, "a remove is a cut by rows");
+}
+
+/// #8092: the writer's player goes on into the next generation instead of being read from the baseline just made: every
+/// file of every generation, its first part above all, is byte for byte what it was when each one was started from its
+/// baseline; and with a restart after any record, whose writer does start from the baseline. The records make, change,
+/// link, time, name and remove nodes, and take one from place to place, its leave and arrival in one record as the
+/// engine writes them, into a closed container too and out again, while a field in the open names it; a generation has
+/// one, two or three parts, so each kind of record is the first after a change.
+#[test]
+fn a_generation_the_writer_goes_on_into_is_byte_for_byte_the_one_it_would_start() {
+    let h = header();
+    // By both rules of what names a closed container's contents: this release's and the next one's (`UNNAMES_NEW`).
+    for (unnames, parts) in [false, true]
+        .into_iter()
+        .flat_map(|u| (1..=3).map(move |p| (u, p)))
+    {
+        UNNAMES_NEW.set(unnames);
+        START_ANEW.set(true);
+        let (started, starts, count) = goes_on_run(&h, parts, None, false);
+        START_ANEW.set(false);
+        let (went_on, none, _) = goes_on_run(&h, parts, None, false);
+        assert!(started == went_on, "{parts} parts a generation");
+        // One record is of a thing out of sight, so it makes no part.
+        assert_eq!(starts, (count - 1) / parts, "changes of generation");
+        assert_eq!(started.len() as u64, 1 + starts);
+        assert_eq!(none, 0, "no start from a baseline");
+        for at in 0..count {
+            let (again, ..) = goes_on_run(&h, parts, Some(at), false);
+            assert!(
+                started == again,
+                "{parts} parts, a restart after record {at}"
+            );
+        }
+    }
+}
+
+/// What the kept field and the one beside it are set to in [`goes_on_run`], the first time and the second.
+fn goes_on_kept(n: u8) -> Id {
+    Id::new(Scope([0xD0 + n; 16]), 1).unwrap()
+}
+fn goes_on_open(n: u8) -> Id {
+    Id::new(Scope([0xE0 + n; 16]), 1).unwrap()
+}
+
+/// A generation the writer goes on into, in a world with a kept field, is byte for byte the one it would start from
+/// its baseline, with a restart after any record too; no file of any generation holds what the kept field was set
+/// to, and each holds, from its setting on, what the field beside it was.
+#[test]
+fn a_generation_the_writer_goes_on_into_keeps_a_kept_field_out() {
+    let h = header();
+    for parts in 1..=3 {
+        START_ANEW.set(true);
+        let (started, _, count) = goes_on_run(&h, parts, None, true);
+        START_ANEW.set(false);
+        let (went_on, none, _) = goes_on_run(&h, parts, None, true);
+        assert!(started == went_on, "{parts} parts a generation");
+        assert_eq!(none, 0, "no start from a baseline");
+        assert!(started.len() > 2, "generations change");
+        for at in 0..count {
+            let (again, ..) = goes_on_run(&h, parts, Some(at), true);
+            assert!(
+                started == again,
+                "{parts} parts, a restart after record {at}"
+            );
+        }
+        let named = |id: Id| {
+            let pat = encode(&id.to_value()).unwrap();
+            (went_on.values().flatten())
+                .filter(|(_, bytes)| {
+                    i3948_names(bytes, id) || bytes.windows(pat.len()).any(|w| w == pat)
+                })
+                .count()
+        };
+        for n in [1, 2] {
+            assert_eq!(named(goes_on_kept(n)), 0, "the kept field, set {n}");
+            assert!(named(goes_on_open(n)) > 0, "the field beside it, set {n}");
+        }
+    }
+}
+
+/// Every generation's files, how many baselines were read into a player at a rollover, and how many records there are;
+/// `restart`: the writer is dropped after that record and opened again.
+#[allow(clippy::type_complexity)]
+fn goes_on_run(
+    h: &Header,
+    parts: u64,
+    restart: Option<u64>,
+    kept: bool,
+) -> (BTreeMap<String, Vec<(String, Vec<u8>)>>, u64, u64) {
+    use replica::effects::TimerRec;
+    let d = scratch(&format!(
+        "goes-on-{parts}-{restart:?}-{}-{kept}",
+        START_ANEW.get()
+    ));
+    let store = directoryd::directory::store::Memory::default();
+    let words = Arc::new(
+        Store::open_dir(
+            &d.join("words"),
+            replica::ids::Minter::at(Scope([59; 16]), 0),
+        )
+        .unwrap(),
+    );
+    let n = |s: u8| Id::new(Scope([0xC0 + s; 16]), 1).unwrap();
+    let (body, thing, shelf, table, child, late) = (n(1), n(2), n(3), n(4), n(5), n(6));
+    let (l1, t1, flight, flight2, flight3) = (n(10), n(11), n(12), n(13), n(14));
+    let crate_ = n(7);
+    let said = words
+        .write(b"words said over a change", Audience::Everyone, body)
+        .unwrap();
+    let everyone = Audience::Everyone;
+    let change = |seq: u64, node: Id, c: Change| {
+        w3e_effect(
+            seq,
+            node,
+            everyone,
+            Body::Changes(vec![ChangeRec {
+                change: c,
+                rest: Rest::new(),
+            }]),
+        )
+    };
+    let mut log = vec![
+        vec![
+            w3e_create(h, 0, body, h.zone, everyone),
+            w3e_create(h, 1, shelf, h.zone, everyone),
+            w3e_create(h, 2, table, h.zone, everyone),
+            w3e_create(h, 3, thing, shelf, everyone),
+        ],
+        vec![i3948_set(4, thing, 7)],
+        i3948_move(h, 5, thing, table, flight),
+        vec![change(7, body, set(body, 5, said.to_value()))],
+        vec![
+            w3e_create(h, 8, child, table, everyone),
+            change(
+                9,
+                body,
+                Change::Link {
+                    link: l1,
+                    ty: h.kinds[0].clone(),
+                    ends: [body, child],
+                    owner: replica::world_model::End::First,
+                    audience: everyone,
+                },
+            ),
+        ],
+        vec![w3e_effect(
+            10,
+            child,
+            everyone,
+            Body::Timers(vec![TimerRec::Set {
+                timer: t1,
+                due: 10_000_000,
+                name: Name::new("souls:light").unwrap(),
+            }]),
+        )],
+        i3948_move(h, 11, thing, shelf, flight2),
+        vec![change(13, table, Change::Remove { node: table })],
+        vec![w3e_create(h, 14, late, h.zone, everyone)],
+        vec![i3948_set(15, late, 9), i3948_set(16, thing, 8)],
+        vec![
+            i3948_create(h, 17, crate_, h.zone, 5),
+            change(18, late, set(late, 41, thing.to_value())),
+        ],
+        i3948_move(h, 19, thing, crate_, flight3),
+        vec![i3948_set(21, thing, 9)],
+        i3948_move(h, 22, thing, shelf, n(15)),
+        vec![i3948_set(24, thing, 10)],
+    ];
+    // With a kept field in the world: it is set, beside one in the open, in each of the last two records.
+    let mut closed = i3948_closed(h);
+    if kept {
+        let entry = replica::rules::json::parse(
+            r#"{"state": {"kept": {"n": 43, "audience": {"rule": "owner"}}}}"#,
+        )
+        .unwrap();
+        let kind = replica::world_model::plain(h.kinds[0].as_str()).to_owned();
+        closed = Closed::of(&[
+            (kind, entry),
+            (
+                replica::world_model::plain(h.kinds[5].as_str()).to_owned(),
+                replica::rules::json::parse(
+                    r#"{"closed": {"audience": {"rule": "creator"}, "fields": []}}"#,
+                )
+                .unwrap(),
+            ),
+        ]);
+        let both = |seq, to: u8| {
+            vec![
+                change(seq, late, set(late, 43, goes_on_kept(to).to_value())),
+                change(seq + 1, late, set(late, 44, goes_on_open(to).to_value())),
+            ]
+        };
+        log.push(both(25, 1));
+        log.push(both(27, 2));
+    }
+    let open = || {
+        let mut w = PublicWriter::open_spooled(
+            PublicStart {
+                root: &d.join("views"),
+                header: h,
+                key: key(h),
+                initial: Replica::start(h.stored()).unwrap(),
+                record: 0,
+                checkpoint: None,
+                text: Some(Arc::clone(&words)),
+                names: None,
+                clock_seed: None,
+                history: None,
+            },
+            &store,
+            closed.clone(),
+            Some((d.join("spool"), "store".to_owned())),
+        )
+        .unwrap();
+        w.generation_parts = parts;
+        w
+    };
+    let mut out = open();
+    let starts = BASELINE_STARTS.get();
+    for (r, effects) in log.iter().enumerate() {
+        let r = r as u64;
+        out.push(r, &w3e_packet(h, effects.clone())).unwrap();
+        out.flush().unwrap();
+        if restart == Some(r) {
+            drop(out);
+            out = open();
+            // What no part holds yet is read from the log again: a record of a thing out of sight.
+            for again in out.source_cursor()..=r {
+                let effects = log[usize::try_from(again).unwrap()].clone();
+                out.push(again, &w3e_packet(h, effects)).unwrap();
+            }
+        }
+    }
+    let starts = BASELINE_STARTS.get() - starts;
+    let files = beside_generations(&out);
+    drop(out);
+    fs::remove_dir_all(&d).unwrap();
+    (files, starts, log.len() as u64)
 }
 
 fn removes_run(incremental: bool) -> (Vec<u8>, u64) {
@@ -5411,6 +5899,321 @@ fn a_store_move_backs_the_whole_chain_up_to_the_new_store() {
     assert_eq!(fresh.source_cursor(), 1);
 }
 
+/// #9486: a public stream the build cannot continue is set aside whole and begun anew, and the new stream never names
+/// an address the world's folder ever held. Until its first generation nothing is published: no head, no pointer, no
+/// file under `g/`, across a restart too. The first generation begins past the log's end: at the world's next record,
+/// or, for a world that stays still, at the end itself. A second and a third time are the same, each with its own
+/// kept set; a stream refused straight after it was begun is not set aside again within a day.
+#[test]
+fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
+    use directoryd::directory::store::{Memory, Store as _};
+    let h = header();
+    let d = scratch("i9486");
+    let (views, spool) = (d.join("views"), d.join("stream-backup"));
+    let store: &'static Memory = Box::leak(Box::default());
+    let open_from = |initial: Replica, record: u64| {
+        PublicWriter::open_spooled(
+            PublicStart {
+                root: &views,
+                header: &h,
+                key: key(&h),
+                initial,
+                record,
+                checkpoint: None,
+                text: None,
+                names: None,
+                clock_seed: None,
+                history: None,
+            },
+            store,
+            Closed::default(),
+            Some((spool.clone(), "the-store".to_owned())),
+        )
+    };
+    let open = || open_from(Replica::start(h.stored()).unwrap(), 0);
+    let records: Vec<Vec<u8>> = (0..6u64)
+        .map(|n| {
+            let body = Id::new(Scope([73; 16]), n + 1).unwrap();
+            w3e_packet(
+                &h,
+                vec![w3e_create(&h, n, body, h.zone, Audience::Everyone)],
+            )
+        })
+        .collect();
+    let backed = |out: &mut PublicWriter<&'static Memory>| {
+        out.back_up(store, store, Box::new(|_| {})).unwrap();
+        assert!(out.drainer().unwrap().drain(Duration::from_secs(20)));
+    };
+    let dir = views.join(stream::dir(&h, &key(&h)));
+    let pointer = dir.join(POINTER);
+    // Every file under the stream's folder but the pointer, with its bytes: an address names one content for ever.
+    let published = || -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut all = BTreeMap::new();
+        let mut todo = vec![dir.join("g")];
+        while let Some(p) = todo.pop() {
+            for e in fs::read_dir(&p).unwrap().flatten() {
+                if e.path().is_dir() {
+                    todo.push(e.path());
+                } else {
+                    all.insert(e.path(), fs::read(e.path()).unwrap());
+                }
+            }
+        }
+        all
+    };
+    let generations = || -> std::collections::BTreeSet<String> {
+        fs::read_dir(dir.join("g"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect()
+    };
+    let head = |s: &Path| s.join(format!("stream-recovery/{}/head", id_of(&h)));
+    let why = "stream-recovery: baseline differs from canonical prefix";
+
+    // The world's first stream: two records, each in a part.
+    let mut out = open().unwrap();
+    for n in 0..2 {
+        out.push(n, &records[n as usize]).unwrap();
+        out.flush().unwrap();
+    }
+    backed(&mut out);
+    drop(out);
+    let (first, first_pointer) = (published(), fs::read(&pointer).unwrap());
+    assert!(first.len() >= 3, "a baseline and two parts: {first:?}");
+
+    // Set aside: the spool whole beside itself with the reason and the pointer, the store's head copied, nothing gone.
+    let stored = store.list("").unwrap();
+    let a = set_aside(&spool, &pointer, &h, &store, why, 1_000).unwrap();
+    assert_eq!(
+        (a.n, a.state.as_str(), a.why.as_str()),
+        (1, ANEW_PENDING, why)
+    );
+    assert_eq!(Anew::read(&spool), Some(a.clone()));
+    let aside = a.aside(&spool);
+    assert!(
+        !spool.exists() && head(&aside).is_file(),
+        "the chain is kept whole"
+    );
+    assert_eq!(
+        fs::read_to_string(aside.join("set-aside.txt"))
+            .unwrap()
+            .trim(),
+        why
+    );
+    assert_eq!(fs::read(aside.join("pointer")).unwrap(), first_pointer);
+    let now = store.list("").unwrap();
+    assert!(
+        stored.iter().all(|k| now.contains(k)),
+        "the store keeps every object"
+    );
+    assert!(
+        now.iter()
+            .any(|k| k.starts_with("stream-set-aside/") && k.ends_with("/1/head"))
+    );
+    // Again, as a start killed after any step would: the same record, nothing more moved.
+    assert_eq!(
+        set_aside(&spool, &pointer, &h, &store, why, 5_000).unwrap(),
+        a
+    );
+    // A build without this rule ran between and left a chain of its own in the spool, refused now: a second set.
+    fs::create_dir_all(head(&spool).parent().unwrap()).unwrap();
+    fs::write(head(&spool), b"another build's").unwrap();
+    let other = set_aside(&spool, &pointer, &h, &store, why, 6_000).unwrap();
+    assert_eq!((other.n, other.state.as_str()), (2, ANEW_PENDING));
+    assert!(head(&other.aside(&spool)).is_file() && head(&aside).is_file() && !spool.exists());
+    // (Put back as it was for what follows.)
+    fs::remove_dir_all(other.aside(&spool)).unwrap();
+    a.write(&spool).unwrap();
+
+    // Begun anew, the log read again from its first record: nothing is published, also by a second start.
+    for _ in 0..2 {
+        let mut out = open().unwrap();
+        assert_eq!(out.source_cursor(), 0);
+        for n in 0..2 {
+            out.push(n, &records[n as usize]).unwrap();
+        }
+        out.flush().unwrap();
+        out.idle(0).unwrap();
+        assert_eq!(
+            out.durable_cursor(),
+            0,
+            "the log is still needed from its start"
+        );
+        assert!(
+            out.sleep(0, None).is_err(),
+            "no sleeping pointer before the log is read"
+        );
+        assert_eq!(published(), first);
+        assert_eq!(fs::read(&pointer).unwrap(), first_pointer);
+        assert!(
+            !head(&spool).exists(),
+            "no head before the first generation"
+        );
+    }
+    // The log's end is reached and the world writes its next record: the first generation begins past it.
+    let mut out = open().unwrap();
+    for n in 0..2 {
+        out.push(n, &records[n as usize]).unwrap();
+    }
+    out.flush().unwrap();
+    out.caught_up();
+    out.idle(0).unwrap();
+    assert_eq!(
+        published(),
+        first,
+        "a world still for less than the wait: nothing yet"
+    );
+    let before = generations();
+    out.push(2, &records[2]).unwrap();
+    out.flush().unwrap();
+    let second = generations();
+    let begun: Vec<&String> = second.difference(&before).collect();
+    assert_eq!(begun.len(), 1, "one new generation: {second:?}");
+    assert!(head(&spool).is_file());
+    assert_eq!(Anew::read(&spool).unwrap().state, ANEW_BEGUN);
+    assert_ne!(
+        fs::read(&pointer).unwrap(),
+        first_pointer,
+        "the pointer names it"
+    );
+    let now = published();
+    assert!(
+        first.iter().all(|(p, b)| now.get(p) == Some(b)),
+        "no file of the old stream changed"
+    );
+    assert!(
+        !fs::read_dir(dir.join("g").join(begun[0]))
+            .unwrap()
+            .flatten()
+            .any(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .bytes()
+                    .all(|b| b.is_ascii_digit())
+            }),
+        "its records so far are in its baseline, not in a part"
+    );
+    // It goes on as any stream, a later start recovers it, and its record says so.
+    out.push(3, &records[3]).unwrap();
+    out.flush().unwrap();
+    let state = out.public_player().state().clone();
+    backed(&mut out);
+    drop(out);
+    // Refused straight after it was begun, with no start that recovered it between: not set aside again.
+    let e = set_aside(&spool, &pointer, &h, &store, why, 9_000).expect_err("not again");
+    assert_eq!(e.name, "stream-anew-again");
+    assert!(spool.exists() && !PathBuf::from(format!("{}.aside-2", spool.display())).exists());
+    let again = open().unwrap();
+    assert_eq!(again.public_player().state(), &state);
+    assert_eq!(again.source_cursor(), 4);
+    assert_eq!(Anew::read(&spool).unwrap().state, ANEW_RECOVERED);
+    drop(again);
+
+    // A second time, with no record since: the world stays still, and the generation begins at the log's end, an
+    // address no generation before it has (the one before began at an earlier record).
+    let stood = (published(), generations());
+    let b = set_aside(
+        &spool,
+        &pointer,
+        &h,
+        &store,
+        "public-stream-format: 9",
+        10_000,
+    )
+    .unwrap();
+    assert_eq!((b.n, b.state.as_str()), (2, ANEW_PENDING));
+    assert!(
+        a.aside(&spool).is_dir() && b.aside(&spool).is_dir(),
+        "each set is kept"
+    );
+    let mut out = open().unwrap();
+    for n in 0..4 {
+        out.push(n, &records[n as usize]).unwrap();
+    }
+    out.flush().unwrap();
+    out.caught_up();
+    out.idle(0).unwrap();
+    out.idle(ANEW_STILL_US - 1).unwrap();
+    assert_eq!(published(), stood.0);
+    out.idle(ANEW_STILL_US).unwrap();
+    let third = generations();
+    assert_eq!(third.difference(&stood.1).count(), 1, "{third:?}");
+    let now = published();
+    assert!(stood.0.iter().all(|(p, b)| now.get(p) == Some(b)));
+    assert_eq!(out.public_player().state(), &state, "the same public copy");
+    out.push(4, &records[4]).unwrap();
+    out.flush().unwrap();
+    backed(&mut out);
+    drop(out);
+    // A day on, a stream begun anew and never recovered may be set aside: a third time, a third set, a third address.
+    let stood = (published(), generations());
+    let c = set_aside(&spool, &pointer, &h, &store, why, 10_000 + ANEW_AGAIN_MS).unwrap();
+    assert_eq!(c.n, 3);
+    // This time from the engine's checkpoint, as a served world whose log is kept only from there: the tree at record
+    // 2 and nothing else of it. A world asking to sleep does not wait: the generation begins at the log's end.
+    let mut at = Replica::start(h.stored()).unwrap();
+    for bytes in &records[..2] {
+        at.apply_bytes(bytes).unwrap();
+    }
+    let mut whole = at.frozen();
+    for bytes in &records[2..5] {
+        whole.apply_bytes(bytes).unwrap();
+    }
+    let mut out = open_from(at, 2).unwrap();
+    assert_eq!(out.source_cursor(), 2);
+    for n in 2..5 {
+        out.push(n, &records[n as usize]).unwrap();
+    }
+    out.flush().unwrap();
+    out.caught_up();
+    let _ = out.sleep(0, None);
+    assert_eq!(generations().difference(&stood.1).count(), 1);
+    assert_eq!(
+        *out.public_player().state(),
+        out.shown(whole.tree()).unwrap(),
+        "the public copy of the whole log"
+    );
+    assert!(
+        out.handoff.is_none(),
+        "no generation before it to cross from"
+    );
+    assert!(
+        out.hides && out.keeps,
+        "its first generation begins by the rules of what the public's copy holds"
+    );
+    drop(out);
+
+    // A world that flips: each start recovers the stream the one before began, and the next refuses it. Each is a set
+    // of its own, and never more than the first and the newest two are on the disk; the record says which.
+    for n in 4..=7u64 {
+        drop(open().unwrap());
+        assert_eq!(Anew::read(&spool).unwrap().state, ANEW_RECOVERED);
+        let next = set_aside(&spool, &pointer, &h, &store, why, 20_000 + n as i64).unwrap();
+        assert_eq!((next.n, next.state.as_str()), (n, ANEW_PENDING));
+        assert_eq!(
+            Anew::kept(&spool),
+            vec![1, n - 1, n],
+            "the first and the newest two"
+        );
+        assert!(
+            next.json(&spool)
+                .ends_with(&format!(",\"kept\":[1,{},{n}]}}", n - 1))
+        );
+        let mut out = open().unwrap();
+        for r in 0..5 {
+            out.push(r, &records[r as usize]).unwrap();
+        }
+        out.flush().unwrap();
+        out.caught_up();
+        let _ = out.sleep(0, None);
+        assert_eq!(Anew::read(&spool).unwrap().state, ANEW_BEGUN);
+    }
+    let now = published();
+    assert!(stood.0.iter().all(|(p, b)| now.get(p) == Some(b)));
+    assert_eq!(Anew::read(&spool).unwrap().state, ANEW_BEGUN);
+}
+
 /// 0.136 review: a subtree in flight across parts (its leave in one record, its arrive in the next) is landed and then
 /// walked again in the same part, removed or sent off. The writer takes the part on its own tree, reading who was
 /// public before it only for what the part can change: it must take both as a copy of the whole tree did, byte for
@@ -5969,12 +6772,12 @@ fn a_group_names_its_files_in_order_and_a_refused_one_leaves_no_temporary() {
     NO_THREADS.set(true);
     let d = scratch("group-order");
     let (a, b, c, p) = (d.join("a"), d.join("b"), d.join("c"), d.join("pointer"));
-    let mut g = Group::default();
-    g.whole(&a, b"a").unwrap();
-    g.immutable(&b, b"b").unwrap();
-    g.whole(&c, b"c").unwrap();
-    g.last(&p, b"p").unwrap();
-    g.sync().unwrap();
+    let (mut g, mut taking) = (Group::default(), Taking::new());
+    g.whole(&a, b"a", &mut taking).unwrap();
+    g.immutable(&b, b"b", &mut taking).unwrap();
+    g.whole(&c, b"c", &mut taking).unwrap();
+    g.last(&p, b"p", &mut taking).unwrap();
+    Group::sync(std::slice::from_mut(&mut g)).unwrap();
     for f in [&a, &b, &c, &p] {
         assert!(!f.exists(), "{f:?} named before the group is");
     }
@@ -5989,12 +6792,12 @@ fn a_group_names_its_files_in_order_and_a_refused_one_leaves_no_temporary() {
     // The second file's name is a folder holding a file, so its rename is refused.
     let (x, y, z, q) = (d.join("x"), d.join("y"), d.join("z"), d.join("q"));
     fs::create_dir_all(y.join("in")).unwrap();
-    let mut g = Group::default();
-    g.whole(&x, b"x").unwrap();
-    g.whole(&y, b"y").unwrap();
-    g.whole(&z, b"z").unwrap();
-    g.last(&q, b"q").unwrap();
-    g.sync().unwrap();
+    let (mut g, mut taking) = (Group::default(), Taking::new());
+    g.whole(&x, b"x", &mut taking).unwrap();
+    g.whole(&y, b"y", &mut taking).unwrap();
+    g.whole(&z, b"z", &mut taking).unwrap();
+    g.last(&q, b"q", &mut taking).unwrap();
+    Group::sync(std::slice::from_mut(&mut g)).unwrap();
     assert!(g.name().is_err(), "a folder is not renamed over");
     drop(g);
     NO_THREADS.set(false);
@@ -6054,7 +6857,9 @@ fn a_writer_opening_removes_what_a_killed_group_left() {
         base.join("objects")
             .join(format!("{}.tmp", "ab".repeat(32))),
         base.join("head.tmp"),
+        base.join("head.3.tmp"),
         stream_dir.join(format!("{POINTER}.tmp")),
+        stream_dir.join(format!("{POINTER}.12.tmp")),
         generation.join("7.tmp"),
         generation.join("7.text.tmp"),
     ];
@@ -6107,8 +6912,9 @@ fn i5282_a_fixed_seed_writes_the_parts_main_wrote() {
 }
 
 /// The SHA-256 of [`i5282_run`]'s files: as on main (e72df671e) before #5282, except that contexts travel packed in
-/// baseline format 2 and parts take the chain packer (stream-bytes-t3).
-const I5282_MAIN: &str = "78fb99450f7fbc357cbc4604b0422b77616705eab8e66dbd2b7aa1e2d908d42f";
+/// baseline format 2 and parts take the chain packer (stream-bytes-t3), and #8923: baseline format 3, whose digests
+/// are bucketed (the old digest and format give the old hash).
+const I5282_MAIN: &str = "51f8b63d9c5e0d66366515d6df0e7675e807e671a57e9b0acd9fc43820df7a3c";
 
 fn i5282_run() -> (Vec<u8>, u64, u64) {
     let h = header();
@@ -6450,6 +7256,41 @@ fn beside_shown_is_written(views: &Path, at: &str) {
     }
 }
 
+/// What a viewer does: the pointer, then every file it names, each with the bytes a writer never killed gives it.
+fn beside_viewer_reads_whole(
+    views: &Path,
+    reference: &BTreeMap<String, Vec<(String, Vec<u8>)>>,
+    at: &str,
+) {
+    let pointer = fs::read(views.join(POINTER)).unwrap();
+    let Some(Value::Bytes(id)) = object_map(&pointer).unwrap().remove(&8) else {
+        panic!("{at}: the pointer names no generation");
+    };
+    let id = replica::encode::to_hex(&id);
+    let whole = &reference[&id];
+    let newest = stream::Pointer::read(&pointer).unwrap().newest;
+    let first = whole
+        .iter()
+        .filter_map(|(name, _)| name.parse::<u64>().ok())
+        .min();
+    let parts = first
+        .into_iter()
+        .flat_map(|first| (first..=newest.unwrap_or(0)).take(newest.map_or(0, |_| usize::MAX)))
+        .flat_map(|n| [n.to_string(), format!("{n}.text")]);
+    for name in ["baseline".to_owned(), "baseline.text".to_owned()]
+        .into_iter()
+        .chain(parts)
+    {
+        let read = fs::read(views.join("g").join(&id).join(&name))
+            .unwrap_or_else(|e| panic!("{at}: {name}, which the pointer names: {e}"));
+        let expected = whole.iter().find(|(n, _)| *n == name);
+        assert!(
+            expected.is_some_and(|(_, bytes)| *bytes == read),
+            "{at}: {name}, which the pointer names, is not whole"
+        );
+    }
+}
+
 fn beside_record(h: &Header, r: u64) -> Vec<u8> {
     let body = Id::new(Scope([74; 16]), 1).unwrap();
     let effect = if r == 0 {
@@ -6480,7 +7321,7 @@ fn beside_generations<S>(w: &PublicWriter<S>) -> BTreeMap<String, Vec<(String, V
 }
 
 /// A slow disk holds back the part writer's thread, never the stream's: with the part writer's own syncs taking 300 ms
-/// each (at least one a part), the stream's thread cuts eight parts in far less time than one such sync a part would
+/// each (at least one a wait), the stream's thread cuts eight parts in far less time than one such sync a part would
 /// take, while its parts are still being written; no record is acknowledged before its part is named; once written,
 /// every part is on the disk, in order, and the pointer names the last.
 #[test]
@@ -6523,8 +7364,8 @@ fn a_slow_disk_holds_the_part_writer_not_the_stream_thread() {
     );
     assert_eq!(out.public_player().next(), 8, "a part a record");
     assert!(
-        written >= Duration::from_millis(8 * 300),
-        "each part waited on a slow sync: {written:?}"
+        written >= Duration::from_millis(300),
+        "the parts waited on a slow sync: {written:?}"
     );
     assert!(
         cut < Duration::from_millis(4 * 300),
@@ -6551,11 +7392,416 @@ fn a_slow_disk_holds_the_part_writer_not_the_stream_thread() {
     fs::remove_dir_all(&d).unwrap();
 }
 
+/// A spooled public writer on a wall clock the test moves ([`super::io::TEST_WALL`]), its world begun at `real`, and
+/// its own count of how late its parts were named (#8091).
+fn named_writer<'a>(
+    d: &Path,
+    store: &'a directoryd::directory::store::Memory,
+    h: &Header,
+    real: i64,
+) -> (
+    PublicWriter<&'a directoryd::directory::store::Memory>,
+    Arc<std::sync::atomic::AtomicI64>,
+) {
+    let wall = Arc::new(std::sync::atomic::AtomicI64::new(real));
+    super::io::TEST_WALL.set(Some(Arc::clone(&wall)));
+    let mut w = PublicWriter::open_spooled(
+        PublicStart {
+            root: &d.join("views"),
+            header: h,
+            key: key(h),
+            initial: Replica::start(h.stored()).unwrap(),
+            record: 0,
+            checkpoint: None,
+            text: None,
+            names: None,
+            clock_seed: Some(Mapping::new(0, real, 1, 1).unwrap()),
+            history: None,
+        },
+        store,
+        Closed::default(),
+        Some((d.join("spool"), "store".to_owned())),
+    )
+    .unwrap();
+    w.named = Arc::default();
+    (w, wall)
+}
+
+/// Record `r` cut as a part, `after` µs after its half second ended by the test's clock.
+fn named_part<S: ObjectStore>(
+    w: &mut PublicWriter<S>,
+    wall: &std::sync::atomic::AtomicI64,
+    h: &Header,
+    real: i64,
+    r: u64,
+    after: i64,
+) {
+    w.push(r, &beside_record(h, r)).unwrap();
+    let end = (w.window.expect("an open half second") + 1) * stream::PERIOD_US;
+    wall.store(real + end + after, std::sync::atomic::Ordering::Relaxed);
+    w.flush().unwrap();
+}
+
+/// What `stream_named` says of a writer's parts: its count, max (µs), and how many over 250 ms and 500 ms.
+fn named_says<S>(w: &PublicWriter<S>) -> [i128; 4] {
+    let mut o = String::new();
+    w.named.json(&mut o);
+    let v = replica::rules::json::parse(&o).expect("json");
+    ["count", "max_us", "over_250_ms", "over_500_ms"].map(|k| match v.get(k) {
+        Some(replica::rules::json::Value::Int(n)) => *n,
+        other => panic!("{k}: {other:?} in {o}"),
+    })
+}
+
+/// #8091 A1: each part is counted when its pointer is in place, by how long after its half second ended. Three on time
+/// (one closed before its end is 0, not a wrap), then one cut on time whose files the disk holds 300 ms on the part
+/// writer's thread: late by what a viewer waited, not by when it was cut.
+#[test]
+fn a_part_is_counted_by_how_late_its_pointer_was_put_in_place() {
+    let real = 1_000_000_000_000;
+    let h = header();
+    let d = scratch("named-late");
+    let store = directoryd::directory::store::Memory::default();
+    let (mut out, wall) = named_writer(&d, &store, &h, real);
+    assert_eq!(named_says(&out), [0, 0, 0, 0], "no part yet");
+    for (r, after) in [(0, 40_000), (1, -100_000), (2, 250_000)] {
+        named_part(&mut out, &wall, &h, real, r, after);
+    }
+    assert_eq!(named_says(&out), [3, 250_000, 0, 0], "three on time");
+    super::io::SLOW_SYNC_MS.set(300);
+    out.write_beside().unwrap();
+    named_part(&mut out, &wall, &h, real, 3, 40_000);
+    out.wait_written().unwrap();
+    assert_eq!(named_says(&out), [4, 340_000, 1, 0], "one named late");
+    drop(out);
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// #8091: only parts are counted. A still world's quiet pointers, however late, and the pointer an open writes again
+/// over old parts are not; a part whose pointer waits for a new generation's baseline is, once.
+#[test]
+fn a_quiet_pointer_is_not_a_part_named_and_a_rollovers_part_is_one() {
+    let real = 1_000_000_000_000;
+    let h = header();
+    let d = scratch("named-quiet");
+    let store = directoryd::directory::store::Memory::default();
+    let (mut out, wall) = named_writer(&d, &store, &h, real);
+    out.generation_parts = 2;
+    for r in 0..5 {
+        named_part(&mut out, &wall, &h, real, r, 600_000);
+    }
+    assert_eq!(
+        named_says(&out),
+        [5, 600_000, 5, 5],
+        "two rollovers in five parts"
+    );
+    let quiet = |out: &PublicWriter<_>| {
+        Pointer::read(&fs::read(out.dir.join(POINTER)).unwrap())
+            .unwrap()
+            .quiet_until
+    };
+    assert_eq!(quiet(&out), None);
+    for s in 10..20 {
+        wall.store(real + s * 1_000_000, std::sync::atomic::Ordering::Relaxed);
+        out.idle(real + s * 1_000_000).unwrap();
+    }
+    assert!(
+        quiet(&out).is_some(),
+        "the world is still, and its pointer says so"
+    );
+    assert_eq!(named_says(&out), [5, 600_000, 5, 5], "no part, no count");
+    drop(out);
+    let (again, _) = named_writer(&d, &store, &h, real);
+    assert_eq!(
+        named_says(&again),
+        [0, 0, 0, 0],
+        "the same parts, not named anew"
+    );
+    drop(again);
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// Record `r` of a world that stands still between its records: the node made, then a field set to `r`, at world time
+/// `at`.
+fn still_record(h: &Header, r: u64, at: i64) -> Vec<u8> {
+    let body = Id::new(Scope([74; 16]), 1).unwrap();
+    let mut effect = if r == 0 {
+        w3e_create(h, 0, body, h.zone, Audience::Everyone)
+    } else {
+        w3e_effect(
+            r,
+            body,
+            Audience::Everyone,
+            Body::Changes(vec![ChangeRec {
+                change: set(body, 40, Value::Uint(r)),
+                rest: Rest::new(),
+            }]),
+        )
+    };
+    effect.envelope.at = at;
+    w3e_packet(h, vec![effect])
+}
+
+/// The steps the part writer's thread has not done, the one at hand included.
+fn undone<S>(w: &PublicWriter<S>) -> u64 {
+    let files = w.files.as_ref().expect("a part writer's thread");
+    files.undone.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// A disk that answers no sync of the part writer's thread, started after this, until the test lets it.
+fn held_disk() -> Arc<std::sync::atomic::AtomicBool> {
+    let held = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    super::io::HELD.set(Some(Arc::clone(&held)));
+    held
+}
+
+/// #8092: on a disk whose sync takes longer than a still world's pointers are apart, they never queue ahead of the next
+/// part. Six still seconds, an idle every 20 ms as the stream's thread makes them, on a disk that answers nothing in all
+/// that time: one step is undone, the first pointer, and the part after them waits for that one alone. Before, a
+/// pointer waited for each 100 ms.
+#[test]
+fn a_still_spell_on_a_slow_disk_never_queues_ahead_of_the_next_part() {
+    use std::sync::atomic::Ordering::Release;
+    let real = 1_000_000_000_000;
+    let h = header();
+    let d = scratch("still-slow-disk");
+    let store = directoryd::directory::store::Memory::default();
+    let (mut out, _) = named_writer(&d, &store, &h, real);
+    let held = held_disk();
+    held.store(false, Release);
+    out.write_beside().unwrap();
+    out.push(0, &still_record(&h, 0, 0)).unwrap();
+    out.idle(real + 600_000).unwrap();
+    assert_eq!(out.public_player().next(), 1, "the first part is cut");
+    out.wait_written().unwrap();
+    held.store(true, Release);
+    let mut most = 0;
+    for ms in (600..6_600).step_by(20) {
+        out.idle(real + ms * 1_000).unwrap();
+        most = most.max(undone(&out));
+    }
+    assert_eq!(most, 1, "steps undone in a still spell");
+    // A body moves: its half second is cut behind the step at hand.
+    out.push(1, &still_record(&h, 1, 6_550_000)).unwrap();
+    out.idle(real + 7_200_000).unwrap();
+    assert_eq!(out.public_player().next(), 2, "the next part is cut");
+    assert_eq!(undone(&out), 2, "the part waits behind one step");
+    held.store(false, Release);
+    out.wait_written().unwrap();
+    let shown =
+        |out: &PublicWriter<_>| Pointer::read(&fs::read(out.dir.join(POINTER)).unwrap()).unwrap();
+    assert_eq!(shown(&out).newest, Some(1), "the part is named");
+    // The world is still again: the first idle after the writer is done says so, up to then.
+    assert!(out.quiet_now(real + 9_100_000).unwrap());
+    // Going to sleep, its pointer is made though the writer is at the one before.
+    out.sleep(real + 9_200_000, None).unwrap();
+    assert_eq!(shown(&out).quiet_until, Some(9_100_000));
+    drop(out);
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// #8092: what waits for a slow disk is written in one wait. Eight parts are cut, a generation closed among them, while
+/// the disk holds the first; each wait for a sync then takes 300 ms. The first part, the parts behind it with the new
+/// generation's files, that generation's words and the rest are four waits. Before, each part and each of the
+/// generation's files waited for its own.
+#[test]
+fn what_waits_for_a_slow_disk_is_written_in_one_wait() {
+    use std::sync::atomic::Ordering::{Acquire, Release};
+    let real = 1_000_000_000_000;
+    let h = header();
+    let d = scratch("one-wait");
+    let store = directoryd::directory::store::Memory::default();
+    let (mut out, wall) = named_writer(&d, &store, &h, real);
+    out.generation_parts = 5;
+    let held = held_disk();
+    super::io::SLOW_SYNC_MS.set(300);
+    out.write_beside().unwrap();
+    for r in 0..8 {
+        named_part(&mut out, &wall, &h, real, r, 40_000);
+    }
+    assert!(undone(&out) > 8, "nothing is written yet");
+    let cut = wall.load(Acquire);
+    held.store(false, Release);
+    out.wait_written().unwrap();
+    let waits = (wall.load(Acquire) - cut) / 300_000;
+    println!("waits for the disk: {waits}");
+    assert!((1..=4).contains(&waits), "{waits} waits for the disk");
+    assert_eq!(named_says(&out)[0], 8, "every part is counted, once");
+    beside_shown_is_written(&out.dir, "written");
+    let pointer = Pointer::read(&fs::read(out.dir.join(POINTER)).unwrap()).unwrap();
+    assert_eq!(
+        pointer.newest,
+        Some(2),
+        "the pointer names the eighth part, the new generation's third"
+    );
+    drop(out);
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// A large step, a new generation's seed say, is not written together with a part that waits before it: the part would be
+/// named only once all of it is on the disk. With other steps of its generation, or before a part, it is.
+#[test]
+fn a_part_does_not_wait_for_a_large_step_behind_it() {
+    let object = |n: u64| Op::Object("key".to_owned(), vec![0; n as usize]);
+    let part = || Op::Part(Box::default());
+    assert!(!object(LARGE + 1).joins(&[object(1), part()]));
+    assert!(object(LARGE).joins(&[object(1), part()]));
+    assert!(object(LARGE + 1).joins(&[object(LARGE + 1)]));
+    assert!(part().joins(&[object(LARGE + 1)]));
+    assert!(object(LARGE + 1).joins(&[]));
+}
+
+/// A file whose sync fails on a thread beside this one, while this one's own succeeds, fails the whole wait: no file of
+/// the groups synced together gets its name, not even one whose own sync succeeded.
+#[test]
+fn a_sync_that_fails_beside_leaves_every_file_unnamed() {
+    let d = scratch("group-sync-fails");
+    let (a, b, p) = (d.join("a"), d.join("b"), d.join("pointer"));
+    let mut taking = Taking::new();
+    let mut groups = [Group::default(), Group::default()];
+    groups[0].whole(&a, b"a", &mut taking).unwrap();
+    groups[1].whole(&b, b"b", &mut taking).unwrap();
+    groups[1].last(&p, b"p", &mut taking).unwrap();
+    // The machine syncs a file; it refuses to sync a device that holds none. The first file is this thread's.
+    groups[1].files[0].file = Some(fs::File::open("/dev/null").unwrap());
+    assert!(Group::sync(&mut groups).is_err());
+    for g in &mut groups {
+        assert_eq!(g.name().unwrap_err().name, "stream-write");
+    }
+    assert_eq!(groups[1].name_last().unwrap_err().name, "stream-write");
+    drop(groups);
+    assert_eq!(fs::read_dir(&d).unwrap().count(), 0, "a file is left");
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// A part writer's thread that ended in a panic has a step undone for good: it is not busy, so a still world's stream
+/// goes on to its next step and learns of the panic there, instead of waiting for it.
+#[test]
+fn a_part_writer_that_panicked_is_not_busy() {
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Handed>(1);
+    let mut files = FilesThread {
+        tx: Some(tx),
+        undone: Arc::new(std::sync::atomic::AtomicU64::new(1)),
+        refused: Arc::default(),
+        durable: Arc::default(),
+        thread: Some(std::thread::spawn(move || {
+            let _ = rx.recv();
+            panic!("staged (test)");
+        })),
+    };
+    assert!(files.busy(), "a step is at hand");
+    drop(files.tx.take());
+    while !files.thread.as_ref().unwrap().is_finished() {
+        std::thread::yield_now();
+    }
+    assert!(!files.busy(), "its thread has ended");
+    let refused = files.send(Op::Durable(1)).unwrap_err();
+    assert_eq!(refused.name, "stream-write");
+}
+
+/// #8092: a disk that keeps up sees no change: a still minute's pointers are one each 100 ms of world time, as before.
+#[test]
+fn a_still_minute_on_a_disk_that_keeps_up_has_every_pointer() {
+    let real = 1_000_000_000_000;
+    let h = header();
+    let d = scratch("still-fast-disk");
+    let store = directoryd::directory::store::Memory::default();
+    let (mut out, _) = named_writer(&d, &store, &h, real);
+    out.write_beside().unwrap();
+    out.push(0, &still_record(&h, 0, 0)).unwrap();
+    out.idle(real + 600_000).unwrap();
+    let mut made = 0;
+    for ms in (620..=60_600).step_by(20) {
+        // The disk has done what it was given 20 ms ago.
+        out.wait_written().unwrap();
+        made += u64::from(out.quiet_now(real + ms * 1_000).unwrap());
+    }
+    assert_eq!(made, 600);
+    drop(out);
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// #8092: what a viewer reads never goes back, on a slow disk, through still spells, parts and generation changes: the
+/// generation, its newest part and how far the world is told of only go on, and what the pointer names is on the disk.
+/// After a restart the generation and its newest part are no older, and the first still pointer is past the last.
+#[test]
+fn a_pointer_never_goes_back_on_a_slow_disk() {
+    let real = 1_000_000_000_000;
+    let h = header();
+    let d = scratch("still-no-return");
+    let store = directoryd::directory::store::Memory::default();
+    let (mut out, _) = named_writer(&d, &store, &h, real);
+    out.generation_parts = 3;
+    super::io::TEST_WALL.set(None);
+    super::io::SLOW_SYNC_MS.set(3);
+    out.write_beside().unwrap();
+    let mut generations: Vec<Vec<u8>> = Vec::new();
+    let mut last = (0, None, i64::MIN);
+    let mut look = |out: &PublicWriter<_>, through: bool, at: &str| {
+        let Ok(bytes) = fs::read(out.dir.join(POINTER)) else {
+            return;
+        };
+        let p = Pointer::read(&bytes).unwrap();
+        let Some(Value::Bytes(id)) = object_map(&bytes).unwrap().remove(&8) else {
+            panic!("{at}: no generation");
+        };
+        let g = generations
+            .iter()
+            .position(|x| *x == id)
+            .unwrap_or_else(|| {
+                generations.push(id);
+                generations.len() - 1
+            });
+        let to = p.newest_to.max(p.quiet_until).unwrap_or(i64::MIN);
+        assert!(
+            (g, p.newest) >= (last.0, last.1),
+            "{at}: {g} {:?} after {last:?}",
+            p.newest
+        );
+        assert!(
+            !through || to >= last.2,
+            "{at}: told to {to} after {last:?}"
+        );
+        beside_shown_is_written(&out.dir, at);
+        last = (g, p.newest, to.max(last.2));
+    };
+    // A move every 1.3 s of a world otherwise still, for 13 s.
+    let mut r = 0;
+    for ms in (0..13_000).step_by(20) {
+        if ms == r * 1_300 {
+            // The writer has caught up before each move, so no part's pointer goes unseen.
+            out.wait_written().unwrap();
+            look(&out, true, &format!("before the move at {ms} ms"));
+            out.push(r as u64, &still_record(&h, r as u64, ms * 1_000))
+                .unwrap();
+            r += 1;
+        }
+        out.idle(real + ms * 1_000).unwrap();
+        look(&out, true, &format!("{ms} ms"));
+    }
+    out.wait_written().unwrap();
+    look(&out, true, "written");
+    drop(out);
+    let (mut again, _) = named_writer(&d, &store, &h, real);
+    super::io::TEST_WALL.set(None);
+    again.write_beside().unwrap();
+    look(&again, false, "started again");
+    assert!(again.quiet_now(real + 14_000_000).unwrap());
+    again.wait_written().unwrap();
+    look(&again, true, "still after the restart");
+    assert!(generations.len() >= 3, "{} generations", generations.len());
+    drop(again);
+    fs::remove_dir_all(&d).unwrap();
+}
+
 /// A kill anywhere in the part writer's work (before any of its files is named, between a part's recovery objects,
 /// its head, its files and its pointer, inside a rollover) loses nothing it acknowledged: the records it said were in
 /// published parts ([`PublicWriter::durable_cursor`]) are in what a restart recovers from the disk, and once the
 /// restart has taken the log again from there, every generation's files are, byte for byte, those of a writer that
-/// was never killed (none lost, none twice, in the same order), and its public state is the same.
+/// was never killed (none lost, none twice, in the same order), and its public state is the same. A kill is staged at
+/// each file's writing (half of it on the disk), each sync and each naming, and each of them twice (#8092): with the disk
+/// keeping up, and with every step waiting when the disk first answers, so written together. A viewer reads all the
+/// while: whatever a pointer names is there, whole.
 #[test]
 fn a_kill_in_the_part_writer_loses_nothing_it_acknowledged() {
     use directoryd::directory::store::Memory;
@@ -6570,21 +7816,65 @@ fn a_kill_in_the_part_writer_loses_nothing_it_acknowledged() {
             w.push(r, &beside_record(&h, r)).unwrap();
             w.flush().unwrap();
         }
-        (
+        Arc::new((
             beside_generations(&w),
             w.public_player().hash().unwrap(),
             w.public_player().next(),
-        )
+        ))
     };
     assert!(reference.0.len() >= 3, "rollovers: {}", reference.0.len());
-    let mut kills = 0;
-    for at in 1..=120u64 {
-        let run = d.join(format!("kill-{at}"));
+    let mut kills = [[0; 2]; 3];
+    // Every naming with the disk keeping up, every sync, and of the others each third or fourth.
+    let staged = [
+        (2, 0, 1),
+        (2, 1, 3),
+        (1, 0, 1),
+        (1, 1, 1),
+        (0, 0, 4),
+        (0, 1, 4),
+    ]
+    .into_iter()
+    .flat_map(|(point, waiting, by)| (1..=120u64).step_by(by).map(move |at| (point, at, waiting)));
+    let mut none = None;
+    for (point, at, waiting) in staged {
+        // The steps are the same each time: past their last, no kill comes.
+        if none == Some((point, waiting)) {
+            continue;
+        }
+        let run = d.join(format!("kill-{point}-{at}-{waiting}"));
+        let (n, at) = (
+            at,
+            format!(
+                "{at} at {}, waiting {waiting}",
+                ["a writing", "a sync", "a name"][point]
+            ),
+        );
         let (views, spool) = (run.join("views"), run.join("spool"));
         let store = Memory::default();
         let mut out = beside_writer(&views, &spool, &store, &h, 3);
-        super::io::KILL_AT.set(at);
+        let held = (waiting == 1).then(held_disk);
+        [
+            &super::io::KILL_WRITE_AT,
+            &super::io::KILL_SYNC_AT,
+            &super::io::KILL_AT,
+        ][point]
+            .set(n);
         out.write_beside().unwrap();
+        let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let viewer = {
+            let (dir, over, reference) =
+                (out.dir.clone(), Arc::clone(&over), Arc::clone(&reference));
+            let at = at.clone();
+            std::thread::spawn(move || {
+                loop {
+                    let last = over.load(std::sync::atomic::Ordering::Acquire);
+                    beside_viewer_reads_whole(&dir, &reference.0, &at);
+                    if last {
+                        return;
+                    }
+                }
+            })
+        };
         let mut stopped = None;
         for r in 0..RECORDS {
             let step = out
@@ -6595,6 +7885,9 @@ fn a_kill_in_the_part_writer_loses_nothing_it_acknowledged() {
                 break;
             }
         }
+        if let Some(held) = held {
+            held.store(false, std::sync::atomic::Ordering::Release);
+        }
         if stopped.is_none()
             && let Err(e) = out.wait_written()
         {
@@ -6602,17 +7895,21 @@ fn a_kill_in_the_part_writer_loses_nothing_it_acknowledged() {
         }
         let acknowledged = out.durable_cursor();
         if let Some(e) = &stopped {
-            kills += 1;
+            kills[point][waiting] += 1;
             assert_eq!(e.name, "stream-write", "a kill stops the stream: {e:?}");
             assert!(acknowledged < RECORDS, "kill {at}: all acknowledged");
+        } else {
+            none = Some((point, waiting));
         }
+        over.store(true, std::sync::atomic::Ordering::Release);
+        viewer.join().expect("the viewer read only what is whole");
         // The disk at the kill, before a restart writes anything: what the pointer shows is there.
-        beside_shown_is_written(&out.dir, &format!("kill at name {at}"));
+        beside_shown_is_written(&out.dir, &format!("kill {at}"));
         drop(out);
         let mut again = beside_writer(&views, &spool, &store, &h, 3);
         assert!(
             again.source_cursor() >= acknowledged,
-            "kill at name {at}: {acknowledged} acknowledged, {} recovered",
+            "kill {at}: {acknowledged} acknowledged, {} recovered",
             again.source_cursor()
         );
         for r in again.source_cursor()..RECORDS {
@@ -6622,21 +7919,24 @@ fn a_kill_in_the_part_writer_loses_nothing_it_acknowledged() {
         assert_eq!(
             again.public_player().next(),
             reference.2,
-            "kill at name {at}: parts"
+            "kill {at}: parts"
         );
         assert_eq!(
             again.public_player().hash().unwrap(),
             reference.1,
-            "kill at name {at}: public state"
+            "kill {at}: public state"
         );
         assert_eq!(
             beside_generations(&again),
             reference.0,
-            "kill at name {at}: the files on the disk"
+            "kill {at}: the files on the disk"
         );
     }
-    println!("{kills} kills, each recovered to the reference");
-    assert!(kills >= 10, "kills staged: {kills}");
+    println!("{kills:?} kills (a writing, a sync, a name), each recovered to the reference");
+    assert!(
+        kills.iter().flatten().all(|n| *n >= 3) && kills[2][0] >= 80,
+        "kills staged: {kills:?}"
+    );
     fs::remove_dir_all(&d).unwrap();
 }
 
@@ -6802,7 +8102,7 @@ fn m23_a_legacy_seed_still_cuts_its_remainder_after_a_restart() {
 
 #[test]
 /// M25 (#6012): a still interval projects the world once and reads the published state in place, never a copy of it;
-/// a rollover reads its new baseline into a player once and copies the published state once, for that baseline.
+/// a rollover reads its new baseline into no player (#8092) and copies the published state once, for that baseline.
 fn m25_a_still_interval_and_a_rollover_copy_the_published_state_at_most_once() {
     let h = header();
     let d = scratch("m25-copies");
@@ -6863,7 +8163,7 @@ fn m25_a_still_interval_and_a_rollover_copy_the_published_state_at_most_once() {
     let after = counts();
     assert_eq!(after.0 - before.0, 1, "one projection");
     assert_eq!(after.1 - before.1, 0, "no copy of the published state");
-    // One rollover, after the next part: its baseline is read into a player once, the state copied once for it.
+    // One rollover, after the next part: its baseline is read into no player, the state copied once for it.
     out.generation_parts = 2;
     let gen0 = out.generation_dir();
     let p = w3e_packet(&h, vec![i3948_set(2, thing, 1)]);
@@ -6873,7 +8173,7 @@ fn m25_a_still_interval_and_a_rollover_copy_the_published_state_at_most_once() {
     out.flush().unwrap();
     let after = counts();
     assert_ne!(out.generation_dir(), gen0, "rolled over");
-    assert_eq!(after.2 - before.2, 1, "one start of the new baseline");
+    assert_eq!(after.2 - before.2, 0, "no start of the new baseline");
     assert_eq!(after.1 - before.1, 1, "one copy of the published state");
     kept(&out);
     let state = out.player.state().clone();
@@ -6995,4 +8295,211 @@ fn the_started_joint_activities_with_two_members_are_counted_every_ten_seconds()
     out.flush().unwrap();
     assert_eq!(out.activities(real + 12_000_000), None);
     assert_eq!(out.activities(real + 20_000_000), Some(2));
+}
+
+/// #9104: a still world's public pointer that stands still for HELD_SAY_US of world time says what holds it, each
+/// reason once (Writing, then Differs, then Writing again says nothing more); a new part or a quiet pointer starts the
+/// count again.
+#[test]
+fn i9104_a_held_back_public_pointer_says_why_once() {
+    let mut h = HeldBack::default();
+    assert_eq!(h.held(Hold::Writing, 1_000_000, 7), None);
+    assert_eq!(h.held(Hold::Writing, 1_000_000 + HELD_SAY_US - 1, 7), None);
+    let said = h.held(Hold::Writing, 1_000_000 + HELD_SAY_US, 7).unwrap();
+    assert!(
+        said.starts_with("worldd: the public stream is held back: stream-writing for 10000 ms"),
+        "{said}"
+    );
+    assert_eq!(h.held(Hold::Writing, 30_000_000, 7), None, "once");
+    let said = h.held(Hold::Differs, 31_000_000, 7).unwrap();
+    assert!(said.contains("stream-still-differs"), "{said}");
+    assert_eq!(
+        h.held(Hold::Writing, 32_000_000, 7),
+        None,
+        "Writing again, already said"
+    );
+    assert_eq!(
+        h.held(Hold::Differs, 33_000_000, 7),
+        None,
+        "Differs again, already said"
+    );
+    let said = h.held(Hold::NotHanded, 34_000_000, 7).unwrap();
+    assert!(said.contains("stream-not-handed"), "{said}");
+    // A new part: it moved, and the count starts again.
+    assert_eq!(h.held(Hold::Differs, 35_000_000, 8), None);
+    assert_eq!(h.held(Hold::Differs, 35_000_000 + HELD_SAY_US - 1, 8), None);
+    assert!(h.held(Hold::Differs, 35_000_000 + HELD_SAY_US, 8).is_some());
+    // A quiet pointer written: the same.
+    h.moved();
+    assert_eq!(h.held(Hold::Open, 60_000_000, 8), None);
+}
+
+#[test]
+/// A generation that begins now begins by the rule the release before this one recovers ([`UNNAMES_NEW`] off): what a
+/// closed container holds is out of the public state, a field in the open still names it, and the seed's field 17 is
+/// 1, which that build reads as `hides`. A stream that goes by the later rule (field 17 = 2) keeps it until its next
+/// generation, which begins by the earlier one, with no hand-off.
+fn a_new_generation_begins_by_the_rule_the_release_before_recovers() {
+    let h = header();
+    let id = |n| Id::new(Scope([0x92; 16]), n).unwrap();
+    let (crate_, hidden, beside) = (id(1), id(2), id(3));
+    let name = |seq, field, to| {
+        let change = ChangeRec {
+            change: set(beside, field, to),
+            rest: Rest::new(),
+        };
+        w3e_effect(seq, beside, Audience::Everyone, Body::Changes(vec![change]))
+    };
+    // A world with a thing in a closed crate and a node in the open that names it, and its public stream opened.
+    let opened = |tag: &str, store| {
+        let views = scratch(tag).join("views");
+        let mut actual = Replica::start(h.stored()).unwrap();
+        let built = w3e_packet(
+            &h,
+            vec![
+                i3948_create(&h, 0, crate_, h.zone, 5),
+                i3948_create(&h, 1, hidden, crate_, 3),
+                i3948_create(&h, 2, beside, h.zone, 3),
+                name(3, 41, hidden.to_value()),
+            ],
+        );
+        actual.apply_bytes(&built).unwrap();
+        let start = PublicStart {
+            root: &views,
+            header: &h,
+            key: key(&h),
+            initial: actual.frozen(),
+            record: 0,
+            checkpoint: None,
+            text: None,
+            names: None,
+            clock_seed: None,
+            history: None,
+        };
+        let out = PublicWriter::open_hiding(start, store, i3948_closed(&h)).unwrap();
+        let header_bytes = fs::read(views.join(stream::header_path(&h))).unwrap();
+        (out, actual, header_bytes)
+    };
+    let seventeen = |out: &PublicWriter<_>| {
+        let seed = object_map(&out.get(&out.seed).unwrap()).unwrap();
+        seed.get(&17).cloned()
+    };
+    // Begun by the earlier rule: the thing is not held, the field in the open names it, the seed says 1.
+    let begun = |out: &PublicWriter<_>, header_bytes: &[u8], baseline: &[u8]| {
+        let p = PublicPlayer::start(header_bytes, baseline).unwrap();
+        assert!(!p.holds(hidden).unwrap() && p.holds(beside).unwrap());
+        assert!(
+            i3948_names(baseline, hidden),
+            "the field in the open names it"
+        );
+        assert!(out.hides && !out.unnames);
+        assert_eq!(seventeen(out), Some(Value::Uint(1)));
+    };
+    // What is shipped: the constant itself, and it is off.
+    UNNAMES_NEW.set(super::UNNAMES_NEW);
+    assert!(!unnames_new(), "what is shipped");
+    let store = directoryd::directory::store::Memory::default();
+    let (out, _, header_bytes) = opened("unnames-off", &store);
+    begun(&out, &header_bytes, &out.baseline.clone());
+    drop(out);
+    // A stream begun by the later rule (field 17 = 2) keeps it until its next generation, which begins by the earlier.
+    UNNAMES_NEW.set(true);
+    let store = directoryd::directory::store::Memory::default();
+    let (mut out, mut actual, header_bytes) = opened("unnames-on", &store);
+    assert!(out.hides && out.unnames);
+    assert_eq!(seventeen(&out), Some(Value::Uint(2)));
+    assert!(!i3948_names(&out.baseline.clone(), hidden));
+    UNNAMES_NEW.set(super::UNNAMES_NEW);
+    let old = out.generation_dir();
+    out.generation_parts = 1;
+    let both = Value::Array(vec![crate_.to_value(), hidden.to_value()]);
+    let p = w3e_packet(&h, vec![name(4, 42, both)]);
+    actual.apply_bytes(&p).unwrap();
+    out.push(0, &p).unwrap();
+    out.flush().unwrap();
+    assert_ne!(out.generation_dir(), old, "rolled over");
+    assert!(out.handoff.is_none(), "another rule: no hand-off");
+    let next = fs::read(out.generation_dir().join("baseline")).unwrap();
+    begun(&out, &header_bytes, &next);
+}
+
+#[test]
+/// A generation of the public stream goes by the rule it began with ([`KEEPS_NEW`]): with it, a field its kind keeps
+/// to some is out of its state and entries, and its seed says so in field 18; field 17 is written as before, so a
+/// build from before reads its own rules as it did. By the other rule its state is the one that build works out, and
+/// its seed has no field 18.
+fn a_generation_leaves_out_kept_fields_only_when_it_begins_by_that_rule() {
+    // On, and as the constant has it.
+    for keeps in [true, super::KEEPS_NEW] {
+        KEEPS_NEW.set(keeps);
+        let h = header();
+        let d = scratch(if keeps { "keeps-on" } else { "keeps-off" });
+        let views = d.join("views");
+        let store = directoryd::directory::store::Memory::default();
+        let id = |n| Id::new(Scope([0x93; 16]), n).unwrap();
+        let (thing, built_kept, built_open, set_kept, set_open) =
+            (id(1), id(11), id(12), id(13), id(14));
+        let mut actual = Replica::start(h.stored()).unwrap();
+        let write = |seq, field, to: Id| {
+            let change = ChangeRec {
+                change: set(thing, field, to.to_value()),
+                rest: Rest::new(),
+            };
+            w3e_effect(seq, thing, Audience::Everyone, Body::Changes(vec![change]))
+        };
+        let built = w3e_packet(
+            &h,
+            vec![
+                i3948_create(&h, 0, thing, h.zone, 3),
+                write(1, 41, built_kept),
+                write(2, 42, built_open),
+            ],
+        );
+        actual.apply_bytes(&built).unwrap();
+        let entry = replica::rules::json::parse(
+            r#"{"state": {"kept": {"n": 41, "audience": {"rule": "owner"}},
+                "open": {"n": 42, "audience": {"rule": "everyone"}}}}"#,
+        )
+        .unwrap();
+        let closed = Closed::of(&[(
+            replica::world_model::plain(h.kinds[3].as_str()).to_owned(),
+            entry,
+        )]);
+        let start = PublicStart {
+            root: &views,
+            header: &h,
+            key: key(&h),
+            initial: actual.frozen(),
+            record: 0,
+            checkpoint: None,
+            text: None,
+            names: None,
+            clock_seed: None,
+            history: None,
+        };
+        let mut out = PublicWriter::open_hiding(start, &store, closed.clone()).unwrap();
+        let seed = object_map(&out.get(&out.seed).unwrap()).unwrap();
+        assert_eq!(seed.get(&18).cloned(), keeps.then_some(Value::Uint(1)));
+        assert_eq!(seed.get(&17), Some(&Value::Uint(2)), "as before");
+        assert_eq!(out.keeps, keeps);
+        assert_eq!(i3948_holds(&out.player, built_kept), !keeps, "as built");
+        assert!(i3948_holds(&out.player, built_open));
+        let p = w3e_packet(&h, vec![write(3, 41, set_kept), write(4, 42, set_open)]);
+        actual.apply_bytes(&p).unwrap();
+        out.push(0, &p).unwrap();
+        out.flush().unwrap();
+        assert_eq!(i3948_holds(&out.player, set_kept), !keeps, "an entry");
+        assert!(i3948_holds(&out.player, set_open));
+        assert_eq!(
+            out.player.state(),
+            &shown(
+                &h,
+                Some((&closed, true)),
+                keeps.then_some(&out.inside),
+                actual.tree()
+            )
+            .unwrap()
+        );
+    }
+    KEEPS_NEW.set(true);
 }

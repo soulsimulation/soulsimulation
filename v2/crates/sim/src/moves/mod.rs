@@ -28,7 +28,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use replica::bodies::{Class, Want};
-use replica::effects::{Refusal, fixture_bytes};
+use replica::effects::{Refusal, Told, fixture_bytes};
 use replica::encode::{Name, decode};
 use replica::ids::{Id, Minter};
 use replica::moves::{Effector, Ended, Library, Move, MoveRecord};
@@ -120,6 +120,20 @@ pub trait Reach {
         Vec::new()
     }
 
+    /// Whether what act `form` of `body` at `node`, with `args`, needs of the thing's own fields and links holds as the
+    /// world and the entries `out` written since leave them (#9214): asked as its effects land, when what they read has
+    /// changed since they were decided. The world's rules answer it; it holds where no rules are asked.
+    fn still_needed(
+        &self,
+        _out: &[replica::effects::Effect],
+        _body: Id,
+        _node: Id,
+        _form: &str,
+        _args: &skills::form_runner::Args,
+    ) -> Result<(), Told> {
+        Ok(())
+    }
+
     /// Whether `body` sees thing `thing` (#5063): nothing between them hides it. An aimed move at a thing it sees
     /// beyond the move's reach, within [`SIGHT`], is made from afar. The N lane answers it; none is seen otherwise.
     fn seen(&self, _body: Id, _thing: Id) -> bool {
@@ -155,6 +169,13 @@ pub trait Reach {
     fn no_stand(&self, _body: Id, _target: Id, _point: &Name, _reach: i64) -> Option<NoStand> {
         None
     }
+
+    /// The point `at` of floor `floor`'s frame, µm, on the open ground's plan (x and z, µm), when a walk of `body` to
+    /// that point of the plan ends on that floor (#8746: a seat's own stand point, named by a sit out of reach). None:
+    /// not known, and it is not named. The N lane answers it.
+    fn on_plan(&self, _body: Id, _floor: Id, _at: replica::pose::Vec3) -> Option<[i64; 2]> {
+        None
+    }
 }
 
 /// Why a move out of reach names no place to stand (#8530, [`Reach::no_stand`]).
@@ -162,12 +183,20 @@ pub trait Reach {
 pub enum NoStand {
     /// The body is in a slot (seated, lying, standing in a place): it rises before it walks anywhere.
     InSlot,
+    /// The body is in a place of a thing that moves (a lift's cabin, a ride's seat, a boat): only that thing's forms
+    /// take it out, so it never rises; it waits for a stop where the point is within reach, or gets off (#8917).
+    Riding,
     /// No place a body may stand lies within reach of the point (over water, high on a wall): refused
     /// [`NO_PLACE_TO_STAND`].
     NoPlace,
     /// The nearest place within reach of the point is not joined on foot to where the body stands.
     NotJoined,
 }
+
+/// The words of a move out of reach of a body a moving thing carries ([`NoStand::Riding`], #8917): a rider's next step,
+/// as a rider's take is told (`skills::form_runner::out_of_ride`), never a rise.
+pub const RIDING_NEXT: &str = "; measured from the place the body rides in; next: wait for a stop where it is within \
+                               reach, or get off, then ask again";
 
 /// The refusal of a move whose point no place a body may stand reaches (#8530): the name the world's start gives a
 /// form whose walk point no body reaches (worldd's `no_reach`), so a client reads both alike.
@@ -232,6 +261,7 @@ fn measure(
                 Some(NoStand::InSlot) => {
                     "; measured from the place it is in; next: rise, then ask again".to_owned()
                 }
+                Some(NoStand::Riding) => RIDING_NEXT.to_owned(),
                 Some(NoStand::NoPlace) => {
                     code = NO_PLACE_TO_STAND;
                     "; no place a body may stand is within reach of it".to_owned()

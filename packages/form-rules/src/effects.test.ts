@@ -206,3 +206,58 @@ test('T0 values: a missing text argument is left out, and a set without a value 
 test('event names are namespace:name, the declaring kind\'s namespace before the name the entry writes', () => {
   for (const r of results()) for (const e of r.events) assert.match(e.event, /^[a-z0-9_]+:[a-z0-9_]+$/, e.event);
 });
+
+test('#8854: between two card tables no card is lost and neither can be emptied: what a leave has no room for stays in the hand', () => {
+  let state = { actor: 'b1', nodes: { room: { loose: ['a', 'b', 'b1'] }, a: { kind: 'eden:card_table' }, b: { kind: 'eden:card_table' }, b1: { hands: { left: null, right: null } } } } as unknown as State;
+  const count = (id: string, field: string, or: number) => (state.nodes[id].fields?.[field] as number | undefined) ?? or;
+  const hands = () => Object.keys(state.nodes).filter((id) => state.nodes[id].kind === 'eden:table_hand').sort();
+  const all = () => ['a', 'b'].reduce((n, t) => n + count(t, 'cards', 52) + count(t, 'pile', 0), 0) + hands().reduce((n, h) => n + count(h, 'cards', 0), 0);
+  let n = 0;
+  const act = (t: string, form: string, args?: Record<string, unknown>) => {
+    const result = effects({ kinds, act: { this: t, form, ...(args ? { args } : {}) }, state, receipt: `two${n++}` });
+    assert.equal(result.verdict, 'yes', `${form} at ${t}: ${JSON.stringify(result)}`);
+    const done = apply(state, result);
+    assert.ok(done.ok);
+    state = done.state;
+    assert.equal(all(), 104, `after ${form} at ${t}`);
+  };
+  // putting a hand down on the ground and picking it up are the body's own acts, not the table's
+  const held = () => state.nodes.b1.hands as Record<string, string | null>;
+  const loose = () => (state.nodes.room as unknown as { loose: string[] }).loose;
+  // one who holds a table hand sits in with it (#8880): it draws no second
+  const sit = (t: string) => {
+    act(t, 'sit_in', { seat: 'south' });
+    if (Object.values(held()).every((h) => h === null)) act(t, 'draw_a_hand');
+  };
+  for (let trip = 0; trip < 10; trip++) {
+    sit('b');
+    const side = Object.keys(held()).find((k) => held()[k])!, down = held()[side]!;
+    held()[side] = null;
+    loose().push(down);
+    act('b', 'leave');
+    held()[Object.keys(held()).find((k) => !held()[k])!] = down;
+    loose().splice(loose().indexOf(down), 1);
+    sit('a');
+    act('a', 'leave');
+    assert.deepEqual([count('a', 'cards', 52), count('b', 'cards', 52), hands().length], [52, 47, 1], `trip ${trip}`);
+  }
+  act('b', 'give_back');
+  assert.deepEqual([count('a', 'cards', 52), count('b', 'cards', 52), hands().length], [52, 52, 0], 'all of it can be given back');
+});
+
+test('#8880: a remove of what is held, holding none, is refused by name in any form but a leave, where it changes nothing', () => {
+  const table = kinds['eden:card_table'];
+  const lay = { ...table.forms!.give_back, needs: [], effects: [{ change: 'remove', what: { held: 'eden:table_hand' }, event: 'laid_down' }] };
+  const k = { ...kinds, 'eden:card_table': { ...table, forms: { ...table.forms, lay_down: lay } } as never };
+  const state = (hand: boolean): State => ({ actor: 'b1', now_us: 0, nodes: { room: { loose: ['t1', 'b1'] }, t1: { kind: 'eden:card_table', links: { player: ['b1'] } }, b1: { hands: { left: hand ? 'h1' : null, right: null } }, ...(hand ? { h1: { kind: 'eden:table_hand' } } : {}) } } as unknown as State);
+  const run = (form: string, hand: boolean) => effects({ kinds: k, act: { this: 't1', form }, state: state(hand), receipt: `r-${form}-${hand}` });
+  const none = run('lay_down', false);
+  assert.equal(none.verdict, 'no', JSON.stringify(none));
+  assert.deepEqual(['reason' in none && none.reason, 'detail' in none && none.detail], ['not_holding_kind', { kind: 'eden:table_hand' }]);
+  const one = run('lay_down', true);
+  assert.ok(one.verdict === 'yes' && 'changes' in one, JSON.stringify(one));
+  assert.deepEqual(one.changes.filter((c) => c.change === 'remove'), [{ change: 'remove', node: 'h1' }]);
+  // the shipped leave lays its hand down and, holding none, is still done
+  const left = run('leave', false);
+  assert.equal(left.verdict, 'yes', JSON.stringify(left));
+});

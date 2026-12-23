@@ -3,7 +3,7 @@
 # `v2/tools/ops/gateway-upgrade.sh` (systemctl restart) and the kill through `systemctl kill -s KILL`; each repeat
 # prints the event rows and the intents' row. The user's systemd manager is used when the runner has one, else the
 # system's through passwordless sudo. Runbook: v2/docs/runbook/gateway-upgrade.md. Manual, or on a same-repository
-# pull request that changes the run or the gateway's upgrade.
+# pull request that changes the run or the gateway's upgrade (on a hosted runner).
 name: gateway-linux
 on:
   workflow_dispatch:
@@ -35,7 +35,9 @@ defaults:
 jobs:
   o16:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ${{ inputs.runner == 'hosted' && 'ubuntu-latest' || fromJSON('["self-hosted","souls-timed"]') }}
+    # A pull request's run is hosted: it checks that the unit restarts and comes back, which needs a systemd manager, and
+    # the shared build machine gives its runners none (no user manager, no sudo), so every such run there was red.
+    runs-on: ${{ (github.event_name == 'pull_request' || inputs.runner == 'hosted') && 'ubuntu-latest' || fromJSON('["self-hosted","souls-timed"]') }}
     timeout-minutes: 60
     env:
       AGENTS: ${{ inputs.agents || '100' }}
@@ -53,7 +55,7 @@ jobs:
           { echo "PER_RUN=$d"; echo "TMPDIR=$d/tmp"; } >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       # As timed-run.yml's v2-bench: the pinned channel, minimal profile, in the per-run directory.
       - name: Rust toolchain

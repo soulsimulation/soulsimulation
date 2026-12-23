@@ -3,6 +3,7 @@
   "kind": "eden:screen",
   "owner": "thing",
   "state": {
+    "carry_crew": { "n": 32, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } },
     "on": {
       "n": 28,
       "type": "bool",
@@ -37,6 +38,8 @@
     }
   },
   "points": {
+    "grip_left": { "role": "grip", "at_mm": [-1180, 900, 0], "hand_offsets_mm": [[0, 0, -180], [0, 0, 180]] },
+    "grip_right": { "role": "grip", "at_mm": [1180, 900, 0], "hand_offsets_mm": [[0, 0, -180], [0, 0, 180]] },
     "front": {
       "role": "stand",
       "at_mm": [

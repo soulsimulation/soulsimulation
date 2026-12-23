@@ -62,6 +62,19 @@ use replica::time::Micros;
 
 type R<T> = Result<T, Refusal>;
 
+/// Why an act prepared off the clock is refused `edit.body-stale` at its commit (#8744), one sentence a cause, each with
+/// the next step. An act may be checked against bodies anywhere in the world (every body of a size other than the
+/// standard one), so no sentence says one is near, nor which body it is. This one: a body it was checked against is gone.
+pub const BODY_LEFT: &str =
+    "a body the act was checked against left the world while the act was prepared; next: ask again";
+/// One came to where the act is checked against it, moved, or changed its size, its stance or its act.
+pub const BODY_MOVED: &str = "a body the act is checked against came, moved, or changed its size, stance or act while \
+                              the act was prepared; next: ask again";
+/// One is where it was prepared, but the ground there does not hold it as it did: the ground differs, its height on it,
+/// or the room over it.
+pub const GROUND_CHANGED: &str = "a body the act is checked against no longer stands or fits on its ground as it did \
+                                  when the act was prepared; next: ask again";
+
 fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
     Err(Refusal {
         name,
@@ -689,6 +702,10 @@ impl Joint for Alone {
 /// Every body's claims, input and mover state; the only way any of them is moved or posed.
 #[derive(Default)]
 pub struct Controller {
+    /// #9097: where a place a body is held in is, as its thing's entry gives it ([`crate::setdown::body_on`]): set by
+    /// the world with its entries, read where bodies are judged against each other ([`Controller::step_crews`]'s
+    /// crossings). None: only the points things list.
+    pub slot_points: Option<std::sync::Arc<crate::setdown::SlotPoints>>,
     /// Monotonic activity-track installation identity; never reused after body removal.
     track_generation: u64,
     bodies: BTreeMap<Id, Slot>,
@@ -711,6 +728,8 @@ pub struct Controller {
     /// stepped out of any body's room once they stand ([`Controller::landed_by_bound`]); the runner drops those left
     /// at its next tick.
     bounded: BTreeMap<Id, i64>,
+    /// The hands of each body that hold something, as the world last said ([`Controller::set_full_hands`]).
+    full_hands: BTreeMap<Id, BTreeSet<Name>>,
 }
 
 /// Moves `body` from one of the controller's maps to the other, at rest in `pose`, for the driver steering it.
@@ -985,6 +1004,22 @@ impl Controller {
         })
     }
 
+    /// Each body's hands that hold something now, from the world's tree ([`crate::slots::hands::full_hands`], #9282): a
+    /// body not named has none full.
+    pub fn set_full_hands(&mut self, full: BTreeMap<Id, BTreeSet<Name>>) {
+        self.full_hands = full;
+    }
+
+    /// The hands `body` climbs with, in its family's order: a hand that holds something takes no hold (#9282), whether
+    /// the climb is along a ladder or up a line of holds into a place.
+    pub fn climbing_hands(&self, body: Id) -> Vec<Name> {
+        let mut hands = self.limbs(body, Class::Manipulator);
+        if let Some(full) = self.full_hands.get(&body) {
+            hands.retain(|h| !full.contains(h));
+        }
+        hands
+    }
+
     /// The admitted build, retained separately from the mover's position.
     pub fn build(&self, body: Id) -> Option<Build> {
         self.get(body).map(|s| s.build)
@@ -1101,7 +1136,7 @@ impl Controller {
     pub fn certify_rebinds(&self, prepared: &[PreparedRebind]) -> R<Vec<(BuildBasis, Moved)>> {
         match self.certify_or_walked(prepared)? {
             Certified::Ready(out) => Ok(out),
-            Certified::WalkedOn => refuse("edit.body-stale", "prepared triangle differs"),
+            Certified::WalkedOn => refuse("edit.body-stale", BODY_MOVED),
         }
     }
 
@@ -1114,7 +1149,7 @@ impl Controller {
         for target in prepared {
             let before = &target.before;
             let Some(current) = self.build_basis(before.moved.id) else {
-                return refuse("edit.body-stale", "prepared body missing");
+                return refuse("edit.body-stale", BODY_LEFT);
             };
             // #8572, #8584: a body the world still moves (a glide, or its own carry along a track) to the landing it was
             // prepared at stands on no triangle: it is placed on the surface as it is then when it lands, and the commit
@@ -1132,7 +1167,7 @@ impl Controller {
                 || !self.bodies.contains_key(&before.moved.id)
                 || !seen.insert(before.moved.id)
             {
-                return refuse("edit.body-stale", "prepared body changed");
+                return refuse("edit.body-stale", BODY_MOVED);
             }
             if moving {
                 continue;
@@ -1143,7 +1178,7 @@ impl Controller {
                 None => {
                     return Err(Refusal {
                         name: "edit.body-stale",
-                        detail: "prepared triangle differs".into(),
+                        detail: GROUND_CHANGED.into(),
                     });
                 }
             }
@@ -1165,7 +1200,7 @@ impl Controller {
                 || after.pose != before.moved.pose
                 || after.linear != before.moved.linear
             {
-                return refuse("edit.body-stale", "prepared body changed");
+                return refuse("edit.body-stale", BODY_MOVED);
             }
         }
         Ok(())
@@ -1373,6 +1408,16 @@ impl Controller {
         self.carry(body, track)?;
         if let Some(trip) = &mut self.slot(body)?.trip {
             trip.driver = Some(driver);
+        }
+        Ok(())
+    }
+
+    /// A move can start after the mover has stepped for this tick. Publish its starting turn with the
+    /// move, and keep that input for subsequent steps. A body already in a slot keeps its local pose.
+    pub(crate) fn face_now(&mut self, body: Id, driver: Driver, facing: Quat) -> R<()> {
+        self.set(body, driver, Part::Facing(facing))?;
+        if let Some(s) = self.bodies.get_mut(&body) {
+            s.moved.pose.orientation = facing;
         }
         Ok(())
     }
@@ -1928,6 +1973,11 @@ impl Controller {
         Some(&self.bodies.get(&body)?.track.as_ref()?.line)
     }
 
+    /// How fast the track `body` is carried along carries it, µm a second, if one does (#5563).
+    pub fn track_speed(&self, body: Id) -> Option<i64> {
+        Some(self.bodies.get(&body)?.track.as_ref()?.speed)
+    }
+
     /// Whether `body` is being carried, across a link or by the world's own rule (a track or a glide).
     pub fn carried(&self, body: Id) -> bool {
         self.bodies
@@ -1954,6 +2004,14 @@ impl Controller {
     /// Every body the controller holds, each once: those it steps and those resting in a slot (seated, lying, rising).
     pub fn ids(&self) -> impl Iterator<Item = Id> + '_ {
         self.bodies.keys().chain(self.rested.keys()).copied()
+    }
+
+    /// The same bodies as [`Controller::ids`], with their families in one pass.
+    pub fn families(&self) -> impl Iterator<Item = (Id, &Family)> {
+        self.bodies
+            .iter()
+            .chain(&self.rested)
+            .map(|(&id, slot)| (id, slot.claims.family()))
     }
 
     /// Sets one part of `body`'s input, if `driver` holds its resources (`resource-not-held`, `resource-missing`).
@@ -2442,7 +2500,7 @@ impl Controller {
                 }
             }
         }
-        self.reserve_crossings(tree, &mut paths, &mut blocked);
+        self.reserve_crossings(tree, at, &mut paths, &mut blocked);
         // The step was tried on a copy. Stand at the original supported point and
         // retain the order. No rejected sample reaches the index or the log.
         for id in blocked {
@@ -2975,13 +3033,17 @@ mod class_tests {
                 _ => slot.moved.pose.frame.node = Id::new(Scope([0x66; 16]), 2).unwrap(),
             }
             let changed = c.build_basis(id).unwrap();
-            assert_eq!(
-                c.certify_rebinds(std::slice::from_ref(&target))
-                    .unwrap_err()
-                    .name,
-                "edit.body-stale",
-                "case {change}"
-            );
+            let stale = c
+                .certify_rebinds(std::slice::from_ref(&target))
+                .unwrap_err();
+            assert_eq!(stale.name, "edit.body-stale", "case {change}");
+            // #8744: raised off its ground where it stands, the ground is what differs; every other case is the body.
+            let said = if change == 1 {
+                GROUND_CHANGED
+            } else {
+                BODY_MOVED
+            };
+            assert_eq!(stale.detail, said, "case {change}");
             assert_eq!(c.build_basis(id).unwrap(), changed);
             let slot = c.bodies.get_mut(&id).unwrap();
             slot.moved = current.moved;
@@ -3001,11 +3063,21 @@ mod class_tests {
         .unwrap();
         let changed = c.build_basis(id).unwrap();
         assert_ne!(changed.claims, current.claims);
+        let gone = Controller::new()
+            .certify_rebinds(std::slice::from_ref(&target))
+            .unwrap_err();
+        assert_eq!(
+            (gone.name, gone.detail.as_str()),
+            ("edit.body-stale", BODY_LEFT)
+        );
         assert_eq!(
             c.certify_rebinds(&[target]).unwrap_err().name,
             "edit.body-stale"
         );
         assert_eq!(c.build_basis(id).unwrap(), changed);
+        for said in [BODY_LEFT, BODY_MOVED, GROUND_CHANGED] {
+            assert!(said.ends_with("; next: ask again"), "{said}");
+        }
     }
 
     #[test]

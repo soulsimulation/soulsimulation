@@ -199,6 +199,62 @@ async fn i5216_edits_past_the_checkers_line_are_refused_by_name_and_the_next_com
     assert_eq!(got.kind, 1, "the next edit commits: {got:?}");
 }
 
+/// #8714: an undo's check is measured as an edit's is (its stages and its ground in `health.json`), and cuts the ground
+/// once: the cut its guard made is the walkers' maps' and the checker's own town's, so the edit after it is cut once
+/// too. An edit the guard refuses is counted with the cut it made.
+#[tokio::test(flavor = "multi_thread")]
+async fn i8714_an_undo_is_measured_by_stage_and_it_and_the_next_edit_cut_the_ground_once() {
+    let text = testworld::generate(1, 0).unwrap().text;
+    let (x0, z0) = clear_row(&text);
+    let d = scratch("i8714-undo");
+    let w = seed(&d, &text, 1, (x0, z0));
+    let (c, creator) = creator(0xc0);
+    static_creator(&w, c);
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 60);
+    let (url, tokens) = gateway(&socket, &[creator]).await;
+    let mut ws = sign_in(&url, &tokens[0]).await;
+    let at = |dx: i64| wall(&w, (x0 + dx) * M, (z0 + 4) * M);
+    let asked = [
+        ("a wall", Asked::Batch(vec![at(20)], None)),
+        ("its undo", Asked::Undo),
+        ("a wall after it", Asked::Batch(vec![at(30)], None)),
+    ];
+    let mut version = 0;
+    for (k, (what, ask)) in asked.iter().enumerate() {
+        let n = k as i128 + 1;
+        let bytes = asked_intent(&w, creator, n as u64, version, ask);
+        let (got, _) = send(&mut ws, bytes).await;
+        assert_eq!(got.kind, 1, "{what} commits: {got:?}");
+        version = got.version;
+        let e = edit_check(&w, n);
+        println!("#8714 {what}: edit_check {}", e.to_json());
+        assert_eq!(gauge(&e, &["checked"]), n, "{what} is checked once");
+        assert_eq!(gauge(&e, &["cuts"]), n, "{what} cuts the ground once");
+        for stage in ["plan", "maps"] {
+            assert!(gauge(&e, &["last_us", stage]) > 0, "{what}: {stage}");
+        }
+        cut_alone(&e, 4);
+    }
+    // A wall where a Soul stands (its first act, a walk, brings it there): the guard cuts the ground, and refuses.
+    let (x, z) = ((x0 + 4) * M, (z0 + 4) * M);
+    let mut souls = connect_socket(&socket);
+    walk(&mut souls, &w, w.souls[0], 1, x, z);
+    souls
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    assert_eq!(socket_end(&mut souls).kind, 1, "the walk ends");
+    let onto = Asked::Batch(vec![wall(&w, x, z)], None);
+    let (got, _) = send(&mut ws, asked_intent(&w, creator, 4, version, &onto)).await;
+    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.would-bury"));
+    assert_eq!(
+        gauge(&edit_check(&w, 4), &["cuts"]),
+        4,
+        "refused, its cut counted"
+    );
+}
+
 /// The checker's gauge (`edit_check` in the world's `health.json`) once it has checked `n` edits: the last edit's
 /// stages, µs, by name, and its other numbers.
 fn edit_check(w: &Seeded, n: i128) -> json::Value {
@@ -357,5 +413,329 @@ async fn i5216_the_27_nov_edit_on_eden_by_stage() {
         n += 1;
         said("a wall after", &got, took, &edit_check(&w, n));
         version = got.version;
+    }
+}
+
+/// The places of [`i8366_land_edits_on_eden_send_to_answer`], in metres: open ground, then ground with buildings near
+/// (`sim`'s `land_spots` and `land_spots_by_buildings`), then six more spread over the open ground.
+const LAND_AT: [(i64, i64); 16] = [
+    (300, 60),
+    (-150, 180),
+    (120, -300),
+    (-300, -60),
+    (200, 200),
+    (322, 38),
+    (198, 202),
+    (-283, -47),
+    (-243, -67),
+    (100, -280),
+    (0, 330),
+    (-330, 250),
+    (330, -200),
+    (-100, -330),
+    (260, 300),
+    (-340, -250),
+];
+
+/// What a creator's client sends for a round hill or pond of `r` m and `h` mm at (`cx`, `cz`) m (soul's
+/// `src/creator/terrain`): the landform's place, the open ground's changed tiles, and a move for each thing the
+/// ground is raised or lowered under. → the operations, and how many tiles change.
+fn land_ops(
+    copy: &replica::apply::Replica,
+    ground: Id,
+    (cx, cz): (i64, i64),
+    r: i64,
+    h: i64,
+    water: Option<i64>,
+) -> (Vec<Op>, usize) {
+    use replica::effects::{Body, Change, ChangeRec, Effect, Envelope, Part, Rest};
+    use sim::ground::scene::{
+        F_OUTLINE, F_PLACE_OF, F_TILE_SIZE, F_TILES, F_WATER_LEVEL, PLACE, Terrain,
+    };
+    let int = |v: &Value| match v {
+        Value::Uint(u) => *u as i64,
+        Value::Nint(n) => -1 - *n as i64,
+        _ => panic!("a whole number"),
+    };
+    let t = copy.tree();
+    let gh = t.handle(ground).unwrap();
+    let g = t.node(gh).unwrap();
+    let side = int(&g.fields()[&F_TILE_SIZE]);
+    let Value::Array(rows) = &g.fields()[&F_TILES] else {
+        panic!("the open ground has tiles")
+    };
+    let rise = |x: i64, z: i64| {
+        let (dx, dz) = ((x - cx * 1000) as f64, (z - cz * 1000) as f64);
+        let q = (dx * dx + dz * dz) / ((r * 1000) as f64).powi(2);
+        if q >= 1.0 {
+            0
+        } else {
+            (h as f64 * (1.0 - q) * (1.0 - q)).round() as i32
+        }
+    };
+    let (mut all, mut patched) = (Vec::new(), Vec::new());
+    for row in rows {
+        let Value::Array(f) = row else {
+            panic!("a tile is a row")
+        };
+        let (tx, tz) = (int(&f[0]), int(&f[1]));
+        let (Value::Bytes(heights), Value::Bytes(classes)) = (&f[2], &f[3]) else {
+            panic!("a tile's heights and classes")
+        };
+        let n = classes.len().isqrt();
+        let mut now = heights.clone();
+        for j in 0..=n {
+            for i in 0..=n {
+                let k = (j * (n + 1) + i) * 4;
+                let at = |t: i64, i: usize| t * side + i as i64 * side / n as i64;
+                let old = i32::from_le_bytes(now[k..k + 4].try_into().unwrap());
+                now[k..k + 4].copy_from_slice(&(old + rise(at(tx, i), at(tz, j))).to_le_bytes());
+            }
+        }
+        let is_changed = now != *heights;
+        let row = Value::Array(vec![
+            f[0].clone(),
+            f[1].clone(),
+            Value::Bytes(now),
+            f[3].clone(),
+        ]);
+        if is_changed {
+            patched.push(row.clone());
+        }
+        all.push(row);
+    }
+    let tiles = patched.len();
+    // The ground as the edit leaves it: what each thing on it is lifted by.
+    let part = Part::of_effects(
+        copy.header().hash().to_bytes().to_vec(),
+        vec![Effect {
+            envelope: Envelope {
+                sequence: copy.version(),
+                at: i64::MAX / 2,
+                cause: replica::effects::Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: ground,
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change: Change::Set {
+                    node: ground,
+                    field: F_TILES,
+                    to: Value::Array(all),
+                    by: None,
+                },
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        }],
+    )
+    .unwrap();
+    let mut after = t.frozen();
+    after.apply(copy.header(), &part).unwrap();
+    let (old, new) = (
+        Terrain::of(t, ground).unwrap().unwrap(),
+        Terrain::of(&after, ground).unwrap().unwrap(),
+    );
+    let corner = |x: i64, z: i64| {
+        let of = |v: i64| match u64::try_from(v) {
+            Ok(u) => Value::Uint(u),
+            Err(_) => Value::Nint((-1 - v) as u64),
+        };
+        Value::Array(vec![of(x * 1000), of(z * 1000)])
+    };
+    let mut fields = BTreeMap::from([(
+        F_OUTLINE,
+        Value::Array(vec![
+            corner(cx - r, cz - r),
+            corner(cx + r, cz - r),
+            corner(cx + r, cz + r),
+            corner(cx - r, cz + r),
+        ]),
+    )]);
+    match water {
+        Some(level) => {
+            fields.insert(F_PLACE_OF, Value::Text(Name::new("eden:water").unwrap()));
+            fields.insert(F_WATER_LEVEL, Value::Nint((-1 - level) as u64));
+        }
+        None => {
+            fields.insert(F_PLACE_OF, Value::Text(Name::new("eden:landform").unwrap()));
+        }
+    }
+    let plain = |c| replica::world_model::plain(t.node(c).unwrap().kind().as_str()).to_owned();
+    let place = *t
+        .children(gh)
+        .unwrap()
+        .iter()
+        .find(|&&c| plain(c) == PLACE)
+        .expect("a place");
+    let mut ops = vec![
+        Op::Place {
+            name: 1,
+            kind: t.node(place).unwrap().kind().clone(),
+            parent: Ref::Node(ground),
+            at: Spot {
+                slot: None,
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::None,
+            },
+            audience: Audience::Everyone,
+            fields,
+        },
+        Op::Rows {
+            node: Ref::Node(ground),
+            field: F_TILES,
+            rows: patched,
+        },
+    ];
+    for &c in t.children(gh).unwrap() {
+        let n = t.node(c).unwrap();
+        let (Some(p), None, false) = (n.place(), n.slot(), plain(c) == PLACE) else {
+            continue;
+        };
+        let at = |t: &Terrain| t.height_at(p.position.x, p.position.z).unwrap_or(0);
+        let by = at(&new) - at(&old);
+        if by != 0 {
+            ops.push(Op::Move {
+                node: Ref::Node(n.id()),
+                at: Spot {
+                    slot: None,
+                    position: Vec3::new(p.position.x, p.position.y + by, p.position.z),
+                    orientation: p.orientation,
+                    support: p.support,
+                },
+            });
+        }
+    }
+    (ops, tiles)
+}
+
+/// A measurement (#8366): what a creator waits for a land edit and for its undo on Eden as the facts file gives it
+/// (`EDEN_FACTS`; run with `--release` and the world's folder on a quiet disk), from its send to its answer on the
+/// world's socket (a land edit is over a frame's limit, and the gateway hands such an edit on there), with the
+/// checker's stages and the clock's late ticks beside it. At each of 16 places a hill and a pond, `LAND_ROUNDS` (2)
+/// times in other sizes, each undone before the next; and a wall and its undo as the control. One line an edit, then
+/// p50, p95 and the longest of each sort. Every edit is judged by its work: never the whole ground.
+#[test]
+#[ignore = "a measurement: needs the exported Eden facts file (EDEN_FACTS)"]
+fn i8366_land_edits_on_eden_send_to_answer() {
+    let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").expect("EDEN_FACTS")).unwrap();
+    let rounds: usize = std::env::var("LAND_ROUNDS")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(2);
+    let (x0, z0) = clear_row(&text);
+    let d = scratch("i8366-land");
+    let w = seed(&d, &text, 4, (x0, z0));
+    let (c, creator) = creator(0xc0);
+    static_creator(&w, c);
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 300);
+    // The world as served, before any edit.
+    let (copy, _) = served_copy(&w);
+    let mut edits = connect_socket(&socket);
+    let mut send = |bytes: Vec<u8>| {
+        let t = Instant::now();
+        let long = u32::try_from(bytes.len()).unwrap();
+        edits.write_all(&long.to_be_bytes()).unwrap();
+        edits.write_all(&bytes).unwrap();
+        let got = socket_answer(&mut edits);
+        (got, t.elapsed())
+    };
+    let mut souls = connect_socket(&socket);
+    let load = || {
+        std::fs::read_to_string("/proc/loadavg")
+            .map(|l| l.split(' ').next().unwrap_or("").to_owned())
+            .unwrap_or_default()
+    };
+    let health = |path: &[&str]| {
+        let h = std::fs::read_to_string(w.dir.join("health.json")).unwrap();
+        let h = json::parse(&h).unwrap();
+        path.iter()
+            .try_fold(&h, |v, k| v.get(k))
+            .map(|v| v.to_json())
+    };
+    println!("tick lag before: {:?}", health(&["tick_lag"]));
+    let (mut sequence, mut version, mut n) = (0u64, 0u64, 0i128);
+    let mut took_all: BTreeMap<&str, Vec<u128>> = BTreeMap::new();
+    let mut refused = 0;
+    for round in 0..rounds {
+        for (k, &at) in LAND_AT.iter().enumerate() {
+            // A Soul on its way the whole time, away from every edit.
+            walk(
+                &mut souls,
+                &w,
+                w.souls[0],
+                1 + (round * LAND_AT.len() + k) as u64,
+                (x0 + 20 * (k as i64 % 2)) * M,
+                z0 * M,
+            );
+            let size = (k + 5 * round) as i64;
+            let hill = (20 + 4 * (size % 16), 5_000 + 1_000 * (size % 16));
+            let pond = (3 + size % 10, -1_200);
+            for (what, undone, (r, h), water) in [
+                ("hill", "hill undone", hill, None),
+                ("pond", "pond undone", pond, Some(-200)),
+                ("wall", "wall undone", (0, 0), None),
+            ] {
+                let (ops, tiles) = if what == "wall" {
+                    (vec![wall(&w, (x0 + 40) * M, (z0 + 4) * M)], 0)
+                } else {
+                    land_ops(&copy, w.ground, at, r, h, water)
+                };
+                let count = ops.len();
+                sequence += 1;
+                let edit = edit_batch_intent(&w, creator, sequence, version, ops);
+                let bytes = edit.len();
+                let (got, took) = send(edit);
+                n += 1;
+                version = version.max(got.version);
+                let e = edit_check(&w, n);
+                let line = |what: &str, took: Duration, e: &json::Value| {
+                    println!(
+                        "LAND {what} {at:?} r {r} tiles {tiles} ops {count} sent {bytes} B: {} ms, load {}, {}",
+                        took.as_millis(),
+                        load(),
+                        e.to_json()
+                    );
+                };
+                if got.kind != 1 {
+                    println!(
+                        "LAND refused {what} {at:?} r {r}: {} {}",
+                        got.reason, got.detail
+                    );
+                    refused += 1;
+                    continue;
+                }
+                line(what, took, &e);
+                assert_eq!(gauge(&e, &["whole", "count"]), 0, "{}", e.to_json());
+                took_all.entry(what).or_default().push(took.as_millis());
+                sequence += 1;
+                let undo = asked_intent(&w, creator, sequence, version, &Asked::Undo);
+                let (got, took) = send(undo);
+                n += 1;
+                version = version.max(got.version);
+                assert_eq!(got.kind, 1, "{what} at {at:?} is undone: {got:?}");
+                line(undone, took, &edit_check(&w, n));
+                took_all.entry(undone).or_default().push(took.as_millis());
+            }
+        }
+    }
+    println!(
+        "tick lag after: {:?}, refused {refused}",
+        health(&["tick_lag"])
+    );
+    for (what, ms) in &mut took_all {
+        ms.sort_unstable();
+        let at = |q: usize| ms[(ms.len() * q).div_ceil(100).max(1) - 1];
+        println!(
+            "SUM {what}: {} edits, p50 {} ms, p95 {} ms, longest {} ms",
+            ms.len(),
+            at(50),
+            at(95),
+            at(100)
+        );
     }
 }

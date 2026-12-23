@@ -158,6 +158,82 @@ plan's `views` (`[{"name", "from": [x, y, z], "at": [x, y, z], "fov"?}]`, metres
 folder's `shots/`. It prints `ready <page>` and stays up until Ctrl-C (`--exit`: it ends at once), then stops what it
 started. Fake minds only; the record is the run folder's `showcase.json`.
 
+`tools/playtest/eden-showcase/use-check.mjs --dir .local/<fresh> [--only <area>]` sweeps every act of the kinds the plans
+place, with the plans applied first; when any plan does not apply it stops with each plan's code and never goes on as
+a sweep without them (#8722).
+
+### One room made by residents and by a creator
+
+`tools/playtest/room-two-ways/room.mjs` (#8656) makes the same five-thing room twice from the same stock, each time in
+its own local world: once by two scripted residents with ordinary commands, once by the creator's edits with one
+scripted resident there. Each half then tries the same hard cases: a thing in use, in a hand, too heavy for one, where
+somebody stands, across somebody's only way out, and taken away again. It judges nothing: it writes what the world
+answered, how long it took and where each thing ended, to `record.json` and `record.md`.
+
+```
+node tools/playtest/room-two-ways/room.mjs residents --dir .local/<fresh folder>
+node tools/playtest/room-two-ways/room.mjs creator --dir .local/<fresh folder>
+node tools/playtest/room-two-ways/room.mjs carry --dir .local/<fresh folder>
+```
+
+`carry` (#8802) has the two residents lift the bench and twenty-three other things that need two, carry each 5 m over open
+ground and set it down; it fails when one is refused or falls short, by the world's own answer to where the thing is.
+When the public stream does not show the thing there within 15 s, the run says the picture is late, and counts those
+apart: that is no failed carry. Nine of them are tall and carried standing (#8885: a fridge, a wardrobe, a screen and
+six more): for these the run also fails when the stream has the thing turned other than about the vertical, in its
+carriers' hands or set down. `--film` records the bench, the fridge and the wardrobe from the page.
+
+### A gathering rehearsed in a borrowed room
+
+`tools/playtest/gathering/rehearse.mjs` (#8646) plays one card gathering from one host intention in the district
+template's reading hall, with a fixed script and no mind:
+
+```sh
+node tools/playtest/gathering/rehearse.mjs --dir .local/<fresh folder>
+```
+
+Six scripted Souls (a host, a helper who agrees, a helper who declines, a guest, a late guest, a guest who says no)
+use only the pinned client's ordinary commands: the host's public line and a calendar notice, each guest asked by name
+with `invite` from where the host stands (three say yes, one says no, and the host reads each answer), a favour asked
+by speech, a table pushed in and chairs carried over from the houses, one round at the card table with a late arrival
+and a hand left mid-turn, then everyone leaves, the borrowed chair goes home and the next person sits down to a new
+round. The setup stores one card table on the square and a notice board on the commons before the world starts;
+nothing is built.
+
+Each step records who sent which words, the world's answer, and what the public stream showed meanwhile (each body's
+place in each part of the stream, read with `observer/new-engine/stream.mjs`). It is looked at once it shows the moment
+of the answer; a step whose picture came more than 2 s late says so and is counted apart. A step fails on an answer it does not take or
+on a failed check: a body that changes place without the way between, a thing taken or put down out of reach. The
+run goes on after a failure and names the first of each kind: `refusal` (the world said no, with a reason), `setup`
+(the scenario's own) or `defect`. It writes `steps.md` and `steps.json` (names, words, outcomes and checks) and
+`rehearsal-private.json` (every answer; private). It runs six Soul clients, about ten minutes: use a machine that
+may run that many. A pass is a rehearsal, not a voluntary return, and its return is minutes later, not a day.
+
+### A conversation carried across a walk and an interruption
+
+`tools/playtest/conversation-walk/rehearse.mjs` (#8647) plays one conversation between two Souls that walk together,
+with a fixed script and no mind, in the district template as committed (nothing stored, nothing built):
+
+```sh
+node tools/playtest/conversation-walk/rehearse.mjs --dir .local/<fresh folder>
+```
+
+Ada and Ben talk on Old Town Square, aloud and in private (`converse start|accept|say [--private]`). Ben asks to
+follow Ada (`together offer follow`), she accepts and walks to the library door while both keep talking. At the
+doorway Cyrus stops Ada (`say --to`) and Ben waits; Cyrus needs to get past, so Ben steps aside, which ends his follow.
+Ada picks the thread up again, Ben follows again, they go in through the door and talk inside; then Ben stops
+following and stays while Ada walks on, and both leave the conversation. A control at the end has Ada talk plainly to
+Cyrus outside any conversation, before and after he takes a step.
+
+Each step records its words, the world's answer and what the public stream showed (each body's place five times a
+second, and every public line). Each line is also kept in a ledger: aloud or members only, who heard it by their own
+Soul's events, and whether the public stream carried its words. Checks: no body changes place without the way between;
+the follower keeps up on a walk, stays when the leader stops, and stays behind once he has stopped following; a walk
+takes real time; each line reaches whom it is for and no private line reaches Cyrus or the public stream; both Souls
+still list the conversation after the interruption and neither does after both leave. A failed step is a `refusal`, a
+`defect` or a `script gap`. It writes `steps.md`, `steps.json` (no ids) and `rehearsal-private.json` (every answer;
+private). Three Soul clients, about three minutes.
+
 ## A run
 
 `run` executes eight steps. Each writes `receipts/<n>-<step>.json`. A failed step stops the run and leaves

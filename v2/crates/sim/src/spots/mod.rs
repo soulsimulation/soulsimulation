@@ -97,6 +97,38 @@ pub const CLEAR: i64 = 700_000;
 pub const NEAR_PITCH: i64 = 100_000;
 pub const NEAR_MOST: i64 = 400_000;
 pub const NEAR_EACH: i64 = 12;
+/// The fine rings around a target, in table order. Distances in µm.
+/// Used also to explain a refused station, within its arrival tolerance.
+pub fn fine_places(t: Vec3, within: i64) -> impl Iterator<Item = Vec3> {
+    (1..=NEAR_MOST.min(within) / NEAR_PITCH)
+        .map(|i| i * NEAR_PITCH)
+        .flat_map(move |r| {
+            (0..NEAR_EACH).map(move |j| {
+                let off = Quat::from_yaw_mdeg(j * 360_000 / NEAR_EACH)
+                    .and_then(|q| q.rotate(Vec3::new(0, 0, r)))
+                    .unwrap_or(Vec3::ZERO);
+                Vec3::new(t.x + off.x, t.y, t.z + off.z)
+            })
+        })
+}
+
+/// Horizontal room (µm) for a standing pair at an ordinary or fine place.
+pub fn still_room(size: Size, s: Size, fine: bool) -> i64 {
+    let both = size.radius_mm() + s.radius_mm();
+    let extra = if size == Size::Standard && s == Size::Standard && !fine {
+        0
+    } else {
+        140
+    };
+    (both + extra) * 1000
+}
+
+/// Does a stationary body at w keep the place q for a worker of size
+/// `size`? Both positions in world µm, after the ground lookup.
+pub fn kept_by_standing(size: Size, q: Vec3, fine: bool, s: Size, w: Vec3) -> bool {
+    (w.y - q.y).abs() < LEVEL && flat(w, q) < still_room(size, s, fine)
+}
+
 /// How far round a crowded target its overflow points lie, µm (A2-5): a walker is refused `spot-none-free` only when
 /// no free standing point is within this.
 pub const OVERFLOW: i64 = 15_000_000;
@@ -184,17 +216,9 @@ struct Stay<'a> {
 /// one granted.
 fn stand(stay: Stay, asker: Id, size: Size, p: &Place, g: &dyn Ground, node: Id) -> Option<Vec3> {
     let fine = p.ring == 0 && p.k > 0;
-    let room = |s: Size| {
-        let both = size.radius_mm() + s.radius_mm();
-        let extra = if size == Size::Standard && s == Size::Standard && !fine {
-            0
-        } else {
-            140
-        };
-        (both + extra) * 1000
-    };
+    let room = |s: Size| still_room(size, s, fine);
     let level = |w: Vec3, q: Vec3| (w.y - q.y).abs() < LEVEL;
-    let within = |w: Vec3, s: Size, q: Vec3| level(w, q) && flat(w, q) < room(s);
+    let within = |w: Vec3, s: Size, q: Vec3| kept_by_standing(size, q, fine, s, w);
     // Clear of every body that stays, each by its own room.
     let clear = |q: Vec3| {
         !stay.still.iter().any(|&(_, w, s)| within(w, s, q))
@@ -420,6 +444,14 @@ pub trait Ground {
     fn mouth(&self, _node: Id, _p: Vec3) -> bool {
         false
     }
+    /// Whether [`Ground::stand`] gives the point it was asked, to the millimetre across x and z, as a walk map's spot
+    /// does. Then every place of one of [`within`]'s rings lies nearer the target than any place of the next ring
+    /// ([`REACH_PITCH`] apart), and with no walker to measure a walk for, the nearest place is on the first ring that
+    /// has one: the rings past it are not tried (#8943). A ground that cannot tell says `false`, and every ring is
+    /// tried.
+    fn stands_where_asked(&self) -> bool {
+        false
+    }
     /// The walking distance from `a` on node `an` to `b` on node `bn`, never through a wall; `None` with no way there.
     fn walk(&mut self, an: Id, a: Vec3, bn: Id, b: Vec3) -> Option<i64>;
     /// Whether a walk from `a` to `b` may find a way: `false` only when none can (no portal or link joins them),
@@ -431,6 +463,16 @@ pub trait Ground {
     /// order tried, and the point there. None, the default: it does not overflow.
     fn overflow_at(&self, _node: Id, _p: Vec3) -> Vec<(Id, Vec3)> {
         Vec::new()
+    }
+    /// Whether a walk by `body` standing at `from` (a node and the point in its frame, height included) to point `p`
+    /// of `node` ends on `node` (#8964), as its own walk judges the ground there: with its own abilities (a body that
+    /// may wade or swim stands in water a walker does not, #8992). A point of the open ground is walked to on the level the walk's own rule picks
+    /// at that point of its plan (`walk::View::level_under`: of the open ground and the floors over it there, the one
+    /// nearest the walker's own level that its walk may reach), so from a deck a point on the ground under that deck
+    /// is walked to on the deck. A point of any other node is walked to on that node. Map lookups only, no route
+    /// search. A ground that cannot tell says `true`.
+    fn walk_ends_on(&self, _body: Id, _from: (Id, Vec3), _node: Id, _p: Vec3) -> bool {
+        true
     }
     /// Where an asker at `p` on `node` leaves from: where it stands, else the nearest point of the walkable ground
     /// within the walk's own reach of it (a body pressed on an obstacle's edge, its centre a hair off the ground), as
@@ -454,6 +496,10 @@ pub trait ClassGround {
     }
     fn overflow_at(&self, _size: Size, _node: Id, _p: Vec3) -> Vec<(Id, Vec3)> {
         Vec::new()
+    }
+    /// [`Ground::walk_ends_on`] for a body of class `size`.
+    fn walk_ends_on(&self, _size: Size, _body: Id, _from: (Id, Vec3), _node: Id, _p: Vec3) -> bool {
+        true
     }
     fn start(&self, size: Size, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         self.stand(size, node, p)
@@ -482,6 +528,9 @@ impl Ground for Selected<'_> {
     fn overflow_at(&self, node: Id, p: Vec3) -> Vec<(Id, Vec3)> {
         self.ground.overflow_at(self.size, node, p)
     }
+    fn walk_ends_on(&self, body: Id, from: (Id, Vec3), node: Id, p: Vec3) -> bool {
+        self.ground.walk_ends_on(self.size, body, from, node, p)
+    }
     fn start(&self, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         self.ground.start(self.size, node, p)
     }
@@ -509,6 +558,9 @@ impl ClassGround for Standard<'_> {
     }
     fn overflow_at(&self, _size: Size, node: Id, p: Vec3) -> Vec<(Id, Vec3)> {
         self.0.overflow_at(node, p)
+    }
+    fn walk_ends_on(&self, _size: Size, body: Id, from: (Id, Vec3), node: Id, p: Vec3) -> bool {
+        self.0.walk_ends_on(body, from, node, p)
     }
     fn start(&self, size: Size, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         (size == Size::Standard)
@@ -783,29 +835,23 @@ impl Table {
         // every fine place in its holder's room, so a crowd still stands on the rings.
         if !passage {
             let mut k = 1u16;
-            for r in (1..=NEAR_MOST / NEAR_PITCH).map(|i| i * NEAR_PITCH) {
-                for j in 0..NEAR_EACH {
-                    let off = Quat::from_yaw_mdeg(j * 360_000 / NEAR_EACH)
-                        .and_then(|q| q.rotate(Vec3::new(0, 0, r)))
-                        .unwrap_or(Vec3::ZERO);
-                    let p = Vec3::new(t.x + off.x, t.y, t.z + off.z);
-                    k += 1;
-                    let Some((at, world)) = g.stand(target.node, p) else {
-                        continue;
-                    };
-                    if g.passage(target.node, at) {
-                        continue;
-                    }
-                    places.push(Place {
-                        ring: 0,
-                        k,
-                        at,
-                        holder: None,
-                        world,
-                        joined: None,
-                        ways: Default::default(),
-                    });
+            for p in fine_places(t, NEAR_MOST) {
+                k += 1;
+                let Some((at, world)) = g.stand(target.node, p) else {
+                    continue;
+                };
+                if g.passage(target.node, at) {
+                    continue;
                 }
+                places.push(Place {
+                    ring: 0,
+                    k,
+                    at,
+                    holder: None,
+                    world,
+                    joined: None,
+                    ways: Default::default(),
+                });
             }
         }
         Table { clear, places }
@@ -1091,6 +1137,17 @@ impl Table {
         self.places[i].joined = Some(j);
         j
     }
+}
+
+/// Where a body may stand at `p` on `node` beside the point `to` of it (#8812): on walkable ground, out of every doorway
+/// and off every stair, with a walk from there to `to` of at most [`DETOUR`] times their straight gap. `None` otherwise:
+/// a wall, a fence or water lies between. One walk measured at most.
+pub fn beside(g: &mut dyn Ground, node: Id, p: Vec3, to: Vec3) -> Option<Vec3> {
+    let (at, _) = g.stand(node, p)?;
+    (!g.passage(node, at)
+        && g.walk(node, at, node, to)
+            .is_some_and(|w| w <= DETOUR * flat(at, to)))
+    .then_some(at)
 }
 
 /// Between the rings [`within`] tries, and between neighbouring places on a ring, µm.
@@ -1407,7 +1464,12 @@ fn rings(
     let t = target.point();
     // Places by a bound below their cost: the straight way there plus the weighted gap.
     let mut order: Vec<(i64, i64, i64, Vec3)> = Vec::new();
+    // With no walker a place's cost is its gap alone, and a ring's places are all nearer than the next ring's.
+    let nearest_ring = from.is_none() && g.stands_where_asked();
     for ring in 1..=reach / REACH_PITCH {
+        if nearest_ring && !order.is_empty() {
+            break;
+        }
         let n = 6_283 * ring / 1_000;
         for k in 0..n {
             let off = Quat::from_yaw_mdeg(k * 360_000 / n)

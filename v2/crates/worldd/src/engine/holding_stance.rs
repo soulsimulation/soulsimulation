@@ -14,7 +14,7 @@ use sim::mover::Body;
 use sim::walk::town::Town;
 use std::collections::BTreeMap;
 
-fn inverse(x: Xform, p: Vec3) -> Option<Vec3> {
+pub(super) fn inverse(x: Xform, p: Vec3) -> Option<Vec3> {
     let [w, i, j, k] = x.rot.parts();
     let inv = Quat::new(w, -i, -j, -k)
         .or_else(|_| Quat::new(-w, i, j, k))
@@ -22,8 +22,30 @@ fn inverse(x: Xform, p: Vec3) -> Option<Vec3> {
     inv.rotate(p.minus(x.pos).ok()?).ok()
 }
 
-fn part_pose(tree: &Tree, part: Id, ground: Id) -> Option<Xform> {
+pub(super) fn part_pose(tree: &Tree, part: Id, ground: Id) -> Option<Xform> {
     xform_to(tree, tree.handle(part)?, tree.handle(ground)?).ok()
+}
+
+/// A separating axis for the entire step of a round body against a fixed outline.
+/// On a normal to any edge, both endpoints must clear every corner on the same
+/// side by a radius. Projection is linear between the endpoints. Round the
+/// normal's length up and keep uncertain contacts blocked.
+fn apart_on_edge(q: &sim::activity::carry::Quad, a: Vec3, b: Vec3, radius: i64) -> bool {
+    (0..4).any(|i| {
+        let ([x, z], [u, v]) = (q[i], q[(i + 1) % 4]);
+        let (nx, nz) = (i128::from(v) - i128::from(z), i128::from(x) - i128::from(u));
+        // With components at most 2^60 the squared length is at most 2^121,
+        // and even a full-range i64 point projects to at most 2^124 in magnitude.
+        // The largest body's radius is under 2^21 µm. Ignore an unusable axis.
+        if nx.abs().max(nz.abs()) > 1 << 60 {
+            return false;
+        }
+        let pad = i128::from(radius) * ((nx * nx + nz * nz).isqrt() + 1);
+        let project = |x: i64, z: i64| nx * i128::from(x) + nz * i128::from(z);
+        let (p, t) = (project(a.x, a.z), project(b.x, b.z));
+        q.iter().all(|&[x, z]| project(x, z) + pad < p.min(t))
+            || q.iter().all(|&[x, z]| project(x, z) - pad > p.max(t))
+    })
 }
 
 /// The root's actual step, enclosed by a rectangle. Keep the walking cutoff
@@ -37,26 +59,38 @@ fn clear(fixed: &Fixed, build: Build, a: Vec3, b: Vec3) -> bool {
         build.hover_mm.max(sim::ground::BODY_LOW) * 1000,
         (build.hover_mm + build.height_mm) * 1000,
     ];
-    fixed
-        .hit_but(&[[l, n], [h, n], [h, f], [l, f]], band, &[])
-        .is_none()
+    let bounds = [[l, n], [h, n], [h, f], [l, f]];
+    // Keep the spatial index and height band. Each successful separation
+    // excludes one distinct outline from the next query, even if several
+    // solids share it. With no hit the first query ends the check.
+    let mut apart = Vec::new();
+    while let Some(q) = fixed.hit_but(&bounds, band, &apart) {
+        if !apart_on_edge(q, a, b, r) {
+            return false;
+        }
+        apart.push(*q);
+    }
+    true
 }
 
-/// One holder's own swept body, including the other holders and workers outside its activity.
+/// One holder's own swept body, including the other holders and workers outside its activity. A body in a place is
+/// where `places_at` has it (#9097); one whose place is not known is left out, as a carry's step leaves it out.
 fn body_clear(
     tree: &Tree,
     ground: Id,
     c: &Controller,
     path: &dyn Fn(Id) -> Option<[Body; 2]>,
     id: Id,
+    places_at: &carry_room::PlacesAt,
 ) -> bool {
-    let Some(p) = carry_room::body_path(tree, ground, c, path, id) else {
+    let body = |b| carry_room::body_path(tree, ground, c, path, b, Some(places_at));
+    let Some(p) = body(id) else {
         return false;
     };
     c.ids().all(|b| {
         b == id
-            || carry_room::body_path(tree, ground, c, path, b)
-                .is_some_and(|q| carry_room::apart(p, q))
+            || carry_room::place_unknown(c, places_at, b)
+            || body(b).is_some_and(|q| carry_room::apart(p, q))
     })
 }
 
@@ -106,6 +140,7 @@ impl Stance {
         walls: Option<&Fixed>,
         loads: &BTreeMap<Id, (Id, Option<carry_room::Sweep>)>,
         path: &dyn Fn(Id) -> Option<[Body; 2]>,
+        places_at: &carry_room::PlacesAt,
     ) -> bool {
         let b = self.grip.body;
         if !self.installed(c) {
@@ -123,7 +158,7 @@ impl Stance {
         if self.stopped
             || !matches
             || !self.current(tree, c)
-            || !body_clear(tree, self.ground, c, path, b)
+            || !body_clear(tree, self.ground, c, path, b, places_at)
             || !carry_room::avoids(loads, b, tree, c, path, std::iter::once(b))
         {
             self.stopped = true;
@@ -173,6 +208,11 @@ struct Approach<'a> {
     now: Micros,
     activity: Id,
     part: Id,
+    /// #9097: where each body in a place is, read once for the tick.
+    places_at: &'a carry_room::PlacesAt,
+    /// Where the part's entry stands its holders (`crew.hold_mm`, µm, the left's then the right's) and the side of
+    /// its plane they stand on, when it says ([`Engine::hold_said`], #9091).
+    said: Option<([Vec3; 2], i64)>,
 }
 
 impl Approach<'_> {
@@ -181,7 +221,19 @@ impl Approach<'_> {
         let build = c.build(body)?;
         let (ground, feet) = stands(c, body).ok()?;
         let x = part_pose(self.tree, self.part, ground)?;
-        let (at, face) = grips::stance_for(&grip, build.size)?;
+        // #9091: the place the entry says, as the build took the part there; else HOLD_STAND beyond its edge.
+        let (at, face) = match self.said {
+            Some((places, side)) => {
+                let said = places[usize::from(grip.hands[0].x >= 0)];
+                grips::stance_said(
+                    &grip,
+                    build.size,
+                    said,
+                    if side == 0 { said.z } else { side },
+                )?
+            }
+            None => grips::stance_for(&grip, build.size)?,
+        };
         let local = inverse(x, feet)?;
         let flat = |p: Vec3| x.point(p).ok().map(|p| Vec3::new(p.x, feet.y, p.z));
         let (to, face, round) = (flat(at)?, flat(face)?, flat(Vec3::new(at.x, 0, local.z))?);
@@ -222,7 +274,7 @@ impl Approach<'_> {
                 };
                 if !stance_reaches(w[1].pose.position, &[], [a, b])
                     || !clear(walls, build, w[0].pose.position, w[1].pose.position)
-                    || !body_clear(self.tree, ground, c, &path, body)
+                    || !body_clear(self.tree, ground, c, &path, body, self.places_at)
                 {
                     return None;
                 }
@@ -337,7 +389,66 @@ impl Side {
     }
 }
 
+/// Nearer than this to the plane through the origin of what it is seated in, a part is level with it, µm: 1 mm, as a
+/// Soul's client counts it (`carry.mjs`, `LEVEL`), so the rounding of a turned pose picks no side.
+const LEVEL: i64 = 1_000;
+
+/// The side of its plane a seated part's holders stand on, for its middle `off` µm from that origin along its own z:
+/// away from it, + when level.
+fn outer_side(off: i64) -> i64 {
+    if off <= -LEVEL { -1 } else { 1 }
+}
+
 impl Engine {
+    /// Where `part`'s entry stands its holders (`crew.hold_mm`, µm), and the side of its plane they stand on: away
+    /// from the origin of what it is seated in (the side its middle lies from there, in the part's own frame; level
+    /// with it, +: [`outer_side`]), as a Soul's client does (`carry.mjs`, `holdSpot`); 0 when it is seated
+    /// in nothing, each holder on the side its own z says, as the build stands it. `Ok(None)` only when the entry says
+    /// no `hold_mm` (its holders stand at [`grips::stance_for`]); an entry that says it but cannot be placed is
+    /// refused by name, never held from a second place (#9091).
+    fn hold_said(
+        &self,
+        t: &Tree,
+        part: Id,
+        ground: Id,
+    ) -> Result<Option<([Vec3; 2], i64)>, &'static str> {
+        let Some(node) = t.handle(part).and_then(|h| t.node(h)) else {
+            return Err("part-unseen");
+        };
+        let kind = node.kind().as_str();
+        let Some(entry) = self.entries.get(replica::world_model::plain(kind)) else {
+            return Ok(None);
+        };
+        let Some([left, right]) = replica::kinds::crew::Crew::read(entry)
+            .map_err(|_| "crew-unread")?
+            .and_then(|c| c.hold_mm)
+        else {
+            return Ok(None);
+        };
+        let um = |p: [i64; 3]| {
+            Some(Vec3::new(
+                p[0].checked_mul(1000)?,
+                0,
+                p[2].checked_mul(1000)?,
+            ))
+        };
+        let (Some(l), Some(r)) = (um(left), um(right)) else {
+            return Err("hold-out-of-range");
+        };
+        let side = match node.parent().filter(|&p| p != ground) {
+            Some(within) => {
+                let from = part_pose(t, part, ground)
+                    .zip(part_pose(t, within, ground))
+                    .and_then(|(x, w)| inverse(x, w.pos))
+                    .ok_or("hold-unplaced")?;
+                let middle = self.loads.for_kind(kind).ok_or("hold-unloaded")?.middle;
+                outer_side(middle.z - from.z)
+            }
+            None => 0,
+        };
+        Ok(Some(([l, r], side)))
+    }
+
     fn incoming(
         &self,
         t: &Tree,
@@ -514,6 +625,7 @@ impl Engine {
             return;
         };
         let mut fixed = BTreeMap::new();
+        let mut places_at = None;
         for activity in pending {
             let Some(h) = holds_on(live, activity).filter(|h| h.phase == grips::HELD) else {
                 continue;
@@ -558,6 +670,20 @@ impl Engine {
             } else if !fresh && !released.contains(&activity) {
                 continue;
             }
+            // #9091: an entry that says where its holders stand is held there or not at all.
+            let said = match self.hold_said(live, h.load, ground) {
+                Ok(said) => said,
+                Err(why) => {
+                    eprintln!(
+                        "worldd: holding-stance.{why}: {}",
+                        replica::world_model::show(h.load)
+                    );
+                    continue;
+                }
+            };
+            let places_at = &*places_at.get_or_insert_with(|| {
+                carry_room::places_at(live, c, Some(&*self.slot_points()), now)
+            });
             let approach = Approach {
                 side,
                 tree: live,
@@ -566,6 +692,8 @@ impl Engine {
                 now,
                 activity,
                 part: h.load,
+                places_at,
+                said,
             };
             for grip in h.holds {
                 let body = grip.body;
@@ -595,8 +723,19 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    use super::super::turning::support_tests::{fixture, town};
+    use super::super::turning::support_tests::{fixture, humanoid, town};
     use super::*;
+
+    /// #9091: a part under 1 mm off the middle of what it stands in is level with it: +, as a Soul's client has it.
+    #[test]
+    fn i9091_a_part_under_a_millimetre_off_level_is_held_on_its_plus_side() {
+        for off in [0, 1, 1_448_000, -1, -999] {
+            assert_eq!(outer_side(off), 1, "{off}");
+        }
+        for off in [-1_000, -1_448_000] {
+            assert_eq!(outer_side(off), -1, "{off}");
+        }
+    }
 
     #[test]
     fn inset_needs_space_for_both_workers_on_either_face() {
@@ -633,6 +772,60 @@ mod tests {
                 side.half = 300_000;
                 assert!(side.inset(hand, inner, Build::STANDARD).is_none());
             }
+        }
+    }
+
+    #[test]
+    fn i9304_an_unusable_axis_cannot_grant_clearance() {
+        let large = [
+            [i64::MIN, i64::MIN],
+            [i64::MAX, i64::MIN],
+            [i64::MAX, i64::MAX],
+            [i64::MIN, i64::MAX],
+        ];
+        assert!(!apart_on_edge(&large, Vec3::ZERO, Vec3::ZERO, 280_000));
+    }
+
+    /// A holder rounds a partition 350 mm from its end. At 37 degrees a
+    /// world-aligned square around its 280 mm radius projects 392 mm.
+    #[test]
+    fn i9304_a_holder_rounds_a_turned_partition_but_cannot_cut_through_it() {
+        for yaw in [0, 37_000, 200_000] {
+            let turn = Quat::from_yaw_mdeg(yaw).unwrap();
+            let point = |x, z| turn.rotate(Vec3::new(x, 0, z)).unwrap();
+            let wall = [
+                [-600_000, -40_000],
+                [600_000, -40_000],
+                [600_000, 40_000],
+                [-600_000, 40_000],
+            ]
+            .map(|[x, z]| {
+                let p = point(x, z);
+                [p.x, p.z]
+            });
+            let fixed = Fixed::with_heights(vec![wall], vec![[0, 2_000_000]]);
+            let at = point(950_000, 0);
+            let bend = point(950_000, 390_000);
+            let end = point(350_000, 390_000);
+            assert!(clear(&fixed, Build::STANDARD, at, bend), "{yaw}");
+            assert!(clear(&fixed, Build::STANDARD, bend, end), "{yaw}");
+            assert!(!clear(&fixed, Build::STANDARD, at, end), "{yaw}");
+            assert!(
+                !clear(&fixed, Build::STANDARD, at, point(870_000, 0)),
+                "{yaw}"
+            );
+            let second = [
+                [935_000, 150_000],
+                [965_000, 150_000],
+                [965_000, 160_000],
+                [935_000, 160_000],
+            ]
+            .map(|[x, z]| {
+                let p = point(x, z);
+                [p.x, p.z]
+            });
+            let both = Fixed::with_heights(vec![wall, second], vec![[0, 2_000_000]; 2]);
+            assert!(!clear(&both, Build::STANDARD, at, bend), "{yaw}");
         }
     }
 
@@ -689,6 +882,45 @@ mod tests {
         ));
     }
 
+    /// #9097 (R112): a Soul seated in a place its thing lists no point for no longer stops every standing holder.
+    /// Where its place's entry puts it (`places_at`), where the holder steps it is in its way; 6 m off it is not; where that is
+    /// not known, it is left out, as a carry's step leaves it out. Read as before (the point its thing lists, none), it
+    /// stopped every holder in the world, wherever it sat.
+    #[test]
+    fn i9097_a_body_in_a_place_its_thing_lists_no_point_for_stops_no_holder() {
+        let (_, tree, mut c, act) = fixture(None, 400_000);
+        let b = act.body;
+        let ground = c.body(b).unwrap().pose.frame.node;
+        let mut seated = *c.body(b).unwrap();
+        seated.id = Id::new(replica::ids::Scope([0x97; 16]), 1).unwrap();
+        seated.pose.frame.slot = Some(1);
+        seated.pose.support = replica::pose::Support::Slot;
+        seated.pose.position = Vec3::ZERO;
+        c.add_built(humanoid(), seated, Build::STANDARD).unwrap();
+        // The holder steps 1 m along z.
+        let path = |id| {
+            let m = *c.body(id)?;
+            let mut n = m;
+            if id == b {
+                n.pose.position.z += 1_000_000;
+            }
+            Some([m, n])
+        };
+        let clear = |p: &carry_room::PlacesAt| body_clear(&tree, ground, &c, &path, b, p);
+        let at = |p: Option<Vec3>| carry_room::PlacesAt::from([((ground, 1), p)]);
+        assert!(
+            !clear(&Default::default()),
+            "read as before: stopped wherever it sits"
+        );
+        let [_, to] = path(b).unwrap();
+        assert!(
+            !clear(&at(Some(to.pose.position))),
+            "where the holder steps, where its entry puts it"
+        );
+        assert!(clear(&at(Some(Vec3::new(0, 0, 6_000_000)))), "6 m off");
+        assert!(clear(&at(None)), "where it is is not known");
+    }
+
     #[test]
     fn two_clear_ticks_can_have_an_unsafe_body_chord() {
         let (_, tree, c, act) = fixture(Some(Vec3::new(1_470_000, 0, 559_500)), 400_000);
@@ -712,10 +944,18 @@ mod tests {
                 ground,
                 &c,
                 &|id| Some([path(id)?[k]; 2]),
-                b
+                b,
+                &Default::default()
             ));
         }
-        assert!(!body_clear(&tree, ground, &c, &path, b));
+        assert!(!body_clear(
+            &tree,
+            ground,
+            &c,
+            &path,
+            b,
+            &Default::default()
+        ));
     }
 
     #[test]
@@ -797,7 +1037,8 @@ mod tests {
                 &c,
                 Some(&Fixed::new(Vec::new())),
                 &BTreeMap::new(),
-                &path
+                &path,
+                &Default::default()
             ));
             c.step(&town.surfaces, 50_000, 5_000_000);
             let stopped = c.body(b).unwrap().pose;
@@ -839,7 +1080,14 @@ mod tests {
                         Some([*c.body(id)?; 2])
                     }
                 };
-                assert!(!s.admit(&tree, &c, Some(&fixed), &BTreeMap::new(), &path));
+                assert!(!s.admit(
+                    &tree,
+                    &c,
+                    Some(&fixed),
+                    &BTreeMap::new(),
+                    &path,
+                    &Default::default()
+                ));
             } else {
                 town.versions.bump([&ground]);
                 s.check_ground(&town.versions);

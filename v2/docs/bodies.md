@@ -257,7 +257,7 @@ change its ground), and a form's approach to a thing in a slot walks to the slot
 **Aimed moves** (0.134 B1). A move that touches nothing says so with the effector `aim` (`{1: 4}`): a point, a wave, a
 nod, a bow and a look aim at their target instead of reaching it. An aimed move that takes one hand takes the free hand
 on its target's side (P4e, `Reach::side`): worldd compares the body's forward (its facing turning +x; in a slot, the
-thing's +z, the way its seat faces) with the line to the thing it aims at; within about 10° of straight ahead or behind,
+thing's +z turned by the slot's own yaw, the way it faces) with the line to the thing it aims at; within about 10° of straight ahead or behind,
 for a body in a slot of a thing whose entry has a `ride` (a thing with only a `vehicle` is not excluded), or when a
 running move holds that hand (a thing carried in it does not), it takes the first free hand as before. A one-hand move
 that reaches with its hand (`hand`) and whose content names a hand as its `contact` (a handshake, a high five and a
@@ -295,8 +295,8 @@ slot) with the stance the request named. Postures are the controller's stance in
 Neither is a jump (P4d). Over the sit's start-up the world glides the body from where it stands onto its place in the
 seat (`Controller::glide`: a short straight move of the root by a time, eased `u²(3 - 2u)`, with no driver), so
 contact finds it there; from the rise's contact it glides it to the stand point over `slots::STEP_OFF` (0.6 s, as
-long as a sit's lowering), or as long as a walk takes over a longer step (`slots::step_off_time`, #6823: a boat's
-seat and the bank it is boarded from), outlasting the rise's move: a walk asked meanwhile waits for the landing. The feet's
+long as a sit's lowering), or for a longer step 1.5 times as long as a walk takes over it, so at its fastest it moves
+at a walk (`slots::step_off_time`, #6823: a boat's seat and the bank it is boarded from; #9030), outlasting the rise's move: a walk asked meanwhile waits for the landing. The feet's
 support stays the floor throughout. Each glide's line is a way out, as a climb out's is; where it is not (a chair
 pushed under a table) the body is handed over at contact as before. A body that stood in a standing slot (its point
 is where the feet are, perhaps raised: a lectern 100 mm, a phone box 120 mm, a stage 940 mm) is neither glided nor
@@ -331,7 +331,16 @@ hold as the feet reach it, never a grip; a hand on the highest free hold or grip
 point (scaled the same way), two hands sharing a grip when no free point is in
 reach; a hand whose point leaves the band moves to one in it, and lets go when none is in it, so near the top of a
 line with no grips the hands are free; `[at, limb]` lets go),
-so the page puts hands and feet where the world says. Its reach is its lowest hold's. While a body climbs down, its thing is in use (a take is
+so the page puts hands and feet where the world says. A ladder link is climbed the same way (#5563, `links::climb`,
+`worldd::climbs`): the tick a body steps onto it, the record `souls:climb` is written with the ladder's rungs as the
+line. A saved row uses its recorded holds. Only a missing field can take the current entry's `holds_mm`, and only
+from one matching ladder (#9283). An empty list keeps the default spacing of 250 mm up and then each 350 mm.
+The foot comes first and the landing last,
+and the contacts for the whole way, since the world carries the body at one speed. It is written again only when that
+turns out otherwise: held up (every limb stays on its rung), going on, or off the ladder before it lands (the same
+start, cut short, every limb let go), or a hand filled or emptied. In either climb a hand that holds something, or that
+a carry's grip takes, is given no hold (#9282, `Controller::climbing_hands`, from the world's tree before each step):
+the other hand climbs alone, or the feet do. Its reach is its lowest hold's. While a body climbs down, its thing is in use (a take is
 refused `thing-occupied`, a god edit refused). A restart that finds a body on a line of holds, part-way up or down
 it (`Slots::line_at`), carries it down each hold below it to the foot (`Slots::resume_on_holds`, from `Bodies::begin`),
 never straight down through the thing; its `souls:restarted` entry, `resume-holds`, carries the line and the contacts
@@ -342,12 +351,13 @@ contacts, and it comes down the holds, `resume-holds` again, on the first tick t
 standing to a place more than 35 mm above it (`slots::RESUME_ABOVE`) rises with its glide to the place's height, and
 the move's start-up, so its contact and the hand-in, lasts at least `slots::climb_glide` (2.05 s for 940 mm), so no
 tick lifts it more than 35 mm; a hand-in cut part-way up glides it back down as slowly. A sit (not a lie) turns the body the way the seat
-faces at its start (the seat's +z, toward its stand point: a body faces along its own +x, so its facing is the
-seat's turned a quarter, `PlaceAt::sat_facing`), a form's walk to a sit ends with the body's back to the seat, and a
-body stood up from a sit faces that way too. Entries give no facing per slot, so every seat of a thing faces the
-thing's +z: right for a chair, an armchair, a bench, a pew or a theatre row, wrong for a seat whose stand point is on
-another side (a picnic table's far seats, a chess table's, logs round a fire, amphitheatre steps); a facing per slot
-is its own task. A sit cut before contact (a walk took its legs) glides the body back to where its glide began.
+faces at its start (a body faces along its own +x, so its facing is the seat's turned a quarter,
+`PlaceAt::sat_facing`), a form's walk to a sit ends with the body's back to the seat, and a body stood up from a sit
+faces that way too. A seat faces its thing's +z turned by the slot's own `yaw_mdeg` (`PlaceAt::front`, #9310), read from
+the slots field the thing carries, else from its entry (`replica::kinds::defined::slot_yaw`): the row the page faces a
+sitter by. So a seat on another side of its thing (a card table's far seats, a drummer's stool) names the turn that
+faces it in. The turn is the front's alone: the stand point and a slot's other places stay in the thing's axes, and a
+body in a slot is held in those axes too, its pose without the slot's turn, which the page adds. A sit cut before contact (a walk took its legs) glides the body back to where its glide began.
 Each sit, lie and rise is written as a `souls:form-move` record (the move, the seat's thing as its target, its start
 and phase ends), and again with how it ended when it is cut short, so a viewer plays its clip over the world's time.
 
@@ -356,14 +366,29 @@ and phase ends), and again with how it ended when it is cut short, so a viewer p
   hold is keyed by the seat's thing, so finding the holder is one lookup, never a scan.
 - **A sit keeps clear of other bodies** (P4e). Another body on the seat's floor, nearer the seat's place than the
   sitter (at the same distance, a lower id, so two side by side never refuse each other for good), standing still
-  within the landing room (315 mm, `controller::LANDING_ROOM`) of the line from the sitter to its place refuses the
-  sit, lie or standing slot `place-way-taken`, naming that body (the lowest id) and saying to ask again once it has
-  moved, or ask it to move; nothing is reserved and nothing moves. One moving across that line (a glide or a carry in
-  progress, or any velocity: a walk) holds the request in place, unanswered (`slots::WAY_CROSSING`,
-  `place-way-crossing`, asked again each tick by the gateway's sits and a form's sit step, and ended `left` if the Soul
-  leaves meanwhile), until the line is clear; if it stops in the way it is standing still, and the sit is refused by
-  name. A walker paused for a tick counts as still. The room is round both ends of the line, so a body standing
-within it behind or beside the seat's place is in the way too. No timeout is added. A sit beyond the move's reach is refused
+  within the landing room (315 mm, `controller::LANDING_ROOM`) of the line from the sitter to its place is in its way.
+  The sit, lie or standing slot then waits (#8853): it is held and asked again each tick, nothing reserved and nothing
+  moved, for at most 60 s from the first tick the way was found so taken (`forms::WAY_WAIT`), whatever that body does
+  next. The one who waits is told once in its receipt (`souls:place-way-waits`; field 8 names the thing and the body
+  and says the sit starts by itself), and again only when the body in the way changes. Each body the wait names is
+  told once by `souls:make-way`, written on the one who waits: 1 who waits, 2 its intent, 3 the still body, 4 the
+  thing, 5 until (world time, µs), 6 the place the line runs to (#8941: `{1: floor, 2: [x, y, z] µm in its frame}`,
+  a place to stand's value without `again`; left out when that floor or the thing is a closed container or in
+  one, `Closed::holds`, and field 4 too when the thing is), so its Soul steps off
+  that line. The world moves nobody. At the bound the request is refused `place-way-taken`,
+  naming the body then in the way. A queue's head keeps its own wait (`souls:order-waits`), and the still body is
+  told by the same `souls:make-way`, 5 being its order's expiry, the head's longest wait (#8995). With either body
+  kept from the other by a closed kind's rule (read in the world's tree as it is now) no `souls:make-way` is
+  written, and the words say "somebody", those of the
+  `place-way-taken` at the bound too. A form whose sit so waits holds its thing while it waits; another's form refused
+  for it (`thing-reserved`) is told for how long at most, in plain seconds ("is held by <holder> for at most N s more,
+  while its sit waits on a body in its way; next: ask again then, or once it is free").
+  A restart resumes no wait. One moving across that line (a
+  glide or a carry in progress, or any velocity: a walk) holds the request in place the same way, unanswered
+  (`slots::WAY_CROSSING`, `place-way-crossing`, asked again each tick by the gateway's sits and a form's sit step, and
+  ended `left` if the Soul leaves meanwhile), until the line is clear; if it stops in the way it is standing still, and
+  the wait above begins. A walker paused for a tick counts as still. The room is round both ends of the line, so a body standing
+within it behind or beside the seat's place is in the way too. A crossing alone adds no timeout. A sit beyond the move's reach is refused
   `out-of-reach` by the move, never for its way, and boarding a cabin at its stop is never judged for the way. A
   gateway's bare sit or lie beyond its reach (on a thing whose entry has no walk-then-sit form of its own) first walks,
   under its own intent, to its place's stand point, as a form's sit walks to its seat, and is asked again where that
@@ -371,8 +396,49 @@ within it behind or beside the seat's place is in the way too. No timeout is add
   act is due at its route's own deadline, and it is answered in progress once planned. A
   queue's head is not offered its freed seat while its sit would be refused for its way (the head before it just
   risen onto the stand point): it waits at the head of its line, legs held, logs `souls:order-waits` with that refusal
-  when the reason changes (its last reason, for its agent), and is offered the seat once the way is clear
-  (`Slots::way_refused`).
+  (its name as `souls:place-way-taken` or `souls:place-way-crossing`: before #9020 the bare name was refused by the
+  world, and the entry and its make-way were never written) when the reason changes (its last reason, for the log), and is offered the seat once the way is clear
+  (`Slots::way_refused`). That entry and the head's `souls:order-take` are public and logged, so where the thing is a
+  closed container or in one they name it nowhere, by the make-way's rule: field 2 is left out of both, and the wait's
+  words begin with who is in the way (#9020). The order's own record (`souls:order`), which a restart reads the order
+  back from, names its thing in field 3 and in its intent (field 6). Where the thing is such a container, or is in one, the record is
+  for the queueing body alone, as an act's words are, and the world's log keeps it whole (#9055). A thing carried into
+  such a container while a queue for it is open, where the container's audience leaves out the queueing Soul, is gone
+  for that Soul: its queue ends `souls:order-target-gone`, as for a thing taken away. A queue whose Soul sees in goes
+  on. Either way, every entry an order writes once its target may not be named (its waits, make-ways, take and end)
+  is for its body alone, as the record is, so no public entry ties the thing to the container (#9076).
+- **Who is sent an order's entries (#9143).** An order's record, its place in a line, its offer and its end
+  (`sim::orders::TO_ITS_SOUL`) are written on its body, change nothing and name the order, not a body, in field 1.
+  The view tier sends these to that body's own Soul and to no other, however near (`worldd::views::subscription`,
+  rules 2 and 5): what a Soul asked for and waits for is its own affair. They go in the queue of things addressed to
+  one Soul, so they arrive once at every level of its view, a crowd's lowered one included (#9271), and name a thing in
+  a closed container only where that container shows it to this Soul. They stay in the public log where their audience
+  is everyone. An order's inputs and waits are in the log only. A make-way names the body it asks and goes to
+  those near, as before.
+- **A line for a role (#9143).** `souls:queue` also waits for a role that is full: parameter 1 is then an act the
+  world does not commit itself (any verb but a slot's sit or lie, here the role's own join), parameter 2 the role's
+  link as the tree names it (`<namespace>:<link>`) and parameter 3 how many the link takes; both are checked against
+  the thing's entry at intake (`order-queue-role`), and an act of that sort without them is refused
+  `order-queue-act`. The thing needs a place, as any queue's does: the line stands back from its lowest place's stand
+  point. Each body of the line is told its place when it joins and when it changes (`souls:order-place`,
+  `{1: order, 2: place}`, 1 the head), for everyone, as its other entries are. The role has room when fewer hold its
+  link than it takes and, where the thing has places, one is free; the world reads that from its tree each tick for
+  the things that have such a line. With room, the head is offered the act where it stands: `souls:order-take` with
+  the act and field 5, the world time the offer stands until (20 s, `sim::orders::OFFER`, or the order's expiry). It
+  is offered once; an offer withdrawn because the room went is made anew. The head's own act takes the role by the
+  ordinary path: when it arrives, the order ends `souls:done` and the role is kept for that body until its link is
+  seen or 20 s have passed, and nobody behind it is offered meanwhile. A head whose act is then refused for another
+  reason (a need of the form unmet) has used its turn: its order has ended, and to wait again it sends a new
+  `souls:queue` and stands at the back. A head that sends nothing is ended
+  `souls:order-offer-lapsed` when the offer ends, and the next is the head: it costs the line that long and no more.
+  While others wait, an act that would take the role (a form whose effects link it from its actor) is refused
+  `place-line-waits` to any body that is not the offered head or the one the role is kept for, in the line or not,
+  unless the role has more room than those waiting; nothing is said of who waits at a thing kept from the asker.
+  Leaving the line is as for any order: a cancel, a walk or any act that takes the legs ends it at once, and those
+  behind move up and are told. A body whose Soul's client has been away `GONE_AFTER` is taken out too
+  (`souls:order-away`), wherever it stands in the line. One thing has one line, for one role or for its seat: another is refused
+  `order-line-role`. A restart reads the orders back and offers anew; a role being kept at that moment is not
+  (the entry's own `most` still holds). Tests: `sim::orders::tests::i9143_*`, `worldd/tests/acts/line_role.rs`.
 - **A seat above standing reach is refused** `place-out-of-reach`. Its height alone is compared with the body's
   standing reach: 2.06 m for the standard 1.75 m body, scaled by the admitted build's height, unscaled for a hovering
   body (`sim::slots::standing_reach`, today's SEATDEF). The move's own reach is horizontal, to the seat's stand point.
@@ -432,6 +498,37 @@ within it behind or beside the seat's place is in the way too. No timeout is add
   place, seated and unanswered (`place-way-crossing`), until it is clear; riders leaving a cabin at its stop are not
   held.
   `slots::clear_spot` finds the nearest clear point for a body that walks there. It never appears there.
+
+**A place nobody can stand at is not offered** (#8794). Where no body the world has a walk map for finds ground that a
+walk reaches within a sit's reach of a place's stand point (`places::ground_at`: that point already stepped clear,
+moved to its own side of a doorway or to ground it is boarded from), the place is not offered, not counted free and not
+chosen (`Slots::set_ground`); its thing's other places stay as they are. Named, it is refused at once
+`place-no-ground`, with the next step: move the thing away from what stands next to it (a wall, a door, other
+furniture). Ground counts only where the step from it onto the place crosses nothing solid but the thing itself (#8852): a
+seat against a thin wall is not taken from the wall's far side, and one whose own step a wall built since stands across
+is taken from other clear ground. Ground with room for half a body beside the whole step goes first; where there is none
+in reach, ground whose step's own line is clear does (a stool with a chair close beside the way to it), so a place is
+withheld only when every step to it goes through something. What could not be looked at (a
+floor no map holds, a place whose thing moves on a course) stays offered, and so does a place whose ground is sealed
+off from the world's entry, as a body in there can use it. Who sits there keeps the seat and leaves it
+as any, and a body seated in another place of the thing moves over to it, as it stands nowhere on the way (#7265). It is judged at the world's first tick for every place, then when its thing is moved or edited, and when a
+commit cut the ground it is taken from again (`Town::take_recut`), so it is offered again as soon as the thing, or what
+stood in the way, has moved. The places on that ground are looked up by its squares and floors (`Slots::on_ground`),
+never by going through all of them. Nothing of it is stored: a world opened again works it out again, from its first
+tick. The looks are bounded each tick (#8871, `edit_places::GROUND_LOOKS`, one walk map lookup for each body size tried;
+a thing's places read again whole cost `edit_places::READ_AGAIN_LOOKS` more): the places due wait in the order they
+came (`edit_places::GroundDue`) and are judged a few a tick, the rest in the next ticks; a place that waits keeps its
+last answer, and none is judged by a weaker rule. A place keeps its turn however often it is put in again, and one put
+at the front with its thing's read again is never read again from there, so each is answered within the ticks its turn
+takes. A run from the same start, fed the same inputs at the same ticks, judges the same places at the same ticks. A
+world opened again starts a new run: each place is offered, as if somebody could stand at it, until its turn comes.
+**A place asked for does not wait** (#8933): the places of a thing that an intent starting this tick names (a form, a
+sit, a lie or a walk at any rank, an order at its intake) are judged first, by the same rule, beyond the tick's
+lookups if need be, and what they cost is taken from what the tick has left. So an answer about a named thing never
+rests on an answer its place waits to have judged again. An intent that names no thing (a seat by kind, a bare act
+word) still picks among the places as they are marked, and so does what a view lists as offered. Those judged for intents are bounded too (#9009, `ASKED_LOOKS`, 32 lookups a tick, the calls of one tick together): a place asked for past that waits its turn and is neither offered nor refused on its old answer, but refused `place-judging` by name, with the next step to ask again in a moment, until it is judged. Places asked for are taken in their turns, so one asked tick after tick is never passed over; a queue for a thing whose place so waits is woken when it is judged, and is never ended `place-no-ground` on the old answer meanwhile. The queue's own first place of a tick is judged whatever was asked for before it, a read again whole included (#9046), so places asked for tick after tick never hold the queue still. A
+place whose thing moves on a course is never looked at. A queue for a thing nobody can stand at any place of is refused `place-no-ground` at once,
+and one already in its line when the last place loses its ground ends so (`worldd::orders`), not left to wait.
 
 **Which classes cannot take a seat** (#7671, `v2/crates/worldd/src/place_classes.rs`). A seat's stand point is placed
 for a standard body; a larger class keeps its radius from every solid, so a stand point between a table and a wall can
@@ -576,8 +673,17 @@ Meshes and sampled clips determine the admitted Small (200 mm), Standard (280), 
 `Idle`, `Walk` and `Run` clips, #6265); a gesture such as a dance plays but does not widen it. A preset re-measured
 this way is a new revision worn by its name; its earlier revision stays in the catalogue as `<preset>@<k>` (`pip@1`,
 `monster@1`), bytes unchanged, so a Soul wearing it keeps it. Medium (#6268) fits a body about 0.78 m wide through
-Eden's 900 mm doors and up its stairs: the twelve Little Martians up to 381 mm, Pip (384) and the ghost (315) each
-became a medium revision (`pip@2`, `ghost@1` and `<martian>@1` stay large). A kind made before Medium lists the four
+Eden's 900 mm doors and up its stairs (its cottages' from `core/cottage@5`, #8883: before it their landings and stair
+lines left room for a standard body only; a large body, 1,120 mm with its clearance, is told a 950 mm flight is too
+narrow. Its walk upstairs is answered `spot-none-free` with the route's words, #8950: "link <id>: link-too-narrow: the
+flight of stairs is 950 mm wide; a large body needs 1120 mm with its clearance; next: walk somewhere else, or wear a
+smaller body: wear dark-blue or wear pip"; #9040: only when its own route's refusal is a missing way, not a body off
+its ground or one lacking an ability; #9074: the step names up to three of the world's own presets whose class has
+its own way there (not only one that fits this flight: a later, narrower link or ground that ends short leaves it
+out), the largest class first, then by name, never an earlier revision `<preset>@<k>`, as many as the answer's 240
+bytes hold whole; where none has, it ends "walk somewhere else; no body this world has fits it", as it does in a
+served world with no catalogue, whose list is empty. A route's own refusal ends "or wear a smaller body"): the twelve Little Martians up to 381 mm, Pip (384) and the
+ghost (315) each became a medium revision (`pip@2`, `ghost@1` and `<martian>@1` stay large). A kind made before Medium lists the four
 older classes in its `size` enum and keeps those bytes; a body whose class Medium does not change keeps its kind.
 
 A Soul uses `wear <preset-or-hash>`. Successful native admission records field32's content hash; refused fit keeps
