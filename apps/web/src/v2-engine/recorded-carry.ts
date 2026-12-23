@@ -5,16 +5,24 @@ export type NativePose={p:V3;q:Q4}; // world metres, unit quaternion [w,x,y,z]
 type Timed<T>={at:number;value:T};
 /** A removed frame's last record, and its samples from `start` (the last it had before the part that removed it). */
 type Kept={from:number;until:number;start:number;frame:string;record:Timed<NodeRec|null>;samples:SampleRec[]};
-function putSample(list:SampleRec[],sample:SampleRec){let i=list.findIndex(s=>s[3]>=sample[3]);if(i<0)i=list.length;if(list[i]?.[3]===sample[3])list[i]=sample;else list.splice(i,0,sample);}
+// The lists are in the order of time and what comes is nearly always the newest, so its place is sought from the end.
+function putSample(list:SampleRec[],sample:SampleRec){let i=list.length;while(i>0&&list[i-1][3]>=sample[3])i--;if(list[i]?.[3]===sample[3])list[i]=sample;else list.splice(i,0,sample);}
+// Four bytes at a time where both allow it: the open ground's terrain tiles are megabytes, and its record can come again.
+const sameBytes=(a:Uint8Array,b:Uint8Array)=>{if(a.length!==b.length)return false;let i=0;
+ if(a.byteOffset%4===0&&b.byteOffset%4===0){const n=a.length>>2,x=new Uint32Array(a.buffer,a.byteOffset,n),y=new Uint32Array(b.buffer,b.byteOffset,n);for(let k=0;k<n;k++)if(x[k]!==y[k])return false;i=n*4;}
+ for(;i<a.length;i++)if(a[i]!==b[i])return false;return true;};
 // Public kind fields may contain exact i64 big integers; JSON serialization is not node equality.
-const same=(a:unknown,b:unknown):boolean=>{if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;if(a instanceof Uint8Array||b instanceof Uint8Array)return a instanceof Uint8Array&&b instanceof Uint8Array&&a.length===b.length&&a.every((v,i)=>v===b[i]);const x=a as Record<string,unknown>,y=b as Record<string,unknown>,keys=Object.keys(x);return keys.length===Object.keys(y).length&&keys.every(k=>Object.hasOwn(y,k)&&same(x[k],y[k]));};
+const same=(a:unknown,b:unknown):boolean=>{if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;if(a instanceof Uint8Array||b instanceof Uint8Array)return a instanceof Uint8Array&&b instanceof Uint8Array&&sameBytes(a,b);const x=a as Record<string,unknown>,y=b as Record<string,unknown>,keys=Object.keys(x);return keys.length===Object.keys(y).length&&keys.every(k=>Object.hasOwn(y,k)&&same(x[k],y[k]));};
+type Pose=Pick<NodeRec,'parent'|'slot'|'pos'|'rot'>;
+const sameNumbers=(a:readonly number[]|null|undefined,b:readonly number[]|null|undefined)=>{if(!a||!b)return(a??null)===(b??null);if(a.length!==b.length)return false;for(let i=0;i<a.length;i++)if(a[i]!==b[i])return false;return true;};
+const samePose=(a:Pose,b:Pose)=>a.parent===b.parent&&(a.slot??null)===(b.slot??null)&&sameNumbers(a.pos,b.pos)&&sameNumbers(a.rot,b.rot);
 const Q=2**30;
 const norm=(q:Q4):Q4=>{const n=Math.hypot(...q);if(!Number.isFinite(n)||n<.5)throw Error('carry-pose: invalid quaternion');return q.map(x=>x/n)as Q4;};
 export const rotate=(q:Q4,p:V3):V3=>{const[w,x,y,z]=q,[a,b,c]=p,tx=2*(y*c-z*b),ty=2*(z*a-x*c),tz=2*(x*b-y*a);return[a+w*tx+y*tz-z*ty,b+w*ty+z*tx-x*tz,c+w*tz+x*ty-y*tx];};
 const mul=(a:Q4,b:Q4):Q4=>[a[0]*b[0]-a[1]*b[1]-a[2]*b[2]-a[3]*b[3],a[0]*b[1]+a[1]*b[0]+a[2]*b[3]-a[3]*b[2],a[0]*b[2]-a[1]*b[3]+a[2]*b[0]+a[3]*b[1],a[0]*b[3]+a[1]*b[2]-a[2]*b[1]+a[3]*b[0]];
 export function slerp(a:Q4,b:Q4,t:number):Q4{a=norm(a);b=norm(b);let d=a.reduce((s,x,i)=>s+x*b[i],0);if(d<0){b=b.map(x=>-x)as Q4;d=-d;}if(d>.9995)return norm(a.map((x,i)=>x+(b[i]-x)*t)as Q4);const angle=Math.acos(Math.min(1,d)),s=Math.sin(angle),u=Math.sin((1-t)*angle)/s,v=Math.sin(t*angle)/s;return a.map((x,i)=>x*u+b[i]*v)as Q4;}
 export const worldPoint=(pose:NativePose,p:V3):V3=>rotate(pose.q,p.map(x=>x/1e6)as V3).map((x,i)=>x+pose.p[i])as V3;
-function put<T>(list:Timed<T>[],at:number,value:T){let i=list.findIndex(x=>x.at>=at);if(i<0)i=list.length;if(list[i]?.at===at)list[i]={at,value};else list.splice(i,0,{at,value});}
+function put<T>(list:Timed<T>[],at:number,value:T){let i=list.length;while(i>0&&list[i-1].at>=at)i--;if(list[i]?.at===at)list[i]={at,value};else list.splice(i,0,{at,value});}
 function at<T>(list:Timed<T>[]|undefined,time:number):T|undefined{if(!list)return;for(let i=list.length-1;i>=0;i--)if(list[i].at<=time)return list[i].value;}
 function lastAt<T>(list:Timed<T>[]|undefined,time:number,accept?:(row:Timed<T>)=>boolean):Timed<T>|undefined{if(list)for(let i=list.length-1;i>=0;i--)if(list[i].at<=time&&(!accept||accept(list[i])))return list[i];}
 function putGrips(list:Timed<CarryGrips>[],at:number,value:CarryGrips){let i=list.findIndex(r=>r.at>at);if(i<0)i=list.length;const prior=list[i-1];if(prior?.at===at&&same(prior.value,value))return;list.splice(i,0,{at,value});}
@@ -86,8 +94,8 @@ export class RecordedCarry{
    if(this.grips.has(n.id)&&(n.carryField==='absent'||n.carryField==='invalid'))this.breakDrawing(n.id,effective);
    if(!old){const epochs=this.drawingEpochs.get(n.id)??[];put(epochs,effective,++this.drawingSerial);this.drawingEpochs.set(n.id,epochs);}
    const exactTransfer=p?.carryChanges?.some(c=>c.node===n.id&&c.pose);
-   const poseChanged=!old||JSON.stringify([old.parent,old.slot,old.pos,old.rot])!==JSON.stringify([n.parent,n.slot,n.pos,n.rot]);
-   if(!exactTransfer&&(!old||!same(old,n))){
+   const poseChanged=!old||!samePose(old,n);
+   if(!exactTransfer&&(poseChanged||!same(old,n))){
     // Metadata has its own boundary (slot points, kind/origin), but cannot restart an existing motion track.
     const prior=this.record(n.id,effective);this.poseStarts.set(n,poseChanged?effective:prior?this.poseStarts.get(prior)??r.at(-1)?.at??effective:effective);put(r,effective,n);this.index(n);
    }this.records.set(n.id,r);
