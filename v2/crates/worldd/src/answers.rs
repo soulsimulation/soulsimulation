@@ -4833,8 +4833,18 @@ impl Clock {
         };
         let taken = match (set_down, taken) {
             (None, taken) => taken,
-            (Some(Err(reason)), _) => {
-                let a = self.refusal(actor, sequence, reason);
+            (Some(Err(reason)), taken) => {
+                // #9990: an argument left out is said with what it takes.
+                let left_out = match &taken {
+                    Taken::Form(f) if reason == "arg-missing" => f.candidates.first().map(|c| {
+                        let (tree, bodies) = (self.replica.tree(), self.bodies.as_ref());
+                        let act = (f.body, c.this, c.form.as_str());
+                        let told = self.forms.put_left_out(tree, bodies, act, &form_args, now);
+                        self.told(actor, sequence, f.body, &told)
+                    }),
+                    _ => None,
+                };
+                let a = left_out.unwrap_or_else(|| self.refusal(actor, sequence, reason));
                 return self.answered_as(
                     check,
                     key,

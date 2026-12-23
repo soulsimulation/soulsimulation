@@ -567,7 +567,14 @@ fn i8745_a_made_up_tables_place_is_filled_by_its_select_alone() {
     for (form, full, then) in [
         ("test:sort", 0, Ok(1)),
         ("test:sort", 1, Ok(2)),
-        ("test:sort_unsaid", 0, Err(("arg-missing", "hook"))),
+        (
+            "test:sort_unsaid",
+            0,
+            Err((
+                "arg-missing",
+                "it needs hook (a place, as a thing's id, / and the place's name); next: look for one, then ask again with it",
+            )),
+        ),
         (
             "test:sort",
             2,
@@ -1548,6 +1555,111 @@ fn i9480_a_step_never_names_a_hidden_thing_the_world_chose() {
         "{words}"
     );
     assert_eq!(step, None, "{words}");
+}
+
+/// #9990: a tag's `wave` is for whoever holds it, and a walker's `pick_up` takes a thing. Asked with the tag in the open,
+/// `wave` names the pick up, as words and as a step, and that is done, and then `wave`; with the tag in another's hand it
+/// names whom to ask. `pick_up` with nothing named says what it takes, with the id of a thing there that it takes; where
+/// the only thing is in a locker that is another's, it names none.
+#[test]
+fn i9990_a_hold_and_a_thing_left_out_are_said_with_what_can_be_sent() {
+    let tag = id(153);
+    let form = |text: &str| parse(text).unwrap();
+    let wave = form(
+        r#"{ "who": "holder", "starts": "act", "needs": [], "effects": [],
+          "steps": [{ "step": "wait", "us": 50000 }] }"#,
+    );
+    let pick_up = form(
+        r#"{ "who": "anyone", "starts": "act", "takes": { "thing": { "type": "thing" } },
+          "needs": [{ "need": "hand", "free": true }],
+          "steps": [{ "step": "walk_to", "point": { "arg": "thing" } }, { "step": "take" }],
+          "effects": [{ "change": "reparent", "what": { "arg": "thing" }, "into": "actor_hand", "event": "up" }] }"#,
+    );
+    let kinds = || {
+        let Json::Obj(mut all) = with_these() else {
+            unreachable!("the entries")
+        };
+        for (kind, entry) in &mut all {
+            let (name, f) = match kind.as_str() {
+                TAG => ("wave", &wave),
+                WALKER => ("pick_up", &pick_up),
+                _ => continue,
+            };
+            let Json::Obj(fields) = entry else { continue };
+            // The tag has no act of its own that takes it up here.
+            let only = (name.to_owned(), f.clone());
+            match fields.iter_mut().find(|(k, _)| k == "forms") {
+                Some((_, Json::Obj(forms))) if name == "pick_up" => forms.push(only),
+                Some((_, forms)) => *forms = Json::Obj(vec![only]),
+                _ => fields.push(("forms".into(), Json::Obj(vec![only]))),
+            }
+        }
+        Json::Obj(all)
+    };
+    let world = |more: Vec<(Id, Change)>| {
+        Laid::of_kinds(
+            laid_out(false, &[], more),
+            Mem::with(Vec::new()),
+            town,
+            kinds(),
+        )
+    };
+    let shown = replica::world_model::show(tag);
+    let mut w = world(vec![create(tag, TAG, ground(), spot(-1_000_000, 2_200_000))]);
+    let (name, words) = w
+        .one(1, 40, w1(), "test:wave", tag, none())
+        .expect_err("not in its hand");
+    println!("#9990 wave on the ground: {name}: {words}");
+    assert_eq!(name, "not-permitted");
+    assert_eq!(
+        words,
+        format!("who may: whoever holds it; next: pick_up {shown}")
+    );
+    let (name, words) = w
+        .one(41, 80, w1(), "test:pick_up", w1(), none())
+        .expect_err("nothing named");
+    println!("#9990 pick_up of nothing: {name}: {words}");
+    assert_eq!(name, "arg-missing");
+    assert!(
+        words.starts_with(
+            "it needs thing (the id of a thing); next: ask again with, for example, thing="
+        ),
+        "{words}"
+    );
+    let named = BTreeMap::from([(
+        1,
+        Value::Array(vec![Value::Array(vec![
+            Value::Bytes(b"thing".to_vec()),
+            tag.to_value(),
+        ])]),
+    )]);
+    w.one(81, 600, w1(), "test:pick_up", w1(), named)
+        .expect("picked up");
+    w.one(601, 700, w1(), "test:wave", tag, none())
+        .expect("it holds it now");
+    let (name, words) = w
+        .one(701, 740, w2(), "test:wave", tag, none())
+        .expect_err("another holds it");
+    println!("#9990 wave in another's hand: {name}: {words}");
+    assert_eq!(name, "not-permitted");
+    assert_eq!(
+        words,
+        "who may: whoever holds it; next: ask whoever has it in hand to put it down, or wait until they do"
+    );
+    w.run.stop();
+
+    // A tag in a locker that is not the asker's: never the example.
+    let locker = id(150);
+    let mut w = world(vec![
+        create(locker, LOCKER, ground(), spot(-1_000_000, 2_200_000)),
+        inside(tag, TAG, locker, 1),
+    ]);
+    let (_, words) = w
+        .one(1, 40, w1(), "test:pick_up", w1(), none())
+        .expect_err("nothing named");
+    println!("#9990 pick_up by a locker: {words}");
+    assert!(!words.contains(&shown), "{words}");
+    w.run.stop();
 }
 
 /// #9480: `walk to it, then ask again` says where to stand as a fact (field 9), and the world takes it: walked to that

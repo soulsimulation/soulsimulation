@@ -196,6 +196,39 @@ impl State<'_> {
         self.kinds.get(plain(kind))
     }
 
+    /// Argument `a` as R2 reads it, the thing it names added.
+    fn given(&mut self, a: &Arg) -> Value {
+        match a {
+            Arg::Name(n) => Value::s(n),
+            Arg::Node(id) => {
+                self.add(*id);
+                Value::Str(key(*id))
+            }
+            // A slot of another thing is R2's `{node, slot}`, the slot by its name in that thing's entry (E14b).
+            Arg::Slot(id, n) => {
+                self.add(*id);
+                let name = self
+                    .tree
+                    .handle(*id)
+                    .and_then(|h| self.tree.node(h))
+                    .and_then(|t| {
+                        self.entry(import_eden::entry_name(t.kind().as_str(), t.fields()))
+                            .and_then(|e| e.get("slots"))
+                            .and_then(Value::obj)
+                            .and_then(|o| o.get(usize::try_from(*n).ok()?.checked_sub(1)?))
+                            .map(|(name, _)| name.clone())
+                    })
+                    .unwrap_or_else(|| n.to_string());
+                Value::Obj(vec![
+                    ("node".into(), Value::Str(key(*id))),
+                    ("slot".into(), Value::Str(name)),
+                ])
+            }
+            Arg::Text(id) => Value::Str(key(*id)),
+            Arg::Int(n) => Value::Int(i128::from(*n)),
+        }
+    }
+
     /// The far end of a link as R2 reads it: the actor's own Soul is the actor (its body).
     fn end(&self, other: Id) -> Value {
         if Some(other) == self.soul {
@@ -691,35 +724,10 @@ fn decide(
     // This thing and every thing argument: what a `take` fix may name.
     let mut things = vec![node];
     for (name, a) in args {
-        let v = match a {
-            Arg::Name(n) => Value::s(n),
-            Arg::Node(id) => {
-                s.add(*id);
-                things.push(*id);
-                Value::Str(key(*id))
-            }
-            // A slot of another thing is R2's `{node, slot}`, the slot by its name in that thing's entry (E14b).
-            Arg::Slot(id, n) => {
-                s.add(*id);
-                let name = tree
-                    .handle(*id)
-                    .and_then(|h| tree.node(h))
-                    .and_then(|t| {
-                        s.entry(import_eden::entry_name(t.kind().as_str(), t.fields()))
-                            .and_then(|e| e.get("slots"))
-                            .and_then(Value::obj)
-                            .and_then(|o| o.get(usize::try_from(*n).ok()?.checked_sub(1)?))
-                            .map(|(name, _)| name.clone())
-                    })
-                    .unwrap_or_else(|| n.to_string());
-                Value::Obj(vec![
-                    ("node".into(), Value::Str(key(*id))),
-                    ("slot".into(), Value::Str(name)),
-                ])
-            }
-            Arg::Text(id) => Value::Str(key(*id)),
-            Arg::Int(n) => Value::Int(i128::from(*n)),
-        };
+        if let Arg::Node(id) = a {
+            things.push(*id);
+        }
+        let v = s.given(a);
         act_args.push((name.clone(), v));
     }
     let needs = f.get("needs").and_then(Value::arr).unwrap_or(&[]);
@@ -1152,6 +1160,96 @@ impl ActNow {
         let act = Name::new(&self.form)?;
         Some((this, NextStep::Act { act, this, args }))
     }
+}
+
+/// Whether an act of `entry` makes its link `link`.
+fn makes_link(entry: &Value, link: &str) -> bool {
+    let forms = entry.get("forms").and_then(Value::obj).unwrap_or(&[]);
+    forms.iter().any(|(_, f)| {
+        let effects = f.get("effects").and_then(Value::arr).unwrap_or(&[]);
+        f.get("starts").and_then(Value::str) == Some("act")
+            && effects.iter().any(|e| {
+                e.get("change").and_then(Value::str) == Some("link")
+                    && e.get("link").and_then(Value::str) == Some(link)
+            })
+    })
+}
+
+/// #9990: form `form` of `on` as a step a refusal may state, when the rules find nothing against it for `body` now
+/// ([`Asked::act_now`]: by what everyone may see). Asked with all its arguments, `args`; the step gives those in `said`
+/// and leaves the others, which the world chose, to be chosen again.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn may_start(
+    tree: &Tree,
+    bodies: Option<&Bodies>,
+    kinds: &Value,
+    out: &[Effect],
+    body: Id,
+    on: Id,
+    (entry, form): (&Value, &str),
+    (args, said): (&Args, &[&str]),
+    now: Micros,
+) -> Option<NextStep> {
+    let mut s = State {
+        tree,
+        bodies,
+        kinds,
+        body,
+        soul: tree
+            .links_at(body)
+            .iter()
+            .find(|e| tree.ty(e).as_str() == BODY_OF)
+            .map(|e| e.other),
+        out,
+        others: None,
+        now,
+        nodes: BTreeMap::new(),
+        defined: BTreeMap::new(),
+        hidden: RefCell::new(Hidden::new()),
+    };
+    let mut things = s.actor();
+    things.push(on);
+    for id in &things {
+        s.add(*id);
+    }
+    things.extend(args.values().filter_map(|a| match a {
+        Arg::Node(id) => Some(*id),
+        _ => None,
+    }));
+    let args = args
+        .iter()
+        .map(|(k, a)| (k.clone(), s.given(a)))
+        .collect::<Vec<_>>();
+    let mut by_kind: Vec<(String, Value)> = Vec::new();
+    for n in s.nodes.values() {
+        if let Some(k) = n.get("kind").and_then(Value::str)
+            && !by_kind.iter().any(|(x, _)| x == k)
+            && let Some(e) = kinds.get(k).or_else(|| s.defined.get(k))
+        {
+            by_kind.push((k.to_owned(), e.clone()));
+        }
+    }
+    let by_kind = Value::Obj(by_kind);
+    let hidden = s.hidden.take();
+    let state = Value::Obj(vec![
+        ("actor".into(), Value::Str(key(body))),
+        ("nodes".into(), Value::Obj(s.nodes.into_iter().collect())),
+        ("now_us".into(), Value::Int(i128::from(now))),
+        ("moves".into(), Value::Obj(Vec::new())),
+    ]);
+    let act = Value::object([("this", Value::Str(key(on)))]);
+    let asked = Asked {
+        entry,
+        act: &act,
+        state: &state,
+        kinds: [&by_kind, kinds, &Value::Null],
+        holder: None,
+        hidden: &hidden,
+    };
+    things.push(body);
+    let mut step = asked.act_now(form, &Value::Str(key(on)), args)?;
+    step.args.retain(|(k, ..)| said.contains(&k.as_str()));
+    step.sent(&things).map(|(_, step)| step)
 }
 
 /// The arguments of `step` as the form's binder reads them.
@@ -2002,10 +2100,16 @@ fn words(
         }
         // A state need read through a link with nothing at its far end that the asker may see: in no such place, tied to
         // nothing, or to a thing kept from them. The words are the same, so they tell nothing of a thing out of sight.
-        "not_linked" if of_need("need") == Some("state") => format!(
-            "it has no {link} in sight to read its {} from",
-            of_need("field").unwrap_or("state").replace('_', " ")
-        ),
+        // #9990: where no act of the thing makes that link, nothing its asker does changes the answer.
+        "not_linked" if of_need("need") == Some("state") => {
+            if !makes_link(asked.entry, &link) {
+                way = Some("choose another act".to_owned().into());
+            }
+            format!(
+                "it has no {link} in sight to read its {} from",
+                of_need("field").unwrap_or("state").replace('_', " ")
+            )
+        }
         "not_linked" if by_actor => format!("you are not its {link}"),
         "not_linked" => format!("it has no {link} yet"),
         "already_linked" if get("most_per").is_some() => format!(
@@ -2900,7 +3004,10 @@ mod tests {
               "fix": null, "says": "no_rain"}"#,
         );
         let w = say(Some(&need), "not_linked", &verdict, &barrel, &p("{}"));
-        assert_eq!(w, "it has no place in sight to read its rain from");
+        assert_eq!(
+            w,
+            "it has no place in sight to read its rain from; next: choose another act"
+        );
         assert!(!raw(&w));
         // The guitar's play_sad while it plays happy: need 2, `state` `music`.
         let need = p(r#"{"need": "state", "field": "music", "is": "silent"}"#);
