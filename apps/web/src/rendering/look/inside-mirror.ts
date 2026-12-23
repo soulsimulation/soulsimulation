@@ -20,6 +20,8 @@ const UNDO_TONE = /* glsl */`
       float was = 0.0576 / ( 1.0 - peak ) + 0.52, white = 1.0 - 1.0 / ( 0.15 * ( was - peak ) + 1.0 );
       return max( ( min( c, vec3( peak ) ) - peak * white ) / ( 1.0 - white ), 0.0 ) * was / peak;
     }`;
+/** Up first: the least stands there, and the first side also wakes on the graphics card what the page's own camera had not seen. */
+const SIDES = [2, 0, 3, 1, 4, 5] as const;
 const NO_HOOK = () => {};
 const VERT = 'varying vec2 vAt;\nvoid main() { vAt = position.xy; gl_Position = vec4( position.xy, 0.0, 1.0 ); }';
 const DIR = 'varying vec2 vAt; uniform mat4 uUnproject; uniform mat4 uTurn;\nvec3 direction() { return normalize( mat3( uTurn ) * ( uUnproject * vec4( vAt, 1.0, 1.0 ) ).xyz ); }\n';
@@ -64,7 +66,7 @@ export class InsideMirror {
       }
       gl_FragColor = vec4( sum / weight, 1.0 );
     }`);
-  /** The next side to draw; 6: all are drawn. */
+  /** How many of SIDES are drawn; 6: all. */
   private side = 6;
 
   constructor(size: number) {
@@ -89,12 +91,12 @@ export class InsideMirror {
   step(renderer: THREE.WebGLRenderer, scene: THREE.Scene, sky: THREE.Texture, day: number, left: readonly THREE.Object3D[], still: readonly THREE.Object3D[], tone: { curve: string; veil: number } = { curve: 'page', veil: 0 }): boolean {
     if (this.side >= 6) return false;
     const target = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel();
-    const camera = this.eye.children[this.side] as THREE.PerspectiveCamera, u = this.toLight.uniforms;
+    const side = SIDES[this.side], camera = this.eye.children[side] as THREE.PerspectiveCamera, u = this.toLight.uniforms;
     try {
       u.uExposure.value = this.draw(renderer, scene, camera, 1 + (DIMMED - 1) * day, left, still);
       u.uNeutral.value = tone.curve === 'neutral' ? 1 : 0; u.uVeil.value = tone.veil; u.uDrawn.value = this.view.texture; u.uSky.value = sky;
       this.sides.texture.mipmapsAutoUpdate = this.side === 5;
-      this.face(renderer, this.sides, 0, this.side, this.toLight);
+      this.face(renderer, this.sides, 0, side, this.toLight);
       if (++this.side < 6) return false;
       const f = this.filter.uniforms, last = this.out.texture.mipmaps.length - 1;
       f.uFrom.value = this.sides.texture; f.uTexels.value = 6 * this.size * this.size;
