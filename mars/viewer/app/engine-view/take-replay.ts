@@ -703,9 +703,9 @@ export class TakePeople {
     // to the existing contact handoff, including after release; random seeks use the same recorded barrier.
     if(this.clipOwnerTicks.get(id)?.some(at=>at>=newest-CLIP_FADE/this.take.dt&&at<=tick))return undefined;
     if(index<1||age<0||age>=CLIP_FADE)return undefined;
-    // #9684: a body at rest goes into a reach by the reach's own way: its idle turn fades out from where it was (restAgeAtReach), and it goes down for
-    // what lies low. Its whole pose faded from the one at rest as well held it up for a moment, and a walk that began in the fade cut it off at once
-    if(!seatOwned&&a.v[index]==='reach'&&a.v[index-1]==='idle'&&(index<2||(newest-a.t[index-1])*this.take.dt>=CLIP_FADE))return undefined;
+    // #9684: a standing body goes from rest into a reach and back by the reach's own way: the idle turn fades, the arms go over (`heldOrigin`), and it
+    // goes down and comes up. Its whole pose faded as well held it still for a moment on its way, and a walk that began in the fade cut it off at once
+    if(!seatOwned&&a.v[index]!==a.v[index-1]&&[a.v[index],a.v[index-1]].every(act=>act==='idle'||act==='reach')&&(index<2||(newest-a.t[index-1])*this.take.dt>=CLIP_FADE))return undefined;
     const prior=this.clipChains.get(id);
     if(prior?.boundary===boundary)return {...prior.origin,age};
     const sources:{offset:number;age:number;sample:SampledHuman}[]=[];
