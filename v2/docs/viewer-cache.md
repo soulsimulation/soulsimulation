@@ -74,9 +74,6 @@ price are the owner's (C4 on #2636).
    draws on with everything as it last was and rides along their courses, up to 2.5 s past the world's newest word. A
    world that says nothing for longer stops the picture there, and the notice of a lost stream comes as before. No file and
    no request is added by it.
-   When the part that wakes the world comes late, the picture can be past a body's first step already. The body then takes
-   its own steps from where it is drawn, half as fast again, until it is level, and is level at once where the world says
-   that it touches something (#9792, `apps/web/src/v2-engine/late-step.ts`).
    **At a new generation the page reads the pointer from the site's own origin, past the cache** (#8096). The pointer
    says how many parts the generation before had (`legacyNext`). When the next part's number is that count, the page
    asks the origin for the pointer instead of the part, at a random moment in the 200 ms that end a quarter second
