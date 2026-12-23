@@ -6,92 +6,61 @@ defaults:
   run:
     shell: bash -eo pipefail {0}
 jobs:
-  tall:
+  ladder:
     if: github.ref == 'refs/heads/trial/8061-ladder-way'
     strategy:
       fail-fast: false
       matrix:
-        leg: [tests, ways, served]
-    name: tall ${{ matrix.leg }}
+        mend: [as-it-is, mended]
+        include:
+          - { release: v0.197, kit: '2.48', again: '', plans: plans, old: old }
+    name: ladder 0.197 ${{ matrix.mend }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       BRAIN_MODE: fake
-      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: trial, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { path: engine, ref: 25fc4456708ffb8f65a9b1c8eede3b0df3fa7674, fetch-depth: 200, persist-credentials: false }
+        with: { path: engine, ref: '${{ matrix.release }}', persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: plans, ref: v0.194, sparse-checkout: worlds/patches, persist-credentials: false }
+      # Eden's template as it was on 25 Nov, about when the live world was made
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: old, ref: bd40708f3ba88b5ba68f301e06d1a53282f9d968, sparse-checkout: worlds/templates, persist-credentials: false }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { package_json_file: engine/package.json }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - run: pnpm install --frozen-lockfile
         working-directory: engine
-      - name: Eden's facts
-        working-directory: engine
-        run: node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json
-      - name: The pinned Rust
+      - name: caddy
+        run: bash trial/.github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: The released programs
+        run: |
+          for k in ${{ matrix.kit }} ${{ matrix.again }}; do
+            mkdir -p "kits/$k" && gh release download "kit-$k" --repo "$GITHUB_REPOSITORY" --pattern 'souls-kit-*' --dir "kits/$k"
+            (cd "kits/$k" && echo "$(cut -d' ' -f1 "souls-kit-$k.sha256")  souls-kit-$k.tar.gz" | sha256sum -c - && tar -xzf "souls-kit-$k.tar.gz")
+            ls "kits/$k/bin/linux-x64"
+          done
+      - name: worldd of 0.197 from its source, in the released one's place
         working-directory: engine/v2
         run: |
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
-          rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy --no-self-update
-          git -C .. log -1 --format='engine at %H %s'
-          cargo fmt --check -p worldd -p sim && echo 'fmt: clean' || echo 'fmt: DIFFERS'
-      - name: The headroom tests and the walk's own
-        if: matrix.leg == 'tests'
-        working-directory: engine/v2
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          if [ "${{ matrix.mend }}" = mended ]; then
+            perl -pi -e 's/let b = (Controller::probe\(s, body, walk\(\[to\[0\] - p\.x, to\[1\] - p\.z\]\), 1_000_000, 0\))\?;/let b = match $1 { Err(e) if e.name == "no-route" => return Ok(false), b => b?, };/' crates/sim/src/walk/town.rs
+            test "$(grep -c 'let b = match Controller::probe(s, body' crates/sim/src/walk/town.rs)" = 1
+          fi
+          git diff --stat
+          cargo build --release --locked -p worldd
+          cp target/release/worldd "../../kits/${{ matrix.kit }}/bin/linux-x64/worldd"
+      - name: The climb
+        timeout-minutes: 65
         run: |
-          cargo clippy --release --locked -p sim --tests -- -D warnings || echo 'clippy: SAYS SOMETHING'
-          cargo test --release --locked -p sim --test walkable_tops -- --nocapture || echo 'walkable_tops: FAILED'
-          cargo test --release --locked -p sim --no-fail-fast 2>&1 | grep -v ' ok$' || echo 'sim: FAILED'
-          cargo test --release --locked -p worldd --test orders || echo 'orders: FAILED'
-          git checkout -q 691fc5184ff6932805f36c4b66829e7859991009 -- crates/sim/src && rm crates/sim/src/walk/low.rs
-          git diff HEAD --stat
-          echo 'WITHOUT #9691, WITH #9692:'
-          cargo test --release --locked -p sim --test walkable_tops headroom -- --nocapture || echo 'failed without'
-          cargo test --release --locked -p worldd --test orders 9691 || echo 'failed without'
-      - name: The served walks
-        if: matrix.leg == 'served'
-        working-directory: engine/v2
-        run: |
-          run() { cargo test --release --locked -p worldd --test eden -- --ignored --exact "$1" --nocapture; }
-          run i9691_a_tall_soul_is_led_round_a_low_branch || echo 'i9691: FAILED'
-          run i8061_a_tall_soul_climbs_the_barns_ladder_past_low_branches || echo 'i8061: FAILED'
-      - name: Every way from the 1032 places, before, mended and now
-        if: matrix.leg == 'ways'
-        working-directory: engine
-        run: |
-          export EDEN_FACTS="$PWD/.local/import-eden/eden-2026.facts.json"
-          export CARGO_TARGET_DIR="$RUNNER_TEMP/target"
-          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/out"
-          for at in before:5c37d64b4a mended:691fc5184ff6932805f36c4b66829e7859991009 now:HEAD; do
-            name=${at%%:*}; ref=${at#*:}
-            test "$ref" = HEAD || git checkout -q "$ref" -- v2/crates/sim v2/crates/replica
-            test "$ref" = HEAD || rm -f v2/crates/sim/src/walk/low.rs
-            test "$ref" != HEAD || git checkout -q HEAD -- v2/crates/sim v2/crates/replica
-            cat ../trial/tools/release/probe/ways.rs >> v2/crates/sim/src/walk/town_local_tests.rs
-            git diff HEAD --stat -- v2/crates | tail -8
-            (cd v2/crates/sim && cargo test --release --locked --lib --no-run --message-format=json 2>/dev/null) \
-              | jq -r 'select(.executable != null) | .executable' | tail -1 | xargs -I{} cp {} "$RUNNER_TEMP/bin/$name"
-          done
-          cd v2/crates/sim
-          for turn in 1 2 3; do
-            for name in before mended now; do
-              echo "TURN $turn $name"
-              WAYS_OUT="$RUNNER_TEMP/out/$name.$turn" "$RUNNER_TEMP/bin/$name" trial_9691_ways --ignored --nocapture | grep WAYS
-            done
-          done
-          cd "$RUNNER_TEMP/out"
-          for name in before mended now; do cmp $name.1 $name.2 && cmp $name.1 $name.3 && echo "$name: the same each turn"; done
-          for h in 1750 1800 1900; do
-            for pair in 'before mended' 'mended now' 'before now'; do
-              set -- $pair
-              diff <(grep "^$h " $1.1) <(grep "^$h " $2.1) > d || true
-              echo "DIFFER $h mm, $1 to $2: $(grep -c '^>' d || true) of $(grep "^$h " $1.1 | grep -vc no-place)"
-            done
-          done
-          echo 'NOT THERE, 1.9 m:'
-          for name in before mended now; do echo "$name: $(grep '^1900 ' $name.1 | grep -v no-place | grep -vc ' there at' || true)"; done
-          grep '^1900 ' now.1 | grep -v no-place | grep -v ' there at' | head -80 || true
+          export V2_BIN="$PWD/kits/${{ matrix.kit }}/bin/linux-x64" V2_REPLICA_PKG="$PWD/kits/${{ matrix.kit }}/lib"
+          again=()
+          if [ -n "${{ matrix.again }}" ]; then again=(--again-bin "$PWD/kits/${{ matrix.again }}/bin/linux-x64" --again-pkg "$PWD/kits/${{ matrix.again }}/lib"); fi
+          node trial/tools/release/probe/ladder-way.mjs --checkout engine --dir engine/.local/ladder --arrival place-region-campus-quad ${{ matrix.old && '--template old/worlds/templates/eden-2026.json' }} ${{ matrix.plans && '--plans plans/worlds/patches' }} "${again[@]}"
