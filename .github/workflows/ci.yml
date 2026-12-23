@@ -5,7 +5,7 @@ permissions:
 jobs:
   trial-9252:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 40
     env:
       BRAIN_MODE: fake
       CARGO_INCREMENTAL: '0'
@@ -18,31 +18,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - run: pnpm install --frozen-lockfile
-      - name: place
-        if: always()
+      - name: seed188
         working-directory: v2
-        run: bash ../.github/scripts/trial-9252-place.sh
+        run: bash ../.github/scripts/trial-10053-188.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        with: { name: place, path: v2/out-place, retention-days: 5 }
-      - name: standstill
-        if: always()
-        working-directory: v2
-        run: bash ../.github/scripts/trial-10053.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with: { name: standstill, path: v2/out-10053, retention-days: 5 }
-      - name: out
-        if: always()
-        working-directory: v2
-        run: bash ../.github/scripts/trial-9252-forms.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with: { name: out, path: v2/out, retention-days: 5 }
-      - name: seeds
-        if: always()
-        working-directory: v2
-        run: bash ../.github/scripts/trial-9252-stair.sh seeds
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with: { name: seeds, path: v2/out-seeds, retention-days: 5 }
+        with: { name: seed188, path: v2/out-188, retention-days: 5 }
