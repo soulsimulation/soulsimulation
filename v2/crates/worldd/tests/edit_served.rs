@@ -13614,7 +13614,7 @@ fn a_holder_who_retires_leaves_its_crew_and_the_part_is_laid_down_and_the_crew_e
 /// says the hold is kept, naming Soul 1 (`souls:hold-kept`, why `souls:member-gone`), and tells the crew
 /// (`souls:member-gone`). Then Soul 2's client goes: it is frame A's only holder left, so it stays in the crew holding
 /// it, and the world names it missing too. Nobody is moved. Each time the one that holds is told, in its own view, and
-/// nobody else is (#9552).
+/// nobody else is; so it is once Soul 1's client is back (`souls:member-back`, #9552).
 #[test]
 fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
     gone_holders("gonecrew", false);
@@ -13739,9 +13739,9 @@ fn gone_holders(tag: &str, kept: bool) {
     tell(&mut gw, &[(0, true), (1, true), (2, true), (3, true)], true);
     tell(&mut gw, &[(0, false)], false);
     let word = "souls:hold-kept";
-    // The `n`th word of it: heard by the one that holds alone, naming `who` as the one missing.
+    // The `n`th word of it: heard by the one that holds alone, `why` naming `who`.
     let holder = body_of(&w, w.souls[1]);
-    let mut told = |n: usize, who: Value| {
+    let mut told = |n: usize, why: &str, who: Value| {
         let written = heard::in_log(&w, word);
         let last = written.last().unwrap();
         hands[2].walk_to(g, beside(n as i64 * 400_000));
@@ -13756,8 +13756,8 @@ fn gone_holders(tag: &str, kept: bool) {
             "told to the one that holds, not to the one gone nor to one beside"
         );
         assert_eq!(written.len(), n, "said once each time");
-        let gone = Value::Text(Name::new("souls:member-gone").unwrap());
-        let all = [c.to_value(), fa.to_value(), gone, who, holder.to_value()];
+        let why = Value::Text(Name::new(why).unwrap());
+        let all = [c.to_value(), fa.to_value(), why, who, holder.to_value()];
         let fields: BTreeMap<u64, Value> = (1..).zip(all).collect();
         assert_eq!(got[1][n - 1].fields, fields, "as the one that holds has it");
     };
@@ -13776,9 +13776,17 @@ fn gone_holders(tag: &str, kept: bool) {
         true => Value::Text(Name::new("souls:somebody").unwrap()),
         false => id.to_value(),
     });
-    told(1, soul.clone());
-    // That its mate is out of the crew it is told by the same rule.
     let left = replica::activity::MEMBER_GONE;
+    told(1, left, soul.clone());
+    // Soul 1's client is back, and goes and comes once more: the one that holds is told once that it is back.
+    for here in [true, false, true] {
+        tell(&mut gw, &[(0, here)], false);
+    }
+    wait("Soul 1 said to be back", &|| {
+        heard::in_log(&w, word).len() == 2
+    });
+    told(2, replica::activity::MEMBER_BACK, soul.clone());
+    // That its mate is out of the crew it is told by the same rule.
     let written = heard::in_log(&w, left);
     let got = views.heard(written[0].at, left);
     println!("K9552 {tag}: written {written:?}, heard {got:?}");
@@ -13793,9 +13801,14 @@ fn gone_holders(tag: &str, kept: bool) {
     }
     for name in [word, left].into_iter().filter(|_| kept) {
         let written = heard::in_log(&w, name);
-        let public = heard::in_public(&w, written[0].at, name);
-        assert_eq!(public.len(), 1, "SETUP: the public is shown {name}");
-        let views = views.heard(written[0].at, name).concat();
+        let last = written.last().unwrap().at;
+        let public = heard::in_public(&w, last, name);
+        assert_eq!(
+            public.len(),
+            written.len(),
+            "SETUP: the public is shown {name}"
+        );
+        let views = views.heard(last, name).concat();
         for h in written.iter().chain(&public).chain(&views) {
             assert!(!h.names(&hidden), "{name} holds the hidden one's id: {h:?}");
         }
@@ -13811,9 +13824,9 @@ fn gone_holders(tag: &str, kept: bool) {
     // Soul 2, the only holder left, goes too: it stays holding, named missing; frame A stays.
     tell(&mut gw, &[(1, false)], false);
     wait("the hold kept, Soul 2 missing", &|| {
-        heard::in_log(&w, word).len() == 2
+        heard::in_log(&w, word).len() == 3
     });
-    told(2, w.souls[1].to_value());
+    told(3, left, w.souls[1].to_value());
     assert_eq!(tree_members(&w, c), Some(1), "Soul 2 still holds frame A");
     assert_eq!(
         where_is(&w, fa).0,

@@ -960,6 +960,10 @@ pub struct Engine {
     /// #5378: (crew, Soul) pairs whose gone member still holds the crew's part up alone, already said
     /// (`souls:hold-kept`): since when its client has been away, and the crew's members then.
     kept_named: BTreeMap<(Id, Id), (Micros, usize)>,
+    /// #9552: (crew, Soul) pairs of gone members who are out of a crew that keeps their share of its hold, said to be
+    /// missing (`souls:hold-kept`), with the body of each; and those of them whose clients are back, not said yet.
+    missing: BTreeMap<(Id, Id), Id>,
+    back: BTreeMap<(Id, Id), Id>,
     /// #9493: the Souls whose clients are lost and whose bodies hold on alone to a load no place near takes, by crew and
     /// Soul: since when each has been away, and its crew's members then.
     held_on: BTreeMap<(Id, Id), (Micros, usize)>,
@@ -3937,6 +3941,8 @@ impl Engine {
             raise_specs: BTreeMap::new(),
             raising: BTreeMap::new(),
             kept_named: BTreeMap::new(),
+            missing: BTreeMap::new(),
+            back: BTreeMap::new(),
             held_on: BTreeMap::new(),
             withdraw_kept: BTreeMap::new(),
             taking: BTreeMap::new(),
@@ -8849,6 +8855,7 @@ impl Engine {
         self.landed.clear();
         self.retain_departures();
         self.settle_departures(live, c);
+        self.say_back(live, now);
         if !self.steered.is_empty() {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
             self.out.extend(home);
@@ -10549,6 +10556,37 @@ impl Engine {
             .retain(|(_, soul), (since, _)| away(*soul) == Some(*since));
         self.kept_named
             .retain(|(_, soul), (since, _)| away(*soul) == Some(*since));
+        let missing = std::mem::take(&mut self.missing).into_iter();
+        let (missing, back): (_, BTreeMap<_, _>) =
+            missing.partition(|((_, soul), _)| away(*soul).is_some());
+        self.missing = missing;
+        self.back.extend(back);
+    }
+
+    /// Tells the members that hold a crew's part that one said to be missing from the crew is back (#9552,
+    /// [`replica::activity::MEMBER_BACK`]), once; nothing when its share is kept no more.
+    fn say_back(&mut self, live: &Tree, now: Micros) {
+        if self.back.is_empty() {
+            return;
+        }
+        let back = std::mem::take(&mut self.back);
+        let said = self.member_tree(live).and_then(|mut tree| {
+            for ((activity, soul), body) in back {
+                let part = holds_on(&tree, activity).map(|h| h.load);
+                let Some(part) = part.filter(|_| kept_of(&tree, activity) > 0) else {
+                    continue;
+                };
+                let who = self.told_of(&tree, activity, body).then_some(soul);
+                let why = (replica::activity::MEMBER_BACK, Some(who));
+                let world = (now, Actor::World, Cause::World);
+                self.say_hold_kept(&mut tree, activity, part, why, None, world)?;
+            }
+            Ok(())
+        });
+        if let Err(r) = said {
+            eprintln!("worldd: that one missing is back was not said: {r}");
+        }
+        self.collect(None);
     }
 
     /// [`Engine::gone`] for one Soul, on `tree`: whether it is done with (it left, or stays holding a part alone).
@@ -10701,6 +10739,9 @@ impl Engine {
         let said = match left {
             Ok(_) => {
                 self.kept_named.remove(&(activity, soul));
+                if let (true, WorldLeave::Gone(_)) = (kept, why) {
+                    self.missing.insert((activity, soul), m.body);
+                }
                 if !carried {
                     self.drop_grip(tree, activity, m.body, now, world);
                 }
@@ -10765,6 +10806,7 @@ impl Engine {
         if self.activities.members(activity).is_none() {
             self.raising.remove(&activity);
             self.kept_named.retain(|(a, _), _| *a != activity);
+            self.missing.retain(|(a, _), _| *a != activity);
             if let Some(s) = self.asm.as_mut() {
                 s.ended(activity);
             }
