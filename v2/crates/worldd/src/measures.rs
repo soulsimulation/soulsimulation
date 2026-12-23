@@ -27,6 +27,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, sync_channel};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -292,6 +293,8 @@ pub struct Measures {
     next_arrival: AtomicU64,
     /// `health.json` writes so far.
     pub written: AtomicU64,
+    /// Told once this run's first `health.json` was written, or could not be ([`Measures::health_begun`]).
+    begun: Mutex<Option<Receiver<()>>>,
     /// The Souls embodied in the world as the last tick left them, plus one; 0 before a tick has set it (or in a world
     /// with no joins). `souls` in `health.json`: the number a world's card on the home page shows (26 Nov).
     souls: AtomicU64,
@@ -389,6 +392,15 @@ impl Measures {
         let mut block = [stamps.0[0].unwrap_or(0), 0, 0, 0, 0, 0, 0];
         block[1..].copy_from_slice(&parts);
         block
+    }
+
+    /// Waits until this run's first `health.json` was written or could not be: from then on, unless the disk refused it,
+    /// the file no longer holds the run before's words. At once when none is written ([`write_health`] never called).
+    pub fn health_begun(&self) {
+        let told = self.begun.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(told) = told {
+            let _ = told.recv();
+        }
     }
 
     /// The health file's text at `now`.
@@ -1424,12 +1436,15 @@ fn quoted(text: &str) -> String {
 /// takes no lock the clock thread holds for longer than a queue entry.
 pub fn write_health(m: Arc<Measures>, path: PathBuf, every: Duration) {
     let tmp = path.with_extension("json.tmp");
+    let (tell, told) = sync_channel(1);
+    *m.begun.lock().unwrap_or_else(|e| e.into_inner()) = Some(told);
     let _ = thread::Builder::new().name("health".into()).spawn(move || {
         loop {
             let text = m.health(steady_us());
             if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
                 m.written.fetch_add(1, Ordering::Relaxed);
             }
+            let _ = tell.try_send(());
             thread::sleep(every);
         }
     });

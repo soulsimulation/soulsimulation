@@ -5750,6 +5750,11 @@ fn serve(args: &[String]) -> R<()> {
     while world.beat.read().0 < 0 {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
+    // Whoever reads `health.json` once this world listens reads this run's: the run before's may say its stream serves,
+    // with this one's still recovering (#8398). Written on its own thread since the engine started.
+    if let Some(m) = &world.measures {
+        m.health_begun();
+    }
     let _ = std::fs::remove_file(&socket);
     let listener = UnixListener::bind(&socket).map_err(io(&socket))?;
     if test_clock {
