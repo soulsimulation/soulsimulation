@@ -44,11 +44,12 @@ export const SHARE = [
   'packages/form-rules/cases/changes_over_time.json',   // the client's local check is held to the same answers (#8184)
   'tools/lib/is-main.mjs',                 // format.mjs and activity.mjs import it
   // The machine's host agent (#6591): the directory writes a world's files and asks for its archive only through it,
-  // so the client's forsake test starts one beside directoryd (#6612). These four are what host.mjs imports.
+  // so the client's forsake test starts one beside directoryd (#6612). These are what host.mjs imports.
   'v2/tools/ops/host-agent/host.mjs',
   'v2/tools/ops/is-main.mjs',
   'v2/tools/ops/place-created-world.mjs',
   'v2/tools/ops/archive-world.mjs',
+  'v2/tools/ops/archive-data.mjs',
   'v2/tools/ops/proxy/route-config.mjs',
 ];
 

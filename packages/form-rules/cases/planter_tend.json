@@ -1231,6 +1231,72 @@
      "point": "soil"
     }
    }
+  },
+  {
+   "name": "weeds_grow_where_it_was_weeded",
+   "act": {
+    "this": "p1",
+    "form": "weeds_grow"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "weeds": false
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "weeds_grow_where_weeds_stand_already",
+   "act": {
+    "this": "p1",
+    "form": "weeds_grow"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "weeds": true
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0
+   }
   }
  ]
 }
