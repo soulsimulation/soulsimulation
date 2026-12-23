@@ -8,7 +8,8 @@
 #
 #   bash v2/tools/ops/release/inbox-switch-back.sh [<the last release: a tag or a commit>]
 #
-#   Without one: the newest release tag. OLD_GATEWAYD=<a gatewayd program> takes that one and builds none.
+#   Without one: the newest release tag (v0.*, as tools/world-launcher/deploy/ship/release-pin.mjs has it).
+#   OLD_GATEWAYD=<a gatewayd program> takes that one and builds none.
 #
 # Needs this repository with that tag, and cargo. Local only: it makes its own world in the temporary folder and writes
 # in <repo>/.local/inbox-switch-back. Exit 0 and the last line "inbox-switch-back: passed" when it passes.
@@ -23,7 +24,7 @@ die() {
 unset CARGO_BUILD_BUILD_DIR
 mkdir -p "$out"
 if [ -z "${OLD_GATEWAYD:-}" ]; then
-  last=${1:-$(git -C "$root" tag --list 'v[0-9]*' --sort=-version:refname | head -n 1)}
+  last=${1:-$(git -C "$root" for-each-ref --count=1 --sort=-version:refname --format='%(refname:short)' 'refs/tags/v0.*')}
   [ -n "$last" ] || die "no release tag here: name the last release"
   sha=$(git -C "$root" rev-parse --verify --quiet "$last^{commit}") || die "no such release here: $last"
   OLD_GATEWAYD=$out/gatewayd-$sha
@@ -46,5 +47,7 @@ cp "$target/debug/gatewayd" "$out/gatewayd-this"
 cmp -s "$OLD_GATEWAYD" "$out/gatewayd-this" && die "both gateways are the same program"
 export OLD_GATEWAYD NEW_GATEWAYD=$out/gatewayd-this
 CARGO_TARGET_DIR=$target cargo test -p worldd --locked --test words_over_restart -- --ignored --exact --nocapture \
-  i9515_the_last_releases_gateway_and_this_one_share_an_inbox
+  i9515_the_last_releases_gateway_and_this_one_share_an_inbox | tee "$out/said"
+# Without a test of that name cargo ends well too.
+grep -q '^test result: ok\. 1 passed;' "$out/said" || die "the test did not run"
 echo "inbox-switch-back: passed"

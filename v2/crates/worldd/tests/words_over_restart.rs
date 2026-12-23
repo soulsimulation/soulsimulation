@@ -800,7 +800,7 @@ async fn next_inbox(ws: &mut Ws) -> Kept {
 /// what this one kept; and this one has every line at the end, those said while no gateway or the other one ran too,
 /// each once and none that was read. Run by `v2/tools/ops/release/inbox-switch-back.sh`, which builds the two.
 #[test]
-#[ignore = "needs two builds of gatewayd: v2/tools/ops/release/inbox-switch-back.sh"]
+#[ignore = "needs two builds of gatewayd: inbox-switch-back.sh makes them"]
 fn i9515_the_last_releases_gateway_and_this_one_share_an_inbox() {
     let build = |k: &str| PathBuf::from(std::env::var(k).expect("inbox-switch-back.sh names it"));
     let (old, new) = (build("OLD_GATEWAYD"), build("NEW_GATEWAYD"));
