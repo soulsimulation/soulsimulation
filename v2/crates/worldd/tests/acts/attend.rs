@@ -30,8 +30,9 @@ const NOTICE: &str = "test:timed_notice";
 const HELD_POST: &str = "test:held_post";
 const QUESTION: &str = "eden:conference_question";
 const CHEST: &str = "eden:chest";
+const LOCKERS: &str = "eden:lockers";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 16] = [
+const KINDS: [&str; 17] = [
     HALL_LECTURE,
     LECTURE,
     BENCH,
@@ -48,6 +49,7 @@ const KINDS: [&str; 16] = [
     HELD_POST,
     QUESTION,
     CHEST,
+    LOCKERS,
 ];
 
 /// #6774: the hall's audience floor (40 standing places in rows of eight facing its stage) 12 m west and 6 m south of
@@ -241,6 +243,7 @@ fn pinned(kind: &str) -> String {
         HELD_POST => 0x4e,
         QUESTION => 0x4f,
         CHEST => 0x50,
+        LOCKERS => 0x51,
         _ => 0x42,
     };
     full(kind, n)
@@ -273,6 +276,7 @@ fn entry(kind: &str) -> Json {
             include_str!("../../../../../content/kinds/conference/conference_question.json")
         }
         CHEST => include_str!("../../../../../content/kinds/storage/chest.json"),
+        LOCKERS => include_str!("../../../../../content/kinds/storage/lockers.json"),
         _ => include_str!("../../../../../content/kinds/seating/bench.json"),
     })
     .unwrap()
@@ -446,6 +450,12 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
             chest_keeper::chest(),
             CHEST,
             chest_keeper::chest_at(),
+            BTreeMap::new(),
+        ),
+        (
+            chest_keeper::lockers(),
+            LOCKERS,
+            chest_keeper::lockers_at(),
             BTreeMap::new(),
         ),
     ]
@@ -3241,7 +3251,7 @@ mod entry_end;
 #[path = "about_link.rs"]
 mod about_link;
 
-/// #9526: a locked chest's keeper, and who sees inside.
+/// #9526, #10069: the keeper of a locked chest or lockers, and who sees inside.
 #[path = "chest_keeper.rs"]
 mod chest_keeper;
 
