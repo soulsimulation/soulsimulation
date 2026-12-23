@@ -1,7 +1,7 @@
-name: trial 8107 clean
+name: trial 8107 node native
 on:
   push:
-    branches: [agent/8107-clean-trial]
+    branches: [agent/8107-node-native-trial]
 permissions:
   contents: read
 env:
@@ -84,19 +84,22 @@ jobs:
             git clone -q https://github.com/soulsimulation/soul.git "$d"
             (cd "$d" && git fetch -q origin agent/8107-client-memory && git checkout -q "${at#*:}" && npm ci --no-audit --no-fund --silent && npm run --silent kit | tail -2 && git log --oneline -1)
           done
-      - name: Two hours, twenty Souls, two real clients, two hosted ones
-        if: matrix.part == 'two-hours'
+      - name: Forty minutes with every Node service's own allocations sampled
         env:
           BRAIN_MODE: fake
         run: |
-          node tools/bench/memory-flat/run.mjs --out "$RUNNER_TEMP/memory-flat" --soul "$RUNNER_TEMP/soul-after" --minutes 125 --warm 20 --restart 60 \
-            --souls 20 --clients 2 --hosted 2 --page no || true
-          cd "$RUNNER_TEMP/memory-flat"; free -m
-          S="$GITHUB_WORKSPACE/tools/bench/memory-flat"
-          for span in "20 60" "70 120" "20 120"; do set -- $span; echo "== minutes $1 to $2"; node "$S/slope.mjs" . --from $1 --to $2 || true; done
-          grep -v '"name":null' samples.jsonl | awk 'NR%997==1' | cut -c1-220
-          for f in node/*.jsonl; do echo "$f $(head -1 "$f" | cut -c1-140) ... $(tail -1 "$f" | cut -c1-140)"; done
-
+          sudo apt-get install -y -q libjemalloc2 >/dev/null; J=$(ls /usr/lib/x86_64-linux-gnu/libjemalloc.so.2); mkdir -p "$RUNNER_TEMP/je"
+          LD_PRELOAD=$J MALLOC_CONF="prof:true,prof_prefix:$RUNNER_TEMP/je/h,lg_prof_sample:14,lg_prof_interval:25" node -e 'for(let i=0;i<40;i++)Buffer.alloc(3e6)'; ls "$RUNNER_TEMP/je" | head -3
+          export LD_PRELOAD=$J MALLOC_CONF="prof:true,prof_prefix:$RUNNER_TEMP/je/h,lg_prof_sample:14,lg_prof_interval:25"
+          node tools/bench/memory-flat/run.mjs --out "$RUNNER_TEMP/memory-flat" --minutes 45 --warm 15 --restart 999 --souls 20 --clients 0 --hosted 0 --page no || true
+          unset LD_PRELOAD MALLOC_CONF
+          cd "$RUNNER_TEMP/memory-flat"; du -sh "$RUNNER_TEMP/je"
+          for f in node/*.jsonl; do pid=$(basename "$f" .jsonl); what=$(head -1 "$f" | grep -o '"what":"[^"]*'); n=$(ls "$RUNNER_TEMP"/je/h.$pid.* 2>/dev/null | wc -l); echo "$pid $what dumps $n"; done
+          for f in node/*.jsonl; do pid=$(basename "$f" .jsonl); what=$(head -1 "$f")
+            case "$what" in *shell-launcher*|*host.mjs*|*origin.mjs*) ;; *) continue;; esac
+            set -- $(find "$RUNNER_TEMP/je" -name "h.$pid.*" -newer "$(ls -tr "$RUNNER_TEMP"/je/h.$pid.* | head -1)" | sort -V); [ $# -ge 4 ] || { echo "$pid too few dumps"; continue; }
+            skip=$(( $# / 4 )); shift $skip; echo "===== $pid ${what:0:120}"; python3 "$GITHUB_WORKSPACE/.github/scripts/trial-node-sites.py" "$(command -v node)" "$@" | cut -c1-900
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
