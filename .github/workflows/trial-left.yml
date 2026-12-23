@@ -1,5 +1,5 @@
 # TRIAL, never merged: a load somebody stops on its way down (#9665). Runs on this branch only.
-name: trial-elsewhere-7
+name: trial-elsewhere-8
 on:
   push:
     branches: ['trial/9665-l10']
@@ -12,7 +12,7 @@ jobs:
   repeat:
     strategy:
       fail-fast: false
-      matrix: { leg: [mend, near, four, prints, edit-0, edit-1] }
+      matrix: { leg: [mend, near, main, edit-0, edit-1] }
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -37,18 +37,13 @@ jobs:
       - name: Half of the edit tests
         if: ${{ startsWith(matrix.leg, 'edit-') }}
         run: bash v2/tools/ci.sh "worldd-${{ matrix.leg }}"
-      - name: One rule taken out, or prints put in
+      - name: The relaxed check taken out, or the code of main
         run: |
-          cat > /tmp/arm.py <<'P'
-          import sys
-          def one(p, a, b):
-              s = open(p).read(); assert s.count(a) == 1, (s.count(a), a); open(p, "w").write(s.replace(a, b))
-          f = "v2/crates/worldd/src/engine/carry_room.rs"
-          if sys.argv[1] == "near": one(f, "|| goes_away(&leg, path)", "|| (false && goes_away(&leg, path))")
-          if sys.argv[1] == "four": one(f, "    sits.is_empty()\n        ||", "    true || sits.is_empty()\n        ||")
-          P
-          case "${{ matrix.leg }}" in near|four) python3 /tmp/arm.py "${{ matrix.leg }}";; prints) git apply .github/trial/prints.patch;; esac
-          git diff --stat
+          f=v2/crates/worldd/src/engine/carry_room.rs
+          case "${{ matrix.leg }}" in
+            near) [ "$(grep -c '|| goes_away(&leg, path)' $f)" = 1 ]; sed -i 's/|| goes_away(&leg, path)/|| (false \&\& goes_away(\&leg, path))/' $f; grep -n 'false && goes_away' $f;;
+            main) git fetch -q --depth 1 origin fc1b9caee87751c246c5c5cb48794d81ded11817; git checkout -q fc1b9caee87751c246c5c5cb48794d81ded11817 -- v2/crates/worldd/src v2/crates/sim/src;;
+          esac
       - name: Build
         if: ${{ !startsWith(matrix.leg, 'edit-') }}
         working-directory: v2
@@ -93,15 +88,14 @@ jobs:
       - name: All of landing_stranger, once
         if: ${{ !cancelled() && env.BIN != '' && matrix.leg == 'mend' }}
         run: cd v2/crates/worldd && "$BIN" --test-threads=4 2>&1 | tee /tmp/out/all.txt | grep -a '^test \|panicked\|test result'
-      - name: The new tests without that rule, 3 times each (told, red or green)
-        if: ${{ !cancelled() && env.BIN != '' && (matrix.leg == 'near' || matrix.leg == 'four') }}
-        run: bash /tmp/new.sh "${{ matrix.leg }}" || true
-      - name: The sitter's test once, with what each step decided
-        if: ${{ !cancelled() && env.BIN != '' && matrix.leg == 'prints' }}
+      - name: The new tests on that code, 3 times each
+        if: ${{ !cancelled() && env.BIN != '' && (matrix.leg == 'near' || matrix.leg == 'main') }}
         run: |
-          cd v2/crates/worldd; t=i9665_a_load_looks_for_another_place_when_somebody_sits_down_beside_its_own
-          bash /tmp/one.sh mend $t 1 || true
-          grep -a 'DBG\|held at\|it lies\|panicked' /tmp/out/mend/mend-$t-1.log | cut -c1-420 | awk '{k=$0; sub(/^[0-9.]* /,"",k); if (!(k in seen)) print; seen[k]=1}' | head -900
+          bash /tmp/new.sh "${{ matrix.leg }}" || true
+          # the sitter's case must fail each time on both, the arriving case on main
+          bad() { grep -q " $1.* ok=0 " "/tmp/out/${{ matrix.leg }}.txt" && ! grep -q " $1.* ok=1 " "/tmp/out/${{ matrix.leg }}.txt"; }
+          bad i9665_a_load_looks_for_another
+          if [ "${{ matrix.leg }}" = main ]; then bad i9665_one_who_arrives_under; fi
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "out-${{ matrix.leg }}", path: /tmp/out, retention-days: 7 }

@@ -72,6 +72,7 @@ mod fit_return;
 mod fit_room;
 mod holder_there;
 mod holding_stance;
+mod let_down;
 mod lift_room;
 mod lowering;
 pub(crate) mod tilt;
@@ -906,6 +907,9 @@ pub struct Engine {
     /// #8305: the start of the newest tick due by the clock as this tick began, when the clock gives one (the world's
     /// own reading on a free-running clock, the recording's in a replay); given at each tick. See [`Engine::opened`].
     pub(crate) newest_due: Option<Micros>,
+    /// The world's clock runs in lockstep: it waits for each result asked of another thread (#9493: a place for a load
+    /// that hangs), so two runs write the same records. Given at each tick.
+    pub(crate) lockstep: bool,
     /// #8305: where a wait of this tick was counted from, when that is past the tick's own start: the world takes it
     /// and tells the recorder (its `Late` input).
     pub(crate) counted_late: Option<Micros>,
@@ -3937,6 +3941,7 @@ impl Engine {
         Engine {
             controller_tick: None,
             newest_due: None,
+            lockstep: false,
             counted_late: None,
             activities: Activities::new(header.clone(), rules.clone(), 0, kinds.clone()),
             kinds,
@@ -7385,7 +7390,6 @@ impl Engine {
             places.push(None);
         }
         let mut checked_offset = false;
-        let mut occupied = None;
         let mut bends = BTreeMap::new();
         let asides = fixed
             .and_then(|f| {
@@ -7417,25 +7421,9 @@ impl Engine {
                 };
                 checked_offset = true;
                 let holder = self.offset_holder(tree, c, &carry, &h, start)?;
-                let kept = {
-                    let places = occupied.get_or_insert_with(|| {
-                        carry_room::places_at(tree, c, Some(&*points), by.0)
-                    });
-                    carry_room::sitters(tree, c, ground, places)
-                };
-                let slot = tree.node(tree.handle(load)?)?.place()?;
-                let slot = (slot.position, slot.orientation);
                 let check = |d: [i64; 2], q: &sim::activity::carry::Quad, band: [i64; 2]| {
-                    let low = band[0] + carry.load.rest - carry.load.above;
-                    let at = |y| (Vec3::new(start.0.x + d[0], y, start.0.z + d[1]), start.1);
                     holder.leg([0, 0], d)
-                        && holder.can_lower(d, low)
-                        && carry_room::down_clear(
-                            &carry.load,
-                            slot,
-                            [at(start.0.y), at(low)],
-                            &kept,
-                        )
+                        && holder.can_lower(d, band[0] + carry.load.rest - carry.load.above)
                         && rests(q, band)
                 };
                 let mut corner = |d: [i64; 2],
@@ -7470,6 +7458,7 @@ impl Engine {
         places.extend(asides.into_iter().map(Some));
         let now = by.0;
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
+        let mut occupied = None;
         for place in places {
             carry.aside = place;
             carry.bend = place.and_then(|d| bends.get(&d).copied());
@@ -8977,6 +8966,7 @@ impl Engine {
         }
         let mut tree = None;
         self.count_in_the_air(live, &mut tree, now);
+        self.let_down(live, c, now);
         self.start_member_moves(live, c, now, &mut tree);
         while let Some(t) = self.due.fire(now) {
             let tr = tree.get_or_insert_with(|| live.frozen());
@@ -13801,6 +13791,10 @@ impl Engine {
         }
         if r.step == crate::assembly::Step::GenericLift {
             self.lift_written(r, written, now);
+            return;
+        }
+        if r.step == crate::assembly::Step::LetDown {
+            self.let_down_written(r, written);
             return;
         }
         let Some((intent, soul)) = r.by else {

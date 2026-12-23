@@ -685,6 +685,8 @@ struct Noted {
     asked: Option<(String, form_runner::Args)>,
     /// What those needs read of the thing, as it was when they were last decided.
     seen: touch::Seen,
+    /// The things its form needs to move by push: these alone of what is only pushed may go into its hand.
+    pushes: BTreeSet<Id>,
     /// It is a leave ([`amounts::lets_go`], #9728).
     leave: bool,
 }
@@ -700,6 +702,8 @@ pub struct Arrival {
     pub args: form_runner::Args,
     /// The places of the thing the act needs empty and does not take itself, by slot: asked again with the rest.
     pub empty: BTreeSet<u64>,
+    /// The things it takes from somewhere that have been moved since it was asked ([`touch::Touch::moved`]).
+    pub moved: BTreeSet<Id>,
     /// Its place: node, slot, lie and stand.
     sit: (Id, u64, bool, bool),
 }
@@ -1841,10 +1845,32 @@ impl Forms {
         true
     }
 
-    /// Node `node` was removed (its removal is logged, with every link that ends in it): a run on it as a body ends
-    /// `body-gone`, and a run that reserves it ends `thing-gone`. The removal took the reservation with it, so the
-    /// ending entry has no unlink.
-    pub fn gone<G: Geometry, R: Reach>(&mut self, w: &mut World<'_, G, R>, node: Id, now: Micros) {
+    /// Node `node` was removed (its removal is logged, with every link that ends in it), or is about to be by the caller,
+    /// in this tick and before what is written here (a Soul that leaves the world for good): a run on it as a body ends
+    /// `body-gone`, wherever in it the body is, and an act of its that waits never begins; a run that reserves it ends
+    /// `thing-gone`. The removal takes the reservation with it, so the ending entry has no unlink. A Soul's leave of its
+    /// act ([`Forms::leave`]) waits for the step it is in to end, with its thing and its seat held till then, and that
+    /// ending's unlink is refused once the body and its links are gone.
+    ///
+    /// Returned: what the ending of a run on `node` as a body writes, for the caller to write before it removes the
+    /// node, with its own part of the leave; before it, in their order, the beginnings and endings of runs
+    /// on `node` that still wait in [`Forms::out`] (an act stopped in this tick, and one that then began). Those of
+    /// others' runs are there, as ever.
+    pub fn gone<G: Geometry, R: Reach>(
+        &mut self,
+        w: &mut World<'_, G, R>,
+        node: Id,
+        now: Micros,
+    ) -> Vec<Effect> {
+        let of = Some(node.to_value());
+        let (mut its, others): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.out).into_iter().partition(|e| {
+                let mut told = e.events.iter().flatten();
+                told.any(|ev| {
+                    [STARTED, ENDED].contains(&ev.name.as_str()) && ev.fields.get(&2) == of.as_ref()
+                })
+            });
+        self.out = others;
         if let Some(p) = self.waiting.remove(&node) {
             self.ended.push(Ended {
                 run: p.run,
@@ -1883,8 +1909,13 @@ impl Forms {
                     self.unreserve(run, held, &taken);
                 }
             }
+            let written = self.out.len();
             self.finish(w, run, name(how), now);
+            if how == "body-gone" {
+                its.extend(self.out.split_off(written));
+            }
         }
+        its
     }
 
     /// Writes the entry that ends run `o`: its reservation removed (when its link still stands) and its ending named,
@@ -2446,6 +2477,12 @@ impl Forms {
                 }
                 .at(thing);
                 hands::not_held_by_another(w.controller, at, body, thing)?;
+                if !noted.pushes.contains(&thing) {
+                    hands::not_pushed(
+                        thing,
+                        w.reach.pushed(&self.out, hands::Going::Thing(thing)),
+                    )?;
+                }
             }
         }
         let rises_first = (in_its_slot && !stays) || rises_elsewhere;
@@ -2983,6 +3020,20 @@ impl Forms {
                     _ => false,
                 },
             );
+        let is = |n: &replica::rules::json::Value, key: &str, to: &str| {
+            n.get(key).and_then(replica::rules::json::Value::str) == Some(to)
+        };
+        let pushes = needs
+            .iter()
+            .filter(|n| is(n, "need", "moves") && is(n, "by", "push"))
+            .filter_map(|n| match n.get("thing") {
+                None => Some(act.node),
+                Some(t) => match act.args.get(t.get("arg")?.str()?)? {
+                    form_runner::Arg::Node(id) => Some(*id),
+                    _ => None,
+                },
+            })
+            .collect();
         let touch = bound.and_then(|(steps, effects)| touch::Touch::of(act, steps, effects));
         let asked = touch
             .as_ref()
@@ -2997,6 +3048,7 @@ impl Forms {
                 touch,
                 asked,
                 seen: seen.unwrap_or_default(),
+                pushes,
                 leave,
             },
         );
@@ -3224,6 +3276,7 @@ impl Forms {
         controller: &Controller,
         mint: &mut Minter,
         within_reach: &dyn Fn(Id) -> Option<Result<(), String>>,
+        pushed: &dyn Fn(&[Effect], hands::Going<'_>) -> Option<String>,
         body_place: &dyn Fn(Id, u64) -> bool,
         used: &dyn Fn(&Controller) -> Vec<(Id, Id)>,
         pick: &dyn Fn(&form_runner::Effect) -> bool,
@@ -3290,6 +3343,8 @@ impl Forms {
                 stocks: &self.stocks,
                 timed: &self.timed,
                 within_reach,
+                pushed,
+                pushes: &fr.noted.pushes,
                 body_place,
                 kinds: &fr.kinds,
                 rules: &self.hand_rules,
@@ -3533,6 +3588,7 @@ impl Forms {
                         w.controller,
                         w.mint,
                         &within,
+                        &|out: &[Effect], going: hands::Going<'_>| w.reach.pushed(out, going),
                         &body_place,
                         &used,
                         &|_| true,
@@ -3614,11 +3670,16 @@ impl Forms {
             out: &self.out,
         };
         let others = others_in(w, &view, touch.empty(), fr.node, fr.body);
-        if touch.seen(&view, fr.node) == fr.noted.seen && others.values().all(Vec::is_empty) {
+        let moved = touch.moved(&view, &fr.noted.seen, fr.body, w.controller);
+        if touch.seen(&view, fr.node) == fr.noted.seen
+            && others.values().all(Vec::is_empty)
+            && moved.is_empty()
+        {
             return None;
         }
+        let asked = (form.as_str(), args);
         w.reach
-            .still_needed(&self.out, fr.body, fr.node, (form, args), &others)
+            .still_needed(&self.out, fr.body, fr.node, asked, &others, &moved)
             .err()
     }
 
@@ -3737,6 +3798,14 @@ impl Forms {
                 {
                     // (asked once for this walk)
                     fr.walked = false;
+                    let view = amounts::View {
+                        tree: w.tree,
+                        out: &self.out,
+                    };
+                    let touch = fr.noted.touch.as_ref();
+                    let moved = touch.map_or_else(BTreeSet::new, |t| {
+                        t.moved(&view, &fr.noted.seen, body, w.controller)
+                    });
                     self.arrivals.push(Arrival {
                         run,
                         body,
@@ -3748,6 +3817,7 @@ impl Forms {
                             .touch
                             .as_ref()
                             .map_or_else(BTreeSet::new, |t| t.empty().clone()),
+                        moved,
                         sit: (node, slot, lie, stand),
                     });
                     return;
@@ -4031,6 +4101,9 @@ impl Forms {
                                     w.controller,
                                     w.mint,
                                     &within,
+                                    &|out: &[Effect], going: hands::Going<'_>| {
+                                        w.reach.pushed(out, going)
+                                    },
                                     &body_place,
                                     &used,
                                     &not_here,
