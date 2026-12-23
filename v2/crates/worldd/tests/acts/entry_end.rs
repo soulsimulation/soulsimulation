@@ -826,3 +826,7 @@ fn i8306_a_dj_leaves_from_its_deck_or_from_no_place_while_another_uses_the_floor
 /// #8315: a chess game in play ended by a notice tied to its table.
 #[path = "chess_leave.rs"]
 mod chess_leave;
+
+/// What fills up is emptied again: desks, buckets, baskets, a planter.
+#[path = "amounts_empty.rs"]
+mod amounts_empty;

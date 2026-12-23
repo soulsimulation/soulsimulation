@@ -691,9 +691,9 @@ build's activity node carries the reason in field 162. The event `souls:member-w
 when it changes, and every member of the activity is told it wherever it stands
 ([#9545](https://github.com/soulsimulation/soulsimulation/issues/9545)). An empty record means it is not waiting.
 A crew whose member asked to leave and must wait is told the same way, on the crew's own activity: once for each reason,
-and again when someone else has been in the way for three seconds, so a crowd that walks through is not said
-([#9563](https://github.com/soulsimulation/soulsimulation/issues/9563)). An empty reason ends the wait of the leaves in
-field 9 and of no other.
+again when someone else has been in the way for three seconds, so a crowd that walks through is not said, and once more
+when another member's wait has ended ([#9563](https://github.com/soulsimulation/soulsimulation/issues/9563)). An empty
+reason ends the wait of the leaves in field 9 and of no other.
 
 After seven seconds on the same unanswered search, `member.checking-room` says the crew is checking where
 it can stand to fit the part. This progress notice carries only fields 2 and 3. It names no obstacle and starts
@@ -965,10 +965,11 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   since. Otherwise it is refused by name with the next step: `thing.none-selected`, or `held-by-another` when it is in
   another's hand. One the actor names and can't see is `thing-missing`; one the world picks by itself needs not be seen
   (a search of a closed stump finds what is in it). A `kind` the selector does not list, such as one a creator defines, is
-  right by name where the form's use of the thing says what it has to be: a form that only moves an amount into it or out
-  of it takes any that declares that field, and one that only puts it into a place, or takes it out of this thing into
-  the hand, leaves its kind to the place's own list. A form that does anything else with it (`remove`: a log on a fire),
-  or nothing, takes the kinds it lists and things that borrow the entry of one (a creator sets the thing's field 27 to that kind; the refusal says so). `here` is judged where the act takes the actor, so a thing a step
+  right by name where the form's use of the thing says what it has to be: a form that only moves an amount into it takes
+  any that declares that field, and one that only puts it into a place, or takes it out of this thing into the hand,
+  leaves its kind to the place's own list. A form that does anything else with it (draws an amount out of it; `remove`:
+  a log on a fire), or nothing, takes the kinds it lists and things that borrow the entry of one (a creator sets the
+  thing's field 27 to that kind; the refusal says so). `here` is judged where the act takes the actor, so a thing a step
   walks to is near however far off it is when asked. A thing shown to the actor alone may be named, though the world
   never picks one. An argument only the steps name (a point to turn to) is not limited so. The world asks this; the rules
   (`@souls/form-rules`) do not yet.

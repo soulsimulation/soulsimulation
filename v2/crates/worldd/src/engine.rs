@@ -72,6 +72,7 @@ mod fit_return;
 mod fit_room;
 mod holder_there;
 mod holding_stance;
+mod let_down;
 mod lift_room;
 mod lowering;
 pub(crate) mod tilt;
@@ -906,6 +907,9 @@ pub struct Engine {
     /// #8305: the start of the newest tick due by the clock as this tick began, when the clock gives one (the world's
     /// own reading on a free-running clock, the recording's in a replay); given at each tick. See [`Engine::opened`].
     pub(crate) newest_due: Option<Micros>,
+    /// The world's clock runs in lockstep: it waits for each result asked of another thread (#9493: a place for a load
+    /// that hangs), so two runs write the same records. Given at each tick.
+    pub(crate) lockstep: bool,
     /// #8305: where a wait of this tick was counted from, when that is past the tick's own start: the world takes it
     /// and tells the recorder (its `Late` input).
     pub(crate) counted_late: Option<Micros>,
@@ -3925,6 +3929,7 @@ impl Engine {
         Engine {
             controller_tick: None,
             newest_due: None,
+            lockstep: false,
             counted_late: None,
             activities: Activities::new(header.clone(), rules.clone(), 0, kinds.clone()),
             kinds,
@@ -8928,6 +8933,7 @@ impl Engine {
         }
         let mut tree = None;
         self.count_in_the_air(live, &mut tree, now);
+        self.let_down(live, c, now);
         self.start_member_moves(live, c, now, &mut tree);
         while let Some(t) = self.due.fire(now) {
             let tr = tree.get_or_insert_with(|| live.frozen());
@@ -13734,6 +13740,10 @@ impl Engine {
             self.lift_written(r, written, now);
             return;
         }
+        if r.step == crate::assembly::Step::LetDown {
+            self.let_down_written(r, written);
+            return;
+        }
         let Some((intent, soul)) = r.by else {
             return;
         };
@@ -15197,9 +15207,8 @@ impl Engine {
     }
 
     /// #9011: where the bodies on `on`'s ground or beside its level (#9122) other than crew `activity`'s stand, those
-    /// kept from `viewer`'s Soul by a
-    /// closed container left out (as [`crate::acts::tells_stand`] leaves out a place in one): the points aside steer by
-    /// what the crew may see.
+    /// kept from `viewer`'s Soul left out ([`crate::closed::Closed::sight`], as [`crate::acts::tells_stand`] leaves out
+    /// a place in one): the points aside steer by what the crew may see.
     fn seen_others(
         &self,
         c: &Controller,
@@ -15218,7 +15227,7 @@ impl Engine {
         let on = (&Onto::with_places(on.0, places), on.1);
         c.ids()
             .filter(|id| !crew.iter().any(|m| m.body == *id))
-            .filter(|id| !closed.hides_from(tree, *id, viewer))
+            .filter(|id| !closed.hidden_from(tree, *id, viewer))
             .filter_map(|id| beside_in(tree, c, on, id))
             .collect()
     }

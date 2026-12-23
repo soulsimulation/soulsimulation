@@ -920,7 +920,7 @@ export async function openLauncher(cfg = {}) {
   const directory = { at: 0, rows: new Map(), asking: null, answered: false };
   function directoryWorlds() {
     if (Date.now() - directory.at > 10_000 && !directory.asking) {
-      directory.asking = fetch(`${directoryUrl}/v1/worlds`, { signal: AbortSignal.timeout(2000) }).then((r) => (r.ok ? r.json() : null))
+      directory.asking = fetch(`${directoryUrl}/v1/worlds?pictures=no`, { signal: AbortSignal.timeout(2000) }).then((r) => (r.ok ? r.json() : null))
         .then((j) => {
           if (!Array.isArray(j?.worlds)) return;
           const was = directory.rows;
@@ -1579,6 +1579,7 @@ export async function openLauncher(cfg = {}) {
       // answered by the fence above; anything else an old world would have answered is not here
       const rest = url.pathname.slice(wp(slug).length) || '/';
       if (routeOnlyPage(req, res, v2, rest) || worldPage(req, res, slug, v2, rest)) return;
+      if (movedAsset(req, res, rest)) return;   // #9856: the library's models, as a moved world's page has them (soul.game's page asks its CDN for them)
       if (rest === '/v1/me' && req.method === 'GET') { await routeOnlyMe(res, req.headers.authorization); return; }
       if ((req.method === 'GET' || req.method === 'HEAD') && coldRead(res, v2, rest, url)) return;
       if (req.method === 'POST' && rest === '/v1/world/context/views') { await noPictures(req, res, slug, v2); return; }

@@ -585,10 +585,10 @@ impl Closed {
         !self.kinds.is_empty() && keeps_from(&Seen(self, tree, &[]), thing, soul)
     }
 
-    /// Whether `id` is in a closed container whose rule's audience leaves out the Soul of body `body` (#8812): for that
-    /// body, a thing that is not there. Every closed container above it counts, whichever it is directly in; the one who
-    /// put it there is left out as in [`Closed::keeps_places_from`].
-    pub(crate) fn hides_from(&self, tree: &Tree, id: Id, body: Id) -> bool {
+    /// Whether `id` is in a closed container whose rule's audience leaves out the Soul of body `body` (#8812). Every
+    /// closed container above it counts, whichever it is directly in; the one who put it there is left out as in
+    /// [`Closed::keeps_places_from`]. The containers' part of [`Closed::sight`] and [`Closed::tells_of`] alone.
+    fn hides_from(&self, tree: &Tree, id: Id, body: Id) -> bool {
         !self.kinds.is_empty() && hides_from(&Seen(self, tree, &[]), id, body)
     }
 
@@ -623,6 +623,12 @@ impl Closed {
         self.sight((tree, &[]), id, soul) == InView::Kept
     }
 
+    /// The same of the Soul of body `body`, or of the body itself where it has none: what a walk, an order and a crew's
+    /// way ask, as an act does.
+    pub(crate) fn hidden_from(&self, tree: &Tree, id: Id, body: Id) -> bool {
+        self.hidden_from_soul(tree, id, soul_of(tree, body))
+    }
+
     /// The Soul of body `body`, which [`Closed::sight`] is asked for; the body itself where it has none.
     pub(crate) fn soul_of(tree: &Tree, body: Id) -> Id {
         soul_of(tree, body)
@@ -633,7 +639,7 @@ impl Closed {
     /// and no closed container keeps it from them: what the reader's own copy of the world shows by name. Where this is
     /// false the answer says "somebody". A private mark says who may use a thing, not who may see who stands there, so
     /// one reader is told of the others in a private house; a note many read leaves out a body private to anybody, as a
-    /// wait's members are told (#9545). One not in `tree` is hidden by nothing here, as for [`Closed::hides_from`].
+    /// wait's members are told (#9545). One not in `tree` is hidden by nothing here.
     /// Lookups up the tree only.
     pub(crate) fn tells_of(&self, tree: &Tree, id: Id, to: Option<Id>) -> bool {
         use replica::world_model::Audience;
@@ -2885,11 +2891,11 @@ mod tests {
     /// answer while a thing is set on it, moved about in it without leaving it and taken back; while the container is
     /// turned over, put into another and looked into; and when its own boxes grow over what stood on it.
     fn what_stands_on_a_closed_container_is_not_in_it() {
-        let entry = r#"{"closed": {"audience": {"rule": "linked", "link": "opener"}, "fields": []},
+        let crate_is = r#"{"closed": {"audience": {"rule": "linked", "link": "opener"}, "fields": []},
             "geometry": {"bounds_mm": [600, 500, 600]},
             "slots": {"within": {"at_mm": [0, 100, 0]}, "lid": {"at_mm": [200, 500, 0]}}}"#;
-        let entry = replica::rules::json::parse(entry).unwrap();
-        let mut b = Both::of(Closed::of(&[("souls:crate".to_owned(), entry)]));
+        let crate_is = replica::rules::json::parse(crate_is).unwrap();
+        let mut b = Both::of(Closed::of(&[("souls:crate".to_owned(), crate_is)]));
         let zone = b.h.zone;
         let id = |n: u64| Id::new(zone.scope(), 3_915_500 + n).unwrap();
         let soul = |n: u64| Id::new(Scope([9; 16]), n).unwrap();
