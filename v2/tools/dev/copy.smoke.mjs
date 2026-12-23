@@ -38,6 +38,7 @@ async function copy(...of) {
   return c;
 }
 const soul = (c, ...words) => JSON.parse(spawnSync(join(c.dir, 'soul'), words, { encoding: 'utf8', timeout: 120_000 }).stdout.trim().split('\n').at(-1));
+const god = (c, ...words) => JSON.parse(spawnSync(join(c.dir, 'god'), words, { encoding: 'utf8', timeout: 120_000 }).stdout.trim().split('\n').at(-1));
 /** Three more Souls of the copy, each with a home of its own in its folder, as `copy.mjs soul` makes the first. */
 async function more(c) {
   const all = [(...words) => soul(c, ...words)], text = readFileSync(join(c.dir, 'soul'), 'utf8');
@@ -55,15 +56,9 @@ async function more(c) {
   }
   return all;
 }
-/** The copy's world as its creator, the test person Ada, exports it to `file`, after `then` did what it does. */
-async function exported(c, file, then) {
-  const asked = soul(c, 'god', 'pair', c.world, '--creator', `creator-${readFileSync(join(c.dir, 'creator'), 'utf8').trim()}`);
-  const yes = await fetch(new URL('/v1/pair/approve', c.world), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: asked.code, confirm: true, test_person: 'Ada' }) });
-  assert.ok(yes.ok, `the approval answered ${yes.status}`);
-  soul(c, 'god', 'start');
-  for (const end = Date.now() + 60_000; !soul(c, 'god', 'status').connected; await sleep(250)) assert.ok(Date.now() < end, 'the creator is not connected');
-  await then?.();
-  const did = soul(c, 'god', 'export', file);
+/** The copy's world as its creator, the test person Ada, exports it to `file`. */
+function exported(c, file) {
+  const did = god(c, 'export', file);
   assert.ok(did.ok, JSON.stringify(did));
   return JSON.parse(readFileSync(file, 'utf8'));
 }
@@ -100,13 +95,34 @@ assert.equal(soul(c, 'act', 'life:join', '--wait').phase, 'done');
 const t0 = Date.now(), walked = soul(c, 'act', 'bank-bench', '--wait');
 assert.equal(walked.phase, 'done', JSON.stringify(walked).slice(0, 500));
 console.log(`the Soul walked ${walked.resolved?.metres} m to ${walked.resolved?.name} in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+// Its creator's commands, ready with it: a thing put into the copy is there for its Soul, and they pair no other world.
+const put = god(c, 'place', 'eden:bench', '--at', '-6,0,-4', '--in', god(c, 'describe').nodes?.find((n) => n.kind === 'eden:ground')?.id, '--title', 'Bench of the copy');
+assert.ok(put.ok, JSON.stringify(put));
+for (const end = Date.now() + 10_000; soul(c, 'find', 'Bench of the copy').found?.[0]?.name !== 'Bench of the copy'; await sleep(100)) assert.ok(Date.now() < end, 'the Soul does not see it');
+for (const words of [['god', 'pair'], ['soul', '--soul', status.soul, 'pair'], ['soul', 'login'], ['soul', 'cast', 'up', 'none.json', '--world']]) {
+  const other = spawnSync(join(c.dir, words[0]), [...words.slice(1), 'https://world.invalid/w/other/'], { encoding: 'utf8' });
+  assert.equal(other.status, 2, `${words}: ${other.stdout}`); assert.match(other.stderr, /for no other world/);
+}
+// An answer that names a command names this one, not the client of whoever reads it.
+const help = spawnSync(join(c.dir, 'soul'), ['help', 'skill'], { encoding: 'utf8' }).stdout;
+assert.ok(help.includes(`${c.dir}/soul <command>`) && !/node \S*soul\.mjs/.test(help), help.slice(0, 2000));
+console.log('its creator set a bench in it, which its Soul finds');
 const files = mkdtempSync(join(tmpdir(), 'export-')), letter = 'only for the keeper';
+// Two kinds of its creator's own: a thing of one stands in it, the other is only defined.
+const open = (w) => god(w, 'describe').nodes.find((n) => n.kind === 'eden:ground').id;
+for (const name of ['birdbath', 'flowerpot']) {
+  writeFileSync(join(files, 'kit.json'), JSON.stringify({ name, box: [1, 1.2, 1], shapes: [{ kind: 'cyl', at: [0, 0.4, 0], r: 0.18, h: 0.8, material: 'stone' }] }));
+  const defined = god(c, 'define-kit', join(files, 'kit.json'), '--ns', 'garden');
+  assert.ok(defined.ok, JSON.stringify(defined));
+}
+const bath = god(c, 'place', 'garden:birdbath', '--in', open(c), '--at', '-6,0,-8', '--title', 'The old birdbath');
+assert.ok(bath.ok, JSON.stringify(bath));
 // Exported in the middle of things: two Souls talk, one waits for an answer to its offer, two carry a board, and a
 // letter lies in a chest.
-const first = await exported(c, join(files, 'mine.souls.json'), async () => {
+{
   const ok = (a) => { assert.ok(a.ok && (a.phase ?? 'done') === 'done', JSON.stringify(a).slice(0, 600)); return a; };
   const [a, b, d, e] = await more(c), [, B, D, E] = [a, b, d, e].map((s) => s('status').body), ground = b('inspect', B).parent;
-  const placed = (kind, ...where) => ok(a('god', 'place', kind, '--in', ...where)).names[1];
+  const placed = (kind, ...where) => ok(god(c, 'place', kind, '--in', ...where)).names[1];
   const board = placed('mars:two_by_four', ground, '--at', '3,3'), chest = placed('eden:chest', ground, '--at', '6,-3.3');
   placed('eden:apple', chest, '--slot', '1', '--title', letter);
   ok(a('act', E, '--wait'));
@@ -119,7 +135,8 @@ const first = await exported(c, join(files, 'mine.souls.json'), async () => {
   ok(b('carry', 'grip', board, 'front', '--wait')); ok(d('carry', 'grip', board, 'back', '--wait'));
   ok(b('carry', 'lift', crew, board, '--wait'));
   ok(e('together', 'offer', 'bow-to-each-other', B, '--wait'));
-});
+}
+const first = exported(c, join(files, 'mine.souls.json'));
 const doing = first.nodes.filter((n) => n.links?.some((l) => l.type.split('@')[0] === 'souls:member'));
 assert.ok(doing.length === 3 && first.nodes.some((n) => doing.includes(first.nodes.find((x) => x.id === n.parent))), `a talk, an offer and a carry with its load: ${doing.map((n) => n.kind)}`);
 assert.ok(JSON.stringify([first.names, first.words]).includes(letter), 'the creator sees what is in the chest');
@@ -127,6 +144,7 @@ c.ids = running(c.dir);
 process.kill(-c.p.pid, 'SIGINT'); await c.closed;   // to its whole group, as a terminal's Ctrl-C is
 await nothingLeft(c, 'Ctrl-C');
 
+first.nodes.find((n) => n.parent === null).fields[93] = [2000, -1500];   // where the world has Souls arrive
 first.nodes = first.nodes.map((n) => ({ ...n, kind: `${n.kind.split('@')[0]}@1220${'0'.repeat(64)}` }));
 writeFileSync(join(files, 'mine.souls.json'), JSON.stringify(first));
 c = await copy(join(files, 'mine.souls.json'));
@@ -134,14 +152,18 @@ assert.match(new URL(c.world).pathname, /^\/w\/world-copy-[0-9a-f]{8}\/$/);
 assert.equal(soul(c, 'act', 'life:join', '--wait').phase, 'done');
 const again = soul(c, 'act', 'bank-bench', '--wait');
 assert.equal(again.phase, 'done', JSON.stringify(again).slice(0, 500));
-const second = await exported(c, join(files, 'again.souls.json'));
+const second = exported(c, join(files, 'again.souls.json'));
+assert.deepEqual(soul(c, 'find', 'birdbath').found?.map((f) => [f.name, f.kind]), [['The old birdbath', 'garden:birdbath']]);
+const pot = god(c, 'place', 'garden:flowerpot', '--in', open(c), '--at', '-6,0,-11');
+assert.ok(pot.ok, `a kind only defined there is a kind here: ${JSON.stringify(pot)}`);
+assert.deepEqual(kept(second).at, [2000, -1500], 'Souls arrive where the file has it');
 assert.deepEqual(things(second), things(first), 'the copy holds what the file holds, each where it stood');
 assert.deepEqual(kept(second).names, kept(first).names);
 assert.ok(!JSON.stringify(second).includes(letter));
 const holding = (text) => spawnSync('grep', ['-rlaF', text, c.dir], { encoding: 'utf8' }).stdout.trim();
 assert.deepEqual([holding(letter), /souls:conversation|_activity/.test(readFileSync(join(c.dir, 'facts.json'), 'utf8'))], ['', false], 'none of it is in the folder or in the log');
 assert.notEqual(holding('bank-bench'), '', 'what is in the copy is found so');
-assert.match(c.out, /^from .* 1 load laid back where it lay; left out: 4 Souls and what they held, 3 things under way between Souls, the contents of 1 closed thing$/m);
+assert.match(c.out, /^from .* 1 load laid back where it first lay; left out: 4 Souls and what they held, 3 things under way between Souls, the contents of 1 closed thing; came along, closed or not, for want of an entry here: what is in eden:plaza, eden:street$/m);
 console.log(`a Soul walked to ${again.resolved?.name} in a copy of an export: ${/^from .*/m.exec(c.out)?.[0]}`);
 rmSync(files, { recursive: true });
 c.ids = running(c.dir);

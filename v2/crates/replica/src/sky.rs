@@ -48,18 +48,24 @@ pub const F_MIST: u64 = 90;
 /// sky and its light at, for a staged scene; the text `souls:live` (or no field) draws the world's own time. Display
 /// only, like 88 to 90: no rule reads it, and world time, a Soul's clock and the calendar never change for it.
 pub const F_SKY_HOUR: u64 = 91;
+/// [`F_SKY_HOUR`]'s value for the world's own time.
+pub const LIVE_HOUR: &str = "souls:live";
 /// The creator's last lightning strike (#3695, today's `strike`): `[x, z, at]`, the point in mm on the world's open
 /// ground and the world time it struck. A page draws the bolt and plays the thunder once, near `at`; nothing reads it.
 pub const F_STRIKE: u64 = 69;
 
 /// The value a creator's sky field on the world node reads as unset, so an undo can take back the batch that added it
 /// (T6 has no unset; `sim::edit::undo`): a creator's weather that ended at world time 0, which `sim::daylight` reads
-/// as none, and no strike, as both page readers read a list that is not three numbers. Only on the world's root node:
-/// a content kind may number a thing's own state field 65 or 69 (`crate::fields`).
+/// as none, and no strike, as both page readers read a list that is not three numbers; likewise no date, palette or mist
+/// of the sky's own, which [`Presentation::read`] and both page readers take as absent when malformed; and the staged
+/// hour's own word for the world's time (#9804). Only on the world's root node: a content kind may number a thing's own
+/// state field 65 or 69 (`crate::fields`). The other settings and what the timers write have none: a world with a sky
+/// holds them from its start, so no edit is ever the first to set them there.
 pub fn unset_on_world(field: u64) -> Option<Value> {
     match field {
         F_WEATHER_UNTIL => Some(Value::Uint(0)),
-        F_STRIKE => Some(Value::Array(Vec::new())),
+        F_STRIKE | F_SKY_DATE | F_PALETTE | F_MIST => Some(Value::Array(Vec::new())),
+        F_SKY_HOUR => Name::new(LIVE_HOUR).map(Value::Text),
         _ => None,
     }
 }
@@ -315,6 +321,19 @@ fn month_day(m: i64, d: i64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #9804: the sky settings an undo set back read as a world's that never had them.
+    #[test]
+    fn i9804_unset_settings_of_the_sky_read_as_none() {
+        let unset = [F_SKY_DATE, F_PALETTE, F_MIST, F_SKY_HOUR]
+            .map(|k| (k, unset_on_world(k).expect("an unset value")));
+        assert_eq!(
+            Presentation::read(&BTreeMap::from(unset.clone())),
+            Presentation::default()
+        );
+        let live = Name::new(LIVE_HOUR).map(Value::Text);
+        assert_eq!(Some(unset[3].1.clone()), live, "the world's own time");
+    }
 
     #[test]
     fn the_presentation_round_trips_and_refuses_malformed_settings() {
