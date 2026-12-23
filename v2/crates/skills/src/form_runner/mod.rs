@@ -2057,7 +2057,7 @@ fn int_value(n: i64) -> encode::Value {
 
 /// A field's default, from its definition in the entry, as the value it would hold: a whole number or bool, an
 /// enum's value by name, a list's records. Anything else is `hatch-read-not-a-number`.
-fn default_value(entry: &Value, def: &Value, d: &Value) -> Result<encode::Value, Refusal> {
+pub fn default_value(entry: &Value, def: &Value, d: &Value) -> Result<encode::Value, Refusal> {
     let not = || Refusal {
         name: "hatch-read-not-a-number",
         detail: "a hatch reads whole numbers, enums, lists and records of them".into(),
