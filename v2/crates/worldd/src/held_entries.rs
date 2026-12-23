@@ -137,17 +137,17 @@ mod tests {
     #[test]
     fn i7412_a_thing_counts_for_its_kind_and_for_the_entry_it_borrows() {
         let mut t = Things::default();
-        let entry = Value::Text(Name::new("eden:chair").unwrap());
+        let entry = Value::Text(Name::new("test:stool").unwrap());
         t.add(
-            "mars:seat@00",
+            "test:sofa@00",
             &BTreeMap::from([(import_eden::F_ENTRY, entry), (62, Value::Uint(0))]),
         );
-        t.add("eden:chair@11", &BTreeMap::from([(62, Value::Uint(5))]));
-        t.add("eden:chair_activity@22", &BTreeMap::new());
-        assert_eq!(t.carrying("eden:chair", 62), 2);
-        assert_eq!(t.carrying("mars:seat", 62), 1);
-        assert_eq!(t.carrying("eden:chair", 63), 0);
-        assert_eq!(t.carrying("eden:bench", 62), 0);
+        t.add("test:stool@11", &BTreeMap::from([(62, Value::Uint(5))]));
+        t.add("test:stool_activity@22", &BTreeMap::new());
+        assert_eq!(t.carrying("test:stool", 62), 2);
+        assert_eq!(t.carrying("test:sofa", 62), 1);
+        assert_eq!(t.carrying("test:stool", 63), 0);
+        assert_eq!(t.carrying("test:bench", 62), 0);
     }
 
     #[test]
@@ -162,7 +162,7 @@ mod tests {
         assert!(!reads(&has, "level"), "only declared");
         let shows = of(r#"{"looks":{"shows":{"link":"follows","field":"slide"}}}"#);
         assert!(reads(&shows, "slide"));
-        let stock = of(r#"{"stock":{"books":{"kind":"eden:book","carries":["title"]}}}"#);
+        let stock = of(r#"{"stock":{"books":{"kind":"test:book","carries":["title"]}}}"#);
         assert!(reads(&stock, "title"));
         let runs = of(r#"{"forms":{"move":{"hatch":{"code":"x"}}}}"#);
         assert!(reads(&runs, "anything"), "code");
