@@ -1866,6 +1866,20 @@ impl Skill for Route {
             }
         }
         self.last = Some((p, step, turn));
+        if std::env::var("L2TRACE").is_ok() {
+            let mm = |v: Vec3| (v.x / 1000, v.z / 1000);
+            println!(
+                "TRACE p={:?} aim={:?} step={:?} detour={:?} round={:?} blocked={} held={}",
+                mm(p),
+                mm(aim),
+                step.map(|v| v / 1000),
+                self.detour.map(|(s, _, left)| (mm(s), left)),
+                self.round
+                    .map(|r| (mm(r.at.position), r.side, r.points, r.turned)),
+                self.blocked,
+                self.rounded.len()
+            );
+        }
         walk(host, step);
         Progress::Going
     }

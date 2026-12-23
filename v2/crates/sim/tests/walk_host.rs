@@ -810,6 +810,16 @@ fn past_the_corner(place: bool, offs: &[i64], leaves: Option<u64>) -> [Past; 2] 
         for (k, off) in offs.iter().enumerate() {
             w.stand(id(2 + k as u64), ground, out(*off));
         }
+        if std::env::var("L2TRACE").is_ok() {
+            let mm = |v: Vec3| (v.x / 1000, v.z / 1000);
+            println!(
+                "SCENE place {place} offs {offs:?} back {} corner {:?} near {:?} bodies {:?}",
+                from == other,
+                mm(corner),
+                mm(near),
+                offs.iter().map(|o| mm(out(*o))).collect::<Vec<_>>()
+            );
+        }
         walk_as(&mut w, place, ground, from, to);
         // Near: within a step or two of a body's room. Past: nearer the goal than each body is, and clear of it.
         let (mut met, mut past, mut n) = (None, None, 0u64);
