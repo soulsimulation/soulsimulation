@@ -7,7 +7,7 @@ import {WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
 // and whether the engine camera is on can never change what is shown at a
 // given t (spec §18: the take plays identically with any camera).
 import {CLIP_FADE} from './clip-library.ts';
-import {PIANO_FADE} from './activity-poses.ts';
+import {PIANO_FADE,activityFrame} from './activity-poses.ts';
 import {ACT_BLEND,lastPostureChange,postureKind,type PostureChange} from './posture-transition.ts';
 import {RISE_LEAN, seatTransition} from './seat-transition.ts';
 import {recordedBody,admittedBodyUrl} from './recorded-body.ts';
@@ -35,6 +35,7 @@ import {recordedSleepPose} from './recorded-sleep-pose.ts';
 import {itemPoseOf} from '../../engine/items/presentation.ts';
 import { FixtureViews } from './fixtures.ts';
 import { GAIT_ACTS, GESTURE_FADE, HumanViews, REACH_LEAN_OUT, REST_ACTS, pointAimOf, type Hands, type SampledHuman , type SeatGlide, type HumanViewer, type RigCreationBudget } from './humans.ts';
+import { stoopsOf, type Stoop } from './stoop.ts';
 import { takeLog, type LogLine, type TakeStep } from './take-log.ts';
 import type { Template } from './people.ts';
 import { walkCum } from './take-walk.ts';
@@ -70,10 +71,14 @@ type ActStreams={ t: number[]; v: string[]; pt: number[]; pv: string[]; bt: numb
 type ReachPlace={t:number;at:[number,number,number];hand:'left'|'right';start:number;own?:true};
 const lastOf=(places:readonly ReachPlace[],hand:'left'|'right')=>places.filter(p=>p.hand===hand).at(-1);
 const samePlace=(a:readonly number[],b:readonly number[])=>a.every((x,axis)=>Math.abs(x-b[axis])<=1e-3);
-/** A record by hand of [x, y, z, world µs]: the place and how long ago that was, s. */
-const byHand=(value:unknown,timeUs:number):SampledHuman['takenAt']=>{
-  const out:NonNullable<SampledHuman['takenAt']>={};
-  for(const hand of ['left','right'] as const){const p=(value as Record<string,unknown>|null|undefined)?.[hand];if(Array.isArray(p)&&p.length===4&&p.every(Number.isFinite))out[hand]={at:[p[0],p[1],p[2]],age:(timeUs-p[3])/1e6};}
+/** A record by hand of [x, y, z, world µs]: the place and how long ago that was, s. #9685: also when the first of that hand's reaches
+ *  in a row began, and the start of the one it goes over to within the tick: from where the hand is as far out by that. */
+const byHand=(value:unknown,timeUs:number):SampledHuman['reaches']=>{
+  const out:NonNullable<SampledHuman['reaches']>={},ago=(us:number)=>(timeUs-us)/1e6,far=(age:number)=>activityFrame('reach','idle',0,'',{since:Math.max(0,age)})!.reach!;
+  for(const hand of ['left','right'] as const){
+    const p=(value as Record<string,unknown>|null|undefined)?.[hand]; if(!Array.isArray(p)||p.length<4||p.length>6||!p.every(Number.isFinite))continue;
+    out[hand]={at:[p[0],p[1],p[2]],age:ago(p.length===6&&far(ago(p[5]))>=far(ago(p[3]))?p[5]:p[3]),...(p.length>4?{begun:ago(p[4])}:{})};
+  }
   return out.left||out.right?out:undefined;
 };
 const onFeet=(state:Record<string,unknown>|undefined)=>!!state&&state.seatIn===undefined&&typeof state.seatHeight!=='number';
@@ -303,7 +308,9 @@ export class TakePeople {
   private nativeCarry:Record<string,{hands:Hands;weight:number;crew?:string;load?:string;sinceUs?:number;preparing?:boolean}>={};
   /** Native world-space palms sampled by the page at this exact depicted body clock. */
   private nativeCarryOwner:((id:string,fromSeconds:number,toSeconds:number)=>boolean)|undefined;
-  setNativeCarry(contacts:Record<string,{hands:Hands;weight:number;crew?:string;load?:string;sinceUs?:number;preparing?:boolean}>,owner?:((id:string,fromSeconds:number,toSeconds:number)=>boolean)){this.nativeCarry=contacts;this.nativeCarryOwner=owner;}
+  setNativeCarry(contacts:Record<string,{hands:Hands;weight:number;crew?:string;load?:string;sinceUs?:number;preparing?:boolean}>,owner?:((id:string,fromSeconds:number,toSeconds:number)=>boolean)){this.nativeCarry=contacts;this.nativeCarryOwner=owner;this.stoops=stoopsOf(contacts);}
+  /** #6499: which bodies are on their way down to a load or up from one. */
+  private stoops:ReadonlyMap<string,Stoop>=new Map();
 
   instrumentOf(id:string){return this.humans.instrumentOf(id);}
   activityAgeOf(id:string){return this.humans.activityAgeOf(id);}
@@ -1027,11 +1034,14 @@ export class TakePeople {
       Object.assign(person,this.heldOrigin(id,frame.tick,person));
       delete e.state.nativeCarryIdentity;
       delete e.state.nativeCarry; // sampled frames may be reused: ownership must end on release/seek.
-      const nativeCarry=this.nativeCarry[id];
-      if(nativeCarry&&!hasHandOwner(person)&&!person.partner&&!person.shore&&!person.seatHeight&&person.baseActivity!=='sit'&&!/^(sit|sleep|lie|bench-press)(-|$)/.test(person.activity??'')){
-        person.hands=nativeCarry.hands;person.carryWeight=nativeCarry.weight;
-        e.state.nativeCarry=true;
-        if(nativeCarry.crew&&nativeCarry.load)e.state.nativeCarryIdentity={crew:nativeCarry.crew,load:nativeCarry.load,sinceUs:nativeCarry.sinceUs,preparing:!!nativeCarry.preparing};
+      const nativeCarry=this.nativeCarry[id],stoop=this.stoops.get(id);
+      if((nativeCarry||stoop)&&!hasHandOwner(person)&&!person.partner&&!person.shore&&!person.seatHeight&&person.baseActivity!=='sit'&&!/^(sit|sleep|lie|bench-press)(-|$)/.test(person.activity??'')){
+        if(stoop)person.stoop=stoop;
+        if(nativeCarry&&(nativeCarry.weight>0||!stoop)){ // a body on its way with no hand on the load is no carrier yet
+          person.hands=nativeCarry.hands;person.carryWeight=nativeCarry.weight;
+          e.state.nativeCarry=true;
+          if(nativeCarry.crew&&nativeCarry.load)e.state.nativeCarryIdentity={crew:nativeCarry.crew,load:nativeCarry.load,sinceUs:nativeCarry.sinceUs,preparing:!!nativeCarry.preparing};
+        }
       }
       person.seatOrigin=this.seatOrigin(id,frame.tick,person);person.clipOrigin=this.clipOrigin(id,frame.tick,person);const glide=this.seatGlide(id,frame.tick,person);if(glide)person.seatGlide=glide;people.push(person);
     }

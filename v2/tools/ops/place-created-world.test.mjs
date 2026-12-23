@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, readdir } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, readdir, utimes } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -194,6 +194,99 @@ test('public routing and private backup carry the same placed identity while pre
     await rm(join(f.config.worldRoutes,'..'),{recursive:true});
     await json(join(f.config.placement,'authority.json'),{format:'souls/world-authority/1',worldsRoot:f.config.worldsRoot,worlds:{...backup.authority.worlds,garden:{instance:'another'}}});
     await assert.rejects(publishData(f.config,phase),/world-routes-missing/);await assert.rejects(readFile(f.config.worldRoutes),{code:'ENOENT'});
+  } finally {await rm(f.dir,{recursive:true,force:true});}
+});
+
+/** A fixture whose fork can be cut: `state.cut` leaves files and no world.json. `phase` as the status file holds it. */
+async function forking() {
+  const f=await fixture(), binary=Buffer.from('focused command-boundary fixture; never executed'), state={cut:false,to:[]};
+  await writeFile(join(f.config.library,'worldd'),binary); f.config.build=`1220${createHash('sha256').update(binary).digest('hex')}`;
+  const phase={request:f.request,...f.row,instance:f.instance,port:7500}, staging=join(f.config.worldsRoot,'creating',f.request);
+  const whole={name:f.instance,creator:`${'2'.repeat(32)}-0`,fork:true}, placed=[];
+  const run=async(program,args)=>{
+    if(program==='/bin/bash'){placed.push(args[1]);return;}
+    const to=args[args.indexOf('--to')+1];state.to.push(to);assert.deepEqual(await readdir(to),[],'made for this try, empty');
+    if(state.stopped)throw Error('stopped before its first write');
+    await json(join(to,'facts.json'),{try:state.to.length});
+    if(state.cut)throw Error('No space left on device');
+    await mkdir(join(to,'checkpoints'));
+    await json(join(to,'world.json'),whole);
+  };
+  return {...f,phase,staging,state,placed,whole,prepare:()=>prepareData(f.config,phase,{run}),creating:async()=>(await readdir(join(f.config.worldsRoot,'creating'))).sort()};
+}
+
+test('#9929: a fork cut in the middle stops no later try: each forks into its own folder, and only a whole one gets the staging name',async()=>{
+  const f=await forking();
+  try {
+    f.state.cut=true;
+    for(let n=0;n<2;n++)await assert.rejects(f.prepare(),/No space left/);
+    await assert.rejects(readdir(f.staging),{code:'ENOENT'});assert.equal(f.placed.length,0);
+    f.state.cut=false;await f.prepare();
+    assert.deepEqual(await f.creating(),[f.request,`${f.request}.try-1`,`${f.request}.try-2`]);
+    assert.equal(JSON.parse(await readFile(join(f.staging,'facts.json'))).try,3);assert.deepEqual(f.placed,[f.staging]);
+    await f.prepare();assert.equal(f.state.to.length,3,'a whole fork is taken as it is');
+  } finally {await rm(f.dir,{recursive:true,force:true});}
+});
+
+test('#9929: what an earlier build left under the staging name, without a world.json or with a cut or empty one, is set aside and forked again',async()=>{
+  for(const left of [null,'{"name":"','']){
+    const f=await forking();
+    try {
+      await json(join(f.staging,'facts.json'),{try:0});if(left!==null)await writeFile(join(f.staging,'world.json'),left);
+      await json(join(f.config.placement,'status',f.request),f.phase);
+      await f.prepare();
+      assert.equal(JSON.parse(await readFile(join(f.staging,'facts.json'))).try,1);assert.deepEqual(f.placed,[f.staging]);
+      assert.equal(JSON.parse(await readFile(join(`${f.staging}.try-1`,'facts.json'))).try,0,'kept, never deleted');
+    } finally {await rm(f.dir,{recursive:true,force:true});}
+  }
+});
+
+test('#9929: a try stopped before its fork wrote anything has used its folder too',async()=>{
+  const f=await forking();
+  try {
+    f.state.stopped=true;for(let n=0;n<2;n++)await assert.rejects(f.prepare(),/stopped before/);
+    f.state.stopped=false;await f.prepare();
+    assert.deepEqual(f.state.to,[1,2,3].map(n=>`${f.staging}.try-${n}`));assert.deepEqual(f.placed,[f.staging]);
+  } finally {await rm(f.dir,{recursive:true,force:true});}
+});
+
+test('#9929: an earlier build named a fork before its checkpoints were in place: such a folder is set aside too',async()=>{
+  const f=await forking();
+  try {
+    await json(join(f.staging,'world.json'),f.whole);await json(join(f.staging,'ckpt/one.json'),{});
+    await f.prepare();
+    assert.deepEqual(f.state.to,[`${f.staging}.try-2`]);assert.deepEqual(f.placed,[f.staging]);
+    assert.deepEqual((await readdir(`${f.staging}.try-1`)).sort(),['ckpt','world.json'],'kept, never deleted');
+  } finally {await rm(f.dir,{recursive:true,force:true});}
+});
+
+test('#9929: a cut staging folder that a placed world could stand on is left alone: a ready receipt, its folder, its authority row, or one of them unreadable',async()=>{
+  const signs={
+    receipt:f=>json(join(f.config.placement,'status',f.request),{...f.phase,ready:true}),
+    'receipt cut':async f=>{await writeFile(join(f.config.placement,'status',f.request),'{"req');},
+    world:f=>mkdir(join(f.config.worldsRoot,'worlds',f.instance),{recursive:true}),
+    'authority by name':f=>json(join(f.config.placement,'authority.json'),{worlds:{[f.row.name]:{instance:'other'}}}),
+    'authority by instance':f=>json(join(f.config.placement,'authority.json'),{worlds:{other:{instance:f.instance}}}),
+    'authority cut':async f=>{await writeFile(join(f.config.placement,'authority.json'),'{"wor');},
+  };
+  for(const [sign,write] of Object.entries(signs)){
+    const f=await forking();
+    try {
+      await json(join(f.staging,'facts.json'),{try:0});await write(f);
+      await assert.rejects(f.prepare(),/placement-fork-incomplete/,sign);
+      assert.deepEqual(await f.creating(),[f.request],sign);assert.equal(f.state.to.length,0,sign);assert.equal(f.placed.length,0,sign);
+    } finally {await rm(f.dir,{recursive:true,force:true});}
+  }
+});
+
+test('#9929: a disk that stays full gets eight tries at once, then one a minute',async()=>{
+  const f=await forking();
+  try {
+    f.state.cut=true;
+    for(let n=0;n<8;n++)await assert.rejects(f.prepare(),/No space left/);
+    await assert.rejects(f.prepare(),/placement-fork-incomplete/);assert.equal(f.state.to.length,8);
+    f.state.cut=false;const past=new Date(Date.now()-61_000);await utimes(`${f.staging}.try-8`,past,past);
+    await f.prepare();assert.deepEqual(f.placed,[f.staging]);
   } finally {await rm(f.dir,{recursive:true,force:true});}
 });
 
