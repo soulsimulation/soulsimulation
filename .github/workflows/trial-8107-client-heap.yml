@@ -1,0 +1,101 @@
+name: trial 8107 client heap
+on:
+  push:
+    branches: [trial/8107-client-heap]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+jobs:
+  long:
+    strategy:
+      fail-fast: false
+      matrix: { part: [fifty-a, fifty-b, long] }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 230
+    # The pinned `soul` client's download, as smoke's (#7312).
+    env:
+      GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Same dest, store path and key as the qualify legs, so this job reads main's pnpm store entry (restore only).
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - name: Locate the pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: Restore pnpm store
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      # Restore only: this job pulls only web,runtime, and a save under the shared key would leave out the test set.
+      - name: Restore media cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - name: Pull media (web, runtime)
+        timeout-minutes: 15
+        run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - name: Install the pinned Rust toolchain
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          rustup target add wasm32-unknown-unknown
+      # No cargo cache: it holds debug builds only (the facts-worldd legs' finding, #7648).
+      - name: Build the engine's programs, release, and replica's WASM package
+        timeout-minutes: 30
+        working-directory: v2
+        run: |
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -p driver
+          cargo build --release --locked -p supervisor
+          cargo build --release --locked -p assets --bin assets-check
+          cargo build --release --locked -p directoryd --bin register-world
+          bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/release"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+      # run.sh's own page, which the local world's front door serves the client files beside
+      - name: Build the engine's page
+        run: |
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && V2_REPLICA_PKG="$SOULS_REPLICA_PKG" npx vite build --logLevel warn)
+      - name: Install caddy
+        run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: The Soul clients, main's and the one before soulsimulation/soul#496
+        run: |
+          for at in now:c1a38d5658b4cc2425db6e8ba5ffd66baeedf26a before496:ea583ff36fd5b976eb27be6f0e5e2d269df651d2; do
+            d="$RUNNER_TEMP/soul-${at%%:*}"
+            git clone -q https://github.com/soulsimulation/soul.git "$d"
+            (cd "$d" && git checkout -q "${at#*:}" && npm ci --no-audit --no-fund --silent && npm run --silent kit | tail -2 && git log --oneline -1)
+          done
+      - name: Real clients among scripted Souls
+        env: { BRAIN_MODE: fake, PART: '${{ matrix.part }}' }
+        run: |
+          free -m; nproc; N="$RUNNER_TEMP/soul-now/src"; B="$RUNNER_TEMP/soul-before496/src"
+          case "$PART" in
+            fifty-a) A=(50 20 "now1=$N;gc=1190" "now2=$N;gc=200,1190" "before=$B;gc=1190" "grow30=$N;--heap-growing-percent=30;gc=1190" "quiet=$N;quiet;gc=1190");;
+            fifty-b) A=(50 20 "quiet=$N;quiet;gc=1190" "grow30=$N;--heap-growing-percent=30;gc=1190" "before=$B;gc=1190" "now2=$N;gc=200,1190" "now1=$N;gc=1190");;
+            long) A=(20 125 "now1=$N;gc=7490" "now2=$N;gc=7490" "quiet=$N;quiet;gc=7490" "grow30=$N;--heap-growing-percent=30;gc=7490");;
+          esac
+          ARMS=(); for x in "${A[@]:2}"; do ARMS+=(--arm "$x"); done
+          node tools/bench/memory-flat/clients-heap.mjs --out "$RUNNER_TEMP/heap" --bin "$V2_BIN" --pkg "$SOULS_REPLICA_PKG" --busy "${A[0]}" --minutes "${A[1]}" "${ARMS[@]}"
+          free -m
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: heap-${{ matrix.part }}
+          path: |
+            ${{ runner.temp }}/heap/*.jsonl
+            ${{ runner.temp }}/heap/*.log
+            ${{ runner.temp }}/heap/d*/driver.out
+          if-no-files-found: warn
+          retention-days: 14
