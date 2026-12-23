@@ -248,19 +248,25 @@ impl Room {
 
     /// The world's creator lets `thing` borrow the entry of kind `of`.
     async fn borrows(&mut self, thing: &str, of: &str) {
+        let of = Value::Text(Name::new(of).unwrap());
+        self.set(thing, import_eden::F_ENTRY, of).await;
+    }
+
+    /// The world's creator sets `field` of `thing`.
+    pub(super) async fn set(&mut self, thing: &str, field: u64, to: Value) {
         let node = Ref::Node(self.made[thing]);
         let (ws, god, sequence, version) = &mut self.god;
         loop {
             *sequence += 1;
             let op = Op::Set {
                 node,
-                field: import_eden::F_ENTRY,
-                to: Value::Text(Name::new(of).unwrap()),
+                field,
+                to: to.clone(),
             };
             let (got, _) = send(ws, edit_intent(&self.w, *god, *sequence, *version, op)).await;
             *version = (*version).max(got.version);
             if got.reason != "edit.stale" {
-                assert_eq!(got.kind, 1, "{thing} borrows {of}: {got:?}");
+                assert_eq!(got.kind, 1, "{thing}: field {field} is {to:?}: {got:?}");
                 return;
             }
         }

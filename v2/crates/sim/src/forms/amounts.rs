@@ -932,6 +932,14 @@ impl Cx<'_> {
         })
     }
 
+    /// The one this act is for, as [`clear_there`] asks.
+    fn asks(&self) -> Asks {
+        Asks {
+            hands: self.hands.len(),
+            soul: self.soul,
+        }
+    }
+
     /// The first of the body's free hands, when it has the `need` free that a thing going into a hand takes:
     /// `take-needs-hands` with none, `hands-full` with too few free. Free by the one rule
     /// ([`crate::slots::hands::free_hands`], #8899): a two-handed thing held takes the other hand too, and a crew's load
@@ -1282,7 +1290,14 @@ impl Cx<'_> {
                                 })?;
                         }
                         let to = self.slot_place(self.node, *s)?;
-                        clear_there(&self.view, self.rules, (None, kind), self.node, *s)?;
+                        clear_there(
+                            &self.view,
+                            self.rules,
+                            self.asks(),
+                            (None, kind),
+                            self.node,
+                            *s,
+                        )?;
                         to
                     }
                     // Placed by the world off the clock ([`Cx::made_here`]): never worked out here.
@@ -1479,7 +1494,14 @@ impl Cx<'_> {
                 // its point while it holds fewer than its `most` (`slot_place`).
                 let to = self.slot_place(into, *slot)?;
                 if let Some(kind) = self.view.kind(thing) {
-                    clear_there(&self.view, self.rules, (Some(thing), &kind), into, *slot)?;
+                    clear_there(
+                        &self.view,
+                        self.rules,
+                        self.asks(),
+                        (Some(thing), &kind),
+                        into,
+                        *slot,
+                    )?;
                 }
                 match to {
                     (frame, Some((position, orientation))) => {
@@ -1732,28 +1754,46 @@ fn sizes(
     })
 }
 
+/// Who asks for a put: how many hands its body has, and its Soul (the body, with none).
+#[derive(Clone, Copy, Debug)]
+pub struct Asks {
+    pub hands: usize,
+    pub soul: Id,
+}
+
+/// Whether the one who asks could pick `thing` up, once its hands are free: the thing has a form for it
+/// ([`replica::tree::Sizes::taken_up`]), is held in no more hands than the body has, and is neither private to another
+/// nor kept from some.
+fn can_take(view: &View, rules: &replica::tree::Rules, by: Asks, thing: Id) -> bool {
+    let hands = rules.hands_of(view.tree, thing).map(usize::from);
+    hands.is_some_and(|n| n <= by.hands)
+        && view.audience(thing) == Audience::Everyone
+        && view
+            .kind(thing)
+            .and_then(|kind| sizes(view, rules, Some(thing), &kind))
+            .is_some_and(|s| s.taken_up)
+        && replica::who_may::private_to(view.tree, thing, by.soul).is_none()
+}
+
 /// Whether the spot of slot `slot` of `into` a thing of `kind` goes to now is clear of what lies loose on `into`:
 /// refused `place-blocked` when the two would stand in each other ([`in_the_way`]), naming what is there and what to do.
 /// Both the put and the make ask it once the slot is known to have a free place.
 fn clear_there(
     view: &View,
     rules: &replica::tree::Rules,
+    by: Asks,
     what: (Option<Id>, &Name),
     into: Id,
     slot: u64,
 ) -> R<()> {
-    let Some(there) = in_the_way(view, rules, what, into, slot) else {
+    let Some(there) = in_the_way(view, rules, by, what, into, slot) else {
         return Ok(());
-    };
-    // One kept from others is not named: an id says that the thing is there.
-    let there = match view.audience(there) {
-        Audience::Everyone => show(there),
-        _ => "something you cannot see".to_owned(),
     };
     refuse(
         "place-blocked",
         format!(
-            "{there} lies on {} where slot {slot} puts a {}; next: take it away, then ask again",
+            "{} lies on {} where slot {slot} puts a {}; next: take it away, then ask again",
+            show(there),
             show(into),
             plain(what.1.as_str())
         ),
@@ -1766,10 +1806,12 @@ fn clear_there(
 ///
 /// Only a thing in no slot, resting on `into` itself, is asked of. What the entry gives a place (a lid on its pot, a book
 /// in its rest, the things of one shelf) stands where its author put it, and never bars another place. A thing with no
-/// boxes and no size stated bars nothing.
+/// boxes and no size stated bars nothing. Nor does one that `by` could not take away ([`can_take`]): the refusal would
+/// ask what cannot be done, and the place would stay shut for good.
 fn in_the_way(
     view: &View,
     rules: &replica::tree::Rules,
+    by: Asks,
     (thing, kind): (Option<Id>, &Name),
     into: Id,
     slot: u64,
@@ -1801,7 +1843,8 @@ fn in_the_way(
                 node: n.id(),
                 slot: None,
             });
-            if !rests || Some(id) == thing || view.at(id) != loose {
+            if !rests || Some(id) == thing || view.at(id) != loose || !can_take(view, rules, by, id)
+            {
                 continue;
             }
             let theirs = boxes(
@@ -1888,17 +1931,19 @@ pub fn place_takes(
     takes_there(&View { tree, out: &[] }, rules, thing, into, slot).err()
 }
 
-/// [`clear_there`] on `tree` as it stands, for the same act: `None` when nothing loose is in the way of the thing now.
+/// [`clear_there`] on `tree` as it stands, for the same act: `None` when nothing `by` could take away is in the way of
+/// the thing now.
 pub fn place_blocked(
     tree: &Tree,
     rules: &replica::tree::Rules,
+    by: Asks,
     thing: Id,
     into: Id,
     slot: u64,
 ) -> Option<Refusal> {
     let view = View { tree, out: &[] };
     let kind = view.kind(thing)?;
-    clear_there(&view, rules, (Some(thing), &kind), into, slot).err()
+    clear_there(&view, rules, by, (Some(thing), &kind), into, slot).err()
 }
 
 /// The fields a made thing starts with: a creator's kind's solids (N1's field 12, from its record's bounds), as the

@@ -832,6 +832,7 @@ fn put_there(f: &Json, key: &str, node: Id, all: &skills::form_runner::Args) -> 
 fn refused_there(
     tree: &Tree,
     rules: &replica::tree::Rules,
+    by: sim::forms::amounts::Asks,
     thing: Option<Id>,
     on: Id,
     slot: u64,
@@ -841,16 +842,18 @@ fn refused_there(
     if place_takes(tree, rules, t, on, slot).is_some() {
         return Some(Shut::Unfit);
     }
-    place_blocked(tree, rules, t, on, slot).map(|_| Shut::Blocked)
+    place_blocked(tree, rules, by, t, on, slot).map(|_| Shut::Blocked)
 }
 
 /// #8809: a place the caller names for argument `key` that would refuse `thing` at the put, refused before any walk by
 /// the put's own question ([`refused_there`]), after [`other_refused`] so a place kept from the Soul is never described:
 /// `child-not-admitted` with what the slot takes, `solid-into-slot`, or `place-blocked`.
+#[allow(clippy::too_many_arguments)]
 fn named_refused(
     tree: &Tree,
     kinds: &Json,
     rules: &replica::tree::Rules,
+    by: sim::forms::amounts::Asks,
     key: &str,
     thing: Id,
     on: Id,
@@ -858,7 +861,7 @@ fn named_refused(
 ) -> Option<Refusal> {
     let show = replica::world_model::show;
     let no = sim::forms::amounts::place_takes(tree, rules, thing, on, slot)
-        .or_else(|| sim::forms::amounts::place_blocked(tree, rules, thing, on, slot))?;
+        .or_else(|| sim::forms::amounts::place_blocked(tree, rules, by, thing, on, slot))?;
     let rest = match no.name {
         "child-not-admitted" => no
             .detail
@@ -7297,6 +7300,13 @@ impl Acts {
             _ => body,
         };
         let by_soul = matches!(intent.actor, Actor::Soul(_));
+        let claims = bodies.as_deref().map(|b| &b.runner.controller);
+        let asks = sim::forms::amounts::Asks {
+            hands: claims
+                .and_then(|c| c.claims(body))
+                .map_or(0, |c| sim::slots::hands::hands(c.family()).len()),
+            soul,
+        };
         // Outside a held batch, the places are read afresh for this start, at its first `here` selector.
         let near = self.here.clone().unwrap_or_default();
         for (node, form) in candidates {
@@ -7389,7 +7399,16 @@ impl Acts {
                         if let Some(e) = other_refused(tree, &self.kinds, b, body, key, *on, *s) {
                             other = Some(e);
                         } else if let Some(e) = put_there(f, key, *node, &all).and_then(|t| {
-                            named_refused(tree, &self.kinds, self.forms.rules(), key, t, *on, *s)
+                            named_refused(
+                                tree,
+                                &self.kinds,
+                                self.forms.rules(),
+                                asks,
+                                key,
+                                t,
+                                *on,
+                                *s,
+                            )
                         }) {
                             other = Some(e);
                         } else if let Some(e) = b
@@ -7626,8 +7645,9 @@ impl Acts {
                             now,
                         )
                     };
-                    let refuses =
-                        |on: Id, s: u64| refused_there(tree, self.forms.rules(), thing, on, s);
+                    let refuses = |on: Id, s: u64| {
+                        refused_there(tree, self.forms.rules(), asks, thing, on, s)
+                    };
                     let needs = if walks_to(f, key) {
                         put_needs(tree, &self.kinds, f, key, (*node, None), body, &all)
                     } else {
@@ -7813,7 +7833,16 @@ impl Acts {
                 && let Some(e) = all.iter().find_map(|(key, a)| match a {
                     skills::form_runner::Arg::Slot(on, s) => put_there(f, key, *node, &all)
                         .and_then(|t| {
-                            named_refused(tree, &self.kinds, self.forms.rules(), key, t, *on, *s)
+                            named_refused(
+                                tree,
+                                &self.kinds,
+                                self.forms.rules(),
+                                asks,
+                                key,
+                                t,
+                                *on,
+                                *s,
+                            )
                         }),
                     _ => None,
                 })
@@ -7835,7 +7864,8 @@ impl Acts {
                     }
                     let anchor = slot_anchor(tree, take, *node, (body_at, node_at));
                     let thing = put_there(f, key, *node, &all);
-                    let refuses = |s: u64| refused_there(tree, self.forms.rules(), thing, *node, s);
+                    let refuses =
+                        |s: u64| refused_there(tree, self.forms.rules(), asks, thing, *node, s);
                     // The first place the put is sure from (#8799); with none, the first there is: told below.
                     let needs = if walks_to(f, key) {
                         put_needs(tree, &self.kinds, f, key, (*node, Some(*node)), body, &all)
@@ -7887,7 +7917,16 @@ impl Acts {
                                 let rules = self.forms.rules();
                                 thing_slots(entry, take)
                                     .filter_map(|s| {
-                                        named_refused(tree, &self.kinds, rules, key, t, *node, s)
+                                        named_refused(
+                                            tree,
+                                            &self.kinds,
+                                            rules,
+                                            asks,
+                                            key,
+                                            t,
+                                            *node,
+                                            s,
+                                        )
                                     })
                                     .find(|r| r.name == "place-blocked")
                             });

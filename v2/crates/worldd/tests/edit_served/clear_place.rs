@@ -3,6 +3,7 @@
 //! desk's other places stay open. What the entry itself puts in one another's room (a leaf held over the page it covers)
 //! goes in as before.
 use super::named_things::{At, room_of};
+use super::*;
 
 /// A made-up desk, its writing top at 1000 mm under a frame of 1070 mm: `page` in the middle of the top, `side` beside
 /// it, `leaf` over the page and in it, as a lid is in the mouth of its pot.
@@ -128,4 +129,40 @@ async fn a_blank_goes_on_the_carving_bench_once_the_mug_is_off_it() {
     r.done(0, "eden:take", "mug", &[]);
     r.done(0, "eden:set_blank", "bench", &[]);
     assert_eq!(r.places()["blank"].0, Some(r.made["bench"]));
+}
+
+/// What the one who asks could not take away bars nothing, so no place stays shut for good: a blank set down loose on
+/// the carving bench, which no form picks up, and a mug that is private.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_asker_cannot_take_away_bars_no_place() {
+    let bench = shipped("wood_carving/wood_carving_bench.json");
+    let blank = shipped("wood_carving/wooden_blank.json");
+    let kinds = [("bench", bench.as_str()), ("blank", blank.as_str())];
+    let things = [
+        ("bench", "eden:wood_carving_bench", At::Ground(-30, 27)),
+        ("spare", "eden:wood_carving_bench", At::Ground(-26, 27)),
+        ("blank", "eden:wooden_blank", At::In("bench", 0)),
+        ("next", "eden:wooden_blank", At::In("spare", 0)),
+        ("mug", "eden:coffee_mug", At::Ground(-29, 31)),
+    ];
+    let mut r = room_of("cannot-take", &kinds, &things).await;
+    r.done(0, "eden:take_blank", "bench", &[]);
+    r.set_on(0, "blank", "bench");
+    let take = r.act(0, "eden:take", "blank", &[]);
+    assert_ne!(take.kind, 1, "a loose blank is not picked up: {take:?}");
+    r.done(0, "eden:take_blank", "spare", &[]);
+    r.holds(0, "next");
+    r.done(0, "eden:set_blank", "bench", &[]);
+    assert_eq!(r.places()["next"].0, Some(r.made["bench"]));
+    // The same mug bars the place while anyone may take it, and does not once it is kept from the Soul.
+    r.done(0, "eden:take", "mug", &[]);
+    r.done(0, "eden:walk", "spare", &[]);
+    r.set_on(0, "mug", "spare");
+    r.done(0, "eden:take_blank", "bench", &[]);
+    let mug = r.said("mug");
+    r.refused("eden:set_blank", "spare", &[], NO, &mug);
+    r.set("mug", replica::who_may::F_ACCESS, Value::Uint(2))
+        .await;
+    r.done(0, "eden:set_blank", "spare", &[]);
+    assert_eq!(r.places()["next"].0, Some(r.made["spare"]));
 }

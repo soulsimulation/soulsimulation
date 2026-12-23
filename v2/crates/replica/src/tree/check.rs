@@ -44,6 +44,9 @@ pub struct Sizes {
     /// The room of each of its places for things, by the slot's number (`fits_mm`): only of one that names no kinds. A
     /// place that names its kinds takes them whatever their size: that is its author's word.
     pub places: BTreeMap<u64, [i64; 3]>,
+    /// Whether any Soul may pick its thing up with nothing but free hands: a form for anyone, asking no more than a hand
+    /// and to be near, puts the thing itself into the actor's hand.
+    pub taken_up: bool,
 }
 
 impl Sizes {
@@ -67,7 +70,23 @@ impl Sizes {
                 .flatten()
                 .map(|room| (n, room))
         });
+        let is = |v: &Json, key: &str, word: &str| v.get(key).and_then(Json::str) == Some(word);
+        let takes_up = |f: &Json| {
+            let rows = |key: &str| f.get(key).and_then(Json::arr).unwrap_or(&[]);
+            is(f, "starts", "act")
+                && crate::who_may::Who::read(f) == Some(crate::who_may::Who::Anyone)
+                && rows("needs")
+                    .iter()
+                    .all(|n| is(n, "need", "hand") || is(n, "need", "within_reach"))
+                && rows("effects").iter().any(|e| {
+                    is(e, "change", "reparent")
+                        && is(e, "what", "this")
+                        && is(e, "into", "actor_hand")
+                })
+        };
+        let forms = e.get("forms").and_then(Json::obj).unwrap_or(&[]);
         Sizes {
+            taken_up: forms.iter().any(|(_, f)| takes_up(f)),
             thing: three(e.get("geometry").and_then(|g| g.get("bounds_mm"))),
             places: places.collect(),
         }
@@ -1392,5 +1411,33 @@ mod admission_tests {
             assert_eq!(ask(Some([5_000; 3]), slot), Ok(()), "slot {slot}");
         }
         assert_eq!(ask(None, 2), Ok(()), "a thing that states no size");
+    }
+
+    /// A thing is taken up by a form any Soul may start with free hands alone, near it: not by one for a few, one with
+    /// another need, or one that takes something else.
+    #[test]
+    fn a_thing_is_taken_up_by_a_form_open_to_anyone() {
+        let entry = |who: &str, need: &str, what: &str, into: &str| {
+            let text = format!(
+                r#"{{"forms": {{"look": {{"starts": "act"}}, "lift": {{{who} "starts": "act",
+                  "needs": [{{"need": "hand", "free": true}}, {need}],
+                  "effects": [{{"change": "reparent", "what": {what}, "into": "{into}"}}]}}}}}}"#
+            );
+            Sizes::of(&crate::rules::json::parse(&text).unwrap()).taken_up
+        };
+        let near = r#"{"need": "within_reach", "point": "grip"}"#;
+        let (this, hand) = (r#""this""#, "actor_hand");
+        assert!(entry(r#""who": "anyone","#, near, this, hand));
+        assert!(entry("", near, this, hand));
+        assert!(!entry(r#""who": "holder","#, near, this, hand));
+        assert!(!entry(
+            "",
+            r#"{"need": "slot_free", "slot": "top"}"#,
+            this,
+            hand
+        ));
+        assert!(!entry("", near, r#"{"arg": "thing"}"#, hand));
+        assert!(!entry("", near, this, "top"));
+        assert!(!Sizes::of(&crate::rules::json::parse("{}").unwrap()).taken_up);
     }
 }
