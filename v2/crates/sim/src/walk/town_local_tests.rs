@@ -3974,3 +3974,20 @@ fn headroom_rejects_a_persistent_roof_over_a_runners_live_landing() {
     run.controller.glide(body_id, glide(goal)).unwrap();
     t.check_landings(&blocked[0], &run.controller).unwrap();
 }
+
+/// TRIAL, never merged: which of Eden's buildings keep their whole reach (`loose_steps` prints them).
+#[test]
+#[ignore = "trial"]
+fn trial_eden_keeps() {
+    let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").unwrap()).unwrap();
+    let mut eden = town_of(&text);
+    eden.prepare_classes(CLASSES).unwrap();
+    for size in std::iter::once(Size::Standard).chain(CLASSES) {
+        let b = &class_of(&mut eden, size).basis;
+        println!(
+            "KEPT {size:?}: {} buildings, {} with steps",
+            b.reach.len(),
+            b.steps.len()
+        );
+    }
+}
