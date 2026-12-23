@@ -26,8 +26,10 @@ const [, address] = await until(g, 'gateway', /listening (\S+)/);
 const dir = join(world, JSON.parse(readFileSync(join(world, 'views/world.json'), 'utf8')).stream);
 for (let i = 0; i < 300 && !existsSync(join(dir, 'g')); i++) await sleep(100);
 const gen = readdirSync(join(dir, 'g')).filter((x) => existsSync(join(dir, 'g', x, 'baseline'))).sort((a, b) => statSync(join(dir, 'g', a)).mtimeMs - statSync(join(dir, 'g', b)).mtimeMs)[0], at = join(dir, 'g', gen);
-const pointer = JSON.parse(wire.readPointer(readFileSync(join(dir, 'pointer')))), header = readFileSync(join(dir, '../../../headers', pointer.header));
+let pointer = null; for (let i = 0; i < 300 && !(pointer?.newest >= 0); i++) { try { pointer = JSON.parse(wire.readPointer(readFileSync(join(dir, 'pointer')))); } catch {} await sleep(200); }
+const header = readFileSync(join(dir, '../../../headers', pointer.header));
 const player = wire.StreamPlayer.fromBaseline(header, readFileSync(join(at, 'baseline')));
+let first = 0, version = 0; for (; first <= pointer.newest; first++) version = JSON.parse(player.play(readFileSync(join(at, String(first))))).version;
 
 // where the Souls walk to: what stands on the open ground within 30 m of the middle, as L6's measurement has it
 const place = new Map(JSON.parse(readFileSync(facts, 'utf8')).things.filter((t) => t.parent === null).map((t) => [t.id, t.world]));
@@ -39,7 +41,7 @@ for (const token of readFileSync(join(world, 'souls.tokens'), 'utf8').trim().spl
   const again = (ms) => { clearTimeout(timer); timer = setTimeout(walk, ms); };
   const walk = () => { if (!on || ws.readyState !== 1) return; ws.send(wire.wireIntent(scope, counter, 'world:walk', ++seq, new Uint8Array(), BigInt(Number.MAX_SAFE_INTEGER), near[Math.floor(Math.random() * near.length)])); counts.sent++; again(90_000); };
   const open = () => {
-    ws = new WebSocket(`ws://${address}`); ws.binaryType = 'arraybuffer'; step = 'hello'; socks.push(ws);
+    ws = new WebSocket(`ws://${address}/v2/ws`); ws.binaryType = 'arraybuffer'; step = 'hello'; socks.push(ws);
     ws.onopen = () => ws.send(wire.wireHello()); ws.onerror = () => {};
     ws.onmessage = (m) => {
       if (step === 'hello') { ws.send(wire.wireSignIn(token, new Uint8Array(), undefined)); step = 'outcome'; return; }
@@ -56,19 +58,19 @@ for (const token of readFileSync(join(world, 'souls.tokens'), 'utf8').trim().spl
 }
 await sleep(seconds * 1000); on = false; for (const s of socks) s.close();
 await stop(g); await stop(w);
+if (!counts.sent) console.log(`nobody signed in: ${log('gateway').slice(-1500)}`);
 console.log(`\n${souls} Souls, ${seconds} s, ${near.length} things to walk to: ${JSON.stringify(counts)}`);
 
 // the ground: the one node whose field 25 is rows of [x, z, heights, classes]
 const whole = map(player.snapshot()), fieldsOf = (n) => [...n.values()].find((v) => v instanceof Map && v.has(25) && Array.isArray(v.get(25)) && v.get(25)[0]?.[2] instanceof Uint8Array);
-const ground = whole.filter(fieldsOf); if (ground.length !== 1) throw new Error(`${ground.length} nodes with terrain`);
+const ground = whole.filter(fieldsOf); if (ground.length !== 1) console.log([...new Set(whole.map((n) => n.get(2)))].slice(0, 40).join(' '), whole.length); if (ground.length !== 1) throw new Error(`${ground.length} nodes with terrain`);
 const gid = ground[0].get(1), gkey = idOf(gid), tiles = fieldsOf(ground[0]).get(25), tileBytes = tiles.reduce((a, t) => a + t[2].length + t[3].length, 0);
 console.log(`the ground: ${tiles.length} tiles, ${tileBytes} bytes of heights and classes; its whole record ${encode(ground[0]).length} bytes; fields ${[...fieldsOf(ground[0]).keys()].join(' ')}`);
 const query = (q) => map(player.query(encode(q))), cutMs = new Map([...log('world').matchAll(/^stream-trace part (\d+) .*?handed to its writer in (\d+) ms/gm)].map((m) => [Number(m[1]), Number(m[2])]));
 const KIND = { 1: 'made', 2: 'removed', 3: 'moved slot', 4: 'a field set', 5: 'a link made', 6: 'a link ended', 7: 'motion', 8: 'rows' }, TRANSFER = { 1: 'leave', 2: 'arrive', 3: 'settle', 4: 'return' };
 const has = (v) => { if (idOf(v) === gkey) return true; if (Array.isArray(v)) return v.some(has); if (v instanceof Map) return [...v.values()].some(has); return false; };
-let version = Number(ground.length && whole.length ? map(readFileSync(join(at, 'baseline'))).get(3).get(1) : 0);
-const rows = [], why = new Map(); let before = JSON.stringify([...encode(ground[0])].slice(0, 0)), last = Buffer.from(encode(ground[0]));
-for (let n = 0; existsSync(join(at, String(n))); n++) {
+const rows = [], why = new Map(); let last = Buffer.from(encode(ground[0]));
+for (let n = first; existsSync(join(at, String(n))); n++) {
   const bytes = readFileSync(join(at, String(n))), played = JSON.parse(player.play(bytes));
   const changed = query(new Map([[1, 5], [2, version]])).map(([id]) => id); version = played.version;
   const named = changed.some((id) => idOf(id) === gkey), inner = Buffer.from(unpack(map(bytes).get(6)));
