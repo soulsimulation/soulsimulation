@@ -1446,7 +1446,22 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
             if own_slot {
                 format!("you are already in {whose} {}", text("slot"))
             } else {
-                format!("{whose} {} is taken", text("slot"))
+                // A place the act may take instead is R2's fix, said as the next step; with none, the place itself is waited
+                // for. Who is in it is not said: a look shows it to whoever may see.
+                if matches!(verdict.get("fix"), None | Some(Value::Null)) {
+                    way = Some(
+                        "wait until it is free (look at it to see who is in it), then ask again"
+                            .to_owned(),
+                    );
+                }
+                match text("slot") {
+                    slot if slot.is_empty() => {
+                        format!("none of {whose} places this act could take is free")
+                    }
+                    slot => {
+                        format!("{whose} {slot} is taken, and this act can take no other place now")
+                    }
+                }
             }
         }
         "not_held" => {
@@ -2212,6 +2227,7 @@ mod tests {
                 include_str!("../../../../content/kinds/land/sand_garden.json"),
                 include_str!("../../../../content/kinds/music/guitar.json"),
                 include_str!("../../../../content/kinds/puzzles/abacus.json"),
+                include_str!("../../../../content/kinds/rest/piano.json"),
                 include_str!("../../../../content/kinds/seating/bench.json"),
                 include_str!("../../../../content/kinds/seating/sofa.json"),
                 include_str!("../../../../content/kinds/storage/provision_rack.json"),
