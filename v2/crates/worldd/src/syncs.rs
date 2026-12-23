@@ -871,7 +871,7 @@ mod tests {
             let more = more.collect();
             // Each step's changes at a node, and the bodies the first Soul and the second then have.
             let steps = [
-                (one, more, vec![], vec![]),
+                (pose.frame.node, more, vec![], vec![]),
                 (one, vec![tie(1, one, soul(1))], vec![one], vec![]),
                 (two, vec![tie(2, two, soul(1))], vec![one, two], vec![]),
                 (
