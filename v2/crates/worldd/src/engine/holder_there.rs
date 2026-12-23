@@ -166,7 +166,11 @@ impl Engine {
         let next = match apart.first() {
             Some(x) => {
                 said = format!("{said}; {}", stands(x));
-                format!("wait until {} is back in reach", show(x.1))
+                // The other may be waiting for the very place this one stands in: a step within reach is free.
+                format!(
+                    "wait until {} is back in reach, or step aside where you still reach it",
+                    show(x.1)
+                )
             }
             None => format!("another Soul joins (activity:join {crew}) and takes hold"),
         };

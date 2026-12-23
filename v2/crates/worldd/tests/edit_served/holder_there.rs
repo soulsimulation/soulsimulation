@@ -143,7 +143,10 @@ fn one_goes_one_stays(tag: &str, shade: bool) {
     println!("K9470 {tag}: both ask at once: {got:?}");
     let gone = got.iter().position(|g| g.kind == 1).expect("one goes");
     let last = 1 - gone;
-    let back = format!("wait until {} is back in reach", show(p.body(gone)));
+    let back = format!(
+        "wait until {} is back in reach, or step aside where you still reach it, ",
+        show(p.body(gone))
+    );
     // The first walk may have ended before the second was asked: either way it is judged with the first gone.
     p.stays(last, &got[last], stood[last], &back);
     assert_eq!(p.named(), p.bodies([last]), "only the last holds it");

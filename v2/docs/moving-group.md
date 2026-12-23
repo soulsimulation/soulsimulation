@@ -127,8 +127,8 @@ what stands while held. A holder's legs are its own: one that walks out of a gri
 holds nothing from its first step (`souls:carry-grips` names who still does). Its hold is taken again when its walk ends
 in reach; ended anywhere else, however it ended, it is told so (`souls:hold-out-of-reach`: where to stand, and in field
 7 who holds the part now). Where the part stands only by it, the walk is refused `in-a-crew` and it does not move: the
-refusal names who else is in the crew, how far off, and what it can do (wait until that one is back in reach, have
-another Soul join, or `activity:leave`). So is an order that gives its legs to another (`souls:follow`, `souls:queue`),
+refusal names who else is in the crew, how far off, and what it can do (wait until that one is back in reach, step
+aside for it with its hands still on the part, have another Soul join, or `activity:leave`). So is an order that gives its legs to another (`souls:follow`, `souls:queue`),
 and an act whose place is known only as it starts is stopped there by the same name. A step that keeps its hands on the
 part is taken.
 **On a building's floor (#8784).** A crew's node is a child of the open ground and never changes parent; a carry
