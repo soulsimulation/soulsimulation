@@ -48,8 +48,9 @@
 // a world that stops, starts again or cannot tell while it is told stays told. One that stops before it was told is not.
 //
 // `words` (#9923), a state, from the look's `words_aside`: the gateway set files of kept words aside at its start. It says
-// how many Souls' words that is, once, whether the world is awake or asleep, and is over when a look finds none: a
-// file is taken back once it can be read, or goes with its words, and the watcher cannot tell which.
+// how many Souls' words that is, whether the world is awake or asleep, once and again when the number is twice the one
+// told or more, and is over when a look finds none: a file is taken back once it can be read, or goes with its words, and
+// the watcher cannot tell which. A folder that is there and cannot be opened is told in words of its own (`closed`).
 //
 // The day (#6527): `late ticks` (a state) when a world's ticks on time (tickShare(), from the look's `ticks` counters,
 // the difference between two runs) are under ON_TIME (99 %) on two runs in a row; a run whose counters fell (a
@@ -315,9 +316,12 @@ export function transitions(prev, seen, instances, now) {
   const checks = { ...prev }, down = [], up = [];
   const reachable = (inst) => seen[`instance ${inst}`]?.every((v) => v === null);
   const held = (v) => typeof v === 'string' && v.startsWith('held: ');
+  // #9923: twice as many Souls' words as were told, or the other of the two things it can say.
+  const words = (v) => Number(/^kept words of (\d+) /.exec(v)?.[1] ?? NaN);
+  const more = (name, v) => name.startsWith('words ') && v !== checks[name].reason && !(words(v) < 2 * words(checks[name].reason));
   for (const [name, vals] of Object.entries(seen)) {
-    if (vals.every((v) => typeof v === 'string') && (!checks[name] || (vals.every(held) && !held(checks[name].reason)))) {
-      checks[name] = { since: now, reason: vals[LOOKS - 1] };
+    if (vals.every((v) => typeof v === 'string') && (!checks[name] || (vals.every(held) && !held(checks[name].reason)) || more(name, vals[LOOKS - 1]))) {
+      checks[name] = { since: name.startsWith('words ') ? checks[name]?.since ?? now : now, reason: vals[LOOKS - 1] };
       down.push({ name, line: `- ${name}: ${vals[LOOKS - 1]}${/^(late ticks|words|backups?|claims?|archives?) /.test(name) ? '' : ` (${LOOKS} looks over ${(GAP_MS * (LOOKS - 1)) / 1000} s)`}` });
     } else if (vals.every((v) => v === null) && checks[name]) {
       const none = name.startsWith('words ') ? ': no file stands aside any more, each taken back or let go' : '';
@@ -541,9 +545,9 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
   const degraded = {};
   for (const [name, body] of Object.entries(bodies)) {
     for (const w of body.worlds) {
-      // #9923: null is a folder that is not there or cannot be read, and an older look says nothing: what was told stays.
+      // #9923: with no folder, or a look of before, nothing is known: what was told stays.
       const n = w.words_aside;
-      seen[`words of world ${w.world} on ${name}`] = Array(LOOKS).fill(Number.isFinite(n) ? (n ? `kept words of ${n} Soul${n === 1 ? '' : 's'} cannot be read yet` : null) : undefined);
+      seen[`words of world ${w.world} on ${name}`] = Array(LOOKS).fill(n === 'closed' ? 'the folder of its kept words cannot be opened' : Number.isFinite(n) ? (n ? `kept words of ${n} Soul${n === 1 ? '' : 's'} cannot be read yet` : null) : undefined);
       if (!w.stream) continue;
       const key = `stream of world ${w.world} on ${name}`;
       let v = null;

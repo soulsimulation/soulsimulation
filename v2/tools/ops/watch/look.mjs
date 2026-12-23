@@ -27,7 +27,7 @@
 // for a build that says none of them.
 // `words_aside` (#9923): of how many Souls the kept words lie in a file the gateway set aside at its start
 // (`<name>.json.unread`, in the world's `inbox`), awake or asleep. Only the names in the folder are read, and only the
-// number is told; null where there is no such folder, or it cannot be read.
+// number is told; null where there is no such folder, `closed` where there is one that cannot be opened.
 // A world the supervisor holds (`held`: the launcher refused it for good, #7783, or it was killed for memory three times
 // within 30 minutes, #8105, so it is not restarted) is in trouble too, `held`, with the launcher's reason, until an
 // operator starts it again, whatever the alarm record says of it.
@@ -328,11 +328,12 @@ function keptOf(h) {
     stream: s?.state ? { state: s.state, behind_s: num(s.behind_s) } : null };
 }
 
-/** Of how many Souls the gateway of `world` set a file of kept words aside, or null (#9923). A Soul can have several. */
+/** Of how many Souls the gateway of `world` set a file of kept words aside (#9923), a Soul's several counted once; null
+ *  with no folder, `closed` for one that cannot be opened. */
 export function wordsAside(root, world) {
   try {
     return new Set(readdirSync(join(root, 'worlds', world, 'inbox')).flatMap((f) => /^(.+\.json)\.unread(?:\.\d+)?$/.exec(f)?.[1] ?? [])).size;
-  } catch { return null; }
+  } catch (e) { return e.code === 'ENOENT' ? null : 'closed'; }
 }
 
 /** One look at every world on the machine: `{at_unix_ms, memory, services, disk, tasks, worlds: [{world, name, state,

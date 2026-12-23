@@ -229,19 +229,28 @@ test("#9923 kept words that cannot be read yet: one line with how many Souls' th
   assert.equal(anyones.length, 1);
   assert.match(anyones[0], /cannot be read yet$/);
   for (const secret of [W(2), '1111', 'json', 'said']) assert.ok(!anyones[0].includes(secret), secret);
+  const now = async () => { state = await run([A.inst], state, send, io); return sent.splice(0); };
+  sent.length = 0;
   rmSync(`${file(2)}.unread`);
-  state = await run([A.inst], state, send, io);
-  assert.equal(sent.length, 1, 'told once, whatever the number does');
-  // A folder that cannot be listed says nothing: what was told stays.
-  rmSync(inbox, { recursive: true }); writeFileSync(inbox, '');
-  state = await run([A.inst], state, send, io);
-  assert.equal(sent.length, 1);
+  assert.deepEqual(await now(), [], 'fewer: not told');
+  for (const n of [2, 3]) writeFileSync(`${file(n)}.unread`, '');
+  assert.deepEqual(await now(), [], 'one more than was told: not told');
+  const trouble = `Souls alert: a world or machine is in trouble\n- ${key}: `;
+  writeFileSync(`${file(4)}.unread`, '');
+  assert.deepEqual(await now(), [`${trouble}kept words of 4 Souls cannot be read yet`], 'twice as many as were told');
+  assert.deepEqual(await now(), []);
+  // A folder that is there and cannot be opened (here it is no folder) is told in its own words, and no folder says nothing.
+  rmSync(inbox, { recursive: true });
+  assert.deepEqual(await now(), [], 'what was told stays');
+  writeFileSync(inbox, '');
+  assert.equal((await aside())[W(2)], 'closed');
+  assert.deepEqual(await now(), [`${trouble}the folder of its kept words cannot be opened`]);
+  assert.deepEqual(await now(), []);
   rmSync(inbox); mkdirSync(inbox); writeFileSync(`${file(1)}.unread`, '');
-  await run([A.inst], {}, send, io);
-  assert.match(sent[1], /kept words of 1 Soul cannot be read yet$/);
+  assert.deepEqual(await now(), [`${trouble}kept words of 1 Soul cannot be read yet`]);
   rmSync(`${file(1)}.unread`);
   state = await run([A.inst], state, send, io);
-  assert.match(sent[2], new RegExp(`^Souls recovered:\n- ${key}: no file stands aside any more, each taken back or let go \\(down since`));
+  assert.match(sent[0], new RegExp(`^Souls recovered:\n- ${key}: no file stands aside any more, each taken back or let go \\(down since`));
   assert.deepEqual(state.checks, {});
   A.server.close();
 });
