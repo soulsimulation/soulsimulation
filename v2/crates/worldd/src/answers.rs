@@ -5446,15 +5446,15 @@ impl Clock {
         &mut self,
         members: Vec<crate::assembly::Ready>,
         done: Result<Arc<Part>, crate::setdown::PartRefusal>,
-        town: Option<Arc<Part>>,
+        town: Option<(Arc<Part>, Option<sim::walk::town::Rebuilt>)>,
         now: Micros,
     ) {
         match done {
             Ok(part) => {
                 self.unsealed = true;
-                let town = town.unwrap_or_else(|| Arc::clone(&part));
+                let (town, mine) = town.unwrap_or_else(|| (Arc::clone(&part), None));
                 if let Some(w) = &self.walkers {
-                    w.committed(town, self.replica.version(), None);
+                    w.committed(town, self.replica.version(), mine);
                 }
                 self.receipts.index(&part.effects);
                 self.effects.extend(part.effects.iter().cloned());
@@ -5740,8 +5740,17 @@ impl Clock {
             } else {
                 Vec::new()
             };
+            // #9568: the ground prepared for the part, for the checker's own town to install as it does an edit's: cut
+            // again there it would lack the crew's node, and that town would be built whole. Not while a load is owed
+            // its map: that town may hold the load already, and the walkers' ground, which this one follows, does not.
+            let mut mine = None;
+            let none_owed = !self.owed.any();
             let done = checked.and_then(|pm| {
-                let maps = pm.and_then(|pm| pm.maps);
+                let mut maps = pm.and_then(|pm| pm.maps);
+                mine = maps
+                    .as_mut()
+                    .and_then(|m| m.checker.take())
+                    .filter(|_| none_owed);
                 let owner = (r.step == crate::assembly::Step::GenericLanding).then_some(r.activity);
                 outside_lowering(self.engine.as_ref(), &self.replica, &r.effects, owner)?;
                 let (replica, structure) = (&mut self.replica, &self.structure);
@@ -5801,7 +5810,7 @@ impl Clock {
                 now,
             );
             if r.step == crate::assembly::Step::Together {
-                self.together_written(members, done, town, now);
+                self.together_written(members, done, town.map(|t| (t, mine)), now);
                 continue;
             }
             // A part whose walkers' maps went stale before its commit is prepared again from the world as it is then
@@ -5894,7 +5903,7 @@ impl Clock {
                         generic.then(|| Arc::clone(&part))
                     });
                     if let (Some(w), Some(town)) = (&self.walkers, town) {
-                        w.committed(town, self.replica.version(), None);
+                        w.committed(town, self.replica.version(), mine);
                     }
                     self.receipts.index(&part.effects);
                     self.effects.extend(part.effects.iter().cloned());
@@ -14546,7 +14555,13 @@ fn edit_checker(
                             break;
                         }
                         let copy = publisher.wait_for(edited, Duration::from_secs(1));
-                        town.on(&copy, buildsafe::open_ground(&copy), true);
+                        let own = town.on(&copy, buildsafe::open_ground(&copy), true);
+                        #[cfg(debug_assertions)]
+                        if let Some(own) = own {
+                            owed_map::compare_own(&copy, edited, own);
+                        }
+                        #[cfg(not(debug_assertions))]
+                        let _ = own;
                         continue;
                     }
                 };
