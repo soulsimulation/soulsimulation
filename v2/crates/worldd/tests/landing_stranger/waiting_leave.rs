@@ -211,3 +211,61 @@ fn i9586_a_load_both_holders_wait_to_leave_comes_down_once_the_place_is_clear() 
     c.walk(2, Vec3::new(center.x + 3 * M, 0, center.z));
     comes_down(&c, "crate", 20);
 }
+
+/// Nobody is in `crew` any more, and the load lies on the ground with nobody's hands on it.
+fn left_and_down(c: &Case, crew: Id, load: &str) {
+    assert_eq!(members_of(&c.w, crew), Vec::<Id>::new(), "both have left");
+    let (parent, slot, at) = where_is(&c.w, c.nodes[load]);
+    assert_eq!(
+        (parent, slot, at.y),
+        (Some(c.w.ground), None, 0),
+        "the load lies on the ground"
+    );
+}
+
+/// #9586: both holders ask to leave at once with nobody near. The load comes down and both have left: the last one is
+/// never let go with the load still up.
+#[test]
+fn i9586_both_holders_leaving_at_once_on_clear_ground_set_the_load_down() {
+    let mut c = Case::under_load("both-leave-clear");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    for hand in [0, 1] {
+        c.hands[hand].send("activity:leave", crew, BTreeMap::new());
+    }
+    comes_down(&c, "crate", 20);
+    for hand in [0, 1] {
+        let got = socket_end(&mut c.hands[hand].s);
+        assert_eq!(got.kind, 1, "each leave is done: {got:?}");
+    }
+    left_and_down(&c, crew, "crate");
+}
+
+/// #9586: both holders' leaves wait for a body under the load, the world restarts, each asks again by the same request
+/// as its gateway would, and the body steps aside. The load comes down and both have left.
+#[test]
+fn i9586_a_load_both_holders_wait_to_leave_comes_down_after_a_restart_too() {
+    let mut c = Case::under_load("both-leave-restart");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let (a, b) = (c.at(0), c.at(1));
+    let center = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+    c.walk(2, center);
+    for hand in [0, 1] {
+        c.hands[hand].send("activity:leave", crew, BTreeMap::new());
+    }
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!(members_of(&c.w, crew).len(), 2, "both leaves wait");
+    let asked = [0, 1].map(|hand: usize| c.hands[hand].last.clone());
+    c.restart();
+    for hand in [0, 1] {
+        c.hands[hand].send_bytes(asked[hand].clone());
+    }
+    c.walk(2, Vec3::new(center.x + 3 * M, 0, center.z));
+    comes_down(&c, "crate", 20);
+    for hand in [0, 1] {
+        let got = socket_end(&mut c.hands[hand].s);
+        assert_eq!(got.kind, 1, "each leave is done: {got:?}");
+    }
+    left_and_down(&c, crew, "crate");
+}
