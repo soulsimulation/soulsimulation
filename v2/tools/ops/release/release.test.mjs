@@ -1508,6 +1508,35 @@ test('placement: a world made between the ship and the pause has its support in 
   }
 });
 
+test('move and placement run hold release.lock from first to last, a check does not, and a second release is refused (#9562)', () => {
+  const p = placementMachine('lock'), lock = join(p.worlds, '../release.lock'), held = join(p.m, 'held.log'), shim = join(p.m, 'shim');
+  p.put(join(p.etc, 'support-missing'), 'broken-folder-1\n');
+  // A machine without flock(1) (a Mac) gets its two forms from perl's.
+  if (spawnSync('sh', ['-c', 'command -v flock']).status !== 0) exe(join(shim, 'flock'), `[ "$2" = 9 ] && exec perl -e 'open(F, ">&=9") or exit 2; exit(flock(F, 6) ? 0 : 1)'
+exec perl -e 'open(F, ">>", $ARGV[0]) or exit 2; exit(flock(F, 5) ? 0 : 1)' "$3"`);
+  // Asked as an operator's command asks, with none of the release's own files open, from the first program each runs to the last.
+  const ask = `( exec 9>&-; flock -n -s ${lock} true ) && echo free >> ${held} || echo held >> ${held}`;
+  const program = (f) => writeFileSync(f, readFileSync(f, 'utf8').replace('\n', `\n${ask}\n`));
+  for (const f of ['systemctl', 'curl', 'sync', 'mv'].map((n) => join(shim, n))) program(f);
+  const asked = () => { const l = p.lines(held); rmSync(held, { force: true }); return l; };
+  assert.equal(p.place('check').status, 0);
+  assert.ok(asked().every((l) => l === 'free'), 'a check holds nothing');
+  assert.equal(p.place().status, 0);
+  const during = asked();
+  assert.ok(during.length > 20 && during.every((l) => l === 'held'), during.join(' '));
+  exe(join(p.rel, 'bin/deploy'), `${ask}\n[ "$1" != archived ] || { echo active; exit 0; }\necho "NotDeployed { why: \\"rehearsal.no-start: x\\" }"; exit 1`);
+  const moved = run(['move', sha, 'awake-1'], p.env);
+  assert.match(moved.stdout, /refused: release\.deploy-failed: awake-1/, moved.stdout + moved.stderr);
+  assert.ok(asked().includes('held'));
+  // Free again once it has ended; held by somebody else, a release changes nothing.
+  const outside = (then) => spawnSync('bash', ['-c', `exec 9>> ${lock}; flock -n 9 || { echo busy; exit 0; }; ${then}`], { encoding: 'utf8', env: { ...process.env, ...p.env } });
+  assert.equal(outside('echo free').stdout, 'free\n');
+  rmSync(join(p.rel, 'moved/placement'));
+  const second = outside(`(exec 9>&-; bash ${release} placement ${sha} run)`);
+  assert.equal(second.status, 3, second.stdout + second.stderr);
+  assert.match(second.stdout, /^refused: release\.running: /m);
+});
+
 test('placement: a run killed while new worlds are paused: a check says so with the command, and every run ends with the directory answering or refuses (#9562)', () => {
   const machine = (name) => { const p = placementMachine(name); p.put(join(p.etc, 'support-missing'), 'broken-folder-1\n'); return p; };
   const says = (p, unit) => assert.match(p.place('check').stdout, new RegExp(`^warn: release\\.placement-paused: ${unit}\\.service does not run: no new world is made until: release\\.sh placement ${sha} run$`, 'm'));
