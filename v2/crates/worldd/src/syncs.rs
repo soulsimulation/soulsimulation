@@ -903,8 +903,9 @@ mod tests {
             ];
             let mut cost = Vec::new();
             for (version, (node, changes, first, second)) in (1..).zip(steps) {
-                if !changes.is_empty() {
-                    let changes = (changes.into_iter())
+                let mut changes = changes.into_iter().peekable();
+                while changes.peek().is_some() {
+                    let changes = (changes.by_ref().take(200))
                         .map(|change| ChangeRec {
                             change,
                             rest: Rest::new(),
