@@ -21,24 +21,21 @@ export const hasTextFaces = (def: SignDef | null | undefined): boolean => {
 
 const OWN_PATH = /^\/[^/\\]/;
 const lines = (w: string) => { const s = slideOf(w); return s ? [s.title, ...s.lines].filter(Boolean) : []; };
-/** `rows` broken at their words into the at most six rows a sign draws, where that makes the letters larger on the def's
- *  face (a sign draws each row on one line, as small as its longest needs). A list's short rows stay whole, and a
+/** `rows` broken at their words into the at most six rows a sign draws, as long as makes the letters largest on the
+ *  def's face (a sign draws each row on one line, as small as its longest needs). A list's short rows stay whole, and a
  *  signpost's arms (`line`) take a row each. */
 function fitted(rows: string[], def: SignDef): string[] {
-  const faces = (obj(obj(def.make)?.args)?.faces ?? []) as { w?: number; h?: number; line?: number }[], f = faces[0];
-  if (!f?.w || !f.h || !rows.length || faces.some((x) => x.line !== undefined)) return rows;
-  const size = (r: string[]) => Math.min((f.h! * 0.8) / r.length, (f.w! * 0.9) / (0.5 * Math.max(...r.map((l) => l.length))));
-  let best = rows;
-  for (let most = Math.max(...rows.map((l) => l.length)) - 1; most >= (rows.length > 1 ? 10 : 4); most--) {
-    const at = rows.flatMap((l) => l.split(' ').reduce<string[]>((o, w) => { const last = o.at(-1); if (last !== undefined && last.length + 1 + w.length <= most) o[o.length - 1] = `${last} ${w}`; else o.push(w); return o; }, []));
-    if (at.length <= 6 && size(at) > 1.1 * size(best)) best = at;
-  }
-  return best;
+  const faces = (obj(obj(def.make)?.args)?.faces ?? []) as { w: number; h: number; line?: number }[], f = faces[0], all = rows.join(' ').length;
+  if (!f || faces.some((x) => x.line !== undefined)) return rows;
+  // a letter is about half as wide as it is high: this many to a row fill the face both ways
+  const most = Math.max(rows.length > 1 ? 12 : 4, all / 5, 1.8 * Math.sqrt((all * f.w) / f.h));
+  const out = rows.flatMap((l) => l.split(' ').reduce<string[]>((o, w) => { const n = o.length - 1; if (n >= 0 && o[n]!.length + w.length < most) o[n] += ` ${w}`; else o.push(w); return o; }, []));
+  return out.length > 6 ? rows : out;
 }
 /** The state library sign `def` draws the words of a thing by: `texts` are its node's (null: not here yet, so what is
  *  drawn, `was`, stays). `blank`: a field a Soul may write holds nothing, so the sign's printed words are not drawn either.
- *  Null: the def is no sign, or the entry has no words for it. */
-export function signState(def: SignDef | null | undefined, kind: SignKind | null | undefined, texts: Record<number, string | null> | undefined, was?: Json): Record<string, string | boolean> | null {
+ *  Null: the def is no sign, or the entry has no words. */
+export function signState(def: SignDef | null | undefined, kind: SignKind | null | undefined, texts: Record<number, string | null> | undefined, was?: Json): Json | null {
   const names = Object.keys(kind?.textFields ?? {}), keys = def?.state ?? {};
   if (!names.length || !def?.tags?.includes('sign-text') || hasTextFaces(def)) return null;
   const has = (k: string) => keys[k]?.type === 'string', written = new Set(kind!.written ?? []);
@@ -61,39 +58,35 @@ export function signState(def: SignDef | null | undefined, kind: SignKind | null
     out.text = fitted(rest.flatMap((name) => lines(held(name) ?? '')), def).join('\n');
     if (rest.some((name) => written.has(name))) out.blank = !out.text;
   }
-  if (unknown) for (const k of ['text', 'title', 'maker', 'media', 'blank']) { const v = was?.[k]; if (!(k in out) && (typeof v === 'string' || typeof v === 'boolean')) out[k] = v; }
-  return Object.keys(out).length ? out : null;
+  return unknown ? { ...was, ...out } : out;
 }
 /** Whether a drawn thing's state says already what `signState` would (an absent key is an empty one). */
-export const saysAlready = (state: Json | undefined, want: Record<string, string | boolean>): boolean =>
+export const saysAlready = (state: Json | undefined, want: Json): boolean =>
   Object.entries(want).every(([k, v]) => (state?.[k] ?? (typeof v === 'string' ? '' : false)) === v);
 
-type Box = { kind?: string; at?: number[]; size?: number[]; tint?: string; color?: string; when?: string };
+type Box = { kind: string; at: number[]; size: number[]; tint: string; when?: string };
 type LookDef = SignDef & { params?: Record<string, unknown>; palette?: Record<string, string> };
-const chosen = (def: LookDef, params: Json | undefined, key: string) => params?.[key] ?? obj(def.params?.[key])?.default;
-const shapesOf = (def: LookDef) => (obj(obj(def.make)?.args)?.shapes ?? []) as Box[];
+/** The shapes of a library model whose `when` names one of its parameters, each with whether `params` draw it and whether
+ *  the model's own defaults do. */
+const looks = (def: LookDef, params: Json | undefined) => ((obj(obj(def.make)?.args)?.shapes ?? []) as Box[]).map((s) => {
+  const [key, value] = (s.when ?? '').split('='), of = obj(def.params?.[key!]), was = !of || of.default === value;
+  return { s, was, now: of && params?.[key!] !== undefined ? params[key!] === value : was };
+});
 /** Whether a thing of the scene was given another of its library model's looks than the one it comes in (a wall board
  *  made a blackboard). An entry's own shape is one look, so such a thing keeps its model. */
-export const otherLook = (def: LookDef | null | undefined, params: Json | undefined): boolean => !!def && shapesOf(def).some((s) => {
-  const key = /^([\w-]+)=/.exec(s.when ?? '')?.[1];
-  return key !== undefined && key in (def.params ?? {}) && chosen(def, params, key) !== chosen(def, undefined, key);
-});
+export const otherLook = (def: LookDef | null | undefined, params: Json | undefined): boolean => !!def && looks(def, params).some((l) => l.was !== l.now);
 /** The entry's faces on the panel of the look the thing has, in the panel's colour and in front of what is drawn on it
  *  (a corkboard's papers); null when a face finds no panel there. */
-export function panelFaces(def: LookDef, params: Json | undefined): (faces: readonly Json[]) => Json[] | null {
-  const seen = shapesOf(def).filter((s) => s.kind === 'box' && s.at?.length === 3 && s.size?.length === 3 && (!s.when || String(chosen(def, params, s.when.split('=')[0]!)) === s.when.split('=')[1]));
-  const front = (s: Box) => s.at![2]! + s.size![2]! / 2;
-  return (faces) => {
-    const out = faces.map((f) => {
-      const at = f.at as number[], w = f.w as number, h = f.h as number;
-      if (f.yaw || f.pitch) return null;
-      const over = seen.filter((s) => Math.abs(front(s) - at[2]!) < 0.05 && Math.abs(s.at![0]! - at[0]!) < (s.size![0]! + w) / 2 && Math.abs(s.at![1]! - at[1]!) < (s.size![1]! + h) / 2);
-      const panel = over.filter((s) => s.size![0]! >= 0.9 * w && s.size![1]! >= 0.9 * h && Math.hypot(s.at![0]! - at[0]!, s.at![1]! - at[1]!) < 0.1).sort((a, b) => front(b) - front(a))[0];
-      const bg = panel && (panel.color ?? def.palette?.[panel.tint ?? '']);
-      if (!bg || !/^#[0-9a-f]{6}$/i.test(bg)) return null;
-      const [r, g, b] = [1, 3, 5].map((i) => parseInt(bg.slice(i, i + 2), 16)) as [number, number, number], dark = 0.3 * r + 0.59 * g + 0.11 * b < 110;
-      return { ...f, at: [at[0], at[1], Math.max(...over.map(front)) + 0.003], bg, off: bg, ink: dark ? '#f2efe6' : '#1d2a3a' } as Json;
-    });
-    return out.every((f) => f) ? (out as Json[]) : null;
-  };
+export function panelFaces(def: LookDef, params: Json | undefined, faces: readonly Json[]): Json[] | null {
+  const front = (s: Box) => s.at[2]! + s.size[2]! / 2, out: Json[] = [];
+  for (const f of faces as (Json & { at: number[]; w: number; h: number })[]) {
+    // the boxes within 5 cm of the face, by how far each reaches past it: the front one that holds the face is the panel
+    const near = looks(def, params).flatMap(({ s, now }) => (now && s.kind === 'box' && Math.abs(front(s) - f.at[2]!) < 0.05 ? [s] : []))
+      .map((s) => ({ s, off: [f.w, f.h].map((w, i) => [Math.abs(s.at[i]! - f.at[i]!), s.size[i]!, w] as const) }))
+      .filter((b) => b.off.every(([d, size, w]) => d < (size + w) / 2)).sort((a, b) => front(b.s) - front(a.s));
+    const bg = def.palette?.[near.find((b) => b.off.every(([d, size, w]) => d < 0.1 && size >= 0.9 * w))?.s.tint ?? ''];
+    if (!bg) return null;
+    out.push({ ...f, at: [f.at[0], f.at[1], front(near[0]!.s) + 0.003], bg, off: bg, ink: parseInt(bg.slice(3, 5), 16) < 110 ? '#f2efe6' : '#1d2a3a' });
+  }
+  return out;
 }

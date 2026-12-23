@@ -338,7 +338,7 @@ export class CreatorKinds {
       this.nodes.delete(id); this.followers?.delete(id);
       const full = this.definers.get(id);
       if (full === undefined) continue;
-      this.followers = null; this.worded.clear();
+      this.followers = null;
       this.definers.delete(id);
       this.read.delete(id);
       const shape = id.startsWith('entry:'), into = shape ? this.shapes : this.defs;
@@ -358,7 +358,7 @@ export class CreatorKinds {
       if (!d) continue;
       this.definers.set(n.id, n.defines);
       this.read.set(n.id, n.entry);
-      this.followers = null; this.worded.clear();
+      this.followers = null;
       // a thing names its kind by the full name, or (as the creator places it) by the plain one: the newest definition.
       // W2: a content kind's own shape (take-parts.ts, `entry:` definers) is kept apart: it draws only what nothing else does
       const into = n.id.startsWith('entry:') ? this.shapes : this.defs;
@@ -433,13 +433,10 @@ export class CreatorKinds {
     const d = this.defined(kind);
     return d ? d.follow : this.looked.get(plain(kind));
   }
-  /** #9330: the same, for a kind with text fields only (null: none), kept: every thing of the scene is asked each pass. */
-  private wordsOf(kind: string): FollowKind | null {
-    let k = this.worded.get(kind);
-    if (k === undefined) { const f = this.followOf(kind); this.worded.set(kind, k = f?.textFields ? f : null); }
-    return k;
+  /** #9330: what a library sign says of a thing's words, as its def reads them; null when `lib` is no sign. */
+  private signed(n: NodeLike, lib: unknown, was: Json | undefined): Json | null {
+    return (lib as SignDef | undefined)?.tags?.includes('sign-text') ? signState(lib as SignDef, this.followOf(n.kind), n.texts, was) : null;
   }
-  private readonly worded = new Map<string, FollowKind | null>();
   /** #9130: the same of the content kinds the world's own scene draws (no definition of theirs reaches `apply`), from
    *  the build's looks file: whole entries by kind name. */
   private readonly looked = new Map<string, FollowKind>();
@@ -447,7 +444,7 @@ export class CreatorKinds {
    *  found again (a kind's entry came or went). */
   private followers: Set<string> | null = null;
   addFollows(entries: Record<string, unknown>): void {
-    this.followers = null; this.worded.clear();
+    this.followers = null;
     this.selfs.clear();
     this.showing.clear();
     this.looked.clear();
@@ -466,16 +463,15 @@ export class CreatorKinds {
   private onBoard = new Set<string>();
   /** #9330: a thing of the scene in another of its model's looks (a blackboard, not the whiteboard) is drawn by that
    *  model, and while it has words, with them on its panel; a look with no such panel is left as it is. */
-  private readonly panels = new Map<string, Drawn | null>();
   private onPanel(model: StoredDef, params: Json | undefined, self: Drawn, n: NodeLike): Drawn | undefined {
     if (!Object.values(self.texts ?? {}).some((k) => n.texts?.[k]?.trim())) return undefined;
     const key = hashOf([model.ref, params ?? {}, self.def.ref]).slice(0, 32);
-    if (!this.panels.has(key)) {
-      const own = obj((self.def.make as Json).args)!, args = obj((model.make as Json).args)!, faces = panelFaces(model as SignDef, params)(own.faces as Json[]);
-      this.panels.set(key, faces && { ...self, fields: undefined, def: { ...model, name: `v2-worded-${key}`, ref: `v2-worded-${key}@1`, hash: hashOf([model.hash, faces]), tags: [...new Set([...(model.tags ?? []), 'sign-text'])],
+    if (!this.selfs.has(key)) {
+      const own = obj((self.def.make as Json).args)!, args = obj((model.make as Json).args)!, faces = panelFaces(model as SignDef, params, own.faces as Json[]);
+      this.selfs.set(key, faces && { ...self, fields: undefined, def: { ...model, name: `v2-worded-${key}`, ref: `v2-worded-${key}@1`, hash: key, tags: [...(model.tags ?? []), 'sign-text'],
         make: { ...model.make, args: { ...args, faces } } as StoredDef['make'] } });
     }
-    return this.panels.get(key) ?? undefined;
+    return this.selfs.get(key) ?? undefined;
   }
   private selfDrawn(kind: string): Drawn | undefined {
     const d = this.defined(kind);
@@ -571,7 +567,7 @@ export class CreatorKinds {
           if (prior && prior.shown === e.def) { upserts.push({ ...e, id: eid, def: prior.original, state: prior.state }); continue; }
           this.replaced.delete(eid);
           // #9330: a library sign says what the world's copy of the thing says, as its def reads it
-          const kind = this.wordsOf(n.kind), says = kind ? signState(m.resolvedDef?.(e.def) as SignDef | undefined, kind, n.texts, e.state) : null;
+          const says = this.signed(n, m.resolvedDef?.(e.def), e.state);
           if (says && !saysAlready(e.state, says)) upserts.push({ ...e, id: eid, state: { ...e.state, ...says } });
           continue;
         }
@@ -616,7 +612,7 @@ export class CreatorKinds {
       // #5766: a thing's text fields its faces show (a slide is not its state: no def or rebuild follows it)
       if (d?.texts) faces(eid, n, d);
       const state = d?.fields ? { ...shownState(n.fields as Fields | undefined, d as Drawn), ...(tint !== undefined ? { tint } : {}) }
-        : { ...drawn, ...signState(libDef as SignDef | undefined, libDef ? this.wordsOf(n.kind) : null, n.texts, m.entities.get(eid)?.state), ...(tint !== undefined ? { tint } : {}) }; // #9330
+        : { ...this.signed(n, libDef, m.entities.get(eid)?.state), ...drawn, ...(tint !== undefined ? { tint } : {}) }; // #9330
       const shown = state && Object.keys(state).length ? state : undefined;
       // #6895: a thing placed on an outline (`place --rect`, `--size`) is drawn on it, as the world lays its places
       const outline = outlineParam(n);
