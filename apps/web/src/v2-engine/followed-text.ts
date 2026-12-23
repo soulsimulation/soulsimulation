@@ -16,9 +16,10 @@ import { boardWords, type Board } from './board-words.ts';
  *  of the display's own text field it shows while it follows nothing (none: off). */
 export type Follow = { key: string; link: string; field: string; else?: number };
 /** What the page knows of a kind for this: its text fields by name, and its following faces. */
+/** `written` (#9330): the text fields a form of the kind writes (sign-words.ts). */
 /** `decks` (#9129): each text field that holds a deck, by its number, with the number of the int field that says which
  *  slide is shown: a face that follows the field draws that slide, as the source's own face does. */
-export type FollowKind = { textFields?: Record<string, number>; follows?: Follow[]; decks?: Record<number, number>; board?: Board;
+export type FollowKind = { textFields?: Record<string, number>; written?: string[]; follows?: Follow[]; decks?: Record<number, number>; board?: Board;
   /** #9293: the list field its shape lays out: the field, and which of a record's values is its cell and which its look. */
   laid?: { field: StateDef; cell: string; look: string } };
 type NodeLike = { id: string; kind: string; links?: [string, string][]; texts?: Record<number, string | null>; fields?: Record<number, unknown>; gone?: true };
