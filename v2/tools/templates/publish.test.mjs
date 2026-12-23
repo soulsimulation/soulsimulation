@@ -170,16 +170,17 @@ const hashed = (root) => Object.fromEntries(readdirSync(root, { recursive: true 
 const settings = (facts) => JSON.parse(readFileSync(facts, 'utf8')).things.filter((t) => t.params !== undefined).length;
 
 /** The template `eden-2026` published from `before` with `kinds`, a world forked from it, then the release's placement
- *  carrying `after`. */
+ *  carrying `after`, or no facts of it (null): then a new world starts with the same bytes as before. */
 function placed(d, before, after, kinds, timeout) {
   const data = join(d, 'data'), etc = join(d, 'etc'), lib = join(d, 'lib'), shim = join(d, 'shim'), sha = 'c'.repeat(40);
   const rel = join(data, 'releases', sha), worlds = join(data, 'worlds/worlds'), tpl = join(lib, 'templates');
+  mkdirSync(d, { recursive: true });
   const { forked } = seedPublishFork(join(d, 'first'), before, kinds, 'eden-2026', ['--at', '1.5,-0.5'], timeout);
   for (const p of [worlds, tpl, etc, shim, join(d, 'units'), join(lib, 'ops'), join(rel, 'bin'), join(rel, 'ops'), join(rel, 'reseed'), join(rel, 'moved'), join(rel, 'templates/eden-2026')]) mkdirSync(p, { recursive: true });
   cpSync(join(d, 'first/out/eden-2026'), join(tpl, 'eden-2026'), { recursive: true });
   cpSync(forked, join(worlds, 'made-before'), { recursive: true });
   cpSync(kinds, join(rel, 'reseed/kinds'), { recursive: true });
-  copyFileSync(after, join(rel, 'templates/eden-2026/facts.json'));
+  if (after) copyFileSync(after, join(rel, 'templates/eden-2026/facts.json'));
   copyFileSync(join(BIN, 'templates'), join(rel, 'bin/templates'));
   const worldd = readFileSync(join(BIN, 'worldd')), pin = `1220${createHash('sha256').update(worldd).digest('hex')}`;
   const units = join(d, 'units.tar');
@@ -208,7 +209,13 @@ function placed(d, before, after, kinds, timeout) {
   const next = join(d, 'made-after'), made = join(tpl, 'eden-2026');
   const fork = run('worldd', ['fork', '--from', join(made, 'ckpt'), '--template', made, '--to', next, '--through', `${'ab'.repeat(16)}:2`, '--scope', 'ce'.repeat(16)], timeout);
   assert.equal(fork.status, 0, `fork: ${fork.stderr}`);
-  assert.equal(readFileSync(join(next, 'facts.json'), 'utf8'), readFileSync(after, 'utf8'), 'a new world has the release\'s facts');
+  assert.equal(readFileSync(join(next, 'facts.json'), 'utf8'), readFileSync(after ?? before, 'utf8'), 'a new world has the release\'s facts, or those it would have had');
+  if (!after) {
+    // facts, entry point, bodies, moves and every kind; the seal, the lineage and the checkpoint are each publication's own
+    const parts = (t) => Object.fromEntries(Object.entries(hashed(t)).filter(([f]) => /^(entries\/|(facts|entry|bodies|moves)\.json$)/.test(f)).map(([f, h]) => [f, h.split(' ')[0]]));
+    assert.ok(Object.keys(parts(made)).length > 5);
+    assert.deepEqual(parts(made), parts(join(d, 'first/out/eden-2026')), 'the template holds what it held, byte for byte');
+  }
   // the world made before still opens on this build (on a copy: opening is allowed to write)
   const copy = join(d, 'opened');
   cpSync(join(worlds, 'made-before'), copy, { recursive: true });
@@ -217,7 +224,7 @@ function placed(d, before, after, kinds, timeout) {
   return { said: r.stdout, took };
 }
 
-test('a release that carries a template\'s facts changes what new worlds start with, and no world that exists', () => {
+test('a release that carries a template\'s facts changes what new worlds start with, one that does not changes nothing of it, and neither a world that exists', () => {
   const d = mkdtempSync(join(tmpdir(), 'tpl-placed-'));
   try {
     const before = join(d, 'before.json'), after = join(d, 'after.json'), kinds = join(d, 'kinds');
@@ -227,7 +234,8 @@ test('a release that carries a template\'s facts changes what new worlds start w
     mkdirSync(kinds);
     for (const f of readdirSync(join(KINDS, 'construction')).filter((f) => f.endsWith('.json'))) copyFileSync(join(KINDS, 'construction', f), join(kinds, f));
     copyFileSync(join(KINDS, 'body/humanoid.json'), join(kinds, 'humanoid.json'));
-    const { said } = placed(d, before, after, kinds, 120_000);
+    placed(join(d, 'without'), before, null, kinds, 120_000);
+    const { said } = placed(join(d, 'with'), before, after, kinds, 120_000);
     assert.match(said, /^placement: eden-2026: facts before: 2 things, 0 with settings, 0 naming an entry; after: 3 things, 2 with settings, 0 naming an entry; 1 added, 0 removed$/m);
   } finally {
     rmSync(d, { recursive: true, force: true });
@@ -246,7 +254,8 @@ test('the same with Eden itself: its template from before the settings, then the
     }
     assert.equal(settings(before), 0);
     assert.ok(settings(EDEN) > 4000, 'today\'s Eden carries its settings');
-    const { said, took } = placed(d, before, EDEN, KINDS, 1_800_000);
+    placed(join(d, 'without'), before, null, KINDS, 1_800_000);
+    const { said, took } = placed(join(d, 'with'), before, EDEN, KINDS, 1_800_000);
     console.log(`${said.split('\n').filter((l) => l.includes('eden-2026')).join('\n')}\nplacement of Eden's template alone: ${took} ms`);
   } finally {
     rmSync(d, { recursive: true, force: true });
