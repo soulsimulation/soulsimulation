@@ -8928,6 +8928,10 @@ impl Clock {
             // each walk said as its step once it is under way.
             let mut joins = e.member_joins(&todo);
             let regular = todo.len();
+            e.step_clears_give_way(|body| {
+                self.forms.forms.running(body)
+                    || self.forming.iter().any(|(_, act, ..)| act.body == body)
+            });
             e.member_builds(
                 self.replica.tree(),
                 &self.engine_acts,
@@ -8940,10 +8944,6 @@ impl Clock {
                         || self.moving.iter().any(|(_, m)| m.body == body)
                         || self.forming.iter().any(|(_, act, ..)| act.body == body)
                         || (moving.contains(&body) && !place_walks.contains(&(a, body)))
-                },
-                |body| {
-                    self.forms.forms.running(body)
-                        || self.forming.iter().any(|(_, act, ..)| act.body == body)
                 },
                 &place_walks,
             );
