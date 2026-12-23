@@ -505,9 +505,6 @@ const FRAME_Z: [i64; 2] = [-1_448, 1_448];
 /// 0.77 m from the edge, farther than either and out of reach; at 1.06 m along they are 0.67 m from it (#9110: a
 /// member out of reach holds nothing).
 const BESIDE: i64 = 1_060;
-/// Where a frame's footer and lifter stand to lower it (the client's `carry grip <frame> foot|top`): beside its base,
-/// half its width (1.219 m) and 0.42 m beyond each post's outer face.
-const LOWER_SIDE: i64 = 1_030;
 /// How far out from the bay the flight's carriers stand to unseat it, mm (`carry grip ... --out 0.9`).
 const FLIGHT_OUT: i64 = 900;
 
@@ -686,21 +683,16 @@ impl Bay {
     fn frames_down(&mut self, crews: [Id; 2]) {
         for (f, (c, (a, b))) in crews.into_iter().zip([(2, 3), (4, 5)]).enumerate() {
             let z = FRAME_Z[f];
-            // They change sides one after the other (#9470): the lifter walks round the footer, who holds the frame
-            // alone meanwhile, and takes hold on its other side, a little out from its place (beside the second frame
-            // there is no room at the place itself while the footer stands in front); then the footer goes round, and
-            // the lifter steps to its place.
-            let off = |x: i64, out: i64| Bay::at(x, z + z.signum() * out);
-            for (k, to) in [
-                (a, off(1_700, 900)),
-                (a, off(1_200, 112)),
-                (b, off(-LOWER_SIDE, 0)),
-                (a, off(LOWER_SIDE, 0)),
-            ] {
-                self.walk(
-                    &[(k, to)],
-                    "a frame's lifter, then its footer, beside its base",
-                );
+            // They change sides one after the other (#9470): the lifter, then the footer, walks round to the other side
+            // while the other holds the frame alone, is told there where to stand, and takes hold from that point.
+            for (k, x) in [(a, 1_700), (b, -1_700)] {
+                let round = Bay::at(x, z + z.signum() * 900);
+                self.walk(&[(k, round)], "round to the frame's other side");
+                let body = body_of(&self.w, self.w.souls[k]);
+                let (to, by_way) = told_to_stand(&self.w, c, body);
+                println!("frame {}: Soul {} told to stand at {to:?}", f + 1, k + 1);
+                assert_eq!(by_way, None, "a clear point is named");
+                self.walk(&[(k, to)], "to the point the world named");
             }
             // Laid away from the bay (parameter 3, a direction on the plan): toward the bay its top would come down
             // across the frame still standing (`raise.way-blocked`).

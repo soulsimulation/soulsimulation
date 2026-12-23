@@ -6726,7 +6726,7 @@ impl Engine {
         {
             self.hold_on_part(
                 &mut tree,
-                c,
+                (c, town),
                 t,
                 &[a.body],
                 a.verb == Verb::Accept,
@@ -10846,11 +10846,12 @@ impl Engine {
     /// A member out of reach is told so, not left believing it holds: for `asker` (the member whose act or whose
     /// walk's end this is), when it stands out of reach with its hands free, the world says `souls:hold-out-of-reach`
     /// on the crew, naming it and the point on its ground where it stands to hold its end
-    /// ([`grips::stance_for`]). Its hold is taken when its own walk ends in reach ([`Engine::walk_ended`]).
+    /// ([`grips::stance_for`]), or, that one taken, the nearest clear one ([`holder_there::hold_from`], #9470). Its hold
+    /// is taken when its own walk ends in reach ([`Engine::walk_ended`]).
     fn hold_on_part(
         &mut self,
         tree: &mut Tree,
-        c: &Controller,
+        (c, town): (&Controller, &sim::walk::town::Town),
         activity: Id,
         askers: &[Id],
         all: bool,
@@ -10935,11 +10936,19 @@ impl Engine {
                         at: hands[0],
                         hands,
                     };
-                    stand_at.extend(
-                        grips::stance_for(&hold, body_class(c, b))
-                            .and_then(|(at, _)| x.point(at).ok())
-                            .map(|p| (b, ground, p, full)),
-                    );
+                    let ends = [x.point(hands[0]), x.point(hands[1])];
+                    if let Some((at, _)) = grips::stance_for(&hold, body_class(c, b))
+                        && let Ok(at) = x.point(at)
+                        && let [Ok(h), Ok(k)] = ends
+                    {
+                        // Its end is the one on the side it stands on: a point on the other side is the other end's.
+                        let own = |p: Vec3| {
+                            holding_stance::inverse(x, p).is_some_and(|q| (q.x < 0) == (side < 0))
+                        };
+                        let (at, by_way) =
+                            holder_there::hold_from((c, town), (b, ground), at, [h, k], &own);
+                        stand_at.push((b, ground, at, full, by_way));
+                    }
                 }
                 continue;
             }
@@ -10949,7 +10958,7 @@ impl Engine {
                 if (all || askers.contains(&b))
                     && let Some(m) = c.body(b)
                 {
-                    stand_at.push((b, ground, m.pose.position, true));
+                    stand_at.push((b, ground, m.pose.position, true, None));
                 }
                 continue;
             }
@@ -10966,14 +10975,14 @@ impl Engine {
             });
         }
         let holders: Vec<Id> = h.holds.iter().map(|k| k.body).collect();
-        for (body, ground, at, full) in stand_at {
+        for (body, ground, at, full, by_way) in stand_at {
             self.activities.next = tree.next();
             self.activities.hold_out_of_reach(
                 tree,
                 activity,
                 part,
                 body,
-                (ground, at, full, &holders),
+                (ground, at, full, &holders, by_way),
                 by,
             )?;
         }
@@ -10998,7 +11007,13 @@ impl Engine {
     /// the first of them; each of them still out of reach is told where to stand. One write a crew, so two members
     /// whose walks end in one tick both hold (#9152: each on its own copy of the tree, the second write would have
     /// replaced the first). An event, never a scan: only a walk's end asks. The entries wait in [`Engine::out`].
-    pub fn walk_ends_hold(&mut self, live: &Tree, c: &Controller, now: Micros) {
+    pub fn walk_ends_hold(
+        &mut self,
+        live: &Tree,
+        c: &Controller,
+        town: &sim::walk::town::Town,
+        now: Micros,
+    ) {
         let ended = std::mem::take(&mut self.walk_ends);
         if ended.is_empty() {
             return;
@@ -11029,7 +11044,7 @@ impl Engine {
             // The hands as this tick has left them so far (#9223).
             let mut tree = self.as_written(live).unwrap_or_else(|| live.frozen());
             let by = (now, Actor::Soul(soul), Cause::Intent(intent));
-            match self.hold_on_part(&mut tree, c, activity, &of, false, by) {
+            match self.hold_on_part(&mut tree, (c, town), activity, &of, false, by) {
                 Ok(()) => self.collect(Some((intent, soul))),
                 Err(e) => eprintln!(
                     "worldd: {}'s holds at a walk's end were not said: {e}",

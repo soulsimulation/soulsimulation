@@ -771,6 +771,35 @@ fn served_copy_by(
     (copy, rules)
 }
 
+/// The last point the world told `body`, a member of `crew` holding nothing, to stand at to hold its part, and who it
+/// said stands in its way there (`souls:hold-out-of-reach`).
+fn told_to_stand(w: &Seeded, crew: Id, body: Id) -> (Vec3, Option<Id>) {
+    let of = |ev: &replica::effects::Event| {
+        ev.name.as_str() == "souls:hold-out-of-reach"
+            && ev.fields[&1] == crew.to_value()
+            && ev.fields[&3] == body.to_value()
+    };
+    let parts = logged(w);
+    let mut events = parts
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten());
+    let ev = events.rfind(|ev| of(ev)).expect("it is told");
+    let Value::Array(p) = &ev.fields[&5] else {
+        panic!("its point: {ev:?}")
+    };
+    let n = |v: &Value| match v {
+        Value::Uint(i) => i64::try_from(*i).unwrap(),
+        Value::Nint(i) => -i64::try_from(*i).unwrap() - 1,
+        _ => panic!("a point's number: {v:?}"),
+    };
+    let by_way = ev.fields.get(&8);
+    (
+        v3(n(&p[0]), n(&p[1]), n(&p[2])),
+        by_way.map(|b| replica::effects::read_id(b).unwrap()),
+    )
+}
+
 /// #9470: at the end of every tick of the world's log, each body the holds of a part standing in its place name is
 /// within a grip's reach of that part.
 fn holders_were_there(w: &Seeded) {

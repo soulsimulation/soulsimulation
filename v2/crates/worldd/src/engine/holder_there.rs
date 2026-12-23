@@ -11,19 +11,25 @@
 //!   take it out of reach is refused `in-a-crew`, naming who else is in the crew, how far off, and what it can do. The
 //!   world never lays the part down or lets go for it: that is its own `activity:leave`.
 //!
+//! One that stands out of reach already and is needed all the same (a restart placed it elsewhere) walks back: only a
+//! walk that ends out of reach is stopped.
+//!
 //! A small step that keeps its hands on the part is nobody's business but its own. A crew whose part is in its hands
 //! or on a track is left to its own steps ([`Engine::bound`]).
-use super::{Engine, holding_stance, holds_on, param_point, refusal, stance_reaches};
+use super::{Engine, body_class, holding_stance, holds_on, param_point, refusal, stance_reaches};
 use crate::bodies::Bodies;
 use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Refusal, Rest};
 use replica::encode::Value;
 use replica::ids::Id;
-use replica::pose::Vec3;
+use replica::pose::{Quat, Vec3};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::show;
+use sim::activity::carry::GRIP_REACH;
 use sim::activity::carry::grips::{self, Hold, Holds};
 use sim::controller::Controller;
+use sim::spots::{REACH_PITCH, flat, kept_by_standing};
+use sim::walk::town::Town;
 use std::collections::BTreeMap;
 
 /// Whether a body at `at`, going on by `line`, on node `node` (µm), keeps both hands of `hold` on `part`.
@@ -35,10 +41,76 @@ fn in_reach(tree: &Tree, part: Id, hold: &Hold, node: Id, at: Vec3, line: &[Vec3
     hands().is_some_and(|h| stance_reaches(at, line, h))
 }
 
+/// Where `body`'s walk goes: the node, and the place it was granted there or else the point it asked for.
+fn walks_to(b: &Bodies, body: Id) -> Option<(Id, Vec3)> {
+    let (t, _) = b.runner.asks.get(&body)?;
+    let granted = b.runner.granted.get(&body).copied();
+    Some((t.node, granted.unwrap_or_else(|| t.point())))
+}
+
 /// How far `b` is from `a` along the ground, µm.
 fn away(a: Vec3, b: Vec3) -> i64 {
     let (dx, dz) = (i128::from(a.x - b.x), i128::from(a.z - b.z));
     i64::try_from((dx * dx + dz * dz).isqrt()).unwrap_or(i64::MAX)
+}
+
+/// Where on `ground` a body out of reach of `hands` (µm there) is told to stand to take them: `at`, its own place at
+/// that end, when a walk of its may end there; else the nearest point to it that is clear, on ground its walk leads
+/// to and still in reach of both hands with a walk's own rounding at its end ([`skills::route::AT_SPOT`]), the
+/// nearer to the body of two as near. `own`: whether a point is on the hands' side of the part. With none, `at`, and
+/// the body standing nearest it of those that keep it. A body that moves keeps nothing. Map lookups only.
+pub(super) fn hold_from(
+    (c, town): (&Controller, &Town),
+    (body, ground): (Id, Id),
+    at: Vec3,
+    hands: [Vec3; 2],
+    own: &dyn Fn(Vec3) -> bool,
+) -> (Vec3, Option<Id>) {
+    let Some(m) = c.body(body) else {
+        return (at, None);
+    };
+    let size = body_class(c, body);
+    let still: Vec<_> = c
+        .bodies()
+        .filter(|o| {
+            o.id != body
+                && o.pose.frame.node == ground
+                && o.pose.frame.slot.is_none()
+                && !c.carried(o.id)
+                && o.linear == Vec3::ZERO
+        })
+        .map(|o| (o.id, o.pose.position, body_class(c, o.id)))
+        .collect();
+    let keeper = |q: Vec3, fine: bool| {
+        still
+            .iter()
+            .filter(|(_, w, s)| kept_by_standing(size, q, fine, *s, *w))
+            .min_by_key(|(id, w, _)| (flat(*w, q), *id))
+            .map(|(id, ..)| *id)
+    };
+    let spot = |p: Vec3| town.walk_spot(m, ground, p);
+    // The map's own points are whole mm.
+    let there = spot(at).filter(|q| flat(*q, at) <= 2_000);
+    if there.is_some_and(|q| keeper(q, false).is_none()) {
+        return (at, None);
+    }
+    let most = GRIP_REACH - skills::route::AT_SPOT;
+    for k in 1..=2 * GRIP_REACH / REACH_PITCH {
+        let n = 6_283 * k / 1_000;
+        let near = (0..n)
+            .filter_map(|j| {
+                let turn = Quat::from_yaw_mdeg(j * 360_000 / n).ok()?;
+                let off = turn.rotate(Vec3::new(0, 0, k * REACH_PITCH)).ok()?;
+                spot(Vec3::new(at.x + off.x, at.y, at.z + off.z))
+            })
+            .filter(|q| hands.iter().all(|h| flat(*q, *h) <= most) && own(*q))
+            .filter(|q| keeper(*q, true).is_none())
+            .min_by_key(|q| flat(*q, m.pose.position));
+        if let Some(q) = near {
+            return (q, None);
+        }
+    }
+    (at, keeper(at, there.is_none()))
 }
 
 impl Engine {
@@ -68,10 +140,7 @@ impl Engine {
         if !b.runner.running(body) {
             return false;
         }
-        let goal = b.runner.asks.get(&body).map(|(t, _)| {
-            let granted = b.runner.granted.get(&body).copied();
-            (t.node, granted.unwrap_or_else(|| t.point()))
-        });
+        let goal = walks_to(b, body);
         if goal.is_some_and(|(n, p)| !in_reach(tree, part, hold, n, p, &[])) {
             return true;
         }
@@ -256,6 +325,16 @@ impl Engine {
                 let there = b.runner.controller.body(k.body).is_some_and(|m| {
                     in_reach(live, h.load, k, m.pose.frame.node, m.pose.position, &[])
                 });
+                // One out of reach that its part needs keeps its hold: standing, or on its way back, nothing is
+                // written and nothing is stopped.
+                let back = || {
+                    !b.runner.running(k.body)
+                        || walks_to(b, k.body)
+                            .is_some_and(|(n, p)| in_reach(live, h.load, k, n, p, &[]))
+                };
+                if !there && back() && !self.stands_without(live, a, &h, k.body) {
+                    continue;
+                }
                 off.push((there, a, k.body));
             }
         }
