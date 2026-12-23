@@ -246,17 +246,20 @@ its own connection when a Soul's first socket signs in and its last one goes, an
 connects (`{33: {1: [[grant, 1 | 0], ...], 2: 1 whole | 0}}`, recorded as an input); a gateway connection that ends
 leaves nobody connected, and before its first whole word the world takes nobody out. The member leaves as its own leave
 would (a carry breaks off and its load is set down where it is), caused and acted by the world, and its members are
-told `souls:member-gone`, `{1: activity, 2: body, 3: Soul, 4: away since µs}`; its body is not moved. A member of a
+told `souls:member-gone`, `{1: activity, 2: body, 3: Soul, 4: away since µs}` (2 and 3 are `souls:somebody` for a body a
+member may not see, #9552); its body is not moved. A member of a
 thing (not an activity) whose own leave passes a link on (a card table's turn, #6485) is taken out the same way: that
 leave's unlinks are written by the world, the turn going to the next member, with `souls:member-gone` `{1: the thing,
 2: body, 3: Soul, 4: away since µs, 5: 1 when the link it passed on found nobody left, the round over, 6: a refusal's name when the link could not be passed
 on (#7028: `id-counter-exhausted`, no id left to mint the next holder's link, or `away-leave-unwritten`, the
-world's write of this leave refused six times, each asked again 10 s later): it is only taken down, the round over}`; its body is not
+world's write of this leave refused six times, each asked again 10 s later): it is only taken down, the round over}` (2 and
+3 are `souls:somebody` by the same rule); its body is not
 moved and stays in its seat. Where letting go
 would drop a part its crew holds up, its share of the hold is kept on the crew's node and it leaves; as the part's only
 holder it stays in the crew holding it. Either way the world says `souls:hold-kept`, `{1: crew, 2: part, 3:
-souls:member-gone, 4: the Soul missing}`. An activity whose last member goes ends, so none outlives two minutes with
-nobody connected.
+souls:member-gone, 4: the Soul missing, 5: the body it is said to}`, to each member that still holds the part, in an
+entry of its own and to nobody else (#9552). Field 4 is `souls:somebody` for a Soul whose body a member may not see.
+An activity whose last member goes ends, so none outlives two minutes with nobody connected.
 
 A body its form seated on another thing's seat and linked from it (a lecture's listener on a bench, #5759) is not a
 member of an activity: at the same two minutes it stands up by the world's rise, the one the idle wind-down uses (B3's
