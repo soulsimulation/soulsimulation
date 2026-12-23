@@ -2835,7 +2835,15 @@ pub(crate) mod support_tests {
         let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
         let key = act.target.unwrap();
         let load = e.carries.remove(&key).unwrap().board;
-        let front = e.activities.members(key).unwrap()[0].body;
+        let first = e.activities.members(key).unwrap()[0].clone();
+        let front = first.body;
+        let ask = sim::activity::Ask {
+            soul: first.soul,
+            intent: act.id,
+            at: 5_000_000,
+        };
+        e.activities.next = tree.next();
+        e.activities.start(&mut tree, &mut c, ask, key).unwrap();
         e.activities.next = tree.next();
         assert!(e.rider_held(&mut tree, &c, key, load, 6_000_000));
         let walk = |e: &Engine, tree: &Tree| {
