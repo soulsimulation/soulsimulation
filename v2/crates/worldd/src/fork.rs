@@ -61,6 +61,28 @@ fn principal(s: &str) -> Option<Id> {
     Id::new(Scope(scope), counter.parse().ok()?)
 }
 
+/// Every file and folder under `dir` synced, `dir` itself last.
+fn sync_tree(dir: &std::path::Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            sync_tree(&entry.path())?;
+        } else {
+            std::fs::File::open(entry.path())?.sync_all()?;
+        }
+    }
+    std::fs::File::open(dir)?.sync_all()
+}
+
+/// Ends a fork (#9929): what is in `dir` is synced, then `world.json` written by a rename. A folder with a `world.json` is a
+/// whole fork, however the machine stopped.
+fn named_last(dir: &std::path::Path, meta: &[u8]) -> std::io::Result<()> {
+    std::fs::write(dir.join("world.json.new"), meta)?;
+    sync_tree(dir)?;
+    std::fs::rename(dir.join("world.json.new"), dir.join("world.json"))?;
+    std::fs::File::open(dir)?.sync_all()
+}
+
 /// The fork request. Returns the exit code.
 pub fn run(args: &[String]) -> i32 {
     let arg = |name: &str| {
@@ -192,11 +214,10 @@ pub fn run(args: &[String]) -> i32 {
                         "{{\"format\":\"souls/world/1\",\"name\":\"{name}\",\"fork\":true,\"souls_scope\":\"{}\",\"souls\":[],\"entry\":{entry},\"creator\":\"{creator}\"}}",
                         to_hex(&scope.0)
                     );
-                    std::fs::write(to.join("world.json"), meta).map_err(|e| e.to_string())?;
                     std::fs::write(to.join("tokens"), b"").map_err(|e| e.to_string())?;
                     std::fs::rename(to.join("ckpt"), to.join("checkpoints"))
                         .map_err(|e| e.to_string())?;
-                    Ok(())
+                    named_last(&to, meta.as_bytes()).map_err(|e| e.to_string())
                 };
                 if let Err(e) = support() {
                     eprintln!("worldd: fork: support-incomplete: {e}");
@@ -226,6 +247,24 @@ mod tests {
     use super::*;
     use replica::encode::{Value, encode};
     use std::collections::BTreeMap;
+    #[test]
+    fn a_fork_is_named_only_when_all_of_it_is_written() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../.local")
+            .join(format!("fork-named-last-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("entries")).unwrap();
+        std::fs::write(dir.join("entries/a"), b"a").unwrap();
+        // what cannot be synced (a link to nothing) stops it before the name
+        std::os::unix::fs::symlink("nowhere", dir.join("facts.json")).unwrap();
+        assert!(named_last(&dir, b"{}").is_err());
+        assert!(!dir.join("world.json").exists());
+        std::fs::remove_file(dir.join("facts.json")).unwrap();
+        named_last(&dir, b"{}").unwrap();
+        assert_eq!(std::fs::read(dir.join("world.json")).unwrap(), b"{}");
+        assert!(!dir.join("world.json.new").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn catalogue_support_rejects_tampering_and_legacy_does_not_copy_it() {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
