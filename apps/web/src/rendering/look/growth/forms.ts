@@ -117,7 +117,7 @@ export function bud(g: Growth, { at, radius, height, colour }: { at: V3; radius:
   // the body the scales lie on: it closes the gaps between them
   g.grid(cuts(8, fine, 3), cuts(10, fine, 4), true, SKIN.bud, 0.5, (u, v, p) => {
     const a = v * TURN, w = r * (fine < 0.2 ? 1 : 0.8) * sin(PI * pow(u, 0.8)) * mix(1, 0.75, u);
-    p.x = at[0] + sin(a) * w; p.z = at[2] + cos(a) * w; p.y = y0 + tall * (fine < 0.2 ? 1 : 0.9) * u; p.along = u * tall; p.across = a * r; p.thin = 0.1; p.upper = 1; p.open = 0.5; tint(p, colour, edge, 0.35);
+    p.x = at[0] + cos(a) * w; p.z = at[2] + sin(a) * w; p.y = y0 + tall * (fine < 0.2 ? 1 : 0.9) * u; p.along = u * tall; p.across = a * r; p.thin = 0.1; p.upper = 1; p.open = 0.5; tint(p, colour, edge, 0.35);
   });
   if (fine < 0.2) return;   // far away the body is the bud
   const scale = (i: number, azimuth: number, t: number, c: Dice, own: Partial<PetalShape>) => petal(g, {
@@ -174,7 +174,7 @@ export type StemShape = {
 function rootReach(off: number, h: number, stemR: number, long: number, high: number, tip: number, uneven: number): number {
   let near = 0, far = long;
   for (let n = 0; n < 12; n++) {
-    const s = (near + far) / 2, left = 1 - s / long, end = clamp((s - long + tip) / tip), round_ = Math.sqrt(1 - end * end), tall = (tip + high * left * left * left) * round_, wide = (tip * 1.15 + (stemR * 0.95 - tip * 1.15) * left * left) * round_ * (1 + 0.16 * sin((s / stemR) * 2.1 + uneven));
+    const s = (near + far) / 2, left = 1 - s / long, end = clamp((s - long + tip) / tip), round_ = Math.sqrt(1 - end * end), tall = (tip + high * left * left * left) * round_, wide = (tip * 1.15 + (stemR * 0.95 - tip * 1.15) * left * left) * round_ * (1 + 0.22 * sin((s / stemR) * 2.6 + uneven));
     const x = ((stemR + s) * off) / wide, y = h / tall; if (x * x + y * y <= 1) near = s; else far = s;
   }
   return near;
@@ -192,10 +192,10 @@ export function stem(g: Growth, { path, radius, colour: own, widths, laid, narro
   const body = max(3, round((laid ? min(26, (long / radius) * 0.7 + 6) : min(76, (long / radius) * 1.15 + 8)) * fine)), tips = fine > 0.4 ? 3 : fine > 0.2 ? 2 : 1, feet = footed ? max(2, round(20 * fine)) : 0;
   const tail = min(0.12, (1.3 * radius * (widths ? 1 : k.taper)) / long), start = footed ? min(0.6, (deep + tipHigh + high) / long) : 0, us: number[] = [0], caps: number[] = [1];
   const nosed = min(feet - 1, max(1, round(feet * 0.3)));   // the rows over a root's round end; the others follow its back up to the stem
-  for (let n = 0; n < feet; n++) { us.push(min(0.6, (deep + (n < nosed ? tipHigh * sin((n * PI) / 2 / nosed) : tipHigh + high * pow((n - nosed + 0.35) / (feet - nosed + 0.35), 3))) / long)); caps.push(1); }
-  for (let n = footed ? 0 : 1; n <= body; n++) { us.push(start + (1 - tail - start) * pow(n / body, joint ? 1.35 : 1)); caps.push(1); }
+  for (let n = 0; n < feet; n++) { us.push(min(0.6, (deep + (n < nosed ? tipHigh * sin((n * PI) / 2 / nosed) : tipHigh + high * pow((n - nosed + 0.35) / (feet - nosed + 0.35), 2.5))) / long)); caps.push(1); }
+  for (let n = footed ? 0 : 1; n <= body; n++) { us.push(start + (1 - tail - start) * pow(n / body, joint ? 1.35 : footed ? 1.3 : 1)); caps.push(1); }
   for (let n = 1; n <= tips; n++) { us.push(1 - tail + tail * sin((n * PI) / 2 / tips)); caps.push(n === tips ? 0 : cos((n * PI) / 2 / tips)); }
-  const rows = us.length - 1, around = footed ? toes * (fine > 0.7 ? (toes > 4 ? 8 : toes > 3 ? 10 : 12) : fine > 0.5 ? (toes > 4 ? 4 : 5) : fine > 0.3 ? 3 : 2) : cuts(radius > 0.6 ? 44 : radius > 0.3 ? 28 : laid ? 14 : 20, fine, radius > 0.2 ? 8 : fine > 0.2 ? 6 : 4);
+  const rows = us.length - 1, around = footed ? toes * (fine > 0.7 ? (toes > 4 ? 10 : toes > 3 ? 12 : 14) : fine > 0.5 ? (toes > 4 ? 4 : 5) : fine > 0.3 ? 3 : 2) : cuts(radius > 0.6 ? 44 : radius > 0.3 ? 28 : laid ? 14 : 20, fine, radius > 0.2 ? 8 : fine > 0.2 ? 6 : 4);
   const cells = clamp(4 * round(TURN * radius * 4), 8, 252), ribbed = around >= k.ribs * 2.5 ? 1 : 0, knotted = fine > 0.4 ? 1 : 0;   // cells: about 16 a metre
   let row = -1, r = radius, run = 0, h = 0, spread = 0;
   over.set(cos(toeTurn), 0, sin(toeTurn));   // which way its roots go
@@ -217,7 +217,7 @@ export function stem(g: Growth, { path, radius, colour: own, widths, laid, narro
       spread = footed ? pow(clamp(1 - h / (high + tipHigh)), 3) : 0;
     }
     // the points crowd together on the backs of the roots, where the outline is
-    const crowd = 0.86 * min(1, spread * 5), a = v * TURN - (crowd * sin(v * TURN * toes)) / toes, rib = ribbed * cos(a * k.ribs + ribTurn + (twist * run * TURN) / (radius * 10));
+    const crowd = 0.8 * min(1, spread * 5), a = v * TURN - (crowd * sin(v * TURN * toes)) / toes, rib = ribbed * cos(a * k.ribs + ribTurn + (twist * run * TURN) / (radius * 10));
     const R = r * (1 + k.rib * rib * (1 - 0.4 * abs(rib)) * (1 + 0.6 * sin(a + ribTurn + run / (radius * 7))) + k.uneven * 0.5 * sin(2 * a + lumpAt + run / (radius * 11))), c = cos(a), s = sin(a);
     p.x = here.x + (over.x * c + side.x * s) * R; p.y = here.y + (over.y * c + side.y * s) * R * (1 - spread); p.z = here.z + (over.z * c + side.z * s) * R;
     let toe = 0;
@@ -226,7 +226,7 @@ export function stem(g: Growth, { path, radius, colour: own, widths, laid, narro
       toe = 0.5 + 0.5 * cos(a * toes);
       const off = (2 / toes) * Math.asin(min(1, abs(sin((a * toes) / 2)))), reach = rootReach(off, max(0, h), radius, radius * k.foot * (1 + 0.4 * sin(a + toeTurn)), high, tipHigh, windB + 1.5 * sin(a * toes));
       // each curves its own way as it runs out
-      const turn = a + 0.42 * sin(2.4 * (round((a * toes) / TURN) % toes) + windB) * pow(reach / (radius * (k.foot + 1)), 1.6), e = cos(turn), f = sin(turn);
+      const turn = a + 0.55 * sin(2.4 * (round((a * toes) / TURN) % toes) + windB) * pow(reach / (radius * (k.foot + 1)), 1.6), e = cos(turn), f = sin(turn);
       p.x += (over.x * e + side.x * f) * reach; p.z += (over.z * e + side.z * f) * reach;
     }
     p.along = run; p.across = (a / TURN) * cells; p.cells = cells;

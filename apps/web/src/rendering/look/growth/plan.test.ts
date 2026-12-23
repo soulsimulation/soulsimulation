@@ -72,3 +72,9 @@ void test('a stem with roots is closed: no gap where its last column meets its f
     const above = [...open].filter(([k, n]) => n !== 0 && Number(k.split('|')[0].split(',')[1]) > 0); assert.deepEqual(above, [], `variant ${v}, fineness ${fine}`);
   }
 });
+void test('a bud that is far away, its body alone, faces outward', () => {
+  const [group] = plan(shapesOf(args)!.filter((s) => s.kind === 'capsule'), { ...kind, rules: [{ from: { kind: 'capsule' }, as: 'bud' }] }, 0), g = whole(grow(group, 0.13, UNIT)), p = g.attributes.position, n = g.attributes.normal;
+  g.computeBoundingBox(); const c = g.boundingBox!.getCenter(new THREE.Vector3()), at = new THREE.Vector3(), way = new THREE.Vector3(); let out = 0;
+  for (let i = 0; i < p.count; i++) if (way.fromBufferAttribute(n, i).dot(at.fromBufferAttribute(p, i).sub(c)) > 0) out++;
+  assert.ok(out > p.count * 0.95, `${out} of ${p.count}`);
+});
