@@ -1,3 +1,4 @@
-// #9595: round glass bodies, clear in the middle and bright at the rim.
-// Fields with neutral defaults go here; this file also registers the feature (../registry.ts) or imports the file that does.
-export const orbs = {};
+// #9595: round glass bodies, clear in the middle and bright at the rim. The same film as panes with values of its own.
+import { glassFilm, registerGlassFilm } from '../glass-film.ts';
+export const orbs = { ...glassFilm };
+registerGlassFilm('orbs', 200, (record) => record.orbs);

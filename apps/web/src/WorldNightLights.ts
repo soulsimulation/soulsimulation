@@ -280,6 +280,19 @@ export function collectNightSources(root:THREE.Object3D):NightSource[]{
   for(const a of list){if(!Array.isArray(a)||a.length<3)continue;v.set(+a[0],+a[1],+a[2]).applyMatrix4(o.matrixWorld);const s=nightSource(v.x,v.y,v.z,String(a[3]??'lamp'),a[4]===undefined?1:+a[4]);if(s)out.push(s);}});
  return out;
 }
+/** Where the light of each ground-anchored kind hangs above its anchor (metres), as its glow is drawn (atmosphere/halos.ts);
+ *  every other kind is published at the light itself. */
+const LIGHT_HEIGHT:Record<string,(scale:number)=>number>={lamp:s=>3.4*s-.2,'park-lamp':s=>3.4*s-.2,lantern:s=>1.4*s+.2,fire:()=>.55};
+export type PublishedLight={x:number;y:number;z:number;kind:string;scale:number;color?:string};
+/** The lights one object publishes (userData.edenLightSources), at the light itself, in world metres. */
+export function publishedLights(o:THREE.Object3D):PublishedLight[]{
+ const list=o.userData?.edenLightSources,out:PublishedLight[]=[];if(!Array.isArray(list)||!list.length)return out;
+ const v=new THREE.Vector3();o.updateWorldMatrix(true,false);
+ for(const a of list){if(!Array.isArray(a)||a.length<3)continue;
+  const kind=String(a[3]??'lamp'),scale=Number.isFinite(a[4])?+a[4]:1;v.set(+a[0],+a[1]+(LIGHT_HEIGHT[kind]?.(scale)??0),+a[2]).applyMatrix4(o.matrixWorld);
+  if([v.x,v.y,v.z].every(Number.isFinite))out.push({x:v.x,y:v.y,z:v.z,kind,scale,...(a[7]?{color:String(a[7])}:{})});}
+ return out;
+}
 /** R4-LIVE: a god (new) world paints only its own lights (none of Eden's static layout). */
 export function paintOnlySources(sources:readonly NightSource[],bounds:NightBounds=NIGHT_MAP_BOUNDS){
  if(installedTexture){const data=installedTexture.image.data as Uint8Array;data.fill(0);if(sources.length)paintInto(data,sources,[],bounds);installedTexture.needsUpdate=true;useMap(installedTexture,bounds);}

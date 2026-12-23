@@ -2,11 +2,12 @@
 //! 400 mm higher, 2 m apart, joined by a flight. With nothing in the way the flight is crossed, read either way, and
 //! a body walks up it and back. A soffit over its middle, a post beside its middle and a table across its middle
 //! each leave both ends standing clear; the flight is refused `link-no-room`, and so is its return, which is the
-//! same link: no route takes it, and a body sent up stays on the floor it stands on, free to walk about it.
+//! same link. Where a second flight joins the two floors no route takes the refused one. Where there is no other it is
+//! the upper floor's last way, and is walked, so nobody is cut off up there (#9126, `last_way.rs`).
 //!
 //! Before #8412 a crossing was judged by its two ends alone, so every refusal here was a flight offered and walked
 //! through the thing in its way. While worlds are still read that way (`links::WHOLE_BODY` is off), this file asks
-//! for the room check by name: the building read with room, and a town whose every reading is with room
+//! for the room check by name: the building read strictly, and a town whose every reading is with room
 //! (`Town::new_reading`). Read by ends, the three tests of a refused flight fail, as they did before the change.
 
 mod common;
@@ -28,6 +29,19 @@ use sim::walk::node_of;
 
 /// The pair of floors and their flight, with `solids` rows (`[x, z, half x, half z, yaw, y0, y1]`, mm).
 fn pair(solids: &str) -> String {
+    facts(solids, false)
+}
+
+/// [`pair`], and with `second` its floors 3 m wider on one side and a second flight there, 3 m beside the first.
+fn facts(solids: &str, second: bool) -> String {
+    let (wide, more) = if second {
+        (
+            4500,
+            r#", {"id": "second", "kind": "stairs", "from": 0, "to": 1, "path": [[0, 3000], [2000, 3000]], "width": 1100, "y0": 1000, "y1": 1400}"#,
+        )
+    } else {
+        (1500, "")
+    };
     format!(
         r#"{{
   "format": "souls/import-eden/1",
@@ -35,9 +49,9 @@ fn pair(solids: &str) -> String {
   "things": [
     {{"id": "e_pair", "def": "core-pair@1", "ref": "core-pair@1", "parent": null, "pose": [20000, 0, 0, 0],
      "world": [20000, 0, 0, 0], "scale_ppm": 1000000, "name": "test-pair",
-     "floors": [{{"level": 0, "y": 1000, "polygon": [[-3000, -1500], [0, -1500], [0, 1500], [-3000, 1500]]}},
-                {{"level": 1, "y": 1400, "polygon": [[2000, -1500], [5000, -1500], [5000, 1500], [2000, 1500]]}}],
-     "stairs": [{{"id": "flight", "kind": "stairs", "from": 0, "to": 1, "path": [[0, 0], [2000, 0]], "width": 1100, "y0": 1000, "y1": 1400}}],
+     "floors": [{{"level": 0, "y": 1000, "polygon": [[-3000, -1500], [0, -1500], [0, {wide}], [-3000, {wide}]]}},
+                {{"level": 1, "y": 1400, "polygon": [[2000, -1500], [5000, -1500], [5000, {wide}], [2000, {wide}]]}}],
+     "stairs": [{{"id": "flight", "kind": "stairs", "from": 0, "to": 1, "path": [[0, 0], [2000, 0]], "width": 1100, "y0": 1000, "y1": 1400}}{more}],
      "solids": [{solids}]}}
   ],
   "doors": [],
@@ -49,11 +63,11 @@ fn pair(solids: &str) -> String {
     )
 }
 
-/// The flight's `blocked` and line length, read with the room check.
+/// The flight's `blocked` and line length, read with the room check, strictly.
 fn flight(solids: &str) -> (Option<&'static str>, usize) {
     let im = import_eden::load(&pair(solids)).expect("loads");
     let thing = im.nodes["e_pair"];
-    let b = Building::read_with_room(&im.tree, thing, None, HUMAN_RADIUS).expect("reads");
+    let b = Building::read_strictly(&im.tree, thing, None, HUMAN_RADIUS).expect("reads");
     let l = b
         .links
         .iter()
@@ -135,13 +149,13 @@ const TICK: i64 = 50_000; // µs
 
 /// The pair as a town: the town, its lower and upper floors.
 fn town(solids: &str) -> (sim::walk::town::Town, Id, Id) {
-    let (t, _, lower, upper) = town_and_thing(solids);
+    let (t, _, lower, upper) = town_and_thing(solids, false);
     (t, lower, upper)
 }
 
 /// The pair as a town: the town, the pair, its lower and upper floors.
-fn town_and_thing(solids: &str) -> (sim::walk::town::Town, Id, Id, Id) {
-    let im = import_eden::load(&pair(solids)).expect("loads");
+fn town_and_thing(solids: &str, second: bool) -> (sim::walk::town::Town, Id, Id, Id) {
+    let im = import_eden::load(&facts(solids, second)).expect("loads");
     let thing = im.nodes["e_pair"];
     let t = &im.tree;
     let mut floors: Vec<(u64, Id)> = t
@@ -210,8 +224,50 @@ fn a_body_walks_an_open_flight_up_and_back() {
     }
 }
 
+/// Walks `who` to `goal` on `node`; whether it was ever over the first flight, between the two floors.
+fn over_the_first(
+    r: &mut Runner,
+    t: &mut sim::walk::town::Town,
+    who: Id,
+    node: Id,
+    goal: Vec3,
+) -> bool {
+    let body = *r.controller.body(who).expect("the body");
+    walk(r, t, body, SPEED, node, goal).unwrap_or_else(|e| panic!("{}: {}", e.name, e.detail));
+    let mut over = false;
+    for _ in 0..4_000 {
+        if r.runs.is_empty() {
+            break;
+        }
+        r.tick(t)
+            .unwrap_or_else(|e| panic!("{}: {}", e.name, e.detail));
+        let p = r.controller.body(who).unwrap().pose.position;
+        over |= (200_000..1_800_000).contains(&p.x) && p.z.abs() < 1_500_000;
+    }
+    assert!(arrived(r, who).is_some(), "the walk arrives");
+    over
+}
+
 #[test]
-fn a_body_sent_up_a_flight_with_no_room_stays_on_its_floor_and_walks_about_it() {
+fn a_body_goes_round_by_the_second_flight_and_never_over_the_one_with_no_room() {
+    for (what, solids) in std::iter::once(("nothing", "")).chain(NO_ROOM) {
+        let (mut t, _, lower, upper) = town_and_thing(solids, true);
+        let mut r = Runner::new(TICK);
+        let who = id(12);
+        let on = stand(&t, who, lower, BELOW);
+        r.add_body(common::humanoid(), on).expect("the body joins");
+        // The control: with nothing in the way the first flight, the nearer, is the one walked.
+        let open = solids.is_empty();
+        for (floor, goal) in [(upper, ABOVE), (lower, BELOW)] {
+            let over = over_the_first(&mut r, &mut t, who, floor, goal);
+            assert_eq!(over, open, "{what}: over the first flight");
+            assert_eq!(node_of(r.controller.body(who).unwrap()), floor);
+        }
+    }
+}
+
+#[test]
+fn a_body_is_not_cut_off_by_a_flight_with_no_room_that_is_the_only_one() {
     for (what, solids) in NO_ROOM {
         for (from, at, to, goal) in [(0, BELOW, 1, ABOVE), (1, ABOVE, 0, BELOW)] {
             let (mut t, lower, upper) = town(solids);
@@ -220,21 +276,9 @@ fn a_body_sent_up_a_flight_with_no_room_stays_on_its_floor_and_walks_about_it() 
             let who = id(12);
             let on = stand(&t, who, floors[from], at);
             r.add_body(common::humanoid(), on).expect("the body joins");
-            let sent = go(&mut r, &mut t, who, floors[to], goal);
-            assert!(
-                sent.is_err(),
-                "{what}: a walk from floor {from} to floor {to} is refused, not walked through it"
-            );
-            let b = *r.controller.body(who).unwrap();
-            assert_eq!(
-                (node_of(&b), b.pose.position),
-                (floors[from], at),
-                "{what}: the body has not left where it stood: {sent:?}"
-            );
-            // Its own floor is still its to walk: a metre along it.
-            let aside = Vec3::new(at.x, at.y, at.z + 1_000_000);
-            go(&mut r, &mut t, who, floors[from], aside)
-                .unwrap_or_else(|e| panic!("{what}: a walk on its own floor: {e}"));
+            go(&mut r, &mut t, who, floors[to], goal)
+                .unwrap_or_else(|e| panic!("{what}: from floor {from} to floor {to}: {e}"));
+            assert_eq!(node_of(r.controller.body(who).unwrap()), floors[to]);
         }
     }
 }
@@ -277,21 +321,9 @@ fn set_solids(
     Part::read(&bytes).unwrap()
 }
 
-#[test]
-fn a_table_set_across_the_flight_after_the_walk_was_planned_stops_it_before_the_flight() {
-    // The body sets out for the upper floor over the open flight, two and a half metres from its foot. Two ticks
-    // on a table is set across the flight's middle. The walk is not carried through it: the body never leaves the
-    // lower floor, stands on it where a body may stand, and walks about it afterwards.
-    let (mut t, thing, lower, upper) = town_and_thing("");
-    let mut r = Runner::new(TICK);
-    let who = id(13);
-    let start = Vec3::new(-2_500_000, 1_000_000, 0);
-    let on = stand(&t, who, lower, start);
-    walk(&mut r, &mut t, on, SPEED, upper, ABOVE).expect("planned over the open flight");
-    for _ in 0..2 {
-        r.tick(&mut t).expect("the first steps");
-    }
-    let part = set_solids(&t, thing, [1000, 0, 100, 600, 0, 1000, 1950, 5, 0], r.now);
+/// A god sets a table across the first flight's middle while the world runs.
+fn set_a_table(t: &mut sim::walk::town::Town, thing: Id, now: replica::time::Micros) {
+    let part = set_solids(t, thing, [1000, 0, 100, 600, 0, 1000, 1950, 5, 0], now);
     let (base, header, versions, basis) = (
         t.tree.frozen(),
         t.doors.header.clone(),
@@ -303,6 +335,24 @@ fn a_table_set_across_the_flight_after_the_walk_was_planned_stops_it_before_the_
         .expect("the rebuild");
     t.install(rebuilt, &part)
         .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));
+}
+
+#[test]
+fn a_table_set_across_the_flight_after_the_walk_was_planned_stops_it_before_the_flight() {
+    // The body sets out for the upper floor over the open flight, two and a half metres from its foot. Two ticks
+    // on a table is set across the flight's middle. The walk is not carried through it: the body never leaves the
+    // lower floor, stands on it where a body may stand, and walks about it afterwards. Sent up again, it goes round by
+    // the second flight.
+    let (mut t, thing, lower, upper) = town_and_thing("", true);
+    let mut r = Runner::new(TICK);
+    let who = id(13);
+    let start = Vec3::new(-2_500_000, 1_000_000, 0);
+    let on = stand(&t, who, lower, start);
+    walk(&mut r, &mut t, on, SPEED, upper, ABOVE).expect("planned over the open flight");
+    for _ in 0..2 {
+        r.tick(&mut t).expect("the first steps");
+    }
+    set_a_table(&mut t, thing, r.now);
     let mut ended = None;
     for _ in 0..4_000 {
         if r.runs.is_empty() {
@@ -328,4 +378,24 @@ fn a_table_set_across_the_flight_after_the_walk_was_planned_stops_it_before_the_
     );
     assert!(piece_of(t.surfaces[&lower].pieces(), b.pose.position).is_some());
     go(&mut r, &mut t, who, lower, BELOW).expect("its own floor is still its to walk");
+    assert!(
+        !over_the_first(&mut r, &mut t, who, upper, ABOVE),
+        "sent up again, round by the second flight"
+    );
+}
+
+/// With no second flight the one with the table on it is the upper floor's last way: it stays offered, and a body sent up
+/// goes over it.
+#[test]
+fn a_table_set_across_the_only_flight_cuts_nobody_off() {
+    let (mut t, thing, lower, upper) = town_and_thing("", false);
+    let mut r = Runner::new(TICK);
+    let who = id(13);
+    let on = stand(&t, who, lower, BELOW);
+    r.add_body(common::humanoid(), on).expect("the body joins");
+    set_a_table(&mut t, thing, r.now);
+    for (floor, goal) in [(upper, ABOVE), (lower, BELOW)] {
+        assert!(over_the_first(&mut r, &mut t, who, floor, goal));
+        assert_eq!(node_of(r.controller.body(who).unwrap()), floor);
+    }
 }

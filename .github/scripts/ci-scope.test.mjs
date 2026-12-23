@@ -8,6 +8,7 @@ import { SCOPE_RULES, scopeFor } from '../../tools/test-harness/release-gate.mjs
 import { BROWSER, LEFT_OUT, MEDIA, NIGHTLY, playtestSet, playtestTestFiles } from './playtest-tests.mjs';
 import { FAST_SECONDS, LAUNCHER_NAMED, OPS_PATHS, REPO_TESTS, launcherFastFiles, repoTestImports, unscopedFiles, deletedFiles } from './ci-scope.mjs';
 import { legDurations, legTestFiles } from './test-legs.mjs';
+import { shareFiles } from '../../tools/kit/pack.mjs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -86,6 +87,16 @@ test('launcher-fast files: measured under 10 s, the three named, and what the ch
   assert.deepEqual(launcherFastFiles([], opts), ['t/a.test.mjs'], 'unmeasured c, d and e wait for the daily run');
   assert.deepEqual(launcherFastFiles(['t/b.mjs', 't/soul/d.test.mjs', 't/e.ts', 't/gone.test.mjs', 'docs/x.md'], opts),
     ['t/a.test.mjs', 't/b.test.mjs', 't/soul/d.test.mjs'], 'a source brings its test; a changed test runs; a deleted one is not named');
+});
+
+test('every module the world kit carries runs ops-tools, whose kit test checks what it imports (#9490)', () => {
+  const carried = shareFiles().filter(f => f.endsWith('.mjs'));
+  assert.ok(carried.length >= 20 && carried.includes('tools/entry/format.mjs'), String(carried));
+  assert.deepEqual(carried.filter(f => !names([f]).includes('ops-tools')), []);
+  // one added to a carried folder, or deleted from it
+  assert.ok(names(['v2/tools/origin/not-yet.mjs']).includes('ops-tools'));
+  // a kind is carried too and is no module; nor is a carried folder's test, or a module beside a carried one
+  for (const f of ['content/kinds/construction/rack_bay.json', 'v2/tools/origin/origin.test.mjs', 'tools/entry/check.mjs']) assert.ok(!names([f]).includes('ops-tools'), f);
 });
 
 test('A3: the release tools, v2\'s release and proxy tools and the release workflows run ops-tools (#6362)', () => {
@@ -719,7 +730,7 @@ test('low-risk: an empty, missing or unreadable diff runs the full battery', () 
 test('low-risk: a merge group of two allowlist PRs is scoped; one with an unmapped path in it runs every light leg', () => {
   const a = ['tools/entry/format.mjs', 'changes/sa-f6c.md'], b = ['content/kinds/kitchen/kettle.json', 'packages/form-rules/cases/kettle.json', 'changes/sa-d3.md'];
   const group = run('--files', [...a, ...b].join(','), '--event', 'merge_group');
-  assert.deepEqual([group.scope, group.matrix, group.smoke, group.deferred, group.any], ['low-risk', ['soul-tools', 'kinds', 'playtest', ...V2_NAMES], 'false', 'false', 'true']);
+  assert.deepEqual([group.scope, group.matrix, group.smoke, group.deferred, group.any], ['low-risk', ['ops-tools', 'soul-tools', 'kinds', 'playtest', ...V2_NAMES], 'false', 'false', 'true']);
   const mixed = run('--files', [...a, ...b, 'mars/viewer/x.js', 'changes/mars.md'].join(','), '--event', 'merge_group');
   assert.deepEqual([mixed.scope, mixed.matrix, mixed.smoke], ['full', JOBS.filter(j => !j.heavy && !j.fullOnly && BY_DIFF_AND_PLAYTEST.includes(j.name)).map(j => j.name), 'false'], 'an unmapped path outside the smoke paths selects no smoke');
 });
