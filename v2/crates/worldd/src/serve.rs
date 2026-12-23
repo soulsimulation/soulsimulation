@@ -3936,8 +3936,10 @@ fn archiving(
             .inspect_err(|e| measures::ARCHIVE.stopped(&refusal(e.clone())))?;
         // Once open, each of its calls is tried until the store answers it: the archiver never stops on a store out
         // of reach, and parts wait in `rx` meanwhile, in order. Any other refusal still ends it, named in health.json.
-        persistently(waits, || archive_parts(a, &mut feed, &text, &closed, &last))
-            .inspect_err(|e| measures::ARCHIVE.stopped(&refusal(e.clone())))
+        let ended = persistently(waits, || archive_parts(a, &mut feed, &text, &closed, &last))
+            .inspect_err(|e| measures::ARCHIVE.stopped(&refusal(e.clone())));
+        measures::ARCHIVE_OPEN.set((0, 0)); // it went with the archiver
+        ended
     })
 }
 
@@ -4011,8 +4013,11 @@ fn archive_parts(
             feed.cut
         );
     }
-    // How far its closed objects reach, for the log's compactor (#3837).
-    let publish = |a: &Archiver<Again>| closed(a.durable_cursor());
+    // How far its closed objects reach, for the log's compactor (#3837), and what the open one holds (#9795).
+    let publish = |a: &Archiver<Again>| {
+        measures::ARCHIVE_OPEN.set(a.packer.open_records());
+        closed(a.durable_cursor())
+    };
     publish(&a);
     let mut indexed = a.shelf.writes.bundles;
     let (mut fresh, mut viewed) = (false, std::time::Instant::now());
@@ -5385,6 +5390,7 @@ fn serve(args: &[String]) -> R<()> {
             feed.record(bytes.clone());
         }
     }
+    feed.log_ends();
     // Every record read at the start is applied: they are given back now, never held for the world's life (#2803).
     drop(found);
     cfg.served = Some(feed.clone());
@@ -5401,11 +5407,13 @@ fn serve(args: &[String]) -> R<()> {
     let ships = set(directoryd::backup::URL_ENV);
     let with = directoryd::backup::With {
         standing: Some(Box::new(move |s| {
-            measures::WORLD_BACKUP.set_json(worldd::backup_claim::health(Some(s), claims));
+            measures::backup_passed(worldd::backup_claim::health(Some(s), claims));
         })),
         ..with
     };
-    if !ships {
+    if ships {
+        measures::backup_passed(worldd::backup_claim::STARTING.to_owned());
+    } else {
         measures::WORLD_BACKUP.set_json(worldd::backup_claim::health(None, claims));
     }
     let backup = directoryd::backup::run("worldd", dir.clone(), stores, with, &strip)
@@ -5629,9 +5637,17 @@ fn serve(args: &[String]) -> R<()> {
     // On a served test's clock the first tick runs now, as a world on the machine's clock runs it at once: the public
     // stream's first flush, which "listening" waits for, is its records (#6999).
     if test_clock {
-        let (done, ran) = std::sync::mpsc::channel();
-        let _ = world.events.send(answers::Event::RunTo { tick: 0, done });
-        let _ = ran.recv();
+        // After a restart that is the one after the last it stood at: tick 0 is past, and nothing would run.
+        let run = |tick| {
+            let (done, ran) = std::sync::mpsc::channel();
+            let _ = world.events.send(answers::Event::RunTo { tick, done });
+            ran.recv()
+        };
+        if let Ok(stands) = run(0)
+            && world.beat.read().0 < 0
+        {
+            let _ = run(stands.tick + 1);
+        }
     }
     stamp("replay");
     println!(

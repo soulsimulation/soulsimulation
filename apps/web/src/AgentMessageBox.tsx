@@ -4,7 +4,7 @@ import type {Api} from './useSouls.ts';
 import {clockAt,reportAgentPresence,withLink} from './agent-presence.ts';
 import {readLink} from './soul-state.ts';
 import {pollInbox} from './inbox-poll.ts';
-import {v2OwnerMailbox,watchV2OwnerMailbox} from './v2-engine/owner-mailbox.ts';
+import {BROKE_SEND,v2OwnerMailbox,watchV2OwnerMailbox} from './v2-engine/owner-mailbox.ts';
 import {ASK_SENDS,asksClosed,asksSent,closeAsks,countAskSend} from './soul-asks.ts';
 import './AgentMessageBox.css';
 
@@ -13,8 +13,9 @@ export type AgentInbox = {
   lastSeenAt: number | null;
   /** A Soul's box: when its agent last had a listen open (null = never). */
   listenedAt?: number | null;
-  /** `readAt` (a v2 world's mailbox): when its agent read it; "Thinking…" lasts only `THINKING_MS` after, while connected. */
-  latest: {id: string; text: string; state: 'sent' | 'delivered' | 'acknowledged'; sentAt?: number; readAt?: number; reply?: string | null; result?: string | null; outcome?: 'done' | 'failed' | 'withdrawn'; progress?: string | null} | null;
+  /** `readAt` (a v2 world's mailbox): when its agent read it; "Thinking…" lasts only `THINKING_MS` after, while connected.
+   *  `missed` (#9885): this page's connection broke while the message was open, so what came of it is not known. */
+  latest: {id: string; text: string; state: 'sent' | 'delivered' | 'acknowledged'; sentAt?: number; readAt?: number; missed?: true; reply?: string | null; result?: string | null; outcome?: 'done' | 'failed' | 'withdrawn'; progress?: string | null} | null;
   /** Messages waiting for the agent (the shown one included), and whether a listener is waiting right now. */
   queued?: number;
   presence?: 'listening' | 'working' | 'recent' | 'away';
@@ -31,6 +32,8 @@ export type AgentInbox = {
 };
 /** #1330: the box's one line while the world is unavailable; what is typed stays in the box. */
 export const UNAVAILABLE_LINE = 'The world is unavailable right now, so this can\'t be sent. Your message stays here; send it when the world is back.';
+/** #9885: the same beside `BROKE_SEND`: that message may have arrived, so nothing asks for it again. */
+const NOTHING_SENT_LINE = 'The world is unavailable right now, so nothing can be sent.';
 export type Doing = {phase: 'thinking'} | {phase: 'running' | 'done' | 'failed' | 'refused' | 'cut' | 'paused'; text: string; reason?: string; step?: {n: number; of: number}};
 const PHASES = ['running', 'done', 'failed', 'refused', 'cut', 'paused'] as const;
 const PHASE_WORD: Record<(typeof PHASES)[number], string> = {running: 'running', done: 'done', failed: 'failed', refused: 'refused', cut: 'cut short', paused: 'paused'};
@@ -100,6 +103,16 @@ export function readNoAnswer(inbox: AgentInbox | null, now: number): string | nu
   const here = readLink(inbox.link)?.state === 'connected';
   return here && now - readAt < THINKING_MS ? null : `Read ${clockAt(readAt, now)}, no answer yet`;
 }
+/** #9885: a message whose life overlapped a break in this page's connection: it may have been read or answered and this
+ *  page not told, so the card says that, and never that it was not read. */
+export function notKnownLine(inbox: AgentInbox | null, now: number): string | null {
+  const latest = inbox?.latest;
+  if (!inbox || !latest?.missed || latest.state === 'acknowledged') return null;
+  const until = inbox.waitsMs && latest.sentAt !== undefined ? latest.sentAt + inbox.waitsMs : null, open = until !== null && until > now;
+  const read = latest.state === 'delivered';
+  return `This page lost its connection after ${read ? 'your agent read this' : 'you sent this'}, so it can't tell whether ${read ? 'it answered' : 'your agent read it'}.`
+    + (!open ? ' See what your Soul did before you send it again.' : read ? '' : ` If not, it waits until ${clockAt(until, now)}.`);
+}
 type Transport = (text?: string) => Promise<AgentInbox>;
 
 /** A single private note and receipt, deliberately without a conversation history. */
@@ -147,16 +160,18 @@ export function AgentMessageBoxView({kind, name, inbox, prompt = '', text, sendi
   const thinking = doing?.phase === 'thinking' && latest?.state === 'delivered' && !noAnswer;
   const act = doing && doing.phase !== 'thinking' ? doing : null;
   const down = soul && inbox?.unavailable === true;
-  const notReading = soul && !down ? notReadingLine(inbox, now) : null;
+  const missed = soul && latest?.missed === true && latest.state !== 'acknowledged';
+  const notKnown = missed && !down ? notKnownLine(inbox, now) : null;
+  const notReading = soul && !down && !missed ? notReadingLine(inbox, now) : null;
   const notLink = readLink(inbox?.link);
   const notReadingWhy = notLink?.state !== 'connected' ? 'disconnected' : notLink.reason === 'asleep' ? 'asleep' : 'expired';
-  const state = latest ? noAnswer ? receiptState(latest, inbox?.queued ?? 0, now).replace(/^Picked up/, noAnswer)
+  const state = latest ? missed ? latest.readAt !== undefined ? `Read ${clockAt(latest.readAt, now)}` : 'Sent' : noAnswer ? receiptState(latest, inbox?.queued ?? 0, now).replace(/^Picked up/, noAnswer)
     : thinking ? receiptState(latest, inbox?.queued ?? 0, now).replace(/^Picked up/, 'Thinking…')
     : notReading ? receiptState(latest, inbox?.queued ?? 0, now).replace(/^(Sent|Not picked up yet \([^)]*\))/, notReadingWhy === 'expired' ? 'Expired' : 'Waiting') : receiptState(latest, inbox?.queued ?? 0, now) : '';
   // D3c: until the result, the world's progress line (an act served an earlier step: "now: …; not resting yet")
   const answers = latest ? [latest.reply, latest.result ?? latest.progress].filter((x): x is string => !!x) : [];
   const receipt = latest ? [state, latest.text, ...answers].join(' · ') : '';
-  const hint = soul && !down ? checkMessagesHint(inbox, name, now) : null;
+  const hint = soul && !down && !missed ? checkMessagesHint(inbox, name, now) : null;
   return <div className="agent-message" data-agent-message={kind} data-unavailable={down ? '1' : undefined}>
     {!soul && <div className="agent-message-presence" data-agent-presence={inbox?.presence ?? (inbox ? inbox.connected ? 'recent' : 'away' : 'unknown')}>
       <span>{presence ? presence.text : 'Agent status unavailable'}</span>
@@ -170,12 +185,13 @@ export function AgentMessageBoxView({kind, name, inbox, prompt = '', text, sendi
       {asks.map(a => <button type="button" key={a} className="agent-message-ask" data-ask="1" onClick={() => onAsk(a)}>{a}</button>)}
       {onAsksClose && <button type="button" className="agent-message-asks-close" aria-label="Hide these suggestions" title="Hide these suggestions" onClick={onAsksClose}>×</button>}
     </div>}
-    {down && <p className="agent-message-unavailable" role="status" data-world-unavailable="1">{UNAVAILABLE_LINE}</p>}
+    {down && <p className="agent-message-unavailable" role="status" data-world-unavailable="1">{error === BROKE_SEND ? NOTHING_SENT_LINE : UNAVAILABLE_LINE}</p>}
     {latest && <p className="agent-message-receipt" role="status" title={receipt} data-message-state={latest.state} data-thinking={thinking ? '1' : undefined}>
       <span className="agent-message-state">{state}</span><span aria-hidden="true"> · </span><span className="agent-message-text">{latest.text}</span>
       {answers.map((a, i) => <span key={i} className="agent-message-answer"><span aria-hidden="true"> · </span><span className="agent-message-reply">{a}</span></span>)}
     </p>}
     {notReading && <p className="agent-message-hint" role="status" data-not-reading={notReadingWhy}>{notReading}</p>}
+    {notKnown && <p className="agent-message-hint" role="status" data-not-known="1">{notKnown}</p>}
     {hint && <p className="agent-message-hint" data-check-messages="1">{hint}</p>}
     {act && <p className="agent-message-act" data-act-phase={act.phase} title={doingLine(act)}><i aria-hidden="true"/><span>{doingLine(act)}</span></p>}
     {error && <p className="agent-message-error" role="alert">{error}</p>}
@@ -236,8 +252,9 @@ export function SoulMessageBox({name, inbox, send, draftKey, asks = []}: {name?:
   const [sends, setSends] = useState(() => asksSent(draftKey)), [closed, setClosed] = useState(() => asksClosed(draftKey));
   const mounted = useRef(true);
   useEffect(() => {mounted.current = true; return () => {mounted.current = false;};}, []);
-  // #1330: the outage's line says why it can't send; an earlier error is from before it
-  useEffect(() => {if (inbox?.unavailable) setError('');}, [inbox?.unavailable]);
+  // #1330: the outage's line says why it can't send; an earlier error is from before it, but for a send that the break
+  // itself cut off (#9885): that one may have arrived, and says so until the next send
+  useEffect(() => {if (inbox?.unavailable) setError(e => e === BROKE_SEND ? e : '');}, [inbox?.unavailable]);
   const deliver = async (message: string) => {
     if (sending || inbox?.unavailable || !message.trim()) return;
     setSending(true); setError('');
