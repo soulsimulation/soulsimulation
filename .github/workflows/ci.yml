@@ -47,26 +47,17 @@ jobs:
         run: |
           export V2_BIN="$PWD/kit/bin/linux-x64" V2_REPLICA_PKG="$PWD/kit/lib"
           node trial/tools/release/probe/undo-sky.mjs --checkout engine --dir engine/.local/undo
-  first:
+  lint:
     if: github.ref == 'refs/heads/trial/undo-sky'
-    name: undo first time
+    name: undo clippy
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { path: engine, ref: 4972b2e424b6f8378fbe4b0f9acaa4dedb386865, fetch-depth: 50, persist-credentials: false }
-      - name: Each of the world's fields set for the first time and undone, with the change and without it
+        with: { path: engine, ref: 5067198aa618e15e11148b53d327392474125803, persist-credentials: false }
+      - name: Clippy
         working-directory: engine/v2
         run: |
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal --component clippy --no-self-update
-          out() { grep -E '^test .*(FAILED|i9804)|^test result|^error|panicked|^field ' | cut -c1-260 || true; }
-          echo "THE CODE: with the change"
-          cargo test --locked -p replica --lib -- i9804 2>&1 | out
-          cargo test --locked -p sim --lib -- edit:: 2>&1 | out
-          echo "THE CODE: without the unset values"
-          git checkout -q HEAD~1 -- crates/replica/src
-          git diff --cached --stat
-          { cargo test --locked -p sim --lib -- i9804 2>&1 | grep -E '^test |panicked|left:|right:' | cut -c1-260; } && { echo "it passes without the change"; exit 1; } || true
-          git reset -q --hard HEAD
-          cargo clippy --locked -p replica -p sim -p worldd --all-targets -- -D warnings 2>&1 | tail -3
+          cargo clippy --locked --keep-going -p replica -p sim -p worldd --all-targets -- -D warnings 2>&1 | grep -v 'Compiling\|Checking\|Download' | tail -60
