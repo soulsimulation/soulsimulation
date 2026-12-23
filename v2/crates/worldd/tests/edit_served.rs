@@ -13617,17 +13617,24 @@ fn a_holder_who_retires_leaves_its_crew_and_the_part_is_laid_down_and_the_crew_e
 /// nobody else is; so it is once Soul 1's client is back (`souls:member-back`, #9552).
 #[test]
 fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
-    gone_holders("gonecrew", false);
+    gone_holders("gonecrew", false, false);
 }
 
 /// #9552: the same, Soul 1's body private to its own Soul: once out of the crew it is somebody to the one that holds,
 /// in both words.
 #[test]
 fn i9552_a_hold_kept_for_one_its_holder_may_not_see_says_somebody() {
-    gone_holders("gonekept", true);
+    gone_holders("gonekept", true, false);
 }
 
-fn gone_holders(tag: &str, kept: bool) {
+/// #9552: the same, and the one left lays the part down before the other's client is back: it holds nothing that the
+/// other is missing from, and is told nothing.
+#[test]
+fn i9552_one_back_once_the_part_was_laid_down_is_not_said_to_be_back() {
+    gone_holders("goneback", false, true);
+}
+
+fn gone_holders(tag: &str, kept: bool, laid: bool) {
     let d = scratch(tag);
     let (facts, slots) = yard_world(&d);
     let w = seed_entries(&d, &facts, 4, (36, -20), Some(&d.join("entries")));
@@ -13778,6 +13785,17 @@ fn gone_holders(tag: &str, kept: bool) {
     });
     let left = replica::activity::MEMBER_GONE;
     told(1, left, soul.clone());
+    if laid {
+        let got = hands[1].act("part:unseat", c, BTreeMap::from([(1, fa.to_value())]));
+        assert_eq!(got.kind, 1, "Soul 2 lays frame A down: {got:?}");
+        assert_eq!(where_is(&w, fa).0, Some(g), "frame A lies on the ground");
+        assert_eq!(tree_members(&w, c), Some(1), "SETUP: the crew is there");
+        tell(&mut gw, &[(0, true)], false);
+        std::thread::sleep(Duration::from_secs(3));
+        let said = heard::in_log(&w, word);
+        assert_eq!(said.len(), 1, "nobody is said to be back: {said:?}");
+        return;
+    }
     // Soul 1's client is back, and goes and comes once more: the one that holds is told once that it is back.
     for here in [true, false, true] {
         tell(&mut gw, &[(0, here)], false);
