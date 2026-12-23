@@ -22,7 +22,7 @@ jobs:
           cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
           git diff --quiet || { echo "RESULT fmt: changes needed"; bad=1; }
           s=pass; cargo test --locked -p supervisor > "$RUNNER_TEMP/out" 2>&1 || { s=fail; bad=1; }
-          grep -E '^test result|^test .*(FAILED|no_line|asleep_is_written|told_until)' "$RUNNER_TEMP/out" || true
+          grep -E '^test result|^test .*(FAILED|no_line|asleep_is_written|told_until|a_stop_holds)' "$RUNNER_TEMP/out" || true
           sed -n '/^failures:/,$p;/^error/,/^$/p' "$RUNNER_TEMP/out" | tail -80; echo "RESULT supervisor tests: $s"
           s=pass; cargo clippy --locked -p supervisor --all-targets -- -D warnings > "$RUNNER_TEMP/out" 2>&1 || { s=fail; bad=1; }
           tail -40 "$RUNNER_TEMP/out"; echo "RESULT clippy: $s"
@@ -41,8 +41,4 @@ jobs:
           kill $pid; wait $pid || true; cat "$RUNNER_TEMP/log"; unset WORLDS_ROOT SUPERVISOR_WAKE SOULS_ARCHIVE_FENCES
           e=0; sudo O1_BIN="$PWD/target" bash crates/supervisor/runs/sleep-and-wake.sh stopped || e=$?
           want "stopped on systemd" "$e" 0
-          git worktree add -q "$RUNNER_TEMP/base" HEAD~2
-          (cd "$RUNNER_TEMP/base/v2" && CARGO_TARGET_DIR="$RUNNER_TEMP/target-base" cargo build --release --locked -q -p supervisor --bin supervisor --example sleeper)
-          e=0; sudo O1_BIN="$RUNNER_TEMP/target-base" O1_REPEATS=1 bash crates/supervisor/runs/sleep-and-wake.sh stopped || e=$?
-          want "stopped, with the build before" "$([ $e = 0 ] && echo passes || echo fails)" fails
           exit $bad

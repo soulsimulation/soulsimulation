@@ -395,7 +395,10 @@ mod tests {
             record(&root, "w", t, e).unwrap();
         }
         assert!(!stopped(&root, "w", 3).unwrap(), "up");
-        assert_eq!(record(&root, "w", 4, Event::Asleep).unwrap().state, "asleep");
+        assert_eq!(
+            record(&root, "w", 4, Event::Asleep).unwrap().state,
+            "asleep"
+        );
         assert!(stopped(&root, "w", 5).unwrap());
         assert_eq!(read(&root, "w").last(), Some(&(5, Event::Stop)));
         let json = std::fs::read_to_string(record_path(&root, "w")).unwrap();
