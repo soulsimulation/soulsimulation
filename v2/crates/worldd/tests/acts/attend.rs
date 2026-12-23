@@ -2790,6 +2790,89 @@ fn i8122_a_taken_place_says_to_wait_until_it_is_free_and_then_the_act_is_done() 
     world.stop();
 }
 
+/// #8746 survey: where another body stands near the treble's stand point when `play_primo` is asked, and what comes.
+#[test]
+fn i8746_survey() {
+    let stand = Vec3::new(piano_at().x + 190_000, 0, piano_at().z + 1_100_000);
+    for (dx, dz) in [
+        (0, 0),
+        (100, 0),
+        (200, 0),
+        (300, 0),
+        (400, 0),
+        (500, 0),
+        (0, 200),
+        (0, 300),
+        (0, 400),
+        (0, 500),
+        (0, 600),
+        (300, 300),
+        (-300, 0),
+        (-300, 300),
+        (-500, 0),
+        (-600, 200),
+    ] {
+        for late in [false, true] {
+            let (world, _store, _initial, _) = hall_world(
+                "piano-near",
+                true,
+                Mem::default(),
+                worldd::away::GONE_AFTER,
+                None,
+                true,
+            );
+            tell(&world, vec![(w1(), true), (w2(), true)], true);
+            let at = Vec3::new(stand.x + dx * 1_000, 0, stand.z + dz * 1_000);
+            let walk = intent_bytes(w1(), 1, "eden:walk", Some(ground()), point(at));
+            let play = intent_bytes(w2(), 1, "eden:play_primo", Some(piano()), BTreeMap::new());
+            let mut t = 1;
+            let mut stood = None;
+            if !late {
+                let (done, to, _) = run_to(&world, 400, Some((t, walk.clone())));
+                stood = done;
+                t = to + 1;
+            }
+            let (reply, rx) = std::sync::mpsc::channel();
+            world
+                .events
+                .send(answers::Event::ArrivalAt {
+                    tick: t,
+                    bytes: play,
+                    reply,
+                })
+                .unwrap();
+            if late {
+                let (done, to, _) = run_to(&world, t + 400, Some((t + 60, walk)));
+                stood = done;
+                t = to;
+            }
+            let (_, end, seated) = run_to(&world, t + 1_200, None);
+            let said: Vec<_> = rx
+                .try_iter()
+                .filter(|f| answers::progress_of(f).is_none())
+                .map(|f| {
+                    let words = match decode(&f).unwrap().value {
+                        Value::Map(m) => match m.get(&2) {
+                            Some(Value::Map(a)) => match a.get(&8) {
+                                Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+                                _ => String::new(),
+                            },
+                            _ => String::new(),
+                        },
+                        _ => String::new(),
+                    };
+                    (answer_in(&f).1.map(|_| ()), words)
+                })
+                .collect();
+            println!(
+                "#8746 ({dx}, {dz}) late {late}: stood {:?}; {said:?}; seated {seated:?} by {end}",
+                stood.map(|d| d.map(|_| ()))
+            );
+            world.stop();
+        }
+    }
+}
+
 /// Where `body` is held: its thing, slot, and its pose in the slot's frame.
 fn held_at(r: &Replica, body: Id) -> (Option<Id>, Option<u64>, Option<replica::tree::Place>) {
     let t = r.tree();
