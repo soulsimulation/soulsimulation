@@ -54,7 +54,7 @@ import { disposeSkeletons } from '../../lib/three-resources.ts';
 import { seatHeight } from './fixtures.ts';
 import {blendWaterFoot} from './water-foot-blend.ts';
 import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armsOf, clamp01, contact, curlHand, legTo, legsOf, palm, place, restHand, setWorldQuat, smooth, spineOf, swing, turn, type Arm, type Leg, type Spine } from './rig.ts';
-import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, kneelDrop, reachBend, reachTurn, shoulderAt, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
+import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, kneelDrop, reachDown, reachTurn, shoulderAt, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
 import { groundFootLift } from './ground-foot-fit.ts';
 import { flightOf, gaitAt, stairFootTarget, type Flight, type Gait } from './stair-gait.ts';
 import {measureStairRigContact,stairContactEnvelope,stairBearingRotation,type StairRigContact} from './stair-rig-contact.ts';
@@ -1647,7 +1647,7 @@ export class HumanViews {
     const leans = !(freeBody && !posed && !gait && !fp && !gripping && !hasHands && proneW === 0 && v.dims && v.spine && !act?.lying) ? [] : [
       ...(sitW === 0 && !SEATED.has(v.base) && act0?.reach ? SIDES.flatMap((hand) => { const r = reaching[hand]; return r?.at ? [{ at: r.at, hand, from: [h.position.x, h.position.z] as const, yaw, k: r.k * gone(hand) }] : []; }) : []),
       ...(v.prevReach ?? []).filter((l) => l.age < REACH_LEAN_OUT).map((l) => ({ ...l, k: l.moved ? (reaching[l.hand]?.k ?? 0) * (1 - gone(l.hand)) : reachOut(tSec, h.name, l.ran ?? 9) * (1 - smooth(l.age / REACH_LEAN_OUT)) })),
-    ].filter((l) => l.k > 0).map((l, _, all) => { const turns = 1 - Math.min(1, all.reduce((k, o) => o.hand === l.hand ? k : k + o.k, 0)); return { ...l, turns, bend: reachLean(v, l, turns) * l.k }; });
+    ].filter((l) => l.k > 0).map((l, _, all) => { const turns = 1 - Math.min(1, all.reduce((k, o) => o.hand === l.hand ? k : k + o.k, 0)); const to = reachLean(v, l, turns, sitW > 0); return { ...l, turns, bend: to.bend * l.k, drop: to.drop * l.k }; });
     const lean = Math.min(REACH_LEAN_MAX, Math.max(...SIDES.map((hand) => bendOf(leans, hand)))), leanTurn = leans.reduce((sum, l) => sum + (l.hand === 'left' ? 1 : -1) * l.turns * reachTurn(l.bend), 0);
     // (a walk draws no activity's frame: the reach's own small lean straightens here too)
     const leanLeft = v.activity !== 'reach' && !own && leans.length ? REACH_LEAN * Math.max(...leans.map((l) => l.k)) : 0;
@@ -3359,21 +3359,23 @@ function postureLegs(v: View, pz: Posture, knees?: readonly (THREE.Vector3 | nul
 }
 
 /** #8856: how much farther than the reach's own small lean this body, where it stands in a reach, bends for it, rad. */
-function reachLean(v: View, { at, hand, from, yaw }: Pick<ReachLeft, 'at' | 'hand' | 'from' | 'yaw'>, turns: number): number {
+function reachLean(v: View, { at, hand, from, yaw }: Pick<ReachLeft, 'at' | 'hand' | 'from' | 'yaw'>, turns: number, sits: boolean): { bend: number; drop: number } {
   const c = Math.cos(yaw), s = Math.sin(yaw), x = at[0] - from[0], z = at[2] - from[1], lat = z * c - x * s;
   const t: Target = { f: x * c + z * s, lat: hand === 'left' ? Math.min(lat, -0.01) : Math.max(lat, 0.01), up: at[1] - v.rig.holder.position.y };
-  return reachBend(v.dims!, t, REACH_LEAN, REACH_LEAN_MAX, turns) - REACH_LEAN;
+  const to = reachDown(v.dims!, t, REACH_LEAN, REACH_LEAN_MAX, turns, sits ? 0 : undefined);
+  return { bend: to.bend - REACH_LEAN, drop: to.drop };
 }
 
 /** #8856: the body bent at the hips by `bend`: the hips go back to balance it and down only as far as the legs need to
  *  stay on the feet, which stay where they are; the chest turns the reaching
  *  shoulder forward by `aside` (to the right); the arm that does not reach hangs. `sits`: the seat has the hips' height. */
-function leanOver(v: View, bend: number, aside: number, leans: readonly { hand: 'left' | 'right'; bend: number }[], sits: boolean) {
+function leanOver(v: View, bend: number, aside: number, leans: readonly { hand: 'left' | 'right'; bend: number; drop: number }[], sits: boolean) {
+  const low = sits ? 0 : Math.max(...SIDES.map((hand) => leans.reduce((sum, l) => l.hand === hand ? sum + l.drop : sum, 0)));
   const d = v.dims!, back = shoulderAt(d, { ...NEUTRAL, bend }).back;
   // each knee keeps the way it points (from the middle of hip and ankle): turned to a way of its own it snapped 8 cm aside
   // in the first and the last frame of every lean
   const knees = v.legs.map((l) => { const way = l.lower.getWorldPosition(V()).addScaledVector(l.upper.getWorldPosition(_hip), -0.5).addScaledVector(l.foot.getWorldPosition(_tmp), -0.5); return way.lengthSq() > 1e-8 ? way : null; });
-  postureLegs(v, { ...NEUTRAL, bend, drop: sits ? 0 : Math.max(0, d.hipH - d.ankleH - Math.sqrt(Math.max(0, (0.998 * d.legLen) ** 2 - back * back))) * smooth(bend / 0.2) }, knees);
+  postureLegs(v, { ...NEUTRAL, bend, drop: sits ? 0 : Math.max(low, (d.hipH - d.ankleH - Math.sqrt(Math.max(0, (0.998 * d.legLen) ** 2 - back * back))) * smooth(bend / 0.2)) }, knees);
   bendTorso(v.spine!, bend);
   turn(v.spine!.torso, V().copy(UP).multiplyScalar(Math.cos(bend)).addScaledVector(_fwd, Math.sin(bend)), -aside);
   v.rig.holder.updateMatrixWorld(true);
