@@ -64,7 +64,7 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    front door's files (`proxy.tar`: `frontdoor-install.sh` and what it reads from `v2/tools/ops/proxy`, #6558).
    `manifest.json` names each artifact by its hash: the SHA-256 multihash (`1220` and 64 hex), as O1 names a build,
    and each served file by name, version, hash and length (`served`). The bundle is the run's artifact.
-   The launcher (`supervisor`) and the three unit files a release does not lay (`worldd@`, `souls-gateway@`,
+   The launcher (`supervisor`) and three of the unit files a release does not lay (`worldd@`, `souls-gateway@`,
    `souls-agents`) go with it under `launcher/`, with a list of their own (`files.json`; #9982). `manifest.json` does
    not name them. If the launcher cannot be built or bundled, the release warns (`release.launcher`) and goes on.
 3. **Stage.** The bundle goes to the machine over ssh; each artifact lands at `$WORLDS_ROOT/builds/<hash>/<name>`
