@@ -44,7 +44,7 @@ export function migrateRegistry(dataDir, mappings, { apply = false, offline = fa
     const backup = join(dataDir, 'worlds.before-reslug.json');
     writeFileSync(backup, bytes, { flag: 'wx', mode: 0o600 }); // never overwrite a previous migration backup
     const temp = `${file}.${process.pid}.reslug.tmp`;
-    writeFileSync(temp, JSON.stringify(after, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    writeFileSync(temp, JSON.stringify(after, null, 2) + '\n', { flag: 'wx', mode: 0o600, flush: true });
     // Catch an accidental concurrent registry write. Offline operation remains mandatory.
     if (readFileSync(file, 'utf8') !== bytes) throw Error('registry changed during migration; no replacement made');
     renameSync(temp, file);

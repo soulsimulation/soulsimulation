@@ -973,6 +973,13 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   walks to is near however far off it is when asked. A thing shown to the actor alone may be named, though the world
   never picks one. An argument only the steps name (a point to turn to) is not limited so. The world asks this; the rules
   (`@souls/form-rules`) do not yet.
+  A thing slot's `fits_mm` (width, height, depth) is the room it has. A put, or a thing made into it, is refused
+  `child-not-admitted` with both sizes when the thing's `geometry.bounds_mm` does not stand in it upright, as it is or
+  turned a quarter. It is asked only of a slot that names no `kinds`: one that names them takes them whatever their size,
+  and the entry check says so as advice (`place-names-larger`). A thing that stands in a smaller slot already stays, and
+  can be taken out. A creator's own placing, in an edit, is not asked. A place open upwards states 1200 mm of height,
+  whatever its rim's: what stands in it may stick out. The world asks this; the rules (`@souls/form-rules`) do not, so a
+  test over every shipped case does (`tools/entry/room.test.mjs`).
   A thing no hand carries (`motion.how` other than `one_hand` and `two_hands`) comes into a hand only by a form that
   needs `moves` by `push` for it; any other form is refused `moves_by`.
   A `slot` argument the act leaves out whose selector is `free_slots` `in` `this` and that no body takes (a rack's
@@ -1565,7 +1572,8 @@ under the rule they break; the rest are checked on top (`tools/entry/check.mjs`,
 | `reach` | a place of a slot a form puts a thing at or takes one from that no stand point, slot `stand` or seat of the kind brings within 950 mm of the shoulder (700 to 1450 mm above the feet, the standard 1.75 m build), or that is above the standing reach; or put or take forms in a kind that names no stand point or seat. It is the world's own rule (`v2/crates/sim/src/slots/hand_places.rs`, `place-out-of-reach` at run time), mirrored in `tools/entry/reach.mjs` | no |
 
 An entry that passes may also have `warnings`, of the same shape: true of a correct entry, worth a look, never a refusal
-(`WARNINGS`). **`slot-renumbered`** names a kind whose slots a release did renumber (the band, below).
+(`WARNINGS`). **`place-names-larger`** names a slot whose `kinds` include one larger than its `fits_mm`.
+**`slot-renumbered`** names a kind whose slots a release did renumber (the band, below).
 **`seat-holds-thing`** (#9210): an act that gives the body a place on the thing and also changes the thing (an amount
 moved, a thing made or taken away, a timer, a link passed on) holds the whole thing from the walk to it until it ends,
 so of four Souls who set off for one card table together three were refused. An act that only takes the place holds that

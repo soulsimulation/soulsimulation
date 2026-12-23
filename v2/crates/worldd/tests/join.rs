@@ -233,6 +233,7 @@ fn tree_rules() -> TreeRules {
         audiences: BTreeMap::new(),
         plain: Default::default(),
         lends: Default::default(),
+        sizes: Default::default(),
     }
 }
 
