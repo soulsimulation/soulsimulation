@@ -64,6 +64,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // ground, #9942
 
     // bloom, #9616
+    bloom: { strength: 0.06 },
 
     // soft darkening where things meet, #9943
     occlusion: { strength: 3, wideReach: 10, wide: 1.2, thickness: 2 },
