@@ -86,7 +86,7 @@ pub(super) type Where = (Option<Id>, Option<u64>, Option<Value>);
 
 pub(super) struct Room {
     w: Seeded,
-    s: Option<Served>,
+    _s: Option<Served>,
     /// The world's folder and what is beside it, its socket and its bucket.
     d: PathBuf,
     hands: [Hand; 2],
@@ -218,7 +218,7 @@ pub(super) async fn room_of(
     });
     Room {
         w,
-        s: Some(s),
+        _s: Some(s),
         d,
         hands,
         made,
@@ -230,7 +230,7 @@ impl Room {
     /// The world stops, `entry` is staged into it as a release's deploy stages one and put in place, and it starts again
     /// with the same Souls: what the staging said.
     pub(super) fn upgraded(&mut self, file: &str, entry: &str) -> String {
-        self.s = None;
+        self._s = None;
         let release = self.d.join("release");
         std::fs::create_dir_all(&release).unwrap();
         std::fs::write(release.join(file), entry).unwrap();
@@ -241,7 +241,7 @@ impl Room {
         let socket = self.d.join("s2");
         let s = serve(&self.w, &socket, &self.d.join("bucket"));
         s.line("listening ", 120);
-        self.s = Some(s);
+        self._s = Some(s);
         for (n, hand) in self.hands.iter_mut().enumerate() {
             let sequence = hand.sequence;
             *hand = Hand::new(&socket, &self.w, self.w.souls[n]);
