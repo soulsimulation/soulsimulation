@@ -67,8 +67,9 @@ fn one_retired(tag: &str, first: usize) -> (Case, Id) {
 
 /// Whether the Soul still has its body.
 fn has_body(c: &Case, soul: usize) -> bool {
-    let body = body_of(&c.w, c.w.souls[soul]);
-    served_copy(&c.w).0.tree().handle(body).is_some()
+    let (copy, _) = served_copy(&c.w);
+    let t = copy.tree();
+    (t.links_at(c.w.souls[soul]).iter()).any(|e| t.ty(e).as_str() == "souls:body-of")
 }
 
 /// The last carrier leaves the world too: it is told at once that its leave is accepted, sent again it is the same
