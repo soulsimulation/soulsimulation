@@ -7839,8 +7839,8 @@ mod tests {
             Self::logging(name, fork, usize::MAX)
         }
 
-        /// [`Staged::new`], only its first `logged` parts in its log yet.
-        fn logging(name: &str, fork: bool, logged: usize) -> Staged {
+        /// [`Staged::new`], only its first `most` parts in its log yet.
+        fn logging(name: &str, fork: bool, most: usize) -> Staged {
             use archive::script;
             use sim::checkpoint::{Blobs, Checkpoints};
             let dir = std::env::temp_dir().join(format!("{name}-{fork}-{}", std::process::id()));
@@ -7869,13 +7869,13 @@ mod tests {
                 script::tick(&mut w, t * 60, 2, 30 * 20);
             }
             let parts = made.borrow().clone();
-            let logged = logged.min(parts.len());
+            let most = most.min(parts.len());
             let (mut log, _) =
                 Log::open(FileStore::open(&dir.join("log")).unwrap(), EPOCH).unwrap();
-            for p in &parts[..logged] {
+            for p in &parts[..most] {
                 log.append(p.clone()).unwrap();
             }
-            log.wait_durable(logged as u64).unwrap();
+            log.wait_durable(most as u64).unwrap();
             let node = w.tree.node(w.tree.root()).unwrap();
             Staged {
                 root: node.id(),
