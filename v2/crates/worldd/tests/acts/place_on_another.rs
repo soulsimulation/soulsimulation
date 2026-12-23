@@ -3521,7 +3521,9 @@ fn i9680_an_act_that_uses_up_its_thing_is_done_with_walk_boxes_or_none() {
         let again = w.one(401, 600, w2(), "test:take", tags()[1], none());
         let after = runs(&w.run);
         w.run.stop();
-        println!("#9680 {verb}, boxed {boxed}: {got:?}; there {there}; {log:?}; {next:?} {again:?}; {after:?}");
+        println!(
+            "#9680 {verb}, boxed {boxed}: {got:?}; there {there}; {log:?}; {next:?} {again:?}; {after:?}"
+        );
         told.push((boxed, verb, got, there, log, next, again, all, after));
     }
     for (boxed, verb, got, there, log, next, again, all, after) in told {
@@ -3546,6 +3548,22 @@ fn i9680_a_thing_the_creator_removes_in_between_is_told_as_missing_not_as_done()
         let store = Mem::with(Vec::new());
         let made = worn_tray(boxed);
         let w = Laid::edited(made, store, town, with_these(), Some(creator));
+        let send = |tick, bytes| {
+            let (reply, rx) = std::sync::mpsc::channel();
+            let event = answers::Event::ArrivalAt { tick, bytes, reply };
+            w.run.world.events.send(event).unwrap();
+            rx
+        };
+        let run_to = |tick| {
+            let (done, ran) = std::sync::mpsc::channel();
+            let to = answers::Event::RunTo { tick, done };
+            w.run.world.events.send(to).unwrap();
+            ran.recv().unwrap();
+        };
+        let worn = intent_bytes(w1(), 1, "test:wear_out", Some(id(160)), none());
+        let worn = send(1, worn);
+        run_to(10);
+        // Planned on the world as it is now: the act's start is the tray's newest entry.
         let remove = Intent {
             actor: Actor::Creator(creator),
             verb: name(replica::edit::wire::VERB),
@@ -3558,7 +3576,7 @@ fn i9680_a_thing_the_creator_removes_in_between_is_told_as_missing_not_as_done()
                 lineage: LINEAGE,
                 zone: Id::new(LINEAGE, 0).unwrap(),
                 epoch: 1,
-                sequence: 0,
+                sequence: w.now().version(),
             }
             .to_value(),
             expiry: i64::MAX,
@@ -3568,19 +3586,9 @@ fn i9680_a_thing_the_creator_removes_in_between_is_told_as_missing_not_as_done()
             body: None,
             reflex: false,
         };
-        let worn = intent_bytes(w1(), 1, "test:wear_out", Some(id(160)), none());
-        let sent = [(1, worn), (10, encode(&remove.to_value()).unwrap())];
-        let replies = sent.map(|(tick, bytes)| {
-            let (reply, rx) = std::sync::mpsc::channel();
-            let event = answers::Event::ArrivalAt { tick, bytes, reply };
-            w.run.world.events.send(event).unwrap();
-            rx
-        });
-        let (done, ran) = std::sync::mpsc::channel();
-        let to = answers::Event::RunTo { tick: 200, done };
-        w.run.world.events.send(to).unwrap();
-        ran.recv().unwrap();
-        let [worn, removed] = replies.map(|rx| {
+        let removed = send(11, encode(&remove.to_value()).unwrap());
+        run_to(200);
+        let [worn, removed] = [worn, removed].map(|rx| {
             let f = rx.try_iter().find(|f| answers::progress_of(f).is_none());
             let f = f.expect("a final answer");
             answer_in(&f).1.map(|_| ()).map_err(|e| (e, detail_in(&f)))
@@ -3588,7 +3596,9 @@ fn i9680_a_thing_the_creator_removes_in_between_is_told_as_missing_not_as_done()
         let there = w.now().tree().handle(id(160)).is_some();
         let log = runs(&w.run);
         w.run.stop();
-        println!("#9680 removed by the creator, boxed {boxed}: {worn:?}; {removed:?}; there {there}; {log:?}");
+        println!(
+            "#9680 removed by the creator, boxed {boxed}: {worn:?}; {removed:?}; there {there}; {log:?}"
+        );
         told.push((boxed, worn, removed, there, log));
     }
     for (boxed, worn, removed, there, log) in told {

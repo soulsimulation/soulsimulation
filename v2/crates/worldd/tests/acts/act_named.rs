@@ -159,3 +159,17 @@ fn i8122_an_act_on_a_private_thing_is_not_named() {
     assert_eq!(ends(&g, 0), [unnamed("done")]);
     g.world.stop();
 }
+
+/// #9680: `clear_away`, whose one effect takes the table itself out of the world, is done. The table has walk boxes, so
+/// its removal is written in a part of its own (#7820): before, the table was gone and the act refused `node-missing`.
+#[test]
+fn i9680_a_table_cleared_away_by_its_own_act_is_done() {
+    let mut g = Game::from(vec![start_of(0)]);
+    let clear = (0, "test:clear_away", Some(wheel()), BTreeMap::new());
+    let answers = g.all_said(vec![clear], 60);
+    let there = g.now().tree().handle(wheel()).is_some();
+    println!("#9680 clear_away: {answers:?}; there {there}; {:?}", ends(&g, 0));
+    g.world.stop();
+    assert!(!there, "the table is gone");
+    assert!(answers[0].is_ok(), "done: {answers:?}");
+}

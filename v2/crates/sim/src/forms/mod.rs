@@ -4425,9 +4425,10 @@ impl Forms {
         }
         self.unreserve(run, fr.held, &fr.slots_held);
         // A removal this tick (a run's own effect, F4) took the thing and its link: the ending has no unlink, and the
-        // body writes it. So does one the log holds already (#9680): the run's own, written in a part of its own with
-        // the walkers' maps (#7820), or a creator's meanwhile. Which it was is `how`'s to say, not asked here.
-        let removed = w.tree.handle(fr.node).is_none()
+        // body writes it. So does one the log holds already (#9680), of a thing that was there as the run started: the
+        // run's own, written in a part of its own with the walkers' maps (#7820), or a creator's meanwhile. Which it
+        // was is `how`'s to say, not asked here.
+        let removed = (fr.kinds.contains_key(&fr.node) && w.tree.handle(fr.node).is_none())
             || amounts::View {
                 tree: w.tree,
                 out: &self.out,
