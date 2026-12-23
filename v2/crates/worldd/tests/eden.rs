@@ -9842,12 +9842,14 @@ fn i9525_a_places_walk_ends_on_ground_a_walk_reaches_where_there_is_any() {
         places.len()
     );
     for (k, v) in &bad {
-        println!(
-            "I9525P | {k}: {} e.g. {}",
-            v.len(),
-            v.iter().take(4).cloned().collect::<Vec<_>>().join("; ")
-        );
+        println!("I9525P | {k}: {} e.g. {}", v.len(), v.join("; "));
     }
+    assert!(
+        !bad.keys()
+            .any(|k| k.contains("wardrobe") && k.ends_with("sealed")),
+        "{bad:?}"
+    );
+    assert!(sealed <= 6, "{sealed} places end on sealed ground: {bad:?}");
 }
 
 /// #9525: the wardrobe of Eden's house 3 stands with a bed before its `stand` point and a pocket between its side, the
