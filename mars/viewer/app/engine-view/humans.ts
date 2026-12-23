@@ -1655,7 +1655,7 @@ export class HumanViews {
       ...(v.prevReach ?? []).filter((l) => l.age < REACH_LEAN_OUT).map((l) => ({ ...l, k: l.moved ? (reaching[l.hand]?.k ?? 0) * (1 - gone(l.hand)) : reachOut(tSec, h.name, l.ran ?? 9) * (1 - smooth(l.age / REACH_LEAN_OUT)) })),
     ].filter((l) => l.k > 0).map((l, _, all) => { const turns = 1 - Math.min(1, all.reduce((k, o) => o.hand === l.hand ? k : k + o.k, 0)); return { ...l, turns, bend: reachLean(v, l, turns, 1 - sitW) * l.k }; });
     const down = leansFree ? hipsDown(v) * (1 - sitW) : 0;
-    const lean = Math.min(REACH_LEAN_MAX, Math.max(...SIDES.map((hand) => bendOf(leans, hand)))), leanTurn = leans.reduce((sum, l) => sum + (l.hand === 'left' ? 1 : -1) * l.turns * reachTurn(l.bend), 0);
+    const lean = Math.min(Math.max(REACH_LEAN_MAX, ...leans.map((l) => l.bend)), Math.max(...SIDES.map((hand) => bendOf(leans, hand)))), leanTurn = leans.reduce((sum, l) => sum + (l.hand === 'left' ? 1 : -1) * l.turns * reachTurn(l.bend), 0);
     // (a walk draws no activity's frame: the reach's own small lean straightens here too)
     const leanLeft = v.activity !== 'reach' && !own && leans.length ? REACH_LEAN * Math.max(...leans.map((l) => l.k)) : 0;
     if (!(lean > 0 || down > 0 || leanLeft > 0 || v.formPress || footFit || freeFootFit || runFallback || waterFrom || water || expression || Math.abs(gaze) > 1e-5 || sitW > 0 || warmW > 0 || gripping || hasHands || posed || gait || fp || proneW > 0 || act || lib.cur || lib.prev || lib.talk || wantProp || canonicalHeld || handGame || floorTransition || freeStandingContacts)) return;
@@ -3366,26 +3366,23 @@ function postureLegs(v: View, pz: Posture, knees?: readonly (THREE.Vector3 | nul
 }
 
 /** #9788: how low this body may go for `l`, m below standing: a full squat, the bent shoulder no nearer than most of an arm above the thing
- *  (one far off is leaned for), and no more than the hips come down in the time they have at 18 m/s2 (6 d / t2 at either end of the
- *  ease); the bend makes up for the rest. */
-const lowest = (v: View, l: { up: number; stood: number }) => { const d = v.dims!; return Math.max(0, Math.min(d.hipH - SQUAT_HIP, 3 * l.stood ** 2, shoulderAt(d, { ...NEUTRAL, bend: REACH_LEAN_MAX }).up - l.up - 0.6 * d.armLen)); };
+ *  (one far off is leaned for), and no more than keeps the hips under 18 m/s2 in the time they have; a deeper bend makes up for the rest. */
+const lowest = (v: View, l: { up: number; stood: number }) => { const d = v.dims!; return Math.max(0, Math.min(d.hipH - SQUAT_HIP, 2.8 * l.stood ** 2, shoulderAt(d, { ...NEUTRAL, bend: REACH_LEAN_MAX }).up - l.up - 0.6 * d.armLen)); };
 const lowTarget = (l: { hand: 'left' | 'right'; f: number; lat: number; up: number }): Target => ({ f: l.f, lat: l.hand === 'left' ? Math.min(l.lat, -0.01) : Math.max(l.lat, 0.01), up: l.up });
 /** #9788: how far the hips are down for the low things this body takes or lays down, m. They have a clock of their own, by the world's
- *  moment and how far down it is: down when the world has the hand there (a quarter of it already on the last steps of a walk), for as
- *  long as the arm stays out, and up again; a body that leaves comes up as it goes. One hand's own add up to the lower at most, and of the two hands the lower one says it. */
+ *  moment and how far down it is: down when the world has the hand there (half of it on the last steps of a walk), for as long as the arm
+ *  stays out, and up again; a body that leaves comes up as it goes. For several at once: as low as the lowest, never their sum. */
 function hipsDown(v: View): number {
   if (!v.lows?.length) { v.lowDepths = undefined; return 0; }
-  return Math.max(...SIDES.map((hand) => {
-    let sum = 0, most = 0;
-    for (const l of v.lows!) if (l.hand === hand) {
-      const known = v.lowDepths ??= new Map(), key = `${l.f} ${l.lat} ${l.up} ${l.stood}`;
-      let d = known.get(key); if (d === undefined) known.set(key, d = reachDown(v.dims!, lowTarget(l), REACH_LEAN, REACH_LEAN_MAX, 1, lowest(v, l)).drop);
-      const off = l.off ?? Infinity, stays = Math.min(0.3, off), gone = (has: number) => smooth(1 + Math.min(l.t, off, 0) / Math.min(has, Math.max(0.4, downTime(d))));
-      sum += d * (0.25 * gone(l.has) + 0.75 * gone(l.stood)) * (1 - smooth(Math.max(0, l.t - stays) / Math.max(0.5, 1.2 * downTime(d))));
-      most = Math.max(most, d);
-    }
-    return Math.min(sum, most);
-  }));
+  let down = 0, most = 1e-6;
+  for (const l of v.lows) {
+    const known = v.lowDepths ??= new Map(), key = `${l.hand} ${l.f} ${l.lat} ${l.up} ${l.stood}`;
+    let d = known.get(key); if (d === undefined) known.set(key, d = reachDown(v.dims!, lowTarget(l), REACH_LEAN, REACH_LEAN_MAX, 1, lowest(v, l)).drop);
+    const off = l.off ?? Infinity, gone = (has: number) => smooth(1 + Math.min(l.t, off, 0) / Math.min(has, Math.max(0.4, downTime(d))));
+    const now = d * 0.5 * (gone(l.has) + gone(l.stood)) * (1 - smooth(Math.max(0, l.t - Math.min(0.3, off)) / Math.max(0.5, 1.2 * downTime(d))));
+    most = Math.max(most, d); down += now - down * now / most;
+  }
+  return down;
 }
 
 /** #8856: how much farther than the reach's own small lean this body, where it stands in a reach, bends for it, rad: with its hips as far

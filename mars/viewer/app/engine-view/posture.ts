@@ -125,7 +125,7 @@ function reachErr(d: Dims, p: Posture, ts: Target[], reach: number) {
 
 /** #8856: the share of its length an arm reaches for a small thing with, and how far the chest turns to bring that arm's
  *  shoulder forward, rad, fully from a lean of REACH_TURN_FULL beyond the least. */
-const REACH_ARM = 0.97, REACH_TURN = 30 * DEG, REACH_TURN_FULL = 25 * DEG;
+const REACH_ARM = 0.97, REACH_TURN = 30 * DEG, REACH_TURN_FULL = 25 * DEG, REACH_DEEP = 70 * DEG;
 /** The turn of the chest (the reaching shoulder forward) in a lean `more` beyond the least. */
 export const reachTurn = (more: number) => { const k = Math.max(0, Math.min(1, more / REACH_TURN_FULL)); return REACH_TURN * k * k * (3 - 2 * k); };
 /** #8856: how far a body on its feet bends at the hips for one hand to reach `t`, rad: the least bend, from `least` on,
@@ -133,11 +133,12 @@ export const reachTurn = (more: number) => { const k = Math.max(0, Math.min(1, m
  *  nearest to it. The knees stay as they are: a person leans over a table, they do not squat at it. `turns`: how much of its turn
  *  the chest has for this hand, 0 with the other hand out as far (#9685).
  *  #9788: for a thing no bend brings near enough the hips go down too, both feet where they stand, by the least that does, at most
- *  `lowest`. */
+ *  `lowest`; what is still short then a deeper bend makes up for (REACH_DEEP: a body that squats bends over its knees). */
 export function reachDown(d: Dims, t: Target, least: number, most: number, turns: number, lowest: number): { bend: number; drop: number } {
   const from = bendFor(d, t, least, most, turns);
   if (from.short <= 0 || !(lowest > 0)) return { bend: from.bend, drop: 0 };
   const down = (drop: number) => bendFor(d, { ...t, up: t.up + drop }, least, most, turns);
+  if (down(lowest).short > 0) return { bend: bendFor(d, { ...t, up: t.up + lowest }, least, REACH_DEEP, turns).bend, drop: lowest };
   let lo = 0, hi = lowest;
   for (let i = 0; i < 12; i++) { const mid = (lo + hi) / 2; if (down(mid).short <= 0) hi = mid; else lo = mid; }
   return { bend: down(hi).bend, drop: hi };

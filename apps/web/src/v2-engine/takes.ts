@@ -598,13 +598,13 @@ function lowsOf(b: Body, from: number, to: number, drawnTo: Frame['drawnTo']): L
     for (let i = 0; i + 1 < s.length; i++) {
       const d = Math.hypot(s[i + 1].p[0] - s[i].p[0], s[i + 1].p[2] - s[i].p[2]) / POS_Q;
       if (!d || d < WALKING * (s[i + 1].at - s[i].at) / 1e6) continue;
-      if (s[i].at >= at) { off = Math.min(off, s[i].at); break; }
+      if (s[i].at >= at + TICK_US) { off = Math.min(off, s[i].at); break; } // (a walk up to it may end the tick after)
       stands = Math.min(at, s[i + 1].at);
     }
-    const turn = b.turns?.filter((x) => x.at <= at).at(-1), h = turn && turn.at >= stands - TICK_US ? turn.to : motionAt(s, at, b.heading, b.turns, null, b.seatMoves).heading;
+    const turn = b.turns?.filter((x) => x.at <= at + TICK_US).at(-1), h = turn && turn.at >= stands - TICK_US ? turn.to : motionAt(s, at, b.heading, b.turns, null, b.seatMoves).heading;
     const x = g.touch![0] - p[0], z = g.touch![1] - p[2], c = Math.cos(h), n = Math.sin(h);
     const has = Math.min(LOW_BEFORE, Math.max(TICK_US, at - (drawnTo?.(at) ?? -Infinity))), stood = Math.min(has, Math.max(REACH_IN, at - stands));
-    out.push([g.hand!, mm(x * c + z * n), mm(z * c - x * n), mm(g.touch![2] - p[1]), at, has / 1e6, stood / 1e6, ...(off < Infinity ? [off] as const : [])]);
+    out.push([g.hand!, mm(x * c + z * n), mm(z * c - x * n), mm(g.touch![2] - p[1]), at, has / 1e6, stood / 1e6, ...(off < Infinity ? [off] : []) as [number?]]);
   }
   return out;
 }

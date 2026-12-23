@@ -551,11 +551,11 @@ test('#9788: a body goes down for a thing that lies low: its hand is there at th
         let hard = 0, far = 0, when = 0, slid = 0;
         for (let i = 2; i < hips.length; i++) if (ms[i] > -750 && ms[i] < 1_300) hard = Math.max(hard, Math.abs(hips[i] - 2 * hips[i - 1] + hips[i - 2]) * 3600);
         for (let k = 1; k < f.length; k++) for (const s of ['left', 'right'] as const) { const d = f[k].palm[s].distanceTo(f[k - 1].palm[s]); if (d > far) [far, when] = [d, f[k].ms]; }
-        for (let i = 0; i < feet.length; i++) if (ms[i] <= (how === 'takes and walks off' ? 190 : 2_400)) for (const k of [0, 1]) slid = Math.max(slid, feet[i][k].distanceTo(feet[0][k]));
-        const low = Math.min(...hips), said = `hand ${(off * 1000).toFixed(0)} mm off, hips ${(hips[0] - low).toFixed(2)} m down at ${hard.toFixed(0)} m/s2, a hand ${(far * 1000).toFixed(0)} mm in a frame at ${when.toFixed(0)} ms, feet ${(slid * 1000).toFixed(0)} mm`;
+        for (let i = 0; i < feet.length; i++) if (ms[i] <= (how === 'takes and walks off' ? -50 : 2_400)) for (const k of [0, 1]) slid = Math.max(slid, feet[i][k].distanceTo(feet[0][k]));
+        const low = Math.min(...hips), said = `hand ${(off * 1000).toFixed(0)} mm off, hips ${(hips[0] - low).toFixed(2)} m down at ${hard.toFixed(1)} m/s2, a hand ${(far * 1000).toFixed(0)} mm in a frame at ${when.toFixed(0)} ms, feet ${(slid * 1000).toFixed(0)} mm`;
         c.diagnostic(said);
         assert.ok(off < (walks ? .16 : near), said); assert.ok(far <= ONE_FRAME, said);
-        if (!walks) { assert.ok(slid < .01, said); assert.ok(hard <= 18, said); }
+        if (!walks) assert.ok(slid < .01, said); assert.ok(hard <= 18, said);
         if (how === 'takes' || how === 'lays down') assert.ok(Math.abs(hips.at(-1)! - hips[0]) < .02, 'up again');
       });
     }
