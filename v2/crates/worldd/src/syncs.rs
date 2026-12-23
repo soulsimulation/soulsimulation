@@ -335,6 +335,57 @@ mod tests {
     }
 
     #[test]
+    /// A field its kind keeps to some, in a world with no closed kind: the copy of a Soul the rule does not name, and
+    /// of an asker with no name, holds the thing's record without the field (never no record of the thing); the
+    /// creator's holds the field.
+    fn a_copy_holds_a_things_record_without_a_kept_field() {
+        let generated = testworld::generate(1, 0).expect("the synthetic world");
+        let mut im = import_eden::load(&generated.text).expect("the imported world");
+        // Some thing with a field, and its kind made to keep that field to its owner.
+        let mut todo = vec![im.tree.root()];
+        let mut found = None;
+        while let Some(h) = todo.pop() {
+            todo.extend(im.tree.children(h).unwrap_or_default());
+            let n = im.tree.node(h).unwrap();
+            if let Some(field) = n.fields().keys().next().filter(|_| h != im.tree.root()) {
+                found = Some((n.id(), plain(n.kind().as_str()).to_owned(), *field));
+                break;
+            }
+        }
+        let (thing, kind, field) = found.expect("a thing with a field");
+        let sealed = im.tree.seal().expect("sealed");
+        let mut kept = Records::default();
+        kept.keep(&sealed);
+        let entry = parse(&format!(
+            r#"{{"state": {{"kept": {{"n": {field}, "audience": {{"rule": "owner"}}}}}}}}"#
+        ))
+        .unwrap();
+        let mut w = Withhold::new(Closed::of(&[(kind, entry)]));
+        // Whether a copy has a record of the thing, and whether one of them holds the field.
+        let read = |copy: &sync::Copy| {
+            let (mut any, mut has) = (false, false);
+            for h in copy.reach().expect("the copy's records") {
+                let Some(Ok(Value::Map(m))) =
+                    copy.record(&h).map(|r| replica::encode::decode(r).map(|d| d.value))
+                else {
+                    continue;
+                };
+                if m.get(&1).and_then(|v| replica::effects::read_id(v).ok()) != Some(thing) {
+                    continue;
+                }
+                any = true;
+                has |= matches!(m.get(&6), Some(Value::Map(f)) if f.contains_key(&field));
+            }
+            (any, has)
+        };
+        let soul = Some(Actor::Soul(Id::new(Scope([9; 16]), 1).unwrap()));
+        let creator = Some(Actor::Creator(Id::new(Scope([9; 16]), 2).unwrap()));
+        assert_eq!(read(&sync_as(&im.tree, &kept, &mut w, creator)), (true, true));
+        assert_eq!(read(&sync_as(&im.tree, &kept, &mut w, soul)), (true, false));
+        assert_eq!(read(&sync_as(&im.tree, &kept, &mut w, None)), (true, false));
+    }
+
+    #[test]
     /// #3915: a Soul outside a closed container's audience syncs a copy that holds neither the container's children
     /// nor their hashes (the container's record and its ancestors' are rewritten for it, and check); the creator's
     /// copy holds them. A store of past records filled past its bound never fails the Soul's current sync.
