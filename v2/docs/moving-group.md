@@ -158,7 +158,17 @@ names who stands there and the next step (ask them to stand clear, or carry it e
 A member's leave that would break the carry off is judged the same way (#7250), and waits rather than being refused:
 where the load would come straight down, a body outside the crew keeps the leave pending and the crew holding; the
 leave is asked again each tick and goes through once the place is clear. A side carrier the carry goes on without does
-not wait. The break-offs the world starts itself are judged the same way (#7259): carriers apart, a blocked step, a
+not wait. A carrier a joined build's load needs keeps its hands on it while its leave waits, whatever keeps the load from
+coming straight down (#9356): it is told every 10 s that it waits, and a request that runs out is refused
+`intent.expired` in words that say it is still in the crew and still holds its part; a new request waits again.
+Where the load cannot come down where the crew stands, the crew first carries it back to where it lay before it was
+taken up, when that is within 4.5 m of where its front stands (one number for every load) and on the floor it carries
+on. Before the first step the world checks that place: the whole load at rest there, each holder's standing place and
+straight way to it, and the landing as any set-down's is judged; the way is searched off the clock, and meanwhile the
+leave is said to wait while the world looks (`member.leave-looking`). The walk is the crew's ordinary carry with every
+check of one (`member.leave-carried-back`); the ordinary set-down then puts the load down there and the leave is done.
+No other place is searched: with none, or once the way or the place is no longer as checked, the crew holds as before.
+The break-offs the world starts itself are judged the same way (#7259): carriers apart, a blocked step, a
 part brought back to carriers who are apart, and a carry found riding after a restart. While a body outside the crew
 stands where the load would come down, the carry is kept, its load held where its last sample had it (or where it was
 found); it never steps while kept, is judged again each tick, and breaks off as it would have once the place is clear.
