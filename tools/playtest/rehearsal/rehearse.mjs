@@ -66,7 +66,7 @@ async function homeOf({ eden, names, index, live, made, log }) {
   });
   mkdirSync(at, { recursive: true, mode: 0o700 });
   writeFileSync(join(at, 'soul.mjs'), Buffer.from(await (await fetch(`${page}soul.mjs`)).arrayBuffer()));
-  eden.run.home(at, () => cli('quit'));
+  eden.run.home(at, () => Promise.all(names.map((n) => cli('quit', '--soul', n))));   // each Soul has a client of its own
   for (const [k, name] of names.entries()) {
     const asked = await cli('pair', page, '--name', name, ...(k ? ['--another'] : []));
     if (asked.step === 'approve') {
@@ -86,12 +86,13 @@ async function homeOf({ eden, names, index, live, made, log }) {
   return { home, env, cli };
 }
 
-/** The cast's things in this world: name → id, each the one of its kind nearest to its `near`. */
+/** The cast's things in this world: name → id, each the one of its kind nearest to its `near` in the town (a thing's own
+ *  place counts from the room it is in). */
 export function thingsIn(nodes, things) {
   const out = {};
   for (const [name, t] of Object.entries(things)) {
-    const far = (n) => (t.near && n.at ? Math.hypot(n.at[0] - t.near[0], n.at[2] - t.near[1]) : 0);
-    const n = nodes.filter((x) => String(x.kind).split('@')[0] === t.kind).sort((a, b) => far(a) - far(b))[0];
+    const far = (n) => { const [x, z] = whereIs(nodes, n.id); return t.near ? Math.hypot(x - t.near[0], z - t.near[1]) : 0; };
+    const n = nodes.filter((x) => String(x.kind).split('@')[0] === t.kind).map((x) => [far(x), x]).sort((a, b) => a[0] - b[0])[0]?.[1];
     if (!n) throw Error(`no ${t.kind} in this world`);
     out[name] = String(n.id);
   }
