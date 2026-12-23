@@ -9,6 +9,7 @@ import { LiveClock } from '../live-clock.ts';
 import { stepLive } from '../live-target.ts';
 import { chunkAt, recordingTick, validChunks } from '../WorldGeometry.ts';
 import { V2Bridge } from './bridge.ts';
+import { setCarryHeading } from './carry-heading.ts';
 import { coursePlaces, type CourseAt } from './course-samples.ts';
 import { GO_ON_US, stands, STILL_US } from './still-time.ts';
 import { STREAM_NOTICE, STREAM_SILENCE_MS, StreamLife, streamNotice } from './stream-health.ts';
@@ -18,7 +19,7 @@ const Q = 2 ** 30, S = 1_000_000, T0 = 1_000 * S, V = 1.4;
 const world = { id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: null };
 const walker = { id: 'b.1', kind: 'souls:body@1', parent: 'w.0', slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: T0, soul: 'soul-abc-1', name: 'Ada' };
 type M = Parameters<V2Bridge['receive']>[0];
-type Frame = { now: number; tick: number; est: number; newest: number | null; x: number | null; z: number | null };
+type Frame = { now: number; tick: number; est: number; newest: number | null; x: number | null; z: number | null; yaw: number | null };
 
 /** A world whose walker walks until `stops` and again from `wakes` (world s from T0), and its page. A part ends each half
  *  second and is there `trip` ms later; from `first` ms after it stops come the pointer's words, `every` ms, each `old` ms
@@ -65,7 +66,7 @@ function page(o: { stops: number; wakes?: number; seconds: number; trip?: number
       const at = stepLive(clock, (now - last) / 1000, t, chunks, 1 / DT, now), pick = chunkAt(chunks, at.tick);
       last = now;
       const drawn = pick && sampleTake(pick.chunk.take, (recordingTick(pick.chunk, at.tick) - pick.chunk.fromTick) * DT).entities;
-      frames.push({ now, tick: at.tick, est: t.serverTick + (now - t.receivedAt) / 50, newest: at.newest, x: Object.entries(drawn ?? {}).find(([id]) => id.startsWith('v2_b_1'))?.[1].p[0] ?? null, z: drawn?.['alpine-cable-car#cabin-1']?.p[2] ?? null });
+      frames.push({ now, tick: at.tick, est: t.serverTick + (now - t.receivedAt) / 50, newest: at.newest, x: Object.entries(drawn ?? {}).find(([id]) => id.startsWith('v2_b_1'))?.[1].p[0] ?? null, z: drawn?.['alpine-cable-car#cabin-1']?.p[2] ?? null, yaw: Object.entries(drawn ?? {}).find(([id]) => id.startsWith('v2_b_1'))?.[1].yaw ?? null });
     }
   } finally { performance.now = real; }
   /** World s from T0 a frame draws; whether it stands at the end of what the page has. */
@@ -195,4 +196,19 @@ test('#9657 a ride goes on along its course while the world stands, past the wor
   const F = r.frames.filter((f) => f.now > 5000);
   for (const f of F) assert.ok(Math.abs(f.z! - r.sec(f)) < 0.02, `at ${r.sec(f).toFixed(2)} s the cabin is at ${f.z!.toFixed(2)} m`);
   assert.ok(F.some((f) => f.tick * TICK_US > T0 + 12.5 * S));
+});
+
+test('#9799 a standing body that a still world turns to its hold is seen turning, and faces it by the hold', () => {
+  const apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))), deg = (r: number) => r * 180 / Math.PI;
+  for (const old of [100, 500, 900]) for (const wide of [90, 179, -179]) for (let phase = 1; phase <= 10; phase++) {
+    const wakes = +(16 + phase * 0.05).toFixed(2), hold = T0 + Math.round(wakes * S), to = wide * Math.PI / 180, what = `words ${old} ms old, held at ${wakes} s, ${wide} degrees`;
+    try {
+      const r = page({ stops: 11.9, wakes, seconds: 19, old, calls: [{ at: 0, run: (b) => setCarryHeading((_, t) => ((b.view.newestTo ?? 0) >= hold && t >= hold ? to : null)) }] });
+      const F = r.frames.filter((f) => f.now > 14_000 && f.yaw !== null);
+      assert.ok(F.length > 200, 'it is drawn');
+      // 22.5 degrees a tick at the most, as the page turns every body; half round 30, where the page has 350 ms left for it
+      F.forEach((f, i) => i && assert.ok(deg(apart(f.yaw!, F[i - 1]!.yaw!)) <= (Math.abs(wide) > 135 ? 30 : 22.6) * (f.tick - F[i - 1]!.tick) + 0.1, `${what}: ${deg(apart(f.yaw!, F[i - 1]!.yaw!)).toFixed(0)} degrees in one frame, ${((r.sec(f) - wakes) * 1000).toFixed(0)} ms from the hold`));
+      for (const f of F) if (r.sec(f) >= wakes) assert.ok(apart(f.yaw!, to) < 0.002, `${what}: ${((r.sec(f) - wakes) * 1000).toFixed(0)} ms after it`);
+    } finally { setCarryHeading(null); }
+  }
 });
