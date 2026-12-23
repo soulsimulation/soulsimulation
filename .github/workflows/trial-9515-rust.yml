@@ -10,7 +10,7 @@ jobs:
   rust:
     strategy:
       fail-fast: false
-      matrix: { arm: [change, unlabelled] }
+      matrix: { arm: [change, says-nothing-while-behind] }
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -29,7 +29,12 @@ jobs:
         if: matrix.arm == 'unlabelled'
         run: |
           sed -i 's/self.said.push_back((reached, u));/self.said.push_back((second, u));/' v2/crates/worldd/src/views/subscription.rs; git diff --stat; cd v2; cargo test --locked -p worldd --lib -- views:: 2>&1 | tail -25; exit ${PIPESTATUS[0]}
+      - name: Complete while behind, as it was
+        if: matrix.arm == 'says-nothing-while-behind'
+        run: |
+          sed -i 's/self.store().behind(&grant.to_text());//' v2/crates/gatewayd/src/inbox_runtime.rs; git diff --stat; cd v2; cargo test --locked -p gatewayd --lib -- i9515 2>&1 | tail -40; exit ${PIPESTATUS[0]}
       - name: Tests
+        if: matrix.arm == 'change'
         run: |
           cd v2 && rustup show active-toolchain
           cargo test --locked -p gatewayd --lib -- inbox views:: 2>&1 | tail -60; a=${PIPESTATUS[0]}
