@@ -2,19 +2,20 @@
 // gateway and worldd. A world made as New world makes one is served as its units serve it (`supervisor launch`, a
 // gateway) and stops answering: its process is held (SIGSTOP), so it takes no request and no polite stop. Root's command
 // says what would happen, refuses while the number of other people's Souls is not the one given, archives it, and
-// `restore` brings it back with the same data. Only systemd, the origin and the change of user stand in here.
-//   cargo build -p gatewayd -p worldd -p directoryd -p supervisor -p templates --bins && node --test tools/ops/tests/operator-archive.test.mjs
+// `restore` brings it back with the same data; then once more on another build (`--build`, #9704). Only systemd, the origin and the change of user stand in here.
+//   cargo build -p gatewayd -p worldd -p directoryd -p supervisor -p templates -p ops --bins && node --test tools/ops/tests/operator-archive.test.mjs
 import { strict as assert } from 'node:assert';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { stopThenRemove } from '../../teardown/stop.mjs';
-import { archiveRequest, operator } from '../archive-world.mjs';
+import { archiveRequest, asks, operator } from '../archive-world.mjs';
+import { tool } from '../archive-data.mjs';
 import { ready } from '../place-created-world.mjs';
 import { server, verbs } from '../host-agent/host.mjs';
 
@@ -99,6 +100,11 @@ const options = {
   getState: async (_, args) => JSON.parse(sh('supervisor', ['archive-state', ...args], { ...supervised(), SOULS_DIRECTORY: config.directory })),
   mirror: async (_, id) => { mkdirSync(join(config.backup, 'archives'), { recursive: true }); copyFileSync(join(config.placement, 'archives', id), join(config.backup, 'archives', id)); },
 };
+// The real programs answer what `restore --build` asks; only the systemd unit round the rehearsal, with its memory limit,
+// and the change to the souls user stand in here.
+options.ask = { ...asks,
+  rehearse: async (_, id, build) => { const { code, text } = await tool(join(config.library, 'deploy'), [id, build, '--rehearse-only', '--records', '0'], 300_000, supervised()); return code === 0 ? null : text; },
+  unhold: async (_, id) => { sh('supervisor', ['unhold', id], supervised()); } };
 const said = [];
 const archive = async (...args) => {
   said.length = 0;
@@ -111,6 +117,7 @@ before(async () => {
   const worldd = readFileSync(join(BIN, 'worldd')), build = `1220${sha(worldd)}`;
   mkdirSync(at('worlds/builds', build), { recursive: true });
   copyFileSync(join(BIN, 'worldd'), at('worlds/builds', build, 'worldd'));
+  for (const program of ['deploy', 'supervisor']) copyFileSync(join(BIN, program), at('library', program));
   port = await freePort();
   // The origin's place: each world's own files under /w/<instance>/.
   origin = http.createServer((q, r) => {
@@ -227,4 +234,40 @@ test('a world that answers nothing is archived by root, and restored with the sa
   for (const f of ['world.json', 'facts.json', ...Object.keys(data).filter((n) => n.startsWith('entries/'))]) assert.equal(sha(back[f]), sha(data[f]), f);
   assert.equal((await options.getState(config, ['archive', WORLD])).souls, 1, 'Bea\'s Soul still lives there');
   console.log(`the world again: ${/^.*started at tick.*$/m.exec(units.get(`worldd@${instance}`).said)?.[0] ?? '(no start line)'}`);
+});
+
+test('archived again, it is restored on another build only while its data is what was archived, and only on one that can read it (#9704)', async () => {
+  const old = config.build, count = '1', restore = (...args) => operator(config, ['restore', WORLD, ...args], options).catch((e) => ({ refused: e.message, ...e.more }));
+  const receipt = () => JSON.parse(readFileSync(join(config.placement, 'archives', instance), 'utf8'));
+  /** A build of these bytes, pinned as root pins one. */
+  const pin = (bytes) => { const hash = `1220${sha(bytes)}`, at = join(config.worldsRoot, 'builds', hash); mkdirSync(at, { recursive: true }); writeFileSync(join(at, 'worldd'), bytes); chmodSync(join(at, 'worldd'), 0o755); sh('supervisor', ['pin', instance, hash], supervised()); return hash; };
+  const pinned = () => sh('deploy', ['pinned', instance], supervised()).trim();
+  assert.equal((await archive('--confirm', WORLD, '--souls', count)).archived, true);
+  const { data } = receipt(), log = join(folder, 'log'), length = statSync(log).size;
+  assert.deepEqual([data.log.from, data.log.end, data.log.whole], [0, length, true]);
+  assert.ok(['world.json', 'facts.json', 'boot', 'entries', 'header', 'checkpoints'].every((p) => data.parts[p]?.sha256), JSON.stringify(data.parts));
+
+  // The same program with a few bytes more is another build, which reads all the old one wrote.
+  const worldd = readFileSync(join(BIN, 'worldd')), now = pin(Buffer.concat([worldd, Buffer.from('\n#9704\n')])), was = hashes(files());
+  assert.equal((await restore()).refused, 'archive-data-mismatch');
+  assert.equal((await restore('--build', old)).refused, 'archive-build-unpinned');
+  const middle = readFileSync(log), changed = Buffer.from(middle); changed[length >> 1] ^= 1; writeFileSync(log, changed);
+  const no = await restore('--build', now);
+  assert.deepEqual([no.refused, no.was, no.now, /not what was archived: log$/.test(no.detail)], ['archive-data-changed', old, now, true], JSON.stringify(no));
+  writeFileSync(log, middle);
+  // A program that is no world server: the rehearsal says so, and the world is not touched.
+  const none = pin(Buffer.from('#!/bin/sh\necho this build reads nothing >&2\nexit 3\n'));
+  const cannot = await restore('--build', none);
+  assert.deepEqual([cannot.refused, cannot.was, cannot.now], ['archive-build-cannot-read', old, none], JSON.stringify(cannot));
+  assert.deepEqual(hashes(files()), was, 'no refusal changed a byte');
+  assert.equal(JSON.parse(sh('supervisor', ['archive-state', 'get', WORLD], { ...supervised(), SOULS_DIRECTORY: config.directory })).state, 'archived');
+
+  // A record that was being written when the world was killed is cut off by a start, so it is no change.
+  sh('supervisor', ['pin', instance, now], supervised());
+  appendFileSync(log, 'torn');
+  assert.deepEqual(await restore('--build', now), { restored: true, world: WORLD, was: old, now });
+  assert.ok(await listed()); assert.equal(pinned(), now);
+  assert.ok(readFileSync(log).subarray(0, length).equals(middle) && statSync(log).size > length, 'its log goes on from the same bytes');
+  const kept = receipt();
+  assert.deepEqual([kept.build, kept.try, kept.accepted], [old, undefined, undefined], 'what it was archived with stays in its receipt');
 });
