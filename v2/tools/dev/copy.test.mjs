@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { clean, running } from './copy.mjs';
+import { clean, running, script } from './copy.mjs';
 import { kept, leftWords, readExport } from './export-file.mjs';
 
 const COPY = join(import.meta.dirname, 'copy.mjs'), RUN = join(import.meta.dirname, 'run.sh');
@@ -98,6 +98,36 @@ test('--copy refuses what it cannot copy and what would lead it off this machine
     assert.match(r.stderr, said);
   }
   assert.equal(spawnSync('ls', ['-A', tmp], { encoding: 'utf8' }).stdout.replace(/node-compile-cache\n/, ''), '');
+});
+
+test('the copy\'s command opens no other home and asks no other world, and its answers name it', () => {
+  const d = folder(), copy = 'http://copy.example/w/pond-village-copy-1/', other = 'https://world.example/w/other/', home = mkdtempSync(join(tmpdir(), 'person-'));
+  folders.push(home);
+  mkdirSync(join(d, 'home/.souls/bin'), { recursive: true });
+  // stands in for the client: says what it was given
+  const says = (as) => `console.log(JSON.stringify({ as: '${as}', words: process.argv.slice(2), command: process.env.SOULS_COMMAND, home: process.env.HOME, planted: process.env.PLANTED }))\n`;
+  writeFileSync(join(d, 'home/soul.mjs'), says('fetched'));
+  writeFileSync(join(d, 'soul'), script(d, copy, { HOME: join(d, 'home') }), { mode: 0o700 });
+  const run = (...words) => spawnSync(join(d, 'soul'), words, { encoding: 'utf8', cwd: home, env: { PATH: process.env.PATH, HOME: home, SOULS_HOME: home, PLANTED: 'x' } });
+  assert.equal(JSON.parse(run('pair', copy).stdout).as, 'fetched', 'until the client has installed itself');
+  writeFileSync(join(d, 'home/.souls/bin/eden.mjs'), says('installed'));
+  for (const [named, ...words] of [
+    ['--home', '--home', home, 'pair', copy], ['--home', 'look', '--home', home], ['--home', `--home=${home}`, 'look'], ['--home', 'god', '--home', home, 'map'],
+    [other, 'pair', other], [other, '--soul', 'Bo', 'pair', other], [other, 'Bo', 'pair', '--wait', other], [other, 'god', 'pair', other, '--creator', 'x'], [other, 'pair', copy, other],
+    [other, 'login', other], [other, 'login', '--as', 'me', other], ['HTTPS://world.example/w/other', 'login', 'HTTPS://world.example/w/other'], [other, 'adopt', 's_1-0', other],
+    [other, 'cast', 'up', 'picnic.json', '--world', other], [`${copy}x`, 'pair', `${copy}x`],
+    ['cast up without --world', 'cast', 'up', 'picnic.json'], ['cast up without --world', '--soul', 'Bo', 'cast', 'up', copy],
+    ['import', 'import', home], ['import', 'import', '--yes', home], ['import', '--soul', 'Bo', 'import', home],
+  ]) {
+    const r = run(...words);
+    assert.deepEqual([r.status, r.stdout], [2, ''], words.join(' '));
+    assert.ok(r.stderr.startsWith(`${named}`) && r.stderr.includes(`the throwaway copy ${copy} on this machine`) && /for no other world or home/.test(r.stderr), r.stderr);
+  }
+  for (const words of [['look'], ['pair', copy], ['pair', copy.slice(0, -1)], ['login', copy], ['cast', 'up', 'picnic.json', '--world', copy], ['say', `it's at ${other}, "there"`], ['god', 'import', home], ['find', 'pair', ''], ['help', 'import'], []]) {
+    const r = run(...words);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(JSON.parse(r.stdout), { as: 'installed', words, command: join(d, 'soul'), home: join(d, 'home') });
+  }
 });
 
 const node = (id, kind, parent, more = {}) => ({ id, kind: `${kind}@1220aa`, parent, fields: {}, ...more });

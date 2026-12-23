@@ -148,8 +148,12 @@ are those of [the building guide](https://soul.game/docs/build-a-world), with `<
 ```
 
 The first of them takes some seconds: it pairs the creator, a test person of this copy. Both commands are for this copy
-on this machine alone. Neither pairs with another world, and their sign-in is gone with the copy. To catch the Soul on
-its way, send `<folder>/soul act walk:<x>,<z>` without `--wait`, then the creator's command.
+on this machine alone, and their sign-in is gone with it. They use the copy's own home and address and refuse any other:
+`--home`, an address of another world, `import` of a folder, and `cast up` without `--world <the copy's address>`.
+Give a file by its full path: the commands run in the copy's folder, not in yours. Their answers name `<folder>/soul`;
+where one still says `soul.mjs`, type `<folder>/soul` all the same, for `~/.souls/soul.mjs` is your own Soul's client.
+
+To catch the Soul on its way, send `<folder>/soul act walk:<x>,<z>` without `--wait`, then the creator's command.
 
 To see what your change does, run the same acts in a copy without it (a second worktree at the commit you started
 from; its first build is a whole one) and compare the answers. For example, with the speed of `WALK` halved in
@@ -164,6 +168,9 @@ v2/tools/dev/run.sh --copy mine.souls.json
 
 Its things stand where the file has them, each by this checkout's entry for its kind; one with no entry here is the
 shape the file gives. Souls arrive where they do in that world; `--at 12,-4` has them arrive at x 12, z -4 metres. The file is read once and never written, and no served world is asked anything.
+
+To keep what you built in a copy, export it to a full path: `<folder>/god export "$PWD/mine.souls.json"`. A short name
+is written into the copy's own folder, and goes away with it.
 
 What a public viewer of the world could not read is not in the copy, in its folder or in its log: Souls and what they
 held, accounts and past days, what lies in a closed container (a chest, a wardrobe), and the fields an entry keeps to

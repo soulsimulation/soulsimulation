@@ -99,10 +99,13 @@ console.log(`the Soul walked ${walked.resolved?.metres} m to ${walked.resolved?.
 const put = god(c, 'place', 'eden:bench', '--at', '-6,0,-4', '--in', god(c, 'describe').nodes?.find((n) => n.kind === 'eden:ground')?.id, '--title', 'Bench of the copy');
 assert.ok(put.ok, JSON.stringify(put));
 for (const end = Date.now() + 10_000; soul(c, 'find', 'Bench of the copy').found?.[0]?.name !== 'Bench of the copy'; await sleep(100)) assert.ok(Date.now() < end, 'the Soul does not see it');
-for (const words of [['god', 'pair'], ['soul', 'pair'], ['soul', 'god', 'pair']]) {
+for (const words of [['god', 'pair'], ['soul', '--soul', status.soul, 'pair'], ['soul', 'login'], ['soul', 'cast', 'up', 'none.json', '--world']]) {
   const other = spawnSync(join(c.dir, words[0]), [...words.slice(1), 'https://world.invalid/w/other/'], { encoding: 'utf8' });
   assert.equal(other.status, 2, `${words}: ${other.stdout}`); assert.match(other.stderr, /for no other world/);
 }
+// An answer that names a command names this one, not the client of whoever reads it.
+const help = spawnSync(join(c.dir, 'soul'), ['help', 'skill'], { encoding: 'utf8' }).stdout;
+assert.ok(help.includes(`${c.dir}/soul <command>`) && !/node \S*soul\.mjs/.test(help), help.slice(0, 2000));
 console.log('its creator set a bench in it, which its Soul finds');
 const files = mkdtempSync(join(tmpdir(), 'export-')), letter = 'only for the keeper';
 // Two kinds of its creator's own: a thing of one stands in it, the other is only defined.

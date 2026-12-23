@@ -70,15 +70,46 @@ function cli(dir, ...words) {
   for (const line of (r.stdout ?? '').trim().split('\n').reverse()) try { return JSON.parse(line); } catch { /* not its answer */ }
   throw new Error(`soul ${words.join(' ').slice(0, 40)} gave no answer: ${(r.stderr ?? '').slice(-300)}`);
 }
-/** Pairs as a person's agent does (`words`), approved by the local test sign-in of the copy's creator; an address that is
- *  not this machine's own is asked nothing. */
+/** Pairs as a person's agent does (`words`), approved by the local test sign-in of the person the copy was made
+ *  for; an address that is not this machine's own is asked nothing. */
 async function pair(dir, base, ...words) {
   if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(base).hostname)) throw new Error(`${base} is not a copy on this machine`);
   const asked = cli(dir, ...words);
   if (!asked.code) throw new Error(`the pairing gave no code: ${JSON.stringify(asked).slice(0, 300)}`);
   const yes = await fetch(new URL('/v1/pair/approve', base), { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ code: asked.code, confirm: true, test_person: process.env.V2_CREATOR || 'Ada' }) });
+    body: JSON.stringify({ code: asked.code, confirm: true, test_person: readFileSync(join(dir, 'creator-name'), 'utf8').trim() }) });
   if (!yes.ok) throw new Error(`the approval answered ${yes.status}`);
+}
+
+/** `<folder>/soul`: the copy's client, in the copy's own home and with `env` alone. Its Soul's and its creator's sign-in
+ *  are for this copy, so what would open another home or ask another world is refused before the client reads it:
+ *  `--home`, `import` of a folder, any address but the copy's, and a cast whose file could name another world. */
+export function script(dir, world, env) {
+  const home = join(dir, 'home'), command = join(dir, 'soul'), installed = join(home, '.souls/bin/eden.mjs');
+  // Its answers name this command: the client keeps the name it is given once it runs from where it installed itself.
+  const all = { ...env, SOULS_COMMAND: /^[\w./:@%+=,-]+$/.test(command) ? command : q(command) };
+  return `#!/bin/sh
+refuse() { printf '%s: %s\\n' "$1" ${q(`this is for the throwaway copy ${world} on this machine, paired already, and for no other world or home`)} >&2; exit 2; }
+last= cast= brings= god=
+for word do
+  case $word in
+    --home | --home=*) refuse --home ;;
+    [Hh][Tt][Tt][Pp]:* | [Hh][Tt][Tt][Pp][Ss]:*)
+      [ "\${word%/}" = ${q(world.replace(/\/$/, ''))} ] || refuse "$word"
+      [ "$last" != --world ] || cast= ;;
+    up) [ "$last" != cast ] || cast=1 ;;
+    god) god=1 ;;
+    import) [ "$god" ] || brings=1 ;;
+    *) [ -z "$brings" ] || [ ! -e "$word" ] || refuse import ;;
+  esac
+  last=$word
+done
+[ -z "$cast" ] || refuse 'cast up without --world and the address of this copy'
+echo $$ >> ${q(join(dir, 'pids'))} && cd ${q(home)} || exit 1
+client=${q(installed)}
+[ -f "$client" ] || client=${q(join(home, 'soul.mjs'))}
+exec env -i ${Object.entries(all).map(([k, v]) => `${k}=${q(v)}`).join(' ')} ${q(process.execPath)} "$client" "$@"
+`;
 }
 
 /** One test Soul paired with the copy; `<folder>/soul` drives it, and `<folder>/god` acts as the copy's creator. */
@@ -91,10 +122,7 @@ async function soul(dir, base, world) {
   writeFileSync(client, Buffer.from(await got.arrayBuffer()));
   // Its own home, nothing of the shell's environment, and the replica built with the copy's engine.
   const env = { PATH: process.env.PATH, HOME: home, TMPDIR: join(dir, 'tmp'), SOULS_HOME: join(home, '.souls'), SOULS_REPLICA_PKG: process.env.COPY_PKG, BRAIN_MODE: 'fake' };
-  // Its Soul's and its creator's sign-in are for this copy alone, kept in this home; no other world is paired from it.
-  const only = `if [ "$1" = pair ]; then to=$2; elif [ "$1 $2" = 'god pair' ]; then to=$3; else to=${q(world)}; fi
-[ "$to" = ${q(world)} ] || { echo ${q(`this is for the throwaway copy ${world} on this machine, paired already, and for no other world`)} >&2; exit 2; }`;
-  writeFileSync(command, `#!/bin/sh\n${only}\necho $$ >> ${q(join(dir, 'pids'))} && cd ${q(home)} && exec env -i ${Object.entries(env).map(([k, v]) => `${k}=${q(v)}`).join(' ')} ${q(process.execPath)} ${q(client)} "$@"\n`);
+  writeFileSync(command, script(dir, world, env));
   chmodSync(command, 0o700);
   const god = join(dir, 'god'), made = join(dir, 'god.paired');
   writeFileSync(god, `#!/bin/sh
