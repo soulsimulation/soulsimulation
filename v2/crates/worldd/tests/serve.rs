@@ -4338,6 +4338,15 @@ fn i9726_a_world_whose_log_was_compacted_is_rehearsed_and_served_again() {
         assert!(r.served_kept && r.ended == r.fed, "{r:?}");
         assert!(files(&dir) == before, "the rehearsal changed the folder");
     }
+    // A record cut short by a kill is no fault: the copy ends at the last whole one, and the world's log keeps it.
+    let mut log = std::fs::OpenOptions::new()
+        .append(true)
+        .open(dir.join("log"))
+        .unwrap();
+    log.write_all(b"half a record").unwrap();
+    let before = files(&dir);
+    let r = rehearsed(&dir, &d.join("r"), 0);
+    assert!(r.served_kept && files(&dir) == before, "{r:?}");
     let deployed = serve(&dir, &socket);
     deployed.line("listening");
     drop(deployed);
