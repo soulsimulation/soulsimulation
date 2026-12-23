@@ -1751,15 +1751,11 @@ fn times(entry: &Value, need: Option<&Value>, reason: &str, verdict: &Value) -> 
         return None;
     }
     // Every effect that may touch the field: one whose field is this one or is not a plain name, and any transfer.
-    let mut touch = f
-        .get("effects")?
-        .arr()?
-        .iter()
-        .filter(|e| {
-            let named = e.get("field").or_else(|| e.get("into_field"));
-            named.is_some_and(|n| n.str().is_none_or(|n| n == field))
-                || e.get("change").and_then(Value::str) == Some("transfer")
-        });
+    let mut touch = f.get("effects")?.arr()?.iter().filter(|e| {
+        let named = e.get("field").or_else(|| e.get("into_field"));
+        named.is_some_and(|n| n.str().is_none_or(|n| n == field))
+            || e.get("change").and_then(Value::str) == Some("transfer")
+    });
     let (Some(e), None) = (touch.next(), touch.next()) else {
         return None;
     };
