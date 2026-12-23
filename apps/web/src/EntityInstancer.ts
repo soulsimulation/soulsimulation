@@ -2,7 +2,8 @@
 // `instanceKey` and that have no per-frame motion share one InstancedMesh per (key, part), so a
 // village of 300 benches, lamps and trees costs a few draws. Easing is per instance.
 import * as THREE from 'three';
-import { drawOrder, InstanceOrder } from './InstanceOrder.ts';
+import { drawOrder } from './draw-order.ts';
+import type { InstanceOrder } from './InstanceOrder.ts';
 import { isShadowProxyMaterial, markShadowProxy } from './gen-mesh/shadow-proxy.ts';
 
 type Part = { geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[]; local: THREE.Matrix4; castShadow: boolean; receiveShadow: boolean; windMode?: string; name: string };
@@ -91,7 +92,7 @@ export class EntityInstancer {
       const mesh = pool.meshes[k], material = pool.parts[k].material, order = pool.orders?.[k];
       if (!Array.isArray(material) && drawOrder.materials.has(material)) {
         this.ordering = true;
-        ((pool.orders ??= pool.parts.map(() => null))[k] ??= new InstanceOrder(pool.capacity)).update(mesh, pool.count);
+        ((pool.orders ??= pool.parts.map(() => null))[k] ??= drawOrder.make!(pool.capacity)).update(mesh, pool.count);
       } else if (order) { order.release(mesh, pool.count); pool.orders![k] = null; }
     }
   }
