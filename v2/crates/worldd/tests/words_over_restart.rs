@@ -762,7 +762,13 @@ impl Program {
         });
         // The gateway does not answer what is read; a client sees it as it comes again.
         let from = Instant::now();
-        while !ids.is_empty() && self.visit(token, 0).items.iter().any(|i| ids.contains(&i.0)) {
+        while !ids.is_empty()
+            && self
+                .visit(token, 0)
+                .items
+                .iter()
+                .any(|i| ids.contains(&i.0))
+        {
             assert!(from.elapsed() < 10 * second(), "what was read is kept");
         }
         given
