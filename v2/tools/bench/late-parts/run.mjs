@@ -104,6 +104,7 @@ try {
     await sleep(5000); to = Date.now();
   }
   try { copyFileSync(join(world, 'health.json'), join(out, 'health.json')); } catch { /* none */ }
+  await Promise.race([done, sleep(60_000)]);   // trial: the driver writes its acts as it ends
   await end();
   for (const f of readdirSync(mem).filter((n) => n.endsWith('.log'))) copyFileSync(join(mem, f), join(out, f));
   const s = split({ world: readFileSync(join(out, 'world.log'), 'utf8'), disk: readFileSync(join(out, 'disk.log'), 'utf8'), samples: readFileSync(join(out, 'samples.jsonl'), 'utf8'), from, to });

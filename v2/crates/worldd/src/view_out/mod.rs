@@ -2086,7 +2086,7 @@ mod laps {
     static N: AtomicU64 = AtomicU64::new(0);
     /// 0 as main, 1 four helpers, 2 one helper, 3 none.
     pub fn arm() -> u64 {
-        N.load(Ordering::Relaxed) % 4
+        [0, 2, 3][(N.load(Ordering::Relaxed) % 3) as usize]
     }
     pub fn turn() {
         N.fetch_add(1, Ordering::Relaxed);

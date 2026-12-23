@@ -35,10 +35,10 @@ jobs:
       - name: Runs
         run: |
           set +e
-          export SOULS_STREAM_GENERATION_PARTS=8
+          export SOULS_STREAM_GENERATION_PARTS=6
           for cpus in 0-3 0-1 0; do
             r=/tmp/r/c$cpus; mkdir -p /tmp/r
-            node v2/tools/bench/late-parts/run.mjs --facts /tmp/facts.json --out $r --seconds 230 --souls 10 --every 1 --cpus $cpus > /tmp/out.txt 2>&1; echo "RUN cpus $cpus exit $?"
+            node v2/tools/bench/late-parts/run.mjs --facts /tmp/facts.json --out $r --seconds 150 --souls 10 --every 1 --cpus $cpus > /tmp/out.txt 2>&1; echo "RUN cpus $cpus exit $?"
             tail -30 /tmp/out.txt | grep -E '^late|parts in|generations made|one-minute|stream file sync|waiting for' | cut -c1-600
             node v2/tools/bench/late-parts/trial-beside.mjs $r
           done
