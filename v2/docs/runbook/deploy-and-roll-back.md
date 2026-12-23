@@ -62,7 +62,9 @@ it. Before the pin moves, the build being left (it reads both sets) runs `worldd
    there as a rehearsal starts it and its start names them. None: nothing more is done.
 2. Only those kinds are taken back, each from `entries.before` (what the deploy replaced), else from the library of
    the release that brought the old build (`deploy rollback --kinds`, which `release.sh rollback` passes while that
-   release is still staged; a world made since has no `entries.before`). Every other entry stays the release's.
+   release is still staged; a world made since has no `entries.before`). A kind the old build names nothing of goes
+   back too where its entry from before differs and lacks a key the release's entry has: an old build passes over a
+   key it has no reader for without a word. Every other entry stays the release's.
 3. The world's state must fit the earlier entry, by the rules an upgrade holds a change by, the other way round, and
    by the same names (`entries.state-removed`, `entries.slot-removed`, `entries.role-removed`, ...). The old build is
    then asked once more on the scratch copy with the mix.

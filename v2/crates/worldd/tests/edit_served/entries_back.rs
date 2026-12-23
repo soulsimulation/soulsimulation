@@ -39,8 +39,8 @@ fn touched(dir: &Path) -> [Option<Files>; 5] {
     .map(|n| files(dir, n))
 }
 
-/// An old build at `at`: this one, which says of every entry with a `from` section what a build that does not read
-/// a section says at its start, and has no `entries unread`. With `serves` false its start never serves.
+/// An old build at `at`: this one, which says of every entry whose `from` section is a newer release's what a build
+/// that does not read a section says at its start, and has no `entries unread`. With `serves` false its start never serves.
 fn old_build(at: &Path, serves: bool) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let exe = env!("CARGO_BIN_EXE_worldd").replace('\'', "'\\''");
@@ -53,7 +53,7 @@ fn old_build(at: &Path, serves: bool) -> PathBuf {
          if [ \"$1\" = entries ]; then echo 'usage: worldd entries plan|stage|take' >&2; exit 2; fi\n\
          if [ \"$1\" = serve ]; then\n\
            for f in \"$3\"/entries/*.json; do\n\
-             if grep -q '\"from\"' \"$f\"; then\n\
+             if grep -q 'a newer release' \"$f\"; then\n\
                k=$(grep -o '\"kind\": *\"[^\"]*\"' \"$f\" | head -1 | sed 's/.*: *\"//; s/\"$//')\n\
                echo \"worldd: entry $k is left out of the kinds acts read their fields from: entry-section-not-read: from\" >&2\n\
              fi\n\
@@ -107,10 +107,15 @@ fn file_of(dir: &Path, kind: &str) -> String {
 /// The world's entries as a release with a new section leaves them: `kinds`' entries each given the section, the
 /// entries from before kept as `entries.before` when `kept`.
 fn released(dir: &Path, kinds: &[&str], kept: bool) {
+    released_with(dir, kinds, kept, "a newer release");
+}
+
+/// [`released`], the section holding `text`: the old build names only a newer release's.
+fn released_with(dir: &Path, kinds: &[&str], kept: bool, text: &str) {
     let live = dir.join("entries");
-    let _ = std::fs::remove_dir_all(dir.join("entries.before"));
     if kept {
         let before = dir.join("entries.before");
+        let _ = std::fs::remove_dir_all(&before);
         std::fs::create_dir_all(&before).unwrap();
         for (name, bytes) in files(dir, "entries").unwrap() {
             std::fs::write(before.join(name), bytes).unwrap();
@@ -118,9 +123,12 @@ fn released(dir: &Path, kinds: &[&str], kept: bool) {
     }
     for kind in kinds {
         let at = live.join(file_of(dir, kind));
-        let text = std::fs::read_to_string(&at).unwrap();
-        assert!(!text.contains("\"from\""), "{kind} has the section already");
-        let newer = text.replacen('{', "{\"from\": \"a newer release\", ", 1);
+        let entry = std::fs::read_to_string(&at).unwrap();
+        assert!(
+            !entry.contains("\"from\""),
+            "{kind} has the section already"
+        );
+        let newer = entry.replacen('{', &format!("{{\"from\": \"{text}\", "), 1);
         std::fs::write(&at, newer).unwrap();
     }
 }
@@ -291,6 +299,29 @@ fn i9512_a_world_going_back_gets_the_entries_its_old_build_reads() {
     assert!(!String::from_utf8_lossy(&mix[&bench_file]).contains("\"from\""));
     assert_eq!(mix.len(), seeded.len());
     assert_eq!(touched(&c)[..3], moved[..3]);
+
+    // A kind the old build names nothing of, whose earlier entry lacks a key the release's has: put back too.
+    let e = world("e");
+    released(&e, &[bench], true);
+    released_with(&e, &[body], false, "quiet");
+    assert!(e.join("entries.before").is_dir());
+    assert_eq!(asked(&e, &old, &room), [bench], "the body is not named");
+    let (code, said) = done(back(&e, &old, &room));
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("entries: w: put back eden:bench "), "{said}");
+    assert!(
+        said.contains("entries: w: put back eden:humanoid "),
+        "{said}"
+    );
+    assert!(
+        said.contains("the old build does not name it, and its earlier entry has no from)"),
+        "{said}"
+    );
+    assert!(
+        said.contains("entries: w: 2 put back for the old build, 0 kept"),
+        "{said}"
+    );
+    assert_eq!(files(&e, "entries.back").as_ref(), Some(&seeded));
 
     // This build answers by its command, with no start: it reads the section, and names what it does not.
     let out = Command::new(env!("CARGO_BIN_EXE_worldd"))
