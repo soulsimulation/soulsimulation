@@ -850,6 +850,10 @@ pub struct EditChecks {
     /// The times the checker's thread has cut the ground (#8714), as [`sim::edit::safety::cuts`] counts them: its
     /// guards', the maps' and its own town's.
     cuts: AtomicU64,
+    /// The times the checker's thread has built its own town whole (#9568, `buildsafe::TownCopy::on`) and the time that
+    /// took in all: seconds each on a large world, and every check behind it waits.
+    towns: AtomicU64,
+    towns_us: AtomicU64,
     /// The last edit's ground, and the last reason a whole ground was built.
     last: Mutex<(Option<EditGround>, Option<&'static str>)>,
     wholes: AtomicU64,
@@ -864,6 +868,8 @@ pub static EDIT_CHECKS: EditChecks = EditChecks {
     last_us: [const { AtomicU64::new(0) }; 6],
     longest_us: AtomicU64::new(0),
     cuts: AtomicU64::new(0),
+    towns: AtomicU64::new(0),
+    towns_us: AtomicU64::new(0),
     last: Mutex::new((None, None)),
     wholes: AtomicU64::new(0),
 };
@@ -883,6 +889,21 @@ impl EditChecks {
     /// The checker's thread: how many times it has cut the ground since it started (`sim::edit::safety::cuts`).
     pub fn cuts(&self, n: u64) {
         self.cuts.store(n, Ordering::Relaxed);
+    }
+
+    /// The checker's thread: `build` builds its own town whole, and `why`; counted, timed and said.
+    #[allow(clippy::disallowed_methods)] // A measure of this process, never in the world.
+    pub fn town_built<T>(&self, why: &str, build: impl FnOnce() -> T) -> T {
+        let from = std::time::Instant::now();
+        let built = build();
+        let us = u64::try_from(from.elapsed().as_micros()).unwrap_or(u64::MAX);
+        self.towns_us.fetch_add(us, Ordering::Relaxed);
+        self.towns.fetch_add(1, Ordering::Relaxed);
+        eprintln!(
+            "worldd: edit-check.ground-whole: built whole in {} ms: {why}",
+            us / 1000
+        );
+        built
     }
 
     /// The checker's thread: an edit's or an undo's check ended, passed or refused; the cuts a refused one made count.
@@ -905,19 +926,22 @@ impl EditChecks {
         self.checked.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// `,"edit_check":{"waiting":n,"most":n,"refused_busy":n,"checked":n,"longest_us":n,"cuts":n,"last_us":{<stage>:n,...},
+    /// `,"edit_check":{"waiting":n,"most":n,"refused_busy":n,"checked":n,"longest_us":n,"cuts":n,"towns_built":n,
+    /// "towns_built_us":n,"last_us":{<stage>:n,...},
     /// "last_ground":{"whole":false,"squares":n,"buildings":n},"whole":{"count":n,"why":"..."}}`; `last_ground` only
     /// when the last edit had its maps prepared, `why` once a whole ground was built.
     pub fn json(&self, o: &mut String) {
         let _ = write!(
             o,
-            ",\"edit_check\":{{\"waiting\":{},\"most\":{},\"refused_busy\":{},\"checked\":{},\"longest_us\":{},\"cuts\":{},\"last_us\":{{",
+            ",\"edit_check\":{{\"waiting\":{},\"most\":{},\"refused_busy\":{},\"checked\":{},\"longest_us\":{},\"cuts\":{},\"towns_built\":{},\"towns_built_us\":{},\"last_us\":{{",
             self.waiting.load(Ordering::Relaxed),
             self.most.load(Ordering::Relaxed),
             self.refused.load(Ordering::Relaxed),
             self.checked.load(Ordering::Relaxed),
             self.longest_us.load(Ordering::Relaxed),
-            self.cuts.load(Ordering::Relaxed)
+            self.cuts.load(Ordering::Relaxed),
+            self.towns.load(Ordering::Relaxed),
+            self.towns_us.load(Ordering::Relaxed)
         );
         for (i, name) in EDIT_STAGES.iter().enumerate() {
             let sep = if i == 0 { "" } else { "," };

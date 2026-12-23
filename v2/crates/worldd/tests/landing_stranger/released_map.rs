@@ -310,3 +310,21 @@ fn i9369_a_load_taken_up_in_the_tick_its_map_comes_back_gets_none_where_it_lay()
     let came = nearest(&c, first, [0, 0], lay);
     assert!(came < 50_000, "went round where nothing lies: {came} um");
 }
+
+/// #9568: a crew's lift and its set-down leave the checker's own town as they leave the walkers', by the ground prepared
+/// for them: that town is not built whole again, which on a large world holds every check behind it for seconds.
+#[test]
+fn i9568_a_crews_lift_and_set_down_never_have_the_checkers_town_built_whole() {
+    let mut c = Case::new("crew-map-kept");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    assert_eq!(c.set_down(crew).kind, 1);
+    // The thread takes the landing in while it idles.
+    std::thread::sleep(Duration::from_secs(4));
+    let process = c.process.as_ref().unwrap();
+    let lines = process.lines.try_iter();
+    let built: Vec<String> = lines
+        .filter(|l| l.contains("edit-check.ground-whole"))
+        .collect();
+    assert!(built.is_empty(), "the checker's town was built whole: {built:?}");
+}
