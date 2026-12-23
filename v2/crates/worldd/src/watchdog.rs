@@ -17,7 +17,9 @@
 //!   [`EXIT_TICK_STALLED`], and a supervisor restarts it (`v2/tools/stall-test` in the test; systemd in production).
 //!   Through a stall it still tells systemd it is alive, so systemd's own 5 s watchdog ends only a process whose
 //!   watchdog thread is frozen too. It ends the process with `exit`, not `abort`: a memory dump could eat the two
-//!   seconds a restart has. What it says never holds it up (#5634, `worldd::said`): a stderr or stdout nothing reads
+//!   seconds a restart has. A clock thread that a panic ended ([`worldd::clock_end`]) waits for no limit: no tick can
+//!   come, so the process ends at once with [`EXIT_CLOCK_PANICKED`] (`clock-panicked`), the panic's words its last
+//!   line. What it says never holds it up (#5634, `worldd::said`): a stderr or stdout nothing reads
 //!   loses its lines, and the exit comes all the same.
 //!
 //! The world here holds only its time line: loading a world's state is K5's.
@@ -30,9 +32,12 @@ use sim::clock::{Clock, Heartbeat, Ticker};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use worldd::clock_end::ClockEnd;
 
 /// The exit code of a process the watchdog ended: a tick stalled.
 pub const EXIT_TICK_STALLED: i32 = 86;
+/// The exit code of a process whose clock thread ended by a panic.
+pub const EXIT_CLOCK_PANICKED: i32 = 88;
 /// No tick for this long is a stall, said and counted, ms (ten ticks at 20 a second). The world keeps running.
 pub const LIMIT_MS: i64 = 500;
 /// No tick for this long is a wedged clock, which ends the process, ms. A host's pause seen in CI was 505 ms (two
@@ -121,15 +126,17 @@ impl Watch {
 }
 
 /// Watches a served world's heartbeat on its own thread: no tick for `limit_ms` is a stall, said and counted, and the
-/// world runs on; no tick for [`HARD_MS`] (or `limit_ms`, if longer) ends the process by name. As it ends it notes in
-/// `dir` the load the tick was setting down, if it was (#9464), so the next start does not do the same again.
+/// world runs on; no tick for [`HARD_MS`] (or `limit_ms`, if longer) ends the process by name, and so, at once, does the
+/// clock's own `end` by a panic. As it ends a tick that hangs it notes in `dir` the load the tick was setting down, if
+/// it was (#9464), so the next start does not do the same again.
 pub fn watch(
     beat: Arc<Heartbeat>,
+    end: ClockEnd,
     real: Real,
     limit_ms: i64,
     (dir, build, work): (PathBuf, String, Arc<worldd::stalled::Work>),
 ) {
-    watch_then(beat, real, limit_ms, HARD_MS, move || {
+    watch_then(beat, end, real, limit_ms, HARD_MS, move || {
         let at = worldd::answers::now() / 1000;
         let at = u64::try_from(at).unwrap_or(0);
         worldd::stalled::note(&dir, &build, &work, at, NOTE_WITHIN);
@@ -137,12 +144,13 @@ pub fn watch(
 }
 
 /// [`watch`] with its hard limit given (`--watchdog-hard-ms`), and no note.
-pub fn watch_to(beat: Arc<Heartbeat>, real: Real, limit_ms: i64, hard_ms: i64) {
-    watch_then(beat, real, limit_ms, hard_ms, || {});
+pub fn watch_to(beat: Arc<Heartbeat>, end: ClockEnd, real: Real, limit_ms: i64, hard_ms: i64) {
+    watch_then(beat, end, real, limit_ms, hard_ms, || {});
 }
 
 fn watch_then(
     beat: Arc<Heartbeat>,
+    end: ClockEnd,
     mut real: Real,
     limit_ms: i64,
     hard_ms: i64,
@@ -158,6 +166,17 @@ fn watch_then(
             let begun = beat.begun();
             let (tick, at) = beat.read();
             let quiet = (real.now() - at) / 1000;
+            if let Some(words) = end.panicked() {
+                use worldd::said::To;
+                let line = format!("clock-panicked: after tick {tick}: {words}");
+                worldd::said::exit(
+                    EXIT_CLOCK_PANICKED,
+                    vec![
+                        (To::Out, format!("watchdog: {line}")),
+                        (To::Err, format!("worldd: {line}")),
+                    ],
+                );
+            }
             // #5634: its lines never hold it up (`worldd::said`), so no print keeps it from the exit.
             match w.look(begun, quiet) {
                 Verdict::Wedged => {
@@ -296,7 +315,7 @@ pub fn run(args: &[String]) -> i32 {
         last
     );
     let beat = Arc::new(Heartbeat::new(now));
-    watch_to(beat.clone(), real, limit, hard);
+    watch_to(beat.clone(), ClockEnd::default(), real, limit, hard);
     crate::ready();
     let mut failed = None;
     loop {

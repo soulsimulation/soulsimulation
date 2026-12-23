@@ -2844,7 +2844,7 @@ pub(crate) mod support_tests {
         e.activities.next = tree.next();
         e.activities.start(&mut tree, &mut c, ask, key).unwrap();
         e.activities.next = tree.next();
-        assert!(e.rider_held(&mut tree, &c, key, load, 6_000_000));
+        assert!(e.rider_held(&mut tree, &c, key, load, 6_000_000, None));
         let walk = |e: &Engine, tree: &Tree| {
             let named = BTreeMap::from([(super::super::CREW_WALK, key.to_value())]);
             e.bound(tree, front, "eden:walk", None, &named)

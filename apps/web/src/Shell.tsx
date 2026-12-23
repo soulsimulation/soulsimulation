@@ -245,7 +245,7 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
   const tourHandle=viewerHandle;
   const exploreSeen=useRef(false),exploreOn=exploreAvailable(exploreSeen.current,viewerState);exploreSeen.current=!!viewerState&&(exploreSeen.current||exploreOn);  // V1: a viewer blip no longer unmounts Explore; once seen, it returns with live after history
   const explorePage=viewerHandle?.locationPage?.()??null;
-  const exploreLocations=arrivalOver()?viewerHandle?.locations?.()??[]:[];  // P7b: the first scan of the world's views (~0.12 s on a 4x phone) waits for the card
+  const exploreLocations=()=>arrivalOver()?viewerHandle?.locations?.()??[]:[];  // P7b: the first scan of the world's views (~0.12 s on a 4x phone) waits for the card; EdenTour asks while it is open
   const exploreName=worldName;
   const soulBodies=bodiesFromEvents(sim.edge??[]);
   const localClassroomPresentation=classroomProjection(edenExpansion,sim.conn.welcome?.worldId,Object.hasOwn(r.entities,classroomScreenEntityId),viewerState?.presentation==='live'&&!viewerState.loading&&!viewerState.unavailableReason,lessonIndex,cfg.worldId);
