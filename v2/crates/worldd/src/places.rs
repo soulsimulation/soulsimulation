@@ -1026,12 +1026,29 @@ enum Step {
 /// The ground within `board` of `slot`, ring by ring out from it, nearest `stand` in the first ring that has any whose
 /// step `fits` finds roomy, else in the first with any narrow ([`board_from`]). `fits` is asked before the walk map: a
 /// lookup costs far more than the few boxes near a place, and beside a wall most steps are crossed.
+///
+/// #9525: ground a walk from the world's entry does not reach ([`sim::walk::town::View::sealed`]: a pocket between a
+/// wardrobe's side, a wall and a bed) is passed over while other ground fits, as [`clear_near`] passes over it: a walk
+/// sent there ends `no-way`. With none but such ground (a room sealed off whole), that ground, as before.
 fn board_ring(
+    view: &sim::walk::town::View<'_>,
+    floor: Id,
+    ends: (Vec3, Vec3),
+    board: i64,
+    fits: &dyn Fn(Vec3) -> Option<Step>,
+) -> Option<Vec3> {
+    board_ring_on(view, floor, ends, board, fits, true)
+        .or_else(|| board_ring_on(view, floor, ends, board, fits, false))
+}
+
+/// [`board_ring`]'s one pass: over ground a walk from the world's entry reaches (`open`), or over any ground.
+fn board_ring_on(
     view: &sim::walk::town::View<'_>,
     floor: Id,
     (slot, stand): (Vec3, Vec3),
     board: i64,
     fits: &dyn Fn(Vec3) -> Option<Step>,
+    open: bool,
 ) -> Option<Vec3> {
     let pitch = sim::spots::REACH_PITCH;
     let mut narrow = None;
@@ -1056,7 +1073,9 @@ fn board_ring(
                 continue;
             }
             // With no reach, the point itself or none ([`sim::spots::within`]).
-            if let Some(p) = view.stand_near(floor, p, 1, None) {
+            if let Some(p) = view.stand_near(floor, p, 1, None)
+                && !(open && view.sealed(floor, p))
+            {
                 best[usize::from(step == Step::Narrow)] = Some((gap, p));
             }
         }
