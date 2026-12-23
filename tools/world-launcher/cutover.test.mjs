@@ -399,8 +399,8 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
   assert.equal((await get('/w/fresh/eden.mjs')).status, 200, 'its client is the binding\'s');
   assert.equal(await (await get('/w/fresh/v2/bodies/bodies.json')).text(), '{"format":"souls/bodies/1","bodies":[]}', 'its bodies are the binding\'s');
   const oak = await get(`/w/fresh/asset-view/${sha}.glb`);
-  assert.deepEqual([oak.status, await oak.text()], [200, String(model)], '#9856: a model of the library, which its page draws');
-  assert.equal((await get(`/w/fresh/asset-view/${'0'.repeat(64)}.glb`)).status, 404);
+  assert.deepEqual([oak.status, oak.headers.get('content-type'), await oak.text()], [200, 'model/gltf-binary', String(model)], '#9856: a model of the library, which its page draws');
+  assert.equal((await get(`/w/fresh/asset-view/${'0'.repeat(64)}.glb`)).status, 404, 'a model that is not there');
   const act = await fetch(`${base}/w/fresh/v1/edge/act`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
   assert.equal(act.status, 409); assert.equal((await act.json()).code, 'world.new-engine');
   const scene = await get('/w/fresh/v1/scene', { accept: 'application/json' });

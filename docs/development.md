@@ -167,7 +167,7 @@ changed (the engine's source aside). It asks nothing of any address but the copy
 For a picture before and one after, put `?shot&eye=<x>,<y>,<z>&at=<x>,<y>,<z>` (metres) behind the address: the camera stays there.
 
 A kind whose shape you changed in its entry (`looks.shape` in `content/kinds`) is drawn with that shape, in a copy started
-after the change. The page has an older drawing of its own for some kinds, a table, a house or a balloon among them
+after the change. The page has an older drawing of its own for about half of the kinds, a chair, a house or a balloon among them
 (`packages/world-compiler/src/core-kit`), and uses that one whatever the entry's shape says.
 
 To catch the Soul on its way, send `<folder>/soul act walk:<x>,<z>` without `--wait`, then the creator's command.
