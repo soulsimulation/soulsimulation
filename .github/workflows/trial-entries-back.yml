@@ -1,0 +1,41 @@
+name: trial entries back
+on:
+  push:
+    branches: [trial/entries-back-in-use]
+permissions:
+  contents: read
+jobs:
+  entries-back:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: v2
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned Rust toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy --no-self-update
+      - name: Formatting
+        run: |
+          cargo fmt && git diff > "$RUNNER_TEMP/fmt.diff"
+          echo "--- fmt"; cat "$RUNNER_TEMP/fmt.diff"
+      - name: Tests, with the rule and without it
+        run: |
+          set +e
+          bad=0
+          say() { echo "=== $1: $2"; }
+          cargo clippy --locked -p worldd --all-targets -- -D warnings; r=$?; say clippy $r; [ $r = 0 ] || bad=1
+          cargo test --locked -p worldd --bins --no-fail-fast -- entries_upgrade held_entries --nocapture; r=$?; say "unit tests" $r; [ $r = 0 ] || bad=1
+          cargo test --locked -p worldd --test edit_served -- entries_back --nocapture; r=$?; say "served tests" $r; [ $r = 0 ] || bad=1
+          sed -i 's/if e.lacks.is_some() {/if false {/' crates/worldd/src/entries_upgrade/back.rs
+          git diff --stat -- crates/worldd/src/entries_upgrade/back.rs
+          grep -c 'if false {' crates/worldd/src/entries_upgrade/back.rs || bad=1
+          cargo test --locked -p worldd --test edit_served -- i9512_a_thing_only --nocapture > "$RUNNER_TEMP/off.txt" 2>&1; r=$?; tail -40 "$RUNNER_TEMP/off.txt"
+          say "without the rule (must fail)" $r
+          grep -q 'test result: FAILED. 0 passed; 1 failed' "$RUNNER_TEMP/off.txt" || bad=1
+          exit $bad
