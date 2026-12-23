@@ -351,6 +351,62 @@ processor time from every other world for as long as it looped, so its next laun
 
 `v2/tools/ops/o1-hold.sh` runs all of this under a real systemd, as an unprivileged user on Linux.
 
+## Words that do not read (`text-corrupt`)
+
+A world keeps its words in `log.text/text`, and the list of the hidden and the erased ones in `log.text/removed`. When
+one of the two is damaged, a start that cannot read it ends, exit 1. The unit tries again for ever (`restart-loop`), and
+no try can succeed: the file stays as it is. `journalctl -u worldd@<world>` names the file and the byte:
+
+```text
+worldd serve: the text store: text-corrupt: text: the record at byte 8421 does not check
+worldd serve: the text store: text-corrupt: text: the record at byte 8421 is damaged, and a whole one follows at byte 8533
+```
+
+Both files only grow, and each record keeps its place, so the backup's copy is an earlier beginning of the same file.
+The whole file is that copy, and after it what the world's own file has beyond the copy's end. As root, from a checkout
+of the running release:
+
+```sh
+world=<world> file=<text or removed> byte=<byte>        # as the journal names them
+ops=/var/lib/souls/releases/<commit>/bin/ops            # the running release's
+at=/var/lib/souls/worlds/worlds/$world
+mend=$(mktemp -d /var/lib/souls/words-mend.XXXXXX)      # root's alone: it will hold people's words
+bash v2/tools/ops/world-stop.sh "$world"
+systemd-run --quiet --wait --pipe --collect -p EnvironmentFile=-/etc/souls/directory.env \
+  -p EnvironmentFile=/etc/souls/secrets.env "$ops" world-restore "$world" --to "$mend/copy" --from "$at"
+size=$(stat -c %s "$mend/copy/log.text/$file")
+```
+
+`world-restore` only reads the bucket and the world's folder, and writes into the new one. It reads the world's whole
+log, so an old world takes minutes and the room of its log. A release up to and including 0.197 carries no `ops`: build it
+there with `cargo build --release -p ops`. When it ends with its line `world-restore: <world> records ...`, go on:
+
+```sh
+( set -eu
+  : "${size:?no copy came back}"
+  cp -p "$at/log.text/$file" "$mend/damaged"
+  if [ "$byte" -lt "$size" ]; then
+    { cat "$mend/copy/log.text/$file"; tail -c "+$((size + 1))" "$mend/damaged"; } > "$mend/whole"
+  else
+    head -c "$byte" "$mend/damaged" > "$mend/whole"
+  fi
+  chown --reference="$mend/damaged" "$mend/whole"
+  chmod --reference="$mend/damaged" "$mend/whole"
+  mv "$mend/whole" "$at/log.text/$file"
+) && bash v2/tools/ops/world-start.sh "$world"
+```
+
+- **What is lost:** nothing, when the damaged byte lies within the copy (`byte` below `size`). Past its end, the words
+  from the damaged one on: they were said after the last copy, which is at most 270 s old while `backup` in
+  `health.json` says `current`. What was erased or hidden stays so.
+- **A second damaged place** is named by the next start: do the same again with its byte.
+- **When `world-restore` refuses with `text-corrupt` itself,** the copy does not read either. For `text`, set `size=0` and
+  run the second part: the world comes back without the words from the damaged one on, and `damaged` still has them. For
+  `removed` do not: words that were erased or hidden would be read again. Keep the world stopped, keep both files, and
+  file an issue with the two lines.
+- **Afterwards** remove the `words-mend` folder, once the world has run for a day and `backup` in its `health.json` is
+  `current`.
+
 ## The health record
 
 A world that cannot start writes nothing, so the supervisor keeps its own, in `$WORLDS_ROOT/health/`:
