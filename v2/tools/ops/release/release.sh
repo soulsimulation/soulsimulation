@@ -371,7 +371,7 @@ stage() {
   verify "$sha"
 }
 
-every_world() { find "$WORLDS_ROOT/worlds" -mindepth 1 -maxdepth 1 -type d 2> /dev/null | sed 's|.*/||' | sort; }
+every_world() { [ ! -d "$WORLDS_ROOT/worlds" ] || find "$WORLDS_ROOT/worlds" -mindepth 1 -maxdepth 1 -type d 2> /dev/null | sed 's|.*/||' | sort; }
 # A world whose worldd unit is disabled was stopped on purpose, its data kept (29 Nov: five test worlds, Gene's
 # choice). So is a world being archived or archived (#7498): the archive's fence, $ETC/placement-data/archived/<world>,
 # is set before its units stop, and both units test it before they start (worldd@.service, souls-gateway@.service), so
@@ -508,30 +508,42 @@ support_ops() (
   if command -v timeout > /dev/null; then exec timeout -k 5 "$SUPPORT_WITHIN_S" "$rel/bin/ops" support-ship --in-release "$@"; fi
   exec "$rel/bin/ops" support-ship --in-release "$@"
 )
-# support_ship <rel>: every world's support to the bucket where none lies yet. It never stops a release: whether the
-# templates may be replaced is supported()'s to say, by asking the bucket.
+# missing_of <the command's output>: `<instance> <why>`, one missing world a line. named: the worlds the operator let go
+# missing, in $ETC/support-missing (one instance a line, # a comment). but <these> <those>: the lines of <these> whose
+# first word is no first word of <those>.
+missing_of() { sed -n 's/^missing \([0-9A-Za-z._-]\{1,\}\): /\1 /p' <<< "$1" | sort -u; }
+named() { sed 's/#.*//; s/[[:space:]]//g; /^$/d' "$ETC/support-missing" 2> /dev/null | sort -u || true; }
+but() { awk 'NR == FNR { those[$1] = 1; next } NF && !($1 in those)' <(echo "$2") <(echo "$1"); }
+# support_ship <rel> [instance...]: every world's support (these worlds', when any is named) to the bucket where none lies
+# yet. It never stops a release: whether the templates may be replaced is supported()'s to say, by asking the bucket.
 support_ship() {
-  local s=0 why
-  if why=$(no_support "$1"); then echo "support: not shipped: $why"; return 0; fi
-  support_ops "$1" > /dev/null 2>&1 || s=$?
+  local s=0 why out rel=$1 only=() w
+  shift
+  for w; do only+=(--world "$w"); done
+  if why=$(no_support "$rel"); then echo "support: not shipped: $why"; return 0; fi
+  out=$(support_ops "$rel" ${only[@]+"${only[@]}"} 2> /dev/null) || s=$?
   if [ "$s" = 0 ]; then echo "support: shipped for every world that had none in the bucket"
+  elif [ "$s" = 1 ] && [ -n "$(missing_of "$out")" ] && [ -z "$(but "$(missing_of "$out")" "$(named)")" ]; then
+    echo "support: shipped for every world that had none in the bucket, but those named in support-missing"
   else echo "warn: release.support-ship: ops support-ship exited $s: placement asks the bucket before it replaces a template"; fi
 }
-# supported <rel>: whether every world's support is in the bucket, so the templates may be replaced; else 1, with the
+# supported <rel> [instance...]: whether every world's (or these worlds') support is in the bucket, so the templates may be replaced; else 1, with the
 # reason in WAITS. A world that has nothing to ship (its folder broken or gone) would hold every release: the operator
 # names it in $ETC/support-missing (one instance a line, # a comment), and only the worlds named there may be missing.
 WAITS=
 supported() {
-  local out s=0 why note=$ETC/support-check.txt named missing left known stale unread
-  if why=$(no_support "$1"); then echo "support: not asked: $why"; return 0; fi
-  out=$(support_ops "$1" --check 2> /dev/null) || s=$?
+  local out s=0 why note=$ETC/support-check.txt named missing left known stale unread rel=$1 only=() w
+  shift
+  for w; do only+=(--world "$w"); done
+  if why=$(no_support "$rel"); then echo "support: not asked: $why"; return 0; fi
+  out=$(support_ops "$rel" --check ${only[@]+"${only[@]}"} 2> /dev/null) || s=$?
   # one world a line, by name and why; for the operator, on the machine only
-  missing=$(sed -n 's/^missing \([0-9A-Za-z._-]\{1,\}\): /\1 /p' <<< "$out" | sort -u)
-  named=$(sed 's/#.*//; s/[[:space:]]//g; /^$/d' "$ETC/support-missing" 2> /dev/null | sort -u) || true
-  left=$(awk 'NR == FNR { named[$1] = 1; next } NF && !($1 in named)' <(echo "$named") <(echo "$missing"))
-  known=$(awk 'NR == FNR { named[$1] = 1; next } NF && ($1 in named)' <(echo "$named") <(echo "$missing"))
-  stale=$(awk 'NR == FNR { missing[$1] = 1; next } NF && !($1 in missing)' <(echo "$missing") <(echo "$named"))
-  rm -f "$note"
+  missing=$(missing_of "$out") named=$(named)
+  left=$(but "$missing" "$named")
+  known=$(but "$missing" "$left")
+  stale=
+  # asked for some worlds only, it says nothing of the others: neither of a name to take out nor for the note
+  if [ ${#only[@]} = 0 ]; then stale=$(but "$named" "$missing"); rm -f "$note"; fi
   (
     umask 077
     { grep -E '^(missing|unread)' <<< "$out" || true
@@ -554,6 +566,7 @@ supported() {
     return 1
   fi
   if [ -n "$known" ]; then echo "warn: release.support-missing: going on without $(reasons "$known"), each named in support-missing"
+  elif [ ${#only[@]} != 0 ]; then echo "support: every world made since has a support in the bucket that fits it"
   else echo "support: every world has a support in the bucket that fits it"; fi
 }
 # reasons <`<instance> <why>` lines>: how many worlds and why, never which: `3 worlds (2 not in the bucket, 1 there but
@@ -1631,9 +1644,10 @@ unswap() {
 }
 # halted <check|run>: what a placement that was killed left. run puts every rename back, so the worldd, ops/, pin and
 # templates are again the ones from before, together, and starts the units that run had stopped; the placement then goes
-# on as a first one. check says so, changes nothing, and returns 1 when there are renames to put back.
+# on as a first one. They usually run again by then (a run dies with its connection, after it started them), so with
+# renames to put back both are stopped first, as for the renames. check says so, changes nothing, and returns 1 when there are renames to put back.
 halted() {
-  local act=$1 had live prev names= units u
+  local act=$1 had live prev names= units all u
   [ -e "$RENAMING" ] || return 0
   SWAPPED=()
   units=$(sed -n $'s/^stopped\t\\(souls-[a-z]*\\.service\\)$/\\1/p' "$RENAMING" | sort -u)
@@ -1647,10 +1661,20 @@ halted() {
     echo "placement: a run was stopped between its renames (${names# }): run puts back what was there before them, then does them again; check only, nothing changed"
     return 1
   fi
+  if [ ${#SWAPPED[@]} -gt 0 ]; then
+    quiet souls-host.service || true
+    if ! placed; then
+      resume
+      refuse "release.placement-busy: souls-place.service was still placing a world after ${RELEASE_PLACE_WAIT_S:-300} s; what a stopped run left is as it was: run this again"
+    fi
+    quiet souls-directory.service || true
+  fi
+  all=$(printf '%s\n' "$units" ${STOPPED[@]+"${STOPPED[@]}"} | sort -u)
+  STOPPED=()
   unswap
+  for u in $all; do systemctl restart "$u" || true; done
   [ ! -e "$RENAMING" ] || refuse "release.placement-halted: a run was stopped between its renames and not all of them could be put back; .placement.renaming in the library names them"
   [ -z "$names" ] || echo "placement: a run was stopped between its renames: put back what was there before them (${names# }); they are done again below"
-  for u in $units; do systemctl restart "$u" || true; done
   [ -z "$units" ] || echo "placement: that run had stopped $(paste -sd ' ' - <<< "$units"): started again"
 }
 # directory_here: whether this machine runs the directory: it is set up here (directory.args), or runs.
@@ -1678,6 +1702,14 @@ directory_answers() {
   directory_here || return 0
   got=$(answers 401 -X POST "$(directory_url)/v1/account/session") \
     || refuse "release.placement-directory-unhealthy: souls-directory.service answered $got, not 401 (journalctl -u souls-directory.service)"
+}
+# placed: waits until souls-place.service places no world, for at most 5 minutes; 1 when it still does.
+placed() {
+  local end=$((SECONDS + ${RELEASE_PLACE_WAIT_S:-300}))
+  while systemctl is-active --quiet souls-place.service 2> /dev/null; do
+    [ "$SECONDS" -lt "$end" ] || return 1
+    sleep 1
+  done
 }
 # quiet <unit>: stopped when it runs, and started again by resume. resume: every unit quiet stopped, last first.
 STOPPED=()
@@ -1928,20 +1960,19 @@ placement() {
     STOPPED+=(souls-host.service)
     REVIVED=1
   fi
-  s=$((SECONDS + ${RELEASE_PLACE_WAIT_S:-300}))
-  while systemctl is-active --quiet souls-place.service 2> /dev/null; do
-    if [ "$SECONDS" -ge "$s" ]; then
-      resume
-      rm -f "$RENAMING"
-      refuse "release.placement-busy: souls-place.service was still placing a world after ${RELEASE_PLACE_WAIT_S:-300} s; nothing renamed"
-    fi
-    sleep 1
-  done
+  if ! placed; then
+    resume
+    rm -f "$RENAMING"
+    refuse "release.placement-busy: souls-place.service was still placing a world after ${RELEASE_PLACE_WAIT_S:-300} s; nothing renamed"
+  fi
   # Nothing makes a world now. One made since the list was read has not been asked for: now it is, with little time.
-  if [ "$(every_world)" != "$had" ]; then
+  s=$(but "$(every_world)" "$had")
+  if [ -n "$s" ]; then
     SUPPORT_WITHIN_S=$SUPPORT_PAUSED_S
-    support_ship "$rel"
-    if ! supported "$rel"; then
+    # shellcheck disable=SC2086 # one instance a word
+    support_ship "$rel" $s
+    # shellcheck disable=SC2086
+    if ! supported "$rel" $s; then
       waits "$sha" "$pin"
       return 0
     fi
@@ -1967,8 +1998,12 @@ placement() {
     echo "placement: no directory runs here: none to restart"
   elif ! s=$(answers 401 -X POST "$(directory_url)/v1/account/session"); then
     echo "placement: souls-directory.service answered $s, not 401: the previous worldd, ops/, pin and templates go back"
+    # nothing creates while they do: both are stopped again, as for the renames
+    quiet souls-host.service || true
+    placed || true
+    quiet souls-directory.service || true
     unswap
-    systemctl restart souls-directory.service || true
+    resume
     refuse "release.placement-directory-unhealthy: souls-directory.service answered $s, not 401, on the republished catalogue; the previous one is back"
   else
     echo "placement: souls-directory.service reads the new catalogue and answers 401"
@@ -2071,23 +2106,30 @@ remote() {
 # alone <command> [args]: a command that changes the worlds or New world holds $WORLDS_ROOT/release.lock from its first
 # line to its last, so nothing else on the machine (an operator's archive) works on a world meanwhile: it asks
 # `flock -n -s <the file> true`, which exits 1 while a release holds it. A second release is refused, after 5 s.
+# `placement check` holds it shared, beside other work of that kind: it uses the folder a run makes its templates in, so
+# it is refused while a release is at work, and a release while it is.
 # The file is held by a process of its own that ends within half a second of this one, however this one ends, and is
 # given to no other: a program that outlives the run (one that hangs, a unit it started) can never hold it.
 alone() {
-  local me got
-  case "$1 ${3:-}" in "move "* | "rollback "* | "placement run" | "reseed run" | "reseed-undo run") ;; *) return 0 ;; esac
+  local me got how=-x
+  case "$1 ${3:-}" in "move "* | "rollback "* | "placement run" | "reseed run" | "reseed-undo run") ;; "placement check") how=-s ;; *) return 0 ;; esac
   command -v flock > /dev/null || return 0
   mkdir -p "$WORLDS_ROOT"
   me=$(exec sh -c 'echo $PPID') # this shell, which is not $$ in a pipe
   read -r got < <(
     trap '' HUP INT TERM PIPE
+    { true >> "$WORLDS_ROOT/release.lock"; } 2> /dev/null || { echo shut; exit 0; }
     exec 9>> "$WORLDS_ROOT/release.lock"
-    if ! flock -w 5 9; then echo busy; exit 0; fi
+    if ! flock "$how" -w 5 9; then echo busy; exit 0; fi
     echo held
     exec < /dev/null > /dev/null 2>&1
     while kill -0 "$me"; do sleep 0.5 9>&-; done
   ) || true
-  [ "$got" = held ] || refuse "release.running: another release, or an operator's work on a world, holds release.lock: nothing changed"
+  case $got in
+    held) ;;
+    busy) refuse "release.running: a release is at work here, or a check or an operator's work on a world: it holds release.lock: nothing changed; run this again when it has ended (who: fuser -v $WORLDS_ROOT/release.lock)" ;;
+    *) refuse "release.lock-shut: $WORLDS_ROOT/release.lock cannot be opened or locked: nothing changed" ;;
+  esac
 }
 
 main() {
