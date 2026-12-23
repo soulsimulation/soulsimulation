@@ -27,7 +27,7 @@ const SUPPORT = ['world.json', 'facts.json', 'facts.courses', 'header.kinds', 'w
 const sh = (program, args, opt = {}) => spawnSync(program, args, { encoding: 'utf8', timeout: 600_000, maxBuffer: 1 << 28, ...opt });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Every file under `root`, the folder store's own locks left out. */
-const files = (root) => (existsSync(root) ? readdirSync(root, { recursive: true }).map(String).filter((f) => !f.startsWith('.') && statSync(join(root, f)).isFile()).sort() : []);
+const files = (root) => (existsSync(root) ? readdirSync(root, { recursive: true }).map(String).filter((f) => !f.startsWith('.') && statSync(join(root, f), { throwIfNoEntry: false })?.isFile()).sort() : []);
 const hash = (p) => createHash('sha256').update(readFileSync(p)).digest('hex');
 /** Every file under `root` with its hash: what a bucket holds. */
 const held = (root) => Object.fromEntries(files(root).map((f) => [f, hash(join(root, f))]));

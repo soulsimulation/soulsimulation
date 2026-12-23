@@ -242,7 +242,11 @@ fn ship(args: &Args) -> R<i32> {
         say(&format!(
             "support-ship: that is over {} MB: {}. Allow more with --most-mb <n>",
             args.most / 1_000_000,
-            if args.check { "a run would stop here" } else { "stopped, nothing written" }
+            if args.check {
+                "a run would stop here"
+            } else {
+                "stopped, nothing written"
+            }
         ));
         if !args.check {
             return Ok(3);
@@ -388,7 +392,8 @@ fn releasing(root: &Path) -> R<Option<String>> {
 /// The world folders under `root`, by name; what is not a world's (a restore's stage) is passed over.
 fn folders(root: &Path) -> R<Vec<(String, PathBuf)>> {
     let at = root.join("worlds");
-    let read = std::fs::read_dir(&at).or_else(|e| refuse("io", format!("{}: {e}", at.display())))?;
+    let read =
+        std::fs::read_dir(&at).or_else(|e| refuse("io", format!("{}: {e}", at.display())))?;
     let mut out = Vec::new();
     for e in read {
         let e = e.or_else(|e| refuse("io", format!("{}: {e}", at.display())))?;
@@ -447,7 +452,10 @@ fn places(root: &Path, only: &BTreeSet<String>) -> R<Vec<Place>> {
         }
     }
     if let Some(w) = only.iter().find(|w| !out.iter().any(|p| p.name == **w)) {
-        return refuse("support-ship-world", format!("no world {w} on this machine"));
+        return refuse(
+            "support-ship-world",
+            format!("no world {w} on this machine"),
+        );
     }
     out.retain(|p| only.is_empty() || only.contains(&p.name));
     Ok(out)
@@ -523,7 +531,10 @@ fn folder(p: &Place) -> R<(BTreeMap<&'static str, Files>, Result<Whole, String>)
         }
         std::thread::sleep(Duration::from_millis(300));
     }
-    refuse("folder-changing", "its files did not stand still for ten reads")
+    refuse(
+        "folder-changing",
+        "its files did not stand still for ten reads",
+    )
 }
 
 /// A folder that is whole: whether it is a fork, and what the judging could not tell.
@@ -584,7 +595,9 @@ fn whole(dir: &Path, name: &str) -> Result<Whole, String> {
             n.iter().zip(&named).filter(|(a, b)| a != b).count()
         });
         if changed > 0 {
-            note = format!("{changed} of {entries} entries changed since it was seeded, by a release or not");
+            note = format!(
+                "{changed} of {entries} entries changed since it was seeded, by a release or not"
+            );
         }
     }
     Ok(Whole { fork, note })
@@ -675,7 +688,9 @@ fn look(m: &Machine, p: &Place) -> R<Look> {
             return Ok(Look {
                 life,
                 made: made(kept.as_ref().is_ok_and(|w| w.fork)),
-                note: kept.map_or(String::new(), |_| format!("{broken}; the bucket's copy is whole")),
+                note: kept.map_or(String::new(), |_| {
+                    format!("{broken}; the bucket's copy is whole")
+                }),
                 states: states.into(),
                 hashes: BTreeMap::new(),
             });
@@ -684,7 +699,10 @@ fn look(m: &Machine, p: &Place) -> R<Look> {
     let (mut states, mut hashes) = (Vec::new(), BTreeMap::new());
     for (name, file) in STORES {
         let Some(files) = mine.get(name) else {
-            return refuse("folder-lacks", format!("{file}, though the folder is whole"));
+            return refuse(
+                "folder-lacks",
+                format!("{file}, though the folder is whole"),
+            );
         };
         let plain = pack(files);
         let hash = sha256(&plain);
@@ -755,7 +773,9 @@ fn kept(
         }
         Ok(())
     };
-    let out = lay().map_err(|e| e.to_string()).and_then(|()| whole(&d, &p.name));
+    let out = lay()
+        .map_err(|e| e.to_string())
+        .and_then(|()| whole(&d, &p.name));
     let _ = std::fs::remove_dir_all(&d);
     out
 }
@@ -808,7 +828,11 @@ fn write(m: &Machine, p: &Place, l: &mut Look, goes: &impl Fn(&Look, &State) -> 
             None => State::Absent,
         };
         if matches!(state, State::Same) {
-            say(&format!("shipped {}: {name}, {} bytes", p.name, plain.len()));
+            say(&format!(
+                "shipped {}: {name}, {} bytes",
+                p.name,
+                plain.len()
+            ));
         }
         l.states[i].1 = state;
     }
@@ -841,7 +865,12 @@ fn lacks(l: &Look) -> Option<String> {
             .map(|n| STORES.iter().find(|s| s.0 == n).map_or(n, |s| s.1))
             .collect()
     };
-    if let Some(State::Nothing(why)) = l.states.iter().map(|s| &s.1).find(|s| matches!(s, State::Nothing(_))) {
+    if let Some(State::Nothing(why)) = l
+        .states
+        .iter()
+        .map(|s| &s.1)
+        .find(|s| matches!(s, State::Nothing(_)))
+    {
         return Some(format!("{NOTHING}: {why}"));
     }
     let unfit = of(|s| matches!(s, State::Unfit { .. }));
@@ -850,7 +879,11 @@ fn lacks(l: &Look) -> Option<String> {
         (true, true) => None,
         (true, false) => Some(format!("{ABSENT}: {}", absent.join(", "))),
         (false, true) => Some(format!("{UNFIT}: {}", unfit.join(", "))),
-        (false, false) => Some(format!("{UNFIT}: {}; {ABSENT}: {}", unfit.join(", "), absent.join(", "))),
+        (false, false) => Some(format!(
+            "{UNFIT}: {}; {ABSENT}: {}",
+            unfit.join(", "),
+            absent.join(", ")
+        )),
     }
 }
 
