@@ -552,7 +552,8 @@ it holds anything else. A panel that shows another thing's level, or its own, an
 ```
 
 The thing an act names must be one the asking Soul has in its own copy of the world and that is not kept from it; there
-is no other limit of distance. A thing in a closed container is refused `thing-missing`, in the words of a thing that
+is no other limit of distance, unless its argument has a `select`: then only a thing that selector could pick may be
+named, as in any other act. A thing in a closed container is refused `thing-missing`, in the words of a thing that
 was never there. It is asked about again as the act's effects land: one that has gone by then, out of the world or out of
 the Soul's sight, is refused in the same words. The tie goes when either thing is taken out of the world; it stays when
 one of them is moved, put away or held by a Soul that sleeps or leaves. What a shipped entry writes must be read by the
