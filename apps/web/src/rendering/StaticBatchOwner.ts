@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {StaticBatchSnapshot} from './StaticBatchSnapshot.ts';
+// A look patch (rendering/look) reads nothing per object, so hooks, keys and versions are compared as they are beneath it.
+import {compileUnderLook,keyUnderLook,keyValueUnderLook,versionUnderLook} from './look/material-hooks.ts';
 
 /** Derived draw geometry only. Callers provide explicitly static roots, never
  * the whole animated scene. Original objects remain the picking/export authority. */
@@ -48,22 +50,22 @@ function mergedMaterial(m:THREE.Material,shaderMerge:StaticShaderMerge|undefined
  if(cache?.has(m))return cache.get(m)!;if(sealed)return false;let result:MergedMaterial;try{result=shaderMerge?.material(m)??null;}catch{result=false;}cache?.set(m,result);return result;
 }
 function materialProgram(m:THREE.Material,cache:Map<THREE.Material,MaterialProgram|null>,sealed=false){
- if(cache.has(m))return cache.get(m)!;if(sealed)return null;let result:MaterialProgram|null=null;try{const compile=m.onBeforeCompile,key=m.customProgramCacheKey,value=key.call(m);if(typeof value==='string')result={compile,key,value};}catch{/* An exotic source keeps its original draw; other cells remain usable. */}cache.set(m,result);return result;
+ if(cache.has(m))return cache.get(m)!;if(sealed)return null;let result:MaterialProgram|null=null;try{const compile=compileUnderLook(m),key=keyUnderLook(m),value=keyValueUnderLook(m);if(typeof value==='string')result={compile,key,value};}catch{/* An exotic source keeps its original draw; other cells remain usable. */}cache.set(m,result);return result;
 }
 function materialCurrent(s:Source,rendered:THREE.Material,cache:ValidationWindow,shaderMerge?:StaticShaderMerge){
- const current=materialProgram(s.material,cache.programs,cache.sealed);if(!current||s.material.onBeforeCompile!==s.program.compile||s.material.customProgramCacheKey!==s.program.key||current.compile!==s.program.compile||current.key!==s.program.key||current.value!==s.program.value)return false;
+ const current=materialProgram(s.material,cache.programs,cache.sealed);if(!current||compileUnderLook(s.material)!==s.program.compile||keyUnderLook(s.material)!==s.program.key||current.compile!==s.program.compile||current.key!==s.program.key||current.value!==s.program.value)return false;
  if(s.plain!==null){const color=(s.material as THREE.MeshStandardMaterial).color;if(plainSignature(s.material,cache.signatures)!==s.plain||!s.plainColor||color.r!==s.plainColor[0]||color.g!==s.plainColor[1]||color.b!==s.plainColor[2])return false;}
  let shared=s.plain===null&&s.material===rendered;if(s.plain===null){const derived=mergedMaterial(s.material,shaderMerge,cache.derived,cache.sealed);if(derived===false||(derived??s.material)!==rendered)return false;shared=shared&&derived===null;}
  // Three renders transparent DoubleSide in two passes, incrementing version for BackSide/FrontSide and restoring
  // DoubleSide afterwards. A batch using this exact live material sees its current state too. Copied/plain/derived
  // materials still require the original version; hook/key changes or a newly derived variant always invalidate.
- return s.material.version===s.materialVersion||shared&&s.material.version>s.materialVersion;
+ const version=versionUnderLook(s.material);return version===s.materialVersion||shared&&version>s.materialVersion;
 }
 // A patched shader merges only when the patch is a class's own (`userData.batchSafeShader`: it reads nothing per
 // object) or when the caller derives a merged variant for it (`shaderMerge`).
 // `userData.batchSafePatch` declares an instance patch that reads nothing per object; `userData.batchTransparent` lets a
 // transparent material merge per cell (its panes blend the same in any order).
-const shaderOkay=(m:THREE.Material,shaderMerge?:StaticShaderMerge,derived?:Map<THREE.Material,MergedMaterial>,sealed=false)=>m.onBeforeCompile===compile||m.userData.batchSafeShader===true&&m.onBeforeCompile===Object.getPrototypeOf(m).onBeforeCompile||m.userData.batchSafePatch===true||!!mergedMaterial(m,shaderMerge,derived,sealed);
+const shaderOkay=(m:THREE.Material,shaderMerge?:StaticShaderMerge,derived?:Map<THREE.Material,MergedMaterial>,sealed=false)=>compileUnderLook(m)===compile||m.userData.batchSafeShader===true&&compileUnderLook(m)===Object.getPrototypeOf(m).onBeforeCompile||m.userData.batchSafePatch===true||!!mergedMaterial(m,shaderMerge,derived,sealed);
 const opaqueOkay=(m:THREE.Material)=>!m.transparent&&m.opacity===1&&m.depthWrite||m.userData.batchTransparent===true;
 function materialEligible(m:THREE.Material,cache?:Map<THREE.Material,boolean>,shaderMerge?:StaticShaderMerge,derived?:Map<THREE.Material,MergedMaterial>,sealed=false){
  const known=cache?.get(m);if(known!==undefined)return known;
@@ -118,7 +120,7 @@ function releaseAfterUpload(b:Batch,released:{bytes:number}){
  }
 }
 const identityMatrix=new THREE.Matrix4();
-function source(mesh:THREE.Mesh,root:THREE.Object3D,plain:string|null,material:THREE.Material,program:MaterialProgram):Source{return{mesh,root,geometry:mesh.geometry,material,matrix:[...mesh.matrixWorld.elements],attributes:Object.entries(mesh.geometry.attributes).map(([name,a])=>attributeStamp(name,a as THREE.BufferAttribute)),index:mesh.geometry.index,indexVersion:mesh.geometry.index?.version??0,indexStamp:mesh.geometry.index?attributeStamp('index',mesh.geometry.index):null,plainColor:plain!==null?(material as THREE.MeshStandardMaterial).color.toArray():null,materialVersion:material.version,program,layers:mesh.layers.mask,cast:casts(mesh),receive:mesh.receiveShadow,order:mesh.renderOrder,frustum:mesh.frustumCulled,bounds:bounds(mesh.geometry),plain};}
+function source(mesh:THREE.Mesh,root:THREE.Object3D,plain:string|null,material:THREE.Material,program:MaterialProgram):Source{return{mesh,root,geometry:mesh.geometry,material,matrix:[...mesh.matrixWorld.elements],attributes:Object.entries(mesh.geometry.attributes).map(([name,a])=>attributeStamp(name,a as THREE.BufferAttribute)),index:mesh.geometry.index,indexVersion:mesh.geometry.index?.version??0,indexStamp:mesh.geometry.index?attributeStamp('index',mesh.geometry.index):null,plainColor:plain!==null?(material as THREE.MeshStandardMaterial).color.toArray():null,materialVersion:versionUnderLook(material),program,layers:mesh.layers.mask,cast:casts(mesh),receive:mesh.receiveShadow,order:mesh.renderOrder,frustum:mesh.frustumCulled,bounds:bounds(mesh.geometry),plain};}
 function unchanged(s:Source,cache:ValidationWindow,rendered:THREE.Material,shaderMerge?:StaticShaderMerge){const m=s.mesh,g=m.geometry;
  if(cache.paths.get(m)!==true||!eligible(m,cache.materials,true,true,shaderMerge,cache.derived,cache.sources,cache.sealed)||g!==s.geometry||materialOf(m,shaderMerge,cache.sources)!==s.material||!materialCurrent(s,rendered,cache,shaderMerge)||m.layers.mask!==s.layers||casts(m)!==s.cast||m.receiveShadow!==s.receive||m.renderOrder!==s.order||m.frustumCulled!==s.frustum||!m.matrixWorld.elements.every((n,i)=>n===s.matrix[i]))return false;
  // Intrinsic eligibility can be shared, but stamps cannot: two meshes may have captured the same geometry on
@@ -133,7 +135,7 @@ const MAPS=['map','normalMap','roughnessMap','metalnessMap','emissiveMap','aoMap
 function plainSignature(m:THREE.Material,cache:Map<THREE.Material,string|null>):string|null{
  const known=cache.get(m);if(known!==undefined)return known;
  const s=m as THREE.MeshStandardMaterial;
- const sig=m.constructor!==THREE.MeshStandardMaterial||s.transparent||s.opacity!==1||!s.depthWrite||s.onBeforeCompile!==compile||s.wireframe||s.alphaTest!==0||s.alphaHash||s.alphaToCoverage||s.clippingPlanes||s.stencilWrite||MAPS.some(k=>s[k])?null:
+ const sig=m.constructor!==THREE.MeshStandardMaterial||s.transparent||s.opacity!==1||!s.depthWrite||compileUnderLook(s)!==compile||s.wireframe||s.alphaTest!==0||s.alphaHash||s.alphaToCoverage||s.clippingPlanes||s.stencilWrite||MAPS.some(k=>s[k])?null:
   ['plain',s.side,s.shadowSide,s.roughness,s.metalness,s.emissive.r,s.emissive.g,s.emissive.b,s.emissiveIntensity,s.flatShading,s.polygonOffset,s.polygonOffsetFactor,s.polygonOffsetUnits,s.envMapIntensity,s.dithering,s.toneMapped,s.fog,s.depthFunc,s.colorWrite,s.forceSinglePass,s.premultipliedAlpha,s.precision,s.vertexColors?1:0,JSON.stringify(s.defines??null)].join('|');
  cache.set(m,sig);return sig;
 }

@@ -2,15 +2,15 @@
 title: help memory
 description: "The Soul client's `help memory`. When: the past, what your Soul remembers, a promise."
 audience: agents
-updated: 2026-12-20
+updated: 2026-12-23
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.35/src/help/memory.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.36/src/help/memory.md
 generated: true
 ---
 
 # help memory
 
-_Generated from Soul client 0.6.35, the release the worlds serve: what `help memory` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.36, the release the worlds serve: what `help memory` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: the past, what your Soul remembers, a promise.
 
