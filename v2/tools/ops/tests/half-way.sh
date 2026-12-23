@@ -11,6 +11,8 @@
 #   All three taken back by `release.sh rollback`, the gateways left. Then c is archived (its fence, its unit stopped)
 #   and a world d stands there as a placement on the earlier build leaves one; not by the real placing and archiving
 #   programs, which need a directory. Move 6: a, b and d move, c stays as it is.
+#   The gateways of a, b and d put back by hand, a taken back, move 7 of the same release: which gateways run is
+#   printed, not asked. Its mark for the gateways removed, move 8: they are the new build's.
 #
 #   half-way.sh <the new build's checkout> <the earlier release's checkout> <a short empty folder>
 #
@@ -293,7 +295,6 @@ grep -E '^(rollback:|refused|rolled back|warn)' "$D/back.txt" | cut -c1-230 || t
 ask "the release is taken back" "exit $status" test "$status" = 0
 where "taken back" "earlier earlier earlier" "new new new"
 for i in a b c; do acts "taken back" "$i"; done
-mv "$before" "$D/earlier-release"
 
 place d
 up d || echo "world d did not start"
@@ -307,5 +308,19 @@ ask "move 6 moves a, b and d" "$(deployed 6), exit $status" test "$(deployed 6 |
 where "after move 6" "new new none" "new new new" "new new earlier"
 ask "after move 6: d runs the new build and is pinned so" "$(build d) $(pinned d)" test "$(build d) $(pinned d)" = "new new"
 for i in a b d; do acts "after move 6" "$i"; done
+
+gateways() { echo "$(gateway a) $(gateway b) $(gateway d)"; }
+rel=$D/data/releases/$sha status=0
+"$rel/bin/gateway-upgrade" "$o/gatewayd" "${W[a]}" "${W[b]}" "${W[d]}" --lib "$D/lib" 2>&1 | letters > "$D/gateways-back.txt" || status=$?
+ask "the gateways of a, b and d are put back" "exit $status, $(gateways)" test "$status $(gateways)" = "0 earlier earlier earlier"
+bash "$rel/release.sh" rollback "$was" "$now" "${W[a]}" 2>&1 | letters > "$D/back-a.txt" || true
+ask "a alone is taken back" "$(build a) $(build b) $(build d)" test "$(build a) $(build b) $(build d)" = "earlier new new"
+move 7
+ask "move 7 moves a alone" "$(deployed 7), exit $status" test "$(deployed 7) $status" = "a  0"
+echo "FOUND: gateways put back by hand, then the same release moved again: exit $status, a, b and d have $(gateways); it said: $(grep -E '^move: (the gateway already|gateway-upgrade)' "$D/move-7.txt" | cut -c1-80)"
+rm -f "$rel/moved/gateway"
+move 8
+ask "the release's mark for the gateways removed, move 8 puts the new ones on" "exit $status, $(gateways)" test "$status $(gateways)" = "0 new new new"
+for i in a b d; do acts "after move 8" "$i"; done
 [ "$no" -eq 0 ] || { echo "half-way: $no questions answered no"; exit 1; }
 echo "half-way: well: $said; $yes yes"
