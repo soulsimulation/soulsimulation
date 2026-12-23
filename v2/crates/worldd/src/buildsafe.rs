@@ -979,6 +979,9 @@ pub struct Taken {
 /// third copy of the ground [`PreparedMaps`] built, so that town is not built again. None when no map was prepared.
 pub struct Committed {
     pub part: Arc<Part>,
+    /// The world's version once it was committed. A crew's part keeps the numbers it was prepared with, which other
+    /// entries may have passed by its commit (#9369), so its own numbers never say whether the town holds it.
+    pub version: u64,
     pub map: Option<Rebuilt>,
     /// #9369: the map of a load the world already had there: its part is in no log, so no version tells whether the
     /// town holds it, and it moves the town's version on by nothing.
@@ -1337,6 +1340,7 @@ impl Moving {
             .parts
             .push(Committed {
                 part,
+                version,
                 map,
                 late: false,
             });
@@ -1351,6 +1355,7 @@ impl Moving {
             .parts
             .push(Committed {
                 part,
+                version: 0,
                 map,
                 late: true,
             });
@@ -1431,13 +1436,6 @@ pub struct TownCopy {
     classes: BTreeSet<Size>,
 }
 
-/// The version after a part's last entry.
-fn after(part: &Part) -> u64 {
-    part.effects
-        .last()
-        .map_or(0, |e| e.envelope.sequence.saturating_add(1))
-}
-
 /// `part` with its entries numbered from `next`.
 fn renumbered(part: &Part, next: u64) -> Option<Part> {
     let mut p = part.clone();
@@ -1495,11 +1493,12 @@ impl TownCopy {
         let mut whole = !matches!(&self.built, Some((_, g, _)) if *g == ground);
         let mut why = "it has none on this open ground".to_string();
         if let Some((at, _, Some(town))) = &mut self.built {
-            for Committed { part: p, map, late } in committed {
-                if after(&p) <= *at && !late {
+            for c in committed {
+                let (p, version, map, late) = (c.part, c.version, c.map, c.late);
+                if version <= *at && !late {
                     continue;
                 }
-                let held = if late { *at } else { after(&p) };
+                let held = if late { *at } else { version };
                 // The ground prepared for the edit, as the walkers' town installs it (#3743).
                 if let Some(r) = map
                     && town.install(r, &p).is_ok()
@@ -2074,5 +2073,50 @@ mod checker_town_tests {
             );
         }
         assert_eq!(checker.built.as_ref().map(|b| b.0), Some(next + 2));
+    }
+
+    /// #9369: a crew's part is prepared off the clock and committed later, its numbers those of its preparation. The
+    /// checker's town takes it although its own version has passed them meanwhile, and leaves out one it holds.
+    #[test]
+    fn a_part_committed_after_the_seed_reaches_the_checkers_town_whatever_its_numbers() {
+        let facts = testworld::generate(1, 0).unwrap();
+        let imported = import_eden::load(&facts.text).unwrap();
+        let (root, ground) = (imported.nodes["world"], imported.nodes["ground"]);
+        let header = import_eden::header(root, &imported.rules).unwrap();
+        let next = imported.tree.to_state().next;
+        let t = &imported.tree;
+        let thing = t
+            .children(t.handle(ground).unwrap())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|&c| t.node(c))
+            .find(|n| n.fields().contains_key(&import_eden::F_SOLIDS))
+            .map(|n| n.id())
+            .expect("a thing with solids on the open ground");
+        let copy = Replica::restored(header.clone(), imported.tree.frozen(), next);
+        let doors = Doors::new(header.clone(), imported.rules.clone(), next);
+        let town = Town::new(imported.tree, ground, doors).unwrap();
+        let mut checker = TownCopy::new(imported.rules.kinds.clone());
+        let moving = Moving::default();
+        // The town as the world had it at `next + 5`.
+        moving.1.lock().unwrap().seed = Some((next + 5, town.duplicate()));
+        checker.add(moving.take());
+        let mut high = |h: u64, version: u64| {
+            // Prepared when the world was at `next`.
+            let part = crate_box(&header, thing, next, h);
+            moving.committed(Arc::new(part), version, None);
+            checker.add(moving.take());
+            let built = checker.on(&copy, Some(ground), false).expect("the town");
+            let n = built.tree.node(built.tree.handle(thing).unwrap()).unwrap();
+            let solids = n.fields().get(&import_eden::F_SOLIDS).unwrap();
+            let has = format!("{solids:?}").contains(&h.to_string());
+            (has, checker.built.as_ref().map(|b| b.0))
+        };
+        assert_eq!(
+            high(1_234, next + 5),
+            (false, Some(next + 5)),
+            "in the seed"
+        );
+        assert_eq!(high(1_357, next + 6), (true, Some(next + 6)), "after it");
     }
 }
