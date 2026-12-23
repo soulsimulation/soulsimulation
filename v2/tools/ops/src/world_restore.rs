@@ -37,6 +37,15 @@
 //!    [`SUPPORT`]. Its `world.json` must name this instance. The world's own `facts.json` and `world.json` are among
 //!    its stores (#7797), shipped when it is placed or reseeded: step 4 brings them back, and the support folder's are
 //!    used only when the bucket holds none, so an imported world needs nothing from the lost machine.
+//!    The rest of a world's support is one of its stores too (#9580: `boot`, `entries/` and the others as one copy,
+//!    `support`, shipped at the world's start and when a file of it has changed). When the bucket holds it, the
+//!    support is the world's own and nothing is copied from `--from`; a fork's is first checked as its start checks
+//!    it ([`worldd::boot::fork_fits`]), and one that does not fit is not used at all. A world whose support never
+//!    shipped gets `--from`'s as before, and a fork's is then checked the same way: a template a release changed
+//!    since the world was made is refused (`restore-support-mismatch`), as is a fork with no `facts.json` of its own
+//!    in the bucket (`restore-no-facts`), never restored to a folder its start refuses. `--from-only` leaves the
+//!    bucket's support where it is and takes `--from`'s: the operator's own choice of support. For a world that is not
+//!    a fork a given `--from` is always taken so, as before.
 //!
 //! It claims nothing. **Who claims is decided by how the folder is started:** `worldd serve` with no store runs a drill
 //! copy that claims and ships nothing; with the store it takes the next epoch as any restart does
@@ -112,8 +121,8 @@ fn say(line: &str) {
     println!("{line}");
 }
 
-const USAGE: &str = "ops world-restore <instance> --to <new folder> [--from <support folder>] [--store <store>] \
-                     [--generation <label>]";
+const USAGE: &str = "ops world-restore <instance> --to <new folder> [--from <support folder> [--from-only]] \
+                     [--store <store>] [--generation <label>]";
 
 /// `ops world-restore ...`. A refusal after the folder is begun takes away what it wrote (the folder was empty or
 /// absent), so the restore can be run again.
@@ -158,6 +167,10 @@ fn restore(args: &[String]) -> R<()> {
     let world = supervisor::World::parse(instance).map_err(|e| err("usage", &e))?;
     let to = PathBuf::from(to);
     let from = arg("--from").map(PathBuf::from);
+    let from_only = args.iter().any(|a| a == "--from-only");
+    if from_only && from.is_none() {
+        return refuse("usage", format!("{USAGE}: --from-only needs --from"));
+    }
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
     let Some(spec) = arg("--store")
         .or_else(|| env("WORLDD_STORE"))
@@ -226,6 +239,9 @@ fn restore(args: &[String]) -> R<()> {
             got.is_some() && support_world(&to, instance)?
         }
     };
+    // A world that is not a fork (an imported one) is restored as before: a support that is given is the one used.
+    // Its start checks no `boot`, so nothing here could tell a copy from the bucket from the one the operator means.
+    let from_only = from_only || (from.is_some() && !fork);
     let store = ReadOnly(Generation::new(
         Bucket::from_spec(&spec)?.for_world(),
         world,
@@ -253,9 +269,11 @@ fn restore(args: &[String]) -> R<()> {
     io(&to, std::fs::write(to.join("header"), &header))?;
     // O20: the world's own stores, keyed by its lineage, from the backup's bucket (read only too).
     let lineage = to_hex(&world.lineage);
+    // `--from-only`: the bucket's copy of the world's support stays there, and `--from`'s is the one used.
+    let but: &[&str] = if from_only { &["support"] } else { &[] };
     let restored = match Bucket::from_env().transpose()?.map(Bucket::for_world) {
-        Some(b) => backup::restore_world(&ReadOnly(b), &lineage, &to)?,
-        None => backup::restore_world(&store, &lineage, &to)?,
+        Some(b) => backup::restore_world_but(&ReadOnly(b), &lineage, &to, but)?,
+        None => backup::restore_world_but(&store, &lineage, &to, but)?,
     };
     // The label the log was fetched under, written after the world's stores: a shipped label never overrides it.
     if let Some(g) = &generation {
@@ -270,8 +288,56 @@ fn restore(args: &[String]) -> R<()> {
             r.name, r.files, r.bytes
         ));
     }
-    if let Some(f) = &from {
+    // #9580: the world's own support, when its stores shipped it: one copy, read together, so it is whole. A fork's is
+    // checked as its start checks it; one that does not fit is taken away whole, never mixed with `--from`'s.
+    let has = |name: &str| restored.iter().any(|r| r.name == name && r.files > 0);
+    let pinned = to_hex(&f.record.build);
+    let mut own = has("support");
+    if own
+        && fork
+        && let Err(why) = worldd::boot::fork_fits(&to)
+    {
+        for name in backup::SUPPORT {
+            let p = to.join(name);
+            let _ = std::fs::remove_dir_all(&p).or_else(|_| std::fs::remove_file(&p));
+        }
+        say(&format!(
+            "support: the bucket's copy of the world's own does not fit its facts and header ({why}): not used"
+        ));
+        own = false;
+        if from.is_none() {
+            return refuse(
+                "restore-support-mismatch",
+                "the bucket's copy of the world's support does not fit its facts and header, and no --from is given",
+            );
+        }
+    }
+    if own {
+        say("support: the world's own, from its stores; none taken from --from");
+    } else if let Some(f) = &from {
+        // Nothing of the world's own says which facts it was made from: a fork's facts would then be the support's,
+        // which fit themselves. Only a support the operator forces is taken so.
+        if fork && !from_only && !has("facts") {
+            return refuse(
+                "restore-no-facts",
+                "the bucket holds no facts.json of the world's own, so nothing says whether this support is the one it \
+                 was made with: give its support by hand (--from <folder> --from-only)",
+            );
+        }
         copy_support(f, &to)?;
+        // What the world's start checks first, before this says it is restored: a template a release has changed
+        // since the world was made gives a `boot` that names other facts or kinds.
+        if fork && let Err(why) = worldd::boot::fork_fits(&to) {
+            return refuse(
+                "restore-support-mismatch",
+                format!(
+                    "the support in {} is not the one this world was made with ({why}), and the bucket holds no \
+                     support of the world's own: nothing is restored; the directory pins build {}",
+                    f.display(),
+                    pinned
+                ),
+            );
+        }
     } else {
         say(
             "support: none copied (no --from): the folder has the world's own world.json and facts.json when its stores \

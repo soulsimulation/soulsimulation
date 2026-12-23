@@ -63,9 +63,30 @@ pub enum Copy {
     Files,
     /// K16's text store: `text`, then `uploads/`, then `removed`.
     TextStore,
+    /// A world's support (#9580): the path is its `boot`, and the copy is `boot` with every file of [`SUPPORT`]
+    /// beside it, read together, so a restore never gets a `boot` from one moment and its entries from another.
+    Support,
     /// The log and its checkpoints: O3 ships them, not this.
     O3,
 }
+
+/// What a world's start reads beside its log, its `facts.json` and its `world.json` (which are stores of their own,
+/// #7797): files and folders in the world's folder, written when the world is made (a fork of its template, or a
+/// seed) and by a release's move. [`Copy::Support`] ships those that are there as one copy.
+pub const SUPPORT: [&str; 12] = [
+    "boot",
+    "header.kinds",
+    "world.kinds",
+    "facts.courses",
+    "bodies.json",
+    "births.json",
+    "entry.json",
+    "moves.json",
+    "stock.json",
+    "library",
+    "entries",
+    "hatches",
+];
 
 impl Copy {
     fn parse(s: &str) -> Option<Copy> {
@@ -76,6 +97,7 @@ impl Copy {
             "append" => Copy::Append,
             "files" => Copy::Files,
             "text-store" => Copy::TextStore,
+            "support" => Copy::Support,
             "o3" => Copy::O3,
             _ => return None,
         })
@@ -395,6 +417,27 @@ pub fn copy(
             for f in unlisted(&at, &[]) {
                 if let Some(b) = read_if(&at.join(&f))? {
                     out.push((f, b));
+                }
+            }
+            Ok(Some(out))
+        }
+        Copy::Support => {
+            // No `boot`, no copy: a folder that is not yet a world's, or a world from before boots.
+            if !at.is_file() {
+                return Ok(None);
+            }
+            let dir = at.parent().unwrap_or(root);
+            let mut out = Vec::new();
+            for name in SUPPORT {
+                let p = dir.join(name);
+                if p.is_dir() {
+                    for f in unlisted(&p, &[]) {
+                        if let Some(b) = read_if(&p.join(&f))? {
+                            out.push((format!("{name}/{f}"), b));
+                        }
+                    }
+                } else if let Some(b) = read_if(&p)? {
+                    out.push((name.to_owned(), b));
                 }
             }
             Ok(Some(out))
