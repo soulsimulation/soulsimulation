@@ -143,7 +143,11 @@ fn main() {
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf))
         .unwrap_or_default();
-    match backup::run("directoryd", root, stores, hooks, "") {
+    let with = backup::With {
+        hooks,
+        ..Default::default()
+    };
+    match backup::run("directoryd", root, stores, with, "") {
         Ok(said) => eprintln!("{said}"),
         Err(e) => {
             eprintln!("directoryd: refusing to start: {}: {}", e.name, e.detail);

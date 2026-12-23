@@ -1096,6 +1096,21 @@ fn a_served_public_part_is_synced_in_one_wait() {
     let _ = std::fs::remove_dir_all(d);
 }
 
+/// The Soul `body` walks to and fro until the world, served with `--compact-after 1`, has compacted its log.
+fn walk_until_compacted(w: &Served, s: &mut UnixStream, body: Id, root: Id, ground: Id) {
+    for seq in 1..=60u64 {
+        let x = if seq % 2 == 0 { -40 } else { -34 };
+        walk(s, body, root.scope(), ground, seq, x, 30);
+        assert_eq!(answer(s).0, 1, "walk {seq} ends in a receipt");
+        let wait = Duration::from_millis(200);
+        if let Some(l) = first_line(&w.lines, &w.early, "log: compacted", wait) {
+            println!("{l}");
+            return;
+        }
+    }
+    panic!("the log was not compacted while the world ran");
+}
+
 /// #3837 A1, A2, A4: a served world whose log is compacted while it runs restarts from its newest checkpoint and the
 /// log after the cut, with the last logged tick's state hash; and the same log uncompacted, replayed from record 0
 /// with no checkpoint, gives the same state. The bytes before the cut are a hole on the disk.
@@ -1129,23 +1144,7 @@ fn i3837_a_compacted_world_restarts_with_the_state_of_a_full_replay() {
     let w = serve_with(&dir, &socket, &["--compact-after".as_ref(), "1".as_ref()]);
     w.line("worldd: started at tick");
     let mut s = connect(&socket);
-    let mut compacted = None;
-    for seq in 1..=60u64 {
-        let x = if seq % 2 == 0 { -40 } else { -34 };
-        walk(&mut s, body, root.scope(), ground, seq, x, 30);
-        assert_eq!(answer(&mut s).0, 1, "walk {seq} ends in a receipt");
-        compacted = first_line(
-            &w.lines,
-            &w.early,
-            "log: compacted",
-            Duration::from_millis(200),
-        );
-        if compacted.is_some() {
-            break;
-        }
-    }
-    let compacted = compacted.expect("the log was compacted while the world ran");
-    println!("{compacted}");
+    walk_until_compacted(&w, &mut s, body, root, ground);
     // The world goes on after the compaction, writing to the compacted file.
     walk(&mut s, body, root.scope(), ground, 100, -37, 33);
     assert_eq!(answer(&mut s).0, 1);
@@ -1518,9 +1517,11 @@ fn i1960_a_world_starts_through_slow_store_reads_and_listens_on_an_unreachable_s
     w.kill();
 
     // The bucket gone: nothing listens at its address. R17: the world still listens, and says what waits for it.
-    let gone = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    // The port stays taken by a socket that never listens, so no store of a test beside this one gets it (#9548).
+    let gone = tokio::net::TcpSocket::new_v4().expect("a socket");
+    gone.bind("127.0.0.1:0".parse().expect("an address"))
+        .expect("a port");
     let port = gone.local_addr().expect("its address").port();
-    drop(gone);
     let args = more(&format!("s3:http://127.0.0.1:{port}/souls/i1960"));
     let args: Vec<&OsStr> = args.iter().map(|a| a.as_os_str()).collect();
     let mut w = serve_env(&dir, &socket, &args, &env);
@@ -3867,9 +3868,13 @@ fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
             ("SOULS_BACKUP_URL", &url),
             ("SOULS_BACKUP_KEY_FILE", pass.to_str().unwrap()),
             ("SOULS_BACKUP_SHIP_S", "1"),
+            ("DIRECTORY_STORE_ENDPOINT", "http://127.0.0.1:9"),
         ],
     );
     println!("A2: {}", w.line("worldd: backup: shipping"));
+    // #9580: it has no store, so no claim: it ships as ever, and says so loudly.
+    println!("{}", w.line(worldd::backup_claim::UNCLAIMED));
+    println!("{}", w.line(worldd::backup_claim::ENDPOINT));
     w.line("worldd: started at tick");
     let lineage = to_hex(&root.scope().0);
     let folder = directoryd::directory::folder::Folder::new(bucket.clone());
@@ -3929,6 +3934,125 @@ fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
         vec![line.as_bytes().to_vec()],
         "the sentence reads on machine-b"
     );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #9580: a world with a store writes its backup only while the claim in force there is its own. A second folder of the
+/// same world takes the claim: from then on the first, which still runs, changes nothing in the bucket, whatever its
+/// files do. While the store does not answer nothing is written either, and it goes on after. A restart claims anew and
+/// ships. Each state reads differently in the log and in `health.json`.
+// Real processes on the real clock: the waits for a copy, and for none, are real time.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn i9580_only_the_folder_that_holds_the_claim_writes_the_backup() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = scratch("i9580");
+    let (dir, _, root, _) = seeded(&d);
+    let lineage = to_hex(&root.scope().0);
+    let (store, bucket, pass) = (d.join("store"), d.join("bucket"), d.join("recovery.key"));
+    std::fs::write(&pass, "a recovery passphrase for the test\n").unwrap();
+    let spec = format!("folder:{}", store.display());
+    let url = format!("folder:{}", bucket.display());
+    let start = |dir: &Path, socket: &str, machine: &str| {
+        let more = ["--store", &spec, "--machine", machine].map(std::ffi::OsStr::new);
+        let env = [
+            ("SOULS_BACKUP_URL", url.as_str()),
+            ("SOULS_BACKUP_KEY_FILE", pass.to_str().unwrap()),
+            ("SOULS_BACKUP_SHIP_S", "1"),
+        ];
+        serve_env(dir, &d.join(socket), &more, &env)
+    };
+    let folder = directoryd::directory::folder::Folder::new(bucket.clone());
+    let facts = || {
+        use directoryd::directory::store::Store as _;
+        let o = folder.get(&format!("store/worlds/{lineage}/facts"));
+        o.unwrap().map(|o| o.etag)
+    };
+    let wait = |what: &str, ok: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(60);
+        while !ok() {
+            assert!(Instant::now() < end, "{what} within 60 s");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let said = |w: &Served, a: &str, b: &str| {
+        let all = w.all.lock().unwrap();
+        all.iter().any(|l| l.contains(a) && l.contains(b))
+    };
+    let state = |dir: &Path, state: &str| {
+        let text = std::fs::read_to_string(dir.join("health.json")).unwrap_or_default();
+        text.contains(&format!("\"backup\":{{\"state\":\"{state}\""))
+    };
+    // The files are read at a world's start alone, so a change on the disk is only the shipper's to see.
+    let change = |dir: &Path, n: usize| {
+        let at = dir.join("facts.json");
+        let text = std::fs::read_to_string(&at).unwrap();
+        std::fs::write(&at, text + &" ".repeat(n)).unwrap();
+    };
+
+    // A practice copy is made of the world's folder, and the world starts.
+    let copy = d.join("copy");
+    copy_tree(&dir, &copy);
+    let a = start(&dir, "a", "machine-a");
+    println!("{}", a.line("shipping: epoch 1 "));
+    wait("the first copy", &|| facts().is_some());
+    wait("its state", &|| state(&dir, "current"));
+    let first = facts();
+    change(&dir, 1);
+    wait("the change in the bucket", &|| facts() != first);
+
+    // The copy, started with the store and the bucket, takes the claim and ships its own.
+    let kept = worldd::backup_claim::kept(&dir).expect("the claim is kept");
+    let before = facts();
+    let b = start(&copy, "b", "machine-b");
+    println!("{}", b.line("shipping: epoch 2 "));
+    wait("the copy's own", &|| facts() != before);
+    assert_ne!(worldd::backup_claim::kept(&copy), Some(kept));
+    let theirs = facts();
+    change(&dir, 2);
+    wait("the refusal is said", &|| {
+        said(&a, "backup: not shipped", ": claim-taken: another holds")
+    });
+    wait("its state", &|| state(&dir, "claim-taken"));
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(facts(), theirs, "the first world wrote nothing");
+    assert!(state(&copy, "current"));
+    a.kill();
+
+    // The store does not answer: held back, named so, and shipped once it does.
+    let mode = |m| std::fs::set_permissions(&store, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0);
+    assert!(std::fs::read_dir(&store).is_err(), "planted (not as root)");
+    change(&copy, 3);
+    wait("the refusal is said", &|| {
+        said(
+            &b,
+            "backup: not shipped",
+            ": claim-unread: the world's store: ",
+        )
+    });
+    wait("its state", &|| state(&copy, "claim-unread"));
+    assert_eq!(facts(), theirs, "nothing was written meanwhile");
+    mode(0o755);
+    wait("the change in the bucket", &|| facts() != theirs);
+    wait("it is said", &|| {
+        said(&b, "backup: shipping again: facts", "")
+    });
+    wait("its state", &|| state(&copy, "current"));
+    b.kill();
+
+    // A restart claims anew, and ships.
+    let last = facts();
+    change(&copy, 4);
+    let b = start(&copy, "b", "machine-b");
+    println!("{}", b.line("shipping: epoch 3 "));
+    wait("the change in the bucket", &|| facts() != last);
+    wait("its state", &|| state(&copy, "current"));
+    assert!(
+        !said(&b, "backup: not shipped", ""),
+        "a start is no failure"
+    );
+    b.kill();
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -4187,6 +4311,26 @@ fn rh_a_rehearsal_leaves_the_live_store_and_the_deploy_after_it_takes_over() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// The world's folder `dir` rehearsed by this build as a release's deploy rehearses it, its last `window` records fed.
+fn rehearsed(dir: &Path, scratch: &Path, window: usize) -> supervisor::deploy::Rehearsal {
+    let canary = supervisor::deploy::Canary {
+        window: Duration::from_millis(100),
+        start_within: Duration::from_secs(60),
+        answer_within: Duration::from_secs(5),
+        every: Duration::from_millis(50),
+    };
+    // The root-sync probe: a release's operator probe is born at the world's entry, and a template's one ground tile
+    // has no surface there (`birth-off-surface`).
+    let mut probe = supervisor::deploy::Probe::Ask(0);
+    let build = Path::new(env!("CARGO_BIN_EXE_worldd"));
+    supervisor::deploy::rehearse(build, dir, scratch, window, &canary, &mut probe).unwrap_or_else(
+        |e| {
+            let said = std::fs::read_to_string(scratch.join("worldd.err")).unwrap_or_default();
+            panic!("the rehearsal of the last {window} records: {e}\nthe build said: {said}")
+        },
+    )
+}
+
 /// 0.143.0's move (26 Nov): a world created through New world is a fork of a published template (seed, publish-template,
 /// `worldd fork --template`), and a fork is served from its `boot` and its checkpoint, never from an import's part. The
 /// deploy's scratch copy carried neither, so the new build exited at start (`<scratch>: No such file or directory`),
@@ -4275,29 +4419,52 @@ fn a_world_made_from_a_template_is_rehearsed_and_served_again_as_a_deploy_moves_
     let live = serve(&dir, &socket);
     live.line("listening");
     live.kill();
-    let canary = supervisor::deploy::Canary {
-        window: Duration::from_millis(100),
-        start_within: Duration::from_secs(60),
-        answer_within: Duration::from_secs(5),
-        every: Duration::from_millis(50),
-    };
-    // The root-sync probe: a release's operator probe is born at the world's entry, and this world's one ground tile
-    // has no surface there (`birth-off-surface`).
-    let mut probe = supervisor::deploy::Probe::Ask(0);
-    let r = supervisor::deploy::rehearse(
-        Path::new(env!("CARGO_BIN_EXE_worldd")),
-        &dir,
-        &d.join("r"),
-        200,
-        &canary,
-        &mut probe,
-    )
-    .unwrap_or_else(|e| {
-        let said = std::fs::read_to_string(d.join("r/worldd.err")).unwrap_or_default();
-        panic!("the fork's rehearsal: {e}\nthe build said: {said}")
-    });
+    let r = rehearsed(&dir, &d.join("r"), 200);
     assert!(r.served_kept && r.copied > 0, "{r:?}");
     // The deploy's restart after it: the live folder, untouched by the rehearsal, serves again.
+    let deployed = serve(&dir, &socket);
+    deployed.line("listening");
+    drop(deployed);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #9726: a world whose log was compacted is rehearsed as any other: its log is read from its cut, as its start reads
+/// it. It was refused (`rehearsal.log-unread: log-corrupt`), which left the world on its old build. The rehearsal
+/// changes nothing in the served folder, and the deploy's restart after it serves the world.
+#[test]
+fn i9726_a_world_whose_log_was_compacted_is_rehearsed_and_served_again() {
+    let d = scratch("i9726");
+    let (dir, body, root, ground) = seeded(&d);
+    let socket = d.join("s");
+    let w = serve_with(&dir, &socket, &["--compact-after".as_ref(), "1".as_ref()]);
+    w.line("worldd: started at tick");
+    let mut s = connect(&socket);
+    walk_until_compacted(&w, &mut s, body, root, ground);
+    for (seq, x) in [(100, -37), (101, -36)] {
+        walk(&mut s, body, root.scope(), ground, seq, x, 33);
+        assert_eq!(answer(&mut s).0, 1);
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    w.kill();
+    let cut = sim::log::compact::read_cut(&dir.join("log")).unwrap();
+    assert!(cut.expect("a cut file").at.record > 0);
+    let before = files(&dir);
+    // Its last 200 records, a few, and none: with none the copy is the whole world as it stands.
+    for window in [200, 3, 0] {
+        let r = rehearsed(&dir, &d.join("r"), window);
+        println!("the last {window} records: {r:?}");
+        assert!(r.served_kept && r.ended == r.fed, "{r:?}");
+        assert!(files(&dir) == before, "the rehearsal changed the folder");
+    }
+    // A record cut short by a kill is no fault: the copy ends at the last whole one, and the world's log keeps it.
+    let mut log = std::fs::OpenOptions::new()
+        .append(true)
+        .open(dir.join("log"))
+        .unwrap();
+    log.write_all(b"half a record").unwrap();
+    let before = files(&dir);
+    let r = rehearsed(&dir, &d.join("r"), 0);
+    assert!(r.served_kept && files(&dir) == before, "{r:?}");
     let deployed = serve(&dir, &socket);
     deployed.line("listening");
     drop(deployed);

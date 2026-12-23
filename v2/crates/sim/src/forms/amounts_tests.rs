@@ -725,7 +725,7 @@ fn a1_a2_ten_thousand_random_pours_takes_puts_makes_and_removes_keep_every_total
         }
         // A kill, now and then: before the tick's entries reach the log (they are lost), or after (below).
         let kill = |b: &mut Bench| {
-            let forms = Forms::recover(&b.log, b.now);
+            let forms = Forms::recover(&b.log, b.now, &|_| false);
             b.restart(forms);
         };
         if r == 99 {
@@ -1461,7 +1461,7 @@ fn a_transfer_between_two_fields_of_one_thing_moves_once_in_one_part() {
     );
     println!("own-field transfers: amount and well {:?}", amounts(&b));
     // A resend after a restart is the first receipt: nothing moves again.
-    let forms = Forms::recover(&b.log, b.now);
+    let forms = Forms::recover(&b.log, b.now, &|_| false);
     b.restart(forms);
     let (before, logged) = (amounts(&b), b.log.len());
     assert!(matches!(
@@ -1514,7 +1514,7 @@ fn a_blend_of_no_mint_moves_the_green_and_leaves_the_mint() {
         ask_again(&mut b, "blend", &blend(1, 0), 2),
         Some(Asked::Applied(_))
     ));
-    let forms = Forms::recover(&b.log, b.now);
+    let forms = Forms::recover(&b.log, b.now, &|_| false);
     b.restart(forms);
     assert!(matches!(
         ask_again(&mut b, "blend", &blend(1, 0), 2),
@@ -1744,7 +1744,7 @@ fn a_made_thing_has_the_fields_its_create_sets_or_is_not_made() {
     let sad_arg = [("m", Arg::Name("sad".into()))];
     let resend = |b: &mut Bench| ask_again(b, "make_filled", &sad_arg, made_at);
     assert!(matches!(resend(&mut b), Some(Asked::Applied(_))));
-    let forms = Forms::recover(&b.log, b.now);
+    let forms = Forms::recover(&b.log, b.now, &|_| false);
     b.restart(forms);
     assert!(matches!(resend(&mut b), Some(Asked::Applied(_))));
     assert_eq!(held(&b).len(), 1, "one thing made");

@@ -8,7 +8,8 @@ use super::*;
 const WATER: u64 = 1;
 
 /// A made-up stand of six places, with water in it. `swap` takes two things: one in the hand and one that lies here.
-/// `fill` pours into a jug near it, `draw` walks to a jug and pours from it.
+/// `fill` pours into a jug near it, `draw` walks to a jug and pours from it, `rest` puts one down in a place that takes
+/// anything, `hook` in one that takes jugs alone, and `smash` leaves nothing of it.
 const STAND: &str = r#"{ "format": "souls-entry/1", "kind": "test:stand", "owner": "thing",
   "motion": { "how": "fixed" }, "loose": { "ever": true },
   "state": { "water": { "n": 1, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9,
@@ -16,7 +17,8 @@ const STAND: &str = r#"{ "format": "souls-entry/1", "kind": "test:stand", "owner
   "slots": {
     "in_front": { "admits": "thing", "most": 1, "at_mm": [-300, 700, 200], "stand": "front" },
     "beside": { "admits": "thing", "most": 1, "at_mm": [0, 700, 200], "stand": "front" },
-    "low": { "admits": "thing", "most": 1, "at_mm": [300, 100, 200], "stand": "front" } },
+    "low": { "admits": "thing", "most": 1, "at_mm": [300, 100, 200], "stand": "front" },
+    "hook": { "admits": "thing", "kinds": ["test:jug"], "most": 1, "at_mm": [400, 800, 200], "stand": "front" } },
   "points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
   "geometry": { "bounds_mm": [1000, 900, 600] },
   "forms": {
@@ -45,12 +47,37 @@ const STAND: &str = r#"{ "format": "souls-entry/1", "kind": "test:stand", "owner
         "anchor": "me", "order": "nearest", "rank": 1 } } },
       "needs": [], "steps": [{ "step": "walk_to", "point": { "arg": "jug" } }],
       "effects": [{ "change": "transfer", "field": "water", "from": { "arg": "jug" }, "into": "this", "amount": 1,
-        "event": "drawn" }] } } }"#;
+        "event": "drawn" }] },
+    "rest": { "who": "anyone", "starts": "act",
+      "takes": { "jug": { "type": "thing", "select": { "of": "things", "kind": "test:jug", "in": "held",
+        "anchor": "me", "order": "nearest", "rank": 1 } } },
+      "needs": [], "steps": [{ "step": "walk_to", "point": "front" }],
+      "effects": [{ "change": "reparent", "what": { "arg": "jug" }, "into": "beside", "event": "rested" }] },
+    "hook": { "who": "anyone", "starts": "act",
+      "takes": { "jug": { "type": "thing", "select": { "of": "things", "kind": "test:jug", "in": "held",
+        "anchor": "me", "order": "nearest", "rank": 1 } } },
+      "needs": [], "steps": [{ "step": "walk_to", "point": "front" }],
+      "effects": [{ "change": "reparent", "what": { "arg": "jug" }, "into": "hook", "event": "hooked" }] },
+    "smash": { "who": "anyone", "starts": "act",
+      "takes": { "jug": { "type": "thing", "select": { "of": "things", "kind": "test:jug", "in": "here",
+        "anchor": "me", "order": "nearest", "rank": 1 } } },
+      "needs": [], "steps": [{ "step": "walk_to", "point": "front" }],
+      "effects": [{ "change": "remove", "what": { "arg": "jug" }, "event": "smashed" }] } } }"#;
 const JUG: &str = r#"{ "format": "souls-entry/1", "kind": "test:jug", "owner": "thing",
   "motion": { "how": "one_hand" }, "loose": { "ever": true },
   "state": { "water": { "n": 1, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9,
     "audience": { "rule": "everyone" } } },
   "points": { "grip": { "role": "grip", "at_mm": [0, 100, 0] } }, "geometry": { "bounds_mm": [150, 200, 150] },
+  "forms": { "take": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }], "steps": [],
+    "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } } }"#;
+
+/// A kind the world's creator defines: a pot that holds water. No form lists it.
+const POT: &str = r#"{ "format": "souls-entry/1", "kind": "garden:pot", "owner": "thing",
+  "motion": { "how": "one_hand" }, "loose": { "ever": true },
+  "state": { "water": { "n": 1, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9,
+    "audience": { "rule": "everyone" } } },
+  "points": { "grip": { "role": "grip", "at_mm": [0, 100, 0] } }, "geometry": { "bounds_mm": [150, 200, 150] },
+  "text": { "name": "pot" },
   "forms": { "take": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }], "steps": [],
     "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } } }"#;
 
@@ -106,14 +133,39 @@ pub(super) async fn room_of(
     let s = serve(&w, &socket, &bucket);
     s.line("listening ", 120);
     let (_, rules) = served_copy(&w);
+    let pot = replica::kinds::defined::read(POT.as_bytes(), &|_| false).unwrap();
     let pinned = |plain: &str| {
         let full = |k: &&String| replica::world_model::plain(k) == plain;
-        Name::new(rules.kinds.keys().find(full).expect("pinned")).unwrap()
+        let of_the_world = rules.kinds.keys().find(full);
+        let full = match plain {
+            "garden:pot" => &pot.full,
+            _ => of_the_world.expect("pinned"),
+        };
+        Name::new(full).unwrap()
     };
     let (url, tokens) = gateway(&socket, &[god]).await;
     let mut ws = sign_in(&url, &tokens[0]).await;
     let mut made: BTreeMap<&'static str, Id> = BTreeMap::new();
     let mut version = 0;
+    let define = Op::Place {
+        name: 1,
+        kind: Name::new(&replica::kinds::defined::kind().0).unwrap(),
+        parent: Ref::Node(w.root),
+        at: Spot {
+            slot: None,
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::None,
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(
+            replica::kinds::defined::ENTRY,
+            Value::Bytes(POT.as_bytes().to_vec()),
+        )]),
+    };
+    let (got, _) = send(&mut ws, edit_intent(&w, god, 1, version, define)).await;
+    assert_eq!(got.kind, 1, "the pot's kind is defined: {got:?}");
+    version = got.version;
     for (n, (name, kind, at)) in things.iter().enumerate() {
         let (parent, slot, position, support) = match at {
             At::Ground(x, z) => {
@@ -145,7 +197,7 @@ pub(super) async fn room_of(
             audience: Audience::Everyone,
             fields: BTreeMap::new(),
         };
-        let (got, _) = send(&mut ws, edit_intent(&w, god, n as u64 + 1, version, op)).await;
+        let (got, _) = send(&mut ws, edit_intent(&w, god, n as u64 + 2, version, op)).await;
         assert_eq!(got.kind, 1, "{name} placed: {got:?}");
         version = got.version;
         made.insert(name, got.names[&1]);
@@ -395,6 +447,44 @@ async fn each_thing_named_is_asked_before_the_first_is_touched() {
     assert_eq!(r.places()["jug"].2, Some(int(6)), "poured");
     r.done(0, "test:draw", "stand", &[("jug", "far_jug")]);
     assert_eq!(r.places()["far_jug"].2, Some(int(4)), "drawn there");
+}
+
+/// A selector's kinds are what the world picks among. A kind the world's creator defines is on no list, and is right by
+/// name where the act's use of it tells what it has to be: a pot that declares the water is poured into and drawn from,
+/// and goes into a place that takes anything. A place that takes jugs alone says so. Where the act tells nothing more
+/// (it leaves nothing of the thing), only a kind on its list will do, and the pot is still there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_creators_kind_is_right_by_name_where_the_act_tells_what_it_needs() {
+    let mug = "eden:coffee_mug";
+    let mut r = room(
+        "named-creators",
+        &[
+            ("stand", "test:stand", At::Ground(-30, 27)),
+            ("pot", "garden:pot", At::Ground(-31, 31)),
+            ("mug", mug, At::Ground(-29, 31)),
+        ],
+    )
+    .await;
+    let none = "thing.none-selected";
+    // The world picks no pot by itself.
+    r.refused("test:fill", "stand", &[], none, "");
+    r.done(0, "test:fill", "stand", &[("jug", "pot")]);
+    assert_eq!(r.places()["pot"].2, Some(int(6)), "poured into the pot");
+    r.done(0, "test:draw", "stand", &[("jug", "pot")]);
+    assert_eq!(r.places()["pot"].2, Some(int(5)), "drawn from the pot");
+    let no_jug = "is no test:jug";
+    r.refused("test:fill", "stand", &[("jug", "mug")], none, no_jug);
+    r.refused("test:smash", "stand", &[("jug", "mug")], none, no_jug);
+    r.refused("test:smash", "stand", &[("jug", "pot")], none, no_jug);
+
+    let not_held = "is not in your hand";
+    r.refused("test:rest", "stand", &[("jug", "pot")], none, not_held);
+    r.done(0, "garden:take", "pot", &[]);
+    let admits = "child-not-admitted";
+    r.refused("test:hook", "stand", &[("jug", "pot")], admits, "test:jug");
+    r.done(0, "test:rest", "stand", &[("jug", "pot")]);
+    let on = r.made["stand"];
+    assert_eq!(r.places()["pot"].0, Some(on), "the pot is on the stand");
 }
 
 /// The thing named was there as the act was asked, and is taken away before it lands: refused then, and it stays where
