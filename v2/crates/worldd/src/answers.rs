@@ -2523,6 +2523,8 @@ enum CheckJob {
     /// B12b: the same checked edit back, an affected body having walked out of its prepared triangle; placed again
     /// on its kept surfaces as the bodies stand now, nothing else prepared again.
     Reprepare(Box<(Id, Checked, Vec<sim::controller::BuildBasis>)>),
+    /// The same for an owed map (#9369): its bodies only walked on.
+    PlaceOwed(Box<(owed_map::Back, Vec<sim::controller::BuildBasis>)>),
     /// B12b: kept surfaces the clock is done with, dropped here rather than on the clock.
     Release(Vec<sim::walk::town::RebindSurfaces>),
     /// #7688: the world's places after an edit or its undo, and the things it touched: the place classes judged again.
@@ -14616,6 +14618,14 @@ fn edit_checker(
                         }
                         continue;
                     }
+                    Ok(CheckJob::PlaceOwed(job)) => {
+                        let (back, bases) = *job;
+                        let back = back.place_again(&bases);
+                        if events.send(Event::Owed(Box::new(back))).is_err() {
+                            break;
+                        }
+                        continue;
+                    }
                     next => next,
                 };
                 // Each edit committed since, on the town; a copy that holds them all, for a town built whole.
@@ -15071,7 +15081,10 @@ fn edit_checker(
                         }
                         continue;
                     }
-                    CheckJob::Reprepare(_) | CheckJob::Release(_) | CheckJob::PlaceClasses(_) => {
+                    CheckJob::Reprepare(_)
+                    | CheckJob::PlaceOwed(_)
+                    | CheckJob::Release(_)
+                    | CheckJob::PlaceClasses(_) => {
                         continue;
                     }
                     CheckJob::Wear(request) => {
