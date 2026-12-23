@@ -3779,3 +3779,52 @@ fn headroom_rejects_a_persistent_roof_over_a_runners_live_landing() {
     run.controller.glide(body_id, glide(goal)).unwrap();
     t.check_landings(&blocked[0], &run.controller).unwrap();
 }
+
+#[test]
+#[ignore = "a profile"]
+fn prof_land() {
+    let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").unwrap()).unwrap();
+    let mut eden = town_of(&text);
+    eden.prepare_classes(CLASSES).unwrap();
+    for round in 0..3 {
+        for (k, (at, r, pond)) in [
+            ((198, 202), 64, false),
+            ((-100, -330), 72, false),
+            ((-300, -60), 52, false),
+            ((-283, -47), 48, false),
+            ((-243, -67), 11, true),
+            ((300, 60), 8, true),
+            ((322, 38), 8, true),
+            ((198, 202), 9, true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut t = eden.copy().unwrap();
+            let (_, rows) = tile_rows(&t);
+            let (p, _) = landform(
+                &t,
+                10,
+                at,
+                r,
+                if pond { -1_200 } else { 12_000 },
+                pond.then_some(-200),
+            );
+            let (rb, ms) = rebuilt(&t, &p);
+            eprintln!(
+                "edit {round} {k} pond {pond} {at:?} r {r} whole {} rebuilt in {ms:.1} ms",
+                rb.whole()
+            );
+            if t.install(rb, &p).is_err() {
+                eprintln!("not installed");
+                continue;
+            }
+            let u = unlandform(&t, new_id(&t, 10), rows);
+            let (rb, ms) = rebuilt(&t, &u);
+            eprintln!(
+                "undo {round} {k} pond {pond} {at:?} r {r} whole {} rebuilt in {ms:.1} ms",
+                rb.whole()
+            );
+        }
+    }
+}

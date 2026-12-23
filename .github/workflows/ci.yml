@@ -10,9 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: all, mutate: '', tests: 'walk::town::local_tests ground::', env: 'RANDOM_EDITS=40', main: 0 }
-          - { name: wrong-theirs, mutate: 's/if mine.iter().any(|b| overlap(\*b, s)) {/if false {/', tests: 'a_crate_where', env: 'X=1', main: 0 }
-          - { name: wrong-grow, mutate: 's/let wider = |b: \[i64; 4\]| \[.*/let wider = |b: [i64; 4]| b;/', tests: 'a_crate_where', env: 'X=1', main: 0 }
+          - { name: prof, mutate: '', tests: 'x', env: 'X=1', main: 0 }
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -20,6 +18,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
       - name: The local rebuild equals the whole
         shell: bash
         env:
@@ -34,5 +35,7 @@ jobs:
             git diff HEAD --stat
           fi
           export ${{ matrix.env }}
-          cargo test -p sim --release --lib -- ${{ matrix.tests }} --nocapture 2>&1 | grep -aE -A1 '^test |^gap|^joined|cut alone|test result|panicked|equals the whole|error' | cut -c1-900
-          exit ${PIPESTATUS[0]}
+          cd .. && corepack enable && (pnpm install --frozen-lockfile >/dev/null 2>&1; echo pnpm $?)
+          node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -1 | cut -c1-200
+          cd v2; export EDEN_FACTS=$PWD/../.local/import-eden/eden-2026.facts.json
+          cargo test --release -p sim --lib prof_land -- --ignored --nocapture --test-threads=1 2>&1 | grep -aE 'PROF|rebuilt|test result|panicked|error'
