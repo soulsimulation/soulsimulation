@@ -10,6 +10,8 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 
 pub const TTL: i64 = 24 * 60 * 60 * 1000;
+/// #9515: how long after the capture last heard the world's counts, sent each second, it is taken to hear still.
+const HEARING: i64 = 10_000;
 const COUNT: usize = 64;
 const BYTES: usize = 64 * 1024;
 const GLOBAL_BYTES: usize = 128 * 1024 * 1024;
@@ -27,8 +29,14 @@ pub struct Entry {
     expired: u64,
     acknowledged: (u64, u64),
     snapshots: VecDeque<(String, u64, u64)>,
+    /// #9515: whether every word said to the Soul from `since` on was kept here, or was past its lifetime.
     complete: bool,
     since: i64,
+    /// Since when the capture has heard everything, when it last did, and when a word last may have been lost. In
+    /// memory alone: a restart may have lost one.
+    heard_from: Option<i64>,
+    heard_at: i64,
+    gap_at: Option<i64>,
 }
 
 pub struct Store {
@@ -183,6 +191,14 @@ impl Entry {
         });
         self.seen.retain(|(_, at)| now.saturating_sub(*at) < TTL);
     }
+    /// #9515: a word may have been lost. That is said for as long as the word would have been kept.
+    fn broke(&mut self, now: i64) {
+        // Nothing was claimed of one never heard yet.
+        if self.heard_from.take().is_some() || self.gap_at.is_some() {
+            self.gap_at = Some(now);
+        }
+        self.complete = false;
+    }
     fn json(&self, grant: &str) -> Json {
         Json::object([
             ("version", Json::Int(1)),
@@ -250,8 +266,11 @@ impl Entry {
             snapshots: VecDeque::new(),
             complete: false,
             since: num(v, "since")?,
+            heard_from: None,
+            heard_at: 0,
+            // A restart is a coverage gap even though all durable items remain available.
+            gap_at: Some(i64::try_from(crate::unix_ms()).unwrap_or(i64::MAX)),
         };
-        // A restart is a coverage gap even though all durable items remain available.
         for s in v.get("seen")?.arr()? {
             let a = s.arr()?;
             let [Json::Str(id), Json::Int(at)] = a else {
@@ -412,6 +431,9 @@ impl Store {
             snapshots: VecDeque::new(),
             complete: false,
             since: now,
+            heard_from: None,
+            heard_at: 0,
+            gap_at: None,
         });
         // Retention belongs to the authenticated recipient, not one device token.
         e.hash = hash;
@@ -438,24 +460,49 @@ impl Store {
         self.stale_at.remove(grant);
         Ok(())
     }
-    pub fn gap(&mut self, grant: &str) -> io::Result<bool> {
-        let Some(mut e) = self.entries.get(grant).cloned() else {
+    /// A word said to this recipient may have been lost. Whether that is news to its reader. Nothing is written: what
+    /// is read back from the disk is never complete.
+    pub fn gap(&mut self, grant: &str, now: i64) -> bool {
+        self.entries.get_mut(grant).is_some_and(|e| {
+            let was = e.complete;
+            e.broke(now);
+            was
+        })
+    }
+    /// #9515: the capture is behind: words said to this recipient may still be on their way. Its inbox does not say that
+    /// it is complete until everything is heard again.
+    pub fn behind(&mut self, grant: &str) {
+        if let Some(e) = self.entries.get_mut(grant) {
+            e.heard_at = i64::MIN;
+        }
+    }
+    /// #9515: the capture has every word said to this recipient until now. Whether its inbox is complete only from now
+    /// on: once a lost word would no longer be kept either, from when the capture has heard everything. The file is
+    /// left to the kept-words writer ([`Store::waits_for_writer`]).
+    pub fn heard(&mut self, grant: &str, now: i64) -> io::Result<bool> {
+        let Some(e) = self.entries.get_mut(grant) else {
             return Ok(false);
         };
-        if !e.complete {
+        e.heard_at = now;
+        let from = *e.heard_from.get_or_insert(now);
+        if e.complete || e.gap_at.is_some_and(|at| now.saturating_sub(at) < TTL) {
             return Ok(false);
         }
-        e.complete = false;
-        self.commit(grant, e)?;
-        Ok(true)
+        (e.complete, e.since, e.gap_at) = (true, from, None);
+        let e = e.clone();
+        self.deferring = true;
+        let committed = self.commit(grant, e);
+        self.deferring = false;
+        committed.map(|()| true)
     }
     /// #7104: `n` words addressed to this recipient were let go before their ownership could be proven. They are
     /// counted as overflow, the loss the client reads and is woken by. The file is left to the kept-words writer
     /// ([`Store::waits_for_writer`]): the capture never syncs a file under this store's lock.
-    pub fn let_go(&mut self, grant: &str, n: u64) -> io::Result<()> {
+    pub fn let_go(&mut self, grant: &str, n: u64, now: i64) -> io::Result<()> {
         let Some(mut e) = self.entries.get(grant).cloned() else {
             return Ok(());
         };
+        e.broke(now);
         e.overflow = e.overflow.saturating_add(n);
         self.deferring = true;
         let committed = self.commit(grant, e);
@@ -479,6 +526,7 @@ impl Store {
             v.push(("retainedAt".into(), Json::Int(now.into())));
         }
         let size = i.to_json().len();
+        let overflow = e.overflow;
         if now.saturating_sub(item.said_at) >= TTL {
             e.expired = e.expired.saturating_add(1);
         } else if item.words.as_ref().is_some_and(|w| w.len() > 4096) || size > BYTES {
@@ -520,6 +568,7 @@ impl Store {
                         let mut x = self.entries[&other].clone();
                         x.items.pop_front();
                         x.overflow = x.overflow.saturating_add(1);
+                        x.broke(now);
                         self.commit(&other, x)?;
                     }
                     _ => {
@@ -530,6 +579,9 @@ impl Store {
                     }
                 }
             }
+        }
+        if e.overflow != overflow {
+            e.broke(now);
         }
         self.commit(grant, e)
     }
@@ -592,7 +644,11 @@ impl Store {
                 (
                     "coverage",
                     Json::object([
-                        ("complete", Json::Bool(e.complete)),
+                        // Not while nothing is heard: the world's link may be down.
+                        (
+                            "complete",
+                            Json::Bool(e.complete && now.saturating_sub(e.heard_at) < HEARING),
+                        ),
                         ("since", Json::Int(e.since.into())),
                     ]),
                 ),
@@ -661,6 +717,62 @@ mod tests {
             .iter()
             .map(|(g, n)| ((*g).into(), item(*n, 1000)))
             .collect()
+    }
+    /// #9515: an inbox says that it is complete, and from when, once everything said is heard; not while nothing is, and
+    /// not for as long as a word that may have been lost would have been kept.
+    #[test]
+    fn i9515_an_inbox_is_complete_until_a_word_may_be_lost() {
+        let path = burst_dir("complete");
+        let mut s = Store::open(path.clone()).unwrap();
+        let coverage = |s: &mut Store, now: i64| {
+            let f = s.frame("a", now).unwrap();
+            let c = f.get("inbox").unwrap().get("coverage").unwrap().clone();
+            let whole = c.get("complete") == Some(&Json::Bool(true));
+            (whole, num(&c, "since").unwrap())
+        };
+        s.register("a", [1; 32], 1_000).unwrap();
+        s.gap("a", 1_500);
+        assert_eq!(coverage(&mut s, 1_500), (false, 1_000), "nothing heard yet");
+        assert!(s.heard("a", 2_000).unwrap());
+        assert!(!s.heard("a", 3_000).unwrap(), "no news");
+        assert_eq!(coverage(&mut s, 3_000), (true, 2_000));
+        assert_eq!(coverage(&mut s, 3_000 + HEARING), (false, 2_000));
+        // Behind for a while, and caught up: nothing was lost.
+        s.behind("a");
+        assert_eq!(coverage(&mut s, 3_000), (false, 2_000));
+        assert!(!s.heard("a", 3_500).unwrap());
+        assert_eq!(coverage(&mut s, 3_500), (true, 2_000));
+        // A word may be lost: said for a day, though everything is heard again.
+        assert!(s.gap("a", 4_000));
+        assert!(!s.gap("a", 5_000));
+        assert!(!s.heard("a", 6_000).unwrap());
+        assert_eq!(coverage(&mut s, 6_000), (false, 2_000));
+        let day = 5_000 + TTL;
+        assert!(!s.heard("a", day - 1).unwrap());
+        assert!(s.heard("a", day).unwrap());
+        assert_eq!(coverage(&mut s, day), (true, 6_000));
+        // Words let go unproven, and words past the inbox's own bound, are lost.
+        s.let_go("a", 1, day).unwrap();
+        assert!(!coverage(&mut s, day).0);
+        let later = day + TTL;
+        assert!(s.heard("a", later).unwrap());
+        for n in 0..COUNT as u64 {
+            s.put("a", item(n, later), later).unwrap();
+        }
+        assert!(coverage(&mut s, later).0);
+        s.put("a", item(1_000, later), later).unwrap();
+        assert!(!coverage(&mut s, later).0);
+        // What was said while the gateway was stopped is not known.
+        let now = i64::try_from(crate::unix_ms()).unwrap();
+        s.register("a", [1; 32], now).unwrap();
+        s.heard("a", now).unwrap();
+        assert!(coverage(&mut s, now).0);
+        s.register("a", [1; 32], now).unwrap();
+        drop(s);
+        let mut s = Store::open(path).unwrap();
+        s.register("a", [1; 32], now).unwrap();
+        s.heard("a", now + 1).unwrap();
+        assert!(!coverage(&mut s, now + 1).0);
     }
     /// #7045: a burst is kept in memory under the store's lock, then written with one file for each recipient; the
     /// store opened again from its folder holds every word.
