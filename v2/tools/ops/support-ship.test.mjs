@@ -16,7 +16,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -74,6 +74,20 @@ function machine(d) {
       return w;
     },
     lived: (w, how) => writeFileSync(join(root, 'health', `${w}.log`), `${Date.now() - 60_000} start\n${Date.now() - 50_000} ready\n${Date.now() - 40_000} ${how}\n`),
+    /** What a release says of these worlds before it replaces a template (#9562): release.sh's own functions, with this
+     * command, the worlds in `gone` named by the operator. The script is run without its last line, which calls `main`. */
+    release(does, gone = []) {
+      const etc = join(d, 'etc'), rel = join(d, 'rel'), script = join(d, 'release-functions.sh');
+      if (!existsSync(rel)) { for (const p of [etc, join(rel, 'bin')]) mkdirSync(p, { recursive: true }); symlinkSync(join(BIN, 'ops'), join(rel, 'bin/ops')); }
+      writeFileSync(join(etc, 'secrets.env'), `SOULS_BACKUP_URL=folder:${backup}\nSOULS_BACKUP_KEY_FILE=${key}\n`);
+      writeFileSync(join(etc, 'support-missing'), gone.map((w) => `${w}\n`).join(''));
+      const whole = readFileSync(join(V2, 'tools/ops/release/release.sh'), 'utf8'), functions = whole.replace(/^if .*; else main "\$@"; fi$/m, '');
+      assert.notEqual(functions, whole, 'the script\'s last line, which runs it, is where this looks for it');
+      writeFileSync(script, `${functions}\n${does} "$1" || echo "$WAITS"\n`);
+      const r = sh('bash', [script, rel], { env: { ...env, RELEASE_DATA: d, RELEASE_ETC: etc } });
+      console.log(`release.sh ${does}: exit ${r.status}\n${r.stdout}${r.stderr}`);
+      return r.stdout.trim();
+    },
     ship(args = [], more = {}) {
       const r = sh(join(BIN, 'ops'), ['support-ship', ...args], { env: { ...env, ...more } });
       console.log(`ops support-ship ${args.join(' ')}: exit ${r.status}\n${r.stdout}${r.stderr}`);
@@ -169,6 +183,7 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     assert.match(before.stderr, /^support-ship: a row of the world list names no world: none-none$/m);
     assert.match(before.of(damaged), /^missing \S+: nothing left to ship: its folder: entries\/\S+: .+; the bucket: no support /);
     assert.match(before.of(gone), /^missing \S+: nothing left to ship: its folder is gone; the bucket: no support /);
+    assert.match(m.release('supported'), /^no support in the bucket for 5 worlds \((3 not in the bucket, 2 nothing left to ship|2 nothing left to ship, 3 not in the bucket)\), named in /, 'a release reads each line\'s reason');
     const [, copies, , bytes] = before.stdout.match(/^support-ship: (\d+) copies \((\d+) files, (\d+) bytes\) would go to the bucket$/m) ?? [];
     assert.equal(copies, '8', 'two of the asleep world\'s, three each of the archived and the running one');
     assert.ok(Number(bytes) > 1_000_000, `the sum is said: ${bytes}`);
@@ -214,6 +229,8 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
       assert.match(first.of(w), /^missing \S+: nothing left to ship/);
       for (const n of ['support', 'facts', 'world-json']) assert.deepEqual(made(m.backup, w, n), [], 'nothing of it is in the bucket');
     }
+    assert.equal(m.release('support_ship', [damaged, gone]), 'support: shipped for every world that had none in the bucket, but those named in support-missing');
+    assert.match(m.release('supported', [damaged, gone]), /^warn: release\.support-missing: going on without 2 worlds \(2 nothing left to ship\), each named in support-missing$/);
     const at1 = bucket();
     for (const [f, h] of Object.entries(at0)) assert.equal(at1[f], h, `${f} was there and is untouched`);
     assert.equal(Object.keys(at1).length, Object.keys(at0).length + 8);
@@ -305,6 +322,7 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     const old = m.ship();
     assert.equal(old.status, 1);
     assert.match(old.of(asleep), /^missing \S+: there but does not fit: support \(/, 'by hand it is not replaced');
+    assert.match(m.release('supported', [damaged, gone]), /^no support in the bucket for 1 world \(1 there but does not fit\), named in /);
     assert.deepEqual(bucket(), at1);
     const [copy] = made(m.backup, asleep, 'support');
     const inRelease = m.ship(['--in-release']);
