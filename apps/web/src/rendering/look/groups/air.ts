@@ -20,7 +20,7 @@ export const air = {
   forward: 0.6,
   /** A beam is light between shade: this much of it is left in open light, with no shade within `shelter` metres. */
   open: 0.15,
-  shelter: 14,
+  shelter: 8,
   /** How clearly shade cuts into it: 1 as it is, more: a ray with a little shade in it is a good deal darker. */
   crisp: 5,
   /** The same looking across the sun, where the air should show as beams and not as a veil. */
@@ -34,7 +34,7 @@ export const air = {
   /** Glow in the air around the light volume's lamps: the share of their light that 100 m of air send on; 0: none. */
   glow: 0,
   /** Air lit less than this (1/m², as the volume counts) does not glow, so it stays dark between lamps. */
-  glowFrom: 0.1,
+  glowFrom: 0.04,
   /** Specks of dust around the eye, within `subjects.box` where the record has one; 0: none. */
   specks: 0,
   /** How bright they are in the sun and in lamp light. */
@@ -44,11 +44,11 @@ export const air = {
   haze: 0,
   hazeFrom: 60,
   /** That air is thickest at the ground: metres up at which a third of it is left, so a hill loses its foot first. */
-  hazeHeight: 100,
+  hazeHeight: 200,
   /** The most of the sky's colour that anything takes, however far: a range on the horizon keeps some of its own. */
-  hazeMost: 0.35,
+  hazeMost: 0.28,
   /** What the pass costs: samples along a ray, and rows of its map (never more than half the picture's). */
-  steps: 16,
+  steps: 12,
   rows: 540,
 };
 
