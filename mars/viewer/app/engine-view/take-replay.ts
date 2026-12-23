@@ -82,12 +82,14 @@ const byHand=(value:unknown,timeUs:number):SampledHuman['reaches']=>{
   return out.left||out.right?out:undefined;
 };
 const onFeet=(state:Record<string,unknown>|undefined)=>!!state&&state.seatIn===undefined&&typeof state.seatHeight!=='number';
-const gestureHandOf=(state:Record<string,unknown>,timeUs:number):Pick<SampledHuman,'gestureHand'|'handAt'|'otherAt'|'takenAt'|'reaches'>=>{
+const gestureHandOf=(state:Record<string,unknown>,timeUs:number):Pick<SampledHuman,'gestureHand'|'handAt'|'otherAt'|'takenAt'|'reaches'|'lows'>=>{
   // #8301: and where the world says that hand touches (v2 takes.ts `handAt`, world metres), verbatim
   const point=<K extends 'handAt'|'otherAt'>(key:K)=>{const at=state[key];return (Array.isArray(at)&&at.length===3&&at.every(Number.isFinite)?{[key]:[at[0],at[1],at[2]]}:{}) as {[k in K]?:[number,number,number]};};
   // #8653: `takenAt` is [x, y, z, world µs of the take]; the renderer gets its age. #9685: so is `reaches`, with the start of the hand's reach
   const takenAt=byHand(state.takenAt,timeUs),reaches=byHand(state.reaches,timeUs);
-  const handAt={...point('handAt'),...point('otherAt'),...(takenAt?{takenAt}:{}),...(reaches?{reaches}:{})};
+  // #9788: what it goes down for, [hand, m ahead, m to its right, m up, world µs of the moment, s it has for it, s of those it stands, world µs it leaves]
+  const lows=Array.isArray(state.lows)?(state.lows as ['left'|'right',number,number,number,number,number,number,number?][]).map(([hand,f,lat,up,at,has,stood,off])=>({hand,f,lat,up,has,stood,t:(timeUs-at)/1e6,...(off===undefined?{}:{off:(off-at)/1e6})})):undefined;
+  const handAt={...point('handAt'),...point('otherAt'),...(takenAt?{takenAt}:{}),...(reaches?{reaches}:{}),...(lows?{lows}:{})};
   return state.gestureHand==='left'||state.gestureHand==='right'?{gestureHand:state.gestureHand,...handAt}:handAt;
 };
 /** #8127: the activity the take records this body doing on the world's beat as a member of one (v2 takes.ts `onBeat`), verbatim. */
@@ -282,6 +284,8 @@ export class TakePeople {
   private acts = new Map<string, ActStreams>();
   /** P5d: per person, the ticks at which the recorded sit or rise (`seatMove`, v2 takes.ts) changed, and the records. */
   private seatMoves = new Map<string, { t: number[]; v: (SeatMoveRec | null)[] }>();
+  /** #8116: the sits and rises a window records, by body: read out of its changes once, not again for every body in it. */
+  private readonly seatMovesIn = new WeakMap<Take, ReadonlyMap<string, SeatMoveRec[]>>();
   private base: SpatialScene;
   private stairKey = '';
   private supplementalStairs:readonly SupplementalStair[]=[];
@@ -900,6 +904,14 @@ export class TakePeople {
     return g;
   }
 
+  private seatMovesOf(take: Take): ReadonlyMap<string, SeatMoveRec[]> {
+    const known = this.seatMovesIn.get(take);
+    if (known) return known;
+    const by = new Map<string, SeatMoveRec[]>();
+    for (const [, id, field, value] of take.changes) if (field === 'seatMove') { const r = seatMoveRecOf(value), own = by.get(id); if (r) { if (own) own.push(r); else by.set(id, [r]); } }
+    this.seatMovesIn.set(take, by);
+    return by;
+  }
   /** P5d: the glides of `id`'s recorded sits, lies and rises (v2 takes.ts), on this take's tick axis. */
   private glideTicks(id: string): [number, number][] {
     const out: [number, number][] = [], tick = (us: number) => us / (this.take.dt * 1e6) - this.take.startTick;
@@ -909,9 +921,7 @@ export class TakePeople {
     // #6871: and those the next adjacent window begins (a sit started at this window's end): its glide is no walk here
     // either, so the walk eases out to the stop as it does when the sit starts inside a window
     const next = this.neighbours.next;
-    if (next && adjacentTakes(this.take, next)) for (const [, who, field, value] of next.changes) if (who === id && field === 'seatMove') {
-      const r = seatMoveRecOf(value); if (r && !newest.has(r.kind + '@' + r.start)) newest.set(r.kind + '@' + r.start, r);
-    }
+    if (next && adjacentTakes(this.take, next)) for (const r of this.seatMovesOf(next).get(id) ?? []) if (!newest.has(r.kind + '@' + r.start)) newest.set(r.kind + '@' + r.start, r);
     for (const r of newest.values()) {
       // #7746: carried while the rise leans out of its seat; the rest of a longer step off is walked (take-gestures.ts glideOf)
       if (r.kind === 'rise') { if (r.cut === undefined || r.cut >= r.contact) out.push([tick(r.contact), tick(Math.min(r.land, r.contact + Math.round(RISE_LEAN * 1e6)))]); }
