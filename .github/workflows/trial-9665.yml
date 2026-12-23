@@ -1,7 +1,7 @@
-name: trial-10083
+name: trial-9665
 on:
   push:
-    branches: ['trial/10083-l20']
+    branches: ['trial/9665-l20']
 permissions:
   contents: read
 defaults:
@@ -11,7 +11,7 @@ jobs:
   repeat:
     strategy:
       fail-fast: false
-      matrix: { part: [tests, 0, 1] }
+      matrix: { part: [tests] }
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -59,31 +59,19 @@ jobs:
               timeout 2400 cargo test --locked --no-fail-fast -p $x >/tmp/out/$n.txt 2>&1 || { bad=1; echo "red: $x"; red /tmp/out/$n.txt; }
               grep -a "^test result" /tmp/out/$n.txt || true
             done
+            # Without the rule its test must be red, for its own reason.
+            f=crates/worldd/src/engine/lowering.rs
+            grep -q 'due && self.looked_elsewhere != Some(now)' $f
+            sed -i 's/due && self.looked_elsewhere != Some(now)/due/' $f
+            f=crates/worldd/src/engine/lowering.rs
+            grep -q 's.more |= more;' $f; sed -i 's/s.more |= more;/s.more = more;/' $f
+            for t in i9665_one_load_looks_for_another_place_at_a_tick i10083_what_is_not_watched_is_asked_again_every_second; do
+              echo "WITHOUT THE RULE $t"
+              cargo test --locked -p worldd --lib $t >/tmp/out/without-$t.txt 2>&1 && { bad=1; echo "green without its rule: $t"; }
+              grep -aE "^error|panicked|^test result|^test .*FAILED" -A2 /tmp/out/without-$t.txt | head -12
+            done
             exit $bad
           fi
-          git fetch -q --depth 1 origin $was
-          pnpm install --frozen-lockfile 2>&1 | tail -2
-          export TRIAL_FACTS=$PWD/.local/import-eden/eden-2026.facts.json TRIAL_SPOTS=/tmp/out/spots.json SERVED_ECHO=1
-          cp -r .github/trial /tmp/trial
-          for arm in pace was; do
-            what="timer count why"
-            if [ $arm = was ]; then rm -rf v2/crates content/kinds; git checkout -q $was -- v2 content; what="timer count"; fi
-            node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -1 | cut -c1-300
-            python3 /tmp/trial/spots.py "$TRIAL_FACTS" "$TRIAL_SPOTS" 30 | tail -1
-            python3 /tmp/trial/patch.py $what
-            for f in many pair; do cp /tmp/trial/$f.rs v2/crates/worldd/tests/landing_stranger/; echo "include!(\"landing_stranger/$f.rs\");" >> v2/crates/worldd/tests/landing_stranger.rs; done
-            (cd v2
-             cargo build --release --locked -p worldd >/tmp/out/release-$arm.txt 2>&1 || { grep -a "^error" -A12 /tmp/out/release-$arm.txt | head -60; exit 1; }
-             cargo test --no-run --locked -p worldd --test landing_stranger >/tmp/out/build-$arm.txt 2>&1 || { grep -a "^error" -A12 /tmp/out/build-$arm.txt | head -60; exit 1; })
-            t=v2/$(grep -a "Executable" /tmp/out/build-$arm.txt | tail -1 | sed 's/.*(//; s/)$//')
-            cp v2/target/release/worldd v2/target/debug/worldd
-            if [ "$PART" = pair ]; then ns="1 10"; what=l20_pair; else ns="10 30"; what=l20_many; fi
-            for n in $ns; do
-              echo "ARM $arm $n"
-              (cd v2/crates/worldd; TRIAL_N=$n timeout 900 "$GITHUB_WORKSPACE/$t" $what --ignored --nocapture --test-threads=1) >/tmp/out/$arm-$n.txt 2>&1 || { bad=1; echo "it ended red"; grep -a "panicked" -A3 /tmp/out/$arm-$n.txt | cut -c1-400 | head -12; }
-              python3 /tmp/trial/sum.py /tmp/out/$arm-$n.txt
-            done
-          done
           exit $bad
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
