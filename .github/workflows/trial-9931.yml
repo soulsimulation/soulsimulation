@@ -1,0 +1,69 @@
+# Trial, never merged (#9931): the gateway asks again for a sleeping world.
+name: trial-9931
+on: { push: { branches: [trial/9931-ask-until-awake] } }
+permissions: { contents: read }
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env: { CARGO_PROFILE_DEV_DEBUG: line-tables-only, CARGO_INCREMENTAL: '0' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Format, tests with the change, tests with the rule taken out, lints
+        working-directory: v2
+        run: |
+          export RUSTUP_TOOLCHAIN=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -c rustfmt -c clippy --no-self-update 2>&1 | tail -1
+          bad=0
+          cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
+          git diff --quiet || { echo "RESULT fmt: changes needed"; bad=1; }
+          git checkout -q .
+          run() { # <label> <want: pass|fail> <cargo test args>
+            local label=$1 want=$2 s=pass; shift 2
+            timeout 1500 cargo test --locked "$@" > "$RUNNER_TEMP/out" 2>&1 || s=fail
+            grep -E '^test |test result|panicked|^error|^warning: unused|assertion|left:|right:|-->|^ *[0-9]+ \||requests within' "$RUNNER_TEMP/out" | head -150 || true
+            if grep -q '^error' "$RUNNER_TEMP/out" && ! grep -q 'test result' "$RUNNER_TEMP/out"; then s=no-build; fi
+            echo "RESULT $label: $s (wanted $want)"; [ "$s" = "$want" ] || bad=1
+          }
+          run "gatewayd, all" pass -p gatewayd
+          run "the real daemon" pass -p worldd --test asked_for_again
+          echo "== lints"
+          lint() { local s=pass; cargo clippy --locked "$@" -- -D warnings > "$RUNNER_TEMP/out" 2>&1 || { s=fail; bad=1; }
+            grep -vE '^ *(Compiling|Downloaded|Downloading|Checking) ' "$RUNNER_TEMP/out" | tail -80 || true; echo "RESULT clippy $*: $s"; }
+          lint -p gatewayd -p supervisor --all-targets
+          lint -p worldd --test asked_for_again
+          echo "== the rule taken out: only the first request is made, as before"
+          perl -0pi -e 's/(pub async fn run\(gw: Arc<Gateway>\) \{\n)/$1    if gw.link.up() || !gw.link.up() { return; }\n/' crates/gatewayd/src/wake.rs
+          git diff --stat; ! git diff --quiet
+          run "without: units" fail -p gatewayd --lib wake::
+          run "without: act" fail -p gatewayd --test gateway -- an_act_held o2_an_agents
+          run "without: the real daemon" fail -p worldd --test asked_for_again
+          exit $bad
+  away:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: The daemon away for 1 s, with the change and with the rule taken out
+        working-directory: v2
+        run: |
+          export RUSTUP_TOOLCHAIN=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update 2>&1 | tail -1
+          cargo build --release --locked -q -p supervisor --bin supervisor --example sleeper
+          cargo build --release --locked -q -p gatewayd --example held_act
+          sha256sum target/release/supervisor target/release/examples/held_act
+          bad=0
+          sudo O1_BIN="$PWD/target" bash crates/supervisor/runs/sleep-and-wake.sh away || bad=1
+          echo "RESULT away: $bad (wanted 0)"
+          perl -0pi -e 's/(pub async fn run\(gw: Arc<Gateway>\) \{\n)/$1    if gw.link.up() || !gw.link.up() { return; }\n/' crates/gatewayd/src/wake.rs
+          ! git diff --quiet
+          cargo build --release --locked -q -p gatewayd --example held_act
+          sha256sum target/release/examples/held_act
+          w=0; sudo O1_BIN="$PWD/target" O1_REPEATS=1 bash crates/supervisor/runs/sleep-and-wake.sh away || w=1
+          echo "RESULT away, rule taken out: $w (wanted 1)"; [ $w = 1 ] || bad=1
+          exit $bad
