@@ -210,16 +210,28 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    generated (12.7 MB), so `bundle` exports them (`EXPORTED` in `release.sh`: `worlds/templates/eden-2026.json` with
    `content/worlds/eden/map.json`) and they are never committed. Its entry point, moves and body catalogue stay the
    catalogue's. `placement`, a check too, prints for each repository template what a new world starts with before and
-   after (things, things with settings, added, removed). The template this first replaced is kept for good in
-   `templates/.aside/eden-2026.own`, made again from its own facts and entries on each release's build: the kept copy the
-   way back by hand needs for a world made from it whose own support is not in the bucket yet ([restore](runbook/restore.md), step 5); `.aside/eden-2026` holds only the last release's. `rollback-v2.yml` leaves
-   the templates alone, as below. A release cut without the `EXPORTED` line makes the template again from the
+   after (things, things with settings, added, removed). The template this first replaced is kept for good, as its
+   release made it, in `templates/.aside/eden-2026.own`; `.aside/eden-2026` holds only the last release's.
+   `rollback-v2.yml` leaves the templates alone, as below. A release cut without the `EXPORTED` line makes the template again from the
    catalogue's facts, by then the repository's; with `.aside/eden-2026.own` copied back over `templates/eden-2026`
-   first, it makes the old one again, on its own build. None of this reads or writes a world that exists: a world made from
-   a template has its own copy of it. A dry run stops there and
+   first, it makes the old one again, on its own build. None of this writes a world that exists: a world made from
+   a template has its own copy of it. With no entry point in the repository, the catalogue or `.aside/`, it is not made
+   (`warn: release.template-entry`). A dry run stops there and
    changes nothing. A real release then renames into place, back to back: the release's `worldd` and `ops/` in the
    library (the previous kept as `.worldd.prev`, `.ops.prev`), the pin (`.placement.json.prev`) and each template (the
-   previous under `templates/.aside/<name>`); a file is renamed over the live one, so it is never missing. Nothing
+   previous under `templates/.aside/<name>`); a file is renamed over the live one, so it is never missing. Each rename is
+   first written to `.placement.renaming` in the library: after a run that was killed between them, the next puts
+   everything back from that list, says so, starts the directory, and does the placement again.
+   **No template is replaced before every world can do without it** (#9562): a restore needs a world's support
+   ([restore](runbook/restore.md), step 5), and one whose support is not in the bucket needs the template it was made
+   from. So `ops support-ship`, carried in the bundle, puts each world's in the bucket before the first world moves and
+   again once the host agent is stopped, and its `--check` then asks for every world. If one has none that fits, or the
+   bucket cannot be asked, the whole placement waits (`worldd`, `ops/`, pin and templates stay together: `worldd` forks
+   only its own build's templates): `warn: release.placement-waits` names the worlds, new worlds are made as before, the
+   release goes on, and `release.sh placement <sha> run` does it later. A world with nothing to ship (its folder is
+   broken) is named by the operator, one instance a line, in `/etc/souls/support-missing`; only the worlds named there
+   may be missing, and one named there that is not is said, so its line is taken out. A release from before this
+   carries no `ops` and goes on without the call. Nothing
    creates meanwhile: the host agent (`souls-host.service`, which places the directory's creates, #6591) is stopped
    once the placement it is running finishes (it drains on stop, up to 300 s; the release lays its unit from
    `units.tar` first, so this holds on a machine installed before), an operator's placement in flight

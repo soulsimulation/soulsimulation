@@ -214,7 +214,7 @@ jobs:
           # --bin names targets in every -p package: the programs and the tools are two builds (O18b, #3498).
           cargo build --release --locked -p worldd -p gatewayd -p directoryd
           cargo build --release --locked -p assets --bin assets-check
-          cargo build --release --locked -p ops --bin deploy --bin gateway-upgrade --bin world-aside --bin store-copy
+          cargo build --release --locked -p ops --bin deploy --bin gateway-upgrade --bin world-aside --bin store-copy --bin ops
           # publish-template, which the move's New world step republishes the templates with (release.sh placement)
           cargo build --release --locked -p templates --bin templates
           bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
