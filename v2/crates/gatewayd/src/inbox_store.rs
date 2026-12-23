@@ -677,15 +677,26 @@ impl Store {
         self.deferring = false;
         committed
     }
-    pub fn put(&mut self, grant: &str, item: Item, now: i64) -> io::Result<()> {
+    pub fn put(&mut self, grant: &str, mut item: Item, now: i64) -> io::Result<()> {
         let Some(mut e) = self.entries.get(grant).cloned() else {
             return Ok(());
         };
         e.expire(now);
-        if e.seen.iter().any(|(id, _)| id == &item.id) {
+        // #9515: a world back from an older state counts on from there, so a word of it can have the id of one said
+        // before. A word that comes again was said before its id was noted; one said after is another, under an id of
+        // its own, by which it is told when it comes again.
+        let own = format!("{}-{}", item.id, item.said_at);
+        let noted = |id: &str| e.seen.iter().rev().find(|(i, _)| i == id).map(|(_, at)| *at);
+        if noted(&own).is_some() {
             return Ok(());
         }
-        e.seen.push_back((item.id.clone(), now));
+        match noted(&item.id) {
+            Some(at) if item.said_at <= at => return Ok(()),
+            Some(_) => item.id = own,
+            None => {}
+        }
+        // Never before it was said, whatever the clocks.
+        e.seen.push_back((item.id.clone(), now.max(item.said_at)));
         while e.seen.len() > SEEN {
             e.seen.pop_front();
         }
@@ -1017,6 +1028,30 @@ mod tests {
         let s = Store::open(path.clone()).unwrap();
         assert_eq!(s.resume("b", &world, now), None);
         assert!(!named("b"));
+    }
+    /// #9515: a world back from an older state gives a new word the id of an old one. Both are kept, each once, also when
+    /// the old one was read, and whichever clock is ahead.
+    #[test]
+    fn i9515_another_word_under_an_id_had_before_is_kept() {
+        let mut s = Store::open(burst_dir("same-id")).unwrap();
+        s.register("a", [1; 32], 1_000).unwrap();
+        s.put("a", item(5, 1_000), 1_050).unwrap();
+        s.put("a", item(5, 1_000), 1_060).unwrap();
+        assert_eq!(s.kept("a"), 1, "it came again");
+        s.ack("a", &["i_5".into()], None).unwrap();
+        s.put("a", item(5, 1_000), 1_070).unwrap();
+        assert_eq!(s.kept("a"), 0, "read, and it came again");
+        for at in [9_050, 9_060] {
+            s.put("a", item(5, 9_000), at).unwrap();
+            assert_eq!(s.kept("a"), 1, "another word, once");
+        }
+        s.put("a", item(5, 1_000), 9_070).unwrap();
+        assert_eq!(s.kept("a"), 1, "the first, still read");
+        // The world's clock is ahead of the gateway's.
+        for at in [9_100, 9_200] {
+            s.put("a", item(6, 14_000), at).unwrap();
+            assert_eq!(s.kept("a"), 2);
+        }
     }
     /// #9515: a file that says how far words were heard and cannot be read, whole or in part, is no record: the store
     /// opens, every inbox keeps its words, and the restart is a gap for each Soul it does not name.

@@ -4,7 +4,10 @@
 //! world's own socket, so a stopped gateway does not silence them, and each line is said once: one whose answer a
 //! restart took is sent again under its own number, as a client does.
 //!
-//! Every line the world answered must be in the inbox at the end, once. One that is not is told with its moment.
+//! Every line the world answered must be in the inbox at the end, once, and the inbox says that it is complete. A world
+//! that starts again answers with its log since its newest checkpoint (`--checkpoint-every`, 8 MiB as served): only when
+//! a checkpoint falls between the last second the gateway heard and the world's end may lines be missing, and then the
+//! inbox says so. One that is missing is told with its moment.
 
 // A real process and a real gateway on the real clock: the waits are real time.
 #![allow(clippy::disallowed_methods)]
@@ -337,8 +340,9 @@ fn copy(from: &Path, to: &Path) {
 }
 
 /// Says [`LINES`] lines to an away Soul, restarts `what` after the first [`BEFORE`], and holds the inbox against what was
-/// said. `every`: the bytes of log between two checkpoints of the world.
-fn burst(tag: &str, what: Restart, every: &str) {
+/// said. `every`: the bytes of log between two checkpoints of the world. `whole`: the world can answer for all of it;
+/// otherwise a line may be missing, never in silence.
+fn burst(tag: &str, what: Restart, every: &str, whole: bool) {
     let d = std::env::temp_dir().join(format!("souls-9515-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
@@ -534,10 +538,19 @@ fn burst(tag: &str, what: Restart, every: &str) {
         lost.retain(|(_, answered, _)| *answered >= back);
         assert!(!gate.read(grant).unwrap().complete, "it cannot know that");
     }
-    assert!(lost.is_empty(), "{} of {LINES} lines lost", lost.len());
+    if whole {
+        assert!(lost.is_empty(), "{} of {LINES} lines lost", lost.len());
+    } else if !lost.is_empty() {
+        // For as long as it would say that it is complete, and more.
+        for _ in 0..30 {
+            let says = gate.read(grant).unwrap().complete;
+            assert!(!says, "{} lines lost in silence", lost.len());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
     // All of it is there, so it says so, once it has caught up.
     let waits = Instant::now();
-    while what != Restart::WorldBack && !gate.read(grant).unwrap().complete {
+    while whole && what != Restart::WorldBack && !gate.read(grant).unwrap().complete {
         assert!(
             waits.elapsed() < Duration::from_secs(10),
             "every line is here, and the inbox says that it is not complete"
@@ -557,29 +570,33 @@ const CLOSE: &str = "2048";
 
 #[test]
 fn i9515_words_said_while_the_gateway_restarts_are_kept() {
-    burst("gw", Restart::Gateway, FAR);
+    burst("gw", Restart::Gateway, FAR, true);
 }
 #[test]
 fn i9515_words_said_after_a_gateway_was_killed_are_kept() {
-    burst("gk", Restart::GatewayKilled, FAR);
+    burst("gk", Restart::GatewayKilled, FAR, true);
 }
 #[test]
 fn i9515_words_said_while_the_world_restarts_are_kept() {
-    burst("w", Restart::World, FAR);
+    burst("w", Restart::World, FAR, true);
 }
 #[test]
-fn i9515_words_said_just_before_a_worlds_checkpoint_and_its_restart_are_kept() {
-    burst("wc", Restart::World, CLOSE);
+fn i9515_words_said_just_before_a_worlds_checkpoint_and_its_restart_are_kept_or_told() {
+    burst("wc", Restart::World, CLOSE, false);
 }
 #[test]
 fn i9515_words_said_to_a_world_back_from_an_older_state_are_kept_and_it_is_told() {
-    burst("back", Restart::WorldBack, FAR);
+    burst("back", Restart::WorldBack, FAR, true);
 }
 #[test]
 fn i9515_words_said_over_a_release_are_kept() {
-    burst("both", Restart::Both, FAR);
+    burst("both", Restart::Both, FAR, true);
 }
 #[test]
 fn i9515_words_said_with_no_gateway_before_the_world_restarts_are_kept() {
-    burst("wb", Restart::WorldBehind, CLOSE);
+    burst("wf", Restart::WorldBehind, FAR, true);
+}
+#[test]
+fn i9515_words_said_with_no_gateway_before_a_worlds_checkpoint_are_kept_or_told() {
+    burst("wb", Restart::WorldBehind, CLOSE, false);
 }

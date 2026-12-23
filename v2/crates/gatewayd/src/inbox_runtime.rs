@@ -41,6 +41,41 @@ enum Owner {
 /// How many times in turn a capture that gets no further asks for the same words again (#9515). A try that brings a
 /// word not had before starts the count anew.
 const TRIES: u32 = 5;
+/// A capture's tries to have what it missed (#9515).
+#[derive(Default)]
+struct Tries {
+    /// The second it last asked from.
+    asked: Option<u64>,
+    /// The newest word it had, by its sequence, and whether it had one since it last asked: that is getting further,
+    /// though a whole burst is said in one second.
+    newest: Option<u64>,
+    brought: bool,
+    /// How many times in turn it was let go and had got no further.
+    stuck: u32,
+}
+impl Tries {
+    fn ask(&mut self, from: Option<u64>) {
+        (self.asked, self.brought) = (from, false);
+    }
+    fn word(&mut self, sequence: u64) {
+        self.brought |= self.newest < Some(sequence);
+        self.newest = self.newest.max(Some(sequence));
+    }
+    /// Another body, another world, or a world back from an older state: its sequences are not those had.
+    fn anew(&mut self) {
+        self.newest = None;
+    }
+    /// The capture was let go while words were `owed` to it, having heard to `heard_to`. Whether it gives them up.
+    fn let_go(&mut self, owed: bool, heard_to: Option<u64>) -> bool {
+        let further = self.brought || heard_to != self.asked;
+        self.stuck = if owed && !further { self.stuck + 1 } else { 0 };
+        let up = self.stuck == TRIES;
+        if up {
+            self.stuck = 0;
+        }
+        up
+    }
+}
 /// #9515: how often, ms, it is written how far each Soul's words were heard. A gateway that ends leaves that much more
 /// to be asked again; what comes twice is told by its id and kept once.
 const REACHED_EVERY: i64 = 5_000;
@@ -660,12 +695,8 @@ impl Runtime {
         // leaves a gap.
         let mut heard_to: Option<u64> = None;
         let mut owed = false;
-        // The second those were last asked from, and how many times in turn the capture was let go before it got any
-        // further: after [`TRIES`] they are not asked for again.
-        let (mut asked, mut stuck) = (None, 0);
-        // The newest word had, by its sequence, and whether this subscription brought one: that is getting further, though
-        // a whole burst is said in one second.
-        let (mut newest, mut brought) = (None, false);
+        // After [`TRIES`] in turn that got no further they are not asked for again.
+        let mut tries = Tries::default();
         // Whether a capture has begun here: the first one goes on from where the gateway before this one had heard to.
         let mut begun = false;
         let mut metadata_available = false;
@@ -726,7 +757,7 @@ impl Runtime {
                                     // Another body, or another world's seconds: what was owed is not asked of it.
                                     let owing = std::mem::take(&mut owed);
                                     if heard_to.take().is_some() || owing { self.gap(grant); }
-                                    newest = None;
+                                    tries.anew();
                                     if !std::mem::replace(&mut begun, true) {
                                         let from = self.store().resume(&grant.to_text(), &stream, now());
                                         if !matches!(from, Some((_, true))) { self.gap(grant); }
@@ -735,8 +766,7 @@ impl Runtime {
                                 }
                                 subscription = Some(gw.views.subscribe_inbox(r.request(), &crate::views::audiences(grant), heard_to));
                                 owed = heard_to.is_some();
-                                asked = heard_to;
-                                brought = false;
+                                tries.ask(heard_to);
                                 recipient = Some(r);
                                 subscribed_stream = Some(stream);
                             }
@@ -789,7 +819,7 @@ impl Runtime {
                                 // then is new. An entry of the second before may follow the first of the next, no older.
                                 if heard_to.is_some_and(|to| second.saturating_add(1) < to) {
                                     self.gap(grant);
-                                    newest = None;
+                                    tries.anew();
                                 }
                                 heard_to = Some(second);
                                 whole = true;
@@ -799,8 +829,7 @@ impl Runtime {
                                 heard_to = heard_to.max(heard_to.and(source_second(&item)));
                                 match source_sequence(&item) {
                                     Some(n) => {
-                                        brought |= newest < Some(n);
-                                        newest = newest.max(Some(n));
+                                        tries.word(n);
                                         waiting.push(item);
                                     }
                                     None => self.gap(grant),
@@ -817,8 +846,7 @@ impl Runtime {
                     if ended {
                         subscription = None;
                         self.store().behind(&grant.to_text());
-                        stuck = if owed && heard_to == asked && !brought { stuck + 1 } else { 0 };
-                        if stuck == TRIES { (heard_to, stuck) = (None, 0); }
+                        if tries.let_go(owed, heard_to) { heard_to = None; }
                         if heard_to.is_none() { self.gap(grant); }
                     }
                 }
@@ -1286,6 +1314,43 @@ mod retention_tests {
                 .unwrap();
         }
         (path, runtime, gw, grant, token)
+    }
+    /// #9515: a capture let go again and again in one long second of words gives none of them up while each try brings
+    /// some; it gives up after [`TRIES`] in turn that brought nothing.
+    #[test]
+    fn i9515_a_try_that_brings_a_word_starts_the_count_anew() {
+        let mut tries = Tries::default();
+        let second = Some(7);
+        for n in 0..u64::from(TRIES) * 3 {
+            tries.ask(second);
+            // What it had is sent again first, then one it had not.
+            (0..=n).for_each(|had| tries.word(had));
+            assert!(!tries.let_go(true, second), "try {n} brought a word");
+        }
+        // The same words again, and nothing new.
+        for n in 1..=TRIES {
+            tries.ask(second);
+            tries.word(0);
+            assert_eq!(tries.let_go(true, second), n == TRIES, "try {n}");
+        }
+        // A later second is further too, and so is a word of a world whose sequences begin again.
+        for n in 0..u64::from(TRIES) * 2 {
+            tries.ask(Some(n));
+            assert!(!tries.let_go(true, Some(n + 1)));
+        }
+        for _ in 1..TRIES {
+            tries.ask(second);
+            assert!(!tries.let_go(true, second));
+        }
+        tries.anew();
+        tries.ask(second);
+        tries.word(0);
+        assert!(!tries.let_go(true, second));
+        // Nothing owed is nothing given up.
+        for _ in 0..TRIES * 2 {
+            tries.ask(second);
+            assert!(!tries.let_go(false, second));
+        }
     }
     /// #9509: a proof is one question, for the bodies of the Soul the token names, and proves only one clear answer:
     /// one public body tied to that Soul alone. None, another's, two, one that is not public, one tied to two Souls, an
