@@ -8471,23 +8471,12 @@ fn a_generation_begun_by_the_rule_of_names_is_recovered_by_it() {
     for begins in [true, false] {
         let views = scratch(&format!("unnames-recovered-{begins}")).join("views");
         let store = directoryd::directory::store::Memory::default();
-        let mut actual = Replica::start(h.stored()).unwrap();
-        let built = w3e_packet(
-            &h,
-            vec![
-                i3948_create(&h, 0, crate_, h.zone, 5),
-                i3948_create(&h, 1, hidden, crate_, 3),
-                i3948_create(&h, 2, beside, h.zone, 3),
-                name(3, 41, both()),
-            ],
-        );
-        actual.apply_bytes(&built).unwrap();
         let open = || {
             let start = PublicStart {
                 root: &views,
                 header: &h,
                 key: key(&h),
-                initial: actual.frozen(),
+                initial: Replica::start(h.stored()).unwrap(),
                 record: 0,
                 checkpoint: None,
                 text: None,
@@ -8499,6 +8488,17 @@ fn a_generation_begun_by_the_rule_of_names_is_recovered_by_it() {
         };
         UNNAMES_NEW.set(true);
         let mut out = open();
+        // The world as built fills the stream's first generation; the next begins with all of it.
+        out.generation_parts = 1;
+        let built = vec![
+            i3948_create(&h, 0, crate_, h.zone, 5),
+            i3948_create(&h, 1, hidden, crate_, 3),
+            i3948_create(&h, 2, beside, h.zone, 3),
+            name(3, 41, both()),
+        ];
+        out.push(0, &w3e_packet(&h, built)).unwrap();
+        out.flush().unwrap();
+        out.generation_parts = GENERATION_PARTS;
         let folder = out.generation_dir();
         let baseline = fs::read(folder.join("baseline")).unwrap();
         assert!(!i3948_names(&baseline, hidden) && i3948_names(&baseline, crate_));
@@ -8507,7 +8507,7 @@ fn a_generation_begun_by_the_rule_of_names_is_recovered_by_it() {
         // From here the constant says what a new generation begins with; this one goes by its seed.
         UNNAMES_NEW.set(begins);
         let mut part = |out: &mut PublicWriter<_>, n: u64, effects: Vec<Effect>| {
-            out.push(n, &w3e_packet(&h, effects)).unwrap();
+            out.push(n + 1, &w3e_packet(&h, effects)).unwrap();
             out.flush().unwrap();
             let bytes = fs::read(folder.join(n.to_string())).unwrap();
             viewer.play(&bytes).unwrap();
