@@ -14154,13 +14154,25 @@ fn trial_a_panic_with_the_bodies_out() {
     println!("TRIAL panicked once: {}", !once.exists());
     let mut ended = None;
     for k in 0..30 {
-        if k < 3 {
-            hands[1].walk_to(w.ground, v3(-38 * M, 0, (32 + k) * M));
-            println!(
-                "TRIAL {:?}: Soul 1's walk {k}: {}",
-                from.elapsed(),
-                read(&mut hands[1].s)
-            );
+        println!(
+            "TRIAL {:?}: Soul 1's link: {}",
+            from.elapsed(),
+            read(&mut hands[1].s)
+        );
+        match UnixStream::connect(&socket) {
+            Ok(s) => {
+                s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                hands[1].s = s;
+                let sent = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    hands[1].walk_to(w.ground, v3(-38 * M, 0, (32 + k) * M));
+                }));
+                println!(
+                    "TRIAL {:?}: Soul 1 linked again, walk sent: {}",
+                    from.elapsed(),
+                    sent.is_ok()
+                );
+            }
+            Err(e) => println!("TRIAL {:?}: no link: {e}", from.elapsed()),
         }
         if let Some(status) = server.child.try_wait().unwrap() {
             ended = Some(status);
@@ -14169,14 +14181,8 @@ fn trial_a_panic_with_the_bodies_out() {
         std::thread::sleep(Duration::from_millis(1000));
     }
     println!("TRIAL {:?}: the process: {ended:?}", from.elapsed());
-    while let Ok(l) = server.lines.try_recv() {
-        if l.contains("panick")
-            || l.contains("TRIAL")
-            || l.contains("watchdog")
-            || l.contains("stalled")
-        {
-            println!("TRIAL said: {l}");
-        }
+    while let Ok(l) = server.lines.recv_timeout(Duration::from_millis(500)) {
+        println!("TRIAL said: {l}");
     }
     drop((hands, server));
     let again = serve_env(&w, &d.join("t"), None, &env);
