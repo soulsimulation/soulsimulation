@@ -10,7 +10,7 @@ jobs:
   rust:
     strategy:
       fail-fast: false
-      matrix: { arm: [change] }
+      matrix: { arm: [change, unlabelled] }
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -25,6 +25,9 @@ jobs:
           open(p,'w').write(s)
           p='v2/crates/gatewayd/src/views.rs'; s=open(p).read(); a="*since = second;"; assert a in s; s=s.replace(a,"let _ = &since;"); open(p,'w').write(s)
           P
+      - name: Without the newest second reached
+        if: matrix.arm == 'unlabelled'
+        run: sed -i 's/self.said.push_back((reached, u));/self.said.push_back((second, u));/' v2/crates/worldd/src/views/subscription.rs; git diff --stat; cd v2; cargo test --locked -p worldd --lib -- views:: 2>&1 | tail -25; exit ${PIPESTATUS[0]}
       - name: Tests
         run: |
           cd v2 && rustup show active-toolchain
