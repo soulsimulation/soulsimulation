@@ -32,5 +32,5 @@ jobs:
         if: always()
         working-directory: v2
         run: |
-          git checkout -q ${{ github.sha }}~2 -- crates/supervisor/src crates/directoryd/src
+          git checkout -q b170108376 -- crates/supervisor/src crates/directoryd/src
           if cargo test --locked -p supervisor --test archive; then echo "green on main: the tests prove nothing"; exit 1; fi

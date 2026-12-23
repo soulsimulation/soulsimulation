@@ -117,11 +117,13 @@ impl Machine {
         std::fs::write(&script, bytes).unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let copied = std::process::Command::new("cp").args([&script, &path]).status();
+        let copied = std::process::Command::new("cp")
+            .args([&script, &path])
+            .status();
         assert!(copied.unwrap().success());
         let m = Machine { root, world };
         std::fs::create_dir_all(supervisor::world_folder(&m.root, &world)).unwrap();
-        set_pin(&m.store(), &world, &build).unwrap();
+        set_pin(m.store(), &world, &build).unwrap();
         m
     }
 
@@ -152,10 +154,7 @@ impl Machine {
             let bytes = record.to_bytes().unwrap();
             self.store().put(&key, &bytes, When::Absent).unwrap();
         }
-        let (lineage, zone) = (
-            to_hex(&self.world.lineage),
-            principal_text(self.world.zone),
-        );
+        let (lineage, zone) = (to_hex(&self.world.lineage), principal_text(self.world.zone));
         let creator = principal_text(creator);
         self.list(
             format!(
