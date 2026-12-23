@@ -32,6 +32,10 @@ export class Daylight {
     const k=this.lookScale;if(k.sun===sun&&k.hemi===hemi&&k.fill===fill)return;
     this.lookScale={sun,hemi,fill};this.key='';this.update(this.datetime);
   }
+  private skyShare=1;
+  /** What is left of the hemisphere light while an environment map carries the light of sky and ground (#9591). */
+  setSkyShare(k:number){if(k===this.skyShare)return;this.skyShare=k;this.key='';this.update(this.datetime);}
+  private get hemiScale(){return this.lookScale.hemi*this.skyShare;}
   /** 0 at night .. 1 in full day; null before the first clock. */
   get daylight(){return this.daylightFactor;}
   /** With lamp/window light pools active, night drops to dim moonlight away from lights. */
@@ -49,11 +53,11 @@ export class Daylight {
     const d=this.daylightFactor;
     if(this.nightLighting){
       // Same daytime fill; at night a dim blue moon instead of a bright observer fill.
-      this.hemi.intensity=(.3+((this.commonsReadability?1.70:1.70)-.3)*d)*this.lookScale.hemi;
+      this.hemi.intensity=(.3+((this.commonsReadability?1.70:1.70)-.3)*d)*this.hemiScale;
       this.fill.intensity=(.18*(1-d)+.2*d)*this.lookScale.fill;
       return;
     }
-    this.hemi.intensity=((this.commonsReadability?1.20:.75)+(this.commonsReadability ? .50 : .95)*d)*this.lookScale.hemi;
+    this.hemi.intensity=((this.commonsReadability?1.20:.75)+(this.commonsReadability ? .50 : .95)*d)*this.hemiScale;
     this.fill.intensity=(.2+(this.commonsReadability ? .7 : .45)*(1-d))*this.lookScale.fill;
   }
   /** Sun elevation in degrees at the last update (null before the first). */
@@ -129,7 +133,13 @@ export class Daylight {
   private datetime: string | null = null;
   /** Explore place shots (Gene #13): the light at another clock for one offscreen render; returns the undo. */
   get clock() { return this.datetime; }
-  photo(datetime: string) { const live = this.datetime; this.update(datetime); return () => this.update(live); }
+  photo(datetime: string) {
+    const live = this.datetime, scene = this.scene, share = this.skyShare, level = scene.environmentIntensity;
+    if (!scene.environment) { this.update(datetime); return () => this.update(live); }
+    // the environment map is lit for the live clock: the photo takes the plain hemisphere light instead
+    scene.environmentIntensity = 0; this.skyShare = 1; this.key = ''; this.update(datetime);
+    return () => { scene.environmentIntensity = level; this.skyShare = share; this.key = ''; this.update(live); };
+  }
   update(datetime: string | null) {
     const key = datetime ? `${datetime}|${siteNorthOffset()}` : 'none';
     if (key === this.key) return;
@@ -137,7 +147,7 @@ export class Daylight {
     if (!datetime) { // no clock yet: a soft midday so the camp reads
       this.daylightFactor=null;
       this.sun.position.copy(this.sun.target.position).add(new THREE.Vector3(20, 35, 15));
-      this.sun.intensity = 2 * this.lookScale.sun; this.hemi.intensity = 1.6 * this.lookScale.hemi; this.hemi.color.set(0xffffff); this.sun.color.copy(SUN_WHITE);
+      this.sun.intensity = 2 * this.lookScale.sun; this.hemi.intensity = 1.6 * this.hemiScale; this.hemi.color.set(0xffffff); this.sun.color.copy(SUN_WHITE);
       this.fill.intensity = 0.2 * this.lookScale.fill;
       (this.scene.background as THREE.Color).copy(DAY_SKY);
       this.elevation = null;
