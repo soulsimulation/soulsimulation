@@ -85,6 +85,25 @@ struct Variant {
     /// #9356: with `change`, the carrier asks to leave once its crew has walked its lifted part a metre on, with
     /// four places filled, not at the lift.
     walking: bool,
+    /// #9428: with `no_rest`, what the crew's way back meets ([`Meets`]).
+    meets: Option<Meets>,
+}
+
+/// What a way back meets, and the creator who lays it there over this socket.
+type Met<'a> = (Meets, (Id, Actor), &'a Path);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Meets {
+    /// A Soul that never joined stands where the part would come down, and goes after 20 s.
+    Soul,
+    /// A Soul that never joined stands beside the held part, between its carriers.
+    Beside,
+    /// A wall stands where the part would come down.
+    Wall,
+    /// A part of the same kind lies exactly where the held one lay.
+    Same,
+    /// A beam lies across where the held one lay, off its middle.
+    Across,
 }
 
 const PLAIN: Variant = Variant {
@@ -99,6 +118,7 @@ const PLAIN: Variant = Variant {
     bystander: false,
     turned: 0,
     no_rest: false,
+    meets: None,
     back_taken: false,
     walking: false,
 };
@@ -1319,7 +1339,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             &bodies,
             parent,
             carriers.keys().copied(),
-            v.back_taken,
+            (v.back_taken, v.meets.map(|m| (m, author, socket.as_path()))),
         );
         return;
     }
@@ -1469,7 +1489,7 @@ fn no_rest(
     bodies: &[Id; 6],
     parent: Id,
     crews: impl Iterator<Item = Id>,
-    back_taken: bool,
+    (back_taken, meets): (bool, Option<Met<'_>>),
 ) {
     use super::member_wait::leave_wire;
     use worldd::engine::{holds_on, steps::pending_member_leave_answers};
@@ -1549,6 +1569,325 @@ fn no_rest(
     };
 
     const LIFE: i64 = 120_000_000 / TICK_US;
+    if let Some((meets, author, socket)) = meets {
+        let n = before.3.len() as i64;
+        let feet = before.3.iter().fold((0, 0), |a, p| (a.0 + p.x, a.1 + p.z));
+        // Ahead of the carrier that leads the way back: the one nearer where the part lay, going on from the other.
+        let (f0, f1) = (before.3[0], before.3[1]);
+        let near = |p: Vec3| (p.x - lay.position.x).abs() + (p.z - lay.position.z).abs();
+        let (lead, other) = if near(f0) <= near(f1) {
+            (f0, f1)
+        } else {
+            (f1, f0)
+        };
+        let mid = if meets == Meets::Beside {
+            v3(
+                (feet.0 / n + lay.position.x) / 2,
+                0,
+                (feet.1 / n + lay.position.z) / 2,
+            )
+        } else {
+            v3(
+                lead.x + (lead.x - other.x) * 55 / 100,
+                0,
+                lead.z + (lead.z - other.z) * 55 / 100,
+            )
+        };
+        eprintln!(
+            "{name}: {meets:?}; the part lay at {:?}, its carriers stand at {:?}, half way is {mid:?}",
+            lay.position, before.3
+        );
+        let mut thing = None;
+        let rules = served_copy(w).1;
+        let op = match meets {
+            Meets::Soul | Meets::Beside => {
+                hands[5].walk_to(w.ground, mid);
+                let mut was = body_at(w, bodies[5]);
+                for _ in 0..60 {
+                    pass(w, Duration::from_secs(1));
+                    let at = body_at(w, bodies[5]);
+                    if at == was {
+                        break;
+                    }
+                    was = at;
+                }
+                eprintln!("{name}: the Soul stands at {was:?}");
+                None
+            }
+            Meets::Wall => Some(super::wall(w, mid.x, mid.z)),
+            Meets::Same => {
+                let t = first.tree();
+                let kind = t.node(t.handle(load).unwrap()).unwrap().kind().clone();
+                let mut op = super::wall(w, lay.position.x, lay.position.z);
+                let Op::Place {
+                    kind: k,
+                    at,
+                    fields,
+                    ..
+                } = &mut op
+                else {
+                    unreachable!()
+                };
+                *k = kind;
+                at.orientation = lay.orientation;
+                fields.clear();
+                Some(op)
+            }
+            Meets::Across => {
+                let off = 700_000;
+                let mut op = on_ground(
+                    w,
+                    &rules,
+                    "mars:deck_beam",
+                    (lay.position.x + off, lay.position.z + off),
+                );
+                let Op::Place { at, .. } = &mut op else {
+                    unreachable!()
+                };
+                at.orientation = Quat::from_yaw_mdeg(45_000).unwrap();
+                Some(op)
+            }
+        };
+        if let Some(op) = op {
+            let got = super::member_bay::try_edit_from(w, socket, author, 900, &[op], true);
+            eprintln!(
+                "{name}: the thing is placed: {} {:?} {:?}",
+                got.kind, got.reason, got.detail
+            );
+            thing = got.names.get(&1).copied();
+            pass(w, Duration::from_secs(2));
+        }
+        // The solids of everything lying loose on the ground, and of the part wherever it is, in the ground's frame.
+        let crossing = |when: &str| {
+            let copy = served_copy(w).0;
+            let t = copy.tree();
+            let g = t.handle(w.ground).unwrap();
+            let boxes = |h| {
+                let n = t.node(h).unwrap();
+                let at = n.place()?;
+                let from = t.handle(n.parent()?)?;
+                let frame = sim::ground::scene::xform_to(t, from, g).ok()?;
+                let (p, q) = (
+                    frame.point(at.position).ok()?,
+                    frame.rot.then(at.orientation).ok()?,
+                );
+                replica::kinds::solid::now(n.fields(), p, q).ok()
+            };
+            let mine = boxes(t.handle(load).unwrap()).unwrap_or_default();
+            let mut shared = Vec::new();
+            let mut others = 0;
+            for h in t.children(g).unwrap_or(&[]) {
+                let n = t.node(*h).unwrap();
+                if n.id() == load || n.slot().is_some() {
+                    continue;
+                }
+                let Some(theirs) = boxes(*h) else { continue };
+                others += theirs.len();
+                for i in &mine {
+                    for j in &theirs {
+                        let band = i.y1.min(j.y1) - i.y0.max(j.y0);
+                        if band > 0 && sim::activity::carry::overlap(&i.ring, &j.ring) {
+                            shared.push((n.id(), n.kind().as_str().to_string(), band));
+                        }
+                    }
+                }
+            }
+            eprintln!(
+                "{name}: {when}: the part's {} solids (underside {:?}) against {others} solids loose on the ground: sharing volume {shared:?}",
+                mine.len(),
+                mine.iter().map(|b| b.y0).min()
+            );
+            shared.len()
+        };
+        crossing("before the leaves");
+        let start = world_tick(w);
+        let limit = (start + LIFE) * TICK_US;
+        for hand in hands.iter_mut().take(4) {
+            leave_wire(hand, parent, limit, false);
+        }
+        let mut told = BTreeSet::new();
+        let mut gone: BTreeMap<usize, i64> = BTreeMap::new();
+        let mut worst = 0;
+        let mut last = String::new();
+        let mut went = false;
+        while gone.len() < 4 && world_tick(w) < start + LIFE + 10_000_000 / TICK_US {
+            pass(w, Duration::from_millis(500));
+            if meets == Meets::Soul && !went && world_tick(w) - start >= 20_000_000 / TICK_US {
+                went = true;
+                eprintln!("{name}: the Soul goes, having heard {told:?}");
+                hands[5].walk_to(w.ground, v3(mid.x - 8_000_000, 0, mid.z));
+            }
+            let rows = parked();
+            for (k, body) in bodies.iter().enumerate().take(4) {
+                if !gone.contains_key(&k) && !rows.iter().any(|r| r.body == *body) {
+                    gone.insert(k, (world_tick(w) - start) * TICK_US / 1000);
+                }
+            }
+            let why = said();
+            if !why.is_empty() {
+                told.insert(why);
+            }
+            let copy = served_copy(w).0;
+            let t = copy.tree();
+            let held = t.handle(child).is_some()
+                && in_slot(t, child, sim::activity::carry::SLOT) == Some(load);
+            let at = t
+                .node(t.handle(load).unwrap())
+                .unwrap()
+                .place()
+                .unwrap()
+                .position;
+            let line = format!(
+                "{} feet {:?}",
+                if held {
+                    "held".to_string()
+                } else {
+                    format!("down at {at:?}")
+                },
+                holders
+                    .iter()
+                    .map(|k| {
+                        let p = body_at(w, bodies[*k]);
+                        (p.x / 1000, p.z / 1000)
+                    })
+                    .collect::<Vec<_>>()
+            );
+            if line != last {
+                eprintln!(
+                    "{name}: {} ms: {line}",
+                    (world_tick(w) - start) * TICK_US / 1000
+                );
+                last = line;
+            }
+            worst = worst.max(crossing_quiet(w, load));
+        }
+        pass(w, Duration::from_secs(3));
+        let mut answers = BTreeMap::new();
+        for (k, hand) in hands.iter_mut().enumerate().take(4) {
+            match gone.get(&k) {
+                None => eprintln!(
+                    "{name}: Soul {k}'s leave NEVER ENDED within {} s",
+                    LIFE * TICK_US / 1_000_000 + 10
+                ),
+                Some(ms) => {
+                    let (waits, got) = ends(hand);
+                    eprintln!(
+                        "{name}: Soul {k} ({}) ended by {ms} ms after {waits} waits: {} {:?} {:?}",
+                        if holders.contains(&k) {
+                            "carrier"
+                        } else {
+                            "no hold"
+                        },
+                        got.kind,
+                        got.reason,
+                        got.detail
+                    );
+                    answers.insert(k, got);
+                }
+            }
+        }
+        let n = crossing("after");
+        let copy = served_copy(w).0;
+        let t = copy.tree();
+        let held = t.handle(child).is_some()
+            && in_slot(t, child, sim::activity::carry::SLOT) == Some(load);
+        let node = t.node(t.handle(load).unwrap()).unwrap();
+        let rests = node.place().unwrap();
+        let on_ground = node.parent() == Some(w.ground) && node.slot().is_none();
+        let off = (rests.position.x - lay.position.x)
+            .abs()
+            .max((rests.position.z - lay.position.z).abs());
+        let hands_on: Vec<usize> = holders
+            .iter()
+            .copied()
+            .filter(|k| sim::slots::hands::on_load(t, bodies[*k]).is_some())
+            .collect();
+        let moved: Vec<i64> = holders
+            .iter()
+            .zip(&before.3)
+            .map(|(k, was)| {
+                let at = body_at(w, bodies[*k]);
+                (at.x - was.x).abs().max((at.z - was.z).abs()) / 1000
+            })
+            .collect();
+        eprintln!(
+            "{name}: RESULT leaves ended {}/4 {gone:?}; the part is {} at {:?} ({} mm from where it lay in plan, lay y {}); hands on it {hands_on:?}; carriers moved {moved:?} mm; shared volume now {n}, worst while watched {worst}; the thing {thing:?} at {:?}; the build said {told:?}",
+            gone.len(),
+            if held {
+                "HELD by its crew"
+            } else if on_ground {
+                "on the ground"
+            } else {
+                "ELSEWHERE"
+            },
+            rests.position,
+            off / 1000,
+            lay.position.y,
+            thing.map(|id| t
+                .node(t.handle(id).unwrap())
+                .unwrap()
+                .place()
+                .unwrap()
+                .position),
+        );
+        assert_eq!(
+            (gone.len(), n, worst),
+            (4, 0, 0),
+            "{name}: every leave ends and nothing shares volume"
+        );
+        let carried = matches!(meets, Meets::Same | Meets::Soul);
+        for k in &holders {
+            let got = &answers[k];
+            if carried {
+                assert_eq!(got.kind, 1, "{name}: Soul {k}: {got:?}");
+            } else {
+                assert_eq!(
+                    (got.kind, got.reason.as_str()),
+                    (2, "intent.expired"),
+                    "{name}: {got:?}"
+                );
+            }
+        }
+        if carried {
+            assert!(
+                !held
+                    && on_ground
+                    && hands_on.is_empty()
+                    && off <= sim::activity::carry::ORIGIN_NEAR,
+                "{name}"
+            );
+            assert!(
+                told.contains("member.leave-carried-back"),
+                "{name}: {told:?}"
+            );
+        } else {
+            assert!(held && hands_on.len() == 2, "{name}");
+            assert!(
+                !told.contains("member.leave-carried-back") || meets == Meets::Beside,
+                "{name}: {told:?}"
+            );
+            let last = match meets {
+                Meets::Beside => "(member.leave-way-held)",
+                _ => "(carry.unbalanced)",
+            };
+            for k in &holders {
+                assert!(answers[k].detail.contains(last), "{name}: {:?}", answers[k]);
+            }
+        }
+        match meets {
+            Meets::Same => assert!(
+                rests.position.y > lay.position.y,
+                "{name}: it rests on the other"
+            ),
+            Meets::Soul => {
+                assert!(told.contains("edit.would-bury"), "{name}: {told:?}");
+                assert!(went, "{name}: the leaves ended before the Soul went");
+            }
+            Meets::Beside => assert!(told.contains("member.leave-way-held"), "{name}: {told:?}"),
+            _ => {}
+        }
+        return;
+    }
     if back_taken {
         // A Soul that never joined walks to where the part lay and stands there: no place to carry it back to.
         let spot = v3(lay.position.x, 0, lay.position.z);
@@ -1884,4 +2223,87 @@ pub(super) fn held_turn(w: &Seeded, load: Id, crew: Id) -> (Vec3, Vec3) {
     assert!(projections > 0, "saw the crew carrying its load");
     assert_eq!(holds.last_key_value().unwrap().1.phase, grips::RELEASED);
     (*axes.first().unwrap(), *axes.last().unwrap())
+}
+
+/// How many solids loose on the ground share volume with `load`, wherever it is: on the ground or in its crew's slot.
+fn crossing_quiet(w: &Seeded, load: Id) -> usize {
+    let copy = served_copy(w).0;
+    let t = copy.tree();
+    let g = t.handle(w.ground).unwrap();
+    let boxes = |h| {
+        let n = t.node(h).unwrap();
+        let at = n.place()?;
+        let from = t.handle(n.parent()?)?;
+        let frame = sim::ground::scene::xform_to(t, from, g).ok()?;
+        let (p, q) = (
+            frame.point(at.position).ok()?,
+            frame.rot.then(at.orientation).ok()?,
+        );
+        replica::kinds::solid::now(n.fields(), p, q).ok()
+    };
+    let mine = boxes(t.handle(load).unwrap()).unwrap_or_default();
+    let mut shared = 0;
+    for h in t.children(g).unwrap_or(&[]) {
+        let n = t.node(*h).unwrap();
+        if n.id() == load || n.slot().is_some() {
+            continue;
+        }
+        let Some(theirs) = boxes(*h) else { continue };
+        for i in &mine {
+            for j in &theirs {
+                let band = i.y1.min(j.y1) - i.y0.max(j.y0);
+                if band > 0 && sim::activity::carry::overlap(&i.ring, &j.ring) {
+                    shared += 1;
+                }
+            }
+        }
+    }
+    shared
+}
+
+/// #9428: what a crew's way back meets, on the start whose frame cannot be put down where its crew stands. Each case
+/// reads every 0.5 s that the frame shares volume with nothing loose on the ground, and that every leave ends.
+fn way_back(name: &'static str, tag: &str, meets: Meets) {
+    let v = Variant {
+        stock: Stock::Off(200, 1),
+        no_rest: true,
+        meets: Some(meets),
+        ..PLAIN
+    };
+    run(name, tag, v);
+}
+
+/// A part of the same kind lies exactly where the held one lay, as a second crew would find it: the crew carries its
+/// frame back and puts it down on top of the other, and both carriers' leaves are accepted.
+#[test]
+fn i9428_a_frame_carried_back_to_a_place_a_like_frame_lies_on_rests_on_it() {
+    way_back("a way back to a taken place", "i9428s", Meets::Same);
+}
+
+/// A beam lies across where the frame lay, off its middle: the frame would not rest there either. No walk; the crew
+/// holds with both hands on and each carrier's leave is refused at its own expiry.
+#[test]
+fn i9428_a_frame_is_not_carried_back_to_a_place_it_would_not_rest_on() {
+    way_back("a way back to a beam across", "i9428a", Meets::Across);
+}
+
+/// A wall stands where the frame would come down: no walk, the crew holds, the leaves run out.
+#[test]
+fn i9428_a_frame_is_not_carried_back_to_where_a_wall_stands() {
+    way_back("a way back to a wall", "i9428w", Meets::Wall);
+}
+
+/// A Soul that never joined stands where the frame would come down. The crew holds and the leave's wait says so by
+/// the rule's own name (`edit.would-bury`), never that the part is carried back. After 20 s the Soul goes: the crew
+/// carries the frame back and both leaves are accepted.
+#[test]
+fn i9428_a_soul_on_the_old_place_is_said_and_the_frame_goes_back_once_it_has_gone() {
+    way_back("a way back to a Soul", "i9428o", Meets::Soul);
+}
+
+/// A Soul stands beside the held frame, between its carriers: the walk back is sent and does not get going. The
+/// wait then says the crew stands still on its way (`member.leave-way-held`), and the refusal at expiry quotes that.
+#[test]
+fn i9428_a_way_back_that_is_held_up_is_not_said_to_carry_the_part_back() {
+    way_back("a way back held up", "i9428b", Meets::Beside);
 }
