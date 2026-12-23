@@ -27,6 +27,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { transformPoints } from '../../gen-mesh/fast-geometry.ts';
 import { arrivalGate } from '../../gen-mesh/lazy-assets.ts';
 import { levelSource, placedModels, placedVersion, type PlacedModel } from '../../gen-mesh/placed-models.ts';
+import { trackShadowProxies } from '../../gen-mesh/shadow-proxy.ts';
 import { compileObject } from '../../gen-mesh/texture-budget.ts';
 import { lookMatches } from './groups/subjects.ts';
 import type { LookFrame, LookFrameContext } from './registry.ts';
@@ -114,6 +115,7 @@ function draw(s: Subject, index: number) {
   s.drawn = index;
   const next = s.levels[index].object ?? model;
   object.add(next); next.updateWorldMatrix(true, true);
+  if (next === model) trackShadowProxies(model);   // out of the scene it was forgotten, and would cast nothing
   s.placed.restore = index === s.own ? undefined : () => draw(s, s.own);
 }
 /** A level's copy for this asset: in the model's place, wearing its materials where it has none, answering rays as it does. */

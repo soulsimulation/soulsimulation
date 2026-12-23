@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { addShadowProxy, trackShadowProxies } from '../../gen-mesh/shadow-proxy.ts';
 import { levelSource, placeModel, type PlacedModel } from '../../gen-mesh/placed-models.ts';
 import { detailLevels, distanceTo, measureShape, pickLevel, readLevels, type AssetLevels } from './detail-levels.ts';
 import type { LookFrameContext } from './registry.ts';
@@ -74,4 +75,15 @@ void test('a phone takes coarser levels only; a second copy, a failed load and a
   const broken = view(t, file(room(), new THREE.MeshStandardMaterial({ name: 'glaze' })), { levels: [{ of: 'gla*', levels: [levels[0]] }] });
   await broken.run(500); assert.equal(broken.drawn(), broken.model); assert.equal(warn.mock.callCount(), 1);
   const plain = view(t, file(room(), new THREE.MeshStandardMaterial())); await plain.run(500); assert.equal(plain.drawn(), plain.model); assert.equal(warn.mock.callCount(), 1);
+});
+
+void test('a file whose casters were merged into one shadow casts it again when it comes back', async (t) => {
+  const gltf = file(room(), new THREE.MeshStandardMaterial(), [{ asset: sha('a'), triangles: 1e6 }]);
+  for (const m of [new THREE.Mesh(room(), new THREE.MeshStandardMaterial())]) gltf.scene.add(m);
+  gltf.scene.traverse((o) => { o.castShadow = true; }); assert.equal(addShadowProxy(gltf.scene), 2);
+  levelSource.load = async () => file(room(), new THREE.MeshStandardMaterial());
+  const v = view(t, gltf); trackShadowProxies(v.object); const proxy = v.model.getObjectByName('shadow-proxy')!, hook = v.scene.getObjectByName('shadow-proxy hook')!;
+  const shadow = () => { (hook.onBeforeShadow as () => void)(); const cast = proxy.visible; (hook.onBeforeRender as () => void)(); return cast; };
+  assert.ok(shadow()); await v.run(500); assert.notEqual(v.drawn(), v.model); shadow();
+  await v.run(90000, 3); assert.equal(v.drawn(), v.model); assert.ok(shadow()); assert.ok(!proxy.visible);
 });
