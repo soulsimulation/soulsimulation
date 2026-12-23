@@ -671,8 +671,9 @@ enum Rest {
 
 /// #9320: a crew of two holds a part over the place it took it from, a creator lays another thing under it (`other`,
 /// `dx` and `dz` mm from the part's own place, turned `yaw`), and the crew asks the ordinary set-down. Whatever the
-/// thing and wherever it lies, the two never share solid volume: the part rests on top of it, or stays in its crew's
-/// hands. A set-down is lowered onto what is under it; it is not a put, and needs no overlap rule of its own.
+/// In each of the eight placements below the two never share solid volume, before or after: the part rests on top of
+/// the thing, or stays in its crew's hands as high as it was held. A set-down is lowered onto what is under it; it is
+/// not a put at a named point.
 fn set_down_over(
     tag: &str,
     kind: &str,
@@ -733,37 +734,77 @@ fn set_down_over(
         true,
     )[&1];
     let lay = where_is(&y.w, under);
+    // Each one's solids in the ground's frame, wherever it is: on the ground or in its crew's slot.
+    let boxes = |id: Id| {
+        let (copy, _) = served_copy(&y.w);
+        let t = copy.tree();
+        let n = t.node(t.handle(id).unwrap()).unwrap();
+        let at = n.place().unwrap();
+        let from = t.handle(n.parent().unwrap()).unwrap();
+        let frame = sim::ground::scene::xform_to(t, from, t.handle(y.w.ground).unwrap()).unwrap();
+        let (p, q) = (
+            frame.point(at.position).unwrap(),
+            frame.rot.then(at.orientation).unwrap(),
+        );
+        replica::kinds::solid::now(n.fields(), p, q).unwrap()
+    };
+    let apart = |when: &str| {
+        let (a, b) = (boxes(stock), boxes(under));
+        assert!(!a.is_empty() && !b.is_empty(), "{tag}: both have solids");
+        for i in &a {
+            for j in &b {
+                let band = i.y1.min(j.y1) - i.y0.max(j.y0);
+                assert!(
+                    band <= 0 || !sim::activity::carry::overlap(&i.ring, &j.ring),
+                    "{tag} {when}: the two share {band} µm of height where their outlines cross: {i:?} {j:?}"
+                );
+            }
+        }
+        a[0].y0
+    };
+    let held_at = apart("before the set-down");
     y.hands[0].send("carry:set-down", crew, BTreeMap::new());
     pass(&y.w, Duration::from_secs(8));
     assert_eq!(where_is(&y.w, under), lay, "{tag}: the thing under moved");
     let (on, slot, p) = where_is(&y.w, stock);
+    let underside = apart("after the set-down");
     if ends == Rest::Held {
         assert_eq!(on, Some(crew), "{tag}: the part left its crew, to {p:?}");
         let (copy, _) = served_copy(&y.w);
         let h = worldd::engine::holds_on(copy.tree(), crew).expect("the crew's holds");
         assert_eq!((h.load, h.holds.len()), (stock, 2), "{tag}");
+        // Not part of the way down either: as high as it was held before the set-down was asked.
+        assert_eq!(underside, held_at, "{tag}: the held part's underside");
+        // What the set-down itself was answered, within the 8 s: never that it is done.
+        y.hands[0]
+            .s
+            .set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        let mut answers = Vec::new();
+        loop {
+            let mut len = [0u8; 4];
+            if y.hands[0].s.read_exact(&mut len).is_err() {
+                break;
+            }
+            let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
+            y.hands[0].s.read_exact(&mut frame).expect("a whole frame");
+            let got = read_answer(&decode(&frame).expect("a frame").value);
+            answers.push((got.kind, got.reason));
+        }
+        eprintln!("9320: {tag}: the set-down was answered {answers:?}");
+        assert!(
+            answers.iter().all(|(kind, _)| *kind != 1),
+            "{tag}: {answers:?}"
+        );
+        assert_eq!(answers.last().map(|a| (a.0, a.1.as_str())), HELD, "{tag}");
         return;
     }
     assert_eq!((on, slot), (Some(y.w.ground), None), "{tag}: {p:?}");
-    let (copy, _) = served_copy(&y.w);
-    let t = copy.tree();
-    let boxes = |id: Id| {
-        let n = t.node(t.handle(id).unwrap()).unwrap();
-        let at = n.place().unwrap();
-        replica::kinds::solid::now(n.fields(), at.position, at.orientation).unwrap()
-    };
-    let (a, b) = (boxes(stock), boxes(under));
-    for i in &a {
-        for j in &b {
-            let band = i.y1.min(j.y1) - i.y0.max(j.y0);
-            assert!(
-                band <= 0 || !sim::activity::carry::overlap(&i.ring, &j.ring),
-                "{tag}: the two share {band} µm of height where their outlines cross: {i:?} {j:?}"
-            );
-        }
-    }
-    assert_eq!(Rest::On(a[0].y0), ends, "{tag}: the part's underside");
+    assert_eq!(Rest::On(underside), ends, "{tag}: the part's underside");
 }
+
+/// What a set-down that keeps the part in its crew's hands is last answered within 8 s.
+const HELD: Option<(u64, &str)> = Some((2, "carry.unbalanced"));
 
 const BEAM: &str = "mars:deck_beam";
 const RAIL: &str = "mars:timber_rail";
