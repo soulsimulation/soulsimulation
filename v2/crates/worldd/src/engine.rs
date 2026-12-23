@@ -8049,7 +8049,7 @@ impl Engine {
         // #9440: read whole once, at the start's first tick, before anybody is here to wait for it: a carry's readings
         // from then on read only what has changed.
         if !std::mem::replace(&mut self.ground_read, true)
-            && let Err(e) = Fixed::of(live, town.ground())
+            && let Err(e) = Fixed::of(live, town.ground)
         {
             eprintln!("worldd: the ground's fixed geometry was not read: {e}");
         }
