@@ -636,13 +636,13 @@ fn i9876_the_first_value_of_a_state_is_undone_to_its_kinds_default() {
         (29, one.clone(), Value::Nint(2)),
         (30, text("eden:high"), text("eden:low")),
         (31, one.clone(), Value::Map(BTreeMap::new())),
-        (32, list(&[one.clone()]), list(&[])),
+        (32, list(std::slice::from_ref(&one)), list(&[])),
         (33, one.clone(), Value::Uint(500)),
         (34, list(&[none.clone(), none.clone(), one.clone()]), dries),
     ];
     let engines = [
         (F_HOURS, list(&[]), none.clone()),
-        (crate::setdown::F_PLACE_IN, list(&[one.clone()]), none),
+        (crate::setdown::F_PLACE_IN, list(&[Value::Uint(1)]), none),
     ];
     // The crate itself, and a key by the entry it borrows; first set to another value, and to the default itself.
     let rows = states.iter().chain(&engines);
@@ -650,11 +650,11 @@ fn i9876_the_first_value_of_a_state_is_undone_to_its_kinds_default() {
     for (borrows, (k, to, none)) in rows.flat_map(|r| [(false, r), (true, r)]) {
         let mut w = W::new(KEPT_MOST);
         w.history = History::of(&entries);
-        let (room, mut node, _, c) = w.furnish(None);
-        let mut parts = vec![c.part];
+        let (room, cr, key, c) = w.furnish(None);
+        let (mut node, mut parts) = (cr, vec![c.part]);
         if borrows {
-            let key = kind(&w.header, "souls:key");
-            let mut op = place(0, &key, Ref::Node(room), spot(7, None));
+            let of = kind(&w.header, "souls:key");
+            let mut op = place(0, &of, Ref::Node(room), spot(7, None));
             if let Op::Place { fields, .. } = &mut op {
                 fields.insert(crate::forms::amounts::F_ENTRY, text("souls:crate"));
             }
@@ -667,7 +667,8 @@ fn i9876_the_first_value_of_a_state_is_undone_to_its_kinds_default() {
         assert_eq!(field(&w, node, k), None, "a place writes no state");
         let blank = reads(&w);
         parts.push(w.edit(first_set(node, k, to.clone()), None).part);
-        let set = w.state();
+        let all = [w.root, room, cr, key, node];
+        let set = w.hashes(&all);
         let r = w.undo(&mut ok());
         assert_eq!(r.as_ref().err(), None, "field {k}");
         parts.push(r.expect("undone").part);
@@ -681,14 +682,14 @@ fn i9876_the_first_value_of_a_state_is_undone_to_its_kinds_default() {
         for _ in 0..=edits {
             parts.push(w.redo().expect("redone").part);
         }
-        assert_eq!(w.state(), set, "field {k} is redone");
+        assert_eq!(w.hashes(&all), set, "field {k} is redone");
         let bytes = fixture_bytes(FIXTURE_HEADER).expect("bytes");
         let mut fresh = Replica::start(&bytes).expect("a replica");
         for p in &parts {
             fresh.apply(p).expect("applied");
         }
         let replayed = state_hash(fresh.tree()).expect("a hash");
-        assert_eq!(replayed, set, "field {k}: the log replayed");
+        assert_eq!(replayed, w.state(), "field {k}: the log replayed");
     }
     // What has no value that reads as none; and, with no entry for its kind, every state.
     let refused = |entries: &J, k: u64| {
