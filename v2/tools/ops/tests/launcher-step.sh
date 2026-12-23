@@ -90,6 +90,7 @@ same() { # <what> <files before> <pids before>
 }
 sleep 2
 [ "$(pids | grep -c '^active ')" = 4 ] || fail "not all four services run: $(pids)"
+laid=$(stat -c %Y "$LIB/supervisor")
 release
 files > "$T/files.0"
 pids > "$T/pids.0"
@@ -152,6 +153,9 @@ while read -r f; do case $f in "$LIB/supervisor" | "$UNITS/worldd@.service" | "$
 [ "$(diff "$T/files.0" "$T/files.1" | grep -c '^>')" = "$(grep -c . "$T/laid")" ] || fail "apply changed a mode or an owner"
 [ "$(stat -c '%a %U' "$ETC/launcher-before")" = "700 root" ] || fail "what stood there is not root's alone"
 systemctl show -p NeedDaemonReload --value "worldd@$awake" | grep -qx no || fail "systemd has not read the units"
+step_which() { bash "$INSTALL" launcher which > "$T/out" 2>&1 || fail "which"; }
+step_which
+grep -qx "launcher: commit $sha" "$T/out" && grep -q 'alarm daemon runs another one' "$T/out" || fail "which does not give the commit and the older daemon"
 ok "apply lays only: $(tr '\n' ' ' < "$T/laid"), and every service keeps its process"
 step apply "$sha" "$list" || fail "a second apply refused"
 grep -q 'nothing to change' "$T/out" || fail "a second apply changed something"
@@ -185,6 +189,8 @@ step undo || fail "undo refused"
 cat "$T/out"
 same "undo" "$T/files.0" "$T/pids.2"
 [ ! -e "$ETC/launcher-before" ] || fail "undo leaves its folder"
+step_which
+grep -qx "launcher: laid $laid" "$T/out" && grep -q 'alarm daemon runs this one' "$T/out" || fail "which does not give the date it was first laid ($laid)"
 restarts "undone"
 wakes "undone"
 ok "undo puts every file back, and worlds restart and wake as before"

@@ -10,6 +10,8 @@
 #   bash install.sh launcher apply <commit> <hash>   of <commit> built and staged them; <hash> is their list's, from that
 #   bash install.sh launcher undo               release's own run. Starts, stops and restarts nothing; undo puts back what
 #                                               stood there (#9982; v2/docs/runbook/install.md)
+#   bash install.sh launcher which              read only: the installed launcher's hash, and the commit of the release
+#                                               that names it, or the date it was laid (`remote` adds what changed since)
 #   bash install.sh uninstall                   as root: removes what apply made, and only that
 #   bash install.sh check                       the test: nothing it writes is today's system's (a repo checkout)
 #   bash install.sh bundle <out> <cargo release dir> <page dist dir> [<templates> [<served client>]]
@@ -24,7 +26,7 @@
 #   bash install.sh appearance <out>            release.sh `appearance binding`'s tool alone, as a release's
 #                                               ops/appearance holds it (release.sh bundle; needs zod in packages/ground)
 #   INSTALL_TARGET=<ssh target> bash install.sh remote <plan|apply|uninstall> <bundle> [--machine-has-worlds]
-#   INSTALL_TARGET=<ssh target> bash install.sh remote launcher <plan|apply|undo> [<commit> [<hash>]]
+#   INSTALL_TARGET=<ssh target> bash install.sh remote launcher <plan|apply|undo|which> [<commit> [<hash>]]
 #                                               runs it on another machine through `$INSTALL_SSH <target> <command>`
 #
 # What it makes: the unprivileged user souls; the programs in /usr/local/lib/souls (supervisor, worldd, gatewayd and
@@ -504,7 +506,7 @@ launcher_lay() {
     at=$(place_of "$n") mode=644
     [ "$n" != supervisor ] || mode=755
     ! cmp -s "$from/$n" "$at" || continue
-    install -m "$mode" -o root -g root "$from/$n" "${at%/*}/.${at##*/}.new" && mv -f "${at%/*}/.${at##*/}.new" "$at" || return 1
+    install -p -m "$mode" -o root -g root "$from/$n" "${at%/*}/.${at##*/}.new" && mv -f "${at%/*}/.${at##*/}.new" "$at" || return 1
     [ "$n" = supervisor ] || UNITS_CHANGED=1
   done
 }
@@ -601,20 +603,43 @@ launcher_undo() {
   echo "undone: the launcher and its unit files are what they were"
 }
 
-# launcher_words <plan|apply|undo> [<commit> [<hash>]]: refuses any other shape (they go into a remote command too).
+# launcher_which: what is here. The date is the file's own, which the step keeps when it puts a file back.
+launcher_which() {
+  local now f pid at=$R$LIB/supervisor
+  [ -f "$at" ] || die "launcher: none here"
+  now=$(file_hash "$at")
+  echo "launcher: installed $now"
+  while IFS= read -r f; do
+    [ "$(named "$f" supervisor)" = "$now" ] || continue
+    sed -n 's/^{"commit":"\([0-9a-f]*\)".*/launcher: commit \1/p' "$f"
+    now=""
+    break
+  done < <(ls -t "$R$DATA"/releases/*/launcher/files.json 2> /dev/null || true)
+  [ -z "$now" ] || echo "launcher: laid $(stat -c %Y "$at" 2> /dev/null || stat -f %m "$at")"
+  [ -z "$R" ] || return 0
+  pid=$(systemctl show -p MainPID --value "$ALARMS")
+  if [ "${pid:-0}" = 0 ]; then
+    echo "launcher: the alarm daemon does not run"
+  elif [ "$(file_hash "/proc/$pid/exe")" = "$(file_hash "$at")" ]; then
+    echo "launcher: the alarm daemon runs this one"
+  else
+    echo "launcher: the alarm daemon runs another one, until it next starts"
+  fi
+}
+
+# launcher_words <plan|apply|undo|which> [<commit> [<hash>]]: refuses any other shape (they go into a remote command too).
 launcher_words() {
-  case "$*" in *[!a-z0-9\ ]*) die "launcher plan <commit> | apply <commit> <hash of its files.json> | undo" ;; esac
-  [[ "$*" =~ ^(plan\ [0-9a-f]{40}|apply\ [0-9a-f]{40}\ 1220[0-9a-f]{64}|undo)$ ]] ||
-    die "launcher plan <commit> | apply <commit> <hash of its files.json> | undo"
+  [[ "$*" =~ ^(plan\ [0-9a-f]{40}|apply\ [0-9a-f]{40}\ 1220[0-9a-f]{64}|undo|which)$ ]] ||
+    die "launcher plan <commit> | apply <commit> <hash of its files.json> | undo | which"
 }
 
 launcher() {
   launcher_words "$@"
   tmp=$(mktemp -d) # global: the EXIT trap reads it
   trap 'rm -rf "$tmp"' EXIT
-  if [ "$1" = plan ]; then
+  if [ "$1" = plan ] || [ "$1" = which ]; then
     [ -n "$R" ] || machine
-    launcher_plan "$2"
+    "launcher_$1" "${@:2}"
     return 0
   fi
   [ -z "$R" ] || die "INSTALL_ROOT is for plans only"
@@ -809,6 +834,12 @@ check_launcher() {
   mv "$rel/launcher" "$rel/none"
   refused "carries no launcher"
   mv "$rel/none" "$rel/launcher"
+  # which: the date where no release names the installed file, the commit where one does
+  INSTALL_ROOT=$m bash "$0" launcher which > "$tmp/launcher.out"
+  grep -qxE 'launcher: laid [0-9]{10}' "$tmp/launcher.out" || die "check: which does not give the date: $(cat "$tmp/launcher.out")"
+  cp "$rel/launcher/supervisor" "$m$LIB/supervisor"
+  INSTALL_ROOT=$m bash "$0" launcher which > "$tmp/launcher.out"
+  grep -qxF "launcher: commit $sha" "$tmp/launcher.out" || die "check: which does not give the commit: $(cat "$tmp/launcher.out")"
   echo later >> "$m$LIB/gatewayd"
   refused "this machine does not run that release"
   mkdir -p "$tmp/placed$DATA/worlds/worlds/a"
@@ -976,9 +1007,17 @@ remote() {
   if [ "$action" = launcher ]; then
     shift
     launcher_words "$@"
-    # shellcheck disable=SC2086 # INSTALL_SSH is a command with its options
-    ${INSTALL_SSH:-ssh -o BatchMode=yes -o ConnectTimeout=20} "$target" \
-      "set -e; d=\$(mktemp -d); trap 'rm -rf \"\$d\"' EXIT; cat > \"\$d/install.sh\"; bash \"\$d/install.sh\" launcher $*" < "$0"
+    cmd="set -e; d=\$(mktemp -d); trap 'rm -rf \"\$d\"' EXIT; cat > \"\$d/install.sh\"; bash \"\$d/install.sh\" launcher $*"
+    if [ "$1" != which ]; then
+      # shellcheck disable=SC2086 # INSTALL_SSH is a command with its options
+      ${INSTALL_SSH:-ssh -o BatchMode=yes -o ConnectTimeout=20} "$target" "$cmd" < "$0"
+      return
+    fi
+    # shellcheck disable=SC2086
+    named=$(${INSTALL_SSH:-ssh -o BatchMode=yes -o ConnectTimeout=20} "$target" "$cmd" < "$0")
+    echo "$named"
+    # shellcheck disable=SC2046 # two words
+    node "$HERE/launcher-since.mjs" $(sed -n 's/^launcher: commit /commit /p; s/^launcher: laid /laid /p' <<< "$named")
     return
   fi
   case $action in plan | apply | uninstall) ;; *) die "remote plan|apply|uninstall <bundle>, or remote launcher ..." ;; esac
