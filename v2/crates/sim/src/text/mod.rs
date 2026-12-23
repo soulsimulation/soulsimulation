@@ -449,8 +449,9 @@ impl Store {
         let text = FileStore::open(&dir.join("text"))?;
         let list = FileStore::open(&dir.join("removed"))?;
         let rw = |name| {
-            let file = OpenOptions::new().read(true).write(true);
-            file.open(dir.join(name)).map_err(io)
+            let path = dir.join(name);
+            let file = OpenOptions::new().read(true).write(true).open(path);
+            file.map_err(io)
         };
         Store::open(
             Disk::File(text),

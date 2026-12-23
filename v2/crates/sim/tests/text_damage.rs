@@ -353,7 +353,10 @@ fn a_word_erased_while_it_was_lost_never_comes_back() {
     take_all(&store, soul(500), Grade::Erased);
     assert_eq!(w.kept(), ["text.damaged-0"]);
     ship(&w, &store, Some(&more));
-    assert_eq!(all(&store, [secret, aloud]), ["the first secret", "removed"]);
+    assert_eq!(
+        all(&store, [secret, aloud]),
+        ["the first secret", "removed"]
+    );
     assert!(w.kept().is_empty());
 }
 

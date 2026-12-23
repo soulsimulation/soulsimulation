@@ -524,7 +524,11 @@ fn a_damaged_length_is_never_taken_for_a_torn_end() {
         let at = starts(&text)[1];
         let bad_text = damaged(&text, at, text.len() - at - 8 + past);
         let bad_list = damaged(&list, 0, list.len() - 8 + past);
-        for (one, other) in [(&bad_text, &list), (&text, &bad_list), (&bad_text, &bad_list)] {
+        for (one, other) in [
+            (&bad_text, &list),
+            (&text, &bad_list),
+            (&bad_text, &bad_list),
+        ] {
             let (opened, left_text, left_list) = open(one, other);
             assert!(opened.is_ok(), "{past} past");
             // Only the length was damaged, so all of it is known again.
