@@ -417,6 +417,8 @@ step ops-health bash -c 'cargo build -p supervisor --locked --quiet && node --te
 step templates-publish bash -c 'cargo build -p worldd -p templates --locked --quiet && node --test tools/templates/publish.test.mjs'
 # A world made from a template before a release comes back from its backup after it, with its own support (#9580).
 step restore-after-release bash -c 'cargo build -p worldd -p templates -p ops -p supervisor --locked --quiet && node --test tools/ops/restore-after-release.test.mjs'
+# What a restore needs of a world that does not start by itself reaches the bucket all the same (#9580).
+step support-ship bash -c 'cargo build -p worldd -p templates -p ops -p supervisor --locked --quiet && node --test tools/ops/support-ship.test.mjs'
 }
 small_node2() {
 # Imported Souls approved again per day (X15, #3322): counts only, no Soul or account id.

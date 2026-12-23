@@ -314,7 +314,8 @@ pub type Files = Vec<(String, Vec<u8>)>;
 /// The owning program's copy of a store held exclusively: writes a consistent copy to the path given.
 pub type Hook = Box<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
 
-fn pack(files: &Files) -> Vec<u8> {
+/// A copy as one run of bytes, before it is sealed: what a shipper compares and [`unpack`] reads.
+pub fn pack(files: &Files) -> Vec<u8> {
     let mut out = Vec::new();
     for (p, b) in files {
         out.extend_from_slice(&(p.len() as u32).to_be_bytes());

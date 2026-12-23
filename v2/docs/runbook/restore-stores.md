@@ -68,6 +68,33 @@ after a stand-in machine ships its stores and is lost, directoryd signs the same
 and lists the same world. The bucket stays byte for byte unchanged. Restoring a text store ends by opening it and
 applying its removal list again. The loss limit is five minutes of writes.
 
+## Every world's support in the bucket
+
+A world ships its own support, facts and `world.json` when it runs (`stores.json`: `support`, `facts`, `world-json`).
+One that is archived, asleep or held does not, and neither does one that last started on a build from before #9580:
+until then, this machine may hold the only copy of what its restore needs. `ops support-ship` looks at every world of
+the machine, with the settings the worlds have (`WORLDS_ROOT`, `SOULS_BACKUP_URL`, `SOULS_BACKUP_KEY_FILE`, `AWS_*`,
+`DIRECTORY_STORE_*`):
+
+```sh
+v2/target/release/ops support-ship --check   # writes nothing: one line a world, and how much would go
+v2/target/release/ops support-ship   # puts what is missing into the bucket, reads each copy back, then the same lines
+```
+
+- `fits <world>`, `missing <world>: <why>` or `unread <world>: <why>`. The exit is 0 when every world fits, 1 when some
+  are missing, 3 when it could not ask (one world that could not be read is enough) or refused, 2 for wrong use.
+- `missing ... not in the bucket` goes away with a run. `there but does not fit` is an older copy: by hand it is never
+  replaced; a running world ships its own within minutes, and a release replaces a sleeping one's (`--in-release`), the
+  older copy put aside in the bucket first (`aside/support-ship/<hash>/`). `nothing left to ship` is a world whose
+  folder is gone or broken and of which the bucket holds no whole copy: the line says what is wrong with the folder.
+- It writes only where nothing lies, deletes nothing, and stops, starts and locks no world. It can be run again after it
+  was stopped halfway, and beside another run. It refuses while a release runs, and stops before it writes when more
+  than 1,000 MB would go (`--most-mb <n>` allows more).
+- A seeded (imported) world's `boot` is not renewed when a release changes entries, so an entry that was damaged and
+  still reads as one is not found: the line says how many entries differ from the seed's.
+
+Check: `node --test tools/ops/support-ship.test.mjs`, from `v2/` after the build its head names.
+
 ## The programs ship their own stores (O20b, #3523)
 
 `worldd serve` keeps its words in `<world folder>/log.text/` and ships them, keyed by the world's lineage as O12's

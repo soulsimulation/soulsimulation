@@ -14,6 +14,8 @@
 //! - `ops stores-restore <root> [--store <bucket>]`: the machine's own stores (the directory's accounts, pairing,
 //!   gateway tokens and world list, ...) back from the bucket alone into an empty data folder (#7781),
 //!   `stores_restore.rs`.
+//! - `ops support-ship [--check]`: what a restore needs of each world beside its log, put into the backup bucket where
+//!   nothing lies yet (#9580), `support_ship.rs`. It has exit codes of its own.
 //!
 //! The shell tools beside it (`o1-*.sh`, `o3-kill.sh`, `o9-move.sh`) drive these and systemd. Runbook:
 //! `v2/docs/runbook/move-a-world.md`.
@@ -23,6 +25,7 @@ mod load;
 mod moving;
 mod restore;
 mod stores_restore;
+mod support_ship;
 mod world;
 mod world_restore;
 
@@ -32,6 +35,7 @@ fn main() {
         Some("world") => world::run(&args[1..]),
         Some("world-restore") => world_restore::run(&args[1..]),
         Some("stores-restore") => stores_restore::run(&args[1..]),
+        Some("support-ship") => std::process::exit(support_ship::run(&args[1..])),
         Some("move") => moving::run(&args[1..]),
         Some("restore") => restore::run(&args[1..]),
         Some("ship") => archive::store().and_then(|s| {
@@ -52,7 +56,7 @@ fn main() {
         Some("ship-count") => drill::count(std::path::Path::new(args.get(1).map_or("", |a| a))),
         _ => {
             eprintln!(
-                "usage: ops move|restore|world|world-restore|stores-restore|ship|rebuild|ship-count ... (see the crate's docs)"
+                "usage: ops move|restore|world|world-restore|stores-restore|support-ship|ship|rebuild|ship-count ... (see the crate's docs)"
             );
             std::process::exit(2);
         }
