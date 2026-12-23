@@ -121,7 +121,7 @@ queue_tests() {
   queued=$(mktemp -d "${TMPDIR:-/tmp}/queued-tests.XXXXXX")
   cat >"$queued/runner" <<'SH'
 #!/usr/bin/env bash
-{ for v in $(compgen -e | grep -E '^(CARGO|RUSTUP_|OUT_DIR$|LD_LIBRARY_PATH$|DYLD_)'); do printf 'export %s=%q\n' "$v" "${!v}"; done
+{ for v in $(compgen -e | grep -E '^(CARGO|RUSTUP_|OUT_DIR$|LD_LIBRARY_PATH$|DYLD_)' | grep -vE 'TOKEN|CREDENTIAL|SECRET'); do printf 'export %s=%q\n' "$v" "${!v}"; done
   printf 'cd %q\nexec' "$PWD"; printf ' %q' "$@"; echo; } >"$(dirname "$0")/$(basename "$1").sh"
 SH
   chmod +x "$queued/runner"
