@@ -1370,11 +1370,12 @@ export class HumanViews {
       : pianoRelease ? activityFrame('play-piano',v.prevBase??'sit',tSec-v.since!,pairPhase,{actorId:h.name,released:v.since,priorAge:v.prevDuration})
       : handed(activityFrame(waveReturn?'wave':drawnAct, v.base, waveActive?waveTime:tSec, phaseOf(waveReturn?'wave':drawnAct), { overClip: styled, groundSeat: v.groundSeat, since: v.since, gap: v.partnerP ? Math.hypot(v.partnerP.x - h.position.x, v.partnerP.z - h.position.z) : undefined,...this.meetOf(v),instrument:v.instrument,game:v.game,gameTick:v.gameTick,gameDt:v.gameDt,actorId:h.name, ...(v.activity === 'sing' ? { accompanist: accompanistOf(v.cur.p, this.players) } : {}) }),waveReturn?'wave':v.activity)) : null;
     // #9685: hands that reach at once go each to its own place by its own clock. The arm that begins later comes in from what it
-    // did, and an empty one that is back first goes over to it, as an activity's frame does; one that holds a thing holds on.
+    // did, and an empty one that is back first goes over to it, as an activity's frame does (no sooner than the other sets out:
+    // almost back by then, it was there in one frame); one that holds a thing holds on.
     const act0 = act1?.reach === undefined || !v.reaches ? act1 : reachFrame(tSec, h.name, v.reaches, (hand, age, k) => {
       const other = v.reaches![hand === 'left' ? 'right' : 'left'];
       if (heldProjections(v.heldEntries, v.nativeHands).some((p) => p.hand === hand)) return 1;
-      return (age < (v.since ?? 0) - .01 ? smooth(age / ACT_BLEND) : 1) * (other && other.age < age - .01 && age > REACH_TURN ? smooth(k / .3) : 1);
+      return (age < (v.since ?? 0) - .01 ? smooth(age / ACT_BLEND) : 1) * (other && other.age < age - .01 && age > REACH_TURN ? Math.max(smooth(k / .3), 1 - smooth(other.age / ACT_BLEND)) : 1);
     });
     // posture-transition.ts: over a change of posture a face-down plank tilts up from (down to) the feet; after getting up
     // the standing activity's own frame eases in; between two standing activities their frames crossfade (ACT_BLEND)

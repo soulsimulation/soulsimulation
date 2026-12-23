@@ -534,6 +534,30 @@ test('#9685: the record of a hand of its own is only in the chunks of a body tha
   assert.deepEqual(says({ mode: 'take', hand: 1, ahead: 420, aside: -160, then: { after: 100_000, ahead: 420, aside: 160 } }).at(0), { left: [.42, .8, -.16, AT - 400_000], right: [.42, .8, .16, AT - 300_000] });
 });
 
+/** #9685: reaches that overlap in other orders: by hand and moment (ms), where each thing is taken or laid down. Each case on one of the bodies in turn. */
+test('#9685: a hand that acts twice, before the other hand or alone, and one that is almost back as the other sets out, is at its thing at each moment and jumps in no frame', async (t) => {
+  setHumanGround(() => 0);
+  type At = readonly [ms: number, side: 'left' | 'right', ahead: number, aside: number];
+  const L = { ahead: 420, aside: -160 }, R = { ahead: 420, aside: 160 }, FAR = { ahead: 600, aside: -100 }, cases: [string, Reach, At[]][] = [], most: Record<string, number[]> = {};
+  for (const d of [350, 500, 800, 1100]) {
+    for (const p of [L, FAR]) cases.push(['one hand takes and lays down', { mode: 'take', hand: 1, ...L, lays: { after: d * 1000, ...p } }, [[0, 'left', 420, -160], [d, 'left', p.ahead, p.aside]]]);
+    for (const then of [300, 700, 1000, 1150]) cases.push(['one hand takes and lays down, then the other takes', { mode: 'take', hand: 1, ...L, lays: { after: d * 1000, ...FAR }, then: { after: (d + then) * 1000, ...R } }, [[0, 'left', 420, -160], [d, 'left', 600, -100], [d + then, 'right', 420, 160]]]);
+  }
+  for (const d of [900, 1000, 1050, 1100, 1150, 1200, 1300]) for (const [hand, a, b] of [[1, L, R], [2, R, L]] as const)
+    cases.push(['one hand lays down, the other takes', { mode: 'put', hand, ...a, then: { after: d * 1000, ...b } }, [[0, hand === 1 ? 'left' : 'right', a.ahead, a.aside], [d, hand === 1 ? 'right' : 'left', b.ahead, b.aside]]]);
+  try {
+    const rigs: [string, Awaited<ReturnType<typeof template>>][] = []; for (const name of Object.keys(CHARACTER_WIRE)) rigs.push([name, await template(name)]);
+    for (const [n, [what, r, at]] of cases.entries()) { const [name, tpl] = rigs[n % rigs.length], phase = [0, 5, 17.5][Math.floor(n / 3) % 3]; await t.test(`${name}: ${what}, ${at.map(([ms, side]) => `${side} ${ms} ms`).join(', ')}`, () => {
+      const off = at.map(() => Infinity), m = most[what] ??= [0, 0];
+      const f = play(tpl, r, phase, (x) => at.forEach(([ms, side, a, b], i) => { if (Math.abs(x.ms - ms) < 9) off[i] = Math.min(off[i], x.palm[side].distanceTo(new THREE.Vector3(a / 1000, .8, b / 1000))); }));
+      const steps = f.slice(1).flatMap((x, k) => (['left', 'right'] as const).map((side) => [x.palm[side].distanceTo(f[k].palm[side]), side, x.ms] as const)).sort((a, b) => b[0] - a[0]);
+      m[0] = Math.max(m[0], ...off.map((d) => d * 1000)); m[1] = Math.max(m[1], steps[0][0] * 1000);
+      off.forEach((d, i) => assert.ok(d < .04, `thing ${i + 1} is ${(d * 1000).toFixed(0)} mm from its hand at the world's moment`));
+      assert.ok(steps[0][0] <= ONE_FRAME, `the ${steps[0][1]} hand goes ${steps[0][0].toFixed(2)} m in one frame at ${steps[0][2].toFixed(0)} ms`);
+    }); }
+  } finally { setHumanGround(null); for (const [what, m] of Object.entries(most)) t.diagnostic(`${what}: ${m[0].toFixed(0)} mm from its thing, a hand ${m[1].toFixed(0)} mm in a frame`); }
+});
+
 /** #9685: the hand that took the first thing acts a third time while the other's reach lasts: it lays the thing down, so long after it took it.
  *  Each case on one of the bodies in turn (all three on each: the same, three times as long). */
 test('#9685: a hand that takes, and lays down again while the other hand takes, is at its thing at each moment and out again in no frame', async (t) => {
