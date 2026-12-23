@@ -5,7 +5,7 @@
 import type { PlayDelay } from '../play-delay.ts';
 import { ownLiveChunk } from '../owned-live-chunks.ts';
 import { inTime, quickTransfers } from './hand-line.ts';
-import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, TICK_US, type BeatGesture, heldToBeat, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
+import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, arrivals, TICK_US, type BeatGesture, heldToBeat, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
 import { bodySlotsOf, defaultHandsOf, defaultLookOf, entityWithLook, legacyBodyOf, lookBodyOf, propOf, seatOf, seededLookOf, seededLooksReady, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
 import type { DefaultFamily } from './source/family-record.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
@@ -717,7 +717,7 @@ export class V2Bridge {
     }
     const last = t.standing?.at(-1);
     if ((!last && heading === null) || last && (at < last.at || last.heading === heading)) return;
-    const ordinary = facingHandoffs(t.samples, heading ?? 0, t.turns, t.standing, t.seatMoves, at)(at)
+    const ordinary = facingHandoffs(t.samples, heading ?? 0, t.turns, t.standing, t.seatMoves, at, arrivals(t))(at)
       ?? motionAt(t.samples, at, heading ?? 0, t.turns, null, t.seatMoves).heading;
     const from = standingFacingAt(t.standing, at, ordinary) ?? ordinary;
     const record = { at, heading, from };
