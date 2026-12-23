@@ -337,8 +337,9 @@ pub const F_KIND_WORDS: u64 = 110;
 /// The value a field of this module reads as unset (an empty list; 0 for an owner or access mark; no rows for a tint; no
 /// place for the world's arrival, #5006; no palette for the open ground, #8148; and 0 for a title, other names, a
 /// description or uses, as `about --clear` writes, and for the world's words for its kinds, as `kind-words --clear`
-/// does, #9804), so an undo can take back a batch that added the field: T6 has no unset, and a set to this value reads
-/// the same as none.
+/// does, #9804; and 0 for a thing's or a place's hours, since an empty list is a place always closed, and for a named
+/// place's building, 107, as the creator's client writes for a place that leaves its building, #9876), so an undo can
+/// take back a batch that added the field: T6 has no unset, and a set to this value reads the same as none.
 pub fn neutral(field: u64) -> Option<Value> {
     match field {
         crate::ground_palette::F_GROUND_PALETTE => Some(crate::ground_palette::unset()),
@@ -346,6 +347,7 @@ pub fn neutral(field: u64) -> Option<Value> {
             Some(Value::Array(Vec::new()))
         }
         crate::who_may::F_OWNER | crate::who_may::F_ACCESS | F_KIND_WORDS => Some(Value::Uint(0)),
+        crate::schedule::F_HOURS | 107 => Some(Value::Uint(0)),
         // Not a labelled part's box (108): it is set as the label is placed.
         n if n != 108 && crate::fields::WORDS.contains(&n) => Some(Value::Uint(0)),
         _ => None,
