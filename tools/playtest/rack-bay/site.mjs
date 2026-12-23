@@ -640,3 +640,5 @@ if (isMain(import.meta.url)) {
     process.off('SIGTERM', abort);
   });
 }
+
+export { simulatedHarness, scratchDir, occupied, jointCount, nearbyActivity };
