@@ -77,6 +77,8 @@ struct Found {
     at: Value,
     places: VecDeque<Place>,
     near: BTreeSet<Id>,
+    /// The place whose let-down was refused as it was to be written, and is tried once more.
+    again: Option<Place>,
 }
 
 /// What is under way for the loads that hang: one search, the places it found, one let-down sent to be written.
@@ -383,6 +385,7 @@ impl Engine {
                         at: s.at,
                         places: got.unwrap_or_default().into(),
                         near: BTreeSet::new(),
+                        again: None,
                     });
                 }
             }
@@ -581,14 +584,20 @@ impl Engine {
             .map_err(|(why, _)| why)
     }
 
-    /// A let-down was written, or refused: then the next of its places is tried.
+    /// A let-down was written, or refused: then its place is tried once more, and after that the next. The walkers'
+    /// ground hears of a load let go a moment after the tree does (#9369), and until then refuses to move it.
     pub(super) fn let_down_written(&mut self, r: &crate::assembly::Ready, written: bool) {
         self.retried.remove(&r.activity);
-        self.in_air.down.going = None;
+        let went = self.in_air.down.going.take();
         if written {
             self.in_air.down.found = None;
             self.in_air.loads.remove(&r.activity);
             eprintln!("worldd: {} hung in the air and lies now", show(r.activity));
+        } else if let (Some((_, place)), Some(f)) = (went, self.in_air.down.found.as_mut())
+            && f.again != Some(place)
+        {
+            f.again = Some(place);
+            f.places.push_front(place);
         }
     }
 }
