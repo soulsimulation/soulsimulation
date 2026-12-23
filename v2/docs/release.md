@@ -214,22 +214,31 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    release made it, in `templates/.aside/eden-2026.own`; `.aside/eden-2026` holds only the last release's.
    `rollback-v2.yml` leaves the templates alone, as below. A release cut without the `EXPORTED` line makes the template again from the
    catalogue's facts, by then the repository's; with `.aside/eden-2026.own` copied back over `templates/eden-2026`
-   first, it makes the old one again, on its own build. None of this writes a world that exists: a world made from
+   first, it makes the old one again, on its own build. **Going back to such a release** (its own `release.sh`, 0.197 or
+   older): first let this release's placement finish (`release.sh placement <sha> run` until it says so), then remove
+   the older release's mark, `releases/<its sha>/moved/placement`, or it says "already done" and changes nothing; run
+   its placement; and see that `souls-directory.service` answers, since that script does not start one a killed run
+   had stopped. None of this writes a world that exists: a world made from
    a template has its own copy of it. With no entry point in the repository, the catalogue or `.aside/`, it is not made
    (`warn: release.template-entry`). A dry run stops there and
    changes nothing. A real release then renames into place, back to back: the release's `worldd` and `ops/` in the
    library (the previous kept as `.worldd.prev`, `.ops.prev`), the pin (`.placement.json.prev`) and each template (the
    previous under `templates/.aside/<name>`); a file is renamed over the live one, so it is never missing. Each rename is
-   first written to `.placement.renaming` in the library: after a run that was killed between them, the next puts
-   everything back from that list, says so, starts the directory, and does the placement again.
+   first written to `.placement.renaming` in the library, and so is each service before it is stopped: after a run that
+   was killed, the next puts everything back from that list, says so, starts what that run had stopped, and does the
+   placement again. Until then new worlds stay paused, and a check says so with the command that ends it (`warn:
+   release.placement-paused`). No run ends well, "already done" too, before the directory answers.
    **No template is replaced before every world can do without it** (#9562): a restore needs a world's support
    ([restore](runbook/restore.md), step 5), and one whose support is not in the bucket needs the template it was made
    from. So `ops support-ship`, carried in the bundle, puts each world's in the bucket before the first world moves and
-   again once the host agent is stopped, and its `--check` then asks for every world. If one has none that fits, or the
+   again just before new worlds are paused, and its `--check` then asks for every world. A world made between that and
+   the pause is seen by the list of worlds and asked for in the pause, a minute for each call; with none made, nothing
+   is asked in it. If one has none that fits, or the
    bucket cannot be asked, the whole placement waits (`worldd`, `ops/`, pin and templates stay together: `worldd` forks
    only its own build's templates): `warn: release.placement-waits` says how many worlds and why, never which (the log is
    public; `/etc/souls/support-check.txt` on the machine names them), new worlds are made as before, the release goes on,
-   and `release.sh placement <sha> run` does it later. A world with nothing to ship (its folder is broken) is named by
+   and `release.sh placement <sha> run` does it later. The run's summary warns of it. A template in the catalogue that
+   cannot be made again, having no entry point, holds the placement too. A world with nothing to ship (its folder is broken) is named by
    the operator, one instance a line, in `/etc/souls/support-missing`; only the worlds named there may be missing, and
    one named there that is not is counted in the log and named in `support-check.txt`, so its line is taken out. A release from before this
    carries no `ops` and goes on without the call. Nothing

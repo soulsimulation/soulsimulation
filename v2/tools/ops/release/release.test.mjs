@@ -1266,10 +1266,11 @@ case "$*" in "support-ship --in-release"|"support-ship --in-release --check") ;;
 m=0
 for w in *; do case "$*" in
   *--check) if [ "$w" = "$UNREAD" ]; then echo "unread $w: $SOULS_BACKUP_URL"; m=3
+    elif [ "$w" = "$GARBLED" ]; then echo "missing: $w"; [ $m = 3 ] || m=1
     elif [ "$w" = "$ODD" ]; then echo "missing $w: $SOULS_BACKUP_URL"; [ $m = 3 ] || m=1
     elif [ ! -e "${bucket}/$w" ]; then
       if [ -f "$w/boot" ]; then echo "missing $w: not in the bucket"; else echo "missing $w: nothing left to ship"; fi; [ $m = 3 ] || m=1; fi ;;
-  *) [ -n "$SHIP_FAILS" ] || [ -e "${bucket}/$w" ] || [ ! -f "$w/boot" ] || cp "$w/boot" "${bucket}/$w" ;;
+  *) [ -n "$SHIP_FAILS" ] || [ "$w" = "$SHIP_FAILS_FOR" ] || [ -e "${bucket}/$w" ] || [ ! -f "$w/boot" ] || cp "$w/boot" "${bucket}/$w" ;;
 esac; done
 exit $m`);
   // The machine: the previous worldd, pinned, and the templates its release made.
@@ -1283,19 +1284,30 @@ exit $m`);
   put(join(etc, 'host.key'), 'ab'.repeat(32));
   put(join(etc, 'secrets.env'), 'DIRECTORY_STORE_URL=s3:https://store.test/worlds\nexport SOULS_BACKUP_URL="s3:https://store.test/backup"\nSOULS_BACKUP_KEY_FILE=/a/key\n');
   for (const w of KINDS_OF_WORLD) for (const f of ['world.json', 'facts.json', 'boot']) if (w !== 'broken-folder-1' || f !== 'boot') put(join(worlds, w, f), `${w}'s ${f}\n`);
-  const down = join(m, 'directory-down');
+  const down = join(m, 'directory-down'), hostDown = join(m, 'host-down'), within = join(m, 'within.log');
+  put(join(etc, 'directory.args'), '--listen 127.0.0.1:1\n');
+  // A unit is up or down by a file. MADE_IN_THE_PAUSE: a world whose placement the host agent finishes as it stops.
+  // KILL_AT: the release is killed once that call is done.
   exe(join(shim, 'systemctl'), `case "$*" in is-*) ;; *) echo "$*" >> ${log} ;; esac
 case "$*" in
   "is-active --quiet souls-place.service"|"is-failed "*) exit 1 ;;
-  "is-active --quiet souls-directory.service") [ ! -e ${down} ] ;;
+  "is-active --quiet souls-directory.service") [ ! -e ${down} ]; exit ;;
+  "is-active --quiet souls-host.service") [ ! -e ${hostDown} ]; exit ;;
   "stop souls-directory.service") touch ${down} ;;
-  "start souls-directory.service"|"restart souls-directory.service") rm -f ${down} ;;
-esac`);
+  "start souls-directory.service"|"restart souls-directory.service") [ -n "$DIRECTORY_DEAD" ] || rm -f ${down} ;;
+  "stop souls-host.service") touch ${hostDown}
+    [ -z "$MADE_IN_THE_PAUSE" ] || { mkdir -p "${worlds}/$MADE_IN_THE_PAUSE"; for f in world.json facts.json boot; do echo "$MADE_IN_THE_PAUSE's $f" > "${worlds}/$MADE_IN_THE_PAUSE/$f"; done; } ;;
+  "start souls-host.service"|"restart souls-host.service"|"enable --now souls-host.service") rm -f ${hostDown} ;;
+esac
+[ "$*" != "$KILL_AT" ] || kill -9 $PPID`);
+  // what \`timeout -k 5 <seconds> <command>\` allows, and the command
+  exe(join(shim, 'timeout'), `echo "$3" >> ${within}; shift 3; exec "$@"`);
   exe(join(shim, 'curl'), `if [ -e ${down} ]; then echo 500; else echo 401; fi`);
   exe(join(shim, 'sync'), 'exit 0');
   // Every rename while the list of them is open, counted; the STOP_ATth is made and the release killed before its next line.
   exe(join(shim, 'mv'), `/bin/mv "$@" || exit 1
 [ -e ${lib}/.placement.renaming ] || exit 0
+case "$*" in *support-check*) exit 0 ;; esac
 echo "$*" >> ${renames}
 [ "$(wc -l < ${renames} | tr -d ' ')" != "$STOP_AT" ] || kill -9 $PPID`);
   const env = { RELEASE_DATA: data, WORLDS_ROOT: join(data, 'worlds'), RELEASE_ETC: etc, RELEASE_LIB: lib, RELEASE_SERVICES: 'directory', RELEASE_HEALTH_S: '1',
@@ -1311,6 +1323,7 @@ echo "$*" >> ${renames}
       of(JSON.parse(read(join(etc, 'placement.json'))).build, hashOf(before), hashOf(now)),
       ...['eden-2026', 'mars-camp'].map((n) => of((read(join(tpl, n, 'template')) ?? 'gone').replace(/ lineage .*\n/, ''), 'pins old', 'pins new'))];
   };
+  const running = (what) => { for (const f of [down, hostDown]) assert.equal(existsSync(f), false, `${what}: the directory and the host agent run`); };
   /** The release's Eden, whole: people arrive where they did, with its bodies, and the first one is kept as it was. */
   const whole = (what) => {
     assert.deepEqual(live(), Array(5).fill('after'), what);
@@ -1321,9 +1334,9 @@ echo "$*" >> ${renames}
     assert.equal(read(join(tpl, '.aside/eden-2026.own/facts.json')), '{"name": "eden-2026, November"}', what);
     assert.equal(read(join(tpl, '.aside/eden-2026.own/template')), 'pins old lineage old\n', what);
     assert.equal(existsSync(join(lib, '.placement.renaming')), false, what);
-    assert.equal(existsSync(down), false, `${what}: the directory runs`);
+    running(what);
   };
-  return { m, etc, lib, tpl, rel, worlds, bucket, log, asked, renames, down, env, place, read, all, lines, live, whole, put };
+  return { m, etc, lib, tpl, rel, worlds, bucket, log, asked, renames, down, hostDown, within, running, env, place, read, all, lines, live, whole, put };
 };
 const BEFORE = Array(5).fill('before');
 
@@ -1336,7 +1349,8 @@ test('placement: a template is replaced only when every world has its support in
     assert.equal(r.stdout.split('\n').filter((l) => /^warn: release\.placement-waits: .*: nothing is replaced and new worlds are made as before, on 1220[0-9a-f]{12}…; to do it later: release\.sh placement a{40} run$/.test(l)).length, 1, r.stdout);
     assert.deepEqual(untouched(), first, 'nothing is replaced');
     assert.equal(existsSync(join(p.rel, 'moved/placement')), false, 'not done, so a rerun does it');
-    assert.deepEqual(p.lines(p.log).slice(-2), ['stop souls-host.service', 'start souls-host.service'], 'New world goes on');
+    assert.deepEqual(p.lines(p.log).filter((l) => / souls-(host|directory)/.test(l)), [], 'New world is not even paused');
+    p.running('it waits');
     quiet(r);
   };
   // A release's log is public: no store address, no world's name and no path of this machine's settings in it.
@@ -1363,6 +1377,11 @@ test('placement: a template is replaced only when every world has its support in
   const odd = p.place('run', { ODD: 'held-1' });
   assert.match(odd.stdout, /for 1 world \(1 other\), named/);
   quiet(odd);
+  // A line it cannot read may name a world: the bucket was not asked then, whatever else it says.
+  const garbled = p.place('run', { GARBLED: 'held-1' });
+  assert.match(garbled.stdout, /^warn: release\.placement-waits: the bucket could not be asked .* exited 1; 1 of its lines not understood\)/m);
+  quiet(garbled);
+  assert.deepEqual(p.live(), BEFORE);
   const ran = p.place();
   assert.equal(ran.status, 0, ran.stdout + ran.stderr);
   assert.match(ran.stdout, /^warn: release\.support-missing: going on without 1 world \(1 nothing left to ship\), each named in support-missing$/m);
@@ -1425,9 +1444,13 @@ test('placement: stopped at any of its renames, every world keeps a way back, an
     // A check says it and changes nothing.
     const files = p.all(p.m), check = p.place('check');
     assert.equal(check.status, 0, check.stdout + check.stderr);
-    assert.match(check.stdout, /^placement: a run was stopped between its renames \(.+\): run puts back what was there before them, then does them again; check only, nothing changed$/m);
+    assert.match(check.stdout, new RegExp(`^warn: release\\.placement-paused: souls-host\\.service does not run: no new world is made until: release\\.sh placement ${sha} run$`, 'm'), at);
+    // the first is the copy of what is replaced, made before the first rename is listed
+    if (n > 1) assert.match(check.stdout, /^placement: a run was stopped between its renames \(.+\): run puts back what was there before them, then does them again; check only, nothing changed$/m);
     delete files['renames.log'];
-    assert.deepEqual(p.all(p.m), files, `${at}: a check changes nothing`);
+    // before the first rename is listed, a check goes on as any does, and clears what the killed run had only prepared
+    const kept = (all) => Object.fromEntries(Object.entries(all).filter(([f]) => n > 1 || !/(^|\/)\.(templates\.next\/|[a-z.]+\.new)/.test(f)));
+    assert.deepEqual(kept(p.all(p.m)), kept(files), `${at}: a check changes nothing`);
     // With the bucket out of reach the rerun puts everything back and waits: never half of each.
     if (n === between || n === steps.length) {
       const waits = p.place('run', { BUCKET_DOWN: '1' });
@@ -1436,7 +1459,7 @@ test('placement: stopped at any of its renames, every world keeps a way back, an
       assert.match(waits.stdout, /^warn: release\.placement-waits: /m);
       assert.deepEqual(p.live(), BEFORE, `${at}: all of it is the previous release's`);
       assert.equal(p.read(join(p.tpl, 'eden-2026/entry.json')), '[4000, -2500]');
-      assert.equal(existsSync(p.down), false, 'the directory the stopped run had stopped runs again');
+      p.running('what the stopped run had stopped');
     }
     const again = p.place();
     assert.equal(again.status, 0, `${at}: ${again.stdout}${again.stderr}`);
@@ -1444,6 +1467,91 @@ test('placement: stopped at any of its renames, every world keeps a way back, an
   }
   for (const k of KINDS_OF_WORLD) if (k !== 'broken-folder-1') assert.equal(done[k], 'own support, bucket', k);
   console.log(`| the restore uses | ${KINDS_OF_WORLD.map((w) => w.slice(0, -2)).join(' | ')} |\n${table.map((r) => `| ${r.join(' | ')} |`).join('\n')}\nthe ${steps.length} renames:\n${steps.join('\n')}`);
+});
+
+test('placement: a world made between the ship and the pause has its support in the bucket, or the template it was made from stays (#9562)', () => {
+  const machine = (name) => { const p = placementMachine(name); p.put(join(p.etc, 'support-missing'), 'broken-folder-1\n'); return p; };
+  const calls = (p) => p.lines(p.asked).map((l) => (/--check/.test(l) ? 'check' : 'ship'));
+  // No world made meanwhile: nothing is asked during the pause.
+  const p = machine('pause-none');
+  assert.equal(p.place().status, 0);
+  p.whole('no world made');
+  assert.deepEqual(calls(p), ['ship', 'check']);
+  assert.deepEqual(p.lines(p.within), ['600', '600']);
+  // One made as the host agent stops: shipped and asked for before anything is replaced, each call with a minute.
+  const q = machine('pause-made'), late = { MADE_IN_THE_PAUSE: 'late-1' };
+  const ran = q.place('run', late);
+  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+  q.whole('one made in the pause');
+  assert.equal(q.read(join(q.bucket, 'late-1')), "late-1's boot\n");
+  assert.deepEqual(calls(q), ['ship', 'check', 'ship', 'check']);
+  assert.deepEqual(q.lines(q.within), ['600', '600', '60', '60']);
+  // Its support does not get there: its template stays, with all the rest, and New world goes on.
+  const n = machine('pause-not-shipped');
+  const waits = n.place('run', { ...late, SHIP_FAILS_FOR: 'late-1' });
+  assert.equal(waits.status, 0, waits.stdout + waits.stderr);
+  assert.match(waits.stdout, /^warn: release\.placement-waits: no support in the bucket for 1 world \(1 not in the bucket\)/m);
+  assert.ok(!waits.stdout.includes('late-1'), waits.stdout);
+  assert.deepEqual(n.live(), BEFORE);
+  n.running('it waits');
+  assert.equal(existsSync(join(n.lib, '.placement.renaming')), false);
+  // Stopped at each of its steps, the world always has the one or the other.
+  const steps = q.lines(q.renames).length;
+  for (const stop of [...['stop souls-host.service', 'stop souls-directory.service', 'start souls-directory.service', 'start souls-host.service'].map((KILL_AT) => ({ KILL_AT })), ...Array.from({ length: steps }, (_, i) => ({ STOP_AT: String(i + 1) }))]) {
+    const at = JSON.stringify(stop), k = machine(`pause-${Object.values(stop)[0].replaceAll(' ', '-')}`);
+    assert.equal(k.place('run', { ...late, ...stop }).signal, 'SIGKILL', at);
+    const own = k.read(join(k.bucket, 'late-1')) === "late-1's boot\n", template = k.read(join(k.tpl, 'eden-2026/template')) === 'pins old lineage old\n';
+    assert.ok(own || template, at);
+    assert.equal(k.place().status, 0, at);
+    k.whole(at);
+    assert.equal(k.read(join(k.bucket, 'late-1')), "late-1's boot\n", at);
+  }
+});
+
+test('placement: a run killed while new worlds are paused: a check says so with the command, and every run ends with the directory answering or refuses (#9562)', () => {
+  const machine = (name) => { const p = placementMachine(name); p.put(join(p.etc, 'support-missing'), 'broken-folder-1\n'); return p; };
+  const says = (p, unit) => assert.match(p.place('check').stdout, new RegExp(`^warn: release\\.placement-paused: ${unit}\\.service does not run: no new world is made until: release\\.sh placement ${sha} run$`, 'm'));
+  const clean = machine('paused-never');
+  assert.doesNotMatch(clean.place('check').stdout, /placement-paused/);
+  for (const KILL_AT of ['stop souls-host.service', 'stop souls-directory.service']) {
+    const killed = (name) => { const p = machine(`${name}-${KILL_AT.replaceAll(' ', '-')}`); assert.equal(p.place('run', { KILL_AT }).signal, 'SIGKILL'); return p; };
+    const p = killed('paused');
+    says(p, 'souls-host');
+    if (/directory/.test(KILL_AT)) says(p, 'souls-directory');
+    const again = p.place();
+    assert.equal(again.status, 0, again.stdout + again.stderr);
+    assert.match(again.stdout, /^placement: that run had stopped .*souls-host\.service: started again$/m);
+    p.whole(KILL_AT);
+    // The rerun is refused before the renames (a template not made), or waits: what was stopped runs again all the same.
+    const refused = killed('refused');
+    rmSync(join(refused.rel, 'bin/templates'));
+    assert.equal(refused.place().status, 3);
+    refused.running('refused');
+    const waits = killed('waits');
+    assert.match(waits.place('run', { BUCKET_DOWN: '1' }).stdout, /placement-waits/);
+    waits.running('waits');
+    // An older release's run keeps no such list: a directory it left stopped is started, and must answer.
+    const older = killed('older');
+    rmSync(join(older.lib, '.placement.renaming'));
+    const after = older.place();
+    assert.equal(after.status, 0, after.stdout + after.stderr);
+    older.whole('after an older release');
+  }
+  // Already done, with the directory stopped since: started; one that does not answer is refused, not passed over.
+  assert.equal(clean.place().status, 0);
+  for (const f of [clean.down, clean.hostDown]) writeFileSync(f, '');
+  const dead = clean.place('run', { DIRECTORY_DEAD: '1' });
+  assert.equal(dead.status, 3, dead.stdout + dead.stderr);
+  assert.match(dead.stdout, /^refused: release\.placement-directory-unhealthy: souls-directory\.service answered 500, not 401/m);
+  const done = clean.place();
+  assert.equal(done.status, 0, done.stdout + done.stderr);
+  assert.match(done.stdout, /^placement: already done by this release$/m);
+  clean.running('already done');
+  // Waiting, or with nothing of the catalogue changed, it must answer too.
+  const w = machine('waits-dead');
+  writeFileSync(w.down, '');
+  assert.equal(w.place('run', { BUCKET_DOWN: '1', DIRECTORY_DEAD: '1' }).status, 3);
+  assert.equal(existsSync(join(w.rel, 'moved/placement')), false);
 });
 
 test('placement: a template an older release left between its two renames is put back; one with no entry point anywhere is not made (#9562)', () => {
@@ -1464,6 +1572,14 @@ test('placement: a template an older release left between its two renames is put
   assert.equal(out.status, 0, out.stdout + out.stderr);
   assert.match(out.stdout, /^warn: release\.template-aside: mars-camp is in \.aside\/ and not in the catalogue/m);
   assert.equal(existsSync(join(q.tpl, 'mars-camp')), false);
+  // In the catalogue with no entry point: it cannot be made again, and worldd would no longer fork it, so all of it waits.
+  const e = machine('live-no-entry');
+  rmSync(join(e.tpl, 'eden-2026/entry.json'));
+  assert.match(e.place('check').stdout, /^placement: run would wait: eden-2026 is in the catalogue and cannot be made again without its entry point; check only, nothing changed$/m);
+  const held = e.place();
+  assert.equal(held.status, 0, held.stdout + held.stderr);
+  assert.match(held.stdout, /^warn: release\.placement-waits: eden-2026 is in the catalogue and cannot be made again without its entry point: nothing is replaced/m);
+  assert.deepEqual(e.live(), BEFORE);
   // Neither the catalogue nor .aside/ has Eden: a new one would start at 0, 0 with no bodies, so none is made.
   const n = machine('no-entry');
   rmSync(join(n.tpl, 'eden-2026'), { recursive: true });

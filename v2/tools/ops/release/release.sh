@@ -499,6 +499,8 @@ no_support() (
   [ -z "${DIRECTORY_STORE_URL:-}${DIRECTORY_STORE_ENDPOINT:-}${WORLDD_STORE:-}${SOULS_BACKUP_URL:-}" ] || return 1
   echo "no store is set on this machine, so no world is backed up"
 )
+# How long each call may take while new worlds are paused, for the worlds made since the calls before the pause.
+SUPPORT_PAUSED_S=${SUPPORT_PAUSED_S:-60}
 support_ops() (
   rel=$1
   shift
@@ -520,7 +522,7 @@ support_ship() {
 # names it in $ETC/support-missing (one instance a line, # a comment), and only the worlds named there may be missing.
 WAITS=
 supported() {
-  local out s=0 why note=$ETC/support-check.txt named missing left known stale
+  local out s=0 why note=$ETC/support-check.txt named missing left known stale unread
   if why=$(no_support "$1"); then echo "support: not asked: $why"; return 0; fi
   out=$(support_ops "$1" --check 2> /dev/null) || s=$?
   # one world a line, by name and why; for the operator, on the machine only
@@ -532,13 +534,16 @@ supported() {
   rm -f "$note"
   (
     umask 077
-    { grep -E '^(missing|unread) ' <<< "$out" || true
+    { grep -E '^(missing|unread)' <<< "$out" || true
       if [ "$s" = 0 ] || [ "$s" = 1 ]; then sed -n 's/..*/not missing any more, take it out of support-missing: &/p' <<< "$stale"; fi
     } > "$note.new"
     if [ -s "$note.new" ]; then mv -f "$note.new" "$note"; else rm -f "$note.new"; fi
   ) || true
-  if [ "$s" != 0 ] && { [ "$s" != 1 ] || [ -z "$missing" ]; }; then
+  # a `missing` line this cannot read names a world it would otherwise leave out
+  unread=$(($(grep -c '^missing' <<< "$out" || true) - $(grep -cE '^missing [0-9A-Za-z._-]+: ' <<< "$out" || true)))
+  if [ "$unread" != 0 ] || { [ "$s" != 0 ] && { [ "$s" != 1 ] || [ -z "$missing" ]; }; }; then
     s="exited $s"
+    [ "$unread" = 0 ] || s+="; $unread of its lines not understood"
     ! grep -q '^unread ' <<< "$out" || s+="; $(grep -c '^unread ' <<< "$out") not read, named in support-check.txt"
     WAITS="the bucket could not be asked which worlds have their support (ops support-ship --check $s)"
     return 1
@@ -1593,7 +1598,7 @@ process.stdout.write(`before: ${say(a)}; after: ${say(b)}${a && b ? `; ${only(b,
 # swap <new> <live> <prev>: the previous <live> kept as <prev> (replacing an older one), then <new> renamed to <live>,
 # over a file in one rename, so it is never missing. Each is written to $RENAMING, `<whether there was a live one>, <live>,
 # <prev>`, before its live one is touched: a run that is killed leaves the list, and the next puts everything back from it.
-# Returns 1 at the first failure.
+# Returns 1 at the first failure. The list also names each unit quiet stopped, `stopped, <unit>`, from before its stop.
 RENAMING=
 swap() {
   local had=0
@@ -1623,30 +1628,64 @@ unswap() {
   SWAPPED=()
   [ -n "$bad" ] || rm -f "$RENAMING"
 }
-# halted <check|run>: what a placement that was killed between its renames left. run puts every rename back, so the
-# worldd, ops/, pin and templates are again the ones from before, together, and starts the directory on them (that run
-# had stopped it); the placement then goes on as a first one. check says so and returns 1: it changes nothing.
+# halted <check|run>: what a placement that was killed left. run puts every rename back, so the worldd, ops/, pin and
+# templates are again the ones from before, together, and starts the units that run had stopped; the placement then goes
+# on as a first one. check says so, changes nothing, and returns 1 when there are renames to put back.
 halted() {
-  local act=$1 had live prev names=
+  local act=$1 had live prev names= units u
   [ -e "$RENAMING" ] || return 0
   SWAPPED=()
+  units=$(sed -n $'s/^stopped\t\\(souls-[a-z]*\\.service\\)$/\\1/p' "$RENAMING" | sort -u)
   while IFS=$'\t' read -r had live prev; do
     SWAPPED+=("$had" "$live" "$prev")
     names+=" $(basename "$live")"
   done < <(grep $'^[01]\t.*\t.' "$RENAMING") # a line cut short was not acted on yet
   if [ "$act" = check ]; then
+    [ ${#SWAPPED[@]} -gt 0 ] || return 0 # what does not run is said by paused()
     SWAPPED=()
     echo "placement: a run was stopped between its renames (${names# }): run puts back what was there before them, then does them again; check only, nothing changed"
     return 1
   fi
   unswap
   [ ! -e "$RENAMING" ] || refuse "release.placement-halted: a run was stopped between its renames and not all of them could be put back; .placement.renaming in the library names them"
-  echo "placement: a run was stopped between its renames: put back what was there before them (${names# }); they are done again below"
-  if grep -qw directory <<< " $SERVICES "; then systemctl restart souls-directory.service || true; fi
+  [ -z "$names" ] || echo "placement: a run was stopped between its renames: put back what was there before them (${names# }); they are done again below"
+  for u in $units; do systemctl restart "$u" || true; done
+  [ -z "$units" ] || echo "placement: that run had stopped $(paste -sd ' ' - <<< "$units"): started again"
+}
+# directory_here: whether this machine runs the directory: it is set up here (directory.args), or runs.
+directory_here() {
+  grep -qw directory <<< " $SERVICES " && { [ -f "$ETC/directory.args" ] || systemctl is-active --quiet souls-directory.service 2> /dev/null; }
+}
+# paused <sha>: for a check, what does not run, so nobody can make a world or none is placed, and the command that ends
+# it. A run that was killed leaves that, this release's or an older one's.
+paused() {
+  local u down=
+  if ! systemctl is-active --quiet souls-host.service 2> /dev/null; then down=souls-host.service; fi
+  if [ -f "$ETC/directory.args" ] && grep -qw directory <<< " $SERVICES " && ! systemctl is-active --quiet souls-directory.service 2> /dev/null; then down+=" souls-directory.service"; fi
+  for u in $down; do echo "warn: release.placement-paused: $u does not run: no new world is made until: release.sh placement $1 run"; done
+}
+# directory_start: a directory that does not run is started: a run that was killed may have stopped it.
+directory_start() {
+  if directory_here && ! systemctl is-active --quiet souls-directory.service 2> /dev/null; then
+    echo "placement: souls-directory.service was not running: started"
+    systemctl start souls-directory.service || true
+  fi
+}
+# directory_answers: no run ends well before the directory answers, whatever it had to do.
+directory_answers() {
+  local got
+  directory_here || return 0
+  got=$(answers 401 -X POST "$(directory_url)/v1/account/session") \
+    || refuse "release.placement-directory-unhealthy: souls-directory.service answered $got, not 401 (journalctl -u souls-directory.service)"
 }
 # quiet <unit>: stopped when it runs, and started again by resume. resume: every unit quiet stopped, last first.
 STOPPED=()
-quiet() { systemctl is-active --quiet "$1" 2> /dev/null && systemctl stop "$1" && STOPPED+=("$1"); }
+quiet() {
+  systemctl is-active --quiet "$1" 2> /dev/null || return 1
+  # on the list first, so a run killed from here on is known to have stopped it
+  printf 'stopped\t%s\n' "$1" >> "$RENAMING" && { sync "$RENAMING" 2> /dev/null || true; }
+  systemctl stop "$1" && STOPPED+=("$1")
+}
 # A host agent placement() reset (REVIVED) must still be up once started: one failing again names itself.
 REVIVED=
 resume() {
@@ -1664,6 +1703,14 @@ put() { swap "$@" || {
   resume
   refuse "release.placement-swap: $2 not renamed into place; every rename is back"
 }; }
+
+# waits <sha> <pin>: this placement is not done now, for the reason in WAITS: every unit it stopped runs again.
+waits() {
+  resume
+  rm -f "$RENAMING"
+  directory_answers
+  echo "warn: release.placement-waits: $WAITS: nothing is replaced and new worlds are made as before, on ${2:0:16}…; to do it later: release.sh placement $1 run"
+}
 
 # republish <name> <template> <work> <worldd> <publish-template>: the template seeded again from what it carries (its
 # facts, entries, moves, entry point and body catalogue), published as <work>/out/<name> and dry-run forked, all by
@@ -1695,7 +1742,7 @@ republish() {
 }
 
 placement() {
-  local sha=${1:-} act=${2:-} cfg=$ETC/placement.json rel lib tpl pin h w next was now names own from t s dir= plan=() keep=() made=()
+  local sha=${1:-} act=${2:-} cfg=$ETC/placement.json rel lib tpl pin h w next was now names own from t s hold= had plan=() keep=() made=()
   [[ $sha =~ ^[0-9a-f]{40}$ ]] && { [ "$act" = check ] || [ "$act" = run ]; } || die "placement <sha> check|run"
   rel=$DATA/releases/$sha
   [ -f "$rel/manifest.json" ] || refuse "release.not-staged: $sha"
@@ -1706,8 +1753,16 @@ placement() {
   lib=$(conf "$cfg" library) tpl=$(conf "$cfg" templates)
   [ -n "$lib" ] && [ -n "$tpl" ] || refuse "release.placement-config: $cfg names no library or templates"
   RENAMING=$lib/.placement.renaming
+  if [ "$act" = check ]; then paused "$sha"; fi
   halted "$act" || return 0
+  if [ "$act" = run ]; then directory_start; fi
   if [ "$act" = run ] && [ -f "$rel/moved/placement" ]; then
+    if ! systemctl is-active --quiet souls-host.service 2> /dev/null; then
+      echo "placement: souls-host.service was not running: started"
+      systemctl start souls-host.service || true
+      systemctl is-active --quiet souls-host.service 2> /dev/null || refuse "release.host-agent-missing: souls-host.service does not start (journalctl -u souls-host.service)"
+    fi
+    directory_answers
     echo "placement: already done by this release"
     return 0
   fi
@@ -1765,6 +1820,8 @@ placement() {
       done
       if [ ! -f "$next/$t/source/entry.json" ]; then
         echo "warn: release.template-entry: $t: neither the repository nor this machine's catalogue says where people arrive in it: not made"
+        # left in the catalogue while worldd moves on, it could not be forked any more
+        if [ -f "$tpl/$t/template" ]; then hold="$t is in the catalogue and cannot be made again without its entry point"; fi
         continue
       fi
       echo "placement: $t: facts $(node -e "$FACTS" "$tpl/$t/facts.json" "$next/$t/source/facts.json" || echo 'not counted')"
@@ -1780,7 +1837,13 @@ placement() {
   [ "$pin" = "$h" ] || plan+=("the pin (was ${pin:0:16}…)")
   for t in $names; do plan+=("$t"); done
   if [ "$act" = check ]; then
-    echo "placement: run would rename into place: ${plan[*]:-nothing}; check only, nothing changed"
+    if [ -n "$hold" ]; then echo "placement: run would wait: $hold; check only, nothing changed"
+    else echo "placement: run would rename into place: ${plan[*]:-nothing}; check only, nothing changed"; fi
+    return 0
+  fi
+  if [ -n "$hold" ]; then
+    WAITS=$hold
+    waits "$sha" "$pin"
     return 0
   fi
   # Everything made and checked first.
@@ -1845,11 +1908,21 @@ placement() {
     systemctl is-active --quiet souls-host.service 2> /dev/null \
       || refuse "release.host-agent-missing: souls-host.service does not start (journalctl -u souls-host.service); nothing renamed"
   fi
+  # Every world there is is asked for: its support in the bucket, or the template it was made from stays. The whole
+  # placement waits, not one template: worldd forks only its own build's. This can take minutes, so it comes before the
+  # pause; the list of worlds is read first, so one made during it is seen below.
+  had=$(every_world)
+  support_ship "$rel"
+  if ! supported "$rel"; then
+    waits "$sha" "$pin"
+    return 0
+  fi
   quiet souls-host.service || true
   # A host agent failed by systemd's start limit is cleared here and started again with the others, so each release
   # leaves New world placing.
   if systemctl is-failed --quiet souls-host.service 2> /dev/null; then
     echo "placement: souls-host.service had failed (New world was not placing): reset, started again with the others"
+    printf 'stopped\tsouls-host.service\n' >> "$RENAMING"
     systemctl reset-failed souls-host.service || true
     STOPPED+=(souls-host.service)
     REVIVED=1
@@ -1858,19 +1931,21 @@ placement() {
   while systemctl is-active --quiet souls-place.service 2> /dev/null; do
     if [ "$SECONDS" -ge "$s" ]; then
       resume
+      rm -f "$RENAMING"
       refuse "release.placement-busy: souls-place.service was still placing a world after ${RELEASE_PLACE_WAIT_S:-300} s; nothing renamed"
     fi
     sleep 1
   done
-  # Nothing makes a world now, so every one there is is asked for: its support in the bucket, or the template it was made
-  # from stays. The whole placement waits, not one template: worldd forks only its own build's.
-  support_ship "$rel"
-  if ! supported "$rel"; then
-    resume
-    echo "warn: release.placement-waits: $WAITS: nothing is replaced and new worlds are made as before, on ${pin:0:16}…; to do it later: release.sh placement $sha run"
-    return 0
+  # Nothing makes a world now. One made since the list was read has not been asked for: now it is, with little time.
+  if [ "$(every_world)" != "$had" ]; then
+    SUPPORT_WITHIN_S=$SUPPORT_PAUSED_S
+    support_ship "$rel"
+    if ! supported "$rel"; then
+      waits "$sha" "$pin"
+      return 0
+    fi
   fi
-  if [ "$now" != "$was" ] && grep -qw directory <<< " $SERVICES " && quiet souls-directory.service; then dir=1; fi
+  if [ "$now" != "$was" ] && grep -qw directory <<< " $SERVICES "; then quiet souls-directory.service || true; fi
   [ ${#STOPPED[@]} = 0 ] || echo "placement: ${STOPPED[*]} stopped for the renames"
   mkdir -p "$tpl/.aside"
   if [ -f "$lib/.worldd.new" ]; then put "$lib/.worldd.new" "$lib/worldd" "$lib/.worldd.prev"; fi
@@ -1886,7 +1961,8 @@ placement() {
   for t in ${keep[@]+"${keep[@]}"}; do [ ! -d "$tpl/.aside/$t.own" ] || echo "placement: $t: the one it first replaced is kept for good in .aside/$t.own"; done
   if [ "$now" = "$was" ]; then
     echo "placement: the catalogue the directory reads is unchanged: not restarted"
-  elif [ -z "$dir" ]; then
+    directory_answers
+  elif ! directory_here; then
     echo "placement: no directory runs here: none to restart"
   elif ! s=$(answers 401 -X POST "$(directory_url)/v1/account/session"); then
     echo "placement: souls-directory.service answered $s, not 401: the previous worldd, ops/, pin and templates go back"

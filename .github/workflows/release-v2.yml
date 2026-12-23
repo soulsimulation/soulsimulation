@@ -394,6 +394,10 @@ jobs:
           status=$?
           cat "$RUNNER_TEMP/placement.txt"
           { echo "New world ($act$([ "$status" = 0 ] || echo ", FAILED: the previous templates stay"))"; echo '```'; cat "$RUNNER_TEMP/placement.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # #9562: a placement that waits, or new worlds that are paused, is said loudly; the lines hold no world's name
+          grep -E '^warn: release\.placement-(waits|paused): ' "$RUNNER_TEMP/placement.txt" | sed 's/^warn: //' | while read -r line; do
+            echo "::warning title=New world::$line"; echo "**New world: $line**" >> "$GITHUB_STEP_SUMMARY"
+          done || true
           [ "$status" = 0 ] || echo "::error::New world: release.sh placement $act failed (above); the previous templates, worldd and pin stay"
           exit $status
       - name: News entry (only when every world runs it)
