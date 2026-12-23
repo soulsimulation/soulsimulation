@@ -205,7 +205,9 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   behind, the world goes on: <fault>; try <n> unanswered, the next in <ms> ms`, then `the archive caught up`.
   `health.json` has `"archive":{"state":"behind","fault":…,"tries":…,"next_try_ms":…,"queued":<parts>,
   "queued_bytes":<bytes>,"in_log":<records>,"behind_s":<seconds>}` (`current` once answered; the counts are in every
-  state, `in_log` the records left in the log for it; `behind_s` only while it is behind, how long it has been). A write whose answer was lost is read back: these bytes there are this write's. A refusal of another kind ends the archiver with `"state":"stopped"` and its fault; a restart
+  state, `in_log` the records left in the log for it; `behind_s` only while it is behind, how long it has been;
+  `open_records` and `open_bytes`, also in every state, are the records of the archive's open object, kept in memory
+  until they make 64 MiB or a day ends). A write whose answer was lost is read back: these bytes there are this write's. A refusal of another kind ends the archiver with `"state":"stopped"` and its fault; a restart
   starts it again from the log.
 - **A world's writes wait for their answer by their size.** A write's body is sent once the connection's buffer holds
   it, so a large object's tail may still be on the wire while the answer is awaited: a world's store waits 5 s for a
@@ -275,7 +277,7 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   what it used. Since M3 (#5483) a world's allocator is jemalloc, which gives back a page left free for about ten
   seconds on its own background threads, busy or idle, so the two above and the give-back after a backlog of ticks that
   waited for the disk (`answers::TRIM`) no longer matter (glibc keeps only what C code allocates); `health.json` has `"memory":{"in_use_bytes":<n>,"held_bytes":<n>}`: held well above in use is memory
-  kept, in use growing is a leak. A release does not install `worldd@.service` (its move ships only the directory's and the origin's
+  kept, in use growing by more than the archive's `open_bytes` is a leak. A release does not install `worldd@.service` (its move ships only the directory's and the origin's
   units): the install does (`install-v2.yml` apply, [install](install.md)), and a world takes the unit's environment at
   its next start.
 
@@ -316,12 +318,20 @@ There is no start limit (`StartLimitIntervalSec=0`) and no breaker. Every failur
 (`systemctl restart`) is no failure.
 
 There are two exceptions. The first (#7783) is a launch that no retry can fix. The directory may answer that it holds no record of the
-world (`pin.missing: record-missing`), or the world's archive guard may refuse it (archived, or a bad local fence).
+world (`pin.missing: record-missing`), or the world is archived, by its row in the world list or by its fence on this
+machine, or that fence is there and bad.
 Either way the launcher writes `exit held: <reason>` and exits 76, and the unit does not restart it
 (`RestartPreventExitStatus=75 76`). The world is `held`, and the watcher's look lists it as trouble with that reason.
 Before #7783 such worlds looped every 29 s for ever. Bring one back by fixing the reason, for example by pinning it
 (`supervisor pin`) or restoring its record, then `bash v2/tools/ops/world-start.sh <world>`. A store that is out of
 reach with no cached copy is still `pin.missing` (exit 77) and is retried.
+
+A launch that cannot learn whether the world is archived starts nothing and is retried: a world list that does not read,
+settings of the store that are wrong, or a folder of fences that cannot be looked into. It exits 80, `archive.unread` in
+the restart record, and its journal has the reason: `launch: archive.unread: <reason>`. Mend that, and every world that
+waited starts at its next try, within 29 s. It is not started meanwhile, because it might be archived; a store out of
+reach is the one exception, as before: this machine's fence and its cached pin decide then. A world whose accepted
+handoff is just being finished starts: its row says whether it is archived.
 
 The second (#8105) is a world the kernel killed for memory three times within 30 minutes. It would take memory and
 processor time from every other world for as long as it looped, so its next launch is refused the same way:

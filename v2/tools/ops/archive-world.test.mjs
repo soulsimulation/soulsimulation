@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { existsSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rename, rm, lstat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -131,6 +131,23 @@ test('W17 missing data or occupied address refuses restore before CAS/start and 
     await updateWorldRoute(f.config.worldRoutes,'old-garden',{gateway:'http://127.0.0.1:7502'});
     const foreign=readWorldRoutes(f.config.worldRoutes)['old-garden'];await assert.rejects(operator(f.config,['restore','garden'],{...f.options,uid:0}),/address-occupied/);
     assert.deepEqual(readWorldRoutes(f.config.worldRoutes)['old-garden'],foreign);assert.equal(f.phase.state,'archived');await unchanged(f);
+  }finally{await rm(f.dir,{recursive:true,force:true});}
+});
+
+test('a routes lock left by a dead writer holds up neither archive nor restore; one that may be held leaves the world shut, and the next try ends it',async()=>{
+  const f=await fixture();const lock=`${f.config.worldRoutes}.lock`;try{
+    // the pid of a process that has ended, in the words a writer that was killed leaves
+    const mine=()=>new Promise((ok,no)=>{const child=spawn(process.execPath,['--input-type=module','-e',`import {lstatSync} from 'node:fs';import {updateWorldRoute} from ${JSON.stringify(new URL('./proxy/route-config.mjs',import.meta.url).href)};
+      const see=()=>{try{lstatSync(${JSON.stringify(lock)});process.kill(process.pid,'SIGKILL');}catch{}setImmediate(see);};see();await updateWorldRoute(${JSON.stringify(f.config.worldRoutes)},'other',{canonical:false});`]);child.once('error',no);child.once('close',ok);});
+    await mine();assert.ok((await lstat(lock)).isSymbolicLink());
+    await archiveRequest(f.config,f.phase.request,f.options);assert.equal(f.phase.state,'archived');assert.equal(readWorldRoutes(f.config.worldRoutes).garden.archived,true);
+    await mkdir(lock); // an older writer's folder: nobody can tell whose
+    await assert.rejects(operator(f.config,['restore','garden'],{...f.options,uid:0}));
+    assert.equal(f.units.size,0,'stopped');assert.equal((await lstat(join(f.config.placement,'archived',f.id))).isFile(),true,'and fenced against a start');
+    assert.equal(readWorldRoutes(f.config.worldRoutes).garden.archived,true,'and still archived by its row');
+    await rm(lock,{recursive:true});await mine();
+    await operator(f.config,['restore','garden'],{...f.options,uid:0});
+    assert.equal(f.phase.state,'active');assert.equal(readWorldRoutes(f.config.worldRoutes).garden.archived,false);await unchanged(f);
   }finally{await rm(f.dir,{recursive:true,force:true});}
 });
 

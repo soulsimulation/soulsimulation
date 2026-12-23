@@ -158,6 +158,17 @@ step_which() { bash "$INSTALL" launcher which > "$T/out" 2>&1 || fail "which"; }
 step_which
 grep -qx "launcher: commit $sha" "$T/out" && grep -q 'alarm daemon runs another one' "$T/out" || fail "which does not give the commit and the older daemon"
 ok "apply lays only: $(tr '\n' ' ' < "$T/laid"), and every service keeps its process"
+# `which` goes by the list the step laid it by: not by a later release that stages the same launcher, nor by no release
+later=$DATA/releases/$(printf 'd%.0s' $(seq 40))
+cp -R "$rel" "$later" && sed -i 's/"commit":"c*"/"commit":"'"${later##*/}"'"/' "$later/launcher/files.json" && touch "$later/launcher/files.json"
+mv "$rel" "$T/rel"
+step_which
+grep -qx "launcher: commit $sha" "$T/out" || fail "which names the release that staged the same launcher later"
+rm -rf "$later"
+step_which
+grep -qx "launcher: commit $sha" "$T/out" || fail "which does not name the commit once its release's folder is gone"
+mv "$T/rel" "$rel"
+ok "which names the commit it was laid from"
 step apply "$sha" "$list" || fail "a second apply refused"
 grep -q 'nothing to change' "$T/out" || fail "a second apply changed something"
 same "a second apply" "$T/files.1" "$T/pids.0"
@@ -184,9 +195,15 @@ restarts "new files"
 wakes "new files"
 ok "with the new files a killed world comes back, and the daemon that still runs wakes a sleeping one"
 
-# --- undo
+# --- undo: first one whose word to systemd fails, once; the next tells it, though the units are back already
 pids > "$T/pids.2"
+printf '#!/bin/sh\nif [ "$*" = daemon-reload ] && mkdir %s 2> /dev/null; then exit 1; fi\nexec %s "$@"\n' "$T/failed" "$(command -v systemctl)" > "$T/bin/systemctl"
+! PATH="$T/bin:$PATH" step undo || fail "an undo that systemd was not told of ended well"
+[ -d "$T/failed" ] || fail "the undo did not tell systemd"
+grep -q 'then launcher undo again' "$T/out" || fail "the failed undo does not say what to do"
+[ "$(systemctl show -p NeedDaemonReload --value "worldd@$awake")" = yes ] || fail "the failed undo left no unit that systemd has not read"
 step undo || fail "undo refused"
+[ "$(systemctl show -p NeedDaemonReload --value "worldd@$awake")" = no ] || fail "after the second undo systemd still has the step's units"
 cat "$T/out"
 same "undo" "$T/files.0" "$T/pids.2"
 [ ! -e "$ETC/launcher-before" ] || fail "undo leaves its folder"

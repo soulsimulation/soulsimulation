@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -203,6 +203,54 @@ test('#8431 a public stream that stopped, or still recovers 5 min after the star
   assert.equal(sent.length, 2);
   assert.match(sent[1], /^Souls recovered:/);
   for (const w of [W(1), W(2)]) assert.ok(sent[1].includes(`- world ${w} on a (down since`), w);
+  assert.deepEqual(state.checks, {});
+  A.server.close();
+});
+
+test("#9923 kept words that cannot be read yet: one line with how many Souls' they are, asleep or awake, and one when none is left", async () => {
+  const a = machine();
+  a.set(W(1), { state: 'running' }); a.set(W(2), { state: 'asleep' }); a.set(W(3), { state: 'running' });
+  const inbox = join(a.root, 'worlds', W(2), 'inbox'), file = (n) => join(inbox, `${String(n).repeat(64)}.json`);
+  mkdirSync(inbox, { recursive: true });
+  for (const f of [file(1), `${file(1)}.pending`, join(inbox, 'heard')]) writeFileSync(f, 'said to one Soul');
+  const A = await instance('a', a), key = `words of world ${W(2)} on a`;
+  const aside = async () => Object.fromEntries((await (await fetch(A.inst.url, { headers: { authorization: 'Bearer look-token' } })).json()).worlds.map((w) => [w.world, w.words_aside]));
+  assert.deepEqual(await aside(), { [W(1)]: null, [W(2)]: 0, [W(3)]: null }, 'no folder is not known');
+  const sent = [], send = async (text) => (sent.push(text), true), anyones = [], open = Object.assign(async (text) => (anyones.push(text), true), { public: true });
+  const io = { sleep: async () => {}, env };
+  let state = await run([A.inst], {}, send, io);
+  assert.deepEqual(sent, []);
+  // Two files of one Soul and one of another; the gateway wrote the first Soul's inbox afresh since.
+  for (const f of [`${file(1)}.unread`, `${file(1)}.unread.2`, `${file(2)}.unread`]) writeFileSync(f, 'said to one Soul');
+  assert.equal((await aside())[W(2)], 2);
+  state = await run([A.inst], state, send, io);
+  assert.deepEqual(sent, [`Souls alert: a world or machine is in trouble\n- ${key}: kept words of 2 Souls cannot be read yet`]);
+  await run([A.inst], {}, open, io);
+  assert.equal(anyones.length, 1);
+  assert.match(anyones[0], /cannot be read yet$/);
+  for (const secret of [W(2), '1111', 'json', 'said']) assert.ok(!anyones[0].includes(secret), secret);
+  const now = async () => { state = await run([A.inst], state, send, io); return sent.splice(0); };
+  sent.length = 0;
+  rmSync(`${file(2)}.unread`);
+  assert.deepEqual(await now(), [], 'fewer: not told');
+  for (const n of [2, 3]) writeFileSync(`${file(n)}.unread`, '');
+  assert.deepEqual(await now(), [], 'one more than was told: not told');
+  const trouble = `Souls alert: a world or machine is in trouble\n- ${key}: `;
+  writeFileSync(`${file(4)}.unread`, '');
+  assert.deepEqual(await now(), [`${trouble}kept words of 4 Souls cannot be read yet`], 'twice as many as were told');
+  assert.deepEqual(await now(), []);
+  // A folder that is there and cannot be opened (here it is no folder) is told in its own words, and no folder says nothing.
+  rmSync(inbox, { recursive: true });
+  assert.deepEqual(await now(), [], 'what was told stays');
+  writeFileSync(inbox, '');
+  assert.equal((await aside())[W(2)], 'closed');
+  assert.deepEqual(await now(), [`${trouble}the folder of its kept words cannot be opened`]);
+  assert.deepEqual(await now(), []);
+  rmSync(inbox); mkdirSync(inbox); writeFileSync(`${file(1)}.unread`, '');
+  assert.deepEqual(await now(), [`${trouble}kept words of 1 Soul cannot be read yet`]);
+  rmSync(`${file(1)}.unread`);
+  state = await run([A.inst], state, send, io);
+  assert.match(sent[0], new RegExp(`^Souls recovered:\n- ${key}: no file stands aside any more, each taken back or let go \\(down since`));
   assert.deepEqual(state.checks, {});
   A.server.close();
 });
@@ -501,7 +549,7 @@ test("#9769 a world that slept through the machine's silent store is not told of
 test("#9769 the public issue says only that a world's saved copies need a look; the owner's channel says what is wrong", async (t) => {
   const a = machine(), own = [], open = [], say = (list, more) => Object.assign(async (text) => (list.push(text), true), more);
   for (let i = 1; i <= 5; i++) a.set(W(i), WELL);
-  writeFileSync(a.routes, JSON.stringify({ worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` }, 'quiet-garden': { stream: `/s/w/${W(2)}/views/x/` } } }));
+  writeFileSync(a.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(1)}/views/x/` }, 'quiet-garden': { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(2)}/views/x/` } } }));
   const A = await instance('a', a);
   t.after(() => { A.server.close(); A.server.closeAllConnections(); });
   let clock = Date.parse('2026-12-08T09:00:00Z'), states = [{}, {}];
@@ -678,7 +726,7 @@ test('M10.1 a look reports the slice\'s anonymous memory against its cap and eve
   m.log(W(1), `${t - 20 * 60_000} start`);                         // outside the 15 minutes
   m.log(W(1), `${t - 10 * 60_000} start`); m.log(W(1), `${t - 9 * 60_000} exit oom-kill (killed KILL)`);
   m.log(W(1), `${t - 9 * 60_000} start`); m.log(W(1), `${t - 8 * 60_000} ready`);
-  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` } } }));
+  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(1)}/views/x/` } } }));
   const before = readdirSync(m.cgroup, { recursive: true }).map((f) => [f, statSync(join(m.cgroup, f)).mtimeMs]);
   const r = await look(m.root, { alarms: m.alarms, cgroup: m.cgroup, routes: m.routes, now: () => t, pause: async () => m.beat() });
   assert.deepEqual(r.memory, { anon_bytes: 20 * GiB, cap_bytes: 24 * GiB, oom_kill: 1403 });
@@ -718,12 +766,31 @@ test('M10.2 memory: one message at 85 % of the cap on all three looks, none belo
   A.server.close();
 });
 
+test('the routes table and its lock: a damaged file, a bad row and an old lock are told once each, and their end; a writer\'s moment is not', async () => {
+  const m = machine();
+  m.set(W(1), { state: 'running' });
+  const good = JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(1)}/views/x/` } } });
+  writeFileSync(m.routes, good); mkdirSync(`${m.routes}.lock`);
+  const A = await instance('a', m), sent = [], send = async (text) => (sent.push(text), true);
+  let state = {}; const go = async () => { sent.length = 0; state = await run([A.inst], state, send, { sleep: async () => {}, env }); return sent.join('\n'); };
+  assert.equal(await go(), '', 'a lock just taken');
+  const old = new Date(Date.now() - 4 * 60_000); utimesSync(`${m.routes}.lock`, old, old);
+  assert.match(await go(), /- routes lock on a: routes lock: held for 4 min: no world can be made, archived or restored/);
+  assert.equal(await go(), '', 'once');
+  rmSync(`${m.routes}.lock`, { recursive: true }); writeFileSync(m.routes, good.slice(0, 40));
+  const cut = await go(); assert.match(cut, /- routes on a: routes: the table the worlds are reached by is cut or damaged/); assert.match(cut, /- routes lock on a \(down since/);
+  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: JSON.parse(good).worlds.eden, secret: 7 } }));
+  await go(); assert.equal(state.checks?.['routes on a'] === undefined, false, 'still down, by its bad row'); assert.doesNotMatch(JSON.stringify(state), /secret/);
+  writeFileSync(m.routes, good); assert.match(await go(), /- routes on a \(down since/);
+  A.server.close();
+});
+
 test('M10.2 killed: said once, with the world\'s name, when a kill counter rose or a new oom exit is recorded', async () => {
   const m = machine();
   m.set(W(1), { state: 'running' }); m.set(W(2), { state: 'running' });
   m.slice({ anon: GiB, max: 24 * GiB, kills: 1390 });
   m.log(W(1), `${Date.now() - 3_600_000} exit oom-kill (killed KILL)`);   // an old kill: the first run only learns it
-  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` } } }));
+  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(1)}/views/x/` } } }));
   const A = await instance('a', m);
   const sent = [], send = async (text) => (sent.push(text), true);
   let state = await run([A.inst], {}, send, { sleep: async () => {}, env });
@@ -803,7 +870,7 @@ test('#5640 a look tells each unplanned start by how the world ended, and no pla
 async function watched(t) {
   const m = machine(), sent = [];
   m.set(W(1), { state: 'running' });
-  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` } } }));
+  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(1)}/views/x/` } } }));
   const A = await instance('a', m);
   t.after(() => { A.server.close(); A.server.closeAllConnections(); });
   const it = { m, A, state: {}, send: async (text) => (sent.push(text), true),
@@ -890,7 +957,7 @@ test('#5640 a look or a state from before the change tells no old restart, and a
 test('#5640 --restarts gives each world\'s unplanned starts since a time, with the reasons, and only reads', () => {
   const m = machine(), release = Date.parse('2026-11-30T12:00:00Z'), LOOK = join(import.meta.dirname, 'look.mjs');
   for (const n of [1, 2, 3, 4]) m.set(W(n), { state: 'running' });
-  writeFileSync(m.routes, JSON.stringify({ worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` } } }));
+  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(1)}/views/x/` } } }));
   write(m, W(1), release - 10 * MIN, ['start', 'ready', 'exit tick-stalled (exited 86)', 'start', 'ready']);   // before the release
   write(m, W(1), release, ['stop', 'start', 'ready']);                                                          // the release
   write(m, W(1), release + 10 * MIN, ['exit tick-stalled (exited 86)', 'start', 'exit disk-failed (exited 87)', 'start', 'exit tick-stalled (exited 86)', 'start', 'ready', 'stop', 'start', 'ready']);
@@ -945,7 +1012,7 @@ test('#6582 a world is named by its slug only when the public list has it; an un
   const m = machine(), t = Date.now(), hidden = W(2), listed = W(1);
   m.set(listed, { state: 'running' }); m.set(hidden, { state: 'running' }); m.set(W(3), { state: 'stopped', frozen: true, ageMs: 600_000 });
   m.slice({ anon: 6 * GiB, max: 24 * GiB, kills: 4 });
-  writeFileSync(m.routes, JSON.stringify({ worlds: { eden: { stream: `/s/w/${listed}/views/x/` }, 'quiet-garden': { stream: `/s/w/${hidden}/views/x/` } } }));
+  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${listed}/views/x/` }, 'quiet-garden': { gateway: 'http://127.0.0.1:1', stream: `/s/w/${hidden}/views/x/` } } }));
   write(m, hidden, t - 30 * MIN, ['start', 'ready', 'exit tick-stalled (exited 86)', 'start', 'ready']);
   const body = await look(m.root, { alarms: m.alarms, cgroup: m.cgroup, routes: m.routes, mark: false, now: () => t, pause: async () => m.beat() });
   const names = publicNames(body, new Set(['eden']));
@@ -1173,7 +1240,7 @@ test('#6540 a full machine while another has room is told so; every machine full
 test('#6378 a look with services null tells no service; facts print the services, disk, tasks and room, a gateway by its public name', async () => {
   const m = machine(), t = Date.now();
   m.set(W(1), { state: 'running' }); m.set(W(2), { state: 'running' });
-  writeFileSync(m.routes, JSON.stringify({ worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` } } }));
+  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(1)}/views/x/` } } }));
   m.unit('souls-directory', {}); m.unit(`souls-gateway@${W(1)}`, { restarts: 3 }); m.unit(`souls-gateway@${W(2)}`, { active: 'failed', sub: 'failed' });
   m.slice({ anon: 6 * GiB, max: 24 * GiB }); m.pids(500, 4096); m.disk(42, 100 * GiB);
   const body = await look(m.root, { ...fresh(m), now: () => t });
@@ -1207,7 +1274,7 @@ test('#6526 a running world\'s row carries its unit, its gateway, held and in-us
   m.unitFiles(`souls-gateway@${W(1)}`, { anon: 14 * MiB, current: 20 * MiB, peak: 22 * MiB, tasks: 9, usec: 800_000 });
   m.unitFiles(`worldd@${W(3)}`, { anon: 60 * MiB, current: 80 * MiB, tasks: 30, usec: 1_000_000 });   // no memory.peak here
   m.slice({ anon: 2 * GiB, max: 24 * GiB }); m.pids(80, 4096);
-  writeFileSync(m.routes, JSON.stringify({ worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` }, plain: { stream: `/s/w/${W(3)}/views/x/` } } }));
+  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(1)}/views/x/` }, plain: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(3)}/views/x/` } } }));
   const body = await look(m.root, { ...fresh(m), now: () => t });
   const row = (w) => body.worlds.find((r) => r.world === w);
   assert.deepEqual(row(W(1)).unit, { anon_bytes: 400 * MiB, current_bytes: 450 * MiB, peak_bytes: 700 * MiB, max_bytes: 2 * GiB, tasks: 31, cpu_usec: 12_000_000 });
@@ -1392,7 +1459,7 @@ test('#6527 --daily prints the day\'s table by public name, ticks on time since 
   const m = machine(), t = Date.now(), MiB = 2 ** 20;
   m.set(W(1), { state: 'running', ticks: 10_000, over: 50, memory: { in_use_bytes: 300 * MiB, held_bytes: 512 * MiB } });
   m.set(W(2), { state: 'running' });
-  writeFileSync(m.routes, JSON.stringify({ worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` } } }));
+  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(1)}/views/x/` } } }));
   write(m, W(1), t - 30 * H, ['start', 'ready']);
   write(m, W(1), t - 4 * H, ['stop', 'start', 'ready']);
   m.unitFiles(`worldd@${W(1)}`, { anon: 500 * MiB, current: 520 * MiB, max: 2 * GiB, tasks: 30, usec: 1 });
@@ -1602,7 +1669,7 @@ test('#5640 the github-issue sink opens the issue on its first message, then com
 test('#5640 a public sink is sent each world by its public name: no id, no unlisted name, also in the daily message', async (t) => {
   const m = machine(), listed = W(1), hidden = W(2);
   m.set(listed, { state: 'running' }); m.set(hidden, { state: 'running' });
-  writeFileSync(m.routes, JSON.stringify({ worlds: { eden: { stream: `/s/w/${listed}/views/x/` }, 'quiet-garden': { stream: `/s/w/${hidden}/views/x/` } } }));
+  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${listed}/views/x/` }, 'quiet-garden': { gateway: 'http://127.0.0.1:1', stream: `/s/w/${hidden}/views/x/` } } }));
   const A = await instance('m1', m);
   t.after(() => A.server.close());
   const sent = [], send = Object.assign(async (text) => (sent.push(text), true), { public: true });
