@@ -966,7 +966,12 @@ fn i9211_a_tie_binds_only_from_a_link_from_a_thing_seen_by_everyone() {
         bind_effects_with(&parse(&text).expect("JSON"), "follow", &args).map_err(|r| r.name)
     };
     let ok = bound(&[]).expect("binds");
-    let [skills::form_runner::Effect::Tie { to, most, clears, .. }] = &ok[..] else {
+    let [
+        skills::form_runner::Effect::Tie {
+            to, most, clears, ..
+        },
+    ] = &ok[..]
+    else {
         panic!("one tie: {ok:?}")
     };
     assert_eq!((*to, *most), (id(200), Some(1)));
@@ -983,11 +988,7 @@ fn i9211_a_tie_binds_only_from_a_link_from_a_thing_seen_by_everyone() {
         bound(&[("\"type\": \"int\"", "\"type\": \"timed\"")]),
         Err("effect-malformed")
     );
-    let none = bind_effects_with(
-        &parse(&entry).expect("JSON"),
-        "follow",
-        &BTreeMap::new(),
-    );
+    let none = bind_effects_with(&parse(&entry).expect("JSON"), "follow", &BTreeMap::new());
     assert_eq!(none.map_err(|r| r.name), Err("arg-missing"));
     // The same at the import, where no argument is given yet, and what a need's side may be.
     let checked = |from: &str, to: &str| {
@@ -995,7 +996,10 @@ fn i9211_a_tie_binds_only_from_a_link_from_a_thing_seen_by_everyone() {
         assert_ne!(text, entry, "{from}");
         skills::form_runner::check(&parse(&text).expect("JSON")).map_err(|r| r.name)
     };
-    assert_eq!(skills::form_runner::check(&parse(&entry).expect("JSON")), Ok(()));
+    assert_eq!(
+        skills::form_runner::check(&parse(&entry).expect("JSON")),
+        Ok(())
+    );
     assert_eq!(
         checked("\"from\": \"thing\"", "\"from\": \"body\""),
         Err("need-malformed"),

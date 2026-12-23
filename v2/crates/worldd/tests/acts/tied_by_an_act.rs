@@ -164,7 +164,11 @@ fn i9211_a_sign_is_never_left_tied_to_a_thing_that_is_gone() {
         let mut g = Game::with_one(SIGN, at_the_table());
         let follow = (0, "test:follow", Some(band()), source(wheel()));
         let gone = (1, "test:clear_away", Some(wheel()), BTreeMap::new());
-        let acts = if first == 0 { vec![(0, follow), (0, gone)] } else { vec![(0, gone), (0, follow)] };
+        let acts = if first == 0 {
+            vec![(0, follow), (0, gone)]
+        } else {
+            vec![(0, gone), (0, follow)]
+        };
         let said = g.each_at(acts, 5);
         println!("#9211 its source gone, asked {first} first: {said:?}");
         for (k, answer) in &said {
@@ -243,5 +247,8 @@ fn i9211_a_thing_in_a_closed_box_is_refused_in_words_that_give_nothing_away_abou
     );
     let why = refused(act(&mut g, 1, "test:raise", None), "already_linked", "tied");
     let shown = replica::world_model::show(hidden);
-    assert!(!why.contains(&shown), "it names nothing kept from them: {why}");
+    assert!(
+        !why.contains(&shown),
+        "it names nothing kept from them: {why}"
+    );
 }

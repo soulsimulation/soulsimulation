@@ -298,7 +298,8 @@ impl State<'_> {
                 {
                     self.hidden.borrow_mut().insert((key(id), name.clone()));
                 }
-                let ends = |ends: Vec<Id>| Value::Arr(ends.into_iter().map(|e| self.end(e)).collect());
+                let ends =
+                    |ends: Vec<Id>| Value::Arr(ends.into_iter().map(|e| self.end(e)).collect());
                 let made = Name::new(&ty)
                     .map(|ty| made_now(self.tree, out, id, &ty))
                     .unwrap_or_default();
@@ -3848,8 +3849,19 @@ mod tests {
         let tree = world(false);
         let asked = |node: Id, form: &str| {
             let none = Args::new();
-            let r = check(&tree, None, &entries, &[], other, node, &sign, form, &none, 0)
-                .map_err(|t| (t.refusal.name, t.refusal.detail));
+            let r = check(
+                &tree,
+                None,
+                &entries,
+                &[],
+                other,
+                node,
+                &sign,
+                form,
+                &none,
+                0,
+            )
+            .map_err(|t| (t.refusal.name, t.refusal.detail));
             println!("#9211 {node:?} {form}: {r:?}");
             r
         };
@@ -3858,11 +3870,17 @@ mod tests {
             assert_eq!(either.0, "already_linked");
         }
         let own = asked(id(2), "own").expect_err("it made the tie");
-        assert!(own.0 == "already_linked" && own.1.contains("already tied to"), "{own:?}");
+        assert!(
+            own.0 == "already_linked" && own.1.contains("already tied to"),
+            "{own:?}"
+        );
         assert_eq!(asked(id(2), "other"), Ok(()), "nothing is tied to it");
         assert_eq!(asked(id(6), "own"), Ok(()), "it made no tie");
         let made = asked(id(6), "other").expect_err("another is tied to it");
-        assert!(made.0 == "already_linked" && made.1.contains("another thing is tied to it"), "{made:?}");
+        assert!(
+            made.0 == "already_linked" && made.1.contains("another thing is tied to it"),
+            "{made:?}"
+        );
 
         let lands = |in_the_box: bool, by: Id| {
             let tree = world(in_the_box);
