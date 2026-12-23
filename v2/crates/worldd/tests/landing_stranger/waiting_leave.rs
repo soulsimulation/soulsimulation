@@ -40,7 +40,7 @@ fn times_left(w: &Seeded, crew: Id, soul: Id) -> usize {
 /// Both holders of a crate ask to leave with a body standing under it. Each is told at once that its leave waits, and
 /// again past the act's own 10 s deadline. Once the body has gone each has its one final answer, that it left, and it
 /// did, once. `restart`: the world restarts while they wait, and each asks again as its gateway would, by the same
-/// request. Before, the world said nothing of such a leave, so the gateway refused it `act.timed-out` and it went
+/// request; a restarted world may find the load a place clear of the body, so there nobody steps aside. Before, the world said nothing of such a leave, so the gateway refused it `act.timed-out` and it went
 /// through all the same.
 fn waiting_leaves(tag: &str, restart: bool) {
     let mut c = Case::under_load(tag);
@@ -61,15 +61,6 @@ fn waiting_leaves(tag: &str, restart: bool) {
     }
     std::thread::sleep(Duration::from_secs(12).saturating_sub(sent.elapsed()));
     let asked = [0, 1].map(|hand: usize| c.hands[hand].last.clone());
-    if restart {
-        c.restart();
-        for hand in [0, 1] {
-            c.hands[hand].send_bytes(asked[hand].clone());
-        }
-        for hand in [0, 1] {
-            told_it_waits(&mut c, hand, 15);
-        }
-    }
     let souls = [c.w.souls[0], c.w.souls[1]];
     assert_eq!(
         souls.map(|s| times_left(&c.w, crew, s)),
@@ -81,7 +72,14 @@ fn waiting_leaves(tag: &str, restart: bool) {
         Some(crew),
         "the load is held"
     );
-    c.walk(2, Vec3::new(center.x + 3 * M, 0, center.z));
+    if restart {
+        c.restart();
+        for hand in [0, 1] {
+            c.hands[hand].send_bytes(asked[hand].clone());
+        }
+    } else {
+        c.walk(2, Vec3::new(center.x + 3 * M, 0, center.z));
+    }
     let ends = [0, 1].map(|hand: usize| socket_end(&mut c.hands[hand].s));
     for got in &ends {
         assert_eq!(got.kind, 1, "each leave is done: {got:?}");
