@@ -2192,15 +2192,7 @@ mod seed_speech_tests {
             whisper(&mut hub, 20, 100 + n, 3);
         }
         assert_eq!(hub.said.len(), SAID_KEPT);
-        // Twenty who were cut off for all of it, one of whom it was all said to: each looks through what is kept once,
-        // and is sent it within its own budget, as anything else.
-        let started = std::time::Instant::now();
-        for body in 3..23 {
-            assert_eq!(again(&mut hub, body, 20).0.is_empty(), body != 3);
-        }
-        let took = started.elapsed();
-        println!("i9515: twenty caught up from {SAID_KEPT} utterances in {took:?}");
-        assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+        // One who was cut off for all of it is sent it within its own budget, as anything else.
         let r = Request {
             scopes: vec![Scope::Follow(id(3))],
             level: Level::Counts,

@@ -750,9 +750,13 @@ mod tests {
         assert!(coverage(&mut s, later).0);
         s.put("a", item(1_000, later), later).unwrap();
         assert!(!coverage(&mut s, later).0);
-        drop(s);
         // What was said while the gateway was stopped is not known.
         let now = i64::try_from(crate::unix_ms()).unwrap();
+        s.register("a", [1; 32], now).unwrap();
+        s.heard("a", now).unwrap();
+        assert!(coverage(&mut s, now).0);
+        s.register("a", [1; 32], now).unwrap();
+        drop(s);
         let mut s = Store::open(path).unwrap();
         s.register("a", [1; 32], now).unwrap();
         s.heard("a", now + 1).unwrap();
