@@ -3316,11 +3316,24 @@ fn a_flight_with_no_room_for_a_post_at_its_foot_has_room_once_the_post_is_gone()
             fields.insert(F_SOLIDS, Value::Array(vec![rail]));
         }
     }
+    // A floor to stand on, well to the side: the room check reads a thing's boxes from such a floor.
+    let deck = Value::Array(vec![int(300), polygon(-1000, 1000, -4500, -2500)]);
+    made.push(ChangeRec {
+        change: Change::Create {
+            node: new_id(&t, 210),
+            kind: building_kinds(&t).1,
+            pose: under(new_id(&t, 200)),
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(F_LEVEL, int(0)), (F_SURFACES, Value::Array(vec![deck]))]),
+        },
+        rest: Rest::new(),
+    });
     apply(&mut t, &p);
     let kept = |t: &Town| {
         let b = t.buildings.iter().find(|b| b.thing == new_id(t, 200));
         let b = b.expect("the flight's thing");
-        (b.loose.len(), b.feet.len())
+        let flights = b.loose.iter().filter(|l| l.stair.is_some());
+        (flights.count(), b.feet.len())
     };
     assert_eq!(kept(&t), (1, 0), "the flight has room");
     let p = boxes_at(&t, 300, &[(at, 150, 150)]);
