@@ -4,18 +4,13 @@ import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { addShadowProxy, trackShadowProxies } from '../../gen-mesh/shadow-proxy.ts';
 import { levelSource, placeModel, type PlacedModel } from '../../gen-mesh/placed-models.ts';
-import { detailLevels, distanceTo, measureShape, pickLevel, readLevels, type AssetLevels } from './detail-levels.ts';
+import { detailLevels, distanceTo, measureShape, pickLevel, type AssetLevels } from './detail-levels.ts';
 import type { LookFrameContext } from './registry.ts';
 
 const sha = (c: string) => c.repeat(64), rule = { edgePx: 8, hysteresis: 0.25 };
 /** A hollow room 200 across, its walls cut into triangles about 10 across. */
 const room = () => new THREE.BoxGeometry(200, 60, 200, 20, 6, 20);
-const file = (geometry: THREE.BufferGeometry, material: THREE.Material, levels?: unknown) => { const scene = new THREE.Group(); scene.add(new THREE.Mesh(geometry, material)); if (levels) scene.userData.levels = levels; return { scene, scenes: [scene], animations: [], userData: {} } as unknown as GLTF; };
-
-void test('a declaration keeps shas with a triangle count and nothing else', () => {
-  assert.deepEqual(readLevels([{ asset: sha('a'), triangles: 9 }, { asset: 'https://elsewhere/x.glb', triangles: 9 }, { asset: sha('b') }, null, { asset: sha('c'), triangles: 0 }]), [{ asset: sha('a'), triangles: 9 }]);
-  assert.deepEqual(readLevels('all'), []); assert.deepEqual(readLevels(undefined), []);
-});
+const file = (geometry: THREE.BufferGeometry, material: THREE.Material) => { const scene = new THREE.Group(); scene.add(new THREE.Mesh(geometry, material)); return { scene, scenes: [scene], animations: [], userData: {} } as unknown as GLTF; };
 
 void test('the coarsest level with short enough edges, and a camera at the switch does not flip', () => {
   assert.equal(pickLevel([2, 5, 20], 1, rule), 1);
@@ -48,7 +43,7 @@ void test('the near level is fetched ahead, drawn near, left when far, and rays 
   const clay = new THREE.MeshStandardMaterial({ name: 'clay', map: new THREE.Texture() }), asked: string[] = [];
   const near = file(new THREE.BoxGeometry(200, 60, 200, 80, 24, 80), new THREE.MeshStandardMaterial({ name: 'clay' }));
   levelSource.load = async (s) => { asked.push(s); return near; };
-  const v = view(t, file(room(), clay, [{ asset: sha('a'), triangles: 16 * 2 * (4 * 20 * 6 + 2 * 20 * 20) }]));
+  const v = view(t, file(room(), clay), { levels: [{ of: 'cl*', levels: [{ file: sha('a'), triangles: 16 * 2 * (4 * 20 * 6 + 2 * 20 * 20) }] }] });
   let told = 0; v.object.addEventListener('childadded', () => told++);
   await v.run(9000); assert.deepEqual(asked, []); assert.equal(v.drawn(), v.model);
   await v.run(4500); assert.deepEqual(asked, [sha('a')]); assert.equal(v.drawn(), v.model, 'fetched ahead, not drawn'); assert.ok(v.fed() > 0); assert.equal(told, 0);
@@ -62,27 +57,26 @@ void test('the near level is fetched ahead, drawn near, left when far, and rays 
 });
 
 void test('a phone takes coarser levels only; a second copy, a failed load and a missing declaration keep the file', async (t) => {
-  const asked: string[] = [], levels = [{ asset: sha('a'), triangles: 1e6 }, { asset: sha('b'), triangles: 100 }];
+  const asked: string[] = [], levels: AssetLevels[] = [{ of: 'glaze', levels: [{ file: sha('a'), triangles: 1e6 }, { file: sha('b'), triangles: 100 }] }], glaze = () => new THREE.MeshStandardMaterial({ name: 'glaze' });
   levelSource.load = async (s) => { asked.push(s); return file(new THREE.BoxGeometry(200, 60, 200), new THREE.MeshStandardMaterial()); };
-  const phone = view(t, file(room(), new THREE.MeshStandardMaterial(), levels), { finer: false });
+  const phone = view(t, file(room(), glaze()), { finer: false, levels });
   await phone.run(500); assert.deepEqual(asked, []); await phone.run(60000); assert.deepEqual(asked, [sha('b')]); assert.notEqual(phone.drawn(), phone.model);
   const again = new THREE.Group(); again.add(new THREE.Group()); placeModel({ gltf: file(room(), new THREE.MeshStandardMaterial()), object: again, model: again.children[0] }); assert.notEqual(phone.drawn(), phone.model);
 
-  const gltf = file(room(), new THREE.MeshStandardMaterial(), levels), one = view(t, gltf); await one.run(500); assert.notEqual(one.drawn(), one.model);
+  const gltf = file(room(), glaze()), one = view(t, gltf, { levels }); await one.run(500); assert.notEqual(one.drawn(), one.model);
   placeModel({ gltf, object: again, model: again.children[0] }); assert.equal(one.drawn(), one.model, 'the pool of copies is made from the file itself');
 
   levelSource.load = () => Promise.reject(Error('gone')); const warn = t.mock.method(console, 'warn', () => {});
-  const broken = view(t, file(room(), new THREE.MeshStandardMaterial({ name: 'glaze' })), { levels: [{ of: 'gla*', levels: [levels[0]] }] });
+  const broken = view(t, file(room(), glaze()), { levels });
   await broken.run(500); assert.equal(broken.drawn(), broken.model); assert.equal(warn.mock.callCount(), 1);
-  const plain = view(t, file(room(), new THREE.MeshStandardMaterial())); await plain.run(500); assert.equal(plain.drawn(), plain.model); assert.equal(warn.mock.callCount(), 1);
+  const plain = view(t, file(room(), new THREE.MeshStandardMaterial()), { levels }); await plain.run(500); assert.equal(plain.drawn(), plain.model); assert.equal(warn.mock.callCount(), 1);
 });
 
 void test('a file whose casters were merged into one shadow casts it again when it comes back', async (t) => {
-  const gltf = file(room(), new THREE.MeshStandardMaterial(), [{ asset: sha('a'), triangles: 1e6 }]);
-  for (const m of [new THREE.Mesh(room(), new THREE.MeshStandardMaterial())]) gltf.scene.add(m);
+  const gltf = file(room(), new THREE.MeshStandardMaterial({ name: 'clay' })); gltf.scene.add(new THREE.Mesh(room(), new THREE.MeshStandardMaterial()));
   gltf.scene.traverse((o) => { o.castShadow = true; }); assert.equal(addShadowProxy(gltf.scene), 2);
   levelSource.load = async () => file(room(), new THREE.MeshStandardMaterial());
-  const v = view(t, gltf); trackShadowProxies(v.object); const proxy = v.model.getObjectByName('shadow-proxy')!, hook = v.scene.getObjectByName('shadow-proxy hook')!;
+  const v = view(t, gltf, { levels: [{ of: 'clay', levels: [{ file: sha('a'), triangles: 1e6 }] }] }); trackShadowProxies(v.object); const proxy = v.model.getObjectByName('shadow-proxy')!, hook = v.scene.getObjectByName('shadow-proxy hook')!;
   const shadow = () => { (hook.onBeforeShadow as () => void)(); const cast = proxy.visible; (hook.onBeforeRender as () => void)(); return cast; };
   assert.ok(shadow()); await v.run(500); assert.notEqual(v.drawn(), v.model); shadow();
   await v.run(90000, 3); assert.equal(v.drawn(), v.model); assert.ok(shadow()); assert.ok(!proxy.visible);

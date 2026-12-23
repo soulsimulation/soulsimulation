@@ -1,13 +1,14 @@
 /** Levels of detail of an uploaded asset, each a file of its own, drawn by how large its triangles are on screen (#9606).
  *
  *  Give an asset its levels:
- *   1. Export every level in the coordinates of the asset the world places (same origin, axes and units; its nodes may
- *      differ). Keep one mesh per material: a level's meshes are not merged for it.
- *   2. Store each file as an asset; its sha is its name. The world need not place it.
- *   3. Name them, finer and coarser in any order, either in the placed file itself, as `extras` of its scene:
- *        { "levels": [{ "asset": "<sha>", "triangles": 600000 }, { "asset": "<sha>", "triangles": 20000 }] }
- *      or in the world's look record, by a pattern as in groups/subjects.ts, which beats the file:
- *        detail: { levels: [{ of: 'dome-clay', levels: [{ asset: '<sha>', triangles: 600000 }] }] }
+ *   1. Export every level as a GLB in the coordinates of the file the world places (same origin, axes and units; its nodes
+ *      may differ). Keep one mesh per material: a level's meshes are not merged for it.
+ *   2. Put each file where the page can fetch it: a stored asset, or an address that other pages may read (CORS). The world
+ *      itself need not name it. An ordinary upload takes at most 80,000 triangles and 3 MB, and strips a file's `extras`:
+ *      that is why the levels are named here and not in the file.
+ *   3. Name them, finer and coarser in any order, in the world's look record (worlds.ts), by a pattern of the asset's
+ *      material, mesh, thing or entity (groups/subjects.ts):
+ *        detail: { levels: [{ of: 'dome-clay', levels: [{ file: '<sha or address>', triangles: 600000 }] }] }
  *  A level's mesh that has no maps and no vertex colours wears the placed file's material of the same name; any other
  *  keeps its own.
  *
@@ -32,15 +33,11 @@ import { compileObject } from '../../gen-mesh/texture-budget.ts';
 import { lookMatches } from './groups/subjects.ts';
 import type { LookFrame, LookFrameContext } from './registry.ts';
 
-export type LevelFile = { asset: string; triangles: number };
+/** `file`: a stored asset's sha, or an address. */
+export type LevelFile = { file: string; triangles: number };
 export type AssetLevels = { of: string; levels: readonly LevelFile[] };
 type Rule = { edgePx: number; hysteresis: number };
 
-/** What a file or a record declares, without anything that is not a sha and a count. */
-export function readLevels(value: unknown): LevelFile[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((l): l is LevelFile => !!l && /^[0-9a-f]{64}$/.test(l.asset) && Number.isFinite(l.triangles) && l.triangles > 0).slice(0, 8);
-}
 /** The level to draw: `edges` are the levels' triangle edges in pixels, finest first. */
 export function pickLevel(edges: readonly number[], current: number, { edgePx, hysteresis }: Rule): number {
   let pick = 0;
@@ -98,13 +95,10 @@ const FIRST_FRAMES = 60;
 const eachMesh = (root: THREE.Object3D, f: (m: THREE.Mesh) => void) => root.traverse((o) => { if ((o as THREE.Mesh).isMesh && !o.userData.shadowProxy) f(o as THREE.Mesh); });
 const materialsOf = (m: THREE.Mesh) => (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[];
 
-function declared(p: PlacedModel, record: readonly AssetLevels[]): LevelFile[] {
-  if (record.length) {
-    let found: AssetLevels | undefined;
-    eachMesh(p.model, (m) => { found ??= record.find((r) => materialsOf(m).some((x) => lookMatches([r.of], x, m))); });
-    if (found) return readLevels(found.levels);
-  }
-  return readLevels((p.gltf.scene.userData as { levels?: unknown }).levels);
+function declared(p: PlacedModel, record: readonly AssetLevels[]): readonly LevelFile[] {
+  let found: AssetLevels | undefined;
+  if (record.length) eachMesh(p.model, (m) => { found ??= record.find((r) => materialsOf(m).some((x) => lookMatches([r.of], x, m))); });
+  return found?.levels ?? [];
 }
 /** Draws one level in the asset's place. Its thing is told by three's own event that a child came, so it takes in the new
  *  matrices and has the cached sun shadow redrawn (WorldEntityLayer.freeze). */
@@ -205,7 +199,7 @@ export function detailLevels(): LookFrame {
       if (had) { draw(had, had.own); subjects.delete(p); }
       if (!files.length) continue;
       const shape = measureShape(p.model); if (!shape.triangles || !shape.edge) continue;
-      const own: Level = { asset: '', triangles: shape.triangles, edge: shape.edge, object: null, state: 'ready' };
+      const own: Level = { file: '', triangles: shape.triangles, edge: shape.edge, object: null, state: 'ready' };
       const levels = [own, ...files.map((f): Level => ({ ...f, edge: shape.edge * Math.sqrt(shape.triangles / f.triangles), object: null, state: 'waiting' }))].sort((a, b) => a.edge - b.edge);
       subjects.set(p, { placed: p, key, shape, own: levels.indexOf(own), levels, drawn: levels.indexOf(own), distance: Infinity });
     }
@@ -213,7 +207,7 @@ export function detailLevels(): LookFrame {
   const fetch = (level: Level, subject: Subject) => {
     const load = levelSource.load; if (!load) return;
     const mine = life; busy = level; level.state = 'coming';
-    load(level.asset).then((gltf) => {
+    load(level.file).then((gltf) => {
       if (mine !== life) { level.state = 'waiting'; return; }
       level.object = levelObject(gltf, subject.placed); feeding = { level, subject }; (feeder ??= new Feeder()).start(level.object, subject.placed.object);
     }).catch((e: unknown) => { level.state = 'failed'; if (busy === level) busy = null; console.warn('look: a detail level did not load, the others stay:', e); });
@@ -223,7 +217,7 @@ export function detailLevels(): LookFrame {
     id: 'detail-levels',
     start() {
       life = {}; frames = 0; version = -1;
-      (globalThis as { __detailLevels?: unknown }).__detailLevels = () => [...subjects.values()].map((s) => ({ name: s.placed.object.parent?.name, drawn: s.drawn, own: s.own, distance: s.distance, edge: s.shape.edge * s.placed.object.matrixWorld.getMaxScaleOnAxis(), levels: s.levels.map(({ asset, triangles, state }) => ({ asset, triangles, state })) }));   // probe
+      (globalThis as { __detailLevels?: unknown }).__detailLevels = () => [...subjects.values()].map((s) => ({ name: s.placed.object.parent?.name, drawn: s.drawn, own: s.own, distance: s.distance, edge: s.shape.edge * s.placed.object.matrixWorld.getMaxScaleOnAxis(), levels: s.levels.map(({ file, triangles, state }) => ({ file, triangles, state })) }));   // probe
       return () => {
         life = {}; if (feeding) { feeding.level.state = 'waiting'; feeding.level.object = null; } feeder?.dispose(); feeder = null; feeding = null; busy = null;
         for (const s of subjects.values()) draw(s, s.own);

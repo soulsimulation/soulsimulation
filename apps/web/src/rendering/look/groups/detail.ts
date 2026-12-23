@@ -4,7 +4,7 @@ import { tiered } from '../tiered.ts';
 import { detailLevels, type AssetLevels } from '../detail-levels.ts';
 
 export const detail = {
-  /** Levels of assets whose own file names none (or others): `[{ of: 'dome-clay', levels: [{ asset: '<sha>', triangles: 600000 }] }]`. */
+  /** Which assets have levels: `[{ of: 'dome-clay', levels: [{ file: '<sha or address>', triangles: 600000 }] }]`. */
   levels: [] as readonly AssetLevels[],
   /** The coarsest level whose usual triangle edge is at most this many CSS pixels long, at the nearest part of the asset, is drawn. */
   edgePx: 8,

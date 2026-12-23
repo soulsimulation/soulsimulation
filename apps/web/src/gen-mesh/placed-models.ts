@@ -21,5 +21,5 @@ export function placeModel(placed: PlacedModel) {
 }
 export function placedModels(): PlacedModel[] { const out: PlacedModel[] = []; for (const r of refs) { const p = r.deref(); if (p) out.push(p); } return out; }
 
-/** Fetches, parses and prepares a file by sha (gltf-assets.ts loadLevel). */
-export const levelSource: { load: ((sha: string) => Promise<GLTF>) | null } = { load: null };
+/** Fetches, parses and prepares one file, by sha or address (set by gltf-assets.ts). */
+export const levelSource: { load: ((file: string) => Promise<GLTF>) | null } = { load: null };

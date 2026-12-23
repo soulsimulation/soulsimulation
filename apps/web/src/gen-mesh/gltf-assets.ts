@@ -46,9 +46,9 @@ const failed = new Set<string>();
  *  A load still in flight on a loader that has since been replaced (LiveWorld re-mounts its scene on a new welcome and
  *  aborts the old scene's LoadingManager) is not reused, and its abort is not a failure: the new scene loads it again. */
 export function loadAsset(sha: string): Promise<GLTF> { return load(sha, prepare); }
-/** Another level of detail of a file already shown (rendering/look/detail-levels.ts): the same path, but its meshes stay as
+/** Another level of detail of a file already shown (rendering/look/detail-levels.ts), by sha or address: loaded the same way, but its meshes stay as
  *  they are in the file (nothing merged, no shadow proxy, no pass over its vertices), and it is decoded off the main thread. */
-levelSource.load = (sha) => { MeshoptDecoder.useWorkers(1); return load(sha, dress); };
+levelSource.load = (file) => { if (!/^[0-9a-f]{64}$/.test(file)) setAssetSource(file, new URL(file, location.href).href); MeshoptDecoder.useWorkers(1); return load(file, dress); };
 function load(sha: string, prepare: (g: GLTF) => void): Promise<GLTF> {
   const l = loader();
   const hit = cache.get(sha);
