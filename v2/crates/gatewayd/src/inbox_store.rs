@@ -126,7 +126,11 @@ impl Flush {
         let mut failed = BTreeSet::new();
         for (grant, file, raw, change) in &self.files {
             let mut disk = self.disk.lock().unwrap_or_else(|e| e.into_inner());
-            if disk.newest.get(grant).is_some_and(|newest| newest >= change) {
+            if disk
+                .newest
+                .get(grant)
+                .is_some_and(|newest| newest >= change)
+            {
                 continue;
             }
             if write_file(file, raw).is_ok() {
@@ -486,6 +490,10 @@ impl Store {
         };
         let told = u64::try_from(told.div_euclid(1_000) + 1).unwrap_or(0);
         Some((second.max(told), second >= told))
+    }
+    fn file(&self, grant: &str) -> PathBuf {
+        self.path
+            .join(format!("{}.json", to_hex(&sha256(grant.as_bytes()))))
     }
     pub fn entries(&self) -> &BTreeMap<String, Entry> {
         &self.entries
@@ -959,7 +967,9 @@ mod tests {
         // "b" lost a word before; the words of "c" could not be written.
         s.gap("b", now);
         s.heard("b", now + 1).unwrap();
-        s.reached_now().write(&BTreeSet::from(["c".into()])).unwrap();
+        s.reached_now()
+            .write(&BTreeSet::from(["c".into()]))
+            .unwrap();
         let raw = fs::read_to_string(path.join(REACHED)).unwrap();
         assert!(!raw.contains("untrusted words"));
         drop(s);
@@ -1025,8 +1035,12 @@ mod tests {
         let good = fs::read(path.join(REACHED)).unwrap();
         let line = good.iter().filter(|b| **b == b'{').count();
         assert_eq!(line, 2, "one Soul's line");
-        let second = String::from_utf8(good.clone()).unwrap().replace("\"second\":7", "\"second\":-7");
-        let version = String::from_utf8(good.clone()).unwrap().replace("\"version\":1", "\"version\":9");
+        let second = String::from_utf8(good.clone())
+            .unwrap()
+            .replace("\"second\":7", "\"second\":-7");
+        let version = String::from_utf8(good.clone())
+            .unwrap()
+            .replace("\"version\":1", "\"version\":9");
         for bad in [
             good[..good.len() / 2].to_vec(),
             Vec::new(),

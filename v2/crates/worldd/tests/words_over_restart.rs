@@ -14,7 +14,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -42,7 +42,6 @@ const NAME: &str = "Ada";
 
 struct Served {
     child: Child,
-    lines: Receiver<String>,
 }
 impl Drop for Served {
     fn drop(&mut self) {
@@ -79,7 +78,7 @@ fn serve(dir: &Path, socket: &Path, every: &str) -> Served {
         });
     }
     world_child::line(&lines, child.id(), "listening ", 180);
-    Served { child, lines }
+    Served { child }
 }
 
 /// N2's test world with three Souls: its folder, its lineage, its open ground and the Souls.
@@ -418,11 +417,17 @@ fn burst(tag: &str, what: Restart, every: &str) {
     let mut events = Vec::new();
     let mut tell = |what: &str| events.push((ms(Instant::now()), what.to_owned()));
     let read = gate.as_ref().unwrap().read(grant).unwrap();
-    let ids: Vec<String> = read.items.iter().take(5).map(|(id, _)| id.clone()).collect();
+    let ids: Vec<String> = read
+        .items
+        .iter()
+        .take(5)
+        .map(|(id, _)| id.clone())
+        .collect();
     gate.as_ref().unwrap().ack(grant, &ids);
     acked.extend(read.items.into_iter().take(5).map(|(_, words)| words));
 
-    let end_gate = |gate: &mut Option<Gate>| gate.take().unwrap().end(what != Restart::GatewayKilled);
+    let end_gate =
+        |gate: &mut Option<Gate>| gate.take().unwrap().end(what != Restart::GatewayKilled);
     let world_again = |world: &mut Option<Served>| {
         drop(world.take());
         *world = Some(serve(&dir, &socket, every));
@@ -521,7 +526,11 @@ fn burst(tag: &str, what: Restart, every: &str) {
     if what == Restart::WorldBack {
         // What was said just before its end no world has any more; the inbox says that words may be missing. What was
         // said to the world that came back is there.
-        let back = events.iter().find(|(_, e)| e == "the world listens").unwrap().0;
+        let back = events
+            .iter()
+            .find(|(_, e)| e == "the world listens")
+            .unwrap()
+            .0;
         lost.retain(|(_, answered, _)| *answered >= back);
         assert!(!gate.read(grant).unwrap().complete, "it cannot know that");
     }
