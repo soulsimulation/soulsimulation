@@ -31,7 +31,8 @@
 //! - `POST /v1/account/souls` → `{souls: [{soul, device}]}` and `POST /v1/account/souls/revoke` `{soul}` →
 //!   `{ok: true, soul}`, signed in the same way (the account page, W9 #2827).
 //! - My Souls (W11, #2749): a new Soul's request may name its `world`. Each listed Soul also carries `world`, `name`,
-//!   `description`, `picture` (a `data:` URL) and `retire_asked`. Signed in: `POST /v1/account/souls/profile`
+//!   `description`, `picture` (a `data:` URL) and `retire_asked`; asked with `{"pictures": false}` it carries neither
+//!   `picture` nor `portrait`, for a caller that shows none. Signed in: `POST /v1/account/souls/profile`
 //!   `{soul, name?, description?}`, `POST /v1/account/souls/picture` `{soul, picture: <base64url>}` and
 //!   `POST /v1/account/souls/retire` `{soul, confirm: true}`. A listed Soul's `portrait` (a `data:` URL, or null) is
 //!   the face its owner's world page drew of it, kept by `POST /v1/account/souls/portrait` `{soul, portrait:
@@ -78,16 +79,21 @@ fn data_url((format, bytes): &(String, Vec<u8>)) -> String {
 }
 
 /// One of the owner's Souls as the list shows it; its picture and portrait as `data:` URLs, its look (#7561) as the
-/// params object it was paired with, or null (#7598: the home draws a portrait from it when none is kept).
-fn listed(m: &Mine) -> Value {
+/// params object it was paired with, or null (#7598: the home draws a portrait from it when none is kept). Without
+/// `pictures` it has neither `picture` nor `portrait`.
+fn listed(m: &Mine, pictures: bool) -> Value {
     let look = m
         .look
         .as_deref()
         .and_then(|t| serde_json::from_str::<Value>(t).ok())
         .filter(Value::is_object);
-    json!({"soul": m.soul, "device": m.device, "world": m.world, "name": m.name, "description": m.description,
-           "picture": m.picture.as_ref().map(data_url), "portrait": m.portrait.as_ref().map(data_url),
-           "look": look, "retire_asked": m.retire_asked})
+    let mut row = json!({"soul": m.soul, "device": m.device, "world": m.world, "name": m.name,
+           "description": m.description, "look": look, "retire_asked": m.retire_asked});
+    if pictures {
+        row["picture"] = json!(m.picture.as_ref().map(data_url));
+        row["portrait"] = json!(m.portrait.as_ref().map(data_url));
+    }
+    row
 }
 
 /// The signed-in account of a request, as W1 signs one in.
@@ -465,10 +471,11 @@ pub fn route(
             };
             let note = format!("account#{}", correlate(&account));
             if path == "/v1/account/souls" {
+                let pictures = b.get("pictures") != Some(&Value::Bool(false));
                 return Some(match p.mine_with_imports(&app.store, &account) {
                     Ok(s) => json(
                         200,
-                        json!({ "souls": s.iter().map(listed).collect::<Vec<_>>() }),
+                        json!({ "souls": s.iter().map(|m| listed(m, pictures)).collect::<Vec<_>>() }),
                         note,
                     ),
                     Err(e) => refuse(500, e),
