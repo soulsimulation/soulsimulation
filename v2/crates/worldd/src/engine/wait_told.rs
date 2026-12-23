@@ -61,7 +61,7 @@ impl Engine {
             at = n.parent();
         }
         shown_as(tree, Some(&self.closed), id) == id
-            && (self.member(activity, id) || self.visible_beside(tree, activity, id))
+            && (!self.is_body(tree, id) || self.member(activity, id) || self.visible_beside(tree, activity, id))
     }
 
     fn is_body(&self, tree: &Tree, id: Id) -> bool {
