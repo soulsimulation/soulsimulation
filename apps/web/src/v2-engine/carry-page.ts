@@ -19,11 +19,11 @@ export const setCarryPage=(parts:CarriedParts|null)=>{if(current!==parts){curren
  *  `entity` turned to at `at` µs while it is in an unreleased native hold, or has let go and not stepped away, else null. The live take only: a replayed past
  *  builds its chunks in the history worker, which has no carry feed, so its carriers still face their travel. */
 export function carryHeadingAt(entity:string,at:number,byBody:ReadonlyMap<string,string>=bodies,source:CarriedParts|null=current):number|null{
- if(!source)return null;const body=source.recorded.facing(at,b=>byBody.get(b)===entity),pose=body?source.recorded.pose(body,at):null;
- return pose?-2*Math.atan2(pose.q[2],pose.q[0]):null;}
+ return source?headingOf(source,source.recorded.facing(at,b=>byBody.get(b)===entity),at):null;}
+const headingOf=(source:CarriedParts,body:string|null,at:number)=>{const pose=body?source.recorded.pose(body,at):null;return pose?-2*Math.atan2(pose.q[2],pose.q[0]):null;};
 /** The same, and whether it still holds: from the moment it lets go the page turns it as any body that stands (#9733). */
-const carrySays=(entity:string,at:number)=>{const heading=carryHeadingAt(entity,at);
- return heading===null||current!.recorded.holder(at,b=>bodies.get(b)===entity)?heading:{stands:heading};};
+const carrySays=(entity:string,at:number)=>{const held=current!.recorded.holder(at,b=>bodies.get(b)===entity);if(held)return headingOf(current!,held,at);
+ const stands=carryHeadingAt(entity,at);return stands===null?null:{stands};};
 export function carryPageAt(at:number,byBody:ReadonlyMap<string,string>,source:CarriedParts|null=current):CarryPageFrame|null{
  if(!source)return null;const records=source.recorded,loads:Record<string,NativePose>={},bodies:Record<string,NativeCarryBody>={},observations=records.observations(at),errors:string[]=[],evidence:CarryPageFrame['evidence']={},ambiguous=new Set<string>();
  if(records.error)errors.push('carry-record:'+records.error);
