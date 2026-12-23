@@ -5869,7 +5869,7 @@ fn other_refused(
 /// Whether `id` is kept from the Soul of `body` ([`Closed::sight`], #8799): how far it is, and where one stands at it, is
 /// never told to that Soul. A closed container in the open is no such thing, only what it holds.
 pub(crate) fn hidden_from(tree: &Tree, closed: &Closed, id: Id, body: Id) -> bool {
-    closed.hidden_from_soul(tree, id, soul_of(tree, body))
+    closed.hidden_from(tree, id, body)
 }
 
 /// #8833: whether the place to stand a refusal names may be told to the Soul of `body`, by the hiding rules every act
