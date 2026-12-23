@@ -100,6 +100,15 @@ async function trial(label, extra, cases, first = null) {
         say('  climb:barn-ladder', JSON.stringify(a).slice(0, 1500));
         const end = a.ok === true ? await follow(seat, a, 400_000) : a;
         const l = await where(seat, 'after');
+        if (end?.answer !== 'receipt') {
+          say('  the whole look where it stopped', JSON.stringify(l).slice(0, 6000));
+          for (const act of ['climb:barn-ladder', 'walk:barn-craft-table']) {
+            const b = await seat.cli('act', act);
+            say(`  again, ${act}`, JSON.stringify(b).slice(0, 1200));
+            if (b.ok === true) say('  ended', short(await follow(seat, b, 200_000)));
+            await where(seat, `after the second ${act}`);
+          }
+        }
         const on = (end?.answer === 'receipt') ? 'climbed' : end?.reason ?? end?.code ?? 'no end';
         out.push({ label, case: c.what, on, s: Math.round((Date.now() - t0) / 1000), doing: l.doing });
         // off the ladder and out of the barn, so the next Soul finds both free
@@ -115,17 +124,17 @@ async function trial(label, extra, cases, first = null) {
 }
 
 const far = [{ do: 'walk:fountain', ms: 3500 }];
+// live Eden's Souls are born round the quad's fountain (serve.rs), so the live climb starts there
+const quad = [{ do: 'walk:fountain', ends: true }];
 const near = [{ do: 'walk:barn-craft-table', ends: true }];
 const rows = await trial('fresh', {}, [
-  ['Lookout', { what: 'the look: 1.9 m tall, 3.5 s toward the fountain', look: true, first: far }],
-  ['Nearby', { what: 'the look, from beside the barn\'s craft table', look: true, first: near }],
-  ['Plain', { what: 'a plain body, 3.5 s toward the fountain', first: far }],
-  ['Plainnear', { what: 'a plain body, from beside the barn\'s craft table', first: near }],
+  ['Lookout', { what: 'the look, 1.9 m tall, from the quad\'s fountain', look: true, first: quad }],
+  ['Plain', { what: 'a plain body, from the quad\'s fountain', first: quad }],
 ], opt('plans') ? plans : null);
 const again = opt('again-bin');
 if (again) rows.push(...await trial('again', { V2_BIN: resolve(again), V2_REPLICA_PKG: resolve(opt('again-pkg')) }, [
-  ['Oldworld', { what: 'the same world started by the newer engine, the look', look: true, first: far }],
-  ['Oldnear', { what: 'the same world started by the newer engine, near', look: true, first: near }],
+  ['Oldworld', { what: 'the same world started by the newer engine: 1.9 m tall, from the quad\'s fountain', look: true, first: quad }],
+  ['Oldplain', { what: 'the same world started by the newer engine: a plain body, from the quad\'s fountain', first: quad }],
 ]));
 say('ROWS');
 for (const r of rows) say(r);

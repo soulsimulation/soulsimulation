@@ -12,10 +12,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { release: v0.194, kit: '2.44', again: '2.45' }
-          - { release: v0.195, kit: '2.45', again: '' }
-          - { release: v0.197, kit: '2.48', again: '' }
-    name: ladder ${{ matrix.release }}
+          - { release: v0.194, kit: '2.44', again: '2.45', plans: plans }
+          - { release: v0.195, kit: '2.45', again: '', plans: plans }
+          - { release: v0.195, kit: '2.45', again: '', plans: '' }
+          - { release: v0.197, kit: '2.48', again: '', plans: plans }
+    name: ladder ${{ matrix.release }} ${{ matrix.plans }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
@@ -49,4 +50,4 @@ jobs:
           export V2_BIN="$PWD/kits/${{ matrix.kit }}/bin/linux-x64" V2_REPLICA_PKG="$PWD/kits/${{ matrix.kit }}/lib"
           again=()
           if [ -n "${{ matrix.again }}" ]; then again=(--again-bin "$PWD/kits/${{ matrix.again }}/bin/linux-x64" --again-pkg "$PWD/kits/${{ matrix.again }}/lib"); fi
-          node trial/tools/release/probe/ladder-way.mjs --checkout engine --dir engine/.local/ladder --plans plans/worlds/patches "${again[@]}"
+          node trial/tools/release/probe/ladder-way.mjs --checkout engine --dir engine/.local/ladder ${{ matrix.plans && '--plans plans/worlds/patches' }} "${again[@]}"
