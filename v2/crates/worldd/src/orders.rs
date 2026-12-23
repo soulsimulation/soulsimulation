@@ -473,7 +473,7 @@ pub fn step(
         })
         .collect();
     // #9423: what each order asked before its guard.
-    let asked: BTreeMap<_, _> = (staged.controls.iter())
+    let unguarded: BTreeMap<_, _> = (staged.controls.iter())
         .map(|(body, _, input)| (*body, input.velocity))
         .collect();
     for (_, refusal) in b
@@ -490,7 +490,7 @@ pub fn step(
     let keepers = staged
         .controls
         .iter()
-        .filter(|(body, _, input)| asked.get(body) == Some(&input.velocity))
+        .filter(|(body, _, input)| unguarded.get(body) == Some(&input.velocity))
         .filter_map(|(body, _, _)| match &b.orders.open(*body)?.what {
             sim::orders::What::Follow {
                 leader,
