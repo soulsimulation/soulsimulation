@@ -324,10 +324,11 @@ fn a_thing_in_a_closed_container_is_never_placed_told_or_named_by_a_walk() {
     );
 }
 
-/// #3915: a thing shown to one Soul alone is walked to, sat and lain on by that Soul; to any other it is not there, as
-/// one that never was is not, and in the same words.
+/// #3915: a thing shown to one Soul alone is walked to by that Soul; to any other it is not there, as one that never was
+/// is not, and in the same words. Nobody sits or lies on it, for everyone sees where a body is; nor does a walk's or a
+/// move's word to everyone name it or say how far it was.
 #[test]
-fn a_thing_shown_to_one_soul_is_walked_to_and_sat_on_by_no_other() {
+fn a_thing_shown_to_one_soul_is_walked_to_by_no_other_and_named_to_nobody() {
     use replica::effects::{Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
     use replica::world_model::Audience;
     let (mut b, mut live, closed) = bench();
@@ -397,10 +398,24 @@ fn a_thing_shown_to_one_soul_is_walked_to_and_sat_on_by_no_other() {
             point: None,
             gait: None,
         };
-        for ask in [Ask::Sit { thing }, Ask::Lie { thing }, walk] {
+        let rests = there && thing != its;
+        let asks = [
+            (walk, there),
+            (Ask::Sit { thing }, rests),
+            (Ask::Lie { thing }, rests),
+        ];
+        for (ask, may) in asks {
             let has = b.seen(Some(&world), who, &ask).has;
-            assert_eq!(has, there, "{ask:?} by {}", replica::world_model::show(who));
+            assert_eq!(has, may, "{ask:?} by {}", replica::world_model::show(who));
         }
+    }
+    for (thing, named) in [(its, false), (table, true)] {
+        b.took.insert(never, (0, Some(thing)));
+        b.away_of.insert(never, (thing, 700));
+        let took = b.took_public(&live.tree, never);
+        assert_eq!(took, Some((0, named.then_some(thing))));
+        let away = b.away_public(&live.tree, never);
+        assert_eq!(away, named.then_some(700));
     }
     let [kept, unknown] = [its, never].map(|n| b.goal(Some(&world), holder, n, None).unwrap_err());
     assert_eq!(kept.name, unknown.name);
