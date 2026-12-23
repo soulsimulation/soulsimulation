@@ -76,15 +76,18 @@ pub fn put_back(dir: &Path) -> Option<String> {
     }
 }
 
-/// The start came through with the entries of `read`: the set the world serves from here.
+/// The start came through with the entries of `read`: the set the world serves from here. Written only when it is
+/// another than the last, beside its place and on the disk before it is renamed in: a kill leaves the old digest or the
+/// new, whole.
 pub fn keep(dir: &Path, read: Option<&String>) {
     let Some(d) = read.filter(|d| served(dir).as_ref() != Some(d)) else {
         return;
     };
     let (building, at) = (dir.join(format!(".{SERVED}.new")), dir.join(SERVED));
-    if let Err(e) =
-        std::fs::write(&building, format!("{d}\n")).and_then(|()| std::fs::rename(&building, &at))
-    {
+    let written = std::fs::write(&building, format!("{d}\n"))
+        .and_then(|()| std::fs::File::open(&building)?.sync_all())
+        .and_then(|()| std::fs::rename(&building, &at));
+    if let Err(e) = written {
         let _ = writeln!(std::io::stderr(), "worldd: {SERVED} not kept: {e}");
     }
 }
@@ -123,6 +126,34 @@ pub fn say(dir: &Path, read: Option<&String>, unknown: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Entries taken (`worldd entries take`) and lost before the world was started on them: the set it last served is the
+    /// one it had, and comes back. Lost after that start: the older set beside them is not what it served, and stays.
+    #[test]
+    fn i9483_entries_taken_and_lost_before_or_after_the_restart() {
+        let d = std::env::temp_dir().join(format!("taken-lost-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (live, before) = (d.join("entries"), d.join(ENTRIES_BEFORE));
+        for restarted in [false, true] {
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&live).unwrap();
+            std::fs::write(live.join("a.json"), "had").unwrap();
+            let had = put_back(&d);
+            keep(&d, had.as_ref());
+            std::fs::create_dir_all(d.join(ENTRIES_NEXT)).unwrap();
+            std::fs::write(d.join(ENTRIES_NEXT).join("a.json"), "taken").unwrap();
+            crate::entries_upgrade::put_in_place(&d, &mut |_| {}).unwrap();
+            assert_eq!(served(&d), had, "taken, not yet served");
+            if restarted {
+                keep(&d, put_back(&d).as_ref());
+                assert_ne!(served(&d), had);
+            }
+            std::fs::remove_dir_all(&live).unwrap();
+            assert_eq!(put_back(&d), had.filter(|_| !restarted));
+            assert_eq!((live.exists(), before.exists()), (!restarted, restarted));
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     /// The set last served is put back from `entries.before`, by its bytes; another set, an earlier one or one with no
     /// digest kept, is left where it is.
