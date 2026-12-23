@@ -3775,7 +3775,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             &self.header,
             shown(
                 &self.header,
-                Some((&self.closed_kinds, true)),
+                Some(&self.closed_kinds),
                 self.canonical.tree(),
             )?,
             self.cursor,
