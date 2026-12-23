@@ -175,6 +175,11 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
         assert.match(during.stderr, /a release is running \(release\.sh (move|placement)\)/);
       }
     }
+    // A folder whose restore was cut off is not whole, whatever is in it.
+    const mark = join(m.dir(archived), 'restore-unfinished');
+    writeFileSync(mark, '');
+    assert.match(m.ship(['--world', archived]).of(archived), /^missing \S+: nothing left to ship: its folder: a restore into it was cut off; the bucket: no support /);
+    rmSync(mark);
     assert.equal(m.ship([], { SOULS_BACKUP_URL: '' }).status, 3, 'no bucket named');
     assert.equal(m.ship(['--chek']).status, 2, 'wrong use');
     assert.deepEqual(bucket(), at0, 'nothing was written');
@@ -193,6 +198,9 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     // Again: nothing goes, nothing changes. One world alone: 0.
     assert.match(m.ship().stdout, /^support-ship: 0 copies \(0 files, 0 bytes\) go to the bucket$/m);
     assert.equal(m.ship(['--check', '--world', asleep, '--world', seed]).status, 0);
+    writeFileSync(mark, '');
+    assert.match(m.ship(['--in-release', '--world', archived]).of(archived), /^fits .*its folder: a restore into it was cut off; the bucket's copy is whole\)$/);
+    rmSync(mark);
     assert.deepEqual(bucket(), at1);
 
     // A copy that cannot be read is no answer about that world: 3, whatever the others say.

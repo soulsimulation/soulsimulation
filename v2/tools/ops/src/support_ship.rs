@@ -32,7 +32,8 @@
 //! **Whether a folder is whole** ([`whole`]): `boot` names the facts, the entries and the rest by hash. A fork's must hold
 //! to the letter, as at its start ([`worldd::boot::fork_fits`]). A seeded world's `boot` is not written again when a
 //! release changes entries, so there the facts must be `boot`'s, every file it names must be there, and every entry must
-//! read as one: a changed entry that still reads is not told from a damaged one, and the line says how many differ.
+//! read as one: a changed entry that still reads is not told from a damaged one, and the line says how many differ. A
+//! folder whose restore was cut off ([`backup::finished`]) is never whole.
 //!
 //! The settings are the world's own: `$WORLDS_ROOT` (default `/var/lib/souls/worlds`), `$SOULS_BACKUP_URL`,
 //! `$SOULS_BACKUP_KEY_FILE` and, for the world list, the directory's store (`DIRECTORY_STORE_*`, else the folder
@@ -513,6 +514,12 @@ fn copy_of(p: &Place, e: &Entry) -> R<Option<Files>> {
 /// meanwhile is never half of one moment and half of another.
 #[allow(clippy::type_complexity)]
 fn folder(p: &Place) -> R<(BTreeMap<&'static str, Files>, Result<Whole, String>)> {
+    match backup::finished(&p.dir) {
+        Err(e) if e.name == backup::UNFINISHED => {
+            return Ok((BTreeMap::new(), Err("a restore into it was cut off".into())));
+        }
+        r => r?,
+    }
     let stores = stores(p)?;
     let read = || -> R<BTreeMap<&'static str, Files>> {
         let mut out = BTreeMap::new();
