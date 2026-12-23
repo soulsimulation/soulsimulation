@@ -1553,6 +1553,7 @@ fn no_rest(
             off <= 600_000,
             "{name}: the Soul stands {off} µm from where the part lay"
         );
+        eprintln!("{name}: wb: the Soul stands at {:?}, the part lay at {:?} {:?}; carriers at {:?}", body_at(w, bodies[5]), lay.position, lay.orientation.parts(), holders.iter().map(|k| body_at(w, bodies[*k])).collect::<Vec<_>>());
         pass(w, Duration::from_secs(2));
         let before = facts("with a Soul where the part lay");
         let near = |a: Vec3, b: Vec3| {
@@ -1569,6 +1570,12 @@ fn no_rest(
                 (&before.0.load, &before.0.phase, &before.0.holds, &before.1),
                 "{name} {when}"
             );
+            if !near(now.2, before.2) {
+                pass(w, Duration::from_secs(20));
+                let copy = served_copy(w).0;
+                let t = copy.tree();
+                eprintln!("{name}: wb: after 20 s more: in slot {:?}, part at {:?}, Soul at {:?}, carriers at {:?}, leaves kept {}", in_slot(t, child, sim::activity::carry::SLOT) == Some(load), t.node(t.handle(load).unwrap()).unwrap().place().map(|p| p.position), body_at(w, bodies[5]), holders.iter().map(|k| body_at(w, bodies[*k])).collect::<Vec<_>>(), parked().len());
+            }
             assert!(near(now.2, before.2), "{name} {when}: the crew moved");
             for (a, b) in now.3.iter().zip(&before.3) {
                 assert!(near(*a, *b), "{name} {when}: feet {a:?}, were {b:?}");
