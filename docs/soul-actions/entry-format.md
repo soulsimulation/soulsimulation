@@ -534,6 +534,28 @@ from a `body` or a `soul`, except the reserved `owner` link. Give a whole number
 Once the body is farther away, or its client has been away for two minutes, the world takes the link down and
 keeps the words on the stand. A role with a place has its own distance rule.
 
+A link `from` `"thing"` ties this thing to another, and is this thing's own: it is made and taken down by this thing's
+forms, and `most` counts those it made. `clears` names fields of this thing that go back to their defaults in the same
+change when it is tied (#9211): each a `bool`, `enum`, `int`, `duration` or `text` field for everyone, written only when
+it holds anything else. A panel that shows another thing's level, or its own, and never both:
+
+```json
+"links": { "follows": { "n": 1, "from": "thing", "most": 1, "clears": ["level"], "audience": { "rule": "everyone" } } },
+"forms": {
+  "follow": { "who": "anyone", "starts": "act", "takes": { "source": { "type": "thing" } }, "steps": [],
+    "needs": [{ "need": "unlinked", "link": "follows", "side": "own" }],
+    "effects": [{ "change": "link", "link": "follows", "from": { "arg": "source" }, "event": "followed" }] },
+  "unfollow": { "who": "anyone", "starts": "act", "steps": [],
+    "needs": [{ "need": "linked", "link": "follows", "side": "own" }],
+    "effects": [{ "change": "unlink", "link": "follows", "from": "all", "event": "unfollowed" }] }
+}
+```
+
+The thing an act names must be one the asking Soul has in its own copy of the world and that is not kept from it; there
+is no other limit of distance. A thing in a closed container is refused `thing-missing`, in the words of a thing that
+was never there. What a shipped entry writes must be read by the release before it too, so no entry of content's uses
+`clears`, `side` or an argument in `from` until the release after the one whose world first reads them.
+
 A public body link with `most: 1` and `within_mm` can also follow an activity.
 For example, a question stand uses
 `"while_member": {"roles":["listener","speaker"],"lead":"speaker"}`.
@@ -983,7 +1005,8 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   the hash follows; or `{"holds_none": "<namespace:name>"}`, no hand holds that kind, whatever its revision: refused
   `holding_kind`, the fix a form that needs the kind held and does the act's links and places with it, else one that removes it (`give_back`), else `put`. It reads hands only: a thing set down or put in a
   container is not counted, and one who holds two of the kind passes a `holds` need with either, #8880), `linked`, `unlinked` (whether the link has any end; with `"end": "actor"`, whether the actor is
-  one of its ends, so "only its author takes a note down" refuses with the original's words), `most_per` (the actor is
+  one of its ends, so "only its author takes a note down" refuses with the original's words; on a link from a thing,
+  `"side": "own"` counts only the ties this thing made and `"side": "other"` only those other things made to it, #9211), `most_per` (the actor is
   linked by this link to fewer than its `most_per` things of this kind under this thing's parent, the link declared
   `"per": "parent"`; a thing under no parent counts alone; a refusal is `already_linked` with `on`, the things that hold
   the actor, so moving a vote is taking it back there first), `not_in_hand` (this thing is in nobody's hand, else
@@ -997,6 +1020,8 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   kind's, read by its number and only by its audience; the place is never read from the tree, since a parent means
   lifetime and frame only (Engine v2 T2, `v2/docs/world-model.md`), and never from a global weather call. Who links a
   thing to its place is outside the kind (Engine v2 E4, E6); a rain collector collects only while it rains there.
+  A link declared `{"from": "thing", "most": 1}` reads the thing this one is tied to the same way (#9211): a gate that
+  opens only while the bell it listens to rings.
   A need read through a tie to a thing in a closed container is answered as if there were no tie, unless the asker may
   see into the container: a gate that depends on a thing in a closed box is shut to everybody the box's `audience` leaves
   out, the world's creator and whoever put the thing there too. The words say that nothing is "in sight", tied or not.
@@ -1064,7 +1089,9 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   parent), `link` (`from`: `actor`, or `{"next": <role>}`, #6485: the holder of that role who joined next after the
   actor, wrapping to the first, a role of one giving the actor again; the role's link is from the same end as this
   one. Joining order is the role's links' ids rising, which is joining order within one start of the world: a member
-  who joins after a restart keeps a fixed place in the round but may not come last), `unlink` (`from`: `actor`, which changes nothing when the actor holds none, or `all`, every end of the link on
+  who joins after a restart keeps a fixed place in the round but may not come last; or `{"arg": <name>}`, #9211: this
+  thing is tied to the thing the act names, by a link from a thing and for everyone, refused `tied_to_itself` for this
+  thing itself and `bad_input` for a body or a place), `unlink` (`from`: `actor`, which changes nothing when the actor holds none, or `all`, every end of the link on
   this thing: anyone takes down an out-of-date poster; it writes only this thing's own links, Engine v2 T6's rule that
   an entry writes its own node; an unlink of the actor's may add `"to": {"next": <role>}`, #6485: the link it held
   passes on to that role's next holder after it, and when it was the role's last holder the link is only taken down,

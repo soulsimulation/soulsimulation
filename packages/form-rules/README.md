@@ -94,7 +94,10 @@ carrying takes more hands), `not_in_hand` (no node's hand
 in the state holds this thing, else `in_hand` with the holder and hand; the fix is `put` only when the actor holds it),
 `linked`
 / `unlinked` (whether the thing has any link of that type; with `end: "actor"`, whether the actor is one of
-its ends, the detail unchanged; whether the actor holds one as a permission is "who may", SA-F7a), `most_per` (the actor is at an end of this link on fewer than the link's `most_per`
+its ends, the detail unchanged; whether the actor holds one as a permission is "who may", SA-F7a; with `side`, #9211,
+only the ties this thing made itself (`own`) or those others made to it (`other`), read from the node's `owned`, the ends
+of the links it owns by type: the detail then has the `side`, `other` has no fix, and an input that does not say who made
+them is `unknown` with the `side`), `most_per` (the actor is at an end of this link on fewer than the link's `most_per`
 things of this kind among this thing's parent's `children`, the link declared `per: "parent"`; a node with no parent
 counts alone; a refusal is `already_linked` with `detail: {link, most_per, on}`, `on` the things that hold the actor,
 sorted), and
@@ -103,7 +106,7 @@ overflows) and `enough` (every amount they ask is there to give at the source, e
 it can give and the amount asked), and `sum` (two or more `int` fields of this kind added up, `at_least` and/or
 `at_most`; with `after_moves`, each as the form's transfers would leave it, measured as `room` measures them; a refusal
 is `field_differs` with `detail: {fields, found, wanted}`). A need on a `timed` field reads its value at the state's `now_us` (below). A `state`
-need with a `link` reads a field of the place at the end of that link (`from: "place"`, `most` 1): the place's kind
+need with a `link` reads a field of the place, or the thing, at the end of that link (`from: "place"` or `"thing"`, `most` 1): its kind
 says the field's number and audience, the read is `<place>/field/<n>`, an asker outside it gets `unknown` naming the
 place, and a refusal names the place in `detail.node` with no fix (nothing this thing does changes its place); with no
 place linked it is `not_linked`. The place is never read from the tree (Engine v2 T2: a parent is lifetime and frame).
@@ -192,7 +195,10 @@ actor to the thing, and `unlink` with `from: "all"` frees every end of the link 
 each, sorted (none when it has none). An `unlink` of the actor's own end with none to take down changes nothing, as the
 engine's, except of the form's own `who` link (`not_linked`: the world refuses such an actor before the form). A `link`
 `from: {"next": <role>}` (#6485) links the holder of that role who joined next after the actor, wrapping to the first:
-the role's ends on the thing are in joining order, and an actor who holds no such role is refused `not_linked`. Effects are worked out in order on a copy, so a later one sees an earlier one; one that cannot be
+the role's ends on the thing are in joining order, and an actor who holds no such role is refused `not_linked`. A `link`
+`from: {"arg": <name>}` (#9211) ties the thing to the one the argument names: `most` counts the ties it made itself
+(`owned`), each field the link `clears` goes back to its default in a `set` with no `to`, written only when it is not at
+it, and the thing itself is refused `tied_to_itself`, a body or a place `bad_input` (`not_a_thing`). Effects are worked out in order on a copy, so a later one sees an earlier one; one that cannot be
 done refuses the whole form with `{verdict: "no", reason, effect, detail}`.
 
 A stock's take (an entry's `stock` section names the form, [#2851](https://github.com/soulsimulation/soulsimulation/issues/2851))
