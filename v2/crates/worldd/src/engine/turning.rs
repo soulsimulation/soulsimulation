@@ -2764,6 +2764,100 @@ pub(crate) mod support_tests {
         }
     }
 
+    /// #9464: the load a run ended itself on is left held at the next start, and said on its crew's node at the first
+    /// tick. A replay given the recorded input does the same with neither the note nor the build's name; with no such
+    /// input it leaves nothing held. A note of another build, or one already taken, changes nothing.
+    #[test]
+    fn i9464_a_load_left_held_is_on_the_log_and_replays_without_the_note() {
+        use crate::stalled::{Left, Note};
+        type Given = Option<BTreeMap<Id, Left>>;
+        let run = |build: &str, note: Option<&str>, given: Given| {
+            let (mut e, tree, mut c, act) = fixture(None, 400_000);
+            let town = town(&e, &tree, &act);
+            let key = act.target.unwrap();
+            let load = e.carries.remove(&key).unwrap().board;
+            e.activities.next = tree.next();
+            e.riding.push((key, load));
+            let note = note.map(|build| Note {
+                build: build.into(),
+                crew: key,
+                load,
+                at: 7,
+            });
+            let mut e = e.with_note(build.into(), note, given, Default::default());
+            e.tick(&tree, &mut c, &mut sim::slots::Slots::new(), &town, 6_000_000);
+            let owed = e.owed.contains(&key);
+            assert!(e.kept.contains_key(&key), "held at the first tick either way");
+            (e.out.clone(), std::mem::take(&mut e.left_now), owed)
+        };
+        let (live, recorded, owed) = run("b1", Some("b1"), None);
+        assert!(!owed, "it is not tried again unasked");
+        assert_eq!(recorded.len(), 1);
+        let given: BTreeMap<Id, Left> = recorded
+            .iter()
+            .map(|(crew, v)| (*crew, Left::read(v).expect("what the node says")))
+            .collect();
+        let (replayed, again, _) = run("another", None, Some(given));
+        assert_eq!(replayed, live, "the same effects without the note");
+        assert_eq!(again, recorded);
+        let (plain, none, owed) = run("b1", None, None);
+        assert!(owed && none.is_empty() && plain != live);
+        assert_eq!(run("b1", Some("b0"), None), (plain.clone(), Vec::new(), true));
+        assert_eq!(run("b1", None, Some(BTreeMap::new())).0, plain);
+    }
+
+    /// #9464: of loads held one above another the lowest is set down first; the one above waits while that one is still
+    /// to come down, and is never set down through one that stays held.
+    #[test]
+    fn i9464_a_load_held_above_another_waits_for_it() {
+        let (mut e, mut tree, _, act) = fixture(None, 400_000);
+        let upper = act.target.unwrap();
+        let high = e.carries.remove(&upper).unwrap();
+        let mut low = high.planning_copy();
+        let (lower, apart) = (mint_id(400), mint_id(402));
+        low.activity = lower;
+        low.board = mint_id(401);
+        let mut far = high.planning_copy();
+        far.activity = apart;
+        far.board = mint_id(403);
+        let at = |x: i64, y: i64| Some(((Vec3::new(x, y, 0), Quat::IDENTITY), None));
+        for (a, k, here) in [
+            (upper, high, at(0, 1_200_000)),
+            (lower, low, at(100_000, 700_000)),
+            (apart, far, at(20_000_000, 1_500_000)),
+        ] {
+            let mut k = k;
+            k.track.clear();
+            k.hoist = None;
+            e.carries.insert(a, k);
+            e.kept.insert(a, (super::super::RESTARTED, here));
+            e.owed.insert(a);
+        }
+        e.activities.next = tree.next();
+        assert_eq!(e.held_below(upper), Some(lower));
+        assert_eq!((e.held_below(lower), e.held_below(apart)), (None, None));
+        assert_eq!(e.kept_turn(&mut tree, 6_000_000), Some(lower));
+        // The lower one is left held: the one beside goes on, and the one above is held too, never tried.
+        e.owed.remove(&lower);
+        let left = crate::stalled::Left {
+            load: None,
+            build: String::new(),
+            asked: false,
+            at: 1,
+        };
+        e.left.insert(lower, left);
+        assert_eq!(e.kept_turn(&mut tree, 6_000_000), Some(apart));
+        e.owed.remove(&apart);
+        e.carries.remove(&apart);
+        e.kept.remove(&apart);
+        assert_eq!(e.kept_turn(&mut tree, 6_000_000), None);
+        assert!(!e.owed.contains(&upper));
+        // Once it is gone the one above is tried.
+        e.carries.remove(&lower);
+        e.kept.remove(&lower);
+        assert_eq!(e.kept_turn(&mut tree, 6_000_000), Some(upper));
+    }
+
     #[test]
     fn i9372_expiry_over_a_bystander_keeps_the_ordinary_restart_clearance() {
         let run = |early: bool| {

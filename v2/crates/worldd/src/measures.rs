@@ -450,6 +450,7 @@ impl Measures {
             );
         }
         clock_json(&mut o);
+        crate::stalled::json(&mut o);
         DISK.json(&mut o);
         o.push_str(",\"sync\":");
         SYNCS.json(&mut o);

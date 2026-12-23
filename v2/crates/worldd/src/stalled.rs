@@ -1,0 +1,329 @@
+//! #9464: a world that ended itself on the load it was setting down comes up at its next start.
+//!
+//! The clock names each load it begins to set down ([`Work`]). When the watchdog ends the process it writes that name
+//! beside the log ([`FILE`]), and the next start reads it: the same build leaves that load held, which it writes on
+//! the crew's node ([`Left`]), so from then on the log alone says it. A note of another build, of a load that is no
+//! longer held, or one that does not read changes nothing: it is said once and removed. No other end writes one.
+
+use crate::measures::steady_us;
+use replica::effects::Name;
+use replica::encode::{Value, from_hex, to_hex};
+use replica::ids::{Id, Scope};
+use replica::rules::json;
+use replica::tree::Tree;
+use replica::world_model::show;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// The note's file, in the world's folder.
+pub const FILE: &str = "tick-stalled.json";
+const FORMAT: &str = "souls/tick-stalled/1";
+
+/// Why a load is left held, and the refusal of a set-down asked of it once it is held for good.
+pub const TOO_LONG: &str = "carry.set-down-too-long";
+
+/// A tick that hung for less than this on every load it set down hung on something else: no note, µs.
+const WORTH_NAMING: u64 = 1_000_000;
+
+/// One set-down under way or over: the crew, the load, and when it began and ended, µs of the steady clock.
+type Spell = (Id, Id, u64, Option<u64>);
+
+/// The loads the clock has begun to set down in the tick under way.
+#[derive(Debug, Default)]
+pub struct Work(Mutex<Vec<Spell>>);
+
+/// A set-down under way, until it is dropped.
+pub struct On(Arc<Work>, usize);
+
+impl Drop for On {
+    fn drop(&mut self) {
+        if let Some(s) = self.0.spells().get_mut(self.1) {
+            s.3 = Some(steady_us());
+        }
+    }
+}
+
+impl Work {
+    fn spells(&self) -> std::sync::MutexGuard<'_, Vec<Spell>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A tick begins: nothing is under way.
+    pub fn tick(&self) {
+        self.spells().clear();
+    }
+
+    /// The clock begins to work out where `crew`'s `load` can be set down.
+    pub fn on(self: &Arc<Self>, crew: Id, load: Id) -> On {
+        let mut w = self.spells();
+        w.push((crew, load, steady_us(), None));
+        let on = On(self.clone(), w.len() - 1);
+        drop(w);
+        #[cfg(debug_assertions)]
+        test_slow(load);
+        on
+    }
+
+    /// The crew and load the tick under way has spent longest on, at `now`, µs.
+    fn longest(&self, now: u64) -> Option<(Id, Id)> {
+        self.spells()
+            .iter()
+            .map(|(c, l, from, to)| (to.unwrap_or(now).saturating_sub(*from), (*c, *l)))
+            .filter(|(took, _)| *took >= WORTH_NAMING)
+            .max_by_key(|(took, _)| *took)
+            .map(|(_, on)| on)
+    }
+}
+
+/// A debug build's slow set-down: `WORLDD_TEST_SET_DOWN_MS` is `<ms>`, or `<ms>@<load>` for one load only.
+#[cfg(debug_assertions)]
+fn test_slow(load: Id) {
+    let Ok(v) = std::env::var("WORLDD_TEST_SET_DOWN_MS") else {
+        return;
+    };
+    let (ms, only) = v.split_once('@').map_or((&*v, None), |(m, l)| (m, Some(l)));
+    if only.is_none_or(|l| l == show(load))
+        && let Ok(ms) = ms.parse()
+    {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
+}
+
+/// What the watchdog wrote as it ended a world on a load.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+    pub build: String,
+    pub crew: Id,
+    pub load: Id,
+    /// When, unix ms: the note's own name, so one is never taken twice.
+    pub at: u64,
+}
+
+fn id_json(id: Id) -> json::Value {
+    json::Value::s(&format!("{}-{}", to_hex(&id.scope().0), id.counter()))
+}
+
+fn id_of(v: Option<&json::Value>) -> Option<Id> {
+    let (scope, counter) = v?.str()?.split_once('-')?;
+    Id::new(
+        Scope(from_hex(scope).ok()?.try_into().ok()?),
+        counter.parse().ok()?,
+    )
+}
+
+impl Note {
+    fn to_json(&self) -> String {
+        json::Value::object([
+            ("format", json::Value::s(FORMAT)),
+            ("build", json::Value::s(&self.build)),
+            ("crew", id_json(self.crew)),
+            ("load", id_json(self.load)),
+            ("at_unix_ms", json::Value::Int(i128::from(self.at))),
+        ])
+        .to_json()
+    }
+
+    fn parse(text: &str) -> Option<Note> {
+        let v = json::parse(text).ok()?;
+        if v.get("format")?.str()? != FORMAT {
+            return None;
+        }
+        let json::Value::Int(at) = v.get("at_unix_ms")? else {
+            return None;
+        };
+        Some(Note {
+            build: v.get("build")?.str()?.to_owned(),
+            crew: id_of(v.get("crew"))?,
+            load: id_of(v.get("load"))?,
+            at: u64::try_from(*at).ok()?,
+        })
+    }
+}
+
+/// The watchdog's last act: notes in `dir` the load the tick under way spent longest on, if it was on one. Waits for
+/// the disk at most `within`: a stalled one never keeps the process from its end.
+pub fn note(dir: &Path, build: &str, work: &Work, at: u64, within: std::time::Duration) {
+    let Some((crew, load)) = work.longest(steady_us()) else {
+        return;
+    };
+    let note = Note {
+        build: build.to_owned(),
+        crew,
+        load,
+        at,
+    };
+    let (path, tmp) = (dir.join(FILE), dir.join(format!("{FILE}.tmp")));
+    let (done, wrote) = std::sync::mpsc::channel();
+    let _ = std::thread::Builder::new().spawn(move || {
+        let r = std::fs::write(&tmp, note.to_json()).and_then(|()| std::fs::rename(&tmp, &path));
+        let _ = done.send(r.is_ok());
+    });
+    let _ = wrote.recv_timeout(within);
+}
+
+/// The note a start finds in `dir`, said once; one that does not read is said and removed, and stops nothing.
+pub fn read(dir: &Path) -> Option<Note> {
+    let path = dir.join(FILE);
+    let text = match std::fs::read(&path) {
+        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => {
+            eprintln!("worldd: {FILE} was not read, and is ignored: {e}");
+            return None;
+        }
+    };
+    let Some(note) = Note::parse(&text) else {
+        eprintln!("worldd: {FILE} is damaged, and is ignored");
+        remove(dir);
+        return None;
+    };
+    eprintln!(
+        "worldd: the run before ended itself: a tick passed the watchdog's limit while {} was being set down for {}",
+        show(note.load),
+        show(note.crew)
+    );
+    let _ = BEFORE.set(format!(
+        "{{\"at_unix_ms\":{},\"crew\":\"{}\",\"load\":\"{}\"}}",
+        note.at,
+        show(note.crew),
+        show(note.load)
+    ));
+    Some(note)
+}
+
+/// Removes the note in `dir`: it says nothing any more.
+pub fn remove(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(FILE));
+}
+
+/// What the note this start found said, for `health.json`.
+static BEFORE: OnceLock<String> = OnceLock::new();
+/// How many loads this world leaves held.
+pub static LEFT: AtomicU64 = AtomicU64::new(0);
+
+/// `,"left_held":{"loads":n,"ended_before":{...}}`; nothing where there is neither.
+pub(crate) fn json(o: &mut String) {
+    let (n, before) = (LEFT.load(Ordering::Relaxed), BEFORE.get());
+    if n > 0 || before.is_some() {
+        o.push_str(&format!(",\"left_held\":{{\"loads\":{n}"));
+        if let Some(b) = before {
+            o.push_str(&format!(",\"ended_before\":{b}"));
+        }
+        o.push('}');
+    }
+}
+
+/// What a crew's node says of a load a start left held ([`sim::activity::carry::F_LEFT_HELD`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Left {
+    /// The load; none once it is out of the crew's slot.
+    pub load: Option<Id>,
+    pub build: String,
+    /// A run ended itself so again when the crew asked or left: held whatever they ask, until another build.
+    pub asked: bool,
+    /// The note that said so.
+    pub at: u64,
+}
+
+impl Left {
+    pub fn to_value(&self) -> Value {
+        let at = Value::Uint(self.at);
+        Value::Array(match self.load {
+            Some(load) => vec![
+                load.to_value(),
+                Value::Text(Name::new(TOO_LONG).expect("a name")),
+                Value::Bytes(self.build.as_bytes().to_vec()),
+                Value::Uint(u64::from(self.asked)),
+                at,
+            ],
+            None => vec![at],
+        })
+    }
+
+    /// The same, its load out of the crew's slot.
+    pub fn over(self) -> Left {
+        Left { load: None, ..self }
+    }
+
+    /// What `crew`'s node says, if it says so.
+    pub fn of(tree: &Tree, crew: Id) -> Option<Left> {
+        let n = tree.handle(crew).and_then(|h| tree.node(h))?;
+        Left::read(n.fields().get(&sim::activity::carry::F_LEFT_HELD)?)
+    }
+
+    /// [`Left::to_value`] read back.
+    pub fn read(v: &Value) -> Option<Left> {
+        let Value::Array(v) = v else {
+            return None;
+        };
+        match v.as_slice() {
+            [Value::Uint(at)] => Some(Left {
+                load: None,
+                build: String::new(),
+                asked: false,
+                at: *at,
+            }),
+            [
+                load,
+                Value::Text(_),
+                Value::Bytes(build),
+                Value::Uint(asked),
+                Value::Uint(at),
+            ] => Some(Left {
+                load: Some(replica::effects::read_id(load).ok()?),
+                build: String::from_utf8(build.clone()).ok()?,
+                asked: *asked == 1,
+                at: *at,
+            }),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(n: u64) -> Id {
+        Id::new(Scope([7; 16]), n).unwrap()
+    }
+
+    #[test]
+    fn i9464_a_note_reads_back_and_a_damaged_one_is_ignored_and_removed() {
+        let d = std::env::temp_dir().join(format!("i9464-note-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(read(&d), None, "none there");
+        let w = Arc::new(Work::default());
+        let second = std::time::Duration::from_secs(10);
+        note(&d, "b1", &w, 5, second);
+        assert_eq!(read(&d), None, "the tick was on no load");
+        w.spells().push((id(1), id(2), 0, None));
+        note(&d, "b1", &w, 5, second);
+        let n = read(&d).expect("the note");
+        assert_eq!((n.crew, n.load, n.at, &*n.build), (id(1), id(2), 5, "b1"));
+        w.tick();
+        assert_eq!(w.longest(steady_us()), None);
+        let whole = std::fs::read(d.join(FILE)).unwrap();
+        for bad in [&b""[..], b"{", b"{}", b"\xff\xfe", &whole[..whole.len() / 2]] {
+            std::fs::write(d.join(FILE), bad).unwrap();
+            assert_eq!(read(&d), None, "{bad:?}");
+            assert!(!d.join(FILE).exists(), "removed, so said once");
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn i9464_the_note_names_the_load_the_tick_spent_longest_on() {
+        let w = Work(Mutex::new(vec![
+            (id(1), id(2), 0, Some(10)),
+            (id(3), id(4), 10, Some(1_500_010)),
+            (id(5), id(6), 1_600_000, None),
+        ]));
+        assert_eq!(w.longest(1_700_000), Some((id(3), id(4))));
+        assert_eq!(w.longest(9_000_000), Some((id(5), id(6))));
+        w.tick();
+        w.spells().push((id(1), id(2), 0, Some(10)));
+        assert_eq!(w.longest(9_000_000), None, "the tick hung on something else");
+    }
+}

@@ -972,6 +972,23 @@ pub struct Engine {
     joining: Option<Arc<Json>>,
     /// Loads found riding a carry at a restart, set down at the first tick (0.135 C3): (activity, load).
     riding: Vec<(Id, Id)>,
+    /// #9464: the crews whose load a restart still has to set down for the first time: held, one judged a tick.
+    owed: BTreeSet<Id>,
+    /// #9464: the crew whose kept load was judged again last, so the next in turn is judged at the next tick.
+    kept_last: Option<Id>,
+    /// #9464: the crews whose load this build leaves held ([`crate::stalled`]).
+    left: BTreeMap<Id, crate::stalled::Left>,
+    /// #9464: what the start's note says the run before ended itself on, until the first tick takes it.
+    note: Option<crate::stalled::Note>,
+    /// #9464: a replay's word of the loads its start left held, from the recording's inputs: neither a note nor this
+    /// build's name is asked then.
+    replayed: Option<BTreeMap<Id, crate::stalled::Left>>,
+    /// #9464: the loads this start left held, for the recorder: each crew, and what its node says.
+    pub(crate) left_now: Vec<(Id, Value)>,
+    /// #9464: this build, by which a load left held is tried again only by another.
+    build: String,
+    /// #9464: what the clock is working on, for the watchdog's note.
+    pub(crate) work: Arc<crate::stalled::Work>,
     /// Interrupted lift origins and holds already announced for them.
     pub(crate) turn_origins: tilt::Turns,
     pub(crate) turn_notices: tilt::Notices,
@@ -1542,6 +1559,15 @@ fn break_off(
 /// How long a landing's off-clock verdict is kept, µs (#7353): a place refused is asked again after it, as the bodies
 /// it was refused for may have moved.
 const PROBE_KEPT: Micros = 1_000_000;
+
+/// Why a load found riding at a start is set down (0.135 C3).
+const RESTARTED: &str = "souls:world-restarted";
+
+/// #9464: why a crew's load still waits: the restart sets down one load a tick, and this one's turn has not come.
+const OWED: &str = "carry.set-down-owed";
+
+/// #9464: why a crew's load still waits: another load is held under it.
+const OVER_HELD: &str = "carry.over-held-load";
 
 /// How many times a landing comes back unjudged before it is left to its own guard as it lands (#7353).
 const PROBE_TRIES: u32 = 40;
@@ -3824,6 +3850,14 @@ impl Engine {
             fed_holds: BTreeMap::new(),
             fed_takes: BTreeMap::new(),
             riding: Vec::new(),
+            owed: BTreeSet::new(),
+            kept_last: None,
+            left: BTreeMap::new(),
+            note: None,
+            replayed: None,
+            left_now: Vec::new(),
+            build: String::new(),
+            work: Arc::default(),
             turn_origins: tilt::Turns::new(),
             turn_notices: tilt::Notices::new(),
             retried: BTreeMap::new(),
@@ -3967,13 +4001,13 @@ impl Engine {
         // held (answered, or its crew gone) waits no more.
         let held = &mut self.held;
         let rerun = &mut self.rerun;
-        let riding = &self.riding;
+        let (riding, owed) = (&self.riding, &self.owed);
         self.leave_waits.retain(|intent, activity| {
             let Some(acts) = held.get_mut(activity) else {
                 return false;
             };
             // A leave kept across a restart waits while the restart still sets its crew's load down.
-            if riding.iter().any(|(r, _)| r == activity) {
+            if riding.iter().any(|(r, _)| r == activity) || owed.contains(activity) {
                 return true;
             }
             let Some(i) = acts.iter().position(|a| a.id == *intent) else {
@@ -4198,7 +4232,7 @@ impl Engine {
         for (activity, members) in self.activities.withdrawing() {
             // #7728: a load found riding it at the restart is set down at this tick's step first (0.135 C3); its
             // members are let go at the next.
-            if self.riding.iter().any(|(a, _)| *a == activity) {
+            if self.riding.iter().any(|(a, _)| *a == activity) || self.owed.contains(&activity) {
                 continue;
             }
             let mut left = Vec::new();
@@ -4930,7 +4964,9 @@ impl Engine {
                 // and (#7353) while its landing is judged, the load held.
                 // #9352: the last real hand keeps the same request until
                 // transfer even with other, empty-handed members present.
+                // #9464: and while this build leaves the load held for good: somebody has to hold it.
                 let lowering = self.carries.get(&activity).is_some_and(Carry::lowering)
+                    || self.held_for_good(activity)
                     || self.judging(activity, now);
                 if self.activities.everyone(activity).is_some_and(|members| {
                     (lowering && members.len() == 1 && members[0].body == a.body)
@@ -4951,7 +4987,16 @@ impl Engine {
                 // taken and waits, as the last member's leave waits above: the crew keeps holding, the world says why on
                 // the crew ([`Engine::say_waiting`]), and the leave is asked again each tick ([`Engine::reruns`]) until
                 // the place is clear.
-                let in_way = self.leave_lands_on(c, &tree, activity, a.body, now);
+                let in_way = if self.held_for_good(activity) {
+                    BTreeSet::new()
+                } else {
+                    let work = self.work.clone();
+                    let _on = self
+                        .carries
+                        .get(&activity)
+                        .map(|k| work.on(activity, k.board));
+                    self.leave_lands_on(c, &tree, activity, a.body, now)
+                };
                 if !in_way.is_empty() {
                     let w = (now, Actor::Soul(a.soul), Cause::Intent(a.id));
                     let why = "souls:partner-left";
@@ -6459,6 +6504,21 @@ impl Engine {
                         self.hold(activity, a);
                         return Ok(());
                     }
+                    // #9464: this build ended itself on this load twice, the last time as its crew asked.
+                    let board = carry.board;
+                    if self.left.get(&activity).is_some_and(|l| l.asked) {
+                        return Err(refusal(
+                            crate::stalled::TOO_LONG,
+                            format!(
+                                "{}: working out where {} can rest has ended the world twice, so it stays held; it is \
+                                 tried again once another build of the world starts; next: leave the crew, or wait",
+                                show(activity),
+                                show(board)
+                            ),
+                        ));
+                    }
+                    let work = self.work.clone();
+                    let _on = work.on(activity, board);
                     // #7129: a load never lands on a body that does not hold it. Refused by the safety rule's name
                     // before the load moves, naming who stands there and the next step; the crew keeps holding.
                     let level = (f.y + k.y) / 2;
@@ -7440,10 +7500,24 @@ impl Engine {
         };
         let requested = carry.hoist;
         let here = self.kept.get(&activity).and_then(|k| k.1);
-        let kept = match self.gone_down(c, tree, carry, here, why, w, true) {
+        self.owed.remove(&activity);
+        // #9464: a leave is always taken; a load this build cannot set down in time stays held where it is.
+        let given = if self.held_for_good(activity) {
+            self.carries.insert(activity, carry);
+            None
+        } else {
+            let work = self.work.clone();
+            let _on = work.on(activity, carry.board);
+            self.gone_down(c, tree, carry, here, why, w, true)
+        };
+        let kept = match given {
             // #7353: the last member gone leaves nobody to hold the load while its landing is judged: it comes straight
             // down as before when no body outside the crew is under it; never where its guard refused it (#7408).
-            None if last && self.probe_out(activity) && !self.landing_refused(activity) => {
+            None if last
+                && self.probe_out(activity)
+                && !self.landing_refused(activity)
+                && !self.held_for_good(activity) =>
+            {
                 match self.carries.remove(&activity) {
                     Some(k)
                         if Fixed::of(tree, k.ground).is_ok_and(|f| k.release_borne(&f, here))
@@ -7914,12 +7988,31 @@ impl Engine {
         if let Some(i) = self.riding.iter().position(|(a, _)| *a == activity) {
             let (_, load) = self.riding.remove(i);
             self.resume_rider(tr, c, activity, load, now);
+        } else if self.owed.contains(&activity) {
+            // #9464: held since the first tick, its turn brought forward.
+            self.rider_down(tr, c, activity, now);
         }
     }
 
     /// Recover from the actual slot and start the ordinary restart
     /// release. This takes no motion sample.
     fn resume_rider(&mut self, tr: &mut Tree, c: &Controller, activity: Id, load: Id, now: Micros) {
+        if self.rider_held(tr, c, activity, load, now) {
+            self.rider_down(tr, c, activity, now);
+        }
+    }
+
+    /// The first half of [`Engine::resume_rider`] (#9464): the crew's carry as the restart found it, held where it is
+    /// and owed a set-down ([`Engine::rider_down`]). Reads nothing of its ground's fixed geometry. False when there
+    /// is nothing more to do for it: a raise or a lift goes on down its own track.
+    fn rider_held(
+        &mut self,
+        tr: &mut Tree,
+        c: &Controller,
+        activity: Id,
+        load: Id,
+        now: Micros,
+    ) -> bool {
         let found = tr.handle(activity).and_then(|h| tr.node(h)).and_then(|n| {
             Some((
                 n.parent()?,
@@ -7928,7 +8021,7 @@ impl Engine {
             ))
         });
         let Some((ground, audience, here)) = found else {
-            return;
+            return false;
         };
         // #8784: a crew whose carry worked on a floor has its load set down there, from where the node is, said in
         // that floor's frame: the floor its carry kept on its node, never guessed from where its members stand.
@@ -7956,7 +8049,7 @@ impl Engine {
         // #5067: a raise part way goes on down its own track until the part lies; never set down leaning.
         let Some(mut carry) = self.raise_resumed(tr, activity, load, ground, here, carry, c, now)
         else {
-            return;
+            return false;
         };
         // 0.135 C4: set down the way it is held, as its entry states it.
         if let Some((l, at, held)) = tr.handle(load).and_then(|h| tr.node(h)).and_then(|n| {
@@ -7997,7 +8090,7 @@ impl Engine {
                     now, ground, here, announced,
                 ));
                 self.carries.insert(activity, carry);
-                return;
+                return false;
             };
             carry.back = true;
             carry.hoist = Some(h);
@@ -8005,30 +8098,255 @@ impl Engine {
                 // The return is already admitted. Each step, including
                 // this one, still needs the ordinary descent checks.
                 self.carries.insert(activity, carry);
-                return;
+                return false;
             }
         } else if let Some(floor) = floor {
             carry.load = carry.load.at_height(here.0.y, floor);
             carry.check_released_box(tr, &self.entries, here.1);
         }
-        let why = "souls:world-restarted";
-        // #7259: never onto a body outside the crew: kept held while one stands there.
-        let world = (now, Actor::World, Cause::World);
-        let Some(mut carry) = self.kept_over(c, tr, carry, Some((here, floor)), why, world) else {
+        self.carries.insert(activity, carry);
+        self.kept.insert(activity, (RESTARTED, Some((here, floor))));
+        // A set-down its crew asks meanwhile waits for this one ([`Engine::waits_for_break_off`]).
+        self.kept_judged.insert(activity);
+        self.owed.insert(activity);
+        true
+    }
+
+    /// The second half of [`Engine::resume_rider`] (#9464): sets the load of `activity`, held since the restart, down.
+    fn rider_down(&mut self, tr: &mut Tree, c: &Controller, activity: Id, now: Micros) {
+        self.owed.remove(&activity);
+        let (Some(carry), Some((why, here))) =
+            (self.carries.remove(&activity), self.kept.remove(&activity))
+        else {
             return;
         };
-        match self.broke_off(&mut carry, tr, now, Some((here, floor)), why, None) {
+        self.waiting_said.remove(&activity);
+        let load = carry.board;
+        let work = self.work.clone();
+        let _on = work.on(activity, load);
+        // #7259: never onto a body outside the crew: kept held while one stands there.
+        let world = (now, Actor::World, Cause::World);
+        let Some(mut carry) = self.kept_over(c, tr, carry, here, why, world) else {
+            // Held on, and no verdict is out: a set-down asked of its crew waits for nothing.
+            if !self.probe_out(activity) {
+                self.no_break_off(activity);
+            }
+            return;
+        };
+        self.kept_judged.remove(&activity);
+        match self.broke_off(&mut carry, tr, now, here, why, None) {
             Ok(()) => {
                 if carry.lowering() {
                     self.carries.insert(activity, carry);
                 }
                 self.set_down_by_world(tr, now, activity, load, why);
             }
-            Err(r) => eprintln!(
-                "worldd: {} was not set down after the restart: {r}",
-                show(load)
-            ),
+            Err(r) => {
+                eprintln!(
+                    "worldd: {} was not set down after the restart: {r}",
+                    show(load)
+                );
+                self.unhold(activity);
+            }
         }
+    }
+
+    /// #9464: takes what a start read beside the log: this `build`, and the note of the run before, when it ended
+    /// itself on a load ([`crate::stalled`]).
+    pub fn with_note(
+        mut self,
+        build: String,
+        note: Option<crate::stalled::Note>,
+        replayed: Option<BTreeMap<Id, crate::stalled::Left>>,
+        work: Arc<crate::stalled::Work>,
+    ) -> Self {
+        self.build = build;
+        self.note = note;
+        self.replayed = replayed;
+        self.work = work;
+        self
+    }
+
+    /// #9464, the first tick after a start: every load found riding is held where it is and owed a set-down, except one
+    /// a run of this build ended itself on: that one is left held, which is written on its crew's node, so that the next
+    /// restart needs no note to know it.
+    fn hold_riders(
+        &mut self,
+        tr: &mut Tree,
+        c: &Controller,
+        note: Option<crate::stalled::Note>,
+        now: Micros,
+    ) {
+        let note = note.filter(|n| n.build == self.build);
+        for (activity, load) in std::mem::take(&mut self.riding) {
+            let before = crate::stalled::Left::of(tr, activity);
+            let told = note
+                .as_ref()
+                .filter(|n| (n.crew, n.load) == (activity, load))
+                .filter(|n| before.as_ref().is_none_or(|b| b.at != n.at));
+            let held = before.clone().filter(|b| b.load == Some(load) && b.build == self.build);
+            let replayed = self.replayed.as_ref().map(|r| r.get(&activity).cloned());
+            let left = replayed.unwrap_or_else(|| match (told, held) {
+                (Some(n), held) => Some(crate::stalled::Left {
+                    load: Some(load),
+                    build: n.build.clone(),
+                    asked: held.is_some(),
+                    at: n.at,
+                }),
+                (None, held) => held,
+            });
+            let owed = self.rider_held(tr, c, activity, load, now);
+            let Some(left) = left.filter(|_| owed) else {
+                continue;
+            };
+            self.owed.remove(&activity);
+            self.no_break_off(activity);
+            self.left_now.push((activity, left.to_value()));
+            if before.as_ref() != Some(&left) {
+                let set = vec![(sim::activity::carry::F_LEFT_HELD, left.to_value())];
+                if let Err(r) = self.set_goal(tr, now, activity, set) {
+                    eprintln!("worldd: {} left held was not written: {r}", show(load));
+                }
+            }
+            eprintln!(
+                "worldd: {}: {} stays held by {}: this build ended itself while it was being set down{}",
+                crate::stalled::TOO_LONG,
+                show(load),
+                show(activity),
+                if left.asked {
+                    ", and again when its crew asked; tried again by another build only"
+                } else {
+                    "; tried again when its crew asks or leaves, or by another build"
+                }
+            );
+            let world = (now, Actor::World, Cause::World);
+            let rule = (crate::stalled::TOO_LONG, RESTARTED);
+            self.say_waiting(tr, (activity, load), rule, (None, None), BTreeSet::new(), world);
+            self.left.insert(activity, left);
+        }
+        crate::stalled::LEFT.store(self.left.len() as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// #9464: the one kept load judged at this tick, so that however many are held a tick's work is one's: first one
+    /// whose landing came back clear, then those a restart owes, the lowest first, then the others in turn. One left
+    /// held is never judged unasked, and one whose verdict is still out is not judged again before it comes.
+    fn kept_turn(&mut self, tr: &mut Tree, now: Micros) -> Option<Id> {
+        let clear = self.kept.keys().copied().find(|a| {
+            !self.left.contains_key(a)
+                && !self.probe_out(*a)
+                && self.probes.get(a).is_some_and(|p| {
+                    p.iter()
+                        .any(|x| matches!(x.answer, Some((t, Ok(()))) if now < t + PROBE_KEPT))
+                })
+        });
+        if clear.is_some() {
+            return clear;
+        }
+        let height = |a: &Id| {
+            self.kept
+                .get(a)
+                .and_then(|k| k.1)
+                .map_or(i64::MIN, |h| h.0.0.y)
+        };
+        let mut owed: Vec<Id> = self.owed.iter().copied().collect();
+        owed.sort_by_key(|a| (height(a), *a));
+        for a in owed {
+            match self.held_below(a) {
+                None => return Some(a),
+                // The lower one is on its way down, or its turn is still to come: this one waits for it.
+                Some(b) if self.goes_down(b) => {}
+                // It stays where it is: this one is held above it, and its crew told, then judged in turn.
+                Some(_) => {
+                    self.owed.remove(&a);
+                    self.no_break_off(a);
+                    if let Some(load) = self.carries.get(&a).map(|k| k.board) {
+                        let world = (now, Actor::World, Cause::World);
+                        let rule = (OVER_HELD, RESTARTED);
+                        self.say_waiting(tr, (a, load), rule, (None, None), BTreeSet::new(), world);
+                    }
+                }
+            }
+        }
+        let ready = |a: &Id| {
+            let why = self.kept.get(a).map(|k| k.0);
+            !self.owed.contains(a)
+                && !self.left.contains_key(a)
+                && (why == Some(LIFT_RETURN) || !self.probe_out(*a))
+                && (why != Some(RESTARTED) || self.held_below(*a).is_none())
+        };
+        let last = self.kept_last;
+        let next = |after: bool| {
+            self.kept
+                .keys()
+                .copied()
+                .find(|a| (!after || Some(*a) > last) && ready(a))
+        };
+        next(true).or_else(|| next(false))
+    }
+
+    /// Whether crew `a`'s held load is going down, or still will without being asked.
+    fn goes_down(&self, a: Id) -> bool {
+        self.owed.contains(&a)
+            || self.probe_out(a)
+            || self.carry_landings.contains_key(&a)
+            || self.carries.get(&a).is_some_and(Carry::lowering)
+    }
+
+    /// #9464: the crew whose load is held lower than crew `a`'s, on the same ground, where that one would come down.
+    /// Nothing held is fixed ground, so no landing check sees it: a load is never set down through or onto one that
+    /// still has to move.
+    fn held_below(&self, a: Id) -> Option<Id> {
+        let at = |a: Id| {
+            let k = self.carries.get(&a).or_else(|| self.carry_landings.get(&a).map(|l| &l.0))?;
+            let p = match (k.hoist, k.track.last()) {
+                (Some(h), _) => h.at,
+                (None, Some(t)) => (t.1, t.2),
+                (None, None) => self.kept.get(&a)?.1?.0,
+            };
+            let on_plan = sim::activity::carry::outline_at(&k.load, p, 0).ok()?.0;
+            Some((k.ground, p.0.y, on_plan))
+        };
+        let (ground, y, over) = at(a)?;
+        self.carries
+            .keys()
+            .chain(self.carry_landings.keys())
+            .copied()
+            .filter(|b| *b != a)
+            .find(|b| {
+                at(*b).is_some_and(|(g, by, q)| {
+                    g == ground && (by, *b) < (y, a) && sim::activity::carry::overlap(&over, &q)
+                })
+            })
+    }
+
+    /// #9464: the loads left held that are out of their crews' slots now: each crew's node says so, keeping only which
+    /// note it was, and the crew is as any other.
+    fn left_over(&mut self, tr: &mut Tree, now: Micros) {
+        let gone: Vec<Id> = self
+            .left
+            .iter()
+            .filter(|(a, l)| crate::assembly::in_slot(tr, **a, sim::activity::carry::SLOT) != l.load)
+            .map(|(a, _)| *a)
+            .collect();
+        for a in gone {
+            let Some(l) = self.left.remove(&a) else {
+                continue;
+            };
+            let n = self.left.len() as u64;
+            crate::stalled::LEFT.store(n, std::sync::atomic::Ordering::Relaxed);
+            if tr.handle(a).is_none() {
+                continue;
+            }
+            let set = vec![(sim::activity::carry::F_LEFT_HELD, l.over().to_value())];
+            if let Err(r) = self.set_goal(tr, now, a, set) {
+                eprintln!("worldd: {}'s load left held was not cleared: {r}", show(a));
+            }
+        }
+    }
+
+    /// #9464: whether crew `a`'s load is held whatever its crew asks, until another build starts the world.
+    fn held_for_good(&self, a: Id) -> bool {
+        self.left.get(&a).is_some_and(|l| l.asked)
     }
 
     /// The engine's part of a tick at `now`: its due timers (a leave let go, an offer or a pair lapsed), then one
@@ -8163,9 +8481,53 @@ impl Engine {
             }
         }
         // 0.135 C3: loads found riding at a restart are set down where their carry last had them.
-        for (activity, load) in std::mem::take(&mut self.riding) {
+        // #9464: all are held at the first tick, and one is set down a tick: each tick is saved before the next begins,
+        // so a start cut short leaves less for the one after it.
+        let first = !self.riding.is_empty();
+        if let Some(n) = &self.note
+            && !(n.build == self.build && self.riding.contains(&(n.crew, n.load)))
+        {
+            eprintln!(
+                "worldd: the note of {} is of another build or a load no longer held, and is ignored",
+                show(n.load)
+            );
+        }
+        let note = self.note.take();
+        if first {
             let tr = tree.get_or_insert_with(|| live.frozen());
-            self.resume_rider(tr, c, activity, load, now);
+            self.hold_riders(tr, c, note, now);
+        }
+        if !self.left.is_empty() {
+            self.left_over(tree.get_or_insert_with(|| live.frozen()), now);
+        }
+        let held = &self.carries;
+        self.owed.retain(|a| held.contains_key(a));
+        // None at the first tick: what it found out is on the disk before a load's work can end the process.
+        let turn = if first || self.kept.is_empty() || self.carries.is_empty() {
+            None
+        } else {
+            self.kept_turn(tree.get_or_insert_with(|| live.frozen()), now)
+        };
+        let mut judged = turn;
+        if let Some(a) = turn {
+            self.kept_last = Some(a);
+            if self.owed.contains(&a) {
+                let tr = tree.get_or_insert_with(|| live.frozen());
+                self.rider_down(tr, c, a, now);
+                // Judged at this tick already.
+                judged = None;
+            }
+        }
+        // Those still waiting for their turn are told so, once.
+        for a in self.owed.clone() {
+            if !self.waiting_said.contains_key(&a)
+                && let Some(load) = self.carries.get(&a).map(|k| k.board)
+            {
+                let tr = tree.get_or_insert_with(|| live.frozen());
+                let world = (now, Actor::World, Cause::World);
+                let rule = (OWED, RESTARTED);
+                self.say_waiting(tr, (a, load), rule, (None, None), BTreeSet::new(), world);
+            }
         }
         self.retain_contacts(tree.as_ref().unwrap_or(live), c);
         let mut pending_loss = BTreeSet::new();
@@ -8216,6 +8578,10 @@ impl Engine {
                 // #5067: a load on its way down keeps to its track, whoever has gone.
                 if carry.lowering() {
                     lower.push(*activity);
+                    continue;
+                }
+                // #9464: of those kept, one is judged at a tick ([`Engine::kept_turn`]).
+                if self.kept.contains_key(activity) && judged != Some(*activity) {
                     continue;
                 }
                 let carriers = self
@@ -8292,6 +8658,8 @@ impl Engine {
                     let Some(mut carry) = self.carries.remove(&a) else {
                         continue;
                     };
+                    let work = self.work.clone();
+                    let _on = work.on(a, carry.board);
                     // #6300: a step its crew took with it at an earlier tick of the controller is its last sample.
                     self.joint_held.remove(&a);
                     write_before_break(&mut carry, tr, now);
@@ -8376,6 +8744,8 @@ impl Engine {
                 else {
                     continue;
                 };
+                let work = self.work.clone();
+                let _on = work.on(a, carry.board);
                 let world = (now, Actor::World, Cause::World);
                 // #7353: a carrier gone is judged again as it was first (straight down, else beside), never kept_over's
                 // way, which waits for the place below.
@@ -12018,8 +12388,11 @@ impl Engine {
 
     /// Whether any crew's landing is being judged off the clock (#7408): the world is not still meanwhile, so its
     /// answer is read before it sleeps.
+    /// #9464: nor while a restart still owes a load its first try.
     pub fn landing_judged(&self) -> bool {
-        self.carries.keys().any(|a| self.probe_out(*a))
+        !self.riding.is_empty()
+            || !self.owed.is_empty()
+            || self.carries.keys().any(|a| self.probe_out(*a))
     }
 
     /// Whether crew `activity`'s landing was last refused by its guard (#7408), however long ago: a last member's leave
@@ -13017,6 +13390,7 @@ impl Engine {
     fn loaded_crew(&self, body: Id) -> Option<Id> {
         let a = self.activities.holder(body)?;
         let loaded = self.carries.contains_key(&a)
+            || self.riding.iter().any(|(r, _)| *r == a)
             || self.taking.contains_key(&a)
             || self.asm.as_ref().is_some_and(|s| s.busy(a));
         loaded.then_some(a)

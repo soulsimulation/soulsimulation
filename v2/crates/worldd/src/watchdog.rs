@@ -45,6 +45,8 @@ pub const HARD_MS: i64 = if cfg!(feature = "heap-profile") {
 } else {
     15_000
 };
+/// How long the end of a wedged process waits for its note to be written (#9464).
+const NOTE_WITHIN: Duration = Duration::from_millis(500);
 /// Ticks a second.
 const RATE: i64 = 20;
 /// The wall clock read once at start, carried on by the monotonic clock: µs from the Unix epoch. The world's loop
@@ -124,8 +126,33 @@ pub fn watch(beat: Arc<Heartbeat>, real: Real, limit_ms: i64) {
     watch_to(beat, real, limit_ms, HARD_MS);
 }
 
+/// [`watch`] for a served world: as it ends the process it notes in `dir` the load the tick was setting down, if it was
+/// (#9464), so the next start does not do the same again.
+pub fn watch_noting(
+    beat: Arc<Heartbeat>,
+    real: Real,
+    limit_ms: i64,
+    (dir, build, work): (PathBuf, String, Arc<worldd::stalled::Work>),
+) {
+    watch_then(beat, real, limit_ms, HARD_MS, move || {
+        let at = worldd::answers::now() / 1000;
+        let at = u64::try_from(at).unwrap_or(0);
+        worldd::stalled::note(&dir, &build, &work, at, NOTE_WITHIN);
+    });
+}
+
 /// [`watch`] with its hard limit given (`--watchdog-hard-ms`).
-pub fn watch_to(beat: Arc<Heartbeat>, mut real: Real, limit_ms: i64, hard_ms: i64) {
+pub fn watch_to(beat: Arc<Heartbeat>, real: Real, limit_ms: i64, hard_ms: i64) {
+    watch_then(beat, real, limit_ms, hard_ms, || {});
+}
+
+fn watch_then(
+    beat: Arc<Heartbeat>,
+    mut real: Real,
+    limit_ms: i64,
+    hard_ms: i64,
+    wedged: impl Fn() + Send + 'static,
+) {
     let stalls = &worldd::measures::STALLS;
     std::thread::spawn(move || {
         let mut w = Watch::new(limit_ms, hard_ms);
@@ -140,6 +167,7 @@ pub fn watch_to(beat: Arc<Heartbeat>, mut real: Real, limit_ms: i64, hard_ms: i6
             match w.look(begun, quiet) {
                 Verdict::Wedged => {
                     use worldd::said::To;
+                    wedged();
                     worldd::said::exit(
                         EXIT_TICK_STALLED,
                         vec![
