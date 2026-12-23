@@ -34,17 +34,21 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 /** A hundred one-word names, none a part of another. */
 export const nameOf = (i) => ['Al', 'Bo', 'Ca', 'Du', 'El', 'Fi', 'Go', 'Ha', 'Iv', 'Jo'][i % 10] + ['mar', 'nel', 'ris', 'ton', 'vey', 'lin', 'dra', 'kos', 'wen', 'bix'][Math.floor(i / 10) % 10];
 
-/** `count` points in metres on the open ground nearest `[x, z]`, `apart` m from each other and from every solid thing. */
-export function clearSpots(facts, count, { from = [0, 0], apart = 5, taken = [] } = {}) {
-  const solid = facts.things.filter((t) => t.world).map((t) => ({ x: t.world[0] / 1000, z: t.world[2] / 1000, r: Math.max(0.5, ...(t.solids ?? []).map((s) => Math.hypot(Math.abs(s[0]) + s[2], Math.abs(s[1]) + s[3]) / 1000)) }));
-  const out = [];
-  for (let ring = 2; ring < 30 && out.length < count; ring++) {
-    for (let a = 0; a < ring * 6 && out.length < count; a++) {
-      const x = Math.round(from[0] + ring * apart * Math.cos((a * Math.PI) / (ring * 3))), z = Math.round(from[1] + ring * apart * Math.sin((a * Math.PI) / (ring * 3)));
-      if (solid.every((s) => Math.hypot(s.x - x, s.z - z) > s.r + apart / 2) && [...taken, ...out].every((p) => Math.hypot(p[0] - x, p[1] - z) >= apart)) out.push([x, z]);
-    }
-  }
-  return out;
+/** Eden's commons and its south lawn, in metres: open mown ground, west of it is a pond. */
+const LAWN = { x: [-27, 27], z: [-28, 86] };
+/** `count` points in metres on that ground, those nearest its first corner's centre first, `apart` m from each other
+ *  and half that from every solid thing. */
+export function clearSpots(facts, count, { from = [0, 0], apart = 4 } = {}) {
+  const solid = facts.things.filter((t) => t.world).flatMap((t) => {
+    const [x, , z, yaw] = t.world, a = ((yaw ?? 0) / 1000) * (Math.PI / 180), scale = (t.scale_ppm ?? 1e6) / 1e6;
+    const parts = t.solids?.length ? t.solids : t.shape ? [] : [[0, 0, 500, 500]]; // land has a shape and may have no solid part
+    // the yaw's sense is not read: a part stands clear on either side
+    return parts.flatMap(([px, pz, hx, hz]) => [a, -a].map((y) => ({ x: (x + scale * (px * Math.cos(y) + pz * Math.sin(y))) / 1000, z: (z + scale * (pz * Math.cos(y) - px * Math.sin(y))) / 1000, r: (scale * Math.hypot(hx, hz)) / 1000 })));
+  });
+  const all = [];
+  for (let x = LAWN.x[0]; x <= LAWN.x[1]; x += apart) for (let z = LAWN.z[0]; z <= LAWN.z[1]; z += apart) all.push([x, z]);
+  return all.sort((p, q) => Math.hypot(p[0] - from[0], p[1] - from[1]) - Math.hypot(q[0] - from[0], q[1] - from[1]) || p[0] - q[0] || p[1] - q[1])
+    .filter(([x, z]) => Math.hypot(x, z) > 3 && solid.every((s) => Math.hypot(s.x - x, s.z - z) > s.r + apart / 2)).slice(0, count);
 }
 
 /** Eden's facts with one loose joist per pair and a chess table for every ten Souls. → the pairs' loads */
@@ -52,6 +56,7 @@ export function furnish(facts, n) {
   const ref = 'fifty-joist@1', loads = [];
   facts.kinds.push({ ref, hash: Buffer.from('souls/bench/fifty-joist').toString('hex').padEnd(64, '0').slice(0, 64), name: 'mars:two_by_four', form: 'point' });
   const spots = clearSpots(facts, Math.floor(n / 2) + Math.ceil(n / 10));
+  if (spots.length < Math.floor(n / 2) + Math.ceil(n / 10)) throw new Error(`only ${spots.length} clear places for the loads and tables of ${n} Souls`);
   const put = (id, thing, [x, z], name) => facts.things.push({ ...thing, id, parent: null, pose: [x * 1000, 0, z * 1000, 0], world: [x * 1000, 0, z * 1000, 0], scale_ppm: 1_000_000, name });
   for (let p = 0; p < Math.floor(n / 2) && spots.length; p++) {
     const at = spots.shift(), name = `joist ${nameOf(p).toLowerCase()}`;
@@ -137,7 +142,8 @@ async function runArm(a, o) {
       souls[s.i] = s;
     }));
     log('paired');
-    const joinWorld = async (s) => { const j = await s.cli('act', 'life:join', '--wait'); s.here = j.ok !== false; s.pid = (await s.ask({ op: 'status' }).catch(() => null))?.pid ?? null; };
+    // a Soul whose client only went and came back still has its body there: it looks first, and joins if it has none
+    const joinWorld = async (s, back = false) => { const j = back ? await s.cli('look') : { ok: false }; s.here = j.ok !== false || (await s.cli('act', 'life:join', '--wait')).ok !== false; s.pid = (await s.ask({ op: 'status' }).catch(() => null))?.pid ?? null; };
     const early = p.souls.filter((x) => x.arrive === 0).map((x) => souls[x.i]);
     for (let i = 0; i < early.length; i += 5) await Promise.all(early.slice(i, i + 5).map(joinWorld));
     log(`${early.length} joined`);
@@ -195,7 +201,7 @@ async function runArm(a, o) {
           await until(x.away[0]); while (s.busy) await sleep(500);
           await collect(s); s.here = false; await s.cli('quit'); s.pid = null;
           await until(x.away[1]);
-          const back = Date.now(); await joinWorld(s); s.backMs = Date.now() - back; s.restarts++;
+          const back = Date.now(); await joinWorld(s, true); s.backMs = Date.now() - back; s.restarts++;
         }
         await until(turn.at);
         const due = t0 + turn.at * 1000, row = { i: x.i, at: turn.at, kind: turn.kind, party: turn.party ?? false, lateMs: Date.now() - due };
@@ -224,7 +230,7 @@ async function runArm(a, o) {
     await sleep(15_000); // the last acts' first answers
     await Promise.all(souls.map(collect));
     if (readers) { readers.kill('SIGTERM'); await Promise.race([new Promise((r) => readers.once('exit', r)), sleep(10_000)]); readers = null; }
-    const report = summary({ arm: a, options: { seconds: o.seconds, viewers: o.viewers, worldCpus: o.worldCpus, clientCpus: o.clientCpus }, plan: p.summary, window: [t0, end], collectedAt: Date.now(), partyAt: t0 + p.partyAt * 1000, turns, commands, samples,
+    const report = summary({ arm: a, options: { seconds: o.seconds, viewers: o.viewers, worldCpus: o.worldCpus, clientCpus: o.clientCpus, viewerCpus: o.viewerCpus }, plan: p.summary, window: [t0, end], collectedAt: Date.now(), partyAt: t0 + p.partyAt * 1000, turns, commands, samples,
       souls: souls.map((s) => ({ i: s.i, receipts: [...s.receipts.values()], start: s.statusAtStart, status: s.status, restarts: s.restarts, backMs: s.backMs ?? null, bytes: s.pid && bytes1[s.pid] ? bytes1[s.pid] - (bytes0[s.pid] ?? 0) : null })),
       viewers: existsSync(join(out, 'viewers.json')) ? JSON.parse(readFileSync(join(out, 'viewers.json'), 'utf8')) : null });
     writeFileSync(join(out, 'report.json'), JSON.stringify(report, null, 1));

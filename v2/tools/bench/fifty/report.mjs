@@ -23,6 +23,10 @@ export function summary({ arm, options, plan, window: [from, to], collectedAt, p
   const unanswered = sent.filter((r) => r.first === null && collectedAt - r.sent > ANSWER_WITHIN_MS);
   const stuck = sent.filter((r) => !r.ended && r.expected && collectedAt - Date.parse(r.expected) > STUCK_AFTER_MS);
   const refused = sent.filter((r) => r.answer === 'refused');
+  // Designed: this Soul's own next intent replaced an accepted act (`left`, `claim-taken` as the later one was sent), or a
+  // named answer about a place another Soul has.
+  const next = (r) => intents.some((x) => x.i === r.i && x.q > r.q && x.sent <= r.end + 100);
+  const designed = (r) => (['left', 'claim-taken'].includes(r.reason) && next(r)) || ['slot_taken', 'place-taken', 'claim-taken', 'resource-held'].includes(r.reason);
   const fromCommand = inWindow.filter((c) => c.sequence !== null).map((c) => ({ c, r: bySequence.get(`${c.i} ${c.sequence}`) })).filter(({ c, r }) => r?.first != null && r.sent >= c.at - 50);
   const minute = (m) => { const s = sent.filter((r) => Math.floor((r.sent - from) / 60_000) === m), f = spread(s.map(answered)); return { minute: m, party: from + m * 60_000 >= partyAt, sent: s.length, firstP50: f.p50, firstP95: f.p95, firstP99: f.p99, refused: s.filter((r) => r.answer === 'refused').length, unanswered: s.filter((r) => unanswered.includes(r)).length }; };
   const S = samples.filter((s) => s.t >= from && s.t <= to), a = S[0], b = S.at(-1), secs = (b.t - a.t) / 1000;
@@ -44,7 +48,7 @@ export function summary({ arm, options, plan, window: [from, to], collectedAt, p
     intents: { sent: sent.length, perS: round(sent.length / ((to - from) / 1000), 2), toFirstMs: spread(sent.map(answered)), commandToFirstMs: spread(fromCommand.map(({ c, r }) => r.first - c.at)),
       toEndMs: spread(sent.filter((r) => r.ended).map((r) => r.end - r.sent)), endLateMs: spread(sent.filter((r) => r.ended && r.expected && r.answer === 'receipt').map((r) => r.end - Date.parse(r.expected))),
       unanswered: unanswered.map(({ i, q, verb }) => ({ i, q, verb })), notHeldByClient: intents.filter((r) => r.missing).length, underWay: sent.filter((r) => r.first !== null && !r.ended).length, stuck: stuck.map(({ i, q, verb }) => ({ i, q, verb })),
-      refused: refused.length, refusals: tally(refused.map((r) => `${r.verb} ${r.reason}`)) },
+      refused: refused.length, notDesigned: refused.filter((r) => !designed(r)).length, replacedByOwnNext: refused.filter((r) => r.reason !== 'resource-held' && next(r)).length, refusals: tally(refused.map((r) => `${r.verb} ${r.reason}`)) },
     perMinute: Array.from({ length: Math.ceil((to - from) / 60_000) }, (_, m) => minute(m)),
     party: { ...spread(sent.filter((r) => r.sent >= partyAt).map(answered)) },
     ticks: h1 && h0 ? { inWindow: h1.ticks.count - h0.ticks.count, onTimeShare: round(1 - (h1.over_budget - h0.over_budget) / Math.max(1, h1.ticks.count - h0.ticks.count), 5), meanMs: round((h1.ticks.mean_us * h1.ticks.count - h0.ticks.mean_us * h0.ticks.count) / Math.max(1, h1.ticks.count - h0.ticks.count) / 1000, 2),
@@ -64,11 +68,13 @@ export function summary({ arm, options, plan, window: [from, to], collectedAt, p
 const three = (s) => (s ? `${s.p50 ?? '-'} / ${s.p95 ?? '-'} / ${s.p99 ?? '-'} / ${s.max ?? '-'}` : '-');
 /** The arms as one Markdown table. */
 export function table(reports) {
-  const rows = ['| Souls, arm, run | intents/s | tick ms p50 / p95 / p99 / max | ticks on time | send to first answer ms p50 / p95 / p99 / max | command to first answer ms | command answered ms | to its end s p50 / p95 | unanswered, stuck | refused | stream parts over 250, 500 ms (of) | viewer delay ms p50 / p95 / p99 | world: cores, MB most | gateway: cores, MB | client: cores each p50 / most, MB each | client MB in each | all clients + commands cores | load, others on the world\'s CPUs |', `|${'---|'.repeat(18)}`];
+  const rows = ['| Souls, arm, run | intents/s | tick ms p50 / p95 / p99 / max | ticks on time | send to first answer ms p50 / p95 / p99 / max | command to first answer ms | command answered ms | to its end s p50 / p95 | unanswered, stuck | refused (not designed) of sent | stream parts over 250, 500 ms (of) | viewer delay ms p50 / p95 / p99 | world: cores, MB most | gateway: cores, MB | client: cores each p50 / most, MB each | client MB in each | all clients + commands cores | load, others on the world\'s CPUs |', `|${'---|'.repeat(18)}`];
   for (const r of reports) {
     if (r.error) { rows.push(`| ${r.arm.n} ${r.arm.arm} ${r.arm.repeat} | failed: ${r.error} |${' |'.repeat(16)}`); continue; }
     const v = r.stream?.viewers?.latency, c = r.clients, w = r.programs.worldd, g = r.programs.gatewayd, end = r.intents.toEndMs;
-    rows.push(`| ${r.arm.n} ${r.arm.arm} ${r.arm.repeat} | ${r.intents.perS} | ${three(r.ticks?.sampledMs)} | ${r.ticks ? (100 * r.ticks.onTimeShare).toFixed(2) + ' %' : '-'} | ${three(r.intents.toFirstMs)} | ${three(r.intents.commandToFirstMs)} | ${three(r.commands.ms)} | ${round(end.p50 / 1000, 1)} / ${round(end.p95 / 1000, 1)} | ${r.intents.unanswered.length}, ${r.intents.stuck.length} | ${r.intents.refused} of ${r.intents.sent} | ${r.stream?.over250Ms}, ${r.stream?.over500Ms} (${r.stream?.named}) | ${v ? `${v.p50Ms} / ${v.p95Ms} / ${v.p99Ms}` : '-'} | ${w ? `${w.cores}, ${w.mbMax}` : '-'} | ${g ? `${g.cores}, ${g.mbMax}` : '-'} | ${c.cores.p50} / ${c.cores.max}, ${c.mb.p50} | ${round(c.bytesIn.p50 / 1048576, 1)} | ${c.coresSum} + ${c.commandCores ?? '-'} | ${r.machine ? `${r.machine.load1.p50}, ${r.machine.worldCpusOthers}` : '-'} |`);
+    rows.push(`| ${r.arm.n} ${r.arm.arm} ${r.arm.repeat} | ${r.intents.perS} | ${three(r.ticks?.sampledMs)} | ${r.ticks ? (100 * r.ticks.onTimeShare).toFixed(2) + ' %' : '-'} | ${three(r.intents.toFirstMs)} | ${three(r.intents.commandToFirstMs)} | ${three(r.commands.ms)} | ${round(end.p50 / 1000, 1)} / ${round(end.p95 / 1000, 1)} | ${r.intents.unanswered.length}, ${r.intents.stuck.length} | ${r.intents.refused} (${r.intents.notDesigned}) of ${r.intents.sent} | ${r.stream?.over250Ms}, ${r.stream?.over500Ms} (${r.stream?.named}) | ${v ? `${v.p50Ms} / ${v.p95Ms} / ${v.p99Ms}` : '-'} | ${w ? `${w.cores}, ${w.mbMax}` : '-'} | ${g ? `${g.cores}, ${g.mbMax}` : '-'} | ${c.cores.p50} / ${c.cores.max}, ${c.mb.p50} | ${round(c.bytesIn.p50 / 1048576, 1)} | ${c.coresSum} + ${c.commandCores ?? '-'} | ${r.machine ? `${r.machine.load1.p50}, ${r.machine.worldCpusOthers}` : '-'} |`);
   }
+  const o = reports.find((r) => r.options)?.options;
+  if (o) rows.push('', `Processors: the world's programs on ${o.worldCpus ?? 'any'}, the clients and this load on ${o.clientCpus ?? 'any'}, ${o.viewers} stream readers on ${o.viewerCpus ?? 'any'}. Each run is ${o.seconds} s; load is the one-minute average, median over the run.`);
   return rows.join('\n') + '\n';
 }

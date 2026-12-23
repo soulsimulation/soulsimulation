@@ -53,9 +53,9 @@ test('a pair\'s carry stops at the first refusal and lets the crew go', async ()
 
 test('names are a hundred single words, and loads lie clear of solid things and of each other', () => {
   assert.equal(new Set(Array.from({ length: 100 }, (_, i) => nameOf(i))).size, 100);
-  const facts = { things: [{ world: [10_000, 0, 0, 0], solids: [[0, 0, 3000, 3000]] }] }, spots = clearSpots(facts, 20);
+  const facts = { things: [{ world: [10_000, 0, 0, 0], solids: [[0, 0, 3000, 3000]] }, { world: [0, 0, 0, 0], shape: {}, solids: [[-9000, 9000, 500, 500]] }] }, spots = clearSpots(facts, 20);
   assert.equal(spots.length, 20);
-  for (const [k, p] of spots.entries()) { assert.ok(Math.hypot(p[0] - 10, p[1]) > 5); for (const q of spots.slice(k + 1)) assert.ok(Math.hypot(p[0] - q[0], p[1] - q[1]) >= 5); }
+  for (const [k, p] of spots.entries()) { assert.ok(Math.hypot(p[0] - 10, p[1]) > 5 && Math.hypot(p[0] + 9, p[1] - 9) > 2); for (const q of spots.slice(k + 1)) assert.ok(Math.hypot(p[0] - q[0], p[1] - q[1]) >= 4); }
 });
 
 test('the report counts the unanswered, the refused, the stuck and the late, and the table names a failed arm', () => {
