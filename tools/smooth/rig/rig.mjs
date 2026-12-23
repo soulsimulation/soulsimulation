@@ -152,7 +152,7 @@ const INIT = `(() => {
     const p = m.p, at = wall(); P.parts.push([at, p.number, p.from, p.to]); for (const s of p.samples) P.samples.push([at, s[0], s[1], s[2], s[3], s[4], s[5], s[6]]); }); } };
   // how far the machine's clock is ahead of the page's own (the page's drifts from it by some ms over an hour)
   P.clock = () => { let d = Infinity; for (let i = 0; i < 4000; i++) d = Math.min(d, -(Date.now() - wall())); return [wall(), -d - 0.5]; };
-  const ride = (e) => { const all = e?.transportFrame?.().entities ?? {}, out = []; for (const id in all) if (/balloon/.test(all[id].def ?? '')) { const q = all[id].p; out.push(id, Math.round(q[0] * 1e4) / 1e4, Math.round(q[1] * 1e4) / 1e4, Math.round(q[2] * 1e4) / 1e4); } return out; };
+  const ride = (e) => { const all = e?.transportFrame?.().entities ?? {}, out = []; for (const id in all) if (/balloon|#cabin-1$/.test(id)) { const q = all[id].p; out.push(id, Math.round(q[0] * 1e4) / 1e4, Math.round(q[1] * 1e4) / 1e4, Math.round(q[2] * 1e4) / 1e4); } return out; };
   const frame = () => {
     if (P.on) { const l = window.__soulsLive, v = window.__soulsV2, e = window.__soulsEntity, at = wall(), r = e?.residents?.() ?? [], xs = [];
       for (const b of r) { let i = P.bodies.indexOf(b.body); if (i < 0) i = P.bodies.push(b.body) - 1; xs.push(i, Math.round(b.p[0] * 1e4) / 1e4, Math.round(b.p[2] * 1e4) / 1e4); }
