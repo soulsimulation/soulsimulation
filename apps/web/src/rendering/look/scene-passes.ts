@@ -26,12 +26,15 @@ varying vec2 vUv;
 uniform highp sampler2D tLookColour, tLookDepth;
 uniform mat4 uLookProjection, uLookUnproject, uLookToWorld;
 uniform vec2 uLookSize; uniform float uLookExposure, uLookCurve;
-// depth of the pixel under uv, 0..1; 1: sky
-float lookDepth( vec2 uv ) { return texelFetch( tLookDepth, ivec2( clamp( uv, 0.0, 0.99999 ) * uLookSize ), 0 ).x; }
+// the pixel under uv. The middle of a smaller map's pixel lies on the line between two of these: always the later one, or
+// rounding would take now one and now the other, and draw a faint grid
+ivec2 lookPixel( vec2 uv ) { return ivec2( clamp( uv * uLookSize + 0.01, vec2( 0.0 ), uLookSize - 0.5 ) ); }
+// its depth, 0..1; 1: sky
+float lookDepth( vec2 uv ) { return texelFetch( tLookDepth, lookPixel( uv ), 0 ).x; }
 bool lookIsSky( float depth ) { return depth >= 0.9999999; }
 // from the eye, z towards it (so in front is negative); at that pixel's own centre, or flat ground shades itself in stripes
 vec3 lookView( vec2 uv, float depth ) {
-	vec2 at = ( floor( clamp( uv, 0.0, 0.99999 ) * uLookSize ) + 0.5 ) / uLookSize;
+	vec2 at = ( vec2( lookPixel( uv ) ) + 0.5 ) / uLookSize;
 	vec4 v = uLookUnproject * vec4( vec3( at, depth ) * 2.0 - 1.0, 1.0 ); return v.xyz / v.w;
 }
 vec3 lookView( vec2 uv ) { return lookView( uv, lookDepth( uv ) ); }
