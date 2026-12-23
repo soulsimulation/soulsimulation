@@ -1250,6 +1250,70 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 .set_read_timeout(Some(Duration::from_secs(10)))
                 .unwrap();
             stranger_hand.sequence = sequence;
+            let gap = std::env::var("TRIAL_GAP_MS").map_or(0, |v| v.parse::<u64>().unwrap());
+            let stopped = world.read;
+            let told = |what: &str| {
+                let all = logged(&w);
+                eprintln!("TRIAL {what}: ground {:?} build {parent:?} crew {child:?} place {first} pickup {pickup:?}", w.ground);
+                let base = all[stopped].effects[0].envelope.at;
+                for p in &all[stopped..] {
+                    for e in &p.effects {
+                        let at = (e.envelope.at - base) / 1000;
+                        if let Body::Transfer(r) = &e.body {
+                            let s = format!("{r:?}");
+                            if s.contains(&format!("{stock:?}")) { eprintln!("TRIAL {at} ms transfer {s}"); }
+                        }
+                        for v in e.events.iter().flatten() {
+                            let n = v.name.as_str();
+                            if n == "souls:carry-track" || n == "souls:set-down-waiting" || n == "souls:carry-grips" {
+                                eprintln!("TRIAL {at} ms {n} {:?}", v.fields.get(&3).or(v.fields.get(&1)));
+                            }
+                        }
+                    }
+                    for (at, s) in waits_in(p, parent) {
+                        eprintln!("TRIAL {} ms build says {:?} {:?}", (at - base) / 1000, s.name, s.words);
+                    }
+                }
+            };
+            let seated = || {
+                let t0 = Instant::now();
+                while in_slot(served_copy(&w).0.tree(), site, first) != Some(stock) {
+                    if t0.elapsed() > Duration::from_secs(120) { eprintln!("TRIAL never seated: {:?} {:?}", where_is(&w, stock), said_on(&w, parent)); return; }
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+                eprintln!("TRIAL seated {:?} later", t0.elapsed());
+            };
+            if std::env::var_os("TRIAL_OLD").is_some() {
+                pass(&w, Duration::from_secs(2));
+                until_clear();
+                assert_eq!(body_at(&w, stranger), stands);
+                assert!(
+                    said_on(&w, parent)
+                        .is_some_and(|s| s.body == Some(stranger) && s.name == replica::edit::BURIES)
+                );
+                stranger_hand.walk_to(w.ground, off);
+                let mut down = false;
+                let t0 = Instant::now();
+                let mut polls = 0;
+                for _ in 0..100 {
+                    pass(&w, Duration::from_millis(50));
+                    polls += 1;
+                    if where_is(&w, stock).0 == Some(w.ground) {
+                        down = true;
+                        break;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(gap));
+                let read = Instant::now();
+                let now = where_is(&w, stock);
+                let read = read.elapsed();
+                let bad = !down || Some(now) != origin;
+                eprintln!("TRIAL old {} down {down} polls {polls} in {:?} read {read:?} now {now:?} wanted {origin:?}", if bad { "BAD" } else { "GOOD" }, t0.elapsed());
+                seated();
+                told("old");
+                assert!(!bad, "old case");
+                return NOWHERE;
+            }
             // The check of the way down answers when it answers; until the stranger goes, the part stays in the crew's hands.
             world.until(&w, "said who stands in the way down", |t, p| {
                 assert_eq!(place_in(t, w.ground, stock), pickup);
@@ -1272,12 +1336,16 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 fell = (now != pickup).then_some(now);
                 fell.is_some()
             });
+            std::thread::sleep(Duration::from_millis(gap));
+            eprintln!("TRIAL new fell {fell:?} now {:?} wanted {origin:?}", where_is(&w, stock));
             assert_eq!(fell, origin);
             assert_ne!(body_at(&w, stranger), stands);
             assert!(
                 worldd::engine::holds_on(world.copy.tree(), child)
                     .is_none_or(|h| h.phase == sim::activity::carry::grips::RELEASED)
             );
+            seated();
+            told("new");
             resumed.child.kill().unwrap();
             resumed.child.wait().unwrap();
             return NOWHERE;
