@@ -138,14 +138,11 @@ function fillets(soup: Soup, j: Junction, L: Line, others: Other[], G: (x: numbe
     const P = (s: number, t: number): [number, number] => { const a = at(T, c + way * s, left * e0), b = edge(q1 + t); return [a[0] + b[0] - C[0], a[1] + b[1] - C[1]]; };
     // both sides of it are paved
     if (![0.1, 0.5, 0.9].every((f) => { const a = at(T, c + way * RF * f, left * (e0 - 0.25)); return others.some((o) => inBB(o, a[0], a[1]) && paves(o, a[0], a[1])); })) continue;
-    const N = 5, S = (i: number) => (i < 0 ? -0.3 : (RF * i) / N); // from 0.3 m under both roads
-    for (let i = -1; i < N; i++) for (let k = -1; k < N; k++) {
-      const s0 = S(i), s1 = S(i + 1), t0 = S(k), t1 = S(k + 1), sm = (s0 + s1) / 2, tm = (t0 + t1) / 2;
-      if ((sm - RF) ** 2 + (tm - RF) ** 2 < RF * RF) continue; // inside the quarter-round: grass
-      const q = [P(s0, t0), P(s1, t0), P(s1, t1), P(s0, t1)];
-      soup.topQuad(G(q[0][0], q[0][1], UNDER), G(q[1][0], q[1][1], UNDER), G(q[2][0], q[2][1], UNDER), G(q[3][0], q[3][1], UNDER), col);
-    }
-    // the triangle wedge between C, the arc ends and the cells covers the corner; the kerb follows the arc
+    // its rim: along the arc, and 0.3 m under both roads; filled from the corner outwards, in steps short enough to lie on a slope
+    const O = [-0.3, -0.3], rim = [[RF, -0.3], ...Array.from({ length: 9 }, (_, k) => [RF - Math.sin((Math.PI * k) / 16) * RF, RF - Math.cos((Math.PI * k) / 16) * RF]), [-0.3, RF]];
+    const on = (k: number, r: number) => { const [x, z] = P(O[0] + (rim[k][0] - O[0]) * r, O[1] + (rim[k][1] - O[1]) * r); return G(x, z, UNDER); };
+    for (let k = 0; k < rim.length - 1; k++) for (let r = 0; r < 1; r += 0.25) soup.topQuad(on(k, r), on(k, r + 0.25), on(k + 1, r + 0.25), on(k + 1, r), col);
+    // the kerb follows the arc
     if (kerb) for (let k = 0; k < 8; k++) {
       const a0 = (Math.PI / 2) * (k / 8), a1 = (Math.PI / 2) * ((k + 1) / 8);
       const p0 = P(RF - Math.cos(a0) * (RF + 0.08), RF - Math.sin(a0) * (RF + 0.08)), p1 = P(RF - Math.cos(a1) * (RF + 0.08), RF - Math.sin(a1) * (RF + 0.08));
