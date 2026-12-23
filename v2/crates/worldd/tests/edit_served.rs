@@ -14111,3 +14111,52 @@ fn a_fork_gets_the_releases_new_kinds_at_its_move_and_defines_them_at_its_start(
     drop(s);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// TRIAL, never merged: every record of every world log under `$TMPDIR`, one line each (`tick kind digest`), written to
+/// `$TRIAL_OUT/<the world>.txt`, so two builds' logs are compared record by record.
+#[test]
+#[ignore = "trial"]
+fn trial_digests() {
+    fn walk(d: &Path, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.file_name().is_some_and(|n| n == "log") {
+                out.push(p);
+            }
+        }
+    }
+    let root = std::env::temp_dir();
+    let to = PathBuf::from(std::env::var_os("TRIAL_OUT").unwrap());
+    let mut logs = Vec::new();
+    walk(&root, &mut logs);
+    println!("trial: {} logs", logs.len());
+    for p in logs {
+        let rel = p.strip_prefix(&root).unwrap().to_str().unwrap();
+        let (top, rest) = rel.split_once('/').unwrap_or((rel, ""));
+        // `<tag>-<pid>`: the pid is another in every run.
+        let tag = top.rsplit_once('-').map_or(top, |t| t.0);
+        let name = format!("{tag}__{}", rest.replace('/', "_"));
+        let Ok(r) = sim::log::recover(&std::fs::read(&p).unwrap()) else {
+            println!("trial: {name} does not recover");
+            continue;
+        };
+        let mut text = String::new();
+        for rec in &r.records {
+            let hash = replica::encode::to_hex(&replica::ids::sha256(rec)[..6]);
+            let (kind, tick) = if sim::recorder::is_input(rec) {
+                ("in", sim::recorder::read(rec).map_or(0, |i| i.0))
+            } else {
+                let part = replica::effects::Part::read(rec);
+                let tick = part.ok().and_then(|p| match p.rest.get(&answers::TICK) {
+                    Some(Value::Uint(n)) => Some(*n),
+                    _ => None,
+                });
+                ("part", tick.unwrap_or(0))
+            };
+            text.push_str(&format!("{tick} {kind} {} {hash}\n", rec.len()));
+        }
+        std::fs::write(to.join(format!("{name}.txt")), text).unwrap();
+    }
+}

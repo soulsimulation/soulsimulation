@@ -10979,6 +10979,7 @@ mod s10c_lockstep {
         let a = run(&facts, &entries, &slots);
         let b = run(&facts, &entries, &slots);
         println!("S10c: logs of {} and {} bytes", a.len(), b.len());
+        println!("S10c: sha {} {}", to_hex(&sha256(&a)), to_hex(&sha256(&b)));
         assert_eq!(sha256(&a), sha256(&b), "the same inputs write the same log");
     }
 
