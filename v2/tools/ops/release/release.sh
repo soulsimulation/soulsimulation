@@ -488,7 +488,7 @@ entries_world() {
   local act=$1 rel=$2 w=$3 f=$WORLDS_ROOT/worlds/$3 bin out s=0
   bin=$WORLDS_ROOT/builds/$(artifact "$rel/manifest.json" worldd)/worldd
   if [ ! -d "$f/entries" ] || [ ! -d "$rel/reseed/kinds" ]; then
-    [ "$act" != stage ] || rm -rf "$f/entries.next"
+    [ "$act" != stage ] || [ -e "$f/entries.swapping" ] || rm -rf "$f/entries.next"
     if [ ! -d "$f/entries" ]; then echo "entries: $w: kept: no entries"; else echo "entries: $w: kept: this release carries no kinds (staged by an older release-v2)"; fi
     return 0
   fi
@@ -875,8 +875,9 @@ move() {
     if "$rel/bin/deploy" "$w" "$worldd" --window-s "${RELEASE_WINDOW_S:-60}" $leave | tee "$rel/deploy.out"; then
       if [ "$(tail -n 1 "$rel/deploy.out")" = MovedAsleep ]; then echo asleep > "$rel/moved/$w"; else touch "$rel/moved/$w"; fi
     else
-      # never left for a later deploy to take
-      rm -rf "$WORLDS_ROOT/worlds/$w/entries.next"
+      # never left for a later deploy to take; but one killed as it swapped them (its note stands, #9483) may have put
+      # the world's own there: the next stage, or deploy, gives them their name
+      [ -e "$WORLDS_ROOT/worlds/$w/entries.swapping" ] || rm -rf "$WORLDS_ROOT/worlds/$w/entries.next"
       # A world other than the canary whose rehearsal failed was never pinned or restarted: it keeps its build and
       # serves, and the other worlds move. Any other failure, and the canary's, stops the move here.
       if [ "$w" != "$canary" ] && grep -q '^NotDeployed { why: "rehearsal\.' <(tail -n 1 "$rel/deploy.out"); then

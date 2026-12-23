@@ -790,6 +790,7 @@ test('entries: plan lists each world\'s changes and changes nothing; the move st
     'f="$WORLDS_ROOT/worlds/$1"',
     `if [ -d "$f/entries.next" ]; then echo "$1 rehearsed $(cat "$f/entries.next/eden.humanoid.json")" >> "${deployed}"; else echo "$1 rehearsed own" >> "${deployed}"; fi`,
     '[ -z "$FAIL_DEPLOY" ] || exit 1',
+    '[ -z "$KILL_DEPLOY" ] || { echo note > "$f/entries.swapping"; exit 137; }',
     'if [ -d "$f/entries.next" ]; then mv "$f/entries" "$f/entries.before"; mv "$f/entries.next" "$f/entries"; fi',
   ].join('\n'));
   exe(join(bins, 'gateway-upgrade'), 'exit 0');
@@ -831,6 +832,12 @@ test('entries: plan lists each world\'s changes and changes nothing; the move st
   assert.equal(read(worlds, 'up/entries/eden.humanoid.json'), 'old\n');
   assert.equal(existsSync(join(worlds, 'up/entries.next')), false);
   assert.deepEqual(read(deployed).trim().split('\n'), ['up rehearsed new'], 'the deploy rehearsed the release\'s entries');
+
+  // One killed as it swaps them (#9483): entries.next may be the world's own by then, and stays for the next look.
+  const killed = run(['move', sha, 'up'], { ...env, KILL_DEPLOY: '1' });
+  assert.equal(killed.status, 3, killed.stdout + killed.stderr);
+  assert.equal(existsSync(join(worlds, 'up/entries.next')), true, 'left as the kill left it');
+  rmSync(join(worlds, 'up/entries.swapping'));
 
   rmSync(deployed);
   const moved = run(['move', sha, 'up'], env);

@@ -53,6 +53,8 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   says it once: `worldd: entries.put-back`. Otherwise it moves nothing and runs without those kinds: it says `worldd:
   entries.missing: … <n> kinds it cannot make …`, and `health.json` has `"entries":{"state":"missing","kinds":<n>,
   "do":"…"}` with the command to run while the world is stopped. The field is gone at the first start with entries.
+  This is decided: a world that stays down is worse than one with a hole. Its things of those kinds keep what the world
+  has recorded of them, an act or edit that needs their rules is refused, and they are whole again with the entries.
 - **A full disk** (O10, #2806). The running world exits 87 at the first write the disk refuses; nothing unwritten
   was acknowledged. Its restart waits for room before it writes anything: `worldd: disk.full: <free> bytes free under
   the world, <need> to start (<short> short); the start waits for room` (`need` is 4 MiB and the largest checkpoint's
