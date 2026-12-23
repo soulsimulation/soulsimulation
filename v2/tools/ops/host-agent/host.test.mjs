@@ -5,7 +5,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { connect, createServer } from 'node:net';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { givenStore, privateAddress, RECORDS_FOR_MS, server, sliceNumbers, verbs } from './host.mjs';
@@ -44,7 +45,7 @@ async function fixture(options = {}) {
     socket.on('data', d => got.push(d)).on('error', no).on('close', () => yes({ text: Buffer.concat(got).toString('utf8'), ms: Date.now() - started }));
     socket.write(bytes); if (!wait) socket.end();
   });
-  return Object.assign(f, { dir, config, agent, call, raw, placed, logs, close, folder: join(config.worldsRoot, 'worlds', WORLD) });
+  return Object.assign(f, { url, dir, config, agent, call, raw, placed, logs, close, folder: join(config.worldsRoot, 'worlds', WORLD) });
 }
 
 const RECORDS = request => ({ intent: { request, row: { name: 'new-world' } }, name: 'a1', row: { name: 'new-world' } });
@@ -93,6 +94,24 @@ test('#9694 while a release\'s list stands only a new placement is refused, by n
     assert.equal((await f.call('request', { request: during, create: RECORDS(during), for_s: 60 })).status, 202);
     await f.agent.idle();
     assert.equal(f.placed.at(-1)[1], during);
+  } finally { await f.close(); }
+});
+
+test('#9694 the release reads the pause from the agent itself: its count, or nothing from one that does not say', async () => {
+  const f = await fixture();
+  try {
+    const [placing] = /^host_placing\(\) \{$[^]*?^\}$/m.exec(await readFile('v2/tools/ops/release/release.sh', 'utf8'));
+    const says = async (base, key = KEY) => {
+      await writeFile(join(f.dir, 'host.key'), `${key}\n`);
+      return (await promisify(execFile)('bash', ['-c', `set -euo pipefail\n${placing}\necho "$(host_placing)"`], { env: { ...process.env, ETC: f.dir, RELEASE_HOST_URL: base } })).stdout;
+    };
+    await mkdir(f.config.library, { recursive: true });
+    assert.equal(await says(f.url), '0 false\n');
+    await writeFile(join(f.config.library, '.placement.renaming'), '');
+    assert.equal(await says(f.url), '0 true\n');
+    assert.equal(await says(`${f.url}/older`), '\n', 'an agent with no such verb');
+    assert.equal(await says(f.url, 'd'.repeat(64)), '\n', 'another key');
+    assert.equal(await says('http://127.0.0.1:1'), '\n', 'no agent');
   } finally { await f.close(); }
 });
 

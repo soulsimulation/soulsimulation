@@ -2197,7 +2197,9 @@ fn i9694_a_click_while_new_worlds_are_paused_keeps_nothing_and_makes_one_world_a
     w.starter = placement::starter(hosts.clone(), None, || 10 * DAY);
     w.hosts = Some(hosts.clone());
     stand_in.paused.lock().unwrap().insert("m1".into());
-    let refused = w.create(&ask("k1", "one", "Ada"), person(1), 0, t).unwrap_err();
+    let refused = w
+        .create(&ask("k1", "one", "Ada"), person(1), 0, t)
+        .unwrap_err();
     assert_eq!(refused.name, "worlds-paused");
     assert!(stand_in.requests.lock().unwrap().is_empty());
     let listed = || {
@@ -2209,8 +2211,13 @@ fn i9694_a_click_while_new_worlds_are_paused_keeps_nothing_and_makes_one_world_a
     assert!(hosts.call(None, "tokens", &body).is_ok());
     stand_in.paused.lock().unwrap().clear();
     for _ in 0..2 {
-        let started = w.create(&ask("k1", "one", "Ada"), person(1), 0, t).unwrap_err();
-        assert_eq!(started.name, "world-starting", "the same click, asked again");
+        let started = w
+            .create(&ask("k1", "one", "Ada"), person(1), 0, t)
+            .unwrap_err();
+        assert_eq!(
+            started.name, "world-starting",
+            "the same click, asked again"
+        );
     }
     assert_eq!(listed(), 1);
     let _ = std::fs::remove_dir_all(root);
