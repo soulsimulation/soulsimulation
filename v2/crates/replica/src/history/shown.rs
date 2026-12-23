@@ -41,7 +41,7 @@ use crate::ids::Id;
 use crate::pose::{Frame, Pose};
 use crate::world_model::{End, plain};
 
-use super::events::{ClosedKinds, Places, silent};
+use super::events::{ClosedKinds, KeptFields, Places, silent};
 
 type R<T> = Result<T, Refusal>;
 
@@ -51,13 +51,84 @@ pub type Told = Option<Vec<Effect>>;
 /// The whole world beside the public's copy of it, followed entry by entry.
 pub struct Shown {
     closed: ClosedKinds,
+    /// The fields the public is not told, by plain kind; none when the public's copy was begun with them
+    /// ([`Shown::keeping`]).
+    kept: Option<BTreeMap<String, BTreeSet<u64>>>,
     world: State,
+}
+
+/// Adds to `kept` the kept fields of a kind a creator made in the world (`crate::kinds::defined`), from the fields of
+/// its definition's node, of kind `kind`: nothing for any other node, or a record that does not read. A kind's
+/// revisions share a plain name: what any of them keeps stays kept. (A creator's kind is never a closed container:
+/// its record has no such section.)
+fn learn(kept: &mut BTreeMap<String, BTreeSet<u64>>, kind: &str, fields: &BTreeMap<u64, Value>) {
+    use crate::kinds::defined;
+    if !defined::is_definition(kind) {
+        return;
+    }
+    let Some(Value::Bytes(bytes)) = fields.get(&defined::ENTRY) else {
+        return;
+    };
+    if bytes.is_empty() {
+        return;
+    }
+    let d = match defined::named(fields) {
+        Some(full) => defined::stored(full, bytes),
+        None => defined::read(bytes, &|_| false)
+            .ok()
+            .map(std::sync::Arc::new),
+    };
+    let Some(d) = d else { return };
+    let name = plain(&d.full);
+    let new = crate::unnamed::kept_fields(&d.entry);
+    if !new.is_empty() {
+        kept.entry(name.to_owned()).or_default().extend(new);
+    }
+}
+
+/// The kind of each node `effects` make, an arrival's among them.
+fn made(effects: &[&Effect]) -> BTreeMap<Id, Name> {
+    let mut out = BTreeMap::new();
+    for e in effects {
+        let changes = match &e.body {
+            Body::Changes(cs) => cs.as_slice(),
+            Body::Transfer(TransferRec::Arrive { carried, .. }) => carried.as_slice(),
+            _ => &[],
+        };
+        for c in changes {
+            if let Change::Create { node, kind, .. } = &c.change {
+                out.insert(*node, kind.clone());
+            }
+        }
+    }
+    out
 }
 
 impl Shown {
     /// `world` as it stands, and the public's copy of it.
     pub fn new(world: State, closed: ClosedKinds) -> (Shown, State) {
+        Shown::keeping(world, closed, None)
+    }
+
+    /// [`Shown::new`], the public's copy without the fields `kept` names when given, and then without the kept
+    /// fields of the kinds a creator defined in the world too.
+    pub fn keeping(world: State, closed: ClosedKinds, kept: Option<KeptFields>) -> (Shown, State) {
+        let mut kept = kept.map(|k| BTreeMap::clone(&k));
+        if let Some(kept) = &mut kept {
+            let root = world.nodes.values().filter(|n| n.parent == Some(world.root));
+            for n in root {
+                learn(kept, n.kind.as_str(), &n.fields);
+            }
+        }
         let mut public = world.clone();
+        if let Some(kept) = kept.as_ref().filter(|k| !k.is_empty()) {
+            let flying = public.in_flight.values_mut().flat_map(|f| f.nodes.values_mut());
+            for n in public.nodes.values_mut().chain(flying) {
+                if let Some(fields) = kept.get(plain(n.kind.as_str())) {
+                    n.fields.retain(|f, _| !fields.contains(f));
+                }
+            }
+        }
         let inside = {
             let places = Places::new(&world, &closed);
             let live = world.nodes.keys();
@@ -107,7 +178,12 @@ impl Shown {
             }
             public.in_flight.retain(|t, _| !lost.contains(t));
         }
-        (Shown { closed, world }, public)
+        let shown = Shown {
+            closed,
+            kept,
+            world,
+        };
+        (shown, public)
     }
 
     /// The whole world, what is inside closed containers with it.
@@ -126,8 +202,50 @@ impl Shown {
             Body::Timers(timers) => self.timers(e, timers, public),
             Body::Time(_) => None,
         };
+        let told = self.unkept(e, told);
+        if let (Some(kept), Body::Changes(cs)) = (&mut self.kept, &e.body) {
+            for c in cs {
+                if let Change::Create { kind, fields, .. } = &c.change {
+                    learn(kept, kind.as_str(), fields);
+                }
+            }
+        }
         self.world.apply_entry(header, e)?;
         Ok(told)
+    }
+
+    /// `told`, what the public is told instead of `e` (none: `e` as it is), without the fields kept from it
+    /// ([`crate::unnamed::entry_unkept`]), by the kind of each node as the world has it before `e`, or as the entry
+    /// makes it.
+    fn unkept(&self, e: &Effect, told: Told) -> Told {
+        let Some(kept) = self.kept.as_ref().filter(|k| !k.is_empty()) else {
+            return told;
+        };
+        let all: Vec<&Effect> = match &told {
+            Some(t) => t.iter().chain([e]).collect(),
+            None => vec![e],
+        };
+        let made = made(&all);
+        let keeps = |node: Id, field: u64| {
+            let flying = || self.world.in_flight.values().find_map(|f| f.nodes.get(&node));
+            let kind = made
+                .get(&node)
+                .or_else(|| self.world.nodes.get(&node).map(|n| &n.kind))
+                .or_else(|| flying().map(|n| &n.kind));
+            kind.and_then(|k| kept.get(plain(k.as_str())))
+                .is_some_and(|f| f.contains(&field))
+        };
+        match told {
+            Some(t) => {
+                let cut = t.iter().filter_map(|e| crate::unnamed::entry_unkept(e, &keeps));
+                Some(cut.collect())
+            }
+            None => {
+                let mut writes = false;
+                crate::unnamed::entry_writes(e, &mut |n, f| writes |= keeps(n, f));
+                writes.then(|| crate::unnamed::entry_unkept(e, &keeps).into_iter().collect())
+            }
+        }
     }
 
     fn places(&self) -> Places<'_> {
