@@ -483,7 +483,7 @@ pub struct Shipped {
     pub bytes: u64,
 }
 
-/// One pass of [`Shipper::due`], at `at_us`: what shipped, and each store that did not and why.
+/// One pass of [`Shipper::due`], ended at `at_us`: what shipped, and each store that did not and why.
 #[derive(Default)]
 pub struct Pass {
     pub at_us: u64,
@@ -509,7 +509,8 @@ pub const RETRY_MAX_S: u64 = 60;
 struct Look {
     /// When it is next looked at (µs).
     next: u64,
-    /// The hash of the copy the bucket last took from this shipper: noted once it is written, never before.
+    /// The hash of the copy the bucket last took from this shipper: noted once it is written, never before, and
+    /// forgotten when a later try fails, for a write that failed here may have reached the bucket.
     shipped: Option<[u8; 32]>,
     /// How many times in a row it has failed.
     failed: u32,
@@ -525,7 +526,7 @@ pub fn object_key(e: &Entry) -> String {
     }
 }
 
-/// Ships a machine's stores: each when it has changed, at most every `ship_s` seconds. The caller reads the clock.
+/// Ships a machine's stores: each when it has changed, at most every `ship_s` seconds. The clock is the caller's.
 pub struct Shipper<S: Store> {
     pub bucket: S,
     pub key: Key,
@@ -560,18 +561,25 @@ impl<S: Store> Shipper<S> {
         }
     }
 
-    /// Ships every store whose time has come and whose copy differs from the last one shipped. A store that fails (its
-    /// copy, or a call to the bucket) holds no other up and stays unshipped: it is tried again after 1 s, then 2, 4
-    /// and so on to [`RETRY_MAX_S`], until it goes through.
-    pub fn due(&mut self, now_us: u64) -> Pass {
-        let mut pass = Pass {
-            at_us: now_us,
-            ..Pass::default()
-        };
-        for e in &self.stores {
+    /// Ships every store whose time has come and whose copy differs from the last one shipped. `clock` is read before
+    /// and after each store, as one may take minutes. A store that fails (its copy, or a call to the bucket) stays
+    /// unshipped: it is tried again 1 s after the try ended, then 2, 4 and so on to [`RETRY_MAX_S`], until it goes
+    /// through. It holds no other up: the stores that failed come last, and before them the ones that ship most often
+    /// (a world's list of erased words first).
+    pub fn due(&mut self, clock: &dyn Fn() -> u64) -> Pass {
+        let mut pass = Pass::default();
+        let mut order: Vec<(bool, u64, usize)> = Vec::new();
+        for (i, e) in self.stores.iter().enumerate() {
+            let failing = self.looks.get(&object_key(e)).is_some_and(|l| l.failed > 0);
+            order.push((failing, e.ship_s, i));
+        }
+        order.sort_unstable();
+        for (_, _, i) in order {
+            let e = &self.stores[i];
             let k = object_key(e);
             let mut look = self.looks.get(&k).copied().unwrap_or_default();
-            if now_us < look.next {
+            let start = clock();
+            if start < look.next {
                 continue;
             }
             match self.ship(e, &k, look.shipped) {
@@ -579,7 +587,7 @@ impl<S: Store> Shipper<S> {
                 Ok(None) => look.failed = 0,
                 Ok(Some((hash, shipped))) => {
                     look = Look {
-                        next: now_us.saturating_add(e.ship_s.saturating_mul(1_000_000)),
+                        next: start.saturating_add(e.ship_s.saturating_mul(1_000_000)),
                         shipped: Some(hash),
                         failed: 0,
                     };
@@ -587,13 +595,15 @@ impl<S: Store> Shipper<S> {
                 }
                 Err(why) => {
                     let wait_s = (1u64 << look.failed.min(6)).min(RETRY_MAX_S);
-                    look.next = now_us.saturating_add(wait_s * 1_000_000);
+                    look.next = clock().saturating_add(wait_s * 1_000_000);
+                    look.shipped = None;
                     look.failed = look.failed.saturating_add(1);
                     pass.failed.push((e.name.clone(), why));
                 }
             }
             self.looks.insert(k, look);
         }
+        pass.at_us = clock();
         pass
     }
 
@@ -856,7 +866,7 @@ pub fn run(
         .spawn(move || {
             let mut said = Said::default();
             loop {
-                for line in said.lines(&shipper.due(unix_us())) {
+                for line in said.lines(&shipper.due(&unix_us)) {
                     eprintln!("{program}: {line}");
                 }
                 std::thread::sleep(std::time::Duration::from_secs(1));

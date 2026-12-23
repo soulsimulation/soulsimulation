@@ -6,10 +6,12 @@
 //! A store whose shipping failed is tried again until it goes through, and holds no other store up (#9580): the program
 //! with a bucket that cannot be read for one store, and the shipper alone over a store that refuses by key.
 
+use std::cell::{Cell, RefCell};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -214,11 +216,16 @@ fn a_store_that_could_not_ship_ships_once_the_bucket_answers() {
     assert_eq!(log.matches("backup: shipping again").count(), 1, "{log}");
 }
 
-/// A store that refuses every write of `key` while `left` is not 0, counting it down.
+/// A store that refuses every write of `key` while `left` is not 0, counting it down. Such a write may have arrived all
+/// the same (`lands`), and take its time (`takes`, added to the test's clock). `puts` names every write asked, in order.
 struct Refuses {
     inner: Memory,
     key: String,
     left: Mutex<(u64, u64)>,
+    lands: bool,
+    takes: u64,
+    clock: Rc<Cell<u64>>,
+    puts: RefCell<Vec<String>>,
 }
 
 impl Refuses {
@@ -227,6 +234,10 @@ impl Refuses {
             inner: Memory::default(),
             key: key.to_owned(),
             left: Mutex::new((times, 0)),
+            lands: false,
+            takes: 0,
+            clock: Rc::default(),
+            puts: RefCell::default(),
         }
     }
 
@@ -242,11 +253,17 @@ impl Store for Refuses {
     }
 
     fn put(&self, key: &str, bytes: &[u8], when: When) -> R<String> {
+        let name = key.rsplit('/').next().unwrap_or_default();
+        self.puts.borrow_mut().push(name.to_owned());
         if key == self.key {
             let mut left = self.left.lock().unwrap();
             left.1 += 1;
             if left.0 > 0 {
                 left.0 -= 1;
+                self.clock.set(self.clock.get() + self.takes);
+                if self.lands {
+                    self.inner.put(key, bytes, when)?;
+                }
                 return refuse("store-unreachable", "a planted refusal");
             }
         }
@@ -308,7 +325,7 @@ fn a_file_that_never_changes_ships_after_one_refusal() {
     let dir = scratch("once");
     let mut shipper = world_shipper(&dir, "facts", 1);
     let mut said = Said::default();
-    let first = shipper.due(S);
+    let first = shipper.due(&|| S);
     assert_eq!(
         first
             .failed
@@ -326,10 +343,10 @@ fn a_file_that_never_changes_ships_after_one_refusal() {
         "{lines:?}"
     );
     // Before its next try nothing is shipped, and nothing says so.
-    let between = shipper.due(S + S / 2);
+    let between = shipper.due(&|| S + S / 2);
     assert!(between.failed.is_empty() && shipped(&between).is_empty());
     assert_eq!(said.lines(&between), Vec::<String>::new());
-    let again = shipper.due(2 * S);
+    let again = shipper.due(&|| 2 * S);
     assert_eq!(shipped(&again), ["facts"]);
     assert_eq!(
         said.lines(&again),
@@ -342,7 +359,7 @@ fn a_file_that_never_changes_ships_after_one_refusal() {
     );
     // Shipped, it is written once: the file has not changed.
     for s in 3..1_000 {
-        assert!(!shipped(&shipper.due(s * S)).contains(&"facts"));
+        assert!(!shipped(&shipper.due(&|| s * S)).contains(&"facts"));
     }
     assert_eq!(shipper.bucket.asked(), 2, "one refused, one taken");
 }
@@ -352,7 +369,7 @@ fn a_store_that_always_fails_holds_no_other_up_and_is_asked_less_and_less() {
     let dir = scratch("always");
     let mut shipper = world_shipper(&dir, "world-tokens", u64::MAX);
     let mut said = Said::default();
-    let first = shipper.due(S);
+    let first = shipper.due(&|| S);
     let names = shipped(&first);
     for n in ["facts", "world-json", "support"] {
         assert!(names.contains(&n), "{n} ships in the same pass: {names:?}");
@@ -366,7 +383,7 @@ fn a_store_that_always_fails_holds_no_other_up_and_is_asked_less_and_less() {
     // An hour of passes, one a second: when the failing store was tried, and when that was said.
     let (mut tried, mut told) = (vec![1], Vec::new());
     for s in 2..3_600 {
-        let pass = shipper.due(s * S);
+        let pass = shipper.due(&|| s * S);
         for line in said.lines(&pass) {
             let behind = format!(": world-tokens ({} s behind): ", s - 1);
             assert!(line.contains(&behind), "{line}");
@@ -388,7 +405,7 @@ fn a_store_that_always_fails_holds_no_other_up_and_is_asked_less_and_less() {
     // The bucket answers again: the store arrives within the longest wait, and that is said.
     shipper.bucket.left.lock().unwrap().0 = 0;
     let back = (3_600..3_600 + RETRY_MAX_S).find_map(|s| {
-        let pass = shipper.due(s * S);
+        let pass = shipper.due(&|| s * S);
         (shipped(&pass) == ["world-tokens"]).then(|| said.lines(&pass))
     });
     let back = back.expect("it ships within the longest wait");
@@ -401,4 +418,74 @@ fn a_store_that_always_fails_holds_no_other_up_and_is_asked_less_and_less() {
         held(&shipper, "world-tokens").unwrap()[0].1,
         b"a token's hash\n"
     );
+}
+
+#[test]
+fn a_write_that_failed_here_and_arrived_is_written_over_when_the_file_goes_back() {
+    let dir = scratch("arrived");
+    let mut shipper = world_shipper(&dir, "facts", 0);
+    shipper.bucket.lands = true;
+    assert!(shipped(&shipper.due(&|| S)).contains(&"facts"));
+    let file = dir.join("w1/facts.json");
+    let first = std::fs::read(&file).unwrap();
+    // The file changes; the bucket takes the new copy and its answer is lost.
+    std::fs::write(&file, "another").unwrap();
+    shipper.bucket.left.lock().unwrap().0 = 1;
+    let mut said = Said::default();
+    let lost = shipper.due(&|| 300 * S);
+    assert_eq!(lost.failed.len(), 1);
+    said.lines(&lost);
+    assert_eq!(held(&shipper, "facts").unwrap()[0].1, b"another");
+    // It goes back to what was shipped before: the bucket gets that again, and it is said.
+    std::fs::write(&file, &first).unwrap();
+    let back = shipper.due(&|| 301 * S);
+    assert_eq!(held(&shipper, "facts").unwrap()[0].1, first);
+    assert_eq!(
+        said.lines(&back),
+        ["backup: shipping again: facts (1 s behind)"]
+    );
+}
+
+#[test]
+fn a_large_store_that_fails_slowly_pauses_and_lets_the_others_go_first() {
+    let dir = scratch("slow");
+    let mut shipper = world_shipper(&dir, "uploads", u64::MAX);
+    let world = dir.join("w1");
+    std::fs::create_dir_all(world.join("uploads")).unwrap();
+    std::fs::create_dir_all(world.join("log.text")).unwrap();
+    std::fs::write(world.join("uploads/a-model"), vec![7; 100_000]).unwrap();
+    std::fs::write(world.join("log.text/removed"), "").unwrap();
+    // Each try of it takes two minutes and fails, as on a slow link.
+    let clock = Rc::clone(&shipper.bucket.clock);
+    shipper.bucket.takes = 120 * S;
+    clock.set(S);
+    let mut erased = 0;
+    let mut waits = Vec::new();
+    while clock.get() < 3_600 * S {
+        let (at, tries) = (clock.get(), shipper.bucket.asked());
+        shipper.bucket.puts.borrow_mut().clear();
+        // Each pass finds a word erased and the facts changed.
+        erased += 1;
+        std::fs::write(world.join("log.text/removed"), "x".repeat(erased)).unwrap();
+        std::fs::write(world.join("facts.json"), format!("facts {erased}")).unwrap();
+        let clocked = Rc::clone(&clock);
+        shipper.due(&move || clocked.get());
+        let puts = shipper.bucket.puts.borrow().clone();
+        assert_eq!(puts[0], "removals", "at {} s: {puts:?}", at / S);
+        assert_eq!(
+            held(&shipper, "removals").unwrap()[0].1.len(),
+            erased,
+            "an erasure is in the bucket after every pass"
+        );
+        if shipper.bucket.asked() > tries {
+            let last = puts.last().map(String::as_str);
+            assert!(tries == 0 || last == Some("uploads"), "last: {puts:?}");
+            waits.push(at / S);
+        }
+        clock.set(clock.get() + S);
+    }
+    // The tries begin 120 s and the wait apart: the wait counts from a try's end.
+    let gaps: Vec<u64> = waits.windows(2).map(|w| w[1] - w[0]).collect();
+    assert_eq!(gaps[..7], [121, 122, 124, 128, 136, 152, 180], "{gaps:?}");
+    assert!(gaps[6..].iter().all(|g| *g == 180), "{gaps:?}");
 }

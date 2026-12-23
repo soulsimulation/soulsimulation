@@ -139,7 +139,7 @@ fn machine_a(args: &[String]) -> R<()> {
     std::thread::spawn(move || {
         loop {
             let at = unix_us();
-            let pass = shipper.due(at);
+            let pass = shipper.due(&unix_us);
             for s in pass.shipped {
                 ship_say(format!("shipped {at} {} {} {}", s.name, s.key, s.bytes));
             }
