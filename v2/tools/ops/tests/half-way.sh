@@ -152,7 +152,9 @@ exec "$D/real/worldd" "\$@"
 SH
 echo no > "$D/c-dies"
 install -m 755 "$t/gatewayd" "$t/deploy" "$t/gateway-upgrade" "$D/bins/"
-for b in directoryd world-aside assets-check store-copy templates; do printf '#!/bin/sh\nexit 0\n' > "$D/bins/$b"; done
+tools=$(sed -n 's/^TOOLS=(\(.*\))$/\1/p' "$new/v2/tools/ops/release/release.sh")
+[ -n "$tools" ] || { echo "release.sh names no tools"; exit 1; }
+for b in directoryd $tools; do [ -f "$D/bins/$b" ] || printf '#!/bin/sh\nexit 0\n' > "$D/bins/$b"; done
 chmod 755 "$D"/bins/*
 echo '<!doctype html>' > "$D/page/index.html"
 echo 'export function initSync() {}' > "$D/pkg/replica.js"

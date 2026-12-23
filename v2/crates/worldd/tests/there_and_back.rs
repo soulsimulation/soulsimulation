@@ -30,7 +30,7 @@ stop() {
   echo "unit: did not stop in 30 s: killed" >> "$dir/log"
   kill -9 "$(cat "$dir/pid")"
 }
-# With UNIT_RAW the earlier build itself with those arguments beside its folder's, as the launcher would start it.
+# With UNIT_RAW the build THERE_CUTTER itself with those arguments beside its folder's, as the launcher would start it.
 start() {
   local n=${1#worldd@} run
   n=${n%.service}
@@ -38,7 +38,7 @@ start() {
   echo "unit: start" >> "$dir/log"
   run=("$THERE_BIN/supervisor" launch "$n")
   # shellcheck disable=SC2206 # words are meant
-  [ -z "${UNIT_RAW:-}" ] || run=(env "WORLDD_BUILD=$UNIT_RAW_BUILD" "$THERE_OLD" serve --dir "$WORLDS_ROOT/worlds/$n" $UNIT_RAW)
+  [ -z "${UNIT_RAW:-}" ] || run=(env "WORLDD_BUILD=$UNIT_RAW_BUILD" "$THERE_CUTTER" serve --dir "$WORLDS_ROOT/worlds/$n" $UNIT_RAW)
   WORLDD_SOCKET=$WORLDS_ROOT/../run/$n.sock UNIT_DIR=$dir setsid bash -c \
     '"$@" < /dev/null & echo $! > "$UNIT_DIR/pid"; s=0; wait $! || s=$?; echo "$s" > "$UNIT_DIR/status"' _ "${run[@]}" \
     >> "$dir/log" 2>&1 < /dev/null &
@@ -231,7 +231,7 @@ struct Place {
     kept: std::cell::RefCell<BTreeMap<u64, Vec<u8>>>,
     /// Records read before that a later look found gone or different: none, or the log did not go on.
     lost: std::cell::RefCell<Vec<String>>,
-    /// The earlier build by itself with these arguments, in place of the launcher.
+    /// The build THERE_CUTTER by itself with these arguments, in place of the launcher.
     raw: String,
     /// Its starts let it sleep, through this alarm daemon.
     alarms: Option<Child>,
@@ -403,7 +403,7 @@ impl Place {
             .env("BRAIN_MODE", "fake")
             .env("SOULS_SLEEP", if self.alarms.is_some() { "1" } else { "0" })
             .env("UNIT_RAW", &self.raw)
-            .env("UNIT_RAW_BUILD", &self.old)
+            .env("UNIT_RAW_BUILD", if self.raw.is_empty() { "" } else { "cutter" })
     }
 
     fn systemctl(&self, args: &[&str]) -> Command {
@@ -1685,10 +1685,21 @@ impl Place {
         self.compare(stage, before, hands);
     }
 
-    /// `soul` opens chest 2, which nobody locked, takes the bowl out, puts it back and shuts it.
+    /// `soul` opens chest 2, which nobody locked, takes the bowl out, puts it back and shuts it; the bowl is put in
+    /// first when it is not there yet. With an entry from before a chest held things, it is opened and shut.
     fn out_and_in(&mut self, stage: &str, soul: usize, bowl: usize) {
-        self.front_of(soul, 2);
         let (chest, name) = (self.nodes["chest_2"], format!("bowl_{bowl}"));
+        if !self.plays_on() {
+            self.front_of(soul, 2);
+            let said = [self.on(soul, "eden:open", "chest_2"), self.on(soul, "eden:close", "chest_2")];
+            let yes = said.iter().all(|g| g.kind == 1);
+            self.ask(&format!("{stage}: a chest is opened and shut (its entry holds nothing)"), yes, &said);
+            return;
+        }
+        if self.put(&name).0 != Some(chest) {
+            self.fill(stage, soul, bowl, 2, false);
+        }
+        self.front_of(soul, 2);
         let mut said = vec![self.on(soul, "eden:open", "chest_2")];
         said.push(self.with(soul, "eden:take_out", chest, &name));
         let out = self.put(&name).0 != Some(chest);
@@ -1781,8 +1792,9 @@ fn a_world_whose_log_was_cut() {
     let mut p = Place::new("f", &library, &with_a_load(), 4, &[]);
     let (old, new) = (p.old.clone(), p.new.clone());
     println!("SCENE f");
-    // The earlier build cuts its own log. A cut waits for the archive's closed objects, which it closes as it stops:
-    // so what it writes in one start is cut in the next.
+    // A cut waits for the archive's closed objects, and one closes at 64 MiB of records or as a world day ends. So the
+    // log is cut by a build of the earlier release that differs in that one number (THERE_CUTTER, 64 KiB); then the
+    // release itself serves the world.
     p.raw = "--compact-after 1 --checkpoint-every 20000".into();
     // A moment the archive is asked for at each later stage: all of it lies before the cut.
     p.walk_and_talk("0 old, before the cut", 3, TALK);
@@ -1791,7 +1803,6 @@ fn a_world_whose_log_was_cut() {
     let mut first = 0;
     for _ in 0..4 {
         p.switched(Place::restart);
-        p.answers("0 old, cutting", &old);
         for n in 0..20 {
             let z = TALK[1] + if n % 2 == 0 { 4000 } else { 0 };
             p.walk(3, [TALK[0], z]);
@@ -1813,7 +1824,7 @@ fn a_world_whose_log_was_cut() {
         p.done();
         return;
     }
-    p.fill("0 old", 2, 1, 2, false);
+    p.out_and_in("0 old", 2, 1);
     let crew = p.lift([0, 1], "crate_a", A);
     let got = p.carry(0, 4000);
     p.ask("0 old: a crew carries", got.kind == 1, &got);
@@ -1860,7 +1871,7 @@ fn sleeper(tag: &str, how: Sleeper) {
     p.let_it_sleep();
     p.switched(Place::restart);
     p.answers(&stage("0 old"), &old);
-    p.fill(&stage("0 old"), 0, 1, 2, false);
+    p.out_and_in(&stage("0 old"), 0, 1);
     p.walk_and_talk(&stage("0 old"), 1, TALK);
     let own = p.digest();
     let mut before = p.falls_asleep(&stage("0 old"));
@@ -2124,7 +2135,7 @@ fn acts_under_way_at_the_switch() {
         p.one_end(stage, 5, "the practice under way");
         let now = practices(&p);
         p.ask(&format!("{stage}: the practice counted once"), now == had + 1, (had, now));
-        let got = p.walk(2, [CHAIR[0], CHAIR[1] + 1500]);
+        let got = p.act(2, "eden:rise", None, BTreeMap::new());
         let on = p.state().nodes.get(&seated).and_then(|n| n.parent);
         p.ask(&format!("{stage}: the seated Soul gets up"), got.kind == 1 && on != Some(chair), &got);
         let got = p.on(3, "hands:set-down", &bowl);
@@ -2153,7 +2164,7 @@ fn from_the_release_before(tag: &str, straight: bool) {
     println!("SCENE {tag}");
     let began = p.parts().len();
     p.answers("0 first", &first);
-    p.fill("0 first", 2, 1, 2, false);
+    p.out_and_in("0 first", 2, 1);
     p.walk_and_talk("0 first", 3, TALK);
     let crew = p.lift([0, 1], "crate_a", A);
     let got = p.carry(0, 4000);
@@ -2202,7 +2213,7 @@ fn asleep_from_the_release_before(tag: &str, through: bool) {
     p.let_it_sleep();
     p.switched(Place::restart);
     p.answers(&stage("0 first"), &first);
-    p.fill(&stage("0 first"), 0, 1, 2, false);
+    p.out_and_in(&stage("0 first"), 0, 1);
     p.walk_and_talk(&stage("0 first"), 1, TALK);
     let starts = |p: &Place| {
         let log = std::fs::read_to_string(p.base.join("unit/log")).unwrap();
@@ -2367,9 +2378,17 @@ fn a_disk_with_no_room() {
     let own = p.digest();
     let (ok, said) = p.deployed("THERE_NEW", &new, &[]);
     p.ask("1: refused for want of room", !ok && said.contains("no-room"), said.lines().last());
-    let copies = std::fs::read_dir(p.base.join("m/rehearsals")).into_iter().flatten().flatten();
-    let copies = copies.filter(|e| e.path().is_dir()).count();
-    p.ask("1: nothing was copied", copies == 0, copies);
+    // Its folder for the copy is made before it looks at the room.
+    let (mut copied, mut stack) = (Vec::new(), vec![p.base.join("m/rehearsals")]);
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            match e.path().is_dir() {
+                true => stack.push(e.path()),
+                false => copied.push(e.file_name()),
+            }
+        }
+    }
+    p.ask("1: nothing was copied", copied.is_empty(), copied.len());
     p.ask("1: the world was not restarted, its entries are its own", starts(&p) == had && p.digest() == own, had);
     p.answers("1 still old", &old);
     p.compare("1 still old", &before, &[]);

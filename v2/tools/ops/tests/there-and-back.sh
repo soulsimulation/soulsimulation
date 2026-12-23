@@ -4,6 +4,8 @@
 #
 #   there-and-back.sh <the new build's checkout> <the earlier release's checkout> <a short empty folder for the worlds>
 #
+# The world whose log was cut gets its cut from a third build: the earlier release with archive objects of 64 KiB in
+# place of 64 MiB, for a log is cut only behind a closed object. The release itself serves the world after the cut.
 # THERE_TESTS names the tests to run instead of the usual ones. THERE_FIRST_AT is a checkout of the release before the
 # earlier one, for worlds it made (worlds_of_the_release_before is left out without it).
 # With THERE_AIR=1 also the scene of loads left in the air: back on the earlier release, and each build started again.
@@ -26,13 +28,23 @@ if [ -n "${THERE_FIRST_AT:-}" ]; then
   if [ ! -x "$first/v2/target/release/worldd" ]; then (cd "$first/v2" && cargo build --release --locked -p worldd); fi
   export THERE_FIRST="$first/v2/target/release/worldd" THERE_FIRST_KINDS="$first/content/kinds"
 fi
+cut=$old/v2/target/cut
+if [ ! -x "$cut/worldd" ]; then
+  mkdir -p "$cut/src"
+  git -C "$old" archive HEAD | tar -x -C "$cut/src"
+  sed -i 's/^pub const TARGET: usize = 64 << 20;$/pub const TARGET: usize = 64 << 10;/' "$cut/src/v2/tools/archive/src/lib.rs"
+  grep -q '^pub const TARGET: usize = 64 << 10;$' "$cut/src/v2/tools/archive/src/lib.rs"
+  (cd "$cut/src/v2" && cargo build --release --locked -p worldd --bin worldd)
+  cp "$cut/src/v2/target/release/worldd" "$cut/worldd"
+fi
+export THERE_CUTTER="$cut/worldd"
 cd "$new/v2"
 cargo build --release --locked -p worldd --bin worldd
 cargo build --release --locked -p supervisor --bin supervisor
 cargo build --release --locked -p ops --bin deploy
 # kept apart: the tests' own build may write target/release again
 mkdir -p "$out/bin" && cp target/release/worldd target/release/supervisor target/release/deploy "$out/bin/"
-shasum -a 256 "$old/v2/target/release/worldd" "$out/bin/worldd"
+shasum -a 256 "$old/v2/target/release/worldd" "$THERE_CUTTER" "$out/bin/worldd"
 cargo test --release --locked -p worldd --test there_and_back --no-run
 export THERE_OLD="$old/v2/target/release/worldd" THERE_NEW="$out/bin/worldd" THERE_BIN="$out/bin" THERE_OUT="$out"
 export THERE_OLD_KINDS="$old/content/kinds" THERE_NEW_KINDS="$new/content/kinds"
