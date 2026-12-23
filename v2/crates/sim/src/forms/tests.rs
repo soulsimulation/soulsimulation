@@ -938,6 +938,31 @@ fn f2_a3_a_resend_across_a_restart_gets_the_first_receipt() {
     assert_eq!(effect_entries(&log).len(), 1);
 }
 
+/// #9728: a run whose body has gone out of the world, and its thing (a wave: the body is the thing), is told ended at a
+/// restart and writes nothing: the world has no node for its ending, and would refuse it at each restart.
+#[test]
+fn i9728_a_run_whose_body_is_gone_too_writes_no_ending_at_a_restart() {
+    let (entry, form) = effecting();
+    let mut b = Bench::new();
+    let (body, node) = b.add(&entry, Vec3::new(0, 0, 3_000_000), Vec3::ZERO);
+    let it = intent(body, 11);
+    assert!(matches!(
+        b.ask(body, node, &entry, &form, Limits::default(), it),
+        Ok(Asked::Started(_))
+    ));
+    let mut log = Vec::new();
+    b.tick();
+    b.flush(&mut log);
+    assert!(!b.forms.is_empty(), "it runs");
+    let told = |gone: &dyn Fn(Id) -> bool| {
+        let f = Forms::recover(&log, b.now, gone);
+        (f.ended.len(), f.out.len())
+    };
+    assert_eq!(told(&|_| false), (1, 1), "both there");
+    assert_eq!(told(&|n| n == node), (1, 1), "the thing gone: at the body");
+    assert_eq!(told(&|_| true), (1, 0), "both gone");
+}
+
 /// Whether entry `e` is a run's move record for viewers (#3741).
 fn is_move_record(e: &Effect) -> bool {
     e.events
