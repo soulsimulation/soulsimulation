@@ -7,7 +7,8 @@
 // (`served-fork-support-mismatch`).
 //
 // A world whose support never shipped (it has not started on a build that ships it) is refused with the reason and
-// nothing is left; with the template its release made (`--templates`), it comes back.
+// nothing is left; with the template its release made (`--templates`), it comes back. So is a world whose copy of its
+// own support in the bucket does not fit it: that copy is taken away whole, and the template's fork is used if it fits.
 //
 // Drives the built programs:   cargo build -p worldd -p templates -p ops -p supervisor && node --test tools/ops/restore-after-release.test.mjs
 //   MADE_BIN, MADE_ROOT   an earlier release's built programs (worldd, templates) and its checkout: the world is then
@@ -48,6 +49,12 @@ function published(d, bin, root, kinds) {
   r = sh(join(bin, 'templates'), [join(src, 'facts.json'), out, '--name', NAME, '--support', support]);
   assert.equal(r.status, 0, `publish: ${r.stderr}`);
   return out;
+}
+
+/** The build the directory pins for the world, as its placement does: the hash of the worldd that serves it. */
+function pinned(instance, env) {
+  const pin = sh(join(BIN, 'supervisor'), ['pin', instance, `1220${createHash('sha256').update(readFileSync(join(BIN, 'worldd'))).digest('hex')}`], { env });
+  assert.equal(pin.status, 0, `pin: ${pin.stdout}${pin.stderr}`);
 }
 
 /** The world served with its store and backup until what it ships has stopped changing, then killed as a lost machine is. */
@@ -137,9 +144,7 @@ test('a world made from pond-village before a release comes back from its backup
     const machine = join(d, 'machine'), store = join(machine, 'directory'), backup = join(d, 'backup'), key = join(d, 'backup.key');
     writeFileSync(key, 'a test passphrase, never production\'s\n');
     const env = { PATH: process.env.PATH, HOME: d, TMPDIR: d, SOULS_BACKUP_URL: `folder:${backup}`, SOULS_BACKUP_KEY_FILE: key };
-    // The build the directory pins for the world, as its placement does: the hash of the worldd that serves it.
-    const pin = sh(join(BIN, 'supervisor'), ['pin', instance, `1220${createHash('sha256').update(readFileSync(join(BIN, 'worldd'))).digest('hex')}`], { env: { ...env, WORLDS_ROOT: machine } });
-    assert.equal(pin.status, 0, `pin: ${pin.stdout}${pin.stderr}`);
+    pinned(instance, { ...env, WORLDS_ROOT: machine });
     const said = await servedAndLost(world, store, backup, env);
     const own = support(world);
     assert.ok(Object.keys(own).some((f) => f.startsWith('entries/')) && own.boot && own['facts.json'], 'the lost world had facts, a boot and entries');
@@ -167,7 +172,7 @@ test('a world made from pond-village before a release comes back from its backup
     console.log(`the same with no support of its own in the bucket: exit ${refused.r.status}\n${refused.r.stdout}${refused.r.stderr}`);
     assert.equal(refused.r.status, 2, 'refused, not "restored"');
     assert.match(refused.r.stderr, /restore-support-mismatch/);
-    assert.match(refused.r.stderr, /is not the one made-before was made from, and the bucket holds no support of its own: nothing is restored/);
+    assert.match(refused.r.stderr, /is not the one made-before was made from, and the bucket holds no support of its own that fits: nothing is restored/);
     assert.doesNotMatch(refused.r.stdout, /restored to/);
     assert.deepEqual(refused.left, [], 'nothing is left');
     // The way back by hand: the template as the world's release made it. Across two builds this build's worldd may
@@ -198,6 +203,47 @@ test('a world made from pond-village before a release comes back from its backup
     assert.equal(forced.r.status, 0);
     assert.match(forced.r.stdout, /^support: .*\bboot\b/m);
     assert.doesNotMatch(forced.r.stdout, /^(store support|support: the world's own)/m);
+    // The bucket holds a copy of the world's own support that does not fit it: here the support of the same world made
+    // from the new template, shipped under the same name by its own `worldd serve`. It has files the right one lacks.
+    const other = join(d, 'other'), otherMachine = join(d, 'other-machine'), otherBackup = join(d, 'other-backup');
+    const f3 = sh(join(BIN, 'worldd'), ['fork', '--from', join(after, NAME, 'ckpt'), '--template', join(after, NAME), '--to', other, '--through', CREATOR, '--scope', instance.split('-')[0]]);
+    assert.equal(f3.status, 0, `fork: ${f3.stderr}`);
+    const otherEnv = { ...env, SOULS_BACKUP_URL: `folder:${otherBackup}` };
+    pinned(instance, { ...otherEnv, WORLDS_ROOT: otherMachine });
+    await servedAndLost(other, join(otherMachine, 'directory'), otherBackup, otherEnv);
+    const extra = Object.keys(support(other)).filter((f) => !(f in own));
+    assert.ok(extra.length > 0, 'the unfit support has a file the world\'s own lacks');
+    const copy = files(otherBackup).find((f) => /\/support$/.test(f)), unfit = join(d, 'backup-unfit');
+    assert.ok(copy && existsSync(join(backup, copy)), 'both worlds shipped their support under one name');
+    cpSync(backup, unfit, { recursive: true });
+    copyFileSync(join(otherBackup, copy), join(unfit, copy));
+    const unfitEnv = { ...env, SOULS_BACKUP_URL: `folder:${unfit}` };
+    const notUsed = /support: the bucket's copy of the world's own does not fit its facts and header \(.+\): not used/;
+    // With no template at all, and with one that does not fit either: refused, and nothing of the copy is left.
+    const none = join(d, 'no-templates');
+    mkdirSync(none);
+    for (const [name, templates] of [['unfit-alone', none], ['unfit-both', after]]) {
+      const no = restore(d, name, instance, templates, store, unfitEnv);
+      console.log(`${name}: the bucket's own copy does not fit: exit ${no.r.status}\n${no.r.stdout}${no.r.stderr}`);
+      assert.equal(no.r.status, 2, 'refused, not "restored"');
+      assert.match(no.r.stderr, notUsed);
+      assert.match(no.r.stderr, /restore-support-mismatch/);
+      assert.doesNotMatch(no.r.stdout, /restored to/);
+      assert.deepEqual(no.left, [], 'nothing is left');
+    }
+    // With the template its release made: that fork is the support, and no file of the unfit copy is among it.
+    if (byHand.r.status === 0) {
+      const instead = restore(d, 'unfit-then-fork', instance, before, store, unfitEnv);
+      console.log(`unfit-then-fork: exit ${instead.r.status}\n${instead.r.stdout}${instead.r.stderr}`);
+      assert.equal(instead.r.status, 0);
+      assert.match(instead.r.stdout, notUsed);
+      const mixed = support(instead.to);
+      assert.deepEqual(extra.filter((f) => f in mixed), [], 'no file of the unfit copy is left');
+      const up4 = await starts(instead.to, env);
+      console.log(`its start: ${up4.ok ? 'listening' : `refused\n${up4.said}`}`);
+      assert.ok(up4.ok, `it starts; it said:\n${up4.said}`);
+      assert.deepEqual(support(instead.to), own, 'the same bytes');
+    }
     // No facts of the world's own in the bucket: nothing says which template it was made from, so no guess.
     const noFacts = join(d, 'backup-no-facts');
     cpSync(bare, noFacts, { recursive: true });
