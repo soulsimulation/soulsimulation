@@ -642,12 +642,9 @@ fn held_outlines(w: &World, h: Handle, thing: Id, sized: bool) -> (Outlines, Opt
     if let Some(o) = outlines_of(w, h) {
         return (o, None);
     }
-    let bulk = sized
-        .then(|| Bulk::of(w, thing))
-        .flatten()
-        .filter(|b| b.bars);
+    let bulk = sized.then(|| Bulk::of(w, thing)).flatten();
     let o = Outlines {
-        clear: bulk.map_or([0, 0], |b| b.half),
+        clear: bulk.filter(|b| b.bars).map_or([0, 0], |b| b.half),
         walk: None,
         front: true,
     };
@@ -1636,7 +1633,7 @@ fn get_down<T>(at: Vec3, side: Vec3, mut fits: impl FnMut(Vec3) -> Option<T>) ->
 struct Held {
     thing: Id,
     o: Outlines,
-    /// Its size by its entry, when it has no boxes and `o` is that size's.
+    /// Its size by its entry, when it has no boxes.
     bulk: Option<Bulk>,
     now: Quat,
     feet: Vec<Foot>,
@@ -1646,7 +1643,7 @@ impl Held {
     /// Its height where it is set down level, µm: never less than [`LOW`].
     fn high(&self) -> i64 {
         match self.bulk {
-            Some(b) => b.high,
+            Some(b) => b.high.max(LOW * 1000),
             None => self.o.walk.map_or(LOW, |w| w[1].max(LOW)) * 1000,
         }
     }
@@ -2025,13 +2022,15 @@ fn on_top(w: &mut World, a: &Ask, held: &Held) -> R<Choice> {
             }
             Ok(Some((p, (lo, hi))))
         };
-        // The footprint asked to lie wholly on the top: the thing's; for one known by its entry's size alone, none where
-        // that has no room even with nothing standing there, so it goes on as one of no size does.
+        // The footprint asked to lie wholly on the top: the thing's. One known by its entry's size alone that has no room
+        // there even with nothing on it goes on as one of no size does, and is kept off by no other of that sort: such a
+        // top is the narrow part a table's boxes know (its leg), or a door's edge, and one thing would fill it.
         let mut clear = o.clear;
-        if bulk.is_some() {
-            let mut fits = false;
+        let mut fits = true;
+        if let Some(b) = bulk {
+            fits = false;
             for (_, _, off) in &spots {
-                if at(clear, *off)?.is_some() {
+                if at(b.half, *off)?.is_some() {
                     fits = true;
                     break;
                 }
@@ -2044,7 +2043,7 @@ fn on_top(w: &mut World, a: &Ask, held: &Held) -> R<Choice> {
             let Some((p, (lo, hi))) = at(clear, off)? else {
                 continue;
             };
-            if near.iter().any(|f| f.meets(lo, hi)) {
+            if near.iter().any(|f| (fits || !f.sized) && f.meets(lo, hi)) {
                 continue;
             }
             let parent = admitting(w, anchor)?;
@@ -2128,11 +2127,8 @@ fn elsewhere(w: &mut World, a: &Ask, held: &Held) -> Option<Id> {
                 anchor: Some(*id),
                 ..a.clone()
             };
-            let Ok(feet) = on_it(w, Some(*id), held.thing, true) else {
-                return false;
-            };
-            let there_held = Held { feet, ..*held };
-            let Ok(c) = on_top(w, &there, &there_held) else {
+            // What the world was read for once: this top's own boxes end where it begins.
+            let Ok(c) = on_top(w, &there, held) else {
                 return false;
             };
             let up = root_of(tree, c.chosen.parent)

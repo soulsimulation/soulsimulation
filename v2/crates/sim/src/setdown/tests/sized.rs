@@ -197,6 +197,18 @@ fn a_full_top_refuses_and_says_where_there_is_room() {
     assert_eq!(r.name, "setdown.no-room");
 }
 
+/// Where a table's boxes know only its leg (Eden's round tables stand so), a thing that fills that top keeps nothing off
+/// it: the next goes on as it did before, on the spot of the first.
+#[test]
+fn a_top_too_small_for_one_thing_is_never_full() {
+    let mut e = world();
+    let (holder, table) = tiered(&mut e, spot(), &[[0, 0, 45, 45, 0, 0, 720]], 720);
+    let first = on(&mut e, holder, "tub", table);
+    for next in ["cup", "book", "tub", "saucer"] {
+        assert_eq!(on(&mut e, holder, next, table), first, "{next}");
+    }
+}
+
 /// What the world itself puts down always comes down: a thing left behind amid cups that leave no place goes where it
 /// went before, and with a place free it goes beside them.
 #[test]
