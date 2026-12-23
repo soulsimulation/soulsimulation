@@ -618,7 +618,9 @@ impl Engine {
             }
             // Every place near has been judged and refused. One who leaves the world waits for no look between the rings
             // (#9719): once those have none it goes; whoever stays holds on until the last look.
-            if self.no_ground.contains(&activity) || retiring.is_some() && self.looks_on(activity) {
+            if self.no_ground.contains(&activity)
+                || retiring.is_some() && std::env::var("L2OLD").is_err() && self.looks_on(activity)
+            {
                 return nowhere;
             }
             // Straight down where nobody refused it, else the places beside are still being judged.
