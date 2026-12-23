@@ -10,7 +10,7 @@ jobs:
   long:
     strategy:
       fail-fast: false
-      matrix: { arm: [change-let-go-every-50th] }
+      matrix: { arm: [change, change-let-go-every-50th] }
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     # The pinned `soul` client's download, as smoke's (#7312).
@@ -53,20 +53,27 @@ jobs:
           rustup target add wasm32-unknown-unknown
       # No cargo cache: it holds debug builds only (the facts-worldd legs' finding, #7648).
       - name: The arm's engine
+        env: { ARM: '${{ matrix.arm }}' }
         run: |
           git fetch -q --depth 1 origin main
           python3 - <<'P'
+          p='v2/crates/worldd/src/views/subscription.rs'; s=open(p).read()
+          a="        let reached = self.reached;\n"; assert s.count(a)==1
+          s=s.replace(a,a+'        if second < reached && !said.is_empty() { eprintln!("trial late word {}", said.len()); }\n')
+          open(p,'w').write(s)
+          import os
+          EVERY = 50 if '50th' in os.environ['ARM'] else 10**18
           p='v2/crates/gatewayd/src/views.rs'; s=open(p).read()
           a="        match tx.try_send(bytes) {\n            Ok(()) => None,\n"; assert s.count(a)==1
           s=s.replace(a,"""        static NTH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                  let sent = if whose == A_CAPTURE && NTH.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 50 == 49 {
+                  let sent = if whose == A_CAPTURE && NTH.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % EVERY == 49 {
                       Err(mpsc::error::TrySendError::Full(bytes))
                   } else {
                       tx.try_send(bytes)
                   };
                   match sent {
                       Ok(()) => None,
-          """)
+          """.replace("EVERY", str(EVERY)))
           open(p,'w').write(s)
           p='v2/crates/gatewayd/src/inbox_store.rs'; s=open(p).read()
           for a in ("    pub fn gap(&mut self, grant: &str, now: i64) -> bool {\n", "    pub fn let_go(&mut self, grant: &str, n: u64, now: i64) -> io::Result<()> {\n"):
@@ -101,4 +108,4 @@ jobs:
         run: |
           d="$RUNNER_TEMP/soul"; git clone -q https://github.com/soulsimulation/soul.git "$d"
           (cd "$d" && npm ci --no-audit --no-fund --silent && npm run --silent kit | tail -2 && git log --oneline -1)
-          node .github/scripts/trial-away-words.mjs --out "$RUNNER_TEMP/aw" --bin "$V2_BIN" --pkg "$SOULS_REPLICA_PKG" --src "$d/src" --rounds 4 --lines 8
+          node .github/scripts/trial-away-words.mjs --out "$RUNNER_TEMP/aw" --bin "$V2_BIN" --pkg "$SOULS_REPLICA_PKG" --src "$d/src" --rounds 6 --lines 8

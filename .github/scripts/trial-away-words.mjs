@@ -46,6 +46,7 @@ try {
     all.said += took.length; all.kept += took.length - missing.length;
     say(`${name}: ${answers.length} asked in ${Date.now() - t - 75_000} ms, ${took.length} heard by it, as the world answered (sequences ${Math.min(...took.map((x) => x.a.sequence))} to ${Math.max(...took.map((x) => x.a.sequence))}), ${have.size} kept, ${missing.length} lost, inbox complete ${[...new Set(have.values())]}, gaps noted for it ${gaps(`${name}, line`)}, captures let go in the burst ${letGo() - before}${missing.length ? `; lost: ${missing.map((x) => `${x.words}@${x.a.sequence}`).join(' ')}` : ''}`);
   }
+  say(`words written with a time in a second already past: ${files(join(out, 'world')).filter((f) => /\.log$/.test(f)).map((f) => (readFileSync(f, 'utf8').match(/trial late word/g) ?? []).length).reduce((x, y) => x + y, 0)}`);
   say(`in all: ${all.said} said, ${all.kept} kept, ${all.said - all.kept} lost; captures let go: ${letGo()}`);
   say(`files: ${files(join(out, 'world')).filter((f) => /inbox/.test(f)).map((f) => f.replace(out, '')).slice(0, 8)}`);
 } catch (e) { failed = true; say(`failed ${e.stack}`); } finally { try { driver?.kill('SIGTERM'); } catch { /* gone */ } await stopWorld(world); process.exit(failed ? 1 : 0); }
