@@ -270,8 +270,13 @@ fn i9211_a_tie_holds_while_the_one_with_its_source_in_hand_sleeps() {
 
 /// A kind a world's own log defines with the words of a tie in it, written before a new one was asked about them: the
 /// world starts on it, its act ties, and the tie is the thing's own as any other is, taken down by the kind's own act.
+/// The same record sent as a new kind's is refused.
 #[test]
 fn i9211_a_kind_defined_earlier_with_a_tie_in_it_loads_and_its_tie_is_its_own() {
+    let new = replica::kinds::defined::effect_words_checked(&parse(SIGN.entry).unwrap());
+    let (name, why) = new.expect_err("a new kind has no such word yet");
+    assert_eq!(name, "kind.invalid");
+    assert!(why.contains("effects.0.from.arg: "), "{why}");
     let mut g = Game::with_stored(SIGN, at_the_table());
     act(&mut g, 0, "yard:raise", None).expect("its own level");
     act(&mut g, 0, "yard:follow", Some(wheel())).expect("tied");
