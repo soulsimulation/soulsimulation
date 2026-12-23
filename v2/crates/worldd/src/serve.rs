@@ -5407,7 +5407,7 @@ fn serve(args: &[String]) -> R<()> {
     worldd::directory::watch(told, world.events.clone(), answers);
     // A served test's clock stops between its runs by design: no watchdog reads it as stalled (#6999).
     if !test_clock {
-        crate::watchdog::watch_noting(
+        crate::watchdog::watch(
             world.beat.clone(),
             world.real,
             crate::watchdog::LIMIT_MS,

@@ -120,15 +120,10 @@ impl Watch {
     }
 }
 
-/// Watches the heartbeat on its own thread: no tick for `limit_ms` is a stall, said and counted, and the world runs
-/// on; no tick for [`HARD_MS`] (or `limit_ms`, if longer) ends the process by name.
-pub fn watch(beat: Arc<Heartbeat>, real: Real, limit_ms: i64) {
-    watch_to(beat, real, limit_ms, HARD_MS);
-}
-
-/// [`watch`] for a served world: as it ends the process it notes in `dir` the load the tick was setting down, if it was
-/// (#9464), so the next start does not do the same again.
-pub fn watch_noting(
+/// Watches a served world's heartbeat on its own thread: no tick for `limit_ms` is a stall, said and counted, and the
+/// world runs on; no tick for [`HARD_MS`] (or `limit_ms`, if longer) ends the process by name. As it ends it notes in
+/// `dir` the load the tick was setting down, if it was (#9464), so the next start does not do the same again.
+pub fn watch(
     beat: Arc<Heartbeat>,
     real: Real,
     limit_ms: i64,
@@ -141,7 +136,7 @@ pub fn watch_noting(
     });
 }
 
-/// [`watch`] with its hard limit given (`--watchdog-hard-ms`).
+/// [`watch`] with its hard limit given (`--watchdog-hard-ms`), and no note.
 pub fn watch_to(beat: Arc<Heartbeat>, real: Real, limit_ms: i64, hard_ms: i64) {
     watch_then(beat, real, limit_ms, hard_ms, || {});
 }
