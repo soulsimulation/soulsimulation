@@ -3134,8 +3134,9 @@ fn a_raised_floors_last_room_taken_off_and_put_back_equals_the_whole() {
 /// #9743: a floor a step up or lower is ground cover once its last room is taken off, and a floor again when the room is
 /// put back: cut in its own squares, as is the ground along a long cover it lies against, whose edge is a step too high
 /// for a body but where the floor is. That stretch of edge is cut from end to end, so the cut reaches squares far from
-/// the floor. So too, a post beside the long cover cuts one square, whose strip runs on to covers far outside it. After
-/// each edit the town equals the whole, in each class.
+/// the floor. So too, a post beside the long cover cuts one square. Such a strip runs on farther than the scene of the
+/// squares cut reaches (4 m and twice the widest doorway, 44 m here): one that ended where that scene ends would run
+/// up to a millimetre beside it. After each edit the town equals the whole, in each class.
 #[test]
 fn a_low_floors_last_room_taken_off_and_put_back_equals_the_whole() {
     let w = testworld::generate(1, 0).expect("the test world");
@@ -3152,19 +3153,19 @@ fn a_low_floors_last_room_taken_off_and_put_back_equals_the_whole() {
     t.prepare_classes(CLASSES).unwrap();
     let kind = building_kinds(&t).0;
     let at = |x: i64| Vec3::new(x * M, 0, cz * M);
-    let mut long = platform(&t, &kind, at(0), (60_000, 700), 200, 300);
+    let mut long = platform(&t, &kind, at(0), (110_000, 700), 200, 300);
     let Changes::Changes(made) = &mut long.effects[0].body else {
         unreachable!()
     };
     let Change::Create { pose, .. } = &mut made[0].change else {
         unreachable!()
     };
-    pose.orientation = Quat::from_yaw_mdeg(1_000).unwrap();
+    pose.orientation = Quat::from_yaw_mdeg(700).unwrap();
     // These may widen the open ground, which is built whole. Its edge is high from x 7 m, where the short one ends.
     apply(&mut t, &long);
     let short = platform(&t, &kind, at(6), (1000, 2000), 150, 310);
     apply(&mut t, &short);
-    let p = low_platform(&t, at(50), (1500, 2000), 150, 200);
+    let p = low_platform(&t, at(90), (1500, 2000), 150, 200);
     apply(&mut t, &p);
     let (floor, room) = (new_id(&t, 201), new_id(&t, 202));
     let equal = |t: &mut Town, p: &Part, what: &str| {
