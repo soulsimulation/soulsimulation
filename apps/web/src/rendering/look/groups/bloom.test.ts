@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import '../record.ts';
 import { resolveLook } from '../record.ts';
-import { lookPasses, type LookPassContext } from '../registry.ts';
+import { lookFrames, lookPasses, lookPatches, type LookFrameContext, type LookPassContext } from '../registry.ts';
 
 const pass = lookPasses().find((p) => p.id === 'bloom')!;
 const record = (bloom: object) => resolveLook('full', { bloom });
@@ -23,4 +23,19 @@ void test('the light above white goes down six sizes and up to a quarter, and no
   assert.equal([...made].find((m) => 'uGain' in m.uniforms)!.uniforms.uGain.value, 0.025, 'in the units of the scene\'s light');
   assert.equal(pass.draw({ ...ctx, record: record({ halfFloat: true }) }), null);
   undo(); assert.equal(gone.size, 3);
+});
+
+void test('only what gives or mirrors light says so: opaque lit materials by their light, round glass by the hour, nothing else', () => {
+  const r = resolveLook('full', { bloom: { strength: 0.05, lamps: 70 }, subjects: { orbs: ['lamp'] } }), patches = lookPatches().filter((p) => p.id.startsWith('bloom-'));
+  const wall = new THREE.MeshStandardMaterial(), label = new THREE.MeshBasicMaterial(), lamp = new THREE.MeshStandardMaterial({ name: 'lamp', transparent: true });
+  const by = (m: THREE.Material, record = r) => patches.filter((p) => p.applies?.(m, null, record, 'full')).map((p) => p.id);
+  assert.deepEqual([wall, label, lamp].map((m) => by(m)), [['bloom-light'], [], ['bloom-orbs']]);
+  assert.deepEqual([wall, lamp].map((m) => by(m, record({}))), [[], []], 'no strength, no patch');
+  const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as unknown as Parameters<THREE.Material['onBeforeCompile']>[0];
+  patches.find((p) => p.id === 'bloom-light')!.patch!(shader, { material: wall, record: r, tier: 'full' });
+  assert.match(shader.fragmentShader, /void main\(\) \{ bloomDrawn\(\); gl_FragColor\.a \+= bloomLight; \}\s*$/);
+  const before = [lamp.blending, lamp.blendSrcAlpha, lamp.blendAlpha], undo = patches.find((p) => p.id === 'bloom-orbs')!.enter!(lamp, null, { material: lamp, record: r, tier: 'full' }) as () => void;
+  const at = (night: number) => { lookFrames().find((f) => f.id === 'bloom')!.frame!({ record: r, night } as unknown as LookFrameContext); return lamp.blendAlpha; };
+  assert.deepEqual([at(0), at(0.5), at(1)], [1, 36, 71]);
+  undo(); assert.deepEqual([lamp.blending, lamp.blendSrcAlpha, lamp.blendAlpha], before);
 });

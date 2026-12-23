@@ -10,7 +10,8 @@
 // 1 minus that share, into alpha, which nothing else reads there; whatever knows nothing of it writes 1, "nothing to
 // darken", a see-through thing drawn over it covers the share as it covers the colour, and glow by as much as it is bright. That spares the scene a second
 // time through its triangles for a depth drawn first, and the materials a texture lookup each, and it is as exact: the
-// map belongs to this same frame, and direct sun is left alone.
+// map belongs to this same frame, and direct sun is left alone. Alpha above 1 says that the pixel shows a light itself, or its
+// mirror image, and by how much more than white can say (groups/bloom.ts writes and reads that); for shade it is 1.
 import * as THREE from 'three';
 import type { SceneDrawn, SceneFinish } from '../WorldLook.ts';
 import { UNDO_TONE } from './inside-mirror.ts';
@@ -133,7 +134,7 @@ const MAIN = /void\s+main\s*\(\s*(?:void)?\s*\)/;
 /** Only a shader that names three's own output can be ended this way; another is left as it is. */
 const canEnd = (text: string) => MAIN.test(text) && /gl_FragColor|<opaque_fragment>/.test(text);
 /** Put `text` behind everything the shader does, wherever it returns. */
-const endWith = (shader: LookShader, name: string, text: string) => { shader.fragmentShader = `${shader.fragmentShader.replace(MAIN, `void ${name}()`)}\nvoid main() { ${name}(); ${text} }\n`; };
+export const endWith = (shader: LookShader, name: string, text: string) => { shader.fragmentShader = `${shader.fragmentShader.replace(MAIN, `void ${name}()`)}\nvoid main() { ${name}(); ${text} }\n`; };
 registerLookPatch({
   id: 'canvas-range', order: 990,
   applies: (_material, _object, record, tier) => anyWanted(record, tier),
@@ -150,7 +151,7 @@ function glowOf(m: THREE.Material): 'byAlpha' | 'plain' | null {
 }
 for (const kind of ['byAlpha', 'plain'] as const) registerLookPatch({
   id: `glow-share-${kind}`, order: 991, uniforms: { uLookShare: share },
-  applies: (m, _object, record, tier) => shadeWanted(record, tier) && glowOf(m) === kind,
+  applies: (m, _object, record, tier) => anyWanted(record, tier) && glowOf(m) === kind,
   patch: (shader) => {
     endWith(shader, 'lookGlow', `${kind === 'byAlpha' ? 'gl_FragColor.rgb *= gl_FragColor.a; ' : ''}gl_FragColor.a = uLookShare * max( gl_FragColor.r, max( gl_FragColor.g, gl_FragColor.b ) );`);
     shader.fragmentShader = `uniform float uLookShare;\n${shader.fragmentShader}`;
