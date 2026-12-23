@@ -3090,6 +3090,146 @@ fn a_crate_on_a_floor_beside_anothers_treads_cuts_them_back_and_equals_the_whole
     );
 }
 
+/// #9584: a raised floor gets treads up from the open ground once its last room is taken off it, and loses them when the
+/// room is put back: an edit of the floor alone, whose treads are on the open ground. So too in a thing that has another
+/// floor with no room, 12 m off. After each edit the town equals the whole, in each class.
+#[test]
+fn a_raised_floors_last_room_taken_off_and_put_back_equals_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let (x, z) = clear_row(&town_of(&w.text));
+    let at = Vec3::new((x + 4) * M, 0, (z + 4) * M);
+    for deck in [false, true] {
+        let mut t = town_of(&w.text);
+        t.prepare_classes(CLASSES).unwrap();
+        let mut p = low_platform(&t, at, (2000, 2000), 300, 200);
+        if deck {
+            add_floor(
+                &t,
+                &mut p,
+                new_id(&t, 200),
+                new_id(&t, 203),
+                (10_000, 14_000),
+            );
+        }
+        apply(&mut t, &p);
+        let (floor, room) = (new_id(&t, 201), new_id(&t, 202));
+        assert!(treads(&t, floor, 300_000).is_empty(), "a room: no treads");
+        for off in [true, false, true] {
+            let p = room_change(&t, room, floor, off);
+            let (whole, why, _) = apply(&mut t, &p);
+            println!("a room off {off}, a deck {deck}: whole {whole} ({why:?})");
+            assert_eq!(treads(&t, floor, 300_000).len(), if off { 4 } else { 0 });
+            let mut w = whole_of(&t);
+            let d = differences(&mut t, &mut w, 40);
+            assert!(d.is_empty(), "a room off {off}, a deck {deck}: {d:?}");
+        }
+    }
+}
+
+/// #9584: a floor whose room is taken off while something stands along each of its edges reads as it did, with no
+/// treads. Once a neighbour's crate at one edge is gone, an edit of that neighbour alone, the tread there comes.
+#[test]
+fn a_tread_kept_off_by_a_crate_when_the_room_went_comes_once_the_crate_is_gone() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    t.prepare_classes(CLASSES).unwrap();
+    let (x, z) = clear_row(&t);
+    let at = Vec3::new((x + 4) * M, 0, (z + 4) * M);
+    let p = low_platform(&t, at, (2000, 2000), 300, 200);
+    apply(&mut t, &p);
+    // A low floor along its east edge, with a crate as long as that edge.
+    let p = low_platform(
+        &t,
+        Vec3::new(at.x + 4100 * 1000, 0, at.z),
+        (2000, 2000),
+        150,
+        210,
+    );
+    apply(&mut t, &p);
+    let (floor, room, crate_) = (new_id(&t, 201), new_id(&t, 202), new_id(&t, 400));
+    let p = crate_on(&t, crate_, new_id(&t, 211), (0, 0, 2000));
+    apply(&mut t, &p);
+    // A wall on the ground along each other edge, 50 mm off it.
+    let walls = [
+        (0, -2150, 2000, 100),
+        (0, 2150, 2000, 100),
+        (-2150, 0, 100, 2000),
+    ];
+    let made = walls
+        .iter()
+        .enumerate()
+        .map(|(i, &(x, z, hx, hz))| Change::Create {
+            node: new_id(&t, 410 + i as u64),
+            kind: box_kind(&t),
+            pose: on_ground(&t, Vec3::new(at.x + x * 1000, 0, at.z + z * 1000)),
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(
+                F_SOLIDS,
+                Value::Array(vec![row(&[0, 0, hx, hz, 0, 0, 2000, 1, 0])]),
+            )]),
+        });
+    let p = part(&t, made.collect());
+    apply(&mut t, &p);
+    let p = room_change(&t, room, floor, true);
+    apply(&mut t, &p);
+    let kept_off = treads(&t, floor, 300_000);
+    assert!(
+        kept_off.is_empty(),
+        "no edge has room for one: {kept_off:?}"
+    );
+    let mut w = whole_of(&t);
+    let set = differences(&mut t, &mut w, 40);
+    let p = part_on(&t, crate_, vec![Change::Remove { node: crate_ }]);
+    apply(&mut t, &p);
+    assert_eq!(treads(&t, floor, 300_000).len(), 1, "the tread comes");
+    let mut w = whole_of(&t);
+    let gone = differences(&mut t, &mut w, 40);
+    assert!(
+        set.is_empty() && gone.is_empty(),
+        "the room off: {set:?}; the crate gone: {gone:?}"
+    );
+}
+
+/// The room `room` over [`low_platform`]'s whole floor of 2 m each side taken off (`off`), or put back.
+fn room_change(t: &Town, room: Id, floor: Id, off: bool) -> Part {
+    if off {
+        return part_on(t, room, vec![Change::Remove { node: room }]);
+    }
+    let made = Change::Create {
+        node: room,
+        kind: building_kinds(t).2,
+        pose: under(floor),
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([
+            (F_LEVEL, int(0)),
+            (F_HEIGHT, int(2500)),
+            (F_OUTLINE, polygon(-2000, 2000, -2000, 2000)),
+        ]),
+    };
+    part_on(t, floor, vec![made])
+}
+
+/// A floor of no room more, `floor`, in the thing `b` that `p` makes: 300 mm up, 4 m deep, from `x0` to `x1` mm east.
+fn add_floor(t: &Town, p: &mut Part, b: Id, floor: Id, (x0, x1): (i64, i64)) {
+    let Changes::Changes(made) = &mut p.effects[0].body else {
+        unreachable!()
+    };
+    let surfaces = Value::Array(vec![int(300), polygon(x0, x1, -2000, 2000)]);
+    made.push(ChangeRec {
+        change: Change::Create {
+            node: floor,
+            kind: building_kinds(t).1,
+            pose: under(b),
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([
+                (F_LEVEL, int(0)),
+                (F_SURFACES, Value::Array(vec![surfaces])),
+            ]),
+        },
+        rest: Rest::new(),
+    });
+}
+
 /// #8366: a step found by the neighbour's side alone. A small platform stands beside the middle of a long one's side:
 /// the long side meets open ground past it and is no loose step, the small one's facing edge meets none and is. A
 /// crate on the long floor where that step lands stops it, and taken away lets it begin: an edit of the long floor

@@ -116,6 +116,16 @@ impl Beside {
     }
 }
 
+/// Those of `floors` whose scene on the ground `ground` may depend on what stands about them in `tree`
+/// ([`looks_about`]).
+pub fn looking(tree: &Tree, ground: Id, floors: &BTreeSet<Id>) -> BTreeSet<Id> {
+    let looks = |f: &Id| {
+        let (f, g) = (tree.handle(*f), tree.handle(ground));
+        f.zip(g).is_some_and(|(f, g)| looks_about(tree, f, g))
+    };
+    floors.iter().copied().filter(looks).collect()
+}
+
 /// The bounds, on the ground `gh`, of the floors of the thing at `h`, and of those in it, that may depend on what
 /// stands about them, one that is no ground now for what lies over it among them. `None`: it has none.
 fn floors_about(tree: &Tree, gh: Handle, h: Handle) -> Result<Option<[i64; 4]>, String> {
