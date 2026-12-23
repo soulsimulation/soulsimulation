@@ -370,6 +370,7 @@ impl Measures {
         self.tick_lag
             .lag
             .record(u64::try_from(s.lag_us).unwrap_or(0));
+        eprintln!("trial-tick {} {}", crate::answers::now() / 1000, s.lag_us);
         self.tick_lag.overruns.store(s.overruns, Ordering::Relaxed);
     }
 

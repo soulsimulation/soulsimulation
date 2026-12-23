@@ -1,0 +1,44 @@
+name: trial-l5
+on:
+  push:
+    branches: ['trial/l5-generation-*']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+jobs:
+  ways:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Facts and builds
+        run: |
+          pnpm install --frozen-lockfile > /tmp/install.log 2>&1 &
+          p=$!
+          cd v2
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          cargo build --release --locked -q -p worldd -p gatewayd -p driver 2>&1 | tail -80
+          wait $p
+          cd ..
+          node v2/tools/import-eden/export/export.ts --out /tmp/facts.json | tail -3
+          lscpu | grep -E 'Model name|Thread|Core|^CPU.s.:' | cut -c1-120
+      - name: Runs
+        run: |
+          set +e
+          export SOULS_STREAM_GENERATION_PARTS=8
+          for cpus in 0-3 0-1 0; do
+            r=/tmp/r/c$cpus; mkdir -p /tmp/r
+            node v2/tools/bench/late-parts/run.mjs --facts /tmp/facts.json --out $r --seconds 230 --souls 10 --every 1 --cpus $cpus > /tmp/out.txt 2>&1; echo "RUN cpus $cpus exit $?"
+            tail -30 /tmp/out.txt | grep -E '^late|parts in|generations made|one-minute|stream file sync|waiting for' | cut -c1-600
+            node v2/tools/bench/late-parts/trial-beside.mjs $r
+          done
