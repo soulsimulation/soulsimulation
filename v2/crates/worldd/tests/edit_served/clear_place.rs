@@ -106,7 +106,7 @@ async fn a_thing_goes_into_a_place_only_where_nothing_loose_is_in_the_way() {
     assert_eq!(on("leaf"), (desk, Some(3)));
 }
 
-/// The shipped carving bench: a mug set on its top, then a blank put there.
+/// The shipped carving bench: its blank taken off, a mug set on its top, then the blank put back.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_blank_goes_on_the_carving_bench_once_the_mug_is_off_it() {
     let bench = shipped("wood_carving/wood_carving_bench.json");
@@ -114,16 +114,17 @@ async fn a_blank_goes_on_the_carving_bench_once_the_mug_is_off_it() {
     let kinds = [("bench", bench.as_str()), ("blank", blank.as_str())];
     let things = [
         ("bench", "eden:wood_carving_bench", At::Ground(-30, 27)),
-        ("blank", "eden:wooden_blank", At::Ground(-30, 31)),
+        ("blank", "eden:wooden_blank", At::In("bench", 0)),
         ("mug", "eden:coffee_mug", At::Ground(-29, 31)),
     ];
     let mut r = room_of("clear-bench", &kinds, &things).await;
     r.done(0, "eden:take", "mug", &[]);
     r.done(0, "eden:walk", "bench", &[]);
+    r.done(0, "eden:take_blank", "bench", &[]);
     r.set_on(0, "mug", "bench");
-    r.done(0, "eden:take", "blank", &[]);
     let mug = r.said("mug");
     r.refused("eden:set_blank", "bench", &[], NO, &mug);
+    r.holds(0, "blank");
     r.done(0, "eden:take", "mug", &[]);
     r.done(0, "eden:set_blank", "bench", &[]);
     assert_eq!(r.places()["blank"].0, Some(r.made["bench"]));
