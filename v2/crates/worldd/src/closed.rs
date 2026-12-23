@@ -721,25 +721,31 @@ impl Withhold {
             .retain(|n, _| closed.container_of(tree, *n).is_some_and(|(_, c)| c == *n));
     }
 
-    /// Whether `asker` (the gateway's actor key) may not see node `id`.
+    /// Whether `asker` (the gateway's actor key) may not see node `id`. Each closed container above it is asked, from
+    /// the nearest up, for the child of its own that holds `id`: one that keeps it from `asker` is enough.
     pub(crate) fn withheld(&self, tree: &Tree, asker: Option<Actor>, id: Id) -> bool {
-        let Some((container, child)) = self.closed.container_of(tree, id) else {
-            return false;
-        };
         let soul = match asker {
             Some(Actor::Creator(_) | Actor::World) => return false,
             Some(Actor::Soul(s)) => s,
-            None => return true,
+            None => return self.closed.hides(tree, id),
         };
-        // The hider, and a body in the container's own place (a Soul hiding inside it, #7375) with what it holds: never
-        // withheld from that body's own Soul, whoever's entry handed it in.
-        if self.put_by.get(&child) == Some(&soul) || soul_of(tree, child) == soul {
-            return false;
+        let mut at = id;
+        while let Some((container, child)) = self.closed.container_of(tree, at) {
+            // A body in the container's own place (a Soul hiding inside it, #7375) with what it holds: never withheld
+            // from that body's own Soul, whoever's entry handed it in, wherever the container is.
+            if soul_of(tree, child) == soul {
+                return false;
+            }
+            // The hider: of what it put in this container, whoever put this one in the next.
+            let put = self.put_by.get(&child) == Some(&soul);
+            let rule = self.closed.rule(tree, container);
+            let seen = Seen(&self.closed, tree);
+            if !put && !rule.is_some_and(|r| in_audience(&seen, container, r, soul)) {
+                return true;
+            }
+            at = container;
         }
-        let Some(rule) = self.closed.rule(tree, container) else {
-            return true;
-        };
-        !in_audience(&Seen(&self.closed, tree), container, rule, soul)
+        false
     }
 
     /// Whether the record's node (its field 1) is withheld from `asker`: closed, never open, on a doubt, so a record
