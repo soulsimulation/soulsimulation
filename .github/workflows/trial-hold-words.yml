@@ -1,0 +1,77 @@
+# A trial: the world kit built from this branch, and the Soul client's tests of the words on a hold run on it and on
+# the kit the client pins. Publishes nothing. Not for main.
+name: trial-hold-words
+on:
+  push:
+    branches: [trial/9552-client-kit]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      BRAIN_MODE: fake
+      ENGINE: ab5dafed5e1875cf05ed172fdc34012302aeefc6
+      CLIENT: trial/9552-hold-told
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ env.ENGINE }}", persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: kit
+        with: { path: kit-out, key: "trial-kit-${{ env.ENGINE }}" }
+      - name: Build the world programs and the library
+        if: steps.kit.outputs.cache-hit != 'true'
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update --target wasm32-unknown-unknown
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -p directoryd --bin register-world
+          cargo build --release --locked -p assets --bin assets-check
+          bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+      - name: Pack it, under a number no kit has
+        if: steps.kit.outputs.cache-hit != 'true'
+        run: |
+          p=$(sed -n 's/^pub const PROTOCOL: u64 = \([0-9]*\);$/\1/p' v2/crates/replica/src/intents.rs)
+          node tools/kit/pack.mjs pack --version "$p.9552" --commit "$ENGINE" --platform linux-x64 --bin v2/target/release --pkg v2/target/wasm-load/pkg --out "$PWD/kit-out"
+          node tools/kit/pack.mjs check kit-out/souls-kit-*.tar.gz
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: soulsimulation/soul, ref: "${{ env.CLIENT }}", path: client, persist-credentials: false }
+      - name: The client, with a tap on every frame that names one of the words
+        working-directory: client
+        run: |
+          git log -1 --format='client %H'
+          npm install --no-audit --no-fund --silent
+          cat > tap.mjs <<'TAP'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const f = 'src/daemon/daemon.mjs', at = '  const entry = wire.wireEntry(bytes);\n', s = readFileSync(f, 'utf8');
+          if (s.split(at).length !== 2) throw new Error('the line moved');
+          const tap = "  { const w = /souls:(hold-kept|hold-out-of-reach|member-gone)/.exec(Buffer.from(bytes).toString('latin1')); if (w && process.env.SOULS_TAP) tapFs.appendFileSync(process.env.SOULS_TAP, `${process.pid} item ${kind} ${w[1]}: the library gives ${entry || 'nothing'}\\n`); }\n";
+          writeFileSync(f, "import * as tapFs from 'node:fs';\n" + s.replace(at, () => at + tap));
+          TAP
+          node tap.mjs
+          git diff src/daemon/daemon.mjs
+          node --check src/daemon/daemon.mjs
+      - name: On the kit built here, then on the pinned one
+        working-directory: client
+        run: |
+          fail=0
+          for which in built pinned; do
+            echo "=================== $which"
+            if [ $which = built ]; then export SOULS_KIT=$(ls "$PWD"/../kit-out/souls-kit-*.tar.gz); else unset SOULS_KIT; fi
+            node tools/kit.mjs fetch
+            export SOULS_TAP=$RUNNER_TEMP/tap-$which; : > "$SOULS_TAP"
+            node tools/test.mjs --no-socket src/carry/hold-words.test.mjs src/together/members.test.mjs src/daemon/stream-lines.test.mjs src/check/words.test.mjs src/cli/converse.test.mjs || { echo "FAILED plain tests on $which"; fail=1; }
+            node tools/test.mjs src/carry/hold-told.world.test.mjs || { echo "FAILED the world scene on $which"; fail=1; }
+            echo "--- the tap, $which"; cat "$SOULS_TAP"
+          done
+          exit $fail
