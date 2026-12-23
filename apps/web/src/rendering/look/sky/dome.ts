@@ -104,7 +104,7 @@ export function drawAir(shader: LookShader): boolean {
     && insertShaderText(shader, 'fragmentShader', '#include <colorspace_fragment>', `{
   float light = smoothstep( 0.45, 1.0, dot( gl_FragColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) ) * uEdenGradeA.w * uEdenGradeA.x;
   vec3 warm = 1.0 + vec3( 0.11, 0.022, - 0.11 ) * light;
-  gl_FragColor.rgb *= min( 1.0, warm.b / max( gl_FragColor.r, max( gl_FragColor.g, gl_FragColor.b ) ) ) / warm; // no brighter than the grade lets blue be, and of the same hue
+  gl_FragColor.rgb = min( gl_FragColor.rgb, warm.b * vec3( 0.95, 0.975, 1.0 ) ) / warm; // no brighter than the grade lets blue be, or white turns yellow
 }
 gl_FragColor.rgb += ( h( gl_FragCoord.xy * 0.017 ) - 0.5 ) / 255.0;`);
 }
