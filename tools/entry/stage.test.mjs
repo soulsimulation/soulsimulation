@@ -38,23 +38,17 @@ test('#9535 the stage a thing tells is taken back when whoever began it leaves',
   // #9938, an act of one who has joined: a round dealt by a player.
   const cards = structuredClone(all.find((e) => e.kind === 'eden:card_table'));
   cards.roles.now.stage = 'phase';
+  cards.forms.deal.effects.push({change: 'set', field: 'phase', to: 'playing', event: 'dealt'});
   assert.deepEqual(stuck(cards), ['eden:card_table: deal sets phase, and nothing takes it back as the last player leaves']);
   assert.deepEqual(all.flatMap(stuck), []);
 });
 
-test('#9535 the panels keep the field their stage was, told to the creator alone and set by nothing', () => {
-  for (const kind of ['eden:panel_table', 'eden:hall_panel']) {
+test('#9535 #9938 the panels and the card table keep the field their stage was, told to the creator alone and touched by nothing', () => {
+  for (const [kind, n] of [['eden:panel_table', 28], ['eden:hall_panel', 28], ['eden:card_table', 29]]) {
     const e = all.find((x) => x.kind === kind);
     // Taken out, it holds the whole entry back in every world that has the kind (`entries.state-removed`).
-    assert.deepEqual([e.state.phase?.n, e.state.phase?.audience], [28, {rule: 'creator'}], kind);
-    assert.deepEqual(Object.values(e.forms).flatMap((f) => changes(f, 'set')).filter((x) => x.field === 'phase'), [], kind);
+    assert.deepEqual([e.state.phase?.n, e.state.phase?.audience], [n, {rule: 'creator'}], kind);
+    // One act that reads or sets it would leave every act of the kind unnamed to those who look on (`open_to_all`).
+    assert.ok(!JSON.stringify(e.forms).includes('"phase"'), kind);
   }
-});
-
-test('#9938 the card table keeps its phase, told to the creator alone, and no act asks for it', () => {
-  const e = all.find((x) => x.kind === 'eden:card_table');
-  assert.deepEqual([e.state.phase?.n, e.state.phase?.audience], [29, {rule: 'creator'}]);
-  assert.deepEqual(Object.values(e.forms).flatMap((f) => f.needs ?? []).filter((n) => n.field === 'phase'), []);
-  // An older release asks for it: a round dealt here is read there as it is.
-  assert.deepEqual(['deal', 'take_the_pile'].map((f) => changes(e.forms[f], 'set').find((x) => x.field === 'phase')?.to), ['playing', 'over']);
 });

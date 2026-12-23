@@ -43,7 +43,8 @@ fn panel_as_it_was(text: &str) -> String {
     e.to_json()
 }
 
-/// The card table's entry `text` as it was before: its stage told to everyone, and asked for by what is done in a round.
+/// The card table's entry `text` as it was before: its stage told to everyone, set by the deal and by the win, and asked
+/// for by what is done in a round.
 fn cards_as_they_were(text: &str) -> String {
     let mut e = told_to_all(text);
     let need = r#"{"need": "state", "field": "phase", "is": "playing", "says": "no_round"}"#;
@@ -55,6 +56,15 @@ fn cards_as_they_were(text: &str) -> String {
         let says = needs[0].get("says").and_then(json::Value::str);
         assert_eq!(says, Some("no_round"), "{form}");
         needs[0] = json::parse(need).unwrap();
+    }
+    for (form, to) in [("deal", "playing"), ("take_the_pile", "over")] {
+        let effects = at(at(at(&mut e, "forms"), form), "effects");
+        let json::Value::Arr(effects) = effects else {
+            panic!("its effects")
+        };
+        let set =
+            format!(r#"{{"change": "set", "field": "phase", "to": "{to}", "event": "phase_set"}}"#);
+        effects.insert(1, json::parse(&set).unwrap());
     }
     e.to_json()
 }
@@ -265,6 +275,7 @@ async fn i9938_a_card_table_everybody_has_left_tells_no_round_and_one_under_way_
     ok(&mut hands[0], &["play_card"]);
     ok(&mut hands[1], &["play_fourth_card", "take_the_pile"]);
     assert_eq!(linked(&w, table, "winner"), 1, "the round is won");
+    assert_eq!(told(&socket), None, "after the change");
     let got = hands[1].act("eden:play_card", table, BTreeMap::new());
     println!("no round on: {} {} {}", got.kind, got.reason, got.detail);
     assert_ne!(got.kind, 1, "no round is on");
