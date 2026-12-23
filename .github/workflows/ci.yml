@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: ["crowd 0 3", "crowd 3 4", "crowd 7 4", "crowd 11 4", "crowd 15 3", "ticks"]
+        what: ["crowd 0 3", "crowd 3 4", "crowd 7 4", "crowd 11 4", "crowd 15 3", "ticks", "meet"]
     runs-on: ubuntu-latest
     timeout-minutes: 150
     env:
@@ -40,8 +40,17 @@ jobs:
               grep -aE "walkers: (ticks|bars|corner)" w.txt | sed "s/^/OUT $w $n $arm $k /"
             done
           done; done; done
+      - name: The 220 meetings and the tower
+        if: matrix.what == 'meet'
+        run: |
+          mkdir -p b/.local && cp -r a/.local/import-eden b/.local/
+          export EDEN_FACTS=$PWD/a/.local/import-eden/eden-2026.facts.json
+          for w in a b; do (cd $w/v2
+            CARGO_TARGET_DIR=$GITHUB_WORKSPACE/t cargo test -p sim --release --locked --test stair_meeting --test spiral_landing -- --ignored --nocapture > ../../m.$w.log 2>&1 || true)
+            grep -aE '^MEET|CLOSE|close|under|walkers|by the opening|^error|test result' m.$w.log | cut -c1-260 | sed "s/^/MEETING $w /"
+          done
       - name: The crowd scenes
-        if: matrix.what != 'ticks'
+        if: startsWith(matrix.what, 'crowd')
         env:
           WHAT: ${{ matrix.what }}
         run: |
@@ -55,7 +64,7 @@ jobs:
             grep -aE '^(crowd-gate|  )' gate.$w.log | sed "s/^/GATE $w $from /" || true
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.what != 'ticks'
+        if: startsWith(matrix.what, 'crowd')
         with:
           name: gate-${{ strategy.job-index }}
           path: |
