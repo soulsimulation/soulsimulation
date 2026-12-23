@@ -312,6 +312,21 @@ test('#9769 a store that is silent for every world is one message for the machin
   m.close();
 });
 
+test('#9769 worlds that go to sleep while the store is silent are no recovery of the machine', async () => {
+  const m = await off(3), silent = { backup: { state: 'claim-unread', stores_behind: 3, behind_s: 1200 } }, asleep = { state: 'stopped', frozen: true, ageMs: 600_000 };
+  for (const i of [1, 2, 3]) m.a.set(W(i), silent);
+  assert.equal(await m.go(), 1);
+  assert.match(m.sent[0], /- backups on a: backup: 3 of 3 worlds are behind, the longest for 20 min; /);
+  for (const i of [1, 2, 3]) {
+    m.a.set(W(i), asleep);
+    assert.equal(await m.go(), 1, `${i} asleep`);
+  }
+  m.a.set(W(1), { ...WELL, frozen: false, ageMs: 0 });
+  assert.equal(await m.go(), 2);
+  assert.match(m.sent[1], /^Souls recovered:\n- backups on a /);
+  m.close();
+});
+
 test('#9769 a short spell, a world with no store or no bucket, and an older build send nothing', async () => {
   const m = await off(4);
   m.a.set(W(2), { backup: { state: 'no-store' }, shipping: undefined });

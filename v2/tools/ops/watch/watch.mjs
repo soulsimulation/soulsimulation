@@ -40,8 +40,9 @@
 // backup or its history has been behind, or its store has given no answer, for KEPT_MS (15 min), by the world's own
 // count or from the run that first saw it, whichever is longer. When half of the machine's worlds or more are so at
 // once (two at least), the cause is not one world's: one message for the machine, `backups on <instance>`, and none for
-// each world. `claim` (a state) at once, on one run's three looks: another process holds the world's claim, so this one
-// writes nothing. A world that stopped while it was behind stays so until it runs again and is not.
+// each world. `claim` (a state) at once: another process holds the world's claim, so this one writes nothing. Both are
+// read off the run's last look. A world that stopped while it was told stays so until it runs again and is well; one
+// that stops before it was told is not told.
 //
 // The day (#6527): `late ticks` (a state) when a world's ticks on time (tickShare(), from the look's `ticks` counters,
 // the difference between two runs) are under ON_TIME (99 %) on two runs in a row; a run whose counters fell (a
@@ -361,9 +362,11 @@ export function copies(instName, body, prev, down, t) {
     rows.push({ w, key, why: k.behind, ms: Math.max(k.ms, t - since[key]) });
   }
   const late = rows.filter((r) => r.ms >= KEPT_MS);
-  const together = rows.length >= 2 && rows.length * 2 >= judged && (late.length > 0 || down[whole]);
+  // Once told, it stays while no world that is awake is well: those that went to sleep meanwhile say nothing.
+  const many = rows.length >= 2 && rows.length * 2 >= judged;
+  const together = down[whole] ? many || (rows.length > 0 && rows.length === judged) : many && late.length > 0;
   const most = (list) => [...new Set(list)].sort((x, y) => list.filter((v) => v === y).length - list.filter((v) => v === x).length)[0];
-  seen[whole] = all(together ? `backup: ${rows.length} of ${judged} worlds are behind, the longest for ${span(Math.max(...rows.map((r) => r.ms)))}; most of them: ${most(rows.map((r) => r.why))}` : null);
+  seen[whole] = down[whole] && !judged ? all(undefined) : all(together ? `backup: ${rows.length} of ${judged} worlds are behind, the longest for ${span(Math.max(...rows.map((r) => r.ms)))}; most of them: ${most(rows.map((r) => r.why))}` : null);
   // One told by itself before the others stays told until it is well.
   for (const r of rows) if (down[r.key] || (!together && late.includes(r))) seen[r.key] = all(`backup: ${r.why}, for ${span(r.ms)}`);
   return { seen, since };
