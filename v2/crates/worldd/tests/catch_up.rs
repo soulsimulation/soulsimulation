@@ -22,7 +22,9 @@ use worldd::views::subscription::{Hub, Request, Scope};
 /// As many utterances as the view tier has to send again, and how long each is.
 const SAID: u64 = 2_048;
 const BYTES: usize = 200;
-const SOULS: [u64; 4] = [20, 100, 300, 1_000];
+const SOULS: [u64; 3] = [100, 300, 1_000];
+/// By how many away Souls each line was heard: the words of a line are read once for each of them.
+const HEARERS: [u64; 3] = [1, 10, 30];
 
 fn id(n: u64) -> Id {
     Id::new(IdScope([0x95; 16]), n).expect("an id")
@@ -93,7 +95,7 @@ fn i9515_hundreds_of_away_souls_catch_up_at_once() {
         let text = Arc::new(text);
         let lines = lines(&text);
         for souls in SOULS {
-            for hearers in [1, 10] {
+            for hearers in HEARERS {
                 let mut hub = hub(&text, &lines, souls, hearers);
                 for (what, since) in [("all of it", 0), ("nothing new", 1 + (SAID as i64 - 1) / 4)]
                 {
