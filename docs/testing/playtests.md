@@ -243,7 +243,7 @@ the one line each owner says, and any scripted member with its part.
 
 ```sh
 node tools/playtest/rehearsal/rehearse.mjs meal --ahead 2          # dry: fake chats follow the cast's script, no model
-node tools/playtest/rehearsal/rehearse.mjs meal --live --max-usd 3 # live seats: only when a person said to run it
+node tools/playtest/rehearsal/rehearse.mjs meal --live --max-usd 5 # live seats: only when a person said to run it
 ```
 
 - **Dry** checks the scene and the kit end to end (pairing, the event, each line at its time, the film, the table). It
@@ -254,6 +254,10 @@ node tools/playtest/rehearsal/rehearse.mjs meal --live --max-usd 3 # live seats:
   refused or whose share ran out; `table.md` says why.
 - **`--max-usd`** is shared out among the seats. A seat gets no new turn once its share would not pay for one as dear as
   its dearest so far. The first turn's cost is not known before it, and no turn is stopped midway, so a run can pass it.
+  Choosing the amount: a Sonnet seat cost $0.10 to $0.13 for a 25-minute evening of six seats, and $0.04 to $0.39 in runs
+  of two seats, once $0.35 of it in one turn (14 to 16 December 2026, #8136 to #8139; no first turn's cost was written).
+  Twice the dearest seat for each of six is $4.68, so $5 is sure to last at those costs. With less, the program says so
+  before the first seat starts, and goes on.
 - The machine is needed quiet for `ahead_min + lasts_min + after_min` (25 to 34 minutes), after about 5 minutes to set up.
 
 The run folder (`.local/rehearsal/<cast>-<dry|live>-<time>/`, private) holds `table.md`, `film.mp4` (one take, real speed) and every

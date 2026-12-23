@@ -30,8 +30,9 @@ import { loadavg } from 'node:os';
 import { join } from 'node:path';
 import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
-import { hideSignIn, liveSession, naiveFolder, personEnv, seatSettings, walkHome } from '../../first-day/agent.mjs';
+import { hideSignIn, liveSession, naiveFolder, personEnv, seatSettings, stopAgentProcesses, walkHome } from '../../first-day/agent.mjs';
 import { sleep } from '../lib/clock.mjs';
+import { processesNaming } from '../lib/served-run.mjs';
 import { cameraOf, FILM_BEFORE, quietMinutes, readCast, soon } from './cast.mjs';
 import { runSteps, setOut, whereIs } from './steps.mjs';
 import { seatRow, tableOf } from './table.mjs';
@@ -116,6 +117,16 @@ async function post({ eden, cast, things, dir }) {
 /** Whether a seat's share pays for one more turn, taken to cost as much as its dearest so far. */
 export const turnFits = ({ usd, dearest, capUsd }) => usd + dearest < capUsd;
 
+/** The dearest seat written so far, $ for its whole run: Sonnet, 14 to 16 December 2026 (#8136 to #8139). Most cost a third
+ *  of it, but one spent $0.35 in a single turn, so a share that is sure to last is twice this. */
+export const SEAT_USD = 0.39;
+/** What to say before the first seat starts when `maxUsd` may not carry one evening, or null. */
+export function shortOf({ maxUsd, seats }) {
+  const need = Math.ceil(2 * SEAT_USD * seats);
+  return maxUsd >= 2 * SEAT_USD * seats ? null
+    : `--max-usd ${maxUsd} is $${(maxUsd / seats).toFixed(2)} a seat and may not carry one evening: a seat has cost up to $${SEAT_USD} (Sonnet), once $0.35 of it in one turn. A seat whose share runs out ends, and the run then does not count. $${need} would carry ${seats} seats at those costs.`;
+}
+
 /** What a dry run's film and chats say of themselves, and what their names say. */
 const DRY = 'dry run, no agent: a fake chat follows a script', DRY_NAME = '.dry-run-no-agent';
 
@@ -152,7 +163,8 @@ function chatOf({ seat, home, startAt, endAt, live, model, capUsd, things, where
     writeFileSync(brief, JSON.stringify({ soul: seat.soul, startAt, endAt, things, steps: setOut(seat.stand_in, where), listens: seat.listens === true }));
     bin = STAND_IN; env = { ...env, REHEARSAL_STAND_IN: brief };
   }
-  const chat = liveSession({ cwd, model: live ? model : null, bin, env, flags: FLAGS, onBetween: seen });
+  let app = null, ended = Promise.resolve();
+  const chat = liveSession({ cwd, model: live ? model : null, bin, env, flags: FLAGS, onBetween: seen, onSpawn: (p) => { app = p; ended = new Promise((ok) => p.once('exit', ok)); } });
   const lines = (async () => {
     for (const l of seat.lines) {
       await sleep(Math.max(0, (l.at_min === undefined ? 0 : startAt + l.at_min * MIN - Date.now())));
@@ -163,13 +175,37 @@ function chatOf({ seat, home, startAt, endAt, live, model, capUsd, things, where
       if (r.refused) { cut = 'refused by its own app'; keep({ type: 'refused', refused: r.refused }); log(`${seat.soul}: refused by its own app; the seat ends`); return; }
     }
   })();
-  return { seat, events, lines, usd: () => usd, cut: () => cut, close: () => chat.close() };
+  return { seat, events, lines, usd: () => usd, cut: () => cut, close: () => chat.close(), ended, kill: () => app?.kill('SIGKILL') };
 }
 
-/** Ends the kit's timers and chats as the run's stop begins, before its clients are asked to quit: a command sent to a
- *  client that has quit starts it again. */
-export function endsWith(run, { timers, chats }) {
-  run.signal.addEventListener('abort', () => { for (const t of timers) clearInterval(t); for (const c of chats) c.close(); }, { once: true });
+const isClient = (p) => p.command.includes('daemon.mjs');
+/** Ends the chats, then the commands they left running in the run's folders (a chat's listener outlives it). The Souls'
+ *  own clients are left to their `quit`. */
+async function endChats(chats, made) {
+  for (const c of chats) c.close();
+  const all = Promise.all(chats.map((c) => c.ended));
+  if (await Promise.race([all.then(() => false), sleep(10_000).then(() => true)])) { for (const c of chats) c.kill(); await Promise.race([all, sleep(2000)]); }
+  for (const until = Date.now() + 5000; Date.now() < until; await sleep(100)) {
+    const left = made.flatMap((f) => processesNaming(f)).filter((p) => !isClient(p));
+    if (!left.length) break;
+    for (const { pid } of left) { try { process.kill(pid); } catch { /* gone */ } }
+  }
+}
+
+/** Nothing of the run runs in its folders any more: whatever still names one is stopped, by its pid. */
+async function emptied(made, log) {
+  for (const until = Date.now() + 10_000; Date.now() < until; await sleep(250)) if (!made.reduce((n, f) => n + stopAgentProcesses(f), 0)) return;
+  for (const { pid, command } of made.flatMap((f) => processesNaming(f))) { log(`still running after 10 s, killed: ${command.slice(0, 120)}`); try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }
+}
+
+/** How the kit's own part of a run ends. As the stop begins, before any client is asked to quit: its timers, its chats and
+ *  what the chats left running, for a command sent to a client that has quit starts it again. Once the clients have ended:
+ *  whatever still runs in the folders the run made, then the folders. */
+export function endsWith(run, { timers, chats, made = [], keep = false, log = () => {} }) {
+  run.signal.addEventListener('abort', () => { for (const t of timers) clearInterval(t); run.starting(endChats(chats, made)); }, { once: true });
+  run.onStop(async () => { await emptied(made, log); clearMade(made, { keep, log }); });
+  // the process ends without that stop: after the run's own handler, which has ended the clients
+  process.once('exit', () => { for (const f of made) stopAgentProcesses(f); clearMade(made, { keep, log }); });
 }
 
 /** Why a run does not count, in words (none: it counts): a dry one, a busy machine, a seat its app or its share ended. */
@@ -195,11 +231,7 @@ export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 
   const { startEden } = await import('../activities/measure.mjs');
   const eden = await startEden({ dir, n: 0, dress: false, log: say });
   const chats = [], timers = [], made = [];
-  endsWith(eden.run, { timers, chats });
-  // once the clients have ended, on a pass, a failure or a signal; else at the process's exit, after the run's own handler
-  const clear = () => clearMade(made, { keep, log: say });
-  eden.run.onStop(clear);
-  process.once('exit', clear);
+  endsWith(eden.run, { timers, chats, made, keep, log: say });
   try {
     run.client = eden.release.version ?? null;
     const nodes = (await eden.god('describe')).nodes ?? [], things = thingsIn(nodes, cast.things), first = Object.keys(cast.things)[0];
@@ -294,6 +326,8 @@ async function main() {
   if (live && !(maxUsd > 0)) { console.error('--live needs --max-usd: what the seats may spend together'); return 2; }
   if (live && opt('ahead')) { console.error('--ahead is for a dry run: a counted run posts the event as long ahead as its cast says'); return 2; }
   const cast = opt('ahead') ? soon(readCast(argv[0]), Number(opt('ahead'))) : readCast(argv[0]);
+  const short = live ? shortOf({ maxUsd, seats: cast.seats.length }) : null;
+  if (short) console.error(short);
   const { dir, table } = await rehearse({ cast, live, maxUsd, model: opt('model') ?? 'sonnet', film: !argv.includes('--no-film'), keep: argv.includes('--keep') });
   console.log(table);
   console.error(`run ${dir}`);
