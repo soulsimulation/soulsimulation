@@ -331,9 +331,11 @@ export type { OnOutline };
  *  size. Only a kit's parts are laid: another picture is drawn as before. */
 const GROUND = 0.05, FLAT = 10;
 export function onOutlineOf(ctx: Pick<MeshCtx, 'entity' | 'def' | 'args'>): OnOutline | null {
+  const outline = ctx.entity.params?.outline;
+  if (!Array.isArray(outline) || !Array.isArray(ctx.args?.shapes)) return null;
   // the footprint is the def's bounds (an entry's `bounds_mm`), as the world's is
   const box = ctx.def.size.box;
-  return Array.isArray(ctx.args?.shapes) ? fitOutline(ctx.entity.params?.outline, [box[0], box[2]]) : null;
+  return fitOutline(outline, [box[0], box[2]]);
 }
 type Part = { kind?: unknown; at?: unknown; size?: unknown; pivot?: unknown };
 const xyz = (v: unknown): v is [number, number, number] => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number');
