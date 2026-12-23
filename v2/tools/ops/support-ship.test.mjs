@@ -85,16 +85,16 @@ function forked(template, to, scope) {
 }
 
 /** `worldd serve` of a world, ready; its `stop` kills it as a lost machine does. */
-async function served(dir, socket, args, env) {
+async function served(dir, socket, args, env, until = /listening/) {
   const child = spawn(join(BIN, 'worldd'), ['serve', '--dir', dir, '--socket', socket, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let said = '', gone = null;
   child.stdout.on('data', (b) => (said += b));
   child.stderr.on('data', (b) => (said += b));
   child.on('exit', (code, signal) => (gone = `${code ?? signal}`));
   const end = Date.now() + 120_000;
-  while (gone === null && !/listening/.test(said) && Date.now() < end) await sleep(100);
+  while (gone === null && !until.test(said) && Date.now() < end) await sleep(100);
   const stop = async () => { child.kill('SIGKILL'); while (gone === null) await sleep(20); };
-  if (gone !== null || !/listening/.test(said)) { await stop(); assert.fail(`the world did not start:\n${said}`); }
+  if (gone !== null || !until.test(said)) { await stop(); assert.fail(`the world did not start:\n${said}`); }
   return { stop, said: () => said };
 }
 
@@ -242,6 +242,14 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     assert.deepEqual(bucket(), at2, 'nothing was written');
     m.row(archived, { machine: undefined });
     rmSync(join(m.dir(archived), 'entries', name));
+    // Nor is one whose world has been claimed from another folder since, whatever its row says.
+    const moved = join(d, 'moved'), extra = join(m.dir(asleep), 'entries/another.json');
+    cpSync(m.dir(asleep), moved, { recursive: true });
+    await (await served(moved, join(d, 'run/m'), ['--store', `folder:${store}`, '--machine', 'm-b'], { PATH: process.env.PATH, HOME: d, TMPDIR: d }, /shipping: epoch 2 /)).stop();
+    writeFileSync(extra, JSON.stringify({ ...added, kind: 'eden:another' }));
+    assert.match(m.ship(['--in-release', '--world', asleep]).of(asleep), /^fits .*its folder: another holds this world's claim \(epoch 2, machine m-b\).*; the bucket's copy is whole\)$/);
+    assert.deepEqual(bucket(), at2, 'nothing was written');
+    rmSync(extra);
 
     // A running world: a change of the last minutes is its own to ship; an older one is a gap, and never replaced here.
     const entry = join(m.dir(seed), 'entries', readdirSync(join(m.dir(seed), 'entries'))[0]), was = readFileSync(entry);

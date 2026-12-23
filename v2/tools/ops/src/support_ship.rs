@@ -17,7 +17,7 @@
 //! - **It writes only where nothing lies** (create-only, then read back and compared), so it never replaces a world's
 //!   own copy and a second run beside it changes nothing. Only with `--in-release` is a copy that differs from the
 //!   folder replaced, for a release changes the entries of a world it does not start: only where the world does not run
-//!   and its row names no other machine, its folder is whole, and the bucket's copy has first been put aside (`aside/support-ship/<its hash>/<its key>`) and
+//!   and this folder is the one that last claimed it ([`another`]), its folder is whole, and the bucket's copy has first been put aside (`aside/support-ship/<its hash>/<its key>`) and
 //!   read back. Nothing is ever deleted, and no world is stopped, started or locked.
 //! - **By hand it refuses while a release runs:** a `release.sh` that moves, places or rolls back ([`STEPS`]), or a
 //!   world with entries a release has staged (`entries.next`, `entries.swapping`). `--in-release` is the release's own call.
@@ -48,12 +48,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use archive::{R, refuse};
 use backup::{Bucket, Entry, Files, Key, object_key, pack, unpack, world_stores};
+use directoryd::directory::folder::Folder;
 use directoryd::directory::s3::S3;
 use directoryd::directory::store::{Store, When};
-use replica::encode::{Value, decode, to_hex};
+use replica::durability::Token;
+use replica::encode::{Name, Value, decode, to_hex};
 use replica::ids::sha256;
 use replica::rules::json::{self, Value as Json};
 use supervisor::World;
+use supervisor::bucket::Generation;
+use worldd::backup_claim;
 
 /// A `missing` line's first words, fixed: a release's own check reads them.
 pub const ABSENT: &str = "not in the bucket";
@@ -415,7 +419,7 @@ fn folders(root: &Path) -> R<Vec<(String, PathBuf)>> {
 fn places(root: &Path, only: &BTreeSet<String>) -> R<Vec<Place>> {
     let list = match S3::from_env() {
         Some(s) => s?.get("world-list")?,
-        None => supervisor::folder::Folder::new(root.join("directory")).get("world-list")?,
+        None => Folder::new(root.join("directory")).get("world-list")?,
     };
     let rows = match &list {
         None => Json::Arr(Vec::new()),
@@ -674,39 +678,39 @@ fn look(m: &Machine, p: &Place) -> R<Look> {
     // The bucket first, the folder after: a world that ships in between is never taken for one with an older copy
     // without its folder's change being young.
     let (mine, whole) = folder(p)?;
+    let token = backup_claim::kept(&p.dir);
+    // Without a claim of its own a folder has only its row to go by.
+    let elsewhere = p.elsewhere && token.is_none();
     let made = |fork: bool| match (&p.template, fork) {
         (Some(t), _) => format!("made from {t}"),
         (None, true) => "made from a template".into(),
         (None, false) => "seeded".into(),
     };
+    // The world as the bucket alone holds it, where this folder is not one to ship from.
+    let bucket_alone = |broken: String| -> R<Look> {
+        let kept = kept(p, &there);
+        let states = STORES.map(|(name, _)| {
+            let s = match &kept {
+                Ok(_) => State::Kept,
+                Err(w) => State::Nothing(format!("{broken}; the bucket: {w}")),
+            };
+            (name, s, 0, 0)
+        });
+        Ok(Look {
+            life,
+            elsewhere,
+            made: made(kept.as_ref().is_ok_and(|w| w.fork)),
+            note: kept.map_or(String::new(), |_| {
+                format!("{broken}; the bucket's copy is whole")
+            }),
+            states: states.into(),
+            hashes: BTreeMap::new(),
+        })
+    };
     let whole = match whole {
         Ok(w) => w,
-        Err(why) => {
-            let gone = !p.dir.exists();
-            let broken = if gone {
-                "its folder is gone".to_owned()
-            } else {
-                format!("its folder: {why}")
-            };
-            let kept = kept(p, &there);
-            let states = STORES.map(|(name, _)| {
-                let s = match &kept {
-                    Ok(_) => State::Kept,
-                    Err(w) => State::Nothing(format!("{broken}; the bucket: {w}")),
-                };
-                (name, s, 0, 0)
-            });
-            return Ok(Look {
-                life,
-                elsewhere: p.elsewhere,
-                made: made(kept.as_ref().is_ok_and(|w| w.fork)),
-                note: kept.map_or(String::new(), |_| {
-                    format!("{broken}; the bucket's copy is whole")
-                }),
-                states: states.into(),
-                hashes: BTreeMap::new(),
-            });
-        }
+        Err(_) if !p.dir.exists() => return bucket_alone("its folder is gone".into()),
+        Err(why) => return bucket_alone(format!("its folder: {why}")),
     };
     let (mut states, mut hashes) = (Vec::new(), BTreeMap::new());
     for (name, file) in STORES {
@@ -732,14 +736,43 @@ fn look(m: &Machine, p: &Place) -> R<Look> {
         states.push((name, state, plain.len() as u64, files.len()));
         hashes.insert(name, hash);
     }
+    let differs = |s: &State| matches!(s, State::Absent | State::Unfit { .. });
+    if let Some(token) = token
+        && states.iter().any(|s| differs(&s.1))
+        && let Some(why) = another(&m.root, p, token)?
+    {
+        return bucket_alone(format!("its folder: {why}"));
+    }
     Ok(Look {
         life,
-        elsewhere: p.elsewhere,
+        elsewhere,
         made: made(whole.fork),
         note: whole.note,
         states,
         hashes,
     })
+}
+
+/// Who else holds the world's claim, if this folder's last one (`token`) is not in force: what a world's own shipper
+/// asks before each write ([`backup_claim::holds`]). Such a folder is one the world has left, and ships nothing.
+fn another(root: &Path, p: &Place, token: Token) -> R<Option<String>> {
+    fn asked<S: Store>(store: S, p: &Place, token: Token) -> R<()> {
+        let label = supervisor::generation(&p.dir).or_else(|e| refuse("generation-bad", e))?;
+        let store = Generation::new(store, p.world, label.as_deref());
+        let Some(me) = Name::new("ops") else {
+            return refuse("name", "ops");
+        };
+        backup_claim::holds(store, me, &p.world.lineage, p.world.zone, token)
+    }
+    let held = match S3::from_env() {
+        Some(s) => asked(s?, p, token),
+        None => asked(Folder::new(root.join("directory")), p, token),
+    };
+    match held {
+        Ok(()) => Ok(None),
+        Err(e) if e.name == backup_claim::TAKEN => Ok(Some(e.detail)),
+        Err(e) => Err(e),
+    }
 }
 
 /// Whether every file in which `a` (the folder's) and `b` (the bucket's) differ was written less than two shipping

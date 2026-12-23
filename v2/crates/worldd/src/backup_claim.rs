@@ -84,7 +84,7 @@ impl Held {
 /// The last claim made from the world's folder `dir`; none in a restored folder, or one last run before it was kept.
 pub fn kept(dir: &Path) -> Option<Token> {
     let text = std::fs::read_to_string(dir.join(FILE)).ok()?;
-    Some(Token(from_hex(text.trim())?.try_into().ok()?))
+    Some(Token(from_hex(text.trim()).ok()?.try_into().ok()?))
 }
 
 /// Whether the claim in force on the world in `store` is `token`; else the refusal of a write to its backup.
