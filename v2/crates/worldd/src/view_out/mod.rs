@@ -1759,6 +1759,28 @@ fn same_but_version(published: &Value, current: &Value) -> bool {
 fn wire(v: Value) -> R<Vec<u8>> {
     encode(&v).map_err(|e| fault("encoding", e.to_string()))
 }
+/// The rules a generation's public state is cut by, as its recovery seed says them: field 17 is 1 where it holds
+/// nothing of closed containers (`hides`), the value every build that knows the rule reads; field 18 is 1 where it
+/// also names nothing inside them (`unnames`, #9247), a key an earlier build does not read. So a build from before
+/// `unnames` that recovers the generation still hides.
+fn seed_rules(seed: &mut BTreeMap<u64, Value>, hides: bool, unnames: bool) {
+    if hides {
+        seed.insert(17, Value::Uint(1));
+        if unnames {
+            seed.insert(18, Value::Uint(1));
+        }
+    }
+}
+/// [`seed_rules`] read back: `(hides, unnames)`. A 2 in field 17, as the builds between #9247 and this wrote it, is
+/// both.
+fn rules_of(seed: &BTreeMap<u64, Value>) -> (bool, bool) {
+    let both = seed.get(&17) == Some(&Value::Uint(2));
+    let hides = both || seed.get(&17) == Some(&Value::Uint(1));
+    (
+        hides,
+        both || hides && seed.get(&18) == Some(&Value::Uint(1)),
+    )
+}
 fn object_map(bytes: &[u8]) -> R<BTreeMap<u64, Value>> {
     match decode(bytes)
         .map_err(|e| fault("stream-recovery", e.to_string()))?
@@ -3063,9 +3085,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                     Value::Bytes(w.put(&words)?)
                 }),
             ]);
-            if w.hides {
-                seed.insert(17, Value::Uint(1 + u64::from(w.unnames)));
-            }
+            seed_rules(&mut seed, w.hides, w.unnames);
             let seed = wire(Value::Map(seed))?;
             w.baseline_text = obj_bytes(&object_map(&seed)?, 9)?;
             w.seed = w.put(&seed)?;
@@ -3695,9 +3715,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             ),
             (16, Value::Bytes(record.to_vec())),
         ]);
-        if self.hides {
-            m.insert(17, Value::Uint(1 + u64::from(self.unnames)));
-        }
+        seed_rules(&mut m, self.hides, self.unnames);
         if let Some(to) = self.last_to {
             m.insert(15, int(to));
         }
@@ -4073,8 +4091,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         let mut baseline = take_bytes(&mut seed, 4)?;
         self.set_baseline(&baseline);
         self.baseline_text = take_bytes(&mut seed, 9)?;
-        self.hides = matches!(seed.get(&17), Some(Value::Uint(1 | 2)));
-        self.unnames = seed.get(&17) == Some(&Value::Uint(2));
+        (self.hides, self.unnames) = rules_of(&seed);
         self.live.insert(self.baseline_text.clone());
         self.player = PublicPlayer::start(self.header.stored(), &baseline)?;
         let checkpoint = take_bytes(&mut seed, 2)?;

@@ -4209,6 +4209,10 @@ fn i9226_a_field_that_names_a_hidden_thing_is_public_without_it() {
     assert!(i3948_names(&fs::read(old.join("5")).unwrap(), hidden));
     assert_ne!(out.generation_dir(), old, "rolled over");
     assert!(out.unnames && out.handoff.is_none());
+    // The new generation's recovery seed says `hides` as a build from before `unnames` reads it (field 17 is 1).
+    let seed = object_map(&out.get(&out.seed).unwrap()).unwrap();
+    assert_eq!(seed.get(&17), Some(&Value::Uint(1)));
+    assert_eq!(rules_of(&seed), (true, true));
     let next = fs::read(out.generation_dir().join("baseline")).unwrap();
     assert!(!i3948_names(&next, hidden) && i3948_names(&next, crate_));
 }
@@ -7549,4 +7553,27 @@ fn i9104_a_held_back_public_pointer_says_why_once() {
     // A quiet pointer written: the same.
     h.moved();
     assert_eq!(h.held(Hold::Open, 60_000_000, 8), None);
+}
+
+#[test]
+/// The rules in a recovery seed: `hides` is field 17 = 1 whatever else holds, so a build that reads only that value
+/// hides; `unnames` is field 18; a 2 in field 17, as written for a while, reads as both.
+fn the_seed_says_hides_as_every_build_reads_it() {
+    let said = |hides, unnames| {
+        let mut m = BTreeMap::new();
+        seed_rules(&mut m, hides, unnames);
+        m
+    };
+    // What a build from before `unnames` reads.
+    let earlier = |m: &BTreeMap<u64, Value>| m.get(&17) == Some(&Value::Uint(1));
+    for (hides, unnames) in [(false, false), (true, false), (true, true)] {
+        let m = said(hides, unnames);
+        assert_eq!(earlier(&m), hides, "{hides} {unnames}");
+        assert_eq!(rules_of(&m), (hides, unnames));
+    }
+    assert!(said(false, true).is_empty(), "nothing is unnamed that is not hidden");
+    let old = BTreeMap::from([(17, Value::Uint(2))]);
+    assert_eq!(rules_of(&old), (true, true));
+    let stray = BTreeMap::from([(18, Value::Uint(1))]);
+    assert_eq!(rules_of(&stray), (false, false));
 }
