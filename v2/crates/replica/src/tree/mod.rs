@@ -258,6 +258,12 @@ impl<'a> NodeRef<'a> {
         &self.rec.fields
     }
 
+    /// The node's fields as the tree and its frozen copies share them ([`Tree::frozen`]): while a reader holds them, a
+    /// change to the node goes to a copy, so the same `Arc` is the same fields.
+    pub fn shared_fields(&self) -> &'a Arc<BTreeMap<u64, Value>> {
+        &self.rec.fields
+    }
+
     /// Where it is in its frame; none for the zone's root.
     pub fn place(&self) -> Option<Place> {
         self.tree.place_of(self.rec)

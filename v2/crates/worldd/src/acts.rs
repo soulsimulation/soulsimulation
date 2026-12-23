@@ -2977,6 +2977,14 @@ impl Sight<'_> {
     }
 }
 
+/// Point `at` of `floor`'s frame, µm, in the open ground's (#8746).
+pub(crate) fn on_ground(tree: &Tree, floor: Id, ground: Id, at: Vec3) -> Option<Vec3> {
+    sim::ground::scene::xform_to(tree, tree.handle(floor)?, tree.handle(ground)?)
+        .ok()?
+        .point(at)
+        .ok()
+}
+
 impl Reach for Sight<'_> {
     /// #8300: the point on the part where it is now and once moved, the entry as written posed each way.
     fn touch(
@@ -3347,6 +3355,17 @@ impl Reach for Sight<'_> {
             view.stand_reached(on, near, (sim::walk::node_of(me), me.pose.position))
                 .is_none()
                 .then_some(NoStand::NotJoined)
+        })
+        .flatten()
+    }
+
+    /// #8746: a point of a floor's frame on the open ground's plan, by the tree's transforms, kept only where a walk of
+    /// `body` there ends on that floor, both as [`Sight::stand_within`] does for its place.
+    fn on_plan(&self, body: Id, floor: Id, at: Vec3) -> Option<[i64; 2]> {
+        let me = self.bodies.get(&body)?;
+        self.with_view(body, |view| {
+            let p = on_ground(self.tree, floor, view.ground(), at)?;
+            (view.level_under(me, p)?.0 == floor).then_some([p.x, p.z])
         })
         .flatten()
     }

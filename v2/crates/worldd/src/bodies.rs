@@ -210,6 +210,8 @@ struct Reached<'a> {
     slot: Option<u64>,
     /// How much further than a standard body the body reaches, µm (#6521): a seat is reached from its edge.
     more: i64,
+    /// The world's tree and its open ground, for a point on the plan (#8746).
+    on: Option<(&'a Tree, Id)>,
 }
 
 /// How much further than a standard body `body` reaches, µm, by its admitted build's class (#6521).
@@ -234,6 +236,11 @@ impl Reach for Reached<'_> {
             "souls:stand" => Some(edge(*stand)),
             _ => None,
         }
+    }
+
+    fn on_plan(&self, _body: Id, floor: Id, at: Vec3) -> Option<[i64; 2]> {
+        let (tree, ground) = self.on?;
+        crate::acts::on_ground(tree, floor, ground, at).map(|p| [p.x, p.z])
     }
 }
 
@@ -3061,6 +3068,7 @@ impl Bodies {
                 order: Some(w.id),
                 slot: self.slots.held_place(w.body).map(|p| p.place.slot),
                 more: reach_more(&self.runner.controller, w.body),
+                on: None,
             };
             let r = self.slots.rise(
                 &mut self.runner.controller,
@@ -3099,6 +3107,7 @@ impl Bodies {
                 order: Some(id),
                 slot,
                 more: reach_more(&self.runner.controller, body),
+                on: Some((world.unwrap_or(&self.town.tree), self.town.ground)),
             };
             let request = Request {
                 body,
@@ -3150,6 +3159,24 @@ impl Bodies {
                             }
                             _ => e.detail,
                         },
+                    })
+                }
+                // #8746: a sit out of reach names the body in its way by the same rule.
+                Err(e) if e.name == "out-of-reach" => {
+                    let by = slot
+                        .and_then(|s| self.slots.way_body(&self.runner.controller, body, thing, s));
+                    let tree = world.unwrap_or(&self.town.tree);
+                    Err(match by {
+                        Some((by, _))
+                            if self.closed.hides_from(tree, by, body)
+                                || self.closed.hides_from(tree, body, by) =>
+                        {
+                            Refusal {
+                                detail: crate::unstick::unnamed(&e.detail, by),
+                                ..e
+                            }
+                        }
+                        _ => e,
                     })
                 }
                 // #8853: a body standing still in the way holds the sit as a crossing one does. It is told once, and
@@ -3372,6 +3399,7 @@ impl Bodies {
                     order: self.live.get(&t.node).map(|(id, _)| *id),
                     slot: self.slots.held_place(t.node).map(|p| p.place.slot),
                     more: reach_more(&self.runner.controller, t.node),
+                    on: None,
                 };
                 let fired = self.slots.fire(
                     &mut self.runner.controller,
