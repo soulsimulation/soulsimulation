@@ -1,0 +1,144 @@
+// Trial only (#6499): the staged bay with one of the four builders leaving, before the first lift, in the middle of a
+// carry it is in, or first once the bay stands. Red by itself when the one who leaves does not get away, a part is
+// left in the air or in a crew nobody works in, or the bay neither finishes nor says why.
+//   node leaves.mjs <before|carry|end> <1..4>…
+import { readFile, rm } from 'node:fs/promises';
+import { appendFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { answersOf, finalBySequence } from '../observer/new-engine/receipts.mjs';
+import { placeSite, simulatedHarness, scratchDir, occupied, jointCount, nearbyActivity } from './site.mjs';
+import { setupParts } from './build-setup.mjs';
+import { readPlan } from './v1-build-plan.mjs';
+
+const PLAN = 'mars:deck_single', AT = { x: 4, z: 8.5 }, NAMES = ['Foreman', 'Ada', 'Bo', 'Cy', 'Di'];
+const LEAVE_S = 120, STILL_S = 100, BUILD_S = 420;
+const cid = (id) => String(id).replace(/\.(\d+)$/, '-$1'), flat = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]);
+const must = (r, what) => { if (r?.ok !== true) throw Error(`${what}: ${r?.code ?? r?.reason ?? 'no answer'}`); return r; };
+const noIds = (v) => String(JSON.stringify(v)).replace(/[0-9a-f]{32}[-.]\d+/g, 'ID');
+
+async function one(when, who) {
+  const dir = await scratchDir(), list = setupParts(PLAN), slots = readPlan(PLAN).slots, out = { when, who: NAMES[who], bad: [] };
+  const harness = await simulatedHarness(dir, undefined);
+  try {
+    const { god, addSeat } = await harness.start();
+    const site = await placeSite({ list, plan: PLAN, at: AT, god, dir });
+    const stock = new Map(Object.entries(site.stock).map(([place, id]) => [id, place]));
+    const seats = [], cursors = [];
+    for (const [i, name] of NAMES.entries()) {
+      const s = await addSeat(name); seats.push(s);
+      const p = [site.foreman, ...site.stations][i];
+      must(await s.cli('walk', `${p[0]},${p[2]}`, '--wait'), `walk ${name}`);
+      cursors.push(must(await s.cli('events'), 'events').cursor);
+    }
+    const t0 = Date.now(), clock = () => Math.round((Date.now() - t0) / 100) / 10;
+    // the world as the creator's copy has it: the seated parts, and every other part with the height it is at
+    const world = async () => {
+      const d = must(await god('describe'), 'describe'), at = new Map((d.nodes ?? []).map((n) => [cid(n.id), n]));
+      const placed = occupied(d, site, slots), parts = [];
+      for (const [id, place] of stock) {
+        const n = at.get(id); if (!n || placed.has(place)) continue;
+        const up = at.get(cid(n.parent)), crew = /_activity$/.test(String(up?.kind).split('@')[0]);
+        parts.push({ place, crew: crew ? cid(up.id) : null, at: crew ? up.at : n.at, off: (crew ? up.at?.[1] : n.at?.[1]) ?? 0 });
+      }
+      return { d, at, placed, parts };
+    };
+    // the final answer to the one act a seat sent since its cursor, or null after `s` seconds
+    const settled = async (i, s) => {
+      for (const end = Date.now() + s * 1000; Date.now() < end; await sleep(300)) {
+        const a = [...finalBySequence(answersOf(must(await seats[i].cli('events', '--since', String(cursors[i])), 'events'))).values()].at(-1);
+        if (a && a.outcome !== 'accepted') return a;
+      }
+      return null;
+    };
+    const mark = async (i) => { cursors[i] = must(await seats[i].cli('events'), 'events').cursor; };
+    must(await seats[0].cli('act', '--request-json', JSON.stringify(site.open)), 'propose');
+    let build;
+    while (!build) { build = nearbyActivity((await world()).d, site)[0]; if (clock() > 60) throw Error('no build'); await sleep(200); }
+    build = cid(build.id);
+    for (let i = 1; i < 5; i++) {
+      await mark(i); must(await seats[i].cli('join', build), `join ${i}`);
+      const a = await settled(i, 60); if (!a || a.outcome === 'refused') throw Error(`join ${i}: ${a?.reason ?? 'no answer'}`);
+    }
+    const listening = [...cursors];
+    const leave = async (i) => {
+      await mark(i);
+      const from = Date.now(), said = await seats[i].cli('leave', build), a = await settled(i, LEAVE_S);
+      return { said: said?.ok === true, code: said?.code, outcome: a?.outcome ?? 'no answer', reason: a?.reason ?? null, seconds: Math.round((Date.now() - from) / 100) / 10 };
+    };
+    const body = (w, i) => w?.at.get(cid(seats[i].body))?.at;
+    let w = await world(), prior, last, still = Date.now();
+    // on until every part is in place, `stop` says so, nothing has moved for STILL_S, or the time is up
+    const go = async (stop) => {
+      for (;; await sleep(150)) {
+        w = await world();
+        const m = JSON.stringify([[...w.placed], w.parts, [1, 2, 3, 4].map((i) => body(w, i))]);
+        if (m !== last) { last = m; still = Date.now(); }
+        if (w.placed.size === stock.size) return 'finished';
+        if (stop?.()) return 'moment';
+        prior = w;
+        if (Date.now() - still > STILL_S * 1000) return 'still';
+        if (clock() > BUILD_S) return 'time';
+      }
+    };
+    if (when === 'before') {
+      if (w.placed.size || w.parts.some((p) => p.crew || p.off > 0.3)) out.bad.push('a part was up before the leave: not the case asked for');
+    } else if (when === 'carry') {
+      const got = await go(() => w.parts.some((p) => {
+        const b = body(w, who), was = body(prior, who);
+        if (!(p.crew && p.off > 0.6 && b && was && flat(b, was) > 0.15 && flat(b, p.at) < 2.6)) return false;
+        Object.assign(out, { part: p.place, height: p.off }); return true;
+      }));
+      if (got !== 'moment') throw Error(`never seen carrying: ${got} with ${w.placed.size} placed`);
+    } else { const got = await go(); if (got !== 'finished') throw Error(`the bay did not finish: ${got} with ${w.placed.size} placed`); }
+    out.at = clock(); out.leave = await leave(who);
+    const free = [1 + who * 1.6, -3.5]; // open grass south of the bay
+    const walk = await seats[who].cli('walk', free.join(','), '--wait'); await sleep(500);
+    w = await world(); const b = body(w, who);
+    out.walkSaid = walk?.code ?? 'ok'; out.away = walk?.ok === true && !!b && Math.hypot(b[0] - free[0], b[2] - free[1]) < 0.3;
+    still = Date.now(); out.end = await go(); out.placed = w.placed.size;
+    // why it stands still, as those who stay hear and read it
+    const heard = new Map();
+    for (let i = 1; i < 5; i++) for (const e of (await seats[i].cli('events', '--since', String(listening[i])).catch(() => null))?.events ?? []) {
+      const t = noIds(e); if (/waiting|member\.|passed over|part\./.test(t)) heard.set(t.replace(/"(n|at|cursor|t|tick|ago)":[^,}]*,?/g, '').slice(0, 420), NAMES[i]);
+    }
+    out.heard = [...heard].map(([t, n]) => `${n}: ${t}`).slice(-16);
+    out.look = noIds(await seats[who === 1 ? 2 : 1].cli('look')).slice(0, 2500);
+    out.build = noIds(await god('describe', build)).slice(0, 1500);
+    if (out.end === 'finished') {
+      const file = join(dir, 'assembled.json'); must(await god('export', file), 'export');
+      const snap = JSON.parse(await readFile(file, 'utf8'));
+      try { out.joints = jointCount(snap, occupied({ nodes: snap.nodes.map((n) => ({ ...n, slot: n.pose?.slot })) }, site, slots), slots); } catch (e) { out.joints = `${e.code} ${e.place ?? ''}`; }
+    }
+    out.held = w.parts.filter((p) => p.crew).map((p) => `${p.place} ${p.off.toFixed(2)} m`);
+    out.others = [];
+    for (let i = 1; i < 5; i++) if (i !== who) out.others.push({ who: NAMES[i], ...(await leave(i)) });
+    const up = (w) => w.parts.filter((p) => p.crew || p.off > 0.3);
+    let end = await world();
+    for (const until = Date.now() + 60_000; Date.now() < until && up(end).length;) { await sleep(1000); end = await world(); }
+    out.hanging = up(end).map((p) => `${p.place} ${p.off.toFixed(2)} m${p.crew ? ' in a crew' : ''}`); out.placedAtEnd = end.placed.size;
+    const ok = (l) => l.said && !['no answer', 'refused', 'unread'].includes(l.outcome) && (l.outcome !== 'resolved' || l.reason === 'completed');
+    if (!ok(out.leave)) out.bad.push(`the leave: ${out.leave.outcome} ${out.leave.reason ?? out.leave.code ?? ''}`);
+    if (!out.away) out.bad.push(`does not get away: ${out.walkSaid}`);
+    for (const o of out.others) if (!ok(o)) out.bad.push(`${o.who}'s leave: ${o.outcome} ${o.reason ?? o.code ?? ''}`);
+    if (out.hanging.length) out.bad.push(`left hanging: ${out.hanging.join(', ')}`);
+    if (out.end === 'finished' && out.joints !== 24) out.bad.push(`joints ${out.joints}`);
+    if (out.end !== 'finished' && !heard.size) out.bad.push(`stands still (${out.end}) with ${out.placed} of 13 and says no reason`);
+  } catch (e) { out.bad.push(`broke off: ${String(e.message ?? e).slice(0, 300)}`); } finally {
+    try { await harness.close(); } catch { out.bad.push('clean-up failed'); }
+    await rm(dir, { recursive: true, force: true });
+  }
+  return out;
+}
+
+const [when, ...whos] = process.argv.slice(2);
+if (!['before', 'carry', 'end'].includes(when) || !whos.length || !whos.every((w) => /^[1-4]$/.test(w))) throw Error('leaves.mjs <before|carry|end> <1..4>…');
+let red = 0;
+const row = (s) => { console.log(s); if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, s + '\n'); };
+row('| leaves | who | part | leave took | gets away | placed | end | result |'); row('|---|---|---|---|---|---|---|---|');
+for (const w of whos) {
+  const r = await one(when, Number(w)); if (r.bad.length) red++;
+  row(`| ${when} | ${r.who} | ${r.part ?? '-'} | ${r.leave?.seconds ?? '-'} s | ${r.away ?? '-'} | ${r.placedAtEnd ?? r.placed ?? '-'} | ${r.end ?? '-'} | ${r.bad.length ? `FAIL: ${r.bad.join('; ')}` : 'pass'} |`);
+  console.log(JSON.stringify(r, null, 1));
+}
+console.log(`${red} of ${whos.length} failed`); process.exitCode = red ? 1 : 0;
