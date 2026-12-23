@@ -3830,6 +3830,12 @@ pub(crate) fn on_disk(dir: &Path) -> Result<Replica, String> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The bytes one batch reads on this thread, so that a test's small log is read in several.
+    static BATCH_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(LogReader::BATCH) };
+}
+
 impl LogReader {
     /// The bytes one batch reads; a record longer than that is read whole.
     const BATCH: usize = 8 << 20;
@@ -3868,7 +3874,10 @@ impl LogReader {
                 at.record
             )));
         }
+        #[cfg(not(test))]
         let mut chunk = Self::BATCH;
+        #[cfg(test)]
+        let mut chunk = BATCH_BYTES.get();
         loop {
             file.seek(SeekFrom::Start(at.offset)).map_err(io)?;
             let mut tail = Vec::new();
@@ -7957,6 +7966,7 @@ mod tests {
                 let (root, kind) = (self.root, self.kind.clone());
                 move || {
                     opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    BATCH_BYTES.set(4 << 10);
                     again.still_ours()?;
                     let a = Self::opened(&base, &header, root, &kind, again.clone())?;
                     again.put("header", header.stored(), When::Absent)?;
