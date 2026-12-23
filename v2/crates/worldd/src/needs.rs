@@ -1033,7 +1033,10 @@ fn decide(
         "slot_taken" => s.filling(&state, &verdict, by_world),
         _ => None,
     };
-    for id in filling.iter().flat_map(|(there, take)| there.iter().chain(take)) {
+    for id in filling
+        .iter()
+        .flat_map(|(there, take)| there.iter().chain(take))
+    {
         s.add(*id);
         things.push(*id);
     }
@@ -1123,7 +1126,9 @@ fn decide(
             kinds: [&by_kind, kinds, &own],
             holder,
             hidden: &hidden,
-            filling: filling.as_ref().map(|(there, take)| (&there[..], &take[..])),
+            filling: filling
+                .as_ref()
+                .map(|(there, take)| (&there[..], &take[..])),
         },
     );
     things.push(body);
@@ -1899,9 +1904,9 @@ impl Asked<'_> {
     /// hands too full for any, they are emptied first. Where no act of this Soul's does, another thing like `node`.
     fn takes_out(&self, node: Option<&Value>, things: &[Value]) -> Way {
         let this = node.unwrap_or(&Value::Null);
-        // (with no hand free nothing is taken: the acts are tried once, as with nothing held)
+        // (with every hand full nothing is taken: the acts are tried once, as with nothing held)
         let now = match self.hands() {
-            Some((0, _)) => None,
+            Some((0, 1..)) => None,
             _ => things.iter().find_map(|t| self.taken_out(this, t)),
         };
         if let Some((words, step)) = now {
