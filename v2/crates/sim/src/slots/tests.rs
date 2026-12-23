@@ -69,6 +69,11 @@ impl Reach for Geo {
         let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
         i64::try_from((d(a.x, b.x) + d(a.y, b.y) + d(a.z, b.z)).isqrt()).ok()
     }
+
+    /// The floor lies 40 m along x from the plan's middle.
+    fn on_plan(&self, _: Id, _: Id, at: Vec3) -> Option<[i64; 2]> {
+        Some([at.x + 40_000_000, at.z])
+    }
 }
 
 struct World {
@@ -3428,6 +3433,52 @@ fn p4e_a_sit_out_of_reach_is_refused_out_of_reach_not_for_its_way() {
     let r = out[0].1.as_ref().expect_err("refused");
     assert_eq!(r.name, "out-of-reach", "{r}");
     assert_eq!(w.slots.holder(w.chair), None);
+}
+
+/// #8746: a sit out of reach says what to do next: the body in its way is named; with none, the seat's own stand
+/// point on the plan, and a body that stands there sits.
+#[test]
+fn i8746_a_sit_out_of_reach_names_the_body_in_its_way_or_the_seats_stand_point() {
+    let sit = mv("souls:sit");
+    let mut w = world(chair());
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let add = |w: &mut World, z: i64| {
+        let id = w.mint.mint().expect("id");
+        let placed = w.floors[&fixture(1)]
+            .place(id, frame, Vec3::new(0, 0, z), Quat::IDENTITY)
+            .expect("placed");
+        w.c.add(family(), placed).expect("added");
+        w.bodies.push(id);
+        w.bodies.len() - 1
+    };
+    let far = add(&mut w, 3_000_000);
+    let end = w.slots.place(w.chair).unwrap().walk_end().unwrap();
+    let r = w.sit(&[far], &sit)[0].1.clone().expect_err("refused");
+    assert_eq!(r.name, "out-of-reach", "{r}");
+    let stand = format!(
+        "; next: stand at ({}, {}) mm",
+        end.x / 1000 + 40_000,
+        end.z / 1000
+    );
+    assert!(r.detail.ends_with(&stand), "{r}");
+
+    let still = add(&mut w, 1_500_000);
+    let r = w.sit(&[far], &sit)[0].1.clone().expect_err("refused");
+    assert_eq!(r.name, "out-of-reach", "{r}");
+    let who = replica::world_model::show(w.bodies[still]);
+    let next =
+        format!("; {who} is in the way; next: ask again once it has moved, or ask it to move");
+    assert!(r.detail.ends_with(&next), "{r}");
+    assert_eq!(w.slots.holder(w.chair), None);
+
+    let there = add(&mut w, end.z);
+    w.sit(&[there], &sit)[0]
+        .1
+        .clone()
+        .expect("sat from the stand point it named");
 }
 
 /// Main's decision (28 Nov) on the review of #5409: only a body nearer the seat than the sitter is in its way, and
