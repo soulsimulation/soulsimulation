@@ -264,7 +264,7 @@ impl Engine {
     }
 
     /// The world `live` without `h`, and its ground's fixed geometry and seated parts as they are then.
-    fn without(&self, live: &Tree, h: &Hanging, now: Micros) -> R<Without> {
+    fn world_without(&self, live: &Tree, h: &Hanging, now: Micros) -> R<Without> {
         use replica::effects::{Body, Change, ChangeRec, Rest};
         let (load, ground) = (h.carry.board, h.carry.ground);
         let mut tree = live.frozen();
@@ -394,7 +394,7 @@ impl Engine {
         let (Some(h), Some(at)) = (self.hanging(live, load), pose_now(live, load)) else {
             return Ok(BTreeSet::new());
         };
-        let w = self.without(live, &h, now)?;
+        let w = self.world_without(live, &h, now)?;
         let under = self.under_it(&w, live, c, &h, now)?;
         if !under.is_empty() {
             return Ok(under);
@@ -424,7 +424,7 @@ impl Engine {
         let Some(h) = self.hanging(live, load).filter(|_| still) else {
             return;
         };
-        let read = (self.without(live, &h, now))
+        let read = (self.world_without(live, &h, now))
             .and_then(|w| Ok((self.under_it(&w, live, c, &h, now)?, w)));
         let (under, w) = match read {
             Ok(read) => read,
@@ -545,7 +545,7 @@ impl Engine {
             .filter(|(load, _)| *load == r.activity)
             .ok_or_else(gone)?;
         let h = self.hanging(live, *load).ok_or_else(gone)?;
-        let w = self.without(live, &h, now)?;
+        let w = self.world_without(live, &h, now)?;
         self.takes_it(&w, live, c, &h, place, now)
             .map_err(|(why, _)| why)
     }
