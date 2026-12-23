@@ -11,7 +11,7 @@ import { templateFromGltf } from './people.ts';
 import { HumanViews, setHumanGround, type SampledHuman } from './humans.ts';
 import { CarriedParts, bundledEntries } from '../../../../apps/web/src/v2-engine/take-parts.ts';
 import { carryPageAt } from '../../../../apps/web/src/v2-engine/carry-page.ts';
-import '../../../../apps/web/src/v2-engine/carry-stoop.ts';
+import { stoopsOf } from './stoop.ts';
 import type { PartRec } from '../../../../apps/web/src/v2-engine/source/source.ts';
 
 const dir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public/modular/environment/', import.meta.url));
@@ -23,7 +23,7 @@ async function template(name: 'woman' | 'casual') {
 }
 type View = { legs: { upper: THREE.Object3D; foot: THREE.Object3D }[]; cur: { pose: { kneel: number } } };
 /** One body of each rig, and what is measured on it: hips' height, feet, a knee on the floor, how far each palm is from its point. */
-async function eachRig(run: (model: string, draw: (person: Partial<SampledHuman>, time: number) => { hips: number; feet: P[]; kneel: number; gap: number }) => void) {
+async function eachRig(run: (model: string, draw: (person: Partial<SampledHuman>, time: number) => { hips: number; feet: P[]; kneel: number; gap: number; gaps: number[] }) => void) {
   setHumanGround(() => 0);
   try {
     for (const model of ['woman', 'casual'] as const) {
@@ -33,9 +33,8 @@ async function eachRig(run: (model: string, draw: (person: Partial<SampledHuman>
         v.setFrame([{ id: 'body', bodyModel: model, p: [0, 0, 0], yaw: 0, walk: 0, walkDist: 0, activity: 'idle', restAge: 10, ...person } as SampledHuman], time);
         v.render(1);
         const view = (v as unknown as { views: Map<string, View> }).views.get('body')!, at = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3());
-        let gap = 0;
-        for (const side of ['left', 'right'] as const) { const q = person.hands?.[side], p = new THREE.Vector3(); if (q && v.palmOf('body', side, p)) gap = Math.max(gap, p.distanceTo(new THREE.Vector3(...q))); }
-        return { hips: at(view.legs[0].upper).y, feet: view.legs.map((l) => at(l.foot).toArray() as P), kneel: view.cur.pose.kneel, gap };
+        const gaps = (['left', 'right'] as const).map((side) => { const q = person.hands?.[side], p = new THREE.Vector3(); return q && v.palmOf('body', side, p) ? p.distanceTo(new THREE.Vector3(...q)) : 0; });
+        return { hips: at(view.legs[0].upper).y, feet: view.legs.map((l) => at(l.foot).toArray() as P), kneel: view.cur.pose.kneel, gap: Math.max(...gaps), gaps };
       });
       v.clear();
     }
@@ -82,9 +81,9 @@ test('a body goes down to a load and up from it no faster than it would fall, it
   part(2, T, []); part(3, T + 5e5, [{ at: END, node: 'crew', grips: grips('souls:released', END) }]);
   await eachRig((model, draw) => {
     const at = (us: number) => {
-      const f = carryPageAt(us, new Map([['native', 'body']]), parts)!, b = f.bodies.body;
+      const f = carryPageAt(us, new Map([['native', 'body']]), parts)!, b = f.bodies.body, stoop = stoopsOf(f.bodies).get('body');
       assert.deepEqual(f.errors, []);
-      return draw(b ? { ...(b.weight ? { hands: b.hands, carryWeight: b.weight } : {}), ...(b.stoop ? { stoop: b.stoop } : {}) } as Partial<SampledHuman> : {}, us / 1e6);
+      return draw({ ...(b?.weight ? { hands: b.hands, carryWeight: b.weight } : {}), ...(stoop ? { stoop } : {}) }, us / 1e6);
     };
     const stood = at(T - 1e6);
     for (const [way, from, to] of [['down', T - 8e5, T], ['up', END, END + 8e5]] as const) {

@@ -54,7 +54,8 @@ import { disposeSkeletons } from '../../lib/three-resources.ts';
 import { seatHeight } from './fixtures.ts';
 import {blendWaterFoot} from './water-foot-blend.ts';
 import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armsOf, clamp01, contact, curlHand, legTo, legsOf, palm, place, restHand, setWorldQuat, smooth, spineOf, swing, turn, type Arm, type Leg, type Spine } from './rig.ts';
-import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, downTime, kneelDrop, loadPosture, reachBend, reachTurn, shoulderAt, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
+import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, kneelDrop, loadPosture, reachBend, reachTurn, shoulderAt, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
+import { LOAD_REACH, stoopPosture, type Stoop } from './stoop.ts';
 import { groundFootLift } from './ground-foot-fit.ts';
 import { flightOf, gaitAt, stairFootTarget, type Flight, type Gait } from './stair-gait.ts';
 import {measureStairRigContact,stairContactEnvelope,stairBearingRotation,type StairRigContact} from './stair-rig-contact.ts';
@@ -542,28 +543,8 @@ export type Reach = (entity: string, from: THREE.Vector3, out: THREE.Vector3) =>
 
 const BLEND = DT / 0.2; // Walk↔Idle crossfade: a stopped walker is standing within 0.2 s (§3)
 const POSE_BLEND = DT / 0.4; // sit / warm / postures in and out over 0.4 s
-/** #6499: the ways of a body down to a load it takes hold of `before` s from now (known for `known` s by then) and up
- *  from one it let go of `after` s ago: its hands on the load and where it stands at that moment. */
-export type Stoop = Partial<Record<'down' | 'up', { hands: Hands; at: { p: Vec3; yaw: number }; before?: number; known?: number; after?: number }>>;
-/** How far a native carry's arms extend (fraction of their length), and how much less the body is planned for. */
-const CARRY_EXTENSION = 0.88, CARRY_PLAN_MARGIN = 0.08;
-/** #6499: the crouch of a body before it takes hold of a load and after it lets go: its hips go down no faster than they
- *  would fall (`downTime`), or, where the page learns of the hold later than that, over the time that is left. */
-function stoopPosture(d: Dims, { down, up }: Stoop): Posture {
-  const part = (w: Stoop['down'], share: (depth: number) => number): Posture => {
-    if (!w) return NEUTRAL;
-    const c = Math.cos(w.at.yaw), s = Math.sin(w.at.yaw), [x, y, z] = w.at.p, ts: Target[] = [];
-    for (const [q, sign] of [[w.hands.left, -1], [w.hands.right, 1]] as const) if (q) {
-      const rx = q[0] - x, rz = q[2] - z;
-      ts.push({ f: rx * c + rz * s, up: q[1] - y, lat: sign * Math.max(0.01, sign * (-rx * s + rz * c)) });
-    }
-    const p = loadPosture(d, ts, CARRY_EXTENSION - CARRY_PLAN_MARGIN), k = smooth(clamp01(share(p.drop)));
-    return { drop: p.drop * k, bend: p.bend * k, rise: 0, kneel: 0 };
-  };
-  const from = part(up, (depth) => 1 - up!.after! / downTime(depth));
-  const to = part(down, (depth) => 1 - down!.before! / Math.max(0.05, Math.min(downTime(depth), down!.known ?? Infinity)));
-  return { drop: Math.max(from.drop, to.drop), bend: Math.max(from.bend, to.bend), rise: 0, kneel: 0 };
-}
+/** How far a native carry's arms extend (fraction of their length). */
+const CARRY_EXTENSION = 0.88;
 const WALK_EPS = 0.08; // m/s: Walk plays iff ground speed ≥ this (engine locomotion/walk.ts WALK_MIN, MOVEMENT.md §3)
 const SEAT_DEFAULT = 0.45; // m, when the seat fixture is unknown (take replay)
 const SEAT_MATCH = 0.8; // m, body point to nearest seat point (covers the sit-down / stand-up approach line)
@@ -1068,12 +1049,11 @@ export class HumanViews {
     // A latch below the hips keeps its small bend (`knees`).
     const style = styleFor(v.activity, walking), standing = style === 'knees' && !!v.handActuator && ts.length > 0 && ts.every((t) => t.up >= d.hipH);
     // entry 43: taking or putting a handle-held thing (a kettle) leans like the vessel stages: 'hips' flickered its hips 4 cm
-    // A native carry's arms stop at CARRY_EXTENSION of their length: plan the body for that reach, less a margin for the
-    // gait's sway. Planned for the usual 0.92, the shoulders stopped where the far hand of a held beam fell up to 4 cm
-    // short of its contact. A walking carrier is planned as a standing one: the walk's own limits (8 cm, 25 degrees)
+    // A carrier is planned for LOAD_REACH: planned for the usual 0.92, the shoulders stopped where the far hand of a held
+    // beam fell up to 4 cm short of its contact. A walking carrier is planned as a standing one: the walk's own limits (8 cm, 25 degrees)
     // left that hand up to 8 cm short, and the hands stay on the load before the gait keeps its shape.
     const carried = v.carryWeight !== undefined && !!hands && !!(hands.left || hands.right);
-    const pz = carried ? loadPosture(d, ts, CARRY_EXTENSION - CARRY_PLAN_MARGIN) : solvePosture(d, ts, v.transfer && v.transfer.endTick === undefined && v.activity === 'reach' && !walking ? 'lean' : standing ? 'stand' : style);
+    const pz = carried ? loadPosture(d, ts, LOAD_REACH) : solvePosture(d, ts, v.transfer && v.transfer.endTick === undefined && v.activity === 'reach' && !walking ? 'lean' : standing ? 'stand' : style);
     // A low latch may need a small bend as well as a hand reach. Ease the whole
     // solved posture on the same timeline so the torso cannot pop in/out.
     if(v.handActuator){const k=handActuatorFrame(v.handActuator,(v.handActuatorTime??0)-v.handActuator.startTick*DT).weight;for(const key of ['drop','bend','rise','kneel'] as const)pz[key]*=k;}

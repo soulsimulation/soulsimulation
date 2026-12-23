@@ -185,9 +185,10 @@ export function solvePosture(d: Dims, ts: Target[], style: Style, reach = PLAN_R
 }
 
 /** How a body goes down to a load it holds with both hands, as one movement from standing (0) to the lowest it gets (1):
- *  the back leans from the first, the knees follow, and at the bottom it squats with the back well forward. It never
- *  kneels: who lifts with others stays on both feet. */
-const LOAD_BEND = 92 * DEG, LOAD_KNEES = 1.15, LOAD_STEPS = 64;
+ *  the back leans from the first, the knees follow, and at the bottom it squats with the back well forward. Beside its
+ *  feet (nearer than LOAD_AHEAD m) it goes down by the knees first: leaning would take its shoulders past the load. It
+ *  never kneels: who lifts with others stays on both feet. */
+const LOAD_BEND = 92 * DEG, LOAD_KNEES = 1.15, LOAD_AHEAD = 0.3, LOAD_STEPS = 64;
 /** #6499: the posture of a body holding a load: as little of that movement as brings both hands within `reach` of their
  *  points, or, where none does, the one that comes nearest. One movement, so that a load going up or down takes the body
  *  with it. The free search above chose between a squat, a bend and one knee at each height: at a pick-up the body lay
@@ -198,20 +199,22 @@ export function loadPosture(d: Dims, ts: Target[], reach: number): Posture {
   const knees = Math.max(0, d.hipH - SQUAT_HIP), low = Math.min(...ts.map((t) => t.up));
   // hands at shoulder height or above ask nothing of the knees: the body only leans in
   const share = Math.max(0, Math.min(1, (d.pivotH + d.sh.up - low) / d.armLen));
-  const at = (k: number): Posture => ({ drop: knees * share * k ** LOAD_KNEES, bend: LOAD_BEND * k, rise: 0, kneel: 0 });
+  const ahead = Math.max(0, Math.min(1, ts.reduce((n, t) => n + t.f, 0) / ts.length / LOAD_AHEAD));
+  const at = (k: number): Posture => ({ drop: knees * share * k ** LOAD_KNEES, bend: LOAD_BEND * k ** (3 - 2 * ahead), rise: 0, kneel: 0 });
   const short = (k: number) => {
     const s = shoulderAt(d, at(k));
     return Math.max(...ts.map((t) => Math.hypot(t.f - s.f, t.up - s.up, t.lat - (t.lat >= 0 ? 1 : -1) * d.shHalf))) - reach * d.armLen;
   };
-  let before = short(0), best = 0, least = before;
-  if (before <= 0) return NEUTRAL;
+  const gaps = [short(0)];
+  if (gaps[0] <= 0) return NEUTRAL;
   for (let i = 1; i <= LOAD_STEPS; i++) {
-    const k = i / LOAD_STEPS, now = short(k);
-    if (now <= 0) return at(k - now / (now - before) / LOAD_STEPS);
-    if (now < least) [best, least] = [k, now];
-    before = now;
+    const now = short(i / LOAD_STEPS);
+    if (now <= 0) return at((i - now / (now - gaps[i - 1])) / LOAD_STEPS);
+    gaps.push(now);
   }
-  return at(best);
+  // out of reach (a load above the head): the nearest, between the steps, so that it does not hop from step to step
+  const i = gaps.indexOf(Math.min(...gaps)), a = gaps[i - 1], b = gaps[i], c = gaps[i + 1];
+  return at((i + (a === undefined || c === undefined || a + c === 2 * b ? 0 : (a - c) / (a + c - 2 * b) / 2)) / LOAD_STEPS);
 }
 
 /** The shortest time a body's hips take to go down (or come up) by `depth` m, s: eased at both ends, they are never
