@@ -1,12 +1,18 @@
 //! S2 (0.133): one noisy agent does not slow the others. The real `gatewayd` program in front of a stand-in world that
 //! takes intents as a world's tick does: it reads its link as fast as it comes, first come first served, and answers
-//! at most [`PER_TICK`] intents each [`TICK`] (200 a second). One agent sends 200 intents a second and 99 send one
-//! every 4 s; the 99's receipt time, typical (the median) and worst 1 in 20, stays within 10 % of a run without the
-//! flood, because the gateway keeps each agent's place in the world's line (`world_link.rs`, Turns). The two runs, each
-//! its own gateway and world, go side by side over the same 20 s, so whatever else loads the machine loads both alike:
-//! one after the other, a busy runner during one of them alone was read as the flood's cost. The run also
-//! reports the sockets one gateway holds and its memory per socket (its resident memory with the 100 signed in, less
-//! before, over 100).
+//! at most [`PER_TICK`] intents each tick (200 a second at 50 ms a tick). One agent sends 200 intents a second and 99
+//! send one every 4 s; the 99's receipt time, typical (the median) and worst 1 in 20, stays within 10 % of a run
+//! without the flood, because the gateway keeps each agent's place in the world's line (`world_link.rs`, Turns).
+//!
+//! **Counted in the world's ticks, not the machine's milliseconds** (#8757). A receipt comes at a tick, so its time is
+//! the ticks it waited; the rest is this machine's. On a clock, each run fell differently between its own ticks, and a
+//! busy machine gave the flooded gateway less time than the calm one: beside a load, 1 run in 20 said 10.4 % with no
+//! agent waiting a tick longer. So the test makes the ticks itself: at each, the flood stands in the world's line as
+//! far as the gateway lets it before a quiet agent sends (its worst case), and then the world answers.
+//!
+//! The run also reports the sockets one gateway holds, its memory per socket (its resident memory with the 100 signed
+//! in, less before, over 100), and the time from a quiet agent's send to the world's line, with and without the flood:
+//! this machine's figures, asserted nowhere.
 //!
 //! S2_REPORT=1 prints the figures.
 
@@ -17,12 +23,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
+use gatewayd::world_link::TURN;
 use replica::effects::Actor;
 use replica::encode::{Name, Value, decode, encode, to_hex};
 use replica::ids::{Id, Scope, Version, sha256};
 use replica::intents::{Answer, Hello, Intent, PROTOCOL};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::unix::OwnedWriteHalf;
 use tokio::net::{TcpStream, UnixListener};
+use tokio::sync::Notify;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
@@ -30,15 +39,16 @@ type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const BUILD: &str = "1220abcd";
 const LINEAGE: Scope = Scope([7; 16]);
-/// The stand-in world's tick, and the intents it answers in each.
-const TICK: Duration = Duration::from_millis(50);
+/// The intents the stand-in world answers in each tick.
 const PER_TICK: usize = 10;
-/// The quiet agents, how often each sends, and the flood's pace (200 a second).
+/// The ticks of a run: 20 s of a world that ticks every 50 ms.
+const TICKS: u64 = 400;
+/// The quiet agents, the ticks between two sends of one (4 s), and the flood's sends each tick (200 a second).
 const QUIET: u64 = 99;
-const EVERY: Duration = Duration::from_secs(4);
-const FLOOD: Duration = Duration::from_millis(5);
-/// Each arm's length.
-const RUN: Duration = Duration::from_secs(20);
+const EVERY: u64 = 80;
+const FLOOD: u64 = 10;
+/// Past this the gateway holds something it should have passed on: the run fails and says what. Not a figure.
+const STUCK: Duration = Duration::from_secs(60);
 
 fn version(sequence: u64) -> Version {
     Version {
@@ -51,6 +61,14 @@ fn version(sequence: u64) -> Version {
 
 fn actor(n: u64) -> Actor {
     Actor::Soul(Id::new(Scope([1; 16]), n).unwrap())
+}
+
+/// The number [`actor`] was given.
+fn number(a: &Actor) -> u64 {
+    match a {
+        Actor::Soul(id) => id.counter(),
+        _ => unreachable!("every agent here is a Soul"),
+    }
 }
 
 fn intent(n: u64, sequence: u64) -> Vec<u8> {
@@ -71,60 +89,100 @@ fn intent(n: u64, sequence: u64) -> Vec<u8> {
     encode(&i.to_value()).unwrap()
 }
 
-/// The stand-in world: reads every frame as it comes into one line, and each tick answers the first [`PER_TICK`].
-async fn world(listener: UnixListener) {
-    while let Ok((s, _)) = listener.accept().await {
-        let (mut read, mut write) = s.into_split();
-        let line: Arc<Mutex<VecDeque<Intent>>> = Arc::default();
-        let ticks = {
-            let line = line.clone();
-            tokio::spawn(async move {
-                let mut version_now = 0;
-                let mut tick = tokio::time::interval(TICK);
-                loop {
-                    tick.tick().await;
-                    let taken: Vec<Intent> = {
-                        let mut l = line.lock().unwrap();
-                        let n = l.len().min(PER_TICK);
-                        l.drain(..n).collect()
-                    };
-                    for i in taken {
-                        version_now += 1;
-                        let answer = Answer::Receipt {
-                            actor: i.actor,
-                            sequence: i.sequence,
-                            intent: Id::new(LINEAGE, version_now).unwrap(),
-                            entries: vec![version_now],
-                            names: BTreeMap::new(),
-                        };
-                        let frame = encode(&Value::Map(
-                            [(1, version(version_now).to_value()), (2, answer.to_value())].into(),
-                        ))
-                        .unwrap();
-                        let len = u32::try_from(frame.len()).unwrap().to_be_bytes();
-                        if write.write_all(&len).await.is_err()
-                            || write.write_all(&frame).await.is_err()
-                        {
-                            return;
-                        }
-                    }
+/// The stand-in world: its line, which its link fills as fast as it comes, and the other half of the link, by which a
+/// tick answers.
+#[derive(Default)]
+struct World {
+    line: Mutex<Line>,
+    came: Notify,
+    answers: tokio::sync::Mutex<Option<OwnedWriteHalf>>,
+}
+
+#[derive(Default)]
+struct Line {
+    waiting: VecDeque<Intent>,
+    /// How many of each agent's intents ever came.
+    came: BTreeMap<u64, u64>,
+    answered: u64,
+}
+
+impl World {
+    /// Reads the gateway's link into the line, for as long as it lives.
+    async fn read(self: Arc<World>, listener: UnixListener) {
+        while let Ok((s, _)) = listener.accept().await {
+            let (mut read, write) = s.into_split();
+            *self.answers.lock().await = Some(write);
+            loop {
+                let mut len = [0u8; 4];
+                if read.read_exact(&mut len).await.is_err() {
+                    break;
                 }
-            })
-        };
-        loop {
-            let mut len = [0u8; 4];
-            if read.read_exact(&mut len).await.is_err() {
-                break;
-            }
-            let mut bytes = vec![0u8; u32::from_be_bytes(len) as usize];
-            if read.read_exact(&mut bytes).await.is_err() {
-                break;
-            }
-            if let Ok(i) = Intent::read(&bytes) {
-                line.lock().unwrap().push_back(i);
+                let mut bytes = vec![0u8; u32::from_be_bytes(len) as usize];
+                if read.read_exact(&mut bytes).await.is_err() {
+                    break;
+                }
+                if let Ok(i) = Intent::read(&bytes) {
+                    let mut l = self.line.lock().unwrap();
+                    *l.came.entry(number(&i.actor)).or_default() += 1;
+                    l.waiting.push_back(i);
+                    drop(l);
+                    self.came.notify_one();
+                }
             }
         }
-        ticks.abort();
+    }
+
+    /// Waits until `n` of agent `a`'s intents have come to the line.
+    async fn until_came(&self, a: u64, n: u64) {
+        let come = || {
+            let l = self.line.lock().unwrap();
+            l.came.get(&a).copied().unwrap_or(0)
+        };
+        let all = async {
+            while come() < n {
+                self.came.notified().await;
+            }
+        };
+        if tokio::time::timeout(STUCK, all).await.is_err() {
+            panic!(
+                "the gateway passed on {} of agent {a}'s {n} intents",
+                come()
+            );
+        }
+    }
+
+    /// One tick: answers the first [`PER_TICK`] of the line, and gives each one's agent and sequence.
+    async fn tick(&self) -> Vec<(u64, u64)> {
+        let (taken, first) = {
+            let mut l = self.line.lock().unwrap();
+            let n = l.waiting.len().min(PER_TICK);
+            let taken: Vec<Intent> = l.waiting.drain(..n).collect();
+            let first = l.answered + 1;
+            l.answered += n as u64;
+            (taken, first)
+        };
+        let mut link = self.answers.lock().await;
+        let write = link.as_mut().expect("the gateway's link");
+        let mut answered = Vec::new();
+        for (at, i) in (first..).zip(taken) {
+            let agent = number(&i.actor);
+            let answer = Answer::Receipt {
+                actor: i.actor,
+                sequence: i.sequence,
+                intent: Id::new(LINEAGE, at).unwrap(),
+                entries: vec![at],
+                names: BTreeMap::new(),
+            };
+            let frame = encode(&Value::Map(
+                [(1, version(at).to_value()), (2, answer.to_value())].into(),
+            ))
+            .unwrap();
+            let len = u32::try_from(frame.len()).unwrap().to_be_bytes();
+            write.write_all(&len).await.unwrap();
+            write.write_all(&frame).await.unwrap();
+            answered.push((agent, i.sequence));
+        }
+        answered
     }
 }
 
@@ -218,18 +276,28 @@ fn sequence_of(v: &Value) -> Option<u64> {
     }
 }
 
-/// One arm: 99 quiet agents (and, with `flood`, the noisy one) on a fresh gateway and world, measured from when every
-/// arm waiting on `start` is signed in. The quiet agents' receipt times, ms, sorted; the sockets signed in; the
-/// gateway's memory per socket, kB.
-// Real processes on the real clock: a receipt's time is real time.
+/// One run's figures.
+struct Arm {
+    /// The quiet agents' receipt times, in ticks, sorted: 1 is the tick after the send.
+    ticks: Vec<f64>,
+    /// The time from each quiet send to the world's line, ms, sorted.
+    through: Vec<f64>,
+    sockets: usize,
+    /// The gateway's memory per socket, kB.
+    per_socket: f64,
+}
+
+/// One arm: 99 quiet agents (and, with `flood`, the noisy one) on a fresh gateway and world, over [`TICKS`].
+// The time through the gateway is reported, not judged: it is the real clock's.
 #[allow(clippy::disallowed_methods)]
-async fn arm(name: &str, flood: bool, start: &tokio::sync::Barrier) -> (Vec<f64>, usize, f64) {
+async fn arm(name: &str, flood: bool) -> Arm {
     // #7515: the run's folder, which holds its sockets, in the system's temporary folder, never the build folder.
     let dir = std::env::temp_dir().join(format!("gw-s2-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let world_path = dir.join("w.sock");
-    tokio::spawn(world(UnixListener::bind(&world_path).unwrap()));
+    let world = Arc::new(World::default());
+    let link = tokio::spawn(world.clone().read(UnixListener::bind(&world_path).unwrap()));
     // Tokens: agent 0 floods, 1..=99 are quiet.
     let mut lines = String::new();
     let mut tokens = Vec::new();
@@ -255,59 +323,66 @@ async fn arm(name: &str, flood: bool, start: &tokio::sync::Barrier) -> (Vec<f64>
     tokio::time::sleep(Duration::from_millis(300)).await;
     let per_socket = rss_kb(gw.0.id()).saturating_sub(before) as f64 / sockets as f64;
 
-    start.wait().await;
-    let end = Instant::now() + RUN;
-    let flooding = flood.then(|| {
-        let (mut tx, mut rx) = noisy.split();
-        tokio::spawn(async move { while rx.next().await.is_some() {} });
-        tokio::spawn(async move {
-            let mut tick = tokio::time::interval(FLOOD);
-            let mut s = 0;
-            while Instant::now() < end {
-                tick.tick().await;
-                s += 1;
-                if tx.send(Message::Binary(intent(0, s).into())).await.is_err() {
-                    break;
-                }
+    // The noisy agent's receipts are read as they come, so its socket never fills.
+    let (mut noisy, mut heard) = noisy.split();
+    let hearing = tokio::spawn(async move { while heard.next().await.is_some() {} });
+    let (mut flooded, mut flood_answered) = (0, 0);
+    // Each quiet intent not yet answered: its agent's place in `quiet`, and the tick it was sent before.
+    let mut open = BTreeMap::new();
+    let (mut ticks, mut through) = (Vec::new(), Vec::new());
+    // Past the last send the world ticks on until every quiet intent is answered.
+    for tick in 0.. {
+        if tick >= TICKS && open.is_empty() {
+            break;
+        }
+        if flood && tick < TICKS {
+            for _ in 0..FLOOD {
+                flooded += 1;
+                let bytes = intent(0, flooded).into();
+                noisy.send(Message::Binary(bytes)).await.unwrap();
             }
-        })
-    });
-    let times: Arc<Mutex<Vec<f64>>> = Arc::default();
-    let mut agents = Vec::new();
-    for (k, mut ws) in quiet.into_iter().enumerate() {
-        let times = times.clone();
-        let n = k as u64 + 1;
-        agents.push(tokio::spawn(async move {
-            // Spread over the period, so the quiet agents do not all send in one tick.
-            tokio::time::sleep(EVERY.mul_f64(k as f64 / QUIET as f64)).await;
-            let mut s = 0;
-            while Instant::now() < end {
-                s += 1;
-                let sent = Instant::now();
-                ws.send(Message::Binary(intent(n, s).into())).await.unwrap();
-                loop {
-                    let v = next(&mut ws).await.expect("an answer");
-                    if sequence_of(&v) == Some(s) {
-                        break;
-                    }
-                }
-                times
-                    .lock()
-                    .unwrap()
-                    .push(sent.elapsed().as_secs_f64() * 1000.0);
-                tokio::time::sleep(EVERY.saturating_sub(sent.elapsed())).await;
+            // The flood stands in the line as far as the gateway lets it, before anyone else sends.
+            let line = flooded.min(flood_answered + TURN as u64);
+            world.until_came(0, line).await;
+        }
+        for (k, ws) in quiet.iter_mut().enumerate() {
+            // Spread over the period, so the quiet agents do not all send before one tick.
+            if tick >= TICKS || tick % EVERY != k as u64 * EVERY / QUIET {
+                continue;
             }
-        }));
+            let (n, s) = (k as u64 + 1, tick / EVERY + 1);
+            let sent = Instant::now();
+            let bytes = intent(n, s).into();
+            ws.send(Message::Binary(bytes)).await.unwrap();
+            world.until_came(n, s).await;
+            through.push(sent.elapsed().as_secs_f64() * 1000.0);
+            open.insert((n, s), (k, tick));
+        }
+        for (who, s) in world.tick().await {
+            if who == 0 {
+                flood_answered += 1;
+                continue;
+            }
+            let (k, sent) = open.remove(&(who, s)).expect("answered once");
+            let receipt = async {
+                while sequence_of(&next(&mut quiet[k]).await.expect("an answer")) != Some(s) {}
+            };
+            tokio::time::timeout(STUCK, receipt)
+                .await
+                .expect("the receipt reaches its agent");
+            ticks.push((tick - sent + 1) as f64);
+        }
     }
-    for a in agents {
-        a.await.unwrap();
+    hearing.abort();
+    link.abort();
+    ticks.sort_by(f64::total_cmp);
+    through.sort_by(f64::total_cmp);
+    Arm {
+        ticks,
+        through,
+        sockets,
+        per_socket,
     }
-    if let Some(f) = flooding {
-        f.abort();
-    }
-    let mut t = times.lock().unwrap().clone();
-    t.sort_by(f64::total_cmp);
-    (t, sockets, per_socket)
 }
 
 fn at(sorted: &[f64], q: f64) -> f64 {
@@ -316,34 +391,38 @@ fn at(sorted: &[f64], q: f64) -> f64 {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn s2_a_flooding_agent_leaves_the_others_receipt_times_within_ten_percent() {
-    let start = tokio::sync::Barrier::new(2);
-    let ((calm, sockets, per_socket), (noisy, _, _)) =
-        tokio::join!(arm("calm", false, &start), arm("noisy", true, &start));
-    let figures = [("typical", 0.5), ("worst 1 in 20", 0.95)]
-        .map(|(what, q)| (what, at(&calm, q), at(&noisy, q)));
+    let (calm, noisy) = tokio::join!(arm("calm", false), arm("noisy", true));
+    let figures = [("typical", 0.5), ("worst 1 in 20", 0.95), ("worst", 1.0)]
+        .map(|(what, q)| (what, at(&calm.ticks, q), at(&noisy.ticks, q)));
     if std::env::var_os("S2_REPORT").is_some() {
         println!(
-            "s2: {} and {} receipts; sockets {sockets}, memory per socket {per_socket:.1} kB",
-            calm.len(),
-            noisy.len()
+            "s2: {} and {} receipts; sockets {}, memory per socket {:.1} kB",
+            calm.ticks.len(),
+            noisy.ticks.len(),
+            calm.sockets,
+            calm.per_socket
         );
         for (what, c, n) in &figures {
+            println!("s2: {what}: {c} ticks without the flood, {n} with it");
+        }
+        for (what, q) in [("typical", 0.5), ("worst 1 in 20", 0.95)] {
             println!(
-                "s2: {what}: {c:.1} ms without the flood, {n:.1} ms with it ({:+.1} %)",
-                (n / c - 1.0) * 100.0
+                "s2: to the world's line, {what}: {:.2} ms without the flood, {:.2} ms with it",
+                at(&calm.through, q),
+                at(&noisy.through, q)
             );
         }
     }
     assert!(
-        calm.len() > 400 && noisy.len() > 400,
+        calm.ticks.len() > 400 && noisy.ticks.len() > 400,
         "enough receipts: {} and {}",
-        calm.len(),
-        noisy.len()
+        calm.ticks.len(),
+        noisy.ticks.len()
     );
     for (what, c, n) in figures {
         assert!(
             n <= c * 1.10,
-            "{what}: {n:.1} ms with the flood, {c:.1} ms without"
+            "{what}: {n} ticks with the flood, {c} without"
         );
     }
 }
