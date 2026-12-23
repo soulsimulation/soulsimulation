@@ -765,11 +765,12 @@ pub fn addressed(name: &str, fields: &BTreeMap<u64, Value>) -> Option<BTreeSet<I
 /// The events of an activity its members are told wherever they stand (0.135): a join (an offer's answer of yes), its
 /// start, a leave, its end (`souls:activity-ended`, at a member's body), its expiry, a carry's set-down, (#8109) why
 /// its load may not come down yet, (#9545) why its work or a member's leave waits, (#5412) a crew's
-/// `souls:activity-ready` and (#8306) the world's word that it could not let a member out at an end
-/// (`souls:not-released`, at that member's body, to it alone), each with
+/// `souls:activity-ready`, (#8306) the world's word that it could not let a member out at an end
+/// (`souls:not-released`, at that member's body, to it alone) and (#9552) its words to one member of the part its crew
+/// holds ([`to_one`]), each with
 /// the activity in field 1 or as the node it is written at. The view tier addresses each to the bodies that were
 /// members as it was written and those it made members (`worldd`'s hub keeps the membership links).
-pub const TO_MEMBERS: [&str; 11] = [
+pub const TO_MEMBERS: [&str; 13] = [
     "souls:activity-joined",
     "souls:activity-started",
     "souls:activity-left",
@@ -785,7 +786,31 @@ pub const TO_MEMBERS: [&str; 11] = [
     // #5378: a member whose Soul's client was away too long, taken out.
     MEMBER_GONE,
     NOT_RELEASED,
+    HOLD_OUT_OF_REACH,
+    HOLD_KEPT,
 ];
+
+/// The world's word to a member that it holds nothing of its crew's part, and where it stands to hold it (#9110):
+/// `{1: crew, 2: part, 3: the member's body, 4: ground, 5: [x, y, z] µm, 6?: souls:hands-full, 7?: [who holds it, ...],
+/// 8?: who stands in its way there}`. A body in 7 or 8 that a member may not see is `souls:somebody` (#9552).
+pub const HOLD_OUT_OF_REACH: &str = "souls:hold-out-of-reach";
+
+/// The world's word to a member that holds a part that the hold is kept as it stands, and why (0.135 A2, #5378):
+/// `{1: crew, 2: part, 3: why, 4?: the Soul missing, or souls:somebody when a member may not see its body, 5?: the body
+/// it is said to}` (#9552). Said to each member that still holds the part, each in an entry of its own; without 5
+/// nobody holds it, and nobody is told.
+pub const HOLD_KEPT: &str = "souls:hold-kept";
+
+/// Of [`TO_MEMBERS`], the words said to one member at a time (#9552): whom event `name` is for, by its own field, `None`
+/// inside when it names nobody. `None` for a word every member is told.
+pub fn to_one(name: &str, fields: &BTreeMap<u64, Value>) -> Option<Option<Id>> {
+    let of = match name {
+        HOLD_OUT_OF_REACH => 3,
+        HOLD_KEPT => 5,
+        _ => return None,
+    };
+    Some(fields.get(&of).and_then(|v| read_id(v).ok()))
+}
 
 /// The world's word, at a member's body, that its role's exit did not let it out at a timed thing's end (#7911):
 /// `{1: the thing, 2: why, 3: its words, 4: [role], 5: the timed thing}`.
