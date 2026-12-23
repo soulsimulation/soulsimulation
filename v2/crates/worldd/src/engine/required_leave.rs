@@ -107,6 +107,16 @@ struct Descent {
     stands: Vec<sim::activity::carry::clear::Stands>,
 }
 
+impl Return {
+    /// Whether its way back is over by its bounds: led too many times, too long, or from farther than a crew is led
+    /// (`way`, where its front stands now from where it would stand there, when that is known).
+    fn late(&self, now: Micros, way: Option<i64>) -> bool {
+        self.leads >= BACK_LEADS
+            || now.saturating_sub(self.since) > BACK_LONGEST
+            || way.is_some_and(|w| w > BACK_MOST)
+    }
+}
+
 impl Descent {
     /// A carrier moved after the descent began (a creator's edit, a ground that changed under it) leaves the feet
     /// recorded at its start unequal for good, and the descent waiting with no end. Once every carrier stands
@@ -150,6 +160,24 @@ impl Departures {
 
     pub(in crate::engine) fn forget(&mut self, id: Id) {
         self.waiting.remove(&id);
+        self.back_ended();
+    }
+
+    /// A crew's way back ends with the leave it was made for: once none of its members' leaves waits, its record goes,
+    /// given up or not. A leave asked again starts anew.
+    fn back_ended(&mut self) {
+        let waiting = &self.waiting;
+        self.returning
+            .retain(|crew, _| waiting.values().any(|w| w.crew == *crew));
+    }
+
+    /// What `crew` does on its way back, kept: a hold there gives the way up, so that the rest where the crew stands
+    /// is asked again from the next pass on. Never a crew with a way back and neither a walk nor a rest asked.
+    fn back_said(&mut self, crew: Id, does: Back) -> Back {
+        if let (Back::Hold, Some(r)) = (&does, self.returning.get_mut(&crew)) {
+            r.over = true;
+        }
+        does
     }
 
     pub(in crate::engine) fn lost(&mut self, crew: Id, body: Id) {
@@ -223,6 +251,7 @@ impl Engine {
         self.departures
             .waiting
             .retain(|&id, w| open(id, w.body, w.soul));
+        self.departures.back_ended();
     }
 
     pub(crate) fn pending_departures(&self) -> impl Iterator<Item = Id> + '_ {
@@ -703,6 +732,18 @@ impl Engine {
         now: Micros,
         busy: &impl Fn(Id, Id) -> bool,
     ) -> Back {
+        let does = self.walk_back_now(t, b, crew, now, busy);
+        self.departures.back_said(crew, does)
+    }
+
+    fn walk_back_now(
+        &mut self,
+        t: &Tree,
+        b: &mut crate::bodies::Bodies,
+        crew: Id,
+        now: Micros,
+        busy: &impl Fn(Id, Id) -> bool,
+    ) -> Back {
         if !self.judges || self.departures.returning.get(&crew).is_some_and(|r| r.over) {
             return Back::Hold;
         }
@@ -728,7 +769,12 @@ impl Engine {
                 || c.carried(m.body)
                 || c.body(m.body).is_none_or(|v| v.linear != Vec3::ZERO)
         }) {
-            let on = self.departures.returning.get(&crew).and_then(|r| r.going);
+            // Its bounds hold while it walks too: a walk that never settles is not sent again past them.
+            let r = self.departures.returning.get(&crew);
+            if r.is_some_and(|r| r.late(now, None)) {
+                return Back::Hold;
+            }
+            let on = r.and_then(|r| r.going);
             return match (on, by_holders(t, crew, &d.crew).first()) {
                 (Some((point, face)), Some(f)) => {
                     Back::Go((crew, f.body, f.soul, ground, point, face), f.intent)
@@ -749,9 +795,7 @@ impl Engine {
         let r = &self.departures.returning[&crew];
         let (to, back_to, face) = (r.front, r.back, r.face);
         // Never from farther than the place was checked from: a crew that has since been walked elsewhere is not led.
-        let late = r.leads >= BACK_LEADS
-            || now.saturating_sub(r.since) > BACK_LONGEST
-            || apart(front, to) > BACK_MOST;
+        let late = r.late(now, Some(apart(front, to)));
         // There, and still no rest: nothing more is tried.
         let there = self.back_there(t, c, crew, r);
         let give_up = |e: &mut Self| {
@@ -1209,6 +1253,69 @@ fn i9356_a_carrier_moved_during_a_descent_holds_it_until_all_stand_still() {
     assert_ne!(now, began);
     assert_eq!(e.departures.lowering[&a].stands, now);
     rest(&e, &c).expect("judged from where the carriers stand now");
+}
+
+/// #9356: a crew's way back is kept for the leave it was made for, and has bounds that do not wait for the crew to
+/// stand still. On the record itself: it goes when the crew's last waiting leave ends, given up or not, and stays
+/// while another member of the crew still waits; a hold on the way gives it up, anything else does not; and it is
+/// late by its count of walks, by its time, or by its distance, each alone.
+#[test]
+fn i9356_a_way_back_ends_with_its_leave_and_by_its_bounds() {
+    let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+    let waits = |crew| Waiting {
+        body: id(1),
+        soul: id(2),
+        join: id(3),
+        crew,
+        load: id(5),
+        retry: 0,
+        notice: 0,
+        asked: Some(0),
+        obstruction_said: false,
+    };
+    let back = |over| Return {
+        part: id(5),
+        front: Vec3::ZERO,
+        back: Vec3::ZERO,
+        face: Quat::IDENTITY,
+        since: 1_000_000,
+        leads: 0,
+        going: None,
+        over,
+    };
+    let mut d = Departures::default();
+    d.waiting.insert(id(8), waits(id(4)));
+    d.waiting.insert(id(9), waits(id(4)));
+    d.waiting.insert(id(10), waits(id(6)));
+    d.returning.insert(id(4), back(true));
+    d.returning.insert(id(6), back(false));
+    // One of the crew's two leaves ends: the other still waits, and the record stays.
+    d.forget(id(8));
+    assert!(d.returning.contains_key(&id(4)));
+    // The last one ends: the record goes though it was given up, and the other crew's stays.
+    d.forget(id(9));
+    assert!(!d.returning.contains_key(&id(4)));
+    assert!(d.returning.contains_key(&id(6)));
+    // A hold on the way gives it up; looking, turning or walking does not.
+    assert!(matches!(d.back_said(id(6), Back::Looking), Back::Looking));
+    assert!(matches!(d.back_said(id(6), Back::Turning), Back::Turning));
+    assert!(!d.returning[&id(6)].over);
+    assert!(matches!(d.back_said(id(6), Back::Hold), Back::Hold));
+    assert!(d.returning[&id(6)].over);
+    // A hold with no way back changes nothing.
+    assert!(matches!(d.back_said(id(4), Back::Hold), Back::Hold));
+    assert!(!d.returning.contains_key(&id(4)));
+    // The bounds, each alone; the time and the count are read with no distance known, as while the crew walks.
+    let r = back(false);
+    assert!(!r.late(1_000_000 + BACK_LONGEST, None));
+    assert!(r.late(1_000_001 + BACK_LONGEST, None));
+    assert!(!r.late(1_000_000, Some(BACK_MOST)));
+    assert!(r.late(1_000_000, Some(BACK_MOST + 1)));
+    let led = Return {
+        leads: BACK_LEADS,
+        ..back(false)
+    };
+    assert!(led.late(1_000_000, None));
 }
 
 #[test]
