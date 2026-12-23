@@ -10068,7 +10068,7 @@ impl Clock {
             let kept = &mut self.entry_ends.1;
             kept.started.insert(key, (id, now));
             busy.insert(h.body);
-            if let Err(r) = started {
+            if let Err(r) = started.map_err(Told::words_only) {
                 // Told once for each reason, at its second refusal running.
                 if kept.refuse(key, r.name, &r.detail) {
                     refusals.push((timed, h, (r.name, r.detail)));

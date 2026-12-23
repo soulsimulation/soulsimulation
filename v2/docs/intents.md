@@ -165,7 +165,7 @@ prove interrupted pending operations or crash replay.
    gives none). A wait is the seconds until the world itself has made the asked act possible, which is then asked again.
    It is made of the one value the words after `; next: ` are, never read out of them, so a name in the words cannot
    make one. It is one step, with no list and no ranking, and names only what the asked act was decided with (its thing,
-   the things it was given) or the asker's own body. An act is told only when the rules that refused, asked of that act
+   the things it was given or the world chose for an argument it left out) or the asker's own body. An act is told only when the rules that refused, asked of that act
    on the same world by one who sees only what is everyone's, say yes: a field or a link kept from the asker never shows
    in whether there is a step. It is left out when it names a thing a closed container keeps from the asker. **Left out
    means "read the words", never "there is no step"**: a thing to find, a hand to empty, an argument to choose, a wait of
