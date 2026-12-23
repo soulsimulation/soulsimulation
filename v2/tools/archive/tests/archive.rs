@@ -2596,7 +2596,8 @@ const TAGS: [fn(&[u8]) -> Tag; 3] = [
 
 /// #10008: `run` archives the same world over again, as a start does, on a store whose list says `tags`. Whatever that
 /// is, what the store lacks is sent, a minute that no index names is named again, and the public history ends as the
-/// first run left it. Where the list says each object's MD5, no minute is sent that is there, nor read back.
+/// first run left it. Where the list says each object's MD5, no minute is sent that is there, nor read back, but for the
+/// newest: a fork's is still open, and is published as it stands.
 fn i10008_a_run_over_again_sends_what_is_not_there(tags: fn(&[u8]) -> Tag, run: impl Fn(&Asked)) {
     use replica::history::DayIndex;
     let store = Asked {
@@ -2611,12 +2612,17 @@ fn i10008_a_run_over_again_sends_what_is_not_there(tags: fn(&[u8]) -> Tag, run: 
     let is_bundle = |k: &&String| k.contains("/bundles/") && !k.ends_with("/index");
     let bundles: Vec<String> = whole.keys().filter(is_bundle).cloned().collect();
     assert!(bundles.len() >= 4, "several minutes: {bundles:?}");
-    store.for_bundles();
+    let newest = bundles.last().unwrap();
+    let closed = || {
+        let calls = store.for_bundles().into_iter();
+        calls.filter(|(_, k)| k != newest).collect::<Vec<_>>()
+    };
+    closed();
 
     run(&store);
     match says {
-        true => assert_eq!(store.for_bundles(), nothing, "no closed minute again"),
-        false => assert!(store.for_bundles().len() >= 2 * bundles.len(), "each compared"),
+        true => assert_eq!(closed(), nothing, "no closed minute again"),
+        false => assert_eq!(closed().len(), 2 * (bundles.len() - 1), "each compared"),
     }
     assert!(store.public() == whole, "and the same history");
 
@@ -2627,7 +2633,7 @@ fn i10008_a_run_over_again_sends_what_is_not_there(tags: fn(&[u8]) -> Tag, run: 
     run(&store);
     if says {
         let sent = lost.map(|k| ("put", k.clone()));
-        assert_eq!(store.for_bundles(), sent, "what the store lacks");
+        assert_eq!(closed(), sent, "what the store lacks");
     }
     assert!(store.public() == whole, "and the same history");
 
@@ -2635,10 +2641,10 @@ fn i10008_a_run_over_again_sends_what_is_not_there(tags: fn(&[u8]) -> Tag, run: 
     let mut index = DayIndex::read(&whole[&day]).unwrap();
     index.bundles.truncate(1);
     store.lay(&day, &index.to_bytes().unwrap());
-    store.for_bundles();
+    closed();
     run(&store);
     if says {
-        assert_eq!(store.for_bundles(), nothing, "they are there");
+        assert_eq!(closed(), nothing, "they are there");
     }
     assert!(store.public() == whole, "and the index names them again");
 
