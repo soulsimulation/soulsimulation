@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { failed, fit, medians, row, rows, table } from './slope.mjs';
+import { barOf, failed, fit, medians, row, rows, table } from './slope.mjs';
 import { nameOf, ours, services, sizeOf, sum } from './procs.mjs';
 
 const every = (minutes, mb, name = 'x') => Array.from({ length: minutes * 4 }, (_, i) => ({ m: i / 4, name, mb: mb(i / 4, i) }));
@@ -26,6 +26,13 @@ test('a process never seen, or seen too briefly for a line, is not measured: nev
   assert.deepEqual(rs.map((r) => r.verdict), ['not measured', 'not measured']);
   assert.equal(failed(rs).length, 2);
   assert.match(table(rs), /\| missing \| - \| - \|/);
+});
+
+test('a bar of its own for a process by the start of its name; a bar that is no number is refused', () => {
+  const samples = [...every(40, (m) => 400 + (m / 60) * 40, 'world (worldd)'), ...every(40, (m) => 400 + (m / 60) * 40, 'origin')];
+  assert.deepEqual(rows(samples, { slopeMbH: barOf('300,world=25'), endPct: 50 }).map((r) => r.verdict), ['over (slope)', 'flat']);
+  assert.equal(barOf(5)('origin'), 5);
+  for (const bad of ['x', '5,world', '0', '5,world=x']) assert.throws(() => barOf(bad), /a slope bar/);
 });
 
 test('medians fall in their buckets and a line needs three points', () => {

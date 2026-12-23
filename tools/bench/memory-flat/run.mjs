@@ -4,7 +4,8 @@
 //
 //   node tools/bench/memory-flat/run.mjs --out <folder> [--minutes 120] [--warm 20] [--restart 60] [--souls 20]
 //        [--clients 2] [--hosted 2] [--readers 5] [--page yes|no] [--template worlds/templates/eden-2026.json]
-//        [--soul <a soul checkout>] [--bin <folder>] [--slope-mb-h 5] [--end-pct 10] [--snapshots yes]
+//        [--soul <a soul checkout>] [--bin <folder>] [--slope-mb-h 5[,world=5]] [--end-pct 10] [--snapshots yes]
+//        [--leak <MB a minute>]    a stand-in process that leaks so much beside the rest: the run must then fail, naming it
 //
 // What runs, as on soul.game: old-page.mjs's world (worldd, gatewayd, directoryd, the origin, the front door, the
 // launcher and the page), and beside it the machine's other long-lived units of v2/tools/ops/units: the agents' relay,
@@ -29,7 +30,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { ours, processes, services, sum, tree } from './procs.mjs';
-import { failed, readSamples, rows, table } from './slope.mjs';
+import { barOf, failed, readSamples, rows, table } from './slope.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i < 0 ? d : argv[i + 1]; };
@@ -39,6 +40,7 @@ const out = resolve(opt('out')), minutes = num('minutes', 120), warm = num('warm
 const souls = num('souls', 20), clients = num('clients', 2), hosted = num('hosted', 2), readers = num('readers', 5);
 const page = yes('page', 'yes'), snapshots = yes('snapshots', 'no'), template = opt('template', 'worlds/templates/eden-2026.json');
 const soulRepo = opt('soul') ? resolve(opt('soul')) : null, bin = resolve(opt('bin', process.env.V2_BIN ?? join(REPO_ROOT, 'v2/target/release')));
+const bar = barOf(opt('slope-mb-h', 5)), leak = num('leak', 0);
 const pkg = process.env.SOULS_REPLICA_PKG ?? join(REPO_ROOT, 'v2/target/wasm-load/pkg');
 if (process.platform !== 'linux') { console.error('run.mjs: Linux only (/proc/<pid>/smaps_rollup)'); process.exit(2); }
 
@@ -112,6 +114,7 @@ try {
   await service('alarms', join(bin, 'supervisor'), ['alarms'], { ready: /^alarms: /m, env: { WORLDS_ROOT: root, SUPERVISOR_WAKE: '/bin/true' } });
   await service('host', process.execPath, [join(HERE, 'host.mjs'), root, String(port + 1), key], { ready: /listening/ });
   await service('look', process.execPath, [join(REPO_ROOT, 'v2/tools/ops/watch/look.mjs'), '--root', root, '--port', String(port + 2), '--host', '127.0.0.1', '--no-services']);
+  if (leak) await service('leak', process.execPath, [join(HERE, 'leak.mjs'), String(leak)], { ready: /leaking/ });
   const gatewayWs = `ws://127.0.0.1:${port}/w/${slug}/v2/ws`;
   if (hosted && soulRepo) {
     writeFileSync(join(out, 'mcp-worlds.json'), JSON.stringify({ [slug]: { gateway: gatewayWs, directory: world.directory, site: base } }));
@@ -303,7 +306,7 @@ try {
   say(`counts ${JSON.stringify(counts)}`); say(`last errors ${JSON.stringify(lastError)}`);
   if (existsSync(join(world.dir, 'logs/worldd.log'))) say(`world log: ${readFileSync(join(world.dir, 'logs/worldd.log'), 'utf8').split('\n').filter((l) => /panic|stopped for a restart/.test(l)).slice(-5).join(' | ')}`);
   writeFileSync(join(out, 'expected.json'), JSON.stringify([...expected]));
-  const span = { from: warm, slopeMbH: num('slope-mb-h', 5), endPct: num('end-pct', 10) }, rs = rows(readSamples(out).filter((s) => s.name), { expected: [...expected], ...span });
+  const span = { from: warm, slopeMbH: bar, endPct: num('end-pct', 10) }, rs = rows(readSamples(out).filter((s) => s.name), { expected: [...expected], ...span });
   const text = table(rs, { from: warm, to: minutes });
   writeFileSync(join(out, 'table.md'), `${text}\n`); console.log(text);
   const bad = failed(rs);
