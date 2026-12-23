@@ -38,9 +38,9 @@ export const SKIES = {
     row(-16, '#1e1b18', '#2c2824', '#000000', 0, '#2c2824', '#e2e9f2'),
   ] },
   /** The same with less brown in it, and cooler and lighter overhead. */
-  'mars-held': { dust: '#bb9a76', reach: [0.42, 0.42], rows: [
-    row(40, '#948e84', '#d0c4b0', '#e8dec9', 0.28, '#fffaf0', '#fff3e2'),
-    row(16, '#8a857d', '#c8b8a2', '#d2d0c9', 0.36, '#fbf9f4', '#fef2e2'),
+  'mars-held': { dust: '#bb9a76', reach: [0.5, 0.42], rows: [
+    row(40, '#857e73', '#cbbea9', '#e8dec9', 0.36, '#fffaf0', '#fff3e2'),
+    row(16, '#817b72', '#c6b7a2', '#d2d0c9', 0.4, '#fbf9f4', '#fef2e2'),
     row(6, '#7f7f7b', '#bcb1a1', '#66a5d4', 0.74, '#e4edff', '#f1f1f1'),
     row(-1, '#4e4f50', '#90877b', '#509dcf', 0.72, '#c0d9fb', '#e4eaf2'),
     row(-8, '#292725', '#413d38', '#2c5e80', 0.2, '#4e84aa', '#e4eaf2'),

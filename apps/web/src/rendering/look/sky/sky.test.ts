@@ -11,6 +11,8 @@ const { SKIES, airNow, luma, readAir } = await import('./air.ts');
 const { drawAir, isFarLand, isSkyDome, lightFar } = await import('./dome.ts');
 const { loadTurning, turning, turnSky } = await import('./moons.ts');
 const { readWeather, weatherNow } = await import('./weather-now.ts');
+const { WORLD_LOOKS } = await import('../worlds.ts');
+const { resolveLook } = await import('../record.ts');
 const { iceAt } = await import('../groups/sky.ts');
 const { clockMs } = await import('../../../atmosphere/weather.ts');
 import type { SkyDome } from '../../../atmosphere/sky.ts';
@@ -31,6 +33,13 @@ function page(clock: string, weather: Weather = CLEAR) {
   const all = () => JSON.stringify([Object.entries(dome).filter(([k]) => k !== 'uNoise' && k !== 'uCloud' && k !== 'uBow').map(([, u]) => u.value), dome.uCloud.value.x, dome.uBow.value.y, light.sun.color, light.hemi.color, light.fill.color, light.sun.intensity, light.sun.shadow.radius, scene.fog && (scene.fog as THREE.Fog).color]);
   return { scene, light, look, dome, frame, all, weather: () => readWeather(dome, light.daylight!, weatherNow()), done: () => { look.dispose(); atmosphere.dispose(); light.dispose(); } };
 }
+const DUSTY = new Map([['verdelis-eden-1', 'mars-held']]);
+void test('a world without a sky line keeps the page\'s own sky', () => {
+  for (const tier of ['full', 'phone'] as const) {
+    assert.equal(resolveLook(tier).sky.kind, 'page');
+    for (const [id, entry] of Object.entries(WORLD_LOOKS)) { assert.equal(resolveLook(tier, entry).sky.kind, DUSTY.get(id) ?? 'page', id); assert.equal(entry.sky !== undefined, DUSTY.has(id), id); }
+  }
+});
 const brown = (c: THREE.Color) => c.r > c.g && c.g > c.b;
 
 void test('off is the page\'s own sky, and switching back leaves nothing behind', () => {
