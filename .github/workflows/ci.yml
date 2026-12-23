@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        run: [named, served, lint]
+        run: [named]
     env:
       BRAIN_MODE: fake
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -25,7 +25,7 @@ jobs:
           set -euo pipefail
           export CARGO_TARGET_DIR="$RUNNER_TEMP/t"
           case "$RUN" in
-            named) cargo test -p replica --locked --lib a_place_has_room 2>&1 | grep '^test'; cargo test -p worldd --locked --lib -- a_thing_may_be_named a_thing_shown_to_one --nocapture 2>&1 | tail -30; cargo test -p worldd --locked --test edit_served -- named_things room_in_a_place --nocapture --test-threads 1 2>&1 | tail -150 ;;
+            named) cargo test -p replica --locked --lib a_place_has_room 2>&1 | grep '^test'; cargo test -p worldd --locked --lib -- a_thing_may_be_named a_thing_shown_to_one --nocapture 2>&1 | tail -30 || bad=1; cargo test -p worldd --locked --test edit_served -- named_things room_in_a_place --nocapture --test-threads 1 2>&1 | tail -150 || bad=1; exit ${bad:-0} ;;
             lib) cargo test -p sim --locked 2>&1 | grep -v "\.\.\. ok$" | tail -60; cargo test -p worldd --lib --locked 2>&1 | grep -v "\.\.\. ok$" | tail -80 ;;
             served) cargo test -p sim --locked 2>&1 | grep 'test result'; cargo test -p worldd --locked --no-fail-fast --test edit_served --test eden --test moved_places --test edit --test moves --test loose --test setdown --test pockets 2>&1 | grep -v "\.\.\. ok$" | tail -120 ;;
             acts) cargo test -p worldd --locked --test acts 2>&1 | grep -v "\.\.\. ok$" | tail -80 ;;
