@@ -26,7 +26,7 @@ use sim::links::Doors;
 use sim::slots::PlaceAt;
 use sim::structure::Structure;
 use sim::walk::town::Town;
-use worldd::bodies::{Bodies, Placed};
+use worldd::bodies::{Ask, Asked, Bodies, Placed};
 
 const TICK: i64 = 50_000;
 const M: i64 = 1_000_000;
@@ -546,4 +546,82 @@ fn i8000_an_edit_is_judged_by_what_a_held_body_s_own_rise_does_after_it() {
         wrong.is_empty(),
         "judged otherwise than the world rises: {wrong:#?}"
     );
+}
+
+/// Asks `ask` of the sitter as intent `n`; the world steps until it has begun, `now` with it.
+fn begins(b: &mut Bodies, n: u64, ask: Ask, now: &mut i64) {
+    let asked = Asked {
+        body: sitter(),
+        actor: Actor::Soul(sitter()),
+        ask,
+        fallbacks: Vec::new(),
+    };
+    let mut got = b.start(vec![(id(100 + n), asked)]);
+    for _ in 0..100 {
+        if !got.is_empty() {
+            break;
+        }
+        *now += TICK;
+        b.step(*now);
+        got = b.start(Vec::new());
+    }
+    got.remove(0).1.expect("it begins");
+}
+
+/// #9747: a seat somebody is on their way onto is taken. A post a creator stands against it is refused as it is once
+/// they sit, and as it is not while they only stand before it; one farther off is not refused.
+#[test]
+fn i9747_a_seat_somebody_is_going_onto_is_taken() {
+    let (mut b, rules, header, solid, mut now) = world();
+    let ground = b.town.ground;
+    let judged = |b: &Bodies, now: i64, x: i64| {
+        let ops = vec![boxes_at(
+            ground,
+            &solid,
+            2,
+            Vec3::new(chair_at().x, 0, chair_at().z),
+            &[[x, 0, 60, 60, 0, 1_000]],
+        )];
+        let who: Vec<Who> = worldd::buildsafe::moving(b)
+            .into_iter()
+            .filter(|w| w.body == sitter())
+            .collect();
+        let said = creator_edit(b, &rules, &header, now, ops, &who);
+        (who.len(), said.map(|_| ()).map_err(|why| why.name))
+    };
+    let taken = Err(replica::edit::IN_USE);
+    assert_eq!(judged(&b, now, 260), (1, taken), "it sits there");
+    assert_eq!(judged(&b, now, 2_000), (1, Ok(())), "farther off");
+    let on_its_way = |b: &Bodies| b.runner.controller.gliding_to(sitter()).is_some();
+    let in_place = |b: &Bodies| {
+        let p = b.runner.controller.body(sitter()).expect("the body").pose;
+        p.support == Support::Slot
+    };
+    begins(&mut b, 1, Ask::Rise, &mut now);
+    while in_place(&b) || on_its_way(&b) {
+        now += TICK;
+        b.step(now);
+        assert!(now < 20_000_000, "it gets up");
+    }
+    assert_eq!(judged(&b, now, 260).1, Ok(()), "it stands before the chair");
+    begins(&mut b, 2, Ask::Sit { thing: chair() }, &mut now);
+    let mut ticks = 0;
+    while !in_place(&b) {
+        assert!(on_its_way(&b), "it glides onto the chair");
+        // In its last steps the body itself is where the post would stand, and that is what the refusal says.
+        let (counted, said) = judged(&b, now, 260);
+        let there = said == Err(replica::edit::BURIES);
+        assert_eq!(counted, 2, "after {ticks} ticks");
+        assert!(
+            said == taken || there && ticks > 10,
+            "after {ticks} ticks: {said:?}"
+        );
+        assert_eq!(judged(&b, now, 2_000), (2, Ok(())), "farther off");
+        ticks += 1;
+        now += TICK;
+        b.step(now);
+        assert!(now < 40_000_000, "it sits down");
+    }
+    assert!(ticks > 5, "it took {ticks} ticks");
+    assert_eq!(judged(&b, now, 260), (1, taken), "it sits there again");
 }

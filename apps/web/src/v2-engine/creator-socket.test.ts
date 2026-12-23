@@ -207,7 +207,7 @@ test('the command box puts the creator\'s words in the creator\'s mailbox, the b
   const box = new V2OwnerMailbox(async (self) => self.attach(new MailBox(), sock, creatorGrant(owned)!));
   const inbox = await box.send('Put a well by the square');
   assert.deepEqual(sock.sent, [`put ${CREATOR}\nPut a well by the square`]);
-  assert.deepEqual(ticketOf(inbox), { id: 'm_1', text: 'Put a well by the square', state: 'sent', sentAt: ticketOf(inbox)!.sentAt }, 'the command log\'s row');
+  assert.deepEqual(ticketOf(inbox), { id: 'm_1', text: 'Put a well by the square', state: 'sent', sentAt: ticketOf(inbox)!.sentAt, until: ticketOf(inbox)!.sentAt + 15 * 60_000 }, 'the command log\'s row, and when it lapses');
 });
 
 test('#8069: an account that created two worlds holds two creator grants; God Mode on each uses that world\'s own', () => {
@@ -243,7 +243,9 @@ test('#5006: the panel\'s inbox says the creator\'s agent is connected only whil
   const said = async () => { const i = await creator.inbox(); return [i.connected, i.presence]; };
   assert.deepEqual(await said(), [false, 'away'], 'not told yet: not connected, so the panel shows the line for the agent');
   sock.onText!(JSON.stringify({ agent: { grant: CREATOR, connected: true } }));
-  assert.deepEqual(await said(), [true, 'listening'], 'its agent signed in for the grant');
+  assert.deepEqual(await said(), [true, 'away'], '#9886: its agent signed in for the grant, and nobody said to be reading');
+  sock.onText!(JSON.stringify({ agent: { grant: CREATOR, connected: true, listening: true } }));
+  assert.deepEqual(await said(), [true, 'listening'], 'its client says that somebody reads');
   sock.onText!(JSON.stringify({ agent: { grant: `soul-${SCOPE}-2`, connected: false } }));
   assert.deepEqual(await said(), [true, 'listening'], 'another grant\'s agent is not the creator\'s');
   sock.onText!(JSON.stringify({ agent: { grant: CREATOR, connected: false } }));
@@ -255,14 +257,14 @@ test('#5006: the panel\'s inbox says the creator\'s agent is connected only whil
 test('#8060: the exchange says whether the agent is connected, and the inbox says so before the box can; the box\'s own word then stands', async () => {
   const place = { directory: 'http://d', gateway: 'ws://g/v2/ws', session: { testName: 'ada' } };
   const gives = (agent: unknown) => (async () => ({ ok: true, json: async () => ({ token: 't', grant: CREATOR, expires_in: 300, agent }) })) as never;
-  assert.deepEqual(await creatorToken(place as never, gives({ grant: CREATOR, connected: true, listening: false })), { token: 't', grant: CREATOR, agent: { connected: true } });
+  assert.deepEqual(await creatorToken(place as never, gives({ grant: CREATOR, connected: true, listening: false })), { token: 't', grant: CREATOR, agent: { connected: true, listening: false } });
   assert.deepEqual(await creatorToken(place as never, gives({ grant: `soul-${SCOPE}-2`, connected: true })), { token: 't', grant: CREATOR }, 'another grant\'s word is not read');
   // the box waits for the view token; the exchange has answered
   const sock = { onText: null as ((t: string) => void) | null, start() {}, stop() {}, sendText() { return true; } };
   let attach!: () => void;
   const held = new Promise<void>((ok) => { attach = ok; });
   const creator = new V2Creator('stream');
-  const answered = (at: number) => Object.assign(creator, { whoAsked: Promise.resolve({ creator: true, grant: CREATOR }), agentNow: { at, connected: false } });
+  const answered = (at: number) => Object.assign(creator, { whoAsked: Promise.resolve({ creator: true, grant: CREATOR }), agentNow: { at, connected: false, listening: false } });
   Object.assign(creator, { box: new V2OwnerMailbox(async (self) => { await held; self.attach(new MailBox(), sock, CREATOR); }) });
   answered(Date.now());
   const before = await creator.inbox();
