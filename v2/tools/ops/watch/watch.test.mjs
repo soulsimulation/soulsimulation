@@ -244,7 +244,6 @@ test('#8431 a stream degraded for over 15 min is one alert, timed from the run t
 // #9769: a world's copies off the machine. `off(n worlds)`: a machine whose worlds all ship well, but for `rows` {n: what
 // its health file says instead}, and runs 5 min apart.
 const WELL = { state: 'running', backup: { state: 'current' }, shipping: { state: 'current', waiting: 0, behind_s: 0 }, archive: { state: 'current', queued: 0 } };
-const OUT = 'http://127.0.0.1:9';   // no machine answers there
 async function off(t, n, rows = {}) {
   const a = machine();
   for (let i = 1; i <= n; i++) a.set(W(i), { ...WELL, ...rows[i] });
@@ -332,7 +331,7 @@ test('#9769 short spells with everything shipped between them never add up, and 
   for (const min of [5, 5]) assert.equal(await m.go(min), 0, 'under 15 min since then');
   // The machine gives no answer on one run: that is told, and the time goes on.
   const url = m.inst.url;
-  m.inst.url = OUT;
+  m.inst.url = Object.assign(new URL(url), { port: 9 }).href;   // nothing answers there
   assert.equal(await m.go(3), 1);
   assert.match(m.sent[0], /- instance a: /);
   m.inst.url = url;
