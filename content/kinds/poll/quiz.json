@@ -84,6 +84,14 @@
       "audience": {
         "rule": "everyone"
       }
+    },
+    "asker": {
+      "n": 4,
+      "from": "soul",
+      "most": 1,
+      "audience": {
+        "rule": "everyone"
+      }
     }
   },
   "points": {
@@ -457,6 +465,12 @@
           "link": "voter",
           "end": "actor",
           "says": "already_voted"
+        },
+        {
+          "need": "unlinked",
+          "link": "asker",
+          "end": "actor",
+          "says": "you_asked"
         }
       ],
       "steps": [
@@ -505,6 +519,12 @@
           "link": "voter",
           "end": "actor",
           "says": "already_voted"
+        },
+        {
+          "need": "unlinked",
+          "link": "asker",
+          "end": "actor",
+          "says": "you_asked"
         }
       ],
       "steps": [
@@ -551,6 +571,18 @@
           "link": "voter",
           "from": "all",
           "event": "votes_cleared"
+        },
+        {
+          "change": "unlink",
+          "link": "asker",
+          "from": "all",
+          "event": "asker_done"
+        },
+        {
+          "change": "link",
+          "link": "asker",
+          "from": "actor",
+          "event": "asks"
         },
         {
           "change": "set",
@@ -651,18 +683,6 @@
           "field": "phase",
           "to": "playing",
           "event": "new_game"
-        },
-        {
-          "change": "set",
-          "field": "question",
-          "to": 1,
-          "event": "new_game"
-        },
-        {
-          "change": "unlink",
-          "link": "voter",
-          "from": "all",
-          "event": "votes_cleared"
         }
       ]
     }
@@ -794,8 +814,9 @@
     "quiz": "quiz",
     "trivia": "trivia",
     "quiz_board": "quiz board",
-    "howto_quiz": "Join a side in front of the board; anyone votes a point to the side that answered right, one vote for each Soul and question, and a vote stands. Then ask_next_question, which anyone sends, opens the vote again. The first side to 5 wins; a new game clears the count and the votes.",
+    "howto_quiz": "Join a side in front of the board; anyone votes a point to the side that answered right, one vote for each Soul and question, and a vote stands. Then ask_next_question, which anyone sends once there is a vote, opens the vote again; the Soul that asks a question does not vote on it. The first side to 5 wins; a new game clears the count, and ask_next_question opens its first vote.",
     "already_voted": "You have voted on this question, and a vote stands. Vote again after ask_next_question.",
+    "you_asked": "You asked this question, so others vote on it.",
     "no_votes_yet": "Nobody has voted on this question yet."
   },
   "card": {

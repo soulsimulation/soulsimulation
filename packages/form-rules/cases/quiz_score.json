@@ -1,6 +1,6 @@
 {
   "format": "souls-form-cases/1",
-  "about": "eden:quiz's count (#6490): each vote, end and a new game with every need met and each need unmet; a vote needs the game playing and its side's count below 5; a side's win needs the game playing and its count at 5. One vote for each Soul and question (#9535): a vote needs the actor among no voters, and the next question needs a vote.",
+  "about": "eden:quiz's count (#6490): each vote, end and a new game with every need met and each need unmet; a vote needs the game playing and its side's count below 5; a side's win needs the game playing and its count at 5. One vote for each Soul and question (#9535): a vote needs the actor among no voters, and the next question needs a vote. The Soul that asks a question does not vote on it.",
   "cases": [
     {
       "name": "quiz/vote_side_a_every_need_met",
@@ -770,7 +770,8 @@
             "links": {
               "voter": [
                 "b1"
-              ]
+              ],
+              "asker": []
             }
           },
           "b1": {
@@ -795,7 +796,8 @@
         "verdict": "no",
         "reason": "already_linked",
         "need": 3,
-        "says": "already_voted"
+        "says": "already_voted",
+        "fix": null
       }
     },
     {
@@ -881,7 +883,8 @@
             "links": {
               "voter": [
                 "b1"
-              ]
+              ],
+              "asker": []
             }
           },
           "b1": {
@@ -906,7 +909,8 @@
         "verdict": "no",
         "reason": "already_linked",
         "need": 3,
-        "says": "already_voted"
+        "says": "already_voted",
+        "fix": null
       }
     },
     {
@@ -1110,6 +1114,108 @@
         "reason": "not_linked",
         "need": 1,
         "says": "no_votes_yet"
+      }
+    },
+    {
+      "name": "quiz/vote_side_a_on_its_own_question",
+      "act": {
+        "this": "t1",
+        "form": "vote_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:quiz",
+            "fields": {},
+            "links": {
+              "voter": [],
+              "asker": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 4,
+        "says": "you_asked",
+        "fix": null
+      }
+    },
+    {
+      "name": "quiz/vote_side_b_on_its_own_question",
+      "act": {
+        "this": "t1",
+        "form": "vote_side_b"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:quiz",
+            "fields": {},
+            "links": {
+              "voter": [],
+              "asker": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 4,
+        "says": "you_asked",
+        "fix": null
       }
     }
   ]
