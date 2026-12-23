@@ -1,0 +1,5 @@
+[["god","define-kit","/tmp/mine/bath.kit.json","--ns","garden"],
+ ["god","place","garden:birdbath","--in","cd5ce79e0e0cf90b312c5ba60b941f58-1","--at","-20,0,20","--title","The old birdbath"],
+ ["god","place","eden:bench","--in","cd5ce79e0e0cf90b312c5ba60b941f58-1","--at","-24,0,24","--title","Bench by the bath"],
+ ["god","place","eden:notice_board","--in","cd5ce79e0e0cf90b312c5ba60b941f58-1","--at","-28,0,24"],
+ ["god","event","cd5ce79e0e0cf90b312c5ba60b941f58-1","Tea by the bath","--when","18:00","--for","60"]]
