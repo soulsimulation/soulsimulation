@@ -1245,6 +1245,138 @@ fn i3837_a_compacted_world_restarts_with_the_state_of_a_full_replay() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// #9916: the records `..R` a world's newest checkpoint holds, and the byte its log is read from after it.
+fn newest_checkpoint(dir: &Path) -> (u64, u64) {
+    let root = sim::checkpoint::restore(&dir.join("checkpoints"))
+        .expect("reads")
+        .expect("a checkpoint")
+        .root;
+    (root.record, root.log.expect("its place in the log").offset)
+}
+
+/// #9916: the seeded world, served with `more` until it has its second checkpoint (and a cut log, where `more` asks for
+/// one), then killed and its log given to `lose` with the byte its newest checkpoint is read on from. Gives its folder,
+/// the Soul's body, the ground and the checkpoint's record.
+fn log_lost(
+    d: &Path,
+    more: &[&std::ffi::OsStr],
+    lose: impl Fn(&Path, u64),
+) -> (PathBuf, Id, Id, Id, u64) {
+    let (dir, body, root, ground) = seeded(d);
+    let socket = d.join("s");
+    let w = serve_with(&dir, &socket, more);
+    w.line("listening");
+    let mut s = connect(&socket);
+    if more.contains(&std::ffi::OsStr::new("--compact-after")) {
+        walk_until_compacted(&w, &mut s, body, root, ground);
+    }
+    let written = || std::fs::read_dir(dir.join("checkpoints")).map_or(0, Iterator::count);
+    for seq in 61.. {
+        if seq > 63 && written() >= 2 {
+            break;
+        }
+        assert!(seq < 120, "two checkpoints");
+        walk(&mut s, body, root.scope(), ground, seq, -40 + (seq % 2) as i64 * 6, 30);
+        assert_eq!(answer(&mut s).0, 1, "walk {seq} ends in a receipt");
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    w.kill();
+    let (record, offset) = newest_checkpoint(&dir);
+    lose(&dir.join("log"), offset);
+    (dir, body, root, ground, record)
+}
+
+/// #9916: a world whose log is gone, empty or cut off before the place its newest checkpoint is read on from (a file
+/// deleted or copied by hand, a disk image from two moments) starts from that checkpoint, and what is done after that
+/// start is there at each later one. Each start says in `health.json` which records are missing.
+#[test]
+fn i9916_what_is_done_after_a_lost_log_is_there_at_every_later_start() {
+    let gone = |log: &Path, _: u64| std::fs::remove_file(log).unwrap();
+    let empty = |log: &Path, _: u64| std::fs::write(log, []).unwrap();
+    let short = |log: &Path, offset: u64| {
+        let f = std::fs::OpenOptions::new().write(true).open(log).unwrap();
+        assert!(f.metadata().unwrap().len() >= offset);
+        f.set_len(offset - 30).unwrap();
+    };
+    let compacted: &[&std::ffi::OsStr] = &["--compact-after".as_ref(), "1".as_ref()];
+    type Lose<'a> = &'a dyn Fn(&Path, u64);
+    let cases: [(&str, &[&std::ffi::OsStr], Lose); 5] = [
+        ("gone", &[], &gone),
+        ("empty", &[], &empty),
+        ("short", &[], &short),
+        ("cut-gone", compacted, &gone),
+        ("cut-short", compacted, &short),
+    ];
+    let mut failed = Vec::new();
+    for (case, more, lose) in cases {
+        let d = scratch(&format!("i9916-{case}"));
+        let (dir, body, root, ground, record) = log_lost(&d, more, lose);
+        println!("{case}: its checkpoint holds records ..{record}");
+        let socket = d.join("s");
+        let mut put = None;
+        for start in 1..=3 {
+            let w = serve_with(&dir, &socket, more);
+            let listens = first_line(&w.lines, &w.early, "listening", Duration::from_secs(60));
+            if listens.is_none() {
+                let said = w.all.lock().unwrap();
+                let last = said.last().cloned().unwrap_or_default();
+                failed.push(format!("{case}, start {start}: does not listen: {last}"));
+                break;
+            }
+            if start == 1 {
+                let mut s = connect(&socket);
+                for (k, (x, z)) in [(-36, 33), (-38, 31), (-35, 34)].into_iter().enumerate() {
+                    walk(&mut s, body, root.scope(), ground, 201 + k as u64, x, z);
+                    assert_eq!(answer(&mut s).0, 1, "{case}: a walk after the loss");
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            let at = live(&socket, &[body])[&body].0;
+            let was = *put.get_or_insert(at);
+            println!("{case}, start {start}: the Soul stands at {at:?}");
+            if (at.x - was.x).abs().max((at.z - was.z).abs()) > 1_000 {
+                failed.push(format!("{case}, start {start}: at {at:?}, put at {was:?}"));
+            }
+            let health = std::fs::read_to_string(dir.join("health.json")).unwrap_or_default();
+            let missing = json::parse(&health).ok().and_then(|h| {
+                let m = h.get("log_missing")?.clone();
+                Some((m.get("from").cloned(), m.get("to").cloned()))
+            });
+            println!("{case}, start {start}: log_missing {missing:?}");
+            if missing.is_none() {
+                failed.push(format!("{case}, start {start}: health.json does not say it"));
+            }
+            w.kill();
+            println!("{case}, start {start}: its checkpoint: {:?}", newest_checkpoint(&dir));
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// #9916: what a world with a store makes of the same loss.
+#[test]
+fn i9916_a_world_with_a_store_and_a_lost_log() {
+    for case in ["gone", "short"] {
+        let d = scratch(&format!("i9916-store-{case}"));
+        let spec = format!("folder:{}", d.join("store").display());
+        let more: Vec<&std::ffi::OsStr> =
+            ["--store", &spec, "--machine", "test-machine"].map(std::ffi::OsStr::new).to_vec();
+        let (dir, .., record) = log_lost(&d, &more, |log, offset| match case {
+            "gone" => std::fs::remove_file(log).unwrap(),
+            _ => std::fs::OpenOptions::new().write(true).open(log).unwrap().set_len(offset - 30).unwrap(),
+        });
+        let w = serve_with(&dir, &d.join("s"), &more);
+        let said = first_line(&w.lines, &w.early, "worldd serve: ", Duration::from_secs(15));
+        println!("store, {case}: checkpoint at {record}: {said:?}");
+        for l in w.all.lock().unwrap().iter().filter(|l| l.contains("shipping") || l.contains("checkpoint") || l.contains("listening")) {
+            println!("store, {case}: {l}");
+        }
+        w.kill();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
 /// The start line, or every line the process printed when it never came.
 fn started_or_dump(w: &Served) -> String {
     first_line(
