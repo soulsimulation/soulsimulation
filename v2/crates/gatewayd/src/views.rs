@@ -217,19 +217,29 @@ impl Views {
     fn connected(&self) -> mpsc::UnboundedReceiver<Vec<u8>> {
         let (tx, rx) = mpsc::unbounded_channel();
         let mut s = self.state();
-        for (frame, tx_sub, _, _, _, since) in s.subs.values() {
+        // Captures with no room for the word that the world was asked: each would take the world's next counts for all
+        // it missed. They are let go, and subscribe again.
+        let mut deaf = Vec::new();
+        for (n, (frame, tx_sub, _, _, _, since)) in &s.subs {
             let again = since.and_then(|second| {
                 // The capture is told that the world was asked, for the world's word that all of it was sent.
                 let asked = encode(&Value::Map([(1, Value::Uint(12))].into())).ok()?;
                 let asked = encode(&Value::Map([(ITEM, Value::Bytes(asked))].into())).ok()?;
-                let _ = tx_sub.try_send(asked);
+                if tx_sub.try_send(asked).is_err() {
+                    deaf.push(*n);
+                }
                 let Value::Map(mut m) = decode(frame).ok()?.value else {
                     return None;
                 };
                 m.insert(4, Value::Uint(second));
                 encode(&Value::Map(m)).ok()
             });
-            let _ = tx.send(again.unwrap_or_else(|| frame.clone()));
+            if deaf.last() != Some(n) {
+                let _ = tx.send(again.unwrap_or_else(|| frame.clone()));
+            }
+        }
+        for n in deaf {
+            s.subs.remove(&n);
         }
         s.out = Some(tx);
         rx
@@ -422,6 +432,17 @@ mod tests {
         let mut sent = views.connected();
         assert_eq!(since(sent.try_recv().unwrap()), Some(Value::Uint(77)));
         views.end(capture);
+        // One whose queue has no room for the word that the world was asked is let go: the next counts would otherwise
+        // say that it missed nothing.
+        let (full, mut rx) = views.subscribe_inbox(Value::Uint(1), &[], None);
+        for _ in 0..CAPTURED {
+            assert_eq!(routed(full), None);
+        }
+        let mut sent = views.connected();
+        assert!(sent.try_recv().is_err(), "the world is not asked for it");
+        assert_eq!(views.held(), 0);
+        while rx.try_recv().is_ok() {}
+        assert!(rx.is_closed(), "its owner is told, and subscribes again");
         // A socket's subscription is a live view: it is sent nothing again.
         let (socket, _rx) = views.subscribe(Value::Uint(1), &[], None);
         assert_eq!(routed(socket), None);
