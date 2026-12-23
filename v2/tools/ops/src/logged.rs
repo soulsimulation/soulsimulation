@@ -184,7 +184,7 @@ mod tests {
     #[test]
     fn a_torn_end_is_not_counted_and_is_what_a_start_cuts_off() {
         let dir = folder("torn");
-        let (whole, _) = log(9);
+        let (whole, ends) = log(9);
         let was = of(&dir, &whole);
         assert_eq!(
             (was.from, was.end, was.refused),
@@ -193,7 +193,8 @@ mod tests {
         for cut in [1, 11, 12, 30] {
             let mut torn = whole.clone();
             let mut next = Vec::new();
-            encode_record(&mut next, 7, 7, &[9; 40]).expect("fits");
+            // The next record as the log would have written it: only its end is missing.
+            encode_record(&mut next, ends[0].crc, ends[9].crc, &[9; 40]).expect("fits");
             torn.extend(&next[..cut]);
             assert_eq!(
                 of(&dir, &torn),
