@@ -535,9 +535,8 @@ async fn c1_disconnected_capture_persists_replays_and_revocation_stops_access() 
                     "metadata is authenticated as this recipient"
                 );
                 let record = server_body.read().unwrap().clone();
-                let hash = Hash::of(Purpose::StatePublic, &record).to_bytes();
                 let mut reply = BTreeMap::from([(wire::ASK, n.clone())]);
-                if m.contains_key(&wire::IDS) {
+                if m.contains_key(&wire::BODIES) {
                     reply.insert(
                         1,
                         Version {
@@ -548,10 +547,7 @@ async fn c1_disconnected_capture_persists_replays_and_revocation_stops_access() 
                         }
                         .to_value(),
                     );
-                    reply.insert(wire::SCOPE, Value::Array(vec![id(2).to_value()]));
-                    reply.insert(wire::IDS, Value::Array(vec![Value::Bytes(hash)]));
-                } else {
-                    reply.insert(wire::RECORDS, Value::Array(vec![Value::Bytes(record)]));
+                    reply.insert(wire::BODIES, Value::Array(vec![Value::Bytes(record)]));
                 }
                 let out = encode(&Value::Map(reply)).unwrap();
                 if socket
@@ -856,7 +852,6 @@ async fn a_burst_is_kept(test: &str, gap: Option<Gap>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use worldd::views::{served, subscription::Hub};
 
-    const FILLERS: u64 = 8;
     const WORDS: u64 = 20;
     let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(format!("../../../.local/inbox-{test}"));
@@ -872,36 +867,14 @@ async fn a_burst_is_kept(test: &str, gap: Option<Gap>) {
     let _ = std::fs::remove_file(&world_path);
     let _ = std::fs::remove_file(&views_path);
 
-    // The world: a place whose children are the Soul's body and FILLERS other bodies, each public.
-    let public = |record: Vec<u8>, children: Vec<Value>| {
-        let Value::Map(mut m) = decode(&record).unwrap().value else {
+    // The world: the Soul's public body.
+    let body = {
+        let Value::Map(mut m) = decode(&record(id(1))).unwrap().value else {
             panic!()
         };
         m.insert(5, Value::Map(BTreeMap::from([(1, Value::Uint(1))])));
-        m.insert(10, Value::Array(children));
         encode(&Value::Map(m)).unwrap()
     };
-    let hash = |r: &[u8]| Hash::of(Purpose::StatePublic, r).to_bytes();
-    let mut records = BTreeMap::new();
-    let mut children = Vec::new();
-    for r in std::iter::once(public(record(id(1)), vec![]))
-        .chain((0..FILLERS).map(|n| public(body_record(id(1000 + n), id(5000 + n)), vec![])))
-    {
-        children.push(Value::Bytes(hash(&r)));
-        records.insert(hash(&r), r);
-    }
-    let root = public(
-        encode(&Value::Map(BTreeMap::from([
-            (1, id(90).to_value()),
-            (2, Value::Text(name("test:place"))),
-            (6, Value::Map(BTreeMap::new())),
-            (9, Value::Array(vec![])),
-        ])))
-        .unwrap(),
-        children,
-    );
-    let root_hash = hash(&root);
-    records.insert(root_hash.clone(), root);
     let listener = tokio::net::UnixListener::bind(&world_path).unwrap();
     let world = tokio::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
@@ -921,7 +894,7 @@ async fn a_burst_is_kept(test: &str, gap: Option<Gap>) {
                 // A world's sync thread busy with a crowd's syncs.
                 tokio::time::sleep(Duration::from_millis(5)).await;
                 let mut reply = BTreeMap::from([(wire::ASK, n.clone())]);
-                if m.contains_key(&wire::IDS) {
+                if m.contains_key(&wire::BODIES) {
                     let version = Version {
                         lineage: Scope([7; 16]),
                         zone: id(0),
@@ -929,22 +902,7 @@ async fn a_burst_is_kept(test: &str, gap: Option<Gap>) {
                         sequence: 1_000,
                     };
                     reply.insert(1, version.to_value());
-                    reply.insert(wire::SCOPE, Value::Array(vec![id(90).to_value()]));
-                    reply.insert(
-                        wire::IDS,
-                        Value::Array(vec![Value::Bytes(root_hash.clone())]),
-                    );
-                } else if let Some(Value::Array(hs)) = m.get(&wire::RECORDS) {
-                    let got = hs
-                        .iter()
-                        .map(|h| match h {
-                            Value::Bytes(h) => {
-                                Value::Bytes(records.get(h).cloned().unwrap_or_default())
-                            }
-                            _ => Value::Bytes(Vec::new()),
-                        })
-                        .collect();
-                    reply.insert(wire::RECORDS, Value::Array(got));
+                    reply.insert(wire::BODIES, Value::Array(vec![Value::Bytes(body.clone())]));
                 }
                 let out = encode(&Value::Map(reply)).unwrap();
                 if socket
@@ -1295,7 +1253,7 @@ async fn an_unanswered_ownership_recheck_keeps_listening_and_loses_no_word() {
                     };
                     let Some(n) = m.get(&wire::ASK) else { continue };
                     let mut reply = BTreeMap::from([(wire::ASK, n.clone())]);
-                    if m.contains_key(&wire::IDS) {
+                    if m.contains_key(&wire::BODIES) {
                         let version = Version {
                             lineage: Scope([7; 16]),
                             zone: id(0),
@@ -1303,18 +1261,7 @@ async fn an_unanswered_ownership_recheck_keeps_listening_and_loses_no_word() {
                             sequence: sealed.load(Ordering::SeqCst),
                         };
                         reply.insert(1, version.to_value());
-                        reply.insert(wire::SCOPE, Value::Array(vec![id(2).to_value()]));
-                        reply.insert(
-                            wire::IDS,
-                            Value::Array(vec![Value::Bytes(
-                                Hash::of(Purpose::StatePublic, &body).to_bytes(),
-                            )]),
-                        );
-                    } else {
-                        reply.insert(
-                            wire::RECORDS,
-                            Value::Array(vec![Value::Bytes(body.clone())]),
-                        );
+                        reply.insert(wire::BODIES, Value::Array(vec![Value::Bytes(body.clone())]));
                     }
                     let out = encode(&Value::Map(reply)).unwrap();
                     if write

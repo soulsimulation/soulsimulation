@@ -4066,7 +4066,8 @@ impl Slots {
             return refuse(
                 "place-unknown",
                 format!(
-                    "the place of {} you are in is not known any more; next: rise from it, then ask again",
+                    "the place of {} you are in is not known to the world any more, so you cannot be moved from it to another; \
+                     asking again does not help",
                     show(r.thing)
                 ),
             );
@@ -5198,10 +5199,12 @@ fn way_refusal(thing: Id, (by, moving): (Id, bool)) -> Refusal {
     }
 }
 
-/// `e`, a sit of `body` out of its reach of place `spot` of seat `at`, with what to do next (#8746): the body
-/// [`way_taken`] finds in the way, else the seat's own stand point on the open ground's plan, where a walk to take the
-/// place goes. A seat's contact is no point its entry declares, so the move's own words name no place to stand. As it
-/// was when they do say what is next, and for a body that is not on the seat's floor.
+/// `e`, a sit of `body` out of its reach of place `spot` of seat `at`, with what to do next (#8746): where to stand, the
+/// seat's own stand point on the open ground's plan, where a walk to take the place goes; and first the body
+/// [`way_taken`] finds in the way, if there is one. Both, since the asker is too far whoever stands there: the other
+/// moved away, it would be refused again where it is. A seat's contact is no point its entry declares, so the move's
+/// own words name no place to stand. As it was when they do say what is next, and for a body that is not on the seat's
+/// floor.
 fn seat_out_of_reach(
     c: &Controller,
     geo: &impl Reach,
@@ -5217,17 +5220,23 @@ fn seat_out_of_reach(
     if e.detail.contains("next: ") || c.body(body).is_none_or(|b| b.pose.frame != floor) {
         return e;
     }
-    if let Some((by, _)) = way_taken(c, at, spot, body) {
-        let who = show(by);
-        e.detail +=
-            &format!("; {who} is in the way; next: ask again once it has moved, or ask it to move");
-    } else if let Some([x, z]) = at
+    let stand = at
         .walk_end()
         .ok()
         .and_then(|p| geo.on_plan(body, at.floor, p))
-    {
-        e.detail += &format!("; next: stand at ({}, {}) mm", x / 1000, z / 1000);
-    }
+        .map(|[x, z]| format!("stand at ({}, {}) mm", x / 1000, z / 1000));
+    let next = match (way_taken(c, at, spot, body), stand) {
+        (Some((by, _)), stand) => {
+            let then = stand.map_or_else(|| "ask".to_owned(), |s| format!("{s} and ask"));
+            format!(
+                "; {} is in the way; next: ask it to move, or wait until it has, then {then} again",
+                show(by)
+            )
+        }
+        (None, Some(stand)) => format!("; next: {stand}"),
+        (None, None) => return e,
+    };
+    e.detail += &next;
     e
 }
 

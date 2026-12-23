@@ -647,7 +647,11 @@ pub struct Hub {
     places: Places,
     subs: Vec<Option<Sub>>,
     second: Option<i64>,
-    /// The newest utterances with the world second of each, in log order, at most [`SAID_KEPT`] (#9515).
+    /// The newest world second any tick reached. The log's order is not its times' order: speech is written at the
+    /// moment, a tick's motion at when it was due, so after a second began an entry of the one before may follow.
+    reached: i64,
+    /// The newest utterances in log order, each with the newest second reached when it was read (never less than one
+    /// whose counts were sent before it), at most [`SAID_KEPT`] (#9515).
     said: VecDeque<(i64, Utterance)>,
     /// The first world second of which every utterance is in `said`; none before the first tick.
     said_from: Option<i64>,
@@ -1355,9 +1359,11 @@ impl Hub {
             }
         }
         // The hub's first second may have begun before it did.
-        self.said_from.get_or_insert(second + 1);
+        self.reached = self.reached.max(second);
+        let reached = self.reached;
+        self.said_from.get_or_insert(reached + 1);
         for u in said {
-            self.said.push_back((second, u));
+            self.said.push_back((reached, u));
             if self.said.len() > SAID_KEPT
                 && let Some((gone, _)) = self.said.pop_front()
             {
@@ -2187,6 +2193,10 @@ mod seed_speech_tests {
         assert_eq!(again(&mut hub, 2, 13), (vec![], true));
         // The hub may have begun within its first second.
         assert_eq!(again(&mut hub, 2, 10), (vec![1, 2, 4], false));
+        // Said after the counts of second 13 with a time in second 12: one who heard those counts and lost it is sent it.
+        whisper(&mut hub, 13, 5, 3);
+        whisper(&mut hub, 12, 6, 2);
+        assert_eq!(again(&mut hub, 2, 13), (vec![6], true));
         // Past the bound the oldest are let go, and one who asks from them is told so.
         for n in 0..SAID_KEPT as u64 {
             whisper(&mut hub, 20, 100 + n, 3);
@@ -2203,7 +2213,7 @@ mod seed_speech_tests {
         let sent: usize = hub.drain(sub).iter().map(|o| o.bytes.len()).sum();
         assert!((1..=8_000).contains(&sent), "{sent} bytes at once");
         hub.unsubscribe(sub);
-        assert_eq!(again(&mut hub, 2, 12), (vec![], false));
-        assert_eq!(again(&mut hub, 2, 13), (vec![], true));
+        assert_eq!(again(&mut hub, 2, 13), (vec![], false));
+        assert_eq!(again(&mut hub, 2, 14), (vec![], true));
     }
 }

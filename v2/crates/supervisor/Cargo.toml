@@ -11,3 +11,5 @@ replica = { path = "../replica" }
 directoryd = { path = "../directoryd" }
 # O7 (#2804): the rehearsal reads a world's log and writes its scratch copy (K4's log).
 sim = { path = "../sim" }
+# #9483: two folders change places in one step, so a killed deploy never leaves a world without its entries.
+rustix = { version = "1", default-features = false, features = ["fs", "std"] }

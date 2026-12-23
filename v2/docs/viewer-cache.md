@@ -101,12 +101,13 @@ price are the owner's (C4 on #2636).
      baseline is due after 240 parts (2 minutes), and a generation grows past that only while the writer still has
      something open. Reads for words of the parts after the cut-off (only when one names words the page lacks), and for
      parts written meanwhile, are extra.
-   - **Sent straight from the files.** Nothing is built, packed, kept or written for a joined object. Each answer reads
+   - **Sent straight from the files.** Nothing is built, packed, kept or written for joined parts. Each answer reads
      its files in order through one buffer of at most 16 KB, filled again only once the connection has taken what it
      holds. So an answer holds that one buffer however large its object is, many worlds joining at once hold one each,
-     and none is turned away for being busy. A joined object is never compressed: it is its files' bytes, plus 4 bytes
-     a file (a part under 16 KiB is sent as it is on its own too). A cache in front keeps each as its header says, so
-     the origin sends it about once for each cache location.
+     and none is turned away for being busy. Joined parts are never compressed: they are their files' bytes, plus 4 bytes
+     a file (a part under 16 KiB is sent as it is on its own too). Joined words alone are packed, as brotli for a reader
+     that accepts it, once for the files an object holds, and kept in memory (#7960). A cache in front keeps each as its
+     header says, so the origin sends it about once for each cache location.
    - **A file that goes, or is not the one looked up, while an answer is sent** cuts the answer short of its
      `Content-Length`. A cache doesn't keep it, and the page reads the parts still missing on their own.
    - **Joined words** are read from their files for every request, so removed words leave a joined object as soon as
