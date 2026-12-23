@@ -125,20 +125,23 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     const cut = join(m.dir(damaged), 'entries', readdirSync(join(m.dir(damaged), 'entries'))[0]);
     writeFileSync(cut, readFileSync(cut).subarray(0, 40));
 
-    // The world that sleeps ran on a build that ships its log, its facts and its world.json, and no support.
+    // The world that sleeps ran on a build that ships its log, its facts and its world.json, and no support. It was
+    // reseeded once, so its log lies under a label, which the build did not ship either.
+    const label = join(m.dir(asleep), 'generation');
+    writeFileSync(label, 'r1\n');
     const pin = sh(join(BIN, 'supervisor'), ['pin', asleep, `1220${hash(join(BIN, 'worldd'))}`], { env: m.env });
     ok(pin, 'pin');
     const store = join(m.root, 'directory');
     const once = await served(m.dir(asleep), join(d, 'run/a'), ['--store', `folder:${store}`, '--machine', 'm-a'], { ...m.env, SOULS_BACKUP_SHIP_S: '1' });
-    for (let i = 0; i < 300 && !['facts', 'world-json', 'support'].every((n) => made(m.backup, asleep, n).length); i++) await sleep(100);
+    for (let i = 0; i < 300 && !['facts', 'world-json', 'support', 'generation'].every((n) => made(m.backup, asleep, n).length); i++) await sleep(100);
     // Until its log is in the store as well: a record waits up to 10 s for its piece, and a stop ships no last one.
     for (let last = '', still = 0; still < 12; await sleep(1_000)) {
       const now = files(store).join('\n');
-      still = now === last && /(^|\n)part\//.test(now) ? still + 1 : 0;
+      still = now === last && /(^|\n)g\/r1\/part\//.test(now) ? still + 1 : 0;
       last = now;
     }
     await once.sleep();
-    for (const f of made(m.backup, asleep, 'support')) rmSync(join(m.backup, f));
+    for (const n of ['support', 'generation']) for (const f of made(m.backup, asleep, n)) rmSync(join(m.backup, f));
     // The support that start kept beside the newest: put back once the world has gone through what a check says of it.
     const [placed] = files(m.backup).filter((f) => f.includes('/supports/')), sealed = readFileSync(join(m.backup, placed));
     rmSync(join(m.backup, placed));
@@ -159,7 +162,7 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     const at0 = bucket();
     const before = m.ship(['--check']);
     assert.equal(before.status, 1);
-    assert.match(before.of(asleep), /^missing \S+: not in the bucket: support \(made from pond-village; asleep; its log to record \d+, all the folder has, last written \d+ min ago\)$/);
+    assert.match(before.of(asleep), /^missing \S+: not in the bucket: support, generation \(made from pond-village; asleep; its log to record \d+, all the folder has, last written \d+ min ago\)$/);
     assert.match(before.of(archived), /^missing \S+: not in the bucket: support, facts\.json, world\.json \(made from pond-village; archived; its log: not in the store: it holds no record of it\)$/);
     assert.match(before.of(seed), /^missing \S+: not in the bucket: support, facts\.json, world\.json \(seeded; running; its log: not in the store: it holds no record of it\)$/);
     assert.match(before.stdout, /^support-ship: 5 worlds: 0 fit, 5 missing, 0 without their log, 0 unread; on another machine by the world list, not looked at: 1; /m);
@@ -167,7 +170,7 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     assert.match(before.of(damaged), /^missing \S+: nothing left to ship: its folder: entries\/\S+: .+; the bucket: no support /);
     assert.match(before.of(gone), /^missing \S+: nothing left to ship: its folder is gone; the bucket: no support /);
     const [, copies, , bytes] = before.stdout.match(/^support-ship: (\d+) copies \((\d+) files, (\d+) bytes\) would go to the bucket$/m) ?? [];
-    assert.equal(copies, '7', 'one of the asleep world\'s, three each of the archived and the running one');
+    assert.equal(copies, '8', 'two of the asleep world\'s, three each of the archived and the running one');
     assert.ok(Number(bytes) > 1_000_000, `the sum is said: ${bytes}`);
     assert.deepEqual(bucket(), at0, 'nothing was written');
 
@@ -213,7 +216,7 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     }
     const at1 = bucket();
     for (const [f, h] of Object.entries(at0)) assert.equal(at1[f], h, `${f} was there and is untouched`);
-    assert.equal(Object.keys(at1).length, Object.keys(at0).length + 7);
+    assert.equal(Object.keys(at1).length, Object.keys(at0).length + 8);
     // Again: nothing goes, nothing changes. One world alone: 0.
     assert.match(m.ship().stdout, /^support-ship: 0 copies \(0 files, 0 bytes\) go to the bucket$/m);
     assert.equal(m.ship(['--check', '--world', asleep]).status, 0);
@@ -227,7 +230,7 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     assert.deepEqual(bucket(), at1);
 
     // The log: cut short, gone, or behind the folder's.
-    const alone = () => m.ship(['--check', '--world', asleep]), logs = files(store).filter((f) => f.startsWith('part/'));
+    const alone = () => m.ship(['--check', '--world', asleep]), logs = files(store).filter((f) => f.startsWith('g/r1/part/'));
     const pieces = logs.map((f) => [join(store, f), readFileSync(join(store, f))]);
     assert.ok(pieces.length > 0);
     const [last, whole] = pieces.at(-1);
@@ -247,6 +250,19 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     for (const f of LOG) cpSync(join(twin, f), join(m.dir(asleep), f));
     assert.match(alone().of(asleep), /^log-missing \S+: there but ends early: at record \d+ of the folder's \d+ \(/);
     for (const f of LOG) cpSync(join(d, `own-${f}`), join(m.dir(asleep), f));
+    assert.equal(alone().status, 0);
+    assert.deepEqual(bucket(), at1);
+
+    // The bucket's label is another than the folder's, or the folder has none: a restore would read another log, or none.
+    writeFileSync(label, 'r2\n');
+    assert.match(alone().of(asleep), /^missing \S+: there but does not fit: generation \(.*its log: not in the store: it holds no record of it\)$/);
+    const halfway = join(m.dir(asleep), 'restore-unfinished');
+    writeFileSync(halfway, '');
+    assert.match(m.ship(['--in-release', '--world', asleep]).of(asleep), /^missing \S+: nothing left to ship: its folder: a restore into it was cut off; the bucket: its generation names another place for the log \(/);
+    rmSync(halfway);
+    rmSync(label);
+    assert.match(m.ship(['--in-release', '--world', asleep]).of(asleep), /^missing \S+: there but does not fit: generation; not replaced, for the bucket's generation names a place for the log and the folder has not \(/);
+    writeFileSync(label, 'r1\n');
     assert.equal(alone().status, 0);
     assert.deepEqual(bucket(), at1);
 
@@ -345,6 +361,7 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     const to = join(d, 'back'), r = back(to);
     console.log(`ops world-restore, no --from: exit ${r.status}\n${r.stdout}${r.stderr}`);
     ok(r, 'the restore');
+    assert.match(r.stdout, /^generation: r1, as the world's stores last shipped it$/m);
     assert.match(r.stdout, /^support: the world's own, from its stores/m);
     assert.deepEqual(support(to), changed, 'its facts and support, byte for byte as the folder was');
     assert.deepEqual(Object.keys(changed).filter((f) => own[f] !== changed[f]), [`entries/${name}`]);

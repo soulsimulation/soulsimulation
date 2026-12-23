@@ -216,8 +216,9 @@ pub fn supports_for<S: Store>(
     let mut placed = there.is_none();
     for (i, k) in kept.into_iter().enumerate() {
         let late = k.record > end;
-        let to = if late { &mut after } else { &mut out };
-        to.push(Found {
+        let twin = !placed && hash == Some(k.hash) && (i == 0 || late);
+        placed |= twin;
+        let one = Found {
             what: format!(
                 "the one in force from record {} of claim {}, {}",
                 k.record,
@@ -226,10 +227,11 @@ pub fn supports_for<S: Store>(
             ),
             key: k.key,
             late,
-        });
-        if !placed && hash == Some(k.hash) && (i == 0 || late) {
-            to.push(newest(late));
-            placed = true;
+        };
+        match late {
+            // Turned round below.
+            true => after.extend(twin.then(|| newest(true)).into_iter().chain([one])),
+            false => out.extend([one].into_iter().chain(twin.then(|| newest(false)))),
         }
     }
     if !placed {
