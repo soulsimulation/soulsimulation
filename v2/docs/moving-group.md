@@ -67,7 +67,8 @@ with one of them steering. Those six tasks build on this page and define no grou
     is taken out by the world once the crew's load is down (`souls:activity-ended`, why `souls:claims-not-restored`);
     where the part it holds stands only by it, it holds on and is named (`souls:hold-kept`, the same why).
     Until it is let go, its walk and any act that is not the crew's are refused `in-a-crew`: one who joins the crew
-    relieves it, or it lays the part down (`part:unseat`) and leaves.
+    relieves it, or it lays the part down (`part:unseat`) and the world lets it go. Its own `activity:leave` is
+    taken too, and waits while there is no room to lay the part down.
 
 ## The fixtures, and the six tasks
 

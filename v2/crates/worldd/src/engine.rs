@@ -12703,7 +12703,9 @@ impl Engine {
         self.seat_since.remove(&r.activity);
         // #7773: the part a member was kept for lies on the ground, so the world asks again to let that member go. Not
         // under its own kept leave, which goes through now and is answered as its Soul's.
-        if r.step == crate::assembly::Step::Laid && written && !self.leave_waits.contains_key(&intent)
+        if r.step == crate::assembly::Step::Laid
+            && written
+            && !self.leave_waits.contains_key(&intent)
         {
             self.withdraw_kept.retain(|(a, _), _| *a != r.activity);
         }
