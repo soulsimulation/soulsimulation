@@ -768,7 +768,7 @@ pub fn addressed(name: &str, fields: &BTreeMap<u64, Value>) -> Option<BTreeSet<I
 /// not let a member out at an end (`souls:not-released`, at that member's body, to it alone), each with
 /// the activity in field 1 or as the node it is written at. The view tier addresses each to the bodies that were
 /// members as it was written and those it made members (`worldd`'s hub keeps the membership links).
-pub const TO_MEMBERS: [&str; 10] = [
+pub const TO_MEMBERS: [&str; 9] = [
     "souls:activity-joined",
     "souls:activity-started",
     "souls:activity-left",
@@ -776,7 +776,6 @@ pub const TO_MEMBERS: [&str; 10] = [
     "souls:activity-expired",
     "souls:carry-set-down",
     // #9545: why an activity's work, or the leave of one of its members, waits.
-    "souls:member-waiting",
     // #5412: a crew ready for its load's next step.
     "souls:activity-ready",
     // #5378: a member whose Soul's client was away too long, taken out.

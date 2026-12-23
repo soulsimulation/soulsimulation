@@ -97,7 +97,7 @@ impl Engine {
             let told = !named.is_empty() && named.iter().all(|id| self.told_of(tree, activity, *id));
             let body = named.iter().find(|id| self.is_body(tree, **id));
             if let Some(id) = body.filter(|id| !self.member(activity, **id)) {
-                outside.push(told.then_some(*id));
+                outside.push(Some(*id));
             }
             match (told, body) {
                 (true, _) => None,
