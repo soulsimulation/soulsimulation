@@ -14,6 +14,7 @@ import { sha256Hex } from '@souls/world-compiler';
 import { publicLinks, publicSoul, wayRows, type MoveRec, type RunEndRec, type NodeRec, type PartRec, type Pointer, type SaidRec, type SnapshotRec } from './source.ts';
 import { happenedInPart } from './sound-record.ts';
 import { readChanged } from './changed.ts';
+import { same } from './same-record.ts';
 import { skyFields } from './sky-record.ts';
 import { defaultFamilyOf } from './family-record.ts';
 import { BEHIND_US, CUT_US } from './clock.ts';
@@ -436,6 +437,10 @@ async function run(stream: URL) {
   };
   const onCourse = () => [...coursed].filter(id => drawn.has(id)).map(id => known.get(id)!);
   const observe = (nodes: NodeRec[], removed: string[], samples: PartRec['samples'], rest?: Omit<PartRec, 'nodes' | 'removed' | 'samples'>) => {
+    // #9761: the world names the open ground as changed whenever a body is put on it or moves between things on it, though
+    // nothing in it is other than it was. The page has it then: its megabytes of tiles are not handed over again. (A whole
+    // copy holds everything; a ground that is not drawn comes back below, with its frame.)
+    if (rest) nodes = nodes.filter(n => !(n.tiles && same(known.get(n.id), n)));
     for (const id of removed) { unhang(known.get(id)); known.delete(id); coursed.delete(id); named.delete(id); lacking.delete(id); }
     for (const node of nodes) {
       unhang(known.get(node.id));
