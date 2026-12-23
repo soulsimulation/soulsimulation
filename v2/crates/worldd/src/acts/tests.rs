@@ -4429,7 +4429,7 @@ fn i10067_what_to_look_for_first_is_told_beside_the_words_that_name_a_kind() {
             "pick",
             "basket",
             true,
-            format!("no eden:basket {other}"),
+            format!("no eden:basket or eden:harvest_basket {other}"),
             None,
         ),
         (
