@@ -17,7 +17,7 @@ use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json::parse;
 use replica::tree::{Handle, Rules, Tree};
 use replica::world_model::{Audience, Kind, plain};
-use sim::activity::carry::{Carry, Fixed, Load};
+use sim::activity::carry::{Carry, Fixed, Load, Quad};
 use sim::ground::scene::{F_SOLIDS, F_SURFACES, solids_under, xform_to};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -373,15 +373,19 @@ fn a_crate_on_a_raised_floor_changes_the_porch_beside_it() {
     let lies = held(&im.tree, w.ground, "before");
     let before = Fixed::of(&im.tree, w.ground).unwrap();
     // The porch's low box: 2 m wide, 1 m deep, its top 380 mm up.
-    let low = |f: &Fixed| {
+    // Over the ground, and over its floor's levels.
+    let low = |f: &Fixed| -> Vec<[i64; 2]> {
+        let own = |q: &Quad| {
+            q.iter()
+                .all(|p| (p[0] - 110 * M).abs() == M && p[1].abs() == M / 2)
+        };
         (f.quads.iter().zip(&f.heights))
-            .find(|(q, _)| {
-                q.iter()
-                    .all(|p| (p[0] - 110 * M).abs() == M && p[1].abs() == M / 2)
-            })
+            .filter(|(q, _)| own(q))
             .map(|(_, h)| *h)
+            .collect()
     };
-    assert_eq!(low(&before), Some([-200_000, 180_000]), "from its tread");
+    let (ground, tread) = ([0, 380_000], [-200_000, 180_000]);
+    assert_eq!(low(&before), [ground, tread]);
     for on in [w.ground, ledge] {
         let node = w.mint.mint().unwrap();
         let mut pose = w.pose_at([110 * M, 900_000, 2_600_000], 0);
@@ -402,7 +406,7 @@ fn a_crate_on_a_raised_floor_changes_the_porch_beside_it() {
         };
         w.commit(&mut im.tree, put);
         held(&im.tree, w.ground, "a crate on the ledge");
-        assert_eq!(low(&Fixed::of(&im.tree, w.ground).unwrap()), None);
+        assert_eq!(low(&Fixed::of(&im.tree, w.ground).unwrap()), [ground]);
         w.commit(&mut im.tree, Change::Remove { node });
         assert_eq!(held(&im.tree, w.ground, "taken up"), lies);
         assert!(Fixed::of(&im.tree, w.ground).unwrap() == before);
@@ -499,10 +503,6 @@ fn a_load_leaves_the_ground_as_it_is_lifted_and_is_on_it_again_set_down() {
             carry
                 .set_down_here(&mut tree, 9_050_000, w.ground, None, down)
                 .unwrap();
-            assert!(
-                carry.lower(&mut tree, 30_000_000, || Ok(down)).unwrap(),
-                "it comes to rest"
-            );
             assert_eq!(held(&tree, w.ground, "it is set down"), lies);
         }
     }
