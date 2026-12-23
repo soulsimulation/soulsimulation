@@ -2088,14 +2088,16 @@ mod checker_town_tests {
         let header = import_eden::header(root, &imported.rules).unwrap();
         let next = imported.tree.to_state().next;
         let t = &imported.tree;
-        let thing = t
+        let mut things = t
             .children(t.handle(ground).unwrap())
             .unwrap_or_default()
             .iter()
             .filter_map(|&c| t.node(c))
-            .find(|n| n.fields().contains_key(&import_eden::F_SOLIDS))
-            .map(|n| n.id())
-            .expect("a thing with solids on the open ground");
+            .filter(|n| n.fields().contains_key(&import_eden::F_SOLIDS))
+            .map(|n| n.id());
+        let two = "two things with solids on the open ground";
+        let (thing, other) = (things.next().expect(two), things.next().expect(two));
+        drop(things);
         let copy = Replica::restored(header.clone(), imported.tree.frozen(), next);
         let doors = Doors::new(header.clone(), imported.rules.clone(), next);
         let town = Town::new(imported.tree, ground, doors).unwrap();
@@ -2104,19 +2106,28 @@ mod checker_town_tests {
         // The town as the world had it at `next + 5`.
         moving.1.lock().unwrap().seed = Some((next + 5, town.duplicate()));
         checker.add(moving.take());
-        let mut high = |h: u64, version: u64| {
-            // Prepared when the world was at `next`.
-            let part = crate_box(&header, thing, next, h);
-            moving.committed(Arc::new(part), version, None);
+        // Whether each of `parts` (a thing and its box's height) is in the town once all are handed over with `version`
+        // and taken together.
+        let mut high = |parts: &[(Id, u64)], version: u64| -> Vec<bool> {
+            for &(thing, h) in parts {
+                // Prepared when the world was at `next`.
+                let part = crate_box(&header, thing, next, h);
+                moving.committed(Arc::new(part), version, None);
+            }
             checker.add(moving.take());
             let built = checker.on(&copy, Some(ground), false).expect("the town");
-            let n = built.tree.node(built.tree.handle(thing).unwrap()).unwrap();
-            let solids = n.fields().get(&import_eden::F_SOLIDS).unwrap();
-            format!("{solids:?}").contains(&h.to_string())
+            let has = |&(thing, h): &(Id, u64)| {
+                let n = built.tree.node(built.tree.handle(thing).unwrap()).unwrap();
+                let solids = n.fields().get(&import_eden::F_SOLIDS).unwrap();
+                format!("{solids:?}").contains(&h.to_string())
+            };
+            parts.iter().map(has).collect()
         };
-        assert!(!high(1_234, next + 5), "in the seed");
-        assert!(high(1_357, next + 7), "after it");
-        // Kinds defined one after another are all handed over with the version the last one left.
-        assert!(high(1_468, next + 7), "another at the same version");
+        assert_eq!(high(&[(thing, 1_234)], next + 5), [false], "in the seed");
+        assert_eq!(high(&[(thing, 1_357)], next + 7), [true], "after it");
+        // Kinds defined one after another are all handed over with the version the last one left (`put_pins`).
+        let both = [(thing, 1_468), (other, 1_579)];
+        assert_eq!(high(&both, next + 9), [true, true], "two at one version");
+        assert_eq!(high(&[(thing, 1_681)], next + 9), [true], "and one more");
     }
 }
