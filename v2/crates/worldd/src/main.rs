@@ -2,6 +2,7 @@
 //! #2730), the fork request (K6, #2670), and `serve`, a world from its folder behind the gateway (C1, #3365).
 
 mod compactor;
+mod entries_mend;
 mod entries_upgrade;
 mod fork;
 mod gateway_link;
@@ -70,6 +71,15 @@ fn main() {
             println!(
                 "stream-reads {PLAIN_FORMAT} {PACKED_FORMAT} {FORMAT}\nstream-writes {FORMAT}"
             );
+            // #9726: what a world's folder keeps beside its records, which a rollback asks too: one line a format.
+            for (part, format) in [
+                ("carry", worldd::answers::CARRY_FORMAT),
+                ("checkpoint", sim::checkpoint::FORMAT),
+                ("cut", sim::log::compact::FORMAT),
+                ("log", sim::log::FORMAT),
+            ] {
+                println!("kept-reads {part} {format}\nkept-writes {part} {format}");
+            }
         }
         _ => std::process::exit(watchdog::run(&args)),
     }

@@ -777,7 +777,7 @@ test('#8111: memory-flat runs on the daily and manual full runs only, with its b
   const job = workflow.slice(workflow.indexOf('\n  memory-flat:'), workflow.indexOf('\n  release-bundle:'));
   assert.match(job, /if: needs\.scope\.outputs\.any == 'true' && \(github\.event_name == 'schedule' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.pr == ''\)\)/);
   assert.doesNotMatch(job, /continue-on-error/);
-  assert.match(job, /memory-flat\/run\.mjs --out \S+ --minutes 30 --warm 10 --restart 0 [\s\S]*--souls 10 [\s\S]*--slope-mb-h '\d+,Soul client=\d+,world=\d+' --end-pct Infinity\n/);
+  assert.match(job, /memory-flat\/run\.mjs --out \S+ --minutes 75 --warm 10 --restart 0 [\s\S]*--souls 10 [\s\S]*--slope-mb-h '\d+,Soul client=\d+,world=\d+' --end-pct Infinity\n/);
   const ok = workflow.slice(workflow.indexOf('\n  ci-ok:'));
   assert.match(ok, /MEMORY_FLAT: \$\{\{ needs\.memory-flat\.result \}\}/);
   assert.match(ok, /case "\$\{MEMORY_FLAT:-\}" in failure\|cancelled\)[^\n]*exit 1;; esac/);
@@ -1084,6 +1084,7 @@ test('the playtest job runs on tools/playtest changes and the full runs; playtes
   assert.ok(names(['.github/scripts/playtest-tests.mjs']).includes('playtest'), 'the list itself (and, as .github, every job)');
   // its tests read the library's entries: #9454 changed one, ran none of them, and left meal.test.mjs red on main
   for (const f of ['content/kinds/food/camp_soup_pot.json', 'content/activities/shared_meal.json']) assert.ok(names([f]).includes('playtest'), f);
+  assert.ok(names(['worlds/core-assets/mars-tops.index.json']).includes('playtest'), 'tools/cdn/cdn.test.mjs pins each index');
   for (const f of ['pnpm-lock.yaml', 'packages/kernel/src/x.ts', 'tools/coordinator/x.mjs']) assert.ok(!names([f]).includes('playtest'), f);
   assert.ok(jobsFor(null).include.some(j => j.name === 'playtest') && jobsFor(null).include.some(j => j.name === 'playtest-nightly'));
   assert.ok(!names(['tools/playtest/x.mjs', 'package.json']).includes('playtest-nightly'));

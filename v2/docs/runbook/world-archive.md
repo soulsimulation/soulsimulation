@@ -61,7 +61,7 @@ It pins nothing: root pins the new build first (`supervisor pin`), and `<hash>` 
 | `archive-data-unrecorded` | the archive kept no measure of its data (it is from before this was kept, or it ran out of time). The way out: pin the old build, `restore` plainly, `archive` again. When the old build cannot start there is none |
 | `archive-entries-staged` | a release left entries for the world in its folder (`entries.next`, `entries.swapping`) |
 | `archive-data-changed` | the data is not byte for byte what was archived; the detail names the first part that differs. Tokens, which the directory writes meanwhile, are not in it, nor is a record that was being written when the world died |
-| `rollback.schema-unread` | a build that was tried since may have written records this build does not read. A plain `restore` asks this too |
+| `rollback.schema-unread` | a build that was tried since may have written records this build does not read, or kept the world in a format it does not (the detail then says `rollback.kept-unread`). A plain `restore` asks this too |
 | `archive-build-cannot-read` | the new build, started on a scratch copy of the world under the world's own memory limit, did not read its log to the end and answer; the detail is the rehearsal's |
 
 Then the world starts for real, as in a plain restore, and a hold for memory is lifted right before it (a plain restore of a held world ends in exit 76 until `supervisor unhold`). When it fails, all is as after any failed restore: fenced, stopped, archived addresses, data kept. The answer names both builds, and **the pin is still the new build**: this command never moves it back. Run the same command again, or pin another build and name that one.

@@ -25,14 +25,17 @@
 #                                                      the placement scripts (install.sh ops), for `placement`;
 #                                                      templates/ the repository's own templates (worlds/templates/
 #                                                      <name>/facts.json and entry.json: `empty`, E105), and the
-#                                                      facts of each of EXPORTED, made here from its genesis (#9562)
+#                                                      facts of each of EXPORTED, made here from its genesis (#9562);
+#                                                      launcher/ the launcher and the unit files no release lays, with
+#                                                      their own list files.json (#9982); without one it only warns
 #   bash release.sh publish <version> <sha> <date>     in a checkout of main: the tag, the GitHub Release and the
 #                                                      changelog pull request, each only if it is not there yet
 #   RELEASE_TARGET=<ssh target> bash release.sh remote stage <bundle>
 #   RELEASE_TARGET=<ssh target> bash release.sh remote <command> [args]   runs this file's <command> on the machine
 # On the machine (as root):
 #   stage <bundle>                 each artifact to $WORLDS_ROOT/builds/<hash>/<name> if its bytes hash to the
-#                                  manifest's; the release's record to $DATA/releases/<sha>/; then verify
+#                                  manifest's; the release's record to $DATA/releases/<sha>/; then verify; last the
+#                                  launcher's files to <that folder>/launcher (#9982), which can only warn
 #   verify <sha>                   the staged files' hashes against the manifest's, as a table
 #   move <sha> [<canary world>|@eden]   the canary's pin by `deploy` (O7), then every other world's, then the gateway by
 #                                  `gateway-upgrade` (O16), then the page, then the served client
@@ -49,8 +52,9 @@
 #                                  Just before each world's deploy, `entries stage` for that world: its deploy rehearses
 #                                  the new build on them and swaps them in between the pin and the restart, so only the
 #                                  new build reads them (supervisor deploy.rs); a failed deploy leaves none staged.
-#                                  A world other than the canary whose rehearsal fails keeps its build and the other
-#                                  worlds move; the move then refuses before the gateway, and a rerun deploys only it.
+#                                  A world other than the canary whose rehearsal fails, or whose log's records cannot be
+#                                  counted, keeps its build and the other worlds move; the move then refuses before the
+#                                  gateway, and a rerun deploys only it.
 #                                  A world whose socket does not answer before the move (#7527) is left as it is, named
 #                                  `left as it is: not serving before the move`, and news announces the release without it
 #                                  So is one whose directory row is archiving or archived with no fence (#7677: an
@@ -135,8 +139,8 @@
 #                                  ops/ (the previous: .worldd.prev, .ops.prev), the pin (.placement.json.prev) and each
 #                                  template (templates/.aside/<name>), and starts them again; if a rename fails or the
 #                                  directory is then unhealthy, all of it goes back. A failure before the renames
-#                                  changes nothing: the previous templates stay. An exported template (EXPORTED, #9562;
-#                                  none now) takes its facts and kinds from the release and its entry point, moves and
+#                                  changes nothing: the previous templates stay. An exported template (EXPORTED,
+#                                  #9562) takes its facts and kinds from the release and its entry point, moves and
 #                                  body catalogue from the catalogue's. The first copy of each of FIRST_KEPT stays for
 #                                  good, as its release made it, under templates/.aside/<name>.own. No world's folder is
 #                                  written. Before the renames `ops support-ship` puts each world's support in the bucket
@@ -165,11 +169,12 @@ export WORLDS_ROOT
 # production checkout, so each release refreshes this copy).
 ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar watch.tar mcp.tar proxy.tar)
 # The repository's templates kept as a genesis, not as facts (#9562), each `<name> <genesis> <map>`: `bundle` exports
-# their facts, so the generated 12 MB are never committed. None now: every template the repository holds no facts of is
-# made again from the catalogue's own facts.
-EXPORTED=()
+# their facts, so the generated 12 MB are never committed.
+EXPORTED=('eden-2026 worlds/templates/eden-2026.json content/worlds/eden/map.json')
 # Templates whose first copy, as the release before #9562 made it, `placement` keeps for good: .aside/<name>.own.
 FIRST_KEPT=(eden-2026)
+# Unit files a release does not lay (install.sh does); units.tar carries them so the move can say which are older here.
+UNITS_COMPARED=(worldd@.service souls-gateway@.service souls-agents.service souls-alarms.service souls-place.service souls-cost.service)
 # The front door's files (#6558): proxy.tar, unpacked to $LIB/proxy by the move; Caddy's folder, whose
 # sites/soul-game.caddy is the live front door; the routes table its world lines are made from.
 FRONT_DOOR_FILES=(soul-game-moved.caddy moved-install.sh frontdoor-install.sh front-paths.json souls-game.caddy)
@@ -187,6 +192,11 @@ SERVICES=${RELEASE_SERVICES-directory origin watch mcp}
 # publish-template, which `placement` republishes the catalogue's templates with; ops ships and checks each world's
 # support (`ops support-ship`) before the templates they were made from are replaced.
 TOOLS=(deploy gateway-upgrade world-aside assets-check store-copy templates ops)
+# The launcher and the unit files that no release lays (#9982). A release builds them, stages them under
+# $DATA/releases/<sha>/launcher/ and lays none: files.json there names each by its hash, so that a later install can lay
+# the released bytes. manifest.json does not name them, and nothing else here or in an older release reads them. A
+# release never fails for them: `warn: release.launcher`, and it goes on without them.
+LAUNCHER=(supervisor worldd@.service souls-gateway@.service souls-agents.service)
 # A reseed of Eden, carried under reseed/ with the kinds it seeds from (content/kinds at the release's commit) and its
 # stock (reseed/stock: content/worlds/eden/stock.json and content/library/, #4837).
 RESEED=(reseed-eden.sh reseed-eden-undo.sh)
@@ -240,6 +250,46 @@ checks() {
   echo "checks: every listed check passed at ${sha:0:12}: $(tr '\n' ' ' <<< "$names")"
 }
 
+# launcher_bundle <bundle> <sha> <version> <cargo release dir>: launcher/ with its files.json, in manifest.json's form
+# (`entries`, `artifact` read it). Called as a condition, so `set -e` does not hold in it: every step says `|| return 1`.
+launcher_bundle() {
+  local to=$1/launcher units n h lines=()
+  units=$(dirname "$0")/../units
+  rm -rf "$to" && mkdir -p "$to" || return 1
+  install -m 755 "$4/supervisor" "$to/supervisor" || return 1
+  for n in "${LAUNCHER[@]:1}"; do install -m 644 "$units/$n" "$to/$n" || return 1; done
+  for n in "${LAUNCHER[@]}"; do
+    h=$(hash "$to/$n") && [[ $h =~ ^1220[0-9a-f]{64}$ ]] || return 1
+    lines+=("$(printf '{"name":"%s","hash":"%s","bytes":%s}' "$n" "$h" "$(wc -c < "$to/$n" | tr -d ' ')")")
+  done
+  {
+    printf '{"commit":"%s","version":"%s","artifacts":[\n' "$2" "$3"
+    printf '%s\n' "${lines[@]}" | sed '$!s/$/,/'
+    printf ']}\n'
+  } > "$to/files.json" || return 1
+  echo "bundle: the launcher and its unit files, which this release does not lay (#9982)"
+  entries "$to/files.json" | awk '{printf "  %-22s %s  %s bytes\n", $1, $2, $3}'
+  h=$(hash "$to/files.json") && echo "  files.json             $h, by which an install names all of them"
+}
+
+# launcher_stage <bundle> <release folder>: what the bundle carries, if its bytes are its list's and the program starts
+# on this machine; what an earlier stage of this commit left goes first. A condition too (launcher_bundle).
+launcher_stage() {
+  local from=$1/launcher to=$2/launcher n h by=()
+  rm -rf "$to" "$2/.launcher.new" || return 1
+  [ -f "$from/files.json" ] || { echo "stage: the bundle has no launcher"; return 1; }
+  for n in "${LAUNCHER[@]}"; do
+    h=$(artifact "$from/files.json" "$n")
+    [ -n "$h" ] && [ "$(hash "$from/$n")" = "$h" ] || { echo "stage: the launcher's $n is not what its list names"; return 1; }
+  done
+  if command -v timeout > /dev/null; then by=(timeout 20); fi
+  h=$(artifact "$from/files.json" supervisor)
+  [ "$(${by[@]+"${by[@]}"} "$from/supervisor" hash "$from/supervisor" 2> /dev/null)" = "$h" ] || { echo "stage: the launcher does not start on this machine"; return 1; }
+  cp -R "$from" "$2/.launcher.new" && mv "$2/.launcher.new" "$to" || { rm -rf "$2/.launcher.new"; return 1; }
+  echo "stage: the launcher ${h:0:16}… and its unit files to ${to#"$DATA"/}; this release does not lay them"
+}
+LAUNCHER_LEFT="the release goes on without the launcher's files (#9982): no install can lay them from this release"
+
 bundle() {
   local out=$1 sha=$2 version=$3 bins=$4 page=$5 client=$6 pkg=${7:-$6/../target/wasm-load/pkg} a t lines=() served=()
   [[ $sha =~ ^[0-9a-f]{40}$ ]] || die "bundle: the sha is the full 40 hex"
@@ -259,6 +309,7 @@ bundle() {
     "$(dirname "$0")/../units/souls-watch-look.service" "$(dirname "$0")/../units/souls-mcp.service" \
     "$(dirname "$0")/../units/souls-host.service" "$(dirname "$0")/../units/souls-usage.service" \
     "$(dirname "$0")/../units/souls-usage.timer" "$out/units/"
+  for t in "${UNITS_COMPARED[@]}"; do cp "$(dirname "$0")/../units/$t" "$out/units/"; done
   COPYFILE_DISABLE=1 tar -C "$out/units" -cf "$out/artifacts/units.tar" .
   bash "$(dirname "$0")/../install.sh" watch "$out/watch"
   COPYFILE_DISABLE=1 tar -C "$out/watch" -cf "$out/artifacts/watch.tar" .
@@ -284,6 +335,7 @@ bundle() {
   done
   rm -rf "$out/served"
   for t in "${TOOLS[@]}"; do install -m 755 "$bins/$t" "$out/bin/$t"; done
+  launcher_bundle "$out" "$sha" "$version" "$bins" || { rm -rf "$out/launcher"; echo "warn: release.launcher: $LAUNCHER_LEFT"; }
   install -m 755 "$0" "$out/release.sh"
   bash "$(dirname "$0")/../install.sh" ops "$out/ops"
   # `appearance binding`'s tool (#6798) beside the placement scripts, so stage and placement carry it with them.
@@ -372,6 +424,7 @@ stage() {
   cp -R "$from/ops" "$rel/ops"
   if [ -d "$from/templates" ]; then cp -R "$from/templates" "$rel/templates"; fi
   verify "$sha"
+  launcher_stage "$from" "$rel" || echo "warn: release.launcher: $LAUNCHER_LEFT"
 }
 
 every_world() { [ ! -d "$WORLDS_ROOT/worlds" ] || find "$WORLDS_ROOT/worlds" -mindepth 1 -maxdepth 1 -type d 2> /dev/null | sed 's|.*/||' | sort; }
@@ -1037,10 +1090,17 @@ move() {
       # never left for a later deploy to take; but one killed as it swapped them (its note stands, #9483) may have put
       # the world's own there: the next stage, or deploy, gives them their name
       [ -e "$WORLDS_ROOT/worlds/$w/entries.swapping" ] || rm -rf "$WORLDS_ROOT/worlds/$w/entries.next"
-      # A world other than the canary whose rehearsal failed was never pinned or restarted: it keeps its build and
-      # serves, and the other worlds move. Any other failure, and the canary's, stops the move here.
-      if [ "$w" != "$canary" ] && grep -q '^NotDeployed { why: "rehearsal\.' <(tail -n 1 "$rel/deploy.out"); then
-        echo "move: $w keeps its build: its rehearsal failed; the other worlds move"
+      # A world other than the canary whose rehearsal failed, or whose log's records could not be counted (#9726), was
+      # never pinned or restarted: it keeps its build and serves, and the other worlds move. Any other failure, and the
+      # canary's, stops the move here.
+      local why
+      case $(tail -n 1 "$rel/deploy.out") in
+        'NotDeployed { why: "rehearsal.'*) why="its rehearsal failed" ;;
+        'NotDeployed { why: "deploy.records-uncounted: '*) why="its log's records could not be counted" ;;
+        *) why= ;;
+      esac
+      if [ "$w" != "$canary" ] && [ -n "$why" ]; then
+        echo "move: $w keeps its build: $why; the other worlds move"
         kept+=("$w")
         continue
       fi
@@ -1048,7 +1108,7 @@ move() {
     fi
   done
   # Every world moved before the gateway, the page and the services do: a rerun moves those that kept their build.
-  [ ${#kept[@]} -eq 0 ] || refuse "release.deploy-failed: ${kept[*]} kept their build (rehearsal failed); every other world moved"
+  [ ${#kept[@]} -eq 0 ] || refuse "release.deploy-failed: ${kept[*]} kept their build (refused before their pin, each named above); every other world moved"
   slept=$(for w in "${order[@]}"; do [ "$(cat "$rel/moved/$w" 2> /dev/null)" != asleep ] || echo "$w"; done)
   [ -z "$slept" ] || echo "move: $(wc -l <<< "$slept" | tr -d ' ') moved asleep (pinned, not started; each takes the build at its next wake): $(echo $slept)"
   # The owner's messages (R13): the key and the flags, when missing, before the gateways and the directory restart on
@@ -1145,6 +1205,7 @@ move() {
   if grep -qw mcp <<< " $SERVICES "; then mcp_move "$rel"; fi
   # Then the front door (#6558): compared, or installed when the owner said so; a failure only warns.
   front_door_move "$rel"
+  units_differ "$rel"
   echo "moved: ${sha:0:12} is live on ${#order[@]} worlds$([ -z "$slept" ] || echo " ($(wc -l <<< "$slept" | tr -d ' ') of them asleep, at their next wake)"), their gateways, the page, the served client$([ -z "$SERVICES" ] || echo ', the directory and the origin')"
 }
 
@@ -1190,6 +1251,17 @@ answers() {
 # $LIB/origin from origin.tar) and its unit file (from units.tar, then a daemon-reload) go in beside the old ones and
 # are renamed over them, the unit is restarted once, and the request must get <want>. If it does not, the previous
 # program and unit go back, the unit is restarted on them, and the release stops: `release.<name>-unhealthy`.
+# units_differ <release>: names the unit files on this machine that a release does not lay and that are not this one's.
+units_differ() {
+  local d t older=()
+  d=$(mktemp -d)
+  tar --no-same-owner -xf "$WORLDS_ROOT/builds/$(artifact "$1/manifest.json" units.tar)/units.tar" -C "$d" 2> /dev/null || true
+  for t in "${UNITS_COMPARED[@]}"; do
+    if [ -f "$d/$t" ] && [ -f "$UNITS/$t" ] && ! cmp -s "$d/$t" "$UNITS/$t"; then older+=("$t"); fi
+  done
+  rm -rf "$d"
+  [ ${#older[@]} = 0 ] || echo "warn: release.units-differ: this machine's ${older[*]} differ from this release's: a release does not lay them, install.sh does; until then those services run as before"
+}
 # mcp_move <release>: the chat-app connector (souls-mcp.service, mcp.tar; v2/docs/runbook/mcp.md), after everything
 # else has moved. Moved by `service` in a subshell whose failure ends `warn: release.mcp-unhealthy: …` (the connector
 # put back on a previous copy that answers, else stopped), so an unhealthy connector never stops the release: the
@@ -1685,7 +1757,7 @@ halted() {
   for u in $all; do systemctl restart "$u" || true; done
   [ ! -e "$RENAMING" ] || refuse "release.placement-halted: a run was stopped between its renames and not all of them could be put back; .placement.renaming in the library names them"
   [ -z "$names" ] || echo "placement: a run was stopped between its renames: put back what was there before them (${names# }); they are done again below"
-  [ -z "$units" ] || echo "placement: that run had stopped $(paste -sd ' ' - <<< "$units"): started again"
+  [ -z "$units" ] || echo "placement: that run had stopped or paused $(paste -sd ' ' - <<< "$units"): started again"
 }
 # directory_here: whether this machine runs the directory: it is set up here (directory.args), or runs.
 directory_here() {
@@ -1697,6 +1769,9 @@ paused() {
   local u down=
   if ! systemctl is-active --quiet souls-host.service 2> /dev/null; then down=souls-host.service; fi
   if [ -f "$ETC/directory.args" ] && grep -qw directory <<< " $SERVICES " && ! systemctl is-active --quiet souls-directory.service 2> /dev/null; then down+=" souls-directory.service"; fi
+  if [ -z "$down" ] && [ -e "$RENAMING" ]; then
+    echo "warn: release.placement-paused: a run that had paused new worlds was stopped: no new world is made until: release.sh placement $1 run"
+  fi
   for u in $down; do echo "warn: release.placement-paused: $u does not run: no new world is made until: release.sh placement $1 run"; done
 }
 # directory_start: a directory that does not run is started: a run that was killed may have stopped it.
@@ -1713,10 +1788,36 @@ directory_answers() {
   got=$(answers 401 -X POST "$(directory_url)/v1/account/session") \
     || refuse "release.placement-directory-unhealthy: souls-directory.service answered $got, not 401 (journalctl -u souls-directory.service)"
 }
-# placed: waits until souls-place.service places no world, for at most 5 minutes; 1 when it still does.
+# host_placing: how many placements the running host agent holds, and whether it sees new worlds paused, as
+# `<count> <true|false>`; nothing from one that does not say (it does not answer, or is from before #9694). The key goes
+# in on stdin, never on a command line.
+host_placing() { host_ask | sed -n 's/^{"placing":\([0-9]*\),"paused":\([a-z]*\)}.*/\1 \2/p' || true; }
+# host_ask: the host agent's answer to that, whatever it says; fails only when nothing answers.
+host_ask() {
+  curl -s -m 5 -X POST -K - "${RELEASE_HOST_URL:-http://127.0.0.1:7340}/v1/placing" 2> /dev/null \
+    <<< "header = \"authorization: Bearer $(tr -d '[:space:]' < "$ETC/host.key")\""
+}
+# host_again: a host agent that ran through the pause is restarted, once, on the ops/ that is live now, and waited for
+# until it answers (10 s at most): systemd calls it active before it listens, and a click in between finds no agent. Any
+# answer counts: put back on an ops/ from before #9694, it runs and refuses the question.
+KEPT=
+host_again() {
+  local end=$((SECONDS + ${RELEASE_HOST_WAIT_S:-10}))
+  [ -n "$KEPT" ] || return 0
+  systemctl restart souls-host.service || true
+  until host_ask > /dev/null; do
+    if [ "$SECONDS" -ge "$end" ]; then
+      echo "placement: warning: souls-host.service does not answer after its restart: New world is not placing (journalctl -u souls-host.service)"
+      return 0
+    fi
+    sleep 0.2
+  done
+}
+# placed: waits until no world is being placed, by souls-place.service or by a host agent that runs through the pause, for
+# at most 5 minutes; 1 when one still is.
 placed() {
   local end=$((SECONDS + ${RELEASE_PLACE_WAIT_S:-300}))
-  while systemctl is-active --quiet souls-place.service 2> /dev/null; do
+  while systemctl is-active --quiet souls-place.service 2> /dev/null || { [ -n "$KEPT" ] && [ "$(host_placing)" != "0 true" ]; }; do
     [ "$SECONDS" -lt "$end" ] || return 1
     sleep 1
   done
@@ -1724,7 +1825,9 @@ placed() {
 # quiet <unit>: stopped when it runs, and started again by resume. resume: every unit quiet stopped, last first.
 STOPPED=()
 quiet() {
-  systemctl is-active --quiet "$1" 2> /dev/null || return 1
+  # one waiting for its next start (`activating`) would come up in the middle of the renames: it is stopped too. Asked
+  # once: between two questions it could come up.
+  case "$(systemctl is-active "$1" 2> /dev/null)" in active | activating | reloading | deactivating) ;; *) return 1 ;; esac
   # on the list first, so a run killed from here on is known to have stopped it
   printf 'stopped\t%s\n' "$1" >> "$RENAMING" && { sync "$RENAMING" 2> /dev/null || true; }
   systemctl stop "$1" && STOPPED+=("$1")
@@ -1735,7 +1838,8 @@ resume() {
   local i
   for ((i = ${#STOPPED[@]} - 1; i >= 0; i--)); do systemctl start "${STOPPED[i]}" || true; done
   STOPPED=()
-  if [ -n "$REVIVED" ] && ! systemctl is-active --quiet souls-host.service; then
+  # systemd calls it active before it can end: asked after a moment
+  if [ -n "$REVIVED" ] && sleep 3 && ! systemctl is-active --quiet souls-host.service; then
     echo "placement: warning: souls-host.service is not active after its reset: New world is still not placing (journalctl -u souls-host.service)"
   fi
   REVIVED=
@@ -1917,8 +2021,9 @@ placement() {
   # Then the renames, back to back, with nothing creating: no placement starts, one already placing finishes (a template
   # renamed under its fork would leave that world half made), and the directory, which takes a create under the lineage
   # it read at its start, is down until it reads the new catalogue (a create under the old lineage is refused for good).
-  # The host agent (#6591) places the directory's creates and runs the library's ops/: stopped for the renames, so it
-  # takes no request meanwhile and starts again on the new ones.
+  # The host agent (#6591) places the directory's creates and runs the library's ops/. While $RENAMING stands it refuses
+  # new placements and goes on with the rest, writing tokens among it (#9694); after the renames it restarts once, on the
+  # new ops/. One from before that does not know the pause is stopped for the renames instead.
   # The release's host agent unit (units.tar) is laid first, so the stop below waits for a placement in flight
   # (KillMode=mixed, TimeoutStopSec) on a machine installed before it; the previous one is kept in the release's prev/.
   mkdir -p "$rel/units" "$rel/prev"
@@ -1946,8 +2051,11 @@ placement() {
     systemctl enable --now --quiet souls-usage.timer && echo "placement: souls-usage.timer enabled and started" \
       || echo "warn: release.usage-timer: souls-usage.timer did not start (journalctl -u souls-usage.timer)"
   fi
+  # One that ends at each start (waiting for its next, or given up by systemd) never stops the release that may mend it.
+  local ends=
+  case "$(systemctl is-active souls-host.service 2> /dev/null)" in failed | activating) ends=1 ;; esac
   # A host agent that was never started is started now; one that does not come up stops the release, nothing renamed.
-  if ! systemctl is-active --quiet souls-host.service 2> /dev/null && ! systemctl is-failed --quiet souls-host.service 2> /dev/null; then
+  if [ -z "$ends" ] && ! systemctl is-active --quiet souls-host.service 2> /dev/null; then
     echo "placement: souls-host.service was not running: enabled and started"
     systemctl enable --now souls-host.service || true
     systemctl is-active --quiet souls-host.service 2> /dev/null \
@@ -1962,7 +2070,15 @@ placement() {
     waits "$sha" "$pin"
     return 0
   fi
-  quiet souls-host.service || true
+  if [ -n "$(host_placing)" ]; then
+    # on the list, so a run killed from here on is known to have paused it, and the next restarts it
+    KEPT=1
+    printf 'stopped\tsouls-host.service\n' >> "$RENAMING"
+    sync "$RENAMING" 2> /dev/null || true
+    echo "placement: new worlds are paused; souls-host.service goes on with the rest"
+  else
+    quiet souls-host.service || true
+  fi
   # A host agent failed by systemd's start limit is cleared here and started again with the others, so each release
   # leaves New world placing.
   if systemctl is-failed --quiet souls-host.service 2> /dev/null; then
@@ -1971,11 +2087,14 @@ placement() {
     systemctl reset-failed souls-host.service || true
     STOPPED+=(souls-host.service)
     REVIVED=1
+  elif [ -n "$ends" ]; then
+    echo "placement: souls-host.service ended at each start (New world was not placing): stopped, started again with the others"
+    REVIVED=1
   fi
   if ! placed; then
     resume
     rm -f "$RENAMING"
-    refuse "release.placement-busy: souls-place.service was still placing a world after ${RELEASE_PLACE_WAIT_S:-300} s; nothing renamed"
+    refuse "release.placement-busy: ${KEPT:+the host agent or }souls-place.service was still placing a world after ${RELEASE_PLACE_WAIT_S:-300} s; nothing renamed"
   fi
   # Nothing makes a world now. One made since the list was read has not been asked for: now it is, with little time.
   s=$(but "$(every_world)" "$had")
@@ -2000,6 +2119,7 @@ placement() {
     if [ -f "$next/$t.exported" ]; then put "$next/$t.exported" "$lib/.$t.exported" "$lib/.$t.exported.prev"; fi
   done
   for t in $names; do put "$next/$t/out/$t" "$tpl/$t" "$tpl/.aside/$t"; done
+  host_again
   resume
   echo "placement: renamed into place: ${plan[*]:-nothing}"
   for t in ${keep[@]+"${keep[@]}"}; do echo "placement: $t: the first one is kept for good in .aside/$t.own"; done
@@ -2010,11 +2130,13 @@ placement() {
     echo "placement: no directory runs here: none to restart"
   elif ! s=$(answers 401 -X POST "$(directory_url)/v1/account/session"); then
     echo "placement: souls-directory.service answered $s, not 401: the previous worldd, ops/, pin and templates go back"
-    # nothing creates while they do: both are stopped again, as for the renames
-    quiet souls-host.service || true
-    placed || true
+    # nothing creates while they do: the host agent still refuses to (or is stopped again), and the directory is stopped
+    [ -n "$KEPT" ] || quiet souls-host.service || true
+    # an agent that ran through the pause holds none, and may be down on the new ops/: it is not waited for
+    KEPT='' placed || true
     quiet souls-directory.service || true
     unswap
+    host_again
     resume
     refuse "release.placement-directory-unhealthy: souls-directory.service answered $s, not 401, on the republished catalogue; the previous one is back"
   else
@@ -2092,7 +2214,8 @@ publish() {
 # What a run prints is public (its log and its summary), so a command `remote` runs on the machine prints through here:
 # no world, folder, host, address or port of the machine. A world is `[world]`, a run of them `[3 worlds]`, another id
 # `[id]`, a path its last name only. Lines about worlds that then read the same are one line with its count, `(3 worlds)`.
-# <file>, when given, gets each line as it was (0600, the last 20,000 lines): the names are read there, on the machine.
+# What a build said on its scratch copy, which a refusal ends with, is left out whole: it may hold a world's words.
+# <file>, when given, gets each line as it was (0600, the last 20,000 lines): both are read there, on the machine.
 # One line is let through: the front door's install command, for a person to run as v2/docs/release.md writes it.
 # The commands themselves are free to name a world: nothing they print reaches the log another way.
 public() {
@@ -2100,6 +2223,7 @@ public() {
   local shown='sudo bash /usr/local/lib/souls/proxy/frontdoor-install.sh'
   if [ -n "${1:-}" ] && (umask 077 && { tail -n 20000 "$1" 2> /dev/null || true; date -u '+== %FT%TZ'; } > "$1.new" && mv "$1.new" "$1") 2> /dev/null; then keep=$1; fi
   sed -u p < /dev/null > /dev/null 2>&1 || u=-l
+  e+=(-e 's# \((the copy|it) said: .*\)# (what the copy said is kept on the machine)#')
   # a world's folder under a name of its own, not lineage-zone-generation
   for n in $(every_world); do
     if [ ${#n} -ge 8 ] && [[ $n =~ ^[A-Za-z0-9._-]+$ ]]; then e+=(-e "s#${n//./\\.}#[world]#g"); fi

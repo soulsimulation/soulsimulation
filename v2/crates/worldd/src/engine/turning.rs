@@ -2859,6 +2859,42 @@ pub(crate) mod support_tests {
         // Its turn came, and its landing is judged off the clock, or found no room.
         e.owed.clear();
         refused(walk(&e, &tree), "once it can rest there");
+        // #9719: as long as places between the rings are still to be looked at, too. Once none near takes it, only its
+        // crew can bring it to one, and the walk is taken.
+        e.between.insert(key, super::super::SHIFTS - 1);
+        assert!(e.looks_on(key));
+        refused(walk(&e, &tree), "once it can rest there");
+        e.between.insert(key, super::super::SHIFTS);
+        assert!(!e.looks_on(key));
+        e.no_ground.insert(key);
+        // Not known to hold it as they must, they would leave it behind: refused, with what they can do.
+        refused(walk(&e, &tree), "cannot carry it on");
+        refused(walk(&e, &tree), "try: activity:leave");
+        e.carries.get_mut(&key).unwrap().span = 3_000_000;
+        assert_eq!(walk(&e, &tree), None);
+        // Nor can too few of them.
+        let takes = std::mem::replace(&mut e.carries.get_mut(&key).unwrap().load.crew, 3);
+        refused(walk(&e, &tree), "cannot carry it on");
+        e.carries.get_mut(&key).unwrap().load.crew = takes;
+        // Nor with one of its sides in the place of an end that left.
+        let back = e.activities.members(key).unwrap()[1].body;
+        e.carries.get_mut(&key).unwrap().sides = vec![(back, [0, 0])];
+        refused(walk(&e, &tree), "cannot carry it on");
+        e.carries.get_mut(&key).unwrap().sides.clear();
+        // The walk takes the load along: it is kept no more, though no landing of it is being judged.
+        let (kept, said, judged) = (
+            e.kept.clone(),
+            e.waiting_said.clone(),
+            e.kept_judged.clone(),
+        );
+        e.no_break_off(key);
+        e.walked(&tree, &mut c, front, act.id, 6_000_000, true, None, None);
+        assert!(!e.kept.contains_key(&key));
+        (e.kept, e.waiting_said, e.kept_judged) = (kept, said, judged);
+        e.led.clear();
+        e.carries.get_mut(&key).unwrap().span = 0;
+        e.no_ground.clear();
+        e.between.clear();
         use crate::stalled::Tried;
         for (tried, next) in [
             (Tried::No, "carry:set-down tries"),
