@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { pinnedClient } from '../test/compat/pinned/source.mjs';
+import { mirrorOf } from './mirror.mjs';
 // #6739: the client the world serves, the pinned release (pinnedClient), never an older copy of the client.
 const client = await pinnedClient();
 const { request } = await client.module('daemon/client.mjs');
@@ -17,6 +18,7 @@ const { runtimeOf } = await client.module('home/home.mjs');
 const { decode, idText, sequenceOf } = await client.module('brief/copy.mjs');
 // #8347: the receiving clients' copies are kept as the daemon keeps its own, by the pinned client's keeper.
 const { Keep } = await client.module('sync/keep.mjs');
+const { belowOf, encode } = await client.module('sync/apply.mjs');
 
 const v2=resolve(dirname(fileURLToPath(import.meta.url)),'../..');
 const scratch=process.env.GROUND_WALK_SCRATCH??resolve(v2,'../.local/served-ground-walk');mkdirSync(scratch,{recursive:true});
@@ -107,31 +109,20 @@ test('served ground walk: current planner result moves the ordinarily joined bod
   const wire=await import(pathToFileURL(join(pkg,'replica.js')).href);wire.initSync({module:readFileSync(join(pkg,'replica_bg.wasm'))});
   // Passive byte-exact relays watch only each daemon's actual authorized connection. Nothing is held or injected.
   const observe=async s=>{
-    const sockets=new Set(),copy=new wire.Copy(),items=[],references=new Set();let data=Buffer.alloc(0),upgraded=false,active=false,closed=false,connections=0,fragment=null,failure=null;
-    // #8347: entries applied and compares by hash, as the daemon keeps its copy (the default mode). This copy only listens,
-    // so it never asks for anything itself. A body the daemon fetches alone (`near.mjs`) reaches it as the world's hashes
-    // and the records on the way to that body, and is taken as a compare: the copy is at the world's version, and the
-    // keeper applies the entries since then again.
-    let version=null,hashes=null;
-    const passive=()=>{throw Error('a listening copy asks for nothing');};
-    const keep=new Keep({copy,version:()=>sequenceOf(version),comparing:()=>active,canAsk:()=>false,near:{askRoots:passive,ask:passive,took:()=>{}}});
+    const sockets=new Set(),copy=new wire.Copy(),items=[],references=new Set();let data=Buffer.alloc(0),upgraded=false,closed=false,connections=0,fragment=null,failure=null;
+    // #8347: the copy beside the daemon's follows it from its frames alone, whether it compares or fetches one body.
+    const mirror=mirrorOf({copy,Keep,encode,belowOf,decode,idText,sequenceOf}),{keep}=mirror;
     const entryOf=item=>{const e=item.get(2);try{return e instanceof Uint8Array?decode(e):e instanceof Map?e:null;}catch{return null;}};
     const fail=e=>{if(!failure){failure=e;deaths.push({observer:s.soul,error:'passive-observer'});reports.observerError={name:e.name,message:e.message};save();}};
     const delivered=bytes=>{
       const value=decode(bytes);assert.ok(value instanceof Map,'actual binary message is a record');
       if(value.has(20)){
         assert.ok(!value.has(24),'actual R5 request was not refused');
-        if(value.has(25)||value.has(21)){version=copy.onHashes(bytes);hashes=bytes;active=true;}
-        else if(value.has(22)){assert.ok(active,'record reply belongs to an active actual sync');copy.onRecords(bytes);}
-        else return; // Existing metadata replies do not alter canonical Copy records.
-        // N12: the daemon keeps many requests out; the mirror takes each answer under the request it saw go up.
-        if(copy.done()){const done=JSON.parse(copy.finish());active=false;keep.compared({hashes,done});}
+        if(!mirror.answer(value,bytes))return; // Existing metadata replies do not alter canonical Copy records.
       }
       if(value.has(31)){
         const item=decode(value.get(31)),line=wire.wireHeard(bytes),entry=wire.wireEntry(bytes);
-        keep.item(item.get(1),item);
-        if(entry){const e=JSON.parse(entry);keep.entry(entryOf(item),{seq:Number(e.sequence),changes:e.changes});}
-        else if(item.get(1)===9)keep.addressed(entryOf(item));
+        const e=entry&&JSON.parse(entry);mirror.item(item.get(1),item,entryOf(item),e&&{seq:Number(e.sequence),changes:e.changes});
         if(item.get(2) instanceof Uint8Array){const scan=v=>{if(v instanceof Map){const ref=v.get(21);if(Array.isArray(ref)&&ref[0] instanceof Uint8Array&&ref[0].length===16&&Number.isSafeInteger(ref[1]))references.add(idText(ref));for(const x of v.values())scan(x);}else if(Array.isArray(v))for(const x of v)scan(x);};scan(decode(item.get(2)));assert.ok(references.size<=100000,'finite delivered reference set');}
         if(line){const entry=decode(item.get(2)),said=(entry.get(8)??[]).find(e=>e.get(1)==='souls:said');items.push({line,words:item.get(3)??null,reference:said?.get(2)?.get(1)?.get(21)??null});assert.ok(items.length<=64,'finite observer event ledger');reports.observed=seats.map(x=>x.observer?.items??[]);save();}
       }
@@ -149,8 +140,7 @@ test('served ground walk: current planner result moves the ordinarily joined bod
         for(let i=0;i<payload.length;i++)payload[i]^=mask[i&3];
         if(opcode!==2)continue;
         const value=decode(payload);
-        if(value instanceof Map&&value.has(20)&&value.has(22)&&!value.has(21)){active=true;copy.expect(payload);} // a compare's records, or the next level of a body fetched alone
-        else if(value instanceof Map&&value.has(20)&&value.has(21)){active=true;keep.begin(null);} // a compare begins: entries are held until it ends
+        if(value instanceof Map&&value.has(20))mirror.ask(value);
       }
     };
     const inspect=chunk=>{
@@ -174,7 +164,7 @@ test('served ground walk: current planner result moves the ordinarily joined bod
       // The daemon's entries fetch at sign-in (#3760) and its read of the page's place names (#5940) are plain HTTP
       // exchanges, not the observed transport.
       if(/^GET \/(v2\/entries|v1\/world\/context)/.test(first.subarray(0,22).toString('latin1'))){sockets.add(down);sockets.add(up);down.pipe(up);up.pipe(down);for(const socket of[down,up])socket.on('error',()=>{});return;}
-      connections++;sockets.add(down);sockets.add(up);keep.signedIn();
+      connections++;sockets.add(down);sockets.add(up);mirror.signedIn();
       down.pipe(up);up.pipe(down); // Forward original bytes even when an observer fails; teardown is owned elsewhere.
       down.on('data',chunk=>{if(!failure)try{asking(chunk);}catch(e){fail(e);}});
       if(connections!==1)fail(Error('unexpected daemon reconnection'));
@@ -189,8 +179,8 @@ test('served ground walk: current planner result moves the ordinarily joined bod
       for(;;){
         if(failure)throw failure;healthy();
         const status=await request(s.rt.socket,{op:'status'});
-        if(!status.syncing&&!active&&isDeepStrictEqual(JSON.parse(copy.roots()),status.roots)){reports.kept={...reports.kept,[s.soul]:{applied:keep.counts.applied,daemonApplied:status.apply?.applied??null,daemonNear:status.apply?.near??0}};save();return copy;}
-        if(performance.now()>=end){assert.equal(status.syncing,false);assert.equal(active,false);assert.deepEqual(JSON.parse(copy.roots()),status.roots,'mirror is the actual daemon canonical copy');}
+        if(!status.syncing&&isDeepStrictEqual(JSON.parse(copy.roots()),status.roots)){reports.kept={...reports.kept,[s.soul]:{applied:keep.counts.applied,daemonApplied:status.apply?.applied??null,daemonNear:status.apply?.near??0}};save();return copy;}
+        if(performance.now()>=end){assert.equal(status.syncing,false);assert.deepEqual(JSON.parse(copy.roots()),status.roots,'mirror is the actual daemon canonical copy');}
         await pause(50);
       }
     },async close(){closed=true;for(const socket of sockets)socket.destroy();await new Promise((ok,fail)=>{const timer=setTimeout(()=>fail(Error('relay-close-timeout')),2000);server.close(e=>{clearTimeout(timer);e?fail(e):ok();});});copy.free();}};
