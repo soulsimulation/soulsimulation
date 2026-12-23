@@ -984,6 +984,11 @@ fn i9440_a_crate_over_a_sheet_changes_the_porch_beside_the_sheet() {
     w.commit(&mut im.tree, post);
     held(&im.tree, w.ground, "a sheet a part bears");
     assert_eq!(low(&im.tree, w.ground), covered);
+    // #9812: a reading of before the crate, asked about the porch alone, is not so while the crate lies there.
+    let (read, ground) = (Reading::of(&im.tree, w.ground).unwrap(), w.ground);
+    let porch = [149 * M, -M, 151 * M, M / 2];
+    let still = |t: &Tree| read.still(t, ground, ground, porch, 0);
+    assert!(still(&im.tree));
     for k in 0..2 {
         let node = w.mint.mint().unwrap();
         let mut over = Change::Create {
@@ -999,9 +1004,11 @@ fn i9440_a_crate_over_a_sheet_changes_the_porch_beside_the_sheet() {
         w.commit(&mut im.tree, over);
         held(&im.tree, w.ground, &format!("a crate over the sheet, {k}"));
         assert_eq!(low(&im.tree, w.ground), free);
+        assert!(!still(&im.tree), "the porch has another tread, {k}");
         w.commit(&mut im.tree, Change::Remove { node });
         held(&im.tree, w.ground, &format!("the crate gone, {k}"));
         assert_eq!(low(&im.tree, w.ground), covered);
+        assert!(still(&im.tree), "all is as it was read, {k}");
     }
     assert!(under > 0);
 }

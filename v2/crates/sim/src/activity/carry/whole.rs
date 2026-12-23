@@ -243,18 +243,19 @@ impl Reading {
     /// is set. `but` is a child of the ground that was left out as it was read, and is still. It looks at every node
     /// once, and reads only the children that changed. What changed elsewhere changes nothing here.
     pub fn still(&self, tree: &Tree, ground: Id, but: Id, area: [i64; 4], far: i64) -> bool {
-        self.changed(tree, ground, but, far).is_some_and(|about| {
-            let near = self.0.children.values().filter(|k| meets(k.fill, area));
-            // What stands about a floor may change its treads, and what lies over a sheet whether it is a floor.
-            let asked = near.flat_map(|k| {
-                let sheet = k.lies.then_some(k.fill);
-                sheet
-                    .into_iter()
-                    .chain(k.lowest.iter().filter_map(|l| l.asked))
-            });
-            let within: Vec<_> = std::iter::once(area).chain(asked).collect();
-            !about.iter().any(|a| within.iter().any(|b| meets(*a, *b)))
-        })
+        let Some(mut about) = self.changed(tree, ground, but, far) else {
+            return false;
+        };
+        if about.is_empty() {
+            return true;
+        }
+        let kids = || self.0.children.values();
+        // As `again` has it: a sheet is changed by what has come over it, or gone, and a floor by what stands about it.
+        about.extend(over(&about, kids()));
+        let near = kids().filter(|k| meets(k.fill, area));
+        let asked = near.flat_map(|k| k.lowest.iter().filter_map(|l| l.asked));
+        let within: Vec<_> = std::iter::once(area).chain(asked).collect();
+        !about.iter().any(|a| within.iter().any(|b| meets(*a, *b)))
     }
 
     /// How far each thing that is not as it was read may have reached, and may reach now; none where the ground itself or
@@ -301,6 +302,14 @@ impl Reading {
         }
         Some(about)
     }
+}
+
+/// How far each of the sheets among `kids` reaches ([`Child::lies`]) that any of `about` may have come over, or gone.
+fn over<'a>(about: &[[i64; 4]], kids: impl Iterator<Item = &'a Child>) -> Vec<[i64; 4]> {
+    let sheets = kids.filter(|k| k.lies).map(|k| k.fill);
+    sheets
+        .filter(|f| about.iter().any(|a| meets(*a, *f)))
+        .collect()
 }
 
 fn again(tree: &Tree, gh: Handle, was: Option<Kept>) -> Result<Kept, String> {
@@ -351,11 +360,7 @@ fn again(tree: &Tree, gh: Handle, was: Option<Kept>) -> Result<Kept, String> {
     changed = everywhere || !about.is_empty();
     if changed {
         // A sheet that is a floor while nothing lies over it is changed by what has come over it, or gone.
-        let sheets = kept.children.values().filter(|k| k.lies).map(|k| k.fill);
-        let over: Vec<_> = sheets
-            .filter(|f| about.iter().any(|a| meets(*a, *f)))
-            .collect();
-        about.extend(over);
+        about.extend(over(&about, kept.children.values()));
         for k in kept.children.values_mut() {
             // Such a sheet asked about nothing if it was no floor when it was read.
             let sheet = k.lies.then_some(k.fill);
