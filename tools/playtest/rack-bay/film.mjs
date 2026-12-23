@@ -37,6 +37,8 @@ import { readPlan } from './v1-build-plan.mjs';
  *  in the picture), then slowly nearer for the beams, the 2x4s and the sheets. */
 export const CAMERA = ['-5.9,2.8,14.9/3.4,1.4,8.4/41@0', '-5.9,2.8,14.9/3.4,1.4,8.4/41@74', '-3.4,2.5,14.2/4.3,1.5,8.2/37@94'];
 const LEAD_MS = 10_000, MOST_S = 900;
+/** The builders stand back from the finished build, unasked, before the first is told to leave. */
+const STAND_MS = 8000;
 /** The first part leaves the ground about this far into a film of rehearseLocal, whose seconds CAMERA is in. */
 const FIRST_LIFT_S = 16;
 
@@ -179,6 +181,7 @@ async function main(argv) {
       await sleep(LEAD_MS);
       say(`the build opens ${((Date.now() - from) / 1000).toFixed(1)} s into the film`);
     },
+    async onBuilt() { say(`all parts are in ${((Date.now() - from) / 1000).toFixed(1)} s into the film`); await sleep(STAND_MS); },
     async onLeft() { say(`the last leave is answered ${((Date.now() - from) / 1000).toFixed(1)} s into the film`); await sleep(LEAD_MS); end(); await film; },
   });
   end();
