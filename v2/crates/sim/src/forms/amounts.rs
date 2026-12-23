@@ -206,6 +206,12 @@ pub fn in_slot_now(tree: &Tree, out: &[Effect], parent: Id, slot: u64) -> Option
     View { tree, out }.occupant(parent, slot)
 }
 
+/// Whether `node` is in the world no more, or never was, as the tree and the entries `out` written since leave it (#9211).
+pub fn gone_now(tree: &Tree, out: &[Effect], node: Id) -> bool {
+    let view = View { tree, out };
+    view.kind(node).is_none() || view.removed(node)
+}
+
 /// The kind of `node`, one made by the entries `out` included.
 pub fn kind_now(tree: &Tree, out: &[Effect], node: Id) -> Option<Name> {
     View { tree, out }.kind(node)
@@ -224,6 +230,11 @@ pub fn field_now(tree: &Tree, out: &[Effect], node: Id, field: u64) -> Option<Va
 /// The far ends of the links of type `ty` at `node`, as the tree and the entries `out` written since leave them (#9214).
 pub fn ends_now(tree: &Tree, out: &[Effect], node: Id, ty: &str) -> Vec<Id> {
     View { tree, out }.ends(node, ty)
+}
+
+/// Of [`ends_now`]'s, those of the links `node` made itself, which it owns (#9211).
+pub fn made_now(tree: &Tree, out: &[Effect], node: Id, ty: &Name) -> Vec<Id> {
+    super::links::made(&View { tree, out }, node, ty)
 }
 
 /// The tree as of the tick's start, and the entries written since, latest last.
@@ -598,6 +609,7 @@ fn things(e: &Bound, this: Id) -> Vec<Id> {
         | Bound::RemoveHeld { .. }
         | Bound::TransferHeld { .. }
         | Bound::Here => Vec::new(),
+        Bound::Tie { to, .. } => vec![*to],
         Bound::Transfer { from, into, .. } => vec![of(from), of(into)],
         Bound::Make { .. } => vec![this],
         Bound::Remove { what } | Bound::Take { what } => vec![of(what)],
@@ -807,6 +819,7 @@ impl Cx<'_> {
                 | Bound::Timed { .. }
                 | Bound::Timer { .. }
                 | Bound::Link { .. }
+                | Bound::Tie { .. }
                 | Bound::TransferHeld { .. }
         ) || things(e, self.node).contains(&self.node)
     }
@@ -1532,6 +1545,12 @@ impl Cx<'_> {
                 most,
                 next,
             } => super::links::link(self, m, ty, *soul, *most, next.as_ref()),
+            Bound::Tie {
+                ty,
+                to,
+                most,
+                clears,
+            } => super::links::tie(self, m, ty, *to, *most, clears),
             Bound::Unlink { ty, soul, all, to } => {
                 // Every end freed changes what those bodies use (BUILDSAFE, C24): not while another run holds it.
                 if *all && self.reserved.contains(&self.node) {
