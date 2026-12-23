@@ -10,7 +10,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: eden-scan, engine: mine, eden: 'yes', cmd: 'true' }
+          - { name: sim-as-ci, engine: mine, cmd: 'rustup target add wasm32-unknown-unknown && cargo test -p sim --locked --no-fail-fast' }
+          - { name: seed1, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=1 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
+          - { name: seed2, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=2 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
+          - { name: seed3, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=3 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
+          - { name: seed4, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=4 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
+          - { name: seed5, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=5 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
+          - { name: seed6, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=6 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
+          - { name: seed7, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=7 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
+          - { name: seed8, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=8 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
+          - { name: small-mine, engine: mine, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight a_flight_with_no_room --nocapture' }
+          - { name: small-beside, engine: beside, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight a_flight_with_no_room --nocapture' }
+          - { name: small-see, engine: see, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight a_flight_with_no_room --nocapture' }
+          - { name: small-foot, engine: foot, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight a_flight_with_no_room --nocapture' }
+          - { name: small-feet, engine: feet, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight a_flight_with_no_room --nocapture' }
+          - { name: eden, engine: mine, eden: 'yes', cmd: 'true' }
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -31,6 +45,7 @@ jobs:
           case $ENGINE in
             beside) sed -i 's/beside.only = basis.index.seen_beside(base, &of, &beside);/beside.only = false;/' $T ;;
             see) sed -i 's/(p.may_see(&beside.fills)$/(false/' $O ;;
+            feet) sed -i 's/for e in &b.feet {/for e in b.feet.iter().filter(|_| false) {/' $T ;;
             foot) sed -i 's/in b.loose.iter().filter(|s| s.end.floor == ground)/in b.loose.iter().filter(|_| false)/' $T ;;
           esac
           [ "$ENGINE" != base ] || git checkout -q 403b36d514b5d94ba9b458025440580d0f3aced0 -- crates
@@ -41,18 +56,18 @@ jobs:
             (cd .. && corepack enable && pnpm install --frozen-lockfile --prefer-offline >/dev/null && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -1)
             export EDEN_FACTS=$PWD/../.local/import-eden/eden-2026.facts.json
             cp -r crates/sim/src /tmp/mine
-            for e in base mine; do
+            for e in base before mine; do
               rm -rf crates/sim/src; cp -r /tmp/mine crates/sim/src
               if [ $e = base ]; then git checkout -q 403b36d514b5d94ba9b458025440580d0f3aced0 -- crates/sim/src; fi
               if [ $e = nosee ]; then sed -i 's/(p.may_see(&beside.fills)$/(false/' $O; ! git diff --quiet HEAD -- $O; fi
-              python3 ../.github/trial/scan.py
+              if [ $e = before ]; then git checkout -q 994feb82be0d6bc30f3be6ca5bdb69e95377bb7b -- crates/sim/src; fi
               find crates/sim/src -name '*.rs' -exec touch {} +
               cargo test --release -p sim --lib --locked --no-run 2>&1 | tee /tmp/b.txt | tail -1
               cp "$(sed -n 's/.*(\(.*\)).*/\1/p' /tmp/b.txt | tail -1)" /tmp/bin-$e
             done
             sha256sum /tmp/bin-*
             cd crates/sim
-            for i in 1 2; do for e in base mine; do
+            for i in 1 2; do for e in base before mine; do
               echo "== $e $i"; /tmp/bin-$e --ignored eden_buildings_ --nocapture --test-threads=1 > /tmp/r.txt 2>&1 || code=1
               grep -aE '^SCAN|rebuilt in|p50|differs|^test |panicked' /tmp/r.txt | cut -c1-220 | head -70 || true
             done; done
