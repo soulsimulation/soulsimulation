@@ -299,7 +299,7 @@ fn tree_rules() -> TreeRules {
             (fullname(BAY), k("thing", &["thing"], &[1, 2], None)),
             (fullname(CARRY), k("activity", &[], &[1], None)),
         ]),
-        souls: [w1(), w2(), w4(), w5()].into(),
+        souls: [w1(), w2(), w4(), w5(), soul_of(w1()), soul_of(w2())].into(),
         audiences: BTreeMap::new(),
         plain: Default::default(),
         lends: Default::default(),
@@ -352,6 +352,21 @@ fn bay() -> Id {
     id(16)
 }
 
+/// The Soul whose body `who` is where bodies are born and retired ([`Scene::Held`]); elsewhere a body acts as itself.
+fn soul_of(who: Id) -> Id {
+    id(100 + who.counter())
+}
+
+impl Scene {
+    /// Who acts for the body `who`.
+    fn actor(self, who: Id) -> Id {
+        match self {
+            Scene::Held(_) => soul_of(who),
+            _ => who,
+        }
+    }
+}
+
 /// The middle of the plank's place: halfway between the two carriers.
 fn middle() -> Vec3 {
     Vec3::new(at2().x + 1_350_000, 0, at2().z)
@@ -395,6 +410,16 @@ fn world_in(scene: Scene) -> Replica {
         Scene::Held(_) => {
             made.push(create(bay(), BAY, g, m));
             made.push(create(plank(), POST, g, m));
+            for who in [w1(), w2()] {
+                let link = Change::Link {
+                    link: id(200 + who.counter()),
+                    ty: name("souls:body-of"),
+                    ends: [who, soul_of(who)],
+                    owner: replica::world_model::End::First,
+                    audience: Audience::Everyone,
+                };
+                made.push((who, link));
+            }
         }
         Scene::Lying => {
             let (at, mut plank) = create(plank(), PLANK, g, Vec3::new(m.x, 25_000, m.z));
@@ -973,6 +998,14 @@ fn config(scene: Scene) -> Config {
         tree_rules(),
         vec![activity(CARRY, ["test:front", "test:back"])],
     ));
+    if let Scene::Held(_) = scene {
+        cfg.join = Some(answers::Join {
+            entry: (ground(), at3()),
+            family: humanoid(),
+            kind: name(&fullname(WALKER)),
+            per_tick: 1,
+        });
+    }
     cfg
 }
 
@@ -1090,7 +1123,7 @@ impl Crew {
     fn act(&mut self, who: Id, verb: &str, args: BTreeMap<u64, Value>, due: Option<i64>) -> Intent {
         let n = self.sequences.entry(who).or_default();
         *n += 1;
-        let bytes = intent_bytes(who, *n, verb, Some(self.crew), args);
+        let bytes = intent_bytes(self.scene.actor(who), *n, verb, Some(self.crew), args);
         let mut i = Intent::read(&bytes).unwrap();
         if let Some(due) = due {
             i.expiry = (self.tick + 1 + due) * TICK;
@@ -1529,7 +1562,7 @@ fn i9477_every_part_act_ended_while_it_is_prepared_writes_nothing() {
             let answer = c.answer(&rx);
             c.step(100);
             let now = c.lies(plank(), &replay_in(scene, &c.store));
-            let wrote = caused(&c.store, act_id(&c.store, w1(), act.sequence));
+            let wrote = caused(&c.store, act_id(&c.store, scene.actor(w1()), act.sequence));
             println!(
                 "#9477 {scene:?} {verb} {how:?}: {answer:?}; entries caused {wrote}; {was:?} then {now:?}"
             );
@@ -1671,7 +1704,13 @@ impl Kept {
     }
 
     fn done(&self, who: Id, seq: u64, verb: &str, to: Id, args: BTreeMap<u64, Value>) {
-        let r = terminal(&self.send(intent_bytes(who, seq, verb, Some(to), args)));
+        let r = terminal(&self.send(intent_bytes(
+            self.scene.actor(who),
+            seq,
+            verb,
+            Some(to),
+            args,
+        )));
         assert!(r.is_ok(), "{verb}: {r:?}");
     }
 
@@ -1697,7 +1736,13 @@ impl Kept {
 fn i9477_the_part_of_a_holder_who_left_is_laid_down_after_the_leave_is_answered() {
     let k = Kept::new(Scene::Held(2), crate::assembly::Step::Laid);
     assert_eq!(k.on(), Some(bay()));
-    let left = k.send(intent_bytes(w2(), 2, answers::LEAVE, None, BTreeMap::new()));
+    let left = k.send(intent_bytes(
+        soul_of(w2()),
+        2,
+        answers::LEAVE,
+        None,
+        BTreeMap::new(),
+    ));
     let by = k
         .out
         .recv_timeout(Duration::from_secs(10))
