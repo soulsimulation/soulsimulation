@@ -174,7 +174,7 @@ fn i9940_a_role_taken_during_the_walk_is_told_where_it_lands() {
 fn i9940_a_two_handed_thing_with_one_hand_free_is_refused_at_once() {
     let mut r = Round::new(vec![
         (it(), "eden:coffee_mug", it_at(), count(28, 0), None),
-        (beside(), "eden:pot", beside_at(), count(28, 0), None),
+        (beside(), "eden:pot", off(), count(28, 0), None),
     ]);
     r.asked(w1(), 1, it(), "take")
         .0
