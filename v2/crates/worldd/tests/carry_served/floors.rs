@@ -346,6 +346,19 @@ async fn i8784_a_crew_offered_on_the_hall_floor_lifts_walks_and_sets_down_there(
 /// carries the load to `on`, a point of the open ground (a walk that is not refused), and (`set_down`) sets it down there, or every member leaves
 /// at once.
 async fn refused_at_the_ask(tag: &str, id: &str, file: &str, on: Vec3, set_down: bool) {
+    refused_as_asked(tag, id, file, on, set_down, false).await;
+}
+
+/// [`refused_at_the_ask`]; with `apart`, before the lift the back first steps into the hall: a lift, and a take, by
+/// members on two floors are refused `carry-floors-apart`, and the back walks back to its place.
+async fn refused_as_asked(
+    tag: &str,
+    id: &str,
+    file: &str,
+    on: Vec3,
+    set_down: bool,
+    apart: bool,
+) {
     let d = scratch(tag);
     let facts = floors_world(&d);
     let socket = d.join("s");
@@ -367,6 +380,36 @@ async fn refused_at_the_ask(tag: &str, id: &str, file: &str, on: Vec3, set_down:
     )
     .await
     .expect("offered on the open ground");
+    if apart {
+        let places = ends(file, placed_at(id));
+        b.act("eden:walk", floor, point(Vec3::new(0, 0, -18 * M)))
+            .await
+            .expect("the back steps into the hall");
+        let apart = a
+            .act_told_at("carry:lift", carry, BTreeMap::from([(1, load.to_value())]))
+            .await;
+        println!("a lift on two floors: {apart:?}");
+        let Err((name, words, _)) = apart else {
+            panic!("never lifted by members on two floors");
+        };
+        assert_eq!(name, "carry-floors-apart");
+        assert!(
+            words.len() <= 240 && words.contains("next: walk"),
+            "{words}"
+        );
+        // A take lifts its part as a lift does: the same refusal.
+        let taken = a
+            .act_told_at("part:take", carry, BTreeMap::from([(1, load.to_value())]))
+            .await;
+        println!("a take on two floors: {taken:?}");
+        let Err((name, words, _)) = taken else {
+            panic!("never taken by members on two floors");
+        };
+        assert_eq!(name, "carry-floors-apart", "{words}");
+        b.act("eden:walk", ground, point(places[0]))
+            .await
+            .expect("the back walks back to its place");
+    }
     a.act("carry:lift", carry, BTreeMap::from([(1, load.to_value())]))
         .await
         .expect("lifted");
@@ -454,13 +497,14 @@ async fn refused_at_the_ask(tag: &str, id: &str, file: &str, on: Vec3, set_down:
 #[tokio::test(flavor = "multi_thread")]
 async fn i8784_a_crew_asked_to_walk_into_a_building_is_refused_as_it_asks_and_its_members_leave_at_once()
  {
-    refused_at_the_ask(
+    refused_as_asked(
         "i8784b",
         "door-beam",
         "rack_beam.json",
         // On the door's own line, 1.9 m before it: a way that stays on its floor is walked, however near a doorway.
         Vec3::new(0, 0, 40 * M),
         false,
+        true,
     )
     .await;
 }
