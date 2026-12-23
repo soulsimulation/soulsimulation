@@ -1,0 +1,38 @@
+# Trial, never merged (#9931): an operator's stop with the alarm daemon away.
+name: trial-9931-stop
+on: { push: { branches: [trial/9931-stop-final] } }
+permissions: { contents: read }
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  stop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env: { CARGO_PROFILE_DEV_DEBUG: line-tables-only, CARGO_INCREMENTAL: '0' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 4 }
+      - name: Format, tests, lints, the stop on systemd, and main's stop on the same run
+        working-directory: v2
+        run: |
+          export RUSTUP_TOOLCHAIN=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -c rustfmt -c clippy --no-self-update 2>&1 | tail -1
+          bad=0
+          cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
+          git diff --quiet || { echo "RESULT fmt: changes needed"; bad=1; }
+          git checkout -q .
+          s=pass; cargo test --locked -p supervisor --lib > "$RUNNER_TEMP/out" 2>&1 || { s=fail; bad=1; }
+          grep -E '^test result|^test .*(FAILED|stop_that|told_until)' "$RUNNER_TEMP/out" || true
+          sed -n '/^failures:/,$p;/^error/,/^$/p' "$RUNNER_TEMP/out" | tail -80; echo "RESULT supervisor tests: $s"
+          s=pass; cargo clippy --locked -p supervisor --all-targets -- -D warnings > "$RUNNER_TEMP/out" 2>&1 || { s=fail; bad=1; }
+          tail -40 "$RUNNER_TEMP/out"; echo "RESULT clippy: $s"
+          s=pass; node --test tools/ops/world-stop.test.mjs > "$RUNNER_TEMP/out" 2>&1 || { s=fail; bad=1; tail -60 "$RUNNER_TEMP/out"; }
+          echo "RESULT the script's tests: $s"
+          cargo build --release --locked -q -p supervisor --bin supervisor --example sleeper
+          w=0; sudo O1_BIN="$PWD/target" bash crates/supervisor/runs/sleep-and-wake.sh stopped || w=$?
+          echo "RESULT stopped: $w (wanted 0)"; [ $w = 0 ] || bad=1
+          git show "$(git rev-parse HEAD~3):v2/tools/ops/world-stop.sh" > tools/ops/world-stop.sh
+          w=0; sudo O1_BIN="$PWD/target" O1_REPEATS=1 bash crates/supervisor/runs/sleep-and-wake.sh stopped || w=$?
+          echo "RESULT stopped, with main's script: $w (wanted not 0)"; [ $w != 0 ] || bad=1
+          exit $bad
