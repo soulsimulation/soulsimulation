@@ -2348,6 +2348,7 @@ fn crowd_gate() {
         json_scenes.join(", ")
     );
     std::fs::write(out.join("crowd-gate.json"), report).unwrap();
+    println!("WAYS {:?}", skills::route::COUNT);
     println!("crowd-gate: {verdict}");
 }
 

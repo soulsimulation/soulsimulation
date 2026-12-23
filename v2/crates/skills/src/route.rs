@@ -167,6 +167,12 @@ pub const DETOUR_TICKS: u32 = 60;
 pub const AT_DETOUR: i64 = 100_000;
 /// How far beyond two radii a way round passes a body at rest, µm.
 pub const PASS: i64 = 100_000;
+/// TRIAL, never merged: walks made, ways asked of the planner, ways round begun, points taken, ways asked for them.
+pub static COUNT: [std::sync::atomic::AtomicU64; 6] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+pub fn count(k: usize) {
+    COUNT[k].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
 /// How far round a body at rest each point of a way kept to round it lies from the last, thousandths (cosine, sine),
 /// the farthest first (#9252): 60, 45, 30 and 20 degrees.
 const ROUND: [(i64, i64); 4] = [(500, 866), (707, 707), (866, 500), (940, 342)];
@@ -319,6 +325,7 @@ pub struct Route {
 
 impl Route {
     pub fn new(legs: Vec<Leg>, speed: i64, tick: Micros) -> Route {
+        count(0);
         Route {
             legs,
             speed,
@@ -2004,6 +2011,11 @@ impl Route {
         (p, s): (Vec3, Vec3),
         no: bool,
     ) -> Option<Round> {
+        // TRIAL, never merged: main's walk, for the figures beside it.
+        if std::env::var("L2V").as_deref() == Ok("0") {
+            return None;
+        }
+        count(2);
         let q = b.position;
         self.rounded.retain(|(id, at)| *id != b.id || *at == q);
         let turn = i128::from(p.x - q.x) * i128::from(s.z - q.z)
@@ -2073,6 +2085,7 @@ impl Route {
             return None;
         }
         let from = host.body();
+        count(4);
         let Some(Answer::Point(aim)) = host.ask(&Ask::Toward { from, to }) else {
             return None;
         };
@@ -2108,6 +2121,7 @@ impl Route {
                         self.rounded.push((n.id, n.position));
                     }
                 }
+                count(3);
                 self.round = Some(on);
                 return Some((s, DETOUR_TICKS));
             }
