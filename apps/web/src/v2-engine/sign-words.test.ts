@@ -10,6 +10,7 @@ import { placedDef } from './source/stream-scene.ts';
 import { hasTextFaces, saysAlready, signState, type SignDef } from './sign-words.ts';
 import { writtenFields } from './written-fields.ts';
 import { forgetText, wordsOf } from '../gen-mesh/kits/slide.ts';
+import { signMediaPath } from '../gen-mesh/kits/sign.mesh.ts';
 import { defLights } from '../WorldNightLights.ts';
 
 type Json = Record<string, unknown>;
@@ -110,6 +111,8 @@ test('#9330: a picture address an act can write is loaded only from this site; a
   const kind = { textFields: { picture: 1, title: 2 }, written: ['picture'] };
   assert.equal(signState(def, kind, { 1: 'https://elsewhere.example/x.png', 2: 'T' })!.media, '');
   assert.equal(signState(def, kind, { 1: '//elsewhere.example/x.png' })!.media, '');
+  // a browser reads these as //elsewhere.example too: what loads a picture (signMediaPath) gives no address for them
+  for (const url of ['/\t/elsewhere.example/x.png', '/\n/elsewhere.example/x.png', '/\\elsewhere.example/x.png']) assert.equal(signMediaPath(signState(def, kind, { 1: url })!.media), null, JSON.stringify(url));
   assert.equal(signState(def, kind, { 1: '/media/x.png' })!.media, '/media/x.png');
   assert.equal(signState(def, { textFields: { picture: 1 } }, { 1: 'https://elsewhere.example/x.png' })!.media, 'https://elsewhere.example/x.png');
 });
