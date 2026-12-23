@@ -147,7 +147,7 @@ fn i9369_a_map_that_would_shut_a_soul_in_waits_until_it_is_out() {
     }
 }
 
-/// The world served again, in mid carry, where a client gone 1.5 s has left its activities.
+/// The world served again, before a lift, where a client gone 1.5 s has left its activities.
 fn restart_gone_soon(c: &mut Case) {
     let sequences: Vec<u64> = c.hands.iter().map(|h| h.sequence).collect();
     c.process.take();
@@ -179,15 +179,15 @@ fn here(c: &Case, socket: &mut UnixStream, carriers: bool) {
     std::thread::sleep(Duration::from_millis(300));
 }
 
-/// Both carriers' clients are gone, after a restart in mid carry: the clock lets the load go at once, and their bodies
+/// Both carriers' clients are gone in mid carry: the clock lets the load go at once, and their bodies
 /// stay standing at its ends.
 #[test]
 fn i9369_a_crate_two_lost_clients_let_go_is_walked_round() {
     let mut c = Case::new("map-owed-gone");
+    restart_gone_soon(&mut c);
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
     c.carry(Vec3::new(4 * M, 0, 0));
     c.walk(2, p(M, 8 * M));
-    restart_gone_soon(&mut c);
     let stood = [c.at(0), c.at(1)];
     let mut socket = connect_socket(&c.socket);
     here(&c, &mut socket, true);
@@ -203,8 +203,10 @@ fn i9369_a_crate_two_lost_clients_let_go_is_walked_round() {
 /// opening it has left.
 #[test]
 fn i9369_a_load_taken_up_again_is_owed_no_map_where_it_lay() {
-    let (mut c, first, at, inside) = pen("map-owed-again");
+    let (mut c, at, inside) = pen_walls("map-owed-again", &[]);
     restart_gone_soon(&mut c);
+    let first = c.crew("crate", at, &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
     let mut socket = connect_socket(&c.socket);
     here(&c, &mut socket, true);
     here(&c, &mut socket, false);
