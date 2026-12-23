@@ -47,9 +47,9 @@ concurrency:
 # runner that persists on the host's disk across jobs; on a GitHub-hosted one, the media cache steps below carry it.
 # #8947: every cargo build here (the v2 legs, decoder, ops-tools, smoke, group-check) keeps line numbers only, not full
 # debug info: a panic's backtrace still names each file and line, and v2/target (46 GB on 20 Dec) and the cargo cache
-# made from it (8.3 GB, near the repository's 10 GB) shrink. The cache key's `lt` names that setting, and its `o1` the
-# packages v2/Cargo.toml's dev profile optimises (#9490): a change to either is a new key and one cold build, never a
-# restored target built another way.
+# made from it (8.3 GB, near the repository's 10 GB) shrink. The cache key names this setting and hashes v2/Cargo.toml,
+# which holds the build profiles (#9490): a change to either is a new key, so main saves a cache built that way at once
+# and not only when the lockfile next changes.
 env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 jobs:
@@ -283,7 +283,8 @@ jobs:
       - name: Build eden.mjs from its modules
         if: matrix.kind != 'v2'
         run: node tools/world-launcher/soul/inline.mjs
-      # Engine v2 (K15, #2637): the toolchain v2/rust-toolchain.toml pins, and a cargo cache keyed on it and the lockfile.
+      # Engine v2 (K15, #2637): the toolchain v2/rust-toolchain.toml pins, and a cargo cache keyed on it, the
+      # workspace's manifest and its lockfile.
       # The decoder job (#5744) too, for the replica WASM package it builds.
       # ops-tools too (#7782), for the worldd and publish-template the placement dry run stages.
       - name: Install the pinned Rust toolchain
@@ -308,7 +309,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             v2/target
-          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
           restore-keys: v2-cargo-deps-${{ runner.os }}-
       # The `soul` releases v2/client/release.json names, kept by hash (v2/client/pin.mjs reads the file's hash before it
       # uses one, so a kept file is never trusted): a test asks GitHub only for a release not kept yet. With no cache the
@@ -607,7 +608,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             v2/target
-          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
       - name: Save the soul releases
         if: matrix.kind == 'v2' && matrix.leg == 'client' && github.ref == 'refs/heads/main' && steps.soul-releases.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -723,7 +724,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             v2/target
-          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
           restore-keys: v2-cargo-deps-${{ runner.os }}-
       - name: Build the engine's programs
         timeout-minutes: 30
