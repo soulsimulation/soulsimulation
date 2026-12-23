@@ -28,10 +28,30 @@ thread_local! {
     pub(super) static STATE_COPIES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// How many times the public writer has read a new generation's baseline into a player (#6012).
     pub(super) static BASELINE_STARTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Every generation's player started from its baseline, as before #8092.
+    pub(super) static START_ANEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// What [`unnames_new`] answers in these tests: on, as #9226 and #9247 were written, unless a test turns it off.
     pub(super) static UNNAMES_NEW: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// The OS makes no thread for the writer's side-by-side writes ([`super::beside`]).
     pub(super) static NO_THREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// #8092: a player that went on at a rollover is the one a start from the new baseline makes: asked at every rollover of
+/// every test here.
+pub(super) fn as_started(went_on: &PublicPlayer, header: &[u8], baseline: &[u8]) {
+    let started = PublicPlayer::start(header, baseline).expect("a baseline that starts");
+    let all = |p: &PublicPlayer| {
+        assert!(p.samples().is_empty() && p.events().is_empty());
+        (
+            (p.next(), p.version(), p.record(), p.digest().to_vec()),
+            p.snapshot().expect("a snapshot"),
+        )
+    };
+    assert_eq!(all(went_on), all(&started));
+    assert!(
+        went_on.state() == started.state(),
+        "the state the baseline holds"
+    );
 }
 
 fn header() -> Header {
@@ -4938,6 +4958,169 @@ fn removes_are_cuts_by_rows_with_the_same_bytes_as_whole_cuts() {
     assert_eq!(rows_whole, 0, "a remove is a cut by rows");
 }
 
+/// #8092: the writer's player goes on into the next generation instead of being read from the baseline just made: every
+/// file of every generation, its first part above all, is byte for byte what it was when each one was started from its
+/// baseline; and with a restart after any record, whose writer does start from the baseline. The records make, change,
+/// link, time, name and remove nodes, and take one from place to place, its leave and arrival in one record as the
+/// engine writes them, into a closed container too and out again, while a field in the open names it; a generation has
+/// one, two or three parts, so each kind of record is the first after a change.
+#[test]
+fn a_generation_the_writer_goes_on_into_is_byte_for_byte_the_one_it_would_start() {
+    let h = header();
+    // By both rules of what names a closed container's contents: this release's and the next one's (`UNNAMES_NEW`).
+    for (unnames, parts) in [false, true]
+        .into_iter()
+        .flat_map(|u| (1..=3).map(move |p| (u, p)))
+    {
+        UNNAMES_NEW.set(unnames);
+        START_ANEW.set(true);
+        let (started, starts, count) = goes_on_run(&h, parts, None);
+        START_ANEW.set(false);
+        let (went_on, none, _) = goes_on_run(&h, parts, None);
+        assert!(started == went_on, "{parts} parts a generation");
+        // One record is of a thing out of sight, so it makes no part.
+        assert_eq!(starts, (count - 1) / parts, "changes of generation");
+        assert_eq!(started.len() as u64, 1 + starts);
+        assert_eq!(none, 0, "no start from a baseline");
+        for at in 0..count {
+            let (again, ..) = goes_on_run(&h, parts, Some(at));
+            assert!(
+                started == again,
+                "{parts} parts, a restart after record {at}"
+            );
+        }
+    }
+}
+
+/// Every generation's files, how many baselines were read into a player at a rollover, and how many records there are;
+/// `restart`: the writer is dropped after that record and opened again.
+#[allow(clippy::type_complexity)]
+fn goes_on_run(
+    h: &Header,
+    parts: u64,
+    restart: Option<u64>,
+) -> (BTreeMap<String, Vec<(String, Vec<u8>)>>, u64, u64) {
+    use replica::effects::TimerRec;
+    let d = scratch(&format!("goes-on-{parts}-{restart:?}-{}", START_ANEW.get()));
+    let store = directoryd::directory::store::Memory::default();
+    let words = Arc::new(
+        Store::open_dir(
+            &d.join("words"),
+            replica::ids::Minter::at(Scope([59; 16]), 0),
+        )
+        .unwrap(),
+    );
+    let n = |s: u8| Id::new(Scope([0xC0 + s; 16]), 1).unwrap();
+    let (body, thing, shelf, table, child, late) = (n(1), n(2), n(3), n(4), n(5), n(6));
+    let (l1, t1, flight, flight2, flight3) = (n(10), n(11), n(12), n(13), n(14));
+    let crate_ = n(7);
+    let said = words
+        .write(b"words said over a change", Audience::Everyone, body)
+        .unwrap();
+    let everyone = Audience::Everyone;
+    let change = |seq: u64, node: Id, c: Change| {
+        w3e_effect(
+            seq,
+            node,
+            everyone,
+            Body::Changes(vec![ChangeRec {
+                change: c,
+                rest: Rest::new(),
+            }]),
+        )
+    };
+    let log = [
+        vec![
+            w3e_create(h, 0, body, h.zone, everyone),
+            w3e_create(h, 1, shelf, h.zone, everyone),
+            w3e_create(h, 2, table, h.zone, everyone),
+            w3e_create(h, 3, thing, shelf, everyone),
+        ],
+        vec![i3948_set(4, thing, 7)],
+        i3948_move(h, 5, thing, table, flight),
+        vec![change(7, body, set(body, 5, said.to_value()))],
+        vec![
+            w3e_create(h, 8, child, table, everyone),
+            change(
+                9,
+                body,
+                Change::Link {
+                    link: l1,
+                    ty: h.kinds[0].clone(),
+                    ends: [body, child],
+                    owner: replica::world_model::End::First,
+                    audience: everyone,
+                },
+            ),
+        ],
+        vec![w3e_effect(
+            10,
+            child,
+            everyone,
+            Body::Timers(vec![TimerRec::Set {
+                timer: t1,
+                due: 10_000_000,
+                name: Name::new("souls:light").unwrap(),
+            }]),
+        )],
+        i3948_move(h, 11, thing, shelf, flight2),
+        vec![change(13, table, Change::Remove { node: table })],
+        vec![w3e_create(h, 14, late, h.zone, everyone)],
+        vec![i3948_set(15, late, 9), i3948_set(16, thing, 8)],
+        vec![
+            i3948_create(h, 17, crate_, h.zone, 5),
+            change(18, late, set(late, 41, thing.to_value())),
+        ],
+        i3948_move(h, 19, thing, crate_, flight3),
+        vec![i3948_set(21, thing, 9)],
+        i3948_move(h, 22, thing, shelf, n(15)),
+        vec![i3948_set(24, thing, 10)],
+    ];
+    let open = || {
+        let mut w = PublicWriter::open_spooled(
+            PublicStart {
+                root: &d.join("views"),
+                header: h,
+                key: key(h),
+                initial: Replica::start(h.stored()).unwrap(),
+                record: 0,
+                checkpoint: None,
+                text: Some(Arc::clone(&words)),
+                names: None,
+                clock_seed: None,
+                history: None,
+            },
+            &store,
+            i3948_closed(h),
+            Some((d.join("spool"), "store".to_owned())),
+        )
+        .unwrap();
+        w.generation_parts = parts;
+        w
+    };
+    let mut out = open();
+    let starts = BASELINE_STARTS.get();
+    for (r, effects) in log.iter().enumerate() {
+        let r = r as u64;
+        out.push(r, &w3e_packet(h, effects.clone())).unwrap();
+        out.flush().unwrap();
+        if restart == Some(r) {
+            drop(out);
+            out = open();
+            // What no part holds yet is read from the log again: a record of a thing out of sight.
+            for again in out.source_cursor()..=r {
+                let effects = log[usize::try_from(again).unwrap()].clone();
+                out.push(again, &w3e_packet(h, effects)).unwrap();
+            }
+        }
+    }
+    let starts = BASELINE_STARTS.get() - starts;
+    let files = beside_generations(&out);
+    drop(out);
+    fs::remove_dir_all(&d).unwrap();
+    (files, starts, log.len() as u64)
+}
+
 fn removes_run(incremental: bool) -> (Vec<u8>, u64) {
     use replica::effects::TimerRec;
     let h = header();
@@ -7521,7 +7704,7 @@ fn m23_a_legacy_seed_still_cuts_its_remainder_after_a_restart() {
 
 #[test]
 /// M25 (#6012): a still interval projects the world once and reads the published state in place, never a copy of it;
-/// a rollover reads its new baseline into a player once and copies the published state once, for that baseline.
+/// a rollover reads its new baseline into no player (#8092) and copies the published state once, for that baseline.
 fn m25_a_still_interval_and_a_rollover_copy_the_published_state_at_most_once() {
     let h = header();
     let d = scratch("m25-copies");
@@ -7582,7 +7765,7 @@ fn m25_a_still_interval_and_a_rollover_copy_the_published_state_at_most_once() {
     let after = counts();
     assert_eq!(after.0 - before.0, 1, "one projection");
     assert_eq!(after.1 - before.1, 0, "no copy of the published state");
-    // One rollover, after the next part: its baseline is read into a player once, the state copied once for it.
+    // One rollover, after the next part: its baseline is read into no player, the state copied once for it.
     out.generation_parts = 2;
     let gen0 = out.generation_dir();
     let p = w3e_packet(&h, vec![i3948_set(2, thing, 1)]);
@@ -7592,7 +7775,7 @@ fn m25_a_still_interval_and_a_rollover_copy_the_published_state_at_most_once() {
     out.flush().unwrap();
     let after = counts();
     assert_ne!(out.generation_dir(), gen0, "rolled over");
-    assert_eq!(after.2 - before.2, 1, "one start of the new baseline");
+    assert_eq!(after.2 - before.2, 0, "no start of the new baseline");
     assert_eq!(after.1 - before.1, 1, "one copy of the published state");
     kept(&out);
     let state = out.player.state().clone();

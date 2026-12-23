@@ -453,7 +453,64 @@ fn restarts_after_a_set_down_move_nobody() {
 /// through at once and the load came down on the stranger.
 #[test]
 fn a_load_the_clock_sets_down_never_lands_on_a_stranger() {
-    let mut c = Case::under_load("clock-set-down");
+    set_down_over(Case::under_load("clock-set-down"), false);
+}
+
+/// #8109: its members are told why, so a stranger kept from them is said as `souls:somebody`: its id is nowhere in it.
+#[test]
+fn a_stranger_kept_from_the_crew_is_somebody_in_the_way() {
+    let mut c = Case::under_load("clock-set-down-kept");
+    c.process.take();
+    keep_private(&c.w, c.w.souls[2]);
+    c.restart();
+    set_down_over(c, true);
+}
+
+/// Appends to the stopped world `w`'s log that the body of `soul` is its own and private (`who_may`).
+fn keep_private(w: &Seeded, soul: Id) {
+    use replica::effects::{Body, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
+    let body = body_of(w, soul);
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    let parts = logged(w);
+    let last = parts.iter().flat_map(|p| p.effects.iter());
+    let mine = Effect {
+        envelope: Envelope {
+            sequence: copy.version(),
+            at: last.map(|e| e.envelope.at).max().unwrap(),
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: t.node(t.handle(body).unwrap()).unwrap().audience(),
+            node: body,
+        },
+        body: Body::Changes(
+            [
+                (replica::who_may::F_OWNER, soul.to_value()),
+                (replica::who_may::F_ACCESS, Value::Uint(2)),
+            ]
+            .map(|(field, to)| ChangeRec {
+                change: Change::Set {
+                    node: body,
+                    field,
+                    to,
+                    by: None,
+                },
+                rest: Rest::new(),
+            })
+            .into(),
+        ),
+        events: None,
+        rest: Rest::new(),
+    };
+    let part = Part::of_effects(copy.header().hash().to_bytes().to_vec(), vec![mine]).unwrap();
+    let store = sim::log::FileStore::open(&w.dir.join("log")).unwrap();
+    let (mut log, _) = sim::log::Log::open(store, 1).unwrap();
+    let n = log.append(part.stored().to_vec()).unwrap();
+    log.wait_durable(n + 1).unwrap();
+    drop(log.close());
+}
+
+fn set_down_over(mut c: Case, private: bool) {
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
     c.carry(Vec3::new(4 * M, 0, 0));
     let (a, b) = (c.at(0), c.at(1));
@@ -508,8 +565,15 @@ fn a_load_the_clock_sets_down_never_lands_on_a_stranger() {
     );
     assert_eq!(
         said.fields.get(&5),
-        Some(&Value::Array(vec![stranger.to_value()])),
-        "naming who stands in the way: {said:?}"
+        Some(&Value::Array(vec![match private {
+            true => Value::Text(Name::new("souls:somebody").unwrap()),
+            false => stranger.to_value(),
+        }])),
+        "naming who stands in the way, but for one kept from the crew: {said:?}"
+    );
+    assert_eq!(
+        format!("{said:?}").contains(&format!("{:?}", stranger.to_value())),
+        !private
     );
     std::thread::sleep(Duration::from_secs(1));
     // Said once while the same stranger stands there, not every tick the leave is asked again.
