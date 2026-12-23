@@ -205,8 +205,9 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   memory, and nothing is dropped. The journal says `worldd: the archive is behind, the world goes on: <fault>; try <n>
   unanswered, the next in <ms> ms`, then `the archive caught up`. `health.json` has
   `"archive":{"state":"behind","fault":…,"tries":…,"next_try_ms":…,"queued":<parts>,
-  "queued_bytes":<bytes>,"in_log":<records>}` (`current` once answered; the counts are in every state, `in_log` the
-  records left in the log for it). A write whose answer was lost is read back: these bytes there are this write's.
+  "queued_bytes":<bytes>,"in_log":<records>,"behind_s":<seconds>}` (`current` once answered; the counts are in every
+  state, `in_log` the records left in the log for it; `behind_s` only while it is behind, how long it has been). A
+  write whose answer was lost is read back: these bytes there are this write's.
 - **An archiver that ends begins anew by itself, or says why not** (#9833). After a panic (`archiver-panicked`), a log
   it could not read (`log-read`, `log-io`) or a write whose condition failed (`precondition-failed`), it lets go of
   what it held and opens again after 1, 5 and 15 s, 1 and 5 minutes, then every 15 minutes, until it has passed the
