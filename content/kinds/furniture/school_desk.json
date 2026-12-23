@@ -25,12 +25,25 @@
     "write": {
       "who": "anyone",
       "starts": "act",
-      "needs": [],
+      "needs": [{ "need": "state", "field": "pages", "at_most": 49, "says": "pages_full" }],
       "steps": [
         { "step": "walk_to", "point": "front" },
         { "step": "move", "move": "craft", "at": "page" }
       ],
       "effects": [{ "change": "set", "field": "pages", "by": 1, "event": "page_written" }]
+    },
+    "clear_pages": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "pages", "at_least": 1, "says": "no_pages" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": "front" },
+        { "step": "move", "move": "slide", "at": "page" }
+      ],
+      "effects": [{ "change": "set", "field": "pages", "to": 0, "event": "pages_cleared" }]
     }
   },
   "motion": { "how": "two_hands" },
@@ -51,7 +64,9 @@
     }
   },
   "text": {
-    "card": "A pupil's desk with its chair: sit at it, write a page; holds three things.",
+    "card": "A pupil's desk with its chair: sit, write a page, clear them away; holds three.",
+    "pages_full": "Fifty written pages lie on the desk, all it holds: clear them away first.",
+    "no_pages": "No written pages lie on the desk.",
     "furniture": "furniture",
     "desk": "desk",
     "pages": "pages",

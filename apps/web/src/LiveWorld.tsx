@@ -148,6 +148,7 @@ import {WorldPlatforms} from './WorldPlatforms.ts';
 import {cameraGround,cameraGroundSampler,clearShotEye} from './WorldCameraGround.ts';
 import {WorldRenderedVisibility} from './WorldRenderedVisibility.ts';
 import {WorldFollowMotion} from './WorldFollowMotion.ts';
+import {FollowGap} from './follow-gap.ts';
 import { godFeature } from './god-ui/features.ts';
 import { retryImport } from './retry-import.ts';
 import { useGod } from './god-ui/god-store.ts';
@@ -648,7 +649,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     };
     scene.add(geometry.group);
     const groupSelection=new Set<string>();
-    const framing=new WorldPlaceCamera();let followed: string | null = null;
+    const framing=new WorldPlaceCamera();let followed: string | null = null;const followGap=new FollowGap();
     const overview = (b: readonly [number, number, number, number]) => {
       if(entityWorldFramed)return;  // the entity world framed itself; a later scene install must not yank the camera back
       const [x0, z0, x1, z1] = b, span = Math.max(10, x1 - x0, z1 - z0);
@@ -1309,7 +1310,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
         }
       }
       if(newOwned&&!newFollowOwns)newFollow?.release();
-      if(viewing==='follow' && at.take && !focus&&initialGate?.snapshot().stage==='ready'){navigation?.release();context.current.setCameraMode('manual');followed=null;}
+      if(focus||viewing!=='follow')followGap.seen();
+      if(viewing==='follow' && at.take && !focus&&initialGate?.snapshot().stage==='ready'&&followGap.over(soulId,!past.current&&!!soulId&&s.conn.replica.souls.has(soulId)&&!fadedOut.has(soulId),now)){navigation?.release();context.current.setCameraMode('manual');followed=null;}
       if(arrivalPending&&s.conn.welcome&&(s.conn.replica.souls.size||(arrivalWelcome??=now)<now-4000))arrivalPending=null;  // #7530: with no Souls 4 s after the welcome, Broadcast starts from the arrival view (its quiet-world shots); only the viewer changes the mode
       // lane W1: a new world's arrival card covers the view until its first complete frame: no full frames before that,
       // nor the per-frame work only a drawn frame needs (motion, atmosphere, labels): each costs the page 50-150 ms while
@@ -1327,7 +1329,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       {const still=quality.freezeStill&&!eyes&&!shotMode;entityLayer.interiorFrom=still&&quality.tier==='phone'?camera.position:null;entityLayer.freezeSettled=still;}  // P1 phones: far buildings' furniture is not drawn; PERF-EDEN: still things freeze and cull on every tier
       const loadAtUs=Math.round(shown.current.tick*dt*1e6),loadPast=past.current?v2History()?.carry(loadAtUs):null;
       const nativeLoads=carryPageAt(loadAtUs,loadPast?.bodies??nativeBodyEntities(),past.current?loadPast?.parts??null:undefined);
-      entityLayer.nativeTransportPoses(nativeLoads?.loads??{});
+      entityLayer.nativeTransportPoses(nativeLoads?.loads??{});entityLayer.pastThings(loadPast?.things(shown.current.entities,loadAtUs));
       (window as unknown as {__soulsCarry?:CarryPageFrame|null}).__soulsCarry=nativeLoads;
       entityLayer.applyEdge(context.current.sim.edge??[],shown.current?.tick??-Infinity);if(!holdDraw||warmFrame){entityLayer.streamFrom(camera.position);entityLayer.itemPoses(shown.current.entities);entityLayer.update(step,now,geometry.group);people?.heldAgain();}
       // PERF-LOAD: the built layer's first update runs under the card and its programs (scatter and kit pools, creatures,

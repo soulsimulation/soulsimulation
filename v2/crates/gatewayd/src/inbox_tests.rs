@@ -833,12 +833,20 @@ async fn i9515_an_inbox_the_world_cannot_catch_up_is_not_complete() {
     a_burst_is_kept("9515c", Some(Gap::WorldForgot)).await;
 }
 
+/// #9515: the same, and the capture is let go again while it is sent what the new world has: the next one is sent all
+/// it asks for, and the inbox still does not say that it is complete.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn i9515_a_capture_let_go_before_the_end_does_not_forget_that_words_are_missing() {
+    a_burst_is_kept("9515d", Some(Gap::WorldForgotThenLetGo)).await;
+}
+
 /// What happens to the capture in the middle of a burst.
 #[derive(Clone, Copy, PartialEq)]
 enum Gap {
     LetGo,
     LinkDown,
     WorldForgot,
+    WorldForgotThenLetGo,
 }
 
 async fn a_burst_is_kept(test: &str, gap: Option<Gap>) {
@@ -925,7 +933,14 @@ async fn a_burst_is_kept(test: &str, gap: Option<Gap>) {
             .unwrap()
     };
     let probe = say("are you there?");
-    let burst: Vec<_> = (0..WORDS).map(|n| say(&format!("word {n}"))).collect();
+    // Those said to the new world are long: they take the capture some seconds, at what it is sent in one.
+    let long = |n: u64| match gap {
+        Some(Gap::WorldForgotThenLetGo) if n >= 5 => ".".repeat(2_000),
+        _ => String::new(),
+    };
+    let burst: Vec<_> = (0..WORDS)
+        .map(|n| say(&format!("word {n}{}", long(n))))
+        .collect();
     // The world's view tier, on its socket: a new one knows nothing of what the last one sent.
     let views = || {
         let _ = std::fs::remove_file(&views_path);
@@ -1032,7 +1047,8 @@ async fn a_burst_is_kept(test: &str, gap: Option<Gap>) {
             .arr()
             .unwrap()
             .iter()
-            .filter_map(|i| i.get("words").and_then(json::Value::str).map(str::to_owned))
+            .filter_map(|i| i.get("words").and_then(json::Value::str))
+            .map(|w| w.trim_end_matches('.').to_owned())
             .collect()
     };
     // #7099: the capture holding its subscription (`held`) is the gateway's side only: the subscribe frame still
@@ -1099,6 +1115,14 @@ async fn a_burst_is_kept(test: &str, gap: Option<Gap>) {
                 commit(&stands);
                 views_link = tokio::spawn(crate::views::run(gw.clone(), views_path.clone()));
             }
+            Some(Gap::WorldForgotThenLetGo) if n == 5 => {
+                views_link.abort();
+                *feed.lock().unwrap() = views();
+                stands.envelope.at = crate::socket::unix_us();
+                commit(&stands);
+                // The new world has every second from the next one on.
+                goes_on(22, false).await;
+            }
             _ => {}
         }
         speak(words, 500 + n);
@@ -1111,6 +1135,25 @@ async fn a_burst_is_kept(test: &str, gap: Option<Gap>) {
             .filter(|w| !kept.contains(w))
             .collect()
     };
+    if gap == Some(Gap::WorldForgotThenLetGo) {
+        // It hears of the new world only now, and is let go with some of its words, not all.
+        views_link = tokio::spawn(crate::views::run(gw.clone(), views_path.clone()));
+        for _ in 0..200 {
+            if missing().len() < 15 {
+                break;
+            }
+            goes_on(1, false).await;
+        }
+        gw.views.let_captures_go();
+        let left = missing().len();
+        assert!((1..15).contains(&left), "{left} still to come");
+        for _ in 0..200 {
+            if missing().is_empty() {
+                break;
+            }
+            goes_on(1, false).await;
+        }
+    }
     let _ = tokio::time::timeout(Duration::from_secs(10), async {
         while !missing().is_empty() {
             tokio::time::sleep(Duration::from_millis(30)).await;
@@ -1130,7 +1173,7 @@ async fn a_burst_is_kept(test: &str, gap: Option<Gap>) {
         Vec::<String>::new(),
         "every word addressed to it is kept"
     );
-    if gap == Some(Gap::WorldForgot) {
+    if matches!(gap, Some(Gap::WorldForgot | Gap::WorldForgotThenLetGo)) {
         let said = goes_on(50, false).await;
         assert_eq!(said, Some(json::Value::Bool(false)), "a word may be lost");
     } else {
@@ -1164,7 +1207,8 @@ async fn a_burst_is_kept(test: &str, gap: Option<Gap>) {
         .arr()
         .unwrap()
         .iter()
-        .filter_map(|i| i.get("words").and_then(json::Value::str).map(str::to_owned))
+        .filter_map(|i| i.get("words").and_then(json::Value::str))
+        .map(|w| w.trim_end_matches('.').to_owned())
         .collect();
     assert_eq!(
         (0..WORDS)
@@ -1461,7 +1505,7 @@ async fn c0_passive_ownership_reads_never_wake_a_sleeping_world() {
     let gw = crate::Gateway::new(crate::token::Tokens::default(), vec![], Arc::new(|_| {}));
     let wakes = Arc::new(AtomicUsize::new(0));
     let read = wakes.clone();
-    gw.link.set_wake(Arc::new(move || {
+    gw.link.set_wake(Arc::new(move |_| {
         read.fetch_add(1, Ordering::SeqCst);
     }));
     let ask = BTreeMap::from([(replica::sync::wire::IDS, Value::Array(vec![]))]);

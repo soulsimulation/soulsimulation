@@ -251,6 +251,7 @@ export async function probeSite(origin, slugs) {
 async function walkWorld(browser, origin, slug, dir) {
   mkdirSync(dir, { recursive: true });
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });   // #9874: the link button says Copied only when the link was copied
   const host = new URL(origin).host;
   let errs = [], held = [];
   // Day indexes read, per history base: day -> the last status. A 404 for one is held to the step's end (walkBackMiss).

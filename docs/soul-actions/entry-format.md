@@ -663,9 +663,9 @@ build's activity node carries the reason in field 162. The event `souls:member-w
 when it changes, and every member of the activity is told it wherever it stands
 ([#9545](https://github.com/soulsimulation/soulsimulation/issues/9545)). An empty record means it is not waiting.
 A crew whose member asked to leave and must wait is told the same way, on the crew's own activity: once for each reason,
-and again when someone else has been in the way for three seconds, so a crowd that walks through is not said
-([#9563](https://github.com/soulsimulation/soulsimulation/issues/9563)). An empty reason ends the wait of the leaves in
-field 9 and of no other.
+again when someone else has been in the way for three seconds, so a crowd that walks through is not said, and once more
+when another member's wait has ended ([#9563](https://github.com/soulsimulation/soulsimulation/issues/9563)). An empty
+reason ends the wait of the leaves in field 9 and of no other.
 
 After seven seconds on the same unanswered search, `member.checking-room` says the crew is checking where
 it can stand to fit the part. This progress notice carries only fields 2 and 3. It names no obstacle and starts
@@ -937,10 +937,11 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   since. Otherwise it is refused by name with the next step: `thing.none-selected`, or `held-by-another` when it is in
   another's hand. One the actor names and can't see is `thing-missing`; one the world picks by itself needs not be seen
   (a search of a closed stump finds what is in it). A `kind` the selector does not list, such as one a creator defines, is
-  right by name where the form's use of the thing says what it has to be: a form that only moves an amount into it or out
-  of it takes any that declares that field, and one that only puts it into a place, or takes it out of this thing into
-  the hand, leaves its kind to the place's own list. A form that does anything else with it (`remove`: a log on a fire),
-  or nothing, takes the kinds it lists and things that borrow the entry of one (a creator sets the thing's field 27 to that kind; the refusal says so). `here` is judged where the act takes the actor, so a thing a step
+  right by name where the form's use of the thing says what it has to be: a form that only moves an amount into it takes
+  any that declares that field, and one that only puts it into a place, or takes it out of this thing into the hand,
+  leaves its kind to the place's own list. A form that does anything else with it (draws an amount out of it; `remove`:
+  a log on a fire), or nothing, takes the kinds it lists and things that borrow the entry of one (a creator sets the
+  thing's field 27 to that kind; the refusal says so). `here` is judged where the act takes the actor, so a thing a step
   walks to is near however far off it is when asked. A thing shown to the actor alone may be named, though the world
   never picks one. An argument only the steps name (a point to turn to) is not limited so. The world asks this; the rules
   (`@souls/form-rules`) do not yet.
@@ -948,9 +949,9 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   `child-not-admitted` with both sizes when the thing's `geometry.bounds_mm` does not stand in it upright, as it is or
   turned a quarter. It is asked only of a slot that names no `kinds`: one that names them takes them whatever their size,
   and the entry check says so as advice (`place-names-larger`). A thing that stands in a smaller slot already stays, and
-  can be taken out. A creator's place is not asked. A place open upwards states 1200 mm of height, whatever its rim's: what
-  stands in it may stick out. The world asks this; the rules (`@souls/form-rules`) do not, so a test over every shipped
-  case does (`tools/entry/room.test.mjs`).
+  can be taken out. A creator's own placing, in an edit, is not asked. A place open upwards states 1200 mm of height,
+  whatever its rim's: what stands in it may stick out. The world asks this; the rules (`@souls/form-rules`) do not, so a
+  test over every shipped case does (`tools/entry/room.test.mjs`).
   A put, or a thing made into a place, is refused `place-blocked` when something loose on the same thing lies where it
   would go, with what lies there and the next step (take it away, then ask again) (#9806). What stands in a slot is not
   loose, and what the Soul could not take away itself bars nothing: a thing no hand carries, one that needs more hands
@@ -1248,7 +1249,12 @@ not prove visible contact.
 
   `floor` is the link type whose ends have the floor. `stage` is an enum field. `ends` is a timed field (SA-F5a)
   counting down in microseconds; the activity ends at the first microsecond it reaches 0. A part the asker may not
-  see is left out and named as unseen. The check gate takes a role or a link of the kind for `floor` (or a held thing's, below), an enum field
+  see is left out and named as unseen. A `stage` that joining sets is taken back by the leave of the one who holds that
+  role (the lecture's `step_down`). Where several may hold it, leave `stage` out: no form can say "the last one", and
+  the links already tell who is there and who has the floor (`tools/entry/stage.test.mjs`, #9535). A field that a kind
+  with roles no longer uses stays declared under its number, told to the world's `creator` alone and set by no form:
+  taken out, it would hold the whole entry back in every world that has the kind (`entries.state-removed`).
+  The check gate takes a role or a link of the kind for `floor` (or a held thing's, below), an enum field
   for `stage` and a timed field for `ends`. A link that is no role is a floor held by one member at a time: the
   panel (`content/kinds/hall/panel.json`, #6092) has a `floor` link of `most` 1 that a speaker's `take_the_floor`
   takes down from whoever holds it (`unlink` `from: "all"`) and then links the actor, in one act, so it always has

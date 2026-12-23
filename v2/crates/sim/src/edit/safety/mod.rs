@@ -34,6 +34,10 @@
 //!   (`tests.rs`), and so would a long thin pen whose pieces each reach a square's line.
 //! - **Who is judged.** Every body handed in, in the order given, at most one failure each (in use first, then bury,
 //!   then cut off); nothing stops at a count.
+//! - **A way kept only because it is the last** (#9127) is no way out that a change leaves: with the whole-body room
+//!   check on, a floor's last flight stays offered though something stands on it ([`crate::links::last_way`]), so a
+//!   Soul already up there is not lost. A change that puts something there, or takes the other way, is judged with that
+//!   flight shut; one that leaves a flight as it was, kept already, is judged as before.
 //! - **Seated, lying or held standing in a place** (#3280, #8000): a body in a slot is judged for what it uses, and
 //!   then for being shut in. One the world's seats hold ([`Who::rise`]) is judged by its own rise: the world's rule
 //!   itself ([`crate::slots::find_rise`]: the step off, the climb down its holds, the climb out), asked of each side's
@@ -573,8 +577,9 @@ impl Sides {
         zone: Id,
         ground: Id,
         (b, b_tops): (Map, Tops),
-        (a, a_tops): (Map, Tops),
+        (mut a, a_tops): (Map, Tops),
     ) -> Sides {
+        a.shut_newly_kept(&b);
         let b = Side::of(b, b_tops);
         let places = places(before, zone, ground, &b.map);
         let (filled, near, unlisted) = filled_near(before, after, part, ground, &places, true);
