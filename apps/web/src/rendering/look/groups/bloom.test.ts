@@ -22,6 +22,8 @@ void test('the light above white goes down three sizes and back to the first, an
   assert.equal((out!.image as { width: number }).width, 160);
   assert.equal([...made].find((m) => 'uGain' in m.uniforms)!.uniforms.uGain.value, 0.025, 'in the units of the scene\'s light');
   assert.equal(pass.draw({ ...ctx, record: record({ halfFloat: true }) }), null);
+  const hour = (night: number) => { lookFrames().find((f) => f.id === 'bloom')!.frame!({ record: ctx.record, night } as unknown as LookFrameContext); return [...made].find((m) => 'uKnee' in m.uniforms)!.uniforms.uKnee.value; };
+  assert.deepEqual([hour(0), hour(1)], [1.2, 0.5], 'by day a clear pane over bright sand stays under it; at night a lamp\'s edge counts');
   undo(); assert.equal(gone.size, 3);
 });
 
