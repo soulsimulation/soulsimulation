@@ -1225,6 +1225,7 @@ version = "0.0.0"
 dependencies = [
  "directoryd",
  "replica",
+ "rustix",
  "sim",
 ]
 

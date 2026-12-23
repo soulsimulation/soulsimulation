@@ -274,3 +274,150 @@ async fn i9462_a_world_s_operator_takes_one_library_entry_into_it() {
     assert_eq!(touched(&b), own_b);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// #9483: a world whose `entries/` is gone never refuses to start. With the set it last served in `entries.before`, its
+/// start puts that back and says so once; with another set there, or none, it runs without its kinds, moves nothing,
+/// and its log and `health.json` say so with what to do, until a start with entries. A thing of a kind it runs without
+/// keeps what the world has of it, and an edit of it is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn i9483_a_world_without_its_entries_gets_the_set_it_last_served_or_says_so() {
+    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let d = scratch("gone");
+    let start = d.join("start");
+    std::fs::create_dir_all(&start).unwrap();
+    for f in ["body/humanoid.json", "seating/bench.json"] {
+        let from = content.join(f);
+        std::fs::copy(&from, start.join(from.file_name().unwrap())).unwrap();
+    }
+    let facts = testworld::generate(1, 0).expect("the test world").text;
+    let w = seed_entries(&d, &facts, 1, (-40, 30), Some(&start));
+    let (live, before) = (w.dir.join("entries"), w.dir.join("entries.before"));
+    let (maker, actor) = creator(0xc9);
+    static_creator(&w, maker);
+    let at = |x: i64| Spot {
+        slot: None,
+        position: Vec3::new(x * M, 0, 30 * M),
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: w.ground,
+            height: 0,
+        },
+    };
+    // A bench of the library's, placed by a creator.
+    let (bench, stood, version) = {
+        let socket = d.join("place");
+        let s = serve_with(&w, &socket, None);
+        s.line("listening ", 120);
+        let (_, rules) = served_copy(&w);
+        let full = |k: &&String| replica::world_model::plain(k) == "eden:bench";
+        let kind = Name::new(rules.kinds.keys().find(full).expect("pinned")).unwrap();
+        let (url, tokens) = gateway(&socket, &[actor]).await;
+        let mut ws = sign_in(&url, &tokens[0]).await;
+        let op = Op::Place {
+            name: 1,
+            kind,
+            parent: Ref::Node(w.ground),
+            at: at(-26),
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let (got, _) = send(&mut ws, edit_intent(&w, actor, 1, 0, op)).await;
+        assert_eq!(got.kind, 1, "a bench: {got:?}");
+        let bench = got.names[&1];
+        let (now, _) = served_copy(&w);
+        let stood = now.tree().to_state().nodes[&bench].clone();
+        (bench, stood, got.version)
+    };
+    // A run of the world: what it printed before it listened, and its health once written by this run.
+    let run = |n: u32| {
+        let _ = std::fs::remove_file(w.dir.join("health.json"));
+        let s = serve_with(&w, &d.join(format!("s{n}")), None);
+        let mut said = Vec::new();
+        let end = Instant::now() + Duration::from_secs(120);
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            let l = s.lines.recv_timeout(left).expect("it listens");
+            let up = l.starts_with("listening ");
+            said.push(l);
+            if up {
+                break;
+            }
+        }
+        let health = loop {
+            let text = std::fs::read_to_string(w.dir.join("health.json")).unwrap_or_default();
+            if let Ok(h) = json::parse(&text) {
+                break h;
+            }
+            assert!(Instant::now() < end, "no health.json");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let of = |part: &str| said.iter().filter(|l| l.contains(part)).count();
+        (of("entries.put-back"), of("entries.missing"), health)
+    };
+    let state = |h: &json::Value| {
+        let e = h.get("entries")?;
+        let act = e.get("do")?.str()?.to_owned();
+        Some((e.get("state")?.str()?.to_owned(), act))
+    };
+    let (back, missing, h) = run(1);
+    assert_eq!((back, missing, state(&h)), (0, 0, None));
+    let own = files(&w.dir, "entries").expect("its entries");
+
+    // As a deploy killed between two renames leaves it.
+    std::fs::rename(&live, &before).unwrap();
+    let (back, missing, h) = run(2);
+    assert_eq!(
+        (back, missing, state(&h)),
+        (1, 0, None),
+        "put back, said once"
+    );
+    assert_eq!(files(&w.dir, "entries").as_ref(), Some(&own));
+    assert!(!before.exists());
+    let (back, missing, _) = run(3);
+    assert_eq!((back, missing), (0, 0), "nothing more to say");
+
+    // Another set beside it: which one the world last served is known, and it is not this.
+    std::fs::rename(&live, &before).unwrap();
+    std::fs::remove_file(before.join("eden.bench.json")).unwrap();
+    let other = files(&w.dir, "entries.before");
+    let (back, missing, h) = run(4);
+    println!("health: {:?}", state(&h));
+    assert_eq!((back, missing), (0, 1));
+    let (is, act) = state(&h).expect("in health.json");
+    assert_eq!(is, "missing");
+    assert!(act.contains("`mv entries.before entries`"), "{act}");
+    assert!(!live.exists(), "nothing moved");
+    assert_eq!(files(&w.dir, "entries.before"), other);
+
+    // None at all; then its entries back by hand, and the field is gone.
+    std::fs::remove_dir_all(&before).unwrap();
+    {
+        let socket = d.join("hole");
+        let s = serve_with(&w, &socket, None);
+        s.line("listening ", 120);
+        let (url, tokens) = gateway(&socket, &[actor]).await;
+        let mut ws = sign_in(&url, &tokens[0]).await;
+        let op = Op::Move {
+            node: Ref::Node(bench),
+            at: at(-22),
+        };
+        let (got, _) = send(&mut ws, edit_intent(&w, actor, 2, version, op)).await;
+        println!("moved while its kind is gone: {got:?}");
+        assert_ne!(got.kind, 1, "refused: {got:?}");
+    }
+    let (back, missing, h) = run(5);
+    assert_eq!((back, missing), (0, 1));
+    assert!(state(&h).expect("in health.json").1.contains("a backup"));
+    std::fs::create_dir_all(&live).unwrap();
+    for (name, bytes) in &own {
+        std::fs::write(live.join(name), bytes).unwrap();
+    }
+    let (back, missing, h) = run(6);
+    assert_eq!((back, missing, state(&h)), (0, 0, None));
+    let s = serve_with(&w, &d.join("whole"), None);
+    s.line("listening ", 120);
+    let (now, _) = served_copy(&w);
+    assert_eq!(now.tree().to_state().nodes.get(&bench), Some(&stood));
+    drop(s);
+    let _ = std::fs::remove_dir_all(&d);
+}

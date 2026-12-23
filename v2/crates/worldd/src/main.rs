@@ -12,6 +12,7 @@ mod held_entries;
 // A disk that stops answering, on a test box only: built with `log-stall`.
 #[cfg(feature = "log-stall")]
 mod log_stall;
+mod missing_entries;
 mod serve;
 mod sleep;
 mod stopped;
