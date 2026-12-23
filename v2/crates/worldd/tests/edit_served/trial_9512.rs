@@ -41,7 +41,8 @@ fn back(dir: &Path, old: &Path, scratch: &Path, kinds: Option<&Path>) -> (i32, S
         .arg("--old")
         .arg(old)
         .arg("--scratch")
-        .arg(scratch);
+        .arg(scratch)
+        .args(["--old-hash", &replica::encode::to_hex(b"old")]);
     if let Some(k) = kinds {
         c.arg("--kinds").arg(k);
     }
@@ -105,6 +106,14 @@ fn trial_9512_the_put_back_with_a_released_program() {
     );
     assert!(a.join("entries.next").is_dir(), "{out}");
     supervisor::deploy::swap_entries(&a, true).unwrap();
+    // No record yet: nothing known of the kept set, no library given.
+    let (code, out) = back(&a, &old, &room, None);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        !a.join("entries.back").exists(),
+        "unknown set, no library: {out}"
+    );
+    supervisor::deploy::note_kept(&a, b"old", b"new").unwrap();
     let moved = asked(&a, &old, &room);
     println!(
         "BEFORE the put-back, on the release's entries, the old build leaves out {} kinds: {moved:?}",
