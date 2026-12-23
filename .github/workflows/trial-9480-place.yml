@@ -1,0 +1,51 @@
+name: trial-9480-place
+on: { push: { branches: [trial/9480-place] } }
+permissions: { contents: read }
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Checks
+        working-directory: v2
+        run: |
+          set +e
+          bad=0
+          cargo fmt --all --check > /tmp/fmt.log 2>&1; f=$?; echo "EXIT fmt=$f"; head -120 /tmp/fmt.log
+          cargo fmt --manifest-path ../tools/entry/v2/Cargo.toml --check > /tmp/fmt2.log 2>&1; g=$?; echo "EXIT fmt-entry=$g"; head -60 /tmp/fmt2.log
+          t() { n=$1; shift; "$@" > /tmp/$n.log 2>&1; r=$?; grep -E 'panicked|left:|right:|FAILED|failed|^error|test result|#9480' -A6 /tmp/$n.log | cut -c1-500 | head -330; echo "EXIT $n=$r"; }
+          cargo clippy --locked --workspace --all-targets -- -D warnings 2>&1 | grep -E -A14 '^(error|warning)' | head -160; l=${PIPESTATUS[0]}; echo "EXIT clippy=$l"
+          cargo check --all-targets --manifest-path ../tools/entry/v2/Cargo.toml --target-dir target 2>&1 | grep -E -A14 '^(error|warning)' | head -80; e=${PIPESTATUS[0]}; echo "EXIT entry=$e"
+          t needs cargo test --locked -p worldd --lib -- --nocapture needs::; bad=$((bad + (r != 0)))
+          t after cargo test --locked -p worldd --test acts -- --nocapture --test-threads=1 i9480; bad=$((bad + (r != 0)))
+          t lib cargo test --locked -p worldd --lib; bad=$((bad + (r != 0)))
+          t acts cargo test --locked -p worldd --test acts; bad=$((bad + (r != 0)))
+          # Each rule taken out: a full place is waited for again; the undoing act is named again.
+          cp crates/worldd/src/needs.rs /tmp/needs.rs
+          sed -i 's/let filling = asked.filling.filter(|_| !another);/let filling = asked.filling.filter(|_| another);/' crates/worldd/src/needs.rs; git diff --stat -- crates/worldd/src
+          t before cargo test --locked -p worldd --lib i9480_a_place_full
+          [ $r != 0 ] && grep -q panicked /tmp/before.log || { bad=$((bad + 1)); echo "NOT FAILING BEFORE"; }
+          t beforeserved cargo test --locked -p worldd --test acts i9480_a_finished_roll
+          [ $r != 0 ] && grep -q panicked /tmp/beforeserved.log || { bad=$((bad + 1)); echo "NOT FAILING BEFORE"; }
+          cp /tmp/needs.rs crates/worldd/src/needs.rs
+          sed -i 's/effects.iter().all(no_more) \&\& !named)/effects.iter().all(no_more) \&\& !named \&\& self.act.obj().is_none())/' crates/worldd/src/needs.rs; git diff --stat -- crates/worldd/src
+          t beforelinks cargo test --locked -p worldd --lib i9480_no_step_undoes
+          [ $r != 0 ] && grep -q panicked /tmp/beforelinks.log || { bad=$((bad + 1)); echo "NOT FAILING BEFORE"; }
+          echo "EXITS bad=$bad clippy=$l fmt=$f$g entry=$e"; [ "$bad$l$f$g$e" = 00000 ]
