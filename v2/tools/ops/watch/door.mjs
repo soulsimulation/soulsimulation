@@ -143,8 +143,9 @@ export async function pairOnce(directory, decline) {
   let out = { ok: true, step: null, why: null };
   try {
     const p = await directory('/v1/pair/poll', { secret }).catch((e) => ({ status: 0, why: first(e) }));
-    const pending = ['authorization_pending', 'slow_down'].includes(p.body?.pending);
-    if (!pending) out = { ok: false, step: 'pairing request', why: `its poll answered ${p.body?.refused ? `refused ${p.body.refused}` : said(p)}, not pending` };
+    // A fault of the directory's own is answered as pending too, for the clients that wait, and named beside it (#9892)
+    const fault = p.body?.fault, pending = !fault && ['authorization_pending', 'slow_down'].includes(p.body?.pending);
+    if (!pending) out = { ok: false, step: 'pairing request', why: fault ? `its poll answered a fault of the directory's: ${fault}` : `its poll answered ${p.body?.refused ? `refused ${p.body.refused}` : said(p)}, not pending` };
   } finally {
     let d = null;
     for (let i = 0; i < 3; i++) {
