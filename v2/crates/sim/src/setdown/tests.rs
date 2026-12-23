@@ -901,7 +901,8 @@ impl Eden {
             p,
         )
         .expect("the rebuild");
-        r.prepare_rebind_surfaces(&movers, g).map(|_| ())
+        r.prepare_rebind_surfaces(&movers, g)?;
+        Ok(())
     }
 
     /// A carry weight ([`WEIGHT`]) in `body`'s hand, with its solid box as a world gives a placed weight (field 12:

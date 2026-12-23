@@ -16,7 +16,7 @@ use replica::ids::Id;
 use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Frame, Pose, Quat, Vec3};
 use replica::world_model::{Audience, show};
-use sim::controller::{Certified, Controller, Glide};
+use sim::controller::{Certified, Controller, Glide, Track};
 use sim::edit::safety::{Known, guard_kept_classes};
 use sim::walk::town::{Rebuilt, Town};
 use std::collections::BTreeMap;
@@ -350,7 +350,7 @@ fn cut(t: &Town, p: &Part) -> Rebuilt {
 
 #[test]
 fn i9747_a_change_beside_a_body_going_onto_its_seat_commits_all_the_way() {
-    let (mut t, crates, mut ctl, body, from) = sitting();
+    let (t, crates, mut ctl, body, _) = sitting();
     let g = t.ground;
     let old = t.surfaces_for(Size::Standard).unwrap().clone();
     let mut off = 0;
@@ -375,34 +375,129 @@ fn i9747_a_change_beside_a_body_going_onto_its_seat_commits_all_the_way() {
             .unwrap_or_else(|e| panic!("step {k}: {}: {}", e.name, e.detail));
         match ctl.certify_or_walked(&rebinds) {
             Ok(Certified::Ready(out)) => assert!(out.is_empty(), "nothing to bind on its way"),
-            Ok(Certified::WalkedOn) => panic!("step {k}: it glides, it never walked"),
-            Err(e) => panic!("step {k}: {}: {}", e.name, e.detail),
+            other => panic!("step {k}: {other:?}"),
         }
     }
     assert!(off > 7, "most of its way is off the ground: {off} of 14");
-
-    // The sit is cut short: it goes back to where it began, on the changed ground, and stands there.
-    let p = part(&t, vec![moved_to(&t, crates[1], -23 * M, -26 * M)]);
-    let r = cut(&t, &p);
-    t.install(r, &p).unwrap();
-    let back = Glide {
-        to: from,
-        from_at: 700_000,
-        by: 1_300_000,
-        land: Some(g),
-    };
-    ctl.glide(body, back).unwrap();
-    let new = t.surfaces_for(Size::Standard).unwrap().clone();
-    for k in 15..=30 {
-        ctl.step(&new, 50_000, k * 50_000);
-    }
-    let landed = ctl.build_basis(body).unwrap().moved;
-    assert!(ctl.glide_ends(body).is_none(), "it stands");
-    assert_eq!(landed.pose.position, from);
 }
 
 #[test]
-fn i9747_a_change_that_takes_where_the_sit_began_is_refused_and_names_the_body() {
+fn i9747_a_sit_cut_short_while_the_ground_is_cut_again_stands_where_it_began() {
+    let (mut t, crates, mut ctl, body, from) = sitting();
+    let g = t.ground;
+    let old = t.surfaces_for(Size::Standard).unwrap().clone();
+    for k in 1..=8 {
+        ctl.step(&old, 50_000, k * 50_000);
+    }
+    let basis = ctl.build_basis(body).unwrap();
+    let p = part(&t, vec![moved_to(&t, crates[1], -23 * M, -26 * M)]);
+    let r = cut(&t, &p);
+    let (_, rebinds) = r
+        .prepare_rebind_surfaces(std::slice::from_ref(&basis), g)
+        .unwrap();
+    // Between the check and the commit the sit is cut short: the body goes back to where it began.
+    let back = Glide {
+        to: from,
+        from_at: 400_000,
+        by: 800_000,
+        land: Some(g),
+    };
+    ctl.glide(body, back).unwrap();
+    ctl.step(&old, 50_000, 450_000);
+    match ctl.certify_or_walked(&rebinds) {
+        Ok(Certified::Ready(out)) => assert!(out.is_empty(), "nothing to bind on its way back"),
+        other => panic!("on its way back: {other:?}"),
+    }
+    t.check_landings(&r, &ctl).expect("its landing holds");
+    t.install(r, &p).unwrap();
+    let new = t.surfaces_for(Size::Standard).unwrap().clone();
+    for k in 10..=20 {
+        ctl.step(&new, 50_000, k * 50_000);
+    }
+    assert!(ctl.glide_ends(body).is_none(), "it stands");
+    let stands = ctl.build_basis(body).unwrap().moved;
+    let again = new[&g]
+        .place_built(
+            body,
+            stands.pose.frame,
+            from,
+            stands.pose.orientation,
+            Build::STANDARD,
+        )
+        .unwrap();
+    assert_eq!(stands.pose.position, from);
+    assert_eq!((stands.piece, stands.tri), (again.piece, again.tri));
+}
+
+/// A body carried over a link (a doorway, a step onto a deck) leaves the ground of its square on the way: a change there
+/// goes through, wherever it is on it.
+#[test]
+fn i9747_a_change_beside_a_body_crossing_a_link_commits_all_the_way() {
+    let (t, crates, _, body, from) = sitting();
+    let g = t.ground;
+    let old = t.surfaces_for(Size::Standard).unwrap().clone();
+    let frame = Frame {
+        node: g,
+        slot: None,
+    };
+    let stands = old[&g]
+        .place_built(body, frame, from, Quat::IDENTITY, Build::STANDARD)
+        .unwrap();
+    let mut ctl = Controller::new();
+    ctl.add_built(common::humanoid(), stands, Build::STANDARD)
+        .unwrap();
+    // In over the clearance round the crate, along it, and out again 600 mm on.
+    let inside = from.x - 150_000;
+    let far = Vec3::new(from.x, from.y, from.z + 600_000);
+    let track = Track {
+        link: Some(common::id(77)),
+        line: vec![
+            Vec3::new(inside, from.y, from.z),
+            Vec3::new(inside, from.y, far.z),
+            far,
+        ],
+        speed: 1_000_000,
+        to: g,
+        arrive: None,
+        hold: false,
+    };
+    ctl.carry(body, track).unwrap();
+    let mut off = 0;
+    for k in 1..=40 {
+        ctl.step(&old, 50_000, k * 50_000);
+        if ctl.carrying(body).is_none() {
+            break;
+        }
+        let basis = ctl.build_basis(body).unwrap();
+        let m = basis.moved;
+        off += usize::from(
+            old[&g]
+                .place_built(
+                    body,
+                    m.pose.frame,
+                    m.pose.position,
+                    m.pose.orientation,
+                    basis.build,
+                )
+                .is_err(),
+        );
+        let p = part(&t, vec![moved_to(&t, crates[1], -23 * M, -26 * M)]);
+        let r = cut(&t, &p);
+        assert!(r.affects(&basis, g), "its square is cut again");
+        let (_, rebinds) = r
+            .prepare_rebind_surfaces(std::slice::from_ref(&basis), g)
+            .unwrap_or_else(|e| panic!("step {k}: {}: {}", e.name, e.detail));
+        match ctl.certify_or_walked(&rebinds) {
+            Ok(Certified::Ready(out)) => assert!(out.is_empty(), "nothing to bind on its way"),
+            other => panic!("step {k}: {other:?}"),
+        }
+    }
+    assert!(ctl.carrying(body).is_none(), "it crossed");
+    assert!(off > 7, "most of its way is off the ground: {off}");
+}
+
+#[test]
+fn i9747_a_change_that_takes_where_the_sit_began_is_refused_and_the_log_can_name_the_body() {
     let (t, crates, mut ctl, body, from) = sitting();
     let g = t.ground;
     let surfaces = t.surfaces_for(Size::Standard).unwrap().clone();
@@ -415,9 +510,14 @@ fn i9747_a_change_that_takes_where_the_sit_began_is_refused_and_names_the_body()
         .err()
         .expect("refused");
     assert_eq!(refused.name, "off-surface");
+    assert_eq!(
+        refused.body,
+        Some(body),
+        "whose place it is, for the world's log"
+    );
     assert!(
-        refused.detail.contains(&show(body)),
-        "it names the body: {}",
+        !refused.detail.contains(&show(body)),
+        "who asked is not told whose: {}",
         refused.detail
     );
 }

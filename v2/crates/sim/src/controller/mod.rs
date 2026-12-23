@@ -605,9 +605,10 @@ pub struct BuildBasis {
     gliding: bool,
     /// Where the world's own move under way lands it on dry ground, as [`Controller::dry_landings`] names it: the node
     /// and the point. A glide that lands (a step off a seat), or its carry out of a place it held
-    /// ([`Controller::carry_out`]: a step down from a place it stood in, a climb out, #8584). For a glide off the ground
-    /// that lands nowhere (a sit onto its seat, #9747), where it began: a sit cut short is glided back there, and it
-    /// needs no other ground. None for a body the world is not moving so.
+    /// ([`Controller::carry_out`]: a step down from a place it stood in, a climb out, #8584). For one that leaves the
+    /// ground (#9747: a glide that lands nowhere, a sit onto its seat; a crossing of a link, a doorway or a step onto a
+    /// deck), where it began: a sit cut short and a crossing that turns back both end there. None for a body the world
+    /// is not moving so.
     lands_dry: Option<(Id, Vec3)>,
 }
 
@@ -616,8 +617,8 @@ impl BuildBasis {
     /// body stands on no triangle while it moves (a step off a seat, a step down from a place it stood in and a climb
     /// out all start inside the clearance round their thing), and is placed on that node's surface, as it is then,
     /// when it lands. So an edit places it at its landing, never at its point under way
-    /// ([`crate::walk::town::RebindSurfaces::place`]). A body going onto a seat ends inside that clearance: it is placed
-    /// where its glide began (#9747).
+    /// ([`crate::walk::town::RebindSurfaces::place`]). A body going onto a seat, or over a link, is placed where it began
+    /// (#9747).
     pub fn lands_dry(&self) -> Option<(Id, Vec3)> {
         self.lands_dry
     }
@@ -1060,6 +1061,11 @@ impl Controller {
     /// A bounded snapshot for an off-clock supported-size check.
     pub fn build_basis(&self, body: Id) -> Option<BuildBasis> {
         let s = self.get(body)?;
+        // Where a body that lands on no point of the ground it leaves began: where the world would put it back.
+        let left = |from: Vec3| {
+            (matches!(s.moved.pose.support, Support::Surface { .. }) && s.ground == Ground::Dry)
+                .then_some((s.moved.pose.frame.node, from))
+        };
         Some(BuildBasis {
             moved: s.moved,
             build: s.build,
@@ -1070,8 +1076,7 @@ impl Controller {
             lands_dry: match (&s.glide, &s.track) {
                 (Some((g, from)), _) => match g.land {
                     Some(node) => Some((node, g.to)),
-                    None => matches!(s.moved.pose.support, Support::Surface { .. })
-                        .then_some((s.moved.pose.frame.node, *from)),
+                    None => left(*from),
                 },
                 (None, Some(t)) if t.link.is_none() => s.out_to.filter(|&o| {
                     Some(o)
@@ -1079,7 +1084,8 @@ impl Controller {
                             .or_else(|| t.line.last().copied())
                             .map(|p| (t.to, p))
                 }),
-                _ => None,
+                (None, Some(_)) => s.trip.as_ref().and_then(|trip| left(trip.start.position)),
+                (None, None) => None,
             }
             .filter(|_| s.stands_on() == Ground::Dry),
         })
