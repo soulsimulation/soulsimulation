@@ -172,7 +172,7 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   chain in the spool `<world>/stream-backup/` (never served, because it holds the world's records). The store gets
   them from the backup thread, behind the stream, so a stall or refusal delays only the backup. The journal says
   `worldd: the public stream's backup is behind, viewers unaffected: <fault>; pass <n> refused, <k> objects wait, the
-  next in <ms> ms`. `health.json` has `"stream_backup":{"state":"degraded",…,"behind":<k>}` while `stream` stays
+  next in <ms> ms`. `health.json` has `"stream_backup":{"state":"degraded",…,"behind":<k>,"behind_s":<s>}` while `stream` stays
   `serving`. The backup tries again after 1, 2, 4 … s, then every 60 s, for ever, and says `caught up` once the store
   holds the spool's head; a refused pass that put objects first waits 1 s again, since the store is answering. Nothing is dropped: the spool holds what the store lacks, bounded only by the disk, as the
   log is (`behind_bytes` says how much). Each object the store holds moves to `stream-backup/kept/` at once, so a
@@ -204,8 +204,8 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   outage of any length costs at most that memory, and nothing is dropped. The journal says `worldd: the archive is
   behind, the world goes on: <fault>; try <n> unanswered, the next in <ms> ms`, then `the archive caught up`.
   `health.json` has `"archive":{"state":"behind","fault":…,"tries":…,"next_try_ms":…,"queued":<parts>,
-  "queued_bytes":<bytes>,"in_log":<records>}` (`current` once answered; the counts are in every state, `in_log` the
-  records left in the log for it). A write whose answer was lost is read back: these bytes there are this write's. A refusal of another kind ends the archiver with `"state":"stopped"` and its fault; a restart
+  "queued_bytes":<bytes>,"in_log":<records>,"behind_s":<seconds>}` (`current` once answered; the counts are in every
+  state, `in_log` the records left in the log for it; `behind_s` only while it is behind, how long it has been). A write whose answer was lost is read back: these bytes there are this write's. A refusal of another kind ends the archiver with `"state":"stopped"` and its fault; a restart
   starts it again from the log.
 - **A world's writes wait for their answer by their size.** A write's body is sent once the connection's buffer holds
   it, so a large object's tail may still be on the wire while the answer is awaited: a world's store waits 5 s for a

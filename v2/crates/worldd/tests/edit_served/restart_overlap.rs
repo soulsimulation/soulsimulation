@@ -175,20 +175,13 @@ pub(super) fn serve_args(w: &Seeded, socket: &Path, args: &[&str]) -> (Served, V
         .stderr(Stdio::piped())
         .spawn()
         .expect("worldd serve starts");
-    let (tx, lines) = channel();
     let out = child.stdout.take().expect("stdout");
     let err = child.stderr.take().expect("stderr");
-    for pipe in [Box::new(out) as Box<dyn Read + Send>, Box::new(err)] {
-        let tx = tx.clone();
-        std::thread::spawn(move || {
-            for l in BufReader::new(pipe).lines().map_while(Result::ok) {
-                if std::env::var_os("SERVED_ECHO").is_some() {
-                    eprintln!("{l}");
-                }
-                let _ = tx.send(l);
-            }
-        });
-    }
+    let lines = world_child::lines(out, err, |l| {
+        if std::env::var_os("SERVED_ECHO").is_some() {
+            eprintln!("{l}");
+        }
+    });
     let served = Served { child, lines };
     let mut said = Vec::new();
     let end = Instant::now() + Duration::from_secs(180);

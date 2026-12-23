@@ -34,7 +34,8 @@
 //!   `place-taken`, and a form that holds the whole thing (a carry) and a seat's run refuse each other
 //!   `thing-reserved` (but see below, while the seat's body is still walking). A seat's form that also sets a field of its thing (a ride's `under_way`) still holds only its
 //!   seats, so four Souls board one balloon at once. A form that only links the actor to the thing holds it shared too
-//!   ([`own_links_only`]). While a body is still on its way to its place, another's act that takes no place is refused
+//!   ([`own_links_only`]), and is refused in time when the link has room for no more than those there and those on
+//!   their way (`Forms::last_place`). While a body is still on its way to its place, another's act that takes no place is refused
 //!   for it only when it could make the walk end wrong ([`touch`], #9214), and what the walker's act needs of the thing
 //!   is asked again as it gets there ([`Forms::arrivals`]). What any act needs of the thing is asked once more as its
 //!   effects land, when another has changed it since (`Forms::still_needed`): a slow act let in while a Soul walked
@@ -685,6 +686,8 @@ struct Noted {
     asked: Option<(String, form_runner::Args)>,
     /// What those needs read of the thing, as it was when they were last decided.
     seen: touch::Seen,
+    /// The things its form needs to move by push: these alone of what is only pushed may go into its hand.
+    pushes: BTreeSet<Id>,
     /// It is a leave ([`amounts::lets_go`], #9728).
     leave: bool,
 }
@@ -700,6 +703,8 @@ pub struct Arrival {
     pub args: form_runner::Args,
     /// The places of the thing the act needs empty and does not take itself, by slot: asked again with the rest.
     pub empty: BTreeSet<u64>,
+    /// The things it takes from somewhere that have been moved since it was asked ([`touch::Touch::moved`]).
+    pub moved: BTreeSet<Id>,
     /// Its place: node, slot, lie and stand.
     sit: (Id, u64, bool, bool),
 }
@@ -1015,15 +1020,19 @@ fn on_its_way(fr: &FormRun) -> bool {
 
 /// Whether a form with `steps` and `effects` only takes or gives up links of the actor's own, after a walk at most
 /// (#9214: a band's player that stays where it is with its instrument): it uses nothing of the thing, so it holds the
-/// thing shared, as a seat's form does, and two take such a role at once. How many may hold a link is asked as it is
-/// written.
+/// thing shared, as a seat's form does, and two take such a role at once. A body seated elsewhere stands up before that
+/// walk (a drummer at drums across the town), which is nothing of the thing's either. How many may hold a link is asked
+/// as it is written, and before the walk while others are on theirs ([`Forms::last_place`]).
 fn own_links_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bool {
     use form_runner::Effect as E;
+    let walks = steps.iter().any(|s| matches!(s, Step::WalkTo { .. }));
     !long
         && !effects.is_empty()
-        && steps
-            .iter()
-            .all(|s| matches!(s, Step::WalkTo { .. } | Step::Wait(_)))
+        && steps.iter().all(|s| match s {
+            Step::WalkTo { .. } | Step::Wait(_) => true,
+            Step::Rise => walks,
+            _ => false,
+        })
         && effects.iter().all(|e| {
             matches!(
                 e,
@@ -1477,6 +1486,7 @@ impl Forms {
         thing: Id,
         body: Id,
         act: Option<&touch::Touch>,
+        full: &BTreeSet<Name>,
     ) -> Option<(&FormRun, bool)> {
         let runs = || {
             self.slot_runs
@@ -1487,13 +1497,63 @@ impl Forms {
                 .filter(|fr| fr.body != body)
         };
         let spoilt = |fr: &&FormRun| match (act, &fr.noted.touch) {
-            (Some(act), Some(walker)) => act.spoils(thing, walker, fr.node, &fr.slots_held),
+            (Some(act), Some(walker)) => act.spoils(thing, walker, fr.node, &fr.slots_held, full),
             _ => true,
         };
         runs()
             .find(|fr| !on_its_way(fr))
             .map(|fr| (fr, false))
             .or_else(|| runs().find(spoilt).map(|fr| (fr, true)))
+    }
+
+    /// The links `act` of `body` at `thing` adds its actor to that have no room for it (#9214): those who hold one as
+    /// `view` leaves it, those whose own act there adds one and is let in and not done yet (walking, or waiting for its
+    /// body to stand), and this one are more than the entry's `most`. Each is counted once.
+    fn full(
+        &self,
+        view: &amounts::View<'_>,
+        thing: Id,
+        (body, actor): (Id, Actor),
+        act: Option<&touch::Touch>,
+    ) -> BTreeSet<Name> {
+        let end = |soul: bool, body: Id, actor: Actor| match actor {
+            Actor::Soul(s) if soul => s,
+            _ => body,
+        };
+        let let_in = || {
+            let runs = self.sharing.get(&thing).into_iter().flatten();
+            let runs = runs.chain(self.reserved.get(&thing));
+            let runs = runs.filter_map(|r| self.runs.get(r));
+            let runs = runs.map(|fr| (fr.body, fr.intent.actor, &fr.noted.touch));
+            let waits = self.waiting.iter().filter(|(_, w)| w.node == thing);
+            runs.chain(waits.map(|(b, w)| (*b, w.intent.actor, &w.noted.touch)))
+        };
+        let adds = act.into_iter().flat_map(|t| t.adds());
+        adds.filter(|&(ty, &(soul, most))| {
+            let Some(most) = most else { return false };
+            let there = links::holders(view, thing, std::slice::from_ref(ty));
+            let mut ends: BTreeSet<Id> = there.into_iter().collect();
+            ends.extend(let_in().filter_map(|(b, a, touch)| {
+                let (soul, _) = touch.as_ref()?.adds().get(ty)?;
+                Some(end(*soul, b, a))
+            }));
+            ends.insert(end(soul, body, actor));
+            ends.len() as u64 > most
+        })
+        .map(|(ty, _)| ty.clone())
+        .collect()
+    }
+
+    /// The run of a body other than `body` on its way to `thing` to be added to one of the links `full` ([`Forms::full`]):
+    /// the one an act that only adds its own actor there is refused for before it walks.
+    fn last_place(&self, thing: Id, body: Id, full: &BTreeSet<Name>) -> Option<&FormRun> {
+        let runs = self.sharing.get(&thing).into_iter().flatten();
+        runs.filter_map(|r| self.runs.get(r)).find(|fr| {
+            let touch = fr.noted.touch.as_ref();
+            fr.body != body
+                && on_its_way(fr)
+                && touch.is_some_and(|t| t.adds().keys().any(|ty| full.contains(ty)))
+        })
     }
 
     /// Frees run `run`'s reservations: its whole thing's, its own thing's shared hold and its seats'.
@@ -1841,10 +1901,32 @@ impl Forms {
         true
     }
 
-    /// Node `node` was removed (its removal is logged, with every link that ends in it): a run on it as a body ends
-    /// `body-gone`, and a run that reserves it ends `thing-gone`. The removal took the reservation with it, so the
-    /// ending entry has no unlink.
-    pub fn gone<G: Geometry, R: Reach>(&mut self, w: &mut World<'_, G, R>, node: Id, now: Micros) {
+    /// Node `node` was removed (its removal is logged, with every link that ends in it), or is about to be by the caller,
+    /// in this tick and before what is written here (a Soul that leaves the world for good): a run on it as a body ends
+    /// `body-gone`, wherever in it the body is, and an act of its that waits never begins; a run that reserves it ends
+    /// `thing-gone`. The removal takes the reservation with it, so the ending entry has no unlink. A Soul's leave of its
+    /// act ([`Forms::leave`]) waits for the step it is in to end, with its thing and its seat held till then, and that
+    /// ending's unlink is refused once the body and its links are gone.
+    ///
+    /// Returned: what the ending of a run on `node` as a body writes, for the caller to write before it removes the
+    /// node, with its own part of the leave; before it, in their order, the beginnings and endings of runs
+    /// on `node` that still wait in [`Forms::out`] (an act stopped in this tick, and one that then began). Those of
+    /// others' runs are there, as ever.
+    pub fn gone<G: Geometry, R: Reach>(
+        &mut self,
+        w: &mut World<'_, G, R>,
+        node: Id,
+        now: Micros,
+    ) -> Vec<Effect> {
+        let of = Some(node.to_value());
+        let (mut its, others): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.out).into_iter().partition(|e| {
+                let mut told = e.events.iter().flatten();
+                told.any(|ev| {
+                    [STARTED, ENDED].contains(&ev.name.as_str()) && ev.fields.get(&2) == of.as_ref()
+                })
+            });
+        self.out = others;
         if let Some(p) = self.waiting.remove(&node) {
             self.ended.push(Ended {
                 run: p.run,
@@ -1883,8 +1965,13 @@ impl Forms {
                     self.unreserve(run, held, &taken);
                 }
             }
+            let written = self.out.len();
             self.finish(w, run, name(how), now);
+            if how == "body-gone" {
+                its.extend(self.out.split_off(written));
+            }
         }
+        its
     }
 
     /// Writes the entry that ends run `o`: its reservation removed (when its link still stands) and its ending named,
@@ -2446,6 +2533,12 @@ impl Forms {
                 }
                 .at(thing);
                 hands::not_held_by_another(w.controller, at, body, thing)?;
+                if !noted.pushes.contains(&thing) {
+                    hands::not_pushed(
+                        thing,
+                        w.reach.pushed(&self.out, hands::Going::Thing(thing)),
+                    )?;
+                }
             }
         }
         let rises_first = (in_its_slot && !stays) || rises_elsewhere;
@@ -2578,7 +2671,8 @@ impl Forms {
             (true, _) => slots_taken(node, &steps, &effects, long.is_some()),
             (false, _) => Vec::new(),
         };
-        let shares = !taken.is_empty() || own_links_only(&steps, &effects, long.is_some());
+        let links_only = own_links_only(&steps, &effects, long.is_some());
+        let shares = !taken.is_empty() || links_only;
         // #8941: a run that waits on a still body in its way holds its thing at most to that wait's end
         // ([`WAY_WAIT`]); the words say for how many seconds more, at most.
         let reserved = |thing: Id, (holder, end): (Id, Option<Micros>)| Refusal {
@@ -2618,13 +2712,38 @@ impl Forms {
         {
             return Err(reserved(node, holder));
         }
-        if reserves
-            && !leaves
-            && !shares
-            && let Some((other, walks)) = self.other_seat_run(node, body, noted.touch.as_ref())
-        {
+        let view = amounts::View {
+            tree: w.tree,
+            out: &self.out,
+        };
+        let act = noted.touch.as_ref();
+        let other = match (reserves && !leaves, shares) {
+            (true, false) => {
+                let full = self.full(&view, node, (body, intent.actor), act);
+                self.other_seat_run(node, body, act, &full)
+            }
+            (true, true) if links_only => {
+                let full = self.full(&view, node, (body, intent.actor), act);
+                self.last_place(node, body, &full).map(|fr| (fr, true))
+            }
+            _ => None,
+        };
+        if let Some((other, walks)) = other {
+            let left =
+                || time_left(w, other).map_or_else(String::new, |s| format!(", about {s} s more"));
             return Err(match walks {
                 false => reserved(node, (other.body, None)),
+                // (once that one is there the link is full, so asking then is no use)
+                true if links_only => Refusal {
+                    name: "thing-reserved",
+                    detail: format!(
+                        "the last place at {} is kept for {}, on its way to it{}; next: ask again only if it turns \
+                         back, or choose something else",
+                        show(node),
+                        show(other.body),
+                        left()
+                    ),
+                },
                 true => Refusal {
                     name: "thing-reserved",
                     detail: format!(
@@ -2632,8 +2751,7 @@ impl Forms {
                          again once it is there",
                         show(node),
                         show(other.body),
-                        time_left(w, other)
-                            .map_or_else(String::new, |s| format!(", about {s} s more"))
+                        left()
                     ),
                 },
             });
@@ -2983,6 +3101,20 @@ impl Forms {
                     _ => false,
                 },
             );
+        let is = |n: &replica::rules::json::Value, key: &str, to: &str| {
+            n.get(key).and_then(replica::rules::json::Value::str) == Some(to)
+        };
+        let pushes = needs
+            .iter()
+            .filter(|n| is(n, "need", "moves") && is(n, "by", "push"))
+            .filter_map(|n| match n.get("thing") {
+                None => Some(act.node),
+                Some(t) => match act.args.get(t.get("arg")?.str()?)? {
+                    form_runner::Arg::Node(id) => Some(*id),
+                    _ => None,
+                },
+            })
+            .collect();
         let touch = bound.and_then(|(steps, effects)| touch::Touch::of(act, steps, effects));
         let asked = touch
             .as_ref()
@@ -2997,6 +3129,7 @@ impl Forms {
                 touch,
                 asked,
                 seen: seen.unwrap_or_default(),
+                pushes,
                 leave,
             },
         );
@@ -3165,8 +3298,16 @@ impl Forms {
 
     /// Every thing another run has in use as `run` writes its effects. One a body only walks to a place of is not, when
     /// what `run` does could not make that walk end wrong (#9214, [`touch`]).
-    fn in_use_against(&self, run: RunId) -> Vec<Id> {
+    fn in_use_against(&self, tree: &Tree, run: RunId) -> Vec<Id> {
         let own = self.runs.get(&run);
+        let view = amounts::View {
+            tree,
+            out: &self.out,
+        };
+        let full = own.map_or_else(BTreeSet::new, |fr| {
+            let who = (fr.body, fr.intent.actor);
+            self.full(&view, fr.node, who, fr.noted.touch.as_ref())
+        });
         let clear = |r: RunId| {
             r == run
                 || own.zip(self.runs.get(&r)).is_some_and(|(own, other)| {
@@ -3179,7 +3320,13 @@ impl Forms {
                             .is_some_and(|(act, walker)| {
                                 // (a thing moved takes along what stands on it, a seat among them)
                                 !act.moves_things()
-                                    && !act.spoils(own.node, walker, other.node, &other.slots_held)
+                                    && !act.spoils(
+                                        own.node,
+                                        walker,
+                                        other.node,
+                                        &other.slots_held,
+                                        &full,
+                                    )
                             })
                 })
         };
@@ -3224,6 +3371,7 @@ impl Forms {
         controller: &Controller,
         mint: &mut Minter,
         within_reach: &dyn Fn(Id) -> Option<Result<(), String>>,
+        pushed: &dyn Fn(&[Effect], hands::Going<'_>) -> Option<String>,
         body_place: &dyn Fn(Id, u64) -> bool,
         used: &dyn Fn(&Controller) -> Vec<(Id, Id)>,
         pick: &dyn Fn(&form_runner::Effect) -> bool,
@@ -3238,7 +3386,7 @@ impl Forms {
             .claims(fr.body)
             .map(|b| hands(b.family()))
             .unwrap_or_default();
-        let reserved = self.in_use_against(run);
+        let reserved = self.in_use_against(tree, run);
         // #8725: the things whose places bodies use, none taken or put from under its body.
         let used = used(controller);
         let (len, mut keys) = (self.out.len(), Vec::new());
@@ -3290,6 +3438,8 @@ impl Forms {
                 stocks: &self.stocks,
                 timed: &self.timed,
                 within_reach,
+                pushed,
+                pushes: &fr.noted.pushes,
                 body_place,
                 kinds: &fr.kinds,
                 rules: &self.hand_rules,
@@ -3533,6 +3683,7 @@ impl Forms {
                         w.controller,
                         w.mint,
                         &within,
+                        &|out: &[Effect], going: hands::Going<'_>| w.reach.pushed(out, going),
                         &body_place,
                         &used,
                         &|_| true,
@@ -3614,11 +3765,16 @@ impl Forms {
             out: &self.out,
         };
         let others = others_in(w, &view, touch.empty(), fr.node, fr.body);
-        if touch.seen(&view, fr.node) == fr.noted.seen && others.values().all(Vec::is_empty) {
+        let moved = touch.moved(&view, &fr.noted.seen, fr.body, w.controller);
+        if touch.seen(&view, fr.node) == fr.noted.seen
+            && others.values().all(Vec::is_empty)
+            && moved.is_empty()
+        {
             return None;
         }
+        let asked = (form.as_str(), args);
         w.reach
-            .still_needed(&self.out, fr.body, fr.node, (form, args), &others)
+            .still_needed(&self.out, fr.body, fr.node, asked, &others, &moved)
             .err()
     }
 
@@ -3737,6 +3893,14 @@ impl Forms {
                 {
                     // (asked once for this walk)
                     fr.walked = false;
+                    let view = amounts::View {
+                        tree: w.tree,
+                        out: &self.out,
+                    };
+                    let touch = fr.noted.touch.as_ref();
+                    let moved = touch.map_or_else(BTreeSet::new, |t| {
+                        t.moved(&view, &fr.noted.seen, body, w.controller)
+                    });
                     self.arrivals.push(Arrival {
                         run,
                         body,
@@ -3748,6 +3912,7 @@ impl Forms {
                             .touch
                             .as_ref()
                             .map_or_else(BTreeSet::new, |t| t.empty().clone()),
+                        moved,
                         sit: (node, slot, lie, stand),
                     });
                     return;
@@ -4031,6 +4196,9 @@ impl Forms {
                                     w.controller,
                                     w.mint,
                                     &within,
+                                    &|out: &[Effect], going: hands::Going<'_>| {
+                                        w.reach.pushed(out, going)
+                                    },
                                     &body_place,
                                     &used,
                                     &not_here,
