@@ -102,7 +102,7 @@ pub(super) enum At {
 /// A served world with two Souls at (-30, 30) and (-28, 30) and `things`, each placed by the world's creator.
 async fn room(tag: &str, things: &[(&'static str, &str, At)]) -> Room {
     let bowl = JUG.replace("test:jug", "test:bowl");
-    let kinds = [("stand", STAND), ("jug", JUG), ("bowl", &bowl)];
+    let kinds = [("stand", STAND), ("jug", JUG), ("bowl", bowl.as_str())];
     room_of(tag, &kinds, things).await
 }
 
