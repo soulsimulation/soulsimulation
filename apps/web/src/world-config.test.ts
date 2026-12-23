@@ -20,6 +20,12 @@ test('the settings the page carries are used, and nothing is asked', async (t) =
   await p.to(60_000);
   assert.deepEqual([p.seen.got, p.seen.asked, p.seen.said], [['mine'], [], []]);
 });
+test('what the page carries is used on the first try only: when it fails, the next try asks', async (t) => {
+  const broken = Promise.reject(new TypeError('no use')); broken.catch(() => {});
+  const p = page(t, () => ({ after: 100, is: 'settings' }), broken);
+  await p.to(BETWEEN_MS + 500);
+  assert.deepEqual([p.seen.asked, p.seen.got, p.seen.said], [[BETWEEN_MS], ['settings'], []]);
+});
 test('#9882 a request that hangs is followed by the next, and the world opens', async (t) => {
   const p = page(t, (i) => (i === 0 ? null : { after: 100, is: 'settings' }));
   await p.to(TRY_MS + BETWEEN_MS + 500);
