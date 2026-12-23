@@ -89,7 +89,7 @@ try {
   for (let k = 0; k * every < seconds; k++) for (let a = 0; a < souls; a++) acts.push([Math.round((k + a / souls) * every * 1000), a]);
   writeFileSync(join(out, 'schedule.txt'), `# ${souls} Souls, a walk every ${every} s each, ${seconds} s\n${acts.map(([t, a]) => `${t} ${a} walk eden:walk`).join('\n')}\n`);
   mkdirSync(join(out, 'driver'), { recursive: true });
-  const d = start('driver', join(bin, 'driver'), ['--schedule', join(out, 'schedule.txt'), '--dir', join(out, 'driver'), '--remote', `ws://${address}`, '--tokens', join(world, 'souls.tokens')]);
+  const d = start('driver', join(bin, 'driver'), ['--schedule', join(out, 'schedule.txt'), '--dir', join(out, 'driver'), '--remote', `ws://${address}`, '--tokens', join(world, 'souls.tokens'), '--trace', join(out, 'acts.txt')]);
   say(`world up; ${souls} Souls, ${seconds} s, load ${load}, cpus ${cpus ?? 'any'}, ${commits ? 'planted disk' : 'the machine\'s disk'}`);
   // The measured time begins once parts are flowing: ten seconds after the driver starts.
   await sleep(10_000);
@@ -104,6 +104,7 @@ try {
     await sleep(5000); to = Date.now();
   }
   try { copyFileSync(join(world, 'health.json'), join(out, 'health.json')); } catch { /* none */ }
+  await Promise.race([done, sleep(60_000)]);   // trial: the driver writes its acts as it ends
   await end();
   for (const f of readdirSync(mem).filter((n) => n.endsWith('.log'))) copyFileSync(join(mem, f), join(out, f));
   const s = split({ world: readFileSync(join(out, 'world.log'), 'utf8'), disk: readFileSync(join(out, 'disk.log'), 'utf8'), samples: readFileSync(join(out, 'samples.jsonl'), 'utf8'), from, to });
