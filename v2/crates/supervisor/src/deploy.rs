@@ -210,8 +210,8 @@ pub fn swap_entries(state: &Path, forward: bool) -> std::io::Result<()> {
 pub struct Settled {
     /// The release's set came in, and the world's own is [`ENTRIES_BEFORE`]; else the way back.
     pub forward: bool,
-    /// The set taken out is still the one the world last served ([`ENTRIES_SERVED`]): it was not started on the other,
-    /// which may still go back. The note stays while it is so.
+    /// The release's came in, and the set taken out is still the one the world last served ([`ENTRIES_SERVED`]): it was
+    /// not started on the release's, which may still go back. The note stays while it is so.
     pub unserved: bool,
 }
 
@@ -260,11 +260,12 @@ pub fn settle_entries(state: &Path) -> Result<Option<Settled>, String> {
         return Err(unsettled());
     }
     let served = std::fs::read_to_string(state.join(ENTRIES_SERVED)).ok();
-    let unserved = served.map(|d| d.trim().to_owned()) == was;
+    let forward = to == ENTRIES_BEFORE;
+    // On the way back nothing is left to undo, and a later stage takes the set the note names away.
+    let unserved = forward && served.map(|d| d.trim().to_owned()) == was;
     if !unserved {
         std::fs::remove_file(&note).map_err(io)?;
     }
-    let forward = to == ENTRIES_BEFORE;
     Ok(Some(Settled { forward, unserved }))
 }
 
@@ -2726,6 +2727,25 @@ mod tests {
         write(ENTRIES_NEXT, "newer");
         swap_entries(&state, true).unwrap();
         assert_eq!(sets(), are("newer", Some("new"), None));
+        // Killed on the way back, from a build that kept its digest to one that keeps none: the stage that settles it
+        // removes the set it finds and stages another, which goes in.
+        killed(one, false, "named");
+        let d = entries_digest(&state.join("entries")).unwrap();
+        write_whole(&state, ENTRIES_SERVED, &d).unwrap();
+        let mut stop = |at: &str| {
+            if at == "exchanged" {
+                std::panic::resume_unwind(Box::new(()));
+            }
+        };
+        let back = std::panic::AssertUnwindSafe(|| swap_by(&state, false, one, &mut stop));
+        assert!(std::panic::catch_unwind(back).is_err());
+        let settled = settle_entries(&state).unwrap().unwrap();
+        assert_eq!((settled.forward, settled.unserved), (false, false));
+        assert_eq!(sets(), are("old", None, Some("new")));
+        std::fs::remove_dir_all(state.join(ENTRIES_NEXT)).unwrap();
+        write(ENTRIES_NEXT, "newer");
+        swap_entries(&state, true).unwrap();
+        assert_eq!(sets(), are("newer", Some("old"), None));
         // Neither set is the one the note names.
         killed(one, true, "exchanged");
         write(ENTRIES_NEXT, "changed");
