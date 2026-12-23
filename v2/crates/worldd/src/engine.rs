@@ -4202,6 +4202,8 @@ impl Engine {
     /// The acts held while a carry's node was on a lift's or a set-down's track that has ended since the last call
     /// (#5067), in order: each to be run again and answered then.
     pub fn reruns(&mut self) -> Vec<Act> {
+        // #10060: a load whose landing was just written is out of its crew's hands for the acts that waited for it.
+        self.ends_over();
         // #7250: a leave waiting for bodies to clear where its load would rest is asked again each tick; one no longer
         // held (answered, or its crew gone) waits no more.
         let held = &mut self.held;
@@ -5391,7 +5393,7 @@ impl Engine {
             }
             Verb::Steer | Verb::Land | Verb::Stop => {}
             Verb::Goal => {
-                // #5373: the crew's opener (its first member) names the bay slot its load goes to: 1 the bay, 2 the
+                // #5373: the crew's opener (its first to join) names the bay slot its load goes to: 1 the bay, 2 the
                 // slot's number. Refused for a slot that is filled or does not admit the load; the same goal named
                 // again is already done.
                 let activity = target("goal-needs-a-crew")?;
@@ -5409,11 +5411,9 @@ impl Engine {
                 }) {
                     return Err(refusal("not-a-carry", plain(&kind).to_owned()));
                 }
-                let opener = e
-                    .members(activity)
-                    .ok_or_else(|| refusal("activity-missing", show(activity)))?
-                    .first()
-                    .map(|m| m.body);
+                e.members(activity)
+                    .ok_or_else(|| refusal("activity-missing", show(activity)))?;
+                let opener = e.joined(activity).first().copied();
                 if opener != Some(a.body) {
                     return Err(refusal(
                         "goal.not-the-opener",
@@ -13805,8 +13805,9 @@ impl Engine {
         self.activities.carry_as(activity, &order);
     }
 
-    /// The crews that carry no more, by the tick's start, are read as they joined again ([`Engine::keep_ends`]): no
-    /// load of theirs is in their hands, on its way into a place or back, or yet to be found again after a restart.
+    /// The crews that carry no more, at the tick's start and before its acts, are read as they joined again
+    /// ([`Engine::keep_ends`]): no load of theirs is in their hands, on its way into a place or back, or yet to be found
+    /// again after a restart.
     fn ends_over(&mut self) {
         let fits = |a: Id| {
             let mut fitting = self.asm.iter().flat_map(|asm| asm.fitting());
