@@ -4480,7 +4480,11 @@ impl Engine {
         // #8833: the place to stand this act's own refusal named, if it named one: made as it was refused, and gone
         // with this call.
         let place = self.told.take();
-        let r = r.map_err(|refusal| Told { refusal, place });
+        let r = r.map_err(|refusal| Told {
+            refusal,
+            place,
+            next: None,
+        });
         if let Some((crew, from, to)) = self.unmarked.take()
             && r.is_err()
         {

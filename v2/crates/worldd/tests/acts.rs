@@ -1135,6 +1135,17 @@ impl Client {
         }
     }
 
+    /// The last answer's next step (its field 10), as it is on the wire, when it has one (#9480).
+    fn next(&self) -> Option<Value> {
+        let Value::Map(m) = decode(&self.4).ok()?.value else {
+            return None;
+        };
+        match m.get(&2)? {
+            Value::Map(a) => a.get(&10).cloned(),
+            _ => None,
+        }
+    }
+
     /// Waits for the progress answer of the act just sent (C20: sent in the tick its run starts).
     fn started(&mut self) {
         let mut len = [0u8; 4];
@@ -4249,6 +4260,12 @@ fn n14_an_act_refused_while_the_lift_is_under_way_says_when_its_trip_ends() {
         said.ends_with("; its under way becomes false in 5 s, when its trip ends; next: wait 5 s, then ask again"),
         "names the wait as its next step: {said}"
     );
+    // #9480: and as a fact, the words' own seconds.
+    assert_eq!(
+        b.next(),
+        Some(Value::Map([(4, Value::Uint(5))].into())),
+        "{said}"
+    );
     run.stop();
 }
 
@@ -4270,6 +4287,13 @@ fn a_refused_state_need_says_when_the_worlds_own_timer_changes_it() {
             && !said.contains('{'),
         "says it in words, with the wait as its next step: {said}"
     );
+    // #9480: the act the words name, on the thing asked of, as a fact; sent as told, the world takes it.
+    let hush = [(1, Value::Text(name("hush"))), (2, rack().to_value())];
+    assert_eq!(a.next(), Some(Value::Map(hush.into())), "{said}");
+    a.act("test:hush", Some(rack()), none()).expect("hushed");
+    // One the rules do not refuse for a need states none.
+    let missing = a.act("test:strike", Some(id(9_999)), none());
+    assert!(missing.is_err() && a.next().is_none(), "{missing:?}");
     run.stop();
 }
 

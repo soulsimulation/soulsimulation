@@ -116,11 +116,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use replica::audience;
 use replica::effects::{
-    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Event, Header, Refusal, Rest, read_id,
+    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Event, Header, Refusal, Rest, Told,
+    read_id,
 };
 use replica::encode::{Name, Value};
 use replica::host::{Progress, Skill};
 use replica::ids::{Id, Minter};
+use replica::intents::NextStep;
 use replica::moves::Move;
 use replica::pose::Vec3;
 use replica::time::Micros;
@@ -384,6 +386,8 @@ pub struct Ended {
     /// 20000 mm`), or, for a run done whose move was made from afar, that move's words (`look: from afar, ...`,
     /// #5063), for its act's answer.
     pub why: Option<String>,
+    /// The step that refusal states beside its words (#9480), for its act's answer.
+    pub next: Option<Box<NextStep>>,
 }
 
 struct FormRun {
@@ -1148,8 +1152,8 @@ pub struct Forms {
     /// ([`Forms::timed`]).
     timed: std::sync::Arc<crate::timed::Defaults>,
     /// While a run is woken by the world's refusal of its step ([`Forms::refused`]): the run, the refusal's name and
-    /// its words, which its end carries ([`Ended::why`]) when it ends by that name in the same wake.
-    refusal: Option<(RunId, Name, String)>,
+    /// its words and its step, which its end carries ([`Ended::why`]) when it ends by that name in the same wake.
+    refusal: Option<(RunId, Name, String, Option<Box<NextStep>>)>,
     /// Things whose activity a form said is over (#6929, [`OVER`]), as the log has it: why, the role link types it
     /// named, and the bodies told. A state change at the thing begins it anew ([`Forms::logged`]).
     over: BTreeMap<Id, Over>,
@@ -1364,6 +1368,7 @@ impl Forms {
                 at: now,
                 how: name("restart"),
                 why: None,
+                next: None,
             });
         }
         f
@@ -1738,6 +1743,7 @@ impl Forms {
                 at: now,
                 how: name("left"),
                 why: None,
+                next: None,
             });
             return Ok(());
         }
@@ -1807,6 +1813,7 @@ impl Forms {
                 at: now,
                 how: name("body-gone"),
                 why: None,
+                next: None,
             });
         }
         // A run that holds a seat of the thing, or holds it shared as its own (#4575), ends with it, as one that
@@ -2647,6 +2654,7 @@ impl Forms {
                         at: now,
                         how: name("left"),
                         why: None,
+                        next: None,
                     });
                 }
                 return Ok(Asked::Started(run));
@@ -2959,7 +2967,7 @@ impl Forms {
         &mut self,
         w: &mut World<'_, G, R>,
         arrival: Arrival,
-        still: Result<(), Refusal>,
+        still: Result<(), Told>,
         now: Micros,
     ) {
         if !self.runs.contains_key(&arrival.run) {
@@ -3443,7 +3451,9 @@ impl Forms {
             // swing is played): a body that came into its sweep while the move played stops it as one there at the
             // move's start does, and the thing stays as it was.
             // #9214: and what the act needs of its thing, when another has changed it since.
-            true => match swing_refusal(w, body, node, &sets).or_else(|| self.still_needed(w, run))
+            true => match swing_refusal(w, body, node, &sets)
+                .map(Told::from)
+                .or_else(|| self.still_needed(w, run))
             {
                 Some(r) => Err(r),
                 None => {
@@ -3466,6 +3476,7 @@ impl Forms {
                         run,
                         now,
                     )
+                    .map_err(Told::from)
                 }
             },
             false => Ok(()),
@@ -3527,11 +3538,7 @@ impl Forms {
     /// as its walk ended, and somebody has changed it since so that it no longer holds. Asked only when what the needs
     /// read differs from then, the entries written this tick counted. Never of a leave, which is always taken, nor of an
     /// act on the body itself, whose one run is its own.
-    fn still_needed<G: Geometry, R: Reach>(
-        &self,
-        w: &World<'_, G, R>,
-        run: RunId,
-    ) -> Option<Refusal> {
+    fn still_needed<G: Geometry, R: Reach>(&self, w: &World<'_, G, R>, run: RunId) -> Option<Told> {
         let fr = self.runs.get(&run)?;
         let (form, args) = fr.noted.asked.as_ref()?;
         let touch = fr.noted.touch.as_ref()?;
@@ -3573,22 +3580,23 @@ impl Forms {
         woke: fn(Name) -> Woke,
     ) {
         let how = name(r.name);
-        self.refusal = Some((run, how.clone(), r.detail));
+        self.refusal = Some((run, how.clone(), r.detail, None));
         self.wake(w, run, woke(how), now);
         self.refusal = None;
     }
 
     /// Run `run` ends by the world's refusal `r` (its effect refused, its walk's legs held by another run), its words
-    /// kept for the act's answer (#7192).
+    /// kept for the act's answer (#7192), and its step (#9480).
     fn end_refused<G: Geometry, R: Reach>(
         &mut self,
         w: &mut World<'_, G, R>,
         run: RunId,
-        r: Refusal,
+        r: impl Into<Told>,
         now: Micros,
     ) {
-        let how = name(r.name);
-        self.refusal = Some((run, how.clone(), r.detail));
+        let Told { refusal, next, .. } = r.into();
+        let how = name(refusal.name);
+        self.refusal = Some((run, how.clone(), refusal.detail, next));
         self.finish(w, run, how, now);
         self.refusal = None;
     }
@@ -4313,12 +4321,17 @@ impl Forms {
     ) {
         match self.blocked.remove(&run) {
             Some((_, words, true)) => {
-                self.refusal = Some((run, name("done"), format!("{WAY_OUT_BLOCKED}: {words}")));
+                self.refusal = Some((
+                    run,
+                    name("done"),
+                    format!("{WAY_OUT_BLOCKED}: {words}"),
+                    None,
+                ));
                 self.finish(w, run, name("done"), now);
             }
             // nothing was written early (it holds something): it ends by the reason, nothing written
             Some((_, words, false)) => {
-                self.refusal = Some((run, name(WAY_OUT_BLOCKED), words));
+                self.refusal = Some((run, name(WAY_OUT_BLOCKED), words, None));
                 self.finish(w, run, name(WAY_OUT_BLOCKED), now);
             }
             None => self.finish(w, run, name("done"), now),
@@ -4407,11 +4420,12 @@ impl Forms {
             link: fr.held.filter(|_| !removed).map(|(_, l)| l),
         };
         self.write_end(&o, now, how.clone());
-        let why = self
+        let (why, next) = self
             .refusal
             .take()
-            .filter(|(r, n, _)| *r == run && *n == how)
-            .map(|(.., why)| why)
+            .filter(|(r, n, ..)| *r == run && *n == how)
+            .map_or((None, None), |(.., why, next)| (Some(why), next));
+        let why = why
             .or_else(|| fr.afar.clone().filter(|_| how.as_str() == "done"))
             .or_else(|| fr.runner.words(&how).map(str::to_owned));
         self.ended.push(Ended {
@@ -4420,6 +4434,7 @@ impl Forms {
             at: now,
             how,
             why,
+            next,
         });
         if let Some(p) = self.waiting.remove(&fr.body) {
             let (body, run) = (fr.body, p.run);
@@ -4444,6 +4459,7 @@ impl Forms {
                     at: now,
                     how: name(r.name),
                     why: Some(r.detail).filter(|d| !d.is_empty()),
+                    next: None,
                 }),
             }
         }

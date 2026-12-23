@@ -35,15 +35,18 @@ impl fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
-/// A refusal that may carry the place to stand that is its next step (#8833): what the few places that find such a
-/// place return in place of a bare [`Refusal`]. A plain refusal becomes one by `?`, with no place. There is no way
-/// back by `?`: who answers must take the place out, or say that it drops it, so none is lost by accident.
+/// A refusal that may carry its next step as a fact: the place to stand (#8833), or an act or a wait (#9480). What the
+/// places that find such a step return in place of a bare [`Refusal`]. A plain refusal becomes one by `?`, with neither.
+/// There is no way back by `?`: who answers must take the fact out, or say that it drops it, so none is lost by accident.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Told {
     /// The refusal, its words naming the place when there is one.
     pub refusal: Refusal,
     /// Boxed, so a refusal with no place stays as small as it was.
     pub place: Option<Box<Place>>,
+    /// The act or the wait the words name last, written by the code that wrote them; none where it does not know one
+    /// the world would take of the asker now.
+    pub next: Option<Box<crate::intents::NextStep>>,
 }
 
 /// The place to stand a [`Told`] refusal names, before it is judged for its asker.
@@ -79,11 +82,12 @@ impl Told {
                 about,
                 bare: format!("{before}{bare}"),
             })),
+            next: None,
         }
     }
 
     /// The refusal in its words alone, as they are, for one that answers nobody a fact (a check that only judges, a
-    /// step the world takes itself, a test): the place is dropped, in so many words.
+    /// step the world takes itself, a test): the place and the step are dropped, in so many words.
     pub fn words_only(self) -> Refusal {
         self.refusal
     }
@@ -94,6 +98,7 @@ impl From<Refusal> for Told {
         Told {
             refusal,
             place: None,
+            next: None,
         }
     }
 }

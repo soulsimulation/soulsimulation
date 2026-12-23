@@ -159,6 +159,18 @@ prove interrupted pending operations or crash replay.
    `6: µs expected`, its route at its gait with none of the deadline's margin (#6621): the time to tell an agent. A
    bare sit or lie from beyond its reach walks to its place first (#7253), so it is answered in progress twice: when
    that walk's route is planned (with its walk's deadline and expected time), then when its move starts.
+   A refusal whose next step is one act of the asker's own, or a wait, says it as a fact too (#9480), `10: {1: act, 2:
+   node, 3: [[argument, value], ...]}` or `10: {4: seconds}`: the act by its plain name, the thing it is done on, and
+   its arguments (a choice or a place of the thing's own as a name, a number, or a thing by its id; 3 left out when it
+   gives none). A wait is the seconds until the world itself has made the asked act possible, which is then asked again.
+   It is made of the one value the words after `; next: ` are, never read out of them, so a name in the words cannot
+   make one. It is one step, with no list and no ranking, and names only what the asked act was decided with (its thing,
+   the things it was given) or the asker's own body. An act is told only when the rules that refused, asked of that act
+   on the same world by one who sees only what is everyone's, say yes: a field or a link kept from the asker never shows
+   in whether there is a step. It is left out when it names a thing a closed container keeps from the asker. **Left out
+   means "read the words", never "there is no step"**: a thing to find, a hand to empty, an argument to choose, a wait of
+   no known length and another Soul's act are in the words alone. The world checks the step as any act when it is sent.
+   Today the refusals of a kind's needs (`worldd::needs`) carry one.
 9. **A move inside a joint activity is accepted, then resolved:** `{.., 3: 3, 4: intent id}`, then `{.., 3: 4, 4:
    outcome}`; a miss is an outcome, not a refusal. Its parameter may name one of the activity's next beats, at most
    about two seconds ahead (B8): a parameter of a move already accepted, not an order waiting on the world.
