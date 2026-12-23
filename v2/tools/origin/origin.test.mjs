@@ -921,23 +921,24 @@ test('#9657 a part of a stream that is not there: the answer carries the stream\
 });
 
 test('#9657 a pointer in a "not there" never names the part it says is not there, however the writer and the ask meet', async () => {
-  // the writer puts the part, then the pointer (worldd's PublicWriter::flush), again and again, while it is asked for
+  // the writer puts the part, then the pointer (worldd's PublicWriter::flush), again and again, while it is asked for.
+  // Each second part waits until one ask for it was answered "not there" (on a slow machine none would be), the others don't
   const gen = generation('meets', 0), at = join(gen, '../../pointer'), { s, url } = await origin();
   const put = (file, bytes) => { writeFileSync(`${file}.tmp`, bytes); renameSync(`${file}.tmp`, file); };
   put(at, 'newest -1');
-  let last = -1, writing = true, carried = 0;
-  const writer = (async () => { for (let n = 0; n < 500; n++) { put(join(gen, String(n)), `part ${n}`); put(at, `newest ${n}`); last = n; await new Promise((ok) => setTimeout(ok, 2 * Math.random())); } writing = false; })();
+  let last = -1, writing = true, carried = 0, missed = -1;
+  const writer = (async () => { for (let n = 0; writing && n < 500; n++) { while (writing && n % 2 && missed < n) await new Promise((ok) => setImmediate(ok)); put(join(gen, String(n)), `part ${n}`); put(at, `newest ${n}`); last = n; await new Promise((ok) => setTimeout(ok, 2 * Math.random())); } writing = false; })();
   const asks = async () => {
     while (writing) {
       const n = last + 1, r = await raw(url(gen, String(n)));
       if (r.res.statusCode === 200) continue;
-      carried++;
+      carried++; missed = n;
       const newest = Number(r.body.toString().slice(7));
       assert.ok(newest < n, `part ${n} is said not to be there, by a pointer that names ${newest}`);
     }
   };
   try {
     await Promise.all([writer, ...Array.from({ length: 6 }, asks)]);
-    assert.ok(carried > 50, `${carried}`);
-  } finally { s.close(); }
+    assert.ok(carried >= 250, `${carried}`);
+  } finally { writing = false; s.close(); }
 });
