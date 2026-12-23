@@ -171,7 +171,7 @@ fn a_loft_whose_only_ladder_has_no_room_keeps_it() {
         ways: vec![ladder],
         ..loft()
     };
-    t.solids = vec!["[-500, 388, 50, 50, 0, 0, 2500]"];
+    t.solids = vec!["[-500, 328, 50, 50, 0, 0, 2500]"];
     assert_eq!(
         ways(std::slice::from_ref(&t), Size::Standard)["ladder"],
         "kept"
@@ -228,7 +228,7 @@ fn an_edited_town_keeps_what_one_started_anew_keeps() {
     house.solids.clear();
     // Each edit: whose solids, what they become, and how many crossings are kept then. The house's post beside `up`,
     // a chest on the roof, the post gone, both back, the chest gone.
-    let post = [2500, 388, 50, 50, 0, 3000, 6500];
+    let post = [2500, 328, 50, 50, 0, 3000, 6500];
     let chest = [2000, 1000, 200, 200, 0, 6000, 6800];
     let edits: [(&str, &[[u64; 7]], usize); 5] = [
         ("house", &[post], 1),

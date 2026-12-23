@@ -116,8 +116,8 @@ const NO_ROOM: [(&str, &str); 5] = [
         "a soffit just too low",
         "[1000, 0, 200, 600, 0, 3100, 3200]",
     ),
-    // Its near face 338 mm from the line: inside a standard body's 340.
-    ("a post beside it", "[1000, 388, 50, 50, 0, 1000, 3500]"),
+    // Its near face 278 mm from the line: inside a standard body's 280.
+    ("a post beside it", "[1000, 328, 50, 50, 0, 1000, 3500]"),
     // 750 mm high across the line.
     ("a table across it", "[1000, 0, 100, 600, 0, 1000, 1950]"),
     // A kerb 4 mm higher: its top stands more than a step over the feet all the way over it. The feet come within
