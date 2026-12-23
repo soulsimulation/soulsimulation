@@ -22,7 +22,7 @@
 
 use super::Turn;
 use super::scene::{Doorway, Scene, TREAD_DEPTH, Terrain, Xz};
-use super::{Meet, OpenGround, Piece, SQUARE, Wet, prepare};
+use super::{Meet, OpenGround, Piece, SQUARE, Wet, prepare_on};
 use replica::ids::Id;
 use replica::tree::{Handle, Tree};
 use replica::world_model::show;
@@ -614,8 +614,9 @@ impl Index {
                     .cloned(),
             );
             let terrain = scene.terrain.clone();
+            let only = squares.iter().copied().collect();
             let mut open = OpenGround(
-                prepare(&scene, radius, Turn::NONE).map_err(|_| "the scene")?,
+                prepare_on(&scene, radius, Turn::NONE, Some(&only)).map_err(|_| "the scene")?,
                 None,
             );
             open.1 = terrain;

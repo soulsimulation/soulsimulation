@@ -778,6 +778,7 @@ test('entries: plan lists each world\'s changes and changes nothing; the move st
   exe(join(bins, 'worldd'), [
     'case "$1" in schemas) exit 0 ;; entries) ;; *) exit 1 ;; esac',
     '[ -d "$6/body" ] || exit 1',
+    '[ -z "$SLOW_ENTRIES" ] || exec sleep 60',
     'echo "ride: a ride line the world prints"',
     'echo "entries: ${4##*/}: change eden:humanoid aaaaaaaaaaaa..bbbbbbbbbbbb (eden.humanoid.json)"',
     'if [ "$2" = stage ]; then mkdir -p "$4/entries.next"; echo new > "$4/entries.next/eden.humanoid.json"; echo "entries: ${4##*/}: 1 staged, 0 unchanged"; fi',
@@ -790,6 +791,7 @@ test('entries: plan lists each world\'s changes and changes nothing; the move st
     'f="$WORLDS_ROOT/worlds/$1"',
     `if [ -d "$f/entries.next" ]; then echo "$1 rehearsed $(cat "$f/entries.next/eden.humanoid.json")" >> "${deployed}"; else echo "$1 rehearsed own" >> "${deployed}"; fi`,
     '[ -z "$FAIL_DEPLOY" ] || exit 1',
+    '[ -z "$KILL_DEPLOY" ] || { echo note > "$f/entries.swapping"; exit 137; }',
     'if [ -d "$f/entries.next" ]; then mv "$f/entries" "$f/entries.before"; mv "$f/entries.next" "$f/entries"; fi',
   ].join('\n'));
   exe(join(bins, 'gateway-upgrade'), 'exit 0');
@@ -824,6 +826,14 @@ test('entries: plan lists each world\'s changes and changes nothing; the move st
   assert.equal(read(worlds, 'up/entries/eden.humanoid.json'), 'old\n', 'a plan changes nothing');
   assert.equal(existsSync(join(worlds, 'up/entries.next')), false, 'a plan stages nothing');
 
+  // One that does not come back is stopped, says so, and stops nothing else.
+  if (spawnSync('timeout', ['--version']).status === 0) {
+    const slow = run(['entries', 'stage', sha], { ...env, SLOW_ENTRIES: '1', ENTRIES_WITHIN_S: '1' });
+    assert.equal(slow.status, 0, slow.stdout + slow.stderr);
+    assert.match(slow.stdout, /^entries: up: not upgraded: worldd entries stage stopped \(exit 124; it has 1 s\)$/m);
+    assert.equal(existsSync(join(worlds, 'up/entries.next')), false, 'nothing staged');
+  }
+
   // A failed deploy leaves the world's own entries and nothing staged.
   const failed = run(['move', sha, 'up'], { ...env, FAIL_DEPLOY: '1' });
   assert.equal(failed.status, 3, failed.stdout + failed.stderr);
@@ -831,6 +841,12 @@ test('entries: plan lists each world\'s changes and changes nothing; the move st
   assert.equal(read(worlds, 'up/entries/eden.humanoid.json'), 'old\n');
   assert.equal(existsSync(join(worlds, 'up/entries.next')), false);
   assert.deepEqual(read(deployed).trim().split('\n'), ['up rehearsed new'], 'the deploy rehearsed the release\'s entries');
+
+  // One killed as it swaps them (#9483): entries.next may be the world's own by then, and stays for the next look.
+  const killed = run(['move', sha, 'up'], { ...env, KILL_DEPLOY: '1' });
+  assert.equal(killed.status, 3, killed.stdout + killed.stderr);
+  assert.equal(existsSync(join(worlds, 'up/entries.next')), true, 'left as the kill left it');
+  rmSync(join(worlds, 'up/entries.swapping'));
 
   rmSync(deployed);
   const moved = run(['move', sha, 'up'], env);
