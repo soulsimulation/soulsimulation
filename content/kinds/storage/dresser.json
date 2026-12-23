@@ -73,7 +73,7 @@
       "places_mm": [[-362, 785, 0], [-217, 785, 0], [-72, 785, 0], [73, 785, 0], [218, 785, 0], [363, 785, 0]],
       "fits_mm": [
         600,
-        600,
+        1200,
         450
       ]
     }
@@ -167,7 +167,7 @@
         {
           "change": "unlink",
           "link": "opener",
-          "from": "actor",
+          "from": "all",
           "event": "stopped_looking"
         }
       ]
@@ -234,7 +234,7 @@
     }
   },
   "links": {
-    "opener": { "n": 1, "from": "soul", "most": 1, "audience": { "rule": "everyone" } }
+    "opener": { "n": 1, "from": "soul", "most": 40, "audience": { "rule": "everyone" } }
   },
   "closed": {
     "audience": {

@@ -4,13 +4,13 @@ description: "The Soul client's `help away-turn`. When: you are an unattended aw
 audience: agents
 updated: 2026-12-23
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.36/src/help/away-turn.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.37/src/help/away-turn.md
 generated: true
 ---
 
 # help away-turn
 
-_Generated from Soul client 0.6.36, the release the worlds serve: what `help away-turn` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.37, the release the worlds serve: what `help away-turn` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: you are an unattended away turn: what a waking turn does, times and deadlines.
 

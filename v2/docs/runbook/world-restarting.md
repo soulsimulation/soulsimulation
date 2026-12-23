@@ -197,16 +197,35 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   that only grows means the store refuses every delete; `generations` that only grows means the backup is not
   current. Nothing else waits on either. Before 0.139 one refused delete switched the clean-up off until the world
   restarted.
-- **A store that stalls after the archive opens.** A running history archiver never stops on a store that does not
-  answer: the write (or read) it is on is tried again after 1, 2, 4 … s, then every 60 s, until the store answers,
-  and the parts that come meanwhile wait in order: up to 64 MiB of them in memory, the rest in the log on the disk,
-  which the compactor keeps until they are archived and which the archiver reads on from once the store answers. An
-  outage of any length costs at most that memory, and nothing is dropped. The journal says `worldd: the archive is
-  behind, the world goes on: <fault>; try <n> unanswered, the next in <ms> ms`, then `the archive caught up`.
-  `health.json` has `"archive":{"state":"behind","fault":…,"tries":…,"next_try_ms":…,"queued":<parts>,
+- **A store that stalls or refuses after the archive opens.** A running history archiver never stops on a store that
+  does not answer or refuses (`store-unreachable`; `store-error`, a 403 or a full disk): the write (or read) it is on
+  is tried again after 1, 2, 4 … s, then every 60 s, until the store answers, and the parts that come meanwhile wait
+  in order: up to 64 MiB of them in memory, the rest in the log on the disk, which the compactor keeps until they are
+  archived and which the archiver reads on from once the store answers. An outage of any length costs at most that
+  memory, and nothing is dropped. The journal says `worldd: the archive is behind, the world goes on: <fault>; try <n>
+  unanswered, the next in <ms> ms`, then `the archive caught up`. `health.json` has
+  `"archive":{"state":"behind","fault":…,"tries":…,"next_try_ms":…,"queued":<parts>,
   "queued_bytes":<bytes>,"in_log":<records>,"behind_s":<seconds>}` (`current` once answered; the counts are in every
-  state, `in_log` the records left in the log for it; `behind_s` only while it is behind, how long it has been). A write whose answer was lost is read back: these bytes there are this write's. A refusal of another kind ends the archiver with `"state":"stopped"` and its fault; a restart
-  starts it again from the log.
+  state, `in_log` the records left in the log for it; `behind_s` only while it is behind, how long it has been;
+  `open_records` and `open_bytes`, also in every state, are the records of the archive's open object, kept in memory
+  until they make 64 MiB or a day ends, and 0 while an archiver that ended waits to begin anew). A write whose answer
+  was lost is read back: these bytes there are this write's.
+- **An archiver that ends begins anew by itself, or says why not** (#9833). After a panic (`archiver-panicked`), a log
+  it could not read (`log-read`, `log-io`) or a write whose condition failed (`precondition-failed`), it lets go of
+  what it held and opens again after 1, 5 and 15 s, 1 and 5 minutes, then every 15 minutes, until it has passed the
+  place where it ended. An open the store refuses is tried again after 1, 2, 4 … s, then every 60 s. It goes on from
+  its closed objects and the log, as after a restart. Before each of these, and before a refused call is tried again,
+  it asks whether the world still holds its claim. It makes the public history again from its first part, and
+  publishes nothing of the day it is in until it has caught up, so the days' lists of minutes never get shorter for
+  viewers. Some things do for that time, as after a restart: the year's count of events, and a fork's list of events
+  since its last closed object and the minute that object ends in. The journal says `worldd: the archiver ended, the
+  world goes on: <fault>; …, it begins anew in <ms> ms`, then `the archive caught up`; `health.json` says `behind`
+  meanwhile. Every other refusal says that the history does not fit together (`archive-gap`, `archive-missing`,
+  `archive-hash`, `archive-crc`, a record this build does not read, …) or that another process holds the claim
+  (`claim-taken`). It ends the archiver for good with `"state":"stopped"` and its fault, nothing is written past it,
+  and the log on the disk is no longer cut. A restart meets the same bytes, and a world that is no fork may end at its
+  start on them: look at the named object first ([alerts.md](alerts.md), `archive`). `"faults"` and `"last_fault"` in
+  `"archive"` count what held the archiver up since the world's start, and stay once it is `current`.
 - **A world's writes wait for their answer by their size.** A write's body is sent once the connection's buffer holds
   it, so a large object's tail may still be on the wire while the answer is awaited: a world's store waits 5 s for a
   write's answer, plus 1 s per MiB sent. A small write that is not answered is still found within 5 s.
@@ -275,7 +294,7 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   what it used. Since M3 (#5483) a world's allocator is jemalloc, which gives back a page left free for about ten
   seconds on its own background threads, busy or idle, so the two above and the give-back after a backlog of ticks that
   waited for the disk (`answers::TRIM`) no longer matter (glibc keeps only what C code allocates); `health.json` has `"memory":{"in_use_bytes":<n>,"held_bytes":<n>}`: held well above in use is memory
-  kept, in use growing is a leak. A release does not install `worldd@.service` (its move ships only the directory's and the origin's
+  kept, in use growing by more than the archive's `open_bytes` is a leak. A release does not install `worldd@.service` (its move ships only the directory's and the origin's
   units): the install does (`install-v2.yml` apply, [install](install.md)), and a world takes the unit's environment at
   its next start.
 
@@ -316,12 +335,20 @@ There is no start limit (`StartLimitIntervalSec=0`) and no breaker. Every failur
 (`systemctl restart`) is no failure.
 
 There are two exceptions. The first (#7783) is a launch that no retry can fix. The directory may answer that it holds no record of the
-world (`pin.missing: record-missing`), or the world's archive guard may refuse it (archived, or a bad local fence).
+world (`pin.missing: record-missing`), or the world is archived, by its row in the world list or by its fence on this
+machine, or that fence is there and bad.
 Either way the launcher writes `exit held: <reason>` and exits 76, and the unit does not restart it
 (`RestartPreventExitStatus=75 76`). The world is `held`, and the watcher's look lists it as trouble with that reason.
 Before #7783 such worlds looped every 29 s for ever. Bring one back by fixing the reason, for example by pinning it
 (`supervisor pin`) or restoring its record, then `bash v2/tools/ops/world-start.sh <world>`. A store that is out of
 reach with no cached copy is still `pin.missing` (exit 77) and is retried.
+
+A launch that cannot learn whether the world is archived starts nothing and is retried: a world list that does not read,
+settings of the store that are wrong, or a folder of fences that cannot be looked into. It exits 80, `archive.unread` in
+the restart record, and its journal has the reason: `launch: archive.unread: <reason>`. Mend that, and every world that
+waited starts at its next try, within 29 s. It is not started meanwhile, because it might be archived; a store out of
+reach is the one exception, as before: this machine's fence and its cached pin decide then. A world whose accepted
+handoff is just being finished starts: its row says whether it is archived.
 
 The second (#8105) is a world the kernel killed for memory three times within 30 minutes. It would take memory and
 processor time from every other world for as long as it looped, so its next launch is refused the same way:

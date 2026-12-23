@@ -837,6 +837,10 @@ fn retire_setdown_answer(
     Ok(())
 }
 
+/// The format of what a checkpoint's seed holds ([`Carry`]), as `worldd schemas` names it to a rollback's check
+/// (#9726). Raised with any key or row shape that a build before it would refuse (`checkpoint-carry`).
+pub const CARRY_FORMAT: u64 = 1;
+
 /// What a restart needs besides the tree, kept in a checkpoint's seed (K5 keeps the seed opaque; K18c, #3176):
 /// `{1: [[actor, last sequence, [[sequence, answer frame], ...]], ...], 2: next intent counter, 3: [body row, ...]
 /// (`crate::bodies::row`), 4: the tick, 5: the active order starts, 6: the wind-down's state, one record of the rule
@@ -1002,6 +1006,7 @@ impl Carry {
         let Ok(Value::Map(m)) = decode(seed).map(|d| d.value) else {
             return Ok(None);
         };
+        // A key more raises [`CARRY_FORMAT`].
         if let Some(k) = m.keys().find(|k| !(1..=11).contains(*k)) {
             return Err(bad(format!(
                 "the carry holds key {k}, which this build does not read"
@@ -6148,6 +6153,14 @@ impl Clock {
                     souls,
                     maps,
                 } = k;
+                let changes = effects.iter().flat_map(|e| match &e.body {
+                    Body::Changes(cs) => cs.as_slice(),
+                    _ => &[],
+                });
+                self.ends_there(changes.filter_map(|c| match &c.change {
+                    Change::Remove { node } => Some((None, *node)),
+                    _ => None,
+                }))?;
                 outside_lowering(self.engine.as_ref(), &self.replica, &effects, None)
                     .map_err(edit_lowering)?;
                 let sizes = self
@@ -6362,6 +6375,13 @@ impl Clock {
                         detail: "definitions changed after preparation".into(),
                     });
                 }
+                let ops = prepared.0.checked.edit.ops.iter().enumerate();
+                self.ends_there(ops.filter_map(|(i, op)| match op {
+                    edit::Op::Remove {
+                        node: edit::Ref::Node(gone),
+                    } => Some((Some(i), *gone)),
+                    _ => None,
+                }))?;
                 if let Some(maps) = &prepared.4 {
                     outside_lowering(
                         self.engine.as_ref(),
@@ -8205,6 +8225,31 @@ impl Clock {
             rest: Rest::new(),
         };
         self.write_own(vec![changes, timers], "the sky");
+    }
+
+    /// Whether an edit or an undo that removes the nodes `gone` (each with the operation that does) takes away a thing, or
+    /// what it is in, that an act ending in this tick has entries at: worked out as the bodies stepped, written after
+    /// the edits ([`Clock::write_forms`]). Refused as an edit on what changed since its check is, so the act's end is
+    /// written and the edit asked again (#9728): a leave holds no place of its thing any more in its last ticks, and an
+    /// end at a thing just removed would be refused by the world.
+    fn ends_there(
+        &self,
+        mut gone: impl Iterator<Item = (Option<usize>, Id)>,
+    ) -> Result<(), Refused> {
+        let tree = self.replica.tree();
+        let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
+        let out = self.forms.forms.out.iter().map(|e| e.envelope.node);
+        let ends: BTreeSet<Id> = out
+            .flat_map(|n| std::iter::successors(Some(n), up))
+            .collect();
+        match gone.find(|(_, id)| ends.contains(id)) {
+            Some((op, _)) => Err(Refused {
+                op,
+                name: "edit.stale",
+                detail: "an act at it ends just now".into(),
+            }),
+            None => Ok(()),
+        }
     }
 
     /// The creator's weather a batch asks for (#3695), checked against world time `now`: none when it sets no weather
@@ -13788,7 +13833,7 @@ pub fn start<S: Storage + 'static>(
         ways_out: 0,
         ways_gone: false,
         edited: Vec::new(),
-        history: sim::edit::undo::History::default(),
+        history: sim::edit::undo::History::of(&kinds),
         closed,
         containers,
         creator: edits_of,

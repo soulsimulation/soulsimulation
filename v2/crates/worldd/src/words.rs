@@ -76,6 +76,28 @@ pub fn scope(lineage: Scope) -> Scope {
     Scope(s)
 }
 
+/// What the world's backup saves of its words and of its removal list when a file of them is damaged
+/// ([`sim::text::mended`]); said when the number of damaged places changes.
+pub fn mend() -> directoryd::backup::Mend {
+    let said = std::cell::RefCell::new(BTreeMap::new());
+    Box::new(move |store, files, last| {
+        if !["text", "removals"].contains(&store.name.as_str()) {
+            return Ok(None);
+        }
+        let mended = sim::text::mended(files, last)?;
+        let places = mended.as_ref().map_or(0, |m| m.places);
+        let before = said.borrow_mut().insert(store.name.clone(), places);
+        if places > 0 && before != Some(places) {
+            eprintln!(
+                "worldd: backup: {}: {places} damaged place(s) in its file on the disk; its saved copy is mended from \
+                 the one before",
+                store.name
+            );
+        }
+        Ok(mended.map(|m| m.files))
+    })
+}
+
 /// A store in memory, for a world given none (its words do not outlive the process).
 pub fn in_memory(lineage: Scope) -> R<Store> {
     Store::open_mem(Mem::default(), Mem::default(), Minter::new(scope(lineage)))
