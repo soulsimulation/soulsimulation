@@ -3028,7 +3028,11 @@ impl Forms {
 
     /// Why run `run` may not go on: something its asker named is gone, or out of the asker's sight, since. Never of a
     /// leave, which is always taken, nor of a long form, whose earlier stages may have put it there.
-    fn lost_sight<G: Geometry, R: Reach>(&self, w: &World<'_, G, R>, run: RunId) -> Option<Refusal> {
+    fn lost_sight<G: Geometry, R: Reach>(
+        &self,
+        w: &World<'_, G, R>,
+        run: RunId,
+    ) -> Option<Refusal> {
         let fr = self.runs.get(&run)?;
         let noted = &fr.noted;
         let leaves = noted.touch.as_ref().is_some_and(touch::Touch::gives_up);

@@ -13653,7 +13653,7 @@ pub fn start<S: Storage + 'static>(
     let judges = edits.is_some();
     let defined_seen = definition_basis(world.tree());
     let containers = crate::closed::Containers::of(&closed, world.tree());
-    let shared = Arc::clone(&closed);
+    let closed_kinds = Arc::clone(&closed);
     let build = move || Clock {
         #[cfg(any(test, debug_assertions))]
         form_committed: cfg.form_committed.take(),
@@ -13736,7 +13736,7 @@ pub fn start<S: Storage + 'static>(
         undone: Vec::new(),
         walkers,
         forms: {
-            let mut acts = Acts::pinned((kinds, shared), library, header, forms_scope);
+            let mut acts = Acts::pinned((kinds, closed_kinds), library, header, forms_scope);
             acts.defer_solids = judges;
             acts.stocks(Arc::clone(&cfg.stocks));
             acts.no_reach(Arc::clone(&cfg.no_reach));
