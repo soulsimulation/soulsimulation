@@ -320,6 +320,15 @@ fn rank(l: Level) -> usize {
         .unwrap_or(ORDER.len() - 1)
 }
 
+/// How far a subscriber has come in what it is sent again (#9515).
+struct Behind {
+    /// The utterance to go on with, counted from the hub's first.
+    next: u64,
+    /// The second it asked from, and whether the hub still has all it heard since.
+    since: i64,
+    whole: bool,
+}
+
 struct Sub {
     scopes: Vec<Scope>,
     /// The audience ids it is in, besides everyone.
@@ -339,6 +348,9 @@ struct Sub {
     /// Counts by cell were not sent this second: every table is sent whole next second.
     resync: bool,
     urgent: VecDeque<Out>,
+    /// What it asked to be sent again and was not yet ([`Hub::again`]): until it has it all, what is said to it now waits
+    /// its turn in the hub too.
+    behind: Option<Behind>,
     out: Vec<Out>,
     spent: u64,
     /// What this second cost, or would have, at each level ([`ORDER`]), urgent items included.
@@ -408,6 +420,48 @@ impl Sub {
                 map(vec![(1, Value::Uint(7)), (2, node.to_value())]),
             )?;
         }
+        Ok(())
+    }
+
+    /// Queues what it is sent again, as much as its second has room for (#9515): read and put together only as it is
+    /// sent, so that hundreds who ask at once cost what they are sent, not all they missed. Then whether that was all.
+    /// `gone`: how many utterances the hub has let go, before those of `said`.
+    fn catch_up(
+        &mut self,
+        said: &VecDeque<(i64, Utterance)>,
+        gone: u64,
+        store: Option<&Store>,
+    ) -> R<()> {
+        let Some(mut b) = self.behind.take() else {
+            return Ok(());
+        };
+        let bytes = |s: &Sub, from: usize| -> u64 {
+            let queued = s.urgent.iter().skip(from);
+            queued.map(|o| o.bytes.len() as u64).sum()
+        };
+        let mut full = self.spent + bytes(self, 0);
+        if b.next < gone {
+            (b.next, b.whole) = (gone, false);
+        }
+        // One more than fits, which goes first the next second.
+        while full <= self.budget {
+            let at = usize::try_from(b.next - gone).unwrap_or(usize::MAX);
+            let Some((_, u)) = said.get(at) else {
+                return self.push_urgent(
+                    Kind::Again,
+                    map(vec![
+                        (1, Value::Uint(12)),
+                        (2, int(b.since)),
+                        (3, Value::Uint(u64::from(b.whole))),
+                    ]),
+                );
+            };
+            let before = self.urgent.len();
+            tell(self, store, u)?;
+            full += bytes(self, before);
+            b.next += 1;
+        }
+        self.behind = Some(b);
         Ok(())
     }
 
@@ -654,6 +708,8 @@ pub struct Hub {
     /// The newest utterances in log order, each with the newest second reached when it was read (never less than one
     /// whose counts were sent before it), at most [`SAID_KEPT`] (#9515).
     said: VecDeque<(i64, Utterance)>,
+    /// How many utterances were let go before those.
+    gone: u64,
     /// The first world second of which every utterance is in `said`; none before the first tick.
     said_from: Option<i64>,
     /// The runs of seconds since then of which no tick was read, first and last (#9515): the world stood still, or did
@@ -1007,6 +1063,7 @@ impl Hub {
             tables: BTreeSet::new(),
             resync: false,
             urgent: VecDeque::new(),
+            behind: None,
             out: Vec::new(),
             spent: 0,
             cost: [0; 4],
@@ -1040,9 +1097,10 @@ impl Hub {
         Ok(self.subs.len() - 1)
     }
 
-    /// Queues for `sub` again what was addressed to it from world second `since` on, what it hears and may read of it as
-    /// when it was said, then whether that is all of it (#9515). For the gateway alone, which asks for a subscription it
-    /// let go of: what a client sends never reaches here.
+    /// Sends `sub` again what was addressed to it from world second `since` on, what it hears and may read of it as when
+    /// it was said, then whether that is all of it (#9515): as much as its budget has room for now, and on from there
+    /// each second. For the gateway alone, which asks for a subscription it let go of: what a client sends never reaches
+    /// here.
     ///
     /// A second this world has not reached was heard of it before it went back to an older state: what it has is sent
     /// from the first, and is not all. Nor is it all from a second it has no tick of, though it is past it by now.
@@ -1053,19 +1111,14 @@ impl Hub {
         let Some(s) = self.subs.get_mut(sub).and_then(Option::as_mut) else {
             return Ok(());
         };
-        for (second, u) in &self.said {
-            if ahead || *second >= since {
-                tell(s, self.words.as_deref(), u)?;
-            }
-        }
-        s.push_urgent(
-            Kind::Again,
-            map(vec![
-                (1, Value::Uint(12)),
-                (2, int(since)),
-                (3, Value::Uint(u64::from(whole))),
-            ]),
-        )?;
+        // Each is kept with the newest second reached, so their seconds never go back.
+        let first = self.said.partition_point(|(s, _)| !ahead && *s < since);
+        s.behind = Some(Behind {
+            next: self.gone + first as u64,
+            since,
+            whole,
+        });
+        s.catch_up(&self.said, self.gone, self.words.as_deref())?;
         s.send(Vec::new());
         Ok(())
     }
@@ -1364,7 +1417,9 @@ impl Hub {
             self.nodes = self.node_seconds(second)?;
         }
         for u in &said {
-            for s in self.subs.iter_mut().flatten() {
+            // One still sent what it missed is told of this in its turn.
+            let there = self.subs.iter_mut().flatten();
+            for s in there.filter(|s| s.behind.is_none()) {
                 tell(s, self.words.as_deref(), u)?;
             }
         }
@@ -1388,6 +1443,7 @@ impl Hub {
             if self.said.len() > SAID_KEPT
                 && let Some((gone, _)) = self.said.pop_front()
             {
+                self.gone += 1;
                 self.said_from = self.said_from.max(Some(gone + 1));
             }
         }
@@ -1395,6 +1451,9 @@ impl Hub {
             && Some(*last) < self.said_from
         {
             self.holes.pop_front();
+        }
+        for s in self.subs.iter_mut().flatten() {
+            s.catch_up(&self.said, self.gone, self.words.as_deref())?;
         }
         // #9271: what an order tells its own Soul is urgent, whatever the level of its view: a line forms in a crowd,
         // where the level is lowered to one that sends no entry, and an offer stands for seconds.
@@ -2206,34 +2265,36 @@ mod seed_speech_tests {
         );
     }
 
+    /// A whisper to body `to`, in a tick of its own at world second `second`.
+    fn whisper(hub: &mut Hub, second: i64, sequence: u64, to: u64) {
+        let audience = Audience::Of(id(to));
+        let said = Said {
+            words: id(90),
+            reach_mm: 1_000,
+            audience,
+            hearers: BTreeSet::from([id(to)]),
+            length: 500_000,
+        };
+        let mut e = effect(id(4), Vec::new(), Some(vec![said.event()]));
+        e.envelope.audience = audience;
+        e.envelope.sequence = sequence;
+        e.envelope.at = second * SAMPLE_US;
+        let part = map(vec![
+            (
+                1,
+                Value::Bytes(Hash::of(Purpose::Fixture, b"9515").to_bytes()),
+            ),
+            (2, Value::Array(vec![e.to_value()])),
+        ]);
+        hub.tick(&Part::read(&encode(&part).unwrap()).unwrap())
+            .unwrap();
+    }
+
     /// #9515: one who missed what was addressed to it is sent it again from the second it asks for, only what it hears
     /// and may read, and told whether that is all of it.
     #[test]
     fn i9515_what_was_addressed_to_it_is_sent_again_from_a_second() {
         let mut hub = Hub::new();
-        let whisper = |hub: &mut Hub, second: i64, sequence: u64, to: u64| {
-            let audience = Audience::Of(id(to));
-            let said = Said {
-                words: id(90),
-                reach_mm: 1_000,
-                audience,
-                hearers: BTreeSet::from([id(to)]),
-                length: 500_000,
-            };
-            let mut e = effect(id(4), Vec::new(), Some(vec![said.event()]));
-            e.envelope.audience = audience;
-            e.envelope.sequence = sequence;
-            e.envelope.at = second * SAMPLE_US;
-            let part = map(vec![
-                (
-                    1,
-                    Value::Bytes(Hash::of(Purpose::Fixture, b"9515").to_bytes()),
-                ),
-                (2, Value::Array(vec![e.to_value()])),
-            ]);
-            hub.tick(&Part::read(&encode(&part).unwrap()).unwrap())
-                .unwrap();
-        };
         // What a new subscriber following `body` is sent again since `second`: the sequences, and whether it is all.
         let again = |hub: &mut Hub, body: u64, second: i64| {
             let r = Request {
@@ -2334,5 +2395,65 @@ mod seed_speech_tests {
         assert!(!again(&mut hub, 2, 14).1, "before the oldest run held");
         assert!(again(&mut hub, 2, 41).1);
         assert!(again(&mut hub, 2, 41 + 10 * runs).1);
+    }
+
+    /// #9515: one who missed more than its budget holds is sent it over the seconds that follow, in order and each once,
+    /// with what is said to it meanwhile; no more waits in memory than its second has room for; and it is told that it
+    /// was all, or that the hub let some go before their turn.
+    #[test]
+    fn i9515_much_that_was_missed_is_read_only_as_it_is_sent() {
+        const BUDGET: u64 = 8_000;
+        // One line a second goes on, and in the second case a flood of them comes first.
+        for (flood, whole) in [(1, true), (SAID_KEPT as u64 / 2, false)] {
+            let mut hub = Hub::new();
+            let mut sequence = 0;
+            let mut says = |hub: &mut Hub, second: i64, lines: u64| {
+                for _ in 0..lines {
+                    sequence += 1;
+                    whisper(hub, second, sequence, 3);
+                }
+                sequence
+            };
+            says(&mut hub, 10, 1);
+            says(&mut hub, 11, SAID_KEPT as u64 - 100);
+            let r = Request {
+                scopes: vec![Scope::Follow(id(3))],
+                level: Level::Counts,
+                budget: BUDGET,
+            };
+            let sub = hub.subscribe_as(r, BTreeSet::from([id(3)])).unwrap();
+            hub.again(sub, 11).unwrap();
+            let (mut got, mut told) = (Vec::new(), None);
+            let mut last = 0;
+            for second in 12..200 {
+                let queued: usize = {
+                    let s = hub.subs[sub].as_ref().unwrap();
+                    s.urgent.iter().map(|o| o.bytes.len()).sum()
+                };
+                assert!(queued as u64 <= BUDGET, "{queued} bytes wait");
+                let out = hub.drain(sub);
+                let sent: usize = out.iter().map(|o| o.bytes.len()).sum();
+                assert!(sent as u64 <= BUDGET, "{sent} bytes in second {second}");
+                for o in &out {
+                    if let Some(h) = heard(&o.bytes).unwrap() {
+                        got.push(h.sequence);
+                    } else if o.kind == Kind::Again {
+                        let Value::Map(m) = decode(&o.bytes).unwrap().value else {
+                            panic!("a map");
+                        };
+                        assert_eq!(told, None, "told once");
+                        told = Some(m[&3] == Value::Uint(1));
+                    }
+                }
+                if told.is_some() && got.last() == Some(&last) {
+                    break;
+                }
+                last = says(&mut hub, second, if second < 14 { flood } else { 1 });
+            }
+            assert_eq!(told, Some(whole));
+            assert!(got.is_sorted_by(|a, b| a < b), "in order, each once");
+            let all = 2..=last;
+            assert_eq!(all.eq(got.iter().copied()), whole, "{} sent", got.len());
+        }
     }
 }
