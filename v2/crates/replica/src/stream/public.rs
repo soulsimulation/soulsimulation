@@ -2889,6 +2889,27 @@ impl PublicPlayer {
         self.next = 0;
         Ok(())
     }
+    /// Goes on as [`PublicPlayer::start`] would from the baseline a writer has just made of this very state (#8092):
+    /// `generation` is that baseline's SHA-256 and `record` its record. The state and its digest stay, neither decoded
+    /// nor worked out again; all else is as a start leaves it, so the next part is cut and checked as a new viewer
+    /// plays it: every node last changed at the baseline's version (a viewer that crosses knows more), nothing sampled
+    /// yet, and nothing worked out from the state kept.
+    pub fn go_on(&mut self, generation: &[u8], digest: &[u8], record: u64) -> R<()> {
+        let version = self.version();
+        let changed = arr(field(map(&self.state)?, 2)?)?
+            .iter()
+            .map(|row| Ok((read_id(&arr(row)?[0])?, version)))
+            .collect::<R<_>>()?;
+        self.cross(generation, digest)?;
+        self.changed = changed;
+        self.samples = Vec::new();
+        self.events = Vec::new();
+        self.record = record;
+        self.enc = None;
+        self.incident.replace(None);
+        self.frames.replace(None);
+        Ok(())
+    }
     /// Works out the state's digest when parts were played deferred since it was last worked out, and refuses the
     /// state (`stream-digest`) unless it is the digest the newest part claimed.
     pub fn verify(&mut self) -> R<()> {
