@@ -25,7 +25,9 @@ Each has one owning program; the list says how each is copied.
 The log and its checkpoints are listed too, as `o3`: O3 ships them. A task that adds a store adds a line;
 `cargo test -p backup` makes a data folder with every program's own open calls and fails on any file no line covers.
 
-**The copy.** SQLite's online backup, never a file copy. Each copy is sealed (AES-256-GCM, the object's key bound
+**The copy.** SQLite's online backup, never a file copy. A folder is listed before and after its files are read,
+and read again when it changed meanwhile; one that cannot be read is a failure of that store, never an empty folder, and
+nothing is sent. Each copy is sealed (AES-256-GCM, the object's key bound
 in) under a key derived from the recovery passphrase, and put at `store/<name>` (a world's at
 `store/worlds/<world>/<name>`) in the world's bucket, beside O3's `part/` pieces. The bucket holds the newest copy of
 each store. The shape is today's offsite target's: an S3-compatible bucket and its key pair
@@ -85,8 +87,12 @@ restore stays in `v2/tools/ops/backup/`.
 
 Each program says once at start what it ships and where (`<program>: backup: shipping text, removals, world-tokens,
 world-soul-notices, uploads, facts, world-json, generation to the offsite bucket` for a world), or `<program>: backup: no bucket (SOULS_BACKUP_URL is not set); its stores are not shipped`, and then
-runs as before. A bucket set without a key file refuses the start. A copy that fails is said once and retried each
-second (`backup: not shipped, ...`), and `backup: shipping again` follows when it goes through.
+runs as before. A bucket set without a key file refuses the start.
+
+A copy that fails is said (`backup: not shipped, ...: <store> (<n> s behind): <why>`, and again every ten minutes). It
+holds no other store up, and is tried again after 1 s, then less and less often, up to a minute apart, until it goes
+through; `backup: shipping again: <store> (<n> s behind)` then follows. Up to and including 0.197 a copy that failed once
+was not tried again until its file changed or the program restarted, though the log said it was.
 
 Not yet: O20's drill still runs its own stand-in machine-a. The next step is to make machine-a start `directoryd
 --test-sign-in --pairing ... --gateway-tokens ...` and `worldd serve` on a seeded world, with `SOULS_BACKUP_URL=folder:

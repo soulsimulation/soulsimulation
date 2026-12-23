@@ -3080,14 +3080,15 @@ impl Reach for Sight<'_> {
         out: &[Effect],
         body: Id,
         node: Id,
-        form: &str,
-        args: &skills::form_runner::Args,
+        (form, args): (&str, &skills::form_runner::Args),
+        others: &BTreeMap<u64, Vec<Id>>,
     ) -> Result<(), Told> {
         let at = self.tree.handle(node).and_then(|h| self.tree.node(h));
         at.and_then(|n| entry_in(self.kinds, self.tree, &n))
             .map_or(Ok(()), |entry| {
                 let asked = (&*entry, form, args);
-                crate::needs::landing(self.tree, self.kinds, out, body, node, asked, self.now)
+                let world = (self.tree, None, self.kinds, out, Some(others));
+                crate::needs::landing(world, body, node, asked, self.now)
             })
     }
 
@@ -8194,6 +8195,7 @@ impl Acts {
                             &entry,
                             &a.form,
                             &a.args,
+                            &a.empty,
                             now,
                         )
                     });
