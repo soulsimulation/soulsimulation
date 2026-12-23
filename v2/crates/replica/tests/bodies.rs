@@ -83,6 +83,18 @@ fn a2_two_skills_run_at_once_and_a_third_on_a_held_resource_is_refused_by_name()
     let refused = body.start(4, &walk()).map_err(|r| (r.name, r.detail));
     println!("a second walk: {refused:?}");
     assert_eq!(refused.as_ref().map_err(|r| r.0), Err("resource-held"));
+    // #8122: in words an asker can act on: the part by its class, the hold by its plain name and how each such hold
+    // ends; no resource's name and no instance number.
+    let said = refused.as_ref().unwrap_err().1.clone();
+    let walk_name = walk().name;
+    assert!(
+        said.starts_with(&format!(
+            "this body's legs are held {}; next: end that first, then ask again",
+            replica::bodies::by_own(&walk_name)
+        )),
+        "{said}"
+    );
+    assert!(!said.contains("instance") && !said.contains("souls:"), "{said}");
     assert_eq!(body.running().len(), 3, "a refusal changes nothing");
     // A second carry takes the other hand; a third finds both held.
     assert!(body.start(5, &carry()).is_ok());

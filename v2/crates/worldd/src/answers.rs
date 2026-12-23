@@ -3540,12 +3540,53 @@ impl Clock {
             self.names_only_given(answer, given),
             "a refusal that says something is not there names a thing nobody asked for: {answer:?}, asked for {given:?}"
         );
+        let seated = self.seated_said(answer);
+        let answer = seated.as_ref().unwrap_or(answer);
         let unsaid = self.unsaid(answer, given);
         let answer = unsaid.as_ref().unwrap_or(answer);
         encode(&Value::Map(
             [(1, self.version()), (2, answer.to_value())].into(),
         ))
         .unwrap_or_default()
+    }
+
+    /// #8122: a Soul's act refused because its own seat holds its legs (`resource-held` by the seat's claim, as the
+    /// body's claims word it: [`replica::bodies::by_own`]) says what the Soul can act on: the thing it sits, lies or
+    /// stands in, and the rise that frees it. The claims know no thing; the seats do, and every answer is written here.
+    /// None for any other refusal, and for a body no seat holds.
+    fn seated_said(&self, answer: &Answer) -> Option<Answer> {
+        let Answer::Refused {
+            actor: Actor::Soul(soul),
+            reason,
+            detail: Some(words),
+            ..
+        } = answer
+        else {
+            return None;
+        };
+        let by_seat = replica::bodies::by_own(&sim::slots::seated_shape().name);
+        if reason.as_str() != "resource-held" || !words.contains(&by_seat) {
+            return None;
+        }
+        let body = self.life.as_ref()?.life.body_of(*soul)?;
+        let slots = &self.bodies.as_ref()?.slots;
+        let thing = slots.held_by(body)?;
+        let how = match slots.stance(body) {
+            Some(sim::controller::Stance::Lie) => "lying",
+            Some(sim::controller::Stance::Stand) => "standing",
+            _ => "sitting",
+        };
+        let mut out = answer.clone();
+        if let Answer::Refused { detail, .. } = &mut out {
+            *detail = said(
+                reason.as_str(),
+                &format!(
+                    "you are {how} in {}, which holds your legs; next: rise, then ask again",
+                    replica::world_model::show(thing)
+                ),
+            );
+        }
+        Some(out)
     }
 
     /// Whether a Soul's refusal that says something is not there names only ids that Soul gave, or its own (#9226). With
