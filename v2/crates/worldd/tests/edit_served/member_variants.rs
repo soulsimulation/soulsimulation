@@ -85,6 +85,22 @@ struct Variant {
     /// #9356: with `change`, the carrier asks to leave once its crew has walked its lifted part a metre on, with
     /// four places filled, not at the lift.
     walking: bool,
+    /// What the way back meets (trial).
+    meets: Option<Meets>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Meets {
+    /// A Soul that never joined stands half way back.
+    Soul,
+    /// A wall half way back.
+    Wall,
+    /// A part of the same kind lies exactly where the held one lay.
+    Same,
+    /// A beam lies across where the held one lay, off its middle.
+    Across,
+    /// A beam lies across the middle of where it lay.
+    Middle,
 }
 
 const PLAIN: Variant = Variant {
@@ -99,6 +115,7 @@ const PLAIN: Variant = Variant {
     bystander: false,
     turned: 0,
     no_rest: false,
+    meets: None,
     back_taken: false,
     walking: false,
 };
@@ -1320,6 +1337,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             parent,
             carriers.keys().copied(),
             v.back_taken,
+            v.meets.map(|m| (m, author, socket.as_path())),
         );
         return;
     }
@@ -1470,6 +1488,7 @@ fn no_rest(
     parent: Id,
     crews: impl Iterator<Item = Id>,
     back_taken: bool,
+    meets: Option<(Meets, (Id, Actor), &Path)>,
 ) {
     use super::member_wait::leave_wire;
     use worldd::engine::{holds_on, steps::pending_member_leave_answers};
@@ -1549,6 +1568,209 @@ fn no_rest(
     };
 
     const LIFE: i64 = 120_000_000 / TICK_US;
+    if let Some((meets, author, socket)) = meets {
+        let n = before.3.len() as i64;
+        let feet = before.3.iter().fold((0, 0), |a, p| (a.0 + p.x, a.1 + p.z));
+        let _ = (feet, n);
+        // Ahead of the carrier that leads the way back: the one nearer where the part lay, going on from the other.
+        let (f0, f1) = (before.3[0], before.3[1]);
+        let near = |p: Vec3| (p.x - lay.position.x).abs() + (p.z - lay.position.z).abs();
+        let (lead, other) = if near(f0) <= near(f1) { (f0, f1) } else { (f1, f0) };
+        let mid = v3(
+            lead.x + (lead.x - other.x) * 55 / 100,
+            0,
+            lead.z + (lead.z - other.z) * 55 / 100,
+        );
+        eprintln!(
+            "9428: {name}: {meets:?}; the part lay at {:?}, its carriers stand at {:?}, half way is {mid:?}",
+            lay.position, before.3
+        );
+        let mut thing = None;
+        let rules = served_copy(w).1;
+        let op = match meets {
+            Meets::Soul => {
+                hands[5].walk_to(w.ground, mid);
+                let mut was = body_at(w, bodies[5]);
+                for _ in 0..60 {
+                    pass(w, Duration::from_secs(1));
+                    let at = body_at(w, bodies[5]);
+                    if at == was {
+                        break;
+                    }
+                    was = at;
+                }
+                eprintln!("9428: {name}: the Soul stands at {was:?}");
+                None
+            }
+            Meets::Wall => Some(super::wall(w, mid.x, mid.z)),
+            Meets::Same => {
+                let t = first.tree();
+                let kind = t.node(t.handle(load).unwrap()).unwrap().kind().clone();
+                let mut op = super::wall(w, lay.position.x, lay.position.z);
+                let Op::Place {
+                    kind: k, at, fields, ..
+                } = &mut op
+                else {
+                    unreachable!()
+                };
+                *k = kind;
+                at.orientation = lay.orientation;
+                fields.clear();
+                Some(op)
+            }
+            Meets::Across | Meets::Middle => {
+                let off = if meets == Meets::Across { 700_000 } else { 0 };
+                let mut op = on_ground(
+                    w,
+                    &rules,
+                    "mars:deck_beam",
+                    (lay.position.x + off, lay.position.z + off),
+                );
+                let Op::Place { at, .. } = &mut op else {
+                    unreachable!()
+                };
+                at.orientation = Quat::from_yaw_mdeg(45_000).unwrap();
+                Some(op)
+            }
+        };
+        if let Some(op) = op {
+            let got = super::member_bay::try_edit_from(w, socket, author, 900, &[op], true);
+            eprintln!(
+                "9428: {name}: the thing is placed: {} {:?} {:?}",
+                got.kind, got.reason, got.detail
+            );
+            thing = got.names.get(&1).copied();
+            pass(w, Duration::from_secs(2));
+        }
+        // The solids of everything lying loose on the ground, and of the part wherever it is, in the ground's frame.
+        let crossing = |when: &str| {
+            let copy = served_copy(w).0;
+            let t = copy.tree();
+            let g = t.handle(w.ground).unwrap();
+            let boxes = |h| {
+                let n = t.node(h).unwrap();
+                let at = n.place()?;
+                let from = t.handle(n.parent()?)?;
+                let frame = sim::ground::scene::xform_to(t, from, g).ok()?;
+                let (p, q) = (
+                    frame.point(at.position).ok()?,
+                    frame.rot.then(at.orientation).ok()?,
+                );
+                replica::kinds::solid::now(n.fields(), p, q).ok()
+            };
+            let mine = boxes(t.handle(load).unwrap()).unwrap_or_default();
+            let mut shared = Vec::new();
+            let mut others = 0;
+            for h in t.children(g).unwrap_or(&[]) {
+                let n = t.node(*h).unwrap();
+                if n.id() == load || n.slot().is_some() {
+                    continue;
+                }
+                let Some(theirs) = boxes(*h) else { continue };
+                others += theirs.len();
+                for i in &mine {
+                    for j in &theirs {
+                        let band = i.y1.min(j.y1) - i.y0.max(j.y0);
+                        if band > 0 && sim::activity::carry::overlap(&i.ring, &j.ring) {
+                            shared.push((n.id(), n.kind().as_str().to_string(), band));
+                        }
+                    }
+                }
+            }
+            eprintln!(
+                "9428: {name}: {when}: the part's {} solids (underside {:?}) against {others} solids loose on the ground: sharing volume {shared:?}",
+                mine.len(),
+                mine.iter().map(|b| b.y0).min()
+            );
+            shared.len()
+        };
+        crossing("before the leaves");
+        let start = world_tick(w);
+        let limit = (start + LIFE) * TICK_US;
+        for hand in hands.iter_mut().take(4) {
+            leave_wire(hand, parent, limit, false);
+        }
+        let mut told = BTreeSet::new();
+        let mut gone: BTreeMap<usize, i64> = BTreeMap::new();
+        let mut worst = 0;
+        let mut last = String::new();
+        while gone.len() < 4 && world_tick(w) < start + LIFE + 10_000_000 / TICK_US {
+            pass(w, Duration::from_millis(500));
+            let rows = parked();
+            for k in 0..4 {
+                if !gone.contains_key(&k) && !rows.iter().any(|r| r.body == bodies[k]) {
+                    gone.insert(k, (world_tick(w) - start) * TICK_US / 1000);
+                }
+            }
+            let why = said();
+            if !why.is_empty() {
+                told.insert(why);
+            }
+            let copy = served_copy(w).0;
+            let t = copy.tree();
+            let held = t.handle(child).is_some()
+                && in_slot(t, child, sim::activity::carry::SLOT) == Some(load);
+            let at = t.node(t.handle(load).unwrap()).unwrap().place().unwrap().position;
+            let line = format!(
+                "{} feet {:?}",
+                if held { "held".to_string() } else { format!("down at {at:?}") },
+                holders.iter().map(|k| { let p = body_at(w, bodies[*k]); (p.x / 1000, p.z / 1000) }).collect::<Vec<_>>()
+            );
+            if line != last {
+                eprintln!("9428: {name}: {} ms: {line}", (world_tick(w) - start) * TICK_US / 1000);
+                last = line;
+            }
+            worst = worst.max(crossing_quiet(w, load));
+        }
+        pass(w, Duration::from_secs(3));
+        for k in 0..4 {
+            match gone.get(&k) {
+                None => eprintln!("9428: {name}: Soul {k}'s leave NEVER ENDED within {} s", LIFE * TICK_US / 1_000_000 + 10),
+                Some(ms) => {
+                    let (waits, got) = ends(&mut hands[k]);
+                    eprintln!(
+                        "9428: {name}: Soul {k} ({}) ended by {ms} ms after {waits} waits: {} {:?} {:?}",
+                        if holders.contains(&k) { "carrier" } else { "no hold" },
+                        got.kind, got.reason, got.detail
+                    );
+                }
+            }
+        }
+        let n = crossing("after");
+        let copy = served_copy(w).0;
+        let t = copy.tree();
+        let held = t.handle(child).is_some()
+            && in_slot(t, child, sim::activity::carry::SLOT) == Some(load);
+        let node = t.node(t.handle(load).unwrap()).unwrap();
+        let rests = node.place().unwrap();
+        let on_ground = node.parent() == Some(w.ground) && node.slot().is_none();
+        let off = (rests.position.x - lay.position.x)
+            .abs()
+            .max((rests.position.z - lay.position.z).abs());
+        let hands_on: Vec<usize> = holders
+            .iter()
+            .copied()
+            .filter(|k| sim::slots::hands::on_load(t, bodies[*k]).is_some())
+            .collect();
+        let moved: Vec<i64> = holders
+            .iter()
+            .zip(&before.3)
+            .map(|(k, was)| {
+                let at = body_at(w, bodies[*k]);
+                (at.x - was.x).abs().max((at.z - was.z).abs()) / 1000
+            })
+            .collect();
+        eprintln!(
+            "9428: {name}: RESULT leaves ended {}/4 {gone:?}; the part is {} at {:?} ({} mm from where it lay in plan, lay y {}); hands on it {hands_on:?}; carriers moved {moved:?} mm; shared volume now {n}, worst while watched {worst}; the thing {thing:?} at {:?}; the build said {told:?}",
+            gone.len(),
+            if held { "HELD by its crew" } else if on_ground { "on the ground" } else { "ELSEWHERE" },
+            rests.position,
+            off / 1000,
+            lay.position.y,
+            thing.map(|id| t.node(t.handle(id).unwrap()).unwrap().place().unwrap().position),
+        );
+        return;
+    }
     if back_taken {
         // A Soul that never joined walks to where the part lay and stands there: no place to carry it back to.
         let spot = v3(lay.position.x, 0, lay.position.z);
@@ -1885,3 +2107,56 @@ pub(super) fn held_turn(w: &Seeded, load: Id, crew: Id) -> (Vec3, Vec3) {
     assert_eq!(holds.last_key_value().unwrap().1.phase, grips::RELEASED);
     (*axes.first().unwrap(), *axes.last().unwrap())
 }
+
+/// How many solids loose on the ground share volume with `load`, wherever it is (trial).
+fn crossing_quiet(w: &Seeded, load: Id) -> usize {
+    let copy = served_copy(w).0;
+    let t = copy.tree();
+    let g = t.handle(w.ground).unwrap();
+    let boxes = |h| {
+        let n = t.node(h).unwrap();
+        let at = n.place()?;
+        let from = t.handle(n.parent()?)?;
+        let frame = sim::ground::scene::xform_to(t, from, g).ok()?;
+        let (p, q) = (
+            frame.point(at.position).ok()?,
+            frame.rot.then(at.orientation).ok()?,
+        );
+        replica::kinds::solid::now(n.fields(), p, q).ok()
+    };
+    let mine = boxes(t.handle(load).unwrap()).unwrap_or_default();
+    let mut shared = 0;
+    for h in t.children(g).unwrap_or(&[]) {
+        let n = t.node(*h).unwrap();
+        if n.id() == load || n.slot().is_some() {
+            continue;
+        }
+        let Some(theirs) = boxes(*h) else { continue };
+        for i in &mine {
+            for j in &theirs {
+                let band = i.y1.min(j.y1) - i.y0.max(j.y0);
+                if band > 0 && sim::activity::carry::overlap(&i.ring, &j.ring) {
+                    shared += 1;
+                }
+            }
+        }
+    }
+    shared
+}
+
+macro_rules! meets {
+    ($f:ident, $m:expr, $tag:literal) => {
+        #[test]
+        fn $f() {
+            let v = Variant {
+                stock: Stock::Off(200, 1),
+                no_rest: true,
+                meets: Some($m),
+                ..PLAIN
+            };
+            run(concat!("walk back meets ", $tag), concat!("i9428", $tag), v);
+        }
+    };
+}
+meets!(i9428x_meets_soul, Meets::Soul, "soul");
+meets!(i9428x_meets_wall, Meets::Wall, "wall");
