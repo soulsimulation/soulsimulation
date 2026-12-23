@@ -59,7 +59,12 @@ fn by_pieces(path: &Path, mut piece: usize) -> Result<Logged, String> {
         .map_err(io)?;
     let first = <[u8; HEADER_LEN]>::try_from(&header[..])
         .ok()
-        .map(|b| (Header::new(u64::from_le_bytes(b[16..24].try_into().expect("8 bytes"))), b))
+        .map(|b| {
+            (
+                Header::new(u64::from_le_bytes(b[16..24].try_into().expect("8 bytes"))),
+                b,
+            )
+        })
         .filter(|(h, b)| h.to_bytes() == *b)
         .map(|(h, _)| At {
             record: 0,
@@ -168,7 +173,10 @@ mod tests {
     fn of(dir: &Path, bytes: &[u8]) -> Logged {
         let path = dir.join("log");
         std::fs::write(&path, bytes).expect("written");
-        let (a, b) = (logged(&path).expect("read"), by_pieces(&path, 90).expect("read"));
+        let (a, b) = (
+            logged(&path).expect("read"),
+            by_pieces(&path, 90).expect("read"),
+        );
         assert_eq!(a, b, "the pieces' size changes nothing");
         a
     }
@@ -178,16 +186,24 @@ mod tests {
         let dir = folder("torn");
         let (whole, _) = log(9);
         let was = of(&dir, &whole);
-        assert_eq!((was.from, was.end, was.refused), (HEADER_LEN as u64, whole.len() as u64, None));
+        assert_eq!(
+            (was.from, was.end, was.refused),
+            (HEADER_LEN as u64, whole.len() as u64, None)
+        );
         for cut in [1, 11, 12, 30] {
             let mut torn = whole.clone();
             let mut next = Vec::new();
             encode_record(&mut next, 7, 7, &[9; 40]).expect("fits");
             torn.extend(&next[..cut]);
-            assert_eq!(of(&dir, &torn), was, "{cut} bytes of a record that was being written");
+            assert_eq!(
+                of(&dir, &torn),
+                was,
+                "{cut} bytes of a record that was being written"
+            );
         }
         // The next start cuts it, and the log reads the same.
-        let (opened, _) = Log::open(FileStore::open(&dir.join("log")).expect("opens"), 1).expect("whole");
+        let (opened, _) =
+            Log::open(FileStore::open(&dir.join("log")).expect("opens"), 1).expect("whole");
         drop(opened.close());
         assert_eq!(logged(&dir.join("log")).expect("read"), was);
         let mut other = whole.clone();
@@ -216,9 +232,19 @@ mod tests {
         let cut = cut_path(&dir.join("log"));
         std::fs::write(&cut, file(Cut { at, note: 0 })).expect("written");
         let was = of(&dir, &b);
-        assert_eq!((was.from, was.end, was.refused), (at.offset, b.len() as u64, None));
+        assert_eq!(
+            (was.from, was.end, was.refused),
+            (at.offset, b.len() as u64, None)
+        );
         // A cut that belongs to another log, and one that does not check: nothing is taken for whole.
-        std::fs::write(&cut, file(Cut { at: At { crc: 1, ..at }, note: 0 })).expect("written");
+        std::fs::write(
+            &cut,
+            file(Cut {
+                at: At { crc: 1, ..at },
+                note: 0,
+            }),
+        )
+        .expect("written");
         assert_eq!(of(&dir, &b).refused, Some("log-corrupt"));
         std::fs::write(&cut, b"no cut").expect("written");
         assert_eq!(of(&dir, &b).refused, Some("log-cut-bad"));
@@ -232,11 +258,20 @@ mod tests {
         let mut b = whole.clone();
         b[ends[3].offset as usize + 20] ^= 1;
         let was = of(&dir, &b);
-        assert_eq!((was.end, was.refused), (b.len() as u64, Some("log-corrupt")));
-        assert!(was.json().contains(r#""whole":false,"#) && was.json().contains(r#""why":"log-corrupt""#));
+        assert_eq!(
+            (was.end, was.refused),
+            (b.len() as u64, Some("log-corrupt"))
+        );
+        assert!(
+            was.json().contains(r#""whole":false,"#)
+                && was.json().contains(r#""why":"log-corrupt""#)
+        );
         b[2] ^= 1;
         let was = of(&dir, &b);
-        assert_eq!((was.from, was.end, was.refused), (0, b.len() as u64, Some("log-header-bad")));
+        assert_eq!(
+            (was.from, was.end, was.refused),
+            (0, b.len() as u64, Some("log-header-bad"))
+        );
         std::fs::remove_dir_all(dir).expect("removed");
     }
 }

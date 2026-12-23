@@ -105,18 +105,22 @@ const options = {
 options.ask = { ...asks,
   rehearse: async (_, id, build) => { const { code, text } = await tool(join(config.library, 'deploy'), [id, build, '--rehearse-only', '--records', '0'], 300_000, supervised()); return code === 0 ? null : text; },
   unhold: async (_, id) => { sh('supervisor', ['unhold', id], supervised()); } };
-/** The world's log given back to the disk up to a checkpoint, as a long life does to it, and the world served again. */
-async function compacted() {
+/** The world stopped, its log left as a compaction leaves it (`sim::log::compact`), and served again. A world this still
+ *  writes too little to compact its own: the header, a hole where the first records were, the rest where it was, and
+ *  beside it the cut, `[record, offset, checksum, note]` with its CRC-32C. */
+async function compacted(records = 5) {
   for (const unit of [`souls-gateway@${instance}`, `worldd@${instance}`]) await systemctl('/usr/bin/systemctl', ['stop', unit]);
-  for (let k = 0; k < 6 && !existsSync(join(folder, 'log.cut')); k++) {
-    const p = start(join(BIN, 'worldd'), ['serve', '--dir', folder, '--checkpoint-every', '1', '--compact-after', '1'], { ...supervised(), WORLDD_BUILD: config.build });
-    await waitFor('the world listens', () => /listening/.test(p.said));
-    for (const until = Date.now() + 10_000; Date.now() < until && !/log: compacted/.test(p.said);) await sleep(200);
-    p.kill('SIGTERM'); await p.ended;
-  }
-  assert.ok(existsSync(join(folder, 'log.cut')), `its log was compacted: ${procs.at(-1).said.slice(-1500)}`);
+  const path = join(folder, 'log'), log = readFileSync(path), cut = Buffer.alloc(32);
+  let at = 32, crc = 0;
+  for (let k = 0; k < records; k++) { crc = log.readUInt32LE(at + 8); at += 12 + log.readUInt32LE(at); }
+  cut.writeBigUInt64LE(BigInt(records), 0); cut.writeBigUInt64LE(BigInt(at), 8); cut.writeUInt32LE(crc, 16);
+  let c = ~0;
+  for (const b of cut.subarray(0, 28)) { c ^= b; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0x82f63b78 : c >>> 1; }
+  cut.writeUInt32LE(~c >>> 0, 28);
+  writeFileSync(`${path}.cut`, cut); writeFileSync(path, log.fill(0, 32, at));
   for (const unit of [`worldd@${instance}`, `souls-gateway@${instance}`]) await systemctl('/usr/bin/systemctl', ['start', unit]);
   await ready(config, folder, port);
+  return at;
 }
 const said = [];
 const archive = async (...args) => {
@@ -255,10 +259,10 @@ test('archived again, it is restored on another build only while its data is wha
   /** A build of these bytes, pinned as root pins one. */
   const pin = (bytes) => { const hash = `1220${sha(bytes)}`, at = join(config.worldsRoot, 'builds', hash); mkdirSync(at, { recursive: true }); writeFileSync(join(at, 'worldd'), bytes); chmodSync(join(at, 'worldd'), 0o755); sh('supervisor', ['pin', instance, hash], supervised()); return hash; };
   const pinned = () => sh('deploy', ['pinned', instance], supervised()).trim();
-  await compacted();
+  const cut = await compacted();
   assert.equal((await archive('--confirm', WORLD, '--souls', count)).archived, true);
   const { data } = receipt(), log = join(folder, 'log'), length = statSync(log).size;
-  assert.deepEqual([data.log.end, data.log.whole, data.log.from > 32], [length, true, true], JSON.stringify(data.log));
+  assert.deepEqual([data.log.from, data.log.end, data.log.whole], [cut, length, true], JSON.stringify(data.log));
   assert.ok(['world.json', 'facts.json', 'boot', 'entries', 'header', 'log.cut', 'checkpoints'].every((p) => data.parts[p]?.sha256), JSON.stringify(data.parts));
 
   // The same program with a few bytes more is another build, which reads all the old one wrote.

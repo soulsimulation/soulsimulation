@@ -56,12 +56,12 @@ use std::time::Duration;
 use directoryd::directory::s3::S3;
 use directoryd::directory::store::Store;
 use replica::encode::from_hex;
-use supervisor::{World, build_path};
 use supervisor::deploy::{
     Back, Canary, Deploy, Ended, Probe, Systemd, Timeline, log_path, rollback_check, schemas,
     state_path,
 };
 use supervisor::folder::Folder;
+use supervisor::{World, build_path};
 
 fn fail(msg: impl std::fmt::Display) -> ! {
     eprintln!("deploy: {msg}");

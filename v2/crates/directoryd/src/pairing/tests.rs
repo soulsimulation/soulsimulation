@@ -2515,8 +2515,14 @@ fn others_living_counts_other_peoples_souls_by_every_name_of_the_world_and_unpai
         Ok(1),
         "the name alone misses the Souls paired under the world's alias and instance"
     );
-    assert_eq!(p.others_living(&["forest".into()], Some("acct_cid"), &[]), Ok(0));
-    assert_eq!(p.others_living(&["desert".into()], Some("acct_bea"), &[]), Ok(0));
+    assert_eq!(
+        p.others_living(&["forest".into()], Some("acct_cid"), &[]),
+        Ok(0)
+    );
+    assert_eq!(
+        p.others_living(&["desert".into()], Some("acct_bea"), &[]),
+        Ok(0)
+    );
     // #9704: a creator with no account here owns none of them. Bea's two count too, and in the meadow a Soul that has
     // no account either, paired or brought over.
     assert_eq!(p.others_living(&keys, None, &imported), Ok(6));
