@@ -1,8 +1,8 @@
 // #9616: what the lens does with a light it looks at: a soft, wide glow round lamps and round the sun's and the lamps'
 // mirror images on glaze and glass. Chosen by what a pixel shows, not by how bright it is: opaque materials say how much
 // light they give off or mirror beyond white, see-through bodies that they are lamps or panes. Sand, white walls, sky and
-// labels say nothing, so they never glow. Six blurs, each twice as wide as the one before, from a few pixels to a tenth
-// of the picture.
+// labels say nothing, so they never glow. Three blurs, each four times as wide as the one before, from a few
+// pixels to a tenth of the picture, in four passes: a pass costs more than the pixels in it.
 import * as THREE from 'three';
 import { isFilm } from '../glass-film.ts';
 import { insertShaderText } from '../material-hooks.ts';
@@ -19,11 +19,13 @@ export const bloom = {
   /** And no more than this: the sun's mirror image on something smooth is thousands of times white, and would flash. */
   brightest: 600,
   /** How bright a round glass body's glowing middle is at full night, in times white: the screen's colour cannot say. 0 by day. */
-  lamps: 70,
+  lamps: 40,
   /** The same for what panes mirror, where it is about white or brighter. */
   panes: 20,
-  /** Each wider ring's weight against the one within it: higher is wider and softer. */
-  wide: 0.7,
+  /** How much of the drawn halos (halos.ts) stays while bloom runs, 0 to 1: the two do the same thing twice. */
+  halos: 0,
+  /** Each wider ring's weight against the one within it: higher is wider and softer, and nearer to a veil. */
+  wide: 0.55,
   /** Draw the scene in half-float even when no pass asks for it: for comparing the two. */
   halfFloat: false,
 };
@@ -73,70 +75,70 @@ registerLookFrame({ id: 'bloom', frame: ({ record: { bloom: k }, night }) => {
   for (const m of films.glass) m.blendAlpha = 1 + k.panes;
 } });
 
-const LEVELS = 6;
 /** Light without alpha in four bytes a pixel. */
 const SMALL: THREE.RenderTargetOptions = { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type };
-// Half the size: four pixels to one, each counted less the brighter it is, so that a sparkle one pixel wide does not flash.
+// Sixteen pixels to one, each counted less the brighter it is, so that a sparkle one pixel wide does not flash.
 const BRIGHT = /* glsl */`
 void main() {
-	vec2 px = 1.0 / uLookSize; vec4 sum = vec4( 0.0 );
-	for ( int j = 0; j < 2; j ++ ) for ( int i = 0; i < 2; i ++ ) {
-		vec2 uv = vUv + ( vec2( i, j ) - 0.5 ) * px; float says = texture2D( tLookColour, uv ).a - 1.0;
+	ivec2 first = ivec2( gl_FragCoord.xy ) * 4, last = ivec2( uLookSize ) - 1; vec4 sum = vec4( 0.0 );
+	for ( int i = 0; i < 16; i ++ ) {
+		vec4 drawn = texelFetch( tLookColour, min( first + ivec2( i & 3, i >> 2 ), last ), 0 ); float says = drawn.a - 1.0;
 		if ( ! ( says > 0.004 ) ) { sum.a += 1.0; continue; }
-		vec3 light = lookScene( uv ) * uLookExposure; float most = max( light.r, max( light.g, light.b ) );
+		vec3 light = lookToLight( drawn.rgb ) * uLookExposure; float most = max( light.r, max( light.g, light.b ) );
 		light *= smoothstep( 0.5, 1.2, most ) * min( says, 1000.0 ) / max( most, 1e-3 ); // its hue, as bright as it says
 		float w = 1.0 / ( 1.0 + dot( light, vec3( 0.2126, 0.7152, 0.0722 ) ) );
 		sum += vec4( light, 1.0 ) * w;
 	}
 	gl_FragColor = vec4( sum.rgb / sum.a, 1.0 );
 }`;
-// Down by two with thirteen reads in five overlapping boxes: nothing jumps as a light moves across the grid.
+// Down by four with sixteen reads whose boxes overlap: nothing jumps as a light moves across the grid.
 const DOWN = /* glsl */`
 uniform sampler2D tFrom; uniform vec2 uStep;
-vec3 at( float x, float y ) { return texture2D( tFrom, vUv + vec2( x, y ) * uStep ).rgb; }
 void main() {
-	vec3 c = at( 0.0, 0.0 ) * 0.125;
-	c += ( at( -2.0, -2.0 ) + at( 2.0, -2.0 ) + at( -2.0, 2.0 ) + at( 2.0, 2.0 ) ) * 0.03125;
-	c += ( at( 0.0, -2.0 ) + at( -2.0, 0.0 ) + at( 2.0, 0.0 ) + at( 0.0, 2.0 ) ) * 0.0625;
-	c += ( at( -1.0, -1.0 ) + at( 1.0, -1.0 ) + at( -1.0, 1.0 ) + at( 1.0, 1.0 ) ) * 0.125;
+	vec3 c = vec3( 0.0 );
+	for ( int j = 0; j < 4; j ++ ) for ( int i = 0; i < 4; i ++ ) {
+		vec2 at = vec2( i, j ) * 2.0 - 3.0, w = mix( vec2( 0.125 ), vec2( 0.375 ), step( abs( at ), vec2( 2.0 ) ) );
+		c += texture2D( tFrom, vUv + at * uStep ).rgb * w.x * w.y;
+	}
 	gl_FragColor = vec4( c, 1.0 );
 }`;
-// Up by two with a tent, laid over the level that is there.
-const UP = /* glsl */`
-uniform sampler2D tFrom, tOver; uniform vec2 uStep; uniform float uWide, uGain;
-vec3 at( float x, float y ) { return texture2D( tFrom, vUv + vec2( x, y ) * uStep ).rgb; }
+// The three together at the first one's size: that one softened a little, the others enlarged by a cubic, which has no corners.
+const JOIN = /* glsl */`
+uniform sampler2D tNear, tMid, tFar; uniform vec2 uNear, uMid, uFar; uniform float uWide, uGain;
+vec3 cubic( sampler2D map, vec2 size ) {
+	vec2 at = vUv * size - 0.5, base = floor( at ), f = at - base, g = 1.0 - f;
+	vec2 w0 = g * g * g / 6.0, w1 = 2.0 / 3.0 - 0.5 * f * f * ( 2.0 - f ), w3 = f * f * f / 6.0, w2 = 1.0 - w0 - w1 - w3, a = w0 + w1, b = w2 + w3;
+	vec2 p = ( base - 0.5 + w1 / a ) / size, q = ( base + 1.5 + w3 / b ) / size;
+	return ( texture2D( map, p ).rgb * a.x + texture2D( map, vec2( q.x, p.y ) ).rgb * b.x ) * a.y + ( texture2D( map, vec2( p.x, q.y ) ).rgb * a.x + texture2D( map, q ).rgb * b.x ) * b.y;
+}
 void main() {
-	vec3 c = at( 0.0, 0.0 ) * 4.0 + ( at( -1.0, 0.0 ) + at( 1.0, 0.0 ) + at( 0.0, -1.0 ) + at( 0.0, 1.0 ) ) * 2.0 + at( -1.0, -1.0 ) + at( 1.0, -1.0 ) + at( -1.0, 1.0 ) + at( 1.0, 1.0 );
-	gl_FragColor = vec4( mix( texture2D( tOver, vUv ).rgb, c / 16.0, uWide ) * uGain, 1.0 );
+	vec2 h = 0.5 / uNear;
+	vec3 near = 0.25 * ( texture2D( tNear, vUv - h ).rgb + texture2D( tNear, vUv + h ).rgb + texture2D( tNear, vUv + vec2( h.x, -h.y ) ).rgb + texture2D( tNear, vUv + vec2( -h.x, h.y ) ).rgb );
+	gl_FragColor = vec4( mix( near, mix( cubic( tMid, uMid ), cubic( tFar, uFar ), uWide ), uWide ) * uGain, 1.0 );
 }`;
 
-type Steps = { bright: THREE.ShaderMaterial; down: THREE.ShaderMaterial; up: THREE.ShaderMaterial };
+type Steps = { bright: THREE.ShaderMaterial; down: THREE.ShaderMaterial; join: THREE.ShaderMaterial };
 const running = new WeakMap<THREE.WebGLRenderer, Steps>();
-const between = (from: THREE.WebGLRenderTarget) => new THREE.Vector2(1 / from.width, 1 / from.height);
 
 registerLookPass({
   id: 'bloom', order: 900, gives: 'light', enlarge: 'smooth',
   wants: ({ bloom: k }) => k.strength > 0 || k.halfFloat,
   start: ({ renderer, uniforms }: LookPassContext) => {
-    const own = () => ({ tFrom: { value: null }, uStep: { value: new THREE.Vector2() } });
-    const made = { bright: passMaterial(BRIGHT, { ...uniforms }), down: passMaterial(DOWN, { ...uniforms, ...own() }),
-      up: passMaterial(UP, { ...uniforms, ...own(), tOver: { value: null }, uWide: { value: 0 }, uGain: { value: 1 } }) };
+    const size = () => ({ value: new THREE.Vector2() }), map = () => ({ value: null });
+    const made = { bright: passMaterial(BRIGHT, { ...uniforms }), down: passMaterial(DOWN, { ...uniforms, tFrom: map(), uStep: size() }),
+      join: passMaterial(JOIN, { ...uniforms, tNear: map(), tMid: map(), tFar: map(), uNear: size(), uMid: size(), uFar: size(), uWide: { value: 0 }, uGain: { value: 1 } }) };
     running.set(renderer, made);
     return () => { for (const m of Object.values(made)) m.dispose(); running.delete(renderer); };
   },
   draw: ({ renderer, record: { bloom: k }, uniforms, map, fill }) => {
     const steps = running.get(renderer);
     if (!steps || !(k.strength > 0)) return null;
-    const { bright, down, up } = steps, levels = Array.from({ length: LEVELS }, (_, i) => map(`down ${i}`, 0.5 ** (i + 1), SMALL));
-    fill(bright, levels[0]);
-    for (let i = 1; i < LEVELS; i++) { down.uniforms.tFrom.value = levels[i - 1].texture; down.uniforms.uStep.value = between(levels[i - 1]); fill(down, levels[i]); }
-    let from = levels[LEVELS - 1];
-    for (let i = LEVELS - 2; i > 0; i--) { // up to a quarter of the size: the tightest blur is too small to miss
-      const to = map(`up ${i}`, 0.5 ** (i + 1), SMALL);
-      Object.assign(up.uniforms.tFrom, { value: from.texture }); up.uniforms.tOver.value = levels[i].texture; up.uniforms.uStep.value = between(from); up.uniforms.uWide.value = k.wide;
-      up.uniforms.uGain.value = i > 1 ? 1 : k.strength / (uniforms.uLookExposure.value as number); // the units a pass gives its light in
-      fill(up, to); from = to;
-    }
-    return from.texture;
+    const { bright, down, join: { uniforms: u } } = steps, near = map('near', 1 / 4, SMALL), mid = map('mid', 1 / 16, SMALL), far = map('far', 1 / 64, SMALL), to = map('bloom', 1 / 4, SMALL);
+    fill(bright, near);
+    for (const [from, onto] of [[near, mid], [mid, far]]) { down.uniforms.tFrom.value = from.texture; down.uniforms.uStep.value.set(1 / from.width, 1 / from.height); fill(down, onto); }
+    for (const [name, m] of [['Near', near], ['Mid', mid], ['Far', far]] as const) { u[`t${name}`].value = m.texture; u[`u${name}`].value.set(m.width, m.height); }
+    u.uWide.value = k.wide; u.uGain.value = k.strength / (uniforms.uLookExposure.value as number); // the units a pass gives its light in
+    fill(steps.join, to);
+    return to.texture;
   },
 });
