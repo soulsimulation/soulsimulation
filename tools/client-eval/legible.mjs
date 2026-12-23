@@ -176,7 +176,7 @@ export async function follow(seat, a, id, again, code) {
     commands += t.commands;
     steps.push(`${scrub(s.key)} → ${t.ok ? 'done' : `refused ${t.code ?? ''}`.trim()}`);
     // the same act on another thing ("find one like it, then ask again", of a loaf already eaten): done is done
-    if (t.ok && s.kind === 'act' && s.cli[0] === again[0] && String(s.cli[1]).split(':')[0] === String(again[1]).split(':')[0]) return { end: 'cured', commands, steps };
+    if (t.ok && s.kind === 'act' && said(cur).code === 'thing-missing' && s.cli[0] === again[0] && String(s.cli[1]).split(':')[0] === String(again[1]).split(':')[0]) return { end: 'cured', commands, steps };
     if (!t.ok) { if (!t.answer) return { end: t.code === 'found-none' || t.code === 'unread' ? t.code : 'step-refused', commands, steps, code: t.code }; cur = t.answer; continue; }
     const b = await finish(seat, await seat.cli(...again));
     commands += 1;

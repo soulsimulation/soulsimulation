@@ -5038,7 +5038,7 @@ pub fn may(
             // asker's leads to it, and the words say so.
             let none = match &who {
                 Who::Link(t) if seen && ends.is_empty() && gives_up(f, t) => {
-                    "; it is only for giving that up; next: choose another act"
+                    "; there is nothing to give up; next: choose another act"
                 }
                 _ => "",
             };
@@ -5047,15 +5047,15 @@ pub fn may(
     }
 }
 
-/// Whether form `f` takes down the actor's own link `t`.
+/// Whether form `f` takes down the actor's own link `t` and makes no new one: a card played hands the turn on, and is
+/// for more than giving it up.
 fn gives_up(f: &replica::rules::json::Value, t: &str) -> bool {
     use replica::rules::json::Value as J;
     let is = |e: &J, k: &str, v: &str| e.get(k).and_then(J::str) == Some(v);
     let effects = f.get("effects").and_then(J::arr).unwrap_or(&[]);
-    let mut own = effects
-        .iter()
-        .filter(|e| is(e, "change", "unlink") && is(e, "from", "actor"));
-    own.any(|e| is(e, "link", t))
+    let mut of = effects.iter().filter(|e| is(e, "link", t));
+    let gives = |e: &J| is(e, "change", "unlink") && is(e, "from", "actor");
+    of.clone().any(gives) && !of.any(|e| is(e, "change", "link"))
 }
 
 /// `body` sits in `node`'s drive seat (SA-F14, E10): its entry's `vehicle.drive` names one body slot, and a body held

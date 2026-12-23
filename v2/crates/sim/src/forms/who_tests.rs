@@ -888,10 +888,15 @@ fn i9480_giving_up_a_part_nobody_has_names_the_next_step() {
     };
     assert_eq!(
         said("eden:hall_lecture", "step_down"),
-        "who may: its speaker, and it has none now; it is only for giving that up; next: choose another act"
+        "who may: its speaker, and it has none now; there is nothing to give up; next: choose another act"
     );
     assert_eq!(
         said("eden:chess_table", "resign_white"),
         "who may: its white, and it has none now"
+    );
+    // A card played takes the turn from its player and hands it on: the way to it is a deal.
+    assert_eq!(
+        said("eden:card_table", "play_card"),
+        "who may: its turn, and it has none now"
     );
 }

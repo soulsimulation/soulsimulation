@@ -4202,7 +4202,7 @@ impl Slots {
                 "place-way-taken",
                 format!(
                     "{} slot {}: something other than {} stands between the place it sits in and the place it \
-                     takes; rise and walk there",
+                     takes; next: rise, walk there, then ask again",
                     show(r.thing),
                     at.place.slot,
                     show(r.thing)
