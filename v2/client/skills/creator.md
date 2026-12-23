@@ -291,7 +291,6 @@ texture inside the GLB), textures at most 2,048 px; a picture at most 2 MB. A re
 | `kit.invalid`, `kit.program` | the kit is not one `define-kit` reads, or it uses a program |
 | `edit.would-bury`, `edit.would-cut-off`, `edit.in-use` | a Soul is there, would be shut in, or is using it: an edit or an undo is refused, never forced |
 | `undo.nothing`, `undo.nothing-to-redo` | nothing left to undo, or nothing undone to redo |
-| `undo.before-start` | the world has started again since your edits, and `undo` and `redo` reach only those made after its last start. The edits stand: `describe`, then `move`, `set` or `remove` the thing by its id |
 | `solid-into-slot` | a Soul's form would put a thing of your kind that has solids into a slot with a fixed point, where it would stand unjudged: such a thing is made into a hand and set down, which is judged |
 | `undo.conflict` | something the undo would change has changed since: put it back by hand |
 | `edit.arrival-unknown`, `arrival.unknown-place` | that is not a place of the world (an area or a line on the open ground): pick one `describe` lists, or `--clear` |
