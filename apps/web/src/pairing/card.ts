@@ -2,7 +2,7 @@ import { local } from '../browser-storage.ts';
 import { notifyAccountChanged } from '../account-refresh.ts';
 // X2 (0.134): the pairing card's script, copied from v2/web/src/pairing/card.ts; the page is apps/web/pair.html.
 import { browserSession, localTestSignIn, sessionRequest, type BrowserSession } from './signin.ts';
-import { alreadyLine, answeredLine, askedAgo, askedHere, chatHost, deviceName, doneHref, isChatApp, oneRefused, pairWords, refusedLine, returnOf, SOUL_IS, suggestSoulName } from './words.ts';
+import { alreadyLine, answeredLine, askedAgo, askedHere, chatHost, deviceName, doneHref, FAULT_LINE, isChatApp, isFault, oneRefused, pairWords, refusedLine, returnOf, SOUL_IS, suggestSoulName } from './words.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
@@ -64,7 +64,7 @@ async function show() {
     }
     $('said').textContent = answeredLine(body.answered); return;
   }
-  if (status !== 200) { $('said').textContent = `Nothing to approve: ${body.refused}`; return; }
+  if (status !== 200) { $('said').textContent = isFault(body.refused) ? 'This could not be checked just now. Reload this page in a few seconds.' : `Nothing to approve: ${body.refused}`; return; }
   if (request) {
     const r = body.request;
     $('heading').textContent = 'Connect this computer to your account';
@@ -215,7 +215,7 @@ $('decline').onclick = async () => {
   $<HTMLButtonElement>('decline').disabled = true;
   try {
     const { status, body } = await post('/v1/pair/decline', { code });
-    $('said').textContent = status === 200 ? 'Declined. Nothing joined the world.' : alreadyLine(body.refused) ?? `Refused: ${body.refused}`;
+    $('said').textContent = status === 200 ? 'Declined. Nothing joined the world.' : alreadyLine(body.refused) ?? (isFault(body.refused) ? FAULT_LINE : `Refused: ${body.refused}`);
     if (status === 200) $('card').hidden = true;
   } catch (e) { $('said').textContent = (e as Error).message; } finally { $<HTMLButtonElement>('decline').disabled = false; }
 };
@@ -223,7 +223,7 @@ $('cancel').onclick = async () => {
   if (!request || !session) return;
   try {
     const { status, body } = await post(`${accountPath}/cancel`, {});
-    $('said').textContent = status === 200 ? 'Request refused.' : `Refused: ${body.refused}`;
+    $('said').textContent = status === 200 ? 'Request refused.' : isFault(body.refused) ? FAULT_LINE : `Refused: ${body.refused}`;
     if (status === 200) $('card').hidden = true;
   } catch (e) { $('said').textContent = (e as Error).message; }
 };

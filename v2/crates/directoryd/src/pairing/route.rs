@@ -48,7 +48,7 @@
 use super::souls::{Mine, Profile};
 use super::{Ask, Declined, Poll, Shown, is_name};
 use crate::accounts::serve::{App, now};
-use crate::accounts::session::status_of;
+use crate::accounts::session::{fault, status_of};
 use crate::accounts::start::TEST_ISSUER;
 use crate::accounts::view::follow_of;
 use crate::accounts::{b64url, correlate, from_b64url};
@@ -206,7 +206,7 @@ pub fn route(
                         _ => Ok(()),
                     }) {
                     // Refused by its own name: an unplaced world is the caller's (400), the store's is ours (500).
-                    Err(e) => refuse(if e == "store" { 500 } else { 400 }, e),
+                    Err(e) => refuse(fault(e).unwrap_or(400), e),
                     Ok(()) => {
                         // #6304 A3: the request this home waited on before for this world (proved by its secret) is
                         // superseded: its card says "Replaced", never a silent overwrite
@@ -230,7 +230,7 @@ pub fn route(
                         json(200, answer, "asked")
                     }
                 },
-                Err(e) => refuse(400, e),
+                Err(e) => refuse(fault(e).unwrap_or(400), e),
             }
         }
         ("POST", "/v1/pair/poll") => {
@@ -325,7 +325,7 @@ pub fn route(
                         a.already(),
                     ),
                     Err(e @ "code-guesses") => refuse(429, e),
-                    Err(e) => refuse(404, e),
+                    Err(e) => refuse(fault(e).unwrap_or(404), e),
                 }
             } else if b.get("confirm").and_then(Value::as_bool) != Some(true) {
                 refuse(400, "confirm")
@@ -380,7 +380,11 @@ pub fn route(
                     },
                     Err(("code-guesses", _)) => refuse(429, "code-guesses"),
                     Err((e @ "unknown-code", _)) => refuse(404, e),
-                    Err((e, device)) => json(409, json!({"refused": e, "device": device}), e),
+                    Err((e, device)) => json(
+                        fault(e).unwrap_or(409),
+                        json!({"refused": e, "device": device}),
+                        e,
+                    ),
                 }
             }
         }
