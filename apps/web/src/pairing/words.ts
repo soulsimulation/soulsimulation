@@ -64,11 +64,18 @@ const CONNECTED_FIX = 'it was connected on another computer. Ask the agent to pa
 export function refusedLine(refused: unknown): string {
   const already = alreadyLine(refused);
   if (already) return already;
+  if (isFault(refused)) return `Not approved yet. ${FAULT_LINE}`;
   if (refused === 'soul-connected') return `Not approved: ${CONNECTED_FIX}`;
   if (refused === 'not-the-creator') return 'Not approved: only this world\'s creator, signed in, can approve its agent.';
   if (refused === 'unknown-code') return 'Not approved: this code is no longer waiting. Ask the agent for a new code.';
   return `Not approved: ${String(refused ?? 'refused')}. Ask the agent for a new code.`;
 }
+
+/** Whether a refusal is a fault on the directory's side (`accounts/session.rs` `fault`), the request as good as before
+ *  (#9850): the same click may be made again, and no new code is needed. */
+export const isFault = (refused: unknown) => typeof refused === 'string'
+  && /^(keys-unavailable|store|store-unreachable|store-error|contended|tokens-file|souls-file|world-authority-unavailable)$/.test(refused);
+export const FAULT_LINE = 'This could not be checked just now. Try again in a few seconds.';
 
 /** The line for an approval or decline refused because the code was answered already (#5914), or null for another
  *  refusal. */

@@ -1863,17 +1863,19 @@ impl Slots {
     /// it, so nobody is walked to a cabin that is away. The refusal says when the next with a free place is back at its
     /// stop, world µs, so a client can time itself, and its next step is the wait until then (#9480).
     pub fn boardable_seat(&self, thing: Id, now: Micros) -> Result<(), Told> {
-        self.boardable_seat_unless(thing, now, &|_| false)
+        self.boardable_seat_unless(thing, now, None, &|_| false)
     }
 
-    /// [`Slots::boardable_seat`], no place free in each slot `taken` says is taken ([`Slots::free_unless`]).
+    /// [`Slots::boardable_seat`] asked by `body`, whose own place is free to it, with no place free in each slot `taken`
+    /// says is taken ([`Slots::free_unless`]).
     pub fn boardable_seat_unless(
         &self,
         thing: Id,
         now: Micros,
+        body: Option<Id>,
         taken: &dyn Fn(u64) -> bool,
     ) -> Result<(), Told> {
-        match self.cabins_away(thing, now, taken) {
+        match self.cabins_away(thing, now, body, taken) {
             None => Ok(()),
             Some((words, wait)) => Err(wait_told("boarding-frame-away", words, wait)),
         }
@@ -1882,16 +1884,25 @@ impl Slots {
     /// That no cabin of `thing` can be boarded at `now`, in words, and in how many whole seconds the next with a free
     /// place can, when one comes back; `None` while a cabin stands at its stop, full or not, or when none of its seats
     /// moves with a cabin. A cabin whose places are all held, or `taken`, is passed over: a wait for it would end in no
-    /// place (#9480). With no place free in any that comes back, the words say that, and no wait.
-    fn cabins_away(&self, thing: Id, now: Micros, taken: &dyn Fn(u64) -> bool) -> Option<Away> {
+    /// place (#9480). Not so the one `body` itself has a place in: its own place is free to it. With no place free in
+    /// any that comes back, the words say that, and no wait.
+    fn cabins_away(
+        &self,
+        thing: Id,
+        now: Micros,
+        body: Option<Id>,
+        taken: &dyn Fn(u64) -> bool,
+    ) -> Option<Away> {
         let now = self.judged(now);
+        let its_own = |slot| body.is_some_and(|b| self.holders_in(thing, slot).contains(&b));
+        let no_place = |slot| (self.full(thing, slot) && !its_own(slot)) || taken(slot);
         let mut back: Option<Micros> = None;
         let (mut any, mut full) = (false, false);
         for ((_, slot), r) in self.runs.range((thing, 0)..=(thing, u64::MAX)) {
             any = true;
             match next_own(r, now) {
                 Some(from) if from <= now => return None,
-                Some(_) if self.full(thing, *slot) || taken(*slot) => full = true,
+                Some(_) if no_place(*slot) => full = true,
                 Some(from) => back = Some(back.map_or(from, |b| b.min(from))),
                 None => {}
             }
@@ -2852,7 +2863,9 @@ impl Slots {
                 // A slot is free but its cabin is away: say when the next is back.
                 None if self.free(c, r.body, r.thing).is_some() => {
                     // A sit under way answers in words alone.
-                    if let Some((words, _)) = self.cabins_away(r.thing, now, &|_| false) {
+                    if let Some((words, _)) =
+                        self.cabins_away(r.thing, now, Some(r.body), &|_| false)
+                    {
                         return refuse("boarding-frame-away", words);
                     }
                     return refuse("boarding-frame-away", show(r.thing));
@@ -4129,20 +4142,25 @@ impl Slots {
             return refuse(
                 "out-of-reach",
                 format!(
-                    "{} slot {}: on another floor than the place it sits in; rise and walk there",
+                    "{} slot {}: on another floor than the place it sits in; next: rise, walk there, then ask again",
                     show(r.thing),
                     at.place.slot,
                 ),
             );
         }
         if far > CLIMB_BOUND {
+            // Said in metres to a tenth, rounded up, so it never reads as within the step.
+            let tenths = far.saturating_add(99_999) / 100_000;
             return refuse(
                 "out-of-reach",
                 format!(
-                    "{} slot {}: {far} µm from the place it sits in, a step over reaches {CLIMB_BOUND} µm; rise and \
-                     walk there",
+                    "{} slot {}: {}.{} m from the place it sits in, and a step over reaches {} m; next: rise, walk \
+                     there, then ask again",
                     show(r.thing),
                     at.place.slot,
+                    tenths / 10,
+                    tenths % 10,
+                    CLIMB_BOUND / 1_000_000,
                 ),
             );
         }
@@ -4184,7 +4202,7 @@ impl Slots {
                 "place-way-taken",
                 format!(
                     "{} slot {}: something other than {} stands between the place it sits in and the place it \
-                     takes; rise and walk there",
+                     takes; next: rise, walk there, then ask again",
                     show(r.thing),
                     at.place.slot,
                     show(r.thing)
