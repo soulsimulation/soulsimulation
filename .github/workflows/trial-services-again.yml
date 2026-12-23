@@ -16,5 +16,23 @@ jobs:
         with: { node-version: 22 }
       - name: What the release's bundle carries of others' code
         run: corepack enable && pnpm install --frozen-lockfile --filter @souls/ground
-      - name: The watcher's and the release's own tests
-        run: node --test v2/tools/ops/watch/watch.test.mjs v2/tools/ops/release/release.test.mjs
+      - name: The tests, each with its exit
+        run: |
+          set -uo pipefail
+          bad=0
+          say() { [ "$2" = "$3" ] && echo "ARM $1: as expected ($2)" || { echo "ARM $1: NOT as expected ($2, not $3)"; bad=1; }; }
+          node --test v2/tools/ops/watch/watch.test.mjs v2/tools/ops/release/release.test.mjs; say "script tests" $((  $? != 0 )) 0
+          bash v2/tools/ops/install.sh check; say "install check" $(( $? != 0 )) 0
+          cp v2/tools/ops/watch/watch.mjs /tmp/watch.kept
+          sed -i 's/ && !down && s.restarts/ \&\& s.restarts/' v2/tools/ops/watch/watch.mjs
+          cmp -s v2/tools/ops/watch/watch.mjs /tmp/watch.kept && { echo "the watcher was not changed"; bad=1; }
+          node --test --test-name-pattern='a host agent that ends' v2/tools/ops/watch/watch.test.mjs | grep -E "^not ok|not told again|^# (pass|fail)"; say "watcher without the mend" $(( PIPESTATUS[0] != 0 )) 1
+          cp /tmp/watch.kept v2/tools/ops/watch/watch.mjs
+          cp v2/tools/ops/install.sh /tmp/install.kept
+          sed -i 's#--store $DATA/directory/accounts.sqlite#--store $DATA/directory#' v2/tools/ops/install.sh
+          bash v2/tools/ops/install.sh check 2>&1 | tail -1; say "install check, the folder again" $(( PIPESTATUS[0] != 0 )) 1
+          cp v2/tools/ops/install.sh /tmp/install.folder; cp /tmp/install.kept v2/tools/ops/install.sh
+          (cd v2 && rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update > /dev/null && cargo build --locked -p directoryd 2>&1 | tail -2) || bad=1
+          bash v2/tools/ops/tests/installed-directory.sh /tmp/install.folder v2/target/debug/directoryd 1; say "real directory, the folder" $? 0
+          bash v2/tools/ops/tests/installed-directory.sh v2/tools/ops/install.sh v2/target/debug/directoryd 0; say "real directory, the file" $? 0
+          exit $bad
