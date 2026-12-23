@@ -1351,7 +1351,8 @@ mod tests {
             assert!(was.contains(from));
             was.replace(from, to).into_bytes()
         };
-        let harms: [(&str, &dyn Fn(&[u8]) -> Vec<u8>); 7] = [
+        type Harm<'a> = &'a dyn Fn(&[u8]) -> Vec<u8>;
+        let harms: [(&str, Harm); 7] = [
             ("cut", &|w| w[..w.len() / 2].to_vec()),
             ("empty", &|_| Vec::new()),
             ("no text", &|_| vec![0xff; 40]),
@@ -1387,7 +1388,11 @@ mod tests {
             let aside = format!("{}.unread", file.file_name().unwrap().to_str().unwrap());
             let mut s = Store::open(path.clone())
                 .unwrap_or_else(|e| panic!("{harm}: the store does not open: {e}"));
-            assert_eq!(s.set_aside_now(), [aside.clone()], "{harm}: named");
+            assert_eq!(
+                s.set_aside_now(),
+                std::slice::from_ref(&aside),
+                "{harm}: named"
+            );
             assert_eq!(holds(&mut s, "a", now).0, ids(&["i_1"]), "{harm}");
             assert_eq!(holds(&mut s, "c", now).0, ids(&["i_3"]), "{harm}");
             assert!(!s.entries().contains_key("b"), "{harm}");
@@ -1469,7 +1474,7 @@ mod tests {
         let (s, aside, good) = begin();
         drop(s);
         fs::write(&aside, &good).unwrap();
-        let old = std::time::SystemTime::now()
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_millis(crate::unix_ms())
             - std::time::Duration::from_millis(u64::try_from(TTL).unwrap());
         File::options()
             .write(true)
