@@ -226,6 +226,12 @@ export class WorldVisibilityInstances {
   if(out.length*8<objects.length)return out.sort((x,y)=>x-y);
   out.length=0;for(let i=0;i<objects.length;i++)if(this.seen[i]===gen)out.push(i);return out;
  }
+ /** Stock Mesh.raycast's own first tests, the whole mesh's sphere and box: a mesh the ray passes needs no cells made. */
+ private passes(mesh:THREE.Mesh,raycaster:THREE.Raycaster):boolean{
+  const g=mesh.geometry;if(!g.boundingSphere)return false;
+  this.sphere.copy(g.boundingSphere).applyMatrix4(mesh.matrixWorld);this.ray.copy(raycaster.ray).recast(raycaster.near);if(this.misses(this.sphere,raycaster))return true;
+  return !!g.boundingBox&&!this.localRay.copy(raycaster.ray).applyMatrix4(this.inverse.copy(mesh.matrixWorld).invert()).intersectsBox(g.boundingBox);
+ }
  /** #9934: whether a ray meets something under these roots that `counts`: what intersectObjects(roots,true) followed by
   * `some` answers, without trying what doesn't count and ending at the first that does. Large meshes go by their cells. */
  meets(roots:readonly THREE.Object3D[],raycaster:THREE.Raycaster,counts:(object:THREE.Object3D)=>boolean):boolean{
@@ -233,7 +239,7 @@ export class WorldVisibilityInstances {
   const under=(o:THREE.Object3D):boolean=>{
    if(o.layers.test(raycaster.layers)){const stock=o.raycast===meshRaycast;
     // A raycast of its own may keep the ray from the children (three: false), or answer with other objects than itself.
-    if(stock){if(counts(o)){this.intersect(o,raycaster,hits);if(hits.length)return true;}}
+    if(stock){if(counts(o)&&!this.passes(o as THREE.Mesh,raycaster)){this.intersect(o,raycaster,hits);if(hits.length)return true;}}
     else{const on=o.raycast(raycaster,hits) as unknown;if(hits.some(h=>counts(h.object)))return true;hits.length=0;if(on===false)return false;}}
    return o.children.some(under);
   };

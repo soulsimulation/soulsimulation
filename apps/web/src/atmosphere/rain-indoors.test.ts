@@ -76,9 +76,12 @@ test('#9934 a roof is found by the cells of large meshes just as by every triang
   assert.ok(under > 600 && under < 3400, `${under} of 4,000 places are under something`);
 });
 test('#9934 the probe does not go through a large mesh triangle by triangle', () => {
-  const root = new THREE.Group(), big = dome(18, THREE.DoubleSide); root.add(big); root.updateMatrixWorld(true);
-  big.geometry.computeBoundingSphere(); covered(root, 1, 1, 1);   // drawn once, as in the page: a mesh without its sphere has no cells yet
-  const ix = big.geometry.index!, array = ix.array; let reads = 0; Object.defineProperty(ix, 'array', { get: () => { reads++; return array; } });
+  const root = new THREE.Group(), big = dome(18, THREE.DoubleSide), aside = dome(18, THREE.DoubleSide), beside = dome(18, THREE.DoubleSide); let reads = 0;
+  const watch = (m: THREE.Mesh) => { const ix = m.geometry.index!, array = ix.array; Object.defineProperty(ix, 'array', { get: () => { reads++; return array; } }); return ix; };
+  aside.position.set(60, 0, 0); beside.position.set(-18.2, 0, 0); beside.geometry.computeBoundingBox();   // the ray passes one's sphere, and the other's box
+  root.add(aside, beside, big); root.updateMatrixWorld(true); for (const m of [big, aside, beside]) m.geometry.computeBoundingSphere();   // as once drawn: a mesh without its sphere has no cells yet
+  watch(aside); watch(beside); covered(root, 1, 1, 1); assert.equal(reads, 0, 'a mesh the ray passes is left alone');
+  const ix = watch(big);
   assert.equal(everyTriangle(root, 2, 1, 1), true); assert.ok(reads > ix.count / 2, 'every triangle: the way before');
   reads = 0; assert.equal(covered(root, 2, 1, 1), true); assert.equal(reads, 0, 'by the cells, and a second probe (the sound has one) uses the ones already made');
 });
