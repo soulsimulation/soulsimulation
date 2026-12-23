@@ -251,20 +251,34 @@ fn an_activity_tells_its_members_who_joins_starts_leaves_and_when_it_ends() {
         said("souls:activity-started", BTreeMap::new()),
     );
     step(&mut hub, started, [2, 2, 0], "the start: to both members");
+    // #8109: why their load may not come down yet, the one in its way kept from a member and so said as somebody.
+    let held = BTreeMap::from([
+        (1, act.to_value()),
+        (2, id(8).to_value()),
+        (3, Value::Bytes(b"edit.would-bury".to_vec())),
+        (5, Value::Array(vec![Value::Text(name("souls:somebody"))])),
+    ]);
+    let held = effect(6, act, Vec::new(), said("souls:set-down-waiting", held));
+    step(
+        &mut hub,
+        held,
+        [3, 3, 0],
+        "why their load stays up: to both members, never to the one beside",
+    );
     let left = effect(
         6,
         act,
         vec![Change::Unlink { link: l2 }],
         said("souls:activity-left", BTreeMap::new()),
     );
-    step(&mut hub, left, [3, 3, 0], "a leave: to the one leaving too");
+    step(&mut hub, left, [4, 4, 0], "a leave: to the one leaving too");
     let down = BTreeMap::from([
         (1, act.to_value()),
         (2, id(8).to_value()),
         (3, Value::Text(name("souls:partner-left"))),
     ]);
     let down = effect(8, act, Vec::new(), said("souls:carry-set-down", down));
-    step(&mut hub, down, [4, 3, 0], "a set-down: to its members");
+    step(&mut hub, down, [5, 4, 0], "a set-down: to its members");
     let last = effect(
         9,
         act,
@@ -274,7 +288,7 @@ fn an_activity_tells_its_members_who_joins_starts_leaves_and_when_it_ends() {
     step(
         &mut hub,
         last,
-        [5, 4, 0],
+        [6, 5, 0],
         "its end (the last leave): to the last member, and to the one who left before",
     );
     let ended = BTreeMap::from([
@@ -285,7 +299,7 @@ fn an_activity_tells_its_members_who_joins_starts_leaves_and_when_it_ends() {
     step(
         &mut hub,
         ended,
-        [5, 5, 0],
+        [6, 6, 0],
         "an end told at a body (its activity gone): to that body",
     );
     let after = effect(
@@ -294,7 +308,7 @@ fn an_activity_tells_its_members_who_joins_starts_leaves_and_when_it_ends() {
         Vec::new(),
         said("souls:activity-started", BTreeMap::new()),
     );
-    step(&mut hub, after, [5, 5, 0], "no members left: to no one");
+    step(&mut hub, after, [6, 6, 0], "no members left: to no one");
 
     // A two-member offer already taken: a third who takes it joins a new pair, the event naming the offer in field 1.
     let (offer, pair, thing) = (id(20), id(21), id(22));
@@ -311,7 +325,7 @@ fn an_activity_tells_its_members_who_joins_starts_leaves_and_when_it_ends() {
         vec![to(30, asker, offer), to(31, asked, offer)],
         None,
     );
-    step(&mut hub, taken, [5, 5, 0], "an offer taken: nothing told");
+    step(&mut hub, taken, [6, 6, 0], "an offer taken: nothing told");
     let joined = BTreeMap::from([(1, offer.to_value())]);
     let second = effect(
         12,
@@ -322,7 +336,7 @@ fn an_activity_tells_its_members_who_joins_starts_leaves_and_when_it_ends() {
     step(
         &mut hub,
         second,
-        [6, 5, 1],
+        [7, 6, 1],
         "a second taker's pair: to its members, not to the first taker",
     );
     // A creator removes the thing the pair is under (the removal names the thing alone); each member is told at its
@@ -331,7 +345,7 @@ fn an_activity_tells_its_members_who_joins_starts_leaves_and_when_it_ends() {
     step(
         &mut hub,
         gone,
-        [6, 5, 1],
+        [7, 6, 1],
         "the thing's removal: nothing told",
     );
     let end = |seq: u64, body: Id| {
@@ -344,13 +358,13 @@ fn an_activity_tells_its_members_who_joins_starts_leaves_and_when_it_ends() {
     step(
         &mut hub,
         end(14, asker),
-        [7, 5, 1],
+        [8, 6, 1],
         "an end at a body: to it alone",
     );
     step(
         &mut hub,
         end(15, third),
-        [7, 5, 2],
+        [8, 6, 2],
         "an end at a body: to it alone",
     );
     let late = effect(
@@ -362,7 +376,7 @@ fn an_activity_tells_its_members_who_joins_starts_leaves_and_when_it_ends() {
     step(
         &mut hub,
         late,
-        [7, 5, 2],
+        [8, 6, 2],
         "its memberships let go: to no one",
     );
 }
