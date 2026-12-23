@@ -1,0 +1,38 @@
+// The look record: neutral defaults per group, a world's own values over them (worlds.ts), a phone's where they differ.
+import { forTier, type LookTier } from './tiered.ts';
+import { subjects } from './groups/subjects.ts';
+import { light } from './groups/light.ts';
+import { environment } from './groups/environment.ts';
+import { tone } from './groups/tone.ts';
+import { glass } from './groups/glass.ts';
+import { orbs } from './groups/orbs.ts';
+import { reflections } from './groups/reflections.ts';
+import { night } from './groups/night.ts';
+import { volume } from './groups/volume.ts';
+import { glints } from './groups/glints.ts';
+import { halos } from './groups/halos.ts';
+import { detail } from './groups/detail.ts';
+import { surface } from './groups/surface.ts';
+
+export const LOOK_DEFAULTS = { subjects, light, environment, tone, glass, orbs, reflections, night, volume, glints, halos, detail, surface };
+export type LookRecord = typeof LOOK_DEFAULTS;
+/** Values over the defaults: some groups, some fields of them. */
+export type LookValues = { [G in keyof LookRecord]?: Partial<LookRecord[G]> };
+/** One world's entry. `on`: the look is on for everyone who opens the world without `?look=`. */
+export type WorldLookEntry = LookValues & { on?: boolean };
+
+/** Plain values for one tier: the defaults, then each layer over them. An unknown group or field throws (a typo would
+ *  otherwise do nothing, silently). */
+export function resolveLook(tier: LookTier, ...layers: readonly LookValues[]): LookRecord {
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const [group, fields] of Object.entries(LOOK_DEFAULTS)) out[group] = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, forTier(v, tier)]));
+  for (const layer of layers) for (const [group, fields] of Object.entries(layer)) {
+    if (group === 'on') continue;
+    if (!Object.hasOwn(out, group)) throw Error(`look: no group '${group}'`);
+    for (const [k, v] of Object.entries(fields ?? {})) {
+      if (!Object.hasOwn(out[group], k)) throw Error(`look: no field '${group}.${k}'`);
+      out[group][k] = forTier(v as unknown, tier);
+    }
+  }
+  return out as unknown as LookRecord;
+}
