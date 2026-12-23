@@ -11317,6 +11317,71 @@ impl Engine {
         Ok(())
     }
 
+    /// Crew `activity`'s node, under the part it held, put where its members set that part down: at `position`, turned
+    /// `orientation`, in the frame of `floor`, on the node a carry named there is made on ([`carry_ground`]: the open
+    /// ground, over a building's floor too). Its entries are added to the activities' entries. A crew's node is there
+    /// whenever it holds no part in its place, and its next take or lift moves it from there.
+    fn off_the_part(
+        &mut self,
+        tree: &mut Tree,
+        now: Micros,
+        (activity, audience): (Id, replica::world_model::Audience),
+        floor: Id,
+        (position, orientation): (Vec3, replica::pose::Quat),
+    ) -> R<()> {
+        use replica::effects::{Body, TransferRec};
+        use replica::pose::{Frame, Pose, Support};
+        let missing = |id: Id| refusal("activity-missing", show(id));
+        let at = |id: Id| tree.handle(id).ok_or_else(|| missing(id));
+        let kind = tree
+            .node(at(activity)?)
+            .map(|n| n.kind().clone())
+            .ok_or_else(|| missing(activity))?;
+        let mut pose = Pose {
+            frame: Frame {
+                node: floor,
+                slot: None,
+            },
+            position,
+            orientation,
+            support: Support::Surface {
+                surface: floor,
+                height: 0,
+            },
+        };
+        let ground = carry_ground(tree, &self.rules, &kind, floor);
+        if ground != floor {
+            let x = sim::ground::scene::xform_to(tree, at(floor)?, at(ground)?)
+                .map_err(|e| refusal("carry-pose", e))?;
+            pose = sim::activity::carry::onto(&x, ground, pose)?;
+        }
+        let transfer = self
+            .mint
+            .mint()
+            .map_err(|e| refusal("id-counter-exhausted", e.to_string()))?;
+        let leave = TransferRec::Leave {
+            transfer,
+            node: activity,
+            lineage: self.header.lineage,
+            zone: self.header.zone,
+            pose,
+        };
+        let arrive = TransferRec::Arrive {
+            transfer,
+            carried: Vec::new(),
+        };
+        let mut log =
+            sim::slots::hands::Log::new(self.header.clone(), self.rules.clone(), tree.next());
+        let entries = vec![
+            (activity, audience, Body::Transfer(leave)),
+            (ground, audience, Body::Transfer(arrive)),
+        ];
+        log.write(tree, now, entries)?;
+        self.activities.stream.extend(log.parts.drain(..).flatten());
+        self.activities.next = tree.next();
+        Ok(())
+    }
+
     /// The lift's own checks (0.135 C2 to C5, #5067), written nothing: crew `activity`'s `crew` carriers, its front and
     /// back where they stand and its sides at `sides`, lifting `board` off `ground`. The load as it will be carried
     /// (turned round when the front stands at its − end), where it lay, and each carrier's hold to face; or the lift's
@@ -12588,8 +12653,11 @@ impl Engine {
 
     /// A lone holder `holder` of crew `activity` lays its seated `part` down beside its bay ([`Engine::lay_place`]), at
     /// rest as its kind's entry lays it (C3's set-down, C4's load); written through the walkers' maps as a seating is,
-    /// and refused by B18 when another part hangs by it. Then its holder may leave. The shares kept for holders who went
-    /// ([`sim::structure::F_KEPT`]) end in the same commit: they were of the hold that ends here (#9776).
+    /// and refused by B18 when another part hangs by it. Then its holder may leave. The hold ends in the same commit, as
+    /// at a carry's set-down and at a lowering's end: the hands on the part let go of it ([`grips::RELEASED`]) and are
+    /// free for whatever its Soul does next, the crew's node is on the ground again ([`Engine::off_the_part`]), and the
+    /// shares kept for holders who went ([`sim::structure::F_KEPT`]) are kept no more (#9776). Refused at its commit,
+    /// the hold is as it was.
     #[allow(clippy::too_many_arguments)]
     fn lay_down(
         &mut self,
@@ -12637,8 +12705,12 @@ impl Engine {
             .map_err(|e| refusal("id-counter-exhausted", e.to_string()))?;
         carry.set_down_here(tree, now, ground, None, transfer)?;
         let n = self.activities.stream.len();
-        if kept_of(tree, activity) > 0 {
-            self.mark(tree, now, activity, audience, 0)?;
+        let foot = Vec3::new(place.x, place.y - carry.load.carried, place.z);
+        let over = self.hold_over(tree, now, by, (activity, audience), ground, (foot, yaw));
+        if let Err(r) = over {
+            // Nothing of a refused lay-down is said later: its crew holds the part as before.
+            self.activities.stream.truncate(n);
+            return Err(r);
         }
         let effects: Vec<Effect> = carry
             .log
@@ -12667,6 +12739,32 @@ impl Engine {
             holders: Vec::new(),
         });
         Ok(())
+    }
+
+    /// Crew `activity`'s hold on a part its last holder lays down is over, written with the activities' entries: its
+    /// kept shares end, its node goes from under the part to `at` in the frame of `floor` ([`Engine::off_the_part`]) and
+    /// its hands let go.
+    fn hold_over(
+        &mut self,
+        tree: &mut Tree,
+        now: Micros,
+        by: (Id, Id),
+        (activity, audience): (Id, replica::world_model::Audience),
+        floor: Id,
+        at: (Vec3, replica::pose::Quat),
+    ) -> R<()> {
+        if kept_of(tree, activity) > 0 {
+            self.mark(tree, now, activity, audience, 0)?;
+        }
+        self.off_the_part(tree, now, (activity, audience), floor, at)?;
+        regrip(
+            &mut self.activities,
+            tree,
+            activity,
+            grips::RELEASED,
+            None,
+            (now, Actor::Soul(by.1), Cause::Intent(by.0)),
+        )
     }
 
     /// A part `r` (not a take) whose walkers' maps went stale before its commit (0.135 A2: a retiring holder's body
