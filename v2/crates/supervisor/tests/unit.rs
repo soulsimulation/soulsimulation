@@ -70,6 +70,12 @@ fn a_launch_refused_for_good_is_not_restarted() {
         prevent.contains(&held.as_str()),
         "a launch refused for good is not restarted: {prevent:?}"
     );
+    // #9924: one that only could not learn whether the world is archived is tried again.
+    let unread = supervisor::EXIT_ARCHIVE_UNREAD.to_string();
+    assert!(
+        !prevent.contains(&unread.as_str()),
+        "a launch that may pass is restarted: {prevent:?}"
+    );
 }
 
 #[test]
