@@ -23,6 +23,7 @@ import { preciseBounds } from './fast-geometry.ts';
 import { addShadowProxy } from './shadow-proxy.ts';
 import { captureTexturePreparation, compileModel, fitTextures, uploadTextures } from './texture-budget.ts';
 import { decodedImagesOf, fetchInWorker, warmAssetWorker } from './asset-fetch.ts';
+import { levelSource, placeModel, type PlacedModel } from './placed-models.ts';
 
 let shared: { loader: GLTFLoader } | null = null;
 /** LiveWorld may hand over its own loader (download progress, one Draco worker pool). */
@@ -44,7 +45,11 @@ const failed = new Set<string>();
 /** Load (once) and parse a GLB by sha. Rejects on 404 or a parse error; a failure is retried after 30 s.
  *  A load still in flight on a loader that has since been replaced (LiveWorld re-mounts its scene on a new welcome and
  *  aborts the old scene's LoadingManager) is not reused, and its abort is not a failure: the new scene loads it again. */
-export function loadAsset(sha: string): Promise<GLTF> {
+export function loadAsset(sha: string): Promise<GLTF> { return load(sha, prepare); }
+/** Another level of detail of a file already shown (rendering/look/detail-levels.ts): the same path, but its meshes stay as
+ *  they are in the file (nothing merged, no shadow proxy, no pass over its vertices), and it is decoded off the main thread. */
+levelSource.load = (sha) => { MeshoptDecoder.useWorkers(1); return load(sha, dress); };
+function load(sha: string, prepare: (g: GLTF) => void): Promise<GLTF> {
   const l = loader();
   const hit = cache.get(sha);
   if (hit && (hit.settled || hit.by === l)) return hit.p;
@@ -123,8 +128,8 @@ export async function whenAssetsSettled() {
   }
 }
 
-/** Once per loaded file: shadows, and the vertex-coloured CC0 packs get a matte look (glTF defaults metalness to 1). */
-function prepare(g: GLTF) {
+/** Shadows, and the vertex-coloured CC0 packs get a matte look (glTF defaults metalness to 1). */
+function dress(g: GLTF) {
   g.scene.traverse((o) => {
     const m = o as THREE.Mesh; if (!m.isMesh) return;
     m.castShadow = true; m.receiveShadow = true;
@@ -134,6 +139,10 @@ function prepare(g: GLTF) {
       if (m.geometry.attributes.color) { mat.vertexColors = true; if (!mat.metalnessMap) mat.metalness = 0; if (!mat.roughnessMap) mat.roughness = Math.max(mat.roughness, 0.8); mat.needsUpdate = true; }
     }
   });
+}
+/** Once per loaded file. */
+function prepare(g: GLTF) {
+  dress(g);
   // lane PERF: a static model's many nodes/materials become a few merged meshes (static-merge.ts)
   try { const r = mergeStatic(g.scene, g.animations.length > 0); if (r) g.userData.merged = r; } catch (e) { console.warn('static merge skipped', e); }
   const box = preciseBounds(g.scene) ?? new THREE.Box3().setFromObject(g.scene, true);   // same box, typed-array loop (fast-geometry.ts)
@@ -170,6 +179,7 @@ export function instantiate(gltf: GLTF, opts: { height?: number; box?: [number, 
   const centre = src.getCenter(new THREE.Vector3());
   model.position.set(-centre.x, -src.min.y, -centre.z);
   const object = new THREE.Group(); object.name = 'asset'; object.scale.setScalar(k); object.add(model);
+  if (!gltf.animations.length) placeModel(placedOf(object, { gltf, object, model }));
   const clips = gltf.animations.map((a) => a.name);
   let mixer: THREE.AnimationMixer | null = null;
   const actions = new Map<string, THREE.AnimationAction>();
@@ -195,6 +205,10 @@ export function instantiate(gltf: GLTF, opts: { height?: number; box?: [number, 
     dispose() { mixer?.stopAllAction(); if (mixer) mixer.uncacheRoot(model); object.removeFromParent(); },
   };
 }
+
+/** The record lives as long as its object: placed-models.ts holds it weakly. */
+const placedOf = (object: THREE.Group, placed: PlacedModel) => { placedBy.set(object, placed); return placed; };
+const placedBy = new WeakMap<THREE.Group, PlacedModel>();
 
 const hookGeo = new THREE.BufferGeometry(); hookGeo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0], 3)); hookGeo.setDrawRange(0, 0);
 const hookMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });

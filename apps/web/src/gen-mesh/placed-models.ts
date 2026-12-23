@@ -1,0 +1,25 @@
+// The models a view has placed, and how to fetch one more file for them: what gltf-assets.ts offers the look's detail
+// levels (rendering/look/detail-levels.ts). A module of its own, so neither imports the other.
+import type * as THREE from 'three';
+import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
+
+/** One copy of a loaded file. `object` is fitted to its thing and holds `model`, the file's own scene, in the file's own
+ *  coordinates. */
+export type PlacedModel = { gltf: GLTF; object: THREE.Group; model: THREE.Object3D;
+  /** Set by whoever draws something else in `object` than `model`: puts `model` back. */
+  restore?: () => void };
+
+/** Weak: a view that closes drops its models without telling each. */
+let refs: WeakRef<PlacedModel>[] = [];
+let version = 0, pruneAt = 256;
+export const placedVersion = () => version;
+export function placeModel(placed: PlacedModel) {
+  // copies of one file share instanced draws, made from the file's own scene (glb-instances.ts): so it must be back
+  for (const other of placedModels()) if (other.gltf === placed.gltf) other.restore?.();
+  if (refs.length >= pruneAt) { refs = refs.filter((r) => r.deref()); pruneAt = Math.max(256, refs.length * 2); }
+  refs.push(new WeakRef(placed)); version++;
+}
+export function placedModels(): PlacedModel[] { const out: PlacedModel[] = []; for (const r of refs) { const p = r.deref(); if (p) out.push(p); } return out; }
+
+/** Fetches, parses and prepares a file by sha (gltf-assets.ts loadLevel). */
+export const levelSource: { load: ((sha: string) => Promise<GLTF>) | null } = { load: null };
