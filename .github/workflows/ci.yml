@@ -36,19 +36,19 @@ jobs:
       - name: The codes
         working-directory: trial
         env:
-          MAIN: 0128fdb3fd22667f0cc3aad8e3d2989b82b730d8
+          MAIN: 7a719e5fe413e82fb7a7af06c18daffd478948a5
         run: |
           bad=0
           sum() { awk '$1=="MOST"{k=$2" "$3" "$4; n[k]++; if($5>s[k])s[k]=$5; if($6+0>m[k])m[k]=$6+0; if($5>22.7||$6>1)j[k]++} END{for(k in n)print "MOST "k": in a tick "s[k]", at a seam "m[k]+0", over the rate or a snap in "j[k]+0" of "n[k]}' | sort; }
-          most() { python3 "$RUNNER_TEMP/probe.py"; node --test --test-reporter=tap $T/zz-most.test.ts > "$RUNNER_TEMP/m" 2>&1 || true; grep -o 'MOST .*' "$RUNNER_TEMP/m" | sum; rm -f $T/zz-most.test.ts; }
-          frames() { python3 "$RUNNER_TEMP/frames.py" "$RUNNER_TEMP/goes-on.test.ts"; node --test --test-reporter=tap --test-name-pattern='#9799 PROBE' $T/zz-frames.test.ts > "$RUNNER_TEMP/f" 2>&1 || true; grep -oE 'FRAMES .*|^not ok .*|error: .*' "$RUNNER_TEMP/f" | cut -c1-300 || true; rm -f $T/zz-frames.test.ts; }
+          most() { python3 "$RUNNER_TEMP/probe.py"; node --import=./tools/test-harness/web-loader.mjs --test --test-reporter=tap $T/zz-most.test.ts > "$RUNNER_TEMP/m" 2>&1 || true; grep -o 'MOST .*' "$RUNNER_TEMP/m" | sum; rm -f $T/zz-most.test.ts; }
+          frames() { python3 "$RUNNER_TEMP/frames.py" "$RUNNER_TEMP/goes-on.test.ts"; node --import=./tools/test-harness/web-loader.mjs --test --test-reporter=tap --test-name-pattern='#9799 PROBE' $T/zz-frames.test.ts > "$RUNNER_TEMP/f" 2>&1 || true; grep -oE 'FRAMES .*|^not ok .*|error: .*' "$RUNNER_TEMP/f" | cut -c1-300 || true; rm -f $T/zz-frames.test.ts; }
           says() { grep -E '^ *not ok|^# (tests|pass|fail|skipped)|^ +error:' "$1" > "$1.s" || true; cut -c1-300 "$1.s" | sed -n 1,"$2"p; }
-          two() { node --test --test-reporter=tap $T/takes-carry-facing.test.ts $T/goes-on.test.ts > "$RUNNER_TEMP/out" 2>&1; }
+          two() { node --import=./tools/test-harness/web-loader.mjs --test --test-reporter=tap $T/takes-carry-facing.test.ts $T/goes-on.test.ts > "$RUNNER_TEMP/out" 2>&1; }
           HERE=$(git rev-parse HEAD)
           echo "THE CODE: main"; git checkout -q "$MAIN"; frames
           cp "$RUNNER_TEMP/goes-on.test.ts" $T/; if two; then echo "the new test passes on main"; bad=1; fi; says "$RUNNER_TEMP/out" 12; git checkout -q -- .
-          echo "THE CODE: mine"; git checkout -q "$HERE"; frames; most
-          node --test --test-reporter=tap $T/*.test.ts > "$RUNNER_TEMP/tests" 2>&1 || bad=1; says "$RUNNER_TEMP/tests" 40
+          echo "THE CODE: mine"; git checkout -q "$HERE"; frames
+          node --import=./tools/test-harness/web-loader.mjs --test --test-reporter=tap $T/*.test.ts > "$RUNNER_TEMP/tests" 2>&1 || bad=1; says "$RUNNER_TEMP/tests" 40
           echo "THE CODE: mine, the page's note taken out"
           sed -i 's/, drawnTo: (t) => this.told.find([^}]*-Infinity }/ }/' $T/bridge.ts; git diff --stat
           if two; then echo "it passes without the note"; bad=1; fi; says "$RUNNER_TEMP/out" 12; git checkout -q -- .
