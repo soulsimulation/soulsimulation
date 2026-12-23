@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Check exact outgoing text/JSON before a GitHub write or proof upload. Never print matched values.
 // node tools/proof/publication.mjs <body.md> <proof.json> ...
-// Exit 0: every payload was read whole and nothing was found. Exit 1: something was found (its rule and line are said),
-// or a payload could not be read as UTF-8 text and so was not checked. The client's `develop outgoing` holds the same
-// rule for a contributor's computer (soulsimulation/soul, src/develop/private.mjs): change a shape in both.
+// Exit 0: every payload was read whole and nothing was found; one with no text in it is named as empty.
+// Exit 1: something was found (its rule and line are said), or a payload could not be read as UTF-8 text and
+// so was not checked. The client's `develop outgoing` holds the same rule for a contributor's computer
+// (soulsimulation/soul, src/develop/private.mjs): change a shape in both.
 import { isMain } from '../lib/is-main.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -140,14 +141,16 @@ if (isMain(import.meta.url)) {
   if (!files.length) { console.error('usage: publication.mjs <outgoing.md> <proof.json> ...'); process.exitCode = 2; }
   else {
     keyShapes(); // first: with the scanner's rules unread nothing can be called checked, and this says so and stops
+    const empty = []; // passed, but only because there was nothing to check: said, so a wrong file name is noticed
     for (let i = 0; i < files.length; i++) {
       let said;
       try {
-        const report = publicationReport(textOf(readFileSync(files[i])), files[i]);
+        const text = textOf(readFileSync(files[i])), report = publicationReport(text, files[i]);
+        if (!text.trim()) empty.push(i + 1);
         if (report.length) said = `Publication blocked: ${report.map(at).join(', ')}. ${ADVICE}`;
       } catch (e) { said = e instanceof NotChecked ? e.message : `not checked: could not read payload (${e.code ?? e.name})`; }
       if (said) { console.error(`Payload ${i + 1}: ${said}`); process.exitCode = 1; }
     }
-    if (!process.exitCode) console.log(`Publication check: ${files.length} payload(s) passed. Not looked for: Soul and world ids. Not read: pictures, clips, sound and file metadata; inspect them yourself.`);
+    if (!process.exitCode) console.log(`Publication check: ${files.length} payload(s) passed. ${empty.length ? `Empty, with no text to check: payload${empty.length > 1 ? 's' : ''} ${empty.join(', ')}. ` : ''}Not looked for: Soul and world ids. Not read: pictures, clips, sound and file metadata; inspect them yourself.`);
   }
 }
