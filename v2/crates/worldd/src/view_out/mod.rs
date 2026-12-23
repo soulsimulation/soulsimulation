@@ -563,7 +563,8 @@ pub fn cannot_continue(e: &Refusal) -> bool {
 /// kept whole as `<spool>.aside-<n>` with the reason (`set-aside.txt`) and the pointer as it stood; the store keeps
 /// the chain's objects, and its head is copied to `stream-set-aside/<stream>/<n>/head` before the new chain's first
 /// head is put over it. The public pointer and the generations' files stay where they are until the new stream's
-/// first generation: a build without this rule started meanwhile finds a pointer and no chain, and refuses.
+/// first generation: a build without this rule started meanwhile finds the store's copy of the chain, or a pointer
+/// and no chain, and refuses as it refused before.
 ///
 /// Refused (`stream-anew-again`) for a stream that was itself begun anew less than [`ANEW_AGAIN_MS`] ago and that no
 /// start has recovered since: it is left as it is, with what was set aside before it. Safe to repeat: a kill after any
@@ -576,9 +577,17 @@ pub fn set_aside<S: ObjectStore>(
     why: &str,
     now_ms: i64,
 ) -> R<Anew> {
+    let head = format!("stream-recovery/{}/head", id_of(header));
     let was = Anew::read(spool);
     let anew = match was {
-        Some(a) if a.state == ANEW_PENDING => a,
+        // Taken up again after a kill. Not where its set is already kept and the spool holds a chain once more: a
+        // build without this rule ran between, and what it wrote is the stream refused now, a set of its own.
+        Some(a)
+            if a.state == ANEW_PENDING
+                && !(a.aside(spool).exists() && spool.join(&head).is_file()) =>
+        {
+            a
+        }
         Some(a) if a.state == ANEW_BEGUN && now_ms.saturating_sub(a.at_ms) < ANEW_AGAIN_MS => {
             return Err(fault(
                 "stream-anew-again",
@@ -608,9 +617,9 @@ pub fn set_aside<S: ObjectStore>(
             let _ = fs::copy(pointer, aside.join("pointer"));
         }
     }
-    if let Some(head) = store.get(&format!("stream-recovery/{}/head", id_of(header)))? {
+    if let Some(at_store) = store.get(&head)? {
         let kept = format!("stream-set-aside/{}/{}/head", id_of(header), anew.n);
-        match store.put(&kept, &head.bytes, When::Absent) {
+        match store.put(&kept, &at_store.bytes, When::Absent) {
             Ok(_) => {}
             Err(e) if e.name == "precondition-failed" => {}
             Err(e) => return Err(e),

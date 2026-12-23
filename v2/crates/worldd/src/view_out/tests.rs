@@ -5631,6 +5631,286 @@ fn a_store_move_backs_the_whole_chain_up_to_the_new_store() {
     assert_eq!(fresh.source_cursor(), 1);
 }
 
+/// #9486: a public stream the build cannot continue is set aside whole and begun anew, and the new stream never names
+/// an address the world's folder ever held. Until its first generation nothing is published: no head, no pointer, no
+/// file under `g/`, across a restart too. The first generation begins past the log's end: at the world's next record,
+/// or, for a world that stays still, at the end itself. A second and a third time are the same, each with its own
+/// kept set; a stream refused straight after it was begun is not set aside again within a day.
+#[test]
+fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
+    use directoryd::directory::store::{Memory, Store as _};
+    let h = header();
+    let d = scratch("i9486");
+    let (views, spool) = (d.join("views"), d.join("stream-backup"));
+    let store: &'static Memory = Box::leak(Box::default());
+    let open_from = |initial: Replica, record: u64| {
+        PublicWriter::open_spooled(
+            PublicStart {
+                root: &views,
+                header: &h,
+                key: key(&h),
+                initial,
+                record,
+                checkpoint: None,
+                text: None,
+                names: None,
+                clock_seed: None,
+                history: None,
+            },
+            store,
+            Closed::default(),
+            Some((spool.clone(), "the-store".to_owned())),
+        )
+    };
+    let open = || open_from(Replica::start(h.stored()).unwrap(), 0);
+    let records: Vec<Vec<u8>> = (0..6u64)
+        .map(|n| {
+            let body = Id::new(Scope([73; 16]), n + 1).unwrap();
+            w3e_packet(
+                &h,
+                vec![w3e_create(&h, n, body, h.zone, Audience::Everyone)],
+            )
+        })
+        .collect();
+    let backed = |out: &mut PublicWriter<&'static Memory>| {
+        out.back_up(store, store, Box::new(|_| {})).unwrap();
+        assert!(out.drainer().unwrap().drain(Duration::from_secs(20)));
+    };
+    let dir = views.join(stream::dir(&h, &key(&h)));
+    let pointer = dir.join(POINTER);
+    // Every file under the stream's folder but the pointer, with its bytes: an address names one content for ever.
+    let published = || -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut all = BTreeMap::new();
+        let mut todo = vec![dir.join("g")];
+        while let Some(p) = todo.pop() {
+            for e in fs::read_dir(&p).unwrap().flatten() {
+                if e.path().is_dir() {
+                    todo.push(e.path());
+                } else {
+                    all.insert(e.path(), fs::read(e.path()).unwrap());
+                }
+            }
+        }
+        all
+    };
+    let generations = || -> std::collections::BTreeSet<String> {
+        fs::read_dir(dir.join("g"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect()
+    };
+    let head = |s: &Path| s.join(format!("stream-recovery/{}/head", id_of(&h)));
+    let why = "stream-recovery: baseline differs from canonical prefix";
+
+    // The world's first stream: two records, each in a part.
+    let mut out = open().unwrap();
+    for n in 0..2 {
+        out.push(n, &records[n as usize]).unwrap();
+        out.flush().unwrap();
+    }
+    backed(&mut out);
+    drop(out);
+    let (first, first_pointer) = (published(), fs::read(&pointer).unwrap());
+    assert!(first.len() >= 3, "a baseline and two parts: {first:?}");
+
+    // Set aside: the spool whole beside itself with the reason and the pointer, the store's head copied, nothing gone.
+    let stored = store.list("").unwrap();
+    let a = set_aside(&spool, &pointer, &h, &store, why, 1_000).unwrap();
+    assert_eq!(
+        (a.n, a.state.as_str(), a.why.as_str()),
+        (1, ANEW_PENDING, why)
+    );
+    assert_eq!(Anew::read(&spool), Some(a.clone()));
+    let aside = a.aside(&spool);
+    assert!(
+        !spool.exists() && head(&aside).is_file(),
+        "the chain is kept whole"
+    );
+    assert_eq!(
+        fs::read_to_string(aside.join("set-aside.txt"))
+            .unwrap()
+            .trim(),
+        why
+    );
+    assert_eq!(fs::read(aside.join("pointer")).unwrap(), first_pointer);
+    let now = store.list("").unwrap();
+    assert!(
+        stored.iter().all(|k| now.contains(k)),
+        "the store keeps every object"
+    );
+    assert!(
+        now.iter()
+            .any(|k| k.starts_with("stream-set-aside/") && k.ends_with("/1/head"))
+    );
+    // Again, as a start killed after any step would: the same record, nothing more moved.
+    assert_eq!(
+        set_aside(&spool, &pointer, &h, &store, why, 5_000).unwrap(),
+        a
+    );
+    // A build without this rule ran between and left a chain of its own in the spool, refused now: a second set.
+    fs::create_dir_all(head(&spool).parent().unwrap()).unwrap();
+    fs::write(head(&spool), b"another build's").unwrap();
+    let other = set_aside(&spool, &pointer, &h, &store, why, 6_000).unwrap();
+    assert_eq!((other.n, other.state.as_str()), (2, ANEW_PENDING));
+    assert!(head(&other.aside(&spool)).is_file() && head(&aside).is_file() && !spool.exists());
+    // (Put back as it was for what follows.)
+    fs::remove_dir_all(other.aside(&spool)).unwrap();
+    a.write(&spool).unwrap();
+
+    // Begun anew, the log read again from its first record: nothing is published, also by a second start.
+    for _ in 0..2 {
+        let mut out = open().unwrap();
+        assert_eq!(out.source_cursor(), 0);
+        for n in 0..2 {
+            out.push(n, &records[n as usize]).unwrap();
+        }
+        out.flush().unwrap();
+        out.idle(0).unwrap();
+        assert_eq!(
+            out.durable_cursor(),
+            0,
+            "the log is still needed from its start"
+        );
+        assert!(
+            out.sleep(0, None).is_err(),
+            "no sleeping pointer before the log is read"
+        );
+        assert_eq!(published(), first);
+        assert_eq!(fs::read(&pointer).unwrap(), first_pointer);
+        assert!(
+            !head(&spool).exists(),
+            "no head before the first generation"
+        );
+    }
+    // The log's end is reached and the world writes its next record: the first generation begins past it.
+    let mut out = open().unwrap();
+    for n in 0..2 {
+        out.push(n, &records[n as usize]).unwrap();
+    }
+    out.flush().unwrap();
+    out.caught_up();
+    out.idle(0).unwrap();
+    assert_eq!(
+        published(),
+        first,
+        "a world still for less than the wait: nothing yet"
+    );
+    let before = generations();
+    out.push(2, &records[2]).unwrap();
+    out.flush().unwrap();
+    let second = generations();
+    let begun: Vec<&String> = second.difference(&before).collect();
+    assert_eq!(begun.len(), 1, "one new generation: {second:?}");
+    assert!(head(&spool).is_file());
+    assert_eq!(Anew::read(&spool).unwrap().state, ANEW_BEGUN);
+    assert_ne!(
+        fs::read(&pointer).unwrap(),
+        first_pointer,
+        "the pointer names it"
+    );
+    let now = published();
+    assert!(
+        first.iter().all(|(p, b)| now.get(p) == Some(b)),
+        "no file of the old stream changed"
+    );
+    assert!(
+        !fs::read_dir(dir.join("g").join(begun[0]))
+            .unwrap()
+            .flatten()
+            .any(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .bytes()
+                    .all(|b| b.is_ascii_digit())
+            }),
+        "its records so far are in its baseline, not in a part"
+    );
+    // It goes on as any stream, a later start recovers it, and its record says so.
+    out.push(3, &records[3]).unwrap();
+    out.flush().unwrap();
+    let state = out.public_player().state().clone();
+    backed(&mut out);
+    drop(out);
+    // Refused straight after it was begun, with no start that recovered it between: not set aside again.
+    let e = set_aside(&spool, &pointer, &h, &store, why, 9_000).expect_err("not again");
+    assert_eq!(e.name, "stream-anew-again");
+    assert!(spool.exists() && !PathBuf::from(format!("{}.aside-2", spool.display())).exists());
+    let again = open().unwrap();
+    assert_eq!(again.public_player().state(), &state);
+    assert_eq!(again.source_cursor(), 4);
+    assert_eq!(Anew::read(&spool).unwrap().state, ANEW_RECOVERED);
+    drop(again);
+
+    // A second time, with no record since: the world stays still, and the generation begins at the log's end, an
+    // address no generation before it has (the one before began at an earlier record).
+    let stood = (published(), generations());
+    let b = set_aside(
+        &spool,
+        &pointer,
+        &h,
+        &store,
+        "public-stream-format: 9",
+        10_000,
+    )
+    .unwrap();
+    assert_eq!((b.n, b.state.as_str()), (2, ANEW_PENDING));
+    assert!(
+        a.aside(&spool).is_dir() && b.aside(&spool).is_dir(),
+        "each set is kept"
+    );
+    let mut out = open().unwrap();
+    for n in 0..4 {
+        out.push(n, &records[n as usize]).unwrap();
+    }
+    out.flush().unwrap();
+    out.caught_up();
+    out.idle(0).unwrap();
+    out.idle(ANEW_STILL_US - 1).unwrap();
+    assert_eq!(published(), stood.0);
+    out.idle(ANEW_STILL_US).unwrap();
+    let third = generations();
+    assert_eq!(third.difference(&stood.1).count(), 1, "{third:?}");
+    let now = published();
+    assert!(stood.0.iter().all(|(p, b)| now.get(p) == Some(b)));
+    assert_eq!(out.public_player().state(), &state, "the same public copy");
+    out.push(4, &records[4]).unwrap();
+    out.flush().unwrap();
+    backed(&mut out);
+    drop(out);
+    // A day on, a stream begun anew and never recovered may be set aside: a third time, a third set, a third address.
+    let stood = (published(), generations());
+    let c = set_aside(&spool, &pointer, &h, &store, why, 10_000 + ANEW_AGAIN_MS).unwrap();
+    assert_eq!(c.n, 3);
+    // This time from the engine's checkpoint, as a served world whose log is kept only from there: the tree at record
+    // 2 and nothing else of it. A world asking to sleep does not wait: the generation begins at the log's end.
+    let mut at = Replica::start(h.stored()).unwrap();
+    for bytes in &records[..2] {
+        at.apply_bytes(bytes).unwrap();
+    }
+    let mut whole = at.frozen();
+    for bytes in &records[2..5] {
+        whole.apply_bytes(bytes).unwrap();
+    }
+    let mut out = open_from(at, 2).unwrap();
+    assert_eq!(out.source_cursor(), 2);
+    for n in 2..5 {
+        out.push(n, &records[n as usize]).unwrap();
+    }
+    out.flush().unwrap();
+    out.caught_up();
+    let _ = out.sleep(0, None);
+    assert_eq!(generations().difference(&stood.1).count(), 1);
+    assert_eq!(
+        *out.public_player().state(),
+        out.shown(whole.tree()).unwrap(),
+        "the public copy of the whole log"
+    );
+    let now = published();
+    assert!(stood.0.iter().all(|(p, b)| now.get(p) == Some(b)));
+    assert_eq!(Anew::read(&spool).unwrap().state, ANEW_BEGUN);
+}
+
 /// 0.136 review: a subtree in flight across parts (its leave in one record, its arrive in the next) is landed and then
 /// walked again in the same part, removed or sent off. The writer takes the part on its own tree, reading who was
 /// public before it only for what the part can change: it must take both as a copy of the whole tree did, byte for
@@ -7549,275 +7829,4 @@ fn i9104_a_held_back_public_pointer_says_why_once() {
     // A quiet pointer written: the same.
     h.moved();
     assert_eq!(h.held(Hold::Open, 60_000_000, 8), None);
-}
-
-/// #9486: a public stream the build cannot continue is set aside whole and begun anew, and the new stream never names
-/// an address the world's folder ever held. Until its first generation nothing is published: no head, no pointer, no
-/// file under `g/`, across a restart too. The first generation begins past the log's end: at the world's next record,
-/// or, for a world that stays still, at the end itself. A second and a third time are the same, each with its own
-/// kept set; a stream refused straight after it was begun is not set aside again within a day.
-#[test]
-fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
-    use directoryd::directory::store::{Memory, Store as _};
-    let h = header();
-    let d = scratch("i9486");
-    let (views, spool) = (d.join("views"), d.join("stream-backup"));
-    let store: &'static Memory = Box::leak(Box::default());
-    let open_from = |initial: Replica, record: u64| {
-        PublicWriter::open_spooled(
-            PublicStart {
-                root: &views,
-                header: &h,
-                key: key(&h),
-                initial,
-                record,
-                checkpoint: None,
-                text: None,
-                names: None,
-                clock_seed: None,
-                history: None,
-            },
-            store,
-            Closed::default(),
-            Some((spool.clone(), "the-store".to_owned())),
-        )
-    };
-    let open = || open_from(Replica::start(h.stored()).unwrap(), 0);
-    let records: Vec<Vec<u8>> = (0..6u64)
-        .map(|n| {
-            let body = Id::new(Scope([73; 16]), n + 1).unwrap();
-            w3e_packet(
-                &h,
-                vec![w3e_create(&h, n, body, h.zone, Audience::Everyone)],
-            )
-        })
-        .collect();
-    let backed = |out: &mut PublicWriter<&'static Memory>| {
-        out.back_up(store, store, Box::new(|_| {})).unwrap();
-        assert!(out.drainer().unwrap().drain(Duration::from_secs(20)));
-    };
-    let dir = views.join(stream::dir(&h, &key(&h)));
-    let pointer = dir.join(POINTER);
-    // Every file under the stream's folder but the pointer, with its bytes: an address names one content for ever.
-    let published = || -> BTreeMap<PathBuf, Vec<u8>> {
-        let mut all = BTreeMap::new();
-        let mut todo = vec![dir.join("g")];
-        while let Some(p) = todo.pop() {
-            for e in fs::read_dir(&p).unwrap().flatten() {
-                if e.path().is_dir() {
-                    todo.push(e.path());
-                } else {
-                    all.insert(e.path(), fs::read(e.path()).unwrap());
-                }
-            }
-        }
-        all
-    };
-    let generations = || -> std::collections::BTreeSet<String> {
-        fs::read_dir(dir.join("g"))
-            .unwrap()
-            .flatten()
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect()
-    };
-    let head = |s: &Path| s.join(format!("stream-recovery/{}/head", id_of(&h)));
-    let why = "stream-recovery: baseline differs from canonical prefix";
-
-    // The world's first stream: two records, each in a part.
-    let mut out = open().unwrap();
-    for n in 0..2 {
-        out.push(n, &records[n as usize]).unwrap();
-        out.flush().unwrap();
-    }
-    backed(&mut out);
-    drop(out);
-    let (first, first_pointer) = (published(), fs::read(&pointer).unwrap());
-    assert!(first.len() >= 3, "a baseline and two parts: {first:?}");
-
-    // Set aside: the spool whole beside itself with the reason and the pointer, the store's head copied, nothing gone.
-    let stored = store.list("").unwrap();
-    let a = set_aside(&spool, &pointer, &h, &store, why, 1_000).unwrap();
-    assert_eq!(
-        (a.n, a.state.as_str(), a.why.as_str()),
-        (1, ANEW_PENDING, why)
-    );
-    assert_eq!(Anew::read(&spool), Some(a.clone()));
-    let aside = a.aside(&spool);
-    assert!(
-        !spool.exists() && head(&aside).is_file(),
-        "the chain is kept whole"
-    );
-    assert_eq!(
-        fs::read_to_string(aside.join("set-aside.txt"))
-            .unwrap()
-            .trim(),
-        why
-    );
-    assert_eq!(fs::read(aside.join("pointer")).unwrap(), first_pointer);
-    let now = store.list("").unwrap();
-    assert!(
-        stored.iter().all(|k| now.contains(k)),
-        "the store keeps every object"
-    );
-    assert!(
-        now.iter()
-            .any(|k| k.starts_with("stream-set-aside/") && k.ends_with("/1/head"))
-    );
-    // Again, as a start killed after any step would: the same record, nothing more moved.
-    assert_eq!(
-        set_aside(&spool, &pointer, &h, &store, why, 5_000).unwrap(),
-        a
-    );
-
-    // Begun anew, the log read again from its first record: nothing is published, also by a second start.
-    for _ in 0..2 {
-        let mut out = open().unwrap();
-        assert_eq!(out.source_cursor(), 0);
-        for n in 0..2 {
-            out.push(n, &records[n as usize]).unwrap();
-        }
-        out.flush().unwrap();
-        out.idle(0).unwrap();
-        assert_eq!(
-            out.durable_cursor(),
-            0,
-            "the log is still needed from its start"
-        );
-        assert!(
-            out.sleep(0, None).is_err(),
-            "no sleeping pointer before the log is read"
-        );
-        assert_eq!(published(), first);
-        assert_eq!(fs::read(&pointer).unwrap(), first_pointer);
-        assert!(
-            !head(&spool).exists(),
-            "no head before the first generation"
-        );
-    }
-    // The log's end is reached and the world writes its next record: the first generation begins past it.
-    let mut out = open().unwrap();
-    for n in 0..2 {
-        out.push(n, &records[n as usize]).unwrap();
-    }
-    out.flush().unwrap();
-    out.caught_up();
-    out.idle(0).unwrap();
-    assert_eq!(
-        published(),
-        first,
-        "a world still for less than the wait: nothing yet"
-    );
-    let before = generations();
-    out.push(2, &records[2]).unwrap();
-    out.flush().unwrap();
-    let second = generations();
-    let begun: Vec<&String> = second.difference(&before).collect();
-    assert_eq!(begun.len(), 1, "one new generation: {second:?}");
-    assert!(head(&spool).is_file());
-    assert_eq!(Anew::read(&spool).unwrap().state, ANEW_BEGUN);
-    assert_ne!(
-        fs::read(&pointer).unwrap(),
-        first_pointer,
-        "the pointer names it"
-    );
-    let now = published();
-    assert!(
-        first.iter().all(|(p, b)| now.get(p) == Some(b)),
-        "no file of the old stream changed"
-    );
-    assert!(
-        !fs::read_dir(dir.join("g").join(begun[0]))
-            .unwrap()
-            .flatten()
-            .any(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .bytes()
-                    .all(|b| b.is_ascii_digit())
-            }),
-        "its records so far are in its baseline, not in a part"
-    );
-    // It goes on as any stream, a later start recovers it, and its record says so.
-    out.push(3, &records[3]).unwrap();
-    out.flush().unwrap();
-    let state = out.public_player().state().clone();
-    backed(&mut out);
-    drop(out);
-    // Refused straight after it was begun, with no start that recovered it between: not set aside again.
-    let e = set_aside(&spool, &pointer, &h, &store, why, 9_000).expect_err("not again");
-    assert_eq!(e.name, "stream-anew-again");
-    assert!(spool.exists() && !PathBuf::from(format!("{}.aside-2", spool.display())).exists());
-    let again = open().unwrap();
-    assert_eq!(again.public_player().state(), &state);
-    assert_eq!(again.source_cursor(), 4);
-    assert_eq!(Anew::read(&spool).unwrap().state, ANEW_RECOVERED);
-    drop(again);
-
-    // A second time, with no record since: the world stays still, and the generation begins at the log's end, an
-    // address no generation before it has (the one before began at an earlier record).
-    let stood = (published(), generations());
-    let b = set_aside(
-        &spool,
-        &pointer,
-        &h,
-        &store,
-        "public-stream-format: 9",
-        10_000,
-    )
-    .unwrap();
-    assert_eq!((b.n, b.state.as_str()), (2, ANEW_PENDING));
-    assert!(
-        a.aside(&spool).is_dir() && b.aside(&spool).is_dir(),
-        "each set is kept"
-    );
-    let mut out = open().unwrap();
-    for n in 0..4 {
-        out.push(n, &records[n as usize]).unwrap();
-    }
-    out.flush().unwrap();
-    out.caught_up();
-    out.idle(0).unwrap();
-    out.idle(ANEW_STILL_US - 1).unwrap();
-    assert_eq!(published(), stood.0);
-    out.idle(ANEW_STILL_US).unwrap();
-    let third = generations();
-    assert_eq!(third.difference(&stood.1).count(), 1, "{third:?}");
-    let now = published();
-    assert!(stood.0.iter().all(|(p, b)| now.get(p) == Some(b)));
-    assert_eq!(out.public_player().state(), &state, "the same public copy");
-    out.push(4, &records[4]).unwrap();
-    out.flush().unwrap();
-    backed(&mut out);
-    drop(out);
-    // A day on, a stream begun anew and never recovered may be set aside: a third time, a third set, a third address.
-    let stood = (published(), generations());
-    let c = set_aside(&spool, &pointer, &h, &store, why, 10_000 + ANEW_AGAIN_MS).unwrap();
-    assert_eq!(c.n, 3);
-    // This time from the engine's checkpoint, as a served world whose log is kept only from there: the tree at record
-    // 2 and nothing else of it. A world asking to sleep does not wait: the generation begins at the log's end.
-    let mut at = Replica::start(h.stored()).unwrap();
-    for bytes in &records[..2] {
-        at.apply_bytes(bytes).unwrap();
-    }
-    let mut whole = at.frozen();
-    for bytes in &records[2..5] {
-        whole.apply_bytes(bytes).unwrap();
-    }
-    let mut out = open_from(at, 2).unwrap();
-    assert_eq!(out.source_cursor(), 2);
-    for n in 2..5 {
-        out.push(n, &records[n as usize]).unwrap();
-    }
-    out.flush().unwrap();
-    out.caught_up();
-    let _ = out.sleep(0, None);
-    assert_eq!(generations().difference(&stood.1).count(), 1);
-    assert_eq!(
-        *out.public_player().state(),
-        out.shown(whole.tree()).unwrap(),
-        "the public copy of the whole log"
-    );
-    let now = published();
-    assert!(stood.0.iter().all(|(p, b)| now.get(p) == Some(b)));
-    assert_eq!(Anew::read(&spool).unwrap().state, ANEW_BEGUN);
 }

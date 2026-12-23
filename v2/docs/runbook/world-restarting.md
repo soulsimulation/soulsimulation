@@ -105,8 +105,9 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   stream holds nothing under it. Viewers start again from its baseline. A stream refused again before any start
   recovered it is not set aside a second time within a day (`worldd: the public stream is not set aside:
   stream-anew-again`): the world stays degraded as above, and both chains are there to look at. A build from before
-  this rule that starts between the set-aside and the first generation refuses (`stream-recovery-missing`), as it
-  refused the stream; after it, it finds an ordinary chain.
+  this rule that starts between the set-aside and the first generation refuses as it refused the stream (it finds
+  the store's copy of the chain, or a pointer and no chain: `stream-recovery-missing`); after it, it finds an
+  ordinary chain.
 - **A public stream behind the world.** The stream writes each half second of the world as a part on its own thread:
   the part's files (its recovery objects, the chain's head, the part and its words, the pointer) are written, synced
   together with one wait on the disk, then named, each after the files it names (until late November 2026, four waits
