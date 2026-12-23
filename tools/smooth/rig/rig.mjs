@@ -49,14 +49,14 @@ function admit(world) {
   writeFileSync(file, [own, ...seeded.map((t) => `${t.slice(0, t.lastIndexOf('.'))} ${createHash('sha256').update(t).digest('hex')}`)].filter(Boolean).join('\n') + '\n');
 }
 const PAUSES = o.pause?.split(',').map(Number); let turn = 0, pair = 0;
-// the film: the cable car sets off every 180 s + its way (world time is unix time, s); the walker leaves the door 11 s after,
+// the film: the cable car sets off every 180 s + its way (world time is unix time, s); the walker leaves the door 15 s after,
 // stands 3 s at the lower station as the car comes in, and walks back
 const CAR = 'e_3a251341', DOOR = 'e_5546f74e', CAR_FIRST = 1798038562.5107, CAR_EVERY = 203.978653;
 // every other trip comes down into the lower station
 const DOWN = CAR_FIRST + CAR_EVERY, nextCar = (after) => DOWN + Math.ceil((after - DOWN) / (2 * CAR_EVERY)) * 2 * CAR_EVERY;
 const film = { door: null, stop: null, wake: null, back: null, car: null };
 const filmWait = () => { const now = Date.now() / 1000;
-  if (turn === 1) { film.door = now; film.car = nextCar(now + 25); return Math.max(0, (film.car + 11 - now) * 1000); }
+  if (turn === 1) { film.door = now; film.car = nextCar(now + 25); return Math.max(0, (film.car + 15 - now) * 1000); }
   if (turn === 2) { film.stop = now; return 3000; }
   film.back ??= now; return 3_600_000; };
 function walkers(world, targets) {
@@ -188,14 +188,14 @@ async function filming(pg) {
   while (film.door === null) await sleep(500);
   log(`film: at the door ${JSON.stringify(film)}, the car sets off in ${(film.car - Date.now() / 1000).toFixed(1)} s`);
   await sleep(4000); await pg.screenshot({ path: join(OUT, `${o.name}-pose.png`) });
-  await sleep((film.car + 9 - Date.now() / 1000) * 1000);
+  await sleep((film.car + 13 - Date.now() / 1000) * 1000);
   // a 2D copy of the picture after each frame, pushed to the recorder (tools/launch-video/capture.mjs's way)
   await pg.evaluate(() => { const c = document.querySelector('canvas[aria-label="Live 3D view of the world"]'), k = Object.assign(document.createElement('canvas'), { width: c.width, height: c.height }), d = k.getContext('2d', { alpha: false });
     const stream = k.captureStream(0), rec = new MediaRecorder(stream, { mimeType: ['video/webm;codecs=vp8', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m)), videoBitsPerSecond: 25e6 }), got = [], at = []; let on = true;
     rec.ondataavailable = (e) => got.push(e.data); const step = () => { if (!on) return; d.drawImage(c, 0, 0); stream.getVideoTracks()[0].requestFrame(); at.push([performance.timeOrigin + performance.now(), window.__soulsLive.tick]); requestAnimationFrame(step); };
     d.drawImage(c, 0, 0); rec.start(500); requestAnimationFrame(step);
     window.__film = async () => { on = false; await new Promise((r) => { rec.onstop = r; rec.stop(); }); const b = new Uint8Array(await new Blob(got).arrayBuffer()); let t = ''; for (let i = 0; i < b.length; i += 32768) t += String.fromCharCode(...b.subarray(i, i + 32768)); return { at, size: [k.width, k.height], webm: btoa(t) }; }; });
-  await sleep((film.car + 29 - Date.now() / 1000) * 1000);
+  await sleep((film.car + 33 - Date.now() / 1000) * 1000);
   const f = await pg.evaluate(() => window.__film());
   writeFileSync(join(OUT, `${o.name}.webm`), Buffer.from(f.webm, 'base64')); writeFileSync(join(OUT, `${o.name}-film.json`), JSON.stringify({ ...film, at: f.at, size: f.size }));
   log(`film: ${f.at.length} frames, ${f.size}, ${JSON.stringify(film)}`);
