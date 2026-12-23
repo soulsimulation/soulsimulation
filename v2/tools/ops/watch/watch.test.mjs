@@ -14,7 +14,7 @@ import { ISSUE_TITLE, TEST_LINE, dailyMarkdown, facts, factsMarkdown, lateParts,
 
 const W = (n) => `00aa${n}-01-0`;
 
-/** A worlds root with fake worlds: `set(world, {state, ticks, written, ageMs, oldestUs, stream, backup, shipping})` writes its files as O1 and O4 would. */
+/** A worlds root with fake worlds: `set(world, {state, ticks, written, ageMs, oldestUs, stream, backup, shipping, archive})` writes its files as O1 and O4 would. */
 function machine() {
   const root = mkdtempSync(join(tmpdir(), 'o15-'));
   for (const d of ['health', 'worlds', 'cache', 'directory/alarms', 'cgroup']) mkdirSync(join(root, d), { recursive: true });
@@ -32,6 +32,7 @@ function machine() {
       ...(s.parts ? { stream_named: s.parts } : {}),
       ...(s.backup ? { backup: s.backup } : {}),
       ...(s.shipping ? { shipping: s.shipping } : {}),
+      ...(s.archive ? { archive: s.archive } : {}),
     }));
   };
   return {
@@ -241,7 +242,7 @@ test('#8431 a stream degraded for over 15 min is one alert, timed from the run t
 });
 
 // #9769: a world's copies off the machine. `off(n worlds)`: a machine whose worlds all ship well, and runs 5 min apart.
-const WELL = { state: 'running', backup: { state: 'current' }, shipping: { state: 'current', waiting: 0, behind_s: 0 } };
+const WELL = { state: 'running', backup: { state: 'current' }, shipping: { state: 'current', waiting: 0, behind_s: 0 }, archive: { state: 'current', queued: 0 } };
 async function off(n) {
   const a = machine();
   for (let i = 1; i <= n; i++) a.set(W(i), WELL);
@@ -259,7 +260,7 @@ test('#9769 one world whose backup or history is behind for 15 min is one alert,
   // The world's own count is the older one: it is told by that.
   m.a.set(W(2), { shipping: { state: 'current', waiting: 40, behind_s: 901 } });
   assert.equal(await m.go(0), 1);
-  assert.match(m.sent[0], /^Souls alert: a world or machine is in trouble\n- backup of world 00aa2-01-0 on a: backup: its history is behind, for 15 min$/);
+  assert.match(m.sent[0], /^Souls alert: a world or machine is in trouble\n- backup of world 00aa2-01-0 on a: backup: its log is behind, for 15 min$/);
   assert.equal(await m.go(6), 2, 'and the first one by the time since it was first seen');
   assert.match(m.sent[1], /- backup of world 00aa1-01-0 on a: backup: its backup is behind \(2 of its stores\), for 15 min$/);
   for (let i = 0; i < 4; i++) assert.equal(await m.go(), 2, 'nothing while it stays so');
@@ -281,7 +282,7 @@ test('#9769 a claim that another process holds is told at once, whatever else is
   const m = await off(3);
   m.a.set(W(1), { backup: { state: 'claim-taken', stores_behind: 1, behind_s: 2 } });
   assert.equal(await m.go(), 1);
-  assert.match(m.sent[0], /- claim of world 00aa1-01-0 on a: claim: another process holds the claim of world 00aa1-01-0, so this one writes no backup and no history$/);
+  assert.match(m.sent[0], /- claim of world 00aa1-01-0 on a: claim: another process holds the claim of world 00aa1-01-0, so what this one writes is not in its backup$/);
   assert.equal(await m.go(20), 1);
   m.a.set(W(1), WELL);
   assert.equal(await m.go(), 2);
@@ -312,6 +313,37 @@ test('#9769 a store that is silent for every world is one message for the machin
   m.close();
 });
 
+test('#9769 an archive that ended for good is told at once, one that is behind after 15 min, and one message when it is all of them', async () => {
+  const m = await off(5), ended = { archive: { state: 'stopped', fault: 'access-denied: h/w/bundles/7' } };
+  m.a.set(W(1), ended);
+  assert.equal(await m.go(), 1, 'at once');
+  assert.match(m.sent[0], /- archive of world 00aa1-01-0 on a: archive: the history of world 00aa1-01-0 is no longer written, and its log on the disk is no longer cut, until it is started again$/);
+  assert.doesNotMatch(m.sent[0], /access-denied|bundles/, 'the fault stays on the machine');
+  assert.equal(await m.go(20), 1);
+  // Its next start waits for the store first: that is no recovery yet.
+  m.a.set(W(1), { archive: { state: 'recovering' } });
+  assert.equal(await m.go(), 1);
+  m.a.set(W(1), WELL);
+  assert.equal(await m.go(), 2);
+  assert.match(m.sent[1], /^Souls recovered:\n- archive of world 00aa1-01-0 on a /);
+  // Behind heals by itself: only after 15 min.
+  m.a.set(W(2), { archive: { state: 'behind', tries: 4, queued: 2 } });
+  for (const min of [5, 5, 5]) assert.equal(await m.go(min), 2);
+  assert.equal(await m.go(), 3);
+  assert.match(m.sent[2], /- backup of world 00aa2-01-0 on a: backup: its history is behind, for 15 min$/);
+  m.a.set(W(2), WELL);
+  assert.equal(await m.go(), 4);
+  // A store that refuses ends them all.
+  for (let i = 1; i <= 5; i++) m.a.set(W(i), ended);
+  assert.equal(await m.go(), 5);
+  assert.match(m.sent[4], /in trouble\n- archives on a: archive: the history of 5 of 5 worlds is no longer written, and their logs on the disk are no longer cut, until they are started again$/);
+  for (let i = 1; i <= 5; i++) m.a.set(W(i), WELL);
+  assert.equal(await m.go(), 6);
+  assert.match(m.sent[5], /^Souls recovered:\n- archives on a \(down since .*\)$/);
+  assert.deepEqual(m.state().checks, {});
+  m.close();
+});
+
 test('#9769 worlds that go to sleep while the store is silent are no recovery of the machine', async () => {
   const m = await off(3), silent = { backup: { state: 'claim-unread', stores_behind: 3, behind_s: 1200 } }, asleep = { state: 'stopped', frozen: true, ageMs: 600_000 };
   for (const i of [1, 2, 3]) m.a.set(W(i), silent);
@@ -329,9 +361,9 @@ test('#9769 worlds that go to sleep while the store is silent are no recovery of
 
 test('#9769 a short spell, a world with no store or no bucket, and an older build send nothing', async () => {
   const m = await off(4);
-  m.a.set(W(2), { backup: { state: 'no-store' }, shipping: undefined });
-  m.a.set(W(3), { backup: { state: 'off' }, shipping: undefined });
-  m.a.set(W(4), { backup: undefined, shipping: undefined });
+  m.a.set(W(2), { backup: { state: 'no-store' }, shipping: undefined, archive: undefined });
+  m.a.set(W(3), { backup: { state: 'off' }, shipping: undefined, archive: undefined });
+  m.a.set(W(4), { backup: undefined, shipping: undefined, archive: undefined });
   for (let i = 0; i < 6; i++) {
     m.a.set(W(1), i % 2 ? WELL : { backup: { state: 'behind', stores_behind: 1, behind_s: 200 }, shipping: { state: 'current', waiting: 2, behind_s: 14 } });
     assert.equal(await m.go(10), 0);

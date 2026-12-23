@@ -36,13 +36,14 @@
 // or its tasks + TASKS_PER_WORLD over its task cap. The two share no code (one is Rust, one runs off the machine), so
 // both tests use the same table and each names the other.
 //
-// A world's copies off the machine (#9769), judged here from the look's `kept` (copies()): `backup` (a state) when its
-// backup or its history has been behind, or its store has given no answer, for KEPT_MS (15 min), by the world's own
-// count or from the run that first saw it, whichever is longer. When half of the machine's worlds or more are so at
-// once (two at least), the cause is not one world's: one message for the machine, `backups on <instance>`, and none for
-// each world. `claim` (a state) at once: another process holds the world's claim, so this one writes nothing. Both are
-// read off the run's last look. A world that stopped while it was told stays so until it runs again and is well; one
-// that stops before it was told is not told.
+// A world's copies off the machine (#9769), judged here from the look's `kept` (copies()), each a state: `backup` when its
+// backup, its log or its history has been behind, or its store has given no answer, for KEPT_MS (15 min), by the world's
+// own count or from the run that first saw it, whichever is longer; it heals by itself. `claim` at once: another process
+// holds the world's claim. `archive` at once: the thread that writes its history ended on a refusal, for good, and the
+// log on the disk is never cut again. When half of the machine's worlds or more say the same at once (two at least), the
+// cause is not one world's: one message for the machine (`backups on <instance>`, `claims`, `archives`) and none for each
+// world. They are read off the run's last look. A world that stopped while it was told stays so until it runs again and
+// is well; one that stops before it was told is not told.
 //
 // The day (#6527): `late ticks` (a state) when a world's ticks on time (tickShare(), from the look's `ticks` counters,
 // the difference between two runs) are under ON_TIME (99 %) on two runs in a row; a run whose counters fell (a
@@ -305,7 +306,7 @@ export function transitions(prev, seen, instances, now) {
   for (const [name, vals] of Object.entries(seen)) {
     if (vals.every((v) => typeof v === 'string') && (!checks[name] || (vals.every(held) && !held(checks[name].reason)))) {
       checks[name] = { since: now, reason: vals[LOOKS - 1] };
-      down.push(`- ${name}: ${vals[LOOKS - 1]}${/^(late ticks|backups?|claim) /.test(name) ? '' : ` (${LOOKS} looks over ${(GAP_MS * (LOOKS - 1)) / 1000} s)`}`);
+      down.push(`- ${name}: ${vals[LOOKS - 1]}${/^(late ticks|backups?|claims?|archives?) /.test(name) ? '' : ` (${LOOKS} looks over ${(GAP_MS * (LOOKS - 1)) / 1000} s)`}`);
     } else if (vals.every((v) => v === null) && checks[name]) {
       up.push(`- ${name} (down since ${stamp(checks[name].since)}, ${Math.round((now - checks[name].since) / 60_000)} min)`);
       delete checks[name];
@@ -314,7 +315,7 @@ export function transitions(prev, seen, instances, now) {
   // A world, memory or machine check that was down and is on no look of a reachable instance (moved, removed, a world's
   // gateway once the world stops) is no longer watched.
   for (const name of Object.keys(checks)) {
-    const m = /^(?:(?:restarts of |late ticks of |stream of |backup of |claim of )?world .+|memory|service .+|disk|full|backups) on (.+)$/.exec(name);
+    const m = /^(?:(?:restarts of |late ticks of |stream of |backup of |claim of |archive of )?world .+|memory|service .+|disk|full|backups|claims|archives) on (.+)$/.exec(name);
     if (m && !seen[name] && instances.includes(m[1]) && reachable(m[1])) {
       up.push(`- ${name} (no longer on the machine)`);
       delete checks[name];
@@ -326,49 +327,61 @@ export function transitions(prev, seen, instances, now) {
 export const span = (ms) => { const m = Math.round(ms / 60_000); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
 export const when = (ms) => `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 
-/** #9769: what one world's `kept` (look.mjs) says: `taken`, and `behind`, a text when its copies are, with `ms`, how long
- *  by the world's own count. Null with nothing to judge: a world not awake, with no bucket and no store, or of an older
- *  build. */
+/** #9769: what one world's `kept` (look.mjs) says: `taken` (its claim), `stopped` (its archive), and `behind`, a text when
+ *  its copies are, with `ms`, how long by the world's own count. Null with nothing to judge: a world not awake, with no
+ *  bucket and no store, or of an older build. */
 export function standing(kept) {
-  const b = kept?.backup, l = kept?.log;
-  if ((!b || b.state === 'off') && !l) return null;
-  const why = [], ages = [0], late = (s) => Number.isFinite(s) && ages.push(s * 1000);
-  if (b?.state === 'claim-unread' || ['degraded', 'recovering'].includes(l?.state)) why.push('its store gives no answer');
+  const b = kept?.backup, l = kept?.log, a = kept?.archive;
+  if ((!b || b.state === 'off') && !l && !a) return null;
+  const why = [], ages = [0], late = (s) => Number.isFinite(s) && ages.push(s * 1000), waits = ['degraded', 'recovering'];
+  if (b?.state === 'claim-unread' || waits.includes(l?.state) || waits.includes(a?.state)) why.push('its store gives no answer');
   if (b?.state === 'behind') why.push(`its backup is behind${b.stores_behind ? ` (${b.stores_behind} of its stores)` : ''}`);
   if (['behind', 'claim-unread'].includes(b?.state)) late(b.behind_s);
   // The last records always wait for their piece, up to 10 s: only an age over the bar is behind.
-  if (l?.behind_s * 1000 > KEPT_MS) { why.push('its history is behind'); late(l.behind_s); }
-  if (l?.state === 'stopped') why.push('its history is no longer written');
-  return { taken: b?.state === 'claim-taken', behind: why.join(', ') || null, ms: Math.max(...ages) };
+  if (l?.behind_s * 1000 > KEPT_MS) { why.push('its log is behind'); late(l.behind_s); }
+  if (a?.state === 'behind') why.push('its history is behind');
+  return { taken: b?.state === 'claim-taken', stopped: a?.state === 'stopped', starting: waits.includes(a?.state),
+    behind: why.join(', ') || null, ms: Math.max(...ages) };
 }
 
 /** #9769: the checks of the copies off the machine for one run, `{seen, since}`: `since` {check: when first seen behind},
  *  kept between runs; `down` the checks already told. */
 export function copies(instName, body, prev, down, t) {
-  const seen = {}, since = {}, all = (v) => Array(LOOKS).fill(v), whole = `backups on ${instName}`, rows = [];
+  const seen = {}, since = {}, all = (v) => Array(LOOKS).fill(v);
+  const keys = ['backup', 'claim', 'archive'], rows = { backup: [], claim: [], archive: [] };
   let judged = 0;
   for (const w of body.worlds) {
-    const key = `backup of world ${w.world} on ${instName}`, claim = `claim of world ${w.world} on ${instName}`, k = standing(w.kept);
+    const [backup, claim, archive] = keys.map((c) => `${c} of world ${w.world} on ${instName}`), k = standing(w.kept);
     if (!k) {
       // Not awake: nothing says that its copies are whole again.
-      for (const c of [key, claim]) if (down[c]) seen[c] = all(undefined);
+      for (const c of [backup, claim, archive]) if (down[c]) seen[c] = all(undefined);
       continue;
     }
     judged += 1;
-    seen[claim] = all(k.taken ? `claim: another process holds the claim of ${who(w)}, so this one writes no backup and no history` : null);
-    seen[key] = all(null);
+    seen[backup] = seen[claim] = all(null);
+    // A start that waits for the store has not written yet.
+    seen[archive] = all(down[archive] && k.starting ? undefined : null);
+    if (k.taken) rows.claim.push({ key: claim, due: true, text: `claim: another process holds the claim of ${who(w)}, so what this one writes is not in its backup` });
+    if (k.stopped) rows.archive.push({ key: archive, due: true, text: `archive: the history of ${who(w)} is no longer written, and its log on the disk is no longer cut, until it is started again` });
     if (!k.behind) continue;
-    since[key] = prev?.[key] ?? t;
-    rows.push({ w, key, why: k.behind, ms: Math.max(k.ms, t - since[key]) });
+    since[backup] = prev?.[backup] ?? t;
+    const ms = Math.max(k.ms, t - since[backup]);
+    rows.backup.push({ key: backup, due: ms >= KEPT_MS, ms, why: k.behind, text: `backup: ${k.behind}, for ${span(ms)}` });
   }
-  const late = rows.filter((r) => r.ms >= KEPT_MS);
-  // Once told, it stays while no world that is awake is well: those that went to sleep meanwhile say nothing.
-  const many = rows.length >= 2 && rows.length * 2 >= judged;
-  const together = down[whole] ? many || (rows.length > 0 && rows.length === judged) : many && late.length > 0;
   const most = (list) => [...new Set(list)].sort((x, y) => list.filter((v) => v === y).length - list.filter((v) => v === x).length)[0];
-  seen[whole] = down[whole] && !judged ? all(undefined) : all(together ? `backup: ${rows.length} of ${judged} worlds are behind, the longest for ${span(Math.max(...rows.map((r) => r.ms)))}; most of them: ${most(rows.map((r) => r.why))}` : null);
-  // One told by itself before the others stays told until it is well.
-  for (const r of rows) if (down[r.key] || (!together && late.includes(r))) seen[r.key] = all(`backup: ${r.why}, for ${span(r.ms)}`);
+  const sum = {
+    backup: (r) => `backup: ${r.length} of ${judged} worlds are behind, the longest for ${span(Math.max(...r.map((x) => x.ms)))}; most of them: ${most(r.map((x) => x.why))}`,
+    claim: (r) => `claim: another process holds the claims of ${r.length} of ${judged} worlds`,
+    archive: (r) => `archive: the history of ${r.length} of ${judged} worlds is no longer written, and their logs on the disk are no longer cut, until they are started again`,
+  };
+  for (const c of keys) {
+    const r = rows[c], whole = `${c}s on ${instName}`, many = r.length >= 2 && r.length * 2 >= judged;
+    // Once told, it stays while no world that is awake is well: those that went to sleep meanwhile say nothing.
+    const together = down[whole] ? many || (r.length > 0 && r.length === judged) : many && r.some((x) => x.due);
+    seen[whole] = all(down[whole] && !judged ? undefined : together ? sum[c](r) : null);
+    // One told by itself before the others stays told until it is well.
+    for (const x of r) if (down[x.key] || (!together && x.due)) seen[x.key] = all(x.text);
+  }
   return { seen, since };
 }
 

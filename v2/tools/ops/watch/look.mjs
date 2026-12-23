@@ -21,9 +21,10 @@
 //                  that answers and that no viewer can see. `recovering` is set only at a start. `degraded` (a
 //                  recovery the store refuses, tried again) has no start time in the health file, so the watcher
 //                  times it from when it first saw it (watch.mjs, DEGRADED_MS); the row carries `stream` for that.
-// An awake world's `kept` (#9769) is what its health file says of its copies off the machine, for the watcher, which times
-// it (watch.mjs, keptOf()): `backup` {state, stores_behind, behind_s}, the world's own stores, and `log` {state,
-// waiting, behind_s}, its history. Only states, counts and ages; null for a build that says neither.
+// An awake world's `kept` (#9769) is what its health file says of its copies off the machine, for the watcher, which
+// judges and times it (watch.mjs, standing()): `backup` {state, stores_behind, behind_s}, the world's own stores; `log`
+// {state, waiting, behind_s}, the pieces of its log; `archive` {state}, its history. Only states, counts and ages; null
+// for a build that says none of them.
 // A world the supervisor holds (`held`: the launcher refused it for good, #7783, or it was killed for memory three times
 // within 30 minutes, #8105, so it is not restarted) is in trouble too, `held`, with the launcher's reason, until an
 // operator starts it again, whatever the alarm record says of it.
@@ -316,10 +317,11 @@ export function names(routes) {
 
 /** #9769: how an awake world's copies off the machine stand, from its health file `h`. */
 function keptOf(h) {
-  const num = (n) => (Number.isFinite(n) ? n : null), b = h?.backup, l = h?.shipping;
-  if (!b?.state && !l?.state) return null;
+  const num = (n) => (Number.isFinite(n) ? n : null), b = h?.backup, l = h?.shipping, a = h?.archive;
+  if (!b?.state && !l?.state && !a?.state) return null;
   return { backup: b?.state ? { state: b.state, stores_behind: num(b.stores_behind), behind_s: num(b.behind_s) } : null,
-    log: l?.state ? { state: l.state, waiting: num(l.waiting), behind_s: num(l.behind_s) } : null };
+    log: l?.state ? { state: l.state, waiting: num(l.waiting), behind_s: num(l.behind_s) } : null,
+    archive: a?.state ? { state: a.state } : null };
 }
 
 /** One look at every world on the machine: `{at_unix_ms, memory, services, disk, tasks, worlds: [{world, name, state,
