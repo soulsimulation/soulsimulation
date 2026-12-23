@@ -920,7 +920,7 @@ export async function openLauncher(cfg = {}) {
   const directory = { at: 0, rows: new Map(), asking: null, answered: false };
   function directoryWorlds() {
     if (Date.now() - directory.at > 10_000 && !directory.asking) {
-      directory.asking = fetch(`${directoryUrl}/v1/worlds`, { signal: AbortSignal.timeout(2000) }).then((r) => (r.ok ? r.json() : null))
+      directory.asking = fetch(`${directoryUrl}/v1/worlds?pictures=no`, { signal: AbortSignal.timeout(2000) }).then((r) => (r.ok ? r.json() : null))
         .then((j) => {
           if (!Array.isArray(j?.worlds)) return;
           const was = directory.rows;
