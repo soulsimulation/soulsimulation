@@ -1107,6 +1107,8 @@ export async function openLauncher(cfg = {}) {
     if (!name || name.length > 40) return [400, { ok: false, code: 'invalid', message: 'name: 1–40 characters' }];
     const template = typeof body?.template === 'string' && body.template ? body.template : 'empty';
     const resume = body?.key !== undefined || body?.slug !== undefined, ask = typeof body?.ask === 'string' && KEY_RE.test(body.ask) ? body.ask : null;
+    // the page's own key with an address this launcher has since put right (its answer was lost): the right one
+    if (ask && ask === body.key && issued.has(ask) && couldBe(name, issued.get(ask).slug)) body = { ...body, slug: issued.get(ask).slug };
     if (resume && !resumable(name, body.key, body.slug))
       return [400, { ok: false, code: 'invalid', message: 'key and slug: the ones a 202 or 503 answer for this world gave' }];
     let key = body?.key, slug = body?.slug;
@@ -1121,7 +1123,7 @@ export async function openLauncher(cfg = {}) {
     // #9899: an `ask` this launcher no longer remembers, its world made or begun: the name is taken by that world, so the
     // address above is another. The directory knows the key and refuses the other address; the creates of this name are
     // then asked for with the key, and it answers its own alone.
-    const others = ask && !resume ? [...new Set([...cutover.routeOnly(), ...directory.rows.keys()])].filter((n) => n !== slug && (directory.rows.get(n)?.label ?? name) === name && couldBe(name, n)).slice(0, 8) : [];
+    const others = ask || resume ? [...new Set([...cutover.routeOnly(), ...directory.rows.keys()])].filter((n) => n !== slug && (directory.rows.get(n)?.label ?? name) === name && couldBe(name, n)).slice(0, 8) : [];
     // the directory's test sign-in stands for the local dev sign-in (as My Souls asks it); a provider token goes as it is
     const bearer = !auth ? `test:${tok.slice(4)}` : tok;
     const until = Date.now() + (cfg.v2CreateBudgetMs ?? 60_000), poll = cfg.v2CreatePollMs ?? 1000;
@@ -2031,7 +2033,7 @@ export async function openLauncher(cfg = {}) {
         // W1: asking again for a world this launcher began (the key it gave back, within 10 minutes) is not another create
         for (const [k, v] of issued) if (Date.now() - v.at > 10 * 60_000) issued.delete(k);
         const v2Create = v2CreateOn();
-        const again = v2Create && (typeof body?.key === 'string' ? issued.get(body.key)?.slug === body.slug : typeof body?.ask === 'string' && issued.has(body.ask));
+        const again = v2Create && (typeof body?.key === 'string' && body.key !== body.ask ? issued.get(body.key)?.slug === body.slug : typeof body?.ask === 'string' && issued.has(body.ask) && typeof body.name === 'string' && couldBe(body.name.trim(), issued.get(body.ask).slug));
         if (!again && recent.length >= createLimit) { json(res, 429, { ok: false, code: 'slow-down', message: `at most ${createLimit} new worlds per 10 minutes from one place` }, { 'retry-after': '120' }); return; }
         // counted from the ask, so creates still in flight count; given back (this one slot) when the answer is a plain
         // refusal or the create throws

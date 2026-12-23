@@ -42,14 +42,14 @@ export async function askForWorld({ form, wish, keyed, post, say, closed, wait =
 }): Promise<WorldOutcome> {
   let deadline = now() + 5 * 60_000, begun = false, broke = false, unsure = false;   // broke: the last ask had no answer; unsure: none since a break said what became of it
   for (let n = 0; ; n++) {
-    const r = await post({ ...form, ...(wish.resume ?? { ask: wish.ask }) }, n > 0).catch(() => null);
+    const r = await post({ ...form, ask: wish.ask, ...wish.resume }, n > 0).catch(() => null);
     const d: WorldAnswer | null = r ? await r.json().catch(() => null) : null;
     if (closed()) return { phase: 'closed' };
     if (r?.ok && d?.url) return { phase: 'made', url: d.url };
     let code: string | undefined, pause = 3000;
-    // no answer or a proxy's own page; and, after a break, a refusal that says nothing about the ask before it: a sign-in
-    // that could not be renewed on the broken line, creation switched off, too many asks
-    broke = !r || !d || (unsure && [401, 429, 503].includes(r.status) && !d.key);
+    // no answer or a proxy's own page; and, after a break or once the world was asked for, a refusal that says nothing
+    // about the ask before it: a sign-in that could not be renewed just then, creation switched off, too many asks
+    broke = !r || !d || ((unsure || !!wish.resume) && [401, 429, 503].includes(r.status) && !d.key);
     if (broke) {
       unsure = true;
       if (!wish.resume && !keyed) return { phase: 'unsure', message: CANT_TELL_OLD };
@@ -65,7 +65,7 @@ export async function askForWorld({ form, wish, keyed, post, say, closed, wait =
       wish.form = '';   // refused: the next Create is a wish of its own
       return { phase: 'error', message: d!.message ?? `the launcher answered ${r!.status}` };
     }
-    if (now() + pause > deadline) return broke ? { phase: 'unsure', message: CANT_TELL } : notYetMade(code, begun);
+    if (now() + pause > deadline) return broke && !begun ? { phase: 'unsure', message: CANT_TELL } : notYetMade(code, begun);
     await wait(pause);
     if (closed()) return { phase: 'closed' };
   }

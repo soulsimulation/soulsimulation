@@ -96,8 +96,10 @@ async function fixture(t, { dir: opts = {}, launcher: extra = {} } = {}) {
     // a key belongs to one request: asked with another name it is refused by name (worlds/list/mod.rs)
     if ([...stub.rows.values()].some((x) => x.key === ask.key && x.creator === `principal-of-${person}` && x.name !== ask.name)) return answer(409, { refused: 'create-key-reused', detail: '' });
     const made = stub.rows.get(ask.name);
-    if (made) return made.key === ask.key ? answer(200, { world: made, epoch: 1 }) : answer(409, { refused: 'name-taken', detail: ask.name });
+    if (made && (made.ready !== false || made.key !== ask.key)) return made.key === ask.key ? answer(200, { world: made, epoch: 1 }) : answer(409, { refused: 'name-taken', detail: ask.name });
     const left = stub.startingLeft.get(ask.key) ?? opts.starting ?? 1;
+    // `begun`: the row is written when a create is begun, as the real directory does
+    if (left > 0 && opts.begun) stub.rows.set(ask.name, { name: ask.name, label: ask.label, template: ask.template, creator: `principal-of-${person}`, made: 1700000000, ready: false, key: ask.key });
     if (left > 0) { stub.startingLeft.set(ask.key, left - 1); return answer(503, { refused: 'world-starting', detail: '' }); }
     if (opts.route !== false) writeRoute(ask.name);
     const row = { name: ask.name, label: ask.label, template: ask.template, creator: `principal-of-${person}`, made: 1700000000, ready: true, key: ask.key };
@@ -466,4 +468,30 @@ test('#9899: the same wish after the launcher has restarted: the address is foun
   const found = await create({ ...wish, ask: 'bb'.repeat(16) }, 'Bearer dev:ada');
   assert.deepEqual([found.status, found.body.slug], [201, 'two-lives-2'], JSON.stringify(found.body));
   assert.equal(stub.rows.size, 2, 'no third world');
+});
+
+test('#9899: a restarted launcher whose directory is out of reach gives an address it has to put right: the page still gets its world', async t => {
+  const { stub, create, writeRoute } = await fixture(t, { dir: { starting: 1, begun: true }, launcher: { v2CreateBudgetMs: 100 } });
+  const wish = { name: 'Glen', template: 'hello-hamlet', ask: 'ab'.repeat(16) };
+  // begun before this launcher started, which knows nothing of it
+  stub.rows.set('glen', { name: 'glen', label: 'Glen', template: 'hello-hamlet', creator: 'principal-of-ada', made: 1700000000, ready: false, key: wish.ask }); stub.startingLeft.set(wish.ask, 1); writeRoute('glen');
+  stub.fail.push(...Array(500).fill('store'));
+  const down = await create(wish, 'Bearer dev:ada');
+  assert.deepEqual([down.status, down.body.code, down.body.key], [503, 'directory.unreachable', wish.ask]);
+  stub.fail.length = 0;
+  const { key, slug } = down.body, held = { ...wish, key, slug };
+  const found = await create(held, 'Bearer dev:ada');
+  assert.deepEqual([found.status, found.body.slug], [202, 'glen'], JSON.stringify(found.body));
+  // that answer lost as well: the page asks with the address it holds, and gets the same world
+  const made = await create(held, 'Bearer dev:ada');
+  assert.deepEqual([made.status, made.body.slug], [201, 'glen'], JSON.stringify(made.body));
+  assert.deepEqual([...stub.rows.keys()], ['glen']);
+});
+
+test('#9899: a key counts as asking again only for the name it was sent with', async t => {
+  const { create } = await fixture(t, { dir: { starting: 5 }, launcher: { createLimit: 1 } });
+  const ask = 'ab'.repeat(16), glen = { name: 'Glen', template: 'hello-hamlet', ask };
+  assert.equal((await create(glen, 'Bearer dev:ada')).status, 202);
+  assert.equal((await create(glen, 'Bearer dev:ada')).status, 202, 'the same wish');
+  assert.equal((await create({ ...glen, name: 'Vale' }, 'Bearer dev:ada')).status, 429, 'another name is another create');
 });

@@ -110,3 +110,14 @@ test('#9899: with a launcher from before it: an unbroken create as ever; a break
   const end = (await make((b) => { if (++sent === 2) late.l.lose = 1; return late.post(b); }, wish, false)).end;
   assert.equal(end.phase, 'made'); assert.equal(late.l.worlds.size, 1);
 });
+
+test('#9899: once the world is being made, one answer about something else (the sign-in, creation switched off) is asked past, and the wish stays', async () => {
+  for (const status of [401, 429, 503]) {
+    const { l, post } = launcher({ starting: 1 }), wish = wishFor(null, FORM), key = wish.ask; let n = 0;
+    const { end } = await make(async (b) => (++n === 2 ? Response.json({ code: 'elsewhere', message: 'Nothing was made.' }, { status }) : post(b)), wish);
+    assert.deepEqual([end.phase, l.worlds.size, wishFor(wish, FORM).ask], ['made', 1, key], String(status));
+  }
+  // for the whole five minutes: it was begun, so it is still starting
+  const { post } = launcher({ starting: 1 }); let n = 0;
+  assert.equal((await make(async (b) => (n++ ? Response.json({ code: 'signin-required' }, { status: 401 }) : post(b)), wishFor(null, FORM))).end.phase, 'starting');
+});

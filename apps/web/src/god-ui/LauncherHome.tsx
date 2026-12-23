@@ -195,7 +195,8 @@ export function NewWorldDialog({ templates, keyed = false, onClose }: { template
       const end = await askForWorld({ form, wish: wish.current, keyed, closed: () => closed.current, say: (message) => setState((s) => ({ ...s, message })),
         post: async (body, again) => {
           if (again) { const fresh = await userAuthHeaders(); if (fresh.authorization) headers = fresh; }
-          return fetch(`${BASE}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+          // the launcher answers within a minute; a line that died without a word is given up a little later, and asked again
+          return fetch(`${BASE}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(75_000) });
         } });
       if (end.phase === 'closed') return;
       if (end.phase === 'made') { await keepMakersHint(end.url, { mode: session.mode, creator, headers }); location.href = godArrival(end.url, location.href); return; }
