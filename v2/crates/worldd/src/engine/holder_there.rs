@@ -13,9 +13,7 @@
 //!
 //! A small step that keeps its hands on the part is nobody's business but its own. A crew whose part is in its hands
 //! or on a track is left to its own steps ([`Engine::bound`]).
-use super::{
-    Engine, holding_stance, holds_on, param_point, refusal, stance_reaches,
-};
+use super::{Engine, holding_stance, holds_on, param_point, refusal, stance_reaches};
 use crate::bodies::Bodies;
 use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Refusal, Rest};
 use replica::encode::Value;
@@ -60,7 +58,8 @@ impl Engine {
         };
         let (node, at) = (m.pose.frame.node, m.pose.position);
         // One seated beside its part keeps its place there; one that goes to a seat is judged by its walk.
-        if m.pose.frame.slot.is_some() || !self.member(a, body) || self.loaded_crew(body).is_some() {
+        if m.pose.frame.slot.is_some() || !self.member(a, body) || self.loaded_crew(body).is_some()
+        {
             return false;
         }
         if !in_reach(tree, part, hold, node, at, &[]) {
@@ -95,10 +94,8 @@ impl Engine {
 
     /// Whether B18 lets the part of `h` stand with `body` no longer among crew `a`'s holders.
     fn stands_without(&self, tree: &Tree, a: Id, h: &Holds, body: Id) -> bool {
-        let (Some(asm), Some(n)) = (
-            self.asm.as_ref(),
-            tree.handle(a).and_then(|n| tree.node(n)),
-        ) else {
+        let (Some(asm), Some(n)) = (self.asm.as_ref(), tree.handle(a).and_then(|n| tree.node(n)))
+        else {
             return true;
         };
         let Ok(fields) = Self::without(h, body, h.since).fields(a) else {
@@ -153,8 +150,14 @@ impl Engine {
         apart.sort();
         let (who, crew, part) = (show(body), show(a), show(h.load));
         let stands = |(far, b): &(i64, Id)| match *far {
+            _ if self.let_go.contains(b) => format!("{} is walking off", show(*b)),
             i64::MAX => format!("{} is not near it", show(*b)),
-            f => format!("{} is {}.{} m from it", show(*b), f / 1_000_000, f / 100_000 % 10),
+            f => format!(
+                "{} is {}.{} m from it",
+                show(*b),
+                f / 1_000_000,
+                f / 100_000 % 10
+            ),
         };
         let mut said = match held.first() {
             Some((_, y)) => format!("{part} stands only while {who} and {} hold it", show(*y)),
@@ -209,7 +212,8 @@ impl Engine {
             },
             _ => {
                 let thing = target.and_then(|t| live.handle(t))?;
-                let places = sim::ground::scene::slot_points(live, thing, thing).unwrap_or_default();
+                let places =
+                    sim::ground::scene::slot_points(live, thing, thing).unwrap_or_default();
                 match places.is_empty() {
                     true => near(Vec3::new(0, 0, 0)),
                     false => places.into_iter().any(|(_, p)| near(p)),
@@ -240,7 +244,11 @@ impl Engine {
             let Some(h) = self.holds_standing(live, a) else {
                 continue;
             };
-            for k in h.holds.iter().filter(|k| self.goes_off(live, b, a, h.load, k)) {
+            for k in h
+                .holds
+                .iter()
+                .filter(|k| self.goes_off(live, b, a, h.load, k))
+            {
                 let there = b.runner.controller.body(k.body).is_some_and(|m| {
                     in_reach(live, h.load, k, m.pose.frame.node, m.pose.position, &[])
                 });

@@ -10897,8 +10897,7 @@ impl Engine {
                 activity,
                 part,
                 body,
-                (ground, at, full),
-                &holders,
+                (ground, at, full, &holders),
                 by,
             )?;
         }

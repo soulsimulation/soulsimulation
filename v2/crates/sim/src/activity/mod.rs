@@ -2235,8 +2235,7 @@ impl Activities {
         activity: Id,
         part: Id,
         body: Id,
-        (ground, at, full): (Id, Vec3, bool),
-        holders: &[Id],
+        (ground, at, full, holders): (Id, Vec3, bool, &[Id]),
         by: (Micros, Actor, Cause),
     ) -> R<()> {
         let audience = self

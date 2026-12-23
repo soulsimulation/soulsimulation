@@ -86,7 +86,10 @@ impl Pair {
     fn stays(&mut self, k: usize, got: &Got, stood: Vec3, next: &str) {
         println!("K9470 Soul {} is refused: {got:?}", k + 2);
         assert_eq!((got.kind, got.reason.as_str()), (2, "in-a-crew"), "{got:?}");
-        for w in [next, &format!("or leave (activity:leave {})", show(self.crew))] {
+        for w in [
+            next,
+            &format!("or leave (activity:leave {})", show(self.crew)),
+        ] {
             assert!(got.detail.contains(w), "{w:?} in {got:?}");
         }
         pass(&self.y.w, Duration::from_secs(1));
@@ -160,7 +163,7 @@ fn one_goes_one_stays(tag: &str, shade: bool) {
     p.stays(last, &got, stood[last], &back);
     // A small step that keeps its hands on the part is its own.
     let (x, z) = p.at[last];
-    p.y.walk(&[(last + 1, (x, z - 60))], "a small step");
+    p.y.walk(&[(last + 1, (x, z - 250))], "a small step");
     assert_ne!(body_at(&p.y.w, p.body(last)), stood[last], "it stepped");
     assert_eq!(p.named(), p.bodies([last]), "and holds on");
 
@@ -217,7 +220,7 @@ fn the_other_goes_too(tag: &str, gone: bool) {
     let site = where_is(&p.y.w, p.part).0;
     let (leaver, soul) = (p.body(1), p.y.w.souls[2]);
     if gone {
-        // The gateway: every Soul here, then Soul 3's client goes, two minutes less three seconds before the walk.
+        // The gateway: every Soul here, then Soul 3's client goes, two minutes less one second before the walk.
         let mut gw = connect_socket(&p.y.w.dir.with_file_name("s"));
         let grant = |s: &Id| {
             let scope = replica::encode::to_hex(&s.scope().0);
@@ -232,19 +235,26 @@ fn the_other_goes_too(tag: &str, gone: bool) {
             std::thread::sleep(Duration::from_millis(300));
             pass(&p.y.w, Duration::from_millis(100));
         }
-        pass(&p.y.w, Duration::from_secs(117));
+        pass(&p.y.w, Duration::from_millis(118_900));
         assert_eq!(p.named(), p.bodies([0, 1]), "SETUP: not yet gone for good");
         std::mem::forget(gw);
     }
     let from = logged(&p.y.w).len();
-    p.sends(0, (2_500, -12_000));
+    let far = (4_500, -4_000);
+    p.sends(0, far);
     pass(&p.y.w, Duration::from_millis(500));
     assert_eq!(p.named(), p.bodies([1]), "one is walking off");
     if !gone {
         p.y.hands[2].send("activity:leave", p.crew, BTreeMap::new());
     }
-    pass(&p.y.w, Duration::from_secs(4));
-    let word = if gone { "souls:hold-kept" } else { "souls:member-waiting" };
+    pass(&p.y.w, Duration::from_millis(1_300));
+    let goal = p.y.at(far.0, far.1);
+    assert_ne!(body_at(&p.y.w, p.body(0)), goal, "SETUP: still on its way");
+    let word = if gone {
+        "souls:hold-kept"
+    } else {
+        "souls:member-waiting"
+    };
     let said: Vec<_> = logged(&p.y.w)[from..]
         .iter()
         .flat_map(|p| p.effects.iter())
@@ -254,7 +264,11 @@ fn the_other_goes_too(tag: &str, gone: bool) {
         .collect();
     println!("K9470 {tag}: said {said:?}");
     assert_eq!(said.len(), 1, "said once: {said:?}");
-    assert_eq!(p.named(), [leaver].into(), "the last holder is still the holder");
+    assert_eq!(
+        p.named(),
+        [leaver].into(),
+        "the last holder is still the holder"
+    );
     p.stands(site, "never left standing unheld");
     assert_eq!(p.ends(0).kind, 1, "the other's walk goes on to its end");
     // The first comes back and holds: the one that waited to go is let go.

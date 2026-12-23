@@ -825,7 +825,12 @@ fn holders_were_there(w: &Seeded) {
     });
     println!("holders: {looked} looks at a holder of a standing part");
     assert!(looked > 0, "SETUP: somebody held a standing part");
-    assert!(wrong.is_empty(), "{} times: {:?}", wrong.len(), &wrong[..wrong.len().min(6)]);
+    assert!(
+        wrong.is_empty(),
+        "{} times: {:?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(6)]
+    );
 }
 
 fn committed_town(

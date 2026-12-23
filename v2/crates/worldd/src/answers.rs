@@ -10527,7 +10527,12 @@ impl Clock {
                 return;
             };
             // A walk the world gives a crew's member is its crew's to stop.
-            let placed: Vec<Id> = b.place_walks().into_iter().filter(|w| w.1 == body).map(|w| w.0).collect();
+            let placed: Vec<Id> = b
+                .place_walks()
+                .into_iter()
+                .filter(|w| w.1 == body)
+                .map(|w| w.0)
+                .collect();
             if let (Some(crew), Some(walk)) = (placed.first(), b.moving(body)) {
                 e.stop_member_walk(self.replica.tree(), b, *crew, walk, why, now);
                 continue;
@@ -10552,8 +10557,13 @@ impl Clock {
             if cut == Some(Cut::Finishing) {
                 continue;
             }
-            self.forms
-                .leave(self.replica.tree(), self.bodies.as_mut(), body, Some(id), now);
+            self.forms.leave(
+                self.replica.tree(),
+                self.bodies.as_mut(),
+                body,
+                Some(id),
+                now,
+            );
             if cut == Some(Cut::Stopped) {
                 self.note(id, MOVE_ENDED, Some(why.name), now);
             }
