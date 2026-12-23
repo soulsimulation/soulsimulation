@@ -5,7 +5,7 @@ use super::*;
 use crate::assembly::{Assembly, STALLED_CLEARABLE, Setting, Stated as Wait};
 use sim::walk::town::Town;
 
-const HELD: &str = "souls:way-back-held";
+pub(super) const HELD: &str = "souls:way-back-held";
 fn egress() -> Refusal {
     wait("the landing would block a way out. Clear the landing or the way back")
 }
