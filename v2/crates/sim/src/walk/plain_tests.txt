@@ -3384,10 +3384,11 @@ fn random_edits(seed: u64) {
             100 + draw(3) * 50
         };
         // Up to the platform beside it, give or take less than a step, or to nowhere in particular.
+        // A platform no higher than a step is ground cover, so a flight from it would start on the open ground.
         let goal = other.map_or(300 + draw(6) * 100, |o| o.2) + (draw(5) - 2) * 50;
         let way = if flight {
             Some(((dir.0, 0, dir.1, goal.max(200)), false))
-        } else if tall && !post && goal > y && draw(2) == 0 {
+        } else if tall && !post && goal > y && y >= 350 && draw(2) == 0 {
             let edge = if dir.0 < 2 { half.0 } else { half.1 };
             dir.1 = edge + gap + draw(5) * 100;
             Some(((dir.0, edge - 500, dir.1.max(edge), goal - y), draw(3) == 0))
