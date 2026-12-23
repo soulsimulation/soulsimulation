@@ -21,8 +21,8 @@ serve() { # <program> <tag> <seconds>
   echo "== $2 pointer: $(head -c 300 "$D/world/views/world.json" 2>/dev/null)"
   echo "== $2 beside: $(ls -d "$D"/world/stream-backup* | tr '\n' ' ')"
 }
-serve "$B" first 420
+serve "$B" first 150
 for a in "$D"/world/stream-backup.aside-*; do [ -d "$a" ] && { echo "== kept $a:"; cat "$a/set-aside.txt" 2>/dev/null | head -5; find "$a" -type f | wc -l; }; done
-serve "$B" second 240
-if [ -n "$reader" ]; then serve "$reader" reader-0196 240; fi
+serve "$B" second 60
+if [ -n "$reader" ]; then serve "$reader" reader-0196 90; fi
 echo "== done"
