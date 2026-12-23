@@ -156,7 +156,9 @@ fn takes_out(entry: &Json, slot: &str) -> bool {
     let list = |f: &Json, key: &str| f.get(key).and_then(Json::arr).unwrap_or(&[]).to_vec();
     let is = |v: &Json, key: &str, word: &str| v.get(key).and_then(Json::str) == Some(word);
     let admits = obj(entry, "slots").iter().find(|(s, _)| s == slot);
-    let admits = admits.and_then(|(_, s)| s.get("admits")).and_then(Json::str);
+    let admits = admits
+        .and_then(|(_, s)| s.get("admits"))
+        .and_then(Json::str);
     obj(entry, "forms").iter().any(|(_, f)| {
         let out = list(f, "effects").iter().any(|e| {
             let into = e.get("into").and_then(Json::str);
