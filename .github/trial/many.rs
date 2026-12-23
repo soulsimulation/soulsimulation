@@ -39,6 +39,20 @@ fn many_mark(what: &str, secs: u64) {
     std::thread::sleep(Duration::from_secs(secs));
 }
 
+/// Everybody takes a step to its place `to` (um): a Soul's body is born with its first act.
+fn many_born(w: &Seeded, hands: &mut [Hand], to: &dyn Fn(usize) -> Vec3) {
+    for (i, h) in hands.iter_mut().enumerate() {
+        h.walk_to(w.ground, to(i));
+    }
+    for (i, h) in hands.iter_mut().enumerate() {
+        let got = socket_end(&mut h.s);
+        if got.kind != 1 {
+            eprintln!("TRIAL Soul {i}'s first step: {got:?}");
+        }
+    }
+    eprintln!("TRIAL {} Souls have taken a step", hands.len());
+}
+
 /// Every Soul's body, from one replay of the log.
 fn many_bodies(w: &Seeded) -> Vec<Id> {
     let (copy, _) = served_copy(w);
@@ -155,7 +169,7 @@ fn l20_many_loads_that_find_no_place() {
             panic!("a row")
         };
         r[1] = json::Value::Int(i128::from(x - 4_000));
-        r[2] = json::Value::Int(i128::from(z + end));
+        r[2] = json::Value::Int(i128::from(z + end + 600 * end.signum()));
     }
     std::fs::write(&file, meta.to_json()).unwrap();
 
@@ -165,7 +179,12 @@ fn l20_many_loads_that_find_no_place() {
     let mut process = serve_env(&w, &socket, None, &envs);
     process.line("listening ", 600);
     let mut hands = many_hands(&w, &socket);
-    std::thread::sleep(Duration::from_secs(10));
+    many_born(&w, &mut hands, &|i| {
+        let [x, z] = spots[i / 2];
+        let end = if i % 2 == 0 { front } else { back };
+        Vec3::new((x - 4_000) * 1000, 0, z * 1000 + end)
+    });
+    std::thread::sleep(Duration::from_secs(5));
     many_mark("idle", 20);
     many_mark("lifting", 0);
     let bodies = many_bodies(&w);
