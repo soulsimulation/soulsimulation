@@ -2863,7 +2863,9 @@ impl Slots {
                 // A slot is free but its cabin is away: say when the next is back.
                 None if self.free(c, r.body, r.thing).is_some() => {
                     // A sit under way answers in words alone.
-                    if let Some((words, _)) = self.cabins_away(r.thing, now, Some(r.body), &|_| false) {
+                    if let Some((words, _)) =
+                        self.cabins_away(r.thing, now, Some(r.body), &|_| false)
+                    {
                         return refuse("boarding-frame-away", words);
                     }
                     return refuse("boarding-frame-away", show(r.thing));
