@@ -67,6 +67,35 @@ test('A1 request: a placement (from the records it carries) or an archive reques
   } finally { await f.close(); }
 });
 
+test('#9694 while a release\'s list stands only a new placement is refused, by name; one taken before it finishes and is counted, and tokens are written', async () => {
+  const f = await fixture();
+  try {
+    const list = join(f.config.library, '.placement.renaming'), before = 'a'.repeat(64), during = 'b'.repeat(64);
+    const placing = async () => (await f.call('placing')).body;
+    await mkdir(f.config.library, { recursive: true });
+    assert.deepEqual(await placing(), { placing: 0, paused: false });
+    let open; f.gate = new Promise(yes => { open = yes; });
+    await f.call('request', { request: 'f'.repeat(64) });
+    await f.call('request', { request: before, create: RECORDS(before), for_s: 60 });
+    await writeFile(list, 'stopped\tsouls-host.service\n');
+    assert.deepEqual(await placing(), { placing: 2, paused: true });
+    assert.deepEqual(await f.call('request', { request: during, create: RECORDS(during), for_s: 60 }), { status: 503, body: { refused: 'host-worlds-paused' } });
+    // The one taken before may still renew its records.
+    assert.equal((await f.call('request', { request: before, create: RECORDS(before), for_s: 60 })).status, 202);
+    assert.deepEqual((await f.call('tokens', { world: WORLD, tokens: 'one\n' })).body, { world: WORLD, written: ['tokens'] });
+    assert.equal(await readFile(join(f.folder, 'tokens'), 'utf8'), 'one\n');
+    assert.equal((await f.call('souls', { world: WORLD })).status, 200);
+    assert.equal((await f.call('facts')).status, 200);
+    open(); await f.agent.idle();
+    assert.deepEqual(f.placed.map(p => p[1]), ['f'.repeat(64), before]);
+    assert.deepEqual(await placing(), { placing: 0, paused: true });
+    await rm(list);
+    assert.equal((await f.call('request', { request: during, create: RECORDS(during), for_s: 60 })).status, 202);
+    await f.agent.idle();
+    assert.equal(f.placed.at(-1)[1], during);
+  } finally { await f.close(); }
+});
+
 // The directory's records of one create (directoryd's create, #7105), as the CBOR the placement's `record` reads.
 const cbor = value => {
   const head = (major, n) => (n < 24 ? Buffer.from([major * 32 + n]) : Buffer.from([major * 32 + 24, n]));

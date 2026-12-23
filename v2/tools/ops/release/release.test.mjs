@@ -1302,7 +1302,17 @@ esac
 [ "$*" != "$KILL_AT" ] || kill -9 $PPID`);
   // what \`timeout -k 5 <seconds> <command>\` allows, and the command
   exe(join(shim, 'timeout'), `echo "$3" >> ${within}; shift 3; exec "$@"`);
-  exe(join(shim, 'curl'), `if [ -e ${down} ]; then echo 500; else echo 401; fi`);
+  // PAUSES: the host agent knows the pause (#9694). It answers while it runs and says whether the list stands; it is asked
+  // with the key on stdin. The first ask in the pause still counts a placement, whose world is then made.
+  const told = join(m, 'placing.log');
+  exe(join(shim, 'curl'), `case "$*" in *7340/v1/placing)
+  [ -n "$PAUSES" ] && [ ! -e ${hostDown} ] && grep -q "Bearer ${'ab'.repeat(32)}" || exit 7
+  if [ ! -e ${lib}/.placement.renaming ]; then echo '{"placing":0,"paused":false}'; exit; fi
+  if [ ! -e ${told} ] && [ -n "$MADE_IN_THE_PAUSE" ]; then touch ${told}; echo '{"placing":1,"paused":true}'
+    mkdir -p "${worlds}/$MADE_IN_THE_PAUSE"; for f in world.json facts.json boot; do echo "$MADE_IN_THE_PAUSE's $f" > "${worlds}/$MADE_IN_THE_PAUSE/$f"; done; exit; fi
+  echo '{"placing":'"\${STUCK:-0}"',"paused":true}'; exit ;;
+esac
+if [ -e ${down} ]; then echo 500; else echo 401; fi`);
   exe(join(shim, 'sync'), 'exit 0');
   // Every rename while the list of them is open, counted; the STOP_ATth is made and the release killed before its next line.
   exe(join(shim, 'mv'), `/bin/mv "$@" || exit 1
@@ -1503,6 +1513,47 @@ test('placement: a world made between the ship and the pause has its support in 
     const own = k.read(join(k.bucket, 'late-1')) === "late-1's boot\n", template = k.read(join(k.tpl, 'eden-2026/template')) === 'pins old lineage old\n';
     assert.ok(own || template, at);
     assert.equal(k.place().status, 0, at);
+    k.whole(at);
+    assert.equal(k.read(join(k.bucket, 'late-1')), "late-1's boot\n", at);
+  }
+});
+
+test('placement: a host agent that knows the pause runs through it and restarts once, on the release\'s ops/; killed anywhere, the next run ends the pause (#9694)', () => {
+  const machine = (name) => { const p = placementMachine(name); p.put(join(p.etc, 'support-missing'), 'broken-folder-1\n'); return p; };
+  const calls = (p) => p.lines(p.log).filter((l) => /^(stop|start|restart) /.test(l));
+  const list = (p) => join(p.lib, '.placement.renaming');
+  const late = { PAUSES: '1', MADE_IN_THE_PAUSE: 'late-1' };
+  const p = machine('agent-stays'), ran = p.place('run', late);
+  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+  p.whole('the agent stays');
+  assert.deepEqual(calls(p), ['stop souls-directory.service', 'restart souls-host.service', 'start souls-directory.service']);
+  assert.equal(p.read(join(p.bucket, 'late-1')), "late-1's boot\n", 'the world being placed as the pause began is finished, then shipped');
+  const steps = p.lines(p.renames).length;
+
+  // A placement that never ends, or a bucket that cannot be asked in the pause: nothing is replaced and the pause is over.
+  const stuck = machine('agent-stuck'), busy = stuck.place('run', { PAUSES: '1', STUCK: '1', RELEASE_PLACE_WAIT_S: '1' });
+  assert.equal(busy.status, 3, busy.stdout + busy.stderr);
+  assert.match(busy.stdout, /refused: release\.placement-busy: the host agent or souls-place\.service was still placing a world after 1 s; nothing renamed/);
+  const waits = machine('agent-waits');
+  assert.match(waits.place('run', { ...late, SHIP_FAILS_FOR: 'late-1' }).stdout, /^warn: release\.placement-waits: /m);
+  for (const q of [stuck, waits]) {
+    assert.deepEqual([q.live(), existsSync(list(q)), calls(q)], [BEFORE, false, []]);
+    q.running('not paused any more');
+  }
+  // The new catalogue does not answer: all of it goes back, and the agent restarts on the ops/ from before.
+  const dead = machine('agent-dead'), back = dead.place('run', { PAUSES: '1', DIRECTORY_DEAD: '1' });
+  assert.equal(back.status, 3, back.stdout + back.stderr);
+  assert.deepEqual([dead.live(), existsSync(list(dead))], [BEFORE, false]);
+  assert.deepEqual(calls(dead).filter((l) => l.includes('host')), Array(2).fill('restart souls-host.service'));
+
+  for (const stop of [...['stop souls-directory.service', 'restart souls-host.service', 'start souls-directory.service'].map((KILL_AT) => ({ KILL_AT })), ...Array.from({ length: steps }, (_, i) => ({ STOP_AT: String(i + 1) }))]) {
+    const at = JSON.stringify(stop), k = machine(`agent-${Object.values(stop)[0].replaceAll(' ', '-')}`);
+    assert.equal(k.place('run', { ...late, ...stop }).signal, 'SIGKILL', at);
+    assert.equal(existsSync(k.hostDown), false, `${at}: the agent runs`);
+    assert.match(k.place('check').stdout, new RegExp(`^warn: release\\.placement-paused: .*no new world is made until.* release\\.sh placement ${sha} run$`, 'm'), at);
+    const again = k.place('run', { PAUSES: '1' });
+    assert.equal(again.status, 0, at + again.stdout + again.stderr);
+    assert.match(again.stdout, /^placement: that run had stopped or paused .*souls-host\.service: started again$/m);
     k.whole(at);
     assert.equal(k.read(join(k.bucket, 'late-1')), "late-1's boot\n", at);
   }

@@ -1650,7 +1650,7 @@ halted() {
   [ ! -e "$RENAMING" ] || refuse "release.placement-halted: a run was stopped between its renames and not all of them could be put back; .placement.renaming in the library names them"
   [ -z "$names" ] || echo "placement: a run was stopped between its renames: put back what was there before them (${names# }); they are done again below"
   for u in $units; do systemctl restart "$u" || true; done
-  [ -z "$units" ] || echo "placement: that run had stopped $(paste -sd ' ' - <<< "$units"): started again"
+  [ -z "$units" ] || echo "placement: that run had stopped or paused $(paste -sd ' ' - <<< "$units"): started again"
 }
 # directory_here: whether this machine runs the directory: it is set up here (directory.args), or runs.
 directory_here() {
@@ -1662,6 +1662,9 @@ paused() {
   local u down=
   if ! systemctl is-active --quiet souls-host.service 2> /dev/null; then down=souls-host.service; fi
   if [ -f "$ETC/directory.args" ] && grep -qw directory <<< " $SERVICES " && ! systemctl is-active --quiet souls-directory.service 2> /dev/null; then down+=" souls-directory.service"; fi
+  if [ -z "$down" ] && [ -e "$RENAMING" ]; then
+    echo "warn: release.placement-paused: a run that holds new worlds is at work or was stopped: no new world is made until it ends, or: release.sh placement $1 run"
+  fi
   for u in $down; do echo "warn: release.placement-paused: $u does not run: no new world is made until: release.sh placement $1 run"; done
 }
 # directory_start: a directory that does not run is started: a run that was killed may have stopped it.
@@ -1677,6 +1680,22 @@ directory_answers() {
   directory_here || return 0
   got=$(answers 401 -X POST "$(directory_url)/v1/account/session") \
     || refuse "release.placement-directory-unhealthy: souls-directory.service answered $got, not 401 (journalctl -u souls-directory.service)"
+}
+# host_placing: how many placements the running host agent holds, and whether it sees new worlds paused, as
+# `<count> <true|false>`; nothing from one that does not say (it does not answer, or is from before #9694). The key goes
+# in on stdin, never on a command line.
+host_placing() {
+  curl -s -m 5 -X POST -K - "${RELEASE_HOST_URL:-http://127.0.0.1:7340}/v1/placing" 2> /dev/null \
+    <<< "header = \"authorization: Bearer $(tr -d '[:space:]' < "$ETC/host.key")\"" \
+    | sed -n 's/^{"placing":\([0-9]*\),"paused":\([a-z]*\)}.*/\1 \2/p' || true
+}
+# host_again: a host agent that ran through the pause is restarted, once, on the ops/ that is live now.
+KEPT=
+host_again() {
+  [ -n "$KEPT" ] || return 0
+  systemctl restart souls-host.service || true
+  systemctl is-active --quiet souls-host.service 2> /dev/null \
+    || echo "placement: warning: souls-host.service is not active after its restart: New world is not placing (journalctl -u souls-host.service)"
 }
 # quiet <unit>: stopped when it runs, and started again by resume. resume: every unit quiet stopped, last first.
 STOPPED=()
@@ -1872,8 +1891,9 @@ placement() {
   # Then the renames, back to back, with nothing creating: no placement starts, one already placing finishes (a template
   # renamed under its fork would leave that world half made), and the directory, which takes a create under the lineage
   # it read at its start, is down until it reads the new catalogue (a create under the old lineage is refused for good).
-  # The host agent (#6591) places the directory's creates and runs the library's ops/: stopped for the renames, so it
-  # takes no request meanwhile and starts again on the new ones.
+  # The host agent (#6591) places the directory's creates and runs the library's ops/. While $RENAMING stands it refuses
+  # new placements and goes on with the rest, writing tokens among it (#9694); after the renames it restarts once, on the
+  # new ops/. One from before that does not know the pause is stopped for the renames instead.
   # The release's host agent unit (units.tar) is laid first, so the stop below waits for a placement in flight
   # (KillMode=mixed, TimeoutStopSec) on a machine installed before it; the previous one is kept in the release's prev/.
   mkdir -p "$rel/units" "$rel/prev"
@@ -1917,7 +1937,15 @@ placement() {
     waits "$sha" "$pin"
     return 0
   fi
-  quiet souls-host.service || true
+  if [ -n "$(host_placing)" ]; then
+    # on the list, so a run killed from here on is known to have paused it, and the next restarts it
+    KEPT=1
+    printf 'stopped\tsouls-host.service\n' >> "$RENAMING"
+    sync "$RENAMING" 2> /dev/null || true
+    echo "placement: new worlds are paused; souls-host.service goes on with the rest"
+  else
+    quiet souls-host.service || true
+  fi
   # A host agent failed by systemd's start limit is cleared here and started again with the others, so each release
   # leaves New world placing.
   if systemctl is-failed --quiet souls-host.service 2> /dev/null; then
@@ -1928,11 +1956,11 @@ placement() {
     REVIVED=1
   fi
   s=$((SECONDS + ${RELEASE_PLACE_WAIT_S:-300}))
-  while systemctl is-active --quiet souls-place.service 2> /dev/null; do
+  while systemctl is-active --quiet souls-place.service 2> /dev/null || { [ -n "$KEPT" ] && [ "$(host_placing)" != "0 true" ]; }; do
     if [ "$SECONDS" -ge "$s" ]; then
       resume
       rm -f "$RENAMING"
-      refuse "release.placement-busy: souls-place.service was still placing a world after ${RELEASE_PLACE_WAIT_S:-300} s; nothing renamed"
+      refuse "release.placement-busy: ${KEPT:+the host agent or }souls-place.service was still placing a world after ${RELEASE_PLACE_WAIT_S:-300} s; nothing renamed"
     fi
     sleep 1
   done
@@ -1956,6 +1984,7 @@ placement() {
     put "$next/$t.exported" "$lib/.$t.exported" "$lib/.$t.exported.prev"
   done
   for t in $names; do put "$next/$t/out/$t" "$tpl/$t" "$tpl/.aside/$t"; done
+  host_again
   resume
   echo "placement: renamed into place: ${plan[*]:-nothing}"
   for t in ${keep[@]+"${keep[@]}"}; do [ ! -d "$tpl/.aside/$t.own" ] || echo "placement: $t: the one it first replaced is kept for good in .aside/$t.own"; done
@@ -1967,6 +1996,7 @@ placement() {
   elif ! s=$(answers 401 -X POST "$(directory_url)/v1/account/session"); then
     echo "placement: souls-directory.service answered $s, not 401: the previous worldd, ops/, pin and templates go back"
     unswap
+    host_again
     systemctl restart souls-directory.service || true
     refuse "release.placement-directory-unhealthy: souls-directory.service answered $s, not 401, on the republished catalogue; the previous one is back"
   else

@@ -117,11 +117,13 @@ pub(super) fn starter(hosts: Hosts, placed: Option<PathBuf>, clock: fn() -> u64)
                 "request",
                 &json!({"request": s.request, "create": records, "for_s": for_s}),
             )
-            .or_else(|e| {
-                refuse(
+            .or_else(|e| match e.as_str() {
+                // paused since the click was taken: it is kept, and placed when asked again (#9694)
+                "host-worlds-paused" => refuse(super::PAUSED, "new worlds are paused"),
+                _ => refuse(
                     "start-failed",
                     format!("placement initializer is unavailable: {e}"),
-                )
+                ),
             })?;
         refuse(
             "world-starting",
@@ -198,6 +200,10 @@ mod tests {
         );
         stand_in.requests.lock().unwrap().clear();
         stand_in.records.lock().unwrap().clear();
+        stand_in.paused.lock().unwrap().insert("m2".into());
+        assert_eq!(ask("lab", false), Err("worlds-paused"), "paused (#9694)");
+        assert!(stand_in.requests.lock().unwrap().is_empty());
+        stand_in.paused.lock().unwrap().clear();
         assert_eq!(ask("lab", false), Err("world-starting"), "asked for");
         assert_eq!(
             stand_in

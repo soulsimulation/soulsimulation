@@ -2180,6 +2180,42 @@ fn t6540_a_full_machine_means_the_next_and_every_machine_full_is_refused() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// #9694: while a machine's new worlds are paused a click is refused by name and nothing of it is kept; the same click
+/// afterwards makes one world. A world's tokens are written meanwhile.
+#[test]
+fn i9694_a_click_while_new_worlds_are_paused_keeps_nothing_and_makes_one_world_after() {
+    let root = std::env::temp_dir().join(format!("souls-paused-{}", to_hex(&random::<8>())));
+    let world = format!("{}-{}-0", "1".repeat(32), "e".repeat(32));
+    std::fs::create_dir_all(root.join("worlds").join(&world)).unwrap();
+    let (hosts, stand_in) = crate::host::stand_in::hosts(&[("m1", &root, true)]);
+    let (store, gets, forks) = (
+        Memory::default(),
+        AtomicUsize::new(0),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let (mut w, t) = (worlds(&store, &gets, forks), 10 * DAY);
+    w.starter = placement::starter(hosts.clone(), None, || 10 * DAY);
+    w.hosts = Some(hosts.clone());
+    stand_in.paused.lock().unwrap().insert("m1".into());
+    let refused = w.create(&ask("k1", "one", "Ada"), person(1), 0, t).unwrap_err();
+    assert_eq!(refused.name, "worlds-paused");
+    assert!(stand_in.requests.lock().unwrap().is_empty());
+    let listed = || {
+        let (_, rows) = read_rows(&store).unwrap();
+        rows.iter().filter(|r| r["name"] == "one").count()
+    };
+    assert_eq!(listed(), 0, "nothing is kept of it");
+    let body = json!({"world": world, "tokens": "a\n"});
+    assert!(hosts.call(None, "tokens", &body).is_ok());
+    stand_in.paused.lock().unwrap().clear();
+    for _ in 0..2 {
+        let started = w.create(&ask("k1", "one", "Ada"), person(1), 0, t).unwrap_err();
+        assert_eq!(started.name, "world-starting", "the same click, asked again");
+    }
+    assert_eq!(listed(), 1);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// #7591: a request that reads a world's record (its creator's own list, with its unlisted world) holds no lock while it
 /// reads: a second request for the list is answered while the first's record read is still waiting on the store.
 #[test]

@@ -190,15 +190,19 @@ export function NewWorldDialog({ templates, onClose }: { templates: LauncherTemp
       // 0.135 W1: a world on the new engine may still be starting (202, or 503 with its key): ask again for the same world,
       // with its key and address and a fresh sign-in token each time, until it is made; after five minutes the dialog
       // says it is still starting and can be closed (the world appears on the list when it is ready)
-      const deadline = Date.now() + 5 * 60_000;
+      let deadline = Date.now() + 5 * 60_000;
       let resume: { key: string; slug: string } | null = null;
       for (;;) {
         if (resume) { const fresh = await userAuthHeaders(); if (fresh.authorization) headers = fresh; }
         const r: Response = await fetch(`${BASE}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ name: name.trim(), template, creator, godName: godName.trim() || undefined, timeZone: timeZone.trim(), ...(resume ?? {}) }) });
-        const d: { url?: string; key?: string; slug?: string; retry_after?: number; message?: string } = await r.json().catch(() => ({}));
+        const d: { url?: string; key?: string; slug?: string; code?: string; retry_after?: number; message?: string } = await r.json().catch(() => ({}));
         if (closed.current) return;
         if (r.ok && d.url) { await keepMakersHint(d.url, { mode: session.mode, creator, headers }); location.href = godArrival(d.url, location.href); return; }
         if ((r.status === 202 || r.status === 503) && typeof d.key === 'string' && typeof d.slug === 'string') {
+          // #9694: new worlds are paused for some minutes of a release: said here, and asked on for as long as the dialog is open
+          const paused = d.code === 'worlds.paused';
+          if (paused) deadline = Date.now() + 5 * 60_000;
+          setState((s) => ({ ...s, message: paused ? d.message : undefined }));
           const wait = Math.min(10, Math.max(1, Number(d.retry_after) || 2)) * 1000;
           if (Date.now() + wait > deadline) { setState({ phase: 'starting', message: 'Your world is still starting. It will appear on the world list when it is ready.' }); return; }
           resume = { key: d.key, slug: d.slug };
@@ -240,7 +244,7 @@ export function NewWorldDialog({ templates, onClose }: { templates: LauncherTemp
           <button type="button" className="lh-cancel" data-cancel="1" onClick={close}>{state.phase === 'starting' ? 'Close' : 'Cancel'}</button>
           <button type="submit" ref={createButton} className="lh-create" data-create="1" disabled={state.phase === 'creating' || state.phase === 'starting' || !name.trim() || !zoneOk}>{state.phase === 'creating' ? `Building your world… ${secs} s` : 'Create world'}</button>
         </div>
-        {state.phase === 'creating' && <p className="lh-wait dim" data-create-wait="1">This takes 10–30 seconds. Then the world opens and you will get one line to give your agent.</p>}
+        {state.phase === 'creating' && <p className="lh-wait dim" data-create-wait="1">{state.message ?? 'This takes 10–30 seconds. Then the world opens and you will get one line to give your agent.'}</p>}
       </form>
     </div>
   );

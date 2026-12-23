@@ -127,6 +127,9 @@ pub fn list_picture(file: &[u8]) -> Result<String, String> {
 /// How long, in seconds from its `made`, a create may stay unplaced (rule 10). Past it, a create the placement never
 /// finished ends: the same click is refused `create-failed`, the row leaves the list and the name is free again.
 pub const PLACE_WITHIN: u64 = 15 * 60;
+/// A create's refusal while its machine's new worlds are paused, for some minutes of a release (#9694): the same click
+/// asked again makes the world.
+pub const PAUSED: &str = "worlds-paused";
 
 /// Per-account limits (rule 4), as settings.
 #[derive(Clone, Copy, Debug)]
@@ -984,6 +987,15 @@ impl<S: Store> Worlds<S> {
                 }
                 if inner.dir.store.get(&NameRecord::key(&ask.name))?.is_some() {
                     return refuse("name-taken", ask.name.clone());
+                }
+                // #9694: nothing is kept of a click while its machine's new worlds are paused, so the same click makes
+                // the world afterwards, with its whole time to be placed. An agent that does not say is asked as before.
+                if let Some(hosts) = &self.hosts
+                    && hosts
+                        .call(machine.as_deref(), "placing", &json!({}))
+                        .is_ok_and(|a| a["paused"] == true)
+                {
+                    return refuse(PAUSED, "new worlds are paused for some minutes");
                 }
                 let lineage: [u8; 16] = random();
                 let mut value = json!({"request": request, "ask": fingerprint, "row": {

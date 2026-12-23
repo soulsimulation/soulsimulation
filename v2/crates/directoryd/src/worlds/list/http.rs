@@ -295,7 +295,7 @@ pub fn route(req: &Request, app: &App) -> Answer {
         }
         Err(e) => {
             let status = match e.name {
-                "store-unreachable" | "start-failed" | "world-starting" => 503,
+                "store-unreachable" | "start-failed" | "world-starting" | super::PAUSED => 503,
                 "time-zone-invalid" => 400,
                 _ => 409,
             };

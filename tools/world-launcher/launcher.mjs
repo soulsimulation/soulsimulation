@@ -1064,6 +1064,8 @@ export async function openLauncher(cfg = {}) {
   // - `world-starting` (placement forks the template, starts the world and registers its route), or a route not yet in
   //   the routes file, answers 202 `world.starting`: the page asks again with the same key and slug and a fresh token,
   //   and the directory answers that key with the same world (never a second one, never `<slug>-2`);
+  // - `worlds-paused` (some minutes of a release, #9694) answers 503 `worlds.paused` with the key: the page says so and
+  //   asks on;
   // - no answer, or `store-unreachable`, is asked again with the same key within the request; still nothing: 503 with
   //   the key, as resumable as 202 (whether the world was begun is not known, so nothing says it was not);
   // - made and routed: 201, the world served at /w/<slug>/ and listed as a world with no old twin (D2).
@@ -1118,6 +1120,9 @@ export async function openLauncher(cfg = {}) {
     if (transientAnswer(r, d))
       return [503, { ok: false, code: 'directory.unreachable', key, slug, retry_after: 5, message: 'The directory did not answer in time. Ask again: the same world is asked for, never a second one.' }];
     if (r.status === 503 && d.refused === 'world-starting') return starting;
+    // #9694: a release pauses new worlds for some minutes; asked again with this key and address, the same world is made
+    if (r.status === 503 && d.refused === 'worlds-paused')
+      return [503, { ok: false, code: 'worlds.paused', key, slug, retry_after: 10, message: 'New worlds are paused for some minutes while the site is updated. Yours is made as soon as they are back.' }];
     if (r.status !== 200 || d.world?.name !== slug) {
       const status = r.status === 401 ? 401 : r.status === 429 ? 429 : r.status === 409 ? 409 : r.status === 503 ? 503 : 400;
       return [status, { ok: false, code: d.refused ?? `directory.${r.status}`, message: d.refused === 'world-limit-machine' && typeof d.limit === 'string' ? d.limit : `the new engine did not make the world: ${d.refused ?? r.status}${d.detail ? ` (${d.detail})` : ''}`, ...(d.retry_after ? { retry_after: d.retry_after } : {}) }];

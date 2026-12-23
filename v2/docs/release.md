@@ -246,10 +246,13 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    the operator, one instance a line, in `/etc/souls/support-missing`; only the worlds named there may be missing, and
    one named there that is not is counted in the log and named in `support-check.txt`, so its line is taken out. A release from before this
    carries no `ops` and goes on without the call. Nothing
-   creates meanwhile: the host agent (`souls-host.service`, which places the directory's creates, #6591) is stopped
-   once the placement it is running finishes (it drains on stop, up to 300 s; the release lays its unit from
-   `units.tar` first, so this holds on a machine installed before), an operator's placement in flight
-   (`souls-place.service`) waited for (`release.placement-busy` after 300 s; a host
+   creates meanwhile: while `.placement.renaming` stands, the host agent (`souls-host.service`, which places the
+   directory's creates, #6591) refuses new placement and archive requests (`host-worlds-paused`) and goes on with the
+   rest, writing tokens among it; the placement it is running finishes first (up to 300 s), and after the renames it
+   restarts once, on the new `ops/` (#9694). Whoever asks for a new world reads that new worlds are paused for some
+   minutes, and the same click makes the world afterwards. An agent from before that is stopped for the renames instead
+   (it drains on stop, up to 300 s; the release lays its unit from `units.tar` first). An operator's placement in flight
+   (`souls-place.service`) is waited for (`release.placement-busy` after 300 s; a host
    agent systemd failed for its start limit is reset and started again with it), and the directory, which reads the catalogue (each template's name, lineage and zone) only at its
    start and would take a create under the old lineage, is down from just before the renames until just after, when
    that catalogue changed (a republished template has a fresh lineage). It must then answer `401` as above; if it does

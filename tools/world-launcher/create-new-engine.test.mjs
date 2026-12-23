@@ -84,6 +84,7 @@ async function fixture(t, { dir: opts = {}, launcher: extra = {} } = {}) {
     const failure = stub.fail.shift();
     if (failure === 'drop') return req.socket.destroy();
     if (failure === 'store') return answer(503, { refused: 'store-unreachable', detail: '' });
+    if (failure === 'paused') return answer(503, { refused: 'worlds-paused', detail: '' });
     if (failure === 'full') return answer(429, { refused: 'world-limit-machine', limit: 'Every machine is full. Try again later.', retry_after: null });
     if (!token) return answer(401, { refused: 'token-missing' });
     // a token is good for `expireMs` from its first use, as a Clerk session token is for about a minute
@@ -208,6 +209,16 @@ test('W1: no answer and store-unreachable are asked again with the same key; sti
   stub.fail.length = 0;
   const after = await create({ name: 'Down', template: 'hello-hamlet', key: down.body.key, slug: down.body.slug }, 'Bearer dev:ada');
   assert.equal(after.status, 201); assert.equal(after.body.slug, 'down', 'the same address, never down-2');
+});
+
+test('#9694: while new worlds are paused the page is told so, with the key and address that make the same world after', async t => {
+  const { stub, create } = await fixture(t, { dir: { starting: 0, fail: ['paused'] } });
+  const ask = { name: 'Patient', template: 'hello-hamlet' };
+  const paused = await create(ask, 'Bearer dev:ada');
+  assert.deepEqual([paused.status, paused.body.code, paused.body.slug], [503, 'worlds.paused', 'patient']);
+  assert.match(paused.body.message, /^New worlds are paused for some minutes/); assert.match(paused.body.key, /^[0-9a-f]{32}$/);
+  const made = await create({ ...ask, key: paused.body.key, slug: paused.body.slug }, 'Bearer dev:ada');
+  assert.deepEqual([made.status, made.body.slug, stub.rows.size], [201, 'patient', 1]);
 });
 
 test('W1: the per-address limit counts a create in flight; asking again for it is not another create', async t => {
