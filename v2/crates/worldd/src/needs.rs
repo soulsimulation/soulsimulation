@@ -1448,7 +1448,8 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
             } else {
                 // A place the act may take instead is R2's fix, said as the next step; with none, the place itself is waited
                 // for. Who is in it is not said: a look shows it to whoever may see.
-                if matches!(verdict.get("fix"), None | Some(Value::Null)) {
+                let another = !matches!(verdict.get("fix"), None | Some(Value::Null));
+                if !another {
                     way = Some(
                         "wait until it is free (look at it to see who is in it), then ask again"
                             .to_owned(),
@@ -1458,6 +1459,7 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
                     slot if slot.is_empty() => {
                         format!("none of {whose} places this act could take is free")
                     }
+                    slot if another => format!("{whose} {slot} is taken"),
                     slot => {
                         format!("{whose} {slot} is taken, and this act can take no other place now")
                     }
