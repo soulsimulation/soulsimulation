@@ -609,8 +609,7 @@ fn ended_with(
         .send(answers::Event::RunTo { tick: to, done })
         .unwrap();
     ran.recv().unwrap();
-    rx.try_iter()
-        .find(|f| answers::progress_of(f).is_none())
+    rx.try_iter().find(|f| answers::progress_of(f).is_none())
 }
 
 /// The seconds an answer frame's next step says to wait (its field 10, `{4: seconds}`), when it states a wait (#9480).

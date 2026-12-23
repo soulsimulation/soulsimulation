@@ -1792,7 +1792,7 @@ impl Slots {
 
     /// `boarding-frame-away` unless the moving `thing` stands at its home at `now` with `left` of its stop to spare.
     fn at_home(&self, thing: Id, now: Micros, left: Micros) -> R<()> {
-        match self.from_home(thing, now, left) {
+        match self.off_its_stop(thing, now, left) {
             None => Ok(()),
             Some((words, _)) => refuse("boarding-frame-away", words),
         }
@@ -1800,7 +1800,7 @@ impl Slots {
 
     /// That the moving `thing` does not stand at its home at `now` with `left` of its stop to spare, in words, and in
     /// how many whole seconds it does, when its course brings it back; `None` while it does, or does not move.
-    fn from_home(&self, thing: Id, now: Micros, left: Micros) -> Option<Away> {
+    fn off_its_stop(&self, thing: Id, now: Micros, left: Micros) -> Option<Away> {
         let (t, home) = self.moving.get(&thing)?;
         let now = self.judged(now);
         let here = t.at(now).map(|(p, _)| p);
@@ -1821,7 +1821,7 @@ impl Slots {
     /// [`crate::links::boarding::CROSSING`] of its stop left: asked before a form walks a body to it (#3603), so a body
     /// is never walked toward a boat that has left. The refusal's next step is the wait until it is back (#9480).
     pub fn boardable(&self, thing: Id, now: Micros) -> Result<(), Told> {
-        match self.from_home(thing, now, crate::links::boarding::CROSSING) {
+        match self.off_its_stop(thing, now, crate::links::boarding::CROSSING) {
             None => Ok(()),
             Some((words, wait)) => Err(wait_told("boarding-frame-away", words, wait)),
         }
