@@ -548,7 +548,7 @@ step forsake bash -c 'cargo build -p gatewayd -p worldd -p directoryd --bins --l
 # The world's side of the served client (R17, #2818; K43): a machine's switch between served sets, and the pinned
 # client on served worlds: a calendar item (E7), a climb onto a deck bay, a walk on open ground, and speech.
 step client-served bash -c 'cargo build -p directoryd -p gatewayd -p worldd --locked --quiet &&
-  node --test client/served/switch.test.mjs client/served/served.test.mjs client/served/safety.test.mjs client/served/calendar.test.mjs client/served/climb.test.mjs client/served/ground-walk.test.mjs client/served/speech.test.mjs'
+  node --test client/served/switch.test.mjs client/served/served.test.mjs client/served/safety.test.mjs client/served/calendar.test.mjs client/served/climb.test.mjs client/test/compat/pinned/mirror.test.mjs client/served/ground-walk.test.mjs client/served/speech.test.mjs'
 # The owner's box (W10, #2802): the page's message reaches the waiting agent, the act's phases and the close come back
 # to the owner's view socket alone, and the words are in no log, stream part or world file.
 step web-owner-box node --test web/src/owner/box.e2e.ts

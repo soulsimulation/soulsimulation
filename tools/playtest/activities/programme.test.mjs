@@ -29,6 +29,16 @@ test('a seat does whatson\'s first command: the join of the part on now, leaving
   assert.deepEqual(stepFor({ in: 'aa-1' }, { next: 'calendar interest <id>   (say you will come)' }), [], 'nothing on: stay');
 });
 
+test('soulsimulation#9215: a join with a remark is done as one alone is; a remark that names a join is no command', () => {
+  const at = { in: 'aa-1', toGo: 'leave aa-1' }, there = [['leave', 'aa-1'], ['join', 'aa-2']];
+  assert.deepEqual(stepFor(at, { next: '`join aa-2` (it is on now; 40 m away, about 30 s to walk; or by role: `join aa-2 dancer`)' }), there);
+  assert.deepEqual(stepFor(at, { next: 'join aa-2   (it is on now; or by role: `join aa-2 dancer`)' }), there, 'as older clients print it');
+  assert.deepEqual(stepFor(at, { next: '`join aa-1` (it is on now)' }), [], 'already there');
+  assert.deepEqual(stepFor({ in: null }, { next: '`join aa-2 dancer` (it is on now)' }), [['join', 'aa-2', 'dancer']]);
+  assert.deepEqual(stepFor(at, { next: '`look` (you are at the meal already; to go: `leave aa-1`)' }), []);
+  assert.deepEqual(stepFor({ in: null }, { next: '`calendar interest cc-1` (say you will come; in 9 minutes: `join aa-2`)' }), []);
+});
+
 test('the verdict: the meal before the dance, one thing at a time', () => {
   const ok = { name: 'Ama', log: [{ did: 'join', id: 'm', ok: true }, { did: 'leave', id: 'm', ok: true }, { did: 'join', id: 'p', ok: true },
     { did: 'leave', id: 'p', ok: true }, { did: 'join', id: 'd', ok: true }] };
