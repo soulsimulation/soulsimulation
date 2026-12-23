@@ -332,8 +332,8 @@ full run also builds a bay five times and the shade once through real clients (j
 `tools/playtest/rack-bay/nightly.mjs`, #9120): four released Soul clients with fake minds on a local world each send
 `look`, one `join`, wait, and one `leave`. A run fails on an empty place, a missing joint, a client error or more than
 six minutes, and writes a row with its time, client errors and refusals by code to the run's summary. It also runs one local
-world with ten Souls for thirty minutes and fails when a process's memory keeps climbing, naming it (job `memory-flat`,
-`tools/bench/memory-flat/run.mjs`, #8111). The daily run on
+world with ten Souls for thirty minutes and fails when a process's memory keeps climbing, naming it, or when the world's
+history archive was not running all through (job `memory-flat`, `tools/bench/memory-flat/run.mjs`, #8111, #9795). The daily run on
 main, red or green, keeps one comment on the "Nightly battery" issue up to date: every bay build of the night, those of
 the engine alone and those of the real clients, in one table, and for how many nights in a row all of them passed
 (#6503). A build set aside as a known gap makes a night not clean. GitHub starts the scheduled run hours late (between 14:44 and 18:29 UTC, 22 to
@@ -533,8 +533,9 @@ gh workflow run away-native.yml --ref main -f idle_minutes=60
 
 `node tools/bench/memory-flat/run.mjs --out <folder>` (Linux) runs one local world on Eden's template with everything
 that serves it, 20 scripted Souls, two real Soul clients, two hosted ones and one open page for two hours, with a world
-restart at minute 60, and reads each process's memory every 15 s: the world's own bytes in use, proportional set size
-with swapped pages for the others. The table gives each process at minute 20 and at the end, and its slope: the
+restart at minute 60, and reads each process's memory every 15 s: the world's own bytes in use less its archive's open
+object (kept until it makes 64 MiB, then written), proportional set size with swapped pages for the others. A run whose
+archive is not `current` from its first minutes on fails: a world without an archiver is about 220 MB smaller. The table gives each process at minute 20 and at the end, and its slope: the
 least-squares line of the 5-minute medians. A process passes under 5 MB an hour and within 10 % of minute 20. `slope.mjs
 <folder>` makes the table again from a run's samples, also while it runs. Pin it to cores of its own (`taskset -c`): the
 file has the machine's load beside every reading.

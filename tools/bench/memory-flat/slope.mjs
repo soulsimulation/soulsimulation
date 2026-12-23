@@ -3,7 +3,7 @@
 //
 //   node tools/bench/memory-flat/slope.mjs <run folder> [--from <minute>] [--to <minute>] [--slope-mb-h <n>[,<name>=<n>...]] [--end-pct <n>] [--json]
 //
-// A sample is {m, name, mb, n, ...}: `m` minutes since the load began, `mb` the gauge (the world's own bytes in use;
+// A sample is {m, name, mb, n, ...}: `m` minutes since the load began, `mb` the gauge (the world's own, `worldSize`;
 // proportional set size for the others, summed over a service's processes), `n` how many processes it was summed over.
 // The bar (#8107, 13 Dec 2026): from the warm-up's end, the least-squares slope of the 5-minute medians is under
 // SLOPE_MB_H and the last median is within END_PCT of the first. A median, not a mean: one collection or one join does
@@ -60,6 +60,30 @@ export function rows(samples, { expected = [], ...opts } = {}) {
   const by = new Map(expected.map((n) => [n, []]));
   for (const s of samples) (by.get(s.name) ?? by.set(s.name, []).get(s.name)).push(s);
   return [...by].map(([name, xs]) => row(name, xs, opts));
+}
+
+/** The world's size from its health.json: its bytes in use less its archive's open object, whose records are kept until
+ *  they make 64 MiB and then written (#9795): in half an hour they only climb. `open` is that object, `archive` the
+ *  archive's state and its fault. A world too old to say its open object is measured whole. */
+export function worldSize(h) {
+  const open = (h?.archive?.open_bytes ?? 0) / 1048576;
+  return { mb: h?.memory ? h.memory.in_use_bytes / 1048576 - open : null, open, archive: h ? h.archive?.state ?? null : undefined, ...(h?.archive?.fault && { fault: h.archive.fault }) };
+}
+
+/** Why the world's archive was not running all through, one line for each start of the world, or none: from its first
+ *  `current`, which comes within ARCHIVE_START_MIN of the start, every reading must say `current`. The bar of this run
+ *  was once measured on a world whose archiver had died at minute 8 (#9795). */
+export const ARCHIVE_START_MIN = 5;
+export function archiveFaults(samples) {
+  const starts = new Map();
+  for (const s of samples) if (s.archive !== undefined) (starts.get(s.pid) ?? starts.set(s.pid, []).get(s.pid)).push(s);
+  if (!starts.size) return ['its state was never read'];
+  return [...starts.values()].flatMap((xs) => {
+    const first = xs.findIndex((s) => s.archive === 'current'), at = (s) => `${s.archive ?? 'not there'} at minute ${s.m}${s.fault ? ` (${s.fault})` : ''}`;
+    const bad = first < 0 ? xs.find((s) => s.archive === 'stopped') ?? xs.at(-1) : xs.slice(first).find((s) => s.archive !== 'current');
+    if (bad) return [at(bad)];
+    return xs[first].m - xs[0].m > ARCHIVE_START_MIN ? [`current only at minute ${xs[first].m}`] : [];
+  });
 }
 
 export const failed = (rs) => rs.filter((r) => r.verdict !== 'flat');

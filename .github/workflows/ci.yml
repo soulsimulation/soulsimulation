@@ -858,7 +858,9 @@ jobs:
 
   # Memory stays flat (#8107, #8111): one local world on Eden's template and everything that serves it, ten scripted Souls
   # and two real clients for thirty minutes, each process's memory read every 15 s. From minute 10 a process whose
-  # memory climbs faster than the bar fails the job, which names it. The bar, MB an hour, from the steepest 20-minute
+  # memory climbs faster than the bar fails the job, which names it. The world is measured less its archive's open object
+  # (kept until it makes 64 MiB), and a run whose archive is not `current` all through fails too (#9795: this bar was
+  # measured on 22 Dec on worlds whose archiver had died). The bar, MB an hour, from the steepest 20-minute
   # slopes measured on 22 Dec: 25 for the world (11 in the two-hour run of #8107, 6 in a clean run of this job), 300 for
   # the two real Soul clients together (203 and 90), 100 for each other process (19 here; its collectors swing more on a
   # loaded machine). A stand-in leak of 10 MB a minute (--leak 10) read 553 and failed the job by name. The size at the

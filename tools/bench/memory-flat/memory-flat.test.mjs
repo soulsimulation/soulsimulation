@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { barOf, failed, fit, medians, row, rows, table } from './slope.mjs';
+import { archiveFaults, barOf, failed, fit, medians, row, rows, table, worldSize } from './slope.mjs';
 import { sizes } from './page-memory.mjs';
 import { nameOf, ours, services, sizeOf, sum } from './procs.mjs';
 
@@ -38,6 +38,30 @@ test('a bar of its own for a process by the start of its name; a bar that is no 
   assert.deepEqual(rows(samples, { slopeMbH: barOf('300,world=25'), endPct: 50 }).map((r) => r.verdict), ['over (slope)', 'flat']);
   assert.equal(barOf(5)('origin'), 5);
   for (const bad of ['x', '5,world', '0', '5,world=x']) assert.throws(() => barOf(bad), /a slope bar/);
+});
+
+test('the world is measured less its archive\'s open object: that saw passes, the same climb beside it does not (#9795)', () => {
+  const MiB = 1048576, open = (m) => (m * 0.55) % 64, world = (grows) => every(40, (m) => 0).map((s) => ({ ...s, name: 'world (worldd)', ...worldSize({
+    memory: { in_use_bytes: (680 + open(s.m) + grows(s.m)) * MiB, held_bytes: 0 }, archive: { state: 'current', open_records: 1, open_bytes: open(s.m) * MiB } }) }));
+  const verdict = (xs) => rows(xs, { from: 10, slopeMbH: barOf('100,world=25'), endPct: Infinity })[0].verdict;
+  assert.equal(verdict(world(() => 0)), 'flat');
+  assert.equal(verdict(world((m) => m * 0.55)), 'over (slope)');
+  assert.equal(worldSize({ memory: { in_use_bytes: 5 * MiB } }).mb, 5, 'an older world says no open object');
+  assert.equal(worldSize(null).mb, null);
+});
+
+test('a run whose archive is not current all through is refused, with the minute and the fault (#9795)', () => {
+  const run = (state, pid = 1) => every(30, () => 1).map((s) => ({ ...s, pid, ...worldSize({ archive: state(s.m) }) }));
+  const is = (state, fault) => ({ state, ...(fault && { fault }) });
+  assert.deepEqual(archiveFaults(run((m) => is(m < 1 ? 'recovering' : 'current'))), []);
+  assert.deepEqual(archiveFaults(run((m) => (m < 8 ? is('current') : is('stopped', 'store-error: x')))), ['stopped at minute 8 (store-error: x)']);
+  assert.deepEqual(archiveFaults(run((m) => is(m > 20 && m < 21 ? 'behind' : 'current'))), ['behind at minute 20.25']);
+  assert.deepEqual(archiveFaults(run(() => is('recovering'))), ['recovering at minute 29.75']);
+  assert.deepEqual(archiveFaults(run((m) => is(m < 12 ? 'recovering' : 'current'))), ['current only at minute 12']);
+  assert.deepEqual(archiveFaults(run(() => undefined)), ['not there at minute 29.75']);
+  assert.deepEqual(archiveFaults([{ m: 0, name: 'origin', mb: 1 }]), ['its state was never read']);
+  const again = [...run(() => is('current')), ...run((m) => is(m < 2 ? 'recovering' : 'current'), 2)];
+  assert.deepEqual(archiveFaults(again), [], 'a restart starts it again');
 });
 
 test('medians fall in their buckets and a line needs three points', () => {

@@ -205,7 +205,8 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   behind, the world goes on: <fault>; try <n> unanswered, the next in <ms> ms`, then `the archive caught up`.
   `health.json` has `"archive":{"state":"behind","fault":…,"tries":…,"next_try_ms":…,"queued":<parts>,
   "queued_bytes":<bytes>,"in_log":<records>}` (`current` once answered; the counts are in every state, `in_log` the
-  records left in the log for it). A write whose answer was lost is read back: these bytes there are this write's. A refusal of another kind ends the archiver with `"state":"stopped"` and its fault; a restart
+  records left in the log for it; `open_records` and `open_bytes` beside them are the records of the archive's open
+  object, kept in memory until they make 64 MiB or a day ends). A write whose answer was lost is read back: these bytes there are this write's. A refusal of another kind ends the archiver with `"state":"stopped"` and its fault; a restart
   starts it again from the log.
 - **A world's writes wait for their answer by their size.** A write's body is sent once the connection's buffer holds
   it, so a large object's tail may still be on the wire while the answer is awaited: a world's store waits 5 s for a
@@ -275,7 +276,7 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   what it used. Since M3 (#5483) a world's allocator is jemalloc, which gives back a page left free for about ten
   seconds on its own background threads, busy or idle, so the two above and the give-back after a backlog of ticks that
   waited for the disk (`answers::TRIM`) no longer matter (glibc keeps only what C code allocates); `health.json` has `"memory":{"in_use_bytes":<n>,"held_bytes":<n>}`: held well above in use is memory
-  kept, in use growing is a leak. A release does not install `worldd@.service` (its move ships only the directory's and the origin's
+  kept, in use growing by more than the archive's `open_bytes` is a leak. A release does not install `worldd@.service` (its move ships only the directory's and the origin's
   units): the install does (`install-v2.yml` apply, [install](install.md)), and a world takes the unit's environment at
   its next start.
 

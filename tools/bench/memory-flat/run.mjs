@@ -19,9 +19,11 @@
 // pairs, joins, looks and leaves every ten minutes; --readers readers of the public stream; one page left open; and the
 // asks the directory, the watcher and people's browsers make. At minute --restart the world is stopped and started.
 //
-// Every 15 s one line a service goes to <out>/samples.jsonl: the world's own bytes in use (health.json), proportional
-// set size for the others, each service's processes summed; the page's JS heap after a collection and its live GL
-// objects each minute; the machine's load. slope.mjs reads it. Exits 1 when a process is over the bar or never seen.
+// Every 15 s one line a service goes to <out>/samples.jsonl: the world's own bytes in use (health.json) less its
+// archive's open object (slope.mjs worldSize), proportional set size for the others, each service's processes summed;
+// the page's JS heap after a collection and its live GL objects each minute; the machine's load.
+// slope.mjs reads it. Exits 1 when a process is over the bar or never seen, or when the world's history archive was not
+// running all through: a world without it is about 220 MB smaller, and its slope says nothing (#9795).
 import { spawn, execFileSync } from 'node:child_process';
 import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
@@ -32,7 +34,7 @@ import { fileURLToPath } from 'node:url';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { dumpMemory } from './page-memory.mjs';
 import { ours, processes, services, sum, tree } from './procs.mjs';
-import { barOf, failed, readSamples, rows, table } from './slope.mjs';
+import { archiveFaults, barOf, failed, readSamples, rows, table, worldSize } from './slope.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i < 0 ? d : argv[i + 1]; };
@@ -279,7 +281,7 @@ try {
       expected.add(name);
       if (name === 'world (worldd)') {
         let h = null; try { h = JSON.parse(readFileSync(health, 'utf8')); } catch { /* being written, or down */ }
-        write({ m, name, mb: h?.memory ? h.memory.in_use_bytes / 1048576 : null, held: h?.memory ? h.memory.held_bytes / 1048576 : null, pss: s.mb, files: s.files, threads: s.threads, n: s.n, pid: pids[0], souls: h?.souls ?? null, activities: h?.activities ?? null });
+        write({ m, name, ...worldSize(h), held: h?.memory ? h.memory.held_bytes / 1048576 : null, pss: s.mb, files: s.files, threads: s.threads, n: s.n, pid: pids[0], souls: h?.souls ?? null, activities: h?.activities ?? null });
       } else write({ m, name, ...s, pids });
     }
     write({ m, name: null, load, counts: { ...counts } });
@@ -316,10 +318,11 @@ try {
   const span = { from: warm, slopeMbH: bar, endPct: num('end-pct', 10) }, rs = rows(readSamples(out).filter((s) => s.name), { expected: [...expected], ...span });
   const text = table(rs, { from: warm, to: minutes });
   writeFileSync(join(out, 'table.md'), `${text}\n`); console.log(text);
-  const bad = failed(rs);
+  const bad = failed(rs), archive = archiveFaults(readSamples(out));
   // The nightly report names a red run by these lines (.github/scripts/nightly-report.mjs `failedTests`).
   bad.forEach((r, k) => console.log(`not ok ${k + 1} - memory of ${r.name}: ${r.verdict}`));
-  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Memory over ${minutes} minutes, ${souls} Souls\n\n${text}\n`);
-  exit = bad.length ? 1 : 0;
+  archive.forEach((why, k) => console.log(`not ok ${bad.length + k + 1} - the world's history archive: ${why}`));
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Memory over ${minutes} minutes, ${souls} Souls\n\n${text}\n${archive.map((why) => `\nThe world's history archive: ${why}.\n`).join('')}`);
+  exit = bad.length || archive.length ? 1 : 0;
 } catch (e) { say(`failed: ${e.stack ?? e}`); exit = 2; } finally { await end(); }
 process.exit(exit);
