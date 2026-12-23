@@ -27,8 +27,10 @@
 //!   `souls-soul` header, and answered `{"reply": {"n", "ok", ..}}` (`n` the request's own, `refused` a name), which
 //!   the gateway gives back to that socket: `POST /v1/mailbox/pray` `{"pray": {"n", "text"}}` (a Soul's, with the
 //!   creator grant of the world the gateway fronts in a `souls-creator` header when it has one, #5006 row 15),
-//!   `POST /v1/mailbox/prayers` `{"prayers": {"n", "all"}}` (a Soul's own, or its world's for a creator) and
-//!   `POST /v1/mailbox/answer` `{"answer": {"n", "id", "text"}}` (a creator's). An answer not yet taken is an open
+//!   `POST /v1/mailbox/prayers` `{"prayers": {"n", "all", "after"}}` (a Soul's own, or its world's for a creator, who
+//!   is told how many wait in all, `waiting`, and where to read on, `more`; with `all`, `handled` and `more_handled`
+//!   too, #9895) and `POST /v1/mailbox/answer` `{"answer": {"n", "id", "text"}}` (a creator's; with `"aside": true` or
+//!   `false` and no text the prayer is put aside, or back, unanswered). An answer not yet taken is an open
 //!   line `<soul> <prayer id> {"answered": {"id", "text", "answer", "at"}}`, closed by the daemon's
 //!   `{"close": {"id"}}`.
 //!
@@ -998,31 +1000,41 @@ fn mailbox(req: &Request, app: &App) -> Option<(u16, Value, String)> {
 }
 
 fn prayer_json(p: &super::prayers::Prayer) -> Value {
-    let state = if p.answer.is_some() {
-        "answered"
-    } else {
-        "waiting"
-    };
-    json!({"id": p.id, "soul": p.soul, "text": p.text, "at": p.at, "state": state, "answer": p.answer,
+    json!({"id": p.id, "soul": p.soul, "text": p.text, "at": p.at, "state": p.state(), "answer": p.answer,
            "answered_at": p.answered_at})
+}
+
+/// A page of a creator's list (#9895). Without `all` it says nothing of those answered or put aside.
+fn letters_json(l: &super::prayers::Letters) -> Value {
+    let mut v = json!({"prayers": l.prayers.iter().map(prayer_json).collect::<Vec<_>>(),
+                       "waiting": l.waiting, "more": l.more});
+    if let Some(handled) = l.handled {
+        v["handled"] = json!(handled);
+        v["more_handled"] = json!(l.more_handled);
+    }
+    v
 }
 
 /// What a creator grant lists and answers the prayers under: the worlds it is the creator of, by the list of worlds when
 /// there is one ([`super::prayers::creator_worlds`]), and its principal, which the gateway names as its world's creator
 /// on each prayer ([`super::prayers::addressed`], #5006 row 15), while it is the creator of a world (W16: a creator who
-/// handed its world on lists none).
-fn creator_worlds_of(grant: &str, app: &App) -> Option<Vec<String>> {
-    let principal = super::prayers::addressed(grant)?;
-    let mut worlds = match &app.worlds {
-        None => super::prayers::creator_worlds(grant, &[])?,
-        Some(worlds) => worlds
-            .created_by(super::principal_from_text(&principal)?)
-            .ok()?,
+/// handed its world on lists none). `None` for a grant that is no creator's; an error when the list of worlds could not
+/// be read, which says nothing about the grant.
+fn creator_worlds_of(grant: &str, app: &App) -> Result<Option<Vec<String>>, ()> {
+    let Some(principal) = super::prayers::addressed(grant) else {
+        return Ok(None);
     };
-    if app.worlds.is_none() || !worlds.is_empty() {
-        worlds.push(principal);
-    }
-    Some(worlds)
+    let worlds = match (&app.worlds, super::principal_from_text(&principal)) {
+        (None, _) => super::prayers::creator_worlds(grant, &[]),
+        (Some(_), None) => None,
+        (Some(worlds), Some(p)) => Some(worlds.created_by(p).map_err(|_| ())?),
+    };
+    Ok(worlds.map(|mut worlds| {
+        if app.worlds.is_none() || !worlds.is_empty() {
+            worlds.push(principal);
+        }
+        worlds
+    }))
 }
 
 /// A prayer request from the gateway (G11): the socket's own frame and grant. Always a 200 whose body is the reply the
@@ -1044,17 +1056,25 @@ fn prayers(req: &Request, app: &App) -> (u16, Value, String) {
             .prayers_of(&grant)
             .map(|v| Ok(json!({"prayers": v.iter().map(prayer_json).collect::<Vec<_>>()}))),
         _ => match creator_worlds_of(&grant, app) {
-            None => Ok(Err("prayer.not-the-creator")),
-            Some(worlds) if kind == "prayers" => {
+            Err(()) => Ok(Err("store")),
+            Ok(None) => Ok(Err("prayer.not-the-creator")),
+            Ok(Some(worlds)) if kind == "prayers" => {
                 let all = b.get("all").and_then(Value::as_bool).unwrap_or(false);
                 app.store
-                    .prayers_to(&worlds, all)
-                    .map(|v| Ok(json!({"prayers": v.iter().map(prayer_json).collect::<Vec<_>>()})))
+                    .prayers_to(&worlds, all, b.get("after").and_then(Value::as_str))
+                    .map(|r| r.map(|l| letters_json(&l)))
             }
-            Some(worlds) => app
-                .store
-                .answer(&worlds, &text("id"), &text("text"), now())
-                .map(|r| r.map(|p| json!({"prayer": prayer_json(&p)}))),
+            Ok(Some(worlds)) => {
+                let (id, words) = (text("id"), text("text"));
+                // words are an answer, whatever else the frame says
+                match b.get("aside").and_then(Value::as_bool) {
+                    Some(aside) if words.trim().is_empty() => {
+                        app.store.put_aside(&worlds, &id, aside, now())
+                    }
+                    _ => app.store.answer(&worlds, &id, &words, now()),
+                }
+                .map(|r| r.map(|p| json!({"prayer": prayer_json(&p)})))
+            }
         },
     };
     let (mut reply, note) = match answer {
@@ -1241,7 +1261,7 @@ fn route(req: &Request, app: &App) -> (u16, Value, String) {
                             Some(Err(_)) => false,
                             // without the list (one gateway, no registry) its worlds have no names: kept for any
                             None => creator_worlds_of(grant, app)
-                                .is_some_and(|worlds| !worlds.is_empty()),
+                                .is_ok_and(|w| w.is_some_and(|w| !w.is_empty())),
                         }
                 })
                 .collect::<Vec<_>>()
@@ -2014,6 +2034,50 @@ mod pairing_rate_tests {
 #[cfg(test)]
 mod w16_current_account_tests {
     use super::*;
+
+    #[test]
+    fn i9895_a_list_of_worlds_that_cannot_be_read_is_the_stores_fault_not_the_creators() {
+        use crate::directory::store::{Memory, Store as ObjectStore, When};
+        use crate::worlds::list::Worlds;
+        let memory: &'static (dyn ObjectStore + Send + Sync) =
+            Box::leak(Box::new(Memory::default()));
+        memory
+            .put(crate::worlds::list::KEY, b"torn", When::Absent)
+            .unwrap();
+        let app = App {
+            store: Store::open(std::path::Path::new(":memory:")).unwrap(),
+            verifier: None,
+            test_sign_in: false,
+            view_key: None,
+            origin: None,
+            mailbox_key: None,
+            pairing: None,
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: Some(Worlds::new(
+                crate::directory::Directory::new(
+                    memory,
+                    replica::encode::Name::new("fixture").unwrap(),
+                ),
+                std::collections::BTreeMap::new(),
+                Box::new(|_| Ok(())),
+            )),
+        };
+        let ask = |grant: String| {
+            let req = Request {
+                method: "POST".into(),
+                path: "/v1/mailbox/prayers".into(),
+                bearer: None,
+                soul: Some(grant),
+                creator: None,
+                pictures: true,
+                body: json!({"prayers": {"n": 1}}).to_string().into_bytes(),
+            };
+            prayers(&req, &app).1["reply"]["refused"].clone()
+        };
+        assert_eq!(ask(format!("creator-{}-1", "4d".repeat(16))), "store");
+        assert_eq!(ask("nobody".into()), "prayer.not-the-creator");
+    }
+
     #[test]
     fn w16_view_and_prayers_use_current_owner_preserving_ordinary_soul() {
         use crate::directory::store::{Memory, Store as ObjectStore, When};
@@ -2105,20 +2169,20 @@ mod w16_current_account_tests {
                 11,
             )
             .unwrap();
-        assert!(creator_worlds_of(&old, &app).unwrap().is_empty());
-        assert!(creator_worlds_of(&new, &app).unwrap().is_empty());
+        assert_eq!(creator_worlds_of(&old, &app), Ok(Some(vec![])));
+        assert_eq!(creator_worlds_of(&new, &app), Ok(Some(vec![])));
         let pending = route(&request("first"), &app);
         assert_eq!(pending.0, 200);
         assert_eq!(pending.1["owned"], json!([{"grant":soul,"follow":null}]));
         worlds.finish_handoff(&p).unwrap();
-        assert!(creator_worlds_of(&old, &app).unwrap().is_empty());
+        assert_eq!(creator_worlds_of(&old, &app), Ok(Some(vec![])));
         // the new creator's world, and its principal, under which its world's gateway keeps the prayers (#5006 row 15)
         assert_eq!(
-            creator_worlds_of(&new, &app).unwrap(),
-            vec![
+            creator_worlds_of(&new, &app),
+            Ok(Some(vec![
                 to_hex(&name.lineage),
                 super::super::prayers::addressed(&new).unwrap()
-            ]
+            ]))
         );
         assert_eq!(
             route(&request("first"), &app).1["owned"],
