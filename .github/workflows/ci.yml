@@ -17,7 +17,7 @@ jobs:
           - { release: v0.197, kit: '2.48', again: '' }
     name: ladder ${{ matrix.release }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       BRAIN_MODE: fake
       GH_TOKEN: ${{ github.token }}
@@ -26,6 +26,8 @@ jobs:
         with: { path: trial, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: engine, ref: '${{ matrix.release }}', persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: plans, ref: v0.194, sparse-checkout: worlds/patches, persist-credentials: false }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { package_json_file: engine/package.json }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -42,9 +44,9 @@ jobs:
             ls "kits/$k/bin/linux-x64"
           done
       - name: The climb
-        timeout-minutes: 45
+        timeout-minutes: 65
         run: |
           export V2_BIN="$PWD/kits/${{ matrix.kit }}/bin/linux-x64" V2_REPLICA_PKG="$PWD/kits/${{ matrix.kit }}/lib"
           again=()
           if [ -n "${{ matrix.again }}" ]; then again=(--again-bin "$PWD/kits/${{ matrix.again }}/bin/linux-x64" --again-pkg "$PWD/kits/${{ matrix.again }}/lib"); fi
-          node trial/tools/release/probe/ladder-way.mjs --checkout engine --dir engine/.local/ladder "${again[@]}"
+          node trial/tools/release/probe/ladder-way.mjs --checkout engine --dir engine/.local/ladder --plans plans/worlds/patches "${again[@]}"

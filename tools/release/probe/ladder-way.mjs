@@ -1,6 +1,6 @@
 // Trial only (#8061), never for main: a Soul on a fresh Eden is told to climb the barn's ladder; where it is each
 // few seconds and how its climb ends. Run inside a checkout of the release it tries:
-//   node ladder-way.mjs --checkout <dir> --dir <fresh> [--again-bin <dir> --again-pkg <dir>]
+//   node ladder-way.mjs --checkout <dir> --dir <fresh> [--plans <folder> [--only <area,...>]] [--again-bin <dir> --again-pkg <dir>]
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -23,13 +23,14 @@ const short = (x) => JSON.stringify(x).slice(0, 700);
 /** The act's end: its receipt read every 2 s, with the Soul's place, until the world ends it or `ms` is over. */
 async function follow(seat, sent, ms) {
   const t0 = Date.now();
-  let said = '';
+  let said = '', told = t0;
   for (;;) {
     const r = await seat.cli('receipt', String(sent.sequence));
     const answers = r?.receipt?.answers ?? r?.answers ?? [];
     const line = short(answers.map((a) => [a.answer, a.reason, a.detail, a.at]));
     if (line !== said) { say(`  ${((Date.now() - t0) / 1000).toFixed(1)} s receipt`, line); said = line; }
     const end = answers.find((a) => a.answer === 'refused') ?? answers.find((a) => a.answer === 'receipt');
+    if (Date.now() - told > 10_000) { told = Date.now(); await where(seat, `at ${Math.round((Date.now() - t0) / 1000)} s`); }
     if (end || Date.now() - t0 > ms) { say('  whole receipt', JSON.stringify(r).slice(0, 2500)); return end ?? null; }
     await wait(2000);
   }
@@ -43,9 +44,32 @@ async function where(seat, what) {
 const clientDir = join(dir, 'client');
 await served({ out: clientDir });
 const env = { V2_WEB: web };
-async function trial(label, extra, cases) {
+const noReach = (w) => { try { return JSON.parse(readFileSync(join(w.dir, 'world', 'no-reach.json'), 'utf8')); } catch { return null; } };
+let nodes = [];
+/** Every plan of `--plans <folder of plans>` applied by the world's creator, in folder order; `--only a,b` those areas. */
+async function plans(world) {
+  const { pairCreator } = await from('tools/playtest/rack-bay/rack-bay.mjs');
+  const { applyPlan, plansIn } = await from('tools/playtest/eden-showcase/showcase.mjs');
+  const only = opt('only')?.split(',') ?? null;
+  const god = await pairCreator({ world, worldDir: world.dir, dir });
+  try {
+    for (let i = 0; i < 240 && !((await god('describe')).nodes ?? []).length; i++) await wait(500);
+    for (const p of plansIn(resolve(opt('plans')))) {
+      if (only && !only.includes(p.area)) continue;
+      const a = await applyPlan(god, p.file);
+      say(`  plan ${p.folder}: ${a.ok ? 'applied' : 'NOT ALL APPLIED'}`, short(a.counts ?? a.code ?? null));
+    }
+    nodes = (await god('describe')).nodes ?? [];
+    const barn = nodes.find((n) => n.name === 'eden-barn-1' || /barn/i.test(n.name ?? ''));
+    say('  barn-ladder is', short(nodes.find((n) => n.name === 'barn-ladder') ?? 'not named so'), 'the barn', short(barn));
+  } finally { await god.quit(); }
+}
+async function trial(label, extra, cases, first = null) {
   const world = await startWorld({ template: 'worlds/templates/eden-2026.json', dir: join(dir, 'world'), env: { ...env, ...extra } });
   say(`== ${label}: world up in ${Math.round(world.bootMs / 1000)} s`);
+  if (first) await first(world);
+  const shut = noReach(world);
+  if (shut) say('  the start judged', (shut.uses ?? []).length, 'uses out of reach; of the ladder:', short((shut.uses ?? []).filter((u) => String(u.thing) === String(nodes.find((n) => n.name === 'barn-ladder')?.id))));
   const door = await front(clientDir, world.base);
   const site = `${door.url}/w/${world.world}/`;
   const out = [];
@@ -97,7 +121,7 @@ const rows = await trial('fresh', {}, [
   ['Nearby', { what: 'the look, from beside the barn\'s craft table', look: true, first: near }],
   ['Plain', { what: 'a plain body, 3.5 s toward the fountain', first: far }],
   ['Plainnear', { what: 'a plain body, from beside the barn\'s craft table', first: near }],
-]);
+], opt('plans') ? plans : null);
 const again = opt('again-bin');
 if (again) rows.push(...await trial('again', { V2_BIN: resolve(again), V2_REPLICA_PKG: resolve(opt('again-pkg')) }, [
   ['Oldworld', { what: 'the same world started by the newer engine, the look', look: true, first: far }],
