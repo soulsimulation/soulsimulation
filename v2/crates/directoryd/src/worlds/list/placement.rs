@@ -117,11 +117,18 @@ pub(super) fn starter(hosts: Hosts, placed: Option<PathBuf>, clock: fn() -> u64)
                 "request",
                 &json!({"request": s.request, "create": records, "for_s": for_s}),
             )
-            .or_else(|e| {
-                refuse(
+            .or_else(|e| match e.as_str() {
+                // Paused since the click was taken: it is kept and asked again (#9694), and then placed, unless the
+                // release has made its template again meanwhile: its name holds the old lineage and is `name-taken`.
+                "host-worlds-paused" => refuse(super::PAUSED, "new worlds are paused"),
+                // Kept too: `status`, asked first, says when this one was taken after all.
+                crate::host::UNREACHABLE => {
+                    refuse(super::NO_ANSWER, "the world's machine does not answer")
+                }
+                _ => refuse(
                     "start-failed",
                     format!("placement initializer is unavailable: {e}"),
-                )
+                ),
             })?;
         refuse(
             "world-starting",
@@ -198,6 +205,10 @@ mod tests {
         );
         stand_in.requests.lock().unwrap().clear();
         stand_in.records.lock().unwrap().clear();
+        stand_in.paused.lock().unwrap().insert("m2".into());
+        assert_eq!(ask("lab", false), Err("worlds-paused"), "paused (#9694)");
+        assert!(stand_in.requests.lock().unwrap().is_empty());
+        stand_in.paused.lock().unwrap().clear();
         assert_eq!(ask("lab", false), Err("world-starting"), "asked for");
         assert_eq!(
             stand_in
@@ -235,7 +246,11 @@ mod tests {
             Err("start-failed"),
             "a machine that does not answer is not known"
         );
-        assert_eq!(ask("lab-2", false), Err("start-failed"));
+        assert_eq!(
+            ask("lab-2", false),
+            Err("machine-unreachable"),
+            "the same click is asked again (#9694)"
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
