@@ -1,0 +1,133 @@
+// #9330: an act that writes words or switches a picture changes what the page draws, whichever model draws the thing.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { coreLibrary } from '@souls/world-compiler';
+import { CreatorKinds, entityId, followKind, textFaces } from './creator-kinds.ts';
+import { placedDef } from './source/stream-scene.ts';
+import { hasTextFaces, saysAlready, signState, type SignDef } from './sign-words.ts';
+import { writtenFields } from './written-fields.ts';
+import { forgetText, wordsOf } from '../gen-mesh/kits/slide.ts';
+import { defLights } from '../WorldNightLights.ts';
+
+type Json = Record<string, unknown>;
+type Entry = Json & { kind: string; state?: Record<string, { n: number; type: string; values?: string[]; audience?: { rule?: string } }>; looks?: Json };
+const dir = fileURLToPath(new URL('../../../../content/kinds', import.meta.url));
+const ENTRIES = new Map<string, Entry>();
+for (const f of readdirSync(dir, { recursive: true }) as string[]) {
+  if (!f.endsWith('.json')) continue;
+  const e = JSON.parse(readFileSync(join(dir, f), 'utf8')) as Entry;
+  if (typeof e.kind === 'string' && !Array.isArray(e.kind)) ENTRIES.set(e.kind.split('@')[0], e);
+}
+const entry = (k: string) => ENTRIES.get(`eden:${k}`)!;
+const LIB = coreLibrary().all() as unknown as (SignDef & { ref: string; name: string; components: Json })[];
+const newest = (kind: string) => placedDef(kind) as unknown as typeof LIB[number];
+const Q = 1 << 30;
+
+/** The page with one thing of `kind`: `origin` for one of the world's own scene, drawn there by `def`. */
+function page(kind: string, origin?: string, def = newest(`eden:${kind}`)) {
+  const k = new CreatorKinds(), e = entry(kind), id = `t.${kind}`, eid = origin ?? entityId(id);
+  k.addFollows(Object.fromEntries(ENTRIES));
+  const defs = new Map<string, unknown>(LIB.map((d) => [d.ref, d]));
+  const entities = new Map<string, Json>(origin ? [[origin, { id: origin, def: def.ref, p: [3, 0, 4], yaw: 1 }]] : []);
+  const layer = { seq: 1, model: { entities, defs, resolvedDef: (r: string) => defs.get(r) } };
+  let seq = 1;
+  return { eid, entity: () => entities.get(eid)!, def: () => defs.get(entities.get(eid)!.def as string) as typeof LIB[number],
+    /** What the stream says of it: text fields and others by name. Returns the page's change. */
+    feed(texts: Record<string, string | null>, fields: Record<string, unknown> = {}) {
+      const by = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).map(([f, v]) => [e.state![f].n, v]));
+      k.apply([{ id: 'root', kind: 'souls:world', parent: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], slot: null },
+        { id, kind: `eden:${kind}@1220aa`, parent: 'root', pos: [3000, 0, 4000], rot: [Q, 0, 0, 0], slot: null, ...(origin ? { origin } : {}), gone: false, fields: by(fields), texts: by(texts) }] as unknown as Parameters<typeof k.apply>[0], []);
+      const d = k.next(layer as never, seq++)?.diff as { defs: { ref: string }[]; upserts: Json[] } | undefined;
+      for (const x of d?.defs ?? []) defs.set(x.ref, x);
+      for (const x of d?.upserts ?? []) entities.set(x.id as string, x);
+      return d;
+    }, forget: () => { k.apply([], [id]); forgetText(eid); } };
+}
+
+for (const origin of [undefined, 'e_0badcafe'] as const) {
+  const where = origin ? 'the world\'s own' : 'a placed';
+  test(`#9330: ${where} wall board shows what is written on it, and nothing once wiped`, () => {
+    const p = page('wall_board', origin);
+    p.feed({ words: 'Supper at six' });
+    assert.ok(hasTextFaces(p.def()), 'drawn by a shape with a face for its words');
+    assert.equal(wordsOf(p.eid, 'words'), 'Supper at six');
+    p.feed({ words: 'Supper at seven' });
+    assert.equal(wordsOf(p.eid, 'words'), 'Supper at seven');
+    p.feed({});
+    assert.ok(!wordsOf(p.eid, 'words'));
+    p.forget();
+  });
+  test(`#9330: ${where} television shows its channel, lights the room only while on, and shows a slide`, () => {
+    const p = page('television', origin), values = entry('television').state!.showing.values!, on = values.find((v) => v !== 'off')!;
+    p.feed({}, { showing: `eden:off` });
+    assert.equal((p.entity().state as Json).on, false);
+    p.feed({}, { showing: `eden:${on}` });
+    assert.equal((p.entity().state as Json).showing, on);
+    assert.equal((p.entity().state as Json).on, true);
+    assert.ok(defLights(p.def().components as never).length, 'it lights the room as the library\'s does');
+    p.feed({ slide: 'Tonight' }, { showing: 'eden:off' });
+    assert.ok(hasTextFaces(p.def()));
+    assert.equal((p.entity().state as Json).on, false);
+    p.forget();
+  });
+  test(`#9330: ${where} chalkboard has its written words in place of its printed ones, and is bare once wiped`, () => {
+    const p = page('chalkboard', origin);
+    p.feed({ words: 'Bread|Two left' });
+    assert.equal((p.entity().state as Json).text, 'Bread\nTwo left');
+    assert.equal(p.feed({ words: 'Bread|Two left' }), undefined, 'and is not sent again');
+    p.feed({ words: null as unknown as string });
+    assert.equal((p.entity().state as Json).text, 'Bread\nTwo left', 'words not here yet leave what is drawn');
+    p.feed({});
+    assert.deepEqual([(p.entity().state as Json).text, (p.entity().state as Json).blank], ['', true]);
+    p.forget();
+  });
+}
+
+test('#9330: a television draws the picture its state names, with a face for words in the same mesh', async () => {
+  (globalThis as { location?: unknown }).location ??= { pathname: '/', search: '', hash: '', origin: 'http://offline.invalid', href: 'http://offline.invalid/' };
+  const THREE = await import('three'), { meshFor } = await import('../gen-mesh/registry.ts');
+  await import('../gen-mesh/kits/sign.mesh.ts');
+  const p = page('television'); p.feed({}, { showing: 'eden:off' });
+  const def = p.def() as never as Parameters<typeof meshFor>[0] & { make: { args: Json } };
+  const drawn = (showing: string) => { const tints: string[] = [], g = meshFor(def)!.build({ materials: { get: () => new THREE.MeshStandardMaterial(), colorOf: () => '#ffffff' }, tint: (k: string, d: string) => { tints.push(k); return d; }, def, entity: { id: 'tv', state: { showing } }, params: {}, args: def.make.args, preview: false, baked: { box: [1, 1, 1] } } as never); assert.ok(g); return tints; };
+  const glass = drawn('off'), sea = drawn('sea');
+  assert.ok(glass.includes('glass') && !glass.includes('p5'));
+  assert.ok(sea.includes('p5') && !sea.includes('glass'));
+  p.forget();
+});
+
+test('#9330: a long line is broken at its words where that makes it larger on the sign', () => {
+  const def: SignDef = { tags: ['sign-text'], state: { text: { type: 'string' } }, make: { args: { faces: [{ w: 0.5, h: 0.7 }] } } }, kind = { textFields: { words: 1 }, written: ['words'] };
+  assert.equal(signState(def, kind, { 1: 'Fresh bread at noon' })!.text, 'Fresh\nbread\nat noon');
+  assert.equal(signState({ ...def, make: { args: { faces: [{ w: 0.5, h: 0.1, line: 0 }] } } }, kind, { 1: 'To the pond' })!.text, 'To the pond', 'an arm has one line');
+});
+
+test('#9330: a picture address an act can write is loaded only from this site; another is drawn as words', () => {
+  const def: SignDef = { tags: ['sign-text'], state: { media: { type: 'string' }, text: { type: 'string' }, title: { type: 'string' } } };
+  const kind = { textFields: { picture: 1, title: 2 }, written: ['picture'] };
+  assert.equal(signState(def, kind, { 1: 'https://elsewhere.example/x.png', 2: 'T' })!.media, '');
+  assert.equal(signState(def, kind, { 1: '//elsewhere.example/x.png' })!.media, '');
+  assert.equal(signState(def, kind, { 1: '/media/x.png' })!.media, '/media/x.png');
+  assert.equal(signState(def, { textFields: { picture: 1 } }, { 1: 'https://elsewhere.example/x.png' })!.media, 'https://elsewhere.example/x.png');
+});
+
+/** Kinds whose entry has words for everyone and no face, with no library sign either: nothing on the page can show them
+ *  until the entry has a face. A new kind belongs here only by a decision. */
+const NO_FACE = ['book', 'conference_question', 'guestbook_line', 'intention_burner', 'journal_entry', 'lectern', 'letter', 'mural_panel', 'notebook_line', 'pinned_note', 'poll_option', 'sealed_letter', 'trail_sign', 'zine'].map((k) => `eden:${k}`);
+test('#9330: every library kind with words for everyone shows them, or is listed as having no face', () => {
+  const missing: string[] = [];
+  for (const [kind, e] of ENTRIES) {
+    const f = followKind(e), names = Object.keys(f.textFields ?? {});
+    if (!names.length || !e.looks) continue;
+    const faces = textFaces(e).some((x) => x.shows !== 'board'), lib = newest(kind);
+    const texts = Object.fromEntries(names.map((n) => [f.textFields![n], n === 'picture' ? '/x.png' : `the ${n}`]));
+    const says = signState(lib, f, texts);
+    if (says) for (const n of writtenFields(e)) assert.ok(n === 'picture' || JSON.stringify(says).replaceAll('\\n', ' ').includes(`the ${n}`), `${kind}: a written ${n} is drawn`);
+    if (says) assert.ok(saysAlready(says, says));
+    if (!faces && !says) missing.push(kind);
+  }
+  assert.deepEqual(missing.sort(), NO_FACE);
+});
