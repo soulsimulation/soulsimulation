@@ -3893,8 +3893,8 @@ impl ToldAct {
     }
 
     /// Whether its thing and those its arguments name are kept from nobody: neither closed containers nor in one, shown to
-    /// everyone, and not marked private. One gone from the tree is kept from nobody: it was there as the act began, when this was asked
-    /// first, and a missing name would tell that the act took it.
+    /// everyone, and not marked private. One gone from the tree is kept from nobody: it was there as the act began, when
+    /// this was asked first, and a missing name would tell that the act took it.
     fn open(&self, tree: &Tree, closed: &Closed) -> bool {
         std::iter::once(&self.node).chain(&self.with).all(|id| {
             tree.handle(*id).is_none()
