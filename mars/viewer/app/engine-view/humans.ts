@@ -354,6 +354,8 @@ type View = {
   holdP?: THREE.Vector3;
   dist: number;
   speaking?: boolean;
+  /** #9659: how much it talks with its hands: from `from` at clock `at` towards speaking or silent, over CLIP_FADE. */
+  talking?: { on: boolean; from: number; at: number };
   /** #6913: the mixer's running actions in the order they were started, all of them started on the clip reference
    *  (undefined until the first frame resets the mixer). */
   mixOrder?: THREE.AnimationAction[];
@@ -1419,8 +1421,9 @@ export class HumanViews {
     const jog = v.running ? libAction(v.rig, v.speed > SPRINT_SPEED && v.rig.template.sprintSpeed ? 'Sprint_Loop' : 'Jog_Fwd_Loop') : null;
     const runW = v.running && (jog || extra.run) ? w : 0;
     const runFallback = v.running && !jog && !extra.run && w > .05 ? runningGaitAt(Math.max(0,v.dist-v.speed*DT*(1-alpha)),v.speed) : null;
-    const libShare = lib.cur || lib.prev ? 1 - w : 0;
-    const curW = lib.cur ? libShare * lib.fade : 0, prevW = lib.prev ? libShare * (1 - lib.fade) : 0;
+    const libShare = lib.cur || lib.prev || lib.talk ? 1 - w : 0;
+    const curW = lib.cur ? libShare * (lib.talk?.cur ?? lib.fade) : 0, prevW = lib.prev ? libShare * (lib.talk?.prev ?? 1 - lib.fade) : 0;
+    const talkW = lib.talk ? libShare * lib.talk.share : 0, silent = lib.talk ? 1 - lib.talk.share : 1; // (an idle gesture has only what the talking leaves)
     const waveW = waveClip && !lib.cur ? (1 - w)*waveBlend : 0, interactW = interactClip && !lib.cur ? 1 - w : 0;
     // A hand actuator's reach out of an idle gesture (hand at the hair, folded arms): the gesture fades out over the reach
     // while the arm travels from it to the target. It was cut on the first actuator frame (engine hands, idleBlend 0): the
@@ -1485,9 +1488,9 @@ export class HumanViews {
     const waveRestOnset=v.waveRestAge===undefined?1:smooth(v.waveRestAge/IDLE_VARIETY_ONSET);
     const restOnset = waveActive ? waveRestOnset : reachOpen > 0 ? smooth(v.restAgeAtReach! / IDLE_VARIETY_ONSET) * reachOpen : singFade > 0 ? v.singOnset! : normalRestOnset;
     if (v.activity === 'idle') v.singOnset = restOnset; else if (v.activity !== 'sing') v.singOnset = undefined;
-    const neutralW = extra.idleNeutral && idleFree ? (1 - w) * neutralWeight(h.name, gT) * idleHandoff * restOnset * (1 - hgOff) * idleShare * gameShare * (waveActive?1-waveBlend:1) : 0;
+    const neutralW = extra.idleNeutral && idleFree ? (1 - w) * neutralWeight(h.name, gT) * silent * idleHandoff * restOnset * (1 - hgOff) * idleShare * gameShare * (waveActive?1-waveBlend:1) : 0;
     const variant = idleFree ? idleVariant(h.name, gT) : null, variantA = variant ? libAction(v.rig, variant.clip) : null;
-    const variantW = variantA ? (1 - w - neutralW) * variant!.w * idleHandoff * restOnset * (1 - hgOff) * idleShare * gameShare * (waveActive?1-waveBlend:1) : 0;
+    const variantW = variantA ? (1 - w - neutralW) * variant!.w * silent * idleHandoff * restOnset * (1 - hgOff) * idleShare * gameShare * (waveActive?1-waveBlend:1) : 0;
     v.variety = neutralW + variantW;
     // A walk starting out of an idle gesture: the legs take the walk's own ease (WALK_EASE, 0.55 s), but folded arms opening
     // that fast swung a hand 0.28 m per 50 ms. On the arms alone (arms-only copies of the gesture clips) the gesture fades
@@ -1503,7 +1506,7 @@ export class HumanViews {
       if (v.walkKey === undefined || v.walkAge < v.walkKey - 0.05) v.handoffAtWalk = v.walkAge < 0.25 ? v.idleLast ?? 1 : 1;
       v.walkKey = v.walkAge;
       // Entry 38: and never above the idle handoff of an actuator that just ended (a board stroke handing over to its step back)
-      const want = (n0 + v0) * g * Math.min(idleHandoff, v.handoffAtWalk ?? 1), have = neutralW + variantW;
+      const want = (n0 + v0) * g * silent * Math.min(idleHandoff, v.handoffAtWalk ?? 1), have = neutralW + variantW;
       if (want > have + 1e-4 && hgOff < 1e-4) { const k = Math.min(20, (want - have) / Math.max(1e-3, 1 - want)) / (n0 + v0); armsN = n0 * k; armsV = v0 * k; }
     }
     // The clips this frame plays, in the order they start (#6913): times and weights are applied once the mixer is ready.
@@ -1515,6 +1518,7 @@ export class HumanViews {
     };
     if (lib.cur) libAt(lib.cur.act, curW, lib.cur.time, lib.cur.pick.mode==='loop');
     if (lib.prev) libAt(lib.prev.act, prevW, lib.prev.time, lib.prev.pick.mode==='loop');
+    if (lib.talk) libAt(lib.talk.act, talkW, lib.talk.time);
     // entry 42 (take 6): a gesture fading out under a hand actuator's reach also slows its own clip to a stop over the fade:
     // a look-around raising the hand kept moving it at its own speed while the arm reached for a drawer knob (0.095 m per 50 ms
     // together). Clip time = the reach start + ∫(1 − fade) — the same pose and speed at the reach start, at rest by its end.
@@ -1557,7 +1561,7 @@ export class HumanViews {
     v.layered = false;
     for (const [x, { time, weight }] of mixWant) { x.time = time; x.setEffectiveWeight(weight); }
     walk.setEffectiveWeight(w - runW);
-    idle.setEffectiveWeight(Math.max(0, 1 - w - waveW - interactW - neutralW - variantW - curW - prevW));
+    idle.setEffectiveWeight(Math.max(0, 1 - w - waveW - interactW - neutralW - variantW - curW - prevW - talkW));
     v.diag = undefined;
     v.stairGoals=undefined;
     v.stairResiduals=undefined;
@@ -1629,12 +1633,12 @@ export class HumanViews {
     const lean = Math.min(REACH_LEAN_MAX, leans.reduce((sum, l) => sum + l.bend, 0)), leanTurn = leans.reduce((sum, l) => sum + (l.hand === 'left' ? 1 : -1) * reachTurn(l.bend), 0);
     // (a walk draws no activity's frame: the reach's own small lean straightens here too)
     const leanLeft = v.activity !== 'reach' && !own && leans.length ? REACH_LEAN * leans[0].k : 0;
-    if (!(lean > 0 || leanLeft > 0 || v.formPress || footFit || freeFootFit || runFallback || waterFrom || water || expression || Math.abs(gaze) > 1e-5 || sitW > 0 || warmW > 0 || gripping || hasHands || posed || gait || fp || proneW > 0 || act || lib.cur || lib.prev || wantProp || canonicalHeld || handGame || floorTransition || freeStandingContacts)) return;
+    if (!(lean > 0 || leanLeft > 0 || v.formPress || footFit || freeFootFit || runFallback || waterFrom || water || expression || Math.abs(gaze) > 1e-5 || sitW > 0 || warmW > 0 || gripping || hasHands || posed || gait || fp || proneW > 0 || act || lib.cur || lib.prev || lib.talk || wantProp || canonicalHeld || handGame || floorTransition || freeStandingContacts)) return;
     for (const s of v.saved) { s.p.copy(s.o.position); s.q.copy(s.o.quaternion); }
     v.layered = true;
     _fwd.set(Math.cos(yaw), 0, Math.sin(yaw)); // engine yaw 0 faces +x; holder.rotation.y = -yaw
     _right.set(-Math.sin(yaw), 0, Math.cos(yaw));
-    const seatClip = this.libraryBody(v, lib, curW, prevW, yaw);
+    const seatClip = this.libraryBody(v, lib, curW, prevW, talkW, yaw);
     const seatHands = seatClip || !!v.seatSample && (lib.cur?.pick.body === 'seat' || lib.prev?.pick.body === 'seat');
     h.updateMatrixWorld(true);
     let waterStart:{p:THREE.Vector3;q:THREE.Quaternion}[]|null=null;
@@ -2142,7 +2146,7 @@ export class HumanViews {
     const origin = v.clipOrigin;
     const originFrame = origin ? activityFrame(origin.sample.activity ?? 'idle', origin.sample.baseActivity ?? 'idle', tSec - origin.age, h.name, { since: origin.sample.activityAge }) : null;
     // A re-entering Wave already reconstructs its released tail; freezing it again double-blends that owner.
-    const clipBoundary = !!origin && origin.age >= 0 && origin.age < CLIP_FADE && freeBody && !nativeHandOwner && !engineHands && !gripping && !v.transfer && !v.watering && !v.cup && !v.letGo && !v.lastHandActuator && !v.handHold && !v.rps && !v.propWanted && !v.prop?.obj.visible && !v.instrument && !v.speaking && !v.formPress?.length && !v.shore && !waterFrom && sitW === 0 && w < .01
+    const clipBoundary = !!origin && origin.age >= 0 && origin.age < CLIP_FADE && freeBody && !nativeHandOwner && !engineHands && !gripping && !v.transfer && !v.watering && !v.cup && !v.letGo && !v.lastHandActuator && !v.handHold && !v.rps && !v.propWanted && !v.prop?.obj.visible && !v.instrument && !talkedAt(v, tSec - origin.age) && !v.formPress?.length && !v.shore && !waterFrom && sitW === 0 && w < .01
       && !(v.activity==='wave'&&origin.history?.length===0&&(origin.sample.activityAge??0)>=CLIP_FADE&&origin.sample.waveSamples?.some(s=>s.released!==undefined))
       && !act?.pairedContact && !originFrame?.pairedContact && (!act?.hop || ACTIVITY_OVERLAYS.has(v.activity)) && (!originFrame?.hop || ACTIVITY_OVERLAYS.has(origin.sample.activity ?? 'idle')) && !act?.ride && !originFrame?.ride && !lib.posture && !lib.still
       && postureKind(v.activity, v.base) === 'stand' && postureKind(origin.sample.activity ?? 'idle', origin.sample.baseActivity) === 'stand'
@@ -2494,12 +2498,20 @@ export class HumanViews {
     out.posture = pn?.activity ? null : pn; // a seat's own phase is drawn as that activity (setFrame)
     const rise = out.posture?.rise;
     if (rise !== undefined && (out.cur = one({ clip: 'LayToIdle', mode: 'phase', body: 'lie' }, undefined, rise))) { out.rise = rise; out.still = true; return out; }
-    const ctx = (activity: string, base: string, ground: boolean) => ({ activity, base, ground, seated: SEATED.has(base) && !ground, speaking: !!v.speaking, speed: v.speed, partner: !!v.partner });
-    out.cur = one(libraryPick({ ...ctx(v.activity, v.base, !!v.groundSeat), ...(v.sleepPose ? { sleep: v.sleepPose.standingFraction } : {}), ...(water ? { water } : {}) }), v.since);
-    if (v.since !== undefined && v.since < CLIP_FADE && v.prevAct !== undefined && v.prevAct !== v.activity) {
-      out.fade = smooth(v.since / CLIP_FADE);
-      out.prev = one(libraryPick(ctx(v.prevAct, v.prevBase ?? 'idle', v.prevAct === 'sit-ground')), undefined, undefined, phaseOf(v.prevAct));
-    }
+    const ctx = (activity: string, base: string, ground: boolean, speaking: boolean) => ({ activity, base, ground, seated: SEATED.has(base) && !ground, speaking, speed: v.speed, partner: !!v.partner });
+    const now = (speaking: boolean) => libraryPick({ ...ctx(v.activity, v.base, !!v.groundSeat, speaking), ...(v.sleepPose ? { sleep: v.sleepPose.standingFraction } : {}), ...(water ? { water } : {}) });
+    const changing = v.since !== undefined && v.since < CLIP_FADE && v.prevAct !== undefined && v.prevAct !== v.activity;
+    const before = (speaking: boolean) => changing ? libraryPick(ctx(v.prevAct!, v.prevBase ?? 'idle', v.prevAct === 'sit-ground', speaking)) : null;
+    if (changing) out.fade = smooth(v.since! / CLIP_FADE);
+    // #9659: speech comes and goes over CLIP_FADE, as an activity does: the talking clip has its own share, and what the body
+    // does in silence has the rest. With speech all on, or none, the plan is the clip's own or the silent one.
+    const level = talkingAt(v, t), talks = (pick: (speaking: boolean) => LibraryPick | null) => { const a = pick(true), b = pick(false); return a && a.clip !== b?.clip ? a : null; };
+    const talkNow = level > 0 ? talks(now) : null, talkBefore = level > 0 ? talks(before) : null, f = changing ? out.fade : 1;
+    const share = level * ((talkNow ? f : 0) + (talkBefore ? 1 - f : 0)), all = share >= 1 - 1e-6;
+    out.cur = one(now(all), v.since);
+    if (changing) out.prev = one(before(all), undefined, undefined, phaseOf(v.prevAct!));
+    const talk = share > 1e-6 && !all ? one(talkNow ?? talkBefore, undefined) : null;
+    if (talk) out.talk = { ...talk, share, cur: f * (talkNow ? 1 - level : 1), prev: (1 - f) * (talkBefore ? 1 - level : 1) };
     const body = out.cur?.pick.body;
     out.sleep = !!(out.cur && body === 'lie' && v.sleepPose);
     const movingFloorExit=!!pn&&!!pc&&GAIT_ACTS.has(v.activity)&&['back','front'].includes(postureKind(pc.from,pc.fromBase));
@@ -2514,11 +2526,11 @@ export class HumanViews {
    * the body point and the back resting on the ground; swimming / treading with the body at the water surface.
    * Returns whether a sitting clip owns the legs.
    */
-  private libraryBody(v: View, lib: LibPlan, curW: number, prevW: number, yaw: number): boolean {
+  private libraryBody(v: View, lib: LibPlan, curW: number, prevW: number, talkW: number, yaw: number): boolean {
     const h = v.rig.holder, t = v.rig.template;
     if (!v.spine || v.legs.length < 2) return false;
     let seatW = 0, seatShift = 0, seatX = 0, seatZ = 0, supportW = 0;
-    for (const [one, wgt] of [[lib.cur, curW], [lib.prev, prevW]] as [LibOne | null, number][]) {
+    for (const [one, wgt] of [[lib.cur, curW], [lib.prev, prevW], [lib.talk ?? null, talkW]] as [LibOne | null, number][]) {
       if (!one || wgt <= 1e-4) continue;
       const body = one.pick.body;
       if (body === 'seat' || body === 'ground-seat') {
@@ -2690,7 +2702,19 @@ export class HumanViews {
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 type LibOne = { pick: LibraryPick; act: THREE.AnimationAction; clip: string; time: number };
-type LibPlan = { cur: LibOne | null; prev: LibOne | null; fade: number; sleep: boolean; still: boolean; water: boolean;
+/** #9659: how much body `v` talks with its hands at clock `t` (0 silent, 1 speaking): a change of speech is eased over CLIP_FADE
+ *  from what was drawn. A body first drawn, or a clock set back, starts at what it does. */
+function talkingAt(v: View, t: number): number {
+  const on = !!v.speaking, now = (c: NonNullable<View['talking']>) => c.from + ((c.on ? 1 : 0) - c.from) * smooth((t - c.at) / CLIP_FADE);
+  if (!v.talking || t < v.talking.at) v.talking = { on, from: on ? 1 : 0, at: t };
+  else if (v.talking.on !== on) v.talking = { on, from: now(v.talking), at: t };
+  return now(v.talking);
+}
+/** #9659: whether the talking clip had a share at clock `t`, or has since. */
+const talkedAt = (v: View, t: number) => !!v.talking && (v.talking.on || v.talking.from > 0 && t < v.talking.at + CLIP_FADE);
+type LibPlan = { cur: LibOne | null; prev: LibOne | null; fade: number;
+  /** #9659: the talking clip while speech, or what the body does, comes or goes: its share, and what it leaves `cur` and `prev`. */
+  talk?: LibOne & { share: number; cur: number; prev: number }; sleep: boolean; still: boolean; water: boolean;
   /** posture-transition.ts: the posture change drawn now, and LayToIdle's standing fraction while getting up or lying down. */
   posture?: PostureNow | null; rise?: number };
 /** Playback rate of an idle variant clip. Idle_LookAround_Loop at the library's speed drops a hand from the head to the

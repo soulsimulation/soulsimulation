@@ -399,3 +399,20 @@ test('#8876: while the world says a hand touches a place, idle life does not mov
     }
   } finally { setHumanGround(null); t.diagnostic(`the touching palm moved by idle life, most mm: ${JSON.stringify(Object.fromEntries(Object.entries(most).map(([k, v]) => [k, Math.round(v * 1000)])))}; its largest step in one frame, mm: ${JSON.stringify(Object.fromEntries(Object.entries(steps).map(([k, v]) => [k, Math.round(v * 1000)])))}`); }
 });
+/** #9659: speech over a take: when it starts and ends, ms from the world's moment. */
+const SPEECH: [string, number, number][] = [['before the reach and through it', -1e9, 1e9], ['until just before the reach', -1e9, -450], ['until the hand is out', -1e9, 100], ['until after it', -1e9, 1500], ['from the moment on', 0, 1e9], ['for a tenth of a second', 1200, 1300]];
+test('#9659: a body that starts or stops speaking moves its hands there, with a reach before, during or after it', async (t) => {
+  setHumanGround(() => 0);
+  let most = 0;
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) {
+      const tpl = await template(name);
+      for (const seated of [false, true]) for (const [when, from, to] of SPEECH) await t.test(`${name}, ${seated ? 'seated' : 'standing'}: speaks ${when}`, () => {
+        for (const phase of [0, 5, 11, 17.5]) {
+          const f = play(tpl, { mode: 'take', hand: 2, ahead: 450, aside: 100, ...(seated ? { seated: true as const } : {}) }, phase, ({ ms, body }) => body.setSpeaking(new Set(ms >= from && ms < to ? Object.keys(body.bones()) : [])));
+          for (let i = 1; i < f.length; i++) for (const s of ['left', 'right'] as const) { const d = f[i].palm[s].distanceTo(f[i - 1].palm[s]); most = Math.max(most, d); assert.ok(d <= ONE_FRAME, `${phase} s: the ${s} hand goes ${d.toFixed(2)} m in one frame at ${f[i].ms.toFixed(0)} ms`); }
+        }
+      });
+    }
+  } finally { setHumanGround(null); t.diagnostic(`a hand in one frame: at most ${Math.round(most * 1000)} mm`); }
+});
