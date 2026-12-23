@@ -24,12 +24,20 @@ await until(w, 'world', /listening /);
 const g = start('gateway', join(bin, 'gatewayd'), ['--listen', 'localhost:0', '--world', join(out, 'w.sock'), '--tokens', join(world, 'tokens'), '--build', `1220${'0'.repeat(64)}`, '--entries', join(world, 'entries')]);
 const [, address] = await until(g, 'gateway', /listening (\S+)/);
 const dir = join(world, JSON.parse(readFileSync(join(world, 'views/world.json'), 'utf8')).stream);
-for (let i = 0; i < 300 && !existsSync(join(dir, 'g')); i++) await sleep(100);
-const gen = readdirSync(join(dir, 'g')).filter((x) => existsSync(join(dir, 'g', x, 'baseline'))).sort((a, b) => statSync(join(dir, 'g', a)).mtimeMs - statSync(join(dir, 'g', b)).mtimeMs)[0], at = join(dir, 'g', gen);
-let pointer = null; for (let i = 0; i < 300 && !(pointer?.newest >= 0); i++) { try { pointer = JSON.parse(wire.readPointer(readFileSync(join(dir, 'pointer')))); } catch {} await sleep(200); }
-const header = readFileSync(join(dir, '../../../headers', pointer.header));
-const player = wire.StreamPlayer.fromBaseline(header, readFileSync(join(at, 'baseline')));
-let first = 0, version = 0; for (; first <= pointer.newest; first++) version = JSON.parse(player.play(readFileSync(join(at, String(first))))).version;
+// the generation the pointer names, once its whole state has the ground's terrain; its parts so far are played
+const fieldsOf = (n) => [...n.values()].find((v) => v instanceof Map && v.has(25) && Array.isArray(v.get(25)) && v.get(25)[0]?.[2] instanceof Uint8Array);
+let at, player, first, version, tried = '';
+for (let i = 0; i < 120 && !player; i++) {
+  await sleep(500);
+  try {
+    const pointer = JSON.parse(wire.readPointer(readFileSync(join(dir, 'pointer')))); at = join(dir, 'g', pointer.generation);
+    const p = wire.StreamPlayer.fromBaseline(readFileSync(join(dir, '../../../headers', pointer.header)), readFileSync(join(at, 'baseline')));
+    for (first = 0; first <= (pointer.newest ?? -1); first++) version = JSON.parse(p.play(readFileSync(join(at, String(first))))).version;
+    const has = map(p.snapshot()); tried = `${has.length} nodes, newest ${pointer.newest}`;
+    if (version !== undefined && has.some(fieldsOf)) player = p;
+  } catch (e) { tried = String(e).slice(0, 200); }
+}
+if (!player) throw new Error(`no whole state of the world: ${tried}; ${log('world').slice(-600)}`);
 
 // where the Souls walk to: what stands on the open ground within 30 m of the middle, as L6's measurement has it
 const place = new Map(JSON.parse(readFileSync(facts, 'utf8')).things.filter((t) => t.parent === null).map((t) => [t.id, t.world]));
@@ -62,7 +70,7 @@ if (!counts.sent) console.log(`nobody signed in: ${log('gateway').slice(-1500)}`
 console.log(`\n${souls} Souls, ${seconds} s, ${near.length} things to walk to: ${JSON.stringify(counts)}`);
 
 // the ground: the one node whose field 25 is rows of [x, z, heights, classes]
-const whole = map(player.snapshot()), fieldsOf = (n) => [...n.values()].find((v) => v instanceof Map && v.has(25) && Array.isArray(v.get(25)) && v.get(25)[0]?.[2] instanceof Uint8Array);
+const whole = map(player.snapshot());
 const ground = whole.filter(fieldsOf); if (ground.length !== 1) console.log([...new Set(whole.map((n) => n.get(2)))].slice(0, 40).join(' '), whole.length); if (ground.length !== 1) throw new Error(`${ground.length} nodes with terrain`);
 const gid = ground[0].get(1), gkey = idOf(gid), tiles = fieldsOf(ground[0]).get(25), tileBytes = tiles.reduce((a, t) => a + t[2].length + t[3].length, 0);
 console.log(`the ground: ${tiles.length} tiles, ${tileBytes} bytes of heights and classes; its whole record ${encode(ground[0]).length} bytes; fields ${[...fieldsOf(ground[0]).keys()].join(' ')}`);

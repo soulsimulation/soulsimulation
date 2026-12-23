@@ -32,5 +32,5 @@ jobs:
           pnpm install --frozen-lockfile > /tmp/install.log 2>&1
       - name: The ground's record in the parts of 50 and 200 walking Souls
         run: |
-          node v2/tools/bench/late-parts/trial-ground.mjs /tmp/facts.json /tmp/g50 /tmp/new /tmp/pkg content/kinds 50 90
-          node v2/tools/bench/late-parts/trial-ground.mjs /tmp/facts.json /tmp/g200 /tmp/new /tmp/pkg content/kinds 200 120
+          node v2/tools/bench/late-parts/trial-ground.mjs /tmp/facts.json /tmp/g50 /tmp/new /tmp/pkg content/kinds 50 60
+          node v2/tools/bench/late-parts/trial-ground.mjs /tmp/facts.json /tmp/g200 /tmp/new /tmp/pkg content/kinds 200 75
