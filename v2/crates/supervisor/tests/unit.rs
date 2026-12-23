@@ -54,6 +54,37 @@ fn a5_no_start_limit_and_no_processor_quota() {
     assert_eq!(get("CPUWeight").len(), 1);
 }
 
+/// Every unit of ours that is always started again is never given up: systemd's own limit (5 starts in 10 s) would
+/// leave it down for good after a cause that passes by itself. `StartLimitIntervalSec` counts only under `[Unit]`.
+#[test]
+fn a5_no_unit_that_is_always_restarted_has_a_start_limit() {
+    let units = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/ops/units");
+    let (mut always, mut given_up) = (0, Vec::new());
+    for file in std::fs::read_dir(units).expect("the units' folder") {
+        let path = file.expect("a unit").path();
+        if path.extension().is_none_or(|e| e != "service") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("a unit's text");
+        let lines: Vec<&str> = text.lines().map(str::trim).collect();
+        if !lines.contains(&"Restart=always") {
+            continue;
+        }
+        always += 1;
+        let in_unit = lines
+            .iter()
+            .skip_while(|l| **l != "[Unit]")
+            .skip(1)
+            .take_while(|l| !l.starts_with('['));
+        let limits: Vec<&&str> = in_unit.filter(|l| l.starts_with("StartLimit")).collect();
+        if limits != [&"StartLimitIntervalSec=0"] {
+            given_up.push(path.file_name().expect("a name").to_owned());
+        }
+    }
+    assert!(always >= 9, "only {always} units read");
+    assert!(given_up.is_empty(), "systemd gives these up: {given_up:?}");
+}
+
 /// #7783: the unit restarts on no exit the launcher gives for good (`EXIT_HELD`), nor on a sleep (75).
 #[test]
 fn a_launch_refused_for_good_is_not_restarted() {
@@ -69,6 +100,12 @@ fn a_launch_refused_for_good_is_not_restarted() {
     assert!(
         prevent.contains(&held.as_str()),
         "a launch refused for good is not restarted: {prevent:?}"
+    );
+    // #9924: one that only could not learn whether the world is archived is tried again.
+    let unread = supervisor::EXIT_ARCHIVE_UNREAD.to_string();
+    assert!(
+        !prevent.contains(&unread.as_str()),
+        "a launch that may pass is restarted: {prevent:?}"
     );
 }
 

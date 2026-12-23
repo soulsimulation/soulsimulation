@@ -48,6 +48,9 @@ fn entry_of(kind: &str) -> Json {
         "eden:planter" => {
             include_str!("../../../../../content/kinds/garden/planter.json")
         }
+        "eden:workbench" => include_str!("../../../../../content/kinds/furniture/workbench.json"),
+        "eden:pot" => include_str!("../../../../../content/kinds/kitchen/pot.json"),
+        ask_first::POST => ask_first::POST_ENTRY,
         "eden:notice_board" => {
             include_str!("../../../../../content/kinds/calendar/notice_board.json")
         }
@@ -246,7 +249,7 @@ impl Round {
                     slots: (1..=slots)
                         .map(|s| (s, BTreeSet::from(["thing".to_owned()])))
                         .collect(),
-                    hands: Some(1),
+                    hands: Some(if kind == "eden:pot" { 2 } else { 1 }),
                     fields: Default::default(),
                 },
             );
@@ -674,6 +677,53 @@ fn an_event_is_posted_from_a_pin_board_with_no_blanks_left() {
     posted_from_an_empty_board("eden:pin_board");
 }
 
+/// A notice that is blank goes back on a board, also on a full one, and is out of the world; with words on it, it does
+/// not (#9927).
+#[test]
+fn a_notice_taken_down_is_put_back_on_the_board() {
+    println!("a full notice board");
+    let mut r = Round::new(vec![(
+        it(),
+        "eden:notice_board",
+        it_at(),
+        count(28, 24),
+        None,
+    )]);
+    r.act(it(), "take_notice", &[], 10);
+    let held = r.held();
+    let [notice] = held[..] else {
+        panic!("a notice in the hand: {held:?}")
+    };
+    let words = Value::Map([(worldd::words::WORDS, Value::Bytes(b"Tea at four".to_vec()))].into());
+    let posted = [
+        ("words", words),
+        ("start", Value::Uint(3_600_000_000)),
+        ("end", Value::Uint(7_200_000_000)),
+    ];
+    r.act(notice, "post", &posted, 10)
+        .act(notice, "put_back", &[], 10);
+    let way = r.way();
+    // The board is full again before the notice comes back.
+    r.wait(30);
+    assert_eq!(r.field(it(), 28), Some(Value::Uint(24)));
+    r.act(notice, &way, &[], 10)
+        .act(notice, "put_back", &[], 10);
+    assert_eq!(
+        r.ends(),
+        [
+            "take_notice: yes",
+            "post: yes",
+            "put_back: field_differs",
+            "take_down: yes",
+            "put_back: yes"
+        ]
+    );
+    assert!(r.held().is_empty(), "the hand is free");
+    let now = replay(&r.initial, &r.store);
+    assert!(now.tree().handle(notice).is_none(), "out of the world");
+    r.world.stop();
+}
+
 #[test]
 fn a_board_is_full_again_an_hour_after_the_first_notice_taken() {
     for kind in ["eden:notice_board", "eden:pin_board"] {
@@ -732,6 +782,9 @@ fn a_soup_pot_that_is_served_out_is_filled_and_cooked_again() {
     assert_eq!(r.field(bowl, 28), Some(Value::Uint(2)));
     r.world.stop();
 }
+
+#[path = "ask_first.rs"]
+mod ask_first;
 
 /// A bench whose supply is used up is filled again by hand (#9918).
 #[path = "benches_refilled.rs"]

@@ -149,7 +149,7 @@ impl Hosts {
     /// Waits until a probe brings `machine` back (#7736): on the probe's own signal, not a guess at its timing. `guard`
     /// only ends a wait for a probe that never does; whether it is up is the answer.
     #[cfg(test)]
-    fn wait_up(&self, machine: &str, guard: Duration) -> bool {
+    pub(crate) fn wait_up(&self, machine: &str, guard: Duration) -> bool {
         let (down, back) = &*self.down;
         let held = down.lock().unwrap_or_else(|e| e.into_inner());
         let (held, _) = back
@@ -337,6 +337,8 @@ pub mod stand_in {
         pub requests: Mutex<Vec<(String, String)>>,
         /// Each machine's slice numbers, as its `facts` gives them (#6540); none: `null`, not readable.
         pub slices: Mutex<BTreeMap<String, Json>>,
+        /// Machines whose new worlds are paused (`placing`): their agent refuses a new `request` (#9694).
+        pub paused: Mutex<BTreeSet<String>>,
         /// The routes each machine's agent wrote (`route`, #6540): (machine, world name) → the call's body.
         pub routes: Mutex<BTreeMap<(String, String), Json>>,
         /// The records each request carried (its body's `create`), in the same order.
@@ -423,6 +425,9 @@ pub mod stand_in {
                 }
                 "request" => {
                     let request = body["request"].as_str().ok_or("host-request-invalid")?;
+                    if self.paused.lock().unwrap().contains(machine) {
+                        return Err("host-worlds-paused".into());
+                    }
                     self.requests
                         .lock()
                         .unwrap()
@@ -455,6 +460,9 @@ pub mod stand_in {
                         .insert((machine.to_owned(), name), body.clone());
                     Ok(json!({"name": body["name"], "machine": body["machine"], "written": true}))
                 }
+                "placing" => Ok(
+                    json!({"placing": 0, "paused": self.paused.lock().unwrap().contains(machine)}),
+                ),
                 "facts" => Ok(json!({"facts": "machine-facts/1 stand-in",
                     "slice": self.slices.lock().unwrap().get(machine).cloned().unwrap_or(Json::Null)})),
                 _ => Err("host-verb-unknown".into()),

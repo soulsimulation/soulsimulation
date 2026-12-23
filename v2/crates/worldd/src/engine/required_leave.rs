@@ -202,6 +202,11 @@ fn blocked() -> Refusal {
 }
 
 impl Departures {
+    /// Whether crew `a`'s load goes down to the rest its leave asked for.
+    pub(in crate::engine) fn rests_for(&self, a: Id) -> bool {
+        self.lowering.contains_key(&a)
+    }
+
     pub(in crate::engine) fn obstruction_said(&mut self, id: Id) {
         if let Some(w) = self.waiting.get_mut(&id) {
             w.obstruction_said = true;
@@ -1231,9 +1236,28 @@ impl Engine {
             return None;
         }
         let d = self.bound_crew(t, k)?;
-        let carriers =
-            self.contact_carriers(t, k.ground, a, &d.assignment, |body| slots.reach_of(body));
-        if carriers.len() != d.crew.len() {
+        let reach = |body| slots.reach_of(body);
+        self.held_as_lifted(t, c, reach, k, (&d.crew, &d.assignment), here, now)
+    }
+
+    /// The rest of [`Engine::restore_departure`], and #9719: carry `k`, found at a restart held level at `here`, by all
+    /// of `crew` with the holds `h`, is held again as after its lift: its carriers' distance and places, the load where
+    /// it is off their middle, and that as its last sample. A walk may then carry it on. None, and nothing of it is
+    /// changed, when one of them does not hold it as they would there.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::engine) fn held_as_lifted(
+        &self,
+        t: &Tree,
+        c: &Controller,
+        reach: impl Fn(Id) -> i64,
+        k: &mut Carry,
+        (crew, h): (&[replica::activity::Member], &Holds),
+        here: (Vec3, Quat),
+        now: Micros,
+    ) -> Option<()> {
+        let a = k.activity;
+        let carriers = self.contact_carriers(t, k.ground, a, h, reach);
+        if carriers.len() != crew.len() {
             return None;
         }
         for (_, mut hand) in carriers {
@@ -1243,7 +1267,7 @@ impl Engine {
             hand.feet = stands_on(t, c, k.ground, hand.body).ok()?;
             crate::assembly::out_of_reach(&[hand], here).ok()?;
         }
-        let order = by_holders(t, a, &d.crew);
+        let order = by_holders(t, a, crew);
         let [front, back, sides @ ..] = order.as_slice() else {
             return None;
         };

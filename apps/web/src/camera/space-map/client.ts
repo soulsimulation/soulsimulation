@@ -6,6 +6,7 @@
 //   space.map.sight(ax, ay, az, bx, by, bz)
 
 import { SpaceMap } from './space-map.ts';
+import { bodyKind, type MapNode } from './inputs.ts';
 import type { SpaceIn, SpaceOut } from './space-map.worker.ts';
 
 export type SpaceMapClient = {
@@ -17,6 +18,19 @@ export type SpaceMapClient = {
   stop(): void;
 };
 
+type Change = { nodes: MapNode[]; removed: string[] };
+/** What the map's worker reads of a stream message: the records but the bodies', and the ids removed. A body has nothing
+ *  to draw and nothing it holds has a place (inputs.ts), and in a part most records are bodies on the move: a message is
+ *  copied whole to reach the worker, on the page's own time. Null: a part with nothing for the map. */
+export function forMap(msg: { t: string; s?: unknown; p?: unknown; scene?: unknown }): SpaceIn | null {
+  if (msg.t === 'scene') return msg as SpaceIn;
+  const c = (msg.t === 'snapshot' ? msg.s : msg.t === 'part' ? msg.p : null) as Change | null | undefined;
+  if (!c) return null;
+  const read: Change = { nodes: c.nodes.filter((n) => !bodyKind(n)), removed: c.removed };
+  if (msg.t === 'snapshot') return { t: 'snapshot', s: read };
+  return read.nodes.length || read.removed.length ? { t: 'part', p: read } : null;
+}
+
 export function startSpaceMap(make: () => Worker = () => new Worker(new URL('./space-map.worker.ts', import.meta.url), { type: 'module' })): SpaceMapClient {
   const map = new SpaceMap(), worker = make(), stats = { lastMs: 0, updates: 0 };
   worker.addEventListener('message', (e: MessageEvent<SpaceOut>) => {
@@ -25,7 +39,7 @@ export function startSpaceMap(make: () => Worker = () => new Worker(new URL('./s
   });
   return {
     map, stats,
-    feed(msg) { if (msg.t === 'snapshot' || msg.t === 'part' || msg.t === 'scene') worker.postMessage(msg as SpaceIn); },
+    feed(msg) { const m = forMap(msg); if (m) worker.postMessage(m); },
     stop() { worker.terminate(); },
   };
 }
