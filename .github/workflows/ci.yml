@@ -6,7 +6,7 @@ jobs:
   words:
     if: github.ref == 'refs/heads/trial/8122-refusal-words'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       BRAIN_MODE: fake
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -27,8 +27,12 @@ jobs:
           set -u
           cd v2
           rc=0
-          cargo test --locked -p worldd --test acts -- seat_held held_select i4143 --nocapture > /tmp/acts.log 2>&1 || rc=1
-          grep -E "^#7192|^#8122|^#7272|^test |test result|panicked|left:|right:|^error|names the" /tmp/acts.log || true
-          cargo test --locked -p worldd --test edit_served -- i4143 > /tmp/es.log 2>&1 || rc=1
-          grep -E "^test |test result|panicked" /tmp/es.log || true
+          cargo test --locked -p replica --test bodies > /tmp/b.log 2>&1 || rc=1
+          grep -E "^test |test result|panicked|left:|right:|^error|-->" /tmp/b.log || true
+          cargo test --locked -p worldd --lib > /tmp/lib.log 2>&1 || rc=1
+          grep -E "test result|FAILED|panicked|left:|right:|^error|-->" /tmp/lib.log || true
+          cargo test --locked -p worldd --test acts -- seat_held held_select place_on_another arm_reach --nocapture > /tmp/acts.log 2>&1 || rc=1
+          grep -E "^#7192|^#8122|^#7272|^test .*(FAILED|seat_held|held_select)|test result|panicked|left:|right:|^error|-->" /tmp/acts.log || true
+          cargo test --release --locked -p worldd --lib -- --ignored i8122_what_building --nocapture > /tmp/m.log 2>&1 || rc=1
+          grep -E "MEASURED|test result|^error|-->" /tmp/m.log || true
           exit "$rc"
