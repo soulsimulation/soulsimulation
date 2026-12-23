@@ -491,6 +491,8 @@ across and back (`returns` true, a cable car) each seat waits at the stop its `s
 keeping its offset from the stop's stand point and its height over the floor there; round a ring (`returns` false, three
 or more seats, a big wheel or a carousel) the seats turn one step at a time between their declared points. Each waits
 3 minutes at a stop. So a ride's seat is declared where it waits for riders, beside its stop and within standing reach.
+A thing whose riders sit still in it has no `ride`: the steps on the two sides of a cab are the `stand` points of its
+seats, never `stops`, which would carry the seats out through its side (#10108).
 The old page draws a cabin at each seat that moves, unless the ride's def has cars of its own (a big wheel's gondolas). A rider
 boards only at its seat's own stop, gets off at any stop within reach, and is carried on between them (a rise there is
 refused `boarding-frame-away`; a form that sits is refused before any walk while no cabin waits at its stop, saying
