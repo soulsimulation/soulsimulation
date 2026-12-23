@@ -134,8 +134,14 @@ fn i7767_six_joins_build_two_bays() {
         let now = world_tick(&w);
         if now >= shown + 100 {
             shown = now;
-            let at = feet.iter().map(|(b, p)| format!("{}:({},{})", b.counter(), p.x / 1000, p.z / 1000));
-            eprintln!("TRIAL {} bodies {}", now * TICK_US, at.collect::<Vec<_>>().join(" "));
+            let at = feet
+                .iter()
+                .map(|(b, p)| format!("{}:({},{})", b.counter(), p.x / 1000, p.z / 1000));
+            eprintln!(
+                "TRIAL {} bodies {}",
+                now * TICK_US,
+                at.collect::<Vec<_>>().join(" ")
+            );
         }
         for bytes in chunk.records {
             if sim::recorder::is_input(&bytes) {
@@ -192,12 +198,24 @@ fn i7767_six_joins_build_two_bays() {
                         }
                         "souls:member-step" | "souls:activity-started" => {
                             moved = now;
-                            let mut t = format!("{} {} on {} by {:?} {f:?}", env.at, v.name.as_str(), env.node.counter(), env.actor);
+                            let mut t = format!(
+                                "{} {} on {} by {:?} {f:?}",
+                                env.at,
+                                v.name.as_str(),
+                                env.node.counter(),
+                                env.actor
+                            );
                             t.truncate(t.char_indices().nth(420).map_or(t.len(), |c| c.0));
                             eprintln!("TRIAL {t}");
                         }
                         _ => {
-                            let mut t = format!("{} {} on {} by {:?} {f:?}", env.at, v.name.as_str(), env.node.counter(), env.actor);
+                            let mut t = format!(
+                                "{} {} on {} by {:?} {f:?}",
+                                env.at,
+                                v.name.as_str(),
+                                env.node.counter(),
+                                env.actor
+                            );
                             t.truncate(t.char_indices().nth(420).map_or(t.len(), |c| c.0));
                             eprintln!("TRIAL {t}");
                         }

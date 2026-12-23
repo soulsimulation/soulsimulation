@@ -3998,28 +3998,55 @@ impl Assembly {
                             }
                             None => {
                                 // TRIAL: what stops the feed at each place, each answer said once.
-                                static SAID: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+                                static SAID: std::sync::Mutex<std::collections::BTreeSet<String>> =
+                                    std::sync::Mutex::new(std::collections::BTreeSet::new());
                                 let t: &Tree = &*tree;
                                 let u = end.1.rotate(Vec3::new(1 << 20, 0, 0)).unwrap();
-                                let l = (i128::from(u.x).pow(2) + i128::from(u.z).pow(2)).isqrt().max(1);
+                                let l = (i128::from(u.x).pow(2) + i128::from(u.z).pow(2))
+                                    .isqrt()
+                                    .max(1);
                                 let mut out = String::new();
                                 let mut d = feed.half_length + feed.place + FEED_CLEAR;
                                 while d <= feed.most {
                                     for side in [1i128, -1] {
-                                        let k = |v: i64| (side * i128::from(v) * i128::from(d) / l) as i64;
-                                        let p = Vec3::new(end.0.x + k(u.x), from.0.y, end.0.z + k(u.z));
+                                        let k = |v: i64| {
+                                            (side * i128::from(v) * i128::from(d) / l) as i64
+                                        };
+                                        let p =
+                                            Vec3::new(end.0.x + k(u.x), from.0.y, end.0.z + k(u.z));
                                         let via = (Vec3::new(p.x, end.0.y, p.z), end.1);
-                                        for (leg, (a, b)) in [("down", ((p, end.1), via)), ("slide", (via, end))] {
+                                        for (leg, (a, b)) in
+                                            [("down", ((p, end.1), via)), ("slide", (via, end))]
+                                        {
                                             if let Err(r) = (feed.clear)(t, a, b) {
-                                                let met = met_at_rest(t, ground, &|fixed: &Fixed| (feed.meets)(fixed, a, b));
-                                                out += &format!("\nTRIAL   {} mm {} ({}, {}) {leg}: {} {} met {:?}", d / 1000, if side > 0 { "+" } else { "-" }, p.x / 1000, p.z / 1000, r.name, r.detail, met.map(|m| (m.0.counter(), m.1)));
+                                                let met =
+                                                    met_at_rest(t, ground, &|fixed: &Fixed| {
+                                                        (feed.meets)(fixed, a, b)
+                                                    });
+                                                out += &format!(
+                                                    "\nTRIAL   {} mm {} ({}, {}) {leg}: {} {} met {:?}",
+                                                    d / 1000,
+                                                    if side > 0 { "+" } else { "-" },
+                                                    p.x / 1000,
+                                                    p.z / 1000,
+                                                    r.name,
+                                                    r.detail,
+                                                    met.map(|m| (m.0.counter(), m.1))
+                                                );
                                                 break;
                                             }
                                         }
                                     }
                                     d += ADMIT_STEP;
                                 }
-                                let key = format!("{} into {:?}: end ({}, {}, {}){out}", show(part), slot, end.0.x / 1000, end.0.y / 1000, end.0.z / 1000);
+                                let key = format!(
+                                    "{} into {:?}: end ({}, {}, {}){out}",
+                                    show(part),
+                                    slot,
+                                    end.0.x / 1000,
+                                    end.0.y / 1000,
+                                    end.0.z / 1000
+                                );
                                 if SAID.lock().unwrap().insert(key.clone()) {
                                     eprintln!("TRIAL no feeding place for {key}");
                                 }

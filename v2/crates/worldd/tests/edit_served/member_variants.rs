@@ -583,7 +583,11 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             }
             if tick / 20 != trial_said {
                 trial_said = tick / 20;
-                let at: Vec<_> = feet.iter().take(4).map(|p| (p.x / 1000, p.z / 1000)).collect();
+                let at: Vec<_> = feet
+                    .iter()
+                    .take(4)
+                    .map(|p| (p.x / 1000, p.z / 1000))
+                    .collect();
                 eprintln!("{name}: tick {} TRIAL feet {at:?}", tick - row.from);
             }
             if inside {
