@@ -1,0 +1,79 @@
+name: trial-9480-walk-sweep
+on: { push: { branches: [trial/9480-walk-sweep] } }
+permissions: { contents: read }
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  sweep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRAIN_MODE: fake
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - name: Locate the pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - run: pnpm --filter web build
+      - run: pnpm build:viewer
+      - working-directory: v2
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          rustup target add wasm32-unknown-unknown
+      - name: The world says each refusal it sends on its log (this run only)
+        run: |
+          python3 - <<'P'
+          f = 'v2/crates/worldd/src/answers.rs'
+          s = open(f).read()
+          a = '        let answer = unsaid.as_ref().unwrap_or(answer);\n'
+          assert s.count(a) == 1
+          s = s.replace(a, a + '''        if let Answer::Refused { actor: Actor::Soul(_), reason, detail, stand, next, .. } = answer {
+                  let words = detail.as_deref().unwrap_or("").replace(['\\n', '\\t'], " ");
+                  eprintln!("ANSWER9480\\t{}\\t{}\\t{next:?}\\t{words}", reason.as_str(), stand.is_some());
+              }
+          ''')
+          open(f, 'w').write(s)
+          P
+          git diff --stat
+      - name: Build the engine's programs
+        working-directory: v2
+        run: |
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -p assets --bin assets-check
+          cargo build --release --locked -p directoryd --bin register-world
+          bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/release"; echo "V2_REPLICA_PKG=$PWD/target/wasm-load/pkg"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+      - run: |
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && npx vite build --logLevel warn)
+      - run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: Sweep
+        run: |
+          export HOME="$RUNNER_TEMP/home" SOULS_HOME="$RUNNER_TEMP/home/.souls"; mkdir -p "$HOME"
+          rc=0
+          timeout 2100 node tools/client-eval/legible.mjs run --kinds eden:book_stack,eden:bookcase,eden:bookshelf,eden:campfire,eden:firewood,eden:pitcher,eden:planter,eden:garden_bed,eden:postbox,eden:rain_collector --dir "$RUNNER_TEMP/s" --seats 4 --out "$RUNNER_TEMP/s.json" --md "$RUNNER_TEMP/s.md" 2>&1 | tail -80 | cut -c1-900 || rc=1
+          node .github/count-9480.mjs "$(find "$RUNNER_TEMP/s" -name worldd.log | head -1)" || rc=1
+          echo "== each first try refused out-of-reach, and what its step came to"
+          grep -h 'out-of-reach' "$RUNNER_TEMP/s/rows.jsonl" | cut -c1-1500 || true
+          exit $rc
