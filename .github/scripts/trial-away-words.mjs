@@ -50,6 +50,13 @@ try {
       const world = files(join(out, 'world')).filter((f) => /worldd.*log$/.test(f)).flatMap((f) => readFileSync(f, 'utf8').split('\n')).filter((l) => l.startsWith('trace world'));
       console.log(`WORLD of ${name}:\n${world.slice(-400).join('\n')}`);
     }
+    if (missing.length) {
+      let left = missing, waited = 0;
+      while (left.length && waited < 150) { await sleep(10_000); waited += 10; const now = kept(name); left = left.filter(({ words }) => !now.has(words)); }
+      say(`${name}: of the ${missing.length} not kept at 75 s, ${missing.length - left.length} came within ${waited} s more, ${left.length} never`);
+      const g = files(join(out, 'world')).filter((f) => /gatewayd.*log$/.test(f)).flatMap((f) => readFileSync(f, 'utf8').split('\n')).filter((l) => /^trace/.test(l) && l.includes(`${name}, line`)).length;
+      say(`${name}: words that reached the gateway's capture, with those sent again: ${g}`);
+    }
     all.said += took.length; all.kept += took.length - missing.length;
     say(`${name}: ${answers.length} asked in ${Date.now() - t - 75_000} ms, ${took.length} heard by it, as the world answered (sequences ${Math.min(...took.map((x) => x.a.sequence))} to ${Math.max(...took.map((x) => x.a.sequence))}), ${have.size} kept, ${missing.length} lost, inbox complete ${[...new Set(have.values())]}, gaps noted for it ${gaps(`${name}, line`)}, captures let go in the burst ${letGo() - before}${missing.length ? `; lost: ${missing.map((x) => `${x.words}@${x.a.sequence}`).join(' ')}` : ''}`);
   }

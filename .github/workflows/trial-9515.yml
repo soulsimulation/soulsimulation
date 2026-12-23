@@ -10,7 +10,7 @@ jobs:
   long:
     strategy:
       fail-fast: false
-      matrix: { arm: [50th-both-1, 50th-both-2, 50th-slow-proof-1, 50th-slow-proof-2, 50th-no-label-1, 50th-no-label-2] }
+      matrix: { arm: [undisturbed, 50th-both-1, 50th-both-2, 50th-slow-proof-1, 50th-slow-proof-2] }
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     # The pinned `soul` client's download, as smoke's (#7312).
