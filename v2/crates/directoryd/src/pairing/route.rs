@@ -9,7 +9,7 @@
 //!   `{…, former: "s_…", world, scope: "soul"}` in place of `soul` or `new`: the owner's approval pairs the Soul X11
 //!   brought over for that former id at that world (`imported_souls_v1`), only for the account that owns it, and
 //!   refuses any other `unknown-soul`.
-//! - `POST /v1/pair/poll` `{secret}` → `{pending: "authorization_pending" | "slow_down", interval?}`,
+//! - `POST /v1/pair/poll` `{secret}` → `{pending: "authorization_pending" | "slow_down", interval?, fault?}`,
 //!   `{refused, device?}` or, once, `{token, grant}`, with `former` for a former Soul's request.
 //! - `POST /v1/pair/waiting` `{world}`, signed in → `{waiting: [{code, device, label, soul, age, former, name}]}`: the world's
 //!   Soul requests still pending, asked from this request's address in the last ten minutes (kept in memory only), so
@@ -239,6 +239,11 @@ pub fn route(
                 Some((Poll::Pending, _)) => {
                     json(200, json!({"pending": "authorization_pending"}), "pending")
                 }
+                Some((Poll::Fault(e), _)) => json(
+                    200,
+                    json!({"pending": "authorization_pending", "fault": e}),
+                    e,
+                ),
                 Some((Poll::SlowDown(n), _)) => json(
                     200,
                     json!({"pending": "slow_down", "interval": n}),

@@ -4274,6 +4274,8 @@ mod held_entries;
 mod held_words;
 #[path = "edit_served/named_things.rs"]
 mod named_things;
+#[path = "edit_served/room_in_a_place.rs"]
+mod room_in_a_place;
 
 #[path = "edit_served/deck_kinds.rs"]
 mod deck_kinds;
@@ -4361,6 +4363,8 @@ mod step_out;
 mod take_entry;
 #[path = "edit_served/two_bays.rs"]
 mod two_bays;
+#[path = "edit_served/undo_first.rs"]
+mod undo_first;
 
 /// The kind names of the content entries (`souls-entry/1`) under `dir`, read as `worldd seed --entries` reads them.
 fn entry_kinds(dir: &Path) -> std::collections::BTreeSet<String> {

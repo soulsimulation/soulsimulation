@@ -3,7 +3,7 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { publishSession } from '../auth-session.ts';
-import { defaultTemplate, godArrival, NewWorldDialog, suggestName, type LauncherTemplate } from './LauncherHome.tsx';
+import { defaultTemplate, godArrival, NewWorldDialog, notYetMade, suggestName, type LauncherTemplate } from './LauncherHome.tsx';
 import { opensGodOnArrival } from './GodButton.tsx';
 
 Object.assign(globalThis, { location: { origin: 'https://sim.example', pathname: '/', search: '?new=1', hash: '', href: 'https://sim.example/?new=1' } });
@@ -47,4 +47,9 @@ test('#god opens God Mode for the world\'s owner; a visitor gets nothing from it
   assert.equal(opensGodOnArrival('#god', false), false, 'a visitor, or before the world has answered');
   assert.equal(opensGodOnArrival('#watch', true), false);
   assert.equal(opensGodOnArrival('', true), false);
+});
+
+test('#9694: after five minutes with the machine that makes worlds down, the dialog says no world was made; one begun is still starting', () => {
+  assert.deepEqual(notYetMade('worlds.machine-unreachable', false), { phase: 'error', message: 'The machine that makes new worlds does not answer, so your world was not made. Try again in a few minutes.' });
+  for (const [code, begun] of [['worlds.machine-unreachable', true], ['directory.unreachable', false], ['world.starting', true]] as const) assert.equal(notYetMade(code, begun).phase, 'starting', `${code} ${begun}`);
 });
