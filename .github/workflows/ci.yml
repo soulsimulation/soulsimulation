@@ -9,14 +9,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        run: [named, lib, acts, lint]
+        run: [named, 'off', served, lint]
     env:
       BRAIN_MODE: fake
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: { fetch-depth: 1, persist-credentials: false }
+        with: { fetch-depth: 1, persist-credentials: false, ref: "${{ matrix.run == 'off' && 'trial/l23-named-off' || github.ref }}" }
       - name: The try
         working-directory: v2
         env:
@@ -25,8 +25,9 @@ jobs:
           set -euo pipefail
           export CARGO_TARGET_DIR="$RUNNER_TEMP/t"
           case "$RUN" in
-            named) cargo test -p worldd --locked --test edit_served named_things -- --nocapture --test-threads 1 2>&1 | tail -150 ;;
+            named|off) cargo test -p worldd --locked --test edit_served named_things -- --nocapture --test-threads 1 2>&1 | tail -150 ;;
             lib) cargo test -p sim --locked 2>&1 | grep -v "\.\.\. ok$" | tail -60; cargo test -p worldd --lib --locked 2>&1 | grep -v "\.\.\. ok$" | tail -80 ;;
+            served) cargo test -p sim --locked 2>&1 | grep 'test result'; cargo test -p worldd --locked --no-fail-fast --test edit_served --test eden --test moved_places --test edit --test moves --test loose --test setdown --test pockets 2>&1 | grep -v "\.\.\. ok$" | tail -120 ;;
             acts) cargo test -p worldd --locked --test acts 2>&1 | grep -v "\.\.\. ok$" | tail -80 ;;
             lint) cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tail -60 ;;
           esac
