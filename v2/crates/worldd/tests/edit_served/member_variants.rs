@@ -215,6 +215,78 @@ fn i9356_a_carrier_with_no_place_to_rest_its_part_keeps_hold_and_is_told_at_expi
     run("a leave with no rest, a quarter round", "i9356b", v);
 }
 
+#[test]
+fn i9356_explore_x1() {
+    let v = Variant {
+        plan: DECK,
+        stock: Stock::Off(200, 1),
+        no_rest: true,
+        turned: 30000,
+        ..PLAIN
+    };
+    run("explore x1", "i9356x1", v);
+}
+
+#[test]
+fn i9356_explore_x2() {
+    let v = Variant {
+        plan: DECK,
+        stock: Stock::Off(200, 3),
+        no_rest: true,
+        turned: 45000,
+        ..PLAIN
+    };
+    run("explore x2", "i9356x2", v);
+}
+
+#[test]
+fn i9356_explore_x3() {
+    let v = Variant {
+        plan: SHADE,
+        stock: Stock::Off(200, 1),
+        no_rest: true,
+        turned: 0,
+        ..PLAIN
+    };
+    run("explore x3", "i9356x3", v);
+}
+
+#[test]
+fn i9356_explore_x4() {
+    let v = Variant {
+        plan: SHADE,
+        stock: Stock::Off(200, 3),
+        no_rest: true,
+        turned: 0,
+        ..PLAIN
+    };
+    run("explore x4", "i9356x4", v);
+}
+
+#[test]
+fn i9356_explore_x5() {
+    let v = Variant {
+        plan: SHADE,
+        stock: Stock::Off(300, 1),
+        no_rest: true,
+        turned: 0,
+        ..PLAIN
+    };
+    run("explore x5", "i9356x5", v);
+}
+
+#[test]
+fn i9356_explore_x6() {
+    let v = Variant {
+        plan: DECK,
+        stock: Stock::Off(200, 1),
+        no_rest: true,
+        turned: 180000,
+        ..PLAIN
+    };
+    run("explore x6", "i9356x6", v);
+}
+
 /// #9356: a carrier asks to leave while its crew walks a part on. The walk ends, the part comes straight down with
 /// every hand on it, the leaver goes, and the build ends with five.
 #[test]
