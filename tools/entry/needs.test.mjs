@@ -44,7 +44,7 @@ test('A1: a hand free or holding a kind is accepted; a malformed one is refused;
   assert.ok(F.kindRefs(withNeed({need: 'hand', holds: 'eden:cup'})).includes('eden:cup'));
 });
 
-test('A2: the kettle fills from a sink (data: the nearest thing of kind eden:sink, #3715), so its tea how-to runs from the default state', () => {
+test('A2: the kettle fills from a sink, a tap or a washbasin (data: the nearest one, #3715), so its tea how-to runs from the default state', () => {
   const kettle = load('content/kinds/kitchen/kettle.json'), sink = load('content/kinds/kitchen/sink.json');
   assert.deepEqual(F.validateEntry(sink), []);
   assert.equal(sink.points.outlet.role, 'outlet');
@@ -56,6 +56,7 @@ test('A2: the kettle fills from a sink (data: the nearest thing of kind eden:sin
   assert.deepEqual(fill.steps, [{step: 'walk_to', point: {arg: 'from'}}, {step: 'move', move: 'fill', toward: {arg: 'from'}}]);
   assert.deepEqual(fill.effects.map(e => [e.change, e.field, e.from, e.into, e.amount]), [['transfer', 'water', {arg: 'from'}, 'this', 'room']]);
   assert.deepEqual(kettle.howtos.tea.steps.map(s => s.form), ['fill', 'switch_on', 'pour']);
-  // Without the sink in its selector the fill would be a magic refill: the selector names the kind.
-  assert.equal(fill.takes.from.select.kind, 'eden:sink');
+  // Without them in its selector the fill would be a magic refill: the selector names the kinds, and an amount is drawn
+  // from no other.
+  assert.deepEqual(fill.takes.from.select.kind, ['eden:sink', 'eden:tap', 'eden:washbasin']);
 });
