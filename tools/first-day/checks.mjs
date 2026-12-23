@@ -123,6 +123,8 @@ export function placedChecks(found, { asked, kinds }) {
   return { id: one?.id ?? null, kind: one ? one.kind.replace(/_/g, ' ') : null, checks: [
     { check: 'placed-kind', ok: !!one, detail: one ? `a ${one.kind} at ${one.p?.map((v) => v.toFixed(1)).join(', ') ?? 'no place'}` : things.length ? `asked for a ${asked}, got: ${names}`.slice(0, 200) : 'the new thing is gone from the page', severity: 'major' },
     ...(one ? [{ check: 'placed-in-picture', ok: middle, detail: !one.drawn ? 'the page does not draw it' : one.at ? `drawn at ${one.at.map((v) => `${Math.round(v * 100)} %`).join(', ')} from the middle of the picture` : 'behind the camera', severity: 'major' }] : []),
+    // #9562: in the middle of the picture, and not behind something there. It fails when none of it is seen; how much is enough is the judge's
+    ...(one?.sight ? [{ check: 'placed-in-sight', ok: one.sight.seen > 0, detail: `${Math.round(one.sight.seen * 100)} % of it seen${one.sight.by ? `, the rest behind ${one.sight.by}` : ''}`, severity: 'major' }] : []),
   ] };
 }
 

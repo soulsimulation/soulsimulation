@@ -4537,7 +4537,11 @@ impl Engine {
         // #8833: the place to stand this act's own refusal named, if it named one: made as it was refused, and gone
         // with this call.
         let place = self.told.take();
-        let r = r.map_err(|refusal| Told { refusal, place });
+        let r = r.map_err(|refusal| Told {
+            refusal,
+            place,
+            next: None,
+        });
         if let Some((crew, from, to)) = self.unmarked.take()
             && r.is_err()
         {
@@ -7085,11 +7089,11 @@ impl Engine {
             return;
         }
         let rule = found.first().map_or(replica::edit::BURIES, |u| u.name);
+        let who = self.shown_in_way(tree, activity, &in_way);
         let e = &mut self.activities;
         e.next = tree.next();
         let what = (None, None);
-        if let Err(r) = e.set_down_waiting_for(tree, activity, load, (rule, why), what, &in_way, by)
-        {
+        if let Err(r) = e.set_down_waiting_for(tree, activity, load, (rule, why), what, &who, by) {
             eprintln!(
                 "worldd: why {} keeps holding was not said: {r}",
                 show(activity)
@@ -7328,6 +7332,13 @@ impl Engine {
         None
     }
 
+    /// The bodies `in_way` as the members of crew `activity` are told of them (#8109): None for one that any of them may
+    /// not see. Who is in the crew they all know.
+    fn shown_in_way(&self, tree: &Tree, activity: Id, in_way: &BTreeSet<Id>) -> Vec<Option<Id>> {
+        let known = |id: Id| self.member(activity, id) || self.visible_beside(tree, activity, id);
+        in_way.iter().map(|&id| known(id).then_some(id)).collect()
+    }
+
     /// Says on crew `activity` that its `load` is kept held, as breaking off its carry (`why`, by `leaver` when a
     /// member's leave) would set it down on the bodies `in_way` (#7250, #7259: `souls:set-down-waiting`), or (#7270) is
     /// set down `aside` of them, unless the world last said so of the same bodies. A word not said is logged and
@@ -7345,11 +7356,11 @@ impl Engine {
         if aside.is_none() && self.waiting_said.get(&activity) == Some(&in_way) {
             return;
         }
+        let who = self.shown_in_way(tree, activity, &in_way);
         let e = &mut self.activities;
         e.next = tree.next();
         let what = (leaver, aside);
-        if let Err(r) = e.set_down_waiting_for(tree, activity, load, (rule, why), what, &in_way, by)
-        {
+        if let Err(r) = e.set_down_waiting_for(tree, activity, load, (rule, why), what, &who, by) {
             eprintln!(
                 "worldd: why {} keeps holding was not said: {r}",
                 show(activity)
@@ -8923,7 +8934,7 @@ impl Engine {
                             carry.board,
                             (reason.unwrap_or("carry-geometry"), "souls:rest-blocked"),
                             (None, None),
-                            &BTreeSet::new(),
+                            &[],
                             (now, Actor::World, Cause::World),
                         ) {
                             eprintln!("worldd: could not say why lowering waits: {e}");
@@ -12415,7 +12426,7 @@ impl Engine {
                 k.board,
                 ("carry.landing-state", LIFT_RETURN),
                 (None, None),
-                &BTreeSet::new(),
+                &[],
                 (now, Actor::World, Cause::World),
             );
             e.next = next;
@@ -13268,11 +13279,13 @@ impl Engine {
         self.collect(None);
     }
 
-    /// The crew whose load `body` carries (#5373, T3.2): from the lift (or the take) until the load rests, and while
-    /// its part is on a seating's track or waits for its commit.
+    /// The crew whose load `body` carries (#5373, T3.2): from the lift (or the take) until the load rests, its landing
+    /// being judged included (#9477: a carrier that walked off then left it up with nobody under it), and while its part
+    /// is on a seating's track or waits for its commit.
     fn loaded_crew(&self, body: Id) -> Option<Id> {
         let a = self.activities.holder(body)?;
         let loaded = self.carries.contains_key(&a)
+            || self.carry_landings.contains_key(&a)
             || self.taking.contains_key(&a)
             || self.asm.as_ref().is_some_and(|s| s.busy(a));
         loaded.then_some(a)

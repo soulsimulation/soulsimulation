@@ -26,7 +26,8 @@
 //! (W11, #4087); a form act whose list goes on to its next alternative gets one for each run it starts (#8276). A walk that makes no progress is the never-stuck ladder's (0.133 N1, `crate::unstick`): routed again,
 //! still bodies stepped aside, a shoulder turn, then its order ended `goal-unreachable` at 15 s.
 //! No move outlives its act: a walk still going at its act's deadline stops in that tick and ends `act.timed-out`; a
-//! sit, a lie or a rise runs to its end (a seat is never left half taken) and ends so then; a walk a new move
+//! sit, a lie or a rise runs to its end (a seat is never left half taken) and is answered as it ended, `done` when the
+//! body is seated (#9477); one not begun by then never begins; a walk a new move
 //! replaces ends `claim-taken` in the tick the new move starts.
 //!
 //! **A restart** starts from the newest checkpoint that verifies, when the world takes them (K5, K18c #3176): its
@@ -2087,9 +2088,6 @@ struct Clock {
     /// Whether the open `souls:follow` orders beside a leader (0.135 R1) were checked against the holds after the
     /// world opened: one whose hold a restart ended is cancelled.
     besides_checked: bool,
-    /// Acts whose deadline passed while their sit, lie or rise was going: each ends `act.timed-out` when its move
-    /// ends, so no move outlives its act.
-    overdue: BTreeSet<Id>,
     /// Until when each set-down past its deadline is waited for, its load on its way down (#9477, [`DOWN_LATE`]).
     down_late: BTreeMap<Id, Micros>,
     /// How far from its target the walk being ended stood, mm, for its end's field 7 ([`Clock::note_away`]).
@@ -3657,12 +3655,13 @@ impl Clock {
             reason,
             detail,
             changed,
+            next,
             ..
         } = answer
         else {
             return None;
         };
-        if self.closed.is_empty() || (detail.is_none() && changed.is_empty()) {
+        if self.closed.is_empty() || (detail.is_none() && changed.is_empty() && next.is_none()) {
             return None;
         }
         let tree = self.replica.tree();
@@ -3676,14 +3675,24 @@ impl Clock {
             .as_deref()
             .and_then(|d| crate::closed::unsaid(tree, &self.containers, d, given, &hidden))
             .and_then(|w| said(reason.as_str(), &w));
-        if words.is_none() && !changed.iter().any(|id| hidden(*id)) {
+        // #9480: a step that names one is not told at all, whoever gave the id.
+        let kept = next
+            .as_deref()
+            .is_some_and(|n| self.closed.step_names_hidden(tree, n, *soul));
+        if words.is_none() && !kept && !changed.iter().any(|id| hidden(*id)) {
             return None;
         }
         let mut out = answer.clone();
         if let Answer::Refused {
-            detail, changed, ..
+            detail,
+            changed,
+            next,
+            ..
         } = &mut out
         {
+            if kept {
+                *next = None;
+            }
             if words.is_some() {
                 *detail = words;
             }
@@ -3732,6 +3741,7 @@ impl Clock {
             op: None,
             detail: said(reason, ""),
             stand: None,
+            next: None,
         }
     }
 
@@ -3746,6 +3756,7 @@ impl Clock {
             op: None,
             detail: said(r.name, &r.detail),
             stand: None,
+            next: None,
         }
     }
 
@@ -3753,10 +3764,15 @@ impl Clock {
     /// field 9, a fact beside the words that say it, when that Soul may be told it ([`acts::Acts::tells_stand`]); else
     /// neither the field nor the words' clause, only the words that name no place. Judged here, as it is answered, on
     /// the tree as it is now, never kept from when the act began.
+    /// #9480: with none, the step the refusal states ([`Told::next`]), as the answer's field 10.
     fn told(&self, actor: Actor, sequence: u64, body: Id, t: &Told) -> Answer {
         let tree = self.replica.tree();
         let Some(p) = &t.place else {
-            return self.refused(actor, sequence, &t.refusal);
+            let mut a = self.refused(actor, sequence, &t.refusal);
+            if let Answer::Refused { next, .. } = &mut a {
+                next.clone_from(&t.next);
+            }
+            return a;
         };
         let tell = self.forms.tells_stand(tree, p, body);
         let words = if tell { &t.refusal.detail } else { &p.bare };
@@ -3769,6 +3785,7 @@ impl Clock {
             op: None,
             detail: said(t.refusal.name, words),
             stand: tell.then_some(p.stand),
+            next: None,
         }
     }
 
@@ -3783,6 +3800,7 @@ impl Clock {
             op: r.op.map(|o| o as u64),
             detail: said(r.name, &r.detail),
             stand: None,
+            next: None,
         }
     }
 
@@ -8907,8 +8925,9 @@ impl Clock {
                     }
                     return Ok(a);
                 }
+                // A rank's own step is about a thing its Soul did not name: words alone.
                 Err(r) => {
-                    first.get_or_insert(r);
+                    first.get_or_insert(r.words_only());
                 }
             }
         }
@@ -9037,7 +9056,7 @@ impl Clock {
                     return Ok(a);
                 }
                 Err(r) => {
-                    first.get_or_insert(r);
+                    first.get_or_insert(r.words_only());
                 }
             }
         }
@@ -9064,13 +9083,14 @@ impl Clock {
         intent: sim::forms::Intent,
         tick: u64,
         now: Micros,
-    ) -> Result<sim::forms::Asked, Refusal> {
+    ) -> Result<sim::forms::Asked, Told> {
         let mut l = self.listed.remove(&id).map(|(.., l)| l).unwrap_or_default();
         let walked = !l.failed.is_empty();
         // Gone since, or given a later act of its own, the body tries no more of the list: it ends as it would have.
         if walked && (self.later_act(id, act.body, l.blocked) || !self.body_here(act.body)) {
             l.next = act.candidates.len();
         }
+        let mut first = None;
         while let Some(c) = act.candidates.get(l.next) {
             l.next += 1;
             match self.forms.start(
@@ -9089,16 +9109,20 @@ impl Clock {
                     }
                     return Ok(a);
                 }
-                Err(r) => l.failed.push((c.clone(), r)),
+                Err(r) => {
+                    first.get_or_insert_with(|| r.clone());
+                    l.failed.push((c.clone(), r.words_only()));
+                }
             }
         }
-        let first = l.failed.first().map(|(_, r)| r.clone());
-        Err(
-            if walked { l.refusal() } else { first }.unwrap_or_else(|| Refusal {
+        // The first's own step goes with its words (#9480); the whole list's refusal has none.
+        let whole = || l.refusal().map(Told::from);
+        Err(if walked { whole() } else { first }.unwrap_or_else(|| {
+            Told::from(Refusal {
                 name: "no_candidate",
                 detail: String::new(),
-            }),
-        )
+            })
+        }))
     }
 
     /// The walk to the alternative a list had started ended blocked, `why` saying by what, before anything of it was
@@ -9173,29 +9197,30 @@ impl Clock {
             let Some(o) = self.open.get(&id) else {
                 continue;
             };
-            let (actor, sequence) = (o.actor, o.sequence);
+            let (actor, sequence, body) = (o.actor, o.sequence, o.body);
             if expired(o.expiry, now) {
                 self.end(id, |c| c.refusal(actor, sequence, "intent.expired"));
                 continue;
             }
             let again = self.listed.contains_key(&id);
             let r = match by_kind {
-                Some((ranks, asked)) => {
-                    self.start_ranked(id, &ranks, &asked, act.body, &args, intent, tick, now)
-                }
+                Some((ranks, asked)) => self
+                    .start_ranked(id, &ranks, &asked, act.body, &args, intent, tick, now)
+                    .map_err(Told::from),
                 None => self.start_listed(id, act, args, intent, tick, now),
             };
             match r {
                 Ok(sim::forms::Asked::Applied(_)) => {
-                    self.form_ended(id, "done".into(), None, None, now)
+                    self.form_ended(id, "done".into(), None, None, None, now)
                 }
                 Ok(sim::forms::Asked::Started(run)) => self.form_started(id, run, now),
                 Ok(_) => {}
                 // A list whose last alternatives cannot start ends as the run before them would have (#8276).
                 Err(r) if again => {
-                    self.form_ended(id, r.name.to_owned(), Some(r.detail), None, now)
+                    let r = r.words_only();
+                    self.form_ended(id, r.name.to_owned(), Some(r.detail), None, None, now)
                 }
-                Err(r) => self.end(id, |c| c.refused(actor, sequence, &r)),
+                Err(r) => self.end(id, |c| c.told(actor, sequence, body, &r)),
             }
         }
         self.forms.release_sight();
@@ -9482,7 +9507,8 @@ impl Clock {
             }
             // #8833: no step of a form names its place as a fact yet (a hand move out of reach, a swing: the
             // follow-up's); the answer is ready for the one that does.
-            self.form_ended(id, how, why, None, now);
+            let next = self.forms.next_step(id);
+            self.form_ended(id, how, why, None, next, now);
         }
         // An act that waited on its body's posture step gets its run's deadline and progress answer as it starts.
         for (id, run) in self.forms.started_late() {
@@ -9818,13 +9844,15 @@ impl Clock {
     /// reach: how far and the reach, #5019 follow-up), which only a blocked walk's entry carries too.
     /// #8122: a done one's entry says which act it was and at what thing (fields 12 and 13), or neither.
     /// #8833: `place` is the place to stand `why` names, when the step that refused named one: answered as
-    /// [`Clock::told`] answers an engine act's, the fact beside the words or neither.
+    /// [`Clock::told`] answers an engine act's, the fact beside the words or neither. #9480: `step` is the step `why`
+    /// names last, as a fact.
     fn form_ended(
         &mut self,
         id: Id,
         how: String,
         why: Option<String>,
         place: Option<Box<replica::effects::Place>>,
+        step: Option<Box<replica::intents::NextStep>>,
         now: Micros,
     ) {
         // #8122: which act it was and at what thing, when all of it is everyone's; an act not done changed nothing to
@@ -9855,7 +9883,13 @@ impl Clock {
         } else {
             self.end(id, |c| {
                 let mut a = c.refusal(actor, sequence, &how);
-                if let Answer::Refused { detail, stand, .. } = &mut a {
+                if let Answer::Refused {
+                    detail,
+                    stand,
+                    next,
+                    ..
+                } = &mut a
+                {
                     let tell = place
                         .as_deref()
                         .filter(|p| c.forms.tells_stand(c.replica.tree(), p, body));
@@ -9865,6 +9899,7 @@ impl Clock {
                     };
                     *detail = said(&how, words.unwrap_or_default());
                     *stand = tell.map(|p| p.stand);
+                    *next = step;
                 }
                 a
             });
@@ -10133,7 +10168,7 @@ impl Clock {
             let kept = &mut self.entry_ends.1;
             kept.started.insert(key, (id, now));
             busy.insert(h.body);
-            if let Err(r) = started {
+            if let Err(r) = started.map_err(Told::words_only) {
                 // Told once for each reason, at its second refusal running.
                 if kept.refuse(key, r.name, &r.detail) {
                     refusals.push((timed, h, (r.name, r.detail)));
@@ -11015,10 +11050,6 @@ impl Clock {
             }
         }
         let Some(o) = self.open.get(&id) else { return };
-        let how = match self.overdue.remove(&id) {
-            true => Err(TIMED_OUT.to_owned()),
-            false => how,
-        };
         let stopped_refusal;
         // A walk held off its goal by a crowd standing at it ends done as near as the crowd allows (A2-4, after being
         // sent again while the crowd might move); one with no way nearer is a named stop.
@@ -11256,8 +11287,9 @@ impl Clock {
             }
         }
         // 1. Due timers: acts whose deadline passed. A walk going for one stops in this tick and its end is written
-        // by the deadline's name; a sit, a lie or a rise runs to its end, and the act ends with it. What was only being
-        // prepared off the clock is dropped (#9477).
+        // by the deadline's name; a sit, a lie or a rise runs to its end, and the act ends with it, as it ended: a body
+        // that is seated is never told its act ran out of time. What was only being prepared off the clock is dropped
+        // (#9477).
         while let Some(id) = self.deadlines.due(now) {
             let Some(o) = self.open.get(&id) else {
                 continue;
@@ -11302,6 +11334,14 @@ impl Clock {
                 self.end(id, |c| c.refused(actor, sequence, &why));
                 continue;
             }
+            // #9477: a form that has sat its body down is no more told it ran out of time than a bare sit is, nor one
+            // that is standing it up as its last step. With only the rest of that move to come its run ends with it,
+            // within the step's own deadline, and is answered so; with more to do from a seat it took it is left here,
+            // and answered as a stop there is: the body is still seated.
+            let seated = self.forms.forms.posture(self.replica.tree(), id);
+            if seated == Some(true) {
+                continue;
+            }
             let cut = self.bodies.as_mut().and_then(|b| b.time_out(id));
             // A form's run whose act timed out is left: it ends at its next stable moment (F3). An act still waiting
             // on its body's run (#4187) is left alone, and never starts.
@@ -11322,10 +11362,7 @@ impl Clock {
                     self.end(id, |c| c.refused(actor, sequence, &why));
                     continue;
                 }
-                Some(Cut::Finishing) => {
-                    self.overdue.insert(id);
-                    continue;
-                }
+                Some(Cut::Finishing) => continue,
                 None => {}
             }
             self.stop_put(id, now);
@@ -11334,7 +11371,10 @@ impl Clock {
                 false => "",
             };
             let why = Refusal {
-                name: TIMED_OUT,
+                name: match seated {
+                    Some(_) => acts::STILL_SEATED,
+                    None => TIMED_OUT,
+                },
                 detail: detail.to_owned(),
             };
             self.end(id, |c| c.refused(actor, sequence, &why));
@@ -13418,7 +13458,6 @@ pub fn start<S: Storage + 'static>(
         follow_walks: crate::follow_walks::Walks::default(),
         headings: BTreeMap::new(),
         besides_checked: false,
-        overdue: BTreeSet::new(),
         down_late: BTreeMap::new(),
         away_next: None,
         passage_next: None,
