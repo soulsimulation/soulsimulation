@@ -46,6 +46,8 @@ const byPlain = (kinds: Record<string, KindFields>) => {
 let TABLE: Record<string, KindFields> = {}, PLAIN: Record<string, KindFields> = {};
 /** The build's table of each content kind's state fields, once fetched (use-v2-souls.ts). */
 export function setKindFields(t: Record<string, KindFields>): void { TABLE = t; PLAIN = byPlain(t); }
+/** The table in use, a new object when another has come: what was read by the old one is read again (creator-kinds.ts). */
+export const kindFieldsNow = (): object => TABLE;
 /** import-eden's field 27: the entry a thing borrows (a Mars chair is an `eden:chair`). */
 const F_ENTRY = 27;
 /** E6's weather fields (v2/web/src/sky/record.ts F): the kind, cloud, rain and wind 0 to 100, the next change (µs). */
@@ -175,6 +177,14 @@ export function inHand(nodes: ReadonlyMap<string, NodeLike>, id: string): boolea
   for (let depth = 0; n?.parent != null && depth <= 32; depth++) { n = nodes.get(n.parent); if (n && isBody(n)) return true; }
   return false;
 }
+
+/** Whether two records of a node say the same: field by field, the very same values (a frame's record is made anew at
+ *  each step of the page, mostly of what it had). creator-kinds.ts asks it too. */
+export const alike = (a: object | undefined, b: object): boolean => {
+  if (a === b) return true;
+  const keys = Object.keys(b) as (keyof typeof b)[];
+  return !!a && Object.keys(a).length === keys.length && keys.every((k) => a[k as keyof typeof a] === b[k]);
+};
 
 /** #8850: whether a node is one of `ids` or in or on one, at any depth. */
 export function within(nodes: ReadonlyMap<string, NodeLike>, id: string, ids: ReadonlySet<string>): boolean {
@@ -316,6 +326,7 @@ export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyM
   return { type: 'edge', kind: 'world-diff', seq: seq + 1, at, by: 'engine', ...(tick > 0 ? { tick } : {}), ...(handed.length ? { handed } : {}), diff: { upserts, removes, defs: [], tiles: [], ...(world ? { world } : {}) } };
 }
 
+const NONE: ReadonlyMap<string, never> = new Map<string, never>();
 /** The key of the open ground's palette in WorldState's ticks. */
 const GROUND = ':ground';
 
@@ -362,6 +373,12 @@ export class WorldState {
    *  it while the stream names none. A scene built from the stream holds the stream's own palette: nothing captured. */
   private capturedGround: string | null | undefined = undefined;
 
+  /** The nodes with a new record since things were last placed (`place`). */
+  private readonly changed = new Set<string>();
+  /** #9660: what the last look at the layer read, when it found nothing to change: null once a thing's state or place, or
+   *  whether it is in a hand, has changed. */
+  private quiet: { entities: unknown; defs: unknown } | null = null;
+
   /** Listens to the reader worker beside the bridge (which takes its `onmessage`); returns it. */
   watch<W extends { addEventListener(type: 'message', fn: (e: MessageEvent) => void): void }>(w: W): W {
     w.addEventListener('message', (e: MessageEvent) => this.receive(e.data as Msg));
@@ -380,16 +397,16 @@ export class WorldState {
     for (const n of c.nodes) if (!this.nodes.has(n.id) && this.first.has(n.id)) this.returned.add(n.id);
     for (const n of c.nodes) {
       if (n.origin && n.pos && !n.origin.includes('/')) this.captured.set(n.id, n.origin);
-      this.nodes.set(n.id, n);
+      this.nodes.set(n.id, n); this.changed.add(n.id);
       if (n.parent === null && n.sky) { const w = weatherOf(n.sky); if (w) { this.weather = w; this.ticks.set('', tick); } }
       if (isOpenGround(n)) { this.ground = groundPaletteOf(n); this.ticks.set(GROUND, tick); }
       if (!n.origin) continue;
       const s = thingState(n);
-      if (s) { this.things.set(n.origin, s); this.ticks.set(n.origin, tick); this.origins.set(n.id, n.origin); }
+      if (s) { this.quiet = null; this.things.set(n.origin, s); this.ticks.set(n.origin, tick); this.origins.set(n.id, n.origin); }
       // a thing of the captured world (an old entity id, not a building's room or floor) whose place has changed
       if (!n.pos || n.origin.includes('/')) continue;
       const at = placeOf(n), was = this.first.get(n.id);
-      if (was === undefined) { this.first.set(n.id, at); this.unchecked.add(n.id); }
+      if (was === undefined) { this.quiet = null; this.first.set(n.id, at); this.unchecked.add(n.id); }
       else if (was !== at || this.moved.has(n.origin) || this.returned.has(n.id)) { this.origins.set(n.id, n.origin); this.ticks.set(n.origin, tick); moves = true; }
     }
     // once every frame of this message is in: a thing of the captured world in a hand is not drawn by the layer
@@ -399,7 +416,7 @@ export class WorldState {
 
   /** A node gone from the stream: its thing is not drawn by the layer from `tick`. */
   private remove(id: string, tick: number): void {
-    this.nodes.delete(id);
+    this.nodes.delete(id); this.changed.delete(id);
     const o = this.origins.get(id); if (o) { forgetText(o); this.things.delete(o); this.moved.delete(o); this.ticks.delete(o); this.origins.delete(id); }
     const was = this.captured.get(id); if (was) { this.hidden.set(was, tick); this.holding.delete(was); this.captured.delete(id); }
   }
@@ -411,12 +428,13 @@ export class WorldState {
       if (!o) continue;
       if (n.gone) { this.hidden.set(o, tick); this.holding.delete(o); } // #8850: out of the world for now (take-parts.ts)
       else if (inHand(this.nodes, n.id)) { if (!this.hidden.has(o)) this.hidden.set(o, tick); this.holding.add(o); }
-      else { this.hidden.delete(o); this.holding.delete(o); }
+      else { if (this.hidden.delete(o)) this.quiet = null; this.holding.delete(o); }
     }
   }
 
   /** Every thing's state read again from its fields (the kinds' state table has arrived: `setKindFields`). */
   restate(): void {
+    this.quiet = null;
     for (const n of this.nodes.values()) {
       if (!n.origin) continue;
       const s = thingState(n);
@@ -425,14 +443,18 @@ export class WorldState {
   }
 
   /** A moved thing's world pose, again with every part that moves one (its frame may be what moved); while it is in a
-   *  hand it is left where it was last at rest. */
+   *  hand it is left where it was last at rest. One neither in nor on a node that has changed since the last time is
+   *  where it was. */
   private place(): void {
+    if (!this.changed.size) return;
     for (const [id, o] of this.origins) {
+      if (!within(this.nodes, id, this.changed)) continue;
       const n = this.nodes.get(id);
       if (!n?.pos || (!this.returned.has(id) && !this.moved.has(o) && this.first.get(id) === placeOf(n))) continue;
       const w = placedOf(this.nodes, id);
-      if (w) { this.moved.set(o, w); this.returned.delete(id); }
+      if (w) { this.quiet = null; this.moved.set(o, w); this.returned.delete(id); }
     }
+    this.changed.clear();
   }
 
   /** Things moved before the page opened: a resting thing whose first place in the stream is not where the layer's
@@ -462,7 +484,14 @@ export class WorldState {
     this.check(layer);
     if (layer?.model && this.capturedGround === undefined) this.capturedGround = layer.fromStream ? null : layer.model.state?.ground?.palette ?? null;
     const ground = this.ground === null ? this.capturedGround : this.ground;
-    return worldDiff(layer, this.things, this.weather, at, this.ticks, this.moved, this.tilted, this.hidden, this.stash, ground, this.holding, this.handOut, undefined, this.removing);
+    // #9660: asked five times a second, and nearly always nothing has changed since it last had nothing to say: then only the
+    // sky, the ground and what is in a hand or gone are looked at. The model's maps have a new `revision` with each edit
+    // (world-compiler ModelMap); records are never changed in place.
+    const m = layer?.model, entities = (m?.entities as { revision?: object } | undefined)?.revision, defs = (m as { defs?: { revision?: object } } | null | undefined)?.defs?.revision;
+    const q = this.quiet, still = !!q && q.entities === entities && q.defs === defs;
+    const d = worldDiff(layer, still ? NONE : this.things, this.weather, at, this.ticks, still ? NONE : this.moved, this.tilted, this.hidden, this.stash, ground, this.holding, this.handOut, undefined, this.removing);
+    this.quiet = !d && m && typeof layer?.seq === 'number' && entities && defs ? { entities, defs } : null;
+    return d;
   }
 
   /** #8850: these things as the picture has them now, and those gone from the world by now: the diff that puts them, and what
@@ -483,11 +512,13 @@ export class WorldState {
     for (const n of nodes) {
       const was = this.nodes.get(n.id);
       if (!was) continue;
+      moves = true;
       const now = { ...was, ...n, origin: was.origin };
+      if (alike(was, now)) continue; // a frame that stands still is handed on at each step
+      this.changed.add(n.id);
       this.nodes.set(n.id, now);
       // #8850: a place it has only for a moment, which no part's record names
       if (was.origin && !was.origin.includes('/') && now.pos && this.first.has(n.id) && this.first.get(n.id) !== placeOf(now)) this.origins.set(n.id, was.origin);
-      moves = true;
     }
     // #8364: a thing taken into a hand or set down from one is in it as the picture has it (CarriedParts: until the
     // world's time of the take or put)
