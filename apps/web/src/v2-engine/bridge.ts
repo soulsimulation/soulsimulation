@@ -905,7 +905,6 @@ export class V2Bridge {
     // the playhead past what the world has said: the clock never steps back, so the chunk it is in stays
     const head = this.head(now);
     if (head > end) { line = Math.max(line, Math.floor(head / this.chunk) * this.chunk); end = line + this.chunk; }
-    const ladders = whole !== this.whole || end !== t.chunks.at(-1)?.toTick || this.stale.size || this.assumed.size ? laddersOf(this.nodes.values(), (id) => this.world(id)) : []; // E205: the floors' ladder rows, world mm
     let made = false;
     // #9792: what the picture is already past in a chunk drawn ahead, a body does from where it is drawn. How late it is
     // changes for the chunk that plays too, so that it goes on from the same place
@@ -920,6 +919,7 @@ export class V2Bridge {
     for (const [id, l] of this.late) if (l.until <= first * TICK_US) this.late.delete(id);
     this.known = to;
     const drawn = this.late.size ? bodies.map((b) => { const l = this.late.get(b.node); return l ? caughtUp(b, l) : b; }) : bodies;
+    const ladders = whole !== this.whole || end !== t.chunks.at(-1)?.toTick || this.stale.size || this.assumed.size || anew ? laddersOf(this.nodes.values(), (id) => this.world(id)) : []; // E205: the floors' ladder rows, world mm
     const make = (from: number, datetime: string | null) => { this.built.set(from, kept(chunkOf(drawn, from, { ...this.frame, datetime }, this.chunk, things, ladders))); made = true; };
     // #5566: a chunk a late sample fell in is made again while the page has not reached it (LiveWorld's live target, with
     // a tick to spare); one playing or played is kept, so nothing jumps mid-chunk. The page's clock is left as it was.

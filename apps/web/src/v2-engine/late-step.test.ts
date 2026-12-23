@@ -70,6 +70,26 @@ test('#9792 where the world says that the body touches something it is drawn the
   assert.ok(Math.abs(positionAt(caughtUp(body(), sooner).samples, 10.4 * S)![0] - positionAt(caughtUp(body(), l).samples, 10.4 * S)![0]) < 1);
 });
 
+test('#9792 a rider that is turned late stays on its ride, and one in a place stays in it', () => {
+  // in a cable car that goes 1 m/s along z, or in a standing place: nothing new but the turn
+  const on = (t: number): [number, number, number] => [0, 0, (t / S - 5) * 1000], turns = [{ at: 9.95 * S, from: 0, to: 1 }];
+  const rider = body({ samples: [{ at: 5 * S, p: [0, 0, 0], on }], turns }), l = lateStep(rider, KNOWN, HEAD)!, b = caughtUp(rider, l);
+  assert.ok(l.until > l.at, 'its turn is late');
+  for (let t = 9 * S; t < 20 * S; t += TICK_US) assert.deepEqual(positionAt(b.samples, t), on(t), `at ${t / S} s`);
+  const placed = body({ samples: [{ at: 5 * S, p: [0, 0, 0], atSlot: true }], turns });
+  assert.ok(caughtUp(placed, lateStep(placed, KNOWN, HEAD)!).samples.every((x) => x.atSlot));
+});
+
+test('#9792 a move of the hands that the walk breaks off holds nobody back, whichever of the two the world dates first', () => {
+  const plain = lateStep(body(), KNOWN, HEAD), wave = (start: number, end: number) => body({ gestures: [{ start, end, activity: 'wave' }] as unknown as Body['gestures'] });
+  for (const ticks of [-1, 0, 1, 5]) assert.deepEqual(lateStep(wave(6 * S, 10 * S + ticks * TICK_US), KNOWN, HEAD), plain, `its end ${ticks} ticks after the first step`);
+  assert.equal(lateStep(wave(6 * S, HEAD + TICK_US), KNOWN, HEAD), undefined, 'one that is still seen does');
+  // up from a seat and off: once the step off has landed
+  const rise = (land: number) => body({ seatMoves: [{ kind: 'rise', start: 8 * S, contact: 9 * S, end: 9.3 * S, land }] });
+  assert.deepEqual(lateStep(rise(10 * S), KNOWN, HEAD), plain);
+  assert.equal(lateStep(rise(10 * S + TICK_US), KNOWN, HEAD), undefined);
+});
+
 test('#9792 a body that carries a load with others is not late: the load is where the world has it', () => {
   setCarryHeading((e) => (e === 'v2_b' ? 0 : null));
   try { assert.equal(lateStep(body(), KNOWN, HEAD), undefined); } finally { setCarryHeading(null); }
