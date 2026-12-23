@@ -5779,6 +5779,23 @@ fn test_seat_delay(cfg: &mut Config) {
     if std::env::var_os("WORLDD_TEST_PART_BARRIER").is_some() {
         return;
     }
+    if let Some(ms) = std::env::var("TRIAL_PROBE_MS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+    {
+        let first = std::sync::atomic::AtomicBool::new(true);
+        cfg.test_part_checked(move |ready, _| {
+            if ready.step == worldd::assembly::Step::Probe {
+                let held = first.swap(false, std::sync::atomic::Ordering::Relaxed);
+                eprintln!("worldd: trial-probe held={held}");
+                if held {
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
+                    eprintln!("worldd: trial-probe answered");
+                }
+            }
+        });
+        return;
+    }
     let Some(ms) = std::env::var("WORLDD_TEST_SEAT_DELAY_MS")
         .ok()
         .and_then(|s| s.parse::<u64>().ok())

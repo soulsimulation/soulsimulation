@@ -1333,9 +1333,31 @@ fn restart_over_one_support(mut k: Bay, c: Id, j: Id, site: i64) {
         stop.x - site > 650_000 && stop.y >= 1_900_000,
         "interrupted over one support: {stop:?}"
     );
-    k._s = super::serve_env(&k.w, &socket, None, &[]);
-    k._s.line("listening ", 120);
-    std::thread::sleep(Duration::from_secs(8));
+    let ms = std::env::var("TRIAL_MS").unwrap_or_else(|_| "0".into());
+    let envs = [("TRIAL_PROBE_MS", ms.as_str())];
+    k._s = super::serve_env(&k.w, &socket, None, &envs);
+    k._s.line("listening ", 240);
+    let t0 = std::time::Instant::now();
+    let (mut was, mut landed) = (None, None);
+    while t0.elapsed() < Duration::from_secs(100) {
+        for l in k._s.lines.try_iter() {
+            if l.contains("carry") || l.contains("trial") || l.contains("stall") || l.contains("behind") {
+                println!("TRIAL {ms} {:>6} {l}", t0.elapsed().as_millis());
+            }
+        }
+        let (parent, slot, at) = where_is(&k.w, j);
+        let node = node_samples(&k.w, c).last().map(|p| p.y / 1000);
+        if was != Some((parent, slot, node)) {
+            println!("TRIAL {ms} {:>6} ground={} slot={slot:?} y={} node_y={node:?}", t0.elapsed().as_millis(), parent == Some(k.w.ground), at.y / 1000);
+            was = Some((parent, slot, node));
+        }
+        if parent == Some(k.w.ground) && slot.is_none() {
+            landed = Some(t0.elapsed().as_millis());
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    println!("TRIAL {ms} LANDED {landed:?}");
     let (parent, slot, at) = where_is(&k.w, j);
     println!(
         "the crew's node was at x {} y {} mm; served again the 2x4 is under {parent:?} (ground {:?}, crew {c:?}) slot {slot:?} at x {} y {} mm from the bay's middle",

@@ -1,0 +1,46 @@
+name: trial-deck
+on:
+  push:
+    branches: [agent/deck-restart-trial]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  deck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+      - name: Build
+        working-directory: v2
+        run: cargo test -p worldd --locked --test edit_served --no-run 2>&1 | tail -30
+      - name: The answer held back
+        working-directory: v2
+        run: |
+          for ms in 0 0 0 4000 12000 30000 90000; do
+            TRIAL_MS=$ms cargo test -p worldd --locked --test edit_served -- a_part_cut_off_half_over --nocapture 2>&1 | grep -E 'TRIAL|panicked|left:|right:|test result' || true
+          done
+      - name: No answer held back, the machine busy
+        if: ${{ !cancelled() }}
+        working-directory: v2
+        run: |
+          for i in $(seq 1 24); do (while :; do :; done) & done
+          for k in 1 2 3 4; do
+            TRIAL_MS=0 cargo test -p worldd --locked --test edit_served -- a_part_cut_off_half_over --nocapture 2>&1 | grep -E 'TRIAL|panicked|test result' || true
+          done
+          kill $(jobs -p) || true
