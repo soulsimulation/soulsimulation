@@ -76,11 +76,13 @@ diffuseColor.a = opacity;
 		float show = plantShow( 0.034, pixel ), bump = plantShow( 0.016, pixel );
 		vec2 cell = show > 0.0 ? plantCells( at * 32.0 + 0.8 * plantNoise( at * 13.0 ) ) : vec2( 0.3, 0.6 );
 		float swell = smoothstep( 0.0, 0.45, cell.y - cell.x ) * show, spots = smoothstep( 0.6, 0.85, plantNoise( at * 9.0 + vGrain.w * 91.0 ) );
-		plantHigh = 0.0014 * swell * bump * ( 1.0 - plantVein ) + plantVein * mix( 0.004, - 0.003, upper ) * plantShow( 0.018, pixel ) + 0.012 * cos( lead / gap * 6.2831853 ) * smoothstep( 0.0, 0.08, side ) * plantShow( 0.08, pixel ) * 0.4;
-		diffuseColor.rgb *= mix( 1.0, 0.9 + 0.13 * swell, show ) * mix( 0.72, 1.2, blot );
-		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 1.35, 1.0, 0.45 ), 0.5 * spots );
-		diffuseColor.rgb = mix( diffuseColor.rgb, mix( diffuseColor.rgb * vec3( 0.7, 0.76, 0.6 ), diffuseColor.rgb * vec3( 1.45, 1.4, 1.05 ), upper ), 0.6 * plantVein );
-		plantRough = mix( 0.78, 0.46, upper ) + 0.2 * ( blot - 0.5 ) + 0.12 * spots;
+		plantHigh = 0.0007 * swell * bump * ( 1.0 - plantVein ) + plantVein * mix( 0.004, - 0.003, upper ) * plantShow( 0.018, pixel ) + 0.005 * cos( lead / gap * 6.2831853 ) * smoothstep( 0.0, 0.08, side ) * plantShow( 0.08, pixel ) * 0.4;
+		diffuseColor.rgb *= mix( 1.0, 0.95 + 0.06 * swell, show ) * mix( 0.8, 1.14, blot );
+		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 1.2, 1.0, 0.7 ), 0.4 * spots );
+		float wax = uPlant.z * upper * smoothstep( 0.35, 0.8, plantNoise( at * 4.0 + 3.0 ) );
+		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.6, 0.7, 0.7 ), 0.2 * wax );
+		diffuseColor.rgb = mix( diffuseColor.rgb, mix( diffuseColor.rgb * vec3( 0.7, 0.76, 0.6 ), diffuseColor.rgb * vec3( 1.45, 1.4, 1.05 ), upper ), 0.36 * plantVein );
+		plantRough = mix( 0.66, 0.34, upper ) + 0.16 * ( blot - 0.5 ) + 0.24 * wax;
 	} else if ( skin > 0.5 ) {
 		// a petal or a scale: fibres along it, fine pores, freckles towards the edge, a powder of wax above
 		float fibre = plantNoise( vec2( at.x * 6.0, at.y * 130.0 ) ), showFibre = plantShow( 0.012, pixel );

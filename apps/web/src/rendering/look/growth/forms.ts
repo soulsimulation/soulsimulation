@@ -55,7 +55,7 @@ export function petal(g: Growth, s: PetalShape, fine: number, along = 14, around
     p.x = s.from[0] + da * m - db * x; p.y = s.from[1] + h + drawn * sin(angle) + y * cos(angle); p.z = s.from[2] + db * m + da * x;
     p.along = u * s.length; p.across = x; p.upper = lid >= 0 ? 1 : 0;
     const rim = max(pow(edge, 5) * smooth(0.12, 0.5, u), smooth(1 - 0.32 * s.blush, 1.02, u + 0.05 * edge));
-    tint(p, s.foot, s.body, smooth(0.02, 0.42, u)); if (lid < 0) toward(p, s.under, 0.55 * smooth(0.1, 0.5, u) * -lid);
+    tint(p, s.foot, s.body, smooth(0.12, 0.85, u + 0.12 * edge)); if (lid < 0) toward(p, s.under, 0.55 * smooth(0.1, 0.5, u) * -lid);
     toward(p, s.edge, clamp(rim * (0.55 + 0.45 * s.blush)));
     p.open = mix(s.hollow, 1, smooth(0.05, 0.75, u)) * (lid < 0 ? mix(1, 0.72, -lid) : 1);
     p.thin = s.thin * clamp(mix(0.38, 1, max(edge * edge, past)));
@@ -71,38 +71,40 @@ export type RosetteLook = {
   open: number; shut: number;
   bend: number; cup: number; wave: number; point: number;
   edge: string; under: string; dry: string;
+  /** The colour at a petal's foot, and the one its end turns to; how much of each (0: the published colour all over). */
+  base: string; tip: string; turned: number;
   /** How far the edge colour reaches in, 0..1. */
   blush: number;
   /** Chance that one of the lowest petals is dry, and that a petal is bitten. */
   old: number; bitten: number;
   thin: number;
 };
-export const ROSETTE: RosetteLook = { petals: [24, 34], width: 0.35, thick: 0.17, open: 0.02, shut: 1.4, bend: 0.6, cup: 0.42, wave: 0.12, point: 0.6, edge: '#8a2a3c', under: '#8b7f86', dry: '#7a5a3c', blush: 0.6, old: 0.5, bitten: 0.12, thin: 0.8 };
+export const ROSETTE: RosetteLook = { petals: [26, 36], width: 0.3, thick: 0.2, open: 0.16, shut: 1.3, bend: 0.42, cup: 0.55, wave: 0.07, point: 0.9, edge: '#b4566a', under: '#a9a29a', dry: '#8a6a4c', base: '#a5b59a', tip: '#cf7c8a', turned: 0.6, blush: 0.5, old: 0.5, bitten: 0.12, thin: 0.8 };
 
 /** Petal over petal, each turned by the golden angle: flat and long below, short and shut at the heart. */
 export function rosette(g: Growth, { at, radius, height, outer, inner }: { at: V3; radius: number; height: number; outer: Rgb; inner: Rgb }, k: RosetteLook, d: Dice, fine: number) {
   const n = round(d.between(k.petals[0], k.petals[1])), turn = d() * TURN, opened = d.between(-0.1, 0.12), broad = d.between(0.9, 1.14), lean = d.between(0, 0.14), leanTo = d() * TURN;
-  const edge = rgb(k.edge), under = rgb(k.under), dry = rgb(k.dry), hue = d.between(0, 1), pale: Rgb = blend(inner, [0.72, 0.74, 0.5], 0.35);
+  const edge = rgb(k.edge), under = rgb(k.under), dry = rgb(k.dry), hue = d.between(0, 1), sage = rgb(k.base), rose = rgb(k.tip);
   const lay = blend(outer, inner, hue * 0.35);
   for (let i = 0; i < n; i++) {
     const c = d.fork(i), t = i / (n - 1), azimuth = turn + i * GOLDEN + c.between(-0.13, 0.13), low = i < n * 0.14;
     const isOld = low && c() < k.old, isBitten = !isOld && t < 0.6 && c() < k.bitten;
-    const long = radius * mix(0.97, 0.42, pow(t, 1.15)) * c.between(0.9, 1.05) * (isOld ? 0.86 : 1), shut = pow(t, 1.3);
-    const colour = blend(lay, inner, clamp(t * 1.1 + c.between(-0.14, 0.14)));
+    const long = radius * mix(1, 0.56, pow(t, 1.2)) * c.between(0.9, 1.05) * (isOld ? 0.86 : 1), shut = pow(t, 1.05);
+    const own = blend(lay, inner, clamp(t * 1.1 + c.between(-0.14, 0.14))), colour = blend(own, rose, k.turned * c.between(0.75, 1.15));
     petal(g, {
       from: [at[0] + cos(azimuth) * radius * 0.05 * (1 - t), at[1] + height * mix(0.05, 0.3, t), at[2] + sin(azimuth) * radius * 0.05 * (1 - t)],
       azimuth, rise: mix(k.open + opened, k.shut, shut) + lean * cos(azimuth - leanTo) - (isOld ? 0.16 : 0), bend: k.bend * mix(1, 0.42, t) * c.between(0.75, 1.25) * (isOld ? -0.1 : 1), tip: isOld ? -0.5 : mix(0.3, -0.25, t) + c.between(-0.2, 0.2),
       length: long, width: long * k.width * broad * mix(1, 1.18, t) * c.between(0.92, 1.08) * (isOld ? 0.72 : 1), thick: long * k.thick * mix(1, 1.25, t) * (isOld ? 0.45 : 1), cup: k.cup * mix(1, 1.5, t) * (isOld ? 2 : 1) * c.between(0.8, 1.2),
-      belly: 0.64, point: clamp(k.point + c.between(-0.15, 0.15)), wave: k.wave * c.between(0.5, 1.4) * (isOld ? 2 : 1), waves: c.between(1.2, 2.1), swing: c() * TURN,
+      belly: 0.58, point: clamp(k.point + c.between(-0.15, 0.15)), wave: k.wave * c.between(0.5, 1.4) * (isOld ? 2 : 1), waves: c.between(1.2, 2.1), swing: c() * TURN,
       bite: isBitten ? c.between(0.55, 0.85) : 0, biteSide: c() < 0.5 ? -1 : 1, biteDeep: c.between(0.35, 0.7),
-      foot: isOld ? dry : blend(pale, colour, 0.25), body: isOld ? blend(dry, colour, 0.2) : colour, edge: isOld ? blend(dry, [0.03, 0.015, 0.01], 0.5) : edge, under: isOld ? dry : blend(under, colour, 0.4),
+      foot: isOld ? dry : blend(own, sage, k.turned * 1.4), body: isOld ? blend(dry, colour, 0.2) : colour, edge: isOld ? blend(dry, [0.03, 0.015, 0.01], 0.5) : edge, under: isOld ? dry : blend(under, colour, 0.4),
       blush: clamp(k.blush * c.between(0.6, 1.4)), hollow: mix(0.3, 0.42, t), thin: k.thin * (isOld ? 1 : mix(1, 0.7, t)), phase: c(), skin: SKIN.petal,
     }, fine, t > 0.6 ? 14 : 18, t > 0.6 ? 14 : 22);
   }
 }
 
 export type BudLook = { scales: readonly [number, number]; edge: string; collar: string; thin: number; /** Chance of one that has begun to open. */ opening: number; /** Wider and longer than published. */ swell: number };
-export const BUD: BudLook = { scales: [7, 10], edge: '#7a2a3c', collar: '#7f9468', thin: 0.55, opening: 0.3, swell: 1.12 };
+export const BUD: BudLook = { scales: [7, 10], edge: '#a04a5c', collar: '#8fa382', thin: 0.55, opening: 0.3, swell: 1.12 };
 
 /** Scales wrapped round each other to a point, on a green collar. */
 export function bud(g: Growth, { at, radius, height, colour }: { at: V3; radius: number; height: number; colour: Rgb }, k: BudLook, d: Dice, fine: number) {
@@ -192,7 +194,7 @@ export type LeafShape = {
   roll: number;
   /** Splits that run in from the edge: where along, side (-1, 1), how deep. */
   splits: readonly (readonly [number, number, number])[];
-  colour: Rgb; heart: Rgb; under: Rgb; edge: Rgb; /** How dry its edge is, 0..1. */ dry: number;
+  colour: Rgb; heart: Rgb; under: Rgb; edge: Rgb; /** How far its edge and tip have turned to that colour, 0..1. */ dry: number;
   open: number; thin: number; phase: number;
 };
 /** One broad leaf: a thin blade on a short stalk, folded along its rib, waved and uneven at the edge, arching over. */
@@ -204,7 +206,7 @@ export function leaf(g: Growth, s: LeafShape, fine: number) {
     const u = row, f = min(STEPS - 1e-4, u * STEPS), k = f | 0, t = f - k, angle = mix(rise[k], rise[k + 1], t), o = mix(out[k], out[k + 1], t), h = mix(up[k], up[k + 1], t);
     const c = cos(turn * TURN), lid = sin(turn * TURN), across = Math.sign(c) * pow(abs(c), 0.8), edge = abs(across), hand = across < 0 ? -1 : 1;
     // the outline: a stalk, broadest before the middle, a long point; the two sides are not the same
-    const blade = smooth(0.05, 0.2, u), body = pow(sin(PI * pow(clamp((u - 0.04) / 0.96), 0.72)), 0.7) * (1 + 0.075 * sin(u * 8 + s.swing * 2 + hand) + 0.035 * sin(u * 15 + s.swing + hand * 2));
+    const blade = smooth(0.05, 0.2, u), body = pow(sin(PI * pow(clamp((u - 0.04) / 0.96), 0.72)), 0.7) * (1 + 0.05 * sin(u * 6 + s.swing * 2 + hand));
     let wide = max(s.width * 0.055 * (1 - u), s.width * body * blade);
     for (const [at, side, deep] of s.splits) if (side === hand) wide *= 1 - deep * exp(-(((u - at) / 0.055) ** 2)) * smooth(0.25, 0.8, edge);
     const x = across * wide, rib = exp(-((across / 0.1) ** 2)), wavy = s.wave * s.width * pow(edge, 2.4) * blade * sin(s.waves * TURN * u + s.swing + hand * 1.3) * (1 - 0.6 * pow(u, 4));
@@ -214,8 +216,8 @@ export function leaf(g: Growth, s: LeafShape, fine: number) {
     p.x = s.from[0] + da * m - db * X; p.y = s.from[1] + h + Y * cos(angle); p.z = s.from[2] + db * m + da * X;
     p.along = u * s.length; p.across = x; p.upper = lid >= 0 ? 1 : 0;
     tint(p, s.heart, s.colour, smooth(0.02, 0.45, u + 0.35 * edge * blade)); if (lid < 0) toward(p, s.under, 0.6);
-    // it dries from the tip and from places along the edge, never as an even rim
-    toward(p, s.edge, clamp(s.dry * (smooth(0.72, 1.02, u) * 0.8 + smooth(0.6, 1, edge) * smooth(0.15, 0.9, sin(u * 7 + s.swing * 3 + hand)))));
+    // it turns from the tip and from places along the edge, never as an even rim
+    toward(p, s.edge, clamp(s.dry * (smooth(0.5, 1.02, u) * 0.85 + 0.6 * smooth(0.55, 1, edge) * smooth(-0.4, 0.9, sin(u * 5 + s.swing * 3 + hand)))));
     p.open = s.open * mix(0.6, 1, smooth(0, 0.5, u)) * (lid < 0 ? 0.8 : 1); p.thin = s.thin * (1 - 0.75 * rib) * smooth(0.06, 0.22, u);
   });
 }
@@ -233,8 +235,8 @@ export type CrownLook = {
   edge: string; under: string; heart: string; dry: string;
   thin: number;
 };
-export const CROWN: CrownLook = { leaves: [8, 11], width: 0.36, thick: 0.02, low: 0.0, high: 0.66, droop: 1.2, fold: 0.26, wave: 0.2, split: 0.11, mixed: 0.6, old: 0.14, edge: '#7c5a34', under: '#b9c48f', heart: '#c3cc86', dry: '#8a6b3f', thin: 0.95 };
-const OLIVE: Rgb = rgb('#7d8c50'), DEEP: Rgb = rgb('#4c7452');
+export const CROWN: CrownLook = { leaves: [11, 15], width: 0.29, thick: 0.06, low: 0.0, high: 0.6, droop: 0.95, fold: 0.42, wave: 0.07, split: 0.02, mixed: 0.5, old: 0.08, edge: '#c07682', under: '#aebb9a', heart: '#bccaa8', dry: '#8f7350', thin: 0.95 };
+const OLIVE: Rgb = rgb('#93a87c'), DEEP: Rgb = rgb('#5f8a78');
 
 /** Leaves over leaves round the end of a stem, in the room of a published cap: long and hanging below, young and upright at
  *  the heart. The light comes through between and through them. */
@@ -254,7 +256,7 @@ export function crown(g: Growth, { at, radius, half, colour, out: away }: { at: 
       from: [at[0] + cos(azimuth) * radius * 0.04, at[1] + half * mix(-0.35, 0.3, t), at[2] + sin(azimuth) * radius * 0.04], azimuth,
       rise: mix(k.low, k.high, pow(t, 1.25)) + 0.35 + c.between(-0.16, 0.16) - lean * cos(azimuth - to) - (aged ? 0.3 : 0), droop: k.droop * mix(1, 0.7, t) * c.between(0.75, 1.35) + (aged ? 0.3 : 0),
       length: long, width: long * k.width * c.between(0.84, 1.16), thick: max(0.006, long * k.thick), fold: k.fold * c.between(0.4, 1.5) * (aged ? 1.8 : 1), wave: k.wave * c.between(0.5, 1.5), waves: c.between(1.4, 2.8), swing: c() * TURN, roll: c.between(-0.45, 0.45), splits,
-      colour: aged ? blend(own, dry, 0.65) : young, heart: blend(heart, own, 0.3), under: blend(under, own, 0.45), edge, dry: aged ? 1 : c.between(0, 0.55), open: mix(0.72, 1, t), thin: k.thin, phase: c(),
+      colour: aged ? blend(own, dry, 0.65) : young, heart: blend(heart, own, 0.3), under: blend(under, own, 0.45), edge, dry: aged ? 1 : c.between(0.25, 0.95), open: mix(0.72, 1, t), thin: k.thin, phase: c(),
     }, fine);
   }
 }

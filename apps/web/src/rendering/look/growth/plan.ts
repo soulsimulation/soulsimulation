@@ -72,7 +72,7 @@ export function plan(shapes: readonly Shape[], kind: GrownKind, variant: number)
     put(stems, thick, 0.01, (g, fine) => stem(g, { path: line, radius: thick, colour, laid: true }, { ...k, ribs: 3 }, c.fork('grow'), fine, c.fork('sway')()));
     const cap = caps[0], own = blend(rgb(cap?.color ?? '#86a271'), colour, 0.3), look = CROWN, e = c.fork('leaf');
     for (let n = 0, many = e() < 0.5 ? 1 : 2; n < many; n++) {
-      const s = { from: line[2], azimuth: a + (n ? 2.4 : 0) + e.between(-0.5, 0.5), rise: e.between(0.2, 0.8), droop: e.between(0.9, 1.6), length: length * (n ? 0.7 : 1), width: length * 0.27, thick: Math.max(0.006, length * 0.02), fold: e.between(0.2, 0.5), wave: 0.2, waves: 3, swing: e() * 6.28, roll: e.between(-0.4, 0.4), splits: [], colour: own, heart: blend(own, rgb(look.heart), 0.5), under: rgb(look.under), edge: rgb(look.edge), dry: e.between(0, 0.8), open: 1, thin: look.thin, phase: e() };
+      const s = { from: line[2], azimuth: a + (n ? 2.4 : 0) + e.between(-0.5, 0.5), rise: e.between(0.2, 0.8), droop: e.between(0.9, 1.6), length: length * (n ? 0.7 : 1), width: length * 0.27, thick: Math.max(0.006, length * look.thick), fold: e.between(0.3, 0.6), wave: look.wave, waves: 2, swing: e() * 6.28, roll: e.between(-0.4, 0.4), splits: [], colour: own, heart: blend(own, rgb(look.heart), 0.5), under: rgb(look.under), edge: rgb(look.edge), dry: e.between(0, 0.8), open: 1, thin: look.thin, phase: e() };
       put(crown, length, 0.0008, (g, fine) => leaf(g, s, fine));
     }
   };
