@@ -730,6 +730,9 @@ pub struct Controller {
     bounded: BTreeMap<Id, i64>,
     /// The hands of each body that hold something, as the world last said ([`Controller::set_full_hands`]).
     full_hands: BTreeMap<Id, BTreeSet<Name>>,
+    /// #9423: each body that keeps a place from another by a standing order of its own, and that other, as the world
+    /// last said ([`Controller::set_place_keepers`]).
+    place_keepers: BTreeMap<Id, Id>,
 }
 
 /// Moves `body` from one of the controller's maps to the other, at rest in `pose`, for the driver steering it.
@@ -904,6 +907,14 @@ impl Controller {
     pub fn forget_log(&mut self) {
         self.unlogged = true;
         self.log = Vec::new();
+    }
+
+    /// #9423: the bodies that keep a place from another by a standing order of their own that is open now (a carrier
+    /// keeping its place from its crew's leader, moving-group rule 3), each with the body it keeps it from. Said again
+    /// at every tick by whoever runs those orders; none said, none kept. A keeper stepped in one crew with the body it
+    /// keeps its place from takes that body's step of the same tick ([`Controller::step_crews`]).
+    pub fn set_place_keepers(&mut self, keepers: BTreeMap<Id, Id>) {
+        self.place_keepers = keepers;
     }
 
     /// No bodies yet, kept in `near` (N16: `Index::fixed()` turns splitting off).
@@ -2396,7 +2407,9 @@ impl Controller {
         let joined = (!crews.is_empty()
             || joint.has_obstacles()
             || self.crossing.iter().any(|&id| self.guarded_link(id)))
-        .then(|| std::sync::Mutex::new(self.step_crews(crews, joint, &step_body, at, tree)));
+        .then(|| {
+            std::sync::Mutex::new(self.step_crews(crews, joint, &step_body, (dt, at), tree))
+        });
         let mut slots: Vec<(Id, &mut Slot)> =
             self.bodies.iter_mut().map(|(&id, s)| (id, s)).collect();
         let step_run = |run: &mut [(Id, &mut Slot)]| {
@@ -2460,12 +2473,19 @@ impl Controller {
 impl Controller {
     /// Each of `crews`' bodies stepped by `step_body` on a copy, and kept when `joint` admits its crew, else stood
     /// where it was (#6300, [`Controller::step_jointly`]): what each gave, by body.
+    ///
+    /// #9423: a crew's body that keeps its place from another of the same crew ([`Controller::set_place_keepers`]) is
+    /// stepped after it, and with it: its own input was reckoned from where that body stood and how it moved before
+    /// this tick, so the step that body tries now, less the one it took last, is added to it for this step alone
+    /// ([`keeping`]). The two then move in the same tick, start and stop together, and a leader the ground stops
+    /// carries nobody on. The keeper's step is still its own mover's, on its own ground, and the crew is admitted
+    /// together or not at all, as ever.
     fn step_crews(
         &mut self,
         crews: Vec<(Id, Vec<Id>)>,
         joint: &mut dyn Joint,
         step_body: &dyn Fn(Id, &mut Slot, &mut Gave),
-        at: Micros,
+        (dt, at): (Micros, Micros),
         tree: Option<&replica::tree::Tree>,
     ) -> BTreeMap<Id, Gave> {
         let mut joined: BTreeMap<Id, Gave> = BTreeMap::new();
@@ -2512,8 +2532,13 @@ impl Controller {
             }
         }
         for (key, crew) in crews {
+            // #9423: those the others keep their places from go first; the crew's own order otherwise.
+            let leads = |id: &Id| crew.iter().any(|k| self.place_keepers.get(k) == Some(id));
+            let order: Vec<Id> = (crew.iter().copied().filter(|id| leads(id)))
+                .chain(crew.iter().copied().filter(|id| !leads(id)))
+                .collect();
             let mut tried: Vec<(Id, Slot, Gave)> = Vec::new();
-            for id in crew {
+            for id in order {
                 if joined.contains_key(&id) || tried.iter().any(|t| t.0 == id) {
                     continue;
                 }
@@ -2521,7 +2546,18 @@ impl Controller {
                     continue;
                 };
                 let (mut copy, mut o) = (s.clone(), Gave::default());
+                let own = copy.input.velocity;
+                let led = (self.place_keepers.get(&id))
+                    .and_then(|l| tried.iter().find(|t| t.0 == *l))
+                    .and_then(|t| Some([self.bodies.get(&t.0)?.moved, t.1.moved]));
+                if let Some(step) = led
+                    && copy.track.is_none()
+                    && copy.glide.is_none()
+                {
+                    copy.input.velocity = keeping(own, &copy.moved, step, dt);
+                }
                 step_body(id, &mut copy, &mut o);
+                copy.input.velocity = own;
                 tried.push((id, copy, o));
             }
             if tried.is_empty() {
@@ -2552,6 +2588,30 @@ impl Controller {
         }
         joined
     }
+}
+
+/// #9423: the input of a body that keeps its place from another ([`Controller::set_place_keepers`]) for the tick in
+/// which that other tries the step `[was, tried]`: its `own`, and on the plan that step less the one the other took
+/// last (`was.linear`, what `own` was reckoned from), at most the fastest gait. Its own when the two are not in one
+/// frame: their axes are not each other's.
+fn keeping(own: Vec3, me: &Moved, [was, tried]: [Moved; 2], dt: Micros) -> Vec3 {
+    if dt <= 0 || was.pose.frame != me.pose.frame || tried.pose.frame != was.pose.frame {
+        return own;
+    }
+    let per = |d: i64| i64::try_from(i128::from(d) * 1_000_000 / i128::from(dt)).unwrap_or(0);
+    let (p, q) = (was.pose.position, tried.pose.position);
+    let v = Vec3::new(
+        own.x.saturating_add(per(q.x - p.x)).saturating_sub(was.linear.x),
+        own.y,
+        own.z.saturating_add(per(q.z - p.z)).saturating_sub(was.linear.z),
+    );
+    let most = i128::from(skills::close::FASTEST);
+    let len = (i128::from(v.x).pow(2) + i128::from(v.z).pow(2)).isqrt();
+    if len <= most {
+        return v;
+    }
+    let cut = |c: i64| (i128::from(c) * most / len) as i64;
+    Vec3::new(cut(v.x), v.y, cut(v.z))
 }
 
 /// `v` cut to the gait of `ground` across the ground (x and z, #3225): as asked on dry ground, else no faster than

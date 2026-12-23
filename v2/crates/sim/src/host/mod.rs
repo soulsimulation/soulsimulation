@@ -2211,6 +2211,15 @@ impl Runner {
         self.run(town, None).1
     }
 
+    /// [`Runner::tick`] with `joint`'s crews (#6300, #9423): for a world, or a test, that runs no planner.
+    pub fn tick_jointly(
+        &mut self,
+        town: &mut Town,
+        joint: &mut dyn crate::controller::Joint,
+    ) -> Result<(), Refusal> {
+        self.run_jointly(town, None, joint).1
+    }
+
     /// One tick over `town` with a planner (K18b, #3175): as [`Runner::tick`], but the clock runs no route search.
     /// The spot tables, a granted walk's legs and each walker's line come from `planned`, the planner's answers to
     /// the last tick's [`Wants`]; this tick's wants are returned, for the planner to answer before the next. A walk

@@ -1,7 +1,9 @@
 //! #9423: a load held by two carriers, read against each carrier's own body at every tick and between ticks while
 //! the crew walks: the front by its own walk, the other keeping its place from it by its follow (moving-group rule 3).
 //! The real controller, mover, walk and follow; the load's pose is the carry's own ([`Carry::pose_at`]) and its depth
-//! in a body the carry's own reading ([`clear::depth`]).
+//! in a body the carry's own reading ([`clear::depth`]). The crew is stepped as a carry's is: its bodies together or
+//! not at all, admitted by the carry's own check of the load against its holders ([`clear::step_meets`]), and the
+//! carrier that keeps its place moving with its leader's step of the same tick.
 mod common;
 
 use replica::ids::Id;
@@ -9,6 +11,8 @@ use replica::pose::Vec3;
 use replica::time::Micros;
 use sim::activity::carry::clear::{self, Stands};
 use sim::activity::carry::{Carry, GRIP_REACH, Load};
+use sim::controller::{Controller, Joint};
+use sim::mover::Body;
 use sim::host::Runner;
 use sim::walk::town::Town;
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,6 +42,62 @@ fn sheet() -> Load {
     load(2_440, 18, 1_220, 1_100)
 }
 
+/// How a crew is stepped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rule {
+    /// The carrier that keeps its place moves with its leader's step of the same tick, and no step may take the
+    /// load deeper into a holder: the rule.
+    Together,
+    /// The same without the check: what the common step does by itself.
+    Unchecked,
+    /// The check alone: each carrier steps on what it knew at the tick before.
+    CheckOnly,
+}
+
+/// The crew as the controller's joint: its two bodies step together or not at all.
+struct Hands {
+    load: Load,
+    ends: [Id; 2],
+    check: bool,
+    began: Vec<(Id, i64)>,
+    /// Ticks the crew was stood by the check.
+    held: u32,
+}
+
+impl Joint for Hands {
+    fn crews(&mut self, _: Micros) -> Vec<(Id, Vec<Id>)> {
+        vec![(common::id(94_230), self.ends.to_vec())]
+    }
+
+    fn admit(
+        &mut self,
+        _: Id,
+        _: Micros,
+        c: &Controller,
+        path: &dyn Fn(Id) -> Option<[Body; 2]>,
+    ) -> bool {
+        if !self.check {
+            return true;
+        }
+        let [f, k] = self.ends.map(|b| path(b).expect("a carrier"));
+        let node = [0, 1].map(|i| {
+            Carry::pose_at(f[i].pose.position, k[i].pose.position, self.load.carried).unwrap()
+        });
+        let holders = [(self.ends[0], f), (self.ends[1], k)].map(|(body, step)| {
+            let build = c.build(body).unwrap();
+            step.map(|m| Stands {
+                body,
+                feet: m.pose.position,
+                radius: build.size.radius_mm() * 1000,
+                height: build.height_mm * 1000,
+            })
+        });
+        let met = clear::step_meets(&self.load, node, &holders, &mut self.began).unwrap();
+        self.held += u32::from(met.is_some());
+        met.is_none()
+    }
+}
+
 struct Crew {
     town: Town,
     runner: Runner,
@@ -45,6 +105,10 @@ struct Crew {
     /// The front and the back.
     ends: [Id; 2],
     load: Load,
+    rule: Rule,
+    hands: Hands,
+    /// Which end leads the walk under way.
+    lead: usize,
 }
 
 /// What a walk did to the load and its carriers, µm.
@@ -66,6 +130,10 @@ struct Seen {
     arrived: Option<u32>,
     /// How far the front was from its goal when the reading ended.
     short: i64,
+    /// Ticks the whole crew was stood by the check.
+    held: u32,
+    /// Whether the leader's walk ended, and as done.
+    ended: Option<bool>,
 }
 
 fn at(x: i64, z: i64) -> Vec3 {
@@ -74,7 +142,7 @@ fn at(x: i64, z: i64) -> Vec3 {
 
 impl Crew {
     /// A crew of two standing `front` and `back` (µm from [`HERE`]) with `load` between them.
-    fn new(name: &[u8], load: Load, front: [i64; 2], back: [i64; 2]) -> Crew {
+    fn new(name: &[u8], load: Load, rule: Rule, front: [i64; 2], back: [i64; 2]) -> Crew {
         let (town, nodes) = common::town(name);
         let ground = nodes["ground"];
         let ends = [common::id(94_231), common::id(94_232)];
@@ -94,6 +162,15 @@ impl Crew {
             ground,
             ends,
             load,
+            rule,
+            hands: Hands {
+                load,
+                ends,
+                check: rule != Rule::Unchecked,
+                began: Vec::new(),
+                held: 0,
+            },
+            lead: 0,
         }
     }
 
@@ -133,6 +210,7 @@ impl Crew {
     /// `lead` (0 the front, 1 the back) walks to `goal`; the other keeps its place from it, turning to `end` (the
     /// offset from the leader at the goal) when one is given.
     fn walk(&mut self, lead: usize, goal: [i64; 2], end: Option<[i64; 2]>) {
+        self.lead = lead;
         let (l, f) = (self.ends[lead], self.ends[1 - lead]);
         let (lp, fp) = (self.feet(lead), self.feet(1 - lead));
         let offset = [fp.x - lp.x, fp.z - lp.z];
@@ -154,7 +232,13 @@ impl Crew {
     /// feet have it.
     fn tick(&mut self, n: u32, seen: &mut Seen) {
         let was = [self.feet(0), self.feet(1)];
-        self.runner.tick(&mut self.town).unwrap();
+        // As the world says it each tick: the carrier whose follow is open keeps its place from the leader.
+        let (l, f) = (self.ends[self.lead], self.ends[1 - self.lead]);
+        let keeps = self.rule != Rule::CheckOnly && self.runner.running(f);
+        self.runner
+            .controller
+            .set_place_keepers(keeps.then_some((f, l)).into_iter().collect());
+        self.runner.tick_jointly(&mut self.town, &mut self.hands).unwrap();
         let now = [self.feet(0), self.feet(1)];
         for k in 1..=READS {
             let part = |a: i64, b: i64| a + (b - a) * k / READS;
@@ -193,12 +277,19 @@ impl Crew {
         let goal = at(goal[0], goal[1]);
         for n in 1..=ticks {
             self.tick(n, &mut seen);
-            if seen.arrived.is_none() && common::dist(self.feet(lead), goal) <= 10_000 {
+            if seen.arrived.is_none() && common::arrived(&self.runner, self.ends[lead]).is_some() {
                 seen.arrived = Some(n);
             }
         }
-        seen.short = common::dist(self.feet(lead), goal);
+        self.close(lead, goal, &mut seen);
         seen
+    }
+
+    fn close(&self, lead: usize, goal: Vec3, seen: &mut Seen) {
+        seen.short = common::dist(self.feet(lead), goal);
+        seen.held = self.hands.held;
+        seen.ended = (self.runner.ended.get(&self.ends[lead]))
+            .map(|(_, p)| matches!(p, replica::host::Progress::Done));
     }
 }
 
@@ -218,12 +309,30 @@ const BEYOND: i64 = 167_500;
 
 /// One walk of a crew that begins along x, the front at -x: who leads, where to, and the turn (the leader's offset to
 /// the other at the goal, as a direction).
-fn run(name: &[u8], load: Load, lead: usize, goal: [i64; 2], turn: Option<[i64; 2]>) -> Seen {
+fn begun(
+    name: &[u8],
+    load: Load,
+    rule: Rule,
+    lead: usize,
+    goal: [i64; 2],
+    turn: Option<[i64; 2]>,
+) -> Crew {
     let half = load.half_length + BEYOND;
-    let mut crew = Crew::new(name, load, [-half, 0], [half, 0]);
+    let mut crew = Crew::new(name, load, rule, [-half, 0], [half, 0]);
     let offset = if lead == 0 { [2 * half, 0] } else { [-2 * half, 0] };
     crew.walk(lead, goal, turn.map(|t| turned(offset, t)));
-    crew.watch(lead, goal, 120)
+    crew
+}
+
+fn run(
+    name: &[u8],
+    load: Load,
+    rule: Rule,
+    lead: usize,
+    goal: [i64; 2],
+    turn: Option<[i64; 2]>,
+) -> Seen {
+    begun(name, load, rule, lead, goal, turn).watch(lead, goal, 160)
 }
 
 fn mm(v: i64) -> String {
@@ -234,7 +343,7 @@ fn say(what: &str, s: &Seen) {
     let grew = [0, 1].map(|k| s.deepest[k] - s.began[k]);
     let at_ticks = [0, 1].map(|k| s.at_ticks[k] - s.began[k]);
     println!(
-        "TURN {what}: began {} {} | deeper by {} {} (tick {}) | at ticks {} {} | span {}..{} | reach {} | arrived {:?} short {}",
+        "TURN {what}: began {} {} | deeper by {} {} (tick {}) | at ticks {} {} | span {}..{} | reach {} | arrived {:?} short {} | stood {} ended {:?}",
         mm(s.began[0]),
         mm(s.began[1]),
         mm(grew[0]),
@@ -247,6 +356,8 @@ fn say(what: &str, s: &Seen) {
         mm(s.reach),
         s.arrived,
         mm(s.short),
+        s.held,
+        s.ended,
     );
 }
 
@@ -262,19 +373,150 @@ fn walks() -> Vec<(&'static str, Load, usize, [i64; 2], Option<[i64; 2]>)> {
         ("sheet, front inward, turn left", sheet(), 0, [-s + 1_000_000, 200_000], Some([2_000_000, -800_000])),
         ("sheet, front inward, turn right", sheet(), 0, [-s + 1_000_000, -200_000], Some([2_000_000, 800_000])),
         ("plank, back inward, turn left", plank(), 1, [p - 1_000_000, 200_000], Some([-2_000_000, -800_000])),
-        ("plank, pivot on a short walk", plank(), 0, [-p + 100_000, 0], Some([0, -2_000_000])),
+        ("plank, pivot on a short walk", plank(), 0, [-p + 400_000, 0], Some([0, -2_000_000])),
         ("plank, straight, leader away", plank(), 0, [-p - 3_000_000, 0], None),
         ("plank, straight, leader toward", plank(), 0, [-p + 2_000_000, 0], None),
         ("sheet, straight, leader toward", sheet(), 0, [-s + 2_000_000, 0], None),
     ]
 }
 
-/// What each walk does to the load, said for the record (`--nocapture`).
-#[test]
-fn a_carried_turn_is_read_against_both_carriers() {
-    for (k, (what, load, lead, goal, turn)) in walks().into_iter().enumerate() {
-        let seen = run(format!("carry-turn-{k}").as_bytes(), load, lead, goal, turn);
-        say(what, &seen);
-        assert!(seen.reach <= GRIP_REACH, "{what}: a grip out of reach, {}", seen.reach);
+/// How much deeper a load may read and still be no deeper (`clear`'s own allowance for rounded turns), µm.
+const READ: i64 = 1_000;
+
+fn no_deeper(what: &str, s: &Seen) {
+    for k in 0..2 {
+        assert!(
+            s.deepest[k] <= s.began[k] + READ,
+            "{what}: the load went {} µm deeper into carrier {k} (tick {})",
+            s.deepest[k] - s.began[k],
+            s.at
+        );
     }
+    assert!(s.reach <= GRIP_REACH, "{what}: a grip out of reach, {}", s.reach);
+}
+
+/// The rule: on every walk the load is never deeper in either carrier than as the walk began, at a tick or between
+/// two, the walk ends done, the crew is never stood, and each grip stays in its carrier's reach. The same walks with
+/// the common step unchecked and with the check alone are said beside it.
+#[test]
+fn a_crew_that_steps_together_never_takes_its_load_deeper_into_a_carrier() {
+    for (k, (what, load, lead, goal, turn)) in walks().into_iter().enumerate() {
+        let name = format!("carry-turn-{k}");
+        let seen = run(name.as_bytes(), load, Rule::Together, lead, goal, turn);
+        say(what, &seen);
+        no_deeper(what, &seen);
+        assert_eq!(seen.ended, Some(true), "{what}: the walk did not end done");
+        assert_eq!(seen.held, 0, "{what}: the crew was stood");
+        let unchecked = run(name.as_bytes(), load, Rule::Unchecked, lead, goal, turn);
+        say(&format!("{what} [unchecked]"), &unchecked);
+        let alone = run(name.as_bytes(), load, Rule::CheckOnly, lead, goal, turn);
+        say(&format!("{what} [check alone]"), &alone);
+        // The check alone never lets the load deeper either: what it costs is said above.
+        no_deeper(&format!("{what} [check alone]"), &alone);
+    }
+}
+
+/// The carrier that should keep its place has no order (it never began, or stalled): the leader's walk toward it is
+/// stood by the check, tick after tick, and the load is never deeper. The leader walking away is not stood: the
+/// load only comes away from both.
+#[test]
+fn a_carrier_that_does_not_follow_is_never_walked_into() {
+    for (what, goal, stood) in [("toward", 1_000_000, true), ("away", -1_000_000, false)] {
+        let (load, half) = (plank(), plank().half_length + BEYOND);
+        let mut crew = Crew::new(b"carry-turn-stalled", load, Rule::Together, [-half, 0], [half, 0]);
+        let goal = [-half + goal, 0];
+        let body = *crew.runner.controller.body(crew.ends[0]).unwrap();
+        let to = at(goal[0], goal[1]);
+        common::walk(&mut crew.runner, &mut crew.town, body, SPEED, crew.ground, to).unwrap();
+        let seen = crew.watch(0, goal, 40);
+        say(&format!("no follow, leader {what}"), &seen);
+        no_deeper(what, &seen);
+        assert_eq!(seen.held > 0, stood, "{what}: stood {}", seen.held);
+        let back = crew.feet(1);
+        assert_eq!([back.x, back.z], [HERE[0] + half, HERE[1]], "{what}: the other never moved");
+    }
+}
+
+/// A stop in mid-turn (the leader's walk ended by the world) and a leave in mid-turn (the other's follow ended while
+/// the leader walks on toward it): the load is never deeper.
+#[test]
+fn a_stop_and_a_leave_in_mid_turn_never_take_the_load_deeper() {
+    let name = |n: &str| replica::encode::Name::new(n).unwrap();
+    for (what, who) in [("stop", 0), ("leave", 1)] {
+        let (load, half) = (plank(), plank().half_length + BEYOND);
+        let goal = [-half + 1_000_000, 200_000];
+        let mut crew = begun(
+            format!("carry-turn-{what}").as_bytes(),
+            load,
+            Rule::Together,
+            0,
+            goal,
+            Some([2_000_000, -800_000]),
+        );
+        let feet = [crew.feet(0), crew.feet(1)];
+        let (began, reach) = crew.read(feet);
+        let mut seen = Seen {
+            began,
+            deepest: began,
+            at_ticks: began,
+            reach,
+            span: [common::dist(feet[0], feet[1]); 2],
+            ..Seen::default()
+        };
+        for n in 1..=80 {
+            if n == 7 {
+                crew.runner.end(crew.ends[who], name("souls:test-ended"));
+            }
+            crew.tick(n, &mut seen);
+        }
+        crew.close(0, at(goal[0], goal[1]), &mut seen);
+        say(&format!("{what} in mid-turn"), &seen);
+        no_deeper(what, &seen);
+    }
+}
+
+/// What the rule costs a tick, said for the record (`--nocapture`, in a release build): a crew's walk stepped with no
+/// joint, the same stepped together with the check, and the check by itself.
+#[test]
+fn what_a_step_together_costs() {
+    let timed = |rule: Option<Rule>| {
+        let (load, half) = (plank(), plank().half_length + BEYOND);
+        let mut crew = Crew::new(b"carry-turn-cost", load, rule.unwrap_or(Rule::Together), [-half, 0], [half, 0]);
+        crew.walk(0, [-half - 3_000_000, 0], None);
+        let began = std::time::Instant::now();
+        for _ in 0..40 {
+            match rule {
+                Some(_) => {
+                    let keeper = (crew.ends[1], crew.ends[0]);
+                    crew.runner.controller.set_place_keepers([keeper].into_iter().collect());
+                    crew.runner.tick_jointly(&mut crew.town, &mut crew.hands).unwrap();
+                }
+                None => crew.runner.tick(&mut crew.town).unwrap(),
+            }
+        }
+        began.elapsed().as_micros() / 40
+    };
+    let (mut alone, mut together) = (u128::MAX, u128::MAX);
+    for _ in 0..5 {
+        alone = alone.min(timed(None));
+        together = together.min(timed(Some(Rule::Together)));
+    }
+    let (load, half) = (plank(), plank().half_length + BEYOND);
+    let stands = |x: i64| Stands {
+        body: common::id(1),
+        feet: Vec3::new(x, 0, 0),
+        radius: 280_000,
+        height: 1_750_000,
+    };
+    let node = |d: i64| Carry::pose_at(Vec3::new(-half + d, 0, d), Vec3::new(half + d, 0, 0), load.carried).unwrap();
+    let holders = [[stands(-half), stands(-half + 70_000)], [stands(half), stands(half + 70_000)]];
+    let began = std::time::Instant::now();
+    let mut kept = Vec::new();
+    for _ in 0..10_000 {
+        std::hint::black_box(clear::step_meets(&load, [node(0), node(70_000)], &holders, &mut kept).unwrap());
+    }
+    println!(
+        "COST a tick of the walk: no joint {alone} us, together with the check {together} us; the check alone {} ns a step",
+        began.elapsed().as_nanos() / 10_000
+    );
 }

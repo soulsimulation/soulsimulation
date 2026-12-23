@@ -187,6 +187,56 @@ pub fn meets(load: &Load, track: &[(Vec3, Quat)], holders: &[Stands]) -> R<Optio
     Ok(None)
 }
 
+/// #9423: the first of a held load's `holders` whose body one step of its crew would take it deeper into than it was
+/// when that holder was first read (`began`, kept by the carry: each holder and how deep the load was in it then), and
+/// how deep, µm; none when the step takes it no deeper into any of them. `node`: where the load's node is before the
+/// step and after it. Each holder: its body where it stands before the step and after it. The way between is read as
+/// [`meets`] reads a track, the node and each foot going straight from one end to the other, at least twice. The
+/// allowance for rounded turns ([`READ`]) is from where each holder began, once, never from the step before: steps
+/// that each go a little deeper do not add up. A holder not read before is read where it stands before the step, and
+/// one no longer of the crew is forgotten. A load already deeper in a holder than that as the step begins may stay
+/// so or come away.
+pub fn step_meets(
+    load: &Load,
+    node: [(Vec3, Quat); 2],
+    holders: &[[Stands; 2]],
+    began: &mut Vec<(Id, i64)>,
+) -> R<Option<(Id, i64)>> {
+    began.retain(|(b, _)| holders.iter().any(|h| h[0].body == *b));
+    let n = reads(load, node[0], node[1])?.max(2);
+    for [was, next] in holders {
+        let from = match began.iter().find(|(b, _)| *b == was.body) {
+            Some((_, deep)) => *deep,
+            None => {
+                let deep = depth(load, node[0], was)?;
+                began.push((was.body, deep));
+                deep
+            }
+        };
+        // One already deeper than it began (set so by something that is no step of its crew) may still stand or come
+        // away: it is held to where it is.
+        let from = (from + READ).max(depth(load, node[0], was)?);
+        let part = |a: i64, b: i64, k: i64| {
+            a + i64::try_from(i128::from(b - a) * i128::from(k) / i128::from(n)).unwrap_or(0)
+        };
+        for k in 1..=n {
+            let stands = Stands {
+                feet: Vec3::new(
+                    part(was.feet.x, next.feet.x, k),
+                    part(was.feet.y, next.feet.y, k),
+                    part(was.feet.z, next.feet.z, k),
+                ),
+                ..*next
+            };
+            let deep = depth(load, between(node[0], node[1], (0, n), k)?, &stands)?;
+            if deep > from {
+                return Ok(Some((was.body, deep)));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// How many times the way from `from` to `to` is read.
 fn reads(load: &Load, from: (Vec3, Quat), to: (Vec3, Quat)) -> R<i64> {
     let mut far = 0;

@@ -2967,6 +2967,10 @@ pub struct Carry {
     released: Option<Box<released::BoxAtRest>>,
     /// A step its carriers have taken with it whose sample is not written yet (#6300, [`Carry::stage`]).
     pub staged: Option<Staged>,
+    /// #9423: each of its holders and how deep the held load was in that holder's body when it was first read on a
+    /// step in its carriers' hands ([`clear::step_meets`]): no step takes it deeper into that body than this. A
+    /// restart reads them again where the crew stands then.
+    pub held_deep: Vec<(Id, i64)>,
 }
 
 /// A carry's step checked and taken with its carriers' own, before its sample is written (#6300): the controller may
@@ -3097,6 +3101,7 @@ impl Carry {
             aside: None,
             bend: None,
             released: None,
+            held_deep: Vec::new(),
         }
     }
 
@@ -3129,6 +3134,7 @@ impl Carry {
             bend: self.bend,
             released: self.released.clone(),
             staged: self.staged,
+            held_deep: self.held_deep.clone(),
         }
     }
 

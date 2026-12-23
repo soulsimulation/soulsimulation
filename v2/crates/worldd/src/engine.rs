@@ -853,6 +853,43 @@ impl sim::controller::Joint for CarryJoint<'_> {
         if apart {
             return true;
         }
+        // #9423: a step of the crew never takes the load in its hands deeper into one of its own holders' bodies than
+        // it was when that holder was first read (a holder who stands while another walks toward it, a place not
+        // kept). The whole crew stands this tick, the load where it was, nothing staged and no grip broken, as for a
+        // body in its way: the holder is named. A load still on its lift's track is the lift's to judge (#8486).
+        if !carry.lifting()
+            && let Some(Ok(node)) = &sample
+        {
+            let stood = |b: Id| {
+                let [was, next] = path(b)?;
+                let build = controller
+                    .build(b)
+                    .unwrap_or(replica::kinds::sizes::Build::STANDARD);
+                let stands = |m: &sim::mover::Body| {
+                    Some(sim::activity::carry::clear::Stands {
+                        body: b,
+                        feet: feet_on(live, ground, m)?,
+                        radius: build.size.radius_mm() * 1000,
+                        height: build.height_mm * 1000,
+                    })
+                };
+                Some([stands(&was)?, stands(&next)?])
+            };
+            let holders: Option<Vec<_>> = (ends.into_iter())
+                .chain(carry.sides.iter().map(|s| s.0))
+                .map(stood)
+                .collect();
+            let mut began = std::mem::take(&mut carry.held_deep);
+            let met = holders.map(|h| {
+                sim::activity::carry::clear::step_meets(&carry.load, *node, &h, &mut began)
+            });
+            carry.held_deep = began;
+            if let Some(Ok(Some((holder, _)))) = met {
+                lift_held(&mut e.lift_holds, key, Some(holder), at);
+                carry.hold_lift(at);
+                return false;
+            }
+        }
         // Its ground's geometry is not read: nobody steps into what is not known. The engine's tick stops the carry.
         let Some((_, _, fixed, _)) = e.fixed.get(&carry.ground) else {
             return false;

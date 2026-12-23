@@ -479,6 +479,22 @@ pub fn step(
         eprintln!("worldd: standing follow input refused: {refusal}");
     }
     b.orders.finish(&mut b.runner.controller, &staged, now);
+    // #9423: each body whose own open order, stepped this tick, keeps it a place from another (a carrier's from its
+    // crew's leader, moving-group rule 3), with that other: in the controller's step of this tick it moves with it.
+    // Said again at every tick, so an order that ended, expired or was replaced keeps nobody.
+    let keepers = staged
+        .controls
+        .iter()
+        .filter_map(|(body, _, _)| match &b.orders.open(*body)?.what {
+            sim::orders::What::Follow {
+                leader,
+                at: Some(_),
+                ..
+            } => Some((*body, *leader)),
+            _ => None,
+        })
+        .collect();
+    b.runner.controller.set_place_keepers(keepers);
     for t in takes {
         let actor = b
             .orders

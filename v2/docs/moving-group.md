@@ -93,6 +93,19 @@ and every other carrier that is not moving on its own (no move, no order of its 
 lift or take (worldd's `keep_carry_orders`, the engine's `carry_follows`). So one walk moves the crew: separate agents
 need not set off within the 0.7 s a 1 m stretch allows.
 
+**The crew steps together (#9423).** A follow reads where its leader stood before the tick, so by itself a carrier
+would set off, stop and turn one tick after its front, and the load, held between them, would be pushed into both
+bodies by half of what the front walked toward the other in that tick (34 mm at a walk). So: (1) the place's own
+motion is fed to the carrier as a velocity, the way it points (`Follow::step_at`); (2) in the controller's step a
+carrier whose own open follow keeps it a place from another body of its crew is stepped after that body, with the
+step that body tries in this tick in place of the one it took in the last (`Controller::set_place_keepers`,
+`step_crews`): they start, stop and turn in the same tick, and a front the ground stops carries nobody on; (3) no
+step of the crew takes the load deeper into a holder's body than it was when that holder was first read, at the
+step's end or on its way (`sim::activity::carry::clear::step_meets`, 1 mm for rounding, once): such a step is not
+taken, the whole crew stands that tick with its load and its grips, and the walk ends by its own stall rule if
+nothing changes. A carrier with no open follow is fed nothing. Nothing here gives a body an input its own order did
+not ask for: the follow already names the leader, the place and the goal; only the tick it is read at changes.
+
 **The crew turns with its front.** A front's walk that names the carry's heading at its goal (the walk's parameter 3,
 `[x, z]`, from the back toward the front: the client's `carry to <crew> <bay> <slot>` and `carry to <crew> the loading
 spot` send it, so a load goes into a slot or a bay square), or that goes to a pose of the way a lift found (0.135 R2:

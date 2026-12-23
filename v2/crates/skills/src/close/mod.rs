@@ -559,15 +559,24 @@ impl Follow {
             me.y,
             them.z.saturating_add(offset[1]),
         );
-        // The place's own pace: the leader's, and the swing's while it turns.
-        let pace = match self.place.replace((place, now)) {
-            Some((was, at)) if now > at && self.turn.is_some() => i64::try_from(
-                i128::from(apart(was, place)) * i128::from(MICROS_PER_SECOND)
-                    / i128::from(now - at),
-            )
-            .unwrap_or(pace)
-            .max(pace),
-            _ => pace,
+        // The place's own motion since the last step (#9423): the leader's, and the swing's while it turns, as a
+        // velocity on the plan. Its pace is that motion's, never less than the leader's.
+        let turning = self.turn.is_some();
+        let drift = match self.place.replace((place, now)) {
+            Some((was, at)) if now > at => {
+                let per = |d: i64| {
+                    i64::try_from(
+                        i128::from(d) * i128::from(MICROS_PER_SECOND) / i128::from(now - at),
+                    )
+                    .unwrap_or(0)
+                };
+                Vec3::new(per(place.x - was.x), 0, per(place.z - was.z))
+            }
+            _ => Vec3::ZERO,
+        };
+        let pace = match turning {
+            true => apart(Vec3::ZERO, drift).max(pace),
+            false => pace,
         };
         let gap = apart(me, place);
         if self.lost(host, gap > LET_GO) {
@@ -628,13 +637,25 @@ impl Follow {
                 }
             }
         }
-        let speed = if gap <= THERE && pace == 0 {
-            0
+        // #9423: the place's own motion, and the gap closed in a second and a half toward it, each the way it points:
+        // a carrier at its place moves as its place does, whichever way that is, and is never sent along the
+        // direction of a gap of a few µm. At most the place's pace, or a jog's.
+        let velocity = if gap <= THERE && pace == 0 {
+            Vec3::ZERO
         } else {
-            (pace + gap * 2 / 3).clamp(0, pace.clamp(FAST, FASTEST))
+            let want = Vec3::new(
+                drift.x.saturating_add((place.x - me.x) * 2 / 3),
+                0,
+                drift.z.saturating_add((place.z - me.z) * 2 / 3),
+            );
+            let (speed, most) = (apart(Vec3::ZERO, want), pace.clamp(FAST, FASTEST));
+            match speed > most {
+                true => along(want.x, want.z, most),
+                false => want,
+            }
         };
-        self.asked = Some((gap, now, speed));
-        go(host, along(place.x - me.x, place.z - me.z, speed));
+        self.asked = Some((gap, now, apart(Vec3::ZERO, velocity)));
+        go(host, velocity);
         Progress::Going
     }
 
