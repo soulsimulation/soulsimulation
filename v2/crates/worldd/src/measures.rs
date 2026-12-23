@@ -491,10 +491,11 @@ impl Measures {
             ",\"takes\":{{\"beyond_arm\":{}}}",
             TAKES_BEYOND_ARM.load(Ordering::Relaxed)
         );
-        let [n, oldest] = [&LOADS_IN_AIR, &OLDEST_IN_AIR_S].map(|m| m.load(Ordering::Relaxed));
+        let [n, oldest, leaning, new] =
+            [0, 1, 2, 3].map(|i| LOADS_IN_AIR[i].load(Ordering::Relaxed));
         let _ = write!(
             o,
-            ",\"loads_in_air\":{{\"count\":{n},\"oldest_s\":{oldest}}}"
+            ",\"loads_in_air\":{{\"count\":{n},\"oldest_s\":{oldest},\"leaning_needs_crew\":{leaning},\"not_looked_yet\":{new}}}"
         );
         OWED_MAPS.json(&mut o);
         STREAM.json("stream", &mut o);
@@ -1030,16 +1031,18 @@ pub static FROZEN_KEPT: AtomicU64 = AtomicU64::new(0);
 /// started, with nothing about the thing or the body; not in the log or the state.
 pub static TAKES_BEYOND_ARM: AtomicU64 = AtomicU64::new(0);
 
-/// The loads that hang in the air now with nobody at them, since their last carrier went and no place near took them,
-/// and how many seconds of world time the first of them has (`loads_in_air` in `health.json`, #9493).
-static LOADS_IN_AIR: AtomicU64 = AtomicU64::new(0);
-static OLDEST_IN_AIR_S: AtomicU64 = AtomicU64::new(0);
+/// The loads that hang in the air now with nobody at them, since their last carrier went and no place near took them;
+/// how many seconds of world time the first of them has; how many of them lean, so that only a crew can set them down;
+/// and for how many of the others no place was looked for yet (`loads_in_air` in `health.json`, #9493).
+static LOADS_IN_AIR: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
-/// Written by the clock thread each tick: how many hang, and how long the oldest has, µs.
-pub fn loads_in_air(count: usize, oldest: i64) {
-    LOADS_IN_AIR.store(count as u64, Ordering::Relaxed);
+/// Written by the clock thread each tick: how many hang, how long the oldest has, µs, how many lean, and how many were
+/// not looked at yet.
+pub fn loads_in_air(count: u64, oldest: i64, leaning: u64, new: u64) {
     let s = u64::try_from(oldest / 1_000_000).unwrap_or(0);
-    OLDEST_IN_AIR_S.store(s, Ordering::Relaxed);
+    for (m, n) in LOADS_IN_AIR.iter().zip([count, s, leaning, new]) {
+        m.store(n, Ordering::Relaxed);
+    }
 }
 
 /// The loads let go with no walkers' map and the thread that prepares theirs (`owed_maps` in `health.json`, #9369):

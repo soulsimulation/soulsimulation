@@ -1,6 +1,7 @@
 import type { HeldEntry } from '../../../mars/viewer/app/engine-view/held-entry.ts';
 import { heldMeshBounds, type HeldPicture } from '../../../mars/viewer/app/engine-view/held-projection.ts';
 import { heldKindOf, entityId } from './v2-engine/held-kind.ts';
+import type { PastThings } from './v2-engine/history-feed.ts';
 import {handActuatorFrame,knockContacts,opPoint,HAND_REACH_SECONDS,LOCK_TURN_SECONDS,type HandActuatorMotion} from '../../../mars/viewer/engine/social/hand-motion.ts';
 import {lockPose, paletteTint, applyLook} from './gen-mesh/vocab-look.ts';
 import { drawnMove, still } from './v2-engine/drawn-frame.ts';
@@ -823,6 +824,21 @@ export class WorldEntityLayer {
     for(const id of this.nativeTransports.keys())if(!poses[id]){this.live.add(id);const d=this.drawn.get(id);if(d)d.settled=false;}
     this.nativeTransports=new Map(Object.entries(poses));for(const id of this.nativeTransports.keys())this.live.add(id);
   }
+  /** #9849: looking back, what is in a hand at some time in the window shown (history-feed.ts thingsHeld), where it was then.
+   *  What the layer draws today is moved there; what it does not (in a hand today, or gone since) is made from its record. */
+  private past=new Map<string,{pose:PastThings[string]['pose'];made?:HeldPicture|null}>();
+  pastThings(things:PastThings={}){
+    for(const[id,was]of this.past)if(!things[id]){was.made?.dispose();this.past.delete(id);
+      // back in the present it lies as it does now, turned as it is
+      const d=this.drawn.get(id),e=this.model?.entities.get(id);if(d&&e){d.obj.rotation.set(0,this.model!.worldPose(e).yaw,0);applyTilt(d.obj,e);d.settled=false;this.live.add(id);}}
+    for(const[id,{entry,pose}]of Object.entries(things)){
+      let p=this.past.get(id);if(p)p.pose=pose;else this.past.set(id,p={pose});
+      const d=this.drawn.get(id);
+      if(d){p.made?.dispose();p.made=undefined;this.nativeTransports.set(id,pose??this.nativeTransports.get(id)??{p:d.to.p.toArray(),q:[1,0,0,0]});this.live.add(id);continue;}
+      if(p.made===undefined&&pose&&heldKindOf(entry)&&(p.made=this.heldPicture(entry)))this.thingsGroup.add(p.made.object);
+      if(p.made){const o=p.made.object;o.visible=!!pose;if(pose){o.position.fromArray(pose.p);o.quaternion.set(pose.q[1],pose.q[2],pose.q[3],pose.q[0]);}}
+    }
+  }
   private recordedItems = new Set<string>();
   private missingItemAt = new Map<string,number>();
   private lightMoves = new Set<string>();
@@ -1481,8 +1497,9 @@ export class WorldEntityLayer {
   /** Interior view (building/1's mesh sets `userData.interior`): a thing on a storey its building hides is hidden too. */
   private interiorVisible(id: string, d: Drawn): boolean {
     if (!this.model) return true;
+    const past = this.past.get(id); if (past?.pose === null) return false;   // #9849: looking back, in a hand then
     // entry 42: a thing kept in a shut drawer or locker is not seen, unless a hand is opening or closing it right now
-    const box = this.keptIn.get(id); if (box && !(this.movingBoxes.has(box) && this.now - this.movingAt < 200) && this.model.entities.get(box)?.state?.open !== true) return false;
+    const box = this.keptIn.get(id); if (box && !past && !(this.movingBoxes.has(box) && this.now - this.movingAt < 200) && this.model.entities.get(box)?.state?.open !== true) return false;
     // PERF-EVENTLOOP: which building (if any) holds a thing, and on which slot, is resolved once and again only when an ancestor
     // it walked through is drawn, redrawn or removed (touchDependents), or its host's object left the scene (redrawn since)
     let c = d.interior;
@@ -1585,6 +1602,7 @@ export class WorldEntityLayer {
     this.sectors.clear();
     for (const d of this.drawn.values()) disposeObject(d.obj);
     for (const owner of this.geometryOwners.keys()) this.releaseGeometry(owner);
+    for(const p of this.past.values())p.made?.dispose();this.past.clear();
     this.drawn.clear();this.lain.clear();this.tugged.clear();this.live.clear();this.visDirty.clear();this.openings.clear();this.dependents.clear();this.interiors.clear();this.hostState.clear();this.glowSteady.clear();this.glowAnim.clear();
     this.ring?.clear(); this.ring = null; this.streaming = null; this.streamQueue = []; this.streamQueued.clear(); this.unloadQueue = []; this.streamPending.clear(); this.sectorWork = null;
     this.recordedItems.clear();this.missingItemAt.clear();this.lightMoves.clear();this.keptIn.clear();this.movingBoxes.clear();
@@ -1904,7 +1922,7 @@ export class WorldEntityLayer {
     const resolved = heldKindOf(entry); if (!resolved) return null;
     if(mode==='probe'){try{return this.probeHeld(entry,resolved);}catch{return null;}}
     // The stream world layer removes hand children; never draw a second copy during that handoff.
-    if (this.drawn.has(entityId(entry.id)) || entry.origin && this.drawn.has(entry.origin)) return null;
+    if ([entityId(entry.id), entry.origin].some((id) => id && this.drawn.has(id) && this.past.get(id)?.pose !== null)) return null;
     const entity = { id: entry.id, def: resolved.def.ref, in: { parent: 'world' }, state: resolved.state,
       ...(entry.params ? { params: entry.params } : {}) } as Entity;
     const object = this.build(entity, resolved.def); if (!object) return null;

@@ -249,7 +249,8 @@ read back. Your activity gets its own file beside it:
    on a sofa about 3.3 m away, and its "nobody moved" check holds only because the toast's `within_mm` is 15000.
    Drop the spread layout and the sofa, and place every member within your roles' `within_mm` (the trial put twenty
    in four rows of five, 0.7 m apart, within 2.2 m of a bell whose `within_mm` is 3000). A member beyond it walks
-   on joining; a join that does more than link the member is refused `thing-reserved` while another's walks. A role with places of the thing's own
+   on joining; a join that does more than link the member is refused `thing-reserved` while another's walks, and one that
+   only links it when those there and those on their way leave no room in the link's `most`. A role with places of the thing's own
    (`"in": "this"`) or a seat (`"posture": "sit"`) needs those places registered with the bodies, as a served world
    does (`b.add_place(sim::slots::PlaceAt { .. })`, as `sofa_places` and `circle_place` in `acts.rs`); without them
    the join is refused `arg-missing`. A seated role gets one seat per member (the shared meal's test,
