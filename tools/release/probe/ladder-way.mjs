@@ -89,18 +89,20 @@ async function trial(label, extra, cases, first = null) {
         const s = await seat.cli('status');
         say('  status', short(s));
         await where(seat, 'arrived');
-        if (c.look) {
+        const dress = async () => {
           const f = join(dir, `${name}.json`);
           writeFileSync(f, JSON.stringify(LOOK));
           say('  look set', short(await seat.cli('look', 'set', f)));
           await wait(3000);
-        }
+        };
+        if (c.look) await dress();
         for (const act of c.first ?? []) {
           const a = await seat.cli('act', act.do);
           say(`  ${act.do}`, short(a));
           if (act.ends && a.ok === true) say('  ended', short(await follow(seat, a, 240_000)));
           else await wait(act.ms ?? 3500);
         }
+        if (c.lookThen) await dress();   // tall only once it stands there: a tall body is refused the walk to the fountain
         await where(seat, 'before the climb');
         const t0 = Date.now();
         let a = await seat.cli('act', 'climb:barn-ladder');
@@ -135,12 +137,12 @@ const far = [{ do: 'walk:fountain', ms: 3500 }];
 const quad = [{ do: 'walk:fountain', ends: true }];
 const near = [{ do: 'walk:barn-craft-table', ends: true }];
 const rows = await trial('fresh', {}, [
-  ['Lookout', { what: 'the look, 1.9 m tall, from the quad\'s fountain', look: true, first: quad }],
+  ['Lookout', { what: 'from the quad\'s fountain, dressed at 1.9 m there', lookThen: true, first: quad }],
   ['Plain', { what: 'a plain body, from the quad\'s fountain', first: quad }],
 ], opt('plans') ? plans : null);
 const again = opt('again-bin');
 if (again) rows.push(...await trial('again', { V2_BIN: resolve(again), V2_REPLICA_PKG: resolve(opt('again-pkg')) }, [
-  ['Oldworld', { what: 'the same world started by the newer engine: 1.9 m tall, from the quad\'s fountain', look: true, first: quad }],
+  ['Oldworld', { what: 'the same world started by the newer engine: from the quad\'s fountain, dressed at 1.9 m there', lookThen: true, first: quad }],
   ['Oldplain', { what: 'the same world started by the newer engine: a plain body, from the quad\'s fountain', first: quad }],
 ]));
 say('ROWS');

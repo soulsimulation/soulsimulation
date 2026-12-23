@@ -12,9 +12,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { release: v0.194, kit: '2.44', again: '2.45', plans: plans }
-          - { release: v0.195, kit: '2.45', again: '', plans: plans }
-          - { release: v0.197, kit: '2.48', again: '', plans: plans }
+          - { release: v0.194, kit: '2.44', again: '2.45', plans: '' }
+          - { release: v0.195, kit: '2.45', again: '', plans: '' }
+          - { release: v0.197, kit: '2.48', again: '', plans: '' }
     name: ladder ${{ matrix.release }} ${{ matrix.plans }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
