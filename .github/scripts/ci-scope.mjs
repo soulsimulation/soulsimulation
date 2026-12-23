@@ -156,12 +156,14 @@ export const JOBS = [
   // Where a thing set down rests against the top that is drawn (#9806): when an entry, a kind of the kit, a template or a
   // map that names them, or what draws them changes. It pulls the few stored meshes it reads itself. `pathsOnly`.
   { name: 'set-down', kind: 'set-down', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(content\/(kinds\/|worlds\/[^/]+\/map\.json$)|worlds\/(templates\/[^/]+\.json$|core-assets\/)|packages\/(world-compiler|generators)\/src\/|apps\/web\/src\/gen-mesh\/|v2\/tools\/import-eden\/(export|bake)\/|tools\/set-down\/|tools\/entry\/look\.mjs$|tools\/mesh-floors\/tops\.mjs$)/ },
+  // Where a world template lays something where it can't lie (#10061): only when a template or the check changes. `pathsOnly`.
+  { name: 'template-clear', kind: 'template-clear', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(worlds\/templates\/[^/]+\.json$|tools\/template-clear\/)/ },
   // tools/playtest's own unit tests (#6669; .github/scripts/playtest-tests.mjs): `pathsOnly`, so only a change under
   // tools/playtest (or the list itself), to a kind or an activity's short file, which its tests read (#9454 left
   // meal.test.mjs red on main), and the daily full run add it. The slow ones run in playtest-nightly below. It
   // also runs the media tools' tests (MEDIA), which need its ffmpeg or models, so a change to their folders adds it (#7684),
   // and the proof tools' page-reading tests (BROWSER), which need the Chromium it installs (#6497).
-  { name: 'playtest', kind: 'playtest', light: true, assets: true, steps: [], pathsOnly: true, paths: /^(tools\/playtest\/|content\/(kinds|activities)\/|tools\/(camera-reel|cdn|launch-video|mars-fidelity|mesh-floors|recording-meta|stream)\/|tools\/proof\/clip-(meta|privacy)|\.github\/scripts\/playtest-tests\.mjs$)/ },
+  { name: 'playtest', kind: 'playtest', light: true, assets: true, steps: [], pathsOnly: true, paths: /^(tools\/playtest\/|content\/(kinds|activities)\/|tools\/(camera-reel|cdn|launch-video|mars-fidelity|mesh-floors|recording-meta|stream)\/|tools\/proof\/clip-(meta|privacy)|worlds\/core-assets\/[^/]*\.json$|\.github\/scripts\/playtest-tests\.mjs$)/ },
   // The playtest tests over a minute each (NIGHTLY in playtest-tests.mjs): only the daily and manual full runs.
   { name: 'playtest-nightly', kind: 'playtest-nightly', light: true, assets: true, steps: [], fullOnly: true },
   // tools/floaters (#8771): its own npm package, outside the pnpm workspace, so no other job installs its lock file.
