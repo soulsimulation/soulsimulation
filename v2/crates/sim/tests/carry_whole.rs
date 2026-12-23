@@ -467,7 +467,7 @@ fn what_is_out_of_a_floors_reach_changes_no_tread() {
     let mut im = village(0);
     let mut w = world(&im);
     let mut seen = BTreeSet::new();
-    for k in 0..120 {
+    for k in 0..400 {
         w.change(&mut im.tree);
         if k % 3 == 0 {
             seen.insert(nothing_out_of_reach_matters(
@@ -477,6 +477,7 @@ fn what_is_out_of_a_floors_reach_changes_no_tread() {
         }
     }
     let n = seen.len();
+    println!("{n} ways the floors stood");
     assert!(n > 10, "the changes take treads and give them: {n} ways");
 }
 
