@@ -4,6 +4,11 @@ use replica::pose::{Frame, Quat};
 use sim::links::Doors;
 use sim::walk::town::Town;
 
+/// The closed kinds of `kinds`, for as long as the test runs.
+fn closed_of(kinds: &Json) -> &'static Closed {
+    Box::leak(Box::new(Closed::of(kinds.obj().unwrap_or(&[]))))
+}
+
 fn seating_entry(kind: &str) -> Json {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../content/kinds/seating")
@@ -406,6 +411,7 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
         builds: Arc::new(BTreeMap::from([(id, Build::STANDARD)])),
         kind: Name::new("souls:body").unwrap(),
         kinds: &kinds,
+        closed: closed_of(&kinds),
         toward: &toward,
         asked: RefCell::new(BTreeMap::new()),
         context: BTreeMap::from([(id, (intent, 0, 0))]),
@@ -849,6 +855,7 @@ fn c34_a_named_area_resolves_onto_its_rooms_floor_not_by_nearness() {
         builds: Arc::new(BTreeMap::new()),
         kind: Name::new("souls:body").unwrap(),
         kinds: &kinds,
+        closed: closed_of(&kinds),
         toward: &toward,
         asked: RefCell::new(BTreeMap::new()),
         context: BTreeMap::new(),
@@ -965,6 +972,7 @@ fn a_point_on_a_drawn_things_outline_is_not_fitted_again() {
         builds: Arc::new(BTreeMap::new()),
         kind: Name::new("souls:body").unwrap(),
         kinds: &kinds,
+        closed: closed_of(&kinds),
         toward: &toward,
         asked: RefCell::new(BTreeMap::new()),
         context: BTreeMap::new(),
@@ -1034,6 +1042,7 @@ fn a_point_upstairs_is_on_the_upper_floor() {
         builds: Arc::new(BTreeMap::new()),
         kind: Name::new("souls:body").unwrap(),
         kinds: &kinds,
+        closed: closed_of(&kinds),
         toward: &toward,
         asked: RefCell::new(BTreeMap::new()),
         context: BTreeMap::new(),
@@ -1234,6 +1243,7 @@ fn a_walk_to_a_world_drawn_things_point_is_laid_on_its_outline() {
         builds: Arc::new(BTreeMap::new()),
         kind: Name::new("souls:body").unwrap(),
         kinds: &kinds,
+        closed: closed_of(&kinds),
         toward: &toward,
         asked: RefCell::new(BTreeMap::new()),
         context: BTreeMap::new(),
@@ -1704,6 +1714,7 @@ fn a_thing_directly_above_or_below_is_out_of_reach() {
         ),
         kind: Name::new("souls:body").unwrap(),
         kinds: &kinds,
+        closed: closed_of(&kinds),
         toward: &toward,
         asked: RefCell::new(BTreeMap::new()),
         context: BTreeMap::new(),
@@ -1866,6 +1877,7 @@ fn i8300_an_outer_door_swings_through_a_soul_on_either_floor_and_none_a_storey_u
             builds: Arc::new(all.iter().map(|b| (b.0, Build::STANDARD)).collect()),
             kind: Name::new("souls:body").unwrap(),
             kinds: &kinds,
+            closed: closed_of(&kinds),
             toward: &toward,
             asked: RefCell::new(BTreeMap::new()),
             context: BTreeMap::new(),
@@ -1964,6 +1976,7 @@ fn i8354_the_place_clear_of_a_walled_doors_swing_has_room_and_is_reached() {
         builds: Arc::new(BTreeMap::from([(opener, Build::STANDARD)])),
         kind: Name::new("souls:body").unwrap(),
         kinds: &kinds,
+        closed: closed_of(&kinds),
         toward: &toward,
         asked: RefCell::new(BTreeMap::new()),
         context: BTreeMap::new(),
@@ -2100,6 +2113,7 @@ fn i8563_a_reach_through_the_root_never_goes_through_a_shut_wall() {
         builds: Arc::new(BTreeMap::from([(body, Build::STANDARD)])),
         kind: Name::new("souls:body").unwrap(),
         kinds: &kinds,
+        closed: closed_of(&kinds),
         toward: &toward,
         asked: RefCell::new(BTreeMap::new()),
         context: BTreeMap::new(),
@@ -2201,6 +2215,7 @@ fn i8563_a_door_at_the_root_with_its_point_in_its_doorway_is_approached_clear_of
         builds: Arc::new(BTreeMap::from([(opener, Build::STANDARD)])),
         kind: Name::new("souls:body").unwrap(),
         kinds: &kinds,
+        closed: closed_of(&kinds),
         toward: &toward,
         asked: RefCell::new(BTreeMap::new()),
         context: BTreeMap::new(),
@@ -2315,6 +2330,7 @@ fn an_aimed_move_names_a_visible_thing_and_never_a_hidden_one() {
             builds: Arc::new(BTreeMap::new()),
             kind: Name::new("souls:body").unwrap(),
             kinds: &kinds,
+            closed: closed_of(&kinds),
             toward: &toward,
             asked: RefCell::new(BTreeMap::new()),
             context: BTreeMap::new(),
@@ -2443,6 +2459,7 @@ fn e13_a_seated_body_reaches_from_its_seat_wherever_the_thing_is() {
         builds: Arc::new(bodies.keys().map(|b| (*b, Build::STANDARD)).collect()),
         kind: Name::new("souls:body").unwrap(),
         kinds: &kinds,
+        closed: closed_of(&kinds),
         toward: &toward,
         asked: RefCell::new(BTreeMap::new()),
         context: BTreeMap::new(),
@@ -2597,6 +2614,7 @@ fn e21_reach_to_a_seated_body_is_from_its_seat() {
         builds: Arc::new(bodies.keys().map(|b| (*b, Build::STANDARD)).collect()),
         kind: Name::new("souls:body").unwrap(),
         kinds: &kinds,
+        closed: closed_of(&kinds),
         toward: &toward,
         asked: RefCell::new(BTreeMap::new()),
         context: BTreeMap::new(),
@@ -3938,6 +3956,7 @@ fn i8187_on_ground_at(raise_mm: i64) {
             split: Some(RefCell::new(split)),
             kind: Name::new("souls:body").unwrap(),
             kinds: &kinds,
+            closed: closed_of(&kinds),
             toward: &toward,
             asked: RefCell::new(BTreeMap::new()),
             context: BTreeMap::new(),
@@ -4951,6 +4970,7 @@ fn i9048_a_can_on_a_box_on_a_turned_ride_is_read_where_the_run_has_it() {
             builds: Arc::new(BTreeMap::new()),
             kind: Name::new("souls:body").unwrap(),
             kinds: &kinds,
+            closed: closed_of(&kinds),
             toward: &toward,
             asked: RefCell::new(BTreeMap::new()),
             context: BTreeMap::new(),
@@ -5076,6 +5096,7 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
             "{wet}": {{"state": {{"water": {{"n": 1}}}}}}}}"#
     ))
     .unwrap();
+    let closed = closed_of(&kinds);
     let form = |select: &str, steps: &str| {
         replica::rules::json::parse(&format!(
             r#"{{"forms": {{"use": {{
@@ -5090,7 +5111,7 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
         let args = BTreeMap::from([("x".to_owned(), skills::form_runner::Arg::Node(x))]);
         let who = (this, nobody);
         named_right(
-            (tree, &kinds, &[]),
+            (tree, Entries::of(&kinds, closed), &[]),
             entry,
             "use",
             &args,
@@ -5199,7 +5220,8 @@ fn what_the_world_picks_in_a_closed_place_is_taken_unseen() {
         r#"{{"{kind}": {{"closed": {{"audience": {{"rule": "creator"}}, "fields": []}}}}}}"#
     ))
     .unwrap();
-    assert!(hidden_from(tree, &kinds, inside, nobody), "out of sight");
+    let closed = closed_of(&kinds);
+    assert!(hidden_from(tree, closed, inside, nobody), "out of sight");
     let entry = replica::rules::json::parse(
         r#"{"forms": {"use": {"takes": {"x": {"type": "thing", "select": {"of": "things", "in": "this", "anchor": "this",
           "order": "nearest", "rank": 1}}}, "effects": [{"change": "remove", "what": {"arg": "x"}}]}}}"#,
@@ -5207,7 +5229,7 @@ fn what_the_world_picks_in_a_closed_place_is_taken_unseen() {
     .unwrap();
     let args = BTreeMap::from([("x".to_owned(), skills::form_runner::Arg::Node(inside))]);
     let ask = |this: Id, when: AskedAt<'_>| {
-        let world = (tree, &kinds, &[][..]);
+        let world = (tree, Entries::of(&kinds, closed), &[][..]);
         let who = (this, nobody);
         named_right(world, &entry, "use", &args, who, (None, None), when, 0)
     };
@@ -5222,7 +5244,7 @@ fn what_the_world_picks_in_a_closed_place_is_taken_unseen() {
 }
 
 /// A thing shown to one Soul alone: the world picks it for nobody; that Soul may name it, and to any other it is not in
-/// the world, in the words of a thing that never was.
+/// the world, in the words of a thing that never was, also once an act is under way; nor is a place at it told.
 #[test]
 fn a_thing_shown_to_one_soul_is_named_by_it_alone() {
     use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Rest};
@@ -5298,7 +5320,7 @@ fn a_thing_shown_to_one_soul_is_named_by_it_alone() {
     let select = takes.and_then(|t| t.get("select")).unwrap();
     let ask = |who: Id| {
         let args = BTreeMap::from([("x".to_owned(), skills::form_runner::Arg::Node(thing))]);
-        let world = (&tree, &Json::Null, &[][..]);
+        let world = (&tree, Entries::of(&Json::Null, closed_of(&Json::Null)), &[][..]);
         named_right(
             world,
             &entry,
@@ -5313,6 +5335,29 @@ fn a_thing_shown_to_one_soul_is_named_by_it_alone() {
     assert_eq!(ask(its), Ok(()), "its own");
     let said = ask(other).expect_err("another's");
     assert_eq!(said, refusal("thing-missing", gone_words(thing)));
+    let (closed, never) = (closed_of(&Json::Null), id(4));
+    let under_way =
+        |who: Id, t: Id| not_in_sight((&tree, closed, &[]), who, &BTreeSet::from([this, t]));
+    let at = |on: Id, about: Id| replica::effects::Place {
+        stand: replica::intents::Stand {
+            on,
+            at: [0, 0, 0],
+            again: true,
+            carried: false,
+        },
+        about: Some(about),
+        bare: String::new(),
+    };
+    for (who, sees) in [(its, true), (other, false)] {
+        assert_eq!(hidden_from(&tree, closed, thing, who), !sees);
+        let missing = refusal("thing-missing", gone_words(thing));
+        assert_eq!(under_way(who, thing), (!sees).then_some(missing));
+        assert_eq!(tells_stand(&tree, closed, &at(this, thing), who), sees);
+        assert_eq!(tells_stand(&tree, closed, &at(thing, this), who), sees);
+        let gone = refusal("thing-missing", gone_words(never));
+        assert_eq!(under_way(who, never), Some(gone), "one that never was");
+        assert_eq!(under_way(who, this), None);
+    }
     for who in [its, other] {
         let near = OnceLock::new();
         let (ranked, _) =

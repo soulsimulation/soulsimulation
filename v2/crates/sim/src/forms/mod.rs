@@ -693,6 +693,8 @@ struct Noted {
     seen: touch::Seen,
     /// The things its form needs to move by push: these alone of what is only pushed may go into its hand.
     pushes: BTreeSet<Id>,
+    /// What its asker named, its own thing among it ([`Forms::named`]); none for an act the world starts.
+    named: BTreeSet<Id>,
 }
 
 /// A body whose walk brought it to the place its act takes (#9214): the host decides whether what the act needs of the
@@ -3012,8 +3014,28 @@ impl Forms {
                 asked,
                 seen: seen.unwrap_or_default(),
                 pushes,
+                named: BTreeSet::new(),
             },
         );
+    }
+
+    /// Keeps what the asker of act `intent` named, its own thing among it, before [`Forms::start`]: asked again as each
+    /// walk, move and sit of its run begins, as a sit hands the body over and as its effects land
+    /// ([`Reach::out_of_sight`], #3915). What the world picked for the act is not among it.
+    pub fn named(&mut self, intent: Id, named: BTreeSet<Id>) {
+        self.noted.entry(intent).or_default().named = named;
+    }
+
+    /// Why run `run` may not go on: something its asker named is gone, or out of the asker's sight, since. Never of a
+    /// leave, which is always taken, nor of a long form, whose earlier stages may have put it there.
+    fn lost_sight<G: Geometry, R: Reach>(&self, w: &World<'_, G, R>, run: RunId) -> Option<Refusal> {
+        let fr = self.runs.get(&run)?;
+        let noted = &fr.noted;
+        let leaves = noted.touch.as_ref().is_some_and(touch::Touch::gives_up);
+        if noted.named.is_empty() || leaves || fr.long.is_some() {
+            return None;
+        }
+        w.reach.out_of_sight(&self.out, fr.body, &noted.named)
     }
 
     /// The answer to `arrival` (#9214): the body takes its place now, or its run ends by `still`'s refusal with nothing
@@ -3529,7 +3551,9 @@ impl Forms {
             // swing is played): a body that came into its sweep while the move played stops it as one there at the
             // move's start does, and the thing stays as it was.
             // #9214: and what the act needs of its thing, when another has changed it since.
-            true => match swing_refusal(w, body, node, &sets)
+            true => match self
+                .lost_sight(w, run)
+                .or_else(|| swing_refusal(w, body, node, &sets))
                 .map(Told::from)
                 .or_else(|| self.still_needed(w, run))
             {
@@ -3701,6 +3725,19 @@ impl Forms {
         next: Next,
         now: Micros,
     ) {
+        // What the asker named may have gone out of its sight since (#3915): asked as each step begins, until the act
+        // has landed, which may itself have put it there. A walk to one that is gone never begins, and says no more.
+        let begins = match &next {
+            Next::Walk(_) | Next::Planning | Next::Move { .. } | Next::Sit { .. } => true,
+            Next::End(how) => how.as_str() == "node-gone",
+            _ => false,
+        };
+        if begins
+            && self.runs.get(&run).is_some_and(|fr| !fr.runner.landed())
+            && let Some(r) = self.lost_sight(w, run)
+        {
+            return self.end_refused(w, run, r, now);
+        }
         let Some(fr) = self.runs.get_mut(&run) else {
             return;
         };
@@ -4827,19 +4864,42 @@ impl Forms {
         }
     }
 
+    /// Why the sit whose move timer `t` runs is not begun to its end, with its run: its seat is given back and the body
+    /// stands where it walked to, nothing of the act done.
+    ///
+    /// - What its asker named is gone or out of its sight by then (#3915); asked until the body is in its place.
+    /// - Its act lands as it hands the body over, and what the act needs no longer holds (#9214).
+    fn sit_refused<G: Geometry, R: Reach>(
+        &self,
+        w: &World<'_, G, R>,
+        t: &Timer,
+    ) -> Option<(RunId, Told)> {
+        let &run = self.by_body.get(&t.node)?;
+        let fr = self.runs.get(&run)?;
+        let Some(Step::Sit { slot, on, .. }) = fr.runner.step() else {
+            return None;
+        };
+        if fr.mv.is_none() || fr.mv != w.moves.instance_of(t) {
+            return None;
+        }
+        let to = (on.unwrap_or(fr.node), Some(*slot));
+        let there = |b: &crate::mover::Body| (b.pose.frame.node, b.pose.frame.slot) == to;
+        let lost = match w.controller.body(t.node).is_some_and(there) {
+            true => None,
+            false => self.lost_sight(w, run).map(Told::from),
+        };
+        let lands = fr.runner.lands_at_contact();
+        let refused = match lands {
+            true => lost.or_else(|| self.still_needed(w, run)),
+            false => lost,
+        };
+        refused.map(|r| (run, r))
+    }
+
     /// Runs a timer the due list handed back, at its due time: a move's phase timer (B2's [`Moves::fire`]; a move's
     /// end wakes its run) or a run's own timer. Returns whether it was either; any other timer is the caller's.
     pub fn fire<G: Geometry, R: Reach>(&mut self, w: &mut World<'_, G, R>, t: &Timer) -> bool {
-        // #9214: a sit whose act lands as it hands the body over is not begun to its end when what the act needs no longer
-        // holds: the seat is given back and the body stands where it walked to, nothing of the act done.
-        if let Some(&run) = self.by_body.get(&t.node)
-            && let Some(fr) = self.runs.get(&run)
-            && matches!(fr.runner.step(), Some(Step::Sit { .. }))
-            && fr.runner.lands_at_contact()
-            && fr.mv.is_some()
-            && fr.mv == w.moves.instance_of(t)
-            && let Some(r) = self.still_needed(w, run)
-        {
+        if let Some((run, r)) = self.sit_refused(w, t) {
             self.end_refused(w, run, r, t.due);
             return true;
         }

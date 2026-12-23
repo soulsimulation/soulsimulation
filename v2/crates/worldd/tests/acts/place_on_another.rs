@@ -2008,6 +2008,108 @@ fn i8901_a_thing_shut_away_mid_walk_ends_the_walk_with_a_true_reason() {
     );
 }
 
+/// What the first walker is told, and at which tick, when it asks `verb` on `on` from 10 m off and the second walker, two
+/// ticks later, does `goes` to a tray (none: it does nothing), which holds the tag when that is what is asked for. The
+/// second walker owns the closed locker the tray may be shut away in.
+fn asked_while_the_tray_goes(
+    (verb, on, args): (&str, Id, BTreeMap<u64, Value>),
+    goes: Option<&str>,
+) -> (i64, Result<(), (String, String)>) {
+    let (locker, tray, tag) = (id(150), id(160), id(153));
+    let mut more = vec![
+        create(locker, LOCKER, ground(), spot(2_900_000, 1_400_000)),
+        create(tray, TRAY, ground(), spot(-100_000, 1_400_000)),
+        (
+            locker,
+            Change::Link {
+                link: id(151),
+                ty: Name::new(replica::audience::OWNS).unwrap(),
+                ends: [w2(), locker],
+                owner: replica::world_model::End::Second,
+                audience: Audience::Everyone,
+            },
+        ),
+    ];
+    if on == tag {
+        more.push(inside(tag, TAG, tray, 2));
+    }
+    let mut w = Laid::from(laid_out(false, &[], more), Mem::with(Vec::new()));
+    let west = point(spot(-10_000_000, 2_200_000));
+    w.one_at((1, 400), w1(), "test:walk", Some(ground()), west)
+        .expect("walked 10 m west");
+    let send = |w: &Laid, tick: i64, soul: Id, verb: &str, on: Id, args| {
+        let (reply, rx) = std::sync::mpsc::channel();
+        let sequence = 10 + u64::try_from(tick).unwrap();
+        let bytes = intent_bytes(soul, sequence, verb, Some(on), args);
+        let event = answers::Event::ArrivalAt { tick, bytes, reply };
+        w.run.world.events.send(event).unwrap();
+        rx
+    };
+    let asked = send(&w, 401, w1(), verb, on, args);
+    let went = goes.map(|goes| send(&w, 403, w2(), goes, tray, none()));
+    let mut told = None;
+    for tick in 404..2_000 {
+        let (done, ran) = std::sync::mpsc::channel();
+        let to = answers::Event::RunTo { tick, done };
+        w.run.world.events.send(to).unwrap();
+        ran.recv().unwrap();
+        let end = asked.try_iter().find(|f| answers::progress_of(f).is_none());
+        if let Some(f) = end {
+            let a = answer_in(&f).1.map(|_| ()).map_err(|e| (e, detail_in(&f)));
+            told = Some((tick, a));
+            break;
+        }
+    }
+    if let Some(went) = went {
+        let f = went.try_iter().find(|f| answers::progress_of(f).is_none());
+        let f = f.expect("the tray's own act ends");
+        answer_in(&f).1.unwrap_or_else(|e| panic!("{goes:?}: {e}: {}", detail_in(&f)));
+    }
+    w.run.stop();
+    told.expect("the act ends")
+}
+
+/// #3915: a thing a Soul named that goes out of its sight while it walks up, in what holds it, is answered as one that is
+/// gone since: the same words at the same tick, for the act's own thing and for a place on another. With the tray left
+/// where it is, the act is done.
+#[test]
+fn i3915_what_goes_out_of_sight_meanwhile_is_answered_as_what_is_gone() {
+    let (tray, tag) = (id(160), id(153));
+    let on_tray = || place("hook", tray, 2);
+    for (what, verb, on, args, lost) in [
+        ("its own thing", "test:take", tag, none(), tag),
+        ("a place's thing", "test:slide", tags()[0], on_tray(), tray),
+    ] {
+        let ask = |goes| asked_while_the_tray_goes((verb, on, args.clone()), goes);
+        let shut = ask(Some("test:shut_away"));
+        let discarded = ask(Some("test:discard"));
+        println!("#3915 {what}: shut away {shut:?}; discarded {discarded:?}");
+        assert_eq!(shut.1, Err(gone(lost)), "{what}");
+        assert_eq!(shut, discarded, "{what}: one answer at one moment");
+        if on == tag {
+            assert_eq!(ask(None).1, Ok(()), "{what}, left there");
+        }
+    }
+}
+
+/// #3915: a thing shown to one Soul alone is taken by that Soul; to another it is not in the world, near as it is.
+#[test]
+fn i3915_a_thing_shown_to_one_soul_alone_is_not_there_for_another() {
+    let tag = id(153);
+    for (who, then) in [(w1(), Err(gone(tag))), (w2(), Ok(()))] {
+        let (at, mut its) = create(tag, TAG, ground(), spot(400_000, 1_900_000));
+        if let Change::Create { audience, .. } = &mut its {
+            *audience = Audience::Of(w2());
+        }
+        let made = laid_out(false, &[], vec![(at, its)]);
+        let mut w = Laid::from(made, Mem::with(Vec::new()));
+        let got = w.one(1, 400, who, "test:take", tag, none());
+        w.run.stop();
+        println!("#3915 {} takes it: {got:?}", replica::world_model::show(who));
+        assert_eq!(got, then);
+    }
+}
+
 /// #8921: a set-down next to a tray, and the tray shut away in a closed locker by the locker's owner, another Soul, after
 /// the set-down was taken and before it commits (both asked at one tick: the set-down is checked off the clock and
 /// commits at a later tick). The hiding rule is asked again at the commit: the set-down ends as a thing not in the
