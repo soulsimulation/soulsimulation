@@ -311,6 +311,21 @@ impl Bench {
     /// Soul `s` on body `body` starts form `form` at `node` (with `other` as its thing argument); returns the run's
     /// first log entry's index.
     fn start(&mut self, s: Id, body: Id, node: Id, form: &str, other: Option<Id>) -> usize {
+        let args = other
+            .map(|o| BTreeMap::from([("other".to_owned(), o)]))
+            .unwrap_or_default();
+        self.start_with(s, body, node, form, &args)
+    }
+
+    /// [`Bench::start`], its thing arguments by name.
+    fn start_with(
+        &mut self,
+        s: Id,
+        body: Id,
+        node: Id,
+        form: &str,
+        args: &BTreeMap<String, Id>,
+    ) -> usize {
         self.asked += 1;
         let mut digest = [0; 32];
         digest[..8].copy_from_slice(&self.asked.to_le_bytes());
@@ -320,11 +335,8 @@ impl Bench {
             actor: Actor::Soul(s),
             digest,
         };
-        let args = other
-            .map(|o| BTreeMap::from([("other".to_owned(), o)]))
-            .unwrap_or_default();
         let steps = bind(&self.entry, form).expect("steps bind");
-        let effects = bind_effects_with(&self.entry, form, &args).expect("effects bind");
+        let effects = bind_effects_with(&self.entry, form, args).expect("effects bind");
         let now = self.now;
         let from = self.log.len();
         let (mut w, forms) = self.world();
@@ -796,6 +808,212 @@ fn circle_cases(file: &str) -> usize {
         }
     }
     steps
+}
+
+/// #9211's shared cases (form-rules `cases/effects/tie.json`): a panel tied to the thing an act names. Each act the
+/// reference takes writes here the changes it writes there, in its order, all in one entry: the tie, owned by the panel,
+/// then each field it clears, at its default, and none that is at it already; each act that would tie, and that it refuses, is refused
+/// with its reason. What only the kind's needs refuse is the rules' to say, and is not asked here.
+#[test]
+fn i9211_a_thing_is_tied_to_the_one_an_act_names_as_the_reference_cases_say() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .join("packages/form-rules/cases");
+    let read =
+        |p: &Path| std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+    let entry = read(&root.join("kinds/test/follower.json"));
+    let doc = parse(&read(&root.join("effects/tie.json"))).expect("JSON");
+    let text = |v: Option<&json::Value>| v.and_then(json::Value::str).map(str::to_owned);
+    // The panel is the bench's thing 100, what it follows its pebble 200, the bodies 2 and 3.
+    let at = |name: &str| match name {
+        "f1" => id(100),
+        "k1" => id(200),
+        "b1" => id(2),
+        "b2" => id(3),
+        other => panic!("no {other} on the bench"),
+    };
+    let (mut ran, mut tied) = (0, 0);
+    for c in doc.get("cases").and_then(json::Value::arr).expect("cases") {
+        let name = text(c.get("name")).expect("a name");
+        let nodes = c.get("state").and_then(|s| s.get("nodes")).expect("nodes");
+        let Some(f1) = nodes.get("f1") else { continue };
+        let mut b = Bench::with(&entry, 2);
+        // A level the case starts with: any but the default.
+        if f1.get("fields").and_then(|f| f.get("level")).is_some() {
+            assert_eq!(b.act(soul(51), id(2), id(100), "set_level"), "done");
+        }
+        for (k, step) in c
+            .get("do")
+            .and_then(json::Value::arr)
+            .expect("steps")
+            .iter()
+            .enumerate()
+        {
+            let form = text(step.get("act").and_then(|a| a.get("form"))).expect("a form");
+            let source = text(
+                step.get("act")
+                    .and_then(|a| a.get("args"))
+                    .and_then(|a| a.get("source")),
+            );
+            let expect = step.get("expect").expect("an expectation");
+            let refused = text(expect.get("reason"));
+            if refused.is_some() && source.is_none() {
+                continue;
+            }
+            let body = at(&text(step.get("actor")).expect("an actor"));
+            let args = source
+                .map(|s| BTreeMap::from([("source".to_owned(), at(&s))]))
+                .unwrap_or_default();
+            let from = b.start_with(soul(body.counter() + 49), body, id(100), &form, &args);
+            assert_eq!(
+                b.run(),
+                refused.clone().unwrap_or_else(|| "done".into()),
+                "{name} step {k}: {form}"
+            );
+            // (a run's hold on its thing is a link of its own, put up and taken down)
+            let holds: Vec<Id> = b
+                .log
+                .iter()
+                .flat_map(Effect::changes)
+                .filter_map(|c| match &c.change {
+                    Change::Link { link, ty, .. } if ty.as_str() == super::RESERVES => Some(*link),
+                    _ => None,
+                })
+                .collect();
+            let wrote: Vec<Vec<Change>> = b.log[from..]
+                .iter()
+                .map(|e| {
+                    e.changes()
+                        .iter()
+                        .map(|c| c.change.clone())
+                        .filter(|c| {
+                            !matches!(c, Change::Link { link, .. } | Change::Unlink { link } if holds.contains(link))
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .filter(|c| !c.is_empty())
+                .collect();
+            let want = expect
+                .get("changes")
+                .and_then(json::Value::arr)
+                .unwrap_or(&[]);
+            if want.is_empty() {
+                assert!(wrote.is_empty(), "{name} step {k}: {wrote:?}");
+                ran += 1;
+                continue;
+            }
+            assert_eq!(wrote.len(), 1, "{name} step {k}: one entry: {wrote:?}");
+            assert_eq!(wrote[0].len(), want.len(), "{name} step {k}: {wrote:?}");
+            for (did, said) in wrote[0].iter().zip(want) {
+                match (did, text(said.get("change")).as_deref()) {
+                    (
+                        Change::Link {
+                            ty,
+                            ends,
+                            owner,
+                            audience,
+                            ..
+                        },
+                        Some("link"),
+                    ) => {
+                        let end = at(&text(said.get("end")).expect("an end"));
+                        assert_eq!(ty.as_str(), "test:follows");
+                        assert_eq!((*ends, *owner), ([end, id(100)], End::Second), "{name}");
+                        assert_eq!(*audience, Audience::Everyone);
+                        tied += 1;
+                    }
+                    (Change::Unlink { .. }, Some("unlink")) => {}
+                    (
+                        Change::Set {
+                            node, field, to, ..
+                        },
+                        Some("set"),
+                    ) => {
+                        let n = said.get("n").cloned();
+                        assert_eq!(n, Some(json::Value::Int(i128::from(*field))), "{name}");
+                        // With no value the reference puts a field back at its default, 0 for this one.
+                        let value = match said.get("to") {
+                            Some(json::Value::Int(v)) => u64::try_from(*v).expect("whole"),
+                            _ => 0,
+                        };
+                        assert_eq!((*node, to), (id(100), &Value::Uint(value)), "{name}");
+                    }
+                    other => panic!("{name} step {k}: {other:?}"),
+                }
+            }
+            ran += 1;
+        }
+    }
+    assert!(ran >= 6 && tied >= 2, "{ran} acts, {tied} ties");
+}
+
+/// #9211: what a tie is bound from: a link from a thing, seen by everyone, and plain fields of the kind to clear.
+#[test]
+fn i9211_a_tie_binds_only_from_a_link_from_a_thing_seen_by_everyone() {
+    let entry = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join("packages/form-rules/cases/kinds/test/follower.json"),
+    )
+    .expect("the cases' panel");
+    let bound = |change: &[(&str, &str)]| {
+        let text = change.iter().fold(entry.clone(), |t, (from, to)| {
+            let next = t.replacen(from, to, 1);
+            assert_ne!(next, t, "{from}");
+            next
+        });
+        let args = BTreeMap::from([("source".to_owned(), id(200))]);
+        bind_effects_with(&parse(&text).expect("JSON"), "follow", &args).map_err(|r| r.name)
+    };
+    let ok = bound(&[]).expect("binds");
+    let [skills::form_runner::Effect::Tie { to, most, clears, .. }] = &ok[..] else {
+        panic!("one tie: {ok:?}")
+    };
+    assert_eq!((*to, *most), (id(200), Some(1)));
+    assert_eq!(clears, &vec![(1, Value::Uint(0))]);
+    assert_eq!(
+        bound(&[("\"from\": \"thing\"", "\"from\": \"body\"")]),
+        Err("effect-malformed")
+    );
+    assert_eq!(
+        bound(&[("[\n        \"level\"\n      ]", "[\"depth\"]")]),
+        Err("field-unknown")
+    );
+    assert_eq!(
+        bound(&[("\"type\": \"int\"", "\"type\": \"timed\"")]),
+        Err("effect-malformed")
+    );
+    let none = bind_effects_with(
+        &parse(&entry).expect("JSON"),
+        "follow",
+        &BTreeMap::new(),
+    );
+    assert_eq!(none.map_err(|r| r.name), Err("arg-missing"));
+    // The same at the import, where no argument is given yet, and what a need's side may be.
+    let checked = |from: &str, to: &str| {
+        let text = entry.replacen(from, to, 1);
+        assert_ne!(text, entry, "{from}");
+        skills::form_runner::check(&parse(&text).expect("JSON")).map_err(|r| r.name)
+    };
+    assert_eq!(skills::form_runner::check(&parse(&entry).expect("JSON")), Ok(()));
+    assert_eq!(
+        checked("\"from\": \"thing\"", "\"from\": \"body\""),
+        Err("need-malformed"),
+        "a side of a link that is no tie"
+    );
+    assert_eq!(
+        checked("\"arg\": \"source\"", "\"arg\": \"nobody\""),
+        Err("effect-malformed")
+    );
+    assert_eq!(
+        checked("\"side\": \"own\"", "\"side\": \"mine\""),
+        Err("need-malformed")
+    );
+    assert_eq!(
+        checked("\"rule\": \"everyone\"", "\"rule\": \"owner\""),
+        Err("effect-malformed"),
+        "a cleared field kept from some"
+    );
 }
 
 #[test]

@@ -234,6 +234,13 @@ impl Touch {
             Effect::Link { ty, .. } | Effect::Unlink { ty, .. } => {
                 self.writes.insert(Part::Link(ty.clone()));
             }
+            // #9211: the tie, and the fields of its own the thing clears with it.
+            Effect::Tie { ty, clears, .. } => {
+                self.writes.insert(Part::Link(ty.clone()));
+                for (n, _) in clears {
+                    self.writes.insert(field(*n)?);
+                }
+            }
             // In the actor's hands, where it stands, or later: nothing of the thing now.
             Effect::Make { .. }
             | Effect::RemoveHeld { .. }

@@ -49,12 +49,12 @@ use replica::ids::Id;
 use replica::intents::{NextStep, StepArg};
 use replica::pose::Vec3;
 use replica::rules::json::Value;
-use replica::rules::{REASONS, decide_parts};
+use replica::rules::{REASONS, decide_parts, ties_to};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::who_may::who_may_parts;
 use replica::world_model::Audience;
-use sim::forms::amounts::{ends_now, field_now, in_slot_now, kind_now};
+use sim::forms::amounts::{ends_now, field_now, in_slot_now, kind_now, made_now};
 use skills::form_runner::{Arg, Args, Step};
 
 use crate::bodies::Bodies;
@@ -232,15 +232,23 @@ impl State<'_> {
     /// Takes `ends` out of link `name` in the record of node `id`: for this act they are not at it.
     fn leave_out(&mut self, id: Id, name: &str, ends: &[Id]) {
         let gone: Vec<Value> = ends.iter().map(|e| self.end(*e)).collect();
-        if let Some(Value::Obj(record)) = self.nodes.get_mut(&key(id))
-            && let Some((_, Value::Obj(links))) = record.iter_mut().find(|(k, _)| k == "links")
-            && let Some((_, Value::Arr(at))) = links.iter_mut().find(|(k, _)| k == name)
+        let Some(Value::Obj(record)) = self.nodes.get_mut(&key(id)) else {
+            return;
+        };
+        for (_, of) in record
+            .iter_mut()
+            .filter(|(k, _)| k == "links" || k == "owned")
         {
-            at.retain(|e| !gone.contains(e));
+            if let Value::Obj(links) = of
+                && let Some((_, Value::Arr(at))) = links.iter_mut().find(|(k, _)| k == name)
+            {
+                at.retain(|e| !gone.contains(e));
+            }
         }
     }
 
-    /// Node `id` as `{kind, fields, links, slots}`; `None` for a node not in the tree.
+    /// Node `id` as `{kind, fields, links, owned, slots}` (`owned`: of `links`, the ends of those it made itself, #9211);
+    /// `None` for a node not in the tree.
     fn record(&self, id: Id) -> Option<Vec<(String, Value)>> {
         let n = self.tree.handle(id).and_then(|h| self.tree.node(h))?;
         // The entry the node goes by (#3980): one it borrows (field 27) names its fields, else its kind's.
@@ -270,11 +278,11 @@ impl State<'_> {
                     fields.push((name.clone(), v));
                 }
             }
-            let mut links = Vec::new();
+            let (mut links, mut owned) = (Vec::new(), Vec::new());
             for (name, _) in entry.get("links").and_then(Value::obj).unwrap_or(&[]) {
                 let ty = replica::audience::link_type(&kind, name);
                 let out = if self.others.is_some() { self.out } else { &[] };
-                let ends = ends_now(self.tree, out, id, &ty);
+                let all = ends_now(self.tree, out, id, &ty);
                 // #8761: a holder the asker could not read by looking is never named. A link the tree does not hold
                 // yet (written this tick) keeps the audience its entry in `out` gives it; one whose entry is not
                 // found there is kept as private, never as public.
@@ -284,14 +292,18 @@ impl State<'_> {
                     .iter()
                     .filter(|e| self.tree.ty(e).as_str() == ty)
                     .collect();
-                let unread = ends.iter().any(|o| !at.iter().any(|e| e.other == *o));
+                let unread = all.iter().any(|o| !at.iter().any(|e| e.other == *o));
                 if (unread && !self.written_seen(out, id, &ty))
                     || at.iter().any(|e| !self.sees(e.audience))
                 {
                     self.hidden.borrow_mut().insert((key(id), name.clone()));
                 }
-                let ends: Vec<Value> = ends.into_iter().map(|other| self.end(other)).collect();
-                links.push((name.clone(), Value::Arr(ends)));
+                let ends = |ends: Vec<Id>| Value::Arr(ends.into_iter().map(|e| self.end(e)).collect());
+                let made = Name::new(&ty)
+                    .map(|ty| made_now(self.tree, out, id, &ty))
+                    .unwrap_or_default();
+                links.push((name.clone(), ends(all)));
+                owned.push((name.clone(), ends(made)));
             }
             let children: Vec<(Option<u64>, Id)> = self
                 .tree
@@ -338,6 +350,7 @@ impl State<'_> {
             }
             out.push(("fields".into(), Value::Obj(fields)));
             out.push(("links".into(), Value::Obj(links)));
+            out.push(("owned".into(), Value::Obj(owned)));
             out.push(("slots".into(), Value::Obj(slots)));
             // Its pending timers and, for a ride under way, when its trip ends (#8184): the world's own next changes of
             // its fields, so a refusal says when waiting is the way out. A timer is named by its form as the world pins
@@ -536,9 +549,41 @@ pub fn landing(
     (entry, form, args): (&Value, &str, &Args),
     now: Micros,
 ) -> Result<(), Told> {
+    // #9211: a thing the act ties this one to that has gone out of its Soul's sight since is no more in the world to it
+    // than one that is gone, and is answered as one, in the same words.
+    let (tree, _, kinds, _, _) = world;
+    let tied = |e: &Value| match args.get(ties_to(e)?) {
+        Some(Arg::Node(id)) => Some(*id),
+        _ => None,
+    };
+    if soul_of(tree, body).is_some()
+        && let Some(id) = effects(entry, form)
+            .iter()
+            .filter_map(tied)
+            .find(|id| crate::acts::hidden_from(tree, kinds, *id, body))
+    {
+        return Err(Told::from(Refusal {
+            name: "thing-missing",
+            detail: crate::acts::gone_words(id),
+        }));
+    }
     let asked = |slot| world.4.is_some_and(|others| others.contains_key(&slot));
     let e = of_the_thing(entry, form, node, args, asked);
     decide(world, body, node, &e, form, args, now).map_err(|r| changed(r, "before you were done"))
+}
+
+/// The effects of form `form` of `entry`.
+fn effects<'a>(entry: &'a Value, form: &str) -> &'a [Value] {
+    let of = || entry.get("forms")?.get(form)?.get("effects")?.arr();
+    of().unwrap_or(&[])
+}
+
+/// The Soul of `body`, if it has one.
+fn soul_of(tree: &Tree, body: Id) -> Option<Id> {
+    let mut links = tree.links_at(body).iter();
+    links
+        .find(|e| tree.ty(e).as_str() == BODY_OF)
+        .map(|e| e.other)
 }
 
 /// `entry` with only the needs of `form` that read `node`'s own fields and links ([`OF_THE_THING`]), or that a place of
@@ -661,14 +706,11 @@ fn decide(
         .and_then(Value::arr)
         .is_none_or(<[Value]>::is_empty)
         && !lists_places(f)
+        && !effects(entry, form).iter().any(|e| ties_to(e).is_some())
     {
         return Ok(());
     }
-    let soul = tree
-        .links_at(body)
-        .iter()
-        .find(|e| tree.ty(e).as_str() == BODY_OF)
-        .map(|e| e.other);
+    let soul = soul_of(tree, body);
     let mut s = State {
         tree,
         bodies,
@@ -734,9 +776,8 @@ fn decide(
             && let Some(k) = tree.handle(node).and_then(|h| tree.node(h))
         {
             let ty = replica::audience::link_type(link_kind(entry, k.kind().as_str()), link);
-            let ends = tree.links_at(node).iter();
-            let ends = ends.filter(|e| tree.ty(e).as_str() == ty);
-            let ends: Vec<Id> = ends.map(|e| e.other).collect();
+            // As the record above reads it: with what this tick wrote, where the act is asked as it lands.
+            let ends = ends_now(tree, if others.is_some() { out } else { &[] }, node, &ty);
             // A thing in a closed container that keeps it from the asker is at no tie of the thing they see: the need is
             // answered as on a thing with no such tie, before any field of it is read, as their own copy has it (#9213).
             // A form the world starts is asked by nobody.
@@ -2008,6 +2049,10 @@ fn words(
             of_need("field").unwrap_or("state").replace('_', " ")
         ),
         "not_linked" if by_actor => format!("you are not its {link}"),
+        // #9211: a need of the ties this thing made itself, or of those other things made to it.
+        "not_linked" if text("side") == "other" => {
+            format!("no other thing is tied to it by its {link}")
+        }
         "not_linked" => format!("it has no {link} yet"),
         "already_linked" if get("most_per").is_some() => format!(
             "you are already its {link} on {} of these here: {}",
@@ -2015,6 +2060,20 @@ fn words(
             text("on")
         ),
         "already_linked" if by_actor => format!("you are already its {link}"),
+        "already_linked" if text("side") == "other" => {
+            format!("another thing is tied to it by its {link}")
+        }
+        "already_linked" if text("side") == "own" => match asked.ends(this, "owned", &link) {
+            ends if !ends.is_empty() && asked.names(this, &link) => format!(
+                "it is already tied to {} by its {link}",
+                ends.iter().map(said).collect::<Vec<_>>().join(", ")
+            ),
+            _ => format!("it is already tied to a thing by its {link}"),
+        },
+        "tied_to_itself" => {
+            way = Some("ask again with another thing".to_owned().into());
+            format!("a thing is never its own {link}")
+        }
         "already_linked" => match asked.ends(this, "links", &link) {
             [] => format!("its {link} place is taken"),
             ends if asked.is_among(ends) => format!("you are already its {link}"),

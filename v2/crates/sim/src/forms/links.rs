@@ -11,11 +11,13 @@
 //!   closing a door unlinks whoever opened it, if anyone did): its one entry carries the effect's key alone. With `to`
 //!   the actor's link passes on to a role's next holder ([`pass`]): a turn handed on as its holder leaves, the round
 //!   over when it was the last. The world passes an away Soul's the same way (`worldd`'s away rule).
+//! - **Tie** (#9211) writes one link from the node to the thing an argument names, owned by the node, with the fields the
+//!   kind says a tie clears ([`tie`]): a sign that shows another's words, a gate that opens with a bell.
 //!
 //! Not here: a link seen by its owner or its members (its audience node is T8's); the binder refuses it.
 
 use replica::effects::{Body, Change, ChangeRec, Refusal, Rest};
-use replica::encode::Name;
+use replica::encode::{Name, Value};
 use replica::ids::{Id, Minter};
 use replica::world_model::{Audience, End, plain};
 
@@ -65,6 +67,12 @@ fn owned(view: &View, node: Id, ty: &Name) -> Vec<(Id, Id, Audience)> {
         }
     }
     out
+}
+
+/// The far ends of the links of type `ty` that `node` owns, oldest first.
+pub(super) fn made(view: &View, node: Id, ty: &Name) -> Vec<Id> {
+    let links = owned(view, node, ty).into_iter();
+    links.map(|(_, other, _)| other).collect()
 }
 
 impl View<'_> {
@@ -191,6 +199,80 @@ pub(super) fn link(
             audience,
         }]),
     )])
+}
+
+/// The node tied to the thing `to` (#9211): one link of type `ty` between them, owned by the node, which made it, and seen
+/// by everyone; and in the same entry each field of `clears` back at its default, written only when it holds anything else.
+/// Refused `already_linked` when the node already made one to `to`, `link-full` when it made `most` of that type (ties other
+/// things made to it are theirs and count for nothing), `tied_to_itself` when `to` is the node, and `effect-malformed` when
+/// it is no thing (a body, a place).
+pub(super) fn tie(
+    cx: &Cx,
+    m: &mut Minter,
+    ty: &Name,
+    to: Id,
+    most: Option<u64>,
+    clears: &[(u64, Value)],
+) -> R<Vec<Entry>> {
+    let show = replica::world_model::show;
+    let refuse = |name: &'static str, detail: String| Err(Refusal { name, detail });
+    if to == cx.node {
+        return refuse(
+            "tied_to_itself",
+            format!("{} is not tied to itself", show(to)),
+        );
+    }
+    let thing = cx.view.kind(to).is_none_or(|k| {
+        cx.rules
+            .kinds
+            .get(k.as_str())
+            .is_none_or(|k| k.owner == "thing")
+    });
+    if !thing {
+        return refuse("effect-malformed", format!("{} is not a thing", show(to)));
+    }
+    let made = owned(&cx.view, cx.node, ty);
+    if made.iter().any(|(_, other, _)| *other == to) {
+        return refuse(
+            "already_linked",
+            format!("{} is already tied to {}", show(cx.node), show(to)),
+        );
+    }
+    let has = made.len() as u64;
+    if most.is_some_and(|m| has >= m) {
+        return refuse(
+            "link-full",
+            format!("{} has {has} of {}", show(cx.node), ty.as_str()),
+        );
+    }
+    let link = m.mint().map_err(|e| Refusal {
+        name: "id-counter-exhausted",
+        detail: e.to_string(),
+    })?;
+    let audience = Audience::Everyone;
+    let mut out = vec![Change::Link {
+        link,
+        ty: ty.clone(),
+        ends: [to, cx.node],
+        owner: End::Second,
+        audience,
+    }];
+    out.extend(
+        clears
+            .iter()
+            .filter(|(field, default)| {
+                cx.view
+                    .field(cx.node, *field)
+                    .is_some_and(|now| now != *default)
+            })
+            .map(|(field, default)| Change::Set {
+                node: cx.node,
+                field: *field,
+                to: default.clone(),
+                by: None,
+            }),
+    );
+    Ok(vec![(cx.node, audience, changes(out))])
 }
 
 /// Who holds one of `types` of the node's own links now (#6929): each link's other end, once, in the order of the

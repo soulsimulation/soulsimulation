@@ -3581,7 +3581,7 @@ impl Forms {
     /// as its walk ended, and somebody has changed it since so that it no longer holds. Asked only when what the needs
     /// read differs from then, the entries written this tick counted, or when another is in a place of the thing the act
     /// needs empty and does not take itself. Never of a leave, which is always taken, nor of an
-    /// act on the body itself, whose one run is its own.
+    /// act on the body itself, whose one run is its own. An act that ties its thing to another is always asked (#9211).
     fn still_needed<G: Geometry, R: Reach>(&self, w: &World<'_, G, R>, run: RunId) -> Option<Told> {
         let fr = self.runs.get(&run)?;
         let (form, args) = fr.noted.asked.as_ref()?;
@@ -3594,7 +3594,15 @@ impl Forms {
             out: &self.out,
         };
         let others = others_in(w, &view, touch.empty(), fr.node, fr.body);
-        if touch.seen(&view, fr.node) == fr.noted.seen && others.values().all(Vec::is_empty) {
+        // #9211: a thing the act ties this one to may be gone out of the Soul's sight since: always asked.
+        let ties = fr
+            .effects
+            .iter()
+            .any(|e| matches!(e, form_runner::Effect::Tie { .. }));
+        if !ties
+            && touch.seen(&view, fr.node) == fr.noted.seen
+            && others.values().all(Vec::is_empty)
+        {
             return None;
         }
         w.reach

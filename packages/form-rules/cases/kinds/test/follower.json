@@ -6,6 +6,7 @@
     "level": {
       "n": 1,
       "type": "int",
+      "unit": "count",
       "default": 0,
       "min": 0,
       "max": 9,

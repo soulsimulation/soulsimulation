@@ -216,6 +216,11 @@ pub fn ends_now(tree: &Tree, out: &[Effect], node: Id, ty: &str) -> Vec<Id> {
     View { tree, out }.ends(node, ty)
 }
 
+/// Of [`ends_now`]'s, those of the links `node` made itself, which it owns (#9211).
+pub fn made_now(tree: &Tree, out: &[Effect], node: Id, ty: &Name) -> Vec<Id> {
+    super::links::made(&View { tree, out }, node, ty)
+}
+
 /// The tree as of the tick's start, and the entries written since, latest last.
 pub(crate) struct View<'a> {
     pub tree: &'a Tree,
@@ -564,6 +569,7 @@ fn things(e: &Bound, this: Id) -> Vec<Id> {
         | Bound::RemoveHeld { .. }
         | Bound::TransferHeld { .. }
         | Bound::Here => Vec::new(),
+        Bound::Tie { to, .. } => vec![*to],
         Bound::Transfer { from, into, .. } => vec![of(from), of(into)],
         Bound::Make { .. } => vec![this],
         Bound::Remove { what } | Bound::Take { what } => vec![of(what)],
@@ -1410,6 +1416,12 @@ impl Cx<'_> {
                 most,
                 next,
             } => super::links::link(self, m, ty, *soul, *most, next.as_ref()),
+            Bound::Tie {
+                ty,
+                to,
+                most,
+                clears,
+            } => super::links::tie(self, m, ty, *to, *most, clears),
             Bound::Unlink { ty, soul, all, to } => {
                 // Every end freed changes what those bodies use (BUILDSAFE, C24): not while another run holds it.
                 if *all && self.reserved.contains(&self.node) {
