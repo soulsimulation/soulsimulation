@@ -1505,7 +1505,7 @@ async fn c0_passive_ownership_reads_never_wake_a_sleeping_world() {
     let gw = crate::Gateway::new(crate::token::Tokens::default(), vec![], Arc::new(|_| {}));
     let wakes = Arc::new(AtomicUsize::new(0));
     let read = wakes.clone();
-    gw.link.set_wake(Arc::new(move || {
+    gw.link.set_wake(Arc::new(move |_| {
         read.fetch_add(1, Ordering::SeqCst);
     }));
     let ask = BTreeMap::from([(replica::sync::wire::IDS, Value::Array(vec![]))]);
