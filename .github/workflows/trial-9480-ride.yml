@@ -1,0 +1,117 @@
+name: trial-9480-ride
+on: { push: { branches: [trial/9480-ride] } }
+permissions: { contents: read }
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Checks
+        working-directory: v2
+        run: |
+          set +e
+          bad=0; B=d497c863e2b3c06ba147c2a846b197c243c03fe5; L="crates/sim/src/slots/mod.rs crates/worldd/src/acts.rs crates/worldd/src/needs.rs"
+          cargo fmt --all --check > /tmp/fmt.log 2>&1; f=$?; echo "EXIT fmt=$f"; head -120 /tmp/fmt.log
+          t() { n=$1; shift; "$@" > /tmp/$n.log 2>&1; r=$?; grep -E 'panicked|left:|right:|FAILED|failed|^error|test result|#9480|#9075' -A6 /tmp/$n.log | cut -c1-900 | head -170; echo "EXIT $n=$r"; }
+          cargo clippy --locked -p sim -p worldd --all-targets -- -D warnings 2>&1 | grep -E -A14 '^(error|warning)' | head -120; l=${PIPESTATUS[0]}; echo "EXIT clippy=$l"
+          git fetch -q --depth 1 origin $B
+          for p in $L; do cp $p /tmp/$(echo $p | tr / _); git show $B:v2/$p > $p; done
+          t before cargo test --locked -p worldd --test acts -- --nocapture --test-threads=1 arm_reach::i9
+          for p in $L; do cp /tmp/$(echo $p | tr / _) $p; touch $p; done
+          t after cargo test --locked -p worldd --test acts -- --nocapture --test-threads=1 arm_reach::i9; bad=$((bad + (r != 0)))
+          t trips cargo test --locked -p sim --test balloon_trip --test punt_boarding --test courses; bad=$((bad + (r != 0)))
+          t slots cargo test --locked -p sim --lib slots; bad=$((bad + (r != 0)))
+          t setdown cargo test --locked -p sim --lib setdown; bad=$((bad + (r != 0)))
+          t lib cargo test --locked -p worldd --lib; bad=$((bad + (r != 0)))
+          t acts cargo test --locked -p worldd --test acts; bad=$((bad + (r != 0)))
+          t land cargo test --locked -p worldd --test balloon_land --test stage_restart; bad=$((bad + (r != 0)))
+          echo "EXITS bad=$bad clippy=$l fmt=$f"; [ "$bad$l$f" = 000 ]
+  sweep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRAIN_MODE: fake
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - name: Locate the pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - run: pnpm --filter web build
+      - run: pnpm build:viewer
+      - working-directory: v2
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          rustup target add wasm32-unknown-unknown
+      - name: The world says each refusal it sends on its log (this run only)
+        run: |
+          python3 - <<'P'
+          f = 'v2/crates/worldd/src/answers.rs'
+          s = open(f).read()
+          a = '        let answer = unsaid.as_ref().unwrap_or(answer);\n'
+          assert s.count(a) == 1
+          s = s.replace(a, a + '''        if let Answer::Refused { actor: Actor::Soul(_), reason, detail, stand, next, .. } = answer {
+                  let words = detail.as_deref().unwrap_or("").replace(['\\n', '\\t'], " ");
+                  eprintln!("ANSWER9480\\t{}\\t{}\\t{next:?}\\t{words}", reason.as_str(), stand.is_some());
+              }
+          ''')
+          open(f, 'w').write(s)
+          P
+          git diff --stat
+      - name: Build the engine's programs
+        working-directory: v2
+        run: |
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -p assets --bin assets-check
+          cargo build --release --locked -p directoryd --bin register-world
+          bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/release"; echo "V2_REPLICA_PKG=$PWD/target/wasm-load/pkg"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+      - run: |
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && npx vite build --logLevel warn)
+      - run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: Sweep
+        run: |
+          export HOME="$RUNNER_TEMP/home" SOULS_HOME="$RUNNER_TEMP/home/.souls"; mkdir -p "$HOME"
+          rc=0
+          timeout 4500 node tools/client-eval/legible.mjs run --dir "$RUNNER_TEMP/s" --seats 4 --out "$RUNNER_TEMP/s.json" --md "$RUNNER_TEMP/s.md" 2>&1 | tail -60 | cut -c1-600 || rc=1
+          timeout 1200 node tools/client-eval/legible.mjs run --provoke --dir "$RUNNER_TEMP/p" --out "$RUNNER_TEMP/p.json" 2>&1 | tail -40 | cut -c1-600 || rc=1
+          cat "$RUNNER_TEMP/s.md" | head -60 || true
+          for d in s p; do echo "== $d"; node .github/count-9480.mjs "$(find "$RUNNER_TEMP/$d" -name worldd.log | head -1)" || rc=1; done
+          exit $rc
