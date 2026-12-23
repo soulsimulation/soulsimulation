@@ -3,11 +3,11 @@
 //! a made-up trunk with a place on its lid, which a Soul carries about with all it bears.
 use super::closed_links::{Client, has};
 use super::closed_public::{has as names, stream, stream_past, watch};
-use super::named_things::{At, Room, room, room_with};
+use super::named_things::{At, JUG, Room, STAND, room_of, room_with};
 use super::*;
 
 /// A closed kind no Soul is shown the inside of, with a place in it and one at its full height.
-pub(super) const TRUNK: &str = r#"{ "format": "souls-entry/1", "kind": "test:trunk", "owner": "thing",
+const TRUNK: &str = r#"{ "format": "souls-entry/1", "kind": "test:trunk", "owner": "thing",
   "motion": { "how": "one_hand" }, "loose": { "ever": true },
   "closed": { "audience": { "rule": "creator" }, "fields": [] },
   "slots": {
@@ -18,6 +18,9 @@ pub(super) const TRUNK: &str = r#"{ "format": "souls-entry/1", "kind": "test:tru
   "geometry": { "bounds_mm": [600, 300, 400] },
   "forms": { "take": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }], "steps": [],
     "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } } }"#;
+
+/// The kinds of these tests, beside the shipped ones.
+const KINDS: [(&str, &str); 3] = [("stand", STAND), ("jug", JUG), ("trunk", TRUNK)];
 
 /// Which of `r`'s things a Soul's copy has once it holds the log's newest entry, by the name the test gave each.
 fn seen_by(r: &Room, copy: &mut Client) -> Vec<&'static str> {
@@ -75,8 +78,9 @@ fn put(r: &mut Room, who: usize, thing: &str, word: &str, on: Option<&str>) {
 #[tokio::test(flavor = "multi_thread")]
 async fn i3915_what_stands_on_a_shut_thing_is_seen_and_taken_and_what_is_in_it_is_not() {
     let (mug, jug) = ("eden:coffee_mug", "test:jug");
-    let mut r = room(
+    let mut r = room_of(
         "on-closed",
+        &KINDS,
         &[
             ("chest", "eden:chest", At::Ground(-30, 27)),
             ("trunk", "test:trunk", At::Ground(-33, 28)),
@@ -164,6 +168,7 @@ async fn i3915_visitors_are_shown_what_stands_on_a_shut_thing_by_the_later_rule_
     for (tag, tops) in [("tops-off", false), ("tops-on", true)] {
         let mut r = room_with(
             tag,
+            &KINDS,
             &[
                 ("chest", "eden:chest", At::Ground(-30, 27)),
                 ("kept", "eden:coffee_mug", At::In("chest", 0)),
