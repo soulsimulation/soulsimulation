@@ -6,6 +6,8 @@
 //! upper level that have ends do not, each passing through a partition or the presenter's box, and are
 //! `link-no-room`, and read with room every walk up and down takes the fifth and meets nothing (#8413); the test
 //! world's stair and ladder keep theirs. The sweeps count, for a whole world, the crossings each reading offers.
+//! They read strictly (`Building::read_strictly`): every crossing with no room, a floor's last way too. With the table
+//! back where it stood on the clear approach (#8413) all five are refused, and one is kept (#9126).
 //! Needs the Mars campus's exported facts, as `chiba.rs` does:
 //! `cargo test -p sim --release --test chiba_crossings -- --ignored --nocapture`.
 
@@ -30,13 +32,43 @@ use std::collections::{BTreeMap, BTreeSet};
 const SPEED: i64 = 1_400_000; // µm a second
 const TICK: i64 = 50_000; // µs
 
-fn mars() -> Import {
+fn facts() -> String {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../../.local/import-eden/mars-two.facts.json"
     );
-    let text = std::fs::read_to_string(path).expect("export the Mars campus's facts first");
-    import_eden::load(&text).expect("the Mars campus loads")
+    std::fs::read_to_string(path).expect("export the Mars campus's facts first")
+}
+
+fn mars() -> Import {
+    import_eden::load(&facts()).expect("the Mars campus loads")
+}
+
+/// The campus with the projector table where it stood until #8413, on the one approach that is clear now.
+fn mars_with_the_old_table() -> Import {
+    use import_eden::json::{Json, parse};
+    let mut all = parse(&facts()).expect("the campus's facts");
+    let Json::Obj(top) = &mut all else {
+        panic!("the facts are an object")
+    };
+    let things = top.iter_mut().find(|(k, _)| k == "things").expect("things");
+    let Json::Arr(things) = &mut things.1 else {
+        panic!("the things are a list")
+    };
+    let table = |t: &&mut Json| {
+        let def = t.get("def").and_then(Json::str);
+        def.is_some_and(|d| d.starts_with("core-mars-projector-table@"))
+    };
+    let Some(Json::Obj(table)) = things.iter_mut().find(table) else {
+        panic!("the projector table")
+    };
+    for (_, at) in (table.iter_mut()).filter(|(k, _)| k == "pose" || k == "world") {
+        let old = [-13_445, 373, -18_459, 278_010];
+        *at = Json::Arr(old.map(Json::Int).to_vec());
+    }
+    let mut out = String::new();
+    testworld::write(&all, &mut out);
+    import_eden::load(&out).expect("the campus with its old table loads")
 }
 
 fn chiba(im: &Import) -> (Id, BTreeMap<i64, Id>) {
@@ -212,7 +244,7 @@ fn chiba_trace(room: bool) {
     // Read with the room check, exactly four of the first upper level's five approaches are refused, and the
     // fifth and every flight above them are kept.
     let roomy =
-        sim::links::Building::read_with_room(&t.tree, thing, None, sim::ground::HUMAN_RADIUS)
+        sim::links::Building::read_strictly(&t.tree, thing, None, sim::ground::HUMAN_RADIUS)
             .expect("Chiba reads");
     let no_room: Vec<usize> = links
         .iter()
@@ -381,6 +413,39 @@ fn chiba_trace(room: bool) {
     }
 }
 
+/// Chiba's approaches to its first upper level as `im`'s town reads them with room: each refused one's name, and how
+/// far a body reaches into what stands on each that is kept, µm.
+fn approaches(im: Import) -> (Vec<&'static str>, Vec<i64>) {
+    let (thing, floors) = chiba(&im);
+    let (t, _) = common::town_reading(im, b"souls/chiba-crossings/2", true);
+    let b = t.buildings.iter().find(|b| b.thing == thing);
+    let ways: Vec<_> = (b.expect("Chiba").links.iter())
+        .filter(|l| l.kind == Kind::Stairs && l.nodes == [floors[&0], floors[&1]])
+        .filter(|l| l.ends.iter().all(Option::is_some))
+        .collect();
+    assert_eq!(ways.len(), 5, "the approaches that have ends");
+    (
+        ways.iter().filter_map(|l| l.blocked).collect(),
+        ways.iter().filter_map(|l| l.kept).collect(),
+    )
+}
+
+/// #9126 on a real place. With the projector table where it stood until #8413 no approach to Chiba's upper levels has
+/// room: one is kept, the one a body reaches least far into what stands there, and no level is cut off. Today, with
+/// one approach clear, none is.
+#[test]
+#[ignore = "needs the Mars campus's exported facts file"]
+fn chibas_old_table_leaves_one_approach_kept_and_todays_none() {
+    let (refused, kept) = approaches(mars_with_the_old_table());
+    println!("the old table: refused {refused:?}, kept, reaching {kept:?} um");
+    assert_eq!((refused.len(), kept.len()), (4, 1), "one approach is kept");
+    assert_eq!(
+        approaches(mars()),
+        (vec!["link-no-room"; 4], vec![]),
+        "today"
+    );
+}
+
 /// Every crossing that is no doorway, of every building of `t` read by itself, against what the building holds: by
 /// kind, how many lines the reading by ends offers, how many of those meet a solid at the centre, by the body, and
 /// within its clearance, and how many the reading with room refuses (a solid in the way that does not carry the
@@ -405,7 +470,7 @@ fn sweep(t: &sim::walk::town::Town, what: &str) -> BTreeSet<String> {
         }
         let (Ok(ends), Ok(room)) = (
             Building::read_by_ends(&t.tree, b.thing, None, HUMAN_RADIUS),
-            Building::read_with_room(&t.tree, b.thing, None, HUMAN_RADIUS),
+            Building::read_strictly(&t.tree, b.thing, None, HUMAN_RADIUS),
         ) else {
             continue;
         };
@@ -561,7 +626,7 @@ fn over_the_line(t: &sim::walk::town::Town) -> Vec<String> {
         let Some(h) = t.tree.handle(b.thing).filter(|_| b.thing != t.ground) else {
             continue;
         };
-        let Ok(read) = sim::links::Building::read_with_room(&t.tree, b.thing, None, HUMAN_RADIUS)
+        let Ok(read) = sim::links::Building::read_strictly(&t.tree, b.thing, None, HUMAN_RADIUS)
         else {
             continue;
         };
@@ -587,8 +652,8 @@ fn over_the_line(t: &sim::walk::town::Town) -> Vec<String> {
 /// definition and where it stands, mm) and its line's two ends in the building's frame, mm. Each is a real crossing
 /// a body is walked through a solid on while `links::WHOLE_BODY` is off, and each waits for its place to be fixed.
 /// The list only shrinks: the sweeps below hold the check's answer equal to it, so a crossing newly refused fails
-/// them, and one whose place is fixed fails them until it is taken off here. When the list is empty,
-/// `links::WHOLE_BODY` can go on. What stands in the way:
+/// them, and one whose place is fixed fails them until it is taken off here. A crossing refused here that is a floor's
+/// last way is offered all the same in a world (#9126, `last_way.rs` lists those). What stands in the way:
 ///
 /// - Chiba (the Mars campus): four of the approaches from the lower level to the first upper level; the south and
 ///   north partitions stand on one line each, the presenter's box on two (#8413).
