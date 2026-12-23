@@ -1096,6 +1096,21 @@ fn a_served_public_part_is_synced_in_one_wait() {
     let _ = std::fs::remove_dir_all(d);
 }
 
+/// The Soul `body` walks to and fro until the world, served with `--compact-after 1`, has compacted its log.
+fn walk_until_compacted(w: &Served, s: &mut UnixStream, body: Id, root: Id, ground: Id) {
+    for seq in 1..=60u64 {
+        let x = if seq % 2 == 0 { -40 } else { -34 };
+        walk(s, body, root.scope(), ground, seq, x, 30);
+        assert_eq!(answer(s).0, 1, "walk {seq} ends in a receipt");
+        let wait = Duration::from_millis(200);
+        if let Some(l) = first_line(&w.lines, &w.early, "log: compacted", wait) {
+            println!("{l}");
+            return;
+        }
+    }
+    panic!("the log was not compacted while the world ran");
+}
+
 /// #3837 A1, A2, A4: a served world whose log is compacted while it runs restarts from its newest checkpoint and the
 /// log after the cut, with the last logged tick's state hash; and the same log uncompacted, replayed from record 0
 /// with no checkpoint, gives the same state. The bytes before the cut are a hole on the disk.
@@ -1129,23 +1144,7 @@ fn i3837_a_compacted_world_restarts_with_the_state_of_a_full_replay() {
     let w = serve_with(&dir, &socket, &["--compact-after".as_ref(), "1".as_ref()]);
     w.line("worldd: started at tick");
     let mut s = connect(&socket);
-    let mut compacted = None;
-    for seq in 1..=60u64 {
-        let x = if seq % 2 == 0 { -40 } else { -34 };
-        walk(&mut s, body, root.scope(), ground, seq, x, 30);
-        assert_eq!(answer(&mut s).0, 1, "walk {seq} ends in a receipt");
-        compacted = first_line(
-            &w.lines,
-            &w.early,
-            "log: compacted",
-            Duration::from_millis(200),
-        );
-        if compacted.is_some() {
-            break;
-        }
-    }
-    let compacted = compacted.expect("the log was compacted while the world ran");
-    println!("{compacted}");
+    walk_until_compacted(&w, &mut s, body, root, ground);
     // The world goes on after the compaction, writing to the compacted file.
     walk(&mut s, body, root.scope(), ground, 100, -37, 33);
     assert_eq!(answer(&mut s).0, 1);
@@ -4187,15 +4186,29 @@ fn rh_a_rehearsal_leaves_the_live_store_and_the_deploy_after_it_takes_over() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// 0.143.0's move (26 Nov): a world created through New world is a fork of a published template (seed, publish-template,
-/// `worldd fork --template`), and a fork is served from its `boot` and its checkpoint, never from an import's part. The
-/// deploy's scratch copy carried neither, so the new build exited at start (`<scratch>: No such file or directory`),
-/// the rehearsal refused `rehearsal.no-start` and the release stopped there. Here such a world, served once, is
-/// rehearsed as a release's deploy rehearses it (its last 200 records) and served again, as the deploy's restart
-/// serves it.
-#[test]
-fn a_world_made_from_a_template_is_rehearsed_and_served_again_as_a_deploy_moves_it() {
-    let d = scratch("fk");
+/// The world's folder `dir` rehearsed by this build as a release's deploy rehearses it, its last `window` records fed.
+fn rehearsed(dir: &Path, scratch: &Path, window: usize) -> supervisor::deploy::Rehearsal {
+    let canary = supervisor::deploy::Canary {
+        window: Duration::from_millis(100),
+        start_within: Duration::from_secs(60),
+        answer_within: Duration::from_secs(5),
+        every: Duration::from_millis(50),
+    };
+    // The root-sync probe: a release's operator probe is born at the world's entry, and a template's one ground tile
+    // has no surface there (`birth-off-surface`).
+    let mut probe = supervisor::deploy::Probe::Ask(0);
+    let build = Path::new(env!("CARGO_BIN_EXE_worldd"));
+    supervisor::deploy::rehearse(build, dir, scratch, window, &canary, &mut probe).unwrap_or_else(
+        |e| {
+            let said = std::fs::read_to_string(scratch.join("worldd.err")).unwrap_or_default();
+            panic!("the rehearsal of the last {window} records: {e}\nthe build said: {said}")
+        },
+    )
+}
+
+/// A world made from a published template in `d`, as New world makes one (seed, publish-template, `worldd fork
+/// --template`); not yet served. Its folder.
+fn made_from_template(d: &Path) -> PathBuf {
     let facts = d.join("facts.json");
     // A rack bay and an upright on the ground: v2/tools/templates/publish.test.mjs's world.
     std::fs::write(
@@ -4270,37 +4283,123 @@ fn a_world_made_from_a_template_is_rehearsed_and_served_again_as_a_deploy_moves_
         "--scope".as_ref(),
         scope.as_ref(),
     ]);
+    dir
+}
+
+/// 0.143.0's move (26 Nov): a world created through New world is a fork of a published template (seed, publish-template,
+/// `worldd fork --template`), and a fork is served from its `boot` and its checkpoint, never from an import's part. The
+/// deploy's scratch copy carried neither, so the new build exited at start (`<scratch>: No such file or directory`),
+/// the rehearsal refused `rehearsal.no-start` and the release stopped there. Here such a world, served once, is
+/// rehearsed as a release's deploy rehearses it (its last 200 records) and served again, as the deploy's restart
+/// serves it.
+#[test]
+fn a_world_made_from_a_template_is_rehearsed_and_served_again_as_a_deploy_moves_it() {
+    let d = scratch("fk");
+    let dir = made_from_template(&d);
     let socket = d.join("s");
     // The created world as it is served: placed, started and stopped.
     let live = serve(&dir, &socket);
     live.line("listening");
     live.kill();
-    let canary = supervisor::deploy::Canary {
-        window: Duration::from_millis(100),
-        start_within: Duration::from_secs(60),
-        answer_within: Duration::from_secs(5),
-        every: Duration::from_millis(50),
-    };
-    // The root-sync probe: a release's operator probe is born at the world's entry, and this world's one ground tile
-    // has no surface there (`birth-off-surface`).
-    let mut probe = supervisor::deploy::Probe::Ask(0);
-    let r = supervisor::deploy::rehearse(
-        Path::new(env!("CARGO_BIN_EXE_worldd")),
-        &dir,
-        &d.join("r"),
-        200,
-        &canary,
-        &mut probe,
-    )
-    .unwrap_or_else(|e| {
-        let said = std::fs::read_to_string(d.join("r/worldd.err")).unwrap_or_default();
-        panic!("the fork's rehearsal: {e}\nthe build said: {said}")
-    });
+    let r = rehearsed(&dir, &d.join("r"), 200);
     assert!(r.served_kept && r.copied > 0, "{r:?}");
     // The deploy's restart after it: the live folder, untouched by the rehearsal, serves again.
     let deployed = serve(&dir, &socket);
     deployed.line("listening");
     drop(deployed);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #9726: a world whose log was compacted is rehearsed as any other: its log is read from its cut, as its start reads
+/// it. It was refused (`rehearsal.log-unread: log-corrupt`), which left the world on its old build. The rehearsal
+/// changes nothing in the served folder, and the deploy's restart after it serves the world.
+#[test]
+fn i9726_a_world_whose_log_was_compacted_is_rehearsed_and_served_again() {
+    let d = scratch("i9726");
+    let (dir, body, root, ground) = seeded(&d);
+    let socket = d.join("s");
+    let w = serve_with(&dir, &socket, &["--compact-after".as_ref(), "1".as_ref()]);
+    w.line("worldd: started at tick");
+    let mut s = connect(&socket);
+    walk_until_compacted(&w, &mut s, body, root, ground);
+    for (seq, x) in [(100, -37), (101, -36)] {
+        walk(&mut s, body, root.scope(), ground, seq, x, 33);
+        assert_eq!(answer(&mut s).0, 1);
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    w.kill();
+    let cut = sim::log::compact::read_cut(&dir.join("log")).unwrap();
+    assert!(cut.expect("a cut file").at.record > 0);
+    let before = files(&dir);
+    // Its last 200 records, a few, and none: with none the copy is the whole world as it stands.
+    for window in [200, 3, 0] {
+        let r = rehearsed(&dir, &d.join("r"), window);
+        println!("the last {window} records: {r:?}");
+        assert!(r.served_kept && r.ended == r.fed, "{r:?}");
+        assert!(files(&dir) == before, "the rehearsal changed the folder");
+    }
+    let deployed = serve(&dir, &socket);
+    deployed.line("listening");
+    drop(deployed);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #9726: a fork made by a build that read one of its kinds otherwise keeps that kind's line in its `world.kinds`
+/// (#7715), and starts only with it. Its rehearsal copies the file: it was left out, and the copy refused
+/// (`served-fork-support-mismatch`) though the world itself starts.
+#[test]
+fn i9726_a_fork_that_keeps_an_older_reading_of_a_kind_is_rehearsed_with_it() {
+    let d = scratch("k9726");
+    let dir = made_from_template(&d);
+    // One kind no thing in the world has, as another build read it: the fork's line, its header's pin and `boot`.
+    let text = std::fs::read_to_string(dir.join("world.kinds")).expect("the fork's kinds");
+    let one = |l: &str| {
+        let kinds = replica::world_model::parse_kinds(l).ok()?;
+        kinds.into_iter().next()
+    };
+    let (line, pin) = text
+        .lines()
+        .filter(|l| !l.contains("19:"))
+        .filter_map(|l| Some((l, one(l)?)))
+        .find(|(_, (name, kind))| {
+            let placed = ["mars:rack_bay@", "mars:rack_upright@"];
+            kind.owner == "thing" && !placed.iter().any(|p| name.starts_with(p))
+        })
+        .map(|(l, (name, _))| (l, name))
+        .expect("a kind of a thing");
+    let old = format!(
+        "{}, 19: \"before\"}}",
+        line.trim_end().strip_suffix('}').expect("a kind line")
+    );
+    let old_pin = one(&old).expect("the older line reads").0;
+    assert_ne!(old_pin, pin);
+    println!("{pin} kept as {old_pin}");
+    std::fs::write(dir.join("world.kinds"), text.replace(line, &old)).unwrap();
+    let stored = std::fs::read(dir.join("header")).expect("the header");
+    let Value::Map(mut header) = decode(&stored).expect("reads").value else {
+        panic!("a header is a map")
+    };
+    let Some(Value::Array(pins)) = header.get_mut(&6) else {
+        panic!("a header pins its kinds")
+    };
+    let was = Value::Text(Name::new(&pin).unwrap());
+    let at = pins.iter().position(|p| *p == was).expect("a pinned kind");
+    pins[at] = Value::Text(Name::new(&old_pin).unwrap());
+    let stored = encode(&Value::Map(header)).unwrap();
+    let header = replica::effects::Header::read(&stored).expect("a header");
+    std::fs::write(dir.join("header"), header.stored()).unwrap();
+    let boot = std::fs::read(dir.join("boot")).expect("the fork's boot");
+    let named = worldd::boot::boot_files(&boot).expect("boot reads");
+    let boot = worldd::boot::boot_of(&dir, &header.kinds, &named).expect("boot of the folder");
+    std::fs::write(dir.join("boot"), boot).unwrap();
+    // The world itself starts on this build.
+    let socket = d.join("s");
+    let live = serve(&dir, &socket);
+    live.line("kinds: 1 pinned revisions the fork keeps");
+    live.line("listening");
+    live.kill();
+    let r = rehearsed(&dir, &d.join("r"), 200);
+    assert!(r.served_kept, "{r:?}");
     let _ = std::fs::remove_dir_all(&d);
 }
 
