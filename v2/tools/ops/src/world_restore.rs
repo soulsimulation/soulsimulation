@@ -46,6 +46,8 @@
 //!    in the bucket (`restore-no-facts`), never restored to a folder its start refuses. `--from-only` leaves the
 //!    bucket's support where it is and takes `--from`'s: the operator's own choice of support. For a world that is not
 //!    a fork a given `--from` is always taken so, as before.
+//!    Such a world's own support comes back with no `--from`; the folder that run writes is the `--from` of the restore
+//!    (its start checks no `boot`, and the bucket keeps one copy: `restore.md`, "An imported world").
 //!
 //! It claims nothing. **Who claims is decided by how the folder is started:** `worldd serve` with no store runs a drill
 //! copy that claims and ships nothing; with the store it takes the next epoch as any restart does
