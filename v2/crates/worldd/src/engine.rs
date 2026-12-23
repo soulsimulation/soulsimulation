@@ -79,6 +79,8 @@ mod occupied;
 pub(crate) use occupied::changes_material;
 mod penetration;
 mod raise;
+#[cfg(test)]
+mod restored_claims;
 mod route;
 /// The steps a joined activity's members are given, from its entry and the world (the fifth order).
 #[path = "steps.rs"]
@@ -212,6 +214,24 @@ impl Verb {
             "carry:goal" => Verb::Goal,
             _ => return None,
         })
+    }
+
+    /// Whether it is one of a crew's own steps, taken at the crew of a Soul bound to it ([`Engine::bound`]).
+    fn of_crew(self) -> bool {
+        matches!(
+            self,
+            Verb::Lift
+                | Verb::SetDown
+                | Verb::Take
+                | Verb::Unseat
+                | Verb::Put
+                | Verb::Raise
+                | Verb::Lower
+                | Verb::Turn
+                | Verb::Goal
+                | Verb::Join
+                | Verb::Start
+        )
     }
 }
 
@@ -992,6 +1012,8 @@ pub struct Engine {
     waiting: BTreeMap<Id, Act>,
     /// Each way back and not yet read by its lift run again, by intent: what was asked, and the way or its refusal.
     found: BTreeMap<Id, (WayAsk, Way)>,
+    /// What [`Engine::resting`] keeps between calls.
+    resting: Resting,
     /// The world's entries by kind ([`Engine::with_loads`]): a seat's slots, which a touch reaches a seated body at.
     /// The world's one shared library (M13, #5512).
     entries: Arc<Json>,
@@ -1119,6 +1141,8 @@ pub struct Engine {
     probes: BTreeMap<Id, Vec<Probe>>,
     /// The carries kept as no ground below or beside their load is clear (#7270, #7353), said once.
     no_ground: BTreeSet<Id>,
+    /// Whether the open ground's fixed geometry was read once since the start (#9440).
+    ground_read: bool,
     /// Whether a checker judges landings off the clock (#7353): with none (an engine driven without one), a load goes
     /// down as before, its landing judged by its own guard as it lands.
     judges: bool,
@@ -2203,6 +2227,32 @@ fn fed_said(
         .collect()
 }
 
+/// One kind's resting geometry, as [`Engine::resting`] looked it up: its entry, and the boxes and slot points it gives.
+struct KindRest<'a> {
+    entry: std::borrow::Cow<'a, Json>,
+    solids: Result<Option<Value>, String>,
+    slots: Option<Value>,
+}
+
+/// The joined-part rule read from the engine's entries, kept for as long as they are the same allocation (#9440): it
+/// takes every entry parsed again. A definition gives the engine other entries, and they are read then.
+#[derive(Default)]
+struct Resting(std::sync::Mutex<Option<(Arc<Json>, Arc<sim::structure::Structure>)>>);
+
+impl Resting {
+    fn structure(&self, entries: &Arc<Json>) -> Arc<sim::structure::Structure> {
+        let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match &*kept {
+            Some((of, s)) if Arc::ptr_eq(of, entries) => Arc::clone(s),
+            _ => {
+                let s = Arc::new(sim::structure::Structure::from_entries(entries));
+                *kept = Some((Arc::clone(entries), Arc::clone(&s)));
+                s
+            }
+        }
+    }
+}
+
 /// What a part fed into bay `bay` must not meet (FOR-FABLE 6): `ground`'s fixed geometry, and every other part
 /// seated in the bay by its kind's bounds as `loads` has them, each with the heights it spans above `floor` (the
 /// crew's feet, µm in the ground's frame, as [`sim::activity::carry::node_way`] reads them). A
@@ -2217,7 +2267,7 @@ fn bay_fixed(
     floor: i64,
 ) -> Option<Fixed> {
     let fixed = Fixed::of(tree, ground).ok()?;
-    let (mut quads, mut heights) = (fixed.quads, fixed.heights);
+    let (mut quads, mut heights) = (fixed.quads.clone(), fixed.heights.clone());
     let (bh, gh) = (tree.handle(bay)?, tree.handle(ground)?);
     for &c in tree.children(bh)?.iter() {
         let n = tree.node(c)?;
@@ -3580,58 +3630,95 @@ impl Engine {
         self.resting(tree, now, true)
     }
 
+    /// #9440: asked at every lift, seating and set-down, so it looks up each kind once and only for a thing without
+    /// its boxes or its slot points; nothing it looks up outlives the call but the joined-part rule ([`Resting`]).
     fn resting(&self, tree: &Tree, now: Micros, start: bool) -> R<Vec<Effect>> {
+        use sim::ground::scene::{F_SLOTS, F_SOLIDS};
         let mut effects = Vec::new();
-        let structure = sim::structure::Structure::from_entries(&self.entries);
+        // The things without one of the two, in the order of their ids.
+        let mut without: Vec<(Id, Handle)> = Vec::new();
+        let mut stack = vec![tree.root()];
+        while let Some(h) = stack.pop() {
+            let Some(n) = tree.node(h) else { continue };
+            let f = n.fields();
+            if !(f.contains_key(&F_SOLIDS) && f.contains_key(&F_SLOTS)) {
+                without.push((n.id(), h));
+            }
+            stack.extend(tree.children(h).unwrap_or(&[]));
+        }
+        without.sort_unstable_by_key(|w| w.0);
         // The kinds the world's history defines: a start-written definition admits its kind whether or not these
         // rules name it yet (serve's walk map is projected before `added_kinds` names it, the writer after, #7101).
-        let written: std::collections::BTreeSet<String> = replica::kinds::defined::nodes(tree)
-            .into_iter()
-            .map(|(_, full, _)| full)
-            .collect();
-        let mut given: BTreeMap<Id, Value> = BTreeMap::new();
-        for (id, node) in tree.to_state().nodes {
-            let (has_solids, has_slots) = (
-                node.fields.contains_key(&sim::ground::scene::F_SOLIDS),
-                node.fields.contains_key(&sim::ground::scene::F_SLOTS),
-            );
-            if has_solids && has_slots {
-                continue;
+        let written: std::cell::OnceCell<std::collections::BTreeSet<String>> = Default::default();
+        let written = |kind: &str| {
+            let all = written.get_or_init(|| {
+                let defined = replica::kinds::defined::nodes(tree).into_iter();
+                defined.map(|(_, full, _)| full).collect()
+            });
+            all.contains(kind)
+        };
+        // The entries by the kind each states, the first of a kind.
+        let mut stated: BTreeMap<&str, &Json> = BTreeMap::new();
+        for (_, e) in self.entries.obj().unwrap_or(&[]) {
+            if let Some(kind) = e.get("kind").and_then(Json::str) {
+                stated.entry(kind).or_insert(e);
             }
-            let exact = replica::kinds::defined::entry_named(tree, node.kind.as_str());
-            let entry = exact.as_ref().or_else(|| {
-                // Restored creator definitions are admitted by their exact stored record, independently of
-                // the boot catalogue. Only the catalogue fallback requires a boot/import rule.
-                let kind = node.kind.as_str();
-                if !self.rules.kinds.contains_key(kind) && !written.contains(kind) {
-                    return None;
-                }
-                self.entries.obj()?.iter().find_map(|(_, e)| {
-                    (e.get("kind").and_then(Json::str) == Some(plain(node.kind.as_str())))
-                        .then_some(e)
+        }
+        let mut kinds: BTreeMap<&str, Option<KindRest>> = BTreeMap::new();
+        let mut given: BTreeMap<Id, Value> = BTreeMap::new();
+        let nodes: Vec<_> = without
+            .into_iter()
+            .filter_map(|(id, h)| Some((id, h, tree.node(h)?)))
+            .collect();
+        for (id, h, node) in &nodes {
+            let (id, fields) = (*id, node.fields());
+            let (has_solids, has_slots) = (
+                fields.contains_key(&F_SOLIDS),
+                fields.contains_key(&F_SLOTS),
+            );
+            let kind = node.kind().as_str();
+            let rest = kinds.entry(kind).or_insert_with(|| {
+                let exact = replica::kinds::defined::entry_named(tree, kind);
+                let entry = exact.map(std::borrow::Cow::Owned).or_else(|| {
+                    // Restored creator definitions are admitted by their exact stored record, independently of
+                    // the boot catalogue. Only the catalogue fallback requires a boot/import rule.
+                    if !self.rules.kinds.contains_key(kind) && !written(kind) {
+                        return None;
+                    }
+                    stated
+                        .get(plain(kind))
+                        .map(|e| std::borrow::Cow::Borrowed(*e))
+                })?;
+                Some(KindRest {
+                    solids: sim::ground::scene::solids_for_entry(&entry),
+                    slots: thing_slot_rows(&entry),
+                    entry,
                 })
             });
-            let Some(entry) = entry else { continue };
+            let Some(rest) = rest else { continue };
             let mut sets = Vec::new();
             // #7101: as a placement reads it: a thing walked by its own stair (its entry's, or the one its facts
             // seeded), shaped, or holding parts rests with no box from its entry.
             if !has_solids
-                && let Some(solids) = sim::ground::scene::solids_for_entry(entry)
-                    .map_err(|detail| refusal("part.geometry", detail))?
-                && !crate::buildsafe::rests_unboxed(entry, &node.fields, &structure)
-                && !tree
-                    .handle(id)
-                    .is_some_and(|h| crate::buildsafe::walked_by_own_stair(tree, h, entry))
+                && let Some(solids) = rest
+                    .solids
+                    .as_ref()
+                    .map_err(|detail| refusal("part.geometry", detail.clone()))?
+                && !crate::buildsafe::rests_unboxed(
+                    &rest.entry,
+                    fields,
+                    &self.resting.structure(&self.entries),
+                )
+                && !crate::buildsafe::walked_by_own_stair(tree, *h, &rest.entry)
             {
-                sets.push((sim::ground::scene::F_SOLIDS, solids));
+                sets.push((F_SOLIDS, solids.clone()));
             }
             if !has_slots
-                && import_eden::entry_name(node.kind.as_str(), &node.fields)
-                    == plain(node.kind.as_str())
-                && let Some(rows) = thing_slot_rows(entry)
+                && let Some(rows) = &rest.slots
+                && import_eden::entry_name(kind, fields) == plain(kind)
             {
                 given.insert(id, rows.clone());
-                sets.push((sim::ground::scene::F_SLOTS, rows));
+                sets.push((F_SLOTS, rows.clone()));
             }
             if sets.is_empty() {
                 continue;
@@ -3836,6 +3923,7 @@ impl Engine {
             asked: Vec::new(),
             waiting: BTreeMap::new(),
             found: BTreeMap::new(),
+            resting: Resting::default(),
             entries: Arc::new(Json::Null),
             seat_entries: Arc::new(std::sync::RwLock::new(Arc::new(Json::Null))),
             led: BTreeMap::new(),
@@ -3888,6 +3976,7 @@ impl Engine {
             landing_waits: BTreeMap::new(),
             probes: BTreeMap::new(),
             no_ground: BTreeSet::new(),
+            ground_read: false,
             judges: false,
             unjudged: BTreeMap::new(),
             kept_judged: BTreeSet::new(),
@@ -4174,11 +4263,24 @@ impl Engine {
     pub fn withdrawing(&self) -> bool {
         self.activities.offers_withdrawing()
             || self.activities.withdrawing().iter().any(|(a, ms)| {
-                ms.is_empty()
-                    || ms
-                        .iter()
-                        .any(|m| self.withdraw_kept.get(&(*a, m.soul)) != Some(&ms.len()))
+                let n = self.activities.members(*a).map_or(0, <[_]>::len);
+                !self.lowers_first(*a)
+                    && (ms.is_empty()
+                        || ms
+                            .iter()
+                            .any(|m| self.withdraw_kept.get(&(*a, m.soul)) != Some(&n)))
             })
+    }
+
+    /// Whether crew `activity`, whose claims were not all taken back at a restart (#7773), still has a load in its
+    /// hands: its lowering ends before a member is taken out of it.
+    fn lowers_first(&self, activity: Id) -> bool {
+        self.activities.withdrawing_why(activity) == sim::activity::CLAIMS_NOT_RESTORED
+            && (self.riding.iter().any(|(a, _)| *a == activity)
+                || self.carries.contains_key(&activity)
+                || self.carry_landings.contains_key(&activity)
+                || self.raising.contains_key(&activity)
+                || self.raise_parked(activity))
     }
 
     /// #7320: each live activity of a withdrawn kind ends. Each member leaves it as the world takes a Soul out of an
@@ -4189,7 +4291,9 @@ impl Engine {
     /// when its crew changes. A leave refused for a passing reason is asked again at the next step, and what was
     /// written before the refusal stays, as at [`Engine::gone`] (#7343): a carry broken off is broken off in the
     /// engine's maps and in the tree alike, so nothing is rolled back. Each open offer of a withdrawn kind ends first
-    /// ([`Activities::end_withdrawn_offers`]). The entries are the world's, in [`Engine::out`].
+    /// ([`Activities::end_withdrawn_offers`]). The entries are the world's, in [`Engine::out`]. #7773: a crew whose
+    /// claims were not all taken back at a restart goes on: only the members without theirs are taken out, once its
+    /// load is down ([`Engine::lowers_first`]), told `souls:claims-not-restored`.
     pub fn withdraw_members(&mut self, live: &Tree, c: &mut Controller, now: Micros) {
         let first = self.out.len();
         let mut tree = live.frozen();
@@ -4198,12 +4302,14 @@ impl Engine {
         for (activity, members) in self.activities.withdrawing() {
             // #7728: a load found riding it at the restart is set down at this tick's step first (0.135 C3); its
             // members are let go at the next.
-            if self.riding.iter().any(|(a, _)| *a == activity) {
+            if self.riding.iter().any(|(a, _)| *a == activity) || self.lowers_first(activity) {
                 continue;
             }
+            let why = self.activities.withdrawing_why(activity);
             let mut left = Vec::new();
             for m in &members {
-                if self.withdraw_kept.get(&(activity, m.soul)) == Some(&members.len()) {
+                let n = self.activities.members(activity).map_or(0, <[_]>::len);
+                if self.withdraw_kept.get(&(activity, m.soul)) == Some(&n) {
                     continue;
                 }
                 match self.leave_for_world(
@@ -4211,7 +4317,7 @@ impl Engine {
                     c,
                     activity,
                     m.soul,
-                    WorldLeave::Withdrawn,
+                    WorldLeave::Withdrawn(why),
                     now,
                 ) {
                     Left::Again => {}
@@ -4257,7 +4363,8 @@ impl Engine {
         // #8935: the activities' rules are now a copy of the engine's, with the hands `held_in_hands` filled there.
         self.held_filled[1] = self.held_filled[0].clone();
         self.activities.set_apart(apart_roles(&self.entries));
-        // #6370: an activity that could not take its claims again ends alone at the first tick; a node that did not
+        // #6370: an activity that could not take its claims again ends alone at the first tick (#7773: of a crew, only
+        // the members without theirs are taken out, [`Engine::withdraw_members`]); a node that did not
         // read is left in the tree, its linked members let go from the first tick as from a withdrawn kind's (#7728,
         // [`Engine::withdraw_members`]). Each is named here.
         for (id, kind, why) in self.activities.take_unrestored() {
@@ -4266,6 +4373,10 @@ impl Engine {
                 show(id),
                 plain(kind.as_str())
             );
+            // #7773: a crew does not end by its members' own leaves, which would let go of the part it holds.
+            if self.is_crew(live, id) {
+                self.activities.reclaim(id, c);
+            }
         }
         if let Some(e) = &self.joining {
             self.activities.structure = sim::structure::Structure::from_entries(e);
@@ -8043,6 +8154,13 @@ impl Engine {
         now: Micros,
     ) {
         let versions = &town.versions;
+        // #9440: read whole once, at the start's first tick, before anybody is here to wait for it: a carry's readings
+        // from then on read only what has changed.
+        if !std::mem::replace(&mut self.ground_read, true)
+            && let Err(e) = Fixed::of(live, town.ground)
+        {
+            eprintln!("worldd: the ground's fixed geometry was not read: {e}");
+        }
         self.landed.clear();
         if !self.steered.is_empty() {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
@@ -9818,7 +9936,7 @@ impl Engine {
                     WorldLeave::Gone(since) => self
                         .activities
                         .member_gone(tree, activity, audience, m.body, soul, since, world),
-                    WorldLeave::Withdrawn => Ok(()),
+                    WorldLeave::Withdrawn(_) => Ok(()),
                 }
             }
             // The part's only holder: it keeps holding (letting go would drop it), named once.
@@ -9829,7 +9947,7 @@ impl Engine {
                         .kept_named
                         .insert((activity, soul), (since, n))
                         .is_none(),
-                    WorldLeave::Withdrawn => {
+                    WorldLeave::Withdrawn(_) => {
                         self.withdraw_kept.insert((activity, soul), n) != Some(n)
                     }
                 };
@@ -9852,9 +9970,13 @@ impl Engine {
         }
         if let (true, Some(part)) = (kept, part) {
             self.activities.next = tree.next();
-            if let Err(r) = self
-                .activities
-                .hold_kept_missing(tree, activity, part, soul, world)
+            let missing = match why {
+                WorldLeave::Withdrawn(why @ sim::activity::CLAIMS_NOT_RESTORED) => why,
+                _ => replica::activity::MEMBER_GONE,
+            };
+            if let Err(r) =
+                self.activities
+                    .hold_kept_missing(tree, activity, part, (soul, missing), world)
             {
                 eprintln!("worldd: a kept hold was not named: {r}");
             }
@@ -11257,6 +11379,13 @@ impl Engine {
                     named(tree, &in_way),
                     if in_way.len() == 1 { "s" } else { "" }
                 )
+            } else if own_only && self.activities.unclaimed_in(holder).is_some() {
+                // #7773: this holder is bound to the part ([`Engine::bound_unclaimed`]): it cannot step aside.
+                format!(
+                    "{}: its holder stands where it would lie and is bound to it; next: ask another Soul to join this \
+                     crew, and the world lets the holder go",
+                    show(part)
+                )
             } else if own_only {
                 format!(
                     "{}: its holder stands where it would lie; next: step aside, then lay it down again",
@@ -12648,6 +12777,14 @@ impl Engine {
         // Written or refused for good: its retries of stale maps are over.
         self.retried.remove(&r.activity);
         self.seat_since.remove(&r.activity);
+        // #7773: the part a member was kept for lies on the ground, so the world asks again to let that member go. Not
+        // under its own kept leave, which goes through now and is answered as its Soul's.
+        if r.step == crate::assembly::Step::Laid
+            && written
+            && !self.leave_waits.contains_key(&intent)
+        {
+            self.withdraw_kept.retain(|(a, _), _| *a != r.activity);
+        }
         // #5067: a raise's or a lowering's own commits.
         if self.raising.contains_key(&r.activity)
             && matches!(
@@ -13022,6 +13159,45 @@ impl Engine {
         loaded.then_some(a)
     }
 
+    /// #7773: what an intent of `body` (`verb` at `target`) is refused while it holds a part or a load with no claims,
+    /// a restart having not given them back: nothing else would stop its walk or its hands, and the part would stand
+    /// held by nobody. The crew's own verbs at it, a decline, any `activity:leave` and speech are taken, as
+    /// [`Engine::bound`] takes them of a loaded carrier. The part's last holder cannot leave (B18), so the refusal names
+    /// what it can do: be relieved by one who joins (the world lets it go then, [`Engine::withdraw_members`]), or lay the
+    /// part down.
+    fn bound_unclaimed(
+        &self,
+        live: &Tree,
+        body: Id,
+        verb: &str,
+        target: Option<Id>,
+    ) -> Option<Refusal> {
+        let a = self.activities.unclaimed_in(body)?;
+        let load = crate::assembly::in_slot(live, a, sim::activity::carry::SLOT);
+        let held = load.or_else(|| self.opened_on(live, a))?;
+        match Verb::of(verb) {
+            Some(Verb::Leave | Verb::Decline) => return None,
+            Some(v) if target == Some(a) && v.of_crew() => return None,
+            _ => {}
+        }
+        let (who, crew, part) = (show(body), show(a), show(held));
+        // `; next: ` keeps the step whole where an answer's words are cut (`replica::intents::answer_detail`).
+        let next = if load.is_some() {
+            format!("wait, the world sets it down and lets {who} go")
+        } else {
+            format!(
+                "another Soul joins (activity:join {crew}) and {who} is let go, or part:unseat {crew} {part} lays it down \
+                 where there is room"
+            )
+        };
+        Some(refusal(
+            "in-a-crew",
+            format!(
+                "{who} holds {part} with crew {crew}, its hold not whole since a restart; next: {next}"
+            ),
+        ))
+    }
+
     /// Bound while loaded (#5373, T3.2, Gene 28 Nov): what an intent of `body` (`verb` at `target`, `params`) is
     /// refused, if it is. While `body` carries a load with its crew, a walk that does not name that crew (walk
     /// parameter [`CREW_WALK`]) and any act that is not the crew's own are refused `in-a-crew`, try `leave`: the
@@ -13039,6 +13215,9 @@ impl Engine {
         target: Option<Id>,
         params: &BTreeMap<u64, Value>,
     ) -> Option<Refusal> {
+        if let Some(r) = self.bound_unclaimed(live, body, verb, target) {
+            return Some(r);
+        }
         let named = params.get(&CREW_WALK).and_then(|v| read_id(v).ok());
         // #5665: the world set the crew's load down (a restart), so a walk that still names the crew carries nothing:
         // it is refused, never walked as its Soul's own, whenever it comes.
@@ -13084,19 +13263,7 @@ impl Engine {
         };
         match Verb::of(verb) {
             Some(Verb::Leave | Verb::Decline) => return None,
-            Some(
-                Verb::Lift
-                | Verb::SetDown
-                | Verb::Take
-                | Verb::Unseat
-                | Verb::Put
-                | Verb::Raise
-                | Verb::Lower
-                | Verb::Turn
-                | Verb::Goal
-                | Verb::Join
-                | Verb::Start,
-            ) if target == Some(a) => return None,
+            Some(v) if target == Some(a) && v.of_crew() => return None,
             Some(_) => return Some(bound("only the crew's own steps are taken".into())),
             None => {}
         }
@@ -15560,8 +15727,9 @@ mod aside_tests {
 enum WorldLeave {
     /// Its client has been away since then (#5378).
     Gone(Micros),
-    /// The activity's kind was withdrawn (#7320).
-    Withdrawn,
+    /// The activity's kind was withdrawn (#7320), or a restart did not bring it back whole (#7728, #7732, #7773): why,
+    /// as its members are told ([`Activities::withdrawing_why`]).
+    Withdrawn(&'static str),
 }
 
 /// What [`Engine::leave_for_world`] did.
@@ -16780,6 +16948,300 @@ mod body_in_the_way {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)] // The times are printed, never judged.
+mod resting_tests {
+    //! #9440: the resting geometry given at a lift, a seating and a set-down is what it was when each call copied the
+    //! whole world and parsed every kind's entry.
+    use super::*;
+    use replica::effects::{Body, Change, ChangeRec, Envelope, Header, Part, Rest};
+    use replica::pose::{Frame, Pose, Quat, Support};
+    use replica::world_model::Audience;
+
+    /// [`Engine::resting`] as it was before #9440, without the start's standing apart.
+    fn as_before(e: &Engine, tree: &Tree, now: Micros) -> R<Vec<Effect>> {
+        let mut effects = Vec::new();
+        let structure = sim::structure::Structure::from_entries(&e.entries);
+        // The kinds the world's history defines: a start-written definition admits its kind whether or not these
+        // rules name it yet (serve's walk map is projected before `added_kinds` names it, the writer after, #7101).
+        let written: std::collections::BTreeSet<String> = replica::kinds::defined::nodes(tree)
+            .into_iter()
+            .map(|(_, full, _)| full)
+            .collect();
+        let mut given: BTreeMap<Id, Value> = BTreeMap::new();
+        for (id, node) in tree.to_state().nodes {
+            let (has_solids, has_slots) = (
+                node.fields.contains_key(&sim::ground::scene::F_SOLIDS),
+                node.fields.contains_key(&sim::ground::scene::F_SLOTS),
+            );
+            if has_solids && has_slots {
+                continue;
+            }
+            let exact = replica::kinds::defined::entry_named(tree, node.kind.as_str());
+            let entry = exact.as_ref().or_else(|| {
+                // Restored creator definitions are admitted by their exact stored record, independently of
+                // the boot catalogue. Only the catalogue fallback requires a boot/import rule.
+                let kind = node.kind.as_str();
+                if !e.rules.kinds.contains_key(kind) && !written.contains(kind) {
+                    return None;
+                }
+                e.entries.obj()?.iter().find_map(|(_, e)| {
+                    (e.get("kind").and_then(Json::str) == Some(plain(node.kind.as_str())))
+                        .then_some(e)
+                })
+            });
+            let Some(entry) = entry else { continue };
+            let mut sets = Vec::new();
+            // #7101: as a placement reads it: a thing walked by its own stair (its entry's, or the one its facts
+            // seeded), shaped, or holding parts rests with no box from its entry.
+            if !has_solids
+                && let Some(solids) = sim::ground::scene::solids_for_entry(entry)
+                    .map_err(|detail| refusal("part.geometry", detail))?
+                && !crate::buildsafe::rests_unboxed(entry, &node.fields, &structure)
+                && !tree
+                    .handle(id)
+                    .is_some_and(|h| crate::buildsafe::walked_by_own_stair(tree, h, entry))
+            {
+                sets.push((sim::ground::scene::F_SOLIDS, solids));
+            }
+            if !has_slots
+                && import_eden::entry_name(node.kind.as_str(), &node.fields)
+                    == plain(node.kind.as_str())
+                && let Some(rows) = thing_slot_rows(entry)
+            {
+                given.insert(id, rows.clone());
+                sets.push((sim::ground::scene::F_SLOTS, rows));
+            }
+            if sets.is_empty() {
+                continue;
+            }
+            effects.push(crate::carrier::entry(
+                tree,
+                id,
+                sets.into_iter()
+                    .map(|(field, to)| replica::effects::Change::Set {
+                        node: id,
+                        field,
+                        to,
+                        by: None,
+                    })
+                    .collect(),
+                now,
+                Cause::World,
+                Actor::World,
+            )?);
+        }
+        Ok(effects)
+    }
+
+    /// The world's shipped entries, by kind.
+    fn entries() -> Arc<Json> {
+        let mut dirs = vec![std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../content/kinds"
+        ))];
+        let mut all = Vec::new();
+        while let Some(dir) = dirs.pop() {
+            for p in std::fs::read_dir(dir).unwrap().map(|p| p.unwrap().path()) {
+                if p.is_dir() {
+                    dirs.push(p);
+                } else if p.extension().is_some_and(|x| x == "json")
+                    && let Ok(v) =
+                        replica::rules::json::parse(&std::fs::read_to_string(&p).unwrap())
+                    && let Some(kind) = v.get("kind").and_then(Json::str)
+                {
+                    all.push((kind.to_owned(), v.clone()));
+                }
+            }
+        }
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        assert!(all.len() > 100, "the shipped entries");
+        Arc::new(Json::Obj(all))
+    }
+
+    fn apply(tree: &mut Tree, header: &Header, mut effects: Vec<Effect>) {
+        for (i, e) in effects.iter_mut().enumerate() {
+            e.envelope.sequence = tree.next() + i as u64;
+        }
+        let part = Part::of_effects(header.hash().to_bytes(), effects).unwrap();
+        tree.apply(header, &part).unwrap();
+    }
+
+    /// `e`'s answer for `tree`, held to the old way's: how many things it gives something.
+    fn alike(e: &Engine, tree: &Tree, when: &str) -> usize {
+        let said = |r: R<Vec<Effect>>| r.map_err(|e| format!("{e:?}"));
+        let (now, before) = (said(e.resting(tree, 7, false)), said(as_before(e, tree, 7)));
+        assert!(now == before, "{when}: {now:?}\nbefore: {before:?}");
+        // Asked again, with what was kept.
+        assert!(said(e.resting(tree, 7, false)) == before, "{when}, again");
+        now.map_or(0, |v| v.len())
+    }
+
+    /// `text`'s world (exported facts): as it is imported and as it is recorded; with a thing without its geometry in
+    /// a crew's hands, seated in another thing's slot and set down on the ground; and with its kind's entry changed,
+    /// the world running, then with no joined-part kind left.
+    fn alike_all_along(text: &str) {
+        let im = import_eden::load(text).unwrap();
+        let header = Header::read(&im.log.0).unwrap();
+        let mut tree = im.tree.frozen();
+        let all = entries();
+        let mut e = Engine::new(header.clone(), im.rules.clone(), vec![], Scope([0x94; 16]))
+            .with_loads(&all);
+        let first = alike(&e, &tree, "as imported");
+        let given = e.resting(&tree, 7, false).unwrap();
+        println!("{first} things given their geometry");
+        assert!(first > 0);
+        let thing = given[0].envelope.node;
+        apply(&mut tree, &header, given);
+        assert_eq!(alike(&e, &tree, "as recorded"), 0);
+        // What a lift, a seating or a set-down asks of a world whose things all have theirs.
+        let took = |ask: &dyn Fn() -> R<Vec<Effect>>| {
+            let mut t: Vec<_> = (0..15)
+                .map(|_| {
+                    let clock = std::time::Instant::now();
+                    assert!(ask().is_ok());
+                    clock.elapsed()
+                })
+                .collect();
+            t.sort();
+            format!("median {:?}, most {:?}", t[7], t[14])
+        };
+        println!("before: {}", took(&|| as_before(&e, &tree, 7)));
+        println!("now: {}", took(&|| e.resting(&tree, 7, false)));
+        let kind = tree.node(tree.handle(thing).unwrap()).unwrap();
+        let kind = kind.kind().clone();
+        let ground = im.nodes["ground"];
+        let mut last = None;
+        // Lifted into a slot of a thing, seated in another of its slots, set down on the ground.
+        for (n, (on, slot)) in [(thing, Some(1)), (thing, Some(2)), (ground, None)]
+            .into_iter()
+            .enumerate()
+        {
+            let node = Id::new(Scope([0x95; 16]), n as u64 + 1).unwrap();
+            let support = match slot {
+                Some(_) => Support::Slot,
+                None => Support::Surface {
+                    surface: ground,
+                    height: 0,
+                },
+            };
+            let made = Change::Create {
+                node,
+                kind: kind.clone(),
+                pose: Pose {
+                    frame: Frame { node: on, slot },
+                    position: Vec3::ZERO,
+                    orientation: Quat::IDENTITY,
+                    support,
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            };
+            let effect = Effect {
+                envelope: Envelope {
+                    sequence: 0,
+                    at: 7,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: on,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change: made,
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            };
+            apply(&mut tree, &header, vec![effect]);
+            assert_eq!(alike(&e, &tree, "one more without"), n + 1);
+            last = Some(node);
+        }
+        let boxes = |e: &Engine| {
+            let all = e.resting(&tree, 7, false).unwrap();
+            let one = all.into_iter().find(|x| Some(x.envelope.node) == last);
+            one.map(|x| format!("{:?}", x.body))
+        };
+        let before = boxes(&e);
+        // A definition gives the engine other entries while it runs: this kind's box is another.
+        let changed = |f: &dyn Fn(&str, &Json) -> Option<Json>| {
+            let kinds = all.obj().unwrap().iter();
+            Arc::new(Json::Obj(
+                kinds
+                    .filter_map(|(k, v)| Some((k.clone(), f(k, v)?)))
+                    .collect(),
+            ))
+        };
+        let own =
+            replica::rules::json::parse(r#"{"solids_mm": [[0, 0, 321, 123, 0, 0, 77]]}"#).unwrap();
+        let other = changed(&|k, v| {
+            let mut v = v.clone();
+            if k == plain(kind.as_str())
+                && let Json::Obj(o) = &mut v
+                && let Some((_, g)) = o.iter_mut().find(|(n, _)| n == "geometry")
+            {
+                *g = own.clone();
+            }
+            Some(v)
+        });
+        e.update_loads(&other, Stated::read(&other));
+        alike(&e, &tree, "its entry changed");
+        assert_ne!(boxes(&e), before, "the changed entry is read");
+        // No kind joins parts any more: what held them rests on its own boxes.
+        let joined = e.resting.structure(&other).has_parts();
+        let none = changed(&|_, v| (!v.to_json().contains("\"connector\"")).then(|| v.clone()));
+        e.update_loads(&none, Stated::read(&none));
+        alike(&e, &tree, "no joined parts");
+        assert!(joined && !e.resting.structure(&none).has_parts());
+    }
+
+    #[test]
+    fn i9440_the_test_world_is_given_what_it_was() {
+        // The test world's own things have their geometry: one of every shipped kind of thing stands on it without.
+        let all = entries();
+        let (mut kinds, mut things) = (String::new(), String::new());
+        for (k, (name, _)) in (all.obj().unwrap().iter())
+            .filter(|(_, e)| e.get("owner").and_then(Json::str) == Some("thing"))
+            .enumerate()
+        {
+            let (x, z) = (200_000 + 5_000 * (k % 20), 5_000 * (k / 20));
+            kinds += &format!(
+                r#"{{"ref": "x-{k}@1", "hash": "{k:04x}", "name": "{name}", "form": "point"}},"#
+            );
+            things += &format!(
+                r#"{{"id": "x_{k}", "def": "x-{k}@1", "ref": "x-{k}@1", "parent": null, "pose": [{x}, 0, {z}, 0],
+                "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "name": "x-{k}"}},"#
+            );
+        }
+        let mut text = testworld::generate(1, 200).unwrap().text;
+        for (key, more) in [("\"things\":[", things), ("\"kinds\":[", kinds)] {
+            let at = text.find(key).expect("the list") + key.len();
+            text.insert_str(at, &more);
+        }
+        alike_all_along(&text);
+    }
+
+    #[test]
+    #[ignore = "needs Eden's exported facts file (EDEN_FACTS)"]
+    fn i9440_eden_is_given_what_it_was() {
+        let path = std::env::var("EDEN_FACTS").expect("EDEN_FACTS");
+        alike_all_along(&std::fs::read_to_string(path).unwrap());
+    }
+
+    /// Asked again, it reads each node of the world and copies none, and no entry is parsed again.
+    #[test]
+    fn i9440_the_joined_part_rule_is_read_once_for_the_same_entries() {
+        let (a, b) = (entries(), entries());
+        let kept = Resting::default();
+        assert!(Arc::ptr_eq(&kept.structure(&a), &kept.structure(&a)));
+        let was = kept.structure(&a);
+        assert!(
+            !Arc::ptr_eq(&was, &kept.structure(&b)),
+            "other entries, read again"
+        );
+    }
+}
+
+#[cfg(test)]
 mod apart_tests {
     use super::*;
     use crate::assembly::{Carrier, HOLD_BELOW, out_of_reach, reach_standing};
@@ -16897,5 +17359,98 @@ mod apart_tests {
         };
         assert!(out_of_reach(&[below], hold_at(1_900_000)).is_ok());
         assert!(out_of_reach(&[below], hold_at(2_100_000)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod kept_reads_tests {
+    //! #9440: a held load's tick looks once at each thing on its ground, and works none of its geometry out again.
+    use super::turning::support_tests::board_fixture;
+    use super::*;
+    use replica::effects::{Body, Change, ChangeRec, Effect, Envelope, Part, Rest};
+    use replica::encode::{Value, encode};
+    use replica::ids::Minter;
+    use replica::pose::{Frame, Pose, Quat, Support};
+
+    /// The nodes read from the tree in one tick's look at a load held after its partner left, by each of the two
+    /// functions that take that look, with `more` boxes standing 500 m and farther off.
+    fn read(more: i64) -> [u64; 2] {
+        [false, true].map(|gone| {
+            let (mut e, mut tree, c, act) = board_fixture(None, 400_000, 0, 0, true, false);
+            let activity = act.target.unwrap();
+            let carry = e.carries.remove(&activity).unwrap();
+            let (ground, kind) = (carry.ground, {
+                let n = tree.node(tree.handle(carry.board).unwrap()).unwrap();
+                n.kind().clone()
+            });
+            let mut mint = Minter::new(Scope([0x73; 16]));
+            let row = Value::Array([0, 0, 400, 400, 0, 0, 1200].map(Value::Uint).to_vec());
+            let creates: Vec<ChangeRec> = (0..more)
+                .map(|k| ChangeRec {
+                    change: Change::Create {
+                        node: mint.mint().unwrap(),
+                        kind: kind.clone(),
+                        pose: Pose {
+                            frame: Frame {
+                                node: ground,
+                                slot: None,
+                            },
+                            position: Vec3::new(500_000_000 + 3_000_000 * k, 0, 0),
+                            orientation: Quat::IDENTITY,
+                            support: Support::Surface {
+                                surface: ground,
+                                height: 0,
+                            },
+                        },
+                        audience: replica::world_model::Audience::Everyone,
+                        fields: BTreeMap::from([(
+                            sim::ground::scene::F_SOLIDS,
+                            Value::Array(vec![row.clone()]),
+                        )]),
+                    },
+                    rest: Rest::new(),
+                })
+                .collect();
+            if more > 0 {
+                let effect = Effect {
+                    envelope: Envelope {
+                        sequence: tree.next(),
+                        at: 5_000_000,
+                        cause: Cause::World,
+                        actor: Actor::World,
+                        audience: replica::world_model::Audience::Everyone,
+                        node: ground,
+                    },
+                    body: Body::Changes(creates),
+                    events: None,
+                    rest: Rest::new(),
+                };
+                let part = Value::Map(BTreeMap::from([
+                    (1, Value::Bytes(e.header.hash().to_bytes())),
+                    (2, Value::Array(vec![effect.to_value()])),
+                ]));
+                let part = Part::read(&encode(&part).unwrap()).unwrap();
+                tree.commit(&e.header, &part, &e.rules).unwrap();
+            }
+            let by = (6_000_000, Actor::World, Cause::World);
+            let why = "souls:partner-left";
+            // Its lift read the ground.
+            sim::activity::carry::Fixed::of(&tree, ground).unwrap();
+            tree.reset_reads();
+            match gone {
+                true => e.gone_down(&c, &mut tree, carry, None, why, by, false),
+                false => e.kept_over(&c, &mut tree, carry, None, why, by),
+            };
+            tree.reads().0
+        })
+    }
+
+    #[test]
+    fn i9440_a_held_loads_tick_does_not_read_the_whole_ground() {
+        let (few, many) = (read(0), read(1_000));
+        println!("nodes read in a tick: {few:?}, with 1,000 more things {many:?}");
+        for (few, many) in few.into_iter().zip(many) {
+            assert!(many - few <= 5 * 1_000, "{few} to {many}");
+        }
     }
 }

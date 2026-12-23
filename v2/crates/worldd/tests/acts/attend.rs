@@ -707,6 +707,25 @@ fn hall_bodies(
             turns: Vec::new(),
             yaw: 0,
         })?;
+        // The piano's `treble` (slot 2), 190 mm along its bench, where the entry puts it (#8122).
+        let ((treble, treble_stand), at) = (slot_of(PIANO, "treble"), piano_at());
+        b.add_place(sim::slots::PlaceAt {
+            thing: piano(),
+            place: replica::moves::Place::from_value(
+                &decode(&replica::effects::fixture_bytes(&format!(
+                    "{{1: 2, 2: {}, 3: {treble_stand}}}",
+                    treble.y / 1_000
+                ))?)
+                .unwrap()
+                .value,
+            )?,
+            point: Vec3::new(at.x + treble.x, treble.y, at.z + treble.z),
+            facing: Quat::IDENTITY,
+            floor: ground,
+            more: Vec::new(),
+            turns: Vec::new(),
+            yaw: 0,
+        })?;
         // The pool table's `break_end` (slot 1) and `side` (slot 2), where the entry puts them, each stood off its
         // slot as the entry has it, and the piste's `circle`, six places a body's clearance apart along its width.
         let (p, c) = (pool_at(), circle_at());
@@ -856,6 +875,7 @@ fn hall_world_with(
             || kind == DANCE_FLOOR
             || kind == AUDIENCE
             || kind == BED
+            || kind == PIANO
         {
             BTreeMap::from([
                 (1, BTreeSet::from(["body".to_owned()])),
@@ -2692,6 +2712,81 @@ fn i6608_a_played_thing_falls_silent_when_its_player_rises_and_the_next_soul_pla
     assert_eq!(seated, vec![(w2(), piano())]);
     assert_eq!(linked(&r, piano(), "player"), 1, "one player, one link");
     assert_eq!(music(&r), "eden:calm");
+    world.stop();
+}
+
+/// The name and the words the act in `bytes`, sent at tick `at`, is refused with by tick `until`.
+fn refused_with(
+    world: &answers::World,
+    (at, until): (i64, i64),
+    bytes: Vec<u8>,
+) -> (String, String) {
+    let (reply, rx) = std::sync::mpsc::channel();
+    world
+        .events
+        .send(answers::Event::ArrivalAt {
+            tick: at,
+            bytes,
+            reply,
+        })
+        .unwrap();
+    let _ = run_to(world, until, None);
+    let f = rx
+        .try_iter()
+        .find(|f| answers::progress_of(f).is_none())
+        .expect("answered");
+    let name = answer_in(&f).1.expect_err("refused");
+    let Value::Map(m) = decode(&f).unwrap().value else {
+        panic!("an answer")
+    };
+    let Some(Value::Map(a)) = m.get(&2) else {
+        panic!("its body: {m:?}")
+    };
+    let Some(Value::Bytes(words)) = a.get(&8) else {
+        panic!("its words: {a:?}")
+    };
+    (name, String::from_utf8_lossy(words).into_owned())
+}
+
+/// #8122: one Soul plays the piano from its bench, so another's `play_primo`, which needs the bench free too, is refused.
+/// The answer says the bench is taken, that no other place will do, and to wait until it is free, and never who is on
+/// it. The first gets up and goes, and the same act is done.
+#[test]
+fn i8122_a_taken_place_says_to_wait_until_it_is_free_and_then_the_act_is_done() {
+    let (world, store, initial, _) = hall_world(
+        "piano-primo",
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let send = |who, n, verb, on, p| intent_bytes(who, n, verb, on, p);
+    let play = send(w1(), 1, "eden:play", Some(piano()), BTreeMap::new());
+    let (done, t, _) = run_to(&world, 600, Some((1, play)));
+    assert!(matches!(done, Some(Ok(_))), "playing: {done:?}");
+    let primo = |n| send(w2(), n, "eden:play_primo", Some(piano()), BTreeMap::new());
+    let (name, words) = refused_with(&world, (t + 1, t + 20), primo(1));
+    println!("#8122 {name}: {words}");
+    assert_eq!(name, "slot_taken");
+    assert_eq!(
+        words,
+        "its bench is taken, and this act can take no other place now; next: wait until it is free (look at it \
+         to see who is in it), then ask again"
+    );
+
+    let rise = send(w1(), 2, "eden:rise", None, BTreeMap::new());
+    let (done, t, _) = run_to(&world, t + 320, Some((t + 21, rise)));
+    assert!(matches!(done, Some(Ok(_))), "risen: {done:?}");
+    let walk = send(w1(), 3, "eden:walk", Some(ground()), point(at1()));
+    let (done, t, _) = run_to(&world, t + 600, Some((t + 1, walk)));
+    assert!(matches!(done, Some(Ok(_))), "walked away: {done:?}");
+    let (done, _, seated) = run_to(&world, t + 600, Some((t + 1, primo(2))));
+    let r = replay(&initial, &store);
+    println!("#8122 asked again: {done:?}, seated {seated:?}");
+    assert!(matches!(done, Some(Ok(_))), "done now: {done:?}");
+    assert_eq!(linked(&r, piano(), "primo"), 1, "it plays the treble");
     world.stop();
 }
 

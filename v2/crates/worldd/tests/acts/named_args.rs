@@ -380,7 +380,12 @@ fn named_args_dresser_part_and_private_text_through_gateway() {
         (Vec::new(), "arg-missing"),
         (
             vec![pair("drawer", Value::Text(name("not_a_drawer")))],
-            "point-unknown",
+            "bad_input",
+        ),
+        // A place of the dresser that is no drawer.
+        (
+            vec![pair("drawer", Value::Bytes(b"on_top".to_vec()))],
+            "bad_input",
         ),
         (
             vec![Value::Array(vec![
@@ -406,6 +411,12 @@ fn named_args_dresser_part_and_private_text_through_gateway() {
             client.act("eden:open", Some(dresser()), args(pairs)),
             Err(reason.into())
         );
+        if reason == "bad_input" {
+            assert_eq!(
+                client.detail().as_deref(),
+                Some("its drawer is one of top, middle, bottom; next: ask again with one of these")
+            );
+        }
         assert_eq!(
             run.field(dresser(), DRESSER_OPEN),
             Value::Text(name("eden:shut")),

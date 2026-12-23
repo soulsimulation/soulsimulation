@@ -5,6 +5,7 @@
 //   node tools/bench/memory-flat/run.mjs --out <folder> [--minutes 120] [--warm 20] [--restart 60] [--souls 20]
 //        [--clients 2] [--hosted 2] [--readers 5] [--page yes|no] [--view 1280x720] [--template worlds/templates/eden-2026.json]
 //        [--soul <a soul checkout>] [--bin <folder>] [--slope-mb-h 5[,world=5]] [--end-pct 10] [--snapshots yes|<minute>,<minute>...]
+//        --snapshots is for finding a cause: a Node process keeps two to three times its size from the first one on
 //        [--leak <MB a minute>]    a stand-in process that leaks so much beside the rest: the run must then fail, naming it
 //
 // What runs, as on soul.game: old-page.mjs's world (worldd, gatewayd, directoryd, the origin, the front door, the

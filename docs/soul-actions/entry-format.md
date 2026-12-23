@@ -602,6 +602,11 @@ new section number: a schedule is a field type in `state` (3). `stateAtMax` coun
 list (`AUDIENCE_RULES` in `tools/entry/format.mjs`): `{"rule": "everyone"}`, `{"rule": "owner"}` (the thing's owner),
 `{"rule": "linked", "link": "<link type>"}` (whoever is linked to this thing by that link of this kind: its members,
 the Soul whose turn it is) and `{"rule": "creator"}` (the world's creator). A rule names a link type, never a Soul.
+One act that touches a field or link that is not `everyone`'s keeps the names of all its kind's acts from the others:
+the world tells those near that an act there ended, and never which, for any act of that kind (#8122; Engine v2's
+[intents](../../v2/docs/intents.md), rule 8). To have the open acts of such a thing told by name, put the kept act on a
+kind of its own.
+
 A kind may add a `closed` section (9), `{"audience": rule, "fields": ["stock"]}`: the fields it names, and its
 children, take the container's own audience until it is opened (Engine v2 E22,
 [#2792](https://github.com/soulsimulation/soulsimulation/issues/2792)); those fields declare no audience of their own, and the
@@ -956,7 +961,9 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   `to`, `is` or `not`: every choice is checked against every field it may meet, and the rules refuse an act whose
   choice is not in the list (`bad_input`, `not_a_choice`), so a form never writes a field it does not name. A `slot`
   argument may list its choices too, one or more slots of this thing (`of`, #7036: a role's own places): another
-  slot is refused the same way, and one left out is chosen among them. A field
+  slot is refused the same way, and one left out is chosen among them. A `part` argument may list its own too, one or
+  more points, slots or placed areas of this thing (`of`: a shared meal's six bowls): another place is refused the
+  same way, and one left out is `arg-missing`, as with no list. A field
   argument used as a place (`walk_to`, a move's `at`) needs a point, slot or placed area of the same name for each
   choice. A pruning shrub's one `prune` takes `{"shoot": {"type": "field", "of": ["left_low", ..., "right_high"]}}`
   and sets `{"field": {"arg": "shoot"}, "to": false}`; a sand garden's `brush` takes a `cell` (field) and a `pattern`
@@ -1205,7 +1212,8 @@ not prove visible contact.
   takes down from whoever holds it (`unlink` `from: "all"`) and then links the actor, in one act, so it always has
   at most one holder and never sticks. A turn that goes round is the same link passed on: the card table's
   (`content/kinds/games/card_table.json`, #6485) `play_card` unlinks the actor's `turn` and links it `from:
-  {"next": "player"}`, so a round of any size plays in joining order; a player who left is not in it, and `leave`
+  {"next": "player"}`, so a round of any size plays in joining order (an effect has no condition: the round's fourth card,
+  which keeps the turn, is a second act, `play_fourth_card`, whose need begins where `play_card`'s ends, #9298); a player who left is not in it, and `leave`
   passes the leaver's turn on (`unlink` with `to: {"next": "player"}`), if it holds it, before its role, so the table
   never waits for one who has gone; the last player leaving with the turn ends the round. A member whose Soul's client
   is away two minutes is taken out the same way by the world where its thing's own leave passes a link on or takes back
@@ -1497,8 +1505,10 @@ act of its own, offered to whoever sits there (the card table's `sit_in`, then `
 While a body is still on its way to a place it only takes, an act by another at the same thing goes ahead unless it
 could make that walk end wrong (#9214): it moves, takes or removes the thing, takes or fills that place, or writes a
 field or a link that the walker's act needs or writes. So a leader calls a tune while the listeners walk to their seats.
-What an act needs of the thing's fields and links is decided when it is asked and again as its walk ends; if it no
-longer holds, the act ends with the need's own reason and nothing of it done.
+What an act needs of the thing's fields and links is decided when it is asked, again as its walk ends, and once more as
+its effects land if another has changed it since (a walker who sat down, a member who left); if it no longer holds, the
+act ends with the need's own reason and nothing of it done. So a bed is not made over a Soul who lay down in it
+meanwhile. A leave is never refused so.
 
 A state field that no form of the kind sets to some declared value is taken as set from outside, so a need on it is not
 a dead end (the kettle's water is filled by something else). A field or value argument stands for each of its choices,

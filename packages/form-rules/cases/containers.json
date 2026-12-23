@@ -1590,6 +1590,142 @@
         "reason": "field_differs",
         "need": 0
       }
+    },
+    {
+      "name": "field_gate_open_from_its_latch_is_no_side",
+      "act": {
+        "this": "x1",
+        "form": "open",
+        "args": {
+          "side": "latch"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:field_gate"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": "all"
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "bad_input",
+        "need": -1,
+        "detail": {
+          "what": "not_a_choice",
+          "arg": "side",
+          "value": "latch"
+        },
+        "fix": null
+      }
+    },
+    {
+      "name": "windmill_room_named_as_its_door_is_no_room",
+      "act": {
+        "this": "x1",
+        "form": "go_to_room",
+        "args": {
+          "room": "door"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:windmill"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": "all"
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "bad_input",
+        "need": -1,
+        "detail": {
+          "what": "not_a_choice",
+          "arg": "room",
+          "value": "door"
+        },
+        "fix": null
+      }
+    },
+    {
+      "name": "windmill_room_from_its_list",
+      "act": {
+        "this": "x1",
+        "form": "go_to_room",
+        "args": {
+          "room": "mill"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:windmill"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": "all"
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "house_room_with_no_list_is_the_worlds_to_find",
+      "act": {
+        "this": "x1",
+        "form": "go_to_room",
+        "args": {
+          "room": "cellar"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:house"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": "all"
+      },
+      "expect": {
+        "verdict": "yes"
+      }
     }
   ]
 }

@@ -34,8 +34,8 @@
 //!   None found (a body in a doorway, whose every way aside is through a wall): it is not moved. Each tick of that
 //!   step is guarded as a walk's step is (#4215, #6178): one that would close on a body near it on its level ends the
 //!   step where the body stands (`Ladder::guard_steps`), and the step's record is written again where it stops; so does
-//!   one the controller has refused for a second (#9409: material in somebody's hands), which would else stay in force
-//!   and keep the body from every later order. A
+//!   one that has not moved its body for a second, whatever refused it (#9409: material in somebody's hands, say), which
+//!   would else stay in force and keep the body from every later order. A
 //!   form's stalled walk (a sit's, a use's, a take's: a walk the ladder does not keep) makes way by the same rule,
 //!   once, through [`Ladder::make_way_for`]: one make-way (#6188). A body staying by its own order (E3;
 //!   `Runner::staying`) is sent nothing and never moved, nor is a body holding a running claim (a hand on its crew's
@@ -2133,8 +2133,8 @@ impl Ladder {
     /// where the body stands when that is legal ground, else back at the last legal point it stood on this step
     /// (#6187): its track cut short along its own way, no other move. That way back is guarded too: held, it ends
     /// where the body stands (#6196). A step cut short is recorded again on its walker, where the body stops (#6188).
-    /// A step the controller has refused for [`SECOND`] (#9409: held material in its way) ends the same way, so the body
-    /// is free for its next order; a step back out of others' room too, which is guarded in nothing else. A step that
+    /// A step that has not moved the body for [`SECOND`], whatever refused it (#9409), ends the same way, so the body is
+    /// free for its next order; a step back out of others' room too, which is guarded in nothing else. A step that
     /// has ended is let go.
     fn guard_steps(&mut self, runner: &mut Runner, town: &Town) {
         let stepping: Vec<Id> = self.stepping.keys().copied().collect();

@@ -262,14 +262,19 @@ test('#8132: the card table: four sit in, one deals, four cards in turn round th
     const form = t.words[1].split(':')[0];
     assert.ok(e.forms[form], `${form} is a form of the card table`);
     if (form === 'deal') { assert.equal(turn, null); turn = t.person; pile = 0; }
-    if (form === 'play_card') { assert.equal(turn, t.person, `${t.person} plays on its own turn`); assert.ok(pile < 4); pile++; top = t.person; turn = order[(order.indexOf(t.person) + 1) % order.length]; }
-    if (form === 'take_the_pile') { assert.equal(top, t.person, 'the card on top takes the pile'); assert.equal(pile, 4); winner = t.person; turn = null; }
+    if (form === 'play_card') { assert.equal(turn, t.person, `${t.person} plays on its own turn`); assert.ok(pile < 3, 'the fourth card has its own act'); pile++; top = t.person; turn = order[(order.indexOf(t.person) + 1) % order.length]; }
+    if (form === 'play_fourth_card') { assert.equal(turn, t.person, `${t.person} plays on its own turn`); assert.equal(pile, 3); pile++; top = t.person; }
+    if (form === 'take_the_pile') { assert.equal(turn, t.person, 'and holds the turn (#9298)'); assert.equal(top, t.person, 'the card on top takes the pile'); assert.equal(pile, 4); winner = t.person; turn = null; }
     if (t.floor) assert.equal(t.floor, turn === observer ? 'you' : turn, `after ${t.person} ${form}`);
   }
   assert.equal(pile, 4, 'four cards, one each');
   assert.equal(winner, 'Dov');
   assert.deepEqual(c.turns.at(-1).inspect.linked.winner, [winner], 'the winner is read from the table after the last turn');
   assert.deepEqual(c.turns.at(-1).inspect.linked.player, order, 'the players in joining order');
+  // #9298: the two acts play the same card and never both apply; only the one before the fourth passes the turn
+  const downTo = (form) => e.forms[form].needs.filter((n) => n.field === 'pile').reduce((r, n) => [Math.max(r[0], n.at_least ?? 0), Math.min(r[1], n.at_most ?? 4)], [0, 4]);
+  assert.deepEqual([downTo('play_card'), downTo('play_fourth_card'), downTo('take_the_pile')], [[0, 2], [3, 3], [4, 4]]);
+  assert.deepEqual(e.forms.play_fourth_card.effects, e.forms.play_card.effects.filter((x) => x.link !== 'turn'), 'the same effects, but for the turn');
   const { template } = sceneOf(c);
   assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/card_table@1']);
   // #8219: the hand each holds is the table's own kind, made in a hand by its draw and given back by its leave; a hand

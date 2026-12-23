@@ -1373,6 +1373,11 @@ thread_local! {
     static UNDER_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Whether [`without_under_boxes`] is on, on this thread.
+pub(crate) fn without_under() -> bool {
+    UNDER_OFF.with(|c| c.get())
+}
+
 /// Runs `f` with no box under any thing's slots on this thread: the ground as before them, for a check that compares
 /// the two (no piece of ground newly sealed off). The engine never calls it.
 pub fn without_under_boxes<R>(f: impl FnOnce() -> R) -> R {
@@ -1847,7 +1852,7 @@ fn xz_bounds(pts: &[Xz]) -> [i64; 4] {
 }
 
 /// Whether bounds `a` and `b` meet (edges included).
-fn meets(a: [i64; 4], b: [i64; 4]) -> bool {
+pub(crate) fn meets(a: [i64; 4], b: [i64; 4]) -> bool {
     a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
 }
 
@@ -1960,6 +1965,78 @@ fn moved(x: &Xform, s: &Surface) -> Result<Surface, String> {
     })
 }
 
+/// How far from the origin of node `h` anything of it and below it can lie, µm, whatever way each is turned: never less
+/// than what [`solids_of`] and [`surfaces_of`] give, read from the plain numbers alone (no pose is composed). What is
+/// [`carried`] is not counted, as no reader of the ground's geometry counts it.
+fn span_of(tree: &Tree, h: Handle) -> i64 {
+    let Some(n) = tree.node(h) else { return 0 };
+    let size = |v: Option<&Value>| v.and_then(um).unwrap_or(0).saturating_abs();
+    // Whole µm, rounded up: a pose rounds to the micrometre, and a millimetre covers both.
+    let long = |x: i64, y: i64, z: i64| {
+        let [x, y, z] = [x, y, z].map(|v| v as f64);
+        (x * x + y * y + z * z).sqrt() as i64 + 1_000
+    };
+    let (mut x, mut y, mut z) = (0, 0, 0);
+    for r in n.fields().get(&F_SOLIDS).map(row).unwrap_or_default() {
+        // [cx, cz, hx, hz, yaw, y0, y1]
+        let r = row(r);
+        let half = size(r.get(2)) + size(r.get(3));
+        x = x.max(size(r.first()) + half);
+        z = z.max(size(r.get(1)) + half);
+        y = y.max(size(r.get(5))).max(size(r.get(6)));
+    }
+    for r in n.fields().get(&F_SURFACES).map(row).unwrap_or_default() {
+        let r = row(r);
+        y = y.max(size(r.first()));
+        for p in r.get(1).map(row).unwrap_or_default().iter().map(row) {
+            x = x.max(size(p.first()));
+            z = z.max(size(p.get(1)));
+        }
+    }
+    // Half as far again: the box round a tilted one's shadow has corners farther than any of its own, by up to the
+    // diagonal of a square.
+    let mut far = match x + y + z {
+        0 => 0,
+        _ => long(x, y, z) / 2 * 3 + 2,
+    };
+    for &c in tree.children(h).unwrap_or_default() {
+        let Some(k) = tree.node(c) else { continue };
+        let at = match k.slot().map(|sl| slot_point(tree, h, sl)) {
+            Some(None) => continue,
+            Some(Some(p)) => p,
+            None => Vec3::ZERO,
+        };
+        let p = k.place().map_or(Vec3::ZERO, |p| p.position);
+        let off = long(at.x + p.x, at.y + p.y, at.z + p.z);
+        far = far.max(off + span_of(tree, c));
+    }
+    far
+}
+
+/// A box on the open ground `ground`'s plan that holds all the geometry of its child `c` (x and z, µm: least, then
+/// most), wider than it is: what lies outside it need not be read (its boxes, its floors and all it holds).
+pub(crate) fn may_fill(tree: &Tree, ground: Handle, c: Handle) -> [i64; 4] {
+    let Some(n) = tree.node(c) else {
+        return [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
+    };
+    let p = n.place().map_or(Vec3::ZERO, |p| p.position);
+    let at = n.slot().and_then(|sl| slot_point(tree, ground, sl));
+    let at = at.map_or(p, |s| Vec3::new(s.x + p.x, s.y + p.y, s.z + p.z));
+    let r = span_of(tree, c);
+    // A path or area thing's own geometry is the ground's, not from where it stands.
+    let shaped = n.fields().contains_key(&F_OUTLINE) || n.fields().contains_key(&F_LINE);
+    let own = [
+        at.x.saturating_sub(r),
+        at.z.saturating_sub(r),
+        at.x.saturating_add(r),
+        at.z.saturating_add(r),
+    ];
+    match shaped {
+        true => [own[0].min(-r), own[1].min(-r), own[2].max(r), own[3].max(r)],
+        false => own,
+    }
+}
+
 /// What another thing on the ground about a floor's treads is to them (#5906).
 #[derive(Clone, Copy)]
 enum Near {
@@ -1970,6 +2047,10 @@ enum Near {
     /// The landing before a doorway onto the ground: [`TREAD_DEPTH`] each side of it, its width.
     Landing,
 }
+
+/// Who of the open ground's children may reach a box (x and z, µm: least, then most), in their order, for a reader that
+/// keeps how far each reaches ([`may_fill`]); with none, each is asked.
+pub(crate) type Among<'a> = Option<&'a dyn Fn([i64; 4]) -> Vec<Handle>>;
 
 /// Another thing's geometry about a floor's treads: its points, the lowest and highest it reaches, and what it is.
 type Nearby = (Vec<Xz>, i64, i64, Near);
@@ -1985,6 +2066,7 @@ fn near_of(
     floor: Handle,
     to_ground: &Xform,
     own: &[Surface],
+    among: Among,
 ) -> Result<Vec<Nearby>, String> {
     let thing = tree
         .node(floor)
@@ -2013,7 +2095,16 @@ fn near_of(
             && pts.iter().map(|p| p[1]).max().is_some_and(|z| z >= bb[1])
     };
     let mut out = Vec::new();
-    let mut stack: Vec<Handle> = tree.children(ground).ok_or("a node that is gone")?.to_vec();
+    // Only what may reach that far is read: every raised floor once read every box of the whole ground.
+    let mut stack: Vec<Handle> = match among {
+        Some(among) => among(bb),
+        None => {
+            let kids = tree.children(ground).ok_or("a node that is gone")?.iter();
+            kids.copied()
+                .filter(|&c| meets(may_fill(tree, ground, c), bb))
+                .collect()
+        }
+    };
     while let Some(h) = stack.pop() {
         if h == thing || carried(tree, h) {
             continue;
@@ -2211,6 +2302,23 @@ fn others_of(tree: &Tree, floor: Handle) -> Result<Vec<Other>, String> {
     Ok(others)
 }
 
+/// Whether the scene of `floor`, a floor of a thing on the open ground `ground`, may depend on more than what the
+/// ground's child it is in holds: one with no room, which may be ground cover by the terrain under it ([`cover_of`]) or
+/// have treads, which keep clear of what stands about them ([`treads_of`]), or that is a floor only while nothing lies over it, where its thing lies on the ground itself ([`braced`]).
+pub(crate) fn looks_about(tree: &Tree, floor: Handle, ground: Handle) -> bool {
+    let kids = tree.children(floor).unwrap_or(&[]);
+    let up = |h: Handle| {
+        tree.node(h)
+            .and_then(|n| n.parent())
+            .and_then(|p| tree.handle(p))
+    };
+    let joined = tree
+        .node(floor)
+        .is_some_and(|n| n.fields().contains_key(&F_WHILE_JOINED));
+    !kids.iter().any(|&c| kind_of(tree, c) == ROOM)
+        || joined && up(floor).and_then(up) == Some(ground)
+}
+
 /// The treads up onto the floor `floor` of a thing standing on the open ground (#5906), in the thing's frame
 /// (`to_ground` moves it into the ground's, on the terrain `t`). A floor that holds no room (a deck, a stage, a
 /// platform), at each edge of a surface whose top lies more than a [`STEP`] above the ground at the edge's middle and
@@ -2229,6 +2337,7 @@ fn treads_of(
     ground: Handle,
     to_ground: &Xform,
     t: Option<&Terrain>,
+    among: Among,
 ) -> Result<Vec<Surface>, String> {
     let kids = tree.children(floor).ok_or("a node that is gone")?;
     if kids.iter().any(|&c| kind_of(tree, c) == ROOM) {
@@ -2282,7 +2391,7 @@ fn treads_of(
                 continue;
             }
             if near.is_none() {
-                let all = near_of(tree, ground, floor, to_ground, &own)?;
+                let all = near_of(tree, ground, floor, to_ground, &own, among)?;
                 let boxes = Boxes::of(all.iter().map(|o| bounds_of(&o.0)).collect());
                 near = Some((all, boxes));
             }
@@ -2525,7 +2634,7 @@ fn things_below_on(
                     let thing = n.parent().and_then(|p| tree.handle(p)).ok_or("a floor")?;
                     let x = xform_to(tree, thing, frame)?;
                     f.extend(surfaces_of(tree, h, &x)?);
-                    let treads = treads_of(tree, h, frame, &x, t)?;
+                    let treads = treads_of(tree, h, frame, &x, t, None)?;
                     for s in &treads {
                         f.push(moved(&x, s)?);
                     }
@@ -2557,6 +2666,40 @@ fn things_below_on(
                 .iter()
                 .copied(),
         );
+    }
+    Ok(())
+}
+
+/// The boxes of [`Scene::of_child`], in its order, for `top`, a child of the open ground `ground`: no floor's surfaces,
+/// treads or doorways are read for them.
+pub(crate) fn solids_on(
+    tree: &Tree,
+    top: Handle,
+    ground: Handle,
+    out: &mut Vec<Solid>,
+) -> Result<(), String> {
+    if kind_of(tree, top) == PLACE {
+        return Ok(());
+    }
+    let mut stack = vec![top];
+    while let Some(h) = stack.pop() {
+        let n = tree.node(h).ok_or("a node that is gone")?;
+        let k = plain(n.kind().as_str());
+        if carried(tree, h) || k == FLOOR {
+            continue;
+        }
+        let f = n.fields();
+        if k != ROOM && k != WINDOW && k != PLACE && !f.contains_key(&F_OPEN_DOOR_LINK) {
+            // A path or area thing at the root of the open ground carries world-frame geometry (N1's export).
+            let shaped = f.contains_key(&F_OUTLINE) || f.contains_key(&F_LINE);
+            let x = match shaped && h == top {
+                true => Xform::IDENTITY,
+                false => xform_to(tree, h, ground)?,
+            };
+            solids_of(tree, h, &x, out)?;
+        }
+        let kids = tree.children(h).ok_or("a node that is gone")?;
+        stack.extend(kids.iter().copied());
     }
     Ok(())
 }
@@ -3057,6 +3200,25 @@ impl Scene {
     /// has no ground, and nor has a floor that is ground cover on the open ground (`ground-cover`): it is walked as the
     /// open ground, so a body on it stays on the open ground and crossing its edge is no transfer.
     pub fn of(tree: &Tree, id: Id) -> Result<Scene, String> {
+        Scene::of_among(tree, id, None)
+    }
+
+    /// [`Scene::of`] with every child of the open ground looked at for what stands about a floor's treads, however far
+    /// it is: what [`may_fill`] leaves out must change nothing (#9440). For the tests; the engine never calls it.
+    pub fn of_looking_everywhere(tree: &Tree, id: Id) -> Result<Scene, String> {
+        let mut top = tree.handle(id);
+        while let Some(n) = top.and_then(|h| tree.node(h)) {
+            if plain(n.kind().as_str()) == GROUND {
+                break;
+            }
+            top = n.parent().and_then(|p| tree.handle(p));
+        }
+        let every = top.and_then(|h| tree.children(h)).unwrap_or_default();
+        Scene::of_among(tree, id, Some(&|_| every.to_vec()))
+    }
+
+    /// [`Scene::of`] for a reader that keeps how far each of the open ground's children reaches.
+    pub(crate) fn of_among(tree: &Tree, id: Id, among: Among) -> Result<Scene, String> {
         let h = tree.handle(id).ok_or("no such node")?;
         let mut s = Scene::default();
         match kind_of(tree, h).as_str() {
@@ -3110,7 +3272,7 @@ impl Scene {
                 let mut treads = Vec::new();
                 if let Some(g) = on_ground {
                     let to_ground = xform_to(tree, thing, g)?;
-                    treads = treads_of(tree, h, g, &to_ground, s.terrain.as_ref())?;
+                    treads = treads_of(tree, h, g, &to_ground, s.terrain.as_ref(), among)?;
                     s.surfaces.extend(treads.iter().cloned());
                 }
                 s.seams = seams_of(tree, h);

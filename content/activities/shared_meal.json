@@ -78,7 +78,7 @@
     "dine": {
       "who": {"link": "diner"},
       "starts": "act",
-      "takes": {"bowl": {"type": "part"}},
+      "takes": {"bowl": {"type": "part", "of": ["bowl_west_1", "bowl_west_2", "bowl_west_3", "bowl_east_1", "bowl_east_2", "bowl_east_3"]}},
       "needs": [{"need": "state", "field": "served", "is": true, "says": "not_served_yet"}],
       "steps": [{"step": "move", "move": "dine", "at": {"arg": "bowl"}, "for_s": 3600}],
       "effects": []

@@ -4,7 +4,7 @@
 // show state `media` (one web link or same-site path per slot: image or looping video) or a small painting. Owner: L4.
 import * as THREE from 'three';
 import { kitArgs } from '@souls/generators';
-import { buildKit } from '../kit.mesh.ts';
+import { buildKit, kitState } from '../kit.mesh.ts';
 import { registerMesh } from '../registry.ts';
 import { bindMotionModel } from '../motion.ts';
 import { apiPath } from '../../world-path.ts';
@@ -346,13 +346,13 @@ registerMesh({
   build(ctx) {
     bindMotionModel(ctx.model);
     const parsed = kitArgs.safeParse(ctx.args); if (!parsed.success) return null;
-    const root = buildKit(parsed.data, ctx);
+    const root = buildKit(parsed.data, { ...ctx, state: kitState(ctx.def, ctx.entity.state) }); // #9330: a television's picture is a shape drawn while its state says so
     if (ctx.args.laid) root.add(laidGroup(ctx.entity.id, ctx.args.laid as Laid, ctx, !ctx.canonicalContext && !ctx.preview)); // #9293
     if (typeof document === 'undefined') return root;
     const faces = (ctx.args.faces ?? []) as Face[];
     const st = ctx.entity.state ?? {};
     const poweredOff=ctx.def.tags.includes('hand-powered-display')&&st.on===false;
-    const text = typeof st.text === 'string' && st.text.trim() ? st.text.split('\n') : (ctx.def.components.sign?.lines ?? []);
+    const text = typeof st.text === 'string' && st.text.trim() ? st.text.split('\n') : st.blank === true ? [] : (ctx.def.components.sign?.lines ?? []); // #9330 `blank`: wiped, or never written (sign-words.ts)
     const same = (a: Face, b: Face) => a.shows === b.shows && a.w === b.w && a.h === b.h && a.bg === b.bg && a.ink === b.ink && a.off === b.off && !!a.lit === !!b.lit;
     const made: [Face, THREE.Mesh][] = [];
     faces.forEach((f, i) => { if (f.slide && f.shows) { const plane = slidePlane(ctx.entity.id, f, i, !ctx.canonicalContext && !ctx.preview, made.find(([g]) => same(g, f))?.[1]); made.push([f, plane]); root.add(plane); } });

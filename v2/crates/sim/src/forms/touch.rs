@@ -7,13 +7,21 @@
 //! walk to their seats, a card played while a guest walks up). It is read from the acts' own entries, so it is one rule
 //! for every kind. An act the forms know only by its steps (no entry was given, or a long form's stages) counts as
 //! changing everything.
+//!
+//! What an act let in so, or one begun before, needs of the thing may still change before its effects land: a walker sits
+//! and writes its own, a member leaves (a leave waits on nobody), a timer fires. So what the act's needs read is kept as
+//! it was when they were decided ([`Seen`]), and when it differs as the effects land, the needs are decided again
+//! ([`super::Forms::still_needed`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use replica::encode::Name;
+use replica::encode::Value;
 use replica::ids::Id;
 use replica::rules::json::Value as Json;
 use skills::form_runner::{Arg, Args, Effect, Of, Place, Step};
+
+use super::amounts::View;
 
 /// A part of a thing's state: a field by its name in the kind's entry, or a link by its type on the tree.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -35,6 +43,19 @@ pub(super) struct Touch {
     places: BTreeSet<(Id, u64)>,
     /// The other things it moves, takes or removes.
     things: BTreeSet<Id>,
+    /// The number of each of its thing's fields its needs read, by name.
+    numbers: BTreeMap<String, u64>,
+    /// It only gives up what the actor has there: its form begins with a rise, or does nothing but take down the
+    /// actor's own links and leave it where it stands. A leave is never refused, so its needs are not decided again.
+    gives_up: bool,
+}
+
+/// What an act's needs read of its thing, as stored: each field's value and each link's far ends. A timed field is its
+/// stored numbers, so the passing of time alone is no change.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Seen {
+    fields: BTreeMap<String, Option<Value>>,
+    links: BTreeMap<Name, BTreeSet<Id>>,
 }
 
 /// The act's form in its kind's entry, bound: what [`Touch::of`] reads.
@@ -94,6 +115,35 @@ impl Touch {
                 t.needs.insert(link(&l)?);
             }
         }
+        for need in &t.needs {
+            if let Part::Field(name) = need
+                && let Some((_, def)) = state.iter().find(|(n, _)| n == name)
+                && let Some(Json::Int(n)) = def.get("n")
+                && let Ok(n) = u64::try_from(*n)
+            {
+                t.numbers.insert(name.clone(), n);
+            }
+        }
+        // (as the entry writes it: the binding gives a seated body's walk a rise of its own)
+        let rises = form
+            .get("steps")
+            .and_then(Json::arr)
+            .and_then(<[Json]>::first)
+            .and_then(|s| s.get("step"))
+            .and_then(Json::str)
+            == Some("rise");
+        t.gives_up = rises
+            || (!effects.is_empty()
+                && effects.iter().all(|e| {
+                    matches!(
+                        e,
+                        Effect::Unlink {
+                            all: false,
+                            to: None,
+                            ..
+                        } | Effect::Here
+                    )
+                }));
         for s in steps {
             if let Step::Sit { slot, on, .. } = s {
                 t.places.insert((on.unwrap_or(act.node), *slot));
@@ -172,6 +222,29 @@ impl Touch {
     /// Whether the act needs anything of its thing's fields or links.
     pub fn needs_state(&self) -> bool {
         !self.needs.is_empty()
+    }
+
+    /// Whether the act only gives up what the actor has there: a leave.
+    pub fn gives_up(&self) -> bool {
+        self.gives_up
+    }
+
+    /// What the act's needs read of `node`, as `view` leaves it.
+    pub fn seen(&self, view: &View<'_>, node: Id) -> Seen {
+        let mut seen = Seen::default();
+        for need in &self.needs {
+            match need {
+                Part::Field(name) => {
+                    let value = self.numbers.get(name).and_then(|n| view.field(node, *n));
+                    seen.fields.insert(name.clone(), value);
+                }
+                Part::Link(ty) => {
+                    let ends = view.ends(node, ty.as_str()).into_iter().collect();
+                    seen.links.insert(ty.clone(), ends);
+                }
+            }
+        }
+        seen
     }
 
     /// Whether this act, done at `node`, could make the end of a walk wrong: that of a body whose act is `walker`, done

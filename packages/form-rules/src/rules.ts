@@ -374,11 +374,11 @@ export function decide(input: Input): Verdict {
   const noneSelected = 'none' in chosen ? chosen.none : null;
   const args = 'args' in chosen ? chosen.args : { ...(act.args ?? {}) };
   // A field or value argument is one of the form's own choices, so a form never writes a field it does not name; a
-  // slot argument that lists its choices (`of`: a role's own places, #7036) is one of them too.
+  // slot or part argument that lists its choices (`of`: a role's own places, #7036; a meal's bowls) is one of them too.
   const takes: Takes = form.takes && typeof form.takes === 'object' ? form.takes : {};
   for (const name of sorted(takes)) {
     const t = takes[name];
-    if (!t || !(t.type === 'field' || t.type === 'value' || (t.type === 'slot' && t.of !== undefined)) || !has(args, name)) continue;
+    if (!t || !(t.type === 'field' || t.type === 'value' || ((t.type === 'slot' || t.type === 'part') && t.of !== undefined)) || !has(args, name)) continue;
     if (!Array.isArray(t.of) || !t.of.includes(args[name] as string)) return bad(-1, 'not_a_choice', { arg: name, value: (args[name] ?? null) as unknown });
   }
   // The asker's `sees` lists the audiences it belongs to: `owner`, `creator`, and `linked:<link type>` for each link
