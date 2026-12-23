@@ -3075,8 +3075,6 @@ impl Engine {
                 if parent.is_none() {
                     let members = self.activities.members(build).unwrap_or_default();
                     let joins = members.iter().map(|m| m.intent).collect();
-                    // #6499: its turn is over, so that others are tried for the next part.
-                    self.turns.entry(key.1).or_default().ended = Some(now);
                     let off = self.stations_off.entry(key.0).or_default();
                     off.retain(|s| (s.node, s.at) != (node, at));
                     off.push(StationOff {
