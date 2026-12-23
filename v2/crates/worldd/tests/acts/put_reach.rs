@@ -527,15 +527,27 @@ fn i8799_a_stand_point_taken_ends_the_walk_and_says_how_far() {
     let reach = i128::from(reach);
     assert!(gap > reach, "{gap}");
     let nearer = (gap - reach + 50_000 + 999) / 1_000;
+    let show = replica::world_model::show;
+    // #9344: how far it is, who stands where its walk was going, and the step that helps whoever stands there.
+    let (far, rest) = words
+        .split_once(&format!("; {} is in the way, ", show(w2())))
+        .expect("who is in the way");
     assert_eq!(
-        words,
+        far,
         format!(
-            "{} mm to {} from where the body stands, reach {} mm; next: bring it at least {nearer} mm nearer to the \
-             body, then ask again",
+            "{} mm to {} from where the body stands, reach {} mm",
             (gap + 999) / 1_000,
-            replica::world_model::show(thing()),
+            show(thing()),
             put.reach
         )
+    );
+    assert_eq!(
+        rest.split_once(" m away; next: ")
+            .map(|(_, next)| next.to_owned()),
+        Some(format!(
+            "bring it at least {nearer} mm nearer to the body, then ask again"
+        )),
+        "{words}"
     );
     let nearer = i64::try_from(nearer).unwrap() * 1_000;
     let (got, words, _, held) = taken(off - nearer, "i8799-taken1");

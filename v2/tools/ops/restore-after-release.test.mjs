@@ -263,7 +263,7 @@ test('a world made from pond-village before a release comes back from its backup
     const kept = restore(d, 'unfit-then-kept', instance, none, store, unfitEnv);
     console.log(`the newest copy does not fit, the one kept beside it does: exit ${kept.r.status}\n${kept.r.stdout}${kept.r.stderr}`);
     assert.equal(kept.r.status, 0);
-    assert.match(kept.r.stdout, /^support: the bucket's copy of the world's own does not fit its facts and header \(.+\): not used: its newest copy$/m);
+    assert.match(kept.r.stdout, /^support: the bucket's copy of the world's own does not fit its facts and header \(.+\): not used: its newest copy, not the same as the one in force from record \d+ of claim 1, [0-9a-f]{12}$/m);
     assert.match(kept.r.stdout, /^support: the world's own, from its stores: the one in force from record \d+ of claim 1, [0-9a-f]{12}; none taken from --from$/m);
     assert.deepEqual(support(kept.to), own, 'the same bytes, and no file of the unfit copy');
     // And with none kept beside it, as a program from before that leaves the bucket.
