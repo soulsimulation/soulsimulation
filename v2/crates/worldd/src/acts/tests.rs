@@ -4207,8 +4207,8 @@ fn a_selector_that_finds_nothing_says_what_where_and_next() {
         r#"{ "t:letter": { "forms": { "take": { "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand" }] } } },
         "t:sink": { "forms": { "turn_on": { "effects": [] } } } }"#,
     );
-    let at = |s: &str, far: bool| sought("k", &j(s), &kinds, (far, false), None);
-    let nowhere = |s: &str, far: bool| sought("k", &j(s), &kinds, (far, true), None);
+    let at = |s: &str, far: bool| sought("k", &j(s), &kinds, (far, false), None, None);
+    let nowhere = |s: &str, far: bool| sought("k", &j(s), &kinds, (far, true), None, None);
     let s = |kind: &str, set: &str| {
         format!(
             r#"{{ "of": "things", {kind} "in": "{set}", "anchor": "me", "order": "nearest", "rank": 1 }}"#
@@ -4810,7 +4810,7 @@ fn a_thing_selector_with_has_takes_only_things_with_the_field() {
         "a has that is not a name is not read"
     );
     // The refusal's words name the field.
-    let words = sought("into", &has, &kinds, (false, false), None);
+    let words = sought("into", &has, &kinds, (false, false), None, None);
     assert!(
         words.starts_with("into: nothing that holds water "),
         "{words}"
@@ -5078,7 +5078,8 @@ fn a_thing_waits_only_on_the_place_classes_jobs_that_judge_it() {
 /// floors and out on the ground, in a closed container and in the open, and for selectors of every set, the one may be
 /// named exactly when the other may be picked. Where the form walks to the thing, how far off it is is not asked. One
 /// of a kind the selector does not list may be named where the form's use of it tells what it has to be: every one that
-/// declares the field an amount is moved in, every one put into a place or taken out of this thing.
+/// declares the field an amount is moved into, every one put into a place or taken out of this thing. An amount is
+/// drawn out of the kinds it lists alone.
 #[test]
 fn a_thing_may_be_named_when_it_may_be_picked() {
     let generated = testworld::generate(1, 0).expect("the synthetic world");
@@ -5121,8 +5122,9 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
     };
     let gone = r#"{"change": "remove", "what": {"arg": "x"}}"#;
     let poured = r#"{"change": "transfer", "field": "water", "from": "this", "into": {"arg": "x"}, "amount": 1}"#;
-    let drawn = r#"{"change": "transfer", "field": "air", "into_field": "water", "from": "this", "into": {"arg": "x"},
+    let renamed = r#"{"change": "transfer", "field": "air", "into_field": "water", "from": "this", "into": {"arg": "x"},
       "amount": 1}"#;
+    let drawn = r#"{"change": "transfer", "field": "water", "from": {"arg": "x"}, "into": "this", "amount": 1}"#;
     let put = r#"{"change": "reparent", "what": {"arg": "x"}, "into": "top"}"#;
     let taken = r#"{"change": "reparent", "what": {"arg": "x"}, "into": "actor_hand"}"#;
     let form = |select: &str, steps: &str| used(select, steps, gone);
@@ -5155,7 +5157,9 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
         (has_water("here"), gone, has_water("here")),
         (has_water("parent"), gone, has_water("parent")),
         (of_wet("here"), poured, has_water("here")),
-        (of_wet("here"), drawn, has_water("here")),
+        (of_wet("here"), renamed, has_water("here")),
+        (of_wet("here"), drawn, of_wet("here")),
+        (has_water("here"), drawn, has_water("here")),
         (of_wet("parent"), put, any("parent")),
         (of_wet("this"), taken, any("this")),
         (of_wet("here"), taken, of_wet("here")),
@@ -5217,15 +5221,81 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
             }
             other_floor += 1;
             let r = named(&stays, *this, *x).expect_err("another floor");
-            assert!(r.detail.contains("in another place"), "{r:?}");
+            assert!(r.detail.contains("not on this floor or ground"), "{r:?}");
+            // (neither is carried here, so going to it would end in this refusal again)
+            assert!(!r.detail.contains("next: go to it"), "{r:?}");
         }
     }
     assert!(other_floor > 0, "a thing on another floor");
+    // #8122: of those, a refusal that found none on this floor names the nearest the selector would pick were it here;
+    // and not that one once what holds it is a closed container.
+    let mut told = 0;
+    for this in things.iter().filter(|t| floor(**t) == Some(one[0])) {
+        let kinds_there: BTreeSet<String> = things
+            .iter()
+            .map(|x| plain(node(*x).kind()).to_owned())
+            .collect();
+        for kind in &kinds_there {
+            let select = replica::rules::json::parse(&format!(
+                r#"{{"of": "things", "in": "here", "kind": "{kind}", "anchor": "this", "order": "nearest", "rank": 1}}"#
+            ))
+            .unwrap();
+            let near = OnceLock::new();
+            let _ = ranked_things(tree, &kinds, &near, &select, *this, nobody, None).expect("read");
+            let nearest = |kinds: &Json| {
+                let ours = (tree, kinds, None);
+                let closed = crate::closed::Closed::of(kinds.obj().unwrap());
+                let told = |id: Id| closed.tells_of(tree, id, Some(nobody));
+                let near = (near.get(), &told as &dyn Fn(Id) -> bool);
+                off_this_floor(ours, near, &select, *this, nobody, (None, None), 0)
+            };
+            let elsewhere: Vec<Id> = things
+                .iter()
+                .copied()
+                .filter(|x| plain(node(*x).kind()) == kind && floor(*x) != floor(*this))
+                .filter(|x| {
+                    within_here(world_at(tree, *this).unwrap(), world_at(tree, *x).unwrap())
+                })
+                .collect();
+            let Some(off) = nearest(&kinds) else {
+                continue;
+            };
+            told += 1;
+            assert!(elsewhere.contains(&off.thing), "{kind}");
+            let words = sought("x", &select, &kinds, (false, false), None, Some(&off));
+            let it = replica::world_model::show(off.thing);
+            assert!(
+                words.contains(&format!(
+                    "on this floor or ground; the nearest, {it}, is {} m away but not on it; next: ",
+                    off.metres
+                )),
+                "{words}"
+            );
+            let mine = OffFloor {
+                carried: true,
+                ..off
+            };
+            let words = sought("x", &select, &kinds, (false, false), None, Some(&mine));
+            assert!(
+                words.starts_with(&format!("x: {it}, which you carry, is not on this floor")),
+                "{words}"
+            );
+            let holder = plain(node(node(off.thing).parent().unwrap()).kind()).to_owned();
+            let closed = replica::rules::json::parse(&format!(
+                r#"{{"{holder}": {{"closed": {{"audience": {{"rule": "everyone"}}, "fields": []}}}}}}"#
+            ))
+            .unwrap();
+            let other = nearest(&closed).map(|o| o.thing);
+            assert_ne!(other, Some(off.thing), "{kind}: in a closed {holder}");
+        }
+    }
+    println!("near on another floor: {told} told of, each untold in a closed container");
+    assert!(told > 0, "none told of");
 }
 
 /// A thing in a place closed to the one who asks: what the world picks there by itself is taken, as the act is asked and
 /// as it lands; named, it is a thing that never was. One the world picked that is by then in another closed place is told
-/// so too, with nothing of where it is.
+/// as no longer there, without its id and with nothing of where it is.
 #[test]
 fn what_the_world_picks_in_a_closed_place_is_taken_unseen() {
     let generated = testworld::generate(1, 0).expect("the synthetic world");
@@ -5271,8 +5341,13 @@ fn what_the_world_picks_in_a_closed_place_is_taken_unseen() {
     assert_eq!(ask(shut, AskedAt::Start(&none)), Ok(()), "picked");
     assert_eq!(ask(shut, AskedAt::Since(&since)), Ok(()), "still there");
     assert_eq!(ask(shut, AskedAt::Start(&named)), missing, "named");
-    assert_eq!(ask(other, AskedAt::Start(&none)), missing, "gone, picked");
-    assert_eq!(ask(other, AskedAt::Since(&since)), missing, "gone since");
+    for when in [AskedAt::Start(&none), AskedAt::Since(&since)] {
+        let gone = ask(other, when).expect_err("gone out of sight");
+        assert_eq!(gone.name, "thing-missing");
+        assert!(gone.detail.starts_with("x: the thing meant is"));
+        let its = replica::world_model::show(inside);
+        assert!(!gone.detail.contains(&its), "its id: {gone:?}");
+    }
 }
 
 /// A thing shown to one Soul alone: the world picks it for nobody; that Soul may name it, and to any other it is not in

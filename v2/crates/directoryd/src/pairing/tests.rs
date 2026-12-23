@@ -1703,7 +1703,7 @@ fn n_g8_visitors_are_the_souls_paired_for_the_world_newest_first() {
     assert!(!p.visitors("mars", 20).expect("visitors")[1].connected);
     // A Soul's token is not a creator's.
     let (token, _) = pair_in(&p, "acct_a", "mars");
-    assert_eq!(p.creator_by_token(&token), None);
+    assert_eq!(p.creator_by_token(&token), Ok(None));
 }
 
 #[test]
@@ -1719,10 +1719,15 @@ fn n3720_a_new_soul_past_the_accounts_cap_is_refused_too_many_and_a_retire_makes
     pair_in(&p, "acct_other", "mars");
     let (_, again) = ask(&p, "new laptop", Some(&first), true, T0);
     assert_eq!(p.approve("acct_owner", &again, T0), Ok(first.clone()));
-    // A retired Soul no longer counts.
+    // #9902: the refused code still waits, and is refused the same way while the account is full.
+    assert_eq!(p.approve("acct_owner", &code, T0), Err(("too-many", None)));
+    // A retired Soul no longer counts: the same code is approved, once.
     p.retire("acct_owner", &first, T0).expect("retired");
-    let (_, code) = ask(&p, "studio laptop", None, false, T0);
     assert!(p.approve("acct_owner", &code, T0).is_ok());
+    assert_eq!(
+        p.approve("acct_owner", &code, T0),
+        Err(("already-approved", None))
+    );
 }
 
 #[test]
@@ -3683,6 +3688,177 @@ fn an_accounts_souls_are_listed_without_their_pictures_when_asked() {
     assert_eq!(all, without);
     assert!(whole > 6_990_000 && bare < 4_000, "{whole}, {bare}");
 }
+
+/// #9850: while the directory's own store fails, no pairing or account request is refused as the asker's fault.
+#[test]
+fn a_failed_store_is_never_the_askers_fault() {
+    use crate::accounts::serve::App;
+    use serde_json::{Value, json};
+    let (pairing, _) = store();
+    let app = App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let p = app.pairing.as_ref().unwrap();
+    let (_, code) = ask(p, "phone", None, false, crate::accounts::serve::now());
+    p.db.lock().unwrap().execute_batch(BROKEN).unwrap();
+    let soul = format!("soul-{}-0", "a".repeat(32));
+    let ada = |more: Value| {
+        let mut b = json!({"test_person": "Ada", "confirm": true});
+        b.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        b
+    };
+    let asked =
+        json!({"secret_hash": "ab".repeat(32), "device": "phone", "label": "agent", "new": true});
+    let mut wrong = Vec::new();
+    for (path, bearer, body) in [
+        ("/v1/pair/request", None, asked),
+        ("/v1/pair/show", None, ada(json!({"code": code}))),
+        ("/v1/pair/approve", None, ada(json!({"code": code}))),
+        ("/v1/pair/decline", None, ada(json!({"code": code}))),
+        ("/v1/account/agents", None, ada(json!({}))),
+        ("/v1/account/agents/g/revoke", None, ada(json!({}))),
+        ("/v1/account/requests/r", None, ada(json!({}))),
+        ("/v1/account/requests/r/approve", None, ada(json!({}))),
+        ("/v1/account/requests/r/cancel", None, ada(json!({}))),
+        ("/v1/agent/account", Some("sacct_a"), json!({})),
+        (
+            "/v1/pair/operator/approve",
+            None,
+            json!({"world": "eden", "code": code}),
+        ),
+        ("/v1/pair/operator/retire", None, json!({"soul": soul})),
+        (
+            "/v1/pair/operator/retire-all",
+            None,
+            json!({"world": "eden"}),
+        ),
+    ] {
+        let body = body.to_string();
+        let (status, _, text, _) = operator::route(&app, "POST", path, body.as_bytes(), true)
+            .or_else(|| route::route(&app, "POST", path, bearer, body.as_bytes(), None))
+            .expect("a pairing path");
+        if status != 500 || !text.contains(r#""refused":"store""#) {
+            wrong.push(format!("{path}: {status} {text}"));
+        }
+        // The agent's account requests say what to do, too.
+        if path.contains("account") && !text.contains("Try again in a few seconds") {
+            wrong.push(format!("{path} says nothing to do: {text}"));
+        }
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+    assert_eq!(p.creator_by_token("token"), Err("store"));
+}
+
+/// #9892: a fault of the directory's store while a client waits ends no wait. It is answered as pending, with its name,
+/// at whatever point it comes, and once it is over the client has its token.
+#[test]
+fn a_waiting_client_outlasts_a_fault_of_the_store() {
+    use crate::accounts::serve::App;
+    use serde_json::{Value, json};
+    let (pairing, _) = store();
+    let app = App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let p = app.pairing.as_ref().unwrap();
+    let post = |path: &str, body: Value| -> Value {
+        let body = body.to_string();
+        let got = route::route(&app, "POST", path, None, body.as_bytes(), None);
+        let (status, _, text, _) = got.expect("a pairing path");
+        json!([status, serde_json::from_str::<Value>(&text).unwrap()])
+    };
+    let without = |table: &str, then: &dyn Fn() -> Value| {
+        let rename = |a: &str, b: &str| {
+            let sql = format!("ALTER TABLE {a} RENAME TO {b}");
+            p.db.lock().unwrap().execute_batch(&sql).unwrap();
+        };
+        rename(table, "away");
+        let got = then();
+        rename("away", table);
+        got
+    };
+    let start = crate::accounts::serve::now();
+    let (secret, code) = ask(p, "phone", None, false, start);
+    let asked = std::cell::Cell::new(start);
+    let poll = || {
+        // Each question comes after its interval, as a client's does.
+        asked.set(asked.get() + 10 * INTERVAL);
+        match p.poll(&secret, asked.get()) {
+            Poll::Token { token, .. } => json!({"token": token}),
+            other => json!(format!("{other:?}")),
+        }
+    };
+    // What a client is told while each table it needs is away, by how far its request is.
+    let mut told = vec![("waiting", without("pair_requests_v1", &poll))];
+    assert_eq!(poll(), json!("Pending"));
+    p.approve("acct_owner", &code, asked.get())
+        .expect("approved");
+    told.push(("approved", without("pair_requests_v1", &poll)));
+    told.push(("its world", without("pair_request_worlds_v1", &poll)));
+    told.push(("its token", without("pair_handed_v1", &poll)));
+    let first = poll();
+    let token = first["token"].as_str().expect("a token after the faults");
+    told.push(("handed over", without("pair_handed_v1", &poll)));
+    assert_eq!(poll(), first, "handed again after the fault");
+    assert_eq!(p.token_owner(token).expect("it holds").0, "acct_owner");
+
+    // As a client hears it, and the account's sign-in (`login --wait`).
+    let pending = json!([200, {"pending": "authorization_pending", "fault": "store"}]);
+    let again = || post("/v1/pair/poll", json!({"secret": secret}));
+    let heard = without("pair_requests_v1", &again);
+    let key = || crate::accounts::b64url(&random::<32>());
+    let poll_secret = key();
+    let login = post(
+        "/v1/agent/account/login",
+        json!({"agentLabel": "test agent", "pollSecret": poll_secret, "idempotencyKey": key(),
+               "device": {"id": format!("dev_{}", "a".repeat(32)), "name": "phone"}}),
+    );
+    let id = login[1]["request"]["id"].as_str().expect("a request");
+    let wait = || {
+        post(
+            "/v1/agent/account/requests/poll",
+            json!({"requestId": id, "pollSecret": poll_secret}),
+        )
+    };
+    let waits = json!([200, {"request": {"id": id, "status": "pending"}, "fault": "store"}]);
+    let asked_early = without("agent_login_requests_v1", &wait);
+    assert_eq!(wait()[1]["request"]["status"], "pending");
+    let approved = post(
+        &format!("/v1/account/requests/{id}/approve"),
+        json!({"test_person": "Ada", "confirm": true}),
+    );
+    assert_eq!(approved[0], 200, "{approved}");
+    let asked_late = without("agent_logins_v1", &wait);
+    assert!(wait()[1]["token"].is_string(), "signed in after the faults");
+
+    let fault = json!(r#"Fault("store")"#);
+    told.retain(|(_, got)| *got != fault);
+    assert_eq!(
+        (told, heard, asked_early, asked_late),
+        (vec![], pending, waits.clone(), waits)
+    );
+}
+
+/// Takes the tables the pairing requests read out of the store.
+const BROKEN: &str = "PRAGMA foreign_keys = OFF; DROP TABLE pair_requests_v1; DROP TABLE paired_souls_v1;
+    DROP TABLE agent_logins_v1; DROP TABLE agent_login_requests_v1; DROP TABLE operator_test_souls_v1;";
 
 /// #7074: the portrait the owner's world page drew of its Soul is kept, signed in, through a picture's check and hold
 /// point, in its own place: the list carries it beside the owner's own picture, which clearing leaves it. Only the

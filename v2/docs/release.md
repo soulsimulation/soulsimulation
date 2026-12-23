@@ -59,18 +59,24 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    `skill.md`, `instructions.md`, the daemon's library and `soul-client.json` with this repository's `minVersion`, as
    `client.tar`; the run needs `SOUL_READ_TOKEN` while that repository is internal), the directory
    (`directoryd`), the viewers' origin (its files as the install places them, `install.sh origin`, as `origin.tar`) and
-   their two unit files (`souls-directory.service`, `souls-origin.service`, as `units.tar`), with the tools that move
+   their two unit files (`souls-directory.service`, `souls-origin.service`, as `units.tar`; the unit files a release does
+   not lay are in it too, and the move ends with `warn: release.units-differ` naming those that differ here), with the tools that move
    them (`deploy`, `gateway-upgrade`), `publish-template` and the placement scripts (`ops/`, New world below), and the
    front door's files (`proxy.tar`: `frontdoor-install.sh` and what it reads from `v2/tools/ops/proxy`, #6558).
    `manifest.json` names each artifact by its hash: the SHA-256 multihash (`1220` and 64 hex), as O1 names a build,
    and each served file by name, version, hash and length (`served`). The bundle is the run's artifact.
+   The launcher (`supervisor`) and three of the unit files a release does not lay (`worldd@`, `souls-gateway@`,
+   `souls-agents`) go with it under `launcher/`, with a list of their own (`files.json`; #9982). `manifest.json` does
+   not name them. If the launcher cannot be built or bundled, the release warns (`release.launcher`) and goes on.
 3. **Stage.** The bundle goes to the machine over ssh; each artifact lands at `$WORLDS_ROOT/builds/<hash>/<name>`
    (`/var/lib/souls/worlds`) only if its bytes hash to the manifest's, and `worldd schemas` must run there first (a
    binary built against a newer system library than the machine's does not start: `release.will-not-start`). The
    release's record (manifest, tools, `release.sh`) is `/var/lib/souls/releases/<sha>/`, with `world-aside` among its
    tools and, under `reseed/`, Eden's reseed, its undo, the kinds at the commit and Eden's stock with its libraries
    (`reseed/stock`: `stock.json`, `library/`; the reseed seeds with them, #4837). It prints the staged files'
-   hashes against the manifest's. A dry run stops here: builds by hash are inert until a pin names one.
+   hashes against the manifest's. Last, the launcher's files go to `launcher/` in the release's record, if their bytes
+   are their list's and the program starts on the machine; else it warns and goes on (#9982). No step of a release
+   reads them. A dry run stops here: builds by hash are inert until a pin names one.
    - **Reseed (input `reseed`).** When this build cannot read Eden's store (`header-mismatch`), `reseed=fresh` starts
      Eden fresh on it before the move ([cutover.md](cutover.md#a-fresh-eden-on-a-new-build-0132)): `release.sh reseed
      <sha> check`, then `run`; a dry run runs only the check. A label resumes a reseed that stopped; `fresh` refuses,
@@ -139,8 +145,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    reason. The script's full output, which names the machine's addresses, stays on the machine
    (`releases/<sha>/front-door.out`); a rerun of the move retries it. Nobody installs the front door by hand.
    A failed deploy stops the release: worlds before it keep the new build, worlds after it the old. The one exception
-   is a world other than the canary whose rehearsal failed (`NotDeployed { why: "rehearsal.…" }`: never pinned or
-   restarted): it keeps its build, is named, and the other worlds move; the move then stops with
+   is a world other than the canary whose rehearsal failed (`NotDeployed { why: "rehearsal.…" }`) or whose log's
+   records could not be counted (`deploy.records-uncounted`), so never pinned or restarted: it keeps its build, is named, and the other worlds move; the move then stops with
    `release.deploy-failed: <worlds> kept their build` before the gateway, and a rerun deploys only those. Each world's probe
    enters and retires its own unpaired operator body through K10/C3 and requires an ordinary committed action,
    so a release never drives a user's Soul
@@ -206,11 +212,13 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    the catalogue whether or not one was there, so the New world dialog offers it (`Empty plain`, first). A kind added
    to the library reaches every empty world made after the next release in its template, and one made before it by
    the release's move (a fork gets added kinds, above).
-   `eden-2026` and `mars-camp` are made again from the catalogue's own facts, entries, entry point, moves and bodies: a new
-   world of them starts as before. `bundle` can also export a template's facts from an old-format genesis (#9562:
-   `EXPORTED` in `release.sh`, empty now); `placement` then takes those and the release's kinds, keeps the catalogue's
-   entry point, moves and bodies, and prints, in a check too, what a new world starts with before and after. The first
-   `eden-2026`, as the release before #9562 made it, is kept for good in `templates/.aside/eden-2026.own`;
+   `mars-camp` is made again from the catalogue's own facts, entries, entry point, moves and bodies: a new world of it
+   starts as before. `eden-2026` takes its facts from the repository (#9562): `bundle` exports them from its old-format
+   genesis (`EXPORTED` in `release.sh`; 12.7 MB, never committed), `placement` adds the release's kinds, keeps the
+   catalogue's entry point, moves and bodies, and prints, in a check too, what a new world starts with before and after. A
+   release cut without the `EXPORTED` line makes it again from the catalogue's facts, by then the repository's; with
+   `.aside/eden-2026.own` copied back over `templates/eden-2026` first, it makes the old one again, on its own build. The
+   first `eden-2026`, as the release before #9562 made it, is kept for good in `templates/.aside/eden-2026.own`;
    `.aside/eden-2026` holds only the last release's.
    `rollback-v2.yml` leaves the templates alone, as below. **Going back to a release from before #9562** (its own
    `release.sh`, 0.197 or older): first let this release's placement finish (`release.sh placement <sha> run` until it
@@ -311,7 +319,8 @@ gh workflow run rollback-v2.yml --ref main -f to=<good build> -f from=<live buil
 ```
 
 Each world goes back by `deploy rollback`: its pin must be `from` (`rollback.wrong-from` otherwise, changing nothing),
-the old build must read every schema the new one writes (`rollback.schema-unread`), then the pin goes back, the world
+the old build must read every schema the new one writes (`rollback.schema-unread`) and every format it keeps
+a world in (`rollback.kept-unread`), then the pin goes back, the world
 restarts and the probe must be answered. A switch back to a build that does not read the public stream format the
 new one writes is never refused for it: the rollback's output says `public view: down for a world whose stream the
 new build began …` (`worldd schemas` names the formats, #9486) and goes on. Such a world has no viewers until it runs a

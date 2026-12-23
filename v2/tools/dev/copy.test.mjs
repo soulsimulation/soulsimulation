@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { clean, running, script } from './copy.mjs';
+import { fresh, keyOf, record } from './copy-page.mjs';
 import { kept, leftWords, readExport } from './export-file.mjs';
 
 const COPY = join(import.meta.dirname, 'copy.mjs'), RUN = join(import.meta.dirname, 'run.sh');
@@ -92,12 +93,33 @@ test('--copy refuses what it cannot copy and what would lead it off this machine
     [['--copy', file('batch.json', '{"format":"souls-named-batch/1"}')], /copy: it is not a world's export \(souls-world\/1\).*it says souls-named-batch\/1/],
     [['--copy', file('hand.json', '{"format":"souls-world/1","nodes":[]}')], /its nodes cannot be read/],
     [['--copy', 'pond-village'], /no public address/, { V2_PUBLIC_URL: 'https://world.example' }],
+    [['--page'], /--page goes with --copy/],
+    [['--copy', 'pond-village', '--page', '--port', '65530'], /at most 65500 with --page/],
   ]) {
     const r = run(args, env);
     assert.equal(r.status, 1, r.stderr);
     assert.match(r.stderr, said);
   }
   assert.equal(spawnSync('ls', ['-A', tmp], { encoding: 'utf8' }).stdout.replace(/node-compile-cache\n/, ''), '');
+});
+
+test('the drawn page is built again when something it is built from changed, and only then (#9856)', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'page-')), put = (name, text) => { mkdirSync(join(repo, name, '..'), { recursive: true }); writeFileSync(join(repo, name), text); };
+  folders.push(repo);
+  const git = (...args) => assert.equal(spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args]).status, 0, args.join(' '));
+  git('init', '-q');
+  put('.gitignore', 'node_modules\ndist\n'); put('content/kinds/sign.json', '1'); put('v2/crates/sim/lib.rs', '1'); put('apps/web/node_modules/x', ''); put('apps/web/dist/index.html', 'page 1');
+  git('add', '.'); git('commit', '-qm', 'one');
+  assert.equal(fresh(repo), false, 'never built here');
+  record(repo); assert.equal(fresh(repo), true);
+  put('v2/crates/sim/lib.rs', '2'); assert.equal(fresh(repo), true, 'the engine is not in the page');
+  put('content/kinds/sign.json', '2'); assert.equal(fresh(repo), false, 'a changed kind');
+  record(repo); assert.equal(fresh(repo), true, 'built with it');
+  put('content/kinds/sign.json', '3'); assert.equal(fresh(repo), false, 'changed once more');
+  put('content/kinds/sign.json', '2'); put('content/kinds/new.json', '1'); assert.equal(fresh(repo), false, 'a new file');
+  rmSync(join(repo, 'content/kinds/new.json')); assert.equal(fresh(repo), true);
+  const before = keyOf(repo); put('content/kinds/sign.json', '4'); record(repo, before); assert.equal(fresh(repo), false, 'saved while it was built');
+  record(repo); put('apps/web/dist/index.html', 'page 2'); assert.equal(fresh(repo), false, 'another build lies there');
 });
 
 test('the copy\'s command opens no other home and asks no other world, and its answers name it', () => {

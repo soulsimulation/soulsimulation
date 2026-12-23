@@ -136,6 +136,63 @@ test('a staged release carries the reseed, and its pre-check uses that release\'
   assert.equal(run(['reseed-undo', 'nope', 'check'], env).status, 2);
 });
 
+// #9982: a release carries the launcher and the unit files it does not lay, and never fails for them.
+test('the launcher goes with a release under its own list, and nothing about it stops one', () => {
+  const t = join(dir, 'launcher'), bins = join(t, 'bins'), page = join(t, 'page'), client = join(t, 'client'), pkg = join(t, 'pkg');
+  for (const d of [page, pkg]) mkdirSync(d, { recursive: true });
+  standInClient(client);
+  for (const b of ['worldd', 'gatewayd', 'directoryd', 'deploy', 'gateway-upgrade', 'world-aside', 'assets-check', 'store-copy', 'templates', 'ops']) exe(join(bins, b), 'exit 0');
+  writeFileSync(join(page, 'index.html'), '<!doctype html>');
+  writeFileSync(join(pkg, 'replica.js'), 'export function initSync() {}\n');
+  const files = ['souls-agents.service', 'souls-gateway@.service', 'supervisor', 'worldd@.service'];
+  // as the real one: `hash <file>` prints the file's hash as a build is named
+  const starts = 'if command -v sha256sum > /dev/null; then s=$(sha256sum "$2"); else s=$(shasum -a 256 "$2"); fi; echo "1220$(echo "$s" | cut -c1-64)"';
+  const bundle = (name, supervisor) => {
+    rmSync(join(bins, 'supervisor'), { force: true });
+    if (supervisor) exe(join(bins, 'supervisor'), supervisor);
+    const out = join(t, name), r = run(['bundle', out, sha, '0.198.0', bins, page, client, pkg]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    return { out, said: r.stdout, manifest: readFileSync(join(out, 'manifest.json'), 'utf8') };
+  };
+  const data = join(t, 'data'), rel = join(data, 'releases', sha), env = { RELEASE_DATA: data, WORLDS_ROOT: join(data, 'worlds') };
+  const stage = (out) => {
+    const r = run(['stage', out], env);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(!existsSync(join(rel, '.launcher.new')), 'nothing half copied is left');
+    return r.stdout;
+  };
+  const hashOf = (f) => `1220${createHash('sha256').update(readFileSync(f)).digest('hex')}`;
+
+  const whole = bundle('whole', starts);
+  assert.doesNotMatch(whole.said, /release\.launcher/);
+  assert.doesNotMatch(stage(whole.out), /release\.launcher/);
+  assert.deepEqual(readdirSync(join(rel, 'launcher')).sort(), ['files.json', ...files]);
+  const list = JSON.parse(readFileSync(join(rel, 'launcher/files.json'), 'utf8'));
+  assert.equal(list.commit, sha);
+  assert.deepEqual(list.artifacts.map((a) => a.name).sort(), files);
+  for (const a of list.artifacts) assert.equal(hashOf(join(rel, 'launcher', a.name)), a.hash, a.name);
+  for (const u of files.filter((f) => f !== 'supervisor')) assert.equal(readFileSync(join(rel, 'launcher', u), 'utf8'), readFileSync(join(here, '../units', u), 'utf8'), u);
+
+  // it was not built: the same release without it, and an earlier stage's copy goes
+  const without = bundle('without', null);
+  assert.match(without.said, /^warn: release\.launcher: the release goes on without/m);
+  assert.doesNotMatch(whole.manifest + without.manifest, /supervisor|launcher/, 'manifest.json says nothing of the launcher');
+  assert.ok(!existsSync(join(without.out, 'launcher')));
+  assert.match(stage(without.out), /^warn: release\.launcher: /m);
+  assert.ok(!existsSync(join(rel, 'launcher')), 'the copy of an earlier stage is not taken for this one\'s');
+
+  // it does not start on the machine; a file is not what the list names: a warning each
+  assert.doesNotMatch(stage(whole.out), /release\.launcher/);
+  const from = join(whole.out, 'launcher');
+  exe(join(from, 'supervisor'), 'exit 127');
+  writeFileSync(join(from, 'files.json'), readFileSync(join(from, 'files.json'), 'utf8').replace(/("name":"supervisor","hash":")[^"]*/, `$1${hashOf(join(from, 'supervisor'))}`));
+  assert.match(stage(whole.out), /the launcher does not start on this machine\nwarn: release\.launcher: /);
+  assert.ok(!existsSync(join(rel, 'launcher')));
+  writeFileSync(join(from, 'worldd@.service'), '# another\n');
+  assert.match(stage(whole.out), /the launcher's worldd@\.service is not what its list names\nwarn: release\.launcher: /);
+  assert.ok(!existsSync(join(rel, 'launcher')));
+});
+
 test('move: the directory and the origin go on the release once, after the worlds and the gateway, and go back when unhealthy', async () => {
   const t = join(dir, 'services'), bins = join(t, 'bins'), page = join(t, 'page'), pkg = join(t, 'pkg');
   const client = join(t, 'client'), out = join(t, 'bundle');
@@ -253,6 +310,15 @@ test('move: the directory and the origin go on the release once, after the world
   assert.equal(read(join(ok.lib, 'proxy/frontdoor-install.sh')), read(join(here, '../proxy/frontdoor-install.sh')));
   assert.match(moved.stdout, /front-door: no live front door here \(\S+caddy\/sites\/soul-game\.caddy\): nothing to compare\nmoved: /);
   assert.doesNotMatch(moved.stdout, /warn: /);
+  // Unit files a release does not lay: the older ones here are named, one that is the release's is not, and none changes.
+  const older = machine('older');
+  writeFileSync(join(older.units, 'souls-gateway@.service'), '# an older unit\n');
+  writeFileSync(join(older.units, 'souls-agents.service'), '# an older unit\n');
+  writeFileSync(join(older.units, 'worldd@.service'), readFileSync(join(unitsDir, 'worldd@.service')));
+  const lag = run(['move', sha], older.env);
+  assert.equal(lag.status, 0, lag.stdout + lag.stderr);
+  assert.match(lag.stdout, /^warn: release\.units-differ: this machine's souls-gateway@\.service souls-agents\.service differ from this release's/m);
+  assert.equal(read(join(older.units, 'souls-gateway@.service')), '# an older unit\n');
   assert.match(moved.stdout, /move: no \S+watch\.env: the watcher's look is not installed on this machine/);
   // #6198: the chat-app connector, installed by its first release: its unit, the pinned client release unpacked (#7361;
   // its modules load where they are), the daemon's library and the release's version; enabled once it answered its card
@@ -894,6 +960,8 @@ test('move: a world whose rehearsal fails keeps its build and the other worlds m
     `echo "$1" >> ${log}`,
     'case $(eval echo "\\${FAIL_$1:-}") in',
     '  rehearsal) echo "  120466 ms  rehearsal failed: rehearsal.no-start: x"; echo "NotDeployed { why: \\"rehearsal.no-start: the build did not serve the scratch copy\\" }"; exit 1 ;;',
+    '  uncounted) echo "NotDeployed { why: \\"deploy.records-uncounted: log-corrupt: x\\" }"; exit 1 ;;',
+    '  pin) echo "NotDeployed { why: \\"deploy.pin-moved: x\\" }"; exit 1 ;;',
     '  canary) echo "RolledBack { fault: \\"canary.unanswered\\" }"; exit 1 ;;',
     'esac',
     'echo Kept',
@@ -926,9 +994,21 @@ test('move: a world whose rehearsal fails keeps its build and the other worlds m
   const kept = run(['move', sha, 'a'], { ...env, FAIL_b: 'rehearsal' });
   assert.equal(kept.status, 3, kept.stdout + kept.stderr);
   assert.match(kept.stdout, /move: b keeps its build: its rehearsal failed; the other worlds move/);
-  assert.match(kept.stdout, /refused: release\.deploy-failed: b kept their build \(rehearsal failed\); every other world moved$/m);
+  assert.match(kept.stdout, /refused: release\.deploy-failed: b kept their build \(refused before their pin, each named above\); every other world moved$/m);
   assert.deepEqual(deployed(), ['a', 'b', 'c']);
   assert.deepEqual(['a', 'b', 'c', 'gateway'].map(moved), [true, false, true, false]);
+
+  // #9726: so does one whose log's records cannot be counted, also refused before its pin; another `deploy.` refusal
+  // stops the move.
+  rmSync(join(rel, 'moved', 'c'));
+  const uncounted = run(['move', sha, 'a'], { ...env, FAIL_b: 'uncounted' });
+  assert.equal(uncounted.status, 3, uncounted.stdout + uncounted.stderr);
+  assert.match(uncounted.stdout, /move: b keeps its build: its log's records could not be counted; the other worlds move/);
+  assert.match(uncounted.stdout, /refused: release\.deploy-failed: b kept their build/);
+  assert.deepEqual(deployed(), ['b', 'c']);
+  const other = run(['move', sha, 'a'], { ...env, FAIL_b: 'pin' });
+  assert.match(other.stdout, /refused: release\.deploy-failed: b \(worlds after it keep their build/);
+  assert.deepEqual(deployed(), ['b']);
 
   // A fault after b's pin (rolled back) stops the move as before; a rerun deploys only b.
   const fault = run(['move', sha, 'a'], { ...env, FAIL_b: 'canary' });
@@ -983,7 +1063,14 @@ echo "$$" > "$o/$n/lineage"; echo "$(cat "$s/boot") lineage $$" > "$o/$n/templat
   writeFileSync(join(pkg, 'replica.js'), 'export function initSync() {}\n');   // #6198: mcp.tar carries the daemon's library
   const bundled = run(['bundle', out, sha, '0.143.0', bins, page, client, pkg]);
   assert.equal(bundled.status, 0, bundled.stdout + bundled.stderr);
-  assert.deepEqual(readdirSync(join(out, 'templates')).sort(), ['empty', 'pond-village'], 'no facts of Eden (#9562)');
+  // #9562: Eden's facts too, exported from the repository, every def's settings in them (without, the page draws each wood
+  // with trees the world does not have). A release without them comes first here, and one with small ones after it.
+  assert.deepEqual(readdirSync(join(out, 'templates')).sort(), ['eden-2026', 'empty', 'pond-village']);
+  const eden = JSON.parse(readFileSync(join(out, 'templates/eden-2026/facts.json'), 'utf8'));
+  const woods = eden.things.filter((x) => x.entry === 'eden:woodland');
+  assert.ok(woods.length > 100 && woods.every((x) => JSON.parse(x.params).density > 0), `${woods.length} woods, each with its settings`);
+  assert.ok(eden.things.filter((x) => x.params !== undefined).length > 4000);
+  rmSync(join(out, 'templates/eden-2026'), { recursive: true });
   const env = { RELEASE_DATA: data, WORLDS_ROOT: join(data, 'worlds'), RELEASE_ETC: etc, RELEASE_LIB: lib, RELEASE_SERVICES: 'directory',
     RELEASE_HEALTH_S: '1', RELEASE_DIRECTORY_URL: 'http://directory.test', RELEASE_UNITS: units, PATH: `${shim}:${process.env.PATH}` };
   assert.equal(run(['stage', out], env).status, 0);
@@ -1027,7 +1114,9 @@ echo "$$" > "$o/$n/lineage"; echo "$(cat "$s/boot") lineage $$" > "$o/$n/templat
   // logs every other call. curl answers the directory 401, or 500 while BAD_DIRECTORY is set.
   exe(join(shim, 'systemctl'), `case "$*" in
   "is-active --quiet souls-place.service") [ -n "$BUSY" ] ;;
-  "is-active --quiet souls-host.service") [ -z "$PATH_FAILED" ] && [ -z "$HOST_DOWN" ] ;;
+  "is-active --quiet souls-host.service") [ -z "$PATH_FAILED$HOST_DOWN$HOST_ENDS" ] ;;
+  "is-active souls-host.service") if [ -n "$PATH_FAILED" ]; then echo failed; elif [ -n "$HOST_ENDS" ]; then echo activating; elif [ -n "$HOST_DOWN" ]; then echo inactive; else echo active; fi ;;
+  "is-active "souls-*) echo active ;;
   "is-failed --quiet souls-host.service") [ -n "$PATH_FAILED" ] ;;
   "is-active --quiet souls-usage.timer") [ -z "$USAGE_DOWN" ] ;;
   "is-active --quiet "*) exit 0 ;;
@@ -1110,6 +1199,17 @@ esac`);
   assert.deepEqual(restarts(), ['enable --now souls-host.service']);
   rmSync(log);
 
+  // One that ends at each start and waits for its next: it does not stop the release that may mend it, is stopped for the
+  // renames, started again after them, and named when it still does not run.
+  const ends = run(['placement', sha, 'run'], { ...env, BUSY: '1', RELEASE_PLACE_WAIT_S: '1', HOST_ENDS: '1' });
+  assert.equal(ends.status, 3, ends.stdout + ends.stderr);
+  assert.match(ends.stdout, /refused: release\.placement-busy/, 'not refused for the host agent');
+  unchanged('a host agent that ends at each start');
+  assert.match(ends.stdout, /^placement: souls-host\.service ended at each start .*: stopped, started again with the others$/m);
+  assert.match(ends.stdout, /^placement: warning: souls-host\.service is not active after its reset/m);
+  assert.deepEqual(restarts(), ['stop souls-host.service', 'start souls-host.service']);
+  rmSync(log);
+
   // A directory that does not answer on the new catalogue: all of it goes back, and it is restarted on the previous one.
   const unhealthy = run(['placement', sha, 'run'], { ...env, BAD_DIRECTORY: '1' });
   assert.equal(unhealthy.status, 3, unhealthy.stdout + unhealthy.stderr);
@@ -1164,7 +1264,7 @@ esac`);
   assert.equal(readFileSync(join(tpl, 'pond-village/entry.json'), 'utf8'), '[0, 0]');
   assert.deepEqual(kinds(join(tpl, 'pond-village/entries')), kinds(join(repo, 'content/kinds')));
 
-  // #9562: this release carries no facts of Eden, so its template is made again from the catalogue's own, as before: a new
+  // #9562: a release that carries no facts of Eden: its template is made again from the catalogue's own, as before: a new
   // Eden starts with the same bytes. What it replaced is kept whole, as its release made it.
   const own = join(tpl, '.aside/eden-2026.own'), facts = (d) => readFileSync(join(d, 'facts.json'), 'utf8');
   const parts = (d) => Object.fromEntries(readdirSync(d, { recursive: true }).map(String).sort().filter((f) => /^(entries|facts|entry|moves|bodies)/.test(f) && statSync(join(d, f)).isFile()).map((f) => [f, readFileSync(join(d, f), 'utf8')]));
@@ -1298,21 +1398,24 @@ exit $m`);
   put(join(etc, 'host.key'), 'ab'.repeat(32));
   put(join(etc, 'secrets.env'), 'DIRECTORY_STORE_URL=s3:https://store.test/worlds\nexport SOULS_BACKUP_URL="s3:https://store.test/backup"\nSOULS_BACKUP_KEY_FILE=/a/key\n');
   for (const w of KINDS_OF_WORLD) for (const f of ['world.json', 'facts.json', 'boot']) if (w !== 'broken-folder-1' || f !== 'boot') put(join(worlds, w, f), `${w}'s ${f}\n`);
-  const down = join(m, 'directory-down'), hostDown = join(m, 'host-down'), within = join(m, 'within.log'), slow = join(m, 'agent-slow');
+  const down = join(m, 'directory-down'), hostDown = join(m, 'host-down'), within = join(m, 'within.log'), slow = join(m, 'agent-slow'), mended = join(m, 'agent-mended');
   put(join(etc, 'directory.args'), '--listen 127.0.0.1:1\n');
   // A unit is up or down by a file. MADE_IN_THE_PAUSE: a world whose placement the host agent finishes as it stops.
-  // KILL_AT: the release is killed once that call is done.
+  // KILL_AT: the release is killed once that call is done. AGENT_ENDS: the host agent ends at each start, but answers the
+  // first ask; the release's start of it is on the new ops/ and stays up.
   exe(join(shim, 'systemctl'), `case "$*" in is-*) ;; *) echo "$*" >> ${log} ;; esac
 case "$*" in
   "is-active --quiet souls-place.service"|"is-failed "*) exit 1 ;;
   "is-active --quiet souls-directory.service") [ ! -e ${down} ]; exit ;;
-  "is-active --quiet souls-host.service") [ ! -e ${hostDown} ]; exit ;;
+  "is-active --quiet souls-host.service") [ ! -e ${hostDown} ] && { [ -z "$AGENT_ENDS" ] || [ -e ${mended} ]; }; exit ;;
+  "is-active souls-directory.service") [ -e ${down} ] || echo active; exit ;;
+  "is-active souls-host.service") if [ -n "$AGENT_ENDS" ] && [ ! -e ${mended} ]; then echo activating; elif [ ! -e ${hostDown} ]; then echo active; fi; exit ;;
   "stop souls-directory.service") touch ${down} ;;
   "start souls-directory.service"|"restart souls-directory.service") [ -n "$DIRECTORY_DEAD" ] || rm -f ${down} ;;
   "stop souls-host.service") touch ${hostDown}
     [ -z "$MADE_IN_THE_PAUSE" ] || { mkdir -p "${worlds}/$MADE_IN_THE_PAUSE"; for f in world.json facts.json boot; do echo "$MADE_IN_THE_PAUSE's $f" > "${worlds}/$MADE_IN_THE_PAUSE/$f"; done; } ;;
   "restart souls-host.service") if [ -n "$AGENT_DEAD" ]; then touch ${hostDown}; else rm -f ${hostDown}; fi; [ -z "$AGENT_SLOW" ] || echo x > ${slow} ;;
-  "start souls-host.service"|"enable --now souls-host.service") rm -f ${hostDown} ;;
+  "start souls-host.service"|"enable --now souls-host.service") rm -f ${hostDown}; touch ${mended} ;;
 esac
 [ "$*" != "$KILL_AT" ] || kill -9 $PPID`);
   // what \`timeout -k 5 <seconds> <command>\` allows, and the command
@@ -1324,6 +1427,7 @@ esac
   if [ -s ${slow} ]; then echo 'no answer yet' >> ${log}; if grep -q xx ${slow}; then rm ${slow}; else echo xx > ${slow}; fi; exit 7; fi
   [ -n "$PAUSES" ] && [ ! -e ${hostDown} ] && grep -q "Bearer ${'ab'.repeat(32)}" || exit 7
   if [ -n "$AGENT_WAS_OLD" ] && [ "$(grep -c '^restart souls-host.service' ${log})" -gt 1 ]; then echo '{"refused":"host-verb-unknown"}'; exit; fi
+  if [ -n "$AGENT_ENDS" ] && [ ! -e ${mended} ]; then [ ! -e ${told} ] || exit 7; touch ${told}; fi
   if [ ! -e ${lib}/.placement.renaming ]; then echo '{"placing":0,"paused":false}'; exit; fi
   if [ ! -e ${told} ] && [ -n "$MADE_IN_THE_PAUSE" ]; then touch ${told}; echo '{"placing":1,"paused":true}'
     mkdir -p "${worlds}/$MADE_IN_THE_PAUSE"; for f in world.json facts.json boot; do echo "$MADE_IN_THE_PAUSE's $f" > "${worlds}/$MADE_IN_THE_PAUSE/$f"; done; exit; fi
@@ -1567,6 +1671,12 @@ test('placement: a host agent that knows the pause runs through it and restarts 
     assert.deepEqual([q.live(), existsSync(list(q)), calls(q)], [BEFORE, false, []]);
     q.running('not paused any more');
   }
+  // One that ends at each start, but answers in the moment it is asked: it is stopped for the renames, not waited for.
+  const ends = machine('agent-ends'), mends = ends.place('run', { PAUSES: '1', AGENT_ENDS: '1', RELEASE_PLACE_WAIT_S: '1' });
+  assert.equal(mends.status, 0, mends.stdout + mends.stderr);
+  ends.whole('an agent that ends at each start');
+  assert.deepEqual(calls(ends), ['stop souls-host.service', 'stop souls-directory.service', 'start souls-directory.service', 'start souls-host.service']);
+
   // The new catalogue does not answer: all of it goes back, and the agent restarts on the ops/ from before.
   const dead = machine('agent-dead'), back = dead.place('run', { PAUSES: '1', DIRECTORY_DEAD: '1' });
   assert.equal(back.status, 3, back.stdout + back.stderr);
@@ -2033,7 +2143,9 @@ test('the release log: every command `remote` runs prints no world, folder, host
     '[ "$1" != archived ] || { echo active; exit 0; }',
     'echo "$1: pinned in $WORLDS_ROOT/worlds/$1, asked at 10.1.2.3:7411, [fe80::12]:7411 and node-7.example.net:7412 or box.lan"',
     'echo "$1 answered on localhost:7413, port 7414, /srv/other/$1.sock" >&2',
-    `case $1 in b*|c*) echo 'NotDeployed { why: "rehearsal.no-start: x" }'; exit 1 ;; esac`,
+    // with the last a refused copy said (#9726), which may hold a world's words: in the timeline and as it ends
+    `why='rehearsal.no-start: x (the copy said: worldd: kind "moss lantern" (left out) / b / it reads "good night")'`,
+    'case $1 in b*|c*) echo "  120466 ms  rehearsal failed: $why"; echo "NotDeployed { why: \\"$why\\" }"; exit 1 ;; esac',
     'echo Kept',
   ].join('\n'));
   // ssh: its own words (an address) on stderr, then the command as the machine's shell runs it
@@ -2041,7 +2153,7 @@ test('the release log: every command `remote` runs prints no world, folder, host
   exe(ssh, 'echo "ssh: a slow answer from 10.9.8.7 port 7499" >&2; shift; exec bash -c "$*"');
   const env = { RELEASE_DATA: data, WORLDS_ROOT: root, RELEASE_ETC: etc, RELEASE_LIB: join(m, 'lib'), RELEASE_TARGET: 'machine', RELEASE_SSH: ssh };
   const facts = [/[0-9a-f]{32}-[0-9a-f]{32}/, /(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])/, new RegExp(own), new RegExp(m.replaceAll('.', '\\.')),
-    /\/(var|etc|srv|tmp|private|home|usr)\//, /\d+\.\d+\.\d+\.\d+/, /fe80/, /example\.net/, /box\.lan/, /74\d\d/];
+    /\/(var|etc|srv|tmp|private|home|usr)\//, /\d+\.\d+\.\d+\.\d+/, /fe80/, /example\.net/, /box\.lan/, /74\d\d/, /moss lantern|left out|good night/];
   const clean = (r, what) => { for (const f of facts) assert.doesNotMatch(r.stdout + r.stderr, f, what); };
 
   // A move of six worlds, two of which keep their build: counts and fixed reasons, and the command's own exit status.
@@ -2050,13 +2162,16 @@ test('the release log: every command `remote` runs prints no world, folder, host
   clean(moved, 'move');
   assert.match(moved.stdout, /^move: aaaaaaaaaaaa: worldd 1220111111111111…, canary \[world\], then 6 worlds in all$/m);
   assert.match(moved.stdout, /^move: \[world\] keeps its build: its rehearsal failed; the other worlds move/m);
-  assert.match(moved.stdout, /^refused: release\.deploy-failed: \[2 worlds\] kept their build \(rehearsal failed\); every other world moved$/m);
+  const why = 'rehearsal.no-start: x (what the copy said is kept on the machine)';
+  assert.ok(moved.stdout.includes(`rehearsal failed: ${why}`) && moved.stdout.includes(`NotDeployed { why: "${why}" }`), moved.stdout);
+  assert.match(moved.stdout, /^refused: release\.deploy-failed: \[2 worlds\] kept their build \(refused before their pin, each named above\); every other world moved$/m);
   assert.match(moved.stdout, /release-log\.txt on the machine$/m);
   // The names, for whoever is on the machine.
   const kept = join(etc, 'release-log.txt');
   assert.equal(statSync(kept).mode & 0o777, 0o600);
   assert.match(readFileSync(kept, 'utf8'), new RegExp(`^move: ${worlds[1]} keeps its build: its rehearsal failed`, 'm'));
   assert.match(readFileSync(kept, 'utf8'), new RegExp(`${own} answered on localhost:7413`));
+  assert.match(readFileSync(kept, 'utf8'), /NotDeployed \{ why: "rehearsal\.no-start: x \(the copy said: worldd: kind "moss lantern" .* it reads "good night"\)" \}/);
 
   // Any other command, whatever it ends as: the next adds to the file, and an unknown world's refusal names none.
   for (const args of [['verify', sha], ['entries', 'plan', sha], ['mailbox', 'plan'], ['inbox', 'plan'], ['eden-alias', 'plan'], ['bodies', 'worlds', join(m, 'none.tar')],
