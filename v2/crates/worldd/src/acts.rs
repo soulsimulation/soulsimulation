@@ -3018,6 +3018,23 @@ impl Reach for Sight<'_> {
         ))
     }
 
+    /// #9214: decided by the rules as it was when the act was asked ([`crate::needs::landing`]).
+    fn still_needed(
+        &self,
+        out: &[Effect],
+        body: Id,
+        node: Id,
+        form: &str,
+        args: &skills::form_runner::Args,
+    ) -> Result<(), Refusal> {
+        let at = self.tree.handle(node).and_then(|h| self.tree.node(h));
+        at.and_then(|n| entry_in(self.kinds, self.tree, &n))
+            .map_or(Ok(()), |entry| {
+                let asked = (&*entry, form, args);
+                crate::needs::landing(self.tree, self.kinds, out, body, node, asked, self.now)
+            })
+    }
+
     /// #8300: each body, on whichever floor it stands, whose edge is within the sweep carried onto that floor
     /// ([`Sight::sweeps_onto`]) at a height the parts span, with the place nearest it clear of every part's sweep by its
     /// radius.
@@ -7618,7 +7635,7 @@ impl Acts {
                 // to another, a slot its kind declares or a seat the world holds.
                 forms.other_slots(w, body, &entry, form, &all)?;
                 let act = sim::forms::touch::Act { node: *node, entry: &entry, form, args: &all };
-                forms.note(intent.id, &act, Some((&steps, &effects)));
+                forms.note(w.tree, intent.id, &act, Some((&steps, &effects)));
                 forms.start(w, body, *node, intent, steps, effects, Limits { on_spot, ..limits() }, now)
             });
             match r {

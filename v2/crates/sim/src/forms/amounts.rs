@@ -185,6 +185,16 @@ pub fn kind_now(tree: &Tree, out: &[Effect], node: Id) -> Option<Name> {
     View { tree, out }.kind(node)
 }
 
+/// Field `field` of `node`, as the tree and the entries `out` written since leave it (#9214).
+pub fn field_now(tree: &Tree, out: &[Effect], node: Id, field: u64) -> Option<Value> {
+    View { tree, out }.field(node, field)
+}
+
+/// The far ends of the links of type `ty` at `node`, as the tree and the entries `out` written since leave them (#9214).
+pub fn ends_now(tree: &Tree, out: &[Effect], node: Id, ty: &str) -> Vec<Id> {
+    View { tree, out }.ends(node, ty)
+}
+
 /// The tree as of the tick's start, and the entries written since, latest last.
 pub(crate) struct View<'a> {
     pub tree: &'a Tree,
