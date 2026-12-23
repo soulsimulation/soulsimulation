@@ -6,7 +6,7 @@ import type { PlayDelay } from '../play-delay.ts';
 import type { FurtherBack } from '../further-back.ts';
 import { GO_ON_US, STILL_US } from './still-time.ts';
 import { caughtUp, lateStep, type Late } from './late-step.ts';
-import { ownLiveChunk } from '../owned-live-chunks.ts';
+import { ownMadeChunk } from '../owned-live-chunks.ts';
 import { inTime, quickTransfers } from './hand-line.ts';
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, arrivals, TICK_US, type BeatGesture, heldToBeat, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
 import { bodySlotsOf, propOf, seatOf, seededLooksReady, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
@@ -23,9 +23,11 @@ import type { CarryChange } from './source/carry-fields.ts';
 import { reloadForFormat } from './stream-format.ts';
 import { holdClimbFrom, isLadderClimb, recordHoldClimb, type HoldClimb } from './take-holds.ts';
 import { kindEntry } from './kind-entries.ts';
-import { KIND_SLOTS, type BodySlot } from './source/kind-bounds.ts';
+import { KIND_BOUNDS, KIND_SLOTS, type BodySlot } from './source/kind-bounds.ts';
+import { rowOnOutline } from '../gen-mesh/on-outline.ts';
 import { localIsoAt } from './source/sky-record.ts';
 import type { Fields } from './source/kinds-state.ts';
+import { NodeTree } from './node-tree.ts';
 import { isBody, mul, rotate, thingState } from './world-state.ts'; // (#8874: one copy of each, out of this chunk)
 import { doingOf, nameOf, WOUND, type Doing, type Wound } from './doing.ts';
 import { heldValue, type HeldEntry, type HeldSet, type ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
@@ -35,6 +37,8 @@ type NodeRec = { id: string; kind: string; parent: string | null; slot: number |
   at: number | null; origin?: string; soul?: string | null; name?: string | null; description?: string | null; sky?: Record<number, unknown>;
   /** Slots `[n, x, y, z, yaw mdeg, capacity]`, mm in its own frame. */
   slots?: number[][];
+  /** The outline it is placed on (`[x, z]`, mm in its own frame): a court's, a floor's laid by its size. */
+  outline?: number[][];
   /** Creator-defined canonical entry, already supplied by the stream reader. */
   defines?: string; entry?: Uint8Array;
   fields?: Fields; tint?: [string, number][]; def?: string; params?: Record<string, unknown>;
@@ -161,14 +165,15 @@ const samePlace = (a: NodeRec, b: NodeRec) => a.parent === b.parent && a.slot ==
 /** World time the page keeps in chunks: 12 s, as useSouls keeps the socket's twelve one-second ones. */
 const KEEP_CHUNKS_US = 12_000_000;
 
-/** A chunk as the page keeps it: checked once and frozen, so the page's next look at the list knows it. (#8116: every look
- *  checked each chunk again into a new copy, and all the page had worked out from the old copies was worked out again,
- *  twice a second for each of 24 chunks.) One the check refuses stays as it is: the page drops it, as before. */
-const kept = (chunk: RecordedChunk): RecordedChunk => (ownLiveChunk(chunk) as RecordedChunk | null) ?? chunk;
+/** A chunk as the page keeps it: frozen, and known as its own, so the page's next look at the list takes it as it is. (#8116:
+ *  every look checked each chunk again into a new copy, and all the page had worked out from the old copies was worked out again,
+ *  twice a second for each of 24 chunks.) One with a number that is none stays as it is: the page drops it, as before. */
+const kept = (chunk: RecordedChunk): RecordedChunk => (ownMadeChunk(chunk) as RecordedChunk | null) ?? chunk;
 export class V2Bridge {
   readonly view: V2View = { unplaced: 0, unplacedFrames: [], takes: { serverTick: 0, chunks: [], receivedAt: 0, playDelay: PLAY_DELAY }, souls: new Map(), newestTo: null, error: null, parts: 0, lateParts: 0, lateSamples: 0, directAsks: 0, earlyAsks: 0, askFallbacks: 0, originLooks: 0, lateTurns: 0, speech: [], conversations: [], ticker: [], world: null };
-  private readonly nodes = new Map<string, NodeRec>();
+  private readonly nodes = new NodeTree();
   private readonly kindSlots = new Map<string, BodySlot[]>(Object.entries(KIND_SLOTS));
+  private readonly kindBounds = new Map<string, number[]>(Object.entries(KIND_BOUNDS));
   /** #8301: a creator's kind definitions in the stream, by kind, and each kind's contact points, mm in its frame, once read. */
   private readonly kindEntryBytes = new Map<string, Uint8Array>();
   private readonly kindContacts = new Map<string, Map<string, { role: string; at: [number, number, number] }>>();
@@ -389,7 +394,11 @@ export class V2Bridge {
     for (const n of nodes) {
       this.nodes.set(n.id, n);
       if (n.defines && n.entry) {
-        try { this.kindSlots.set(n.defines, bodySlotsOf(JSON.parse(new TextDecoder().decode(n.entry)))); } catch { /* malformed entry supplies no metadata */ }
+        try {
+          const entry = JSON.parse(new TextDecoder().decode(n.entry)), bounds = entry?.geometry?.bounds_mm;
+          this.kindSlots.set(n.defines, bodySlotsOf(entry));
+          if (Array.isArray(bounds)) this.kindBounds.set(n.defines, bounds);
+        } catch { /* malformed entry supplies no metadata */ }
         this.kindEntryBytes.set(n.defines, n.entry); this.kindContacts.delete(n.defines); this.kindRides.delete(n.defines);
       }
     }
@@ -438,25 +447,18 @@ export class V2Bridge {
 
   /** `hands`: #8364, the part's takes and puts, each by the world's time of it. */
   private observeHeld(observedAt: number, hands: readonly HandChange[] = []): void {
-    const sets = new Map<string, HeldEntry[]>();
-    for (const n of this.nodes.values()) {
-      if (isBody(n)) continue;
-      // Same body-ancestor rule as world-state.inHand; keep each entry's raw immediate parent and local pose.
-      let parent = n.parent ? this.nodes.get(n.parent) : undefined, depth = 0;
-      while (parent && !isBody(parent) && depth++ < 32) parent = parent.parent ? this.nodes.get(parent.parent) : undefined;
-      if (!parent || !isBody(parent) || !this.tracks.has(parent.id)) continue;
+    // Same body-ancestor rule as world-state.inHand; keep each entry's raw immediate parent and local pose.
+    const entryOf = (n: NodeRec): HeldEntry => {
       const translated = thingState(n);
       // thingState's display projection uses numbers. Omit unsafe display integers; raw fields remain lossless.
       const state = translated && Object.fromEntries(Object.entries(translated).filter(([, v]) => typeof v !== 'number' || Number.isSafeInteger(v)));
-      const entry = heldValue({ id: n.id, kind: n.kind, parent: n.parent, slot: n.slot, pos: n.pos, rot: n.rot,
+      return heldValue({ id: n.id, kind: n.kind, parent: n.parent, slot: n.slot, pos: n.pos, rot: n.rot,
         ...(n.fields ? { fields: n.fields } : {}), ...(state && Object.keys(state).length ? { state } : {}),
         ...(n.tint ? { tint: n.tint } : {}), ...(n.origin !== undefined ? { origin: n.origin } : {}),
         ...(n.def !== undefined ? { def: n.def } : {}), ...(n.params !== undefined ? { params: n.params } : {}) }) as unknown as HeldEntry;
-      const entries = sets.get(parent.id) ?? [];
-      entries.push(entry); sets.set(parent.id, entries);
-    }
+    };
     for (const [id, t] of this.tracks) {
-      const now = sets.get(id) ?? [], was = t.heldEntries?.at(-1)?.entries ?? [], own = hands.filter((h) => h.body === id), last = Math.max(...own.map((h) => h.at));
+      const now = this.nodes.carriedBy(id).map(entryOf), was = t.heldEntries?.at(-1)?.entries ?? [], own = hands.filter((h) => h.body === id), last = Math.max(...own.map((h) => h.at));
       const push = (at: number, set: HeldEntry[]) => {
         const entries = set.sort((a, b) => a.id.localeCompare(b.id)), before = t.heldEntries?.at(-1);
         if (before && JSON.stringify(before.entries) === JSON.stringify(entries)) return;
@@ -746,8 +748,12 @@ export class V2Bridge {
     return n && slot !== null ? (this.kindSlots.get(n.kind) ?? this.kindSlots.get(n.kind.split('@')[0]))?.find((s) => s.row[0] === slot) : undefined;
   }
 
+  /** The world's own row of a place, else its entry's, laid on the outline a thing is placed on (as the world lays it). */
   private slotRow(n: NodeRec | undefined, slot: number | null): number[] | undefined {
-    return n?.slots?.find((s) => s[0] === slot) ?? this.declaredSlot(n, slot)?.row;
+    const own = n?.slots?.find((s) => s[0] === slot);
+    if (own) return own;
+    const row = this.declaredSlot(n, slot)?.row;
+    return row && n?.outline ? rowOnOutline(row, n.outline, this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0])) : row;
   }
 
   /** A frame moved to its declared/recorded slot; slot yaw does not turn the child frame. */

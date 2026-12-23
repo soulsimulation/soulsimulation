@@ -136,6 +136,63 @@ test('a staged release carries the reseed, and its pre-check uses that release\'
   assert.equal(run(['reseed-undo', 'nope', 'check'], env).status, 2);
 });
 
+// #9982: a release carries the launcher and the unit files it does not lay, and never fails for them.
+test('the launcher goes with a release under its own list, and nothing about it stops one', () => {
+  const t = join(dir, 'launcher'), bins = join(t, 'bins'), page = join(t, 'page'), client = join(t, 'client'), pkg = join(t, 'pkg');
+  for (const d of [page, pkg]) mkdirSync(d, { recursive: true });
+  standInClient(client);
+  for (const b of ['worldd', 'gatewayd', 'directoryd', 'deploy', 'gateway-upgrade', 'world-aside', 'assets-check', 'store-copy', 'templates', 'ops']) exe(join(bins, b), 'exit 0');
+  writeFileSync(join(page, 'index.html'), '<!doctype html>');
+  writeFileSync(join(pkg, 'replica.js'), 'export function initSync() {}\n');
+  const files = ['souls-agents.service', 'souls-gateway@.service', 'supervisor', 'worldd@.service'];
+  // as the real one: `hash <file>` prints the file's hash as a build is named
+  const starts = 'if command -v sha256sum > /dev/null; then s=$(sha256sum "$2"); else s=$(shasum -a 256 "$2"); fi; echo "1220$(echo "$s" | cut -c1-64)"';
+  const bundle = (name, supervisor) => {
+    rmSync(join(bins, 'supervisor'), { force: true });
+    if (supervisor) exe(join(bins, 'supervisor'), supervisor);
+    const out = join(t, name), r = run(['bundle', out, sha, '0.198.0', bins, page, client, pkg]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    return { out, said: r.stdout, manifest: readFileSync(join(out, 'manifest.json'), 'utf8') };
+  };
+  const data = join(t, 'data'), rel = join(data, 'releases', sha), env = { RELEASE_DATA: data, WORLDS_ROOT: join(data, 'worlds') };
+  const stage = (out) => {
+    const r = run(['stage', out], env);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(!existsSync(join(rel, '.launcher.new')), 'nothing half copied is left');
+    return r.stdout;
+  };
+  const hashOf = (f) => `1220${createHash('sha256').update(readFileSync(f)).digest('hex')}`;
+
+  const whole = bundle('whole', starts);
+  assert.doesNotMatch(whole.said, /release\.launcher/);
+  assert.doesNotMatch(stage(whole.out), /release\.launcher/);
+  assert.deepEqual(readdirSync(join(rel, 'launcher')).sort(), ['files.json', ...files]);
+  const list = JSON.parse(readFileSync(join(rel, 'launcher/files.json'), 'utf8'));
+  assert.equal(list.commit, sha);
+  assert.deepEqual(list.artifacts.map((a) => a.name).sort(), files);
+  for (const a of list.artifacts) assert.equal(hashOf(join(rel, 'launcher', a.name)), a.hash, a.name);
+  for (const u of files.filter((f) => f !== 'supervisor')) assert.equal(readFileSync(join(rel, 'launcher', u), 'utf8'), readFileSync(join(here, '../units', u), 'utf8'), u);
+
+  // it was not built: the same release without it, and an earlier stage's copy goes
+  const without = bundle('without', null);
+  assert.match(without.said, /^warn: release\.launcher: the release goes on without/m);
+  assert.doesNotMatch(whole.manifest + without.manifest, /supervisor|launcher/, 'manifest.json says nothing of the launcher');
+  assert.ok(!existsSync(join(without.out, 'launcher')));
+  assert.match(stage(without.out), /^warn: release\.launcher: /m);
+  assert.ok(!existsSync(join(rel, 'launcher')), 'the copy of an earlier stage is not taken for this one\'s');
+
+  // it does not start on the machine; a file is not what the list names: a warning each
+  assert.doesNotMatch(stage(whole.out), /release\.launcher/);
+  const from = join(whole.out, 'launcher');
+  exe(join(from, 'supervisor'), 'exit 127');
+  writeFileSync(join(from, 'files.json'), readFileSync(join(from, 'files.json'), 'utf8').replace(/("name":"supervisor","hash":")[^"]*/, `$1${hashOf(join(from, 'supervisor'))}`));
+  assert.match(stage(whole.out), /the launcher does not start on this machine\nwarn: release\.launcher: /);
+  assert.ok(!existsSync(join(rel, 'launcher')));
+  writeFileSync(join(from, 'worldd@.service'), '# another\n');
+  assert.match(stage(whole.out), /the launcher's worldd@\.service is not what its list names\nwarn: release\.launcher: /);
+  assert.ok(!existsSync(join(rel, 'launcher')));
+});
+
 test('move: the directory and the origin go on the release once, after the worlds and the gateway, and go back when unhealthy', async () => {
   const t = join(dir, 'services'), bins = join(t, 'bins'), page = join(t, 'page'), pkg = join(t, 'pkg');
   const client = join(t, 'client'), out = join(t, 'bundle');
@@ -1341,23 +1398,24 @@ exit $m`);
   put(join(etc, 'host.key'), 'ab'.repeat(32));
   put(join(etc, 'secrets.env'), 'DIRECTORY_STORE_URL=s3:https://store.test/worlds\nexport SOULS_BACKUP_URL="s3:https://store.test/backup"\nSOULS_BACKUP_KEY_FILE=/a/key\n');
   for (const w of KINDS_OF_WORLD) for (const f of ['world.json', 'facts.json', 'boot']) if (w !== 'broken-folder-1' || f !== 'boot') put(join(worlds, w, f), `${w}'s ${f}\n`);
-  const down = join(m, 'directory-down'), hostDown = join(m, 'host-down'), within = join(m, 'within.log'), slow = join(m, 'agent-slow');
+  const down = join(m, 'directory-down'), hostDown = join(m, 'host-down'), within = join(m, 'within.log'), slow = join(m, 'agent-slow'), mended = join(m, 'agent-mended');
   put(join(etc, 'directory.args'), '--listen 127.0.0.1:1\n');
   // A unit is up or down by a file. MADE_IN_THE_PAUSE: a world whose placement the host agent finishes as it stops.
-  // KILL_AT: the release is killed once that call is done.
+  // KILL_AT: the release is killed once that call is done. AGENT_ENDS: the host agent ends at each start, but answers the
+  // first ask; the release's start of it is on the new ops/ and stays up.
   exe(join(shim, 'systemctl'), `case "$*" in is-*) ;; *) echo "$*" >> ${log} ;; esac
 case "$*" in
   "is-active --quiet souls-place.service"|"is-failed "*) exit 1 ;;
   "is-active --quiet souls-directory.service") [ ! -e ${down} ]; exit ;;
-  "is-active --quiet souls-host.service") [ ! -e ${hostDown} ]; exit ;;
+  "is-active --quiet souls-host.service") [ ! -e ${hostDown} ] && { [ -z "$AGENT_ENDS" ] || [ -e ${mended} ]; }; exit ;;
   "is-active souls-directory.service") [ -e ${down} ] || echo active; exit ;;
-  "is-active souls-host.service") [ -e ${hostDown} ] || echo active; exit ;;
+  "is-active souls-host.service") if [ -n "$AGENT_ENDS" ] && [ ! -e ${mended} ]; then echo activating; elif [ ! -e ${hostDown} ]; then echo active; fi; exit ;;
   "stop souls-directory.service") touch ${down} ;;
   "start souls-directory.service"|"restart souls-directory.service") [ -n "$DIRECTORY_DEAD" ] || rm -f ${down} ;;
   "stop souls-host.service") touch ${hostDown}
     [ -z "$MADE_IN_THE_PAUSE" ] || { mkdir -p "${worlds}/$MADE_IN_THE_PAUSE"; for f in world.json facts.json boot; do echo "$MADE_IN_THE_PAUSE's $f" > "${worlds}/$MADE_IN_THE_PAUSE/$f"; done; } ;;
   "restart souls-host.service") if [ -n "$AGENT_DEAD" ]; then touch ${hostDown}; else rm -f ${hostDown}; fi; [ -z "$AGENT_SLOW" ] || echo x > ${slow} ;;
-  "start souls-host.service"|"enable --now souls-host.service") rm -f ${hostDown} ;;
+  "start souls-host.service"|"enable --now souls-host.service") rm -f ${hostDown}; touch ${mended} ;;
 esac
 [ "$*" != "$KILL_AT" ] || kill -9 $PPID`);
   // what \`timeout -k 5 <seconds> <command>\` allows, and the command
@@ -1369,6 +1427,7 @@ esac
   if [ -s ${slow} ]; then echo 'no answer yet' >> ${log}; if grep -q xx ${slow}; then rm ${slow}; else echo xx > ${slow}; fi; exit 7; fi
   [ -n "$PAUSES" ] && [ ! -e ${hostDown} ] && grep -q "Bearer ${'ab'.repeat(32)}" || exit 7
   if [ -n "$AGENT_WAS_OLD" ] && [ "$(grep -c '^restart souls-host.service' ${log})" -gt 1 ]; then echo '{"refused":"host-verb-unknown"}'; exit; fi
+  if [ -n "$AGENT_ENDS" ] && [ ! -e ${mended} ]; then [ ! -e ${told} ] || exit 7; touch ${told}; fi
   if [ ! -e ${lib}/.placement.renaming ]; then echo '{"placing":0,"paused":false}'; exit; fi
   if [ ! -e ${told} ] && [ -n "$MADE_IN_THE_PAUSE" ]; then touch ${told}; echo '{"placing":1,"paused":true}'
     mkdir -p "${worlds}/$MADE_IN_THE_PAUSE"; for f in world.json facts.json boot; do echo "$MADE_IN_THE_PAUSE's $f" > "${worlds}/$MADE_IN_THE_PAUSE/$f"; done; exit; fi
@@ -1612,6 +1671,12 @@ test('placement: a host agent that knows the pause runs through it and restarts 
     assert.deepEqual([q.live(), existsSync(list(q)), calls(q)], [BEFORE, false, []]);
     q.running('not paused any more');
   }
+  // One that ends at each start, but answers in the moment it is asked: it is stopped for the renames, not waited for.
+  const ends = machine('agent-ends'), mends = ends.place('run', { PAUSES: '1', AGENT_ENDS: '1', RELEASE_PLACE_WAIT_S: '1' });
+  assert.equal(mends.status, 0, mends.stdout + mends.stderr);
+  ends.whole('an agent that ends at each start');
+  assert.deepEqual(calls(ends), ['stop souls-host.service', 'stop souls-directory.service', 'start souls-directory.service', 'start souls-host.service']);
+
   // The new catalogue does not answer: all of it goes back, and the agent restarts on the ops/ from before.
   const dead = machine('agent-dead'), back = dead.place('run', { PAUSES: '1', DIRECTORY_DEAD: '1' });
   assert.equal(back.status, 3, back.stdout + back.stderr);
