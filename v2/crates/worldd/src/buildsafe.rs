@@ -1142,11 +1142,7 @@ impl PreparedMaps {
     ) -> Result<Self, replica::edit::Refused> {
         let (surfaces, rebinds) = rebuilt
             .prepare_rebind_surfaces(movers, source.ground)
-            .map_err(|r| replica::edit::Refused {
-                op: None,
-                name: r.name,
-                detail: r.detail,
-            })?;
+            .map_err(not_placed)?;
         let (live, worker) = rebuilt.into_pair();
         let checker = Some(live.copy());
         Ok(Self {
@@ -1180,15 +1176,26 @@ impl PreparedMaps {
                 detail: sim::controller::BODY_MOVED.into(),
             });
         }
-        self.rebinds = self
-            .surfaces
-            .place(current)
-            .map_err(|r| replica::edit::Refused {
-                op: None,
-                name: r.name,
-                detail: r.detail,
-            })?;
+        self.rebinds = self.surfaces.place(current).map_err(not_placed)?;
         Ok(())
+    }
+}
+
+/// A change refused for a body it leaves with no place (#9747): the world's own log names the body, the answer does not,
+/// since who asked may not know of it.
+fn not_placed(r: sim::walk::town::NotPlaced) -> replica::edit::Refused {
+    if let Some(body) = r.body {
+        eprintln!(
+            "worldd: a change has no ground for {}: {}: {}",
+            replica::world_model::show(body),
+            r.name,
+            r.detail
+        );
+    }
+    replica::edit::Refused {
+        op: None,
+        name: r.name,
+        detail: r.detail,
     }
 }
 

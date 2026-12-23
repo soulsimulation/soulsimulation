@@ -12,13 +12,13 @@ fn both_retire(c: &mut Case, order: [usize; 2]) {
     }
 }
 
-/// The load is on the walkers' map, which is the one a start builds of the world as it is.
-fn mapped(c: &Case) {
+/// The load is on the walkers' map, which is the one a start builds of the world as it is: what the world said of it.
+fn mapped(c: &Case) -> String {
     let process = c.process.as_ref().unwrap();
     let same = process.line("worldd: test-map ", 30);
     assert!(same.contains(" differ=0 "), "live and restarted: {same}");
     assert!(!same.contains(" shut=0 "), "the load shuts ground: {same}");
-    process.line("worldd: carry.map-installed", 5);
+    process.line("worldd: carry.map-installed", 5)
 }
 
 /// Soul 2 alone goes on after a restart: the carriers have left the world.
@@ -287,6 +287,57 @@ fn i9369_a_map_that_waits_is_not_prepared_again_until_something_changes() {
     assert_eq!(asked(&c), 0, "asked with nothing changed");
     c.walk(2, Vec3::new(at.x, 0, at.z));
     mapped(&c);
+}
+
+/// A Soul that walks to and fro beside the load does not keep its map out: the map is cut once and the Soul placed on it
+/// again from where it is. Cutting takes 2 s here, about 3 m of its walk, so whole it is stale each time it comes back.
+#[test]
+fn i9369_a_map_goes_in_while_somebody_walks_beside_the_load() {
+    let mut c = Case::new("map-owed-walked");
+    restart_with(&mut c, &[("WORLDD_TEST_OWED_SLOW_MS", "2000")]);
+    c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let ends = [p(M, 11 * M), p(7 * M, 11 * M)];
+    c.walk(2, ends[0]);
+    c.hands[0].send_to("life:leave", None, BTreeMap::new());
+    let process = c.process.as_ref().unwrap();
+    process.line("worldd: carry.landing-judged", 20);
+    c.hands[1].send_to("life:leave", None, BTreeMap::new());
+    for leg in 1..=5 {
+        c.walk(2, ends[leg % 2]);
+    }
+    let said = mapped(&c);
+    assert!(number(&said, "placed again: ") >= 1, "{said}");
+    assert!(!said.contains("edit.body-stale"), "nobody came or went: {said}");
+    let waited = number(&said, ", after ");
+    assert!(waited <= 5_000, "it waited for the Soul to stand: {said}");
+    walks_round(&mut c, "crate", [300_000, M]);
+}
+
+/// The number after `before` in what the world said.
+fn number(said: &str, before: &str) -> u64 {
+    let (_, rest) = said.split_once(before).expect(before);
+    let end = rest.find(|ch: char| !ch.is_ascii_digit()).unwrap();
+    rest[..end].parse().unwrap()
+}
+
+/// A Soul gone from beside the load while its map is cut: that map is for bodies that are no longer those there, so it is
+/// cut again, soon, and not placed again.
+#[test]
+fn i9369_a_map_is_cut_again_when_somebody_leaves_meanwhile() {
+    let mut c = Case::new("map-owed-left");
+    restart_with(&mut c, &[("WORLDD_TEST_OWED_SLOW_MS", "2000")]);
+    c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    c.walk(2, p(M, 11 * M));
+    both_retire(&mut c, [0, 1]);
+    std::thread::sleep(Duration::from_secs(1));
+    c.hands[2].send_to("life:leave", None, BTreeMap::new());
+    assert_eq!(socket_end(&mut c.hands[2].s).kind, 1);
+    let said = mapped(&c);
+    assert!(said.contains("1 edit.body-stale"), "{said}");
+    assert_eq!(number(&said, "placed again: "), 0, "{said}");
+    assert!(number(&said, ", after ") <= 7_000, "{said}");
 }
 
 /// The answer is held back until the very tick a crew takes the load up again (`WORLDD_TEST_OWED_HELD`).

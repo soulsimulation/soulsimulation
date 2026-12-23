@@ -172,7 +172,8 @@ pub struct Found {
 /// was in force by then, then the ones before it, and last the ones from after it, the nearest first. The copy under
 /// `support` is the newest kept one again, and stands beside it. Where it is another, something that keeps none wrote it
 /// after them all (an older program, a release for a world that sleeps, an operator who put one back): it goes first,
-/// unless it is known to be from after the end.
+/// unless it is known to be from after the end. A world that was lost between the two writes leaves the same picture, so
+/// the copy's name then says which kept one it goes before.
 pub fn supports_for<S: Store>(
     bucket: &S,
     key: Option<&Key>,
@@ -235,7 +236,12 @@ pub fn supports_for<S: Store>(
         }
     }
     if !placed {
-        out.insert(0, newest(false));
+        let mut first = newest(false);
+        // The one that would be taken without it; `after` still has the nearest last.
+        if let Some(k) = out.first().or(after.last()) {
+            first.what = format!("{}, not the same as {}", first.what, k.what);
+        }
+        out.insert(0, first);
     }
     after.reverse();
     out.append(&mut after);
