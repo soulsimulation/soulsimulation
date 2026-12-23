@@ -5192,6 +5192,7 @@ fn serve(args: &[String]) -> R<()> {
         })?;
     cfg.health = Some(dir.join("health.json"));
     crate::missing_entries::keep(&dir, read.as_ref());
+    crate::held_entries::tell(&dir);
     cfg.rate = Some(match arg(args, "--rate") {
         Some(r) => r
             .split_once('/')

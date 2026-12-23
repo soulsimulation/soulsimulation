@@ -217,6 +217,7 @@ pub fn refused(actor: Actor, sequence: u64, reason: &str, now: Value) -> Vec<u8>
         op: None,
         detail: None,
         stand: None,
+        next: None,
     })
 }
 
@@ -240,6 +241,7 @@ fn refuse(
         op: None,
         detail: None,
         stand: None,
+        next: None,
     };
     let Some(at) = Cursor::from_value(&now) else {
         return Some(own_answer(answer));
@@ -1030,6 +1032,7 @@ fn take_intent(
                 op: None,
                 detail: Some(SLOW_DOWN_WORDS.to_owned()),
                 stand: None,
+                next: None,
             });
             Some((answer, false))
         }

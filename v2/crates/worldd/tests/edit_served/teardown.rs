@@ -505,9 +505,6 @@ const FRAME_Z: [i64; 2] = [-1_448, 1_448];
 /// 0.77 m from the edge, farther than either and out of reach; at 1.06 m along they are 0.67 m from it (#9110: a
 /// member out of reach holds nothing).
 const BESIDE: i64 = 1_060;
-/// Where a frame's footer and lifter stand to lower it (the client's `carry grip <frame> foot|top`): beside its base,
-/// half its width (1.219 m) and 0.42 m beyond each post's outer face.
-const LOWER_SIDE: i64 = 1_030;
 /// How far out from the bay the flight's carriers stand to unseat it, mm (`carry grip ... --out 0.9`).
 const FLIGHT_OUT: i64 = 900;
 
@@ -686,10 +683,17 @@ impl Bay {
     fn frames_down(&mut self, crews: [Id; 2]) {
         for (f, (c, (a, b))) in crews.into_iter().zip([(2, 3), (4, 5)]).enumerate() {
             let z = FRAME_Z[f];
-            self.walk(
-                &[(a, Bay::at(LOWER_SIDE, z)), (b, Bay::at(-LOWER_SIDE, z))],
-                "a frame's lifter and footer beside its base",
-            );
+            // They change sides one after the other (#9470): the lifter, then the footer, walks round to the other side
+            // while the other holds the frame alone, is told there where to stand, and takes hold from that point.
+            for (k, x) in [(a, 1_700), (b, -1_700)] {
+                let round = Bay::at(x, z + z.signum() * 900);
+                self.walk(&[(k, round)], "round to the frame's other side");
+                let body = body_of(&self.w, self.w.souls[k]);
+                let (to, by_way) = told_to_stand(&self.w, c, body);
+                println!("frame {}: Soul {} told to stand at {to:?}", f + 1, k + 1);
+                assert_eq!(by_way, None, "a clear point is named");
+                self.walk(&[(k, to)], "to the point the world named");
+            }
             // Laid away from the bay (parameter 3, a direction on the plan): toward the bay its top would come down
             // across the frame still standing (`raise.way-blocked`).
             let out = if f == 0 { -1_000_000 } else { 1_000_000 };
@@ -1178,6 +1182,7 @@ fn teardown_5_the_low_beams_come_out_while_the_frames_are_held() {
 fn teardown_6_each_frame_is_lowered_by_its_holders_and_laid_down() {
     let (mut k, crews) = Bay::down_to("td6", 6);
     k.frames_down(crews.unwrap());
+    holders_were_there(&k.w);
 }
 
 /// Stage 7: everything lies on its pile: each part on the ground within 1 m of where it lay or stood before the build
@@ -2610,6 +2615,7 @@ fn teardown_without_the_deck_by_intents_and_every_part_back_on_its_pile() {
         );
         assert_eq!(crews_on(&k.w, part).0, 0, "{} held by nobody", show(part));
     }
+    holders_were_there(&k.w);
 }
 
 /// The last member retires during the diagnostic unseat of j3.

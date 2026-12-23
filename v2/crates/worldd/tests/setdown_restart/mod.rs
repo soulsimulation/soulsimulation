@@ -253,6 +253,7 @@ fn pending_checkpoint_and_suffix_terminal_retain_the_exact_answer() {
                     op: None,
                     detail: None,
                     stand: None,
+                    next: None,
                 }
                 .to_value(),
             ),

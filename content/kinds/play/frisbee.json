@@ -624,6 +624,9 @@
   "end_a": {
    "need": "replaceable",
    "open": true,
+   "turn": {
+    "field": "disc"
+   },
    "places": {
     "in": "this",
     "slots": [
@@ -634,6 +637,9 @@
   "end_b": {
    "need": "replaceable",
    "open": true,
+   "turn": {
+    "field": "disc"
+   },
    "places": {
     "in": "this",
     "slots": [
@@ -644,6 +650,9 @@
   "corner": {
    "need": "optional",
    "open": true,
+   "turn": {
+    "field": "disc"
+   },
    "places": {
     "in": "this",
     "slots": [
