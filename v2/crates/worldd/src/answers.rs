@@ -6367,6 +6367,7 @@ impl Clock {
                         detail: "definitions changed after preparation".into(),
                     });
                 }
+                self.ends_there(&prepared.0.checked.edit.ops)?;
                 if let Some(maps) = &prepared.4 {
                     outside_lowering(
                         self.engine.as_ref(),
@@ -8210,6 +8211,32 @@ impl Clock {
             rest: Rest::new(),
         };
         self.write_own(vec![changes, timers], "the sky");
+    }
+
+    /// Whether an edit's `ops` remove a thing, or what it is in, that an act ending in this tick has entries at: worked
+    /// out as the bodies stepped, written after the edits ([`Clock::write_forms`]). Refused as an edit on what changed
+    /// since its check is, so the act's end is written and the edit asked again (#9728): a leave holds no place of its
+    /// thing any more in its last ticks, and an end at a thing just removed would be refused by the world.
+    fn ends_there(&self, ops: &[edit::Op]) -> Result<(), Refused> {
+        let tree = self.replica.tree();
+        let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
+        for (i, op) in ops.iter().enumerate() {
+            let edit::Op::Remove {
+                node: edit::Ref::Node(gone),
+            } = op
+            else {
+                continue;
+            };
+            let mut at = self.forms.forms.out.iter().map(|e| e.envelope.node);
+            if at.any(|n| std::iter::successors(Some(n), up).any(|n| n == *gone)) {
+                return Err(Refused {
+                    op: Some(i),
+                    name: "edit.stale",
+                    detail: "an act at it ends just now".into(),
+                });
+            }
+        }
+        Ok(())
     }
 
     /// The creator's weather a batch asks for (#3695), checked against world time `now`: none when it sets no weather
