@@ -17,7 +17,7 @@
 //   GET  /__sim/templates.json   genesis templates (worlds/templates/*.json) + the empty plain; where New world goes to
 //                                the new engine, its published templates instead (also worlds.json's `templates`)
 //   GET  /__sim/my-souls.json    my-souls/1 (#2466): the signed-in account's own Souls across these worlds (my-souls.mjs), read
-//                                from each world's store (a sleeping world stays asleep; a moved world's from the v2 directory); 401 signed out. GET /__sim/soul-photo/
+//                                from each world's store (a sleeping world stays asleep; a moved world's from the v2 directory; `whole: false` when that could not be read, #9875); 401 signed out. GET /__sim/soul-photo/
 //                                <slug>/<soulId>/<sha256>.png: a live Soul's stored photo or portrait by its hash, immutable
 //   POST /__sim/worlds           {name, template} → creates, waits for /healthz → {slug, url}
 //                                with a cutover binding (or --create-on-new-engine, SOULS_V2_CREATE=1; off: --no-create-on-new-engine,
@@ -809,12 +809,13 @@ export async function openLauncher(cfg = {}) {
     if ((made.length || gone.size) && !directory.at) await directoryWorlds();
     for (const w of made.map(routeOnlyWorld)) if (w) moved.set(w.slug, w);
     for (const slug of gone) moved.set(slug, { slug, name: directory.rows.get(slug)?.label?.trim?.() || slug, ...moved.get(slug), archived: true });
-    const newEngine = moved.size ? movedSouls(tok, moved) : Promise.resolve([]);
+    const newEngine = moved.size ? movedSouls(tok, moved) : Promise.resolve({ souls: [], whole: true });
+    const answer = async (here) => { const { souls: there, whole } = await newEngine; return { souls: [...here, ...there], whole }; };
     const opts = { file: (w) => join(registry.worldDir(w.slug), 'sim.db'), worldId: worldIdOf, url: (w) => describe(w).url,
       photo: (w, id, hash) => `${B}/__sim/soul-photo/${w.slug}/${encodeURIComponent(id)}/${hash}.png` };
     const souls = accountSouls(worlds, account, opts);
     const live = [...new Set(souls.flatMap((s) => s.worlds.map((x) => x.slug)))].filter((slug) => pool.status(slug).status === 'running');
-    if (!live.length) return [...souls, ...await newEngine];
+    if (!live.length) return answer(souls);
     const current = new Map();
     await Promise.all(live.map(async (slug) => {
       try {
@@ -823,20 +824,24 @@ export async function openLauncher(cfg = {}) {
         current.set(slug, new Map((Array.isArray(me?.souls) ? me.souls : []).flatMap((s) => typeof s?.profile?.photo?.hash === 'string' ? [[s.id, s.profile.photo.hash]] : [])));
       } catch { /* its stored portrait stands */ }
     }));
-    return [...accountSouls(worlds, account, { ...opts, current }), ...await newEngine];
+    return answer(accountSouls(worlds, account, { ...opts, current }));
   }
   // MS (0.132.1): the directory's list of the person's own Souls (`POST /v1/account/souls`), asked with their own sign-in
   // as the directory checks it (a local dev sign-in as its test person, as the page's view-token exchange does), so it
   // answers that account's Souls and no one else's. `moved` maps a new-engine world name to its launcher world, or to
-  // `{ slug, name }` (and `archived`) of a world with no old twin.
+  // `{ slug, name }` (and `archived`) of a world with no old twin. `whole` (#9875): false when the directory could not say
+  // which Souls there are, so that none listed is not read as none owned.
   const directoryUrl = (cfg.v2DirectoryUrl ?? process.env.SOULS_V2_DIRECTORY ?? 'http://127.0.0.1:7310').replace(/\/$/, '');   // the install's (v2/docs/runbook/install.md)
   async function movedSouls(tok, moved) {
     const dev = !auth && tok.startsWith('dev:');
     try {
       const r = await fetch(`${directoryUrl}/v1/account/souls`, { method: 'POST', signal: AbortSignal.timeout(3000),
         headers: { 'content-type': 'application/json', ...(dev ? {} : { authorization: `Bearer ${tok}` }) }, body: JSON.stringify(dev ? { test_person: tok.slice(4, 40) } : {}) });
-      return r.ok ? directorySouls((await r.json())?.souls, moved, (w) => (auth ? `${wp(w.slug)}/` : `${wp(w.slug)}/?dev=1`)) : [];
-    } catch { return []; }   // the directory unreachable: the moved world's Souls are not listed, every other world's are
+      const d = await r.json();
+      if (r.ok && Array.isArray(d?.souls)) return { souls: directorySouls(d.souls, moved, (w) => (auth ? `${wp(w.slug)}/` : `${wp(w.slug)}/?dev=1`)), whole: true };
+      // a 401 is a sign-in the directory does not take (any more); these two are its own trouble, answered so too (route.rs)
+      return { souls: [], whole: r.status === 401 && !['store', 'no-provider'].includes(d?.refused) };
+    } catch { return { souls: [], whole: false }; }   // unreachable, or too slow: every other world's Souls are listed still
   }
   /** A world the new engine runs: the signed-in person's agents (the page's "your agents", join-api.ts) are the directory's
    *  account logins (account.rs: POST /v1/account/agents, POST /v1/account/agents/<id>/revoke), asked there with their own
@@ -1986,9 +1991,9 @@ export async function openLauncher(cfg = {}) {
       // #4986: the web build's own files, for the mirror to the asset CDN: names and hashes of public, immutable files
       if (path === '/__sim/app-files.json' && req.method === 'GET') { const list = webFiles(); json(res, list ? 200 : 404, list ?? { ok: false, code: 'app-files.none', message: `This web build has no set of files that can be copied whole: ${webFiles.problem()}.` }); return; }
       if (path === '/__sim/my-souls.json' && req.method === 'GET') {
-        const souls = await mySouls(req.headers.authorization);
-        if (!souls) { json(res, 401, { ok: false, code: 'signin-required', message: 'sign in to see your Souls' }, { vary: 'authorization' }); return; }
-        json(res, 200, { contract: 'my-souls/1', souls }, { vary: 'authorization' }); return;
+        const mine = await mySouls(req.headers.authorization);
+        if (!mine) { json(res, 401, { ok: false, code: 'signin-required', message: 'sign in to see your Souls' }, { vary: 'authorization' }); return; }
+        json(res, 200, { contract: 'my-souls/1', ...mine }, { vary: 'authorization' }); return;
       }
       const photoGet = (req.method === 'GET' || req.method === 'HEAD') && /^\/__sim\/soul-photo\/([a-z][a-z0-9-]{0,31})\/([A-Za-z0-9_-]{1,100})\/([a-f0-9]{64})\.png$/.exec(path);
       if (photoGet) {
