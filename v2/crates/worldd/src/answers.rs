@@ -3565,7 +3565,8 @@ impl Clock {
             return None;
         };
         let by_seat = replica::bodies::by_own(&sim::slots::seated_shape().name);
-        if reason.as_str() != "resource-held" || !words.contains(&by_seat) {
+        // The claims' words end the hold's name with "; ": the seat's whole name, not one that only begins with it.
+        if reason.as_str() != "resource-held" || !words.contains(&format!("{by_seat}; ")) {
             return None;
         }
         // A world with no lives keeps a Soul's body under the Soul's own id ([`body_of`]).

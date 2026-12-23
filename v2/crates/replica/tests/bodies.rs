@@ -124,18 +124,30 @@ fn a2_two_skills_run_at_once_and_a_third_on_a_held_resource_is_refused_by_name()
         vec![],
     );
     dog.start(2, &sit).expect("sit");
+    let blocked = dog.start(3, &walk()).map_err(|r| (r.name, r.detail));
     assert_eq!(
-        dog.start(3, &walk()).map_err(|r| r.name),
-        Err("resource-blocked")
+        blocked,
+        Err((
+            "resource-blocked",
+            "this body's legs are kept free by its own sit; next: end that first, then ask again: a rise ends a sit or a \
+             lie, a stop or a leave ends another act"
+                .to_owned()
+        ))
     );
     dog.end(2);
     // A sit cannot start while a walk holds what it blocks, unless the walk gives way to it; and a new walk
     // cancels a sit that gives way to walking: cancelling beats blocking.
     let w = dog.start(5, &walk()).expect("walk");
     let _ = w;
+    let held = dog.start(6, &sit).map_err(|r| (r.name, r.detail));
     assert_eq!(
-        dog.start(6, &sit).map_err(|r| r.name),
-        Err("resource-blocked")
+        held,
+        Err((
+            "resource-blocked",
+            "sit cannot start while this body's legs are held by its own walk; next: end that first, then ask again: a \
+             rise ends a sit or a lie, a stop or a leave ends another act"
+                .to_owned()
+        ))
     );
     dog.end(5);
     let yielding = shape(
