@@ -754,7 +754,7 @@ fn i9344_a_walk_cut_short_while_it_walks_blames_nobody() {
     let inside = Vec3::new(sofa_at().x + 1_900_000, 0, sofa_at().z);
     for (says, stand, limit, ahead) in [
         ("one stands ahead", &[700][..], 900_000, false),
-        ("one walks ahead", &[1_700][..], 1_500_000, true),
+        ("one walks ahead", &[1_150][..], 1_500_000, true),
     ] {
         for hidden in [0, 1] {
             let l = Layout {
