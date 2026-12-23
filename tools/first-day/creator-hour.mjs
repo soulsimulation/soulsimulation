@@ -132,6 +132,7 @@ async function creatorPart(browser) {
     await step('God Mode: the line for the chat', 40, async (id) => { const o = await openGod(page, { timeout: 10_000 }); line = await page.locator('[data-connect-line]').first().getAttribute('data-connect-line', { timeout: 15_000 }); await still(id, 'line'); return { ok: !!line, say: `open already ${o.already}; ${cut(line, 300)}; the panel: ${cut(await panel(), 900)}` }; });
     const grant = /creator-[\w-]+/.exec(line)?.[0];
     await step('the chat pairs as creator', 200, async (id) => {
+      await god.fetch(url);
       const guide = /https?:\/\/\S+/.exec(line)?.[0]?.replace(/[.,)]$/, ''); writeFileSync(join(out, 'creator.md'), await (await fetch(guide)).text());
       const t = Date.now(), running = god.run(['god', 'pair', url, '--creator', grant, '--wait'], { ms: 150_000 }); const card = await until(() => readCard(page, 'creator'), 60, 250), c = Date.now(); await still(id, 'card'); const words = await page.locator('dialog[open]').last().innerText().catch(() => null);
       let by = card && await approveCard(page, card); if (card && !by && await press(page.locator(card.button).first(), 15_000)) by = 'the script';
