@@ -1596,14 +1596,10 @@ fn i9480_walk_to_it_says_where_and_the_act_is_in_reach_from_there() {
     let built = |id: Id| {
         let n = t.tree.node(t.tree.handle(id).unwrap()).unwrap();
         let (on, p) = (n.parent().unwrap(), n.place().unwrap());
-        let mut made = create(id, TRAY, on, p.position);
-        if let Change::Create {
-            kind, pose, fields, ..
-        } = &mut made.1
-        {
-            *kind = n.kind().clone();
+        // The header pins the test world's own kinds alone: its place stands for the building and the floor.
+        let mut made = create(id, PLACE, on, p.position);
+        if let Change::Create { pose, .. } = &mut made.1 {
             pose.orientation = p.orientation;
-            *fields = n.fields().clone();
         }
         made
     };
