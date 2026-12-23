@@ -5937,9 +5937,17 @@ fn serve(args: &[String]) -> R<()> {
     // On a served test's clock the first tick runs now, as a world on the machine's clock runs it at once: the public
     // stream's first flush, which "listening" waits for, is its records (#6999).
     if test_clock {
-        let (done, ran) = std::sync::mpsc::channel();
-        let _ = world.events.send(answers::Event::RunTo { tick: 0, done });
-        let _ = ran.recv();
+        // After a restart that is the one after the last it stood at: tick 0 is past, and nothing would run.
+        let run = |tick| {
+            let (done, ran) = std::sync::mpsc::channel();
+            let _ = world.events.send(answers::Event::RunTo { tick, done });
+            ran.recv()
+        };
+        if let Ok(stands) = run(0)
+            && world.beat.read().0 < 0
+        {
+            let _ = run(stands.tick + 1);
+        }
     }
     stamp("replay");
     println!(
