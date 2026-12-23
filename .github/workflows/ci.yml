@@ -229,7 +229,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
-      # The cargo legs fill a hosted runner's disk: the restored cargo cache (about 10 GB compressed) unpacks into
+      # The cargo legs fill a hosted runner's disk: the restored cargo cache (0.7 GB, 2.5 unpacked) goes into
       # v2/target, the build adds to it, and the cache save writes its archive to the same disk ("No space left on
       # device", 20 Dec). Free the toolchains these jobs never use (.NET, Android, Haskell, CodeQL, Swift, Boost)
       # first, when under 60 GB is free: clearing took 1.4 to 1.7 minutes of every leg on runners with 86 GB free, and a leg
@@ -292,9 +292,9 @@ jobs:
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal --no-self-update
           cargo --version
-      # Every v2 leg restores the one cache (8.3 GB of the repo's 10 GB on 20 Dec, before line tables only, so no cache
-      # per leg); only the rust leg, which builds most of the workspace's dependencies, saves it, on main and on a miss,
-      # after its checks (below). Not the worldd
+      # Every v2 leg restores the one cache (0.7 GB, the crates.io packages' builds alone; with the workspace's own crates
+      # in it, 3.5 GB, a leg took 1.4 to 2.1 minutes longer to restore and build, #9490); only the rust leg, which builds
+      # most of the workspace's dependencies, saves it, on main and on a miss, after its checks (below). Not the worldd
       # and tools facts legs, nor the speed bars': they build only in release, which the cache (debug builds) holds none
       # of, and its 9 GB took them 3 to 7 minutes to restore for nothing (#7648).
       - name: Restore cargo cache
@@ -307,8 +307,8 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             v2/target
-          key: v2-cargo-lt-o1-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
-          restore-keys: v2-cargo-lt-o1-${{ runner.os }}-
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-deps-${{ runner.os }}-
       # The `soul` releases v2/client/release.json names, kept by hash (v2/client/pin.mjs reads the file's hash before it
       # uses one, so a kept file is never trusted): a test asks GitHub only for a release not kept yet. With no cache the
       # client leg failed when `gh release download` got no answer, on a change that had nothing to do with it (#9490).
@@ -577,9 +577,16 @@ jobs:
           # Two calls: in one, GNU du counts v2/target/debug in its first argument and then skips every path under it.
           du -sh v2/target/* 2>/dev/null || true
           du -sh v2/target/debug/* 2>/dev/null || true
-          # A leg that saves drops cargo's incremental state first: a fresh checkout rebuilds the workspace's own
-          # crates whatever it says, and the next restore would carry it on into every leg.
-          if [ "$SAVES" = true ]; then rm -rf v2/target/debug/incremental; df -h /; fi
+          # A leg that saves keeps only what the crates.io packages built: a fresh checkout's files are all newer than a
+          # kept build, so every leg compiles the workspace's own crates again whatever it restores, and they were most
+          # of what it fetched (#9490).
+          if [ "$SAVES" = true ]; then
+            (cd v2
+              own=$(cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | "-p", .name')
+              for of in "" --release "--release --target wasm32-unknown-unknown"; do cargo clean --locked $of $own; done
+              rm -rf target/debug/incremental target/tmp)
+            df -h /
+          fi
           target=$(du -sm v2/target 2>/dev/null | cut -f1); free=$(df -m --output=avail / | tail -1)
           echo "v2/target: ${target:-0} MB; free: $free MB"
           # The save below writes its zstd archive to this disk before uploading it (on 20 Dec a 9.8 GB archive
@@ -588,8 +595,8 @@ jobs:
             if [ "$free" -gt $(( ${target:-0} / 4 + 2048 )) ]; then echo "room=true" >> "$GITHUB_OUTPUT"
             else echo "::warning::too little disk to save the cargo cache ($free MB free, v2/target $target MB)"; fi
           fi
-      # Saved from main only, as the pnpm and media caches are: one entry is about 10 GB, the repository's whole cache
-      # budget, so an entry saved from a pull request (readable only by that pull request) evicts main's.
+      # Saved from main only, as the pnpm and media caches are: the repository's caches share 10 GB,
+      # so an entry saved from a pull request (readable only by that pull request) evicts main's.
       - name: Save cargo cache
         if: matrix.kind == 'v2' && matrix.leg == 'rust' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' && steps.disk-after.outputs.room == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -599,7 +606,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             v2/target
-          key: v2-cargo-lt-o1-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
       - name: Save the soul releases
         if: matrix.kind == 'v2' && matrix.leg == 'client' && github.ref == 'refs/heads/main' && steps.soul-releases.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -715,8 +722,8 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             v2/target
-          key: v2-cargo-lt-o1-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
-          restore-keys: v2-cargo-lt-o1-${{ runner.os }}-
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-deps-${{ runner.os }}-
       - name: Build the engine's programs
         timeout-minutes: 30
         working-directory: v2
