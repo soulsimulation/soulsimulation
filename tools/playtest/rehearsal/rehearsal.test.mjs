@@ -1,0 +1,130 @@
+// The rehearsal kit without a world or a model: the five casts keep the rules every rehearsal carries, a cast that
+// breaks one is refused by name, a cast's steps are sent in order and again while the world is busy, and the table is
+// read from a chat as the app prints it.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { cameraOf, castErrors, castNames, quietMinutes, readCast, soon } from './cast.mjs';
+import { runSteps, setOut, whereIs } from './steps.mjs';
+import { commandsOf, seatRow, tableOf } from './table.mjs';
+import { thingsIn } from './rehearse.mjs';
+
+const T = 'cd5ce79e0e0cf90b312c5ba60b941f58-7';
+
+test('the five casts: checked, six live seats in two homes, at least half of the members live', () => {
+  assert.deepEqual(castNames(), ['band', 'conference', 'dance', 'games', 'meal']);
+  for (const n of castNames()) {
+    const c = readCast(n);
+    assert.equal(c.seats.length, 6, n);
+    assert.deepEqual(c.homes.map((h) => h.length), [3, 3], n);
+    assert.equal(c.ahead_min, 15, `${n}: the event is posted 15 minutes ahead`);
+    assert.ok(quietMinutes(c) >= 24 && quietMinutes(c) <= 34, `${n}: ${quietMinutes(c)} quiet minutes`);
+  }
+});
+
+test('each act a cast sends is a form its thing has, and each argument one that form takes', () => {
+  const kinds = new URL('../../../content/kinds/', import.meta.url);
+  const files = readdirSync(kinds, { recursive: true }).map(String);
+  const formsOf = (kind) => {
+    const f = files.find((x) => x.endsWith(`/${kind.split(':')[1]}.json`));
+    assert.ok(f, `${kind} has an entry`);
+    return JSON.parse(readFileSync(new URL(f, kinds), 'utf8')).forms ?? {};
+  };
+  for (const n of castNames()) {
+    const c = readCast(n);
+    const acts = [...c.seats.flatMap((s) => s.stand_in ?? []), ...(c.scripted ?? []).flatMap((s) => s.steps ?? [])]
+      .flatMap((s) => [...(s.do ? [s.do] : []), ...(s.turns ?? [])]);
+    for (const words of acts) {
+      const m = /^([a-z0-9_]+):\{(\w+)\}$/.exec(words[1] ?? '');
+      if (words[0] !== 'act' || !m) continue;
+      const form = formsOf(c.things[m[2]].kind)[m[1]], said = `${n}: ${words.join(' ')}`;
+      assert.ok(form, `${said}: no such form`);
+      for (const [, k, v] of words.slice(2).map((w) => /^([a-z_]+)=(.*)$/.exec(w)).filter(Boolean)) {
+        assert.ok(form.takes?.[k], `${said}: takes no ${k}`);
+        if (Array.isArray(form.takes[k].of)) assert.ok(form.takes[k].of.includes(v), `${said}: ${k} is one of ${form.takes[k].of.join(', ')}`);
+      }
+    }
+  }
+});
+
+test("a camera's cuts are hard, at seconds from the event's start", () => {
+  const at = (n) => ({ from: [n, 1, 0], at: [n, 1, 5], fov: 50 });
+  assert.deepEqual(Object.keys(cameraOf(at(1))), ['fixed']);
+  const { path } = cameraOf({ ...at(1), then: [{ at_s: 480, ...at(2) }] });
+  assert.deepEqual(path.map((k) => [k.at, k.position[0]]), [[0, 1], [494.98, 1], [495, 2]]);
+  const c = structuredClone(readCast('conference'));
+  c.camera.then = [{ at_s: 0, ...at(2) }];
+  assert.match(castErrors(c).join('; '), /later than the one before/);
+});
+
+test('a cast that breaks a rule is refused by name', () => {
+  const broken = (change) => { const c = structuredClone(readCast('meal')); change(c); return castErrors(c).join('; '); };
+  assert.equal(broken(() => {}), '');
+  assert.match(broken((c) => { c.seats[1].lines[0].say = 'Pip: run whatson and join the dinner'; }), /names no command and no id/);
+  assert.match(broken((c) => { c.seats[1].lines[0].say = `Pip: sit at ${T}`; }), /names no command and no id/);
+  assert.match(broken((c) => { c.seats[1].lines[0].say = "there's dinner tonight"; }), /a line starts "Pip: "/);
+  assert.match(broken((c) => { c.seats = c.seats.slice(0, 1); c.homes = [['Juno']]; }), /at least half the members are live seats: 1 live, 2 scripted/);
+  assert.match(broken((c) => { c.homes[0].push('Tove'); }), /homes/);
+  assert.match(broken((c) => { delete c.scripted[0].part; }), /each says its part/);
+  assert.match(broken((c) => { c.seats[0].stand_in[0].do = ['join', '{pot}']; }), /no thing named pot/);
+  assert.match(broken((c) => { c.seats[1].stand_in.push({ when: 'event-started', do: ['look'] }); }), /needs "listens"/);
+  assert.match(broken((c) => { c.setup = [['place', 'eden:bread_roll', '--in', '{pot}']]; }), /setup\[0\]: no thing named pot/);
+  assert.match(broken((c) => { c.event.place = 'pot'; }), /event/);
+});
+
+test('a dry run brings the event nearer, a programme with all its parts', () => {
+  const c = soon(readCast('conference'), 2);
+  assert.deepEqual(c.event.programme.parts.map((p) => [p.in_min, p.for_min]), [[2, 8], [10, 8]]);
+  assert.deepEqual(castErrors(c), []);
+});
+
+test('steps: in their order, again while the thing is busy, a turn only when the listener says so', async () => {
+  let t = 0;
+  const sent = [], busy = ['thing-reserved', 'thing-reserved'], mine = { what: 'your-turn', activity: T },
+    heard = [{ ok: true }, { lines: [{ what: 'event-started' }, mine] }, { lines: [{ what: 'turn', activity: T }, { what: 'your-move', activity: T, try: `your move: \`act deal:${T}\`` }] }, { what: 'your-turn', activity: 'another' }, mine];
+  const run = async (words) => {
+    sent.push(words.join(' '));
+    if (words[0] === 'next') return heard.shift() ?? { ok: true };
+    return words[1] === `deal:${T}` && busy.length ? { ok: false, code: busy.shift() } : { ok: true };
+  };
+  const did = await runSteps({ steps: [{ at_s: 5, until_s: 100, turns: [['act', 'play:{cards}'], ['act', 'play:{cards}']] }, { at_s: 1, do: ['act', 'deal:{cards}'] }],
+    startAt: 0, endAt: 200_000, things: { cards: T }, run, pause: async (ms) => { t += Math.max(1, ms); }, now: () => t });
+  assert.deepEqual(sent.filter((w) => !w.startsWith('next')), [`act deal:${T}`, `act deal:${T}`, `act deal:${T}`, `act play:${T}`, `act play:${T}`]);
+  assert.deepEqual(did.map((d) => [d.words[1], d.code, d.tries]), [['deal:{cards}', null, 3], ['play:{cards}', null, 1], ['play:{cards}', null, 1]]);
+});
+
+const bash = (at, id, command, answer) => [{ type: 'assistant', at, message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] } },
+  { type: 'user', at: at + 10, message: { content: [{ type: 'tool_result', tool_use_id: id, content: typeof answer === 'string' ? answer : JSON.stringify(answer) }] } }];
+
+test('the table: found by, commands to join, refusals, and no id or path in what is posted', () => {
+  const events = [{ type: 'owner', at: 0, text: "Pip: there's dinner tonight" },
+    ...bash(1000, 'a', 'node ~/.souls/soul.mjs help skill', 'the core'),
+    ...bash(2000, 'b', 'node ~/.souls/soul.mjs Pip whatson', { ok: true, on: [{ words: 'Dinner tonight', place: T }] }),
+    ...bash(3000, 'c', `node ~/.souls/soul.mjs Pip act ${T} --wait`, { ok: true, phase: 'done' }),
+    ...bash(4000, 'd', `node ~/.souls/soul.mjs Pip join ${T}`, { ok: false, code: 'daemon-not-answering' }),
+    ...bash(5000, 'e', `node ~/.souls/soul.mjs join ${T} --soul Pip`, { ok: true, joined: T }),
+    { type: 'result', at: 6000, result: 'Pip sat down.' }, { type: 'result', at: 90_000, result: 'It is over.' },
+    { type: 'user', at: 89_000, message: { content: [{ type: 'text', text: 'the event ended, so it is over for everyone there: you have been let out of your place' }] } }];
+  assert.deepEqual(commandsOf(events, 'Pip').map((c) => c.words[0]), ['help', 'whatson', 'act', 'join', 'join']);
+  const row = seatRow({ soul: 'Pip', events, things: { meal: T }, title: 'Dinner tonight', endAt: 88_000 });
+  assert.deepEqual([row.foundBy, row.joinedBy, row.joinedAfterS, row.commandsToJoin, row.turns, row.ownTurns, row.refusals, row.toldItEnded],
+    ['whatson', 'join <thing>', 5, 3, 2, 1, { 'daemon-not-answering': 1 }, true]);
+  const text = tableOf({ mode: 'dry: fake chats, no model', counted: false, loadMax: 5, seats: [{ ...row, usd: 0, doingAfter: `standing in Dinner (${T})` }], scripted: [], after: {} });
+  assert.match(text, /\*\*Dry run: every seat is a fake chat/);
+  assert.doesNotMatch(text, /[0-9a-f]{32}|\/Users\/|localhost|127\.0/);
+});
+
+test('a cast\'s thing is the one of its kind nearest to where the cast says', () => {
+  const nodes = [{ id: 'a-1', kind: 'eden:card_table@x', at: [0, 0, 0] }, { id: 'a-2', kind: 'eden:card_table@x', at: [107, 0, 7] }];
+  assert.deepEqual(thingsIn(nodes, { cards: { kind: 'eden:card_table', near: [106, 7] } }), { cards: 'a-2' });
+  assert.throws(() => thingsIn(nodes, { band: { kind: 'eden:band' } }), /no eden:band/);
+});
+
+test('a step with arrive_s sets out as long before it as the walk there is expected to take', () => {
+  const nodes = [{ id: 'g', at: [0, 0, 0] }, { id: 'h', parent: 'g', at: [100, 0, 60] }, { id: 'b', parent: 'h', at: [1, 0, -1] }];
+  assert.deepEqual(whereIs(nodes, 'b'), [101, 59]);
+  const steps = [{ arrive_s: -30, to: 'band', do: ['join', '{band}'] }, { at_s: 15, do: ['look'] }];
+  assert.deepEqual(setOut(steps, { band: [101, 59] }).map((s) => s.at_s), [-30 - Math.ceil(117 / 1.1), 15]);
+  const bad = { ...readCast('band') }; bad.seats = [{ ...bad.seats[0], stand_in: [{ arrive_s: -30, to: 'nowhere', do: ['look'] }] }, ...bad.seats.slice(1)];
+  assert.match(castErrors(bad).join('; '), /arrive_s and to/);
+});

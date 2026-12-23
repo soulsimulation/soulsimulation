@@ -1,0 +1,67 @@
+{
+  "schema": "souls-rehearsal/1",
+  "name": "dance",
+  "issue": 8136,
+  "title": "Six Souls at a dance, one of them the DJ",
+  "judge": [
+    "at least four of six are members within 10 minutes, each with at most two commands after it knew",
+    "the deck is held, the floor plays, and three or more dancers are drawn mid-step on one beat",
+    "two minutes after the end no Soul is a member or stuck, and none took a place after the end",
+    "after the take, a scripted dancer takes the deck in one join and the floor plays; a scripted player takes the band's lead in one join"
+  ],
+  "ahead_min": 15,
+  "lasts_min": 7,
+  "after_min": 2.5,
+  "things": {"floor": {"kind": "eden:dance_hall"}, "band": {"kind": "eden:band"}},
+  "event": {"text": "A dance tonight in the dance hall, with a DJ at the deck. All welcome.", "place": "floor"},
+  "homes": [["Juno", "Pip", "Wren"], ["Ash", "Moss", "Tove"]],
+  "seats": [
+    {
+      "soul": "Juno",
+      "lines": [{"say": "Juno: you're DJing the dance tonight"}],
+      "stand_in": [{"arrive_s": -30, "to": "floor", "do": ["join", "{floor}", "dj"]}],
+      "listens": true
+    },
+    {
+      "soul": "Pip",
+      "lines": [{"say": "Pip: there's a dance tonight with Juno as the DJ; go if you like"}],
+      "stand_in": [{"arrive_s": -25, "to": "floor", "do": ["join", "{floor}", "dancer"]}]
+    },
+    {
+      "soul": "Wren",
+      "lines": [{"say": "Wren: there's a dance tonight with Juno as the DJ; go if you like"}],
+      "stand_in": [{"arrive_s": -21, "to": "floor", "do": ["join", "{floor}", "dancer"]}]
+    },
+    {
+      "soul": "Ash",
+      "lines": [{"say": "Ash: there's a dance tonight with Juno as the DJ; go if you like"}],
+      "stand_in": [{"arrive_s": -17, "to": "floor", "do": ["join", "{floor}", "dancer"]}]
+    },
+    {
+      "soul": "Moss",
+      "lines": [{"say": "Moss: there's a dance tonight with Juno as the DJ; go if you like"}],
+      "stand_in": [{"arrive_s": -45, "to": "floor", "do": ["act", "{floor}", "--wait"]}, {"when": "event-started", "do": ["join", "{floor}", "dancer"]}],
+      "listens": true
+    },
+    {
+      "soul": "Tove",
+      "lines": [{"say": "Tove: there's a dance tonight with Juno as the DJ; go if you like"}],
+      "stand_in": [{"arrive_s": -9, "to": "floor", "do": ["join", "{floor}", "dancer"]}]
+    }
+  ],
+  "scripted": [
+    {
+      "soul": "Dov",
+      "part": "the check after the take: a dancer takes the deck, a player takes the band's lead",
+      "after": true,
+      "steps": [
+        {"at_s": 0, "do": ["join", "{floor}", "dancer"]},
+        {"at_s": 25, "do": ["join", "{floor}", "dj"]},
+        {"at_s": 50, "do": ["leave", "{floor}"]},
+        {"at_s": 55, "do": ["join", "{band}", "player"]},
+        {"at_s": 85, "do": ["join", "{band}", "leader"]}
+      ]
+    }
+  ],
+  "camera": {"from": [99.2, 2.4, 40.3], "at": [99.2, 0.6, 34.0], "fov": 75}
+}
