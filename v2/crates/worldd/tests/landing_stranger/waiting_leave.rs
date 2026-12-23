@@ -188,3 +188,48 @@ fn i9559_a_leave_of_a_crew_one_is_not_in_says_so() {
     assert_eq!(got.kind, 1, "the last leaves, and the crew is over: {got:?}");
     not_in_it(&mut c, 0);
 }
+
+fn diag(tag: &str, first: &[usize], later: &[usize]) {
+    let mut c = Case::under_load(tag);
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let (a, b) = (c.at(0), c.at(1));
+    let center = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+    c.walk(2, center);
+    for hand in first {
+        c.hands[*hand].send("activity:leave", crew, BTreeMap::new());
+    }
+    std::thread::sleep(Duration::from_secs(4));
+    println!("DIAG {tag} waiting: crate {:?} members {}", where_is(&c.w, c.nodes["crate"]).2, members_of(&c.w, crew).len());
+    c.walk(2, Vec3::new(center.x + 3 * M, 0, center.z));
+    for hand in later {
+        c.hands[*hand].send("activity:leave", crew, BTreeMap::new());
+    }
+    for i in 0..12 {
+        println!("DIAG {tag} {i} crate {:?} members {}", where_is(&c.w, c.nodes["crate"]).2, members_of(&c.w, crew).len());
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    for part in logged(&c.w).iter().rev().take(40).rev() {
+        for e in &part.effects {
+            for v in e.events.iter().flatten() {
+                let f: Vec<String> = [3, 5, 6, 7].iter().filter_map(|k| v.fields.get(k)).map(|x| format!("{x:?}").chars().take(90).collect()).collect();
+                println!("DIAGEV {tag} v{} {} {f:?}", e.envelope.sequence, v.name.as_str());
+            }
+        }
+    }
+}
+
+#[test]
+fn diag_both() {
+    diag("diag-both", &[0, 1], &[]);
+}
+
+#[test]
+fn diag_one() {
+    diag("diag-one", &[1], &[]);
+}
+
+#[test]
+fn diag_then() {
+    diag("diag-then", &[1], &[0]);
+}
