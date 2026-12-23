@@ -4975,7 +4975,7 @@ fn removes_are_cuts_by_rows_with_the_same_bytes_as_whole_cuts() {
 #[test]
 fn a_generation_the_writer_goes_on_into_is_byte_for_byte_the_one_it_would_start() {
     let h = header();
-    // By both rules of what names a closed container's contents: this release's and the next one's (`UNNAMES_NEW`).
+    // By both rules of what names a closed container's contents: the one before and this release's (`UNNAMES_NEW`).
     for (unnames, parts) in [false, true]
         .into_iter()
         .flat_map(|u| (1..=3).map(move |p| (u, p)))
@@ -8335,11 +8335,11 @@ fn i9104_a_held_back_public_pointer_says_why_once() {
 }
 
 #[test]
-/// A generation that begins now begins by the rule the release before this one recovers ([`UNNAMES_NEW`] off): what a
-/// closed container holds is out of the public state, a field in the open still names it, and the seed's field 17 is
-/// 1, which that build reads as `hides`. A stream that goes by the later rule (field 17 = 2) keeps it until its next
-/// generation, which begins by the earlier one, with no hand-off.
-fn a_new_generation_begins_by_the_rule_the_release_before_recovers() {
+/// A generation that begins now begins by the rule of names ([`UNNAMES_NEW`] on, #9226): what a closed container holds
+/// is out of the public state and of the fields that name it in the open, and the seed's field 17 is 2, which the
+/// release before this one reads. A stream that goes by the rule before it (field 17 = 1) keeps it until its next
+/// generation, which begins by this one, with no hand-off.
+fn a_new_generation_begins_by_the_rule_of_names() {
     let h = header();
     let id = |n| Id::new(Scope([0x92; 16]), n).unwrap();
     let (crate_, hidden, beside) = (id(1), id(2), id(3));
@@ -8384,31 +8384,28 @@ fn a_new_generation_begins_by_the_rule_the_release_before_recovers() {
         let seed = object_map(&out.get(&out.seed).unwrap()).unwrap();
         seed.get(&17).cloned()
     };
-    // Begun by the earlier rule: the thing is not held, the field in the open names it, the seed says 1.
+    // Begun by this rule: the thing is not held, no field in the open names it, the seed says 2.
     let begun = |out: &PublicWriter<_>, header_bytes: &[u8], baseline: &[u8]| {
         let p = PublicPlayer::start(header_bytes, baseline).unwrap();
         assert!(!p.holds(hidden).unwrap() && p.holds(beside).unwrap());
-        assert!(
-            i3948_names(baseline, hidden),
-            "the field in the open names it"
-        );
-        assert!(out.hides && !out.unnames);
-        assert_eq!(seventeen(out), Some(Value::Uint(1)));
+        assert!(!i3948_names(baseline, hidden), "no field names it");
+        assert!(out.hides && out.unnames);
+        assert_eq!(seventeen(out), Some(Value::Uint(2)));
     };
-    // What is shipped: the constant itself, and it is off.
+    // What is shipped: the constant itself, and it is on.
     UNNAMES_NEW.set(super::UNNAMES_NEW);
-    assert!(!unnames_new(), "what is shipped");
+    assert!(unnames_new(), "what is shipped");
     let store = directoryd::directory::store::Memory::default();
-    let (out, _, header_bytes) = opened("unnames-off", &store);
+    let (out, _, header_bytes) = opened("unnames-on", &store);
     begun(&out, &header_bytes, &out.baseline.clone());
     drop(out);
-    // A stream begun by the later rule (field 17 = 2) keeps it until its next generation, which begins by the earlier.
-    UNNAMES_NEW.set(true);
+    // A stream begun by the rule before (field 17 = 1) keeps it until its next generation, which begins by this one.
+    UNNAMES_NEW.set(false);
     let store = directoryd::directory::store::Memory::default();
-    let (mut out, mut actual, header_bytes) = opened("unnames-on", &store);
-    assert!(out.hides && out.unnames);
-    assert_eq!(seventeen(&out), Some(Value::Uint(2)));
-    assert!(!i3948_names(&out.baseline.clone(), hidden));
+    let (mut out, mut actual, header_bytes) = opened("unnames-off", &store);
+    assert!(out.hides && !out.unnames);
+    assert_eq!(seventeen(&out), Some(Value::Uint(1)));
+    assert!(i3948_names(&out.baseline.clone(), hidden));
     UNNAMES_NEW.set(super::UNNAMES_NEW);
     let old = out.generation_dir();
     out.generation_parts = 1;
