@@ -3053,7 +3053,7 @@ impl Forms {
     ) -> Option<Refusal> {
         let fr = self.runs.get(&run)?;
         let noted = &fr.noted;
-        let leaves = noted.touch.as_ref().is_some_and(touch::Touch::gives_up);
+        let leaves = noted.leave || noted.touch.as_ref().is_some_and(touch::Touch::gives_up);
         if noted.named.is_empty() || leaves || fr.long.is_some() {
             return None;
         }
