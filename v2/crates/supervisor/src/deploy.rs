@@ -2007,7 +2007,7 @@ impl Deploy<'_> {
 
     /// Before the pin moves, what a rollback to `old` does about the world's entries (#9512): whether a set stands
     /// ready to be swapped in once the pin is back. A world never started on the release's set (a deploy killed as it
-    /// swapped them, or one moved asleep and not woken since) gets its own set back whole. Otherwise the build being left, which reads both sets, is asked
+    /// swapped them, or one moved asleep and not woken since, the set kept recorded as what `old` served) gets its own set back whole. Otherwise the build being left, which reads both sets, is asked
     /// for the mix (`worldd entries back`: the old build asked on a scratch copy, the kinds it cannot read taken from
     /// [`ENTRIES_BEFORE`] or `back.kinds` where the world's state fits them, the mix tried once), as
     /// [`ENTRIES_BACK`]. Every line it says is noted. Whatever fails, or is not done within `back.within`, leaves the
@@ -2031,10 +2031,15 @@ impl Deploy<'_> {
                 return None;
             }
         }
-        // A world moved asleep, never woken since: the set kept is the one it last served.
+        // A world moved asleep, never woken since: the set kept is the one it last served. It goes back whole only
+        // where its record names `old`: asleep through an earlier release too, it is older than `old`'s own, and
+        // the check below decides by kind.
         let served = std::fs::read_to_string(state.join(ENTRIES_SERVED)).ok();
         let kept = entries_digest(&state.join(ENTRIES_BEFORE));
-        if kept.is_some() && served.as_deref().map(str::trim) == kept.as_deref() {
+        if kept.is_some()
+            && served.as_deref().map(str::trim) == kept.as_deref()
+            && kept_served(&state, &to_hex(old))
+        {
             return Some(true);
         }
         let room = self.root.join("rehearsals");
@@ -3540,6 +3545,7 @@ mod tests {
         released();
         let kept = entries_digest(&state.join(ENTRIES_BEFORE)).unwrap();
         write_whole(&state, ENTRIES_SERVED, &kept).unwrap();
+        note_kept(&state, &old, &new).unwrap();
         let (said, _) = back(&new, 20);
         assert!(
             said.contains("it was never started on the release's"),
@@ -3547,6 +3553,23 @@ mod tests {
         );
         assert!(!said.contains("put back test:a"), "{said}");
         assert_eq!(sets(), are("a", "c", Some("a newer"), None));
+        // Asleep through the old build's own release as well, and the one after it brought this world no entries: the
+        // set kept is from before the old build, as its record says (or there is none). It does not go back whole;
+        // the check decides by kind.
+        for recorded in [true, false] {
+            released();
+            write_whole(&state, ENTRIES_SERVED, &kept).unwrap();
+            if recorded {
+                note_kept(&state, &before, &old).unwrap();
+            }
+            let (said, _) = back(&new, 20);
+            assert!(
+                !said.contains("it was never started on the release's"),
+                "{said}"
+            );
+            assert!(said.contains("put back test:a"), "{said}");
+            assert_eq!(sets(), are("a", "c changed", Some("a newer"), None));
+        }
         // Killed right after the pin, the mix staged and not yet swapped in: the same rollback again finishes it, and
         // one from another build finds nothing to finish.
         released();
