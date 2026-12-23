@@ -7743,9 +7743,7 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
     backed(&mut out);
     drop(out);
     // Refused straight after it was begun, with no start that recovered it between: not set aside again.
-    let e = set_aside(&spool, &pointer, &h, &store, why, 9_000)
-        .err()
-        .expect("not again");
+    let e = set_aside(&spool, &pointer, &h, &store, why, 9_000).expect_err("not again");
     assert_eq!(e.name, "stream-anew-again");
     assert!(spool.exists() && !PathBuf::from(format!("{}.aside-2", spool.display())).exists());
     let again = open().unwrap();

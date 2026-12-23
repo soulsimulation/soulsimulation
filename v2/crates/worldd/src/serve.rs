@@ -5638,6 +5638,9 @@ fn serve(args: &[String]) -> R<()> {
                 // taken), an idle stays within what the recovered stream holds.
                 writer.reached_restored();
                 measures::STREAM.serving();
+                if let Some(a) = view_out::Anew::read(&spool) {
+                    measures::STREAM_ANEW.set_json(a.json());
+                }
                 if tries > 0 {
                     eprintln!("worldd: the public stream recovered after {tries} refused tries");
                 }

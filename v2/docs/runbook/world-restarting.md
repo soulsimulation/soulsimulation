@@ -89,6 +89,24 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   the fault named; no restart is needed. A degraded world does not sleep, and the records it makes meanwhile wait
   for the stream as below. A stream that ends after serving (a local fault, such as the disk) says
   `"state":"stopped"` with its fault; a restart starts it again.
+- **A public stream begun anew** (#9486). Some refusals no later try cures: the recovery chain is in a format the
+  build does not read (a world switched back from a later build), the build works out another baseline or state than
+  the chain holds, or the chain is damaged (`public-stream-format`, `public-stream-record`, `stream-recovery`,
+  `stream-recovery-hash`). After two such refusals with the same words the start sets the stream aside and begins it
+  again from the log. Nothing is deleted: the spool becomes `<world>/stream-backup.aside-<n>/`, with the refusal in
+  `set-aside.txt` and the pointer as it stood; the store keeps the chain, its head copied to
+  `stream-set-aside/<stream>/<n>/head`. The journal says `worldd: the public stream is set aside and begins anew
+  (time <n>): <fault>` once, and `health.json` has
+  `"stream_anew":{"n":…,"state":"pending"|"begun"|"recovered","at_ms":…,"why":…}` from then on (the record is
+  `<world>/stream-anew`). The log is read again from the stream's source, which on a long log takes as long as a
+  first start; the world serves meanwhile. Until the first generation nothing is published and viewers keep the old
+  pointer. That generation begins past the log's end, at the world's next record, or after 10 still seconds (or when
+  the world asks to sleep) at the end itself: an address no earlier generation has, so a cache that kept the old
+  stream holds nothing under it. Viewers start again from its baseline. A stream refused again before any start
+  recovered it is not set aside a second time within a day (`worldd: the public stream is not set aside:
+  stream-anew-again`): the world stays degraded as above, and both chains are there to look at. A build from before
+  this rule that starts between the set-aside and the first generation refuses (`stream-recovery-missing`), as it
+  refused the stream; after it, it finds an ordinary chain.
 - **A public stream behind the world.** The stream writes each half second of the world as a part on its own thread:
   the part's files (its recovery objects, the chain's head, the part and its words, the pointer) are written, synced
   together with one wait on the disk, then named, each after the files it names (until late November 2026, four waits

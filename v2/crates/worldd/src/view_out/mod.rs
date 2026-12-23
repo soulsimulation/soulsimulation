@@ -551,7 +551,10 @@ impl Anew {
 pub fn cannot_continue(e: &Refusal) -> bool {
     matches!(
         e.name,
-        "stream-recovery" | "public-stream-record" | "public-stream-format"
+        "stream-recovery"
+            | "stream-recovery-hash"
+            | "public-stream-record"
+            | "public-stream-format"
     )
 }
 
