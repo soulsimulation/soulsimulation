@@ -222,9 +222,11 @@ export async function prepareData(config, phase, { run = command } = {}) {
   const staging = await beneath(root, join(root, 'creating', request), { missing:true });
   // #9929: the staging folder has its name only once its fork is whole: each try forks into a folder of its own beside it,
   // `<request>.try-<n>`, so what a cut try left (a full disk, a time limit, a restart) stops no later one, and a fork that
-  // outlived its try writes nowhere else.
+  // outlived its try writes nowhere else. An earlier build named a fork before its last step, `checkpoints`: without that
+  // folder it is not whole either.
   let staged = null;
   try { staged = JSON.parse(await data(join(staging, 'world.json'))); } catch (error) { if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error; }
+  if (staged && !await lstat(join(staging, 'checkpoints')).then(at => at.isDirectory(), error => { if (error.code !== 'ENOENT') throw error; return false; })) staged = null;
   if (!staged) {
     const tries = (await readdir(dirname(staging)).catch(error => { if (error.code === 'ENOENT') return []; throw error; })).filter(name => name.startsWith(`${request}.try-`));
     const next = () => { const n = 1 + Math.max(0, ...tries.map(name => Number(name.split('-').pop()) || 0)); tries.push(`${request}.try-${n}`); return join(dirname(staging), `${request}.try-${n}`); };
@@ -237,7 +239,9 @@ export async function prepareData(config, phase, { run = command } = {}) {
       if ((await readdir(staging)).length) { const aside = next(); await rename(staging, aside); console.error(`placement: ${request.slice(0, 12)}: a cut fork set aside as ${basename(aside).split('.').pop()}, forked again`); }
       else await rmdir(staging);
     }
-    const own = next();
+    // Made here and only if new, before the fork starts: a try stopped before its fork wrote anything has used its name too.
+    const own = next(); await mkdir(dirname(own), { recursive: true });
+    await mkdir(own).catch(error => { if (error.code !== 'EEXIST') throw error; fail('placement-fork-incomplete'); });
     await run(binary, ['fork','--from',join(template,'ckpt'),'--template',template,'--to',own,'--through',phase.creator,'--scope',phase.lineage]);
     staged = JSON.parse(await data(join(own,'world.json')));
     if (staged.name !== instance || staged.creator !== phase.creator.replace(':','-') || staged.fork !== true) fail('placement-staged-mismatch');

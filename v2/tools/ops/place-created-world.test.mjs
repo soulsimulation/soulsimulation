@@ -201,8 +201,11 @@ async function forking() {
   const whole={name:f.instance,creator:`${'2'.repeat(32)}-0`,fork:true}, placed=[];
   const run=async(program,args)=>{
     if(program==='/bin/bash'){placed.push(args[1]);return;}
-    const to=args[args.indexOf('--to')+1];state.to.push(to);await json(join(to,'facts.json'),{try:state.to.length});
+    const to=args[args.indexOf('--to')+1];state.to.push(to);assert.deepEqual(await readdir(to),[],'made for this try, empty');
+    if(state.stopped)throw Error('stopped before its first write');
+    await json(join(to,'facts.json'),{try:state.to.length});
     if(state.cut)throw Error('No space left on device');
+    await mkdir(join(to,'checkpoints'));
     await json(join(to,'world.json'),whole);
   };
   return {...f,phase,staging,state,placed,whole,prepare:()=>prepareData(f.config,phase,{run}),creating:async()=>(await readdir(join(f.config.worldsRoot,'creating'))).sort()};
@@ -232,6 +235,25 @@ test('#9929: what an earlier build left under the staging name, without a world.
       assert.equal(JSON.parse(await readFile(join(`${f.staging}.try-1`,'facts.json'))).try,0,'kept, never deleted');
     } finally {await rm(f.dir,{recursive:true,force:true});}
   }
+});
+
+test('#9929: a try stopped before its fork wrote anything has used its folder too',async()=>{
+  const f=await forking();
+  try {
+    f.state.stopped=true;for(let n=0;n<2;n++)await assert.rejects(f.prepare(),/stopped before/);
+    f.state.stopped=false;await f.prepare();
+    assert.deepEqual(f.state.to,[1,2,3].map(n=>`${f.staging}.try-${n}`));assert.deepEqual(f.placed,[f.staging]);
+  } finally {await rm(f.dir,{recursive:true,force:true});}
+});
+
+test('#9929: an earlier build named a fork before its checkpoints were in place: such a folder is set aside too',async()=>{
+  const f=await forking();
+  try {
+    await json(join(f.staging,'world.json'),f.whole);await json(join(f.staging,'ckpt/one.json'),{});
+    await f.prepare();
+    assert.deepEqual(f.state.to,[`${f.staging}.try-2`]);assert.deepEqual(f.placed,[f.staging]);
+    assert.deepEqual((await readdir(`${f.staging}.try-1`)).sort(),['ckpt','world.json'],'kept, never deleted');
+  } finally {await rm(f.dir,{recursive:true,force:true});}
 });
 
 test('#9929: a cut staging folder that a placed world could stand on is left alone: a ready receipt, its folder, its authority row, or one of them unreadable',async()=>{
