@@ -320,6 +320,45 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
+    /// A disk that takes nothing at that moment, here a pipe nobody reads in the file's place, holds the end of the
+    /// process up no longer than it is given; a write that fails, as on a full disk, not at all. Neither leaves a note.
+    #[test]
+    fn i9464_a_stuck_or_failing_disk_never_holds_up_the_end() {
+        use std::time::{Duration, Instant};
+        let d = std::env::temp_dir().join(format!("i9464-stuck-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let w = Work(Mutex::new(vec![(id(1), id(2), 0, None)]));
+        let tmp = d.join(format!("{FILE}.tmp"));
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&tmp)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let took = |within: Duration| {
+            let at = Instant::now();
+            note(&d, "b1", &w, 5, within);
+            at.elapsed()
+        };
+        let stuck = took(Duration::from_millis(200));
+        assert!(
+            stuck >= Duration::from_millis(200),
+            "it was stuck: {stuck:?}"
+        );
+        assert!(stuck < Duration::from_secs(5), "and given up: {stuck:?}");
+        assert!(!d.join(FILE).exists());
+        std::fs::remove_file(&tmp).unwrap();
+        std::fs::create_dir(&tmp).unwrap();
+        let failed = took(Duration::from_secs(20));
+        assert!(
+            failed < Duration::from_secs(10),
+            "failed at once: {failed:?}"
+        );
+        assert_eq!(read(&d), None);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     #[test]
     fn i9464_the_note_names_the_load_the_tick_spent_longest_on() {
         let w = Work(Mutex::new(vec![

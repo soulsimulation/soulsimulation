@@ -322,6 +322,13 @@ fn i9464_a_load_that_never_fits_ends_the_world_at_most_twice() {
     );
     assert!(h.note().exists(), "and it says on which load");
 
+    // A start killed as soon as it has read the note leaves it for the next.
+    h.start(&env);
+    let read = "worldd: the run before ended itself";
+    h.process.as_ref().unwrap().line(read, 60);
+    h.stop();
+    assert!(h.note().exists(), "the note is still there");
+
     h.start(&env);
     h.up();
     h.until("the other two come down", |h| h.held() == 1);
