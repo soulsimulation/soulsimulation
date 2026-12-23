@@ -109,7 +109,9 @@ prove interrupted pending operations or crash replay.
 
 8. **A checked act gets a receipt or a refusal.** A receipt is `{1: actor, 2: sequence, 3: 1, 4: intent id, 5: [log
    sequence, ...], 6: {name: id}}`, naming the entries that carried it out (one act may be several, since each entry
-   writes one node); 6 is an edit's (rule 15), left out when empty. A refusal is `{.., 3: 2, 4: reason, 5: version
+   writes one node); 6 is an edit's (rule 15), left out when empty. An undo's or redo's that left something its edit
+   had set as it is now adds `8: words` and `11: [name, ...]` (#9771: `souls:weather`, a creator's weather that has
+   ended by itself since; the rest of the edit is undone). A refusal is `{.., 3: 2, 4: reason, 5: version
    now, 6: [node, ...], 7: operation, 8: detail}`, naming what changed since its basis (6 left out when empty), for an
    edit, the operation that failed by its place in the batch (7 left out when none), and the refusal's own words
    (8: UTF-8 bytes, at most 240, left out when it has none; words over 240 are cut at a word and end in `…`, and a
@@ -259,6 +261,10 @@ would drop a part its crew holds up, its share of the hold is kept on the crew's
 holder it stays in the crew holding it. Either way the world says `souls:hold-kept`, `{1: crew, 2: part, 3:
 souls:member-gone, 4: the Soul missing, 5: the body it is said to}`, to each member that still holds the part, in an
 entry of its own and to nobody else (#9552). Field 4 is `souls:somebody` for a Soul whose body a member may not see.
+When the client of one who left so is back, those who hold the part are told once more, with `souls:member-back` in
+field 3: it is out of the crew and holds nothing, its share is kept still, and it may join again. That is said only while
+the part stands where it stood then, held by that crew. Who is missing is kept in memory: after a restart of the world in
+between nobody is told.
 An activity whose last member goes ends, so none outlives two minutes with nobody connected.
 
 A body its form seated on another thing's seat and linked from it (a lecture's listener on a bench, #5759) is not a
