@@ -483,6 +483,25 @@ const ROOM_FOR_ONE: One = One {
     ..FAR_BAND
 };
 
+/// [`ROOM_FOR_TWO`], its seated players joining only while somebody leads.
+const ROOM_FOR_TWO_LED: One = One {
+    swaps: &[
+        ("\"within_mm\": 12000", "\"within_mm\": 3000"),
+        ("\"most\": 10,", "\"most\": 2,"),
+        (
+            r#""join_seated_player": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [],"#,
+            r#""join_seated_player": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "linked", "link": "leader" }],"#,
+        ),
+    ],
+    ..FAR_BAND
+};
+
 /// Pip (0) 40 m off, Wren (1) by the card table, which it sits down at, and two within the band's reach (2, 3).
 fn far_and_near(one: One) -> Game {
     let (b, t) = (band_at(), table_at());
@@ -581,6 +600,36 @@ fn i9214_the_last_place_is_the_walkers_until_it_gives_up() {
     let r = g.now();
     let who: Vec<_> = (0..4).filter(|k| plays(&r, *k)).collect();
     assert_eq!(who, vec![1, 2], "two play, as many as there is room for");
+    g.world.stop();
+}
+
+/// Pip's walk to the last place ends refused: the leader its join needs leaves while it walks (a leave waits on nobody).
+/// The place is reserved for nobody then: with a leader again, Wren has it.
+#[test]
+fn i9214_the_last_place_is_free_once_the_walkers_own_act_is_refused() {
+    let mut g = far_and_near(ROOM_FOR_TWO_LED);
+    let a = g.all(vec![asks(2, "test:join_leader")], 100);
+    assert!(a[0].is_ok(), "one leads: {a:?}");
+    let a = g.all(vec![asks(3, JOIN)], 20);
+    assert!(a[0].is_ok(), "one is there: {a:?}");
+    let pip = g.sent_to(0, JOIN, Some(band()), BTreeMap::new(), 20);
+    no_room(&mut g, 1, 0);
+    let a = g.all(vec![asks(2, "test:leave_leader")], 1_000);
+    assert!(a[0].is_ok(), "the leader leaves: {a:?}");
+    let why = pip().remove(0).expect_err("refused on arrival");
+    println!("#9214 the walker to the last place: {why}");
+    assert!(
+        why.contains("it changed while you were on your way"),
+        "{why}"
+    );
+    assert!(!plays(&g.now(), 0), "and is no player");
+    let a = g.all(vec![asks(2, "test:join_leader")], 100);
+    assert!(a[0].is_ok(), "a leader again: {a:?}");
+    let a = g.all(vec![asks(1, JOIN)], 400);
+    assert!(a[0].is_ok(), "the place is free: {a:?}");
+    let r = g.now();
+    let who: Vec<_> = (0..4).filter(|k| plays(&r, *k)).collect();
+    assert_eq!(who, vec![1, 3], "two play");
     g.world.stop();
 }
 
