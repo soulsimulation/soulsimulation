@@ -21,8 +21,8 @@ use replica::world_model::{parse_kinds, parse_world, show};
 use sim::host::{Geometry, Run, Runner, step};
 use sim::links::DOOR_OPENED;
 use sim::mover::Body;
-use sim::walk::node_of;
 use sim::walk::town::Town;
+use sim::walk::{World, node_of};
 use skills::route::Leg;
 
 const SPEED: i64 = 1_400_000;
@@ -89,6 +89,14 @@ impl Walk {
             .collect()
     }
 
+    /// A tick of a world with its ladder.
+    fn step_in(&mut self, ladder: &mut sim::unstick::Ladder) {
+        ladder
+            .step(&mut self.runner, &mut self.town)
+            .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+        self.measure();
+    }
+
     fn tick(&mut self) {
         let was: BTreeMap<Id, Option<Value>> = self
             .runner
@@ -107,6 +115,11 @@ impl Walk {
                 self.marked.push((*who, now.clone()));
             }
         }
+        self.measure();
+    }
+
+    /// How near two walkers on one node are now.
+    fn measure(&mut self) {
         let bodies: Vec<&Body> = self.runner.controller.bodies().collect();
         for (i, a) in bodies.iter().enumerate() {
             for b in &bodies[i + 1..] {
@@ -718,4 +731,253 @@ fn a_crowded_wide_doorway_is_taken_in_turns() {
         "never into a body's space: nearest {} µm",
         w.nearest
     );
+}
+
+/// A walker among bodies that stand still, by the walk an order takes or by the one that takes a place in a shape
+/// (`Route::spot_within`), which keeps both bodies' room at rest from everybody on its way.
+fn walk_as(w: &mut Walk, place: bool, node: Id, from: Vec3, to: Vec3) {
+    if !place {
+        w.add(id(1), node, from, node, to);
+        return;
+    }
+    let body: Body = w.town.surfaces[&node]
+        .place(id(1), Frame { node, slot: None }, from, Quat::IDENTITY)
+        .unwrap();
+    let legs = w.town.plan(&body, node, to).unwrap();
+    let mut route = skills::route::Route::sent(SPEED, TICK);
+    route.spot_within = skills::route::ON_SPOT;
+    route.legs = (legs.iter())
+        .map(|l| Leg {
+            to: l.to,
+            link: l.link,
+        })
+        .collect();
+    w.runner
+        .add(common::humanoid(), body, Box::new(route))
+        .unwrap();
+}
+
+/// The points of the test world's house in its own axes, on the ground: its corner is 8 m along and 6 m out.
+fn by_the_house(t: &Town, nodes: &BTreeMap<String, Id>) -> impl Fn(i64, i64) -> Vec3 + use<> {
+    let h = t.tree.handle(nodes["building"]).unwrap();
+    let place = t.tree.node(h).unwrap().place().unwrap();
+    move |x, z| {
+        let p = place.orientation.rotate(Vec3::new(x, 0, z)).unwrap();
+        Vec3::new(place.position.x + p.x, 0, place.position.z + p.z)
+    }
+}
+
+/// One walk past the corner of the test world's house, both ways: how long from coming near the first of the bodies
+/// that stand there to being past them all, ticks; how it ended; and the nearest it came to one, µm.
+struct Past {
+    back: bool,
+    took: Option<u64>,
+    how: Option<String>,
+    nearest: i64,
+}
+
+/// Walks past the corner, one way and the other. Bodies stand still where a line from the corner leads on past the
+/// nearest point to it of a walker's way, `offs` mm beyond that point. `leaves`: the first of them walks off, across
+/// the way round it, once the walker has been near it for so many ticks.
+fn past_the_corner(place: bool, offs: &[i64], leaves: Option<u64>) -> [Past; 2] {
+    const M: i64 = 1_000_000;
+    let (t, nodes) = town();
+    let ground = nodes["ground"];
+    let at = by_the_house(&t, &nodes);
+    let (one, other, corner) = (at(11 * M, 0), at(2 * M, 9 * M), at(8 * M, 6 * M));
+    // Alone, it passes the corner as near as the ground lets it.
+    let mut alone = Walk::new(t);
+    walk_as(&mut alone, place, ground, one, other);
+    let mut near = one;
+    while !alone.runner.runs.is_empty() {
+        alone.tick();
+        let p = alone.runner.controller.body(id(1)).unwrap().pose.position;
+        if common::dist(p, corner) < common::dist(near, corner) {
+            near = p;
+        }
+    }
+    let l = common::dist(near, corner).max(1);
+    let out = |mm: i64| {
+        Vec3::new(
+            near.x + (near.x - corner.x) * mm * 1000 / l,
+            0,
+            near.z + (near.z - corner.z) * mm * 1000 / l,
+        )
+    };
+    let room = if place { 560_000 } else { 300_000 };
+    [(one, other), (other, one)].map(|(from, to)| {
+        let mut w = Walk::new(town().0);
+        for (k, off) in offs.iter().enumerate() {
+            w.stand(id(2 + k as u64), ground, out(*off));
+        }
+        walk_as(&mut w, place, ground, from, to);
+        // Near: within a step or two of a body's room. Past: nearer the goal than each body is, and clear of it.
+        let (mut met, mut past, mut n) = (None, None, 0u64);
+        while w.runner.running(id(1)) && n < 700 {
+            w.tick();
+            n += 1;
+            let p = w.runner.controller.body(id(1)).unwrap().pose.position;
+            let stood = || offs.iter().map(|off| out(*off));
+            if stood().any(|h| common::dist(p, h) <= room + 160_000) {
+                met = met.or(Some(n));
+            }
+            if met.is_some()
+                && stood().all(|h| {
+                    common::dist(p, to) + room < common::dist(h, to) && common::dist(p, h) > room
+                })
+            {
+                past = past.or(Some(n));
+            }
+            if leaves.is_some_and(|k| met == Some(n.saturating_sub(k))) {
+                let body = *w.runner.controller.body(id(2)).unwrap();
+                common::walk(&mut w.runner, &mut w.town, body, SPEED, ground, out(4_000)).unwrap();
+            }
+        }
+        let p = Past {
+            back: from == other,
+            took: met.zip(past).map(|(a, b)| b.saturating_sub(a)),
+            how: w.ended().get(&id(1)).map(|(_, h)| h.clone()),
+            nearest: w.nearest,
+        };
+        println!(
+            "I9252 place {place} offs {offs:?} leaves {leaves:?} back {}: took {:?} ticks, ended {:?} at {n}, nearest {} mm",
+            p.back,
+            p.took,
+            p.how,
+            p.nearest / 1000
+        );
+        p
+    })
+}
+
+/// #9252: a body stands still off the corner of a house, so near it that a walker keeping to the wall cannot pass
+/// between them, and nobody moves it. Every shortest way round the corner leads through that gap, from wherever it is
+/// asked for, while the ground beyond the body is open. The walker goes round the body, in both directions, by either
+/// walk, and is past it within 4 s of coming near it.
+#[test]
+fn i9252_a_walker_goes_round_a_body_that_closes_the_way_at_a_corner() {
+    let mut late = Vec::new();
+    for (place, off) in [(false, 100), (false, 250), (true, 250), (true, 450)] {
+        let room = if place { 560_000 } else { 300_000 };
+        for p in past_the_corner(place, &[off], None) {
+            if p.nearest < room || p.how.as_deref() != Some("Done") || p.took.is_none_or(|t| t > 80)
+            {
+                late.push((place, off, p.back, p.took, p.how, p.nearest));
+            }
+        }
+    }
+    assert!(late.is_empty(), "{late:#?}");
+}
+
+/// #9252: two bodies and three stand side by side there, no walker fitting between them: either walk goes round them
+/// all, and is past the last within 5 s of coming near the first.
+#[test]
+fn i9252_a_walker_goes_round_bodies_side_by_side() {
+    let mut late = Vec::new();
+    for place in [false, true] {
+        for offs in [&[250, 650][..], &[250, 650, 1050]] {
+            for p in past_the_corner(place, offs, None) {
+                if p.how.as_deref() != Some("Done") || p.took.is_none_or(|t| t > 100) {
+                    late.push((place, offs, p.back, p.took, p.how, p.nearest));
+                }
+            }
+        }
+    }
+    assert!(late.is_empty(), "{late:#?}");
+}
+
+/// #9252: the body walks off across the way round it while the walker goes round: neither comes inside the other's
+/// room for walkers, and the walk ends at its goal.
+#[test]
+fn i9252_the_body_it_goes_round_walks_off() {
+    let mut late = Vec::new();
+    for place in [false, true] {
+        for leaves in [2, 8, 14, 20, 26, 32, 38] {
+            for p in past_the_corner(place, &[250], Some(leaves)) {
+                if p.nearest < 300_000 || p.how.as_deref() != Some("Done") {
+                    late.push((place, leaves, p.back, p.took, p.how, p.nearest));
+                }
+            }
+        }
+    }
+    assert!(late.is_empty(), "{late:#?}");
+}
+
+/// #9252: somebody told to stay at the foot of a stair, in the 0.7 m between it and the wall behind it: a walker along
+/// that wall, both ways, and one up the stair and one down it, in a world with its ladder. Each arrives, and the two
+/// along the wall walk round without a wait (six metres in 6 s; waiting for the ladder's shoulder turn it takes 9 s),
+/// except past one exactly on the stair's foot, for whom they still wait.
+#[test]
+fn i9252_somebody_told_to_stay_at_a_stairs_foot_by_a_wall() {
+    const MM: i64 = 1_000;
+    let mut late = Vec::new();
+    for (x, z) in [
+        (-7_550, 0),
+        (-7_400, 0),
+        (-7_550, 450),
+        (-7_550, 700),
+        (-7_550, -700),
+        (-7_200, 800),
+        (-7_200, -800),
+        (-6_900, 900),
+        (-6_900, -900),
+    ] {
+        for walk in ["along", "back", "up", "down"] {
+            let (t, nodes) = town();
+            let (f0, f1) = (nodes["building/floor-0"], nodes["building/floor-1"]);
+            let (a, b) = (
+                Vec3::new(-7_550 * MM, 0, -3_000 * MM),
+                Vec3::new(-7_550 * MM, 0, 3_000 * MM),
+            );
+            let above = Vec3::new(-2_800 * MM, 0, -2_000 * MM);
+            let (n0, from, n1, to) = match walk {
+                "along" => (f0, a, f0, b),
+                "back" => (f0, b, f0, a),
+                "up" => (f0, a, f1, above),
+                _ => (f1, above, f0, b),
+            };
+            let mut w = Walk::new(t);
+            w.stand(id(2), f0, Vec3::new(x * MM, 0, z * MM));
+            w.runner.stay(id(2));
+            let legs = w.add(id(1), n0, from, n1, to);
+            let legs = (legs.iter())
+                .map(|l| sim::walk::Leg {
+                    to: l.to,
+                    link: l.link,
+                })
+                .collect();
+            let mut ladder = sim::unstick::Ladder::new();
+            ladder.add(id(1), id(1), SPEED, n1, to, legs);
+            let mut n = 0;
+            while !ladder.done(&w.runner) && n < 900 {
+                w.step_in(&mut ladder);
+                n += 1;
+            }
+            let how = w.ended().get(&id(1)).map(|(_, h)| h.clone());
+            let rungs: Vec<_> = (ladder.log.iter())
+                .map(|r| {
+                    let name = format!("{:?}", r.rung);
+                    (r.at / TICK, name.chars().take(14).collect::<String>())
+                })
+                .collect();
+            println!(
+                "I9252 stair's foot ({x}, {z}) {walk}: {how:?} at {n}, nearest {} mm, {rungs:?}",
+                w.nearest / 1000
+            );
+            // On the stair's foot itself, nobody comes down past it: that walk ends by name.
+            let on_foot = x == -7_400;
+            let shut = on_foot && walk == "down";
+            let ends = if shut {
+                "Failed(Name(\"goal-unreachable\"))"
+            } else {
+                "Done"
+            };
+            if how.as_deref() != Some(ends)
+                || (!on_foot && ["along", "back"].contains(&walk) && n > 120)
+            {
+                late.push((x, z, walk, n, how));
+            }
+        }
+    }
+    assert!(late.is_empty(), "{late:#?}");
 }
