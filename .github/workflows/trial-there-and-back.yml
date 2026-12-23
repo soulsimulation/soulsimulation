@@ -1,7 +1,11 @@
 name: trial there and back
+# A run on a commit: gh workflow run trial-there-and-back.yml --ref trial/there-and-back -f commit=<full commit>
 on:
-  push:
-    branches: [trial/there-and-back]
+  workflow_dispatch:
+    inputs:
+      commit: { description: "The new build: a full commit", required: true }
+      earlier: { description: The release to go back to, default: v0.197 }
+run-name: there and back ${{ inputs.commit }}
 permissions:
   contents: read
 jobs:
@@ -10,29 +14,32 @@ jobs:
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: trial }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { ref: v0.197, path: .old }
-      - name: The older checkout beside this one
-        run: mv .old "$RUNNER_TEMP/old"
+        with: { ref: "${{ inputs.commit }}", path: new }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ inputs.earlier }}", path: old }
+      - name: The test beside the new build's own
+        run: cp trial/v2/crates/worldd/tests/there_and_back.rs new/v2/crates/worldd/tests/
       - name: Install the pinned Rust toolchain
-        working-directory: v2
+        working-directory: new/v2
         run: |
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal --no-self-update
       - name: The older build, when an earlier run kept it
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/old/v2/target/release/worldd
-          key: trial-there-and-back-worldd-v0.197
+          path: old/v2/target/release/worldd
+          key: trial-there-and-back-worldd-${{ inputs.earlier }}
       - name: There and back
-        run: bash v2/tools/ops/tests/there-and-back.sh "$RUNNER_TEMP/old" /tmp/tb
+        run: bash trial/v2/tools/ops/tests/there-and-back.sh new old /tmp/tb
       - name: Keep the older build for a next run
         if: always()
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/old/v2/target/release/worldd
-          key: trial-there-and-back-worldd-v0.197
+          path: old/v2/target/release/worldd
+          key: trial-there-and-back-worldd-${{ inputs.earlier }}
       - name: What the worlds left
         if: always()
         run: |

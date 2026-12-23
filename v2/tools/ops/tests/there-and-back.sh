@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
-# A world to this build, back to an earlier release's, and forward again, with the real builds and the real `deploy`
+# A world to a new build, back to the release before it, and forward again, with the real builds and the real `deploy`
 # (crates/worldd/tests/there_and_back.rs says what it asks). Builds both, so it wants a machine to itself.
 #
-#   there-and-back.sh <the earlier release's checkout> <a short empty folder for the worlds>
+#   there-and-back.sh <the new build's checkout> <the earlier release's checkout> <a short empty folder for the worlds>
 #
-# Each test's output is kept as <folder>/<test>.txt; exit 1 at the end when a build or a test failed.
+# Each test's output is kept as <folder>/<test>.txt. The last line says `there-and-back: well` or `there-and-back: NOT
+# well`, with both commits; exit 1 when a build failed, a test failed or a test did not run.
 set -euo pipefail
-[ $# -eq 2 ] || { echo "usage: there-and-back.sh <the earlier release's checkout> <a short empty folder>" >&2; exit 2; }
-old=$(cd "$1" && pwd) out=$2 v2=$(cd "$(dirname "$0")/../../.." && pwd)
+[ $# -eq 3 ] || { echo "usage: there-and-back.sh <new checkout> <earlier checkout> <a short empty folder>" >&2; exit 2; }
+new=$(cd "$1" && pwd) old=$(cd "$2" && pwd) out=$3
+said="new $(git -C "$new" rev-parse HEAD), earlier $(git -C "$old" rev-parse HEAD)"
+trap 's=$?; [ "$s" -eq 0 ] || echo "there-and-back: NOT well: $said"' EXIT
 mkdir -p "$out"
 if [ ! -x "$old/v2/target/release/worldd" ]; then (cd "$old/v2" && cargo build --release --locked -p worldd); fi
-cd "$v2"
+cd "$new/v2"
 cargo build --release --locked -p worldd --bin worldd
 cargo build --release --locked -p supervisor --bin supervisor
 cargo build --release --locked -p ops --bin deploy
@@ -18,10 +21,13 @@ cargo build --release --locked -p ops --bin deploy
 mkdir -p "$out/bin" && cp target/release/worldd target/release/supervisor target/release/deploy "$out/bin/"
 cargo test --release --locked -p worldd --test there_and_back --no-run
 export THERE_OLD="$old/v2/target/release/worldd" THERE_NEW="$out/bin/worldd" THERE_BIN="$out/bin" THERE_OUT="$out"
-export THERE_OLD_KINDS="$old/content/kinds" THERE_NEW_KINDS="$v2/../content/kinds"
+export THERE_OLD_KINDS="$old/content/kinds" THERE_NEW_KINDS="$new/content/kinds"
 failed=0
 for t in a_world_goes_to_the_new_build_back_and_forward_again a_chest_keeps_its_entry_on_the_old_build; do
-  timeout 1500 cargo test --release --locked -p worldd --test there_and_back -- --ignored --nocapture --exact "$t" 2>&1 | tee "$out/$t.txt" || { echo "failed: $t"; failed=1; }
+  timeout 1800 cargo test --release --locked -p worldd --test there_and_back -- --ignored --nocapture --exact "$t" 2>&1 | tee "$out/$t.txt" || failed=1
+  grep -q '^test result: ok. 1 passed' "$out/$t.txt" || { echo "failed: $t"; failed=1; }
 done
-grep -h '^ASK' "$out"/*.txt || true
-exit "$failed"
+echo "--- every question"
+grep -hE '^(ASK|NOT ASKED)' "$out"/*.txt | cut -c1-200 || true
+[ "$failed" -eq 0 ] || exit 1
+echo "there-and-back: well: $said; $(cat "$out"/*.txt | grep -c '^ASK yes') yes, $(cat "$out"/*.txt | grep -c '^NOT ASKED' || true) not asked"

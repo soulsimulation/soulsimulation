@@ -7,7 +7,8 @@
 //!
 //! The world runs as on a machine: the folders of `$WORLDS_ROOT`, a pin in the store, `supervisor launch`, and the
 //! store is the local S3 stand-in, so the shipper and the archiver are on. A small `systemctl` plays the service manager.
-//! Each question prints one `ASK` line, and the test fails at its end if one was answered no.
+//! Each question prints one `ASK` line, and the test fails at its end if one was answered no. A `NOT ASKED` line names what this run
+//! leaves open.
 #![allow(clippy::disallowed_methods, dead_code)]
 
 include!("landing_stranger/support.rs");
@@ -408,6 +409,45 @@ impl Place {
         }
     }
 
+    /// What the world says of its stream, its shipping, its archive and, on the new build, its loads in the air.
+    fn healthy(&mut self, stage: &str, in_air: Option<i128>) {
+        let until = Instant::now() + Duration::from_secs(30);
+        loop {
+            let text = std::fs::read_to_string(self.w.dir.join("health.json")).unwrap_or_default();
+            let health = json::parse(&text).unwrap_or(json::Value::Null);
+            let state = |k: &str| {
+                let v = health.get(k).and_then(|v| v.get("state"));
+                v.and_then(json::Value::str).unwrap_or("none").to_owned()
+            };
+            let said = ["stream", "shipping", "archive"].map(state);
+            let air = health.get("loads_in_air").and_then(|v| v.get("count"));
+            let air = air.and_then(|v| match v {
+                json::Value::Int(n) => Some(*n),
+                _ => None,
+            });
+            let well = said == ["serving", "current", "current"]
+                && (in_air.is_none() || air == in_air);
+            if well || Instant::now() > until {
+                self.ask(
+                    &format!("{stage}: its stream, shipping and archive are well, its loads in the air counted"),
+                    well,
+                    (said, air),
+                );
+                return;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+
+    /// Whether the world's own entry of the chest is the new build's (it has links; the earlier one has none).
+    fn new_chest(&self) -> bool {
+        let text = std::fs::read_to_string(self.w.dir.join("entries/eden.chest.json"));
+        json::parse(&text.expect("the chest's entry"))
+            .unwrap()
+            .get("links")
+            .is_some()
+    }
+
     /// The world as its log leaves it, each part applied after the one before.
     fn state(&self) -> State {
         self.copy(&logged(&self.w)).tree().to_state()
@@ -690,8 +730,7 @@ impl Place {
         );
     }
 
-    /// Whether the store's archive holds the world as it is now, and as it was at every moment asked before; and what
-    /// the world says of its health.
+    /// Whether the store's archive holds the world as it is now, and as it was at every moment asked before.
     fn history(&mut self, stage: &str) {
         let parts = logged(&self.w);
         let copy = self.copy(&parts);
@@ -730,8 +769,6 @@ impl Place {
                 differs,
             );
         }
-        let health = std::fs::read_to_string(self.w.dir.join("health.json")).unwrap_or_default();
-        println!("  health: {}", health.replace('\n', " "));
     }
 
     /// Whether the thing `name` lies on the ground within `secs`, and how long it took.
@@ -1028,6 +1065,7 @@ fn a_world_goes_to_the_new_build_back_and_forward_again() {
     let got = p.walk(7, [C[0] + 4000, C[1]]);
     p.ask("1 new: a Soul stands under the next load", got.kind == 1, &got);
     p.history("1 new");
+    p.healthy("1 new", Some(1));
     for soul in [5, 6] {
         p.hands[soul].send("activity:leave", crew_c, BTreeMap::new());
     }
@@ -1082,7 +1120,15 @@ fn a_world_goes_to_the_new_build_back_and_forward_again() {
         got.kind == 1 && score == [1, 1],
         (&got, score),
     );
+    // The chests are played only where the new build's entry stays.
+    let kept = p.new_chest();
+    if kept {
+        p.play_chests("2 old", 8, 11, 1, 2);
+    } else {
+        println!("NOT ASKED 2 old: the chests, their earlier entry is back");
+    }
     p.history("2 old");
+    p.healthy("2 old", None);
 
     let before = p.seen();
     let ok = p.forward();
@@ -1106,8 +1152,10 @@ fn a_world_goes_to_the_new_build_back_and_forward_again() {
         got.kind == 1 && int_of(p.field("quiz", 32)) == 2,
         &got,
     );
-    p.play_chests("3 new", 8, 11, 1, 2);
+    let (one, two) = if kept { (2, 1) } else { (1, 2) };
+    p.play_chests("3 new", 8, 11, one, two);
     p.history("3 new");
+    p.healthy("3 new", Some(1));
 
     // Beside the switches, the new build only started again: with a Soul under the load left in the air, and without.
     let new = p.new.clone();
