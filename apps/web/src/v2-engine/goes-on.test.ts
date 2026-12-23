@@ -200,23 +200,20 @@ test('#9657 a ride goes on along its course while the world stands, past the wor
 
 test('#9799 a standing body that a still world turns to its hold is seen turning, and faces it by the hold', () => {
   const apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))), deg = (r: number) => r * 180 / Math.PI;
-  let seen = 0;
-  // the world's last word before the hold reaches almost up to it and comes just before the part with the hold: what the page has
-  // drawn up to 0.3 s before that word stands as said, without the turn. `late`: that part is this much later than usual (ms).
-  for (const late of [0, 200, 400]) for (const wide of [90, 179, -179]) for (let phase = 1; phase <= 10; phase++) {
+  // `fresh`: the world's last word before the hold reaches almost up to it and comes just before the part with the hold, so what the
+  // page has drawn up to 0.3 s before that word stands as said, without the turn. Else the word is a second old or so, and all that
+  // is made again; then only the playhead sets a limit, where the part comes `late` (ms).
+  for (const fresh of [true, false]) for (const late of [0, 600]) for (const wide of [90, 179, -179]) for (let phase = 1; phase <= 10; phase++) {
     const wakes = +(16 + phase * 0.05).toFixed(2), hold = T0 + Math.round(wakes * S), to = wide * Math.PI / 180, heard = (Math.floor(wakes * 2) / 2 + 0.5) * 1000 + 200 + late;
     const word = { t: 'pointer', p: { newest: null, newestTo: null, period: 500_000, anchorWorld: hold - 20_000, anchorWallMs: 0, quietUntil: hold - 20_000, stands: true } } as unknown as M;
     try {
-      const r = page({ stops: 11.9, wakes, seconds: 19, late: (end) => (end > wakes ? late : 0), more: [{ at: heard - 40, m: word }], calls: [{ at: 0, run: (b) => setCarryHeading((_, t) => ((b.view.newestTo ?? 0) >= hold && t >= hold ? to : null)) }] });
-      const F = r.frames.filter((f) => f.now > 14_000 && f.yaw !== null), left = wakes - r.sec(F.findLast((f) => f.now < heard)!);
-      const what = `held at ${wakes} s, ${wide} degrees, heard with ${(left * 1000).toFixed(0)} ms left to draw`;
-      // (a page that hears of it later than that can't turn it in time)
-      if (left < 0.4) continue;
-      seen++;
+      const r = page({ stops: 11.9, wakes, seconds: 19, late: (end) => (end > wakes ? late : 0), more: fresh ? [{ at: heard - 40, m: word }] : [], calls: [{ at: 0, run: (b) => setCarryHeading((_, t) => ((b.view.newestTo ?? 0) >= hold && t >= hold ? to : null)) }] });
+      const F = r.frames.filter((f) => f.now > 14_000 && f.yaw !== null), left = wakes - r.sec(F.filter((f) => f.now < heard).at(-1)!);
+      const what = `${fresh ? 'fresh' : 'old'} word, held at ${wakes} s, ${wide} degrees, heard with ${(left * 1000).toFixed(0)} ms left to draw`;
+      assert.ok(left >= 0.4, `${what}: too late to turn in time`);
       // 22.5 degrees a tick at the most, as the page turns every body; half round 30, for it may have 350 ms for it and no more
       F.forEach((f, i) => i && assert.ok(deg(apart(f.yaw!, F[i - 1]!.yaw!)) <= (Math.abs(wide) > 135 ? 30 : 22.6) * (f.tick - F[i - 1]!.tick) + 0.1, `${what}: ${deg(apart(f.yaw!, F[i - 1]!.yaw!)).toFixed(0)} degrees in one frame, ${((r.sec(f) - wakes) * 1000).toFixed(0)} ms from the hold`));
       for (const f of F) if (r.sec(f) >= wakes) assert.ok(apart(f.yaw!, to) < 0.002, `${what}: ${((r.sec(f) - wakes) * 1000).toFixed(0)} ms after it`);
     } finally { setCarryHeading(null); }
   }
-  assert.ok(seen >= 45, `${seen} of 90 heard in time`);
 });
