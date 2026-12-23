@@ -23,6 +23,7 @@ jobs:
         shell: bash
         env:
           WHAT: ${{ matrix.what }}
+          GH_TOKEN: ${{ github.token }} # read only: run.sh fetches the pinned client with gh
         run: |
           set +e -uo pipefail
           unset CI
