@@ -168,7 +168,7 @@
 .failed .gm-glyph { background: var(--gm-off); border-color: var(--gm-off); }
 .failed .gm-glyph::before, .failed .gm-glyph::after { content: ''; position: absolute; left: 8px; top: 4px; width: 1.8px; height: 9px; background: var(--panel); transform: rotate(45deg); }
 .failed .gm-glyph::after { transform: rotate(-45deg); }
-.withdrawn .gm-glyph { border-style: dashed; border-color: color-mix(in srgb, var(--fg) 30%, transparent); }
+.withdrawn .gm-glyph, .lapsed .gm-glyph, .unanswered .gm-glyph, .unknown .gm-glyph { border-style: dashed; border-color: color-mix(in srgb, var(--fg) 30%, transparent); }
 .gm-tbody { min-width: 0; }
 .gm-cmd { margin: 0; color: var(--fg); font-size: 14.5px; line-height: 1.4; overflow-wrap: anywhere; white-space: pre-wrap; }
 .withdrawn .gm-cmd { color: var(--gm-dim); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--fg) 35%, transparent); }
