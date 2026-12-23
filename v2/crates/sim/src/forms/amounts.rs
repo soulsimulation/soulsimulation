@@ -1033,7 +1033,7 @@ impl Cx<'_> {
     /// The entries effect `e` writes, in order, as one part: refused by name when it cannot be done. A thing it names
     /// that is gone (removed, or under a thing removed, this tick or before) is refused `thing-missing`. So is an effect
     /// that writes on the run's own thing once that is gone (#9680): its entry would name a node the world has no more.
-    /// What only takes down or steps out (an unlink, `here`, what is in the hand) is not asked: a leave stays accepted.
+    /// An unlink or a `here` there is not asked yet: such a leave is still refused by the world with the bare id.
     pub fn entries(&self, m: &mut Minter, e: &Bound) -> R<Vec<Entry>> {
         let named = things(e, self.node);
         let missing = |t: &Id| self.view.at(*t).is_none() || self.view.removed(*t);
