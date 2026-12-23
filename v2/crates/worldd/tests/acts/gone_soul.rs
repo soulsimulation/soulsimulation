@@ -25,14 +25,14 @@ fn game() -> Game {
     Game::of_souls((0..3).map(start_of).collect())
 }
 
-/// Player 0's act `verb`, its Soul's leave `after` ticks later, and the world run on until both are long over.
-fn leaves_during(g: &mut Game, verb: &str, after: i64) {
+/// Player 0's act `verb`, its Soul's leave `after` ticks later, and the world run `on` ticks from there.
+fn leaves_during(g: &mut Game, verb: &str, after: i64, on: i64) {
     let a = g.each_at(
         vec![
             (0, (0, verb, Some(wheel()), BTreeMap::new())),
             (after, (0, answers::LEAVE, None, BTreeMap::new())),
         ],
-        60,
+        on,
     );
     println!("{verb}, gone {after} ticks on: {a:?}");
     assert!(
@@ -72,17 +72,17 @@ fn next_in(g: &mut Game, slot: u64) -> Option<String> {
 }
 
 /// Of each `after`, a world where player 0's Soul leaves that many ticks into `verb`: none may leave the seat taken or a
-/// run open.
+/// run open, for one who asks at once and for one who asks 3 s later.
 fn frees_the_seat(ready: impl Fn() -> Game, verb: &str, after: &[i64]) {
     let mut wrong = Vec::new();
-    for &after in after {
+    for (after, on) in after.iter().flat_map(|a| [(*a, 2), (*a, 60)]) {
         let mut g = ready();
-        leaves_during(&mut g, verb, after);
+        leaves_during(&mut g, verb, after, on);
         let told = next_in(&mut g, NORTH);
         let open = left_open(&g);
-        println!("the next one: {told:?}; runs open, holds left: {open:?}");
+        println!("{verb} {after}, asked {on} on: {told:?}; runs open, holds left: {open:?}");
         if told.is_some() || open != (0, 0) {
-            wrong.push((after, told, open));
+            wrong.push((after, on, told, open));
         }
         g.world.stop();
     }
@@ -150,7 +150,7 @@ fn a_soul_gone_as_its_hand_moves_frees_the_table() {
     println!("the card is down {at} ticks on");
     frees_the_seat(a_round, "test:play_card", &[2, at - 1, at + 1]);
     let mut g = a_round();
-    leaves_during(&mut g, "test:play_card", at + 1);
+    leaves_during(&mut g, "test:play_card", at + 1, 60);
     let a = g.all_said(
         vec![(2, "test:play_card", Some(wheel()), BTreeMap::new())],
         80,
@@ -174,26 +174,30 @@ fn top(r: &Replica) -> bool {
     links.iter().any(|l| t.ty(l).as_str().ends_with(":top"))
 }
 
-/// It leaves the table and asks for another seat while it still rises, so that act waits. Gone then, neither is left:
+/// It leaves the table and asks for a seat again while it still rises, so that act waits. Gone then, neither is left:
 /// both seats are free, and the act that waited never begins.
 #[test]
 fn a_soul_gone_with_an_act_waiting_leaves_neither() {
-    for slot in [NORTH, SOUTH] {
+    let mut wrong = Vec::new();
+    for (slot, on) in [(NORTH, 2), (NORTH, 60), (SOUTH, 2), (SOUTH, 60)] {
         let mut g = one_sits();
         let a = g.each_at(
             vec![
                 (0, (0, "test:leave", Some(wheel()), BTreeMap::new())),
-                (2, (0, "test:sit_in", Some(wheel()), seat(SOUTH))),
+                (2, (0, "test:sit_on_top", Some(wheel()), seat(SOUTH))),
                 (5, (0, answers::LEAVE, None, BTreeMap::new())),
             ],
-            60,
+            on,
         );
-        println!("gone with one waiting: {a:?}");
         assert!(!there(&g.now(), 0), "it is gone");
-        assert_eq!(next_in(&mut g, slot), None, "seat {slot} is free");
-        assert_eq!(left_open(&g), (0, 0), "nothing is left of either");
+        let (told, open) = (next_in(&mut g, slot), left_open(&g));
+        println!("one waiting, seat {slot} asked {on} on: {told:?}, {open:?}; {a:?}");
+        if told.is_some() || open != (0, 0) || top(&g.now()) {
+            wrong.push((slot, on, told, open));
+        }
         g.world.stop();
     }
+    assert!(wrong.is_empty(), "{wrong:?}");
 }
 
 /// The world stops after such a leave and starts on its own log, twice: the seat is free, and the second start finds
@@ -202,7 +206,7 @@ fn a_soul_gone_with_an_act_waiting_leaves_neither() {
 fn a_restart_lets_go_of_what_a_gone_soul_had() {
     let at = tick_of(game, "test:sit_in", |r| seated(r, member(0)));
     let mut g = game();
-    leaves_during(&mut g, "test:sit_in", at - 6);
+    leaves_during(&mut g, "test:sit_in", at - 6, 60);
     let mut g = g.reopen();
     assert_eq!(next_in(&mut g, NORTH), None, "the seat is free");
     assert_eq!(left_open(&g), (0, 0), "nothing is left open");
