@@ -3,59 +3,35 @@ on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  sends:
+  cost:
     runs-on: ubuntu-latest
-    timeout-minutes: 55
-    env:
-      CARGO_INCREMENTAL: '0'
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: v2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: { persist-credentials: false }
-      - name: The gateway's tests, each part taken out, then the gap and the cost
+      - name: The cost as it was and as it is, in turns on one machine
         run: |
           set -uo pipefail
-          rustup component add clippy
           bad=0
-          T="cargo test -p gatewayd --locked"
-          say() { grep -aE "^GAP|^test .*(FAILED|at_once|one_write|slow_socket|behind|s2_)|panicked|^error|^test result: .*[1-9][0-9]* (passed|failed)|memory per socket" /tmp/log | cut -c1-260 || true; }
-          wrong() { echo "== $1"; git diff --stat | cat; if $T --lib "$2" > /tmp/log 2>&1; then echo "DOES NOT FAIL"; bad=1; elif grep -aqE "^test .*$2.* FAILED" /tmp/log; then echo "fails, as it should"; else echo "ANOTHER FAILURE"; bad=1; fi; say; git checkout -q .; }
-          echo "== all the gateway's tests"
-          $T --no-fail-fast --all-targets -- --skip trial_ > /tmp/log 2>&1 && echo PASSED || { echo "NOT PASSED"; bad=1; }; say
-          S=crates/gatewayd/src/socket.rs
-          sed -i 's/let _ = stream.set_nodelay(true);/let _ = stream;/' crates/gatewayd/src/listed.rs
-          wrong "without the option" sends_each_answer_at_once
-          sed -i 's/for _ in 0..more.queued() {/for _ in 0..0 {/' $S
-          wrong "nothing joined" go_in_one_write
-          sed -i 's/if !may() {/if !may() \&\& false {/' $S
-          wrong "the permission not asked" go_in_one_write
-          sed -i 's/before < tx.max_capacity()/before < usize::MAX/' crates/gatewayd/src/views.rs
-          wrong "what is being written not counted" no_more_waits_for_a_slow_socket
-          for i in 1 2; do S2_REPORT=1 $T --test turns s2_ -- --nocapture > /tmp/log 2>&1 || bad=1; echo "as it is: $(grep -a 'memory per socket' /tmp/log)"; done
-          sed -i 's/^const JOINED: usize = 16 << 10;/const JOINED: usize = 0;/' $S; git diff --stat | cat
-          for i in 1 2; do S2_REPORT=1 $T --test turns s2_ -- --nocapture > /tmp/log 2>&1 || bad=1; echo "with a write buffer of 0, as before: $(grep -a 'memory per socket' /tmp/log)"; done
-          git checkout -q .
-          echo "== lints"
-          cargo clippy -p gatewayd --lib --bins --locked -- -D warnings > /tmp/log 2>&1 && echo PASSED || { echo "NOT PASSED"; bad=1; tail -30 /tmp/log; }
-          cargo clippy -p gatewayd --lib --tests --locked -- -D warnings -A clippy::disallowed_methods -A clippy::disallowed_types > /tmp/log 2>&1 && echo PASSED || { echo "NOT PASSED"; bad=1; tail -30 /tmp/log; }
-          sudo modprobe sch_netem || true
-          for ms in 0 10 40; do
-            [ $ms = 0 ] || sudo tc qdisc add dev lo root netem delay ${ms}ms || { echo "no delay could be set"; bad=1; }
-            echo "== the second answer, $((2 * ms)) ms there and back"
-            $T --test turns trial_two -- --nocapture > /tmp/log 2>&1 || { echo "NOT PASSED"; bad=1; }; say
-            [ $ms = 0 ] || sudo tc qdisc del dev lo root
-          done
+          T="cargo test -p gatewayd --release --locked --test views"
+          CARGO_TARGET_DIR=/tmp/now $T --no-run > /tmp/log 2>&1 || { echo "DOES NOT BUILD"; bad=1; tail -40 /tmp/log; }
+          mv crates/gatewayd/src /tmp/src-now
+          git fetch -q --depth 1 origin 4d69abfdcbc7b600571f33846f721722106c12c7 || bad=1
+          git checkout -q FETCH_HEAD -- crates/gatewayd/src || bad=1
+          grep -c "nodelay\|send_ready" -r crates/gatewayd/src | grep -v ":0" && { echo "THE OLD CODE IS NOT THE OLD CODE"; bad=1; }
+          CARGO_TARGET_DIR=/tmp/was $T --no-run > /tmp/log 2>&1 || { echo "DOES NOT BUILD"; bad=1; tail -40 /tmp/log; }
+          was=$(ls -t /tmp/was/release/deps/views-* | grep -v '\.d$' | head -1); now=$(ls -t /tmp/now/release/deps/views-* | grep -v '\.d$' | head -1)
+          cmp $was $now && { echo "BOTH ARE THE SAME PROGRAM"; bad=1; }
           sudo ip link set lo mtu 1500 || bad=1
           sudo ethtool -K lo tso off gso off gro off || true
-          cargo test -p gatewayd --release --locked --test views --no-run > /tmp/log 2>&1 || { echo "DOES NOT BUILD"; bad=1; tail -40 /tmp/log; }
-          run() { WHO=$2 SOCKETS=$3 timeout 120 cargo test -p gatewayd --release --locked --test views trial_cost -- --nocapture > /tmp/log 2>&1 || { echo "NOT PASSED"; bad=1; tail -20 /tmp/log | cut -c1-300; }; echo "$1: $(grep -a '^COST [ps]' /tmp/log | cut -c1-300)"; }
-          echo "== cost"
+          sudo modprobe sch_netem || true
+          cd crates/gatewayd
+          run() { WHO=$3 SOCKETS=50 timeout 120 $2 trial_cost --nocapture > /tmp/log 2>&1 || { echo "NOT PASSED"; bad=1; tail -20 /tmp/log | cut -c1-300; }; echo "$1: $(grep -a '^COST [ps]' /tmp/log | cut -c1-300)"; }
           for ms in 0 20; do
             [ $ms = 0 ] || sudo tc qdisc add dev lo root netem delay ${ms}ms limit 100000 || bad=1
-            for who in page soul; do run "$((2 * ms)) ms there and back" $who 50; done
-            [ $ms = 0 ] || sudo tc qdisc del dev lo root
+            for n in 1 2 3; do for who in page soul; do run "$((2 * ms)) ms, was" $was $who; run "$((2 * ms)) ms, now" $now $who; done; done
           done
           echo "TOTAL bad $bad"; [ $bad = 0 ]
