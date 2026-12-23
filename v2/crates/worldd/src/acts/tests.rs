@@ -5008,31 +5008,3 @@ fn a_thing_waits_only_on_the_place_classes_jobs_that_judge_it() {
     out.back(true);
     assert!(!out.judging(a) && !out.judging(b), "the checker gone");
 }
-
-/// #8122, a measurement run by hand: what building the `here` index costs, on the synthetic world with 2,000 small
-/// things and as many entries as Eden has kinds (200, every tenth closing what it holds).
-#[test]
-#[ignore = "a measurement, run by hand with nothing else running"]
-fn i8122_what_building_the_here_index_costs() {
-    let generated = testworld::generate(1, 2_000).expect("the synthetic world");
-    let tree = import_eden::load(&generated.text)
-        .expect("the imported world")
-        .tree;
-    let entries: Vec<String> = (0..200)
-        .map(|i| match i % 10 {
-            0 => format!(r#""t:k{i}": {{ "closed": {{}}, "forms": {{}} }}"#),
-            _ => format!(r#""t:k{i}": {{ "forms": {{}} }}"#),
-        })
-        .collect();
-    let kinds = replica::rules::json::parse(&format!("{{ {} }}", entries.join(", "))).unwrap();
-    let started = std::time::Instant::now();
-    let mut nodes = 0;
-    for _ in 0..50 {
-        let here = Here::of(&tree, &kinds, 0);
-        nodes = here.cells.values().map(Vec::len).sum();
-    }
-    println!(
-        "MEASURED here index: {nodes} placed nodes, 200 entries, {} µs a build (mean of 50)",
-        started.elapsed().as_micros() / 50
-    );
-}
