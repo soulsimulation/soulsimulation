@@ -2,8 +2,8 @@
 // W3b's finite, root-owned initializer. The path unit supplies no arguments: the inbox is request identity only.
 import { isMain } from './is-main.mjs';
 import { constants } from 'node:fs';
-import { lstat, realpath, readdir, mkdir, open, rename, chmod, copyFile } from 'node:fs/promises';
-import { dirname, join, resolve, relative, isAbsolute } from 'node:path';
+import { lstat, realpath, readdir, mkdir, open, rename, rmdir, chmod, copyFile } from 'node:fs/promises';
+import { basename, dirname, join, resolve, relative, isAbsolute } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -164,6 +164,19 @@ async function asSouls(mode, request) {
   await command(process.execPath, [fileURLToPath(import.meta.url), '--as-souls', mode, request], { PATH:'/usr/bin:/bin', BRAIN_MODE:'fake' });
 }
 
+/** How many cut tries of one request are made without a pause; after that one a minute, for each leaves its folder. */
+const TRIES = 8;
+/** Whether no world stands on this request's fork: its receipt is not ready, there is no folder of its instance under
+ *  worlds/, and the authority names neither it nor its name. Each is read; one that cannot be is a refusal. */
+async function neverPlaced(config, { request, instance, name }) {
+  const absent = error => { if (error.code !== 'ENOENT') fail('placement-fork-incomplete'); return null; };
+  const read = async path => { try { return JSON.parse(await data(path)); } catch (error) { return absent(error); } };
+  const receipt = await read(join(config.placement, 'status', request)), authority = await read(join(config.placement, 'authority.json'));
+  if (receipt?.ready || (receipt && receipt.request !== request) || (authority && (typeof authority.worlds !== 'object' || !authority.worlds))) return false;
+  if (await lstat(join(resolve(config.worldsRoot), 'worlds', instance)).catch(absent)) return false;
+  return !Object.entries(authority?.worlds ?? {}).some(([key, row]) => key === name || row?.instance === instance);
+}
+
 export async function prepareData(config, phase, { run = command } = {}) {
   const { request, instance, port } = phase, root = resolve(config.worldsRoot);
   const template = await beneath(config.templates, join(config.templates, phase.template));
@@ -175,12 +188,29 @@ export async function prepareData(config, phase, { run = command } = {}) {
   try { if (`1220${sha(await data(installed, 256 << 20))}` !== config.build) fail('placement-build-mismatch'); }
   catch (error) { if (error.code !== 'ENOENT') throw error; await copyFile(binary, installed, constants.COPYFILE_EXCL); await chmod(installed, 0o755); }
   const staging = await beneath(root, join(root, 'creating', request), { missing:true });
-  let staged;
-  try { staged = JSON.parse(await data(join(staging, 'world.json'))); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  // #9929: the staging folder has its name only once its fork is whole: each try forks into a folder of its own beside it,
+  // `<request>.try-<n>`, so what a cut try left (a full disk, a time limit, a restart) stops no later one, and a fork that
+  // outlived its try writes nowhere else.
+  let staged = null;
+  try { staged = JSON.parse(await data(join(staging, 'world.json'))); } catch (error) { if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error; }
   if (!staged) {
-    try { if ((await readdir(staging)).length) fail('placement-fork-incomplete'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-    await run(binary, ['fork','--from',join(template,'ckpt'),'--template',template,'--to',staging,'--through',phase.creator,'--scope',phase.lineage]);
-    staged = JSON.parse(await data(join(staging,'world.json')));
+    const tries = (await readdir(dirname(staging)).catch(error => { if (error.code === 'ENOENT') return []; throw error; })).filter(name => name.startsWith(`${request}.try-`));
+    const next = () => { const n = 1 + Math.max(0, ...tries.map(name => Number(name.split('-').pop()) || 0)); tries.push(`${request}.try-${n}`); return join(dirname(staging), `${request}.try-${n}`); };
+    if (tries.length >= TRIES && Date.now() - (await lstat(join(dirname(staging), tries.reduce((x, y) => Number(x.split('-').pop()) > Number(y.split('-').pop()) ? x : y)))).mtimeMs < 60_000) fail('placement-fork-incomplete');
+    // Left under the staging name itself by a try before this: set aside, unless a world could stand on it.
+    let left = false;
+    try { left = (await lstat(staging)).isDirectory() || fail('placement-fork-incomplete'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (left) {
+      if (!await neverPlaced(config, phase)) fail('placement-fork-incomplete');
+      if ((await readdir(staging)).length) { const aside = next(); await rename(staging, aside); console.error(`placement: ${request.slice(0, 12)}: a cut fork set aside as ${basename(aside).split('.').pop()}, forked again`); }
+      else await rmdir(staging);
+    }
+    const own = next();
+    await run(binary, ['fork','--from',join(template,'ckpt'),'--template',template,'--to',own,'--through',phase.creator,'--scope',phase.lineage]);
+    staged = JSON.parse(await data(join(own,'world.json')));
+    if (staged.name !== instance || staged.creator !== phase.creator.replace(':','-') || staged.fork !== true) fail('placement-staged-mismatch');
+    await rename(own, staging);
+    const parent = await open(dirname(staging), 'r'); try { await parent.sync(); } finally { await parent.close(); }
   }
   if (staged.name !== instance || staged.creator !== phase.creator.replace(':','-') || staged.fork !== true) fail('placement-staged-mismatch');
   await run('/bin/bash', [join(config.library,'ops/place-world.sh'),staging,'--port',String(port),'--build',config.build,'--resume','--data-only']);
