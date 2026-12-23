@@ -703,7 +703,9 @@ impl Engine {
         let Some(k) = self.carries.get(&crew) else {
             return Back::Hold;
         };
-        if k.hoist.is_some() {
+        // A carry found again at a restart keeps no distance between its carriers (its span is 0): a walk would read
+        // them as apart and break the load off. Such a crew is not led; it holds, as with no place.
+        if k.hoist.is_some() || k.span == 0 {
             return Back::Hold;
         }
         let (ground, part) = (k.ground, k.board);
