@@ -108,6 +108,8 @@ pub mod trail;
 pub mod turn;
 mod whole;
 
+pub use whole::Reading;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -2176,6 +2178,15 @@ impl Fixed {
                 let b = bounds(q).map(|x| x.div_euclid(CELL));
                 (0..2).all(|i| b[i] <= cells[i + 2] && cells[i] <= b[i + 2])
             })
+    }
+
+    /// The outlines that may meet the box `b` (`[x0, z0, x1, z1]`, µm: each one's own box does), with their heights, in
+    /// their order.
+    pub fn boxes_in(&self, b: [i64; 4]) -> Vec<(Quad, [i64; 2])> {
+        (self.near(b).into_iter())
+            .map(|k| (self.quads[k], self.heights[k]))
+            .filter(|(q, _)| crate::ground::scene::meets(bounds(q), b))
+            .collect()
     }
 
     /// The indices of the outlines indexed in the cells that meet the box `b`, each once.
