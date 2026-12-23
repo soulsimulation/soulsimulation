@@ -18,11 +18,14 @@
 //                         made by that release from its own template. Without them, "the release before" is this
 //                         build with one kind fewer in its library.
 //   RESTORE_V2, RESTORE_BIN   another checkout's v2/ and its programs to serve and restore with (a control).
+//
+// The third case kills `ops world-restore` while it reads the log, the facts and the support: each time its folder is
+// refused by name, as a support, as a world to start and as a folder to restore into, until it is emptied.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -352,6 +355,82 @@ test('an imported world that kept an entry of its own comes back with it, and th
     assert.equal(again.r.status, 0, again.r.stderr);
     const mended = await servedAgain('mended', { world: again.to, store: wrong.store, backup: wrong.backup });
     assert.deepEqual(differing(mended.holds, own), [], 'the kept scratch folder brings the world\'s own back, in the bucket too');
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+});
+
+/** `ops world-restore` with no `--from` into `to`, killed while it waits for the object `file`: a named pipe stands in
+ *  its place, so the restore stops there, however fast the machine is. */
+async function cutOff(instance, to, store, env, file) {
+  rmSync(file);
+  assert.equal(sh('mkfifo', [file]).status, 0, 'a named pipe');
+  const child = spawn(join(BIN, 'ops'), ['world-restore', instance, '--to', to, '--store', `folder:${store}`], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let said = '', gone = null, pipe = null;
+  child.stdout.on('data', (b) => (said += b));
+  child.stderr.on('data', (b) => (said += b));
+  child.on('exit', (code, signal) => (gone = `${code ?? signal}`));
+  // The pipe opens for writing only once the restore reads it.
+  for (const end = Date.now() + 60_000; pipe === null && gone === null && Date.now() < end; await sleep(20)) {
+    try { pipe = openSync(file, constants.O_WRONLY | constants.O_NONBLOCK); } catch (e) { if (e.code !== 'ENXIO') throw e; }
+  }
+  assert.ok(pipe !== null, `the restore reads ${file}; it ended (${gone}) and said:\n${said}`);
+  child.kill('SIGKILL');
+  while (gone === null) await sleep(20);
+  closeSync(pipe);
+}
+
+test('a restore that was cut off is not taken for a restored world', async () => {
+  const d = mkdtempSync(join(tmpdir(), 'rac-'));
+  try {
+    const src = join(ROOT, 'worlds/templates', NAME);
+    const world = seeded(BIN, src, join(src, 'facts.json'), join(d, 'w'), join(ROOT, 'content/kinds'));
+    const instance = JSON.parse(readFileSync(join(world, 'world.json'), 'utf8')).name;
+    const machine = join(d, 'machine'), store = join(machine, 'directory'), backup = join(d, 'backup'), key = join(d, 'backup.key');
+    writeFileSync(key, 'a test passphrase, never production\'s\n');
+    const env = { PATH: process.env.PATH, HOME: d, TMPDIR: d, SOULS_BACKUP_URL: `folder:${backup}`, SOULS_BACKUP_KEY_FILE: key };
+    pinned(instance, { ...env, WORLDS_ROOT: machine });
+    await servedAndLost(world, store, backup, env);
+    const own = support(world), held = () => [store, backup].map((r) => files(r).map((f) => [f, createHash('sha256').update(readFileSync(join(r, f))).digest('hex')]));
+    const before = held(), one = (root, re) => files(root).find((f) => re.test(f));
+    const seen = [];
+    for (const [at, root, object] of [['log', store, one(store, /(^|\/)part\//)], ['facts', backup, one(backup, /\/facts$/)], ['support', backup, one(backup, /\/support$/)]]) {
+      const s = join(d, `${at}-store`), b = join(d, `${at}-backup`), to = join(d, `cut-${at}`);
+      cpSync(store, s, { recursive: true });
+      cpSync(backup, b, { recursive: true });
+      await cutOff(instance, to, s, { ...env, SOULS_BACKUP_URL: `folder:${b}` }, join(root === store ? s : b, object));
+      const has = files(to);
+      seen.push(has.length);
+      console.log(`killed at the ${at}: ${has.length} files: ${has.slice(0, 12).join(' ')}`);
+      assert.ok(!has.some((f) => f.startsWith('entries/')), 'the folder lacks the support');
+
+      // As the support of a restore, as a world to start with the store and the bucket, and as a folder to restore into.
+      const refusal = new RegExp(`restore-unfinished: ${to}: a restore into this folder was cut off, .+ empty it, and run that restore again`);
+      const step2 = restore(d, `restored-${at}`, instance, null, store, env, to);
+      console.log(`step 2 with it: exit ${step2.r.status}\n${step2.r.stdout}${step2.r.stderr}`);
+      assert.notEqual(step2.r.status, 0, 'refused, not "restored"');
+      assert.match(step2.r.stderr, refusal);
+      assert.deepEqual(step2.left, [], 'nothing is left');
+      const start = sh(join(BIN, 'worldd'), ['serve', '--dir', to, '--socket', join(d, 's'), '--store', `folder:${store}`, '--machine', 'machine-b'], { env: { ...env, SOULS_BACKUP_SHIP_S: '1' }, timeout: 20_000 });
+      console.log(`its start: ${start.status}\n${start.stderr.split('\n').slice(0, 3).join('\n')}`);
+      assert.equal(start.status, 1, 'it does not start');
+      assert.match(start.stderr, refusal);
+      const again = sh(join(BIN, 'ops'), ['world-restore', instance, '--to', to, '--store', `folder:${store}`], { env });
+      assert.notEqual(again.status, 0);
+      assert.match(again.stderr, refusal);
+      assert.deepEqual(files(to), has, 'and it is as it was');
+      assert.deepEqual(held(), before, 'nothing went to the store or the bucket');
+
+      // Emptied, and into a fresh folder: whole.
+      rmSync(to, { recursive: true });
+      mkdirSync(to);
+      for (const name of [`cut-${at}`, `fresh-${at}`]) {
+        const whole = support(fetched(d, name, instance, store, env));
+        assert.deepEqual(Object.keys({ ...whole, ...own }).filter((f) => whole[f] !== own[f]), [], 'the world\'s own support');
+        assert.ok(!existsSync(join(d, name, 'restore-unfinished')), 'and no mark');
+      }
+    }
+    assert.ok(seen[0] < seen[1] && seen[1] < seen[2], `three points, each later: ${seen}`);
   } finally {
     rmSync(d, { recursive: true, force: true });
   }

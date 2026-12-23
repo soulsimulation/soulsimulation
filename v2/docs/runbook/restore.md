@@ -94,10 +94,14 @@ the machine is gone.
    copy at its first start. The scratch folder is then the only other one: if the support turns out to be wrong, stop
    the world, move its folder away and do step 2 again, and its next start ships the right one again. **Do not run step
    1 again, and never empty or start this folder:** the bucket may already hold the wrong support. A refusal
-   `restore-folder-not-empty` means an earlier step 1 wrote here. The folder is good only if that run said `support: the
-   world's own, from its stores` and ended with the line `world-restore: <instance> records ...`. One that was cut off
-   lacks files, and step 2 does not notice: leave it, and run step 1 into another folder. The folder holds the world's
-   words and tokens: keep it on the machine, readable by root only, and remove it afterwards.
+   `restore-folder-not-empty` means an earlier step 1 wrote here and ended; the folder is good if that run said `support:
+   the world's own, from its stores`. If it is needed again, give it another folder. The folder holds the world's words
+   and tokens: keep it on the machine, readable by root only, and remove it afterwards.
+
+A step 1 that was cut off leaves the file `restore-unfinished` in its folder, and that folder lacks files. Step 2,
+`worldd serve` and the backup refuse it by that name. Here emptying is right, for nothing has run in it: empty it, and
+run step 1 again. (Up to and including 0.197 there is no such mark: there a folder is good only if the run that wrote it
+ended with the line `world-restore: <instance> records ...`.)
 
 **A seed only when there is nothing better:** the bucket holds no support of the world (step 1 prints `support: none
 copied`), or a drill copy (below) of a second restore with it does not start. Seed the facts the bucket
