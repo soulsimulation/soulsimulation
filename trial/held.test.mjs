@@ -143,9 +143,14 @@ for (const k of ['hall_lecture', 'screen_lecture']) await at(k, async (id) => {
   await sleep(2000); const act = k === 'screen_lecture' ? soul(a, 'act', `show_slide:${id}`, 'slide=Hello', '--wait') : soul(a, 'say', 'Good evening, and welcome.'); soul(b, 'inspect', id);
   const l = [soul(b, 'leave', id), soul(a, 'leave', id)]; row(k, { start: say(j), join: say(d), act: say(act), leave: l.map(say).join('/'), 'walks after': await after() }); });
 await at('petanque_piste', async (id) => {
-  const j = await first(a, ['join', id, 'player'], ['act', `play:${id}`, '--wait']), d = await first(b, ['join', id, 'player'], ['act', `play:${id}`, '--wait']);
-  await sleep(12_000);
-  const act = [soul(a, 'act', `throw_jack:${id}`, '--wait'), soul(b, 'act', `throw_boule:${id}`, '--wait'), soul(a, 'act', `gather:${id}`, '--wait')];
+  const full = (r) => console.log('   whole answer', JSON.stringify(r).slice(0, 2500));
+  const j = soul(a, 'join', id, 'player'); full(j); const d = soul(b, 'join', id, 'player'); full(d);
+  // How long until the world has them as its players, where their bodies are meanwhile, and what the client says.
+  const stand = () => { quiet = true; const out = { piste: JSON.stringify(cli(GOD, god.home, ['describe', id])).slice(0, 900), a: JSON.stringify(cli(GOD, god.home, ['describe', a.body])).slice(0, 500) }; quiet = false; return out; };
+  console.log('   at once', JSON.stringify(stand())); let jack;
+  for (let n = 0; n < 12; n++) { await sleep(5000); quiet = n % 3 !== 0; jack = soul(a, 'act', `throw_jack:${id}`, '--wait'); quiet = false; console.log(`   ${(n + 1) * 5} s: jack ${say(jack)} ${jack.detail ?? ''}`.slice(0, 300)); if (jack.ok) break; }
+  console.log('   then', JSON.stringify(stand())); console.log('   lines', JSON.stringify([await lines(a), await lines(b)]).slice(0, 1500));
+  const act = [jack, soul(b, 'act', `throw_boule:${id}`, '--wait'), soul(a, 'act', `gather:${id}`, '--wait')];
   const l = [await first(b, ['leave', id], ['act', `leave:${id}`, '--wait']), await first(a, ['leave', id], ['act', `leave:${id}`, '--wait'])]; row('petanque_piste', { start: say(j), join: say(d), act: act.map(say).join('/'), leave: l.map(say).join('/'), 'walks after': await after() }); });
 await at('shared_meal', async (id) => {
   const j = await first(a, ['join', id, 'cook'], ['act', `join_cook:${id}`, '--wait']), d = await first(b, ['join', id, 'diner'], ['act', `join_diner:${id}`, '--wait']);
