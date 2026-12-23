@@ -5163,7 +5163,8 @@ enum NotOne {
 }
 
 /// The things a selector may pick, by its `in`, `kind` and `has` ([`select_thing`] says each): one test, asked of what the
-/// world picks among ([`ranked_things_at`]) and of a thing the asker names ([`named_right`]), so the two cannot differ.
+/// world picks among ([`ranked_things_at`]) and of a thing the asker names ([`named_right`]), so the two differ only
+/// where `told` says so.
 struct Pickable<'a> {
     tree: &'a Tree,
     kinds: &'a Json,
@@ -5182,6 +5183,9 @@ struct Pickable<'a> {
     /// The declaration alone is enough here: a node's fields are numbered by its entry's declaration, so it can hold no
     /// named field its entry does not declare (the rules, given plain named fields, also accept a stated value).
     field: Option<&'a str>,
+    /// Of a thing the asker names, when the form's use of it tells what it has to be
+    /// ([`sim::forms::touch::told_by_use`]): the fields its entry has to declare, in place of a kind of `wanted`.
+    told: Option<Vec<&'a str>>,
     /// Here: what the body or the act's node stands in, never one of them (#7395: the root and the ground, at 0 mm from a
     /// body born at the ground's origin, were its nearest things).
     stood_in: BTreeSet<Id>,
@@ -5247,6 +5251,7 @@ impl<'a> Pickable<'a> {
             holder,
             wanted,
             field,
+            told: None,
             stood_in,
             frame: frame.map(|f| f.0),
         })
@@ -5297,11 +5302,12 @@ impl<'a> Pickable<'a> {
             return Err(NotOne::Elsewhere);
         }
         let of_kind = |k: &&str| plain(n.kind()) == *k || entry_of(n).split('@').next() == Some(*k);
-        if self
-            .wanted
-            .as_ref()
-            .is_some_and(|ks| !ks.iter().any(of_kind))
-        {
+        let has = |f: &str| {
+            entry_in(self.kinds, self.tree, n)
+                .is_some_and(|e| e.get("state").and_then(|s| s.get(f)).is_some())
+        };
+        let told = || (self.told.as_ref()).is_some_and(|fs| fs.iter().all(|f| has(f)));
+        if (self.wanted.as_ref()).is_some_and(|ks| !ks.iter().any(of_kind)) && !told() {
             return Err(NotOne::Kind);
         }
         if here && self.stood_in.contains(&id) {
@@ -5315,10 +5321,6 @@ impl<'a> Pickable<'a> {
         if here && from.is_some_and(|from| !from.iter().any(near)) {
             return Err(NotOne::Far);
         }
-        let has = |f: &str| {
-            entry_in(self.kinds, self.tree, n)
-                .is_some_and(|e| e.get("state").and_then(|s| s.get(f)).is_some())
-        };
         if self.field.is_some_and(|f| !has(f)) {
             return Err(NotOne::Field);
         }
@@ -5369,6 +5371,9 @@ pub(crate) enum AskedAt<'a> {
 /// - `here` is judged where the act takes its asker: near it now, or near the act's thing, which it walks to. A thing the
 ///   form walks to itself is near once it is there (the sink a kettle is filled at), so how far off it is now is not
 ///   asked.
+/// - A kind the selector does not list is right too when the form's use of the thing tells what it has to be
+///   ([`sim::forms::touch::told_by_use`]): one that declares the field an amount is moved in (a creator's basin a
+///   pitcher is poured into), one put into a place, whose own list says what goes there.
 /// - A thing shown to its asker alone may be named, though the world never picks one.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn named_right(
@@ -5402,9 +5407,10 @@ pub(crate) fn named_right(
         let Some(n) = tree.handle(id).and_then(|h| tree.node(h)) else {
             continue;
         };
-        let Ok(set) = Pickable::of(tree, kinds, out, select, node, body, now) else {
+        let Ok(mut set) = Pickable::of(tree, kinds, out, select, node, body, now) else {
             continue;
         };
+        set.told = sim::forms::touch::told_by_use(f, key);
         let me = body_measured(tree, body, body_at);
         let from = [me, node_at.or_else(|| world_at(tree, node))];
         let from = match select.get("anchor").and_then(Json::str) {
@@ -5431,7 +5437,7 @@ pub(crate) fn named_right(
                 format!("{it} is in {by}'s hand; next: ask {by} to give it"),
             ));
         }
-        return Err(refusal(NONE_SELECTED, not_one(key, id, select, why)));
+        return Err(refusal(NONE_SELECTED, not_one(key, &n, select, why, tree)));
     }
     Ok(())
 }
@@ -5478,9 +5484,16 @@ fn walks_to_thing(f: &Json, key: &str) -> bool {
         .any(|s| is(s, "point") || is(s, "at") || is(s, "toward"))
 }
 
-/// Why `thing`, which argument `key` names, is not one its selector may pick, and the next step ([`named_right`]).
-fn not_one(key: &str, thing: Id, select: &Json, why: NotOne) -> String {
-    let it = replica::world_model::show(thing);
+/// Why `thing`, which argument `key` names, is not one its selector may pick, and the next step ([`named_right`]). Of a
+/// kind a creator defines it says too how such a thing is made to count as one of a listed kind.
+fn not_one(
+    key: &str,
+    thing: &replica::tree::NodeRef<'_>,
+    select: &Json,
+    why: NotOne,
+    tree: &Tree,
+) -> String {
+    let it = replica::world_model::show(thing.id());
     let within = HERE_REACH_MM / 1000;
     let ids: Vec<&str> = match select.get("kind") {
         None => Vec::new(),
@@ -5491,7 +5504,18 @@ fn not_one(key: &str, thing: Id, select: &Json, why: NotOne) -> String {
     match (why, select.get("in").and_then(Json::str)) {
         (NotOne::Kind, _) => {
             let kinds = ids.join(" or ");
-            format!("{key}: {it} is no {kinds}; next: name one that is, or none, and one is chosen")
+            let own = replica::kinds::defined::defined_named(tree, thing.kind().as_str()).is_some();
+            let borrow = match ids.first().filter(|_| own) {
+                Some(k) => format!(
+                    "; or let its creator set field {} of {it} to {k}: it then goes by that kind's entry, and counts as \
+                     one",
+                    import_eden::F_ENTRY
+                ),
+                None => String::new(),
+            };
+            format!(
+                "{key}: {it} is no {kinds}; next: name one that is, or none, and one is chosen{borrow}"
+            )
         }
         (NotOne::Field, _) => {
             format!(
