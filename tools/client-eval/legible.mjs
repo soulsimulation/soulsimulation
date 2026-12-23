@@ -224,6 +224,18 @@ export const PROVOKED = {
     if (chairs.length < 2 || judge(await finish(a, await a.cli('act', `sit:${chairs[0].id}`, '--wait'))).result !== 'done') return null;
     return { id: chairs[1].id, cli: ['act', `sit:${chairs[1].id}`, '--wait'] };
   },
+  // A hold the client does not end by itself (it rises from a chair before a walk): lying on a rug, and aboard a thing
+  // that moves. The world's words must name the thing and a step that works from there.
+  'walk to a thing while lying on a rug': async (a, b, w) => {
+    const rug = await w.first(a, 'carpet', (r) => /carpet|rug/.test(r.kind)), lamp = await w.first(a, 'lamp', () => true);
+    if (!rug || !lamp || judge(await finish(a, await a.cli('act', `lie_down:${rug.id}`, '--wait'))).result !== 'done') return null;
+    return { id: lamp.id, cli: ['act', `walk:${lamp.id}`, '--wait'] };
+  },
+  'walk to a thing while aboard a boat': async (a, b, w) => {
+    const boat = await w.first(a, 'narrowboat', (r) => /narrowboat/.test(r.kind)), lamp = await w.first(a, 'lamp', () => true);
+    if (!boat || !lamp || judge(await finish(a, await a.cli('act', `ride:${boat.id}`, '--wait'))).result !== 'done') return null;
+    return { id: lamp.id, cli: ['act', `walk:${lamp.id}`, '--wait'] };
+  },
   'lie on a chair': async (a, b, w) => { const c = await w.first(a, 'chair', (r) => /chair/.test(r.kind)); return c ? { id: c.id, cli: ['act', `lie:${c.id}`, '--wait'] } : null; },
   'rise while standing': async () => ({ id: null, cli: ['act', 'rise', '--wait'] }),
   'a word the thing does not offer': async (a, b, w) => { const c = await w.first(a, 'chair', (r) => /chair/.test(r.kind)); return c ? { id: c.id, cli: ['act', `switch_on:${c.id}`, '--wait'] } : null; },
