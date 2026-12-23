@@ -39,16 +39,21 @@ fn many_mark(what: &str, secs: u64) {
     std::thread::sleep(Duration::from_secs(secs));
 }
 
-fn many_hands(w: &Seeded, socket: &Path) -> Vec<Hand> {
-    w.souls.iter().map(|s| Hand::new(socket, w, *s)).collect()
+/// Every Soul's body, from one replay of the log.
+fn many_bodies(w: &Seeded) -> Vec<Id> {
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    let body = |soul: &Id| {
+        let links = t.links_at(*soul);
+        let mut of = links.iter().filter(|e| t.ty(e).as_str() == "souls:body-of");
+        of.find_map(|e| Some(t.link(e.link)?.1[0])).expect("a body")
+    };
+    w.souls.iter().map(body).collect()
 }
 
-#[test]
-#[ignore = "trial"]
-fn l20_many_loads_that_find_no_place() {
-    let n: usize = std::env::var("TRIAL_N").unwrap().parse().unwrap();
-    let read = |v: &str| std::fs::read_to_string(std::env::var(v).unwrap()).unwrap();
-    let spots: Vec<[i64; 2]> = json::parse(&read("TRIAL_SPOTS"))
+fn many_spots(n: usize) -> Vec<[i64; 2]> {
+    let text = std::fs::read_to_string(std::env::var("TRIAL_SPOTS").unwrap()).unwrap();
+    json::parse(&text)
         .unwrap()
         .arr()
         .unwrap()
@@ -61,7 +66,44 @@ fn l20_many_loads_that_find_no_place() {
             };
             [at(0), at(1)]
         })
-        .collect();
+        .collect()
+}
+
+/// The crews the offers' entries made.
+fn many_made(w: &Seeded, offered: &[Vec<u64>]) -> Vec<Id> {
+    use replica::effects::{Body, Change};
+    let parts = logged(w);
+    let one = |entries: &Vec<u64>| {
+        let all = parts.iter().flat_map(|p| &p.effects);
+        all.filter(|e| entries.contains(&e.envelope.sequence))
+            .filter_map(|e| match &e.body {
+                Body::Changes(cs) => Some(cs),
+                _ => None,
+            })
+            .flatten()
+            .find_map(|c| match &c.change {
+                Change::Create { node, kind, .. }
+                    if kind.as_str().starts_with("mars:carry_activity@") =>
+                {
+                    Some(*node)
+                }
+                _ => None,
+            })
+            .expect("a crew")
+    };
+    offered.iter().map(one).collect()
+}
+
+fn many_hands(w: &Seeded, socket: &Path) -> Vec<Hand> {
+    w.souls.iter().map(|s| Hand::new(socket, w, *s)).collect()
+}
+
+#[test]
+#[ignore = "trial"]
+fn l20_many_loads_that_find_no_place() {
+    let n: usize = std::env::var("TRIAL_N").unwrap().parse().unwrap();
+    let read = |v: &str| std::fs::read_to_string(std::env::var(v).unwrap()).unwrap();
+    let spots = many_spots(n);
     let d = scratch("many");
     let entries = d.join("entries");
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
@@ -126,35 +168,8 @@ fn l20_many_loads_that_find_no_place() {
     std::thread::sleep(Duration::from_secs(10));
     many_mark("idle", 20);
     many_mark("lifting", 0);
-    // A Soul's body is the one born nearest to where it was to begin.
-    let born: Vec<(Id, Vec3)> = {
-        use replica::effects::{Body, Change};
-        let parts = logged(&w);
-        let all = parts.iter().flat_map(|p| &p.effects);
-        all.filter_map(|e| match &e.body {
-            Body::Changes(cs) => Some(cs),
-            _ => None,
-        })
-        .flatten()
-        .filter_map(|c| match &c.change {
-            Change::Create { node, kind, pose, .. } if kind.as_str().starts_with("eden:humanoid") => {
-                Some((*node, pose.position))
-            }
-            _ => None,
-        })
-        .collect()
-    };
-    eprintln!("TRIAL {} bodies of {}", born.len(), 2 * n);
-    let body = |i: usize| {
-        let [x, z] = spots[i / 2];
-        let end = if i % 2 == 0 { front } else { back };
-        let start = Vec3::new((x - 4_000) * 1000, 0, z * 1000 + end);
-        let near = born.iter().min_by_key(|(_, at)| distance(*at, start)).expect("a body");
-        if distance(near.1, start) > 300_000 {
-            eprintln!("TRIAL Soul {i} was born {} mm off", distance(near.1, start) / 1000);
-        }
-        near.0
-    };
+    let bodies = many_bodies(&w);
+    let body = |i: usize| bodies[i];
     let pin = pinned_activity(&w, "mars:carry_activity");
     for i in 0..n {
         let invited = vec![body(2 * i + 1).to_value()];
@@ -174,27 +189,7 @@ fn l20_many_loads_that_find_no_place() {
         assert_eq!(got.kind, 1, "offer {i}: {got:?}");
         offered.push(got.entries);
     }
-    let parts = logged(&w);
-    let made = |entries: &[u64]| {
-        use replica::effects::{Body, Change};
-        let all = parts.iter().flat_map(|p| &p.effects);
-        all.filter(|e| entries.contains(&e.envelope.sequence))
-            .filter_map(|e| match &e.body {
-                Body::Changes(cs) => Some(cs),
-                _ => None,
-            })
-            .flatten()
-            .find_map(|c| match &c.change {
-                Change::Create { node, kind, .. }
-                    if kind.as_str().starts_with("mars:carry_activity@") =>
-                {
-                    Some(*node)
-                }
-                _ => None,
-            })
-            .expect("a crew")
-    };
-    let crews: Vec<Id> = offered.iter().map(|e| made(e)).collect();
+    let crews = many_made(&w, &offered);
     // Everybody asks, then everybody's answer is read: how many were taken, and the first that was not.
     let all = |hands: &mut Vec<Hand>, what: &str, side: usize, ask: &dyn Fn(&mut Hand, usize)| {
         for i in 0..n {

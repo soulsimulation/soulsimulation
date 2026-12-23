@@ -12,10 +12,62 @@ if 'timer' in sys.argv:
             if l.len() == 20 {
                 let sum: u64 = l.iter().map(|t| t.0).sum();
                 let worst = *l.iter().max().unwrap();
-                eprintln!("TRIAL ticks 20 sum {sum} max {} phases {:?}", worst.0, worst.1);
+                let kept = [0, 1].map(|i| TRIAL_KEPT[i].swap(0, std::sync::atomic::Ordering::Relaxed));
+                eprintln!("TRIAL ticks 20 sum {sum} max {} kept {} us {} phases {:?}", worst.0, kept[0], kept[1], worst.1);
                 l.clear();
             }
         }
+''')
+    s = open('v2/crates/worldd/src/measures.rs').read()
+    open('v2/crates/worldd/src/measures.rs', 'w').write(s + '''
+/// Trial only: how many kept loads were judged since the last line, and how long that took, us.
+pub static TRIAL_KEPT: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+''')
+if 'count' in sys.argv:
+    p = 'v2/crates/worldd/src/engine.rs'
+    put(p, '                let kept = if why == "souls:partner-left" {\n', '                let trial_t = std::time::Instant::now();\n                let kept = if why == "souls:partner-left" {\n')
+    put(p, '                let Some(mut carry) = kept else {\n                    if !self.probe_out(a)', '''                {
+                    use std::sync::atomic::Ordering::Relaxed;
+                    crate::measures::TRIAL_KEPT[0].fetch_add(1, Relaxed);
+                    crate::measures::TRIAL_KEPT[1].fetch_add(trial_t.elapsed().as_micros() as u64, Relaxed);
+                }
+                let Some(mut carry) = kept else {
+                    if !self.probe_out(a)''')
+if 'why' in sys.argv:
+    p = 'v2/crates/worldd/src/engine.rs'
+    put(p, '        let barred = std::cell::RefCell::new(lowering::Barred::default());\n', '''        let barred = std::cell::RefCell::new(lowering::Barred::default());
+        let trial = std::cell::RefCell::new(BTreeMap::<&'static str, u32>::new());
+        let tell = |what: &'static str| *trial.borrow_mut().entry(what).or_default() += 1;
+''')
+    put(p, '            barred.borrow_mut().by.extend(&there);\n', '            barred.borrow_mut().by.extend(&there);\n            tell(if there.is_empty() { "nobody there" } else { "somebody there" });\n')
+    put(p, '            there.is_ok_and(|v| v.is_empty())\n        };\n        // #7353: straight', '            tell(if there.as_ref().is_ok_and(|v| v.is_empty()) { "rests" } else { "does not rest" });\n            there.is_ok_and(|v| v.is_empty())\n        };\n        // #7353: straight')
+    put(p, '                let holder = self.offset_holder(tree, c, &carry, &h, start)?;\n', '                let holder = self.offset_holder(tree, c, &carry, &h, start);\n                tell(if holder.is_some() { "one holds it" } else { "the one left cannot hold it" });\n                let holder = holder?;\n')
+    put(p, '                    holder.leg([0, 0], d)\n                        && holder.can_lower(d, band[0] + carry.load.rest - carry.load.above)\n', '''                    let leg = holder.leg([0, 0], d);
+                    let low = holder.can_lower(d, band[0] + carry.load.rest - carry.load.above);
+                    tell(match (leg, low) {
+                        (true, true) => "in reach",
+                        (false, _) => "out of reach on the way aside",
+                        _ => "out of reach on the way down",
+                    });
+                    leg && low
+''')
+    put(p, '                        &|d| holder.reaches(d),\n', '''                        &|d| {
+                            let r = holder.reaches(d);
+                            tell(if r { "aside in reach" } else { "aside out of reach" });
+                            r
+                        },
+''')
+    put(p, '                if let Err(by) = free() {\n', '                if let Err(by) = free() {\n                    tell(if by.is_some() { "a body on the way there" } else { "the way there not to be planned" });\n')
+    put(p, '        self.barred = Some(barred.into_inner());\n', '''        {
+            let b = barred.borrow();
+            let feet = |id: &Id| c.body(*id).map(|m| (m.pose.position.x / 1000, m.pose.position.z / 1000));
+            let all = self.activities.everyone(activity).into_iter().flatten();
+            let crew: Vec<_> = all.map(|m| (show(m.body), feet(&m.body))).collect();
+            let by: Vec<_> = b.by.iter().map(|id| (show(*id), feet(id))).collect();
+            let at = carry.release_landing(from).ok().flatten().map(|q| q.map(|p| p.map(|v| v / 1000)));
+            eprintln!("TRIAL why {} at {} ms, {rings} places on the rings: {:?}; in the way {by:?}; more {}; its crew {crew:?}; it would lie on {at:?}", show(activity), now / 1000, trial.borrow(), b.more);
+        }
+        self.barred = Some(barred.into_inner());
 ''')
 if 'looks' in sys.argv:
     p = 'v2/crates/worldd/src/engine.rs'
