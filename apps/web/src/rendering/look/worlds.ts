@@ -57,6 +57,6 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     detail: {},
 
     // scanned surfaces, #9609 and #9610
-    surface: {},
+    surface: { maps: tiered([{ of: 'body:*', px: { map: 2048, normalMap: 2048 } }], []) },
   },
 };
