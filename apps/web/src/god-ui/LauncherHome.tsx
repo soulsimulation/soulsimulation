@@ -214,7 +214,7 @@ export function NewWorldDialog({ templates, onClose }: { templates: LauncherTemp
       }
     } catch (err) { if (!closed.current) setState({ phase: 'error', message: String((err as Error).message) }); }
   };
-  const secs = state.started ? Math.round((now - state.started) / 1000) : 0;
+  const secs = state.started ? Math.max(0, Math.round((now - state.started) / 1000)) : 0;
   return (
     <div className="lh-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
       <form className="lh-dialog" role="dialog" aria-modal="true" aria-labelledby="lh-dialog-title" data-new-world-dialog="1" onSubmit={create}>
@@ -242,7 +242,7 @@ export function NewWorldDialog({ templates, onClose }: { templates: LauncherTemp
         {state.phase === 'starting' && <p className="lh-wait" data-create-starting="1">{state.message}</p>}
         <div className="lh-actions">
           <button type="button" className="lh-cancel" data-cancel="1" onClick={close}>{state.phase === 'starting' ? 'Close' : 'Cancel'}</button>
-          <button type="submit" ref={createButton} className="lh-create" data-create="1" disabled={state.phase === 'creating' || state.phase === 'starting' || !name.trim() || !zoneOk}>{state.phase === 'creating' ? `Building your world… ${secs} s` : 'Create world'}</button>
+          <button type="submit" ref={createButton} className="lh-create" data-create="1" disabled={state.phase === 'creating' || state.phase === 'starting' || !name.trim() || !zoneOk}>{state.phase === 'creating' ? `${state.message ? 'Waiting' : 'Building your world'}… ${secs} s` : 'Create world'}</button>
         </div>
         {state.phase === 'creating' && <p className="lh-wait dim" data-create-wait="1">{state.message ?? 'This takes 10–30 seconds. Then the world opens and you will get one line to give your agent.'}</p>}
       </form>

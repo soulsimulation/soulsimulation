@@ -1122,7 +1122,7 @@ export async function openLauncher(cfg = {}) {
     if (r.status === 503 && d.refused === 'world-starting') return starting;
     // #9694: a release pauses new worlds for some minutes; asked again with this key and address, the same world is made
     if (r.status === 503 && d.refused === 'worlds-paused')
-      return [503, { ok: false, code: 'worlds.paused', key, slug, retry_after: 10, message: 'New worlds are paused for some minutes while the site is updated. Yours is made as soon as they are back.' }];
+      return [503, { ok: false, code: 'worlds.paused', key, slug, retry_after: 10, message: 'New worlds are paused for some minutes while the site is updated. Keep this window open: yours is made as soon as they are back.' }];
     if (r.status !== 200 || d.world?.name !== slug) {
       const status = r.status === 401 ? 401 : r.status === 429 ? 429 : r.status === 409 ? 409 : r.status === 503 ? 503 : 400;
       return [status, { ok: false, code: d.refused ?? `directory.${r.status}`, message: d.refused === 'world-limit-machine' && typeof d.limit === 'string' ? d.limit : `the new engine did not make the world: ${d.refused ?? r.status}${d.detail ? ` (${d.detail})` : ''}`, ...(d.retry_after ? { retry_after: d.retry_after } : {}) }];
