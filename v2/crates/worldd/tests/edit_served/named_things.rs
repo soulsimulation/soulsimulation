@@ -122,6 +122,7 @@ pub(super) async fn room_of(
         "storage/barrel.json",
         "containers/hollow_stump.json",
         "containers/wall_niche.json",
+        "furniture/display_case.json",
     ] {
         let to = shipped.join(Path::new(file).file_name().unwrap());
         std::fs::copy(root.join(file), to).unwrap();
@@ -299,6 +300,15 @@ impl Room {
                 )
             })
             .collect()
+    }
+
+    /// Where Soul `who` stands: what its body is in, and its place there.
+    pub(super) fn stands(&self, who: usize) -> (Option<Id>, Vec3) {
+        let me = body_of(&self.w, self.w.souls[who]);
+        let copy = served_copy(&self.w).0;
+        let tree = copy.tree();
+        let n = tree.node(tree.handle(me).expect("there")).unwrap();
+        (n.parent(), n.place().expect("a place").position)
     }
 
     /// Refused as `name`, its words holding `says`, with nothing moved and nothing poured.
