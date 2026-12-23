@@ -45,13 +45,14 @@ type Reach = { mode: 'take' | 'put'; hand: 1 | 2; ahead?: number; aside?: number
   walksIn?: number;
   /** After that: this long after the moment the world turns it to face this way (degrees); a second thing taken (`then`) turns it too.
    *  The body's size class. All of it is on a thing that moves along its course, this far a second (mm). */
-  turns?: { after: number; to: number }; size?: string; rides?: number; /** The take falls this long after the start of a part of the world's record, µs. */ into?: number };
+  turns?: { after: number; to: number }; size?: string; rides?: number; /** The take falls this long after the start of a part of the world's record, µs. */ into?: number;
+  /** What the first thing is, and where its grip is on it (mm); a cup held at 40 mm if not said. */ thing?: { kind: string; grip: [number, number, number] } };
 const alongAt = (r: Reach, t: number) => (t - T0) / 1e6 * (r.rides ?? 0) / 1000;
 const DEG = Math.PI / 180;
 function takesOf(r: Reach) {
   const b = new V2Bridge({ rulesVersion: 'hand-after-a-reach/1' }), rot = [Q, 0, 0, 0] as const;
   const worn = r.size ? { body: 'ab'.repeat(32) } : {}, node = (id: string, parent: string | null, kind: string, pos: number[], extra = {}) => ({ id, parent, kind, pos, slot: null as number | null, rot, at: null, ...extra });
-  const onTable = { parent: 't.1', slot: 2, pos: [0, 0, 0], rot }, inHand = { parent: 'b.7', slot: r.hand, pos: [0, 0, 0], rot }, cup = node('c.1', 't.1', CUP, [0, 0, 0], { slot: 2 });
+  const onTable = { parent: 't.1', slot: 2, pos: [0, 0, 0], rot }, inHand = { parent: 'b.7', slot: r.hand, pos: [0, 0, 0], rot }, cup = node('c.1', 't.1', r.thing?.kind ?? CUP, [0, 0, 0], { slot: 2 });
   const to = r.mode === 'take' ? inHand : onTable, sits = node('b.7', 't.1', BODY, [0, 0, 0], { ...worn, soul: 'fixture-soul', slot: 1, at: r.seated ? T0 : null }), puts = r.then?.mode === 'put', inOther = { ...inHand, slot: 3 - r.hand }, second = node('c.2', puts ? 'b.7' : 't.1', CUP, [0, 0, 0], { slot: puts ? 3 - r.hand : 3 }), other = puts ? { ...onTable, slot: 3 } : inOther;
   const way = (r.walksIn ?? 0) * Math.PI / 180, faces = Math.atan2(r.aside ?? 0, r.ahead ?? 450), stops = AT + 50_000, facing = (a: number) => [Math.round(Math.cos(a / 2) * Q), 0, Math.round(-Math.sin(a / 2) * Q), 0];
   const floor = r.rides === undefined ? 'w.0' : 'r.1', turned = r.turns ? AT + r.turns.after : r.then && r.walksIn !== undefined ? AT + r.then.after : Infinity, turnedTo = r.turns ? r.turns.to * DEG : Math.atan2(r.then?.aside ?? 0, r.then?.ahead ?? 450);
@@ -61,6 +62,7 @@ function takesOf(r: Reach) {
   const lays = r.lays ? AT + r.lays.after : Infinity, then = r.then ? AT + r.then.after : Infinity, sat = r.sitsDown === undefined ? Infinity : AT + r.sitsDown + 500_000;
   b.receive({ t: 'snapshot', s: { nodes: [node('w.0', null, 'souls:place@1', [0, 0, 0], { family }), ...(r.rides === undefined ? [] : [node('r.1', 'w.0', 'fixture:ride@1', [0, 0, 0], { course: new Uint8Array([1]) })]),
     node('k.1', null, 'souls:kind@1', [0, 0, 0], { defines: CUP, entry: enc({ owner: 'thing', points: { grip: { role: 'grip', at_mm: [0, 40, 0] } } }) }),
+    ...(r.thing ? [node('k.3', null, 'souls:kind@1', [0, 0, 0], { defines: r.thing.kind, entry: enc({ owner: 'thing', points: { grip: { role: 'grip', at_mm: r.thing.grip } } }) })] : []),
     node('k.2', null, 'souls:kind@1', [0, 0, 0], { defines: TABLE, entry: enc({ owner: 'thing', slots: r.seated || r.sitsDown !== undefined ? { seat: { admits: 'body', posture: 'sit', at_mm: [0, 460, 0], yaw_mdeg: r.seated && r.then ? 90_000 : 0 } } : {} }) }), node('t.1', floor, TABLE, [0, 0, 0], { slots: [[1, 0, 460, 0, r.seated && r.then ? 90_000 : 0, 1], [2, r.ahead ?? 450, 760, r.aside ?? 0, 0, 1], [3, r.then?.ahead ?? 450, 760, r.then?.aside ?? 0, 0, 1], ...(r.lays ? [[4, r.lays.ahead, 760, r.lays.aside, 0, 1]] : [])] }), ...(r.then ? [second] : []),
     r.seated ? sits : node('b.7', floor, BODY, r.walksIn === undefined ? [0, 0, 0] : [Math.round(Math.cos(way) * walked(AT - 2_500_000)), 0, Math.round(Math.sin(way) * walked(AT - 2_500_000))], { ...worn, soul: 'fixture-soul', ...walker }), r.mode === 'put' ? { ...cup, parent: 'b.7', slot: r.hand } : cup], removed: [] } } as never);
   const moves = r.move ? [{ body: 'b.7', name: r.move[0], start: AT + r.move[1], ends: [AT + r.move[1] + r.move[2] / 2, AT + r.move[1] + r.move[2]], target: null as string | null, run: 'm' }] : [];
@@ -78,10 +80,11 @@ function takesOf(r: Reach) {
   return chunks.map((c) => ({ take: c.take, walked: gait.offsets(chunks as never, c as never) }));
 }
 type Frame = { ms: number; activity: string; palm: Record<'left' | 'right', THREE.Vector3>; holds: boolean; body: HumanViews; root: THREE.Object3D };
-/** Every picture from `before` µs before the world's moment (0.6 s) to 2.4 s after it, at 60 a second, `phase` s into the idle turns. */
-function play(tpl: Awaited<ReturnType<typeof template>>, r: Reach, phase: number, each?: (f: Frame) => void, before = 600_000): Frame[] {
+/** Every picture from `before` µs before the world's moment (0.6 s) to 2.4 s after it, at 60 a second, `phase` s into the idle turns.
+ *  `elsewhere`: looking back from a time when the things lie somewhere again, so the page has no picture of them for the hand. */
+function play(tpl: Awaited<ReturnType<typeof template>>, r: Reach, phase: number, each?: (f: Frame) => void, before = 600_000, elsewhere = false): Frame[] {
   const takes = takesOf(r); let inLayer = true;
-  const picture = (_entry?: unknown, mode?: string) => { if (mode !== 'probe' && inLayer) return null; const object = new THREE.Mesh(new THREE.BoxGeometry(.08, .08, .08), new THREE.MeshBasicMaterial()); return { object, grip: [0, .04, 0] as [number, number, number], bounds: { min: [-.04, 0, -.04] as [number, number, number], max: [.04, .08, .04] as [number, number, number] }, dispose() { object.geometry.dispose(); } }; };
+  const picture = (_entry?: unknown, mode?: string) => { if (mode !== 'probe' && (inLayer || elsewhere)) return null; const object = new THREE.Mesh(new THREE.BoxGeometry(.08, .08, .08), new THREE.MeshBasicMaterial()); return { object, grip: [0, .04, 0] as [number, number, number], bounds: { min: [-.04, 0, -.04] as [number, number, number], max: [.04, .08, .04] as [number, number, number] }, dispose() { object.geometry.dispose(); } }; };
   const people = new TakePeople(takes[0].take, { heldPicture: picture as never }), views = (people as unknown as { humans: HumanViews }).humans, out: Frame[] = [];
   const setFrame = views.setFrame.bind(views); views.setFrame = (s, ...more) => setFrame(s.map(({ bodyModel: _, ...p }) => p as never), ...more); // each rig in turn, whatever look the id picks
   people.setTemplates([tpl]);
@@ -313,7 +316,7 @@ test('#8856: from the moment of a take the grip of the thing is at the middle of
  *  a place (`handAt`, `otherAt`; the page reads the same fields of the world's frame). `near`: a Soul 1 m off to the side,
  *  which the body talks to (standing) or which faces it (seated). */
 function afterIdleLife(f: Frame, life: WorldIdleLife, seconds: number, r: Reach, near: boolean) {
-  const inner = f.body as unknown as { views: Map<string, { arms: (Arm & { side: number })[]; handAt?: unknown; otherAt?: unknown }>; heldPictures: Map<string, Map<string, { picture: { object: THREE.Object3D; grip: readonly number[] }; hand: 'left' | 'right' }>> };
+  const inner = f.body as unknown as { views: Map<string, { arms: (Arm & { side: number })[]; handAt?: unknown; otherAt?: unknown; prop?: { obj: THREE.Object3D } }>; heldPictures: Map<string, Map<string, { picture: { object: THREE.Object3D; grip: readonly number[] }; hand: 'left' | 'right' }>> };
   const [id, view] = [...inner.views][0], root = f.root, p = root.position.toArray() as [number, number, number];
   const yaw = -new THREE.Euler().setFromQuaternion(root.quaternion, 'YXZ').y, side = yaw + 1.0, seated = !!r.seated;
   const handContact = !!(view.handAt || view.otherAt), sideOf = (a: { side: number }) => (a.side > 0 ? 'left' : 'right');
@@ -326,6 +329,8 @@ function afterIdleLife(f: Frame, life: WorldIdleLife, seconds: number, r: Reach,
       const arm = view.arms.find((a) => (a.side > 0 ? 'left' : 'right') === hand)!;
       most = Math.max(most, picture.object.localToWorld(new THREE.Vector3(...picture.grip)).distanceTo(palm(arm, new THREE.Vector3())));
     }
+    // one thing is drawn in place of all a body holds that the page has no picture of: with two it is in one of the hands
+    if (view.prop?.obj.visible) { root.updateMatrixWorld(true); most = Math.min(...view.arms.filter((a) => r.then || sideOf(a) === (r.hand === 1 ? 'left' : 'right')).map((a) => view.prop!.obj.getWorldPosition(new THREE.Vector3()).distanceTo(palm(a, new THREE.Vector3())))); }
     return most;
   };
   const posed = view.arms.map((a) => palm(a, new THREE.Vector3()));
@@ -557,4 +562,60 @@ test('#9685: a hand that takes, and lays down again while the other hand takes, 
       }
     }
   } finally { setHumanGround(null); for (const [what, m] of Object.entries(most)) t.diagnostic(`laid down ${what}: the things ${m.slice(0, 3).map((x) => x.toFixed(0)).join(', ')} mm from their hands, a hand ${m[3].toFixed(0)} mm in a frame`); }
+});
+
+test('#8876: from a take to 1.5 s after it what the hand holds is drawn at the palm, the thing itself or, looking back at a take whose thing lies somewhere again, what the page draws in its place', async (t) => {
+  setHumanGround(() => 0);
+  const most: Record<string, number> = {};
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) {
+      const tpl = await template(name);
+      for (const [what, r] of [['the left hand', { mode: 'take', hand: 1 }], ['the right hand', { mode: 'take', hand: 2 }], ['far', { mode: 'take', hand: 1, ahead: 900, aside: 350 }],
+        ['after a walk', { mode: 'take', hand: 1, walksIn: 0 }], ['after a walk from the side', { mode: 'take', hand: 2, walksIn: 90 }], ['walking off with it', { mode: 'take', hand: 1, walk: 400_000 }], ['seated', { mode: 'take', hand: 1, ahead: 400, seated: true }],
+        ['with a thing in the other hand', { mode: 'take', hand: 1, then: { after: -1_500_000, ahead: 450, aside: 200 } }], ['with a thing in the other hand, the right', { mode: 'take', hand: 2, then: { after: -1_500_000, ahead: 450, aside: -200 } }],
+        ['a tray', { mode: 'take', hand: 1, thing: { kind: 'fixture:tray@1', grip: [180, 20, 0] } }], ['a tool', { mode: 'take', hand: 2, thing: { kind: 'fixture:hammer@1', grip: [0, 220, 0] } }]] as [string, Reach][])
+        for (const elsewhere of [false, true]) await t.test(`${name}: ${what}, ${elsewhere ? 'looking back' : 'the thing itself'}`, () => {
+          for (const phase of [0, 10]) {
+            const life = new WorldIdleLife(), off: string[] = [];
+            let frames = 0;
+            play(tpl, r, phase, (f) => {
+              if (f.ms < -1 || f.ms > 1500) return;
+              const inner = f.body as unknown as { views: Map<string, { prop?: { obj: THREE.Object3D } }>; heldPictures: Map<string, Map<string, { picture: { object: THREE.Object3D } }>> }, [id, view] = [...inner.views][0];
+              const itself = [...inner.heldPictures.get(id)?.values() ?? []].filter((x) => x.picture.object.visible).length;
+              assert.deepEqual([itself, !!view.prop?.obj.visible], elsewhere ? [0, true] : [r.then ? 2 : 1, false], `${f.ms.toFixed(0)} ms: the thing itself, or something in its place, never both`);
+              const d = afterIdleLife(f, life, (AT + f.ms * 1000) / 1e6 + phase, r, true), key = `${what}, ${elsewhere ? 'in its place' : 'itself'}`;
+              frames++; most[key] = Math.max(most[key] ?? 0, d.after);
+              if (d.after > 0.04) off.push(`${(d.after * 1000).toFixed(0)} mm at ${f.ms.toFixed(0)} ms, ${f.activity}`);
+            }, 600_000, elsewhere);
+            assert(frames > 80, 'the thing is held');
+            assert.deepEqual([off.length, off[0], off.at(-1)], [0, undefined, undefined], `${phase} s into the idle turns: off the palm`);
+          }
+        });
+    }
+  } finally { setHumanGround(null); t.diagnostic(`the most mm: ${JSON.stringify(Object.fromEntries(Object.entries(most).map(([k, v]) => [k, Math.round(v * 1000)])))}`); }
+});
+
+test('#8876: what lies across both hands of a musician goes with neither of them alone when idle life moves the body, and what is in one hand goes with it', async (t) => {
+  setHumanGround(() => 0);
+  const most: Record<string, number[]> = {};
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) {
+      const tpl = await template(name);
+      for (const [what, plays] of [['violin', { activity: 'play-music', instrument: 'violin' }], ['guitar', { activity: 'play-music', instrument: 'guitar' }], ['cup', { activity: 'idle', prop: 'cup' }]] as const) await t.test(`${name}: ${what}`, () => {
+        const views = new HumanViews(), life = new WorldIdleLife(), m = most[what] ??= [0, 0, 0];
+        views.setTemplates([tpl]);
+        try {
+          for (let k = 0; k < 240; k++) {
+            const seconds = 40 + k / 60;
+            views.setFrame([{ id: 'b.7', p: [0, 0, 0], yaw: 0, walk: 0, walkDist: 0, baseActivity: 'idle', ...plays } as never], seconds); views.render(1);
+            const root = views.bodyObject('b.7')!, d = afterIdleLife({ ms: k, activity: plays.activity, palm: {} as Frame['palm'], holds: true, body: views, root }, life, seconds, { mode: 'take', hand: 2 }, true);
+            m[0] = Math.max(m[0], d.moved.right.length()); m[1] = Math.max(m[1], Math.abs(d.after - d.before)); m[2] = Math.max(m[2], d.after);
+          }
+          assert.ok(m[0] > .02, 'idle life moves the hand');
+          if (what === 'cup') assert.ok(m[2] < .001, `it is ${(m[2] * 1000).toFixed(0)} mm off the palm`);
+          else assert.ok(m[1] < 1e-6, `it is moved ${(m[1] * 1000).toFixed(0)} mm to one hand, and off the other`);
+        } finally { views.clear(); }
+      });
+    }
+  } finally { setHumanGround(null); for (const [what, m] of Object.entries(most)) t.diagnostic(`${what}: the hand moved ${(m[0] * 1000).toFixed(0)} mm, followHands took it ${(m[1] * 1000).toFixed(0)} mm nearer its palm, ${(m[2] * 1000).toFixed(0)} mm off the right palm after`); }
 });
