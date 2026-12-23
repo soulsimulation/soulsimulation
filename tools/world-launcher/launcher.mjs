@@ -389,11 +389,11 @@ export async function openLauncher(cfg = {}) {
   if (oldRoot && B) throw new Error('launcher: --old-worlds-root serves the original worlds at the site root; drop --base');
   if (oldRoot && !authEnvFile) throw new Error('launcher: --old-worlds-root needs --auth-env (the original worlds sign in with Clerk)');
   const redirects = oldRoot ? redirectSwitch(join(dataDir, 'redirects.json'), log) : null;
-  const registry = new Registry(dataDir);
+  const registry = new Registry(dataDir, { keep: true, log });
   // #4986: the web build's files as a set the asset CDN can hold whole; the routed page loads its code from the CDN once
   // the launcher has seen that set's marker there (cutover.mjs `appCdn`). `cfg.edgeFetch` stands in for fetch in tests.
   const webFiles = appFiles(webDir);
-  const cutover = cutoverFence({ binding: cfg.cutoverBinding, log, ...(cfg.cutoverBindingFile ? { file: cfg.cutoverBindingFile } : {}), ...(cfg.edgeFetch ? { fetcher: cfg.edgeFetch } : {}), appSet: () => webFiles()?.set ?? null });
+  const cutover = cutoverFence({ binding: cfg.cutoverBinding, keep: join(dataDir, 'cutover-binding.json.kept'), log, ...(cfg.cutoverBindingFile ? { file: cfg.cutoverBindingFile } : {}), ...(cfg.edgeFetch ? { fetcher: cfg.edgeFetch } : {}), appSet: () => webFiles()?.set ?? null });
   /** D2b (0.134): a registry world its binding routes to the new engine (switched): the launcher never starts, wakes or
    *  keeps its old process; its page, views and reads are answered here (oldCold). A world turned back is old again. */
   const moved = (w) => !!w && !w.routeOnly && !!cutover?.v2Stream(w);
@@ -2208,7 +2208,7 @@ export async function openLauncher(cfg = {}) {
         const running = registry.worlds.filter((w) => pool.status(w.slug).status === 'running').length;
         const host = hostHealth(dataDir); // deploy/host-health.mjs (timer): `hostOk` (+ short `hostCodes` when not ok) public, the numbers loopback-only
         // lane L1: the guard's findings now, not at the timer's next run: wedged, held, crashloop, bootSlow, halted (codes public, texts loopback)
-        const worldProblems = pool.problems(), wcodes = [...new Set([...worldProblems.map((x) => x.code), ...readAlertProblems(dataDir).map((x) => x.code), ...(diskLow() ? ['disk'] : [])])];   // #2541: firing telemetry alerts too; #2538: the launcher's own disk floor raises `disk` now
+        const worldProblems = pool.problems(), wcodes = [...new Set([...worldProblems.map((x) => x.code), ...readAlertProblems(dataDir).map((x) => x.code), ...(diskLow() ? ['disk'] : []), ...(cutover?.kept?.() ? ['binding-kept'] : []) /* #9991 */])];   // #2541: firing telemetry alerts too; #2538: the launcher's own disk floor raises `disk` now
         // the alerts file read now supersedes the timer's copy of it, so a resolved alert clears at once
         const hc = host && !host.ok ? (host.codes ?? []).filter((c) => !c.startsWith('alert:')) : [];
         const hostOk = (host ? host.ok || (host.codes?.length > 0 && !hc.length) : true) && !wcodes.length, hostCodes = [...new Set([...hc, ...wcodes])];
