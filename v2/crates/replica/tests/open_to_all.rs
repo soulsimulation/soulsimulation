@@ -18,79 +18,137 @@ fn load(dir: &Path, into: &mut Vec<(String, Value)>) {
     }
 }
 
-/// The kinds that keep a field to some keep silent the acts that touch it, on their own thing or another's; the rest of
-/// content's acts are everyone's. Nothing here names a kind the rule does not read for itself.
+/// A kind that keeps a field to some, or whose acts touch one another kind keeps, has no act named; the acts of the
+/// rest of content's kinds are everyone's. Nothing here names a kind the rule does not read for itself.
 #[test]
-fn content_acts_that_touch_a_kept_field_are_not_everyones() {
+fn a_content_kind_that_touches_a_kept_field_is_silent_as_a_whole() {
     let mut kinds = Vec::new();
     load(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds"),
         &mut kinds,
     );
     let all = Value::Obj(kinds.clone());
-    let (mut open, mut kept) = (0, Vec::new());
-    for (kind, e) in &kinds {
-        for (form, _) in e.get("forms").and_then(Value::obj).unwrap_or(&[]) {
-            if open_to_all(&all, e, form) {
-                open += 1;
-            } else {
-                kept.push(format!("{kind} {form}"));
-            }
-        }
-    }
-    println!("#8122: {open} acts are everyone's; kept: {kept:?}");
-    let has = |s: &str| kept.iter().any(|k| k == s);
-    assert!(has("eden:card_hand draw") && has("eden:card_hand play"));
-    assert!(!kept.iter().any(|k| k.starts_with("eden:card_table ")));
-    assert!(!kept.iter().any(|k| k.starts_with("eden:chess_table ")));
-    assert!(open > 1_000, "most acts are everyone's: {open}");
+    let acts = |e: &Value| e.get("forms").and_then(Value::obj).unwrap_or(&[]).len();
+    let (open, silent): (Vec<_>, Vec<_>) = kinds
+        .iter()
+        .filter(|(_, e)| acts(e) > 0)
+        .partition(|(_, e)| open_to_all(&all, e));
+    let count = |of: &[&(String, Value)]| of.iter().map(|(_, e)| acts(e)).sum::<usize>();
+    let names: Vec<_> = silent.iter().map(|(k, _)| k.as_str()).collect();
+    println!(
+        "#8122: {} acts of {} kinds are named; {} acts of {names:?} are not",
+        count(&open),
+        open.len(),
+        count(&silent)
+    );
+    assert!(names.contains(&"eden:card_hand"));
+    assert!(!names.contains(&"eden:card_table") && !names.contains(&"eden:chess_table"));
+    assert!(count(&open) > 1_000, "most acts are everyone's");
 }
 
+/// An invented ballot, given one act at a time beside the one act that is everyone's.
 #[test]
-fn a_name_that_would_tell_a_kept_thing_is_not_everyones() {
-    let entry = parse(
-        r#"{ "kind": "test:ballot",
-          "state": { "yes": { "n": 28, "audience": { "rule": "owner" } }, "open": { "n": 29, "audience": { "rule": "everyone" } },
-            "count": { "n": 30 } },
-          "links": { "voter": { "n": 1, "audience": { "rule": "linked", "link": "voter" } }, "clerk": { "n": 2, "audience": { "rule": "everyone" } } },
-          "closed": { "audience": { "rule": "owner" }, "fields": ["count"] },
-          "forms": {
-            "wave": { "effects": [] },
-            "open_it": { "who": { "link": "clerk" }, "effects": [{ "change": "set", "field": "open", "to": true }] },
-            "vote_yes": { "effects": [{ "change": "set", "field": "yes", "by": 1 }] },
-            "ask_first": { "needs": [{ "need": "state", "field": "yes", "is": 1 }], "effects": [] },
-            "sign": { "effects": [{ "change": "link", "link": "voter", "from": "actor" }] },
-            "add": { "effects": [{ "change": "set", "field": "count", "by": 1 }] },
-            "later": { "effects": [{ "change": "timer", "form": "vote_yes" }] },
-            "answered": { "hatch": { "answers": { "fields": ["yes"] } }, "effects": [] },
-            "staged": { "stages": [{ "effects": [{ "change": "set", "field": "yes", "by": 1 }] }] },
-            "elsewhere": { "effects": [{ "change": "create", "kind": "test:slip@1", "set": [{ "field": "side", "to": 1 }] }] },
-            "nowhere": { "effects": [{ "change": "set", "field": "what", "to": 1 }] },
-            "round": { "effects": [{ "change": "timer", "form": "round" }] } } }"#,
-    )
-    .unwrap();
-    let slip = parse(
-        r#"{ "kind": "test:slip", "state": { "side": { "n": 28, "audience": { "rule": "creator" } } } }"#,
-    );
-    let kinds = Value::Obj(vec![
-        ("test:ballot".to_owned(), entry.clone()),
-        ("test:slip".to_owned(), slip.unwrap()),
-    ]);
-    for (form, want) in [
-        ("wave", true),
-        ("open_it", true),
-        ("round", true),
-        ("vote_yes", false),
-        ("ask_first", false),
-        ("sign", false),
-        ("add", false),
-        ("later", false),
-        ("answered", false),
-        ("staged", false),
-        ("elsewhere", false),
-        ("nowhere", false),
-        ("no_such_form", false),
+fn one_act_that_would_tell_a_kept_thing_silences_its_kind() {
+    let slip = r#"{ "kind": "test:slip", "state": { "side": { "n": 28, "audience": { "rule": "creator" } },
+          "open": { "n": 29, "audience": { "rule": "owner" } } } }"#;
+    let kinds = Value::Obj(vec![("test:slip".to_owned(), parse(slip).unwrap())]);
+    for (what, form, want) in [
+        ("nothing else", r#"{ "effects": [] }"#, true),
+        (
+            "an open field",
+            r#"{ "who": { "link": "clerk" }, "effects": [{ "change": "set", "field": "open", "to": true }] }"#,
+            true,
+        ),
+        (
+            "a form that sets itself off",
+            r#"{ "effects": [{ "change": "timer", "form": "x" }] }"#,
+            true,
+        ),
+        (
+            "words that are no kind",
+            r#"{ "effects": [{ "change": "set", "field": "open", "event": "test:told" }] }"#,
+            true,
+        ),
+        (
+            "its own kind",
+            r#"{ "effects": [{ "change": "create", "kind": "test:ballot@1", "into": "actor_hand" }] }"#,
+            true,
+        ),
+        (
+            "a vote",
+            r#"{ "effects": [{ "change": "set", "field": "yes", "by": 1 }] }"#,
+            false,
+        ),
+        (
+            "a need",
+            r#"{ "needs": [{ "need": "state", "field": "yes", "is": 1 }], "effects": [] }"#,
+            false,
+        ),
+        (
+            "a kept link",
+            r#"{ "effects": [{ "change": "link", "link": "voter", "from": "actor" }] }"#,
+            false,
+        ),
+        (
+            "a closed field",
+            r#"{ "effects": [{ "change": "set", "field": "count", "by": 1 }] }"#,
+            false,
+        ),
+        (
+            "a hatch's answer",
+            r#"{ "hatch": { "answers": { "fields": ["yes"] } }, "effects": [] }"#,
+            false,
+        ),
+        (
+            "a stage",
+            r#"{ "stages": [{ "effects": [{ "change": "set", "field": "yes", "by": 1 }] }] }"#,
+            false,
+        ),
+        (
+            "a field kept elsewhere",
+            r#"{ "effects": [{ "change": "create", "kind": "test:slip@1", "set": [{ "field": "side", "to": 1 }] }] }"#,
+            false,
+        ),
+        (
+            "a field kept only elsewhere",
+            r#"{ "effects": [{ "change": "create", "kind": "test:slip", "set": [{ "field": "open", "to": 1 }] }] }"#,
+            false,
+        ),
+        (
+            "a kind not found",
+            r#"{ "effects": [{ "change": "create", "kind": "test:gone@1", "set": [{ "field": "open", "to": 1 }] }] }"#,
+            false,
+        ),
+        (
+            "a kind not found, of several",
+            r#"{ "takes": { "a": { "type": "thing", "kind": ["test:slip", "test:gone"] } }, "effects": [] }"#,
+            false,
+        ),
+        (
+            "a kind held and not found",
+            r#"{ "needs": [{ "need": "hand", "holds": "test:gone" }], "effects": [] }"#,
+            false,
+        ),
+        (
+            "a field found nowhere",
+            r#"{ "effects": [{ "change": "set", "field": "what", "to": 1 }] }"#,
+            false,
+        ),
+        (
+            "a form found nowhere",
+            r#"{ "effects": [{ "change": "timer", "form": "gone" }] }"#,
+            false,
+        ),
     ] {
-        assert_eq!(open_to_all(&kinds, &entry, form), want, "{form}");
+        let entry = parse(&format!(
+            r#"{{ "kind": "test:ballot",
+              "state": {{ "yes": {{ "n": 28, "audience": {{ "rule": "owner" }} }}, "open": {{ "n": 29, "audience": {{ "rule": "everyone" }} }},
+                "count": {{ "n": 30 }} }},
+              "links": {{ "voter": {{ "n": 1, "audience": {{ "rule": "linked", "link": "voter" }} }}, "clerk": {{ "n": 2, "audience": {{ "rule": "everyone" }} }} }},
+              "closed": {{ "audience": {{ "rule": "owner" }}, "fields": ["count"] }},
+              "forms": {{ "read_it": {{ "needs": [{{ "need": "state", "field": "open", "is": true }}], "effects": [] }}, "x": {form} }} }}"#
+        ))
+        .unwrap();
+        assert_eq!(open_to_all(&kinds, &entry), want, "{what}");
     }
 }

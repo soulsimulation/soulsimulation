@@ -3608,6 +3608,8 @@ pub struct Acts {
     runs: BTreeMap<RunId, Id>,
     /// #8122: each run's act, by its intent, that its end may name to everyone ([`Acts::tellable`]).
     told: BTreeMap<Id, ToldAct>,
+    /// Whether all the acts of a kind are everyone's ([`everyones`]), by the kind's full name and its entry's.
+    everyones: BTreeMap<(String, String), bool>,
     /// The thing argument each body's run moves at or toward (C23).
     toward: BTreeMap<Id, Id>,
     /// The forms' timers (C24) pending on the due list, by id: each starts its form on its node when it fires.
@@ -3692,17 +3694,8 @@ struct ToldAct {
 }
 
 impl ToldAct {
-    /// Form `form` of `entry` on `node`, when all it reads, needs and writes is everyone's.
-    fn of(
-        kinds: &Json,
-        entry: &Json,
-        form: &str,
-        node: Id,
-        args: &skills::form_runner::Args,
-    ) -> Option<ToldAct> {
-        if !replica::rules::open_to_all(kinds, entry, form) {
-            return None;
-        }
+    /// Form `form` of `entry`, a kind all of whose acts are everyone's, on `node`.
+    fn of(entry: &Json, form: &str, node: Id, args: &skills::form_runner::Args) -> Option<ToldAct> {
         let ns = entry.get("kind")?.str()?.split(':').next()?;
         Some(ToldAct {
             verb: format!("{ns}:{form}"),
@@ -3719,16 +3712,34 @@ impl ToldAct {
         })
     }
 
-    /// Whether its thing and those its arguments name are kept from nobody: in the tree, neither closed containers nor
-    /// in one, and not marked private.
+    /// Whether its thing and those its arguments name are kept from nobody: neither closed containers nor in one, and not
+    /// marked private. One gone from the tree is kept from nobody: it was there as the act began, when this was asked
+    /// first, and a missing name would tell that the act took it.
     fn open(&self, tree: &Tree, kinds: &Json) -> bool {
         let closed = crate::closed::Closed::of(kinds.obj().unwrap_or(&[]));
         std::iter::once(&self.node).chain(&self.with).all(|id| {
-            tree.handle(*id).is_some()
-                && !closed.holds(tree, *id)
-                && replica::who_may::ownership(tree, *id).is_none_or(|(_, private, _)| !private)
+            tree.handle(*id).is_none()
+                || !closed.holds(tree, *id)
+                    && replica::who_may::ownership(tree, *id).is_none_or(|(_, private, _)| !private)
         })
     }
+}
+
+/// #8122: whether all the acts of `node`'s kind are everyone's (`replica::rules::open_to_all`), worked out once for each
+/// kind: a world's entries do not change while it runs, and a creator's kind has its record's hash in its full name.
+fn everyones(
+    known: &mut BTreeMap<(String, String), bool>,
+    kinds: &Json,
+    tree: &Tree,
+    node: Id,
+    entry: &Json,
+) -> bool {
+    let Some(n) = tree.handle(node).and_then(|h| tree.node(h)) else {
+        return false;
+    };
+    *known
+        .entry((n.kind().as_str().to_owned(), entry_of(&n).to_owned()))
+        .or_insert_with(|| replica::rules::open_to_all(kinds, entry))
 }
 
 /// #9046: the place-classes jobs out on the edit checker, oldest first, each the things it judges again. The checker
@@ -5754,6 +5765,7 @@ impl Acts {
             own: Controller::new(),
             runs: BTreeMap::new(),
             told: BTreeMap::new(),
+            everyones: BTreeMap::new(),
             toward: BTreeMap::new(),
             timers: BTreeMap::new(),
             fired: Vec::new(),
@@ -7696,7 +7708,9 @@ impl Acts {
                         self.runs.insert(run, intent.id);
                     }
                     if let Asked::Started(_) = a {
-                        let told = ToldAct::of(&self.kinds, &entry, form, *node, &all)
+                        let told = everyones(&mut self.everyones, &self.kinds, tree, *node, &entry)
+                            .then(|| ToldAct::of(&entry, form, *node, &all))
+                            .flatten()
                             .filter(|t| t.open(tree, &self.kinds));
                         match told {
                             Some(t) => self.told.insert(intent.id, t),

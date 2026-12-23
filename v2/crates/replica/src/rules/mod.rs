@@ -568,58 +568,60 @@ fn audience_of<'a>(
     }
 }
 
-/// Whether all that form `form` of `entry` reads, needs or writes is everyone's (#8122): each field and link it names,
-/// and each its code hatch answers, has the audience `everyone` in its own kind and in every kind of `kinds` it
-/// names, and so has each form it sets off. What is named and found nowhere is not everyone's: closed on a doubt. An
-/// entry of the log that every reader gets may name an act only then, as its name alone can tell what a field keeps.
-pub fn open_to_all(kinds: &Value, entry: &Value, form: &str) -> bool {
+/// The keys of a form whose words are kinds, plain or pinned (`namespace:name`, `namespace:name@version`): each must be
+/// found for [`open_to_all`] to judge what the form touches there.
+const KIND_KEYS: [&str; 4] = ["kind", "held", "holds", "holds_none"];
+
+/// Whether all that the acts of `entry` read, need or write is everyone's (#8122): each field and link its forms name,
+/// and each a code hatch of theirs answers, has the audience `everyone` in its own kind and in every kind of `kinds`
+/// the forms name. Closed on a doubt: a field, link, form or kind named and found nowhere is not everyone's. The kind
+/// is judged as a whole, so the acts at a thing are named in the log's public entries always or never: were only the
+/// kept ones left out, a missing name would tell which act it was.
+pub fn open_to_all(kinds: &Value, entry: &Value) -> bool {
     #[derive(Default)]
     struct Named<'a> {
         /// Each field (`state`) or link (`links`) named.
         parts: Vec<(&'static str, &'a str)>,
         kinds: Vec<&'a Value>,
         forms: Vec<&'a str>,
+        /// A kind named and not found.
+        lost: bool,
     }
-    fn read<'a>(all: &'a Value, v: &'a Value, out: &mut Named<'a>) {
-        match v {
-            Value::Obj(pairs) => {
-                for (key, v) in pairs {
-                    match (key.as_str(), v) {
-                        ("field" | "into_field", Value::Str(s)) => out.parts.push(("state", s)),
-                        ("link" | "next", Value::Str(s)) => out.parts.push(("links", s)),
-                        ("form", Value::Str(s)) => out.forms.push(s),
-                        ("fields", Value::Arr(a)) => {
-                            let named = a.iter().filter_map(Value::str);
-                            out.parts.extend(named.map(|s| ("state", s)));
-                        }
-                        _ => read(all, v, out),
-                    }
-                }
+    fn read<'a>(all: &'a Value, key: &str, v: &'a Value, out: &mut Named<'a>) {
+        match (key, v) {
+            (_, Value::Obj(pairs)) => pairs.iter().for_each(|(k, v)| read(all, k, v, out)),
+            ("fields", Value::Arr(a)) => {
+                let named = a.iter().filter_map(Value::str);
+                out.parts.extend(named.map(|s| ("state", s)));
             }
-            Value::Arr(a) => a.iter().for_each(|v| read(all, v, out)),
-            // A kind, plain or pinned (`namespace:name`, `namespace:name@version`).
-            Value::Str(s) if s.contains(':') => {
+            (_, Value::Arr(a)) => a.iter().for_each(|v| read(all, key, v, out)),
+            ("field" | "into_field", Value::Str(s)) => out.parts.push(("state", s)),
+            ("link" | "next", Value::Str(s)) => out.parts.push(("links", s)),
+            ("form", Value::Str(s)) => out.forms.push(s),
+            (_, Value::Str(s)) if s.contains(':') => {
                 let plain = s.split('@').next().unwrap_or(s);
-                out.kinds.extend(all.get(plain).or_else(|| all.get(s)));
+                let own = out.kinds[0].get("kind").and_then(Value::str) == Some(plain);
+                match all.get(plain).or_else(|| all.get(s)) {
+                    Some(k) => out.kinds.push(k),
+                    None => out.lost |= !own && KIND_KEYS.contains(&key),
+                }
             }
             _ => {}
         }
     }
+    let Some(forms) = entry.get("forms") else {
+        return true;
+    };
     let mut out = Named {
         kinds: vec![entry],
-        forms: vec![form],
         ..Named::default()
     };
-    let mut at = 0;
-    while let Some(name) = out.forms.get(at).copied() {
-        at += 1;
-        if out.forms[..at - 1].contains(&name) {
-            continue;
-        }
-        let Some(f) = entry.get("forms").and_then(|f| f.get(name)) else {
-            return false;
-        };
-        read(kinds, f, &mut out);
+    // (a form's own name is no key of the entry's language)
+    for (_, form) in forms.obj().unwrap_or(&[]) {
+        read(kinds, "", form, &mut out);
+    }
+    if out.lost || out.forms.iter().any(|f| forms.get(f).is_none()) {
+        return false;
     }
     let everyone =
         |a: Option<&Value>| a.and_then(|a| a.get("rule")).and_then(Value::str) == Some("everyone");

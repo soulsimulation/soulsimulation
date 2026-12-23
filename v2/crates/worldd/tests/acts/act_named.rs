@@ -43,7 +43,7 @@ fn unnamed(how: &str) -> End {
 }
 
 /// A card played is told to a player at the table by its name and its table, and to nobody 15 m off; an act given up is
-/// not named, and a vote in a closed ballot is not, whichever way it went.
+/// not named. (One that takes its own thing out of the world is: `a1_a6_halve_...` in `setdown.rs`.)
 #[test]
 fn i8122_an_acts_end_names_it_only_where_all_of_it_is_everyones() {
     let far = Vec3::new(table_at().x - 15_000_000, 0, table_at().z);
@@ -69,12 +69,6 @@ fn i8122_an_acts_end_names_it_only_where_all_of_it_is_everyones() {
     g.ok(0, "test:play_card", 60);
     assert_eq!(ends(&g, 0).last(), Some(&done("test:play_card", wheel())));
 
-    // The two votes read alike.
-    g.ok(1, "test:vote_yes", 20);
-    g.ok(2, "test:vote_no", 20);
-    assert_eq!(ends(&g, 1).last(), Some(&unnamed("done")));
-    assert_eq!(ends(&g, 2).last(), Some(&unnamed("done")));
-
     // What each is sent, read from the view tier: the one beside it is told the act, the one far off is told nothing.
     let views = g.views(&[member(1), member(0), member(3)], Level::Full);
     let told = |at: usize| -> Vec<End> {
@@ -90,6 +84,32 @@ fn i8122_an_acts_end_names_it_only_where_all_of_it_is_everyones() {
     println!("#8122 beside: {:?}; far off: {:?}", told(0), told(2));
     assert!(told(0).contains(&done("test:play_card", wheel())));
     assert!(told(2).is_empty(), "nothing reaches the one far off");
+    g.world.stop();
+}
+
+/// At a table with one act that touches what only its owner may read, a vote, no act is named: to one beside them the
+/// end of a vote and the end of a deal by the same player are the same, so a missing name does not tell who voted.
+#[test]
+fn i8122_a_kept_act_silences_its_kind_so_a_missing_name_tells_nothing() {
+    let mut g = Game::ballot();
+    g.sit(0, 200);
+    g.sit(1, 200);
+    for act in ["test:vote", "test:deal"] {
+        g.ok(0, act, 20);
+        assert_eq!(ends(&g, 0).last(), Some(&unnamed("done")), "{act}");
+    }
+    let views = g.views(&[member(1), member(0)], Level::Full);
+    let told: Vec<_> = views[0]
+        .0
+        .iter()
+        .filter(|(_, n, f)| n == answers::FORM_ENDED && f.get(&1) == Some(&member(0).to_value()))
+        .map(|(_, _, f)| f)
+        .collect();
+    println!("#8122 vote and deal, as one beside is told: {told:?}");
+    let [.., vote, deal] = told.as_slice() else {
+        panic!("two ends: {told:?}")
+    };
+    assert_eq!(vote, deal);
     g.world.stop();
 }
 
