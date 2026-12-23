@@ -1,7 +1,9 @@
 <!--
-Required (docs/process/agent-workflow.md#pr-body): the issue link and a one-line summary, the first two lines below.
-The proof bot adds the CI run link. Everything after them is an optional journal entry: `proof-ok` reports it as
-advice and never fails on it. It does fail on device details anywhere, and at T3-T4 until the maintainer signs off.
+Required (docs/process/agent-workflow.md#pr-body): the issue link, a one-line summary (the first two lines below) and a
+link to the `ci` run, which you add yourself. Then the evidence for each acceptance criterion; the headings below are
+the usual way to give it. `proof-ok` always passes and reads none of this: the reviewer does. T3 and T4 still wait for
+their sign-off. `node tools/proof/acceptance.mjs check --body <file>` gives advice on the text. No check reads it for
+device details (paths, hosts, addresses), so run `node tools/proof/publication.mjs <file>` on it before you post it.
 How to fill the rest: .claude/skills/journal/SKILL.md. Clips and images are links (tools/proof/upload.mjs), never
 files in the tree.
 -->
@@ -29,7 +31,7 @@ Tier: T?
      the journey, world template, viewport, duration, commit, and the moment the change is visible.
      An entry (content/kinds): the `pnpm entry prove <family>` verdict and its sheets (.claude/skills/entry/SKILL.md). -->
 - proof.json:
-- clips: <!-- explicit Full-resolution uncut video links + dimensions/duration; reduced GIF previews are pointers only -->
+- clips: <!-- an uncut, real-speed clip when the change is visible: explicit Full-resolution video links + dimensions/duration; reduced GIF previews are pointers only -->
 - images:
 
 ## Self-audit
