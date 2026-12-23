@@ -74,24 +74,30 @@ const whole = map(player.snapshot());
 const ground = whole.filter(fieldsOf); if (ground.length !== 1) console.log([...new Set(whole.map((n) => n.get(2)))].slice(0, 40).join(' '), whole.length); if (ground.length !== 1) throw new Error(`${ground.length} nodes with terrain`);
 const gid = ground[0].get(1), gkey = idOf(gid), tiles = fieldsOf(ground[0]).get(25), tileBytes = tiles.reduce((a, t) => a + t[2].length + t[3].length, 0);
 console.log(`the ground: ${tiles.length} tiles, ${tileBytes} bytes of heights and classes; its whole record ${encode(ground[0]).length} bytes; fields ${[...fieldsOf(ground[0]).keys()].join(' ')}`);
-const query = (q) => map(player.query(encode(q))), cutMs = new Map([...log('world').matchAll(/^stream-trace part (\d+) .*?handed to its writer in (\d+) ms/gm)].map((m) => [Number(m[1]), Number(m[2])]));
+const query = (q) => map(player.query(encode(q))), cutMs = new Map([...log('world').matchAll(/^stream-trace part (\d+) .*?handed to its writer in (\d+) ms/gm)].map((m) => [Number(m[1]), Number(m[2])])), how = new Map([...log('world').matchAll(/^stream-trace part (\d+) .*?, (whole|by rows):/gm)].map((m) => [Number(m[1]), m[2]]));
 const KIND = { 1: 'made', 2: 'removed', 3: 'moved slot', 4: 'a field set', 5: 'a link made', 6: 'a link ended', 7: 'motion', 8: 'rows' }, TRANSFER = { 1: 'leave', 2: 'arrive', 3: 'settle', 4: 'return' };
 const has = (v) => { if (idOf(v) === gkey) return true; if (Array.isArray(v)) return v.some(has); if (v instanceof Map) return [...v.values()].some(has); return false; };
-const rows = [], why = new Map(); let last = Buffer.from(encode(ground[0]));
+const rows = [], why = new Map(); 
+// what of the ground's record differs from before, but its own count of changes (10)
+const parts = (n) => { const out = new Map(); for (const [k, v] of n) if (k === 6) for (const [f, x] of v) out.set(`field ${f}`, Buffer.from(encode(x))); else if (k === 9) for (const l of v) out.set(`link ${String(l[1]).split('@')[0]} ${idOf(l[0])}`, Buffer.from(encode(l))); else if (k !== 10) out.set(`${{ 1: 'id', 2: 'kind', 3: 'parent', 4: 'slot', 5: 'audience', 7: 'pose', 8: 'motion' }[k] ?? k}`, Buffer.from(encode(v))); return out; };
+const differs = (a, b) => { const out = []; for (const [k, v] of b) if (!a.has(k)) out.push(`${k.replace(/ \S+$/, k.startsWith('link') ? '' : '$&')} added`); else if (!a.get(k).equals(v)) out.push(`${k} changed`); for (const k of a.keys()) if (!b.has(k)) out.push(`${k.replace(/ \S+$/, k.startsWith('link') ? '' : '$&')} gone`); return out; };
+const spent = { query: [], decode: [], copy: [] }, diffs = new Map(); let last = parts(map(player.query(encode(new Map([[1, 1], [2, gid]])))));
+console.log(`  its record but the tiles: ${encode(new Map([...ground[0]].map(([k, v]) => [k, k === 6 ? new Map([...v].filter(([f]) => f !== 25)) : v]))).length} bytes, of them its links ${encode(ground[0].get(9)).length} (${ground[0].get(9).length} links)`);
 for (let n = first; existsSync(join(at, String(n))); n++) {
-  const bytes = readFileSync(join(at, String(n))), played = JSON.parse(player.play(bytes));
+  const bytes = readFileSync(join(at, String(n))), t0 = performance.now(), played = JSON.parse(player.play(bytes)), playMs = performance.now() - t0;
   const changed = query(new Map([[1, 5], [2, version]])).map(([id]) => id); version = played.version;
   const named = changed.some((id) => idOf(id) === gkey), inner = Buffer.from(unpack(map(bytes).get(6)));
   const time = (ids) => { const a = performance.now(); if (ids.length) query(new Map([[1, 7], [2, ids]])); return performance.now() - a; };
   const others = changed.filter((id) => idOf(id) !== gkey); time(others);
-  const row = { n, named, bytes: bytes.length, plain: inner.length, tiles: tiles.filter((t) => inner.includes(Buffer.from(t[2])) && t[2].some((x) => x !== t[2][0])).length, cut: cutMs.get(n), changed: changed.length, all: time(changed), less: time(others) };
+  const row = { n, named, bytes: bytes.length, plain: inner.length, tiles: tiles.filter((t) => inner.includes(Buffer.from(t[2])) && t[2].some((x) => x !== t[2][0])).length, cut: cutMs.get(n), how: how.get(n), play: playMs, changed: changed.length, all: time(changed), less: time(others) };
   if (named) {
-    const now = Buffer.from(encode(query(new Map([[1, 1], [2, gid]])))); row.same = now.equals(last); last = now;
+    const a = performance.now(), raw = player.query(encode(new Map([[1, 7], [2, [gid]]]))), b = performance.now(), rec = map(raw)[0], c = performance.now(); const copy = fieldsOf(rec).get(25).map((t) => [t[0], t[1], t[2].slice(), t[3].slice()]), d = performance.now(); if (copy.length) { spent.query.push(b - a); spent.decode.push(c - b); spent.copy.push(d - c); }
+    const now = parts(rec), diff = differs(last, now); last = now; row.same = !diff.length; for (const x of new Set(diff)) diffs.set(x, (diffs.get(x) ?? 0) + 1);
     const here = new Set();
     for (const e of map(inner).get(2) ?? []) {
       for (const c of e.get(7) ?? []) if (has(c) && c.get(1) !== 7) here.add(`${KIND[c.get(1)] ?? c.get(1)}${c.get(1) === 4 || c.get(1) === 8 ? ` ${c.get(3)}` : ''}${c.get(1) === 5 ? ` ${c.get(3)}` : ''}`);
       const t = e.get(9); if (t instanceof Map && has(t)) here.add(`transfer ${TRANSFER[t.get(1)] ?? t.get(1)}`);
-      if (idOf(e.get(6)) === gkey) here.add('written by the ground itself');
+      if (idOf(e.get(6)) === gkey) here.add(`written by the ground itself: ${e.get(9) instanceof Map ? `transfer ${TRANSFER[e.get(9).get(1)] ?? e.get(9).get(1)}` : [...new Set((e.get(7) ?? []).map((c) => KIND[c.get(1)]))].join('+') || (e.get(8) ?? []).map((x) => x.get(1)).join('+') || `keys ${[...e.keys()].join(' ')}`}`);
     }
     if (!here.size) here.add(`not named in it; it holds ${[...new Set((map(inner).get(2) ?? []).flatMap((e) => [...(e.get(7) ?? []).map((c) => KIND[c.get(1)]), ...(e.get(9) instanceof Map ? [`transfer ${TRANSFER[e.get(9).get(1)] ?? e.get(9).get(1)}`] : [])]))].join(', ')}`);
     for (const h of here) why.set(h, (why.get(h) ?? 0) + 1);
@@ -103,4 +109,7 @@ const late = rows.slice(4), yes = late.filter((r) => r.named), no = late.filter(
 console.log(`the ground is named in ${yes.length} of ${late.length} parts (the first four left out); its record the same bytes as before in ${yes.filter((r) => r.same).length} of them; parts that hold any tile's heights: ${late.filter((r) => r.tiles).length}`);
 told('named', yes); told('not named', no);
 console.log(`  why: ${[...why].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k}: ${n}`).join('; ')}`);
+console.log(`  what differs in its record: ${[...diffs].sort((a, b) => b[1] - a[1]).slice(0, 14).map(([k, n]) => `${k}: ${n}`).join('; ') || 'nothing'}`);
+console.log(`  the ground alone, each time: query ${mean(spent.query).toFixed(1)} ms, decoding ${mean(spent.decode).toFixed(1)}, copying its tiles ${mean(spent.copy).toFixed(1)}; playing the part ${mean(yes.map((r) => r.play)).toFixed(1)} ms, one that does not name it ${mean(no.map((r) => r.play)).toFixed(1)}`);
+for (const h of ['whole', 'by rows']) console.log(`  parts cut ${h}: named ${yes.filter((r) => r.how === h).length}, ${mean(yes.filter((r) => r.how === h).map((r) => r.cut)).toFixed(1)} ms; not named ${no.filter((r) => r.how === h).length}, ${mean(no.filter((r) => r.how === h).map((r) => r.cut)).toFixed(1)} ms`);
 process.exit(0);
