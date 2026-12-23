@@ -2135,6 +2135,65 @@
    }
   },
   {
+   "name": "pick_one_out_of_reach",
+   "act": {
+    "this": "p1",
+    "form": "pick_one"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "fruiting",
+       "fruit": 3
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       400,
+       2000
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "tug": {
+      "reach_mm": 600
+     },
+     "slide": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "out_of_reach",
+    "need": 3,
+    "detail": {
+     "point": "soil",
+     "move": "tug"
+    },
+    "fix": {
+     "step": "walk_to",
+     "point": "soil"
+    }
+   }
+  },
+  {
    "name": "pick_last_of_one",
    "act": {
     "this": "p1",
