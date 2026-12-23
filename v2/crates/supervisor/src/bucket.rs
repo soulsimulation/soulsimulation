@@ -144,10 +144,19 @@ pub fn waiting_says<T>(
     say: impl Fn(&replica::effects::Refusal, std::time::Duration) + 'static,
     f: impl FnOnce() -> T,
 ) -> T {
-    let before = ON_WAIT.with(|w| w.replace(Some(Box::new(say))));
-    let out = f();
-    ON_WAIT.with(|w| *w.borrow_mut() = before);
-    out
+    let mut before = ON_WAIT.with(|w| w.replace(Some(Box::new(say))));
+    // Put back when `f` panics too (#9833): the history archiver begins anew on the same thread.
+    let _back = Back(move || ON_WAIT.with(|w| *w.borrow_mut() = before.take()));
+    f()
+}
+
+/// Runs its closure when it is dropped, a panic's unwinding included.
+struct Back<F: FnMut()>(F);
+
+impl<F: FnMut()> Drop for Back<F> {
+    fn drop(&mut self) {
+        (self.0)();
+    }
 }
 
 /// Runs `f` with this thread's reads through a [`Patient`] store tried again when the store is out of reach (#1960):
@@ -155,9 +164,8 @@ pub fn waiting_says<T>(
 /// are tried once, as before.
 pub fn patiently<T>(f: impl FnOnce() -> T) -> T {
     let before = PATIENT.with(|p| p.replace(true));
-    let out = f();
-    PATIENT.with(|p| p.set(before));
-    out
+    let _back = Back(move || PATIENT.with(|p| p.set(before)));
+    f()
 }
 
 /// A store whose reads (`get`, `list`) made [`patiently`] are tried again after each of `waits` while the store

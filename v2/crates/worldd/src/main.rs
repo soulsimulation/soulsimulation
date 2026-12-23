@@ -2,6 +2,7 @@
 //! #2730), the fork request (K6, #2670), and `serve`, a world from its folder behind the gateway (C1, #3365).
 
 mod compactor;
+mod entries_mend;
 mod entries_upgrade;
 mod fork;
 mod gateway_link;

@@ -111,7 +111,8 @@ prove interrupted pending operations or crash replay.
    sequence, ...], 6: {name: id}}`, naming the entries that carried it out (one act may be several, since each entry
    writes one node); 6 is an edit's (rule 15), left out when empty. An undo's or redo's that left something its edit
    had set as it is now adds `8: words` and `11: [name, ...]` (#9771: `souls:weather`, a creator's weather that has
-   ended by itself since; the rest of the edit is undone). A refusal is `{.., 3: 2, 4: reason, 5: version
+   ended by itself since; the rest of the edit is undone), and so does an edit's whose state values were brought to
+   ones their fields take (rule 15: `souls:state-value`, #9928). A refusal is `{.., 3: 2, 4: reason, 5: version
    now, 6: [node, ...], 7: operation, 8: detail}`, naming what changed since its basis (6 left out when empty), for an
    edit, the operation that failed by its place in the batch (7 left out when none), and the refusal's own words
    (8: UTF-8 bytes, at most 240, left out when it has none; words over 240 are cut at a word and end in `…`, and a
@@ -345,7 +346,13 @@ where it stepped off.
     split so no text is over the text limit. Any actor's edit reads; the world refuses one from anyone but its
     creator (`edit.not-the-creator`), checks the rest off the clock thread and answers each batch once (rule 8): a
     receipt mapping each name to the id the world minted, or the refusal's name and the operation that failed (a
-    thing whose solid would stand through another's: `edit.overlaps-thing`, #8001). Code:
+    thing whose solid would stand through another's: `edit.overlaps-thing`, #8001). A value for a thing's state is
+    held to the entry of the thing's kind (#9928): `true` or `false`, a whole number within its limits, a name of its
+    list. A batch that is one set is refused `state.value` for a wrong one, with what the field takes. Any other batch
+    is never refused for it, since nothing tells an import, a clone and a saved batch from what a creator writes by
+    hand: a number is brought to its nearest limit, anything else to the entry's default, and the receipt says what
+    became of it (rule 8). Only what the batch brings is judged, not what the world holds; text, lists, schedules,
+    amounts that change with time and kinds with no entry are not. Code: `worldd::state_values`. The batch's code:
     `replica::edit::wire`. With `8: page` and nothing else it is no edit but a question (#8862): which edits the
     world still keeps for undo, the newest with `[]`, else those before the edit of that `first` with `[first]` (#8936
     changed this from `8: first` with 0 for the newest: the edit of the world's first effect is told with `first` 0,
