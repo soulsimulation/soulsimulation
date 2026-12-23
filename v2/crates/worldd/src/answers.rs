@@ -13833,7 +13833,7 @@ pub fn start<S: Storage + 'static>(
         ways_out: 0,
         ways_gone: false,
         edited: Vec::new(),
-        history: sim::edit::undo::History::default(),
+        history: sim::edit::undo::History::of(&kinds),
         closed,
         containers,
         creator: edits_of,
