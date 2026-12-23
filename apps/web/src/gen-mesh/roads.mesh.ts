@@ -49,7 +49,7 @@ const onOther = (others: Other[], x: number, z: number, pad = 0) => others.some(
  */
 type Junction = { x: number; z: number; r: number; other: Other; kind: 'x' | 't-mine' | 't-theirs'; side?: [number, number]; d?: [number, number]; wEnd?: number; wThru?: number };
 const RF = 2.5; // corner fillet radius (m)
-function junctions(L: Line, w: number, others: Other[]): Junction[] {
+function junctions(id: string, L: Line, w: number, others: Other[]): Junction[] {
   const out: Junction[] = [];
   const ends = (M: Line) => [{ p: M.c[0], q: 0 }, { p: M.c[M.c.length - 1], q: M.total }];
   /** A tee where line E (width wE) ends on line T (width wT): centre on T, T's direction d, normal n toward E. */
@@ -66,9 +66,13 @@ function junctions(L: Line, w: number, others: Other[]): Junction[] {
     const far = Math.max(w, o.w) / 2 + 3.5;
     if (lx0 > o.bb[2] + far || lx1 < o.bb[0] - far || lz0 > o.bb[3] + far || lz1 < o.bb[1] - far) continue;
     const r = Math.max(w, o.w) / 2 + 1.4;
-    const tees: Junction[] = [];
+    let tees: Junction[] = [];
     for (const { q } of ends(L)) { const j = tee(L, q, o.L, w, o.w, 't-mine', o); if (j) tees.push(j); }
     for (const { q } of ends(o.L)) { const j = tee(o.L, q, L, o.w, w, 't-theirs', o); if (j) tees.push(j); }
+    // Two roads that end on each other at one place (one goes on where the other stops): only one of them ends on the
+    // other, or both would give way and leave the ground they share bare (#9953). The wider goes through, then the lower id.
+    const through = w !== o.w ? w > o.w : id < o.id;
+    tees = tees.filter((j) => j.kind === (through ? 't-theirs' : 't-mine') || !tees.some((k) => k.kind !== j.kind && Math.hypot(k.x - j.x, k.z - j.z) < r + 3));
     out.push(...tees);
     for (let i = 1; i < L.c.length; i++) for (let j = 1; j < o.L.c.length; j++) {
       const p = L.c[i - 1], p2 = L.c[i], q = o.L.c[j - 1], q2 = o.L.c[j];
@@ -98,6 +102,8 @@ function fillets(soup: Soup, j: Junction, G: (x: number, z: number, lift: number
     // corner C on the through road's edge at the ending road's edge; a runs away along the through edge, b runs up the ending road
     const C: [number, number] = [j.x + n[0] * e0 + d[0] * sgn * (j.wEnd! / 2), j.z + n[1] * e0 + d[1] * sgn * (j.wEnd! / 2)];
     const a: [number, number] = [d[0] * sgn, d[1] * sgn], b = n;
+    // no corner where the through road has ended or turned away: the flare would lie loose on the ground (#9953)
+    if (nearestOn(j.other.L, C[0] + a[0] * RF - n[0] * e0, C[1] + a[1] * RF - n[1] * e0).d > e0) continue;
     const P = (s: number, t: number): [number, number] => [C[0] + a[0] * s + b[0] * t, C[1] + a[1] * s + b[1] * t];
     const N = 5;
     for (let i = 0; i < N; i++) for (let k = 0; k < N; k++) {
@@ -123,7 +129,7 @@ export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D |
   const ground = (x: number, z: number) => ctx.model.terrain.sample(x, z);
   const grade = gradeOf(p, e.shape), spans: Span[] = grade?.spans ?? [];
   const inSpan = (q: number) => spans.some((sp) => q >= sp.from - 0.01 && q <= sp.to + 0.01);
-  const others = otherRoads(ctx.model, e), juncs = junctions(L, w, others);
+  const others = otherRoads(ctx.model, e), juncs = junctions(e.id, L, w, others);
   const inJunc = (x: number, z: number, pad = 0) => juncs.some((j) => kerbCut(j, x, z, pad));
   const giveWay = (x: number, z: number) => juncs.some((j) => (j.kind === 'x' && inPatch(j, x, z, -0.3)) || (j.kind === 't-mine' && inBB(j.other, x, z) && nearestOn(j.other.L, x, z).d < j.other.w / 2 + 0.05));
   const base = rgb(typeof p.color === 'string' && /^#/.test(p.color) ? p.color : BASE[mat] ?? BASE.cobble);
