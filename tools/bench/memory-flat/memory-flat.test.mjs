@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { archiveFaults, barOf, failed, fit, medians, row, rows, table, worldSize } from './slope.mjs';
+import { archiveFaults, barOf, failed, fit, medians, row, rows, table, wholeRow, worldSize, OPEN_MOST_MB } from './slope.mjs';
 import { sizes } from './page-memory.mjs';
 import { nameOf, ours, services, sizeOf, sum } from './procs.mjs';
 
@@ -46,6 +46,9 @@ test('the world is measured less its archive\'s open object: that saw passes, th
   const verdict = (xs) => rows(xs, { from: 10, slopeMbH: barOf('100,world=25'), endPct: Infinity })[0].verdict;
   assert.equal(verdict(world(() => 0)), 'flat');
   assert.equal(verdict(world((m) => m * 0.55)), 'over (slope)');
+  const [whole] = wholeRow(world(() => 0), { from: 10 });
+  assert.ok(whole.slope > 30 && whole.verdict === 'not judged', 'and the table shows the world with it, not judged');
+  assert.deepEqual(wholeRow([{ m: 1, name: 'origin', mb: 1 }]), []);
   assert.equal(worldSize({ memory: { in_use_bytes: 5 * MiB } }).mb, 5, 'an older world says no open object');
   assert.equal(worldSize(null).mb, null);
 });
@@ -62,6 +65,14 @@ test('a run whose archive is not current all through is refused, with the minute
   assert.deepEqual(archiveFaults([{ m: 0, name: 'origin', mb: 1 }]), ['its state was never read']);
   const again = [...run(() => is('current')), ...run((m) => is(m < 2 ? 'recovering' : 'current'), 2)];
   assert.deepEqual(archiveFaults(again), [], 'a restart starts it again');
+});
+
+test('an open object past the packer\'s own limit is refused, however current its archive: subtracted, it would hide a leak (#9795)', () => {
+  const world = (open) => every(30, () => 1).map((s) => ({ ...s, pid: 1, ...worldSize({ memory: { in_use_bytes: 9e8 }, archive: { state: 'current', open_bytes: open(s.m) * 1048576 } }) }));
+  assert.deepEqual(archiveFaults(world((m) => (m * 4) % 64)), []);
+  assert.deepEqual(archiveFaults(world((m) => m * 4)), ['its open object held 119.0 MB at minute 29.75, over its 64, and first at minute 16.25']);
+  const target = readFileSync(new URL('../../../v2/tools/archive/src/lib.rs', import.meta.url), 'utf8').match(/pub const TARGET: usize = (\d+) << 20;/);
+  assert.equal(Number(target?.[1]), OPEN_MOST_MB, 'the limit is the packer\'s target');
 });
 
 test('medians fall in their buckets and a line needs three points', () => {

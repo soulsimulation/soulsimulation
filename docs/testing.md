@@ -534,10 +534,12 @@ gh workflow run away-native.yml --ref main -f idle_minutes=60
 `node tools/bench/memory-flat/run.mjs --out <folder>` (Linux) runs one local world on Eden's template with everything
 that serves it, 20 scripted Souls, two real Soul clients, two hosted ones and one open page for two hours, with a world
 restart at minute 60, and reads each process's memory every 15 s: the world's own bytes in use less its archive's open
-object (kept until it makes 64 MiB, then written), proportional set size with swapped pages for the others. A run whose
-archive is not `current` from its first minutes on fails: a world without an archiver is about 220 MB smaller. The table gives each process at minute 20 and at the end, and its slope: the
-least-squares line of the 5-minute medians. A process passes under 5 MB an hour and within 10 % of minute 20. `slope.mjs
-<folder>` makes the table again from a run's samples, also while it runs. Pin it to cores of its own (`taskset -c`): the
+object (kept until it makes 64 MiB, then written), proportional set size with swapped pages for the others. The table
+gives each process at minute 20 and at the end, and its slope: the least-squares line of the 5-minute medians; the
+world with that object too, not judged. A process passes under 5 MB an hour and within 10 % of minute 20. A run whose
+archive is not `current` from its first minutes on fails, for a world without an archiver is about 220 MB smaller, and
+so does one whose open object passes 64 MiB, for a buffer past its limit is a leak. `slope.mjs <folder>` makes the
+table again from a run's samples, also while it runs. Pin it to cores of its own (`taskset -c`): the
 file has the machine's load beside every reading.
 
 `--snapshots <minute>,<minute>` keeps heap snapshots, and `heap.mjs <snapshot>` names their largest holders. A run that is

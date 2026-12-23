@@ -64,26 +64,36 @@ export function rows(samples, { expected = [], ...opts } = {}) {
 
 /** The world's size from its health.json: its bytes in use less its archive's open object, whose records are kept until
  *  they make 64 MiB and then written (#9795): in half an hour they only climb. `open` is that object, `archive` the
- *  archive's state and its fault. A world too old to say its open object is measured whole. */
+ *  archive's state and its fault, `whole` the world with that object. A world too old to say it is measured whole. */
 export function worldSize(h) {
-  const open = (h?.archive?.open_bytes ?? 0) / 1048576;
-  return { mb: h?.memory ? h.memory.in_use_bytes / 1048576 - open : null, open, archive: h ? h.archive?.state ?? null : undefined, ...(h?.archive?.fault && { fault: h.archive.fault }) };
+  const open = (h?.archive?.open_bytes ?? 0) / 1048576, whole = h?.memory ? h.memory.in_use_bytes / 1048576 : null;
+  return { mb: whole == null ? null : whole - open, whole, open, archive: h ? h.archive?.state ?? null : undefined, ...(h?.archive?.fault && { fault: h.archive.fault }) };
 }
 
 /** Why the world's archive was not running all through, one line for each start of the world, or none: from its first
  *  `current`, which comes within ARCHIVE_START_MIN of the start, every reading must say `current`. The bar of this run
- *  was once measured on a world whose archiver had died at minute 8 (#9795). */
-export const ARCHIVE_START_MIN = 5;
+ *  was once measured on a world whose archiver had died at minute 8 (#9795). Nor may its open object pass
+ *  OPEN_MOST_MB, the packer's own target (`archive::TARGET`; it closes in the write that reaches it, and says its size
+ *  after): the world is measured less that object, so one that grew past its limit would be a leak nobody saw. */
+export const ARCHIVE_START_MIN = 5, OPEN_MOST_MB = 64;
 export function archiveFaults(samples) {
   const starts = new Map();
   for (const s of samples) if (s.archive !== undefined) (starts.get(s.pid) ?? starts.set(s.pid, []).get(s.pid)).push(s);
   if (!starts.size) return ['its state was never read'];
-  return [...starts.values()].flatMap((xs) => {
+  const large = samples.filter((s) => s.open > OPEN_MOST_MB), most = large.reduce((a, s) => (s.open > (a?.open ?? 0) ? s : a), null);
+  const over = most ? [`its open object held ${most.open.toFixed(1)} MB at minute ${most.m}, over its ${OPEN_MOST_MB}, and first at minute ${large[0].m}`] : [];
+  return over.concat([...starts.values()].flatMap((xs) => {
     const first = xs.findIndex((s) => s.archive === 'current'), at = (s) => `${s.archive ?? 'not there'} at minute ${s.m}${s.fault ? ` (${s.fault})` : ''}`;
     const bad = first < 0 ? xs.find((s) => s.archive === 'stopped') ?? xs.at(-1) : xs.slice(first).find((s) => s.archive !== 'current');
     if (bad) return [at(bad)];
     return xs[first].m - xs[0].m > ARCHIVE_START_MIN ? [`current only at minute ${xs[first].m}`] : [];
-  });
+  }));
+}
+
+/** The world's row with its archive's open object in it, to read beside the one that is judged; none where no sample has it. */
+export function wholeRow(samples, opts = {}) {
+  const xs = samples.filter((s) => s.whole !== undefined);
+  return xs.length ? [{ ...row(`${xs[0].name}, with its archive's open object`, xs, { ...opts, key: 'whole' }), verdict: 'not judged' }] : [];
 }
 
 export const failed = (rs) => rs.filter((r) => r.verdict !== 'flat');
@@ -100,7 +110,8 @@ if (isMain(import.meta.url)) {
   const a = process.argv.slice(2), word = (k, d) => { const i = a.indexOf(`--${k}`); return i < 0 ? d : a[i + 1]; }, opt = (k, d) => Number(word(k, d));
   const dir = a[0], from = opt('from', WARM_MIN), to = opt('to', Infinity);
   const expected = existsSync(join(dir, 'expected.json')) ? JSON.parse(readFileSync(join(dir, 'expected.json'), 'utf8')) : [];
-  const rs = rows(readSamples(dir).filter((s) => s.name), { expected, from, to, slopeMbH: barOf(word('slope-mb-h', SLOPE_MB_H)), endPct: opt('end-pct', END_PCT) });
-  console.log(a.includes('--json') ? JSON.stringify(rs, null, 1) : table(rs, { from, to }));
+  const samples = readSamples(dir).filter((s) => s.name), span = { from, to, slopeMbH: barOf(word('slope-mb-h', SLOPE_MB_H)), endPct: opt('end-pct', END_PCT) };
+  const rs = rows(samples, { expected, ...span }), all = [...rs, ...wholeRow(samples, span)];
+  console.log(a.includes('--json') ? JSON.stringify(all, null, 1) : table(all, { from, to }));
   process.exitCode = failed(rs).length ? 1 : 0;
 }

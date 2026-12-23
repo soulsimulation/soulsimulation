@@ -34,7 +34,7 @@ import { fileURLToPath } from 'node:url';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { dumpMemory } from './page-memory.mjs';
 import { ours, processes, services, sum, tree } from './procs.mjs';
-import { archiveFaults, barOf, failed, readSamples, rows, table, worldSize } from './slope.mjs';
+import { archiveFaults, barOf, failed, readSamples, rows, table, wholeRow, worldSize } from './slope.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i < 0 ? d : argv[i + 1]; };
@@ -315,10 +315,10 @@ try {
   say(`counts ${JSON.stringify(counts)}`); say(`last errors ${JSON.stringify(lastError)}`);
   if (existsSync(join(world.dir, 'logs/worldd.log'))) say(`world log: ${readFileSync(join(world.dir, 'logs/worldd.log'), 'utf8').split('\n').filter((l) => /panic|stopped for a restart/.test(l)).slice(-5).join(' | ')}`);
   writeFileSync(join(out, 'expected.json'), JSON.stringify([...expected]));
-  const span = { from: warm, slopeMbH: bar, endPct: num('end-pct', 10) }, rs = rows(readSamples(out).filter((s) => s.name), { expected: [...expected], ...span });
-  const text = table(rs, { from: warm, to: minutes });
+  const span = { from: warm, slopeMbH: bar, endPct: num('end-pct', 10) }, samples = readSamples(out).filter((s) => s.name), rs = rows(samples, { expected: [...expected], ...span });
+  const text = table([...rs, ...wholeRow(samples, span)], { from: warm, to: minutes });
   writeFileSync(join(out, 'table.md'), `${text}\n`); console.log(text);
-  const bad = failed(rs), archive = archiveFaults(readSamples(out));
+  const bad = failed(rs), archive = archiveFaults(samples);
   // The nightly report names a red run by these lines (.github/scripts/nightly-report.mjs `failedTests`).
   bad.forEach((r, k) => console.log(`not ok ${k + 1} - memory of ${r.name}: ${r.verdict}`));
   archive.forEach((why, k) => console.log(`not ok ${bad.length + k + 1} - the world's history archive: ${why}`));
