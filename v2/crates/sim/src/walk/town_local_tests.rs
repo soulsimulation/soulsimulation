@@ -55,13 +55,14 @@ fn town_of(text: &str) -> Town {
     Town::new(im.tree, ground, Doors::new(header, im.rules, next)).expect("the town")
 }
 
-/// The town built whole from `t`'s tree as it stands, each of `t`'s prepared classes built whole with it.
+/// The town built whole from `t`'s tree as it stands, with the room check as `t` was read (#8412), each of `t`'s prepared classes built whole with it.
 fn whole_of(t: &Town) -> Town {
     let d = &t.doors;
-    let mut w = Town::new(
+    let mut w = Town::new_reading(
         t.tree.frozen(),
         t.ground,
         Doors::new(d.header.clone(), d.rules.clone(), d.next),
+        t.basis.room,
     )
     .expect("the whole town");
     w.prepare_classes(t.classes.keys().copied())
@@ -3295,6 +3296,9 @@ fn the_foot_of_a_flight_that_lands_on_nothing_follows_the_ground() {
 fn a_flight_with_no_room_for_a_post_at_its_foot_has_room_once_the_post_is_gone() {
     let w = testworld::generate(1, 0).expect("the test world");
     let mut t = town_of(&w.text);
+    // No world asks for the room check yet: this town is read with it.
+    let d = Doors::new(t.doors.header.clone(), t.doors.rules.clone(), t.doors.next);
+    t = Town::new_reading(t.tree.frozen(), t.ground, d, true).expect("the town");
     t.prepare_classes(CLASSES).unwrap();
     let (x, z) = clear_row(&t);
     let kind = building_kinds(&t).0;
