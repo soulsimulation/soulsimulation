@@ -69,7 +69,7 @@ test('what is new between two heap snapshots is named by kind and by what holds 
       globalThis.leak = { inner: [] }; (() => { for (let i = 0; i < 3e4; i++) leak.inner.push(new Thing(i)); })(); v8.writeHeapSnapshot('b.heapsnapshot');`], { cwd: dir });
     const said = execFileSync(process.execPath, [fileURLToPath(new URL('./heap.mjs', import.meta.url)), join(dir, 'b.heapsnapshot'), '5', '--since', join(dir, 'a.heapsnapshot')], { encoding: 'utf8' });
     const fresh = said.slice(said.indexOf('new since'));
-    assert.match(fresh, / 30000 object:Thing/); assert.match(fresh, /leak<Object> inner<Array>/); assert.doesNotMatch(fresh, /kept<Map>/);
+    assert.match(fresh, / 30000 object:Thing/); assert.match(fresh, /<Object> inner<Array> \[\]<Thing>/); assert.doesNotMatch(fresh, /<Map>/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
