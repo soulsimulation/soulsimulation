@@ -333,8 +333,8 @@ const pagePoints = (points: Record<string, { role?: unknown }> | undefined) => {
 };
 /** #10093: what an entry says of its ride that the page asks: whether its riders sit in or on the thing (seat-turns.ts `needsCar`). */
 const pageRide = (e: object) => {
-  const ride = (e as { ride?: { ground?: unknown; returns?: unknown } }).ride;
-  return ride ? { ride: { ground: ride.ground, returns: ride.returns } } : {};
+  const ride = (e as { ride?: { ground?: unknown; returns?: unknown; stops?: unknown } }).ride;
+  return ride ? { ride: { ground: ride.ground, returns: ride.returns, stops: ride.stops } } : {};
 };
 export function kindBounds(): Plugin {
   const dir = fileURLToPath(new URL('../../content/kinds', import.meta.url));

@@ -15,7 +15,7 @@ import type { DefaultFamily } from './source/family-record.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
 import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove } from './take-gestures.ts';
 import { keepPlaces, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
-import { needsCar, ringTurn, setSeatTurns, type RideFacts, type SeatTurn } from './seat-turns.ts';
+import { needsCar, rideFacts, ringTurn, setSeatTurns, type RideFacts, type SeatTurn } from './seat-turns.ts';
 import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
 import type { Heard } from './member-turns.ts';
 import type { MoveRec } from './source/source.ts';
@@ -532,7 +532,7 @@ export class V2Bridge {
     const known = this.kindRides.get(kind), bytes = known === undefined ? this.kindEntryBytes.get(kind) ?? kindEntry(kind.split('@')[0]) : undefined;
     if (known !== undefined || !bytes) return known ?? null;
     let ride: RideFacts | null = null;
-    try { ride = (JSON.parse(new TextDecoder().decode(bytes)) as { ride?: RideFacts } | null)?.ride ?? null; } catch { /* a malformed entry has no ride */ }
+    try { ride = rideFacts(JSON.parse(new TextDecoder().decode(bytes))); } catch { /* a malformed entry has no ride */ }
     this.kindRides.set(kind, ride);
     return ride;
   }
