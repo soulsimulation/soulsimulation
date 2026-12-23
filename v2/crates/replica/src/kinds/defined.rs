@@ -1868,8 +1868,8 @@ mod tests {
     fn lamp(effects: &str) -> String {
         format!(
             r#"{{"format": "souls-entry/1", "kind": "yard:lamp", "owner": "thing",
-                "state": {{"lit": {{"n": 1001, "type": "bool", "default": false}}}},
-                "links": {{"holder": {{"from": "body", "most": 1, "audience": {{"rule": "everyone"}}}}}},
+                "state": {{"lit": {{"n": 28, "type": "bool", "default": false, "audience": {{"rule": "everyone"}}}}}},
+                "links": {{"holder": {{"n": 1, "from": "body", "most": 1, "audience": {{"rule": "everyone"}}}}}},
                 "forms": {{"light": {{"who": "anyone", "starts": "act", "effects": [{effects}]}}}}}}"#
         )
     }
