@@ -3865,11 +3865,19 @@ impl Off {
     }
 }
 
-/// Reports a helper thread that stopped; the world goes on.
-fn report<T: Send + 'static>(what: &'static str, h: std::thread::JoinHandle<Result<T, Refusal>>) {
+/// Reports a helper thread that stopped; the world goes on. `broke` is called when it panicked, for `health.json` (#9769),
+/// which would keep its last word else, mostly `current`.
+fn report<T: Send + 'static>(
+    what: &'static str,
+    broke: impl FnOnce() + Send + 'static,
+    h: std::thread::JoinHandle<Result<T, Refusal>>,
+) {
     std::thread::spawn(move || match h.join() {
         Ok(Err(e)) => eprintln!("worldd: {what} stopped, the world goes on: {}", refusal(e)),
-        Err(_) => eprintln!("worldd: {what} panicked, the world goes on"),
+        Err(_) => {
+            eprintln!("worldd: {what} panicked, the world goes on");
+            broke();
+        }
         Ok(Ok(_)) => {}
     });
 }
@@ -4390,6 +4398,7 @@ fn off_machine(
             Ok((shipper, takeover))
         };
     measures::SHIPPING.recovering();
+    measures::ships_log(mark.clone());
     // Set once the claim is held; the archive writes nothing before it.
     let claimed = Arc::new(std::sync::atomic::AtomicBool::new(false));
     last_records(&mark, &claimed);
@@ -4509,6 +4518,7 @@ fn off_machine(
         let publish = move |n| closed.store(n, std::sync::atomic::Ordering::Relaxed);
         report(
             "the archiver",
+            || measures::ARCHIVE.stopped("panicked"),
             archiving(
                 open,
                 feed(rx, true, archive_base, 0),
@@ -4551,6 +4561,7 @@ fn off_machine(
         archive_floor = Some(crate::compactor::Archive::Parts(parts));
         report(
             "the archiver",
+            || measures::ARCHIVE.stopped("panicked"),
             archiving(
                 open,
                 feed(rx, false, 0, parts_from),
@@ -5374,6 +5385,7 @@ fn serve(args: &[String]) -> R<()> {
             feed.record(bytes.clone());
         }
     }
+    feed.log_ends();
     // Every record read at the start is applied: they are given back now, never held for the world's life (#2803).
     drop(found);
     cfg.served = Some(feed.clone());
@@ -7470,6 +7482,29 @@ mod tests {
             assert_eq!(got.map(|o| o.bytes), Some(want), "{key} lands");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #9769: a helper that panics is told of, and one that ends as it should, or on a refusal, is not.
+    #[test]
+    fn only_a_helper_that_panics_is_told_as_broken() {
+        let (tx, rx) = channel();
+        let tell = |n: u8| {
+            let tx = tx.clone();
+            move || tx.send(n).unwrap()
+        };
+        report("a helper", tell(1), std::thread::spawn(|| Ok(())));
+        let refused = || -> Result<(), Refusal> {
+            Err(Refusal {
+                name: "planted",
+                detail: String::new(),
+            })
+        };
+        report("a helper", tell(2), std::thread::spawn(refused));
+        let broken = || -> Result<(), Refusal> { panic!("planted") };
+        report("a helper", tell(3), std::thread::spawn(broken));
+        drop(tx);
+        // Ends when each has been reported.
+        assert_eq!(rx.iter().collect::<Vec<_>>(), [3]);
     }
 
     /// The parts left in the log are read from it a batch at a time, from its cut once it is compacted, with the bytes
