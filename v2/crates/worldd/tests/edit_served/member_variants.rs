@@ -1445,6 +1445,33 @@ fn no_rest(
     let holders: Vec<usize> = (0..4).filter(|k| held.of(bodies[*k]).is_some()).collect();
     assert_eq!(holders.len(), held.holds.len(), "{name}: {held:?}");
     assert!(holders.len() >= 2, "{name}: {held:?}");
+    {
+        let t = first.tree();
+        let node = |id: Id| t.node(t.handle(id).unwrap()).unwrap();
+        let origin = sim::activity::carry::origin(t, load);
+        let crew = node(child).place().unwrap();
+        let part = node(load).place().unwrap();
+        let feet: Vec<Vec3> = holders.iter().map(|k| body_at(w, bodies[*k])).collect();
+        eprintln!(
+            "{name}: stuck: origin {origin:?}; crew node {:?} {:?}; part in it {:?} {:?}; feet {feet:?}",
+            crew.position,
+            crew.orientation.parts(),
+            part.position,
+            part.orientation.parts()
+        );
+        let mut names: Vec<String> = Vec::new();
+        for p in logged_all(w) {
+            for e in p.effects.iter().filter(|e| e.envelope.node == child) {
+                for ev in e.events.iter().flatten() {
+                    let n = format!("{} {:?}", ev.name.as_str(), ev.fields.get(&3));
+                    if names.last() != Some(&n) {
+                        names.push(n);
+                    }
+                }
+            }
+        }
+        eprintln!("{name}: stuck: events on the crew: {names:?}");
+    }
     // Read from the served world: the holds as kept, both memberships, every hand, the part in the crew's slot and
     // where it is held; the crew's place and each carrier's feet, to the millimetre.
     let facts = |when: &str| {
