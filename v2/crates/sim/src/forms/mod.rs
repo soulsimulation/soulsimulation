@@ -38,8 +38,9 @@
 //!   for it only when it could make the walk end wrong ([`touch`], #9214), and what the walker's act needs of the thing
 //!   is asked again as it gets there ([`Forms::arrivals`]). What any act needs of the thing is asked once more as its
 //!   effects land, when another has changed it since (`Forms::still_needed`): a slow act let in while a Soul walked
-//!   there, or one a member left in the middle of, writes nothing on needs that no longer hold. The log's reservation
-//!   link is the same either way. However
+//!   there, or one a member left in the middle of, writes nothing on needs that no longer hold. So is a place of the
+//!   thing the act needs empty and does not take itself, when somebody is in it by then (a chair pushed in). The log's
+//!   reservation link is the same either way. However
 //!   a run ends, one entry removes the reservation and names the ending (a `souls:form-ended` event with its name),
 //!   and the world ends the run's walk, move and timers with it: no path frees one alone. Ending never undoes an
 //!   effect.
@@ -694,6 +695,8 @@ pub struct Arrival {
     pub node: Id,
     pub form: String,
     pub args: form_runner::Args,
+    /// The places of the thing the act needs empty and does not take itself, by slot: asked again with the rest.
+    pub empty: BTreeSet<u64>,
     /// Its place: node, slot, lie and stand.
     sit: (Id, u64, bool, bool),
 }
@@ -1034,6 +1037,26 @@ fn own_links_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -
 /// The world as an act's needs are decided on it: the tree, what this tick wrote not in it yet.
 fn judged(tree: &Tree) -> amounts::View<'_> {
     amounts::View { tree, out: &[] }
+}
+
+/// Who but `body` is in each of `places` of `node` now, by slot (#9214): a body as the seats hold it, from when it begins
+/// to lower itself until it has left, and a thing as `view` leaves it.
+fn others_in<G: Geometry, R: Reach>(
+    w: &World<'_, G, R>,
+    view: &amounts::View<'_>,
+    places: &BTreeSet<u64>,
+    node: Id,
+    body: Id,
+) -> BTreeMap<u64, Vec<Id>> {
+    let seats = w.places.as_ref().map(|p| &*p.slots);
+    let in_it = |slot: u64| {
+        let mut all = seats.map_or_else(Vec::new, |s| s.holders_in(node, slot));
+        let things = view.holders(node, slot).into_iter();
+        all.extend(things.filter(|n| w.controller.body(*n).is_none()));
+        all.retain(|n| *n != body);
+        all
+    };
+    places.iter().map(|slot| (*slot, in_it(*slot))).collect()
 }
 
 /// Whether `step` changes the body's posture (a seat taken or left, a ground posture): a run in one is let finish it.
@@ -3556,7 +3579,8 @@ impl Forms {
 
     /// Why run `run`'s effects may not land now (#9214): what its act needs of its thing was decided when it was asked, or
     /// as its walk ended, and somebody has changed it since so that it no longer holds. Asked only when what the needs
-    /// read differs from then, the entries written this tick counted. Never of a leave, which is always taken, nor of an
+    /// read differs from then, the entries written this tick counted, or when another is in a place of the thing the act
+    /// needs empty and does not take itself. Never of a leave, which is always taken, nor of an
     /// act on the body itself, whose one run is its own.
     fn still_needed<G: Geometry, R: Reach>(&self, w: &World<'_, G, R>, run: RunId) -> Option<Told> {
         let fr = self.runs.get(&run)?;
@@ -3569,11 +3593,12 @@ impl Forms {
             tree: w.tree,
             out: &self.out,
         };
-        if touch.seen(&view, fr.node) == fr.noted.seen {
+        let others = others_in(w, &view, touch.empty(), fr.node, fr.body);
+        if touch.seen(&view, fr.node) == fr.noted.seen && others.values().all(Vec::is_empty) {
             return None;
         }
         w.reach
-            .still_needed(&self.out, fr.body, fr.node, form, args)
+            .still_needed(&self.out, fr.body, fr.node, (form, args), &others)
             .err()
     }
 
@@ -3698,6 +3723,11 @@ impl Forms {
                         node: fr.node,
                         form,
                         args,
+                        empty: fr
+                            .noted
+                            .touch
+                            .as_ref()
+                            .map_or_else(BTreeSet::new, |t| t.empty().clone()),
                         sit: (node, slot, lie, stand),
                     });
                     return;

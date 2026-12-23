@@ -142,8 +142,9 @@ struct State<'a> {
     /// What this tick's acts already wrote, not in the tree yet (#9210): what the actor's hands hold is read after it, so
     /// a Soul that asks twice in one tick is answered the second time by what the first gave it, or took from it.
     out: &'a [Effect],
-    /// The things' own fields and links are read after `out` too: asked as an act's effects land ([`landing`]).
-    written: bool,
+    /// The things' own fields and links are read after `out` too: asked as an act's effects land ([`landing`]). Then who is
+    /// in each place of this thing, by slot, is as given, where it is.
+    others: Option<(Id, &'a BTreeMap<u64, Vec<Id>>)>,
     now: Micros,
     nodes: BTreeMap<String, Value>,
     /// The records of the kinds the world defines that the act reads (a creator's, #7636), by plain name: R2 reads
@@ -250,7 +251,7 @@ impl State<'_> {
                     Some(Value::Int(n)) => u64::try_from(*n).ok(),
                     _ => None,
                 };
-                let v = num.and_then(|n| match self.written {
+                let v = num.and_then(|n| match self.others.is_some() {
                     true => field_now(self.tree, self.out, id, n).map(std::borrow::Cow::Owned),
                     false => stored.get(&n).map(std::borrow::Cow::Borrowed),
                 });
@@ -261,7 +262,7 @@ impl State<'_> {
             let mut links = Vec::new();
             for (name, _) in entry.get("links").and_then(Value::obj).unwrap_or(&[]) {
                 let ty = replica::audience::link_type(&kind, name);
-                let out = if self.written { self.out } else { &[] };
+                let out = if self.others.is_some() { self.out } else { &[] };
                 let ends = ends_now(self.tree, out, id, &ty);
                 // #8761: a holder the asker could not read by looking is never named. A link the tree does not hold
                 // yet (written this tick) keeps the audience its entry in `out` gives it; one whose entry is not
@@ -299,6 +300,14 @@ impl State<'_> {
                 .enumerate()
             {
                 let slot = i as u64 + 1;
+                if let Some((at, others)) = self.others
+                    && at == id
+                    && let Some(others) = others.get(&slot)
+                {
+                    let others = others.iter().map(|o| Value::Str(key(*o))).collect();
+                    slots.push((name.clone(), Value::Arr(others)));
+                    continue;
+                }
                 let mut in_it: Vec<Value> = Vec::new();
                 // Every body in it: a slot of several places holds several (E16).
                 for b in self
@@ -476,14 +485,16 @@ fn decided_needs(entry: &Value, form: &str) -> Option<(Value, Vec<usize>)> {
     Some((e, kept))
 }
 
-/// The needs that read the thing's own fields and links, asked again as a walk to it ends ([`still`], #9214). The rest
-/// are the body's own (its hands), which a walk does not change, or the place's, which the sit itself asks.
+/// The needs that read the thing's own fields and links, asked again as a walk to it ends ([`still`], #9214), as is a
+/// need that a place the act does not take itself is free. The rest are the body's own (its hands), which a walk does not
+/// change, or of the place the act takes, which the sit itself asks.
 const OF_THE_THING: [&str; 8] = [
     "state", "linked", "unlinked", "enough", "room", "sum", "any", "most_per",
 ];
 
-/// Whether what form `form` needs of the thing's own fields and links still holds as `body` gets there (#9214): as
-/// [`check`], on the thing as it is now, the refusal's words saying it changed during the walk.
+/// Whether what form `form` needs of the thing's own fields and links, and that its places `empty` (by slot) are free,
+/// still holds as `body` gets there (#9214): as [`check`], on the thing as it is now, the refusal's words saying it
+/// changed during the walk.
 #[allow(clippy::too_many_arguments)]
 pub fn still(
     tree: &Tree,
@@ -495,40 +506,39 @@ pub fn still(
     entry: &Value,
     form: &str,
     args: &Args,
+    empty: &BTreeSet<u64>,
     now: Micros,
 ) -> Result<(), Told> {
-    let e = of_the_thing(entry, form);
+    let e = of_the_thing(entry, form, node, args, |slot| empty.contains(&slot));
     check(tree, bodies, kinds, out, body, node, &e, form, args, now)
         .map_err(|r| changed(r, "while you were on your way"))
 }
 
 /// Whether what form `form` needs of the thing's own fields and links still holds as its effects land (#9214): as
-/// [`still`], on the thing as this tick's entries `out` leave it, those of an act that landed just before counted. No
-/// body's hands or seat are read: none of these needs asks for them.
+/// [`still`], on the thing as this tick's entries leave it, those of an act that landed just before counted, and on who
+/// `world` says is in each place the act needs free and does not take itself. No body's hands are read: none of these
+/// needs asks for them.
 pub fn landing(
-    tree: &Tree,
-    kinds: &Value,
-    out: &[Effect],
+    world: On<'_>,
     body: Id,
     node: Id,
     (entry, form, args): (&Value, &str, &Args),
     now: Micros,
 ) -> Result<(), Told> {
-    let e = of_the_thing(entry, form);
-    decide(
-        (tree, None, kinds, out, true),
-        body,
-        node,
-        &e,
-        form,
-        args,
-        now,
-    )
-    .map_err(|r| changed(r, "before you were done"))
+    let asked = |slot| world.4.is_some_and(|others| others.contains_key(&slot));
+    let e = of_the_thing(entry, form, node, args, asked);
+    decide(world, body, node, &e, form, args, now).map_err(|r| changed(r, "before you were done"))
 }
 
-/// `entry` with only the needs of `form` that read the thing's own fields and links ([`OF_THE_THING`]).
-fn of_the_thing(entry: &Value, form: &str) -> Value {
+/// `entry` with only the needs of `form` that read `node`'s own fields and links ([`OF_THE_THING`]), or that a place of
+/// it is free which `asked` holds, by its slot.
+fn of_the_thing(
+    entry: &Value,
+    form: &str,
+    node: Id,
+    args: &Args,
+    asked: impl Fn(u64) -> bool,
+) -> Value {
     let mut e = entry.clone();
     if let Value::Obj(o) = &mut e
         && let Some((_, Value::Obj(fs))) = o.iter_mut().find(|(k, _)| k == "forms")
@@ -538,6 +548,7 @@ fn of_the_thing(entry: &Value, form: &str) -> Value {
         needs.retain(|n| {
             let need = n.get("need").and_then(Value::str);
             need.is_some_and(|n| OF_THE_THING.contains(&n))
+                || sim::forms::touch::place_needed(n, entry, node, args).is_some_and(&asked)
         });
     }
     e
@@ -576,7 +587,7 @@ pub fn check(
     args: &Args,
     now: Micros,
 ) -> Result<(), Told> {
-    let world = (tree, bodies, kinds, out, false);
+    let world = (tree, bodies, kinds, out, None);
     decide(world, body, node, entry, form, args, now)
 }
 
@@ -611,13 +622,20 @@ pub(crate) fn place_not_listed(entry: &Value, form: &str, args: &Args) -> bool {
     })
 }
 
-/// The world an act's needs are decided on: its tree, its bodies, the kinds' entries, what this tick wrote, and whether
-/// the things' fields and links are read after that too.
-type On<'a> = (&'a Tree, Option<&'a Bodies>, &'a Value, &'a [Effect], bool);
+/// The world an act's needs are decided on: its tree, its bodies, the kinds' entries and what this tick wrote. As an act
+/// lands ([`landing`]) the things' fields and links are read after that too, and who is in each place of the thing it is
+/// asked of, by slot, is given.
+pub type On<'a> = (
+    &'a Tree,
+    Option<&'a Bodies>,
+    &'a Value,
+    &'a [Effect],
+    Option<&'a BTreeMap<u64, Vec<Id>>>,
+);
 
 /// [`check`], on `world`.
 fn decide(
-    (tree, bodies, kinds, out, written): On<'_>,
+    (tree, bodies, kinds, out, others): On<'_>,
     body: Id,
     node: Id,
     entry: &Value,
@@ -647,7 +665,7 @@ fn decide(
         body,
         soul,
         out,
-        written,
+        others: others.map(|o| (node, o)),
         now,
         nodes: BTreeMap::new(),
         defined: BTreeMap::new(),

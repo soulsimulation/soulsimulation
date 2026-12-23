@@ -1508,12 +1508,13 @@ that only takes the place holds that place alone. The way out: let the act only 
 act of its own, offered to whoever sits there (the card table's `sit_in`, then `draw_a_hand`).
 
 While a body is still on its way to a place it only takes, an act by another at the same thing goes ahead unless it
-could make that walk end wrong (#9214): it moves, takes or removes the thing, takes or fills that place, or writes a
-field or a link that the walker's act needs or writes. So a leader calls a tune while the listeners walk to their seats.
-What an act needs of the thing's fields and links is decided when it is asked, again as its walk ends, and once more as
-its effects land if another has changed it since (a walker who sat down, a member who left); if it no longer holds, the
-act ends with the need's own reason and nothing of it done. So a bed is not made over a Soul who lay down in it
-meanwhile. A leave is never refused so.
+could make that walk end wrong (#9214): it moves, takes or removes the thing, takes or fills that place or one the
+walker's act needs empty, or writes a field or a link that the walker's act needs or writes. So a leader calls a tune
+while the listeners walk to their seats. What an act needs of the thing's fields and links is decided when it is asked,
+again as its walk ends, and once more as its effects land if another has changed it since (a walker who sat down, a
+member who left); if it no longer holds, the act ends with the need's own reason and nothing of it done. So a bed is not
+made over a Soul who lay down in it meanwhile. A `slot_free` need of a place the act does not take itself is asked again
+the same way: a chair is not pushed in under a Soul who sat down on it meanwhile. A leave is never refused so.
 
 A state field that no form of the kind sets to some declared value is taken as set from outside, so a need on it is not
 a dead end (the kettle's water is filled by something else). A field or value argument stands for each of its choices,

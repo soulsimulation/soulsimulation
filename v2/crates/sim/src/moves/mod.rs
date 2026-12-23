@@ -120,16 +120,17 @@ pub trait Reach {
         Vec::new()
     }
 
-    /// Whether what act `form` of `body` at `node`, with `args`, needs of the thing's own fields and links holds as the
-    /// world and the entries `out` written since leave them (#9214): asked as its effects land, when what they read has
-    /// changed since they were decided. The world's rules answer it; it holds where no rules are asked.
+    /// Whether what an act of `body` at `node`, its form and arguments given, needs of the thing's own fields and links
+    /// holds as the world and the entries `out` written since leave them (#9214), and of its places that the act does not
+    /// take itself, by slot with who is in each: asked as its effects land, when what they read has changed since they
+    /// were decided. The world's rules answer it; it holds where no rules are asked.
     fn still_needed(
         &self,
         _out: &[replica::effects::Effect],
         _body: Id,
         _node: Id,
-        _form: &str,
-        _args: &skills::form_runner::Args,
+        _asked: (&str, &skills::form_runner::Args),
+        _others: &std::collections::BTreeMap<u64, Vec<Id>>,
     ) -> Result<(), Told> {
         Ok(())
     }

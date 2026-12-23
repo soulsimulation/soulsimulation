@@ -349,7 +349,7 @@ impl View<'_> {
     }
 
     /// Every thing slot `slot` of `parent` holds, or is given this tick (#7898: what a slot of several counts).
-    fn holders(&self, parent: Id, slot: u64) -> Vec<Id> {
+    pub(super) fn holders(&self, parent: Id, slot: u64) -> Vec<Id> {
         let here = Frame {
             node: parent,
             slot: Some(slot),

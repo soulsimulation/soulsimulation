@@ -2,16 +2,17 @@
 //! another body is still on its way to a place of that thing.
 //!
 //! A body on its way holds only its place, and has done nothing at the thing yet. An act by another is refused for it
-//! only when it could make the walk end wrong: it moves, takes or removes the thing, it takes or fills that place, or
-//! it writes a field or a link the walker's act needs or writes. Any other goes ahead (a tune called while listeners
-//! walk to their seats, a card played while a guest walks up). It is read from the acts' own entries, so it is one rule
-//! for every kind. An act the forms know only by its steps (no entry was given, or a long form's stages) counts as
+//! only when it could make the walk end wrong: it moves, takes or removes the thing, it takes or fills that place or one
+//! the walker's act needs empty, or it writes a field or a link that act needs or writes. Any other goes ahead (a tune
+//! called while listeners walk to their seats, a card played while a guest walks up). It is read from the acts' own
+//! entries, so it is one rule for every kind. An act the forms know only by its steps (no entry was given, or a long form's stages) counts as
 //! changing everything.
 //!
 //! What an act let in so, or one begun before, needs of the thing may still change before its effects land: a walker sits
 //! and writes its own, a member leaves (a leave waits on nobody), a timer fires. So what the act's needs read is kept as
 //! it was when they were decided ([`Seen`]), and when it differs as the effects land, the needs are decided again
-//! ([`super::Forms::still_needed`]).
+//! ([`super::Forms::still_needed`]). So they are when somebody is by then in a place the act needs empty and does not
+//! take itself ([`Touch::empty`]: a chair pushed in, a duet's part beside the soloist's place).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -41,6 +42,9 @@ pub(super) struct Touch {
     writes: BTreeSet<Part>,
     /// The places it takes or fills, by thing and slot.
     places: BTreeSet<(Id, u64)>,
+    /// The places of its thing, by slot, that its needs read as free and that it does not take itself: one it takes is
+    /// asked as it takes it.
+    empty: BTreeSet<u64>,
     /// The other things it moves, takes or removes.
     things: BTreeSet<Id>,
     /// The number of each of its thing's fields its needs read, by name.
@@ -88,6 +92,26 @@ fn named(need: &Json, keys: &[&str], args: &Args) -> Option<Vec<String>> {
         }
     }
     Some(out)
+}
+
+/// The place of `node`, by its slot, that a `slot_free` need of its form `need` reads: named in the need or by an
+/// argument. `None` for any other need and for a place of another thing.
+pub fn place_needed(need: &Json, entry: &Json, node: Id, args: &Args) -> Option<u64> {
+    if need.get("need").and_then(Json::str) != Some("slot_free") {
+        return None;
+    }
+    let slot = need.get("slot")?;
+    let name = match slot.get("arg").and_then(Json::str) {
+        None => slot.str()?,
+        Some(a) => match args.get(a)? {
+            Arg::Name(n) => n,
+            Arg::Slot(on, n) => return (*on == node).then_some(*n),
+            _ => return None,
+        },
+    };
+    let slots = entry.get("slots").and_then(Json::obj)?;
+    let at = slots.iter().position(|(n, _)| n == name)?;
+    u64::try_from(at).ok()?.checked_add(1)
 }
 
 impl Touch {
@@ -152,6 +176,12 @@ impl Touch {
         for e in effects {
             t.effect(act.node, e, &field)?;
         }
+        let needs = form.get("needs").and_then(Json::arr).unwrap_or(&[]);
+        t.empty = needs
+            .iter()
+            .filter_map(|n| place_needed(n, act.entry, act.node, act.args))
+            .filter(|slot| !t.places.contains(&(act.node, *slot)))
+            .collect();
         Some(t)
     }
 
@@ -219,9 +249,15 @@ impl Touch {
         self.moves || !self.things.is_empty()
     }
 
-    /// Whether the act needs anything of its thing's fields or links.
+    /// Whether the act needs anything of its thing that others may change: its fields, its links, or a place of it empty
+    /// that the act does not take.
     pub fn needs_state(&self) -> bool {
-        !self.needs.is_empty()
+        !self.needs.is_empty() || !self.empty.is_empty()
+    }
+
+    /// The places of its thing the act needs empty and does not take itself, by slot.
+    pub fn empty(&self) -> &BTreeSet<u64> {
+        &self.empty
     }
 
     /// Whether the act only gives up what the actor has there: a leave.
@@ -254,6 +290,7 @@ impl Touch {
         (self.moves && used(node))
             || self.things.iter().any(|t| used(*t))
             || places.iter().any(|p| self.places.contains(p))
+            || walker.empty.iter().any(|s| self.places.contains(&(at, *s)))
             || (at == node
                 && self
                     .writes
