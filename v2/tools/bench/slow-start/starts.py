@@ -164,4 +164,28 @@ def kill():
             ms, _, said, _ = start(d, {})
             print(f"{world:7} emptied {f:20} started again: {'yes' if ms else 'NO'}{', same files' if digest(d) == clean else ', FILES DIFFER'}{'' if ms else ' | ' + said[-1]}", flush=True)
 
-{"table": table, "kill": kill}[WHAT]()
+def pointer():
+    """When a page's first file, `views/world.json`, is there, beside when the world listens; from launch, ms."""
+    seed(f"{S}/seeded", FACTS)
+    print("start | disk | repeat | listening | views/world.json there | after listening | load")
+    for arm, env in (("no delay", {}), ("slow", dict(SD_SYNC_MS="1400", SD_RENAME_MS="700"))):
+        for rep in (1, 2, 3):
+            d = f"{S}/w"
+            shutil.rmtree(d, ignore_errors=True)
+            shutil.copytree(f"{S}/seeded", d)
+            for which in ("first start", "start with its views lost"):
+                shutil.rmtree(f"{d}/views", ignore_errors=True)
+                p = subprocess.Popen([WORLDD, "serve", "--dir", d, "--socket", f"{S}/s"], env=dict(os.environ, LD_PRELOAD=SO, **env), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                t0, at = time.monotonic(), {}
+                def read():
+                    for l in p.stdout:
+                        if l.startswith("listening "): at.setdefault("l", (time.monotonic() - t0) * 1000)
+                threading.Thread(target=read, daemon=True).start()
+                while time.monotonic() - t0 < 180 and len(at) < 2 and p.poll() is None:
+                    if "p" not in at and os.path.exists(f"{d}/views/world.json"): at["p"] = (time.monotonic() - t0) * 1000
+                    time.sleep(0.002)
+                time.sleep(1); p.kill(); p.wait()
+                l, v = at.get("l"), at.get("p")
+                print(f"{which} | {arm} | {rep} | {l and round(l)} | {v and round(v)} | {l and v and round(v - l)} | {load()}", flush=True)
+
+{"table": table, "kill": kill, "pointer": pointer}[WHAT]()
