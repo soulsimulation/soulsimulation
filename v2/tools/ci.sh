@@ -107,10 +107,10 @@ tests_sim() { step tests-sim cargo test -p sim --locked; }
 # worldd's served tests wait on the wall clock far more than they compute (#9490: with optimised crates carry_served took
 # 681 s with 18% of one core busy), so a file runs WORLDD_THREADS tests at a time, whatever the cores, and side_by_side
 # runs WORLDD_FILES files at a time, in the order given (the longest first), each in its own `cargo test` once all are
-# built. No more than that: of 96 worlds started at once some loaded past 15 s, and the watchdog ended them. A file's
-# output (kept in target/side-by-side) is printed whole as it ends. Every file runs, also after one failed; one failure
-# fails the step.
-WORLDD_THREADS=${RUST_TEST_THREADS:-8} WORLDD_FILES=4
+# built. No more than that: of 96 worlds started at once some loaded past 15 s, and the watchdog ended them; of 32 the
+# slowest took 6 s, of 24, as here, 3 s. A file's output (kept in target/side-by-side) is printed whole as it ends. Every
+# file runs, also after one failed; one failure fails the step.
+WORLDD_THREADS=${RUST_TEST_THREADS:-8} WORLDD_FILES=3
 side_by_side() {
   local out=${CARGO_TARGET_DIR:-target}/side-by-side f
   mkdir -p "$out"
