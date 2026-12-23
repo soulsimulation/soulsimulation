@@ -2358,3 +2358,7 @@ fn clear_by(p: Vec3, s: Vec3, near: &[Near], room: impl Fn(&Near) -> i64) -> boo
         at2 >= (room * room).min(now2)
     })
 }
+
+#[cfg(test)]
+#[path = "route_tests.rs"]
+mod tests;

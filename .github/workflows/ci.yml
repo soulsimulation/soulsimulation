@@ -24,6 +24,13 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: out, path: v2/out, retention-days: 5 }
+      - name: standstill
+        if: always()
+        working-directory: v2
+        run: bash ../.github/scripts/trial-10053.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: standstill, path: v2/out-10053, retention-days: 5 }
       - name: seeds
         if: always()
         working-directory: v2

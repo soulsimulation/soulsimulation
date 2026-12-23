@@ -159,6 +159,17 @@ fn swap(seed: u64, turns: bool, stay: bool, ladder: bool) -> Run {
     shuffle(&mut up, &mut s);
     let mut c = Runner::new(TICK);
     let mut ladder = ladder.then(Ladder::new);
+    // TRIAL (#10053): the ladder from a tick on (L2LADFROM), or from the moment nobody has come onto the stair for so
+    // many ticks while somebody waits (L2LADGAP).
+    let num = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<u64>().ok());
+    let (lad_from, lad_gap, limit) = (
+        num("L2LADFROM"),
+        num("L2LADGAP"),
+        num("L2TICKS").unwrap_or(12_000),
+    );
+    let mut known = Vec::new();
+    let (mut last_in, mut gap, mut on_at, mut first_in) =
+        (0u64, (0u64, 0u64), None::<u64>, None::<u64>);
     for k in 0..EACH_WAY as u64 {
         for (who, from, to, at, goal) in [
             (id(1 + k), f0, f1, down[k as usize], up[k as usize]),
@@ -167,6 +178,7 @@ fn swap(seed: u64, turns: bool, stay: bool, ladder: bool) -> Run {
             let body = stand(&t, who, from, at);
             let legs = walk(&mut c, &mut t, body, SPEED, to, goal)
                 .unwrap_or_else(|e| panic!("no plan: {}: {}", e.name, e.detail));
+            known.push((who, to, goal, legs.clone()));
             if let Some(l) = ladder.as_mut() {
                 l.add(who, who, SPEED, to, goal, legs);
             }
@@ -213,7 +225,7 @@ fn swap(seed: u64, turns: bool, stay: bool, ladder: bool) -> Run {
         }
         println!("L {:?}", l.line);
     }
-    for _ in 0..12_000 {
+    for _ in 0..limit {
         if ladder
             .as_ref()
             .map_or(r.c.runs.is_empty(), |l| l.done(&r.c))
@@ -227,6 +239,38 @@ fn swap(seed: u64, turns: bool, stay: bool, ladder: bool) -> Run {
         .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
         r.ticks += 1;
         let now = r.c.now;
+        let came =
+            r.c.controller
+                .bodies()
+                .any(|b| r.c.controller.carrying(b.id) == Some(stair) && !was.contains_key(&b.id));
+        let waits = r.c.fields.values().any(|f| waiting(Some(f)).is_some());
+        if came && on_at.is_some() && first_in.is_none() {
+            first_in = Some(r.ticks);
+        }
+        if came || !waits {
+            last_in = r.ticks;
+        } else if r.ticks - last_in > gap.0 {
+            gap = (r.ticks - last_in, last_in);
+        }
+        if ladder.is_none()
+            && (lad_from == Some(r.ticks) || lad_gap.is_some_and(|g| r.ticks - last_in >= g))
+        {
+            let mut l = Ladder::new();
+            for (who, to, goal, legs) in &known {
+                if r.c.ended.contains_key(who) {
+                    continue;
+                }
+                let over = r.c.controller.carrying(*who).is_none()
+                    && (r.c.controller.body(*who)).is_some_and(|b| sim::walk::node_of(b) == *to);
+                let legs = if over {
+                    &legs[legs.len() - 1..]
+                } else {
+                    &legs[..]
+                };
+                l.add(*who, *who, SPEED, *to, *goal, legs.to_vec());
+            }
+            (ladder, on_at) = (Some(l), Some(r.ticks));
+        }
         if dump {
             println!("T {}", r.ticks);
             for b in r.c.controller.bodies() {
@@ -261,6 +305,9 @@ fn swap(seed: u64, turns: bool, stay: bool, ladder: bool) -> Run {
         // room of another body on its level beyond how far inside it stood as it began.
         if let Some(l) = &ladder {
             for e in &l.log[logged..] {
+                if dump {
+                    println!("K {} {} {:?}", r.ticks, e.who.counter(), e.rung);
+                }
                 if let Rung::StepAside { body, .. } = e.rung
                     && l.stepping_aside(body)
                 {
@@ -322,6 +369,18 @@ fn swap(seed: u64, turns: bool, stay: bool, ladder: bool) -> Run {
         }
         was = inside.into_iter().collect();
         slow_since.retain(|k, _| was.contains_key(k));
+    }
+    if num("L2GAP").is_some() {
+        let named = (r.c.ended.values())
+            .filter(|(_, how)| !matches!(how, replica::host::Progress::Done))
+            .count();
+        println!(
+            "GAP seed {seed} longest {} ticks from {} | ladder on at {on_at:?}, next one in at {first_in:?} | ended by name {named}, still running {}, ticks {}",
+            gap.0,
+            gap.1,
+            r.c.runs.len(),
+            r.ticks
+        );
     }
     if dump {
         for (who, (at, how)) in &r.c.ended {
@@ -555,7 +614,7 @@ fn many_a5(seeds: u64) -> (usize, usize) {
             if seed > seeds {
                 return (arrive, ends);
             }
-            let r = swap(seed, true, true, false);
+            let r = swap(seed, true, true, env("L2LAD").is_some());
             if r.arrived < 100 {
                 println!("seed {seed}: {} of 100 arrive", r.arrived);
             }
