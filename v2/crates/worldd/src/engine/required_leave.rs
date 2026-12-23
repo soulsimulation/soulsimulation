@@ -1082,6 +1082,92 @@ fn i9356_a_descent_whose_carrier_was_moved_is_judged_again_once_all_stand_still(
     assert!(!d.settle(Some(moved)));
 }
 
+/// #9356: a carrier is moved while its crew's descent has begun, on a crew of two holding a board, through the
+/// engine's own checks ([`Engine::check_rest`], [`Engine::settle_departures`]) and the mover's own step. While the
+/// carrier is off where the descent began, the descent may not go on; while it still moves, nothing is judged anew;
+/// once every carrier stands still, the descent is judged from where they stand, and may go on. Not a served run.
+#[test]
+fn i9356_a_carrier_moved_during_a_descent_holds_it_until_all_stand_still() {
+    use super::turning::support_tests::{fixture, town};
+    use replica::bodies::{Class, SkillShape, Want};
+    use replica::pose::Mode;
+    use sim::controller::Part as Control;
+    let (mut e, tree, mut c, act) = fixture(None, 400_000);
+    let a = act.target.unwrap();
+    let town = town(&e, &tree, &act);
+    let slots = Slots::new();
+    let assignment = holds_on(&tree, a).expect("the crew's holds");
+    let crew = e.activities.members(a).expect("its members").to_vec();
+    // The set-down begins where the crew stands, as a leave's checked rest asks it.
+    let t0: Micros = 6_020_000;
+    let (front, back) = (Vec3::new(1_500_000, 0, 0), Vec3::new(-1_500_000, 0, 0));
+    let k = e.carries.get_mut(&a).unwrap();
+    let ground = k.ground;
+    k.set_down(&tree, t0, ground, front, back, None, act.id)
+        .unwrap();
+    let transfer = k.hoist.unwrap().transfer.expect("the set-down's transfer");
+    let stands = |c: &Controller| {
+        let feet: Vec<(Id, Vec3)> = assignment
+            .holds
+            .iter()
+            .map(|g| (g.body, c.body(g.body).unwrap().pose.position))
+            .collect();
+        holders_stand(c, feet.iter())
+    };
+    let began = stands(&c);
+    e.departures.lowering.insert(
+        a,
+        Descent {
+            transfer,
+            crew,
+            assignment: assignment.clone(),
+            stands: began.clone(),
+        },
+    );
+    let rest = |e: &Engine, c: &Controller| {
+        e.check_rest(&tree, &e.carries[&a], &e.departures.lowering[&a], c, &slots, 0)
+    };
+    rest(&e, &c).expect("the descent goes on while its carriers stand where it began");
+
+    // One carrier is moved 30 mm aside, by a step of the mover.
+    let who = assignment.holds[0].body;
+    let walk = SkillShape {
+        name: Name::new("souls:walk").unwrap(),
+        claims: vec![Want::All(Class::Locomotion)],
+        blocks: vec![],
+        cancelled_by: vec![],
+    };
+    let driver = c.claim(who, &walk).unwrap();
+    let aside = Vec3::new(0, 0, 600_000);
+    c.set(who, driver, Control::Velocity(aside, Mode::Surface))
+        .unwrap();
+    let _ = c.step(&town.surfaces, 50_000, t0 + 50_000);
+    let moved = c.body(who).unwrap();
+    assert_ne!(moved.pose.position, began[0].feet, "the carrier was moved");
+    assert_ne!(moved.linear, Vec3::ZERO, "and still moves");
+    // Off where the descent began: it may not go on, and it waits.
+    assert_eq!(rest(&e, &c).unwrap_err().name, blocked().name);
+    let held = e.carries.get_mut(&a).unwrap();
+    assert!(!held.adjust_descent(t0 + 50_000, Err(blocked())));
+    assert!(e.carries[&a].descent_waiting(), "the descent waits");
+    // While the carrier still moves the record stays, and the descent stays held.
+    e.settle_departures(&tree, &c);
+    assert_eq!(e.departures.lowering[&a].stands, began);
+    assert!(rest(&e, &c).is_err());
+    // It stands still again: judged from where they stand, once, and the descent may go on from there.
+    c.set(who, driver, Control::Velocity(Vec3::ZERO, Mode::Surface))
+        .unwrap();
+    for n in 2..8 {
+        let _ = c.step(&town.surfaces, 50_000, t0 + n * 50_000);
+    }
+    assert_eq!(c.body(who).unwrap().linear, Vec3::ZERO, "it stands still");
+    e.settle_departures(&tree, &c);
+    let now = stands(&c);
+    assert_ne!(now, began);
+    assert_eq!(e.departures.lowering[&a].stands, now);
+    rest(&e, &c).expect("judged from where the carriers stand now");
+}
+
 #[test]
 fn i9356_a_late_bystander_during_a_slow_check_is_explained_once_per_request() {
     let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();

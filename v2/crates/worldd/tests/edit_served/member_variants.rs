@@ -80,6 +80,8 @@ struct Variant {
     /// #9356: once the crew has held a part it cannot put down for 40 s, its carriers ask to leave and are watched
     /// until they have left ([`no_rest`]); the build is not followed further.
     no_rest: bool,
+    /// #9356: with `no_rest`, a Soul that never joins first walks to where the held part lay and stays there.
+    back_taken: bool,
     /// #9356: with `change`, the carrier asks to leave once its crew has walked its lifted part a metre on, with
     /// four places filled, not at the lift.
     walking: bool,
@@ -97,6 +99,7 @@ const PLAIN: Variant = Variant {
     bystander: false,
     turned: 0,
     no_rest: false,
+    back_taken: false,
     walking: false,
 };
 
@@ -170,9 +173,9 @@ fn variant_9_every_piece_lies_a_little_off_the_fourth_way_round() {
 /// #9356: the crew holds a frame it can neither walk on nor put straight down where it stands. The two whose hands it
 /// needs ask to leave. Each leave is accepted at once and waits; the crew carries the frame the few steps back to
 /// where it lay, which the world checked before the first step, and puts it down there; then both leaves are done.
-/// Until this was decided (a crew that cannot safely put its load down may first carry it a few steps to a spot the
-/// world has checked) this layout held for the whole request and each was refused at its expiry; that holding, where
-/// there is no such spot, is `member_wait::i9356_a_blocked_departure_expires_or_cancels_without_surrendering_a_hand`.
+/// Until it was decided that a crew which cannot safely put its load down may first carry it a few steps to a spot the
+/// world has checked, this layout held for the whole request; that holding, where there is no such spot, is the
+/// case below.
 #[test]
 fn i9356_a_carrier_who_cannot_rest_its_part_here_carries_it_back_and_leaves() {
     let (stock, no_rest) = (Stock::Off(200, 1), true);
@@ -181,7 +184,7 @@ fn i9356_a_carrier_who_cannot_rest_its_part_here_carries_it_back_and_leaves() {
         no_rest,
         ..PLAIN
     };
-    run("a leave carried back, a quarter round", "i9356b", v);
+    run("a leave carried back, a quarter round", "i9356e", v);
 }
 
 /// As above, the stock the other way round.
@@ -194,6 +197,22 @@ fn i9356_a_carrier_who_cannot_rest_its_part_here_carries_it_back_the_other_way_r
         ..PLAIN
     };
     run("a leave carried back, three quarters round", "i9356d", v);
+}
+
+/// #9356: the same crew and frame, and a Soul that never joined stands where the frame lay, so there is no checked
+/// place to carry it back to. The two whose hands it needs ask to leave: each request waits, says so every 10 s, and
+/// at its own expiry is refused in words that say the Soul is still in the crew and still holds. A second request
+/// waits again and can be cancelled. Hands, feet and part never move.
+#[test]
+fn i9356_a_carrier_with_no_place_to_rest_its_part_keeps_hold_and_is_told_at_expiry() {
+    let (stock, no_rest) = (Stock::Off(200, 1), true);
+    let v = Variant {
+        stock,
+        no_rest,
+        back_taken: true,
+        ..PLAIN
+    };
+    run("a leave with no rest, a quarter round", "i9356b", v);
 }
 
 /// #9356: a carrier asks to leave while its crew walks a part on. The walk ends, the part comes straight down with
@@ -1287,6 +1306,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             &bodies,
             parent,
             carriers.keys().copied(),
+            v.back_taken,
         );
         return;
     }
@@ -1436,6 +1456,7 @@ fn no_rest(
     bodies: &[Id; 6],
     parent: Id,
     crews: impl Iterator<Item = Id>,
+    back_taken: bool,
 ) {
     use super::member_wait::leave_wire;
     use worldd::engine::{holds_on, steps::pending_member_leave_answers};
@@ -1487,7 +1508,10 @@ fn no_rest(
     let said = || {
         let copy = served_copy(w).0;
         let t = copy.tree();
-        let n = t.node(t.handle(parent).unwrap()).unwrap();
+        // The build's node is gone once its last member has left.
+        let Some(n) = t.handle(parent).and_then(|h| t.node(h)) else {
+            return String::new();
+        };
         match n.fields().get(&F_MEMBER_WAIT) {
             Some(Value::Map(m)) => match m.get(&2) {
                 Some(Value::Bytes(s)) => String::from_utf8_lossy(s).into_owned(),
@@ -1511,8 +1535,154 @@ fn no_rest(
         }
     };
 
-    // 1. Everybody asks to leave, each request good for 120 s of the world's own time.
     const LIFE: i64 = 120_000_000 / TICK_US;
+    if back_taken {
+        // A Soul that never joined walks to where the part lay and stands there: no place to carry it back to.
+        let spot = v3(lay.position.x, 0, lay.position.z);
+        hands[5].walk_to(w.ground, spot);
+        let mut off = i64::MAX;
+        for _ in 0..60 {
+            pass(w, Duration::from_secs(1));
+            let at = body_at(w, bodies[5]);
+            off = (at.x - spot.x).abs().max((at.z - spot.z).abs());
+            if off <= 600_000 {
+                break;
+            }
+        }
+        assert!(
+            off <= 600_000,
+            "{name}: the Soul stands {off} µm from where the part lay"
+        );
+        pass(w, Duration::from_secs(2));
+        let before = facts("with a Soul where the part lay");
+        let near = |a: Vec3, b: Vec3| {
+            (a.x - b.x)
+                .abs()
+                .max((a.y - b.y).abs())
+                .max((a.z - b.z).abs())
+                <= 1000
+        };
+        let same = |when: &str| {
+            let now = facts(when);
+            assert_eq!(
+                (&now.0.load, &now.0.phase, &now.0.holds, &now.1),
+                (&before.0.load, &before.0.phase, &before.0.holds, &before.1),
+                "{name} {when}"
+            );
+            assert!(near(now.2, before.2), "{name} {when}: the crew moved");
+            for (a, b) in now.3.iter().zip(&before.3) {
+                assert!(near(*a, *b), "{name} {when}: feet {a:?}, were {b:?}");
+            }
+        };
+        // 1. Everybody asks to leave, each request good for 120 s of the world's own time.
+        let start = world_tick(w);
+        let limit = (start + LIFE) * TICK_US;
+        for hand in hands.iter_mut().take(4) {
+            leave_wire(hand, parent, limit, false);
+        }
+        pass(w, Duration::from_millis(250));
+        for k in (0..4).filter(|k| !holders.contains(k)) {
+            let (_, got) = ends(&mut hands[k]);
+            assert_eq!(
+                got.kind, 1,
+                "{name}: Soul {k} holds nothing and goes: {got:?}"
+            );
+        }
+        // 2. The carriers wait: watched every 5 s to the tick before their requests run out.
+        let mut samples = 0;
+        while world_tick(w) < start + LIFE - 1 {
+            let ticks = (start + LIFE - 1 - world_tick(w)).min(5_000_000 / TICK_US);
+            pass(w, Duration::from_micros((ticks * TICK_US) as u64));
+            same("while its carriers wait to leave");
+            let rows = parked();
+            for k in &holders {
+                let mine = rows
+                    .iter()
+                    .filter(|r| r.body == bodies[*k] && r.request.sequence == hands[*k].sequence)
+                    .count();
+                assert_eq!(mine, 1, "{name}: Soul {k}'s leave is kept, once");
+            }
+            assert_eq!(rows.len(), holders.len(), "{name}");
+            assert!(!said().is_empty(), "{name}: the build says why it waits");
+            samples += 1;
+        }
+        eprintln!(
+            "{name}: {samples} samples over {} s, hands, part and feet as before; the build says {:?}",
+            (world_tick(w) - start) * TICK_US / 1_000_000,
+            said()
+        );
+        // 3. The requests run out: a refusal that says what is still true, and nothing let go.
+        pass(w, Duration::from_millis(50));
+        assert_eq!(world_tick(w), start + LIFE);
+        for k in &holders {
+            let (waits, got) = ends(&mut hands[*k]);
+            eprintln!(
+                "{name}: Soul {k} was told it waits {waits} times, then {} {:?}",
+                got.reason, got.detail
+            );
+            assert_eq!(
+                (got.kind, got.reason.as_str()),
+                (2, "intent.expired"),
+                "{got:?}"
+            );
+            assert!(got.detail.contains("still hold its part"), "{got:?}");
+            assert!(
+                got.detail.contains("could not be put down in time ("),
+                "{got:?}"
+            );
+            assert!(
+                waits >= 12,
+                "{name}: told every 10 s, {waits} times in 120 s"
+            );
+        }
+        assert!(
+            parked().is_empty(),
+            "{name}: no leave is kept after its answer"
+        );
+        same("after the requests ran out");
+        // 4. One asks again: the same wait, and its own cancel ends it. Still nothing let go.
+        let k = holders[0];
+        let again = world_tick(w);
+        leave_wire(&mut hands[k], parent, (again + LIFE) * TICK_US, false);
+        pass(w, Duration::from_millis(50));
+        hands[k]
+            .s
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        assert_eq!(
+            socket_read(&mut hands[k].s).kind,
+            3,
+            "{name}: the second request waits"
+        );
+        pass(w, Duration::from_secs(10));
+        assert_eq!(
+            socket_read(&mut hands[k].s).kind,
+            3,
+            "{name}: and still waits"
+        );
+        let rows = parked();
+        assert_eq!(rows.len(), 1, "{name}");
+        assert_eq!(rows[0].request.sequence, hands[k].sequence, "{name}");
+        same("while the second request waits");
+        leave_wire(&mut hands[k], parent, (again + LIFE) * TICK_US, true);
+        pass(w, Duration::from_millis(50));
+        let mut got = vec![socket_end(&mut hands[k].s), socket_end(&mut hands[k].s)];
+        got.sort_by_key(|g| g.kind);
+        assert_eq!(got[0].kind, 1, "{name}: the cancel is taken: {got:?}");
+        assert_eq!(
+            (got[1].kind, got[1].reason.as_str()),
+            (2, answers::STOPPED),
+            "{name}: {got:?}"
+        );
+        assert!(parked().is_empty(), "{name}");
+        pass(w, Duration::from_secs(5));
+        same("after the second request was cancelled");
+        eprintln!(
+            "{name}: a second request waited 10 s and was cancelled; hands, part and feet as before"
+        );
+        return;
+    }
+    // 1. Everybody asks to leave, each request good for 120 s of the world's own time.
     let start = world_tick(w);
     let limit = (start + LIFE) * TICK_US;
     for hand in hands.iter_mut().take(4) {
