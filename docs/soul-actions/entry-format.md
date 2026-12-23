@@ -978,7 +978,9 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   for an id not in the world. Letting go is never asked of one who has a part in it: a member's leave, set-down or
   turn, a decline by one who was asked, steering by one aboard, a cancel, and a holder's lower or unseat of the part
   its crew holds. Anyone else who asks one of these of such a thing is answered `thing-missing`, as for an id that
-  never was; and an offer that ended with its withdrawn kind is `kind-withdrawn` only to a body it asked (#8969).
+  never was; and a leave (a form that hands the actor's body out, or one only for who holds a link, `who: {"link"}`,
+  that takes that link down; and that links the actor to nothing) is done also when its thing leaves the world while it
+  runs, without what it would change on that thing (#9728); and an offer that ended with its withdrawn kind is `kind-withdrawn` only to a body it asked (#8969).
   Anywhere a point, slot or value is expected, `{"arg": <name>}` uses an argument. Two more types are a **choice from
   the form's own closed list**, `of`: `field` (two or more of this kind's state fields, of one type) and `value` (two
   or more values). A `set` or a `state` need may name a field argument as its `field`, and a value argument as its
