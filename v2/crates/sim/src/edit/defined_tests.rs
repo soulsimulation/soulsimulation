@@ -770,6 +770,31 @@ fn a_form_cannot_put_a_creators_solid_thing_into_a_slot_with_a_point() {
     println!("put the birdbath into the bay's pointed slot: {no:?}");
     assert_eq!(no.name, "solid-into-slot", "{}", no.detail);
     put(carried, &mut minter).expect("into a slot with no point, it is carried");
+
+    // #9940: the act's start is told the same, before anybody walks, and nothing of the slot that takes it.
+    let entry =
+        replica::rules::json::parse(r#"{"kind":"gene:bay","forms":{"fill":{"who":"anyone"}}}"#)
+            .expect("JSON");
+    let mut forms = crate::forms::Forms::new();
+    let mut ahead = |node: Id| {
+        let effects = [Bound::Put {
+            what: Of::Node(thing),
+            slot: 1,
+            on: None,
+        }];
+        let act = crate::forms::ahead::Asking {
+            body: room,
+            node,
+            actor: Actor::World,
+            form: (&entry, "fill"),
+            steps: &[],
+            effects: &effects,
+        };
+        let controller = crate::controller::Controller::new();
+        forms.refused_ahead(w.live.tree(), &controller, &minter, &act, 0)
+    };
+    assert_eq!(ahead(fixed), Some((0, no)));
+    assert_eq!(ahead(carried), None);
 }
 
 /// #8809: a put judged in the form's own run, with no act before it (a crew's, a timer's or an activity's form never

@@ -169,7 +169,7 @@ pub(super) fn link(
         return Err(Refusal {
             name: "link-full",
             detail: format!(
-                "{} has {has} of {}",
+                "{} has {has} of {}, as many as it takes; next: wait until one of them ends, then ask again",
                 replica::world_model::show(cx.node),
                 ty.as_str()
             ),
