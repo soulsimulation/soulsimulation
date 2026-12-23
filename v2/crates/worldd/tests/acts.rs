@@ -526,6 +526,11 @@ fn entries() -> Json {
         "strike": { "who": "anyone", "starts": "act", "steps": [],
           "needs": [{ "need": "state", "field": "ringing", "is": false }],
           "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" }] },
+        "ring_later": { "who": "anyone", "starts": "act", "steps": [],
+          "effects": [{ "change": "timer", "form": "echo", "after_us": 1000000, "event": "will_echo" }] },
+        "strike_round": { "who": "anyone", "starts": "act", "steps": [{ "step": "walk_to", "point": "yonder" }],
+          "needs": [{ "need": "state", "field": "ringing", "is": false }],
+          "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" }] },
         "fade": { "who": "world", "starts": "timer", "steps": [],
           "needs": [{ "need": "state", "field": "ringing", "is": true }],
           "effects": [{ "change": "set", "field": "ringing", "to": false, "event": "faded" }] }, "put": { "who": "anyone",
@@ -1131,6 +1136,17 @@ impl Client {
                 Value::Bytes(b) => String::from_utf8(b.clone()).ok(),
                 _ => None,
             },
+            _ => None,
+        }
+    }
+
+    /// The last answer's next step (its field 10), as it is on the wire, when it has one (#9480).
+    fn next(&self) -> Option<Value> {
+        let Value::Map(m) = decode(&self.4).ok()?.value else {
+            return None;
+        };
+        match m.get(&2)? {
+            Value::Map(a) => a.get(&10).cloned(),
             _ => None,
         }
     }
@@ -4249,6 +4265,12 @@ fn n14_an_act_refused_while_the_lift_is_under_way_says_when_its_trip_ends() {
         said.ends_with("; its under way becomes false in 5 s, when its trip ends; next: wait 5 s, then ask again"),
         "names the wait as its next step: {said}"
     );
+    // #9480: and as a fact, the words' own seconds.
+    assert_eq!(
+        b.next(),
+        Some(Value::Map([(4, Value::Uint(5))].into())),
+        "{said}"
+    );
     run.stop();
 }
 
@@ -4270,6 +4292,34 @@ fn a_refused_state_need_says_when_the_worlds_own_timer_changes_it() {
             && !said.contains('{'),
         "says it in words, with the wait as its next step: {said}"
     );
+    // #9480: the act the words name, on the thing asked of, as a fact; sent as told, the world takes it.
+    let hush = [(1, Value::Text(name("hush"))), (2, rack().to_value())];
+    assert_eq!(a.next(), Some(Value::Map(hush.into())), "{said}");
+    a.act("test:hush", Some(rack()), none()).expect("hushed");
+    // One the rules do not refuse for a need states none.
+    let missing = a.act("test:strike", Some(id(9_999)), none());
+    assert!(missing.is_err() && a.next().is_none(), "{missing:?}");
+    run.stop();
+}
+
+/// #9480: an act refused as its walk ends, a need of it changed on the way, says its next step as a fact too: one walks
+/// to strike the quiet rack, the rack rings by its own timer meanwhile, and the refusal names the act that quiets it.
+#[test]
+fn i9480_a_need_changed_on_the_way_names_its_step_as_a_fact() {
+    let (run, mut a, _) = serve("i9480");
+    let none = BTreeMap::new;
+    a.act("test:ring_later", Some(rack()), none())
+        .expect("it will ring in 1 s");
+    let late = a.act("test:strike_round", Some(rack()), none());
+    let said = a.detail().unwrap_or_default();
+    println!("#9480 on arrival: {late:?} {said} {:?}", a.next());
+    assert_eq!(late, Err("field_differs".to_owned()));
+    assert!(
+        said.starts_with("it changed ") && said.ends_with("; next: hush"),
+        "{said}"
+    );
+    let hush = [(1, Value::Text(name("hush"))), (2, rack().to_value())];
+    assert_eq!(a.next(), Some(Value::Map(hush.into())), "{said}");
     run.stop();
 }
 

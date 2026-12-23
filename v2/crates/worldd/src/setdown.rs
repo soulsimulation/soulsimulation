@@ -631,6 +631,7 @@ fn way_off_told(
             about: Some(ride),
             bare,
         })),
+        next: None,
     }
 }
 

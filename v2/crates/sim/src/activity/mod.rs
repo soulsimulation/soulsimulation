@@ -2330,7 +2330,8 @@ impl Activities {
     /// break-off's name; by member `leaver`'s leave, when one) would set the load down where the bodies `in_way` stand,
     /// none of them holding it. `souls:set-down-waiting`, `{1: activity, 2: load, 3: edit.would-bury, 4: why, 5:
     /// [in_way], 6: leaver, 7: [x, z]}`, said at the crew's node to its audience. Field 7 (#7270): the load is not kept
-    /// but set down that far aside on the plan, µm, on the nearest clear ground (a carrier gone from the world).
+    /// but set down that far aside on the plan, µm, on the nearest clear ground (a carrier gone from the world). Its
+    /// members are told (#8109): of `in_way`, None is a body kept from one of them, said as `souls:somebody`.
     #[allow(clippy::too_many_arguments)]
     pub fn set_down_waiting(
         &mut self,
@@ -2339,7 +2340,7 @@ impl Activities {
         load: Id,
         why: &'static str,
         what: (Option<Id>, Option<[i64; 2]>),
-        in_way: &BTreeSet<Id>,
+        in_way: &[Option<Id>],
         by: (Micros, Actor, Cause),
     ) -> R<()> {
         let rule = replica::edit::BURIES;
@@ -2356,9 +2357,11 @@ impl Activities {
         load: Id,
         (rule, why): (&'static str, &'static str),
         (leaver, aside): (Option<Id>, Option<[i64; 2]>),
-        in_way: &BTreeSet<Id>,
+        in_way: &[Option<Id>],
         by: (Micros, Actor, Cause),
     ) -> R<()> {
+        let somebody = || Value::Text(name("souls:somebody"));
+        let who = |b: &Option<Id>| b.map_or_else(somebody, |b| b.to_value());
         let audience = self
             .live
             .get(&activity)
@@ -2368,10 +2371,7 @@ impl Activities {
             (2, load.to_value()),
             (3, Value::Bytes(rule.as_bytes().to_vec())),
             (4, Value::Text(name(why))),
-            (
-                5,
-                Value::Array(in_way.iter().map(|b| b.to_value()).collect()),
-            ),
+            (5, Value::Array(in_way.iter().map(who).collect())),
         ]);
         if let Some(leaver) = leaver {
             fields.insert(6, leaver.to_value());

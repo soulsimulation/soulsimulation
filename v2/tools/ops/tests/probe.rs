@@ -329,6 +329,7 @@ fn joined_server(d: &Path, fault: ProbeFault) -> World {
                             op: None,
                             detail: None,
                             stand: None,
+                            next: None,
                         };
                         encode(&Value::Map(BTreeMap::from([
                             (1, i.basis.clone()),
