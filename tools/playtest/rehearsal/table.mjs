@@ -44,7 +44,7 @@ export function seatRow({ soul, events, things, title, endAt, startAt = -Infinit
   const turns = events.filter((e) => e.type === 'result' && String(e.result ?? '').trim()).length, refusals = {};
   for (const c of commands) { const code = codeOf(c.answer); if (code) refusals[code] = (refusals[code] ?? 0) + 1; }
   return { soul, foundBy: known >= 0 ? commands[known].words.slice(0, 1).join(' ') : null,
-    joinedBy: joined >= 0 ? commands[joined].words.map((w) => ids.reduce((s, id) => s.replace(id, '<thing>'), w)).join(' ') : null,
+    joinedBy: joined >= 0 ? commands[joined].words.map((w) => ids.reduce((s, id) => s.replace(id, '<thing>'), w)).join(' ').replace(/[0-9a-f]{32}-\d+/g, '<thing>') : null,
     joinedAfterS: joined >= 0 && owner[0] ? Math.round((commands[joined].at - owner[0].at) / 1000) : null,
     commandsToJoin: joined >= 0 ? joined - known : null, commands: commands.length, turns, ownTurns: Math.max(0, turns - owner.length), refusals,
     listens, toldItBegan: events.some((e) => e.at >= startAt - 5000 && said(e, BEGAN)), toldItEnded: events.some((e) => e.at >= endAt - 5000 && said(e, OVER)),
@@ -56,7 +56,7 @@ export function tableOf(run) {
   const cell = (s) => String(s ?? '-').replaceAll('|', '/'), times = (r) => Object.entries(r).map(([c, n]) => `\`${c}\` ${n}`).join(', ') || 'none';
   const dry = !run.mode.startsWith('live');
   return [
-    `${dry ? '**Dry run: every seat is a fake chat that follows a script. It shows that the scene can be run, not what an agent would do.**' : `Live seats, ${run.mode}.`} ${run.counted ? 'Counted' : 'Not counted'}: load average at most ${run.loadMax}.`, '',
+    `${dry ? '**Dry run: every seat is a fake chat that follows a script. It shows that the scene can be run, not what an agent would do.**' : `Live seats, ${run.mode}.`} ${run.counted ? 'Counted' : `Not counted${run.whyNot?.length ? ` (${run.whyNot.join('; ')})` : ''}`}: load average at most ${run.loadMax}.`, '',
     '| Soul | live or scripted | found by | took part by | after its line | commands from knowing to that | turns (own) | refusals | listens | told it began, ended | after the end | spend |', '|---|---|---|---|---|---|---|---|---|---|---|---|',
     ...run.seats.map((s) => `| ${s.soul} | ${dry ? 'fake chat' : 'live'} | ${cell(s.foundBy)} | ${cell(s.joinedBy)} | ${s.joinedAfterS === null ? '-' : `${s.joinedAfterS} s`} | ${cell(s.commandsToJoin)} | ${s.turns} (${s.ownTurns}) | ${times(s.refusals)} | ${s.listens ? 'yes' : 'no'} | ${s.toldItBegan ? 'yes' : 'no'}, ${s.toldItEnded ? 'yes' : 'no'} | ${cell(String(s.doingAfter ?? '-').replace(/\s*\([0-9a-f]{32}-\d+\)/g, ''))} | $${s.usd} |`),
     ...run.scripted.map((s) => `| ${s.soul} | scripted: ${cell(s.part)} | - | ${cell(s.did.map((d) => `${d.did}${d.code ? ` (\`${d.code}\`)` : ''}`).join('; '))} | - | - | - | - | - | - | ${cell(String(run.after[s.soul]?.doing ?? '-').replace(/\s*\([0-9a-f]{32}-\d+\)/g, ''))} | - |`),

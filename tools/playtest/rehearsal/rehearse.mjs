@@ -10,17 +10,22 @@
 // through the Soul's own client. It takes the real app's place on the same pipes, so a dry run checks the whole of a
 // live one: the pairing, two homes of three Souls, the event, each line at its time, the film, the table. It says
 // nothing of what an agent would choose.
-// Live: each seat is a fresh Claude Code session in the seat's own home with the served skill and only the client's
-// commands allowed (#8238, `first-day/agent.mjs`), its own work folder outside any checkout, and no wake from the kit.
+// Live: each seat is a fresh Claude Code session in the seat's own home with the served skill and the client's
+// commands allowed (#8238, `first-day/agent.mjs`; in auto mode the app may allow others), its own work folder outside any checkout, and no wake from the kit.
 // A refusal by its own permissions ends it with nothing typed back. It spends the machine owner's subscription, so it
 // runs only when a person said so. It does not start at a load average of 8 or more, and a run that reached 8 is
-// written `counted: false`.
+// written `counted: false`, as is one with a seat that its app refused or whose share ran out. A seat gets no new turn
+// once its share of --max-usd would not pay for one as dear as its dearest so far. The first turn's cost is not known
+// before it and no turn is stopped midway, so a run can pass --max-usd.
+// The homes and work folders it makes in the temp folder go as it ends, also after Ctrl-C; `--keep` leaves them, without
+// their link to the machine's sign-in. (A run killed outright, SIGKILL, takes nothing away.)
 //
-// Written to `.local/rehearsal/<cast>-<time>/` (private: local addresses and chats): run.json, table.md (what the issue
-// gets), film.mp4 (one take from the page, real speed, from before the start to after the end), seats/<Soul>.jsonl.
+// Written to `.local/rehearsal/<cast>-<dry|live>-<time>/` (private: local addresses and chats): run.json, table.md (what the issue
+// gets), film.mp4 (one take from the page, real speed, from before the start to after the end), seats/<Soul>.jsonl. A dry
+// run's film and chats have `.dry-run-no-agent` in their names, and a chat says it in its first line.
 // Needs what eden-showcase/showcase.mjs needs. Loopback only; every world mind is fake.
 import { spawn } from 'node:child_process';
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import { join } from 'node:path';
 import { isMain } from '../../lib/is-main.mjs';
@@ -39,11 +44,18 @@ const STAND_IN = join(REPO_ROOT, 'tools/playtest/rehearsal/stand-in-chat.mjs');
 const MIN = 60_000;
 
 /** One owner's home with its Souls paired as a person pairs them: the client the world serves, one approval each. */
-async function homeOf({ eden, names, index, live, log }) {
-  const home = walkHome(REPO_ROOT, undefined, live ? {} : { keychains: null }), at = join(home, '.souls'), page = eden.world.page.replace(/\/*$/, '/');
+async function homeOf({ eden, names, index, live, made, log }) {
+  const home = walkHome(REPO_ROOT, undefined, live ? {} : { keychains: null });
+  made.push(home);
+  const at = join(home, '.souls'), page = eden.world.page.replace(/\/*$/, '/');
   const env = { ...personEnv(process.env, { home }), BRAIN_MODE: 'fake' };
   // (a home with one Soul knows no name put first, so the kit's own commands name the Soul by the flag)
-  const cli = (...words) => new Promise((ok) => {
+  const cli = (...words) => {
+    if (words[0] === 'quit') return ask(words);
+    if (eden.run.signal.aborted) return Promise.resolve({ ok: false, code: 'run-stopping' });   // it would start a client that has quit again
+    return eden.run.starting(ask(words));   // the stop waits for one on its way before it asks any client to quit
+  };
+  const ask = (words) => new Promise((ok) => {
     const sent = Date.now();
     const p = spawn(process.execPath, [join(at, 'soul.mjs'), ...words], { cwd: home, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
@@ -101,14 +113,38 @@ async function post({ eden, cast, things, dir }) {
   return from + cast.ahead_min * MIN;
 }
 
+/** Whether a seat's share pays for one more turn, taken to cost as much as its dearest so far. */
+export const turnFits = ({ usd, dearest, capUsd }) => usd + dearest < capUsd;
+
+/** What a dry run's film and chats say of themselves, and what their names say. */
+const DRY = 'dry run, no agent: a fake chat follows a script', DRY_NAME = '.dry-run-no-agent';
+
+/** Takes away the folders a run made, each by the path it had when made; with `keep` they stay. A home's link to the
+ *  machine's sign-in goes in every case: the link, never what it points to. */
+export function clearMade(made, { keep = false, log = () => {} } = {}) {
+  for (const f of made.splice(0)) {
+    try { unlinkSync(join(f, 'Library/Keychains')); } catch (e) { if (e.code !== 'ENOENT') log(`the sign-in link in ${f} stays: ${e.message}`); }
+    if (keep) { log(`kept: ${f}`); continue; }
+    try { rmSync(f, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (e) { log(`a folder of the run stays, ${f}: ${e.message}`); }
+  }
+}
+
 /** One seat's chat: every event it prints kept with its time, its lines sent at theirs. */
-function chatOf({ seat, home, startAt, endAt, live, model, capUsd, things, where, dir, log }) {
-  const file = join(dir, 'seats', `${seat.soul}.jsonl`), events = [], cwd = naiveFolder(REPO_ROOT);
+function chatOf({ seat, home, startAt, endAt, live, model, capUsd, things, where, dir, made, log }) {
+  const file = join(dir, 'seats', `${seat.soul}${live ? '' : DRY_NAME}.jsonl`), events = [], cwd = naiveFolder(REPO_ROOT);
+  made.push(cwd);
+  if (!live) appendFileSync(file, JSON.stringify({ type: 'note', note: DRY }) + '\n');
   const keep = (e) => { const row = JSON.parse(hideSignIn(JSON.stringify({ ...e, at: Date.now() }))); events.push(row); appendFileSync(file, JSON.stringify(row) + '\n'); };
-  let usd = 0;
+  let usd = 0, dearest = 0, cut = null;
+  // before each turn: a line of its owner's, and, as its listener starts a turn by itself, each turn's end
+  const mayGoOn = () => {
+    if (!live || turnFits({ usd, dearest, capUsd })) return true;
+    if (!cut) { cut = 'its share would not pay for another turn'; log(`${seat.soul}: $${usd.toFixed(2)} of its $${capUsd.toFixed(2)} are spent and one turn took $${dearest.toFixed(2)}; its chat ends`); chat.close(); }
+    return false;
+  };
   const seen = (e) => {
     keep(e);
-    if (e.type === 'result' && Number.isFinite(e.total_cost_usd)) { usd = e.total_cost_usd; if (live && usd >= capUsd) { log(`${seat.soul}: its $${capUsd} are spent; its chat ends`); chat.close(); } }
+    if (e.type === 'result' && Number.isFinite(e.total_cost_usd)) { dearest = Math.max(dearest, e.total_cost_usd - usd); usd = e.total_cost_usd; mayGoOn(); }
   };
   let env = home.env, bin = 'claude';
   if (!live) {
@@ -120,14 +156,25 @@ function chatOf({ seat, home, startAt, endAt, live, model, capUsd, things, where
   const lines = (async () => {
     for (const l of seat.lines) {
       await sleep(Math.max(0, (l.at_min === undefined ? 0 : startAt + l.at_min * MIN - Date.now())));
+      if (!mayGoOn()) return;
       keep({ type: 'owner', text: l.say });
       log(`${seat.soul}'s owner: ${l.say}`);
       const r = await chat.say(l.say, { onEvent: (e) => { seen(e); }, maxSec: Math.max(60, Math.round((endAt - Date.now()) / 1000) + 120) });
-      if (r.refused) { keep({ type: 'refused', refused: r.refused }); log(`${seat.soul}: refused by its own app; the seat ends`); return; }
+      if (r.refused) { cut = 'refused by its own app'; keep({ type: 'refused', refused: r.refused }); log(`${seat.soul}: refused by its own app; the seat ends`); return; }
     }
   })();
-  return { seat, events, lines, usd: () => usd, close: () => chat.close() };
+  return { seat, events, lines, usd: () => usd, cut: () => cut, close: () => chat.close() };
 }
+
+/** Ends the kit's timers and chats as the run's stop begins, before its clients are asked to quit: a command sent to a
+ *  client that has quit starts it again. */
+export function endsWith(run, { timers, chats }) {
+  run.signal.addEventListener('abort', () => { for (const t of timers) clearInterval(t); for (const c of chats) c.close(); }, { once: true });
+}
+
+/** Why a run does not count, in words (none: it counts): a dry one, a busy machine, a seat its app or its share ended. */
+export const notCounted = ({ live, loadMax, cuts }) => [...(live ? [] : ['a dry run']), ...(loadMax >= QUIET ? [`the load reached ${QUIET}`] : []),
+  ...cuts.filter(([, why]) => why).map(([soul, why]) => `${soul}: ${why}`)];
 
 const PAGE_TICK_MS = 50;   // apps/web/src/v2-engine/tick.ts: a world time is the page's tick times this
 /** How far, ms, the world's stream and the page are behind the clock (a world's time is the wall's), every 10 s of the
@@ -139,16 +186,20 @@ async function readClocks(page, health) {
     pageHas: p.newest === null ? null : Math.round(p.now - p.newest / 1000), pageDraws: p.tick === null ? null : Math.round(p.now - p.tick * PAGE_TICK_MS) };
 }
 
-export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 0, film = true, log = (s) => console.error(s) }) {
-  const quiet = quietMinutes(cast), dir = join(REPO_ROOT, '.local/rehearsal', `${cast.name}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 0, film = true, keep = false, log = (s) => console.error(s) }) {
+  const quiet = quietMinutes(cast), dir = join(REPO_ROOT, '.local/rehearsal', `${cast.name}-${live ? 'live' : 'dry'}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
   mkdirSync(join(dir, 'seats'), { recursive: true });
   const t0 = Date.now(), say = (s) => log(`${cast.name}: [${Math.round((Date.now() - t0) / 1000)} s] ${s}`);
   const run = { cast: cast.name, issue: cast.issue, mode: live ? `live (${model})` : 'dry: fake chats, no model', startedAt: new Date(t0).toISOString(), quietMinutes: quiet, load: [], clocks: [], scripted: [], watched: [], after: {}, seats: [] };
   const save = () => writeFileSync(join(dir, 'run.json'), JSON.stringify(run, null, 1));
   const { startEden } = await import('../activities/measure.mjs');
   const eden = await startEden({ dir, n: 0, dress: false, log: say });
-  const chats = [], timers = [];
-  eden.run.onStop(() => { for (const t of timers) clearInterval(t); for (const c of chats) c.close(); });
+  const chats = [], timers = [], made = [];
+  endsWith(eden.run, { timers, chats });
+  // once the clients have ended, on a pass, a failure or a signal; else at the process's exit, after the run's own handler
+  const clear = () => clearMade(made, { keep, log: say });
+  eden.run.onStop(clear);
+  process.once('exit', clear);
   try {
     run.client = eden.release.version ?? null;
     const nodes = (await eden.god('describe')).nodes ?? [], things = thingsIn(nodes, cast.things), first = Object.keys(cast.things)[0];
@@ -156,9 +207,9 @@ export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 
     writeFileSync(join(dir, 'nodes.json'), JSON.stringify(nodes));   // the town as it stood, to place a camera or a thing by
     const where = run.where = Object.fromEntries(Object.entries(things).map(([name, id]) => [name, whereIs(nodes, id)]));
     const homes = [], homeFor = {};
-    for (const names of cast.homes) { const h = await homeOf({ eden, names, index: homes.length, live, log: say }); homes.push(h); for (const n of names) homeFor[n] = h; }
+    for (const names of cast.homes) { const h = await homeOf({ eden, names, index: homes.length, live, made, log: say }); homes.push(h); for (const n of names) homeFor[n] = h; }
     const theirs = ['Looker', ...(cast.scripted ?? []).map((s) => s.soul)];   // the kit's own Souls: one that only looks
-    for (let k = 0; k < theirs.length; k += 3) { const names = theirs.slice(k, k + 3), h = await homeOf({ eden, names, index: homes.length, live: false, log: say }); homes.push(h); for (const n of names) homeFor[n] = h; }
+    for (let k = 0; k < theirs.length; k += 3) { const names = theirs.slice(k, k + 3), h = await homeOf({ eden, names, index: homes.length, live: false, made, log: say }); homes.push(h); for (const n of names) homeFor[n] = h; }
     const load = () => run.load.push({ at: Date.now(), one: Math.round(loadavg()[0] * 100) / 100 });
     // the count starts once the world is up: its own start is the busiest minute of the run
     for (let until = Date.now() + 10 * MIN; live && loadavg()[0] >= QUIET && Date.now() < until;) await sleep(5000);
@@ -179,18 +230,18 @@ export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 
     const stateOf = async (id) => { const a = await looker(id); return { ...(a?.ok === true ? {} : { unread: a?.code ?? 'no answer' }), state: a.state ?? null, held: Object.fromEntries(Object.entries(a.linked ?? {}).map(([k, l]) => [k, l.map((x) => x.name ?? 'someone')])) }; };
     let looking = false, was = '';
     timers.push(setInterval(async () => {
-      if (looking) return;
+      if (looking || eden.run.signal.aborted) return;
       looking = true;
       try {
         const state = {};
         for (const [name, id] of Object.entries(things)) state[name] = await stateOf(id);
-        if (JSON.stringify(state) !== was) { was = JSON.stringify(state); run.watched.push({ s: Math.round((Date.now() - startAt) / 1000), ...state }); save(); }
+        if (!eden.run.signal.aborted && JSON.stringify(state) !== was) { was = JSON.stringify(state); run.watched.push({ s: Math.round((Date.now() - startAt) / 1000), ...state }); save(); }
       } finally { looking = false; }
     }, 5000));
 
     const capUsd = live ? maxUsd / cast.seats.length : 0;
-    for (const seat of cast.seats) chats.push(chatOf({ seat, home: homeFor[seat.soul], startAt, endAt, live, model, capUsd, things, where, dir, log: say }));
-    const scripted = (s) => runSteps({ steps: setOut(s.steps, where), startAt: s.after ? endAt + cast.after_min * MIN : startAt, endAt: s.after ? Infinity : endAt, things, run: (words) => homeFor[s.soul].cli(...words, '--soul', s.soul) })
+    for (const seat of cast.seats) chats.push(chatOf({ seat, home: homeFor[seat.soul], startAt, endAt, live, model, capUsd, things, where, dir, made, log: say }));
+    const scripted = (s) => runSteps({ steps: setOut(s.steps, where), startAt: s.after ? endAt + cast.after_min * MIN : startAt, endAt: s.after ? Infinity : endAt, things, run: (words) => homeFor[s.soul].cli(...words, '--soul', s.soul), over: () => eden.run.signal.aborted })
       .then((did) => { run.scripted.push({ soul: s.soul, part: s.part, did: did.map((d) => ({ s: Math.round((d.at - startAt) / 1000), did: d.words.map((w) => w.replace(/\{(\w+)\}/, '$1')).join(' '), code: d.code, tries: d.tries })) }); save(); });
     const members = Promise.all((cast.scripted ?? []).filter((s) => !s.after).map(scripted));
     const clocked = (page) => timers.push(setInterval(() => {
@@ -200,7 +251,7 @@ export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 
       await sleep(Math.max(0, startAt - 90_000 - Date.now()));   // the page takes up to a minute to load
       const { capture } = await import('../../launch-video/capture.mjs'), { cameraShot } = await import('../../launch-video/scene.mjs');
       const seconds = cast.lasts_min * 60 + 45, shot = cameraShot(cameraOf(cast.camera), seconds, 16 / 9);
-      const side = await capture({ url: eden.world.page, music: true, out: join(dir, 'film.mp4'), seconds, size: '1280x720', fps: 30, mbps: 8, hour: '12:00', shot, preset: 'veryfast', onReady: () => startAt - FILM_BEFORE * 1000, onPlay: clocked, log: say });
+      const side = await capture({ url: eden.world.page, music: true, out: join(dir, `film${live ? '' : DRY_NAME}.mp4`), seconds, size: '1280x720', fps: 30, mbps: 8, hour: '12:00', shot, preset: 'veryfast', onReady: () => startAt - FILM_BEFORE * 1000, onPlay: clocked, log: say });
       const { slowBySecond: _each, ...pacing } = side.pacing ?? {};
       run.film = { seconds, pacing, volume: side.volume ?? null };
     })().catch((e) => { run.film = { failed: String(e.message).split('\n')[0] }; say(`the film: ${run.film.failed}`); }) : null;
@@ -213,7 +264,8 @@ export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 
     run.left = {};
     for (const [name, id] of Object.entries(things)) run.left[name] = await stateOf(id);
     run.loadMax = Math.max(...run.load.map((x) => x.one));
-    run.counted = live && run.loadMax < QUIET;
+    run.whyNot = notCounted({ live, loadMax: run.loadMax, cuts: chats.map((c) => [c.seat.soul, c.cut()]) });
+    run.counted = !run.whyNot.length;
     for (const c of chats) c.close();
     await members;
     for (const c of chats) run.seats.push({ ...seatRow({ soul: c.seat.soul, events: c.events, things, title: cast.event.text ?? cast.event.programme.title, endAt, startAt, listens: live || c.seat.listens === true }), usd: Math.round(c.usd() * 1000) / 1000, doingAfter: run.after[c.seat.soul]?.doing });
@@ -229,15 +281,20 @@ export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 
   } finally { save(); await eden.stop(); }
 }
 
+const USAGE = `usage: rehearse.mjs <cast> [--ahead <min>] [--no-film] [--keep] [--live --max-usd <n> [--model <m>]]
+  --max-usd  shared out among the seats. A seat gets no new turn once its share would not pay for one as dear as its
+             dearest so far. No turn is stopped midway and the first one's cost is not known, so a run can pass it.
+  --keep     leaves the homes and work folders the run made in the temp folder, without their link to the sign-in`;
+
 async function main() {
   const argv = process.argv.slice(2), opt = (k) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : undefined; };
-  const known = ['--ahead', '--live', '--max-usd', '--model', '--no-film'], odd = argv.filter((w) => w.startsWith('--') && !known.includes(w));
-  if (!argv[0] || argv[0].startsWith('--') || odd.length) { console.error('usage: rehearse.mjs <cast> [--ahead <min>] [--no-film] [--live --max-usd <n> [--model <m>]]'); return 2; }
+  const known = ['--ahead', '--live', '--max-usd', '--model', '--no-film', '--keep'], odd = argv.filter((w) => w.startsWith('--') && !known.includes(w));
+  if (!argv[0] || argv[0].startsWith('--') || odd.length) { console.error(USAGE); return 2; }
   const live = argv.includes('--live'), maxUsd = Number(opt('max-usd') ?? 0);
   if (live && !(maxUsd > 0)) { console.error('--live needs --max-usd: what the seats may spend together'); return 2; }
   if (live && opt('ahead')) { console.error('--ahead is for a dry run: a counted run posts the event as long ahead as its cast says'); return 2; }
   const cast = opt('ahead') ? soon(readCast(argv[0]), Number(opt('ahead'))) : readCast(argv[0]);
-  const { dir, table } = await rehearse({ cast, live, maxUsd, model: opt('model') ?? 'sonnet', film: !argv.includes('--no-film') });
+  const { dir, table } = await rehearse({ cast, live, maxUsd, model: opt('model') ?? 'sonnet', film: !argv.includes('--no-film'), keep: argv.includes('--keep') });
   console.log(table);
   console.error(`run ${dir}`);
   return 0;

@@ -49,6 +49,8 @@ async function main() {
       say('My listener told me something.');
     }
   };
+  // its chat closed: a command left running would start a client that has quit again
+  process.on('SIGTERM', () => { for (const p of children) p.kill('SIGTERM'); process.exit(143); });
   print({ type: 'system', subtype: 'init', skills: [] });
   let first = true, acting = null, listening = null;
   for await (const line of createInterface({ input: process.stdin })) {

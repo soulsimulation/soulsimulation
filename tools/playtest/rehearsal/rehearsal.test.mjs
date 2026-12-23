@@ -3,11 +3,16 @@
 // read from a chat as the app prints it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { cameraOf, castErrors, castNames, quietMinutes, readCast, wordsOf, soon } from './cast.mjs';
 import { runSteps, setOut, whereIs } from './steps.mjs';
 import { commandsOf, seatRow, tableOf } from './table.mjs';
-import { thingsIn } from './rehearse.mjs';
+import { sleep } from '../lib/clock.mjs';
+import { clientsOf, servedRun } from '../lib/served-run.mjs';
+import { clearMade, endsWith, notCounted, thingsIn, turnFits } from './rehearse.mjs';
 
 const T = 'cd5ce79e0e0cf90b312c5ba60b941f58-7';
 
@@ -126,6 +131,61 @@ test('the table: found by, commands to join, refusals, and no id or path in what
   const text = tableOf({ mode: 'dry: fake chats, no model', counted: false, loadMax: 5, seats: [{ ...row, usd: 0, doingAfter: `standing in Dinner (${T})` }], scripted: [], after: {} });
   assert.match(text, /\*\*Dry run: every seat is a fake chat/);
   assert.doesNotMatch(text, /[0-9a-f]{32}|\/Users\/|localhost|127\.0/);
+});
+
+test('the table names no id of a second thing either, and says why a run does not count', () => {
+  const events = [...bash(1000, 'a', 'node ~/.souls/soul.mjs Pip look', T), ...bash(2000, 'b', `node ~/.souls/soul.mjs Pip act eat:${T} with=${'ab'.repeat(16)}-7`, { ok: true })];
+  assert.equal(seatRow({ soul: 'Pip', events, things: { meal: T }, title: 'x', endAt: 9000 }).joinedBy, 'act eat:<thing> with=<thing>');
+  assert.deepEqual(notCounted({ live: true, loadMax: 3, cuts: [['Pip', null]] }), []);
+  const whyNot = notCounted({ live: true, loadMax: 9, cuts: [['Pip', 'refused by its own app'], ['Wren', null]] });
+  assert.match(tableOf({ mode: 'live (x)', counted: false, whyNot, loadMax: 9, seats: [], scripted: [], after: {} }), /Not counted \(the load reached 8; Pip: refused by its own app\)/);
+  assert.deepEqual(notCounted({ live: false, loadMax: 3, cuts: [] }), ['a dry run']);
+});
+
+test('no client is left running, though the kit asked one something every few ms until the stop', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-stop-')), daemon = join(dir, 'daemon.mjs'), started = [], timers = [], chats = [];
+  t.after(() => { for (const x of timers) clearInterval(x); for (const p of started) p.kill('SIGKILL'); rmSync(dir, { recursive: true, force: true }); });
+  writeFileSync(daemon, 'setInterval(() => {}, 1000);');
+  // a stand-in client: a command to it starts its process when none runs, as the real one's does
+  const client = (name) => {
+    const home = join(dir, name), runtime = join(home, 'souls/s/runtime');
+    mkdirSync(runtime, { recursive: true });
+    let p = null;
+    const ask = () => {
+      if (p) return;
+      const q = p = spawn(process.execPath, [daemon, '--home', home], { stdio: 'ignore' });
+      started.push(q); q.on('exit', () => { if (p === q) p = null; });
+      writeFileSync(join(runtime, 'daemon.lock'), JSON.stringify({ pid: q.pid }));
+    };
+    return { home, ask, quit: (ms) => async () => { await sleep(ms); p?.kill(); } };
+  };
+  const run = servedRun(), quick = client('quick'), slow = client('slow');
+  run.home(quick.home, quick.quit(0)); run.home(slow.home, slow.quit(500));   // the quick one has long quit when the other does
+  quick.ask(); slow.ask();
+  endsWith(run, { timers, chats });
+  timers.push(setInterval(quick.ask, 5));
+  let closed = 0; chats.push({ close: () => { closed++; } });
+  await sleep(100);
+  await run.stop();
+  await sleep(50);
+  assert.equal(closed, 1);
+  assert.equal(started.length, 2, 'none was started again');
+  assert.deepEqual([...clientsOf(quick.home), ...clientsOf(slow.home)], []);
+});
+
+test('what a run made goes by its own path; kept, it still loses its link to the sign-in', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-made-')), signIn = join(dir, 'sign-in');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(signIn); writeFileSync(join(signIn, 'login'), 'x');
+  const home = (name) => { mkdirSync(join(dir, name, 'Library'), { recursive: true }); symlinkSync(signIn, join(dir, name, 'Library/Keychains')); return join(dir, name); };
+  const gone = home('home-1'), kept = home('home-2'), other = home('home-3');
+  clearMade([gone]); clearMade([kept], { keep: true });
+  assert.deepEqual([gone, kept, join(kept, 'Library/Keychains'), join(other, 'Library/Keychains')].map((f) => existsSync(f)), [false, true, false, true]);
+  assert.equal(readFileSync(join(signIn, 'login'), 'utf8'), 'x');
+});
+
+test('a seat gets a turn only while its share pays for one as dear as its dearest', () => {
+  assert.deepEqual([[0, 0], [0.2, 0.2], [0.3, 0.2], [0.6, 0.1]].map(([usd, dearest]) => turnFits({ usd, dearest, capUsd: 0.5 })), [true, true, false, false]);
 });
 
 test('a cast\'s thing is the one of its kind nearest to where the cast says', () => {

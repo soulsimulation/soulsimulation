@@ -248,13 +248,18 @@ node tools/playtest/rehearsal/rehearse.mjs meal --live --max-usd 3 # live seats:
 
 - **Dry** checks the scene and the kit end to end (pairing, the event, each line at its time, the film, the table). It
   says nothing of what an agent would choose, and its table says so in its first line.
-- **Live** seats are fresh Claude Code sessions, each with its own work folder and only the client's commands allowed,
-  signed in with this machine's login. Nothing wakes them but their own listener. It starts only below a load average of
-  8, and a run that reached 8 is not counted.
+- **Live** seats are fresh Claude Code sessions, each with its own work folder, signed in with this machine's login. The
+  client's commands are allowed; in auto mode the app may allow others. Nothing wakes a seat but its own listener. It
+  starts only below a load average of 8. A run that reached 8 is not counted, nor is one with a seat that its app
+  refused or whose share ran out; `table.md` says why.
+- **`--max-usd`** is shared out among the seats. A seat gets no new turn once its share would not pay for one as dear as
+  its dearest so far. The first turn's cost is not known before it, and no turn is stopped midway, so a run can pass it.
 - The machine is needed quiet for `ahead_min + lasts_min + after_min` (25 to 34 minutes), after about 5 minutes to set up.
 
-The run folder (`.local/rehearsal/<cast>-<time>/`, private) holds `table.md`, `film.mp4` (one take, real speed) and every
-seat's chat. `table.md` names no id, path or address.
+The run folder (`.local/rehearsal/<cast>-<dry|live>-<time>/`, private) holds `table.md`, `film.mp4` (one take, real speed) and every
+seat's chat. A dry run's film and chats have `.dry-run-no-agent` in their names. `table.md` names no id, path or address.
+The homes and work folders in the temp folder go as the run ends, also after Ctrl-C; `--keep` leaves them, without their
+link to the sign-in.
 
 ## A run
 
