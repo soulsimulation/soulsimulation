@@ -5838,6 +5838,7 @@ mod kept_lift_tests {
         let tree = Tree::start(id(1), Name::new("souls:place").unwrap());
         let fixture = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
         let rules = replica::tree::Rules {
+            sizes: Default::default(),
             kinds: BTreeMap::new(),
             souls: BTreeSet::new(),
             audiences: BTreeMap::new(),

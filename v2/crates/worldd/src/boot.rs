@@ -67,6 +67,12 @@ pub fn boot_of(dir: &Path, kinds: &[Name], names: &[String]) -> R<Vec<u8>> {
 
 /// The entries' files a manifest ([`boot_of`]) names, in its order.
 pub fn boot_files(boot: &[u8]) -> Option<Vec<String>> {
+    let named = boot_entries(boot)?.into_iter();
+    Some(named.map(|(name, _)| name).collect())
+}
+
+/// [`boot_files`], each with the SHA-256 the manifest gives it.
+pub fn boot_entries(boot: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
     let Value::Map(m) = decode(boot).ok()?.value else {
         return None;
     };
@@ -76,8 +82,10 @@ pub fn boot_files(boot: &[u8]) -> Option<Vec<String>> {
     files
         .iter()
         .map(|f| match f {
-            Value::Array(pair) => match pair.first()? {
-                Value::Bytes(name) => String::from_utf8(name.clone()).ok(),
+            Value::Array(pair) => match pair.as_slice() {
+                [Value::Bytes(name), Value::Bytes(hash)] => {
+                    Some((String::from_utf8(name.clone()).ok()?, hash.clone()))
+                }
                 _ => None,
             },
             _ => None,
