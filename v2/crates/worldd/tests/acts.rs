@@ -391,6 +391,8 @@ fn tree_rules() -> TreeRules {
             // Places that take some kinds alone: no tag on the rail, and one in a tray's second place.
             (fullname("test:cup_rail"), only(&[&["test:cup"]])),
             (fullname("test:tray"), only(&[&["test:cup"], &["test:tag"]])),
+            (fullname("test:cart"), k("thing", &[], &[1], None)),
+            (fullname("test:sign"), k("thing", &[], &[], None)),
             (
                 fullname(WHEEL),
                 Kind {

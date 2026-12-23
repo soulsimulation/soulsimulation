@@ -17,10 +17,14 @@ const LOCKER: &str = "test:locker";
 /// A rail whose one place takes cups alone, and a tray whose first place takes cups and whose second takes tags.
 const RAIL: &str = "test:cup_rail";
 const TRAY: &str = "test:tray";
+/// A cart whose one place takes any thing, and a sign a Soul walks up to and ties itself to: that act keeps the sign for
+/// nobody, so what holds the sign may go meanwhile.
+const CART: &str = "test:cart";
+const SIGN: &str = "test:sign";
 
 /// The made-up rail of two hooks with a body's place beside them, the table near it that sorts a held tag onto a hook
 /// or onto a locker's shelf, the tag and the locker.
-fn made_up() -> [(&'static str, Json); 6] {
+fn made_up() -> [(&'static str, Json); 8] {
     let select = r#""select": { "of": "free_slots", "kind": "test:pegs", "in": "parent", "anchor": "me",
         "order": "nearest", "rank": 1 }"#;
     let sort = |take: &str| {
@@ -91,6 +95,11 @@ fn made_up() -> [(&'static str, Json); 6] {
           "stand": "front" }} }}, "forms": {{ "stow": {stow}, "tuck": {tuck}, "shut_away": {shut_away}, "discard": {discard},
         "wear_out": {wear_out} }} }}"#
     );
+    let cart = format!(
+        r#"{{ "format": "souls-entry/1", "kind": "test:cart", "owner": "thing", {front},
+      "slots": {{ "bed": {{ "admits": "thing", "most": 1, "at_mm": [0, 0, 0], "stand": "front" }} }},
+      "forms": {{ "shut_away": {shut_away}, "discard": {discard} }} }}"#
+    );
     [
         (
             PEGS,
@@ -125,6 +134,20 @@ fn made_up() -> [(&'static str, Json); 6] {
         (SORTER, parse(&sorter).unwrap()),
         (RAIL, parse(&rail).unwrap()),
         (TRAY, parse(&tray).unwrap()),
+        (CART, parse(&cart).unwrap()),
+        (
+            SIGN,
+            parse(
+                r#"{ "format": "souls-entry/1", "kind": "test:sign", "owner": "thing",
+      "links": { "caller": { "n": 1, "from": "body", "audience": { "rule": "everyone" } } },
+      "points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
+      "geometry": { "bounds_mm": [300, 300, 50] },
+      "forms": { "call_it": { "who": "anyone", "starts": "act", "needs": [],
+        "steps": [{ "step": "walk_to", "point": "front" }],
+        "effects": [{ "change": "link", "link": "caller", "from": "actor", "event": "called" }] } } }"#,
+            )
+            .unwrap(),
+        ),
         (
             TAG,
             parse(
@@ -2009,16 +2032,16 @@ fn i8901_a_thing_shut_away_mid_walk_ends_the_walk_with_a_true_reason() {
 }
 
 /// What the first walker is told, and at which tick, when it asks `verb` on `on` from 10 m off and the second walker, two
-/// ticks later, does `goes` to a tray (none: it does nothing), which holds the tag when that is what is asked for. The
-/// second walker owns the closed locker the tray may be shut away in.
-fn asked_while_the_tray_goes(
+/// ticks later, does `goes` to `holder` (none: it does nothing), one of `there`. The second walker owns the closed locker
+/// `holder` may be shut away in.
+fn asked_while_its_holder_goes(
     (verb, on, args): (&str, Id, BTreeMap<u64, Value>),
+    (holder, there): (Id, Vec<(Id, Change)>),
     goes: Option<&str>,
 ) -> (i64, Result<(), (String, String)>) {
-    let (locker, tray, tag) = (id(150), id(160), id(153));
+    let locker = id(150);
     let mut more = vec![
         create(locker, LOCKER, ground(), spot(2_900_000, 1_400_000)),
-        create(tray, TRAY, ground(), spot(-100_000, 1_400_000)),
         (
             locker,
             Change::Link {
@@ -2030,9 +2053,7 @@ fn asked_while_the_tray_goes(
             },
         ),
     ];
-    if on == tag {
-        more.push(inside(tag, TAG, tray, 2));
-    }
+    more.extend(there);
     let mut w = Laid::from(laid_out(false, &[], more), Mem::with(Vec::new()));
     let west = point(spot(-10_000_000, 2_200_000));
     w.one_at((1, 400), w1(), "test:walk", Some(ground()), west)
@@ -2046,7 +2067,7 @@ fn asked_while_the_tray_goes(
         rx
     };
     let asked = send(&w, 401, w1(), verb, on, args);
-    let went = goes.map(|goes| send(&w, 403, w2(), goes, tray, none()));
+    let went = goes.map(|goes| send(&w, 403, w2(), goes, holder, none()));
     let mut told = None;
     for tick in 404..2_000 {
         let (done, ran) = std::sync::mpsc::channel();
@@ -2062,7 +2083,7 @@ fn asked_while_the_tray_goes(
     }
     if let Some(went) = went {
         let f = went.try_iter().find(|f| answers::progress_of(f).is_none());
-        let f = f.expect("the tray's own act ends");
+        let f = f.expect("the holder's own act ends");
         answer_in(&f)
             .1
             .unwrap_or_else(|e| panic!("{goes:?}: {e}: {}", detail_in(&f)));
@@ -2072,25 +2093,36 @@ fn asked_while_the_tray_goes(
 }
 
 /// #3915: a thing a Soul named that goes out of its sight while it walks up, in what holds it, is answered as one that is
-/// gone since: the same words at the same tick, for the act's own thing and for a place on another. With the tray left
-/// where it is, the act is done.
+/// gone since: the same words at the same tick, for the act's own thing and for a place on another. With what holds it
+/// left where it is, the act is done.
 #[test]
 fn i3915_what_goes_out_of_sight_meanwhile_is_answered_as_what_is_gone() {
-    let (tray, tag) = (id(160), id(153));
-    let on_tray = || place("hook", tray, 2);
-    for (what, verb, on, args, lost) in [
-        ("its own thing", "test:take", tag, none(), tag),
-        ("a place's thing", "test:slide", tags()[0], on_tray(), tray),
+    let (tray, cart, sign) = (id(160), id(161), id(162));
+    let on_ground = |holder, kind| create(holder, kind, ground(), spot(-100_000, 1_400_000));
+    let with_sign = vec![on_ground(cart, CART), inside(sign, SIGN, cart, 1)];
+    let on_tray = place("hook", tray, 2);
+    for (what, (verb, on, args), holds, lost) in [
+        (
+            "its own thing",
+            ("test:call_it", sign, none()),
+            (cart, with_sign),
+            sign,
+        ),
+        (
+            "a place's thing",
+            ("test:slide", tags()[0], on_tray),
+            (tray, vec![on_ground(tray, TRAY)]),
+            tray,
+        ),
     ] {
-        let ask = |goes| asked_while_the_tray_goes((verb, on, args.clone()), goes);
+        let ask =
+            |goes| asked_while_its_holder_goes((verb, on, args.clone()), holds.clone(), goes);
         let shut = ask(Some("test:shut_away"));
         let discarded = ask(Some("test:discard"));
         println!("#3915 {what}: shut away {shut:?}; discarded {discarded:?}");
         assert_eq!(shut.1, Err(gone(lost)), "{what}");
         assert_eq!(shut, discarded, "{what}: one answer at one moment");
-        if on == tag {
-            assert_eq!(ask(None).1, Ok(()), "{what}, left there");
-        }
+        assert_eq!(ask(None).1, Ok(()), "{what}, left there");
     }
 }
 
