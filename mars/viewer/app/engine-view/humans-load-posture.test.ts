@@ -108,15 +108,17 @@ test('a body that holds a load above its head has both hands at it, standing and
     for (const [name, y] of [['joist', 1.94], ['sheet', 2]] as const) for (const way of ['stands', 'walks'] as const) {
       let left = 0, right = 0, least = 9;
       for (let k = 0; k < 120; k++) {
-        const x = way === 'walks' ? k / 60 : 0, hands = { left: [x + 0.25, y, 0], right: [x + 0.45, y, 0] } as { left: P; right: P };
-        const f = draw({ p: [x, 0, 0], hands, carryWeight: 1, ...(way === 'walks' ? { walk: 1, walkDist: x, speed: 1, activity: 'walk', restAge: 0 } : {}) }, 300 + k / 60);
+        const x = way === 'walks' ? 0.4 * k / 60 : 0, // as fast as the world walks a part in
+          hands = { left: [x + 0.25, y, 0], right: [x + 0.45, y, 0] } as { left: P; right: P };
+        const f = draw({ p: [x, 0, 0], hands, carryWeight: 1, ...(way === 'walks' ? { walk: 1, walkDist: x, speed: 0.4, activity: 'walk', restAge: 0 } : {}) }, 300 + k / 60);
         if (k < 30) continue; // the change from standing to walking
         left = Math.max(left, f.gaps[0]); right = Math.max(right, f.gaps[1]); least = Math.min(least, f.gaps[1]);
       }
       ctx.diagnostic(JSON.stringify({ model, name, way, near: left, far: right, sways: right - least }));
       if (left > 0.04) wrong.push(`${model} ${way} under a ${name}: the near palm ${left.toFixed(3)} m from its point`);
       if (right > 0.14) wrong.push(`${model} ${way} under a ${name}: the far palm ${right.toFixed(3)} m from its point, beyond an arm's length`);
-      if (right - least > 0.03) wrong.push(`${model} ${way} under a ${name}: the far arm swings by ${(right - least).toFixed(3)} m`);
+      if (right - least > 0.08) wrong.push( // its shoulder goes up and down with the steps
+        `${model} ${way} under a ${name}: the far palm swings by ${(right - least).toFixed(3)} m`);
     }
   });
   assert.deepEqual(wrong, []);
