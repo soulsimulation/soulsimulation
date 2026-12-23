@@ -659,3 +659,139 @@ fn i9386_a_creator_edit_must_clear_held_material_including_the_last_half_mm() {
 fn i9386_a_crew_step_already_accepted_is_checked_before_a_material_write() {
     during_lowering("moving-beam", "mars:deck_beam", 1885, ChangeAt::Moving);
 }
+
+fn explore(tag: &str, kind: &str, other: &str, station: i64, (dx, dz, yaw): (i64, i64, i64)) {
+    let d = scratch(tag);
+    let _ = super::super::shade::shade_world(&d, false);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let w = seed_entries(
+        &d,
+        &testworld::generate(1, 0).unwrap().text,
+        2,
+        ((x - 4000) / 1000, (z - 5000) / 1000),
+        Some(&d.join("entries")),
+    );
+    let author = creator(0xe3);
+    static_creator(&w, author.0);
+    let socket = d.join("s");
+    let server = serve_clocked(&w, &socket);
+    server.line("listening ", 120);
+    let (_, rules) = served_copy(&w);
+    let stock = on_ground(&w, &rules, kind, ((x - 4000) * 1000, z * 1000));
+    let ids = super::super::member_bay::place(&w, &socket, author, &[stock]);
+    let stock = ids[&1];
+    let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let mut y = Yard {
+        w,
+        _s: server,
+        hands,
+        slots: BTreeMap::new(),
+        nodes: BTreeMap::new(),
+        x,
+        z,
+    };
+    y.walk(
+        &[(0, (-4000, station)), (1, (-4000, -station))],
+        "at the ends",
+    );
+    let crew = y.crew(0, &[1]);
+    y.ok(0, "part:take", crew, Yard::part(stock), "the loose part");
+    pass(&y.w, Duration::from_secs(2));
+    assert_eq!(where_is(&y.w, stock).0, Some(crew));
+    let mut under = on_ground(
+        &y.w,
+        &rules,
+        other,
+        ((x - 4000) * 1000 + dx * 1000, z * 1000 + dz * 1000),
+    );
+    let Op::Place { at, .. } = &mut under else {
+        unreachable!()
+    };
+    at.orientation = Quat::from_yaw_mdeg(yaw).unwrap();
+    let placed = super::super::member_bay::try_edit_from(
+        &y.w,
+        &socket,
+        author,
+        100,
+        std::slice::from_ref(&under),
+        true,
+    );
+    eprintln!(
+        "9320: {tag}: the thing under is placed: {} {:?}",
+        placed.kind, placed.reason
+    );
+    let Some(&under) = placed.names.get(&1) else {
+        return;
+    };
+    y.hands[0].send("carry:set-down", crew, BTreeMap::new());
+    pass(&y.w, Duration::from_secs(8));
+    let (copy, _) = served_copy(&y.w);
+    let t = copy.tree();
+    let boxes = |id: Id| {
+        let n = t.node(t.handle(id).unwrap()).unwrap();
+        let at = n.place().unwrap();
+        replica::kinds::solid::now(n.fields(), at.position, at.orientation).unwrap()
+    };
+    let (on, slot, p) = where_is(&y.w, stock);
+    let down = on == Some(y.w.ground);
+    eprintln!(
+        "9320: {tag}: after 8 s the part is {} at {p:?} (slot {slot:?}); the thing under at {:?}",
+        if down { "on the ground" } else { "still held" },
+        where_is(&y.w, under).2
+    );
+    if down {
+        let (a, b) = (boxes(stock), boxes(under));
+        let mut shared = Vec::new();
+        for i in &a {
+            for j in &b {
+                let band = i.y1.min(j.y1) - i.y0.max(j.y0);
+                if sim::activity::carry::overlap(&i.ring, &j.ring) && band > 0 {
+                    shared.push((band, (i.y0, i.y1), (j.y0, j.y1)));
+                }
+            }
+        }
+        eprintln!(
+            "9320: {tag}: solids sharing volume: {} {shared:?}; part box {:?}..{:?} ring {:?}; under box {:?}..{:?} ring {:?}",
+            shared.len(),
+            a[0].y0,
+            a[0].y1,
+            a[0].ring,
+            b[0].y0,
+            b[0].y1,
+            b[0].ring
+        );
+    }
+}
+
+#[test]
+fn i9320_explore_e1() {
+    explore("e1 beam over a rail crossing its middle", "mars:deck_beam", "mars:timber_rail", 1885, (0, 0, 90_000));
+}
+#[test]
+fn i9320_explore_e2() {
+    explore("e2 beam over a rail crossing 1 m off its middle", "mars:deck_beam", "mars:timber_rail", 1885, (0, 1000, 90_000));
+}
+#[test]
+fn i9320_explore_e3() {
+    explore("e3 beam over a rail alongside, 30 mm off", "mars:deck_beam", "mars:timber_rail", 1885, (30, 0, 0));
+}
+#[test]
+fn i9320_explore_e4() {
+    explore("e4 beam over a beam alongside, 25 mm off", "mars:deck_beam", "mars:deck_beam", 1885, (25, 0, 0));
+}
+#[test]
+fn i9320_explore_e5() {
+    explore("e5 rail over a beam alongside, 25 mm off", "mars:timber_rail", "mars:deck_beam", 2000, (25, 0, 0));
+}
+#[test]
+fn i9320_explore_e6() {
+    explore("e6 beam over a beam crossing its middle", "mars:deck_beam", "mars:deck_beam", 1885, (0, 0, 90_000));
+}
+#[test]
+fn i9320_explore_e7() {
+    explore("e7 beam over a sheet", "mars:deck_beam", "mars:plywood_sheet", 1885, (0, 0, 0));
+}
+#[test]
+fn i9320_explore_e8() {
+    explore("e8 beam over a beam crossing 1.2 m off its middle", "mars:deck_beam", "mars:deck_beam", 1885, (0, 1200, 90_000));
+}
