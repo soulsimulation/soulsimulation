@@ -2805,7 +2805,9 @@ pub(crate) mod support_tests {
         use replica::effects::{Body, Change};
         let written = live.iter().any(|e| match &e.body {
             Body::Changes(cs) => cs.iter().any(|c| match &c.change {
-                Change::Set { node, field, to, .. } => {
+                Change::Set {
+                    node, field, to, ..
+                } => {
                     *field == sim::activity::carry::F_LEFT_HELD
                         && (*node, to) == (recorded[0].0, &recorded[0].1)
                 }
