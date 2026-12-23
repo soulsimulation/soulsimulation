@@ -554,12 +554,12 @@ export class WorldState {
     // each edit (world-compiler ModelMap); records are never changed in place.
     const m = layer?.model, entities = (m?.entities as { revision?: object } | undefined)?.revision, defs = (m as { defs?: { revision?: object } } | null | undefined)?.defs?.revision;
     const q = this.quiet, look = q && m && q.defs === defs ? this.again : undefined;
-    if (look && q!.entities !== entities) for (const of of [this.things, this.moved]) for (const id of of.keys()) if (m!.entities.get(id) !== this.seen.get(id)) look.add(id);
+    if (look && q!.entities !== entities) for (const known of [this.things, this.moved]) for (const id of known.keys()) if (m!.entities.get(id) !== this.seen.get(id)) look.add(id);
     const d = worldDiff(layer, this.things, this.weather, at, this.ticks, this.moved, this.tilted, this.hidden, this.stash, ground, this.holding, this.handOut, undefined, this.removing, look);
     this.quiet = m && typeof layer?.seq === 'number' && entities && defs ? { entities, defs } : null;
     if (!this.quiet) return d;
     if (look) for (const id of look) this.seen.set(id, m!.entities.get(id));
-    else { this.seen.clear(); for (const of of [this.things, this.moved]) for (const id of of.keys()) this.seen.set(id, m!.entities.get(id)); }
+    else { this.seen.clear(); for (const known of [this.things, this.moved]) for (const id of known.keys()) this.seen.set(id, m!.entities.get(id)); }
     this.again.clear();
     for (const e of (d?.diff.upserts ?? []) as EntityLike[]) this.again.add(e.id); // the layer may not have it yet at the next look
     return d;
