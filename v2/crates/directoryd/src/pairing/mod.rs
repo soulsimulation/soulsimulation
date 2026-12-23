@@ -1272,7 +1272,14 @@ impl Pairing {
                         return Poll::Pending;
                     }
                     Err(rusqlite::Error::QueryReturnedNoRows) => return refused("delivered"),
-                    Err(_) => return failed("store"),
+                    Err(_) => {
+                        // #9919: a commit that failed leaves the world's text waiting with a token nobody was given;
+                        // written again from the store, it names the Soul's earlier device, should this one not return.
+                        if let Some(authority) = &authority {
+                            self.owe(Some(&authority.world));
+                        }
+                        return failed("store");
+                    }
                     Ok(()) => {}
                 }
                 if let Some(authority) = &authority

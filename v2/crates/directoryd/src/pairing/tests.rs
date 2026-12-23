@@ -3926,6 +3926,40 @@ fn an_upgrades_answer_waits_for_the_former_id() {
     assert_eq!(p.token_owner(token).expect("it holds").0, "acct_owner");
 }
 
+/// Makes a delivery fail at its commit and nowhere before: a row that points at nothing, which SQLite refuses only there.
+const FAILS: &str = "PRAGMA foreign_keys = ON; CREATE TABLE absent(id INTEGER PRIMARY KEY);
+    CREATE TABLE points(id INTEGER REFERENCES absent(id) DEFERRABLE INITIALLY DEFERRED);
+    CREATE TRIGGER at_the_commit AFTER INSERT ON pair_handed_v1 BEGIN INSERT INTO points VALUES (1); END;";
+const MENDED: &str = "DROP TRIGGER at_the_commit";
+
+/// #9919: a placed world's text is built before the commit and sent after it. When the commit fails and the new device
+/// never asks again, the copier writes the file from the store, so the Soul's earlier device still gets in.
+#[test]
+fn a_commit_that_fails_leaves_the_earlier_device_its_seat() {
+    use replica::ids::{Id, Scope};
+    use std::sync::{Arc, RwLock};
+    let (mut p, _) = store();
+    let a = Id::new(Scope([1; 16]), 0).unwrap();
+    let garden: Answer = Arc::new(RwLock::new(owned_by(Some(a), 0)));
+    let file = two_worlds(&mut p, garden, None);
+    p.reconcile_current_authority().unwrap();
+    let held = pair_in(&p, "acct_owner", "garden");
+    let lines = || -> Vec<String> {
+        let text = std::fs::read_to_string(&file).unwrap();
+        let its = text.lines().filter(|l| l.starts_with(&held.1));
+        its.map(str::to_owned).collect()
+    };
+    assert_eq!(lines(), [token_line(&held)]);
+    let (secret, code) = ask(&p, "new laptop", Some(&held.1), true, T0);
+    p.ask_world(&code, "garden").expect("a placed world");
+    p.approve("acct_owner", &code, T0).expect("approved");
+    p.db.lock().unwrap().execute_batch(FAILS).unwrap();
+    assert_eq!(p.poll(&secret, T0 + 10), Poll::Fault("store"));
+    p.db.lock().unwrap().execute_batch(MENDED).unwrap();
+    assert!(copy_until_done(&p, std::time::Duration::from_secs(5)));
+    assert_eq!(lines(), [token_line(&held)]);
+}
+
 /// #9919: when the store fails at the commit itself, the gateway's file already names a token. It was given to nobody,
 /// and the client's next question replaces it.
 #[test]
@@ -3933,11 +3967,7 @@ fn a_commit_that_fails_leaves_no_token_that_works() {
     let (p, tokens) = store();
     let (secret, code) = ask(&p, "phone", None, false, T0);
     let grant = p.approve("acct_owner", &code, T0).expect("approved");
-    // A row that points at nothing, which SQLite refuses only at the commit.
-    let sql = "PRAGMA foreign_keys = ON; CREATE TABLE absent(id INTEGER PRIMARY KEY);
-        CREATE TABLE points(id INTEGER REFERENCES absent(id) DEFERRABLE INITIALLY DEFERRED);
-        CREATE TRIGGER at_the_commit AFTER INSERT ON pair_handed_v1 BEGIN INSERT INTO points VALUES (1); END;";
-    p.db.lock().unwrap().execute_batch(sql).unwrap();
+    p.db.lock().unwrap().execute_batch(FAILS).unwrap();
     let named = || -> Vec<String> {
         let text = std::fs::read_to_string(&tokens).unwrap_or_default();
         let of = |l: &str| Some(l.strip_prefix(&grant)?.trim().to_owned());
@@ -3962,8 +3992,7 @@ fn a_commit_that_fails_leaves_no_token_that_works() {
             .unwrap();
     assert_eq!(held, 0, "the store holds no token");
 
-    let sql = "DROP TRIGGER at_the_commit";
-    p.db.lock().unwrap().execute_batch(sql).unwrap();
+    p.db.lock().unwrap().execute_batch(MENDED).unwrap();
     let Poll::Token { token, .. } = p.poll(&secret, T0 + 20) else {
         panic!("a token after the fault")
     };
