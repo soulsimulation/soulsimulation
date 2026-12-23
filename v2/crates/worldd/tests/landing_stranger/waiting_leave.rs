@@ -84,6 +84,17 @@ fn waiting_leaves(tag: &str, restart: bool) {
     for got in &ends {
         assert_eq!(got.kind, 1, "each leave is done: {got:?}");
     }
+    for i in 0..25 {
+        println!("DIAG {i} crate {:?} members {:?} bodies {:?} ground {:?} crew {crew:?}", where_is(&c.w, c.nodes["crate"]), members_of(&c.w, crew), [c.at(0), c.at(1), c.at(2)], c.w.ground);
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    for part in logged(&c.w).iter().rev().take(60) {
+        for e in &part.effects {
+            for v in e.events.iter().flatten() {
+                println!("DIAGEV {:?} {}", e.envelope.node, format!("{v:?}").chars().take(300).collect::<String>());
+            }
+        }
+    }
     comes_down(&c, "crate", 20);
     assert_eq!(
         souls.map(|s| times_left(&c.w, crew, s)),
