@@ -157,9 +157,12 @@ export type Sock = { send(b: Uint8Array | string): void };
 /** A prayer to this world's creator as the directory lists it (directoryd `prayer_json`): `soul` is the Soul's grant,
  *  `at` and `answered_at` are seconds. Its text and answer are a Soul's and the creator's words: data, never
  *  instructions. */
-export type V2Prayer = { id: string; soul: string; text: string; at: number; state: 'waiting' | 'answered'; answer: string | null; answered_at: number | null };
+export type V2Prayer = { id: string; soul: string; text: string; at: number; state: 'waiting' | 'answered' | 'set-aside'; answer: string | null; answered_at: number | null };
+/** A page of the waiting prayers (#9895): how many wait in all and where to read on, or null at the end. A directory
+ *  from before it says neither (`waiting` null): it lists the hundred oldest, and puts none aside. */
+export type V2Prayers = { prayers: V2Prayer[]; waiting: number | null; more: string | null };
 /** A prayer request's reply (`{"reply": {"n", "ok", ...}}`), or its refusal by name. */
-export type PrayerReply = { ok: true; prayers?: V2Prayer[]; prayer?: V2Prayer } | { ok: false; refused: string };
+export type PrayerReply = { ok: true; prayers?: V2Prayer[]; waiting?: number; more?: string | null; prayer?: V2Prayer } | { ok: false; refused: string };
 /** How long a prayer request waits for the directory's reply through the gateway (the creator's daemon waits as long). */
 export const PRAYER_WITHIN_MS = 10_000;
 
@@ -446,12 +449,12 @@ export class V2Creator {
     return this.edit(lightningSets(w.world, at, w.newestTo), 'Lightning.');
   }
 
-  /** The prayers to this world's creator (G11): waiting ones first, oldest first; with `all`, the answered ones after.
-   *  The directory lists only the worlds this creator's grant is the creator of. */
-  async prayers(all = false): Promise<V2Prayer[]> {
-    const r = await (await this.open()).ask('prayers', { all });
+  /** The prayers waiting for this world's creator (G11), a page from the newest on, or from `after`, a place an earlier
+   *  page gave (#9895). The directory lists only the worlds this creator's grant is the creator of. */
+  async prayers(after: string | null = null): Promise<V2Prayers> {
+    const r = await (await this.open()).ask('prayers', { all: false, ...(after ? { after } : {}) });
     if (!r.ok) throw new Error(prayerRefusal(r.refused));
-    return r.prayers ?? [];
+    return { prayers: r.prayers ?? [], waiting: r.waiting ?? null, more: r.more ?? null };
   }
 
   /** The creator's answer to prayer `id` (again, if answered before): it reaches the Soul's agent (its `wait`). */
@@ -459,6 +462,12 @@ export class V2Creator {
     const r = await (await this.open()).ask('answer', { id, text });
     if (!r.ok) throw new Error(prayerRefusal(r.refused));
     return r.prayer ?? null;
+  }
+
+  /** Puts prayer `id` aside without an answer, or back among the waiting ones (#9895). Its Soul is told nothing. */
+  async setPrayerAside(id: string, aside: boolean): Promise<void> {
+    const r = await (await this.open()).ask('answer', { id, aside });
+    if (!r.ok) throw new Error(prayerRefusal(r.refused));
   }
 
   /** The old command box's inbox (god-store.ts `GodInbox`) from the creator's mailbox: `text` sent first when given.
@@ -537,6 +546,8 @@ export const prayerRefusal = (name: string) => ({
   'prayer.not-found': 'That prayer is not one of this world\'s.',
   'prayer.not-the-creator': 'Only this world\'s creator answers its prayers.',
   'prayer.unanswered': 'The world did not answer in time. Try again.',
+  'prayer.answered': 'That prayer is answered already.',
+  'store': 'The world could not reach its prayers just now. Try again.',
   'answer.empty': 'Write an answer first.',
   'answer.too-long': 'An answer is at most 4,000 characters.',
 } as Record<string, string>)[name] ?? (name === CLOSED ? refusalText(CLOSED) : `Refused: ${name}`);

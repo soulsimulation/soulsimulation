@@ -305,6 +305,7 @@ test('#5006 row 15: the panel lists and answers prayers by text frames on the cr
   s.text(JSON.stringify({ reply: { n: 3, ok: false, refused: 'prayer.not-found' } }));
   assert.deepEqual(await other, { ok: false, refused: 'prayer.not-found' }, 'another world\'s prayer is not found for this creator');
   assert.equal(prayerRefusal('prayer.not-found'), 'That prayer is not one of this world\'s.');
+  assert.equal(prayerRefusal('store'), 'The world could not reach its prayers just now. Try again.');
   const late = s.ask('prayers', {}), slow = s.ask('prayers', {}, 5);
   assert.deepEqual(await slow, { ok: false, refused: 'prayer.unanswered' }, 'no reply in time: named, never waiting for ever');
   s.closed();
