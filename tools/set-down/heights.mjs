@@ -223,15 +223,16 @@ export async function measure() {
 /** The stored meshes behind the kinds that say they have a top: the lighter file the page draws where there is one. */
 export async function media() {
   const dir = mkdtempSync(join(tmpdir(), 'set-down-')), all = entries(), files = new Set();
-  const {coreLibrary} = await import('../../packages/world-compiler/src/index.ts'), {coreAssets} = await import('../../v2/tools/import-world/export/backup.ts');
-  const lib = coreLibrary(), core = coreAssets(), {renditions} = read('worlds/core-assets/renditions.json');
+  const {coreLibrary} = await import('../../packages/world-compiler/src/index.ts');
+  const lib = coreLibrary(), stored = new Map(read('tools/assets/manifest.json').files.map(f => [f.sha256, f.path])), {renditions} = read('worlds/core-assets/renditions.json');
   try {
     for (const {name, things} of await Promise.all(templates().map(t => standing(t, dir, all)))) {
       // a kind is the library's, or one the template defines itself
       const own = new Map(read(`worlds/templates/${name}.json`).batches.flatMap(x => x.ops).filter(o => o.op === 'define').map(({def}) => [`${def.name}@${def.version}`, def]));
       for (const t of things) {
         const sha = (own.get(t.ref) ?? lib.get(t.ref))?.make?.asset;
-        if (sha) files.add(renditions[sha]?.path ?? core[sha].path);
+        const file = sha && (renditions[sha]?.path ?? stored.get(sha));
+        if (file) files.add(file);
       }
     }
   } finally { rmSync(dir, {recursive: true, force: true}); }
