@@ -8,7 +8,8 @@ import type { Seeked } from './history-worker.ts';
 import type { NativePose } from './recorded-carry.ts';
 import { entityId } from './entity-id.ts';
 import { layerDraws } from './layer-draws.ts';
-import { TICK_US, type RecordedChunk } from './takes.ts';
+import { TICK_US } from './tick.ts';
+import type { RecordedChunk } from './takes.ts';
 
 /** Feeds bundle `s` to `bridge` (and `parts`), calling `take` after each change and each `step` µs of quiet between a
  *  timeline's transitions. A validated timeline starts with an as-at baseline, then exact source-ordered replacements
