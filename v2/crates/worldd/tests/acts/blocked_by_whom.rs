@@ -214,6 +214,47 @@ fn i9248_a_walk_blocked_by_souls_names_them_and_the_same_walk_arrives_once_they_
     assert_eq!(parent(&r, w1()), (Some(sofa()), Some(1)), "in its seat");
 }
 
+/// #9344: the same refusal names nobody and no distance where those in the gap are not shown to the one who asks.
+#[test]
+fn i9344_a_walk_blocked_by_souls_not_shown_to_it_says_somebody() {
+    let mut changes = built();
+    for (b, p) in askers().into_iter().chain(in_gap()) {
+        if b != w1() && b != w2() {
+            changes.push(create(b, WALKER, ground(), p));
+        }
+    }
+    for (b, _) in in_gap() {
+        for (field, to) in [
+            (replica::who_may::F_OWNER, b.to_value()),
+            (replica::who_may::F_ACCESS, Value::Uint(2)),
+        ] {
+            let by = None;
+            changes.push((
+                b,
+                Change::Set {
+                    node: b,
+                    field,
+                    to,
+                    by,
+                },
+            ));
+        }
+    }
+    let run = lockstep_on(world_of(zone_place(), changes), pen);
+    let act = intent_bytes(w1(), 1, "test:sit_first", Some(sofa()), BTreeMap::new());
+    let rx = arrive(&run, 1, act);
+    run_to(&run, 2_400);
+    let (_, how, words) = ended(&rx);
+    run.stop();
+    println!("#9344 refused: {how:?}: {words}");
+    assert_eq!(how, Err(worldd::acts::BLOCKED.to_owned()));
+    let whole = [
+        "somebody is in the way; next: wait a few seconds, then send this again",
+        "somebody and somebody are in the way; next: wait a few seconds, then send this again",
+    ];
+    assert!(whole.contains(&words.as_str()), "{words}");
+}
+
 #[test]
 fn i9248_three_walks_blocked_at_one_gap_leave_nobody_inside_anothers_room() {
     assert!(pen().is_ok(), "they stand");

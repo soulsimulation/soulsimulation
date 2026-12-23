@@ -43,6 +43,8 @@ use replica::world_model::{End, plain};
 const BODY_OF: &str = "souls:body-of";
 /// The one owner relation (T8 rule 2).
 const OWNS: &str = "souls:owns";
+/// The link that makes a Soul one of an audience (T8 rule 1).
+const MEMBER: &str = "souls:member";
 
 /// Who sees into a closed container besides the hider and the creator.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -401,6 +403,38 @@ impl Closed {
             let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
             !std::iter::successors(Some(id), up).any(|n| soul_of(tree, n) == soul)
         }
+    }
+
+    /// Whether an answer may name the body `id`, and say how far it is, to the Soul of body `to`, or with none to
+    /// everybody (a note in the log): the rule a wait's members are told by (#9545), for one reader. Its own body always;
+    /// any other where it and all it is in are open to the reader, no closed container keeps it from them, and it is
+    /// private to nobody else. Where this is false the answer says "somebody". One not in `tree` is hidden by nothing
+    /// here, as for [`Closed::hides_from`]. Lookups up the tree only.
+    pub(crate) fn tells_of(&self, tree: &Tree, id: Id, to: Option<Id>) -> bool {
+        use replica::world_model::Audience;
+        let node = |id: Id| tree.node(tree.handle(id)?);
+        if node(id).is_none() {
+            return true;
+        }
+        let soul = to.map(|b| soul_of(tree, b));
+        if to.is_some() && (to == Some(id) || soul == Some(soul_of(tree, id))) {
+            return true;
+        }
+        let member = |of: Id| soul.is_some_and(|s| Seen(self, tree).linked(of, MEMBER, s));
+        let open =
+            std::iter::successors(node(id), |n| node(n.parent()?)).all(|n| match n.audience() {
+                Audience::Everyone => true,
+                Audience::Of(of) => Some(of) == soul || Some(of) == to || member(of),
+            });
+        let kept = match to {
+            Some(body) => self.hides_from(tree, id, body),
+            None => self.hides(tree, id),
+        };
+        let private = match soul {
+            Some(s) => replica::who_may::private_to(tree, id, s).is_some(),
+            None => matches!(replica::who_may::ownership(tree, id), Some((_, true, _))),
+        };
+        open && !kept && !private
     }
 
     /// Whether a refusal's next step names a thing or a body kept from `soul` ([`Closed::hidden_from_soul`], #9480): as
@@ -1868,6 +1902,32 @@ mod tests {
             closed.step_names_hidden(tree, &step, s)
         };
         assert!(!named(&tree, place, body, seeker), "one standing free");
+        // #9344: who an answer names, and to whom: in the open, to all.
+        let told = |tree: &Tree, to| closed.tells_of(tree, body, to);
+        assert!(
+            told(&tree, Some(seeker)) && told(&tree, None),
+            "in the open"
+        );
+        for (access, says) in [(2, "private to its Soul"), (1, "public")] {
+            let mut marked = tree.frozen();
+            let set = |field, to| Change::Set {
+                node: body,
+                field,
+                to,
+                by: None,
+            };
+            let marks = vec![
+                set(replica::who_may::F_OWNER, hider.to_value()),
+                set(replica::who_may::F_ACCESS, Value::Uint(access)),
+            ];
+            let at = marked.next();
+            marked
+                .apply(&h, &part(&h, at, vec![changes(body, marks)]))
+                .unwrap();
+            assert_eq!(told(&marked, Some(seeker)), access == 1, "{says}");
+            assert_eq!(told(&marked, None), access == 1, "{says}, to all");
+            assert!(told(&marked, Some(hider)), "{says}, to itself");
+        }
         // The world's hand-off of the body into the box's place: a leave and an arrive, the world's entries.
         let transfer = id(5);
         let leave = entry(
@@ -1907,6 +1967,8 @@ mod tests {
             "the body is the closed thing's child"
         );
         assert!(closed.hides(&tree, body), "kept from the public");
+        assert!(!told(&tree, Some(seeker)) && !told(&tree, None), "#9344");
+        assert!(told(&tree, Some(hider)), "#9344: its own body is");
         for (on, with) in [(place, body), (body, place), (place, thing)] {
             assert!(named(&tree, on, with, seeker), "#9480: never named");
         }

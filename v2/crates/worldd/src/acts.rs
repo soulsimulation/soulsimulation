@@ -5746,6 +5746,11 @@ impl Acts {
         hidden_from(tree, &self.kinds, id, body)
     }
 
+    /// Whether an answer to `to` may name the body `id` ([`crate::closed::Closed::tells_of`]); else it says "somebody".
+    fn tells_of(&self, tree: &Tree, id: Id, to: Id) -> bool {
+        crate::closed::Closed::of(self.kinds.obj().unwrap_or(&[])).tells_of(tree, id, Some(to))
+    }
+
     /// #9143: how many may hold link `link` (its name on the tree, `<namespace>:<link>`) of the thing `thing`, by its
     /// kind's entry (`links.<link>.most`): what an order to wait in line for that role is checked against. None: the
     /// thing's entry has no such link.
@@ -8145,7 +8150,7 @@ impl Acts {
             let by: Vec<_> = by
                 .into_iter()
                 .map(|(id, far, still)| {
-                    let seen = !self.hides_from(tree, id, body);
+                    let seen = self.tells_of(tree, id, body);
                     (seen.then_some((id, far)), still)
                 })
                 .collect();
@@ -8463,7 +8468,7 @@ impl Acts {
                     .out
                     .push(crate::unstick::in_way(&w, thing, shown));
             }
-            let by = (!hidden).then_some(w.by);
+            let by = (!hidden && self.tells_of(tree, w.by, w.waiter)).then_some(w.by);
             words.insert(w.intent, crate::unstick::way_waits(w.thing, by));
         }
         std::mem::take(&mut self.forms.waits)
@@ -8525,7 +8530,7 @@ impl Acts {
         };
         let by: Vec<Option<Id>> = by
             .into_iter()
-            .map(|id| (!self.hides_from(tree, id, body)).then_some(id))
+            .map(|id| self.tells_of(tree, id, body).then_some(id))
             .collect();
         Settle::Full(refusal(PLACE_FULL, place_full(thing, within, &by)))
     }
@@ -8547,7 +8552,7 @@ impl Acts {
                 let why = why.filter(|_| e.how.as_str() == BLOCKED).or(e.why);
                 let why = match named.get(&e.run) {
                     Some(&by)
-                        if self.hides_from(tree, by, e.body)
+                        if !self.tells_of(tree, by, e.body)
                             || self.hides_from(tree, e.body, by) =>
                     {
                         why.map(|w| crate::unstick::unnamed(&w, by))
