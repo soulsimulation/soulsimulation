@@ -114244,7 +114244,7 @@
       ]
     },
     {
-      "note": "#10066, six to eighteen: the other paths keep out of houses and water and reach what they lead to; lamps, stalls and trees stand clear of one another.",
+      "note": "#10066, six to eighteen: the other paths keep out of houses and water and reach what they lead to; lamps, trees and small things stand clear of one another.",
       "ops": [
         {
           "op": "move",
@@ -115498,24 +115498,6 @@
             200.6,
             -0.2,
             97.5
-          ]
-        },
-        {
-          "op": "move",
-          "id": "market-pergola-stall-1",
-          "p": [
-            68.5,
-            0,
-            26.7
-          ]
-        },
-        {
-          "op": "move",
-          "id": "market-pergola-stall-2",
-          "p": [
-            71.45,
-            0,
-            26.7
           ]
         },
         {
