@@ -4711,11 +4711,13 @@ fn a_fork_with_kinds_its_creator_defined_is_rehearsed_and_goes_back() {
     live.kill();
     assert_eq!(of_its_creator(&dir), (one.clone(), 2));
     let before = files(&dir);
-    for window in [200, 0] {
+    // Both of its edits are fed, or none.
+    for (window, edits) in [(200, 2), (0, 0)] {
         let copy = d.join("r");
         let r = rehearsed(&dir, &copy, window);
         println!("the last {window} records: {r:?}");
         assert!(r.served_kept && r.ended == r.fed, "{r:?}");
+        assert!(r.fed >= edits, "{r:?}");
         assert_eq!(of_its_creator(&copy).0, one, "the copy's");
     }
     // The way back, by this build and by one that has no `entries unread` and is started on the copy.
