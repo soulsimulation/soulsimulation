@@ -491,7 +491,9 @@ across and back (`returns` true, a cable car) each seat waits at the stop its `s
 keeping its offset from the stop's stand point and its height over the floor there; round a ring (`returns` false, three
 or more seats, a big wheel or a carousel) the seats turn one step at a time between their declared points. Each waits
 3 minutes at a stop. So a ride's seat is declared where it waits for riders, beside its stop and within standing reach.
-The old page draws a cabin at each seat that moves, unless the ride's def has cars of its own (a big wheel's gondolas). A rider
+The page draws a cabin at a seat that moves where the thing itself has nothing under the rider there: a ride whose `ground` is
+`air`, one there and back between stops more than 5 m apart, and a ring that turns over, unless the ride's def has cars of its
+own (a big wheel's gondolas); none in a cab or on a carousel's horse (#10093). A rider
 boards only at its seat's own stop, gets off at any stop within reach, and is carried on between them (a rise there is
 refused `boarding-frame-away`; a form that sits is refused before any walk while no cabin waits at its stop, saying
 when the next with a free place is back, or that no place in them is free). What a Soul that leaves the world held on such a seat stays on the seat, rides on with it, and
@@ -1288,11 +1290,13 @@ not prove visible contact.
 
   `floor` is the link type whose ends have the floor. `stage` is an enum field. `ends` is a timed field (SA-F5a)
   counting down in microseconds; the activity ends at the first microsecond it reaches 0. A part the asker may not
-  see is left out and named as unseen. A `stage` that joining sets is taken back by the leave of the one who holds that
-  role (the lecture's `step_down`). Where several may hold it, leave `stage` out: no form can say "the last one", and
-  the links already tell who is there and who has the floor (`tools/entry/stage.test.mjs`, #9535). A field that a kind
-  with roles no longer uses stays declared under its number, told to the world's `creator` alone and set by no form:
-  taken out, it would hold the whole entry back in every world that has the kind (`entries.state-removed`).
+  see is left out and named as unseen. A `stage` that joining sets, or an act of one who has joined, is taken back by
+  the leave of the one who holds that role (the lecture's `step_down`). Where several may hold it, leave `stage` out:
+  no form can say "the last one", and the links already tell who is there and who has the floor
+  (`tools/entry/stage.test.mjs`, #9535). A field that a kind with roles no longer uses stays declared under its number,
+  told to the world's `creator` alone and named by no form. Taken out, it would hold the whole entry back in every
+  world that has the kind (`entries.state-removed`); a form that still set it or asked for it would leave every act of
+  the kind unnamed to those who look on.
   The check gate takes a role or a link of the kind for `floor` (or a held thing's, below), an enum field
   for `stage` and a timed field for `ends`. A link that is no role is a floor held by one member at a time: the
   panel (`content/kinds/hall/panel.json`, #6092) has a `floor` link of `most` 1 that a speaker's `take_the_floor`

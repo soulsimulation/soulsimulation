@@ -1127,6 +1127,9 @@ pub struct Engine {
     joined_clearances: BTreeMap<Id, steps::JoinedClearance>,
     /// The working places of each joined build that a body kept a member off (#9185).
     stations_off: BTreeMap<Id, Vec<steps::StationOff>>,
+    /// The turns of the joined builds' members at their work, by body: whose is next ([`steps::by_turn`]). In memory
+    /// only: after a restart nobody has worked yet.
+    turns: BTreeMap<Id, steps::Turn>,
     /// The leaves kept on an activity's node ([`steps::F_PARKED_LEAVES`]), by intent: however each one's request ends,
     /// its row is cleared with its answer ([`Engine::kept_leave_ended`]).
     kept_leaves: BTreeSet<Id>,
@@ -4060,6 +4063,7 @@ impl Engine {
             build_waits: BTreeMap::new(),
             room_checks: BTreeMap::new(),
             stations_off: BTreeMap::new(),
+            turns: BTreeMap::new(),
             joined_clearances: BTreeMap::new(),
             kept_leaves: BTreeSet::new(),
             leave_said: BTreeMap::new(),
