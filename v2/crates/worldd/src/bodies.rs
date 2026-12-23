@@ -1023,6 +1023,7 @@ impl Bodies {
         self.planner
             .install(maps.before, maps.worker, Arc::clone(&done.part));
         self.runner.prepared_ground(&rebinds, &self.town);
+        self.runner.controller.renumber_moving(&maps.rebinds);
         self.form_map = maps.after;
         self.planned.keep_map(&self.form_map);
         self.reached.clear();

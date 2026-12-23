@@ -71,8 +71,7 @@ const JUG: &str = r#"{ "format": "souls-entry/1", "kind": "test:jug", "owner": "
   "forms": { "take": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }], "steps": [],
     "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } } }"#;
 
-/// A kind the world's creator defines: a pot that holds water (a timed field: the only sort of a creator's kind an amount
-/// lands in). No form lists it.
+/// A kind the world's creator defines: a pot that holds water, in a timed field. No form lists it.
 const POT: &str = r#"{ "format": "souls-entry/1", "kind": "garden:pot", "owner": "thing",
   "motion": { "how": "one_hand" }, "loose": { "ever": true },
   "state": { "water": { "n": 28, "type": "timed", "unit": "count", "default": { "value": 5, "per_s": 0, "set_us": 0 },

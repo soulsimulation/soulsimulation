@@ -60,13 +60,14 @@ test('GET /__sim/my-souls.json: a moved world\'s Souls come from the directory, 
       { soul: 'soul-5d0b-1', device: null, world: 'mars', name: 'Elsewhere', description: '', picture: null, retire_asked: false }],
     bob: [{ soul: 'soul-77aa-0', device: 'bob-box', world: 'eden', name: 'Bram', description: '', picture: null, retire_asked: false }],
   };
-  let up = true;
+  let up = true, trouble = null;   // trouble: how the directory answers instead (#9875)
   const listed = [{ name: 'fresh', label: 'Fresh Fields' }, { name: 'orchard', label: 'The Orchard' }];   // its public list
   const directory = createServer((req, res) => {
     let body = ''; req.on('data', (c) => { body += c; });
     req.on('end', () => {
       if (req.url.split('?')[0] === '/v1/worlds') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ worlds: listed })); return; }
       asked.push({ path: req.url, authorization: req.headers.authorization ?? null, body: JSON.parse(body || '{}') });
+      if (trouble) { trouble(res); return; }
       const list = req.url === '/v1/account/souls' && up ? souls[JSON.parse(body || '{}').test_person] : undefined;
       res.writeHead(list ? 200 : 401, { 'content-type': 'application/json' }).end(JSON.stringify(list ? { souls: list } : { refused: 'signed-out' }));
     });
@@ -99,7 +100,7 @@ test('GET /__sim/my-souls.json: a moved world\'s Souls come from the directory, 
   // moved: Eden's Souls are the directory's, asked as alice's own test sign-in; Mars is not moved here, so not listed
   route(true); await settle();
   const text = await (await fetch(`${base}/__sim/my-souls.json`, { headers: { authorization: 'Bearer dev:alice' } })).text(), mine = JSON.parse(text);
-  assert.equal(mine.contract, 'my-souls/1');
+  assert.equal(mine.contract, 'my-souls/1'); assert.equal(mine.whole, true);
   assert.deepEqual(ids(mine), ['s_field', 's_5d0b-0'], 'the old world\'s Soul from its store, Eden\'s from the directory, not its old store');
   const oriel = mine.souls[1];
   assert.deepEqual(Object.keys(oriel).sort(), ['body', 'bornAt', 'description', 'id', 'name', 'photoUrl', 'worlds'], 'the fields the home page reads');
@@ -123,7 +124,17 @@ test('GET /__sim/my-souls.json: a moved world\'s Souls come from the directory, 
   table(true); listed.pop();   // archived: the directory lists it no more
   assert.deepEqual(worldsOf(await read('dev:alice')), { Oriel: eden1, Fern: fresh1, Gale: [{ slug: 'orchard', name: 'The Orchard', url: null, archived: true }] });
 
-  // the directory down: the moved world's Souls are not listed; every other world's still are
-  up = false;
-  assert.deepEqual(ids(await read('dev:alice')), ['s_field']);
+  // #9875: the directory cannot say (an error, its own trouble under a 401, no answer in time, not JSON): every other
+  // world's Souls are listed still, and the answer says that the list is not whole
+  const says = (status, body) => (res) => res.writeHead(status, { 'content-type': 'application/json' }).end(body);
+  for (const [why, how] of [['an error', says(500, '{"refused":"store"}')], ['its store, as a 401', says(401, '{"refused":"store"}')], ['no JSON', says(200, 'busy')],
+    ['no list', says(200, '{}')], ['the connection dropped', (res) => res.destroy()], ['no answer within 3 s', () => {}]]) {
+    trouble = how; const part = await read('dev:alice');
+    assert.deepEqual([ids(part), part.whole], [['s_field'], false], why);
+  }
+  trouble = null;
+  // a sign-in the directory does not take: nothing of its worlds is this person's to see, and nothing is missing
+  up = false; const out = await read('dev:alice');
+  assert.deepEqual([ids(out), out.whole], [['s_field'], true]);
+  assert.equal((await fetch(`${base}/__sim/my-souls.json`)).status, 401, 'signed out, as before');
 });
