@@ -4126,10 +4126,10 @@ mod closed_public;
 mod creator_timed;
 #[path = "edit_served/ground_palette.rs"]
 mod ground_palette;
-#[path = "edit_served/held_words.rs"]
-mod held_words;
 #[path = "edit_served/held_entries.rs"]
 mod held_entries;
+#[path = "edit_served/held_words.rs"]
+mod held_words;
 
 #[path = "edit_served/deck_kinds.rs"]
 mod deck_kinds;

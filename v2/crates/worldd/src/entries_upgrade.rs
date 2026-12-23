@@ -177,9 +177,7 @@ impl World<'_> {
         let things = match (self.things)() {
             Ok(t) => t,
             Err(e) => {
-                return Some(format!(
-                    "things may hold it (the world was not read: {e})"
-                ));
+                return Some(format!("things may hold it (the world was not read: {e})"));
             }
         };
         match things.carrying(kind, n) {
@@ -377,9 +375,13 @@ pub(crate) fn plan(dir: &Path, kinds: &Path) -> R<Plan> {
     let release: BTreeMap<String, Json> = release.into_iter().collect();
     let read = std::cell::OnceCell::new();
     let things = || read.get_or_init(|| Things::read(dir));
-    // A kind held keeps its own entry, which may read a field of another: looked at again until no more are held.
+    // A kind held keeps its own entry, which may read a field of another: looked at again until no more are held. Not of
+    // a fork, whose entries are pinned.
     let mut held: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    while !fork {
+    loop {
+        if fork {
+            break;
+        }
         let keeps = |kind: &str| !release.contains_key(kind) || held.contains_key(kind);
         let of = World {
             things: &things,
@@ -770,9 +772,7 @@ pub fn run(args: &[String]) -> i32 {
         );
     }
     for f in &p.dropped {
-        println!(
-            "entries: {world}: state field gone, held by nothing in the world: {f}"
-        );
+        println!("entries: {world}: state field gone, held by nothing in the world: {f}");
     }
     for h in &p.held {
         let (name, why) = h.split_once(": ").unwrap_or((h, ""));
