@@ -489,6 +489,8 @@ impl Measures {
             ",\"takes\":{{\"beyond_arm\":{}}}",
             TAKES_BEYOND_ARM.load(Ordering::Relaxed)
         );
+        let in_air = LOADS_IN_AIR.load(Ordering::Relaxed);
+        let _ = write!(o, ",\"loads_in_air\":{in_air}");
         OWED_MAPS.json(&mut o);
         STREAM.json("stream", &mut o);
         STREAM_ANEW.json("stream_anew", &mut o);
@@ -1003,6 +1005,10 @@ pub static FROZEN_KEPT: AtomicU64 = AtomicU64::new(0);
 /// found no place to stand that reaches it (`takes.beyond_arm` in `health.json`, #8860). A count since the process
 /// started, with nothing about the thing or the body; not in the log or the state.
 pub static TAKES_BEYOND_ARM: AtomicU64 = AtomicU64::new(0);
+
+/// The loads that hang in the air now with nobody at them, since their last carrier went and no place near took them
+/// (`loads_in_air` in `health.json`, #9493). Written by the clock thread each tick.
+pub static LOADS_IN_AIR: AtomicU64 = AtomicU64::new(0);
 
 /// The loads let go with no walkers' map and the thread that prepares theirs (`owed_maps` in `health.json`, #9369):
 /// one map at a time (`limit`), so a load past it waits for its turn, and no edit or set-down waits for any.

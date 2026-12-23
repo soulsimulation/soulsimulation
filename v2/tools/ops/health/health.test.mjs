@@ -328,7 +328,7 @@ test('a5: the page, the roll-up and the history wake no sleeping world; the page
     const keys = new Set();
     const walk = (v) => { if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (!Array.isArray(v)) keys.add(k); walk(x); } };
     walk(JSON.parse(body));
-    assert.deepEqual([...keys].sort(), ['acts', 'at', 'awake', 'budget_ms', 'client', 'clients', 'cost', 'disk', 'failures', 'free_bytes', 'free_pct', 'health_age_s', 'in_5_min', 'lag_ms', 'last_exit', 'next_try',
+    assert.deepEqual([...keys].sort(), ['acts', 'at', 'awake', 'budget_ms', 'client', 'clients', 'cost', 'disk', 'failures', 'free_bytes', 'free_pct', 'health_age_s', 'in_5_min', 'lag_ms', 'last_exit', 'loads_in_air', 'next_try',
       'not_metered', 'over_budget', 'p99_ms', 'parts', 'restarts', 'souls', 'state', 'tick', 'tick_lag', 'wake_at', 'watcher', 'where', 'world', 'worlds']);
   } finally { p.close(); dir.close(); }
 });
