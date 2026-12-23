@@ -1577,19 +1577,25 @@ fn holds(w: &Commands) -> Option<sim::activity::carry::grips::Holds> {
 /// #9096: the post standing in its bay, its crew joined by Soul 3 first (a helper, holding nothing of it), then Souls 1
 /// and 2, whose holds name them on the post.
 fn helper_first() -> Commands {
-    use sim::activity::carry::grips::{F_GRIPS, HELD, Hold, Holds};
     let mut w = Commands::new_with(
         false,
         true,
         &[(3, "test:side"), (0, "test:front"), (1, "test:back")],
     );
     assert_eq!(members(&w), vec![id(7), id(4), id(5)], "the helper first");
+    say_holds(&mut w, [id(4), id(5)]);
+    w
+}
+
+/// The crew's holds on the post said as `bodies`, in that order.
+fn say_holds(w: &mut Commands, bodies: [Id; 2]) {
+    use sim::activity::carry::grips::{F_GRIPS, HELD, Hold, Holds};
     let said = Holds {
         load: id(3),
         phase: HELD.to_owned(),
         since: 0,
         until: None,
-        holds: [id(4), id(5)]
+        holds: bodies
             .into_iter()
             .map(|body| Hold {
                 body,
@@ -1621,7 +1627,6 @@ fn helper_first() -> Commands {
         events: None,
         rest: Rest::new(),
     }]);
-    w
 }
 
 /// #9096: a kept leave's step is carried by the part's holders as B18 reads them, never by a member holding nothing of
@@ -1696,4 +1701,94 @@ fn r107_a_carrying_crews_ends_are_its_holders_not_a_helper_that_joined_first() {
     );
     w.run(1, Verb::SetDown, w.crew, BTreeMap::new())
         .expect("Soul 2's set-down is taken");
+}
+
+/// The part's take written, then `n` ticks a tenth of a second apart: each names the time, the post's parent, where a
+/// metre along its own x points on its ground's plan (mm), and the words the world said.
+fn after_the_take(w: &mut Commands, n: i64) -> Vec<(i64, Option<Id>, [i64; 2], Vec<String>)> {
+    let along = |w: &Commands| {
+        let t = &w.tree;
+        let x = sim::ground::scene::xform_to(t, t.handle(id(3)).unwrap(), t.handle(id(1)).unwrap())
+            .unwrap();
+        let (a, b) = (
+            x.point(Vec3::ZERO).unwrap(),
+            x.point(Vec3::new(1_000_000, 0, 0)).unwrap(),
+        );
+        [(b.x - a.x) / 1000, (b.z - a.z) / 1000]
+    };
+    let parent = |w: &Commands| w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap().parent();
+    let ready = w.assembled();
+    assert_eq!(ready.len(), 1, "SETUP: the take");
+    let mut out = vec![(0, parent(w), along(w), Vec::new())];
+    for r in ready {
+        w.commit(r.effects.clone());
+        w.engine.part_written(&r, true, 200_000, &w.tree);
+        w.flush();
+    }
+    out.push((200, parent(w), along(w), Vec::new()));
+    for k in 1..=n {
+        let at = 200_000 + k * 100_000;
+        w.serial = at as u64 / 1000;
+        w.engine
+            .tick(&w.tree, &mut w.controller, &mut w.slots, &w.town, at);
+        let said = w.engine.out();
+        let words = said
+            .iter()
+            .flat_map(|e| e.events.iter().flatten())
+            .map(|ev| ev.name.as_str().to_owned())
+            .collect();
+        w.commit(said);
+        w.flush();
+        out.push((at / 1000, parent(w), along(w), words));
+    }
+    out
+}
+
+/// A part two take out of its place keeps its turn in their hands, whichever of them held it first. The one who
+/// joined second held it first (the other walked up to it later: `i9110_the_one_who_offered_from_afar_...` has the
+/// served crew so), so the take has the second for its front; the steps after it must too.
+#[test]
+fn l20_a_part_two_take_out_is_not_turned_round_by_who_held_it_first() {
+    for first in [[id(4), id(5)], [id(5), id(4)]] {
+        let mut w = Commands::new_at(false, true);
+        assert_eq!(members(&w), vec![id(4), id(5)], "SETUP: as they joined");
+        say_holds(&mut w, first);
+        w.run(
+            0,
+            Verb::Unseat,
+            w.crew,
+            BTreeMap::from([(1, id(3).to_value())]),
+        )
+        .expect("the two take it out");
+        let seen = after_the_take(&mut w, 20);
+        println!("L20 held first by {first:?}:");
+        for s in &seen {
+            println!("L20   {s:?}");
+        }
+        println!("L20   holds {:?}", holds(&w).map(|h| (h.phase, h.holds)));
+        let was = seen[0].2;
+        for (at, parent, along, words) in &seen[1..] {
+            assert_eq!(*parent, Some(w.crew), "held on at {at} ms: {words:?}");
+            assert!(
+                (along[0] - was[0]).abs() + (along[1] - was[1]).abs() < 50,
+                "held first by {first:?}: turned at {at} ms from {was:?} to {along:?}"
+            );
+        }
+    }
+}
+
+/// The same with a helper who joined first and holds nothing: its two holders carry on after the take.
+#[test]
+fn l20_a_helper_who_joined_first_does_not_break_the_carry_off() {
+    let mut w = helper_first();
+    w.run(0, Verb::Leave, w.crew, BTreeMap::new())
+        .expect("a holder's leave is accepted");
+    let seen = after_the_take(&mut w, 5);
+    for s in &seen {
+        println!("L20 helper first {s:?}");
+    }
+    let apart = seen
+        .iter()
+        .find(|s| s.3.iter().any(|x| x.contains("apart")));
+    assert_eq!(apart, None, "its carriers never moved");
 }
