@@ -5794,9 +5794,9 @@ fn test_seat_delay(cfg: &mut Config) {
     });
 }
 
-/// #9493: a debug build's held landing judgment: while the file `$WORLDD_TEST_LANDING_HELD` is there, no judgment of
-/// where a load may land comes back, so a test decides when the world knows it. Unset, nothing is installed; a release
-/// build has no such code.
+/// #9493: a debug build's held judgments of where a load may land: none of a landing comes back while the file
+/// `$WORLDD_TEST_LANDING_HELD` is there, and none asked before a load goes down while it holds a word. So a test decides
+/// when the world knows. Unset, nothing is installed; a release build has no such code.
 #[cfg(debug_assertions)]
 fn test_landing_held(cfg: &mut Config) {
     use worldd::assembly::Step;
@@ -5804,7 +5804,12 @@ fn test_landing_held(cfg: &mut Config) {
         return;
     };
     cfg.test_part_checked(move |ready, _| {
-        while matches!(ready.step, Step::Probe | Step::GenericLanding) && held.exists() {
+        let waits = || match (ready.step, std::fs::read(&held)) {
+            (Step::GenericLanding, Ok(_)) => true,
+            (Step::Probe, Ok(word)) => !word.is_empty(),
+            _ => false,
+        };
+        while waits() {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
     });
