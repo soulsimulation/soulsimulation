@@ -7093,7 +7093,11 @@ impl Acts {
                     let free = b
                         .slots
                         .free_unless(&b.runner.controller, body, *node, &taken);
-                    free.and_then(|_| b.slots.boardable_seat_unless(*node, now, Some(body), &taken).err())
+                    free.and_then(|_| {
+                        b.slots
+                            .boardable_seat_unless(*node, now, Some(body), &taken)
+                            .err()
+                    })
                 });
                 // #8794: or because nobody can stand at those nobody holds.
                 let why = away.or_else(|| {

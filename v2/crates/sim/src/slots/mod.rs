@@ -1866,7 +1866,8 @@ impl Slots {
         self.boardable_seat_unless(thing, now, None, &|_| false)
     }
 
-    /// [`Slots::boardable_seat`], no place free in each slot `taken` says is taken ([`Slots::free_unless`]).
+    /// [`Slots::boardable_seat`] asked by `body`, whose own place is free to it, with no place free in each slot `taken`
+    /// says is taken ([`Slots::free_unless`]).
     pub fn boardable_seat_unless(
         &self,
         thing: Id,
