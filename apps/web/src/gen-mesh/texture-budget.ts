@@ -9,6 +9,8 @@
 //   - compile: the model's shader programs are compiled in the background before it is shown;
 //   - pace: textures are uploaded (renderer.initTexture) a few per frame within a small time budget, before the model is
 //     added, so no frame takes the whole batch.
+//   - larger maps for subjects a world's look names (#9609) are rendering/look/larger-maps.ts, which uses the worker, the
+//     queue and the record of files here.
 // `?tex=full` keeps the original sizes; the pacing still applies. Old worlds never come here (gen-mesh is the entity layer).
 import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
@@ -111,6 +113,7 @@ export async function fitTextures(g: GLTF): Promise<void> {
       const small = im instanceof ImageBitmap && worker() ? await resizeInWorker(im, rw, rh) : await createImageBitmap(im as ImageBitmap, { resizeWidth: rw, resizeHeight: rh, resizeQuality: 'high', premultiplyAlpha: 'none' });
       if (im !== small && typeof (im as ImageBitmap).close === 'function') { try { (im as ImageBitmap).close(); } catch { /* transferred */ } }
       t.image = small; t.needsUpdate = true;
+      remember(t, g);
     } catch { /* keep the original */ }
   }));
 }
@@ -122,18 +125,33 @@ const pending = new Map<number, (b: ImageBitmap | null) => void>(); let nextId =
 function worker(): Worker | null {
   if (w !== undefined) return w;
   try {
-    const src = `onmessage=async(e)=>{const{id,bmp,rw,rh}=e.data;try{const s=await createImageBitmap(bmp,{resizeWidth:rw,resizeHeight:rh,resizeQuality:'high',premultiplyAlpha:'none'});bmp.close();postMessage({id,bmp:s},[s]);}catch(err){postMessage({id,bmp:null});}}`;
+    const src = `onmessage=async(e)=>{const{id,file,cap}=e.data;let{bmp,rw,rh}=e.data;try{if(file){bmp=await createImageBitmap(file,{premultiplyAlpha:'none',colorSpaceConversion:'none'});const k=cap/Math.max(bmp.width,bmp.height);if(k>=1){postMessage({id,bmp},[bmp]);return;}rw=Math.max(1,Math.round(bmp.width*k));rh=Math.max(1,Math.round(bmp.height*k));}const s=await createImageBitmap(bmp,{resizeWidth:rw,resizeHeight:rh,resizeQuality:'high',premultiplyAlpha:'none'});bmp.close();postMessage({id,bmp:s},[s]);}catch(err){postMessage({id,bmp:null});}}`;
     w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
     w.onmessage = (e: MessageEvent<{ id: number; bmp: ImageBitmap | null }>) => { const f = pending.get(e.data.id); pending.delete(e.data.id); f?.(e.data.bmp); };
   } catch { w = null; }
   return w;
 }
-function resizeInWorker(bmp: ImageBitmap, rw: number, rh: number): Promise<ImageBitmap> {
+/** A bitmap resized, or a picture's file decoded and shrunk to `cap`, off the main thread. */
+export function inWorker(job: { bmp: ImageBitmap; rw: number; rh: number } | { file: Blob; cap: number }): Promise<ImageBitmap> {
   return new Promise((resolve, reject) => {
+    const to = worker(); if (!to) return reject(new Error('no worker'));
     const id = nextId++;
     pending.set(id, (b) => (b ? resolve(b) : reject(new Error('resize failed'))));
-    worker()!.postMessage({ id, bmp, rw, rh }, [bmp]);
+    to.postMessage({ id, ...job }, 'bmp' in job ? [job.bmp] : []);
   });
+}
+const resizeInWorker = (bmp: ImageBitmap, rw: number, rh: number) => inWorker({ bmp, rw, rh });
+
+/** The file a shrunk texture came from, to decode it again from. Held only while a view asks for larger maps; else the
+ *  page keeps no file alive for this, and a texture whose file is gone keeps its usual size. */
+const files = new WeakMap<THREE.Texture, { file: WeakRef<GLTF>; held: GLTF | null }>();
+let asking = 0;
+const remember = (t: THREE.Texture, g: GLTF) => { files.set(t, { file: new WeakRef(g), held: asking ? g : null }); };
+/** This view gives subjects larger maps: until the undo, files are kept with the textures shrunk from them. */
+export function keepMapFiles(): () => void { let mine = true; asking++; return () => { if (mine) { mine = false; asking--; } }; }
+/** The file `t` was shrunk from, kept with it from now on; null for a texture that was not shrunk or whose file is gone. */
+export function mapFile(t: THREE.Texture): GLTF | null {
+  const entry = files.get(t); return entry ? entry.held ??= entry.file.deref() ?? null : null;
 }
 
 // ---- paced upload ----
@@ -154,6 +172,11 @@ function pump() {
   }
   // Texture.onUpdate can synchronously replace this owner and schedule the new mount's work.
   if (queue.length && scheduled === null) scheduled = requestAnimationFrame(pump);
+}
+/** One texture through the queue; resolves when it is on the GPU (at once without a renderer). */
+export function uploadTexture(tex: THREE.Texture): Promise<void> {
+  const owner = current; if (!owner?.renderer) return Promise.resolve();
+  return new Promise((done) => { queue.push({ owner, tex, done }); if (scheduled === null) scheduled = requestAnimationFrame(pump); });
 }
 /** Upload a model's textures a few per frame; resolves when all are on the GPU (immediately without a renderer). */
 export function uploadTextures(g: GLTF, owner = captureTexturePreparation()): Promise<void> {

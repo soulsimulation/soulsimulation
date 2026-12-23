@@ -104,7 +104,10 @@ export class RecordedCarry{
  }
  private change(c:CarryChange){
   if(c.members){this.changedMembers(c.node,c.members,c.at);const h=this.members.get(c.node)??[];put(h,c.at,c.members);this.members.set(c.node,h);}
-  if(c.grips){const h=this.grips.get(c.node)??[];putGrips(h,c.at,c.grips);this.grips.set(c.node,h);}
+  if(c.grips){const h=this.grips.get(c.node)??[];putGrips(h,c.at,c.grips);this.grips.set(c.node,h);
+   // #9319: the crew's own record is dated at the part's end, its first hold when it began. Until then the record still says
+   // that there is none, and the hands on the load were not drawn for up to half a second: it has one from its first on.
+   const r=this.records.get(c.node)??[],n=at(r,c.at);if(n?.carryField==='absent'){const value:NodeRec={...n,carryField:'valid'},start=this.poseStarts.get(n);if(start!==undefined)this.poseStarts.set(value,start);put(r,c.at,value);}}
   if(c.pose){const n=this.nodes.get(c.node),h=this.records.get(c.node)??[];if(n){const value={...n,...c.pose};this.poseStarts.set(value,c.at);put(h,c.at,value);this.index(value);this.records.set(c.node,h);}}
  }
  private record(id:string,time:number,kept?:Kept):NodeRec|null|undefined{return kept?.frame===id&&time>=kept.from?kept.record.value:at(this.records.get(id),time);}

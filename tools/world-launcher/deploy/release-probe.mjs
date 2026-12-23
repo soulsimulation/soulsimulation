@@ -167,6 +167,10 @@ async function finish(w) {
   w.buildAtEnd = built.at(-1)?.build ?? null;
   w.streamAtEnd = await streamOf(w.page); w.v2 = w.streamAtMark !== null || w.streamAtEnd !== null;
   if (w.v2) { w.buildAtMark = w.siteBuildAtMark ?? null; w.buildAtEnd = await siteBuild(); }
+  // A page that answered an error when the probe opened it showed no build before the release. It is marked as it first
+  // loads, and whether its socket's welcome came before that mark is only the machine's pace: read as the build before,
+  // that welcome would be "unchanged" at the end, a false rollback.
+  if (!okStatus(w.firstStatus)) w.buildAtMark = null;
   await w.page.screenshot({ path: join(out, `${w.device}-${slugOf(w.path)}-2-after.png`) }).catch(() => {});
   delete w.page;
 }
