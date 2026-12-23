@@ -340,6 +340,9 @@ struct Owned {
     elsewhere: usize,
 }
 
+/// Why the edit guard counts a last way as shut that is as it was, a better one gone ([`Map::shut_newly_kept`]).
+pub(crate) const LAST_NOW: &str = "link-no-room-last-now";
+
 /// A link of the map as a reader sees it.
 #[derive(Clone, Copy, Debug)]
 pub struct LinkInfo {
@@ -1761,8 +1764,9 @@ impl Map {
     /// it takes over from a better one. One that takes over from a way with as much in it or more, or leads where none
     /// led, stays. So does one with no more in it than before where ways with less in them still lead: a building
     /// keeps its own flight though a neighbour's floor leads there too, as it does not see that, and a change that
-    /// touches neither has shut nothing. For the edit guard's own map of the ground after a change
-    /// (`crate::edit::safety`); no body walks by it.
+    /// touches neither has shut nothing. One shut with no more in it than before, as a better way went, is
+    /// [`LAST_NOW`] instead: nothing was put where a body on it is. For the edit guard's own map of the ground after a
+    /// change (`crate::edit::safety`); no body walks by it.
     pub(crate) fn shut_newly_kept(&mut self, before: &Map) {
         let offered = |l: &LinkRec| !l.gone && l.blocked.is_none();
         let was: HashMap<Id, i64> = (before.links.iter().filter(|l| offered(l)))
@@ -1809,7 +1813,7 @@ impl Map {
                 // Where nobody could stand before, nothing says how the way was: counted as shut.
                 && (a.is_none() || b.is_none() || a == b)
             {
-                self.links[k].blocked = Some("link-no-room");
+                self.links[k].blocked = Some(if no_worse { LAST_NOW } else { "link-no-room" });
                 self.hands_parts = std::sync::OnceLock::new();
             }
         }

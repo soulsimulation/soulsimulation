@@ -430,8 +430,9 @@ fn a_last_way_is_shut_only_where_the_way_to_its_floor_gets_worse() {
 
 /// A house keeps its own flight, a post beside it, though a clear way leads to its floor over its neighbour's roof
 /// (`a_floor_whose_other_way_leads_over_a_neighbours_keeps_its_own`). An edit that touches neither shuts nobody off and
-/// buries nobody on that flight (#9127). One across the flight is in the way of who is on it, and one that takes the
-/// neighbour's way, or leaves less than room on it, is judged for both.
+/// buries nobody on that flight (#9127). One across the flight is in the way of who is on it. One that takes the
+/// neighbour's way, or leaves less than room on it, cuts off who is upstairs, and not who is on the flight, whose foot
+/// still leads out.
 #[test]
 fn a_last_way_nothing_touched_stays_open_where_a_neighbours_floor_leads_too() {
     let (cut, bury) = (Some("edit.would-cut-off"), Some("edit.would-bury"));
@@ -452,14 +453,14 @@ fn a_last_way_nothing_touched_stays_open_where_a_neighbours_floor_leads_too() {
             sheet,
             [12_000, 0, 0],
             2,
-            [cut, bury],
+            [cut, None],
         ),
         (
             "beside the neighbour's flight",
             post,
             [12_000, 0, 0],
             2,
-            [cut, bury],
+            [cut, None],
         ),
     ] {
         let [mut house, mut roof] = house_and_roof();
