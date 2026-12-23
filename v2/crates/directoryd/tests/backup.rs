@@ -20,8 +20,8 @@ use std::time::{Duration, Instant};
 use directoryd::accounts::start::TEST_ISSUER;
 use directoryd::accounts::store::Store as Accounts;
 use directoryd::backup::{
-    Key, Pass, RETRY_MAX_S, SAID_AGAIN_S, Said, Shipper, Since, Standing, Supports, URL_ENV, unpack,
-    world_stores,
+    Key, Pass, RETRY_MAX_S, SAID_AGAIN_S, Said, Shipper, Since, Standing, Supports, URL_ENV,
+    unpack, world_stores,
 };
 use directoryd::directory::folder::Folder;
 use directoryd::directory::store::{Memory, Object, R, Store, When, refuse};
@@ -629,13 +629,15 @@ fn every_support_a_world_has_had_is_kept_once() {
         let pass = shipper.due(&|| now);
         assert!(pass.failed.is_empty());
         let kept = there(shipper, None);
-        kept.iter()
-            .map(|k| (k.epoch, k.record))
-            .collect::<Vec<_>>()
+        kept.iter().map(|k| (k.epoch, k.record)).collect::<Vec<_>>()
     };
     let (one, two) = (r#"{"kind":"eden:bench"}"#, r#"{"kind":"eden:bench","v":2}"#);
     assert_eq!(run(&mut shipper, 1, 40, one), [(1, 40)]);
-    let first = shipper.bucket.inner.list("store/worlds/w1/supports/").unwrap();
+    let first = shipper
+        .bucket
+        .inner
+        .list("store/worlds/w1/supports/")
+        .unwrap();
     let bytes = shipper.bucket.inner.get(&first[0]).unwrap().unwrap().bytes;
     assert_eq!(run(&mut shipper, 1, 90, one), [(1, 40)], "the same one");
     // A shipper that knows nothing yet, as each start of the world has.
@@ -643,7 +645,11 @@ fn every_support_a_world_has_had_is_kept_once() {
     std::mem::swap(&mut again.bucket, &mut shipper.bucket);
     std::mem::swap(&mut again.since, &mut shipper.since);
     let mut shipper = again;
-    assert_eq!(run(&mut shipper, 2, 95, one), [(1, 40)], "and by a new start");
+    assert_eq!(
+        run(&mut shipper, 2, 95, one),
+        [(1, 40)],
+        "and by a new start"
+    );
     assert_eq!(run(&mut shipper, 3, 120, two), [(3, 120), (1, 40)]);
     // Restored from record 100, as if the hours after it were lost: the support of then is the newest again.
     assert_eq!(
@@ -676,8 +682,15 @@ fn every_support_a_world_has_had_is_kept_once() {
         epoch: 1,
         record: 0,
     };
-    let wrote = kept.keep(&shipper.bucket, &key, &place, b"a support").unwrap();
-    assert!(wrote.unwrap().key.starts_with("store/worlds/w1/supports/g/two/"));
+    let wrote = kept
+        .keep(&shipper.bucket, &key, &place, b"a support")
+        .unwrap();
+    assert!(
+        wrote
+            .unwrap()
+            .key
+            .starts_with("store/worlds/w1/supports/g/two/")
+    );
     assert_eq!(there(&shipper, Some("two")).len(), 1);
     assert_eq!(there(&shipper, None).len(), 4, "and not among the others");
 }

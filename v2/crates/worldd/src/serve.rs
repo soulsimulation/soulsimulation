@@ -4190,32 +4190,34 @@ fn off_machine(
     let since = worldd::backup_claim::since(generation, Arc::clone(&own), move || {
         end.max(shipped.landed())
     });
-    let claim = move || -> Result<(Shipper<Bucket, Wall>, replica::durability::Takeover), Refusal> {
-        let mut d = Directory::new(claim_store.clone(), machine.clone());
-        match d.world(&lineage, zone) {
-            Err(e) if e.name == "record-missing" => {
-                // The build pinned on a first claim: the launcher's hash (`$WORLDD_BUILD`), as a SHA-256 multihash.
-                let pin = std::env::var("WORLDD_BUILD").unwrap_or_else(|_| "unpinned".to_owned());
-                let mut build = vec![0x12, 0x20];
-                build.extend_from_slice(&sha256(pin.as_bytes()));
-                d.set_build(&lineage, zone, &build)?;
+    let claim =
+        move || -> Result<(Shipper<Bucket, Wall>, replica::durability::Takeover), Refusal> {
+            let mut d = Directory::new(claim_store.clone(), machine.clone());
+            match d.world(&lineage, zone) {
+                Err(e) if e.name == "record-missing" => {
+                    // The build pinned on a first claim: the launcher's hash (`$WORLDD_BUILD`), as a SHA-256 multihash.
+                    let pin =
+                        std::env::var("WORLDD_BUILD").unwrap_or_else(|_| "unpinned".to_owned());
+                    let mut build = vec![0x12, 0x20];
+                    build.extend_from_slice(&sha256(pin.as_bytes()));
+                    d.set_build(&lineage, zone, &build)?;
+                }
+                Err(e) => return Err(e),
+                Ok(_) => {}
             }
-            Err(e) => return Err(e),
-            Ok(_) => {}
-        }
-        let claim = shipping::take_over(&mut d, &lineage, zone, first..end)?;
-        let from = claim.takeover.from;
-        let _ = writeln!(
-            std::io::stdout(),
-            "shipping: epoch {} from record {from} of {end}",
-            claim.takeover.epoch
-        );
-        let takeover = claim.takeover.clone();
-        let shipper = Shipper::open(d, claim, lineage, zone, &header, from, Wall::start())?
-            .checkpoints(&checkpoints, shipping::CHECKPOINT_GAP_US)
-            .sharing(&shared);
-        Ok((shipper, takeover))
-    };
+            let claim = shipping::take_over(&mut d, &lineage, zone, first..end)?;
+            let from = claim.takeover.from;
+            let _ = writeln!(
+                std::io::stdout(),
+                "shipping: epoch {} from record {from} of {end}",
+                claim.takeover.epoch
+            );
+            let takeover = claim.takeover.clone();
+            let shipper = Shipper::open(d, claim, lineage, zone, &header, from, Wall::start())?
+                .checkpoints(&checkpoints, shipping::CHECKPOINT_GAP_US)
+                .sharing(&shared);
+            Ok((shipper, takeover))
+        };
     measures::SHIPPING.recovering();
     // Set once the claim is held; the archive writes nothing before it.
     let claimed = Arc::new(std::sync::atomic::AtomicBool::new(false));

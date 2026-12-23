@@ -32,8 +32,9 @@ passphrase, and put at `store/<name>` (a world's at `store/worlds/<world>/<name>
 `part/` pieces. The bucket holds the newest copy of each store. Of a world's support it also keeps every one the world
 has had, at `store/worlds/<world>/supports/<epoch>-<record>-<hash>`: the epoch of the claim that shipped it, how many
 records the world's log had when it came into force, and the hash of the copy (under `supports/g/<label>/` for a world
-with a store generation of its own). Each is written once, when it changed, and nothing takes one away: 2.5 to 13 MB
-for each release that changes a world's entries. A world with no store ships only its newest. The shape is today's
+with a store generation of its own). Each is written once, when it changed, and nothing takes one away. One weighs
+2.4 MB for an empty world and 14.5 MB for one as large as Eden (12.6 MB of it `facts.courses`), and each release that
+changes a world's entries makes one. A world with no store ships only its newest. The shape is today's
 offsite target's: an S3-compatible bucket and its key pair (`BACKUP_OFFSITE_URL`, `BACKUP_S3_KEY_ID`,
 `BACKUP_S3_SECRET`; W8's S3 client reads them as `DIRECTORY_STORE_*`).
 

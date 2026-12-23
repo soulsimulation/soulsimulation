@@ -458,17 +458,19 @@ fn own_support(
     let Some(key) = key else {
         return Ok((None, false));
     };
-    let not_used =
-        |why: &str, what: &str| {
-            say(&format!(
-                "support: the bucket's copy of the world's own {why}: not used: {what}"
-            ))
-        };
+    let not_used = |why: &str, what: &str| {
+        say(&format!(
+            "support: the bucket's copy of the world's own {why}: not used: {what}"
+        ))
+    };
     for (i, f) in all.iter().enumerate() {
         let files = match backup::found(bucket, &key, f) {
             Err(e) if e.name == "store-unreachable" => return Err(e),
             Err(e) => {
-                not_used(&format!("does not open ({}: {})", e.name, e.detail), &f.what);
+                not_used(
+                    &format!("does not open ({}: {})", e.name, e.detail),
+                    &f.what,
+                );
                 continue;
             }
             Ok(files) => files,

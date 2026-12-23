@@ -426,7 +426,9 @@ fn a_restore_tries_the_newest_support_that_is_not_past_the_end_of_its_log() {
     // A program that keeps none but the newest wrote this one.
     let newest = "store/worlds/w1/support";
     let put = |text: &[u8], when: When| {
-        bucket.put(newest, &key.seal(newest, text).unwrap(), when).unwrap()
+        bucket
+            .put(newest, &key.seal(newest, text).unwrap(), when)
+            .unwrap()
     };
     let tag = put(b"a", When::Absent);
     is(order(&bucket, 500), &[("its newest copy", false)]);
@@ -437,7 +439,9 @@ fn a_restore_tries_the_newest_support_that_is_not_past_the_end_of_its_log() {
             epoch,
             record,
         };
-        kept.keep(&bucket, &key, &since, text).unwrap().expect("written");
+        kept.keep(&bucket, &key, &since, text)
+            .unwrap()
+            .expect("written");
     }
     let (a, b, c, d) = (
         "0 of claim 1",
