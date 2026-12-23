@@ -1234,8 +1234,8 @@ not prove visible contact.
 
   `floor` is the link type whose ends have the floor. `stage` is an enum field. `ends` is a timed field (SA-F5a)
   counting down in microseconds; the activity ends at the first microsecond it reaches 0. A part the asker may not
-  see is left out and named as unseen. A `stage` that joining sets is taken back by the leave of the one who holds that
-  role (the lecture's `step_down`). Where several may hold it, leave `stage` out: no form can say "the last one", and
+  see is left out and named as unseen. A `stage` that joining sets, or an act of one who has joined, is taken back by the leave of the one
+  who holds that role (the lecture's `step_down`). Where several may hold it, leave `stage` out: no form can say "the last one", and
   the links already tell who is there and who has the floor (`tools/entry/stage.test.mjs`, #9535). A field that a kind
   with roles no longer uses stays declared under its number, told to the world's `creator` alone and set by no form:
   taken out, it would hold the whole entry back in every world that has the kind (`entries.state-removed`).
