@@ -30,7 +30,24 @@ fn a_retained_holder_does_not_keep_its_old_pickup() {
         "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
         13,
         24,
+        Some(["floater", "medium", "large", "medium"]),
         true,
+    );
+}
+
+/// #8145: four as visitors come: the usual body, two that float and one that walks, those three of the class nearly
+/// all the released bodies are of, as high as the released ones are. Nobody is refused and no part turns back.
+#[test]
+#[ignore = "nightly: a whole joined build (#8145)"]
+fn a_crew_of_the_bodies_visitors_wear_fills_every_place() {
+    run_build(
+        "visitors",
+        "construction/deck_single",
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        13,
+        24,
+        Some(["usual", "wide-floater", "wide", "wide-floater"]),
+        false,
     );
 }
 
@@ -40,12 +57,16 @@ pub(super) fn install_presets(w: &Seeded, roster: [&str; 4]) -> Catalogue {
           {{"preset":"medium","hash":"{}","size":"medium","height":2000,"hover":0}},
           {{"preset":"large","hash":"{}","size":"large","height":2500,"hover":0}},
           {{"preset":"floater","hash":"{}","size":"large","height":1450,"hover":1450}},
-          {{"preset":"tall","hash":"{}","size":"standard","height":2000,"hover":0}}
+          {{"preset":"tall","hash":"{}","size":"standard","height":2000,"hover":0}},
+          {{"preset":"wide","hash":"{}","size":"medium","height":1750,"hover":0}},
+          {{"preset":"wide-floater","hash":"{}","size":"medium","height":559,"hover":1191}}
         ]}}"#,
         "61".repeat(32),
         "62".repeat(32),
         "63".repeat(32),
-        "64".repeat(32)
+        "64".repeat(32),
+        "65".repeat(32),
+        "66".repeat(32)
     );
     let catalogue = Catalogue::read(&text).unwrap();
     std::fs::write(w.dir.join("bodies.json"), text).unwrap();
@@ -58,7 +79,9 @@ pub(super) fn install_presets(w: &Seeded, roster: [&str; 4]) -> Catalogue {
         let J::Arr(row) = row else { panic!("Soul row") };
         assert_eq!(row.len(), 3);
         assert_eq!(num(&row[0]) as u64, w.souls[i].counter());
-        row.push(J::s(preset));
+        if preset != "usual" {
+            row.push(J::s(preset));
+        }
     }
     super::member_steps::set(&mut world, "souls", J::Arr(rows));
     std::fs::write(path, world.to_json()).unwrap();
@@ -226,10 +249,18 @@ pub(super) fn proposal(
 }
 
 pub(super) fn build(tag: &str, file: &str, hash: &str, n: usize, joints: usize) {
-    run_build(tag, file, hash, n, joints, false);
+    run_build(tag, file, hash, n, joints, None, false);
 }
 
-fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff: bool) {
+fn run_build(
+    tag: &str,
+    file: &str,
+    hash: &str,
+    n: usize,
+    joints: usize,
+    crew: Option<[&'static str; 4]>,
+    handoff: bool,
+) {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let kinds = root.join("content/kinds");
@@ -267,8 +298,7 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
         (x / 1000 - 4, z / 1000 - 5),
         Some(&entries),
     );
-    let roster = ["floater", "medium", "large", "medium"];
-    let presets = handoff.then(|| install_presets(&w, roster));
+    let presets = crew.map(|roster| (roster, install_presets(&w, roster)));
     let content = seeded_entries(&w);
     let activity = worldd::activity_kinds::activity_kinds(&content)
         .unwrap()
@@ -423,9 +453,12 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
         ms.iter().map(|m| m.intent).collect::<BTreeSet<_>>().len(),
         4
     );
-    if let Some(catalogue) = presets {
+    if let Some((roster, catalogue)) = presets {
         for ((m, h), preset) in ms.iter().zip(&hands).zip(roster) {
             assert_eq!(m.soul, h.soul);
+            if preset == "usual" {
+                continue;
+            }
             let n = t.node(t.handle(m.body).unwrap()).unwrap();
             let actual = n.fields().get(&BODY);
             let expected = catalogue.find(preset).unwrap();
@@ -433,6 +466,8 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
             assert_eq!(catalogue.build_of(actual).unwrap(), expected.build);
             assert_eq!(n.place().unwrap().support, expected.build.support(w.ground));
         }
+    }
+    if handoff {
         return check_handoff(&w, &mut log, &base, cursor, &mut copy, (parent, site), &ms);
     }
     let mut proposals = BTreeMap::new();

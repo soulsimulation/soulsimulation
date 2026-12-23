@@ -3554,7 +3554,7 @@ impl Engine {
                     &self.entries,
                     n.kind(),
                     &bodies,
-                    |across, ends| {
+                    |across, ends, offs| {
                         let ph = tree.handle(plan)?;
                         let turn = asm
                             .seating_turn(
@@ -3635,7 +3635,7 @@ impl Engine {
                                     })
                                 })
                         };
-                        working_side(contacts, ends, classes, across, preferred, clear)
+                        working_side(contacts, ends, classes, offs, preferred, clear)
                     },
                 )
             };
@@ -3940,38 +3940,56 @@ fn end_contacts(load: &Load) -> Option<[i64; 2]> {
     Some(load.grips.map(|g| load.hold_along(g)))
 }
 
-/// Keep the authored pair when both workers fit beside the seated part.
-/// A larger pair can stand together on a free side, leaving the extra room
-/// their classes need up to the limiting grip's reach. This
+/// How far off a lying part's line a carrier of class `size` stands, µm (#8145): as far as its entry `said`, and a body
+/// wider than the usual one as far as it needs to stand clear beside the part where that goes in ([`CUT_ROOM`] beside
+/// its class's radius), and a walk's end more ([`ARRIVED`]), or half of what its hands' reach leaves it when that is
+/// less. At the very end of its reach a take would bring the part over it. `along`: how far along the part its hold is
+/// from it. As said where no such place reaches the hold.
+///
+/// [`CUT_ROOM`]: sim::ground::CUT_ROOM
+/// [`ARRIVED`]: sim::orders::ARRIVED
+fn stand_off(load: &Load, size: replica::kinds::sizes::Size, said: i64, along: u64) -> i64 {
+    let reach = sim::activity::carry::GRIP_REACH as u64;
+    if said == 0 || size.reach_more_mm() == 0 || along >= reach {
+        return said;
+    }
+    let far = (reach * reach - along * along).isqrt() as i64;
+    let clear = ((size.radius_mm() + sim::ground::CUT_ROOM) * 1000).saturating_add(load.half_width);
+    match far - clear {
+        spare if spare >= 0 => said.max(clear + sim::orders::ARRIVED.min(spare / 2)),
+        _ => said,
+    }
+}
+
+/// Keep the authored pair, the front and the back each `offs` across the part's line ([`stand_off`]), when both
+/// workers fit beside the seated part. A larger pair can stand together on a free side. This
 /// only chooses the pickup. Every carry and fit still checks the actual poses.
 fn working_side(
     grips: [i64; 2],
     ends: [i64; 2],
     classes: [replica::kinds::sizes::Size; 2],
-    across: i64,
+    offs: [i64; 2],
     preferred: Option<i64>,
     clear: impl Fn(usize, i64) -> bool,
 ) -> Option<i64> {
-    let extra = classes.into_iter().map(|s| s.reach_more_mm()).max()? * 1000;
     let along = ends[0].abs_diff(grips[0]).max(ends[1].abs_diff(grips[1]));
     let reach = sim::activity::carry::GRIP_REACH as u64;
-    if extra == 0
+    if classes.iter().all(|s| s.reach_more_mm() == 0)
         || along >= reach
-        || across.unsigned_abs() > reach
+        || offs.iter().any(|o| o.unsigned_abs() > reach)
         || ends[1].abs_diff(ends[0]) < classes[0].room_mm(classes[1]) as u64 * 1000
-        || (clear(0, preferred.unwrap_or(across)) && clear(1, preferred.unwrap_or(-across)))
     {
         return preferred;
     }
-    let limit = (reach * reach - along * along).isqrt() as i64;
-    let width = limit.min(across.abs().saturating_add(extra));
-    if width < across.abs() {
+    let both = |sides: [i64; 2]| [0, 1].iter().all(|&i| clear(i, sides[i] * offs[i].abs()));
+    let first = preferred.unwrap_or(offs[0]).signum();
+    if both(preferred.map_or(offs.map(i64::signum), |_| [first; 2])) {
         return preferred;
     }
-    let side = width * preferred.unwrap_or(across).signum();
-    [side, -side]
+    [first, -first]
         .into_iter()
-        .find(|&s| clear(0, s) && clear(1, s))
+        .find(|&s| both([s; 2]))
+        .map(|s| s * offs[0].abs())
         .or(preferred)
 }
 
@@ -4000,7 +4018,7 @@ fn stations(
     entries: &Json,
     kind: &Name,
     bodies: &[(Id, replica::kinds::sizes::Size)],
-    same_side: impl FnOnce(i64, [i64; 2]) -> Option<i64>,
+    same_side: impl FnOnce(i64, [i64; 2], [i64; 2]) -> Option<i64>,
 ) -> R<Vec<Vec3>> {
     if bodies.len() < 2 || bodies.len() > load.most() {
         return Err(refusal("crew.size", "the load needs a grip per carrier"));
@@ -4049,19 +4067,27 @@ fn stations(
             None => (front_x, back_x),
         };
         let across = front_x;
+        let holds = end_contacts(load);
+        let off = |i: usize, x: i64, along: i64| {
+            // Its hold: the front's is the one ahead.
+            let far = holds.map_or(u64::MAX, |h| along.abs_diff(h[1 - i]));
+            x.signum() * stand_off(load, bodies[i].1, x.abs(), far)
+        };
+        let offs = [off(0, front_x, front), off(1, back_x, back)];
         let side = if bodies.len() == 2
             && across != 0
             && back_x == -across
             && across.unsigned_abs() <= load.half_length as u64
         {
-            same_side(across, [back, front])
+            same_side(across, [back, front], offs)
         } else {
             None
         };
-        return [
-            [front, side.unwrap_or(front_x)],
-            [back, side.unwrap_or(back_x)],
-        ]
+        let [front_off, back_off] = match side {
+            Some(s) => offs.map(|o| s.signum() * o.abs()),
+            None => offs,
+        };
+        return [[front, front_off], [back, back_off]]
         .into_iter()
         .chain(sides.iter().map(|(_, p)| *p))
         .map(|[along, cross]| {
@@ -4549,7 +4575,7 @@ mod station_tests {
                 &entries,
                 &full,
                 &bodies.map(|id| (id, replica::kinds::sizes::Size::Standard)),
-                |_, _| None,
+                |_, _, _| None,
             )
             .unwrap();
             // The client's: its long axis and middle, and its line on the plan, its + end ahead.
@@ -4599,7 +4625,7 @@ mod station_tests {
                 &entries,
                 full,
                 &bodies.map(|id| (id, replica::kinds::sizes::Size::Standard)),
-                |_, _| None,
+                |_, _, _| None,
             )
         };
         // #9070: as far along it as its entry's `crew.carry_mm` says, `crew.put_off_mm` off its line, the front on
@@ -4658,7 +4684,7 @@ mod station_tests {
                 &entries,
                 &full,
                 &bodies.map(|id| (id, replica::kinds::sizes::Size::Standard)),
-                |_, _| None,
+                |_, _, _| None,
             )
         };
         let crew = |e: &mut Json, v: &str| {
@@ -4731,13 +4757,13 @@ mod station_tests {
     fn extreme_stations_do_not_reach_clearance_geometry() {
         use replica::kinds::sizes::Size::Medium;
         let far = i64::MAX / 1000 * 1000;
-        for (ends, across) in [([-far, far], 450_000), ([-850_000, 850_000], far)] {
+        for (ends, off) in [([-far, far], 450_000), ([-850_000, 850_000], far)] {
             assert_eq!(
                 working_side(
                     [-1_197_000, 1_197_000],
                     ends,
                     [Medium; 2],
-                    across,
+                    [off, -off],
                     None,
                     |_, _| panic!("unbounded clearance probe")
                 ),
@@ -4752,23 +4778,62 @@ mod station_tests {
         assert_eq!(end_contacts(&load), None);
     }
 
+    /// #8145: a wider body stands as far off a long part as it needs to be clear of it, and short of the end of its
+    /// reach; the usual body stands where the entry says. Where no such place reaches, everyone does.
+    #[test]
+    fn a_wider_body_stands_as_far_off_a_part_as_its_own_body_needs() {
+        use replica::kinds::sizes::Size::{Large, Medium, Small, Standard};
+        let load = Load {
+            half_width: 25_500,
+            ..Load::board()
+        };
+        let reach = sim::activity::carry::GRIP_REACH;
+        let clear = |size: replica::kinds::sizes::Size| {
+            (size.radius_mm() + sim::ground::CUT_ROOM) * 1000 + load.half_width
+        };
+        let at = |size, along| stand_off(&load, size, 450_000, along);
+        for along in [0, 347_000, 437_000] {
+            assert_eq!(at(Standard, along), 450_000);
+            assert_eq!(at(Small, along), 450_000);
+            let off = at(Medium, along);
+            let left = (reach.pow(2) - (along as i64).pow(2)).isqrt() - off;
+            assert!(off > clear(Medium) + 30_000 && left > 30_000, "{off} {left}");
+        }
+        assert_eq!(at(Medium, 0), clear(Medium) + sim::orders::ARRIVED);
+        // It reaches its hold clear of the part from beside it, and not from this far along it.
+        assert!(at(Large, 0) > clear(Large));
+        assert_eq!(at(Large, 437_000), 450_000);
+        assert_eq!(at(Medium, reach as u64), 450_000);
+        assert_eq!(stand_off(&load, Medium, 800_000, 0), 800_000);
+        assert_eq!(stand_off(&load, Medium, 0, 0), 0, "one on its line stays there");
+        let wide = Load {
+            half_width: i64::MAX,
+            ..load
+        };
+        assert_eq!(stand_off(&wide, Medium, 450_000, 0), 450_000);
+    }
+
     #[test]
     fn side_by_side_places_need_room_for_both_workers() {
-        use replica::kinds::sizes::Size::{Large, Medium, Standard};
+        use replica::kinds::sizes::Size::{self, Large, Medium, Standard};
         let grips = [-1_197_000, 1_197_000];
         let ends = [-850_000, 850_000];
-        let choose = |classes, preferred, clear: fn(usize, i64) -> bool| {
-            working_side(grips, ends, classes, 450_000, preferred, clear)
+        let load = Load {
+            half_width: 25_500,
+            ..Load::board()
+        };
+        let off = |size| stand_off(&load, size, 450_000, 347_000);
+        let choose = |classes: [Size; 2], preferred, clear: fn(usize, i64) -> bool| {
+            let offs = [off(classes[0]), -off(classes[1])];
+            working_side(grips, ends, classes, offs, preferred, clear)
         };
         // A wide pair fits together inside the end posts but not beside
         // the holders on the opposite side. Keep both end grips in reach.
         let inner = |_: usize, s: i64| s <= -478_000;
-        assert_eq!(choose([Medium; 2], None, inner), Some(-560_000));
-        assert_eq!(choose([Medium; 2], Some(450_000), inner), Some(-560_000));
-        assert_eq!(
-            choose([Medium; 2], None, |_, s| s >= 478_000),
-            Some(560_000)
-        );
+        let wide = off(Medium);
+        assert_eq!(choose([Medium; 2], None, inner), Some(-wide));
+        assert_eq!(choose([Medium; 2], Some(450_000), inner), Some(-wide));
+        assert_eq!(choose([Medium; 2], None, |_, s| s >= 478_000), Some(wide));
         assert_eq!(choose([Medium; 2], None, |_, _| true), None);
         assert_eq!(choose([Medium; 2], None, |_, _| false), None);
         // A space clear at just one end is not a working side.
@@ -4779,15 +4844,19 @@ mod station_tests {
         );
         assert_eq!(choose([Standard; 2], None, inner), None);
         assert_eq!(choose([Standard; 2], Some(450_000), inner), Some(450_000));
-        let width = choose([Medium, Large], None, |_, s| s > 588_000).unwrap();
+        // Each stands as far off as it needs itself, within its own reach.
+        let each = |i: usize, s: i64| s > [478_000, 588_000][i];
+        assert_eq!(choose([Medium, Large], None, each), Some(wide));
         let reach = sim::activity::carry::GRIP_REACH;
-        assert!(width.pow(2) + (grips[0] - ends[0]).pow(2) <= reach.pow(2));
+        for size in [Medium, Large] {
+            assert!(off(size).pow(2) + (grips[0] - ends[0]).pow(2) < reach.pow(2));
+        }
         assert_eq!(
             working_side(
                 [-550_000, 550_000],
                 [-350_000, 350_000],
                 [Medium; 2],
-                450_000,
+                [450_000, -450_000],
                 None,
                 inner
             ),
