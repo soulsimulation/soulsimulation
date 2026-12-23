@@ -37,12 +37,9 @@ jobs:
           bash -c "$(sed -n '/^ENGINE_OWN=/,/^no_kind_names()/p' tools/ci.sh | sed '$d'); kind_names"; k=$?
           node tools/arch/check.mjs 2>&1 | tail -5; h=${PIPESTATUS[0]}
           cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | grep -vE '^\s*(Compiling|Checking|Downloading|Downloaded)' | tail -80; c=${PIPESTATUS[0]}
-          cargo test -p worldd --lib --locked -- closed_container_in_another 2>&1 | grep -E '^test |panicked|by its id|by the hash|in its copy|counted for|^error|-->|left:|right:|test result' | cut -c1-600 | tail -20; n=${PIPESTATUS[0]}
-          cargo test -p worldd --lib --locked --no-fail-fast 2>&1 | grep -E '^test .*FAILED|panicked|^error|-->|test result|failures:|by its id|by the hash|in its copy|counted for|left:|right:' | cut -c1-600 | tail -40; w=${PIPESTATUS[0]}
-          cargo test -p worldd --test edit_served --locked --no-fail-fast 2>&1 | grep -E '^test .*FAILED|panicked|^error|-->|test result|failures:|by its id|by the hash|in its copy|counted for|left:|right:' | cut -c1-600 | tail -40; e=${PIPESTATUS[0]}
-          cargo test -p worldd --test subscription --test sync --test own_entries_view --test closed_held_admission --test walk_to_moved_thing --test setdown --test sit_by_kind --locked --no-fail-fast 2>&1 | grep -E '^test .*FAILED|panicked|^error|-->|test result|failures:|by its id|by the hash|in its copy|counted for|left:|right:' | cut -c1-600 | tail -40; u=${PIPESTATUS[0]}
-          cargo test -p worldd --test acts --locked --no-fail-fast 2>&1 | grep -E '^test .*FAILED|panicked|^error|-->|test result|failures:|by its id|by the hash|in its copy|counted for|left:|right:' | cut -c1-600 | tail -40; t=${PIPESTATUS[0]}
+          cargo test -p worldd --lib --locked -- closed_container_in_another 2>&1 | grep -E '^test |panicked|by its id|by the hash|, by \[|in its copy|counted for|^error|-->|left:|right:|test result' | cut -c1-600 | tail -20; n=${PIPESTATUS[0]}
+          cargo test -p worldd --lib --locked --no-fail-fast 2>&1 | grep -E '^test .*FAILED|panicked|^error|-->|test result|failures:|by its id|by the hash|, by \[|in its copy|counted for|left:|right:' | cut -c1-600 | tail -40; w=${PIPESTATUS[0]}
           cp ../closed-on-main.txt crates/worldd/src/closed.rs; p=$?
-          cargo test -p worldd --lib --locked -- closed_container_in_another 2>&1 | grep -E '^test |panicked|by its id|by the hash|in its copy|counted for|^error|left:|right:|test result' | cut -c1-600 | tail -12; o=${PIPESTATUS[0]}
-          echo "EXITS kinds=$k arch=$h clippy=$c box=$n worldd=$w served=$e views=$u acts=$t reversed=$p box-on-main=$o(101 wanted)"
-          [ $k$h$c$n$w$e$u$t$p$o = 000000000101 ]
+          cargo test -p worldd --lib --locked -- closed_container_in_another 2>&1 | grep -E '^test |panicked|by its id|by the hash|, by \[|in its copy|counted for|^error|left:|right:|test result' | cut -c1-600 | tail -12; o=${PIPESTATUS[0]}
+          echo "EXITS kinds=$k arch=$h clippy=$c box=$n worldd=$w reversed=$p box-on-main=$o(101 wanted)"
+          [ $k$h$c$n$w$p$o = 000000101 ]

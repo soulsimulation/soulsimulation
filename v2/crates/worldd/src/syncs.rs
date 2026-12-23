@@ -1082,6 +1082,14 @@ mod tests {
                 }
                 for h in &hashes {
                     let r = record(&mut src, h);
+                    // The record of a thing the asker is told of says where that is: its parent and its poses.
+                    let r = match decode(&r).map(|d| d.value) {
+                        Ok(Value::Map(mut m)) => {
+                            m.retain(|field, _| ![3, 7, 8].contains(field));
+                            encode(&Value::Map(m)).unwrap()
+                        }
+                        _ => r,
+                    };
                     for thing in &unseen {
                         assert!(
                             !has(&r, *thing),

@@ -931,8 +931,14 @@ impl Withhold {
         let (mut holding, keepers) = self.containers(tree, version);
         // And each thing in one that the asker put there: another can have put something on it since.
         if let Some(Actor::Soul(soul)) = asker {
-            let put = self.put_by.iter().filter(|(_, by)| by.values().any(|s| *s == soul));
-            holding.extend(put.map(|(n, _)| *n).filter(|n| !self.withheld(tree, asker, *n)));
+            let put = self
+                .put_by
+                .iter()
+                .filter(|(_, by)| by.values().any(|s| *s == soul));
+            holding.extend(
+                put.map(|(n, _)| *n)
+                    .filter(|n| !self.withheld(tree, asker, *n)),
+            );
         }
         for p in holding {
             let Some(ph) = tree.handle(p) else { continue };
