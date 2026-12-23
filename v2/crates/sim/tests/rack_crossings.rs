@@ -253,7 +253,9 @@ impl Site {
         let tree = &self.town.tree;
         let on = tree.handle(self.town.ground).unwrap();
         let boxes = solids_under(tree, tree.handle(self.nodes[part]).unwrap(), on).unwrap();
-        swept::worst(line, &boxes, reach * 1000).map(|d| d / 1000)
+        let way = swept::in_the_way(line, &boxes, reach * 1000);
+        let deep = |s: usize| swept::depth(line, &boxes[s], reach * 1000) / 1000;
+        way.iter().map(|m| deep(m.solid)).max()
     }
 }
 
@@ -428,16 +430,16 @@ fn a_ladder_300_mm_from_a_wall_up_to_a_19_mm_loft_floor_is_offered() {
     for size in [Size::Small, Size::Standard, Size::Medium, Size::Large] {
         assert_eq!(ways(&[loft_and_wall(UNDER)], size)["ladder"], "open");
     }
-    // At its back a standard body, 280 mm, has 20 mm to spare, and is 40 mm short of its 60 mm of clearance. The
-    // loft's only way, the ladder stays offered; beside another it is refused.
+    // At its back a standard body, 280 mm, has 20 mm to spare: the 60 mm it keeps from things where it stands and
+    // turns are not asked of it on the ladder (#9127). A medium one, 390 mm, reaches 90 mm into the wall: the loft's
+    // only way, the ladder stays offered to it; beside another it is refused.
     let mut t = loft_and_wall(BEHIND);
-    let (_, bs) = read(&yard(std::slice::from_ref(&t)), Size::Standard, true);
+    for size in [Size::Small, Size::Standard] {
+        assert_eq!(ways(std::slice::from_ref(&t), size)["ladder"], "open");
+    }
+    let (_, bs) = read(&yard(std::slice::from_ref(&t)), Size::Medium, true);
     let kept = kept_ways(&bs);
-    assert_eq!(kept.iter().map(|w| w.reaches).collect::<Vec<_>>(), [40_000]);
-    assert_eq!(
-        ways(std::slice::from_ref(&t), Size::Small)["ladder"],
-        "open"
-    );
+    assert_eq!(kept.iter().map(|w| w.reaches).collect::<Vec<_>>(), [90_000]);
     t.ways.push(right());
-    assert_eq!(ways(&[t], Size::Standard)["ladder"], "link-no-room");
+    assert_eq!(ways(&[t], Size::Medium)["ladder"], "link-no-room");
 }

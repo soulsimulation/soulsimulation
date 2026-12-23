@@ -46,7 +46,8 @@ removal end to end (W7) and who may act (F6) are not here.
    container (a Soul hiding inside it, #7375) is never withheld from its own Soul, with what it holds; the hub sends
    that Soul its body's entries too. In a container that is itself in one, a thing is given to those whom each closed
    container above it gives it to: each is asked, not the nearest alone. What a Soul put in is the thing itself with
-   all it held then: not what it stands on, nor what somebody else puts on it later. A thing that stands on a
+   all it held then: not what it stands on, nor what somebody else puts on it later. It is so until another Soul or
+   the creator moves the thing, or it is out of the container. A thing that stands on a
    withheld one is given when it is asked for by its id; a copy that goes down from the top does not come to it. The
    client holds such a record as withheld, a leaf it never reads and asks for again at every sync. The container's record, and each
    ancestor's up to its top, is served to that Soul without the withheld children's hashes, under hashes of its own,

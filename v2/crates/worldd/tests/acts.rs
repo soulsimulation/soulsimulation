@@ -391,6 +391,8 @@ fn tree_rules() -> TreeRules {
             // Places that take some kinds alone: no tag on the rail, and one in a tray's second place.
             (fullname("test:cup_rail"), only(&[&["test:cup"]])),
             (fullname("test:tray"), only(&[&["test:cup"], &["test:tag"]])),
+            (fullname("test:cart"), k("thing", &[], &[1], None)),
+            (fullname("test:sign"), k("thing", &[], &[], None)),
             (
                 fullname(WHEEL),
                 Kind {
@@ -4076,7 +4078,7 @@ fn under_way(r: &Replica) -> Option<Value> {
 fn n14_lift_fixture_refuses_before_start_and_admits_at_its_actual_stop() {
     let b = bodies().expect("the fixture's bodies");
     assert_eq!(
-        b.slots.boardable_seat(lift(), -1).unwrap_err().name,
+        b.slots.boardable_seat(lift(), -1).unwrap_err().refusal.name,
         "boarding-frame-away"
     );
     b.slots

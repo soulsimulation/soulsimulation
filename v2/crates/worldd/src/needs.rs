@@ -2448,7 +2448,8 @@ fn by_hand_here(steps: &[Step]) -> bool {
 /// whose place the world cannot read is not refused here (unknown is not no). The body is measured at `body_at` and
 /// the thing at `node_at` when given (a rider and a target in a seat that runs, where their seats are now, #8971,
 /// #8990), else where the tree has them. `back`: when the thing is on a thing under way on its own course, when that
-/// next rests at a stop (none: never long enough to board), with the act's world time (#9075).
+/// next rests at a stop (none: never long enough to board), world µs and the whole seconds until then (#9075), the wait
+/// that is then its next step (#9480).
 #[allow(clippy::too_many_arguments)]
 pub fn hand_reach(
     tree: &Tree,
@@ -2458,8 +2459,8 @@ pub fn hand_reach(
     body: Id,
     (body_at, node_at): (Option<Vec3>, Option<Vec3>),
     node: Id,
-    (more, back): (i64, Option<(Option<i64>, i64)>),
-) -> Result<(), Refusal> {
+    (more, back): (i64, Option<Option<(i64, i64)>>),
+) -> Result<(), Told> {
     let Ok(steps) = skills::form_runner::bind_with(entry, form, args) else {
         return Ok(());
     };
@@ -2485,27 +2486,25 @@ pub fn hand_reach(
         return Err(Refusal {
             name: "out_of_reach",
             detail: skills::form_runner::out_of_ride(node, gap),
-        });
+        }
+        .into());
     }
     // #9075: a thing on a thing under way on its own course (a punt out on its loop) is waited for until that thing
     // rests at a stop; one that never rests that long is said so; one at rest anywhere is walked to.
-    if let Some((rest, now)) = back {
+    if let Some(rest) = back {
         let show = replica::world_model::show(node);
-        let detail = match rest {
-            Some(t) => format!(
+        let words = match rest {
+            Some((t, s)) => format!(
                 "the form's hand step is done where the body stands, and {show} is beyond its reach, on a thing under \
-                 way: at rest at a stop at {t} us, in {} s; next: wait for it, then ask again",
-                (t.saturating_sub(now) + 999_999) / 1_000_000
+                 way: at rest at a stop at {t} us, in {s} s"
             ),
             None => format!(
                 "the form's hand step is done where the body stands, and {show} is beyond its reach, on a thing under \
                  way that never rests at a stop long enough to board; next: choose a thing not on it"
             ),
         };
-        return Err(Refusal {
-            name: "out_of_reach",
-            detail,
-        });
+        let wait = rest.map(|(_, s)| s);
+        return Err(sim::slots::wait_told("out_of_reach", words, wait));
     }
     Err(Refusal {
         name: "out_of_reach",
@@ -2518,7 +2517,8 @@ pub fn hand_reach(
             ])
             .to_json()
         ),
-    })
+    }
+    .into())
 }
 
 #[cfg(test)]

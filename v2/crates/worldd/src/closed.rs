@@ -853,7 +853,9 @@ impl Withhold {
     }
 
     /// After `part` applied to `tree`: each node a Soul's entry moved into a closed container is that Soul's, with all
-    /// it holds. What another entry of the part moved goes by that entry.
+    /// it holds. What another entry of the part moved goes by that entry. One the creator moves about inside is no
+    /// Soul's any more, as one another Soul moves is that Soul's; what it holds stays whose it was. The world's moves
+    /// change nothing.
     pub(crate) fn applied(&mut self, tree: &Tree, part: &Part) {
         learn_part(&mut self.closed.kept, part);
         if self.closed.is_empty() {
@@ -862,26 +864,24 @@ impl Withhold {
         if let Some(named) = &mut self.named {
             named.applied(tree, part);
         }
-        // Each node moved or made, and the Soul whose entry did it (none for the world's or the creator's).
-        let mut moved: BTreeMap<Id, Option<Id>> = BTreeMap::new();
+        // Each node moved or made, and whose entry did it. (`went`: a node has another holder only by a transfer, as a
+        // `Reparent` keeps it.)
+        let mut moved: BTreeMap<Id, Actor> = BTreeMap::new();
         let mut went = false;
         for e in &part.effects {
-            let soul = match e.envelope.actor {
-                Actor::Soul(soul) => Some(soul),
-                Actor::Creator(_) | Actor::World => None,
-            };
+            let actor = e.envelope.actor;
             match &e.body {
                 Body::Transfer(t) => {
                     went = true;
                     if let TransferRec::Leave { node, .. } = t {
-                        moved.insert(*node, soul);
+                        moved.insert(*node, actor);
                     }
                 }
                 Body::Changes(cs) => {
                     for c in cs {
                         match &c.change {
                             Change::Reparent { node, .. } | Change::Create { node, .. } => {
-                                moved.insert(*node, soul);
+                                moved.insert(*node, actor);
                             }
                             Change::Remove { .. } => went = true,
                             _ => {}
@@ -900,8 +900,15 @@ impl Withhold {
                 !by.is_empty()
             });
         }
-        for (&node, soul) in &moved {
-            let Some(soul) = *soul else { continue };
+        for (&node, actor) in &moved {
+            let soul = match *actor {
+                Actor::Soul(soul) => soul,
+                Actor::Creator(_) => {
+                    self.put_by.remove(&node);
+                    continue;
+                }
+                Actor::World => continue,
+            };
             for c in closed.containers_above(tree, node) {
                 let by = self.put_by.entry(node).or_default();
                 if by.insert(c, soul).is_some() {

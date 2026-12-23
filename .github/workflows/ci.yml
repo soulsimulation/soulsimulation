@@ -370,6 +370,8 @@ jobs:
         env:
           CHECK_KIND: ${{ matrix.kind }}
           V2_LEG: ${{ matrix.leg }}
+          # Steps this change cannot reach (ci-scope.mjs `skip`); none on a full run.
+          V2_SKIP: ${{ matrix.skip }}
           TEST_LEG: ${{ matrix.shard }}
           TESTS: ${{ matrix.tests }}
           # The v2 legs' full-run steps (v2/tools/ci.sh `full`: the nightly tests, the speed bars) on a manual full run

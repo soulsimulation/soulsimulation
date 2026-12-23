@@ -7,12 +7,13 @@ the machine, not a person. The code is `v2/crates/supervisor/src/deploy.rs`; the
 ## What a deploy does
 
 1. **Rehearse on a scratch copy.** The world's folder (`$WORLDS_ROOT/worlds/<world>/`) is read, never written: its
-   `world.json`, `facts.json`, `header`, `header.kinds`, `moves.json`, `entries/`, `boot`, `entry.json`,
-   `bodies.json` and `hatches/` (those it has), and all but the last `--records` records of its `log` (the first, the
-   import's part, always), are copied to `$WORLDS_ROOT/rehearsals/<build>/`. A world made through New world is a fork
-   of a template, which `serve` starts from its checkpoint and its `boot` (the pins of its support) or refuses: its
-   checkpoints that the copied log reaches are copied too (when it keeps none that early, the copy starts at its
-   oldest). The new build is started
+   `world.json`, `facts.json`, `header` and the support its backup keeps (`SUPPORT` in
+   `v2/crates/directoryd/src/backup.rs`: `boot`, `entries/`, `world.kinds` and the rest, those it has), and all but the
+   last `--records` records of its `log` (the first it has, always), are copied to `$WORLDS_ROOT/rehearsals/<build>/`,
+   with the checkpoints the copied log reaches, so the copy starts as the world would: from its newest checkpoint and
+   the log after it. A compacted log is read and copied from its cut. Such a world, and one made through New world (a
+   fork of a template), starts only from a checkpoint: when it keeps none that early, its copy reaches its oldest. The
+   new build is started
    on that copy as the launcher starts it, `worldd serve --dir <scratch> --socket <scratch>/gateway.sock`, with
    `WORLDD_REHEARSAL=1` (its output goes to `<scratch>/worldd.err`) and otherwise only `PATH`, `HOME`, `TMPDIR`,
    `LANG`, `LC_ALL`, `TZ`, `RUST_LOG` and `RUST_BACKTRACE` from the deploy's environment: no store, backup, socket,
@@ -47,7 +48,8 @@ the machine, not a person. The code is `v2/crates/supervisor/src/deploy.rs`; the
    answer the probe within 2 s, every 0.5 s, for `--window-s` (default 60). The first miss is the fault, by name:
    `canary.not-serving` (it does not start, or dies), `canary.exited`, `canary.unanswered` (its clock does not tick),
    `canary.refused: <reason>` (it refuses the probe).
-3. **Roll back on a fault, by itself.** Code rolls back, data never. If the new build wrote any record, the old build
+3. **Roll back on a fault, by itself.** Code rolls back, data never. If the new build wrote any record (the timeline
+   says how many; a log that cannot be counted, or holds fewer than before, is taken as written to), the old build
    must read every schema the new one writes (each build prints them: `worldd schemas`), or the rollback is refused
    `rollback.schema-unread` and the world keeps running the new build: a person decides then. Otherwise the pin goes
    back, the world restarts, and the deploy ends when the old build answers the probe.
@@ -162,8 +164,6 @@ a build that reads only an older schema is refused. It prints the timelines, soc
 
 ## Known limits
 
-- A rehearsal of an imported world replays the copied log from its start (its checkpoints are not copied): a
-  long-lived world's rehearsal start grows with its log, and must stay under the world's start bound.
 - `deploy` against systemd has not been run on a Linux machine: it was proved on `scratch.sh`'s machine (O18, O18b).
   `o7-run`'s builds were renamed to `worldd serve`'s socket and log, and it has not been run again since.
 - The canary watches the world through the probe; there is no auditor to watch yet.
