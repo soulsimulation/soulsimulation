@@ -40,8 +40,8 @@ mod record;
 mod storage;
 
 pub use record::{
-    At, HEAD_LEN, HEADER_LEN, Header, MAX_RECORD, Recovered, Torn, crc32c, encode_record, recover,
-    recover_from,
+    At, FORMAT, HEAD_LEN, HEADER_LEN, Header, MAX_RECORD, Recovered, Torn, crc32c, encode_record,
+    recover, recover_from,
 };
 use storage::Look;
 pub use storage::{FileStore, Mem, MemDisk, Storage};
