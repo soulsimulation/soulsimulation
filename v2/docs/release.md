@@ -172,7 +172,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    must not be given to a new field), one retyped, an enum value gone, an int's range narrowed, a slot gone, renumbered
    or admitting less, a role gone, another owner. A world that would not
    build, would leave a pinned revision with no definition, or keeps no header is refused by name and nothing of it is
-   staged (`entries.<name>`). An entry only
+   staged (`entries.<name>`). A plan or stage that takes longer than `ENTRIES_WITHIN_S` (300 s; it reads the whole
+   world from its disk) is stopped and says `not upgraded`: the world deploys on its own entries. An entry only
    the world has is kept. An entry only the release has is added to every world (#4954), so a new Soul Action reaches
    it with the release, no reseed: `entries plan` lists each as `add <kind>`, and the world's next start defines its
    kinds in the world's history at its first tick (`kinds defined: ...`, each a `souls:kind` node naming the pin; the

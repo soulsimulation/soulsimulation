@@ -143,26 +143,195 @@ pub const ENTRIES_NEXT: &str = "entries.next";
 /// Where a deploy that took [`ENTRIES_NEXT`] keeps the entries it replaced: `<state>/entries.before`.
 pub const ENTRIES_BEFORE: &str = "entries.before";
 
+/// Two folders of one file system change places in one step (Linux and macOS): at every moment each name holds one of
+/// them, whole. A file system that cannot is [`no_exchange`].
+pub fn exchange(a: &Path, b: &Path) -> std::io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    Ok(renameat_with(CWD, a, CWD, b, RenameFlags::EXCHANGE)?)
+}
+
+/// Whether an [`exchange`] failed because the file system or the kernel has none.
+pub fn no_exchange(e: &std::io::Error) -> bool {
+    use rustix::io::Errno;
+    [Errno::INVAL, Errno::NOSYS, Errno::NOTSUP, Errno::OPNOTSUPP]
+        .iter()
+        .any(|n| e.raw_os_error() == Some(n.raw_os_error()))
+}
+
+/// The digest of the entries the world last served, in its folder (`worldd`'s start writes it).
+pub const ENTRIES_SERVED: &str = "entries.served";
+/// While a swap runs: the digest of the set it takes out of `entries/` and the name that set goes to. Left there, the
+/// swap was killed ([`settle_entries`]).
+const ENTRIES_SWAPPING: &str = "entries.swapping";
+/// What [`ENTRIES_SWAPPING`] says of a set of no files.
+const NO_FILES: &str = "none";
+
+/// The digest of the set under `at`, each file's path in it and its bytes: none for no folder, no file, or one that
+/// does not read.
+pub fn entries_digest(at: &Path) -> Option<String> {
+    fn walk(at: &Path, under: &Path, out: &mut Vec<String>) -> std::io::Result<()> {
+        for e in std::fs::read_dir(at)? {
+            let p = e?.path();
+            if p.is_dir() {
+                walk(&p, under, out)?;
+            } else {
+                let name = p.strip_prefix(under).unwrap_or(&p).display().to_string();
+                out.push(format!("{} {name}\n", to_hex(&sha256(&std::fs::read(&p)?))));
+            }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    walk(at, at, &mut files).ok()?;
+    files.sort();
+    (!files.is_empty()).then(|| to_hex(&sha256(files.concat().as_bytes())))
+}
+
+/// `<state>/<name>` with `text`, on the disk before it has its name: a kill leaves what was there or this, whole.
+pub fn write_whole(state: &Path, name: &str, text: &str) -> std::io::Result<()> {
+    let building = state.join(format!(".{name}.new"));
+    std::fs::write(&building, text)?;
+    std::fs::File::open(&building)?.sync_all()?;
+    std::fs::rename(&building, state.join(name))
+}
+
 /// Swaps `<state>/entries` for [`ENTRIES_NEXT`] (`forward`), the replaced ones kept as [`ENTRIES_BEFORE`], or back.
-/// Two renames in one folder; the world is restarted right after either, so it reads one whole set. When the second
-/// fails, the first is undone: the world is never left without `entries/`.
+/// The world is restarted right after either, so it reads one whole set. The two folders change places in one step
+/// ([`exchange`]) and the one taken out is then renamed, so a deploy killed at any moment leaves `entries/` whole, the
+/// old set or the new (#9483: between two renames there was none, and a world without starts with no kinds). On a file
+/// system without that step it is two renames. When the second step fails, the first is undone. A swap the same way that
+/// was killed is finished first, and is all there is to do when nothing else is staged.
 pub fn swap_entries(state: &Path, forward: bool) -> std::io::Result<()> {
+    swap_by(state, forward, &exchange, &mut |_| {})
+}
+
+/// A swap that was killed and is finished ([`settle_entries`]).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Settled {
+    /// The release's set came in, and the world's own is [`ENTRIES_BEFORE`]; else the way back.
+    pub forward: bool,
+    /// The release's came in, and the set taken out is still the one the world last served ([`ENTRIES_SERVED`]): it was
+    /// not started on the release's, which may still go back. The note stays while it is so.
+    pub unserved: bool,
+}
+
+/// Finishes a swap that was killed (#9483), by the note it leaves ([`ENTRIES_SWAPPING`]): the set it took out gets the
+/// name it was on its way to, so [`ENTRIES_NEXT`] never holds the world's old entries, which a stage would remove and a
+/// deploy would take for the release's. Where the folders are not as a killed swap leaves them, an error by name, and
+/// nothing is moved.
+pub fn settle_entries(state: &Path) -> Result<Option<Settled>, String> {
+    let note = state.join(ENTRIES_SWAPPING);
+    let said = match std::fs::read_to_string(&note) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("entries.swap-unsettled: {ENTRIES_SWAPPING}: {e}")),
+    };
+    let holds = |name: &str| {
+        let at = state.join(name);
+        at.is_dir()
+            .then(|| entries_digest(&at).unwrap_or(NO_FILES.into()))
+    };
+    let unsettled = || {
+        format!(
+            "entries.swap-unsettled: a swap of entries/ was killed, and neither it nor {ENTRIES_NEXT} nor \
+             {ENTRIES_BEFORE} is as it left them ({ENTRIES_SWAPPING}: {}): nothing is moved",
+            said.trim()
+        )
+    };
+    let io = |e: std::io::Error| format!("entries.swap-unsettled: {e}");
+    let (was, to) = said.trim().split_once(' ').ok_or_else(unsettled)?;
+    let from = match to {
+        ENTRIES_BEFORE => ENTRIES_NEXT,
+        ENTRIES_NEXT => ENTRIES_BEFORE,
+        _ => return Err(unsettled()),
+    };
+    let (live, was) = (state.join("entries"), Some(was.to_owned()));
+    if holds("entries") == was {
+        // Killed before the exchange, or undone.
+        std::fs::remove_file(&note).map_err(io)?;
+        return Ok(None);
+    }
+    if live.is_dir() && !state.join(to).exists() && holds(from) == was {
+        std::fs::rename(state.join(from), state.join(to)).map_err(io)?;
+    } else if !live.exists() && holds(to) == was && state.join(from).is_dir() {
+        // Between the two renames of a file system without the exchange.
+        std::fs::rename(state.join(from), &live).map_err(io)?;
+    } else if !live.is_dir() || holds(to) != was {
+        return Err(unsettled());
+    }
+    let served = std::fs::read_to_string(state.join(ENTRIES_SERVED)).ok();
+    let forward = to == ENTRIES_BEFORE;
+    // On the way back nothing is left to undo, and a later stage takes the set the note names away.
+    let unserved = forward && served.map(|d| d.trim().to_owned()) == was;
+    if !unserved {
+        std::fs::remove_file(&note).map_err(io)?;
+    }
+    Ok(Some(Settled { forward, unserved }))
+}
+
+/// [`swap_entries`] by `exchange`; `at` is told each step done (the tests look at what a kill there would leave).
+fn swap_by(
+    state: &Path,
+    forward: bool,
+    exchange: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
+    at: &mut dyn FnMut(&str),
+) -> std::io::Result<()> {
     let (live, next, before) = (
         state.join("entries"),
         state.join(ENTRIES_NEXT),
         state.join(ENTRIES_BEFORE),
     );
-    // (where the live set goes, what comes in)
-    let (out, cur) = if forward {
-        let _ = std::fs::remove_dir_all(&before);
-        (&before, &next)
-    } else {
-        (&next, &before)
+    // (where the live set goes, its name, what comes in)
+    let (out, name, cur) = match forward {
+        true => (&before, ENTRIES_BEFORE, &next),
+        false => (&next, ENTRIES_NEXT, &before),
     };
-    std::fs::rename(&live, out)?;
-    std::fs::rename(cur, &live).inspect_err(|_| {
-        let _ = std::fs::rename(out, &live);
-    })
+    let note = state.join(ENTRIES_SWAPPING);
+    let settled = settle_entries(state).map_err(std::io::Error::other)?;
+    if let Some(s) = settled.filter(|s| s.forward == forward) {
+        if !cur.is_dir() {
+            let _ = std::fs::remove_file(&note);
+            return Ok(());
+        }
+        // Another set to swap in, and the world was never started on the one there: that one goes, so the set the
+        // world last served is the one kept, not deleted for one it never had.
+        if s.unserved {
+            exchange(&live, out)?;
+            settle_entries(state).map_err(std::io::Error::other)?;
+        }
+    }
+    if !live.is_dir() {
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    if forward {
+        let _ = std::fs::remove_dir_all(&before);
+        at("cleared");
+    }
+    let was = entries_digest(&live).unwrap_or(NO_FILES.into());
+    write_whole(state, ENTRIES_SWAPPING, &format!("{was} {name}\n"))?;
+    at("noted");
+    let swapped = match exchange(&live, cur) {
+        Ok(()) => {
+            at("exchanged");
+            std::fs::rename(cur, out).inspect_err(|_| {
+                let _ = exchange(&live, cur);
+            })
+        }
+        Err(e) if no_exchange(&e) => std::fs::rename(&live, out).and_then(|()| {
+            at("out");
+            std::fs::rename(cur, &live).inspect_err(|_| {
+                let _ = std::fs::rename(out, &live);
+            })
+        }),
+        Err(e) => Err(e),
+    };
+    if swapped.is_err() {
+        // Undone: the note goes too.
+        let _ = settle_entries(state);
+        return swapped;
+    }
+    at("named");
+    std::fs::remove_file(&note)
 }
 
 fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -1528,6 +1697,17 @@ impl Deploy<'_> {
             Ok((b, _)) => b,
             Err(e) => return (Ended::NotDeployed { why: e }, tl, None),
         };
+        // A deploy killed as it swapped the entries: finished first, for the rehearsal to read the set the world has.
+        let settled = match settle_entries(&state) {
+            Ok(s) => s.filter(|s| s.forward),
+            Err(why) => return (Ended::NotDeployed { why }, tl, None),
+        };
+        if settled.is_some() {
+            note(format!(
+                "entries: an earlier deploy was killed as it swapped them: the release's are in; the world's own kept \
+                 in {ENTRIES_BEFORE}"
+            ));
+        }
         let r = match self.rehearse(new, probe) {
             Ok(r) => r,
             Err(why) => {
@@ -1552,7 +1732,8 @@ impl Deploy<'_> {
         note(format!("pinned {}", &to_hex(new)[..16]));
         // The release's entries go in between the pin and the restart, so only the new build reads them. A swap that
         // fails leaves the world its own entries, as a deploy without them.
-        let swapped = state.join(ENTRIES_NEXT).is_dir()
+        let unserved = settled.is_some_and(|s| s.unserved);
+        let swapped = (unserved || state.join(ENTRIES_NEXT).is_dir())
             && match swap_entries(&state, true) {
                 Ok(()) => {
                     note(format!(
@@ -2484,6 +2665,169 @@ mod tests {
         std::fs::remove_dir_all(state.join(ENTRIES_NEXT)).unwrap();
         assert!(swap_entries(&state, true).is_err());
         assert_eq!(read("entries"), "old", "never left without entries");
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+    /// #9483: at every step of a swap, forward or back, what a deploy killed there leaves is a whole `entries/`: the set
+    /// it had until the exchange, the other from then on. A second step that fails is undone, and a file system with no
+    /// exchange ends each way as one with it.
+    #[test]
+    fn i9483_a_deploy_killed_as_it_swaps_leaves_whole_entries() {
+        type By<'a> = &'a dyn Fn(&Path, &Path) -> std::io::Result<()>;
+        let state = std::env::temp_dir().join(format!("swap-killed-{}", std::process::id()));
+        let read = |d: &str| std::fs::read_to_string(state.join(d).join("a.json")).ok();
+        let write = |d: &str, text: &str| {
+            std::fs::create_dir_all(state.join(d)).unwrap();
+            std::fs::write(state.join(d).join("a.json"), text).unwrap();
+        };
+        let none = |_: &Path, _: &Path| -> std::io::Result<()> {
+            Err(std::io::Error::from(rustix::io::Errno::INVAL))
+        };
+        for (how, by) in [("exchange", &exchange as By), ("renames", &none as By)] {
+            let _ = std::fs::remove_dir_all(&state);
+            write("entries", "old");
+            write(ENTRIES_BEFORE, "older");
+            write(ENTRIES_NEXT, "new");
+            for (forward, was, is) in [(true, "old", "new"), (false, "new", "old")] {
+                let mut steps = Vec::new();
+                swap_by(&state, forward, by, &mut |step| {
+                    let want = match step {
+                        "cleared" | "noted" => Some(was),
+                        "out" => None,
+                        _ => Some(is),
+                    };
+                    assert_eq!(read("entries").as_deref(), want, "{how}: {step}");
+                    steps.push(step.to_owned());
+                })
+                .unwrap();
+                assert_eq!(steps.last().map(String::as_str), Some("named"));
+                assert_eq!(steps.contains(&"exchanged".to_owned()), how == "exchange");
+                let (kept, gone) = match forward {
+                    true => (ENTRIES_BEFORE, ENTRIES_NEXT),
+                    false => (ENTRIES_NEXT, ENTRIES_BEFORE),
+                };
+                assert_eq!((read(kept).as_deref(), read(gone)), (Some(was), None));
+            }
+            // Back with the released set's name taken: the swap fails, and the world has what it had.
+            write(ENTRIES_BEFORE, "older");
+            assert!(swap_by(&state, false, by, &mut |_| {}).is_err(), "{how}");
+            assert_eq!(read("entries").as_deref(), Some("old"), "{how}");
+            assert_eq!(read(ENTRIES_BEFORE).as_deref(), Some("older"), "{how}");
+            assert!(!state.join(ENTRIES_SWAPPING).exists(), "{how}: undone");
+        }
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+    /// #9483: a deploy killed at each step of its swap, then the swap again, forward and then back: the release's set
+    /// goes in and the world's own comes back, whether the world's build keeps the digest of what it served or not. The
+    /// set another release stages after the kill goes in with the world's own still the one kept, when the world was
+    /// never started on the first. Folders no killed swap leaves are refused by name, and nothing is moved.
+    #[test]
+    fn i9483_a_swap_killed_at_any_step_is_finished_by_the_next() {
+        type By<'a> = &'a dyn Fn(&Path, &Path) -> std::io::Result<()>;
+        let state = std::env::temp_dir().join(format!("swap-again-{}", std::process::id()));
+        let read = |d: &str| std::fs::read_to_string(state.join(d).join("a.json")).ok();
+        let write = |d: &str, text: &str| {
+            std::fs::create_dir_all(state.join(d)).unwrap();
+            std::fs::write(state.join(d).join("a.json"), text).unwrap();
+        };
+        let sets = || (read("entries"), read(ENTRIES_BEFORE), read(ENTRIES_NEXT));
+        let are = |live: &str, before: Option<&str>, next: Option<&str>| {
+            let own = |s: Option<&str>| s.map(str::to_owned);
+            (own(Some(live)), own(before), own(next))
+        };
+        let none = |_: &Path, _: &Path| -> std::io::Result<()> {
+            Err(std::io::Error::from(rustix::io::Errno::INVAL))
+        };
+        let killed = |by: By, served: bool, step: &str| {
+            let _ = std::fs::remove_dir_all(&state);
+            write("entries", "old");
+            write(ENTRIES_BEFORE, "older");
+            write(ENTRIES_NEXT, "new");
+            if served {
+                let d = entries_digest(&state.join("entries")).unwrap();
+                write_whole(&state, ENTRIES_SERVED, &d).unwrap();
+            }
+            let mut stop = |at: &str| {
+                if at == step {
+                    std::panic::resume_unwind(Box::new(()));
+                }
+            };
+            let run = std::panic::AssertUnwindSafe(|| swap_by(&state, true, by, &mut stop));
+            assert!(std::panic::catch_unwind(run).is_err(), "killed at {step}");
+        };
+        let (one, two) = (&exchange as By, &none as By);
+        for (by, step) in [
+            (one, "cleared"),
+            (one, "noted"),
+            (one, "exchanged"),
+            (one, "named"),
+            (two, "noted"),
+            (two, "out"),
+            (two, "named"),
+        ] {
+            for served in [false, true] {
+                let case = format!("killed at {step}, digest kept: {served}");
+                killed(by, served, step);
+                swap_by(&state, true, by, &mut |_| {}).unwrap();
+                assert_eq!(
+                    sets(),
+                    are("new", Some("old"), None),
+                    "{case}, then forward"
+                );
+                assert!(!state.join(ENTRIES_SWAPPING).exists(), "{case}");
+                swap_by(&state, false, by, &mut |_| {}).unwrap();
+                assert_eq!(sets(), are("old", None, Some("new")), "{case}, then back");
+            }
+        }
+        // Another release stages its set after the kill, as a stage does: what the kill left is settled first.
+        killed(one, true, "exchanged");
+        let forward = |unserved| {
+            Some(Settled {
+                forward: true,
+                unserved,
+            })
+        };
+        assert_eq!(settle_entries(&state), Ok(forward(true)));
+        assert_eq!(sets(), are("new", Some("old"), None));
+        write(ENTRIES_NEXT, "newer");
+        swap_entries(&state, true).unwrap();
+        assert_eq!(sets(), are("newer", Some("old"), None));
+        // Started on the first set since: that one is the world's own now.
+        killed(one, true, "exchanged");
+        let d = entries_digest(&state.join("entries")).unwrap();
+        write_whole(&state, ENTRIES_SERVED, &d).unwrap();
+        assert_eq!(settle_entries(&state), Ok(forward(false)));
+        write(ENTRIES_NEXT, "newer");
+        swap_entries(&state, true).unwrap();
+        assert_eq!(sets(), are("newer", Some("new"), None));
+        // Killed on the way back, from a build that kept its digest to one that keeps none: the stage that settles it
+        // removes the set it finds and stages another, which goes in.
+        killed(one, false, "named");
+        let d = entries_digest(&state.join("entries")).unwrap();
+        write_whole(&state, ENTRIES_SERVED, &d).unwrap();
+        let mut stop = |at: &str| {
+            if at == "exchanged" {
+                std::panic::resume_unwind(Box::new(()));
+            }
+        };
+        let back = std::panic::AssertUnwindSafe(|| swap_by(&state, false, one, &mut stop));
+        assert!(std::panic::catch_unwind(back).is_err());
+        let settled = settle_entries(&state).unwrap().unwrap();
+        assert_eq!((settled.forward, settled.unserved), (false, false));
+        assert_eq!(sets(), are("old", None, Some("new")));
+        std::fs::remove_dir_all(state.join(ENTRIES_NEXT)).unwrap();
+        write(ENTRIES_NEXT, "newer");
+        swap_entries(&state, true).unwrap();
+        assert_eq!(sets(), are("newer", Some("old"), None));
+        // Neither set is the one the note names.
+        killed(one, true, "exchanged");
+        write(ENTRIES_NEXT, "changed");
+        let why = settle_entries(&state).unwrap_err();
+        assert!(why.starts_with("entries.swap-unsettled: "), "{why}");
+        let why = swap_entries(&state, true).unwrap_err().to_string();
+        assert!(why.starts_with("entries.swap-unsettled: "), "{why}");
+        assert_eq!(sets(), are("new", None, Some("changed")));
         let _ = std::fs::remove_dir_all(&state);
     }
 

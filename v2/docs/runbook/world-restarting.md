@@ -49,6 +49,13 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   has `"disk":{"state":"low",…}`; `disk.low cleared` once it is back past both by a tenth. Nothing is refused. With
   a store, the compactor gives back the log's bytes the store holds once 1 MiB has passed every reader; with none,
   nothing is shed and the line says so. What to do: [operations](../../../docs/operations.md) (low disk).
+- **A world with no entries** (#9483). A start that finds no `entries/` in the world's folder never refuses. When
+  `entries.before` holds exactly the set the world last served (`entries.served` keeps its digest), it puts that back and
+  says it once: `worldd: entries.put-back`. Otherwise it moves nothing and runs without those kinds: it says `worldd:
+  entries.missing: … <n> kinds it cannot make …`, and `health.json` has `"entries":{"state":"missing","kinds":<n>,
+  "do":"…"}` with the command to run while the world is stopped. The field is gone at the first start with entries.
+  This is decided: a world that stays down is worse than one with a hole. Its things of those kinds keep what the world
+  has recorded of them, an act or edit that needs their rules is refused, and they are whole again with the entries.
 - **A full disk** (O10, #2806). The running world exits 87 at the first write the disk refuses; nothing unwritten
   was acknowledged. Its restart waits for room before it writes anything: `worldd: disk.full: <free> bytes free under
   the world, <need> to start (<short> short); the start waits for room` (`need` is 4 MiB and the largest checkpoint's

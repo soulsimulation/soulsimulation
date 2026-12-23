@@ -4564,6 +4564,7 @@ fn serve(args: &[String]) -> R<()> {
     let classes: Vec<_> = catalogue.classes().collect();
     let facts = dir.join("facts.json");
     let mut kinds = Vec::new();
+    let read = crate::missing_entries::put_back(&dir);
     if dir.join("entries").is_dir() {
         entries(&dir.join("entries"), &mut kinds)?;
     }
@@ -4734,7 +4735,8 @@ fn serve(args: &[String]) -> R<()> {
             &earlier
         };
         let (header, owners) = own_header(&dir, &built, named)?;
-        let _ = adopt(&mut built, header, &owners);
+        let unknown = adopt(&mut built, header, &owners);
+        crate::missing_entries::say(&dir, read.as_ref(), &unknown);
     }
     // A fork's checkpoint is its authoritative base. Seed all readers with that base, then replay only later
     // records; imported facts contribute registered geometry/definitions, never replacement world state.
@@ -5186,6 +5188,7 @@ fn serve(args: &[String]) -> R<()> {
             n.parse::<u64>().map_err(|_| "--compact-after <bytes>")
         })?;
     cfg.health = Some(dir.join("health.json"));
+    crate::missing_entries::keep(&dir, read.as_ref());
     cfg.rate = Some(match arg(args, "--rate") {
         Some(r) => r
             .split_once('/')
