@@ -13,6 +13,8 @@
 //!   pieces ([`object_key`]), sealed (AES-256-GCM) under a key derived from the recovery passphrase, which is kept off
 //!   the machine (`BACKUP_RECOVERY_PASSWORD`). The bucket keeps the newest copy of each store, and beside it every support
 //!   a world has had ([`Supports`]).
+//! - **A damaged file is never saved over a whole copy** where its owner can tell ([`Mend`]): what is written in its place
+//!   is mended from the copy saved last, or nothing is written and the store is behind.
 //! - **Restoring** writes each copy back to its path and then opens the text store, which finishes every erasure its
 //!   removal list names (K16 rule 6): words erased before the loss stay erased whatever copy of the words came back.
 //!   The restore is the `backup` crate's (`v2/tools/ops/backup`); the list, the seal and the shipper are here, so the
@@ -749,6 +751,12 @@ pub type InForce = Box<dyn Fn() -> R<Since> + Send>;
 /// that store's failure, tried again like any other.
 pub type May = Box<dyn Fn() -> R<()> + Send>;
 
+/// Asked for a changed copy before it is written, by a store's owner that can tell a damaged file: the files to write in
+/// its place, or `None` for the copy as it is. The last argument opens the copy the bucket holds, `None` where it holds
+/// none. A refusal is that store's failure, and the bucket keeps what it has.
+pub type Mend =
+    Box<dyn Fn(&Entry, &Files, &dyn Fn() -> R<Option<Files>>) -> R<Option<Files>> + Send>;
+
 /// Told after each pass how the stores stand.
 pub type Told = Box<dyn Fn(&Standing) + Send>;
 
@@ -763,6 +771,8 @@ pub struct Shipper<S: Store> {
     pub may: Option<May>,
     /// None: no support is kept but the newest (a world with no store has no log to place it in).
     pub since: Option<InForce>,
+    /// None: every copy is written as it is.
+    pub mend: Option<Mend>,
     /// Taken off the front of each store's path before it is read under `root` (a world's own folder: `worlds/<world>/`,
     /// when `root` is that folder); its key keeps the whole path.
     pub strip: String,
@@ -787,6 +797,7 @@ impl<S: Store> Shipper<S> {
             hooks: BTreeMap::new(),
             may: None,
             since: None,
+            mend: None,
             strip: String::new(),
             staging,
             looks: BTreeMap::new(),
@@ -883,12 +894,23 @@ impl<S: Store> Shipper<S> {
             let kept = supports.keep(&self.bucket, &self.key, &since, &plain)?;
             return Ok(Some((hash, kept)));
         }
-        let sealed = self.key.seal(k, &plain)?;
         // The order is what keeps another writer's copy safe, however long the write takes: the old copy's tag, then
         // whether this program may still write, then the write, which holds only on that tag (or where nothing lay).
         // Who may write after us writes after our last asking, so after our reading of the tag: a copy it puts before
         // our write ends has another tag, and ours is refused; one it puts later replaces ours.
-        let etag = self.bucket.get(k)?.map(|o| o.etag);
+        let old = self.bucket.get(k)?;
+        let last = || match &old {
+            Some(o) => unpack(&self.key.open(k, &o.bytes)?).map(Some),
+            None => Ok(None),
+        };
+        let mended = match &self.mend {
+            Some(mend) => mend(e, &files, &last)?,
+            None => None,
+        };
+        let etag = old.map(|o| o.etag);
+        let sealed = self
+            .key
+            .seal(k, &mended.map_or(plain, |files| pack(&files)))?;
         may()?;
         let when = etag.as_deref().map_or(When::Absent, When::Is);
         self.bucket.put(k, &sealed, when)?;
@@ -1110,6 +1132,7 @@ pub struct With {
     pub hooks: BTreeMap<String, Hook>,
     pub may: Option<May>,
     pub since: Option<InForce>,
+    pub mend: Option<Mend>,
     /// Told after each pass how the stores stand.
     pub standing: Option<Told>,
 }
@@ -1163,6 +1186,7 @@ pub fn run(
     shipper.hooks = with.hooks;
     shipper.may = with.may;
     shipper.since = with.since;
+    shipper.mend = with.mend;
     shipper.strip = strip.to_owned();
     std::thread::Builder::new()
         .name("backup".into())

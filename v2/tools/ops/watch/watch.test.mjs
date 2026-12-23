@@ -130,6 +130,26 @@ test('a look: down, stalled, lag, restart-loop; asleep and stopped are healthy; 
   assert.ok(readWorlds(m.root, t).every((row) => row.watcher === t), 'every row shows the last look');
 });
 
+test('a world asked for that does not come up is told after a minute, until it does (#9931)', async () => {
+  const m = machine(), t = Date.now();
+  for (const i of [1, 2, 3, 4]) { m.set(W(i), { state: i === 4 ? 'running' : 'asleep', ...(i === 4 ? {} : { frozen: true, ageMs: 600_000 }) }); if (i !== 4) m.sleep(W(i)); }
+  const troubles = async () => Object.fromEntries((await look(m.root, { alarms: m.alarms, now: () => t, pause: async () => m.beat() })).worlds.map((w) => [w.world, w.trouble]));
+  const none = { [W(1)]: null, [W(2)]: null, [W(3)]: null, [W(4)]: null };
+  assert.deepEqual(await troubles(), none, 'no such file, as before the daemon that writes it');
+  // Asked for 5 minutes ago; 40 s ago; never; and one that is up, whatever an old file says.
+  writeFileSync(join(m.root, 'not-up.json'), JSON.stringify({ [W(1)]: t - 300_000, [W(2)]: t - 40_000, [W(4)]: t - 300_000 }));
+  assert.deepEqual(await troubles(), { ...none, [W(1)]: 'not-waking' });
+  // Up, though the daemon did not hear it say so: its line and its entry stay, its health record says it serves.
+  m.set(W(1), { state: 'running', frozen: false, ageMs: 0 }); m.sleep(W(1));
+  assert.deepEqual(await troubles(), none, 'a world that serves is never told as not waking');
+  m.set(W(1), { state: 'asleep', frozen: true, ageMs: 600_000 }); m.sleep(W(1));
+  assert.deepEqual(await troubles(), { ...none, [W(1)]: 'not-waking' });
+  writeFileSync(join(m.root, 'not-up.json'), '{}\n');
+  assert.deepEqual(await troubles(), none, 'told as well again');
+  writeFileSync(join(m.root, 'not-up.json'), '{"cut');
+  assert.deepEqual(await troubles(), none, 'an unreadable file says nothing');
+});
+
 test('no look wakes a world: no request is made and a sleeping world\'s files are left as they are (A3)', async () => {
   const m = machine();
   m.set(W(1), { state: 'stopped', frozen: true, ageMs: 600_000 });
@@ -649,7 +669,7 @@ test('#9769 a command on the machine says in full what is wrong with its copies,
   a.set(W(3), WELL);
   a.set(W(4), { ...WELL, ageMs: 60_000 });
   a.set(W(5), { ...WELL, state: 'stopped', backup: { state: 'claim-taken' } });
-  writeFileSync(a.routes, JSON.stringify({ worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` } } }));
+  writeFileSync(a.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(1)}/views/x/` } } }));
   const before = files(), ask = (root) => spawnSync(process.execPath, ['v2/tools/ops/watch/watch.mjs', '--copies', '--root', root, '--routes', a.routes], { cwd: new URL('../../../..', import.meta.url), encoding: 'utf8' });
   const said = ask(a.root);
   assert.equal(said.status, 0, said.stderr);
