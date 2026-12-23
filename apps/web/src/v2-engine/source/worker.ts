@@ -466,8 +466,10 @@ async function run(stream: URL) {
     // K4 (0.135): where each node on a course is over the part, so the page never loads the replica (course-samples.ts)
     // Only over the time the page keeps (COURSE_KEEP_US): the places it is given for that time are the same as before.
     const keepFrom = (ptr.newestTo ?? rest?.to ?? 0) - COURSE_KEEP_US, kept = !!rest && rest.to >= keepFrom && !!replica.courseAt;
-    const courses = kept ? coursePlaces(replica.courseAt, onCourse(), Math.max(rest.from, keepFrom), rest.to) : {};
-    if (rest) coursedTo = rest.to; // #9657: places posted ahead of a still world are the part's to say again
+    // #9657: places posted ahead of a still world are the part's to say again, as far as they went: the picture may be past
+    // the end of a part that comes late, and a ride would step back to where the part leaves it
+    if (rest) coursedTo = Math.max(rest.to, Math.min(coursedTo, rest.to + GO_ON_US));
+    const courses = kept ? coursePlaces(replica.courseAt, onCourse(), Math.max(rest.from, keepFrom), coursedTo) : {};
     // First-day round 4: when each still thing on a course moves on (a balloon at its stop takes off). A part that spans
     // the kept time's start also says it as of that start, as the parts before it, which are given none, would have.
     const leaves = kept ? { ...(rest.from < keepFrom ? courseLeaves(replica.courseAt, onCourse(), keepFrom) : {}), ...courseLeaves(replica.courseAt, onCourse(), rest.to) } : {};
