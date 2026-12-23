@@ -88,8 +88,6 @@ die() { echo "run.sh: $*" >&2; exit 1; }
 CADDY=${CADDY:-caddy}
 command -v "$CADDY" > /dev/null || die "caddy is not on PATH (CADDY names another)"
 command -v node > /dev/null || die "node is not on PATH"
-# The drawn page first: what it lacks is said before the engine is built.
-[ -z "$PAGE" ] || node "$V2/tools/dev/copy-page.mjs" build || exit 1
 # How the run starts a program (RUN): with the shell's environment, or for a copy with an empty one, so no store,
 # backup, sign-in or model key set in the shell reaches it, its id written in the copy's folder before it begins.
 RUN=(env)
@@ -114,6 +112,8 @@ if [ -n "$COPY" ]; then
   trap 'exit 0' INT TERM HUP
   node "$V2/tools/dev/copy.mjs" guard "$DIR" $$
   mkdir -p "$DIR/home" "$DIR/tmp"
+  # The drawn page first: what it lacks is said before the engine is built.
+  [ -z "$PAGE" ] || node "$V2/tools/dev/copy-page.mjs" build "$DIR" || exit 1
   if [ -n "$EXPORT" ]; then
     node "$V2/tools/dev/copy.mjs" read "$DIR" "$EXPORT" || die "that file is not copied (above)"
     FACTS=$DIR/facts.json AT=${AT:-$(cat "$DIR/at")}

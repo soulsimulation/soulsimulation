@@ -3,7 +3,9 @@
 // the same checkout as the copy's engine. The page takes each kind's look from its own build, not from the world, so a
 // page built elsewhere would draw a changed kind as it was.
 //
-//   node copy-page.mjs build                    builds apps/web/dist, or says it is unchanged since the last build here
+//   node copy-page.mjs build <folder>           builds apps/web/dist, or says it is unchanged since the last build here;
+//                                               the copy in <folder> takes it at once and keeps it: a later copy of this
+//                                               checkout builds its own
 //   node copy-page.mjs bind <folder> <client>   writes what the page's launcher reads for the copy in <folder>, whose
 //                                               `routes.json` is there; <client> is the client the copy serves
 //
@@ -60,14 +62,12 @@ function build() {
 
 /** What the launcher reads for a world made on the new engine: a binding (tools/world-launcher/v2-switch.mjs writes it, as
  *  on soul.game) whose routes file holds the world. A binding is of an old world's page, which a copy has none of, so it
- *  is of a second name for the same routes, `unlisted`, under which nothing is served. The page is the copy's own from
- *  here on: a later copy of the same checkout builds its own, and this one goes on as it was started. */
+ *  is of a second name for the same routes, `unlisted`, under which nothing is served. */
 export function bind(dir, client) {
   const file = join(dir, 'routes.json'), routes = JSON.parse(readFileSync(file, 'utf8')), own = Object.values(routes.worlds)[0];
   routes.worlds.unlisted = { ...own, canonical: false };
   writeFileSync(file, JSON.stringify(routes));
   mkdirSync(join(dir, 'page/templates'), { recursive: true });
-  cpSync(join(REPO, 'apps/web/dist'), join(dir, 'page/web'), { recursive: true });
   const r = spawnSync(process.execPath, [join(REPO, 'tools/world-launcher/v2-switch.mjs'), '--binding', join(dir, 'page/binding.json'), '--slug', 'unlisted', '--stream', own.stream,
     '--routes', file, '--client', client, '--static', join(dir, 'page/static'), '--no-unit'], { cwd: REPO, env: { PATH: process.env.PATH, HOME: dir }, encoding: 'utf8' });
   if (r.status !== 0) throw Error(`the page's binding was refused: ${`${r.stdout}${r.stderr}`.trim().slice(-600)}`);
@@ -76,8 +76,8 @@ export function bind(dir, client) {
 if (isMain(import.meta.url)) {
   const [what, dir, client] = process.argv.slice(2);
   try {
-    if (what === 'build') build();
+    if (what === 'build' && dir) { build(); cpSync(join(REPO, 'apps/web/dist'), join(dir, 'page/web'), { recursive: true }); }
     else if (what === 'bind' && client) bind(resolve(dir), resolve(client));
-    else throw Error('usage: copy-page.mjs build | bind <folder> <client>');
+    else throw Error('usage: copy-page.mjs build <folder> | bind <folder> <client>');
   } catch (e) { console.error(`run.sh: ${e.message}`); process.exitCode = 1; }
 }
