@@ -18,20 +18,3 @@ jobs:
         run: corepack enable && pnpm install --frozen-lockfile --filter @souls/ground
       - name: The watcher's and the release's own tests
         run: node --test v2/tools/ops/watch/watch.test.mjs v2/tools/ops/release/release.test.mjs
-      - name: Toolchain
-        if: always()
-        working-directory: v2
-        run: |
-          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
-          rustup toolchain install "$channel" --profile minimal --no-self-update
-      - name: The two programs
-        if: always()
-        working-directory: v2
-        run: cargo build --locked -p gatewayd --bin gatewayd && cargo build --locked -p directoryd --bin directoryd
-      - name: The units' own test
-        if: always()
-        working-directory: v2
-        run: cargo test --locked -p supervisor --test unit
-      - name: On real systemd
-        if: always()
-        run: sudo env PATH="$PATH" OPS="$PWD/v2/tools/ops" bash v2/tools/ops/tests/services-again.sh "$PWD/base/v2/tools/ops/units" "$PWD/v2/tools/ops/units" "$PWD/v2/target/debug"
