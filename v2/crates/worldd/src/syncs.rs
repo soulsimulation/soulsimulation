@@ -376,8 +376,9 @@ mod tests {
         let read = |copy: &sync::Copy| {
             let (mut any, mut has) = (false, false);
             for h in copy.reach().expect("the copy's records") {
-                let Some(Ok(Value::Map(m))) =
-                    copy.record(&h).map(|r| replica::encode::decode(r).map(|d| d.value))
+                let Some(Ok(Value::Map(m))) = copy
+                    .record(&h)
+                    .map(|r| replica::encode::decode(r).map(|d| d.value))
                 else {
                     continue;
                 };
@@ -391,7 +392,10 @@ mod tests {
         };
         let soul = Some(Actor::Soul(Id::new(Scope([9; 16]), 1).unwrap()));
         let creator = Some(Actor::Creator(Id::new(Scope([9; 16]), 2).unwrap()));
-        assert_eq!(read(&sync_as(&im.tree, &kept, &mut w, creator)), (true, true));
+        assert_eq!(
+            read(&sync_as(&im.tree, &kept, &mut w, creator)),
+            (true, true)
+        );
         for asker in [soul, None] {
             let mut copy = sync_as(&im.tree, &kept, &mut w, asker);
             assert_eq!(read(&copy), (true, false));
@@ -400,7 +404,11 @@ mod tests {
             let reached = copy.reach().expect("the copy's records");
             assert!(reached.iter().all(|h| copy.record(h).is_some()));
             let again = sync_into(&im.tree, &kept, &mut w, asker, &mut copy);
-            assert_eq!((again.changed, again.fetched), (0, 0), "nothing asked again");
+            assert_eq!(
+                (again.changed, again.fetched),
+                (0, 0),
+                "nothing asked again"
+            );
         }
     }
 
