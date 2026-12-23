@@ -9,6 +9,32 @@ fn closed_of(kinds: &Json) -> &'static Closed {
     Box::leak(Box::new(Closed::of(kinds.obj().unwrap_or(&[]))))
 }
 
+/// #9767: of places whose things are as far from the anchor as the first's, the one nearest the body, then the lowest
+/// id, then the lowest slot, whatever order they come in; and it is said when another was as near.
+#[test]
+fn i9767_the_first_of_equally_near_places_is_the_same_in_any_order() {
+    let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+    let place = |far, n, slot, near| (Some(far), id(n), slot, Some(near));
+    let four = [
+        place(9, 7, 1, 4),
+        place(9, 5, 2, 4),
+        place(9, 5, 1, 4),
+        place(9, 3, 1, 6),
+    ];
+    for turn in 0..four.len() {
+        let mut open = four;
+        open.rotate_left(turn);
+        assert_eq!(nearest_even(&open, 0), (&place(9, 5, 1, 4), true));
+    }
+    // The nearest of them alone; one nearer the anchor alone; one with no distance to compare.
+    let two = [place(9, 7, 1, 3), place(9, 5, 1, 4)];
+    assert_eq!(nearest_even(&two, 0), (&two[0], false));
+    let ranked = [place(8, 7, 1, 4), place(9, 5, 1, 4)];
+    assert_eq!(nearest_even(&ranked, 0), (&ranked[0], false));
+    let unknown = [(None, id(7), 1, Some(4)), (None, id(5), 1, Some(4))];
+    assert_eq!(nearest_even(&unknown, 0), (&unknown[0], false));
+}
+
 fn seating_entry(kind: &str) -> Json {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../content/kinds/seating")

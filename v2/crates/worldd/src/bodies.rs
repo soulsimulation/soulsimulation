@@ -3549,6 +3549,7 @@ impl Bodies {
                 .filter(|(_, (_, l))| matches!(l, Live::Walk))
                 .map(|(b, (id, _))| (*b, *id))
                 .collect();
+            let mut on_line = std::mem::take(&mut self.unstuck.ladder.closed);
             for (body, id) in walks {
                 let mut how = match self.runner.ended.get(&body) {
                     Some((_, Progress::Done)) => {
@@ -3606,6 +3607,21 @@ impl Bodies {
                     && let Some(said) = self.no_spot_said(world, id, body, &planned, name)
                 {
                     self.no_spot.insert(id, said);
+                }
+                // #9344: one the ladder ended says who stands on the line it had, as an act's walk does.
+                if matches!(&how, Err(n) if n == "goal-unreachable")
+                    && let Some(w) = world
+                    && let Some(by) = on_line.remove(&id)
+                    && let Some(by) = crate::acts::way_closed(w.closed, w.tree, body, by)
+                {
+                    let detail = format!("its walk came no nearer: {by}");
+                    self.no_spot.insert(
+                        id,
+                        Refusal {
+                            name: "goal-unreachable",
+                            detail,
+                        },
+                    );
                 }
                 // #5254: a walk to a point that ended short of it is sent again while bodies may be moving off its way,
                 // [`WALK_AGAIN`] times (some three seconds); then it answers how far short it stopped, and why.
@@ -3895,6 +3911,14 @@ impl Bodies {
     /// left half taken ([`Cut::Finishing`]): the world ends the act when its move ends. `None`: no move is going for it.
     pub fn cancel(&mut self, id: Id) -> Option<Cut> {
         self.end_move(id, false)
+    }
+
+    /// Who closes the way of `body`'s walk (#9344, [`sim::unstick::Ladder::closers`]), as its Soul may be told it
+    /// ([`crate::acts::way_closed`]): none without a walk that stands still on its line, or with nobody on it.
+    pub fn way_closed(&self, tree: &Tree, body: Id) -> Option<String> {
+        let ladder = &self.unstuck.ladder;
+        let by = ladder.closers(&self.runner, &self.town, body)?;
+        crate::acts::way_closed(&self.closed, tree, body, by)
     }
 
     /// Intent `id`'s deadline passed (`act.timed-out`): as [`Bodies::cancel`], and a walk it stops is then stepped

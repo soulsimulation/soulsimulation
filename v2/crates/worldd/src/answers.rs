@@ -10094,6 +10094,7 @@ impl Clock {
         // tell of. Asked first, so what is kept of a run nobody waits for (one the world started) goes with it.
         let told = self.forms.tellable(self.replica.tree(), id);
         let told = told.filter(|_| how == "done");
+        let given = self.forms.given_seat(self.replica.tree(), id);
         let Some(o) = self.open.get(&id) else { return };
         let (actor, sequence, body) = (o.actor, o.sequence, o.body);
         let noted = match &why {
@@ -10103,7 +10104,8 @@ impl Clock {
         // #5063: a done act whose move was made from afar says so on its end (field 8), which its receipt names.
         self.words_next = why.clone().filter(|_| how == "done");
         if how == "done" && self.words_next.is_none() {
-            self.words_next = self.chosen.remove(&id);
+            // #9767: the seat it was given of several equally near, when the act's own thing was named.
+            self.words_next = self.chosen.remove(&id).or(given);
         }
         self.act_next = told;
         self.note(id, FORM_ENDED, Some(&noted), now);
@@ -11585,6 +11587,11 @@ impl Clock {
             if seated == Some(true) {
                 continue;
             }
+            // #9344: who stands on its walk's line, read before the walk is let go.
+            let by = self
+                .bodies
+                .as_ref()
+                .and_then(|b| b.way_closed(self.replica.tree(), body));
             let cut = self.bodies.as_mut().and_then(|b| b.time_out(id));
             // A form's run whose act timed out is left: it ends at its next stable moment (F3). An act still waiting
             // on its body's run (#4187) is left alone, and never starts.
@@ -11600,7 +11607,10 @@ impl Clock {
                     self.note(id, MOVE_ENDED, Some(TIMED_OUT), now);
                     let why = Refusal {
                         name: TIMED_OUT,
-                        detail: TIMED_OUT_NEXT.to_owned(),
+                        detail: by.map_or_else(
+                            || TIMED_OUT_NEXT.to_owned(),
+                            |by| format!("its walk had not arrived by the act's deadline: {by}"),
+                        ),
                     };
                     self.end(id, |c| c.refused(actor, sequence, &why));
                     continue;
