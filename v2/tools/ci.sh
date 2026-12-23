@@ -80,7 +80,7 @@ step arch node tools/arch/check.mjs
 # No document or skill names a path that is gone (V3, #4039): a self-test, then docs/ and .claude/ on X8's delete list.
 step no-dead-paths node tools/ci/no-dead-paths.mjs
 }
-# On the sim leg, which every change to Rust code runs too: with them the rust leg took 15 to 18 minutes (#9490).
+# On the sim leg, which every change that runs the rust leg runs too: with them the rust leg took 15 to 18 minutes (#9490).
 lints() {
 step lints cargo clippy --workspace --all-targets --locked -- -D warnings
 # replica's WASM-only code (the wasm-bindgen export) is linted on its own target too.

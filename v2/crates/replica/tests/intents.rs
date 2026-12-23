@@ -306,6 +306,7 @@ fn g1b_an_edit_reads_to_its_batch_and_other_answers_keep_their_bytes() {
         op: None,
         detail: None,
         stand: None,
+        next: None,
     };
     assert_eq!(keys(&receipt), [1, 2, 3, 4, 5]);
     assert_eq!(keys(&refused), [1, 2, 3, 4, 5]);
@@ -618,6 +619,7 @@ fn a_refusals_detail_is_printable_one_line_and_at_most_240_bytes_cut_with_a_mark
         op: None,
         detail,
         stand: None,
+        next: None,
     })
     .to_value()
     {
@@ -629,6 +631,62 @@ fn a_refusals_detail_is_printable_one_line_and_at_most_240_bytes_cut_with_a_mark
         Some(&Value::Bytes(b"2 m apart".to_vec()))
     );
     assert!(!fields(None).contains_key(&8));
+}
+
+/// #9480: a refusal's next step is the answer's field 10: an act with the thing it is done on and its arguments (left out
+/// when it takes none), or a wait in seconds; with none the refusal has no field 10, so the bytes it had before.
+#[test]
+fn i9480_a_refusals_next_step_is_field_10() {
+    use replica::encode::Name;
+    use replica::ids::{Id, Scope};
+    use replica::intents::{Answer, NextStep, StepArg};
+    let id = |n| Id::new(Scope([0x94; 16]), n).unwrap();
+    let name = |t: &str| Name::new(t).unwrap();
+    let text = |t: &str| Value::Text(name(t));
+    let field = |next: Option<NextStep>| {
+        let answer = Answer::Refused {
+            actor: replica::effects::Actor::World,
+            sequence: 1,
+            reason: name("field_differs"),
+            now: Value::Uint(0),
+            changed: Vec::new(),
+            op: None,
+            detail: None,
+            stand: None,
+            next: next.map(Box::new),
+        };
+        match decode(&encode(&answer.to_value()).unwrap()).unwrap().value {
+            Value::Map(m) => m.get(&10).cloned(),
+            _ => panic!("a map"),
+        }
+    };
+    let act = |args: Vec<(&str, StepArg)>| NextStep::Act {
+        act: name("stow"),
+        this: id(1),
+        args: args.into_iter().map(|(k, v)| (name(k), v)).collect(),
+    };
+    assert_eq!(field(None), None);
+    let bare = [(1, text("stow")), (2, id(1).to_value())];
+    assert_eq!(
+        field(Some(act(vec![]))),
+        Some(Value::Map(bare.clone().into()))
+    );
+    let args = vec![
+        ("thing", StepArg::Thing(id(2))),
+        ("bay", StepArg::Name(name("bay_middle"))),
+        ("count", StepArg::Int(2)),
+    ];
+    let pair = |k: &str, v| Value::Array(vec![text(k), v]);
+    let told = Value::Array(vec![
+        pair("bay", text("bay_middle")),
+        pair("count", Value::Uint(2)),
+        pair("thing", id(2).to_value()),
+    ]);
+    let mut full = std::collections::BTreeMap::from(bare);
+    full.insert(3, told);
+    assert_eq!(field(Some(act(args))), Some(Value::Map(full)));
+    let wait = Value::Map([(4, Value::Uint(5))].into());
+    assert_eq!(field(Some(NextStep::Wait { s: 5 })), Some(wait));
 }
 
 /// #8833: a refusal's place to stand is the answer's field 9, read back as it was written, with its height and with
@@ -650,6 +708,7 @@ fn i8833_a_refusals_place_to_stand_is_field_9_and_without_one_the_bytes_are_as_b
         op: None,
         detail,
         stand,
+        next: None,
     };
     let refused = |detail, stand| refused_by("out-of-reach", detail, stand);
     let words = answer_detail("12500 mm to where it would be put down, reach 1500 mm");

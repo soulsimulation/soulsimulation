@@ -51,8 +51,8 @@ export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-slow', '
 /** What each v2 leg reads, so a change runs only the legs it can affect (when in doubt, a path runs the leg).
  * Every leg: the Rust workspace (v2/crates, v2/tools, the files at v2/'s root, any v2 folder not named below) and the
  * content the Rust tests and the served world load (content/kinds, moves, worlds). On top of that:
- * rust: its node steps import the pinned client and the page (tools/origin, web/src/home); sim: the hatch step runs
- * web/src/hatch (its lints and form rules in WASM read Rust code and the Soul Actions cases); wasm: tools/facts reads the
+ * rust: its node steps import the pinned client and the page (tools/origin, web/src/home); sim: whatever runs rust, whose
+ * Clippy and form rules in WASM it took over (#9490), and the hatch step runs web/src/hatch; wasm: tools/facts reads the
  * pinned client's history (client/test/compat/pinned/source.mjs); client: the client and page steps and the served e2e. v2/docs is read by no leg (#7364: the pinned client carries its own
  * docs/site/mcp.md; the old copy in this repository that read this one is gone).
  * Files outside v2/ and content/ that a few v2 tests import (tools/world-launcher/soul) select no leg, as before; the daily full run on main runs every leg. */
@@ -67,7 +67,8 @@ const v2Paths = extra => new RegExp(`^(?:${V2_EVERY}${extra ? `|${extra}` : ''})
 const FORM_CASES = String.raw`packages/form-rules/cases/`;
 export const V2_PATHS = {
   rust: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/)|${FORM_CASES}`),
-  sim: v2Paths(String.raw`v2/web/src/hatch/|${FORM_CASES}`),
+  // sim runs whenever rust does (#9490): Clippy and the form rules in WASM moved to it from there.
+  sim: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/)|${FORM_CASES}`),
   // worldd also reads the slides' library: it serves it to its clients and tests that at its start it can (worldd/src/slides.rs, #9218).
   worldd: v2Paths(String.raw`content/library/pictures\.json$`),
   'worldd-long': v2Paths(''),

@@ -873,11 +873,11 @@ test('rollback refuses a build from before #4954 for a world on a store generati
   const old = run(['rollback', toOld, from, fresh, kept], env);
   assert.equal(old.status, 3, old.stdout + old.stderr);
   assert.match(old.stdout, new RegExp(`refused: rollback\\.generation: ${fresh} is on store generation g/20261125T010000Z/, which 1220000000000000… cannot read`));
-  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [`deploy rollback ${kept} ${toOld} --from ${from} --leave-asleep`], 'only the world on no generation');
+  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [`deploy rollback ${kept} ${toOld} --from ${from} --leave-asleep --entries-within-s 300`], 'only the world on no generation');
   rmSync(log);
   const ok = run(['rollback', to, from, fresh], env);
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
-  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [`deploy rollback ${fresh} ${to} --from ${from} --leave-asleep`]);
+  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [`deploy rollback ${fresh} ${to} --from ${from} --leave-asleep --entries-within-s 300`]);
 });
 
 test('move: a world whose rehearsal fails keeps its build and the other worlds move; the canary\'s, or any later failure, stops the move', async () => {

@@ -319,18 +319,18 @@ test('#9266: the two halves of worldd\'s edit_served hold every test once, and n
 // The affected-paths split (21 Nov): each v2 leg runs on its own inputs (V2_PATHS), in pull_request and merge_group runs
 // alike; a changelog fragment beside code no longer reads as an unmapped path that runs every job.
 const plan = (files, event = 'merge_group') => run('--files', files.join(','), '--event', event);
-test('affected paths: a client-only change runs the client, optimised and rust legs, not sim, worldd or WASM', () => {
+test('affected paths: a client-only change runs the client, optimised, rust and sim legs, not worldd or WASM', () => {
   for (const event of ['merge_group', 'pull_request']) {
     const p = run('--files', 'v2/client/served/calendar.test.mjs,changes/x.md', '--event', event, '--labels', '["merge:ready"]');
-    assert.deepEqual([p.scope, p.matrix, p.smoke], ['none', ['v2-rust', 'v2-client', 'v2-optimised'], 'true'], event);
+    assert.deepEqual([p.scope, p.matrix, p.smoke], ['none', ['v2-rust', 'v2-sim', 'v2-client', 'v2-optimised'], 'true'], event);
   }
   // #7364: the pinned client's source module also runs WASM, whose tools/facts reads the pinned client's history
-  assert.deepEqual(names(['v2/client/test/compat/pinned/source.mjs']), ['v2-rust', 'v2-wasm', 'v2-client', 'v2-optimised', 'pickup']);
+  assert.deepEqual(names(['v2/client/test/compat/pinned/source.mjs']), ['v2-rust', 'v2-sim', 'v2-wasm', 'v2-client', 'v2-optimised', 'pickup']);
 });
-test('affected paths: a page-only change runs the client, optimised and rust legs; the page\'s hatch adds sim', () => {
-  assert.deepEqual(plan(['v2/web/src/draw/main.ts', 'changes/x.md']).matrix, ['v2-rust', 'v2-client', 'v2-optimised']);
+test('affected paths: a page-only change runs the client, optimised, rust and sim legs', () => {
+  assert.deepEqual(plan(['v2/web/src/draw/main.ts', 'changes/x.md']).matrix, ['v2-rust', 'v2-sim', 'v2-client', 'v2-optimised']);
   assert.deepEqual(names(['v2/web/src/hatch/hatch.browser.mjs']), ['v2-rust', 'v2-sim', 'v2-client', 'v2-optimised']);
-  assert.deepEqual(names(['v2/web/package-lock.json']), ['v2-rust', 'v2-client', 'v2-optimised']);
+  assert.deepEqual(names(['v2/web/package-lock.json']), ['v2-rust', 'v2-sim', 'v2-client', 'v2-optimised']);
   // #7672: the entries runner builds and its tests run on the optimised leg; the kinds leg runs the rest of tools/entry.
   for (const f of ['tools/entry/v2/src/main.rs', 'tools/entry/v2.mjs', 'tools/entry/v2-runner.test.mjs']) assert.ok(V2_PATHS.optimised.test(f) && names([f]).includes('v2-optimised') && names([f]).includes('kinds'), f);
 });
@@ -383,8 +383,8 @@ test('affected paths: the leg map matches what v2/tools/ci.sh runs in each leg',
   const ci = readFileSync(fileURLToPath(new URL('../../v2/tools/ci.sh', import.meta.url)), 'utf8');
   // rust leg: the origin tests import the pinned client and the page; sim leg: the hatch step; wasm leg: tools/facts
   assert.match(ci, /if on sim; then lints; tests_sim; wasm_pkg; hatch; rules_equal; fi/);
-  // #9490: Clippy and the form rules in WASM run on sim alone, so sim runs for every Rust file and every case they read
-  for (const f of ['v2/crates/replica/src/lib.rs', 'v2/tools/ops/src/main.rs', 'v2/Cargo.lock', 'v2/clippy.toml', 'packages/form-rules/cases/x.json']) {
+  // #9490: Clippy and the form rules in WASM moved from rust to sim, so sim runs whenever rust does
+  for (const f of ['v2/crates/replica/src/lib.rs', 'v2/tools/ops/src/main.rs', 'v2/Cargo.lock', 'v2/clippy.toml', 'packages/form-rules/cases/x.json', 'v2/web/src/x.ts', 'v2/client/x.mjs']) {
     assert.ok(V2_PATHS.sim.test(f) && V2_PATHS.rust.test(f), f);
   }
   assert.match(ci, /node web\/src\/hatch\/hatch\.node\.mjs && node web\/src\/hatch\/hatch\.browser\.mjs/);
@@ -614,7 +614,7 @@ test('ci.yml: the window reaches the scope step, and a deferred run fails ci-ok'
 
 test('#9120: client-builds runs on the daily and manual full runs only, five bays and the shade, and its failure fails ci-ok', () => {
   const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
-  const job = workflow.slice(workflow.indexOf('\n  client-builds:'), workflow.indexOf('\n  release-bundle:'));
+  const job = workflow.slice(workflow.indexOf('\n  client-builds:'), workflow.indexOf('\n  memory-flat:'));
   assert.match(job, /if: needs\.scope\.outputs\.any == 'true' && \(github\.event_name == 'schedule' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.pr == ''\)\)/);
   assert.doesNotMatch(job, /continue-on-error/);
   const step = job.slice(job.indexOf('- name: Five bays'));
@@ -628,6 +628,17 @@ test('#9120: client-builds runs on the daily and manual full runs only, five bay
   }
   const ok = workflow.slice(workflow.indexOf('\n  ci-ok:'));
   assert.match(ok, /case "\$\{CLIENT_BUILDS:-\}" in failure\|cancelled\)[^\n]*exit 1;; esac/);
+});
+
+test('#8111: memory-flat runs on the daily and manual full runs only, with its bar written beside it, and its failure fails ci-ok', () => {
+  const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
+  const job = workflow.slice(workflow.indexOf('\n  memory-flat:'), workflow.indexOf('\n  release-bundle:'));
+  assert.match(job, /if: needs\.scope\.outputs\.any == 'true' && \(github\.event_name == 'schedule' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.pr == ''\)\)/);
+  assert.doesNotMatch(job, /continue-on-error/);
+  assert.match(job, /memory-flat\/run\.mjs --out \S+ --minutes 30 --warm 10 --restart 0 [\s\S]*--souls 10 [\s\S]*--slope-mb-h '\d+,Soul client=\d+,world=\d+' --end-pct Infinity\n/);
+  const ok = workflow.slice(workflow.indexOf('\n  ci-ok:'));
+  assert.match(ok, /MEMORY_FLAT: \$\{\{ needs\.memory-flat\.result \}\}/);
+  assert.match(ok, /case "\$\{MEMORY_FLAT:-\}" in failure\|cancelled\)[^\n]*exit 1;; esac/);
 });
 
 test('ci.yml: a merge group runs no test again; ci-ok there waits only for group-check (F1, B1-8)', () => {
@@ -906,7 +917,7 @@ test('a merge group compiles what it changed: v2 with cargo check, the web app w
   assert.match(job, /self-hosted/);
   assert.doesNotMatch(job, /cargo test|node --test|pnpm test/, 'compile only');
   const ok = workflow.slice(workflow.indexOf('\n  ci-ok:'));
-  assert.match(ok, /needs: \[scope, repo, client-moved, qualify, smoke, client-builds, release-bundle, group-check\]/, 'ci-ok waits for it');
+  assert.match(ok, /needs: \[scope, repo, client-moved, qualify, smoke, client-builds, memory-flat, release-bundle, group-check\]/, 'ci-ok waits for it');
   assert.match(ok, /merge_group \]; then [^\n]*test "\$GROUP" = success/, 'a merge group passes only when the group compiles');
 });
 

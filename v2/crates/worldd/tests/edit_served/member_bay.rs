@@ -778,6 +778,7 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
             .members,
         ms
     );
+    holders_were_there(&w);
     let (replay, _) = served_copy(&w);
     assert_eq!(copy.version(), replay.version());
     assert_eq!(

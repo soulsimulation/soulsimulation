@@ -229,7 +229,7 @@ function climbHeading(climbs: readonly Turned[], s: readonly WorldSample[], t: n
     const from = motionAt(s, c.from, heading).heading;
     return turnFrom({ at: c.from, from, to: c.facing }, from, t);
   }
-  const d = Math.abs(Math.atan2(Math.sin(ordinary - c.facing), Math.cos(ordinary - c.facing)));
+  const d = apart(ordinary, c.facing);
   if ((t - c.off) / 1e6 * TURN_RATE >= d) return null;
   return turnFrom({ at: c.off, from: c.facing, to: ordinary }, c.facing, t);
 }
@@ -340,6 +340,9 @@ function turnFrom(to: Turn, from: number, t: number): number {
   return from + d * u * u * (3 - 2 * u);
 }
 
+/** How far apart two headings are (radians, 0 to half round). */
+const apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+
 /** Recorded standing-slot authority, including its deterministic turn-in, independent of sampling order. */
 export function standingFacingAt(records: readonly StandingFacing[] | undefined, t: number, ordinary?: number, stationary = true): number | null {
   let last: StandingFacing | undefined;
@@ -349,37 +352,81 @@ export function standingFacingAt(records: readonly StandingFacing[] | undefined,
   if (target === undefined) return null;
   const facing = turnFrom({ at: last.at, from: last.from, to: target }, last.from, t);
   // Leaving hands facing back to the ordinary motion/gesture through the same turn interpolation.
-  return last.heading === null && Math.abs(Math.atan2(Math.sin(facing - target), Math.cos(facing - target))) < 1e-9 ? null : facing;
+  return last.heading === null && apart(facing, target) < 1e-9 ? null : facing;
+}
+
+/** The first sample at or after `at` (its index; the samples' count where there is none). */
+function firstFrom(samples: readonly WorldSample[], at: number): number {
+  let lo = 0, hi = samples.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (samples[mid].at < at) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+
+/** The way of the walked step from sample i to the next (atan2(dz, dx)); undefined where the body does not walk it: too
+ *  slow, in a seat, or in a glide onto or off one, which is not a walk and has no travel heading (P5d D1a). */
+function walkedAt(samples: readonly WorldSample[], glides: readonly [number, number][], i: number): number | undefined {
+  const a = samples[i], b = samples[i + 1], dx = b.p[0] - a.p[0], dz = b.p[2] - a.p[2], seconds = (b.at - a.at) / 1e6;
+  return !(a.seat || b.seat) && !glided(glides, a.at, b.at) && seconds > 0 && Math.hypot(dx, dz) / POS_Q / seconds >= WALKING ? Math.atan2(dz, dx) : undefined;
+}
+
+/** #9507: the newest sample at or before `since` at which the body faces its travel whatever it did before: it has walked
+ *  long enough for any turn it could have been in to be over. The plan may start there, so its cost does not grow with the
+ *  past that is kept. -1 where there is none. */
+function facesTravel(samples: readonly WorldSample[], glides: readonly [number, number][], standing: readonly StandingFacing[], moves: readonly SeatMove[], since: number): number {
+  const last = Math.min(firstFrom(samples, since + 1), samples.length - 1) - 1;
+  for (let span = 8; last >= 0; span *= 4) {
+    const first = Math.max(0, last - span);
+    let found = -1, from = 0, to = 0, most = -1; // a turn to `to`, begun at `from` or before, of at most `most`; -1: not known
+    for (let i = first; i <= last; i++) {
+      const at = samples[i].at, toward = walkedAt(samples, glides, i);
+      // a standing slot's front owns the body here, or the turn out of it (0.6 s at most); a sit's turn starts between two samples
+      if (toward === undefined || standing.some((r, j) => r.at <= at && !(standing[j + 1]?.at <= at) && (r.heading !== null || at - r.at < 1e6))
+        || moves.some(m => m.kind === 'sit' && m.start <= at && !(samples[i - 1]?.at >= m.start))) { most = -1; continue; }
+      if (most < 0) most = Math.PI;
+      else if (at - from > most / TURN_RATE * 1e6 + 1) { found = i; most = 0; }
+      else {
+        const change = apart(toward, to); if (change <= 1e-9) continue; // the same turn runs on
+        most = Math.min(Math.PI, most - Math.abs(turnFrom({ at: from, from: 0, to: most }, 0, at)) + change);
+      }
+      from = at; to = toward;
+    }
+    if (found >= 0 || !first) return found;
+  }
+  return -1;
 }
 
 /** A native standing turn or slot release keeps its attained facing when walking starts. Compile from public
- * timestamps once per chunk; sampling this plan never depends on an earlier draw or the chunk's loop fallback. */
-export function facingHandoffs(samples: readonly WorldSample[], heading: number, turns: readonly Turn[] = [], standing?: readonly StandingFacing[], moves?: readonly SeatMove[]): (t: number) => number | null {
+ * timestamps once per chunk; sampling this plan never depends on an earlier draw or the chunk's loop fallback.
+ * `since`: the earliest time it will be asked for (µs); the plan is then made from no further back than it must be. */
+export function facingHandoffs(samples: readonly WorldSample[], heading: number, turns: readonly Turn[] = [], standing: readonly StandingFacing[] = [], moves: readonly SeatMove[] = [], since = -Infinity): (t: number) => number | null {
   type Event = { at: number; native?: Turn; toward?: number; walking?: boolean; seat?: Seat; sit?: number };
-  const events: Event[] = turns.map(native => ({ at: native.at, native }));
-  const glides = glidesOf(moves);
-  for (let i = 0; i + 1 < samples.length; i++) {
-    const a = samples[i], b = samples[i + 1], dx = b.p[0] - a.p[0], dz = b.p[2] - a.p[2];
-    const seated = !!(a.seat || b.seat), seconds = (b.at - a.at) / 1e6;
-    // P5d D1a: a glide onto or off a seat is not a walk and has no travel heading
-    const walking = !seated && !glided(glides, a.at, b.at) && seconds > 0 && Math.hypot(dx, dz) / POS_Q / seconds >= WALKING;
-    events.push({ at: a.at, walking, seat: a.seat, ...(walking ? { toward: Math.atan2(dz, dx) } : {}) });
+  const glides = glidesOf(moves), start = facesTravel(samples, glides, standing, moves, since);
+  const after = samples[start]?.at ?? -Infinity;
+  const events: Event[] = [];
+  for (const native of turns) if (native.at > after) events.push({ at: native.at, native });
+  for (let i = start + 1; i + 1 < samples.length; i++) {
+    const toward = walkedAt(samples, glides, i);
+    events.push({ at: samples[i].at, walking: toward !== undefined, seat: samples[i].seat, toward });
   }
-  if (samples.length) events.push({ at: samples[samples.length - 1].at, walking: false, seat: samples[samples.length - 1].seat });
+  const newest = samples.at(-1);
+  if (newest) events.push({ at: newest.at, walking: false, seat: newest.seat });
   // P5d D2: a recorded sit turns the drawing to its seat's facing from the sit's start, not at the hand-over
   const sits = new Set<number>();
-  for (const m of moves ?? []) {
+  for (const m of moves) {
     if (m.kind !== 'sit') continue;
     const seat = sitSeat(samples, m);
     if (seat?.seat?.heading === undefined || seat.seat.ride) continue;
-    events.push({ at: m.start, sit: seat.seat.heading }); sits.add(seat.at);
+    if (m.start > after) events.push({ at: m.start, sit: seat.seat.heading });
+    sits.add(seat.at);
   }
   // Native facing at a movement's start is the standing left limit, before that new segment owns travel direction.
-  events.sort((a, b) => a.at - b.at || Number(!a.native) - Number(!b.native) || Number(a.sit === undefined) - Number(b.sit === undefined));
-  const movingAfter = new Map(events.filter(e => !e.native && e.sit === undefined).map(e => [e.at, e.walking]));
+  const order = (e: Event) => e.native ? 0 : e.sit !== undefined ? 1 : 2;
+  events.sort((a, b) => a.at - b.at || order(a) - order(b));
+  const movingAfter = new Map(events.filter(e => order(e) > 1).map(e => [e.at, e.walking]));
   const plan: { at: number; turn: Turn | null }[] = [];
   let moving = false, ordinary = turns[0]?.from ?? heading, turn: Turn | null = null, seated = false, seen = false;
-  const differ = (a: number, b: number, by = 1e-9) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) > by;
+  if (start >= 0) { moving = seen = true; ordinary = walkedAt(samples, glides, start)!; plan.push({ at: after, turn: null }); }
+  const differ = (a: number, b: number, by = 1e-9) => apart(a, b) > by;
   for (const e of events) {
     const attained: number = turn ? turnFrom(turn, turn.from, e.at) : ordinary;
     if (e.native) {
@@ -466,7 +513,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     const gestures = reachesCut(body.gestures, body.seatMoves), b = gestures === body.gestures ? body : { ...body, gestures: gestures as Body['gestures'] };
     if (!b.samples.length || b.samples[0].at > endUs || (b.until !== undefined && fromTick * TICK_US >= b.until)) continue;
     const track: number[][] = [];
-    const handoffAt = facingHandoffs(b.samples, b.heading, b.turns, b.standing, b.seatMoves);
+    const handoffAt = facingHandoffs(b.samples, b.heading, b.turns, b.standing, b.seatMoves, fromTick * TICK_US);
     let baseActivity: string | null | undefined;
     let activity = '', speedQ: number | null = -1, heading = b.heading, p: [number, number, number] = b.samples[0].p;
     let pressKey: string | undefined, pointKey: string | undefined, touchKey: string | undefined, otherKey: string | undefined, takenKey: string | undefined, seatMoveKey: string | undefined, spanKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined;
@@ -627,8 +674,8 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
 
 /** P5d: a recorded sit's seat, the body's first seated sample from its start to a tick after its contact. */
 function sitSeat(s: readonly WorldSample[], m: SeatMove): WorldSample | null {
-  for (const x of s) {
-    if (x.at < m.start) continue;
+  for (let i = firstFrom(s, m.start); i < s.length; i++) {
+    const x = s[i];
     if (x.at > m.contact + TICK_US) break;
     if (x.seat) return x;
   }

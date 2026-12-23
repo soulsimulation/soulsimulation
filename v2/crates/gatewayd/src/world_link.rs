@@ -298,6 +298,10 @@ struct State {
     pending: BTreeMap<u64, Pending>,
     index: BTreeMap<(Vec<u8>, u64), u64>,
     out: Option<mpsc::UnboundedSender<Vec<u8>>>,
+    /// #9509: how often the world was connected to, and the connection whose world knows no
+    /// [`wire::BODIES`] (none: every world did).
+    connection: u64,
+    no_bodies: Option<u64>,
     /// The newest version the world sent: the "version now" of a refusal the gateway gives itself.
     now: Option<Value>,
     /// Sync requests sent and not yet answered, by the gateway's number.
@@ -575,6 +579,19 @@ impl Link {
     /// [`SYNCS_MOST`] until answered, and refused ([`Sent::Full`]) when that would go over.
     pub fn ask(&self, key: Vec<u8>, session: u64, n: Value, ask: BTreeMap<u64, Value>) -> Sent {
         self.ask_inner(key, session, n, ask, None)
+    }
+
+    /// #9509: the connection to the world now, and whether its world may know [`wire::BODIES`]: one that refused the
+    /// question is not asked again until the next connection, whose world may be another build.
+    pub(crate) fn asks_bodies(&self) -> (u64, bool) {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        (s.connection, s.no_bodies != Some(s.connection))
+    }
+
+    /// The world of `connection` refused [`wire::BODIES`] as no question it knows.
+    pub(crate) fn no_bodies(&self, connection: u64) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.no_bodies = Some(connection);
     }
 
     /// Inbox metadata reads share sync bounds but never wake the world or attach an agent.
@@ -857,6 +874,7 @@ impl Link {
         let (tx, rx) = mpsc::unbounded_channel();
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         s.out = Some(tx);
+        s.connection += 1;
         s.asked = false;
         s.flying.clear();
         s.waiting.clear();
@@ -1128,6 +1146,7 @@ mod delivery_tests {
                 op: None,
                 detail: None,
                 stand: None,
+                next: None,
             }
         } else {
             Answer::Receipt {

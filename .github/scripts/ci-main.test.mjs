@@ -23,7 +23,7 @@ test('ci.yml: nothing stands in for main\'s full run; a push run under way finis
   assert.doesNotMatch(workflow, /ci-main\.mjs --repo/, 'the push asks no one whether it may skip');
   assert.doesNotMatch(workflow, /steps\.queued|outputs\.covered/);
   const ok = workflow.slice(workflow.indexOf('\n  ci-ok:'));
-  assert.match(ok, /needs: \[scope, repo, client-moved, qualify, smoke, client-builds, release-bundle, group-check\]/);
+  assert.match(ok, /needs: \[scope, repo, client-moved, qualify, smoke, client-builds, memory-flat, release-bundle, group-check\]/);
   // push runs share one group: the one under way finishes, so that it saves its caches (#9490), and GitHub keeps only the
   // newest of those waiting. The daily full run has its own group. Only a pull request's push cancels a run.
   assert.match(workflow, /\n  schedule:\n    - cron: '23 6 \* \* \*'\n/);

@@ -2636,6 +2636,15 @@ impl Runner {
         }
     }
 
+    /// The steps begun, the one in progress last; none once the run has ended.
+    pub fn begun(&self) -> &[Step] {
+        if self.ended {
+            &[]
+        } else {
+            &self.steps[..(self.at + 1).min(self.steps.len())]
+        }
+    }
+
     /// The step after the one in progress, if the run has not ended and there is one.
     pub fn next_step(&self) -> Option<&Step> {
         self.step()?;
