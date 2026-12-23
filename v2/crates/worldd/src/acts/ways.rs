@@ -12,7 +12,7 @@ use replica::tree::Tree;
 use replica::who_may::Who;
 use replica::world_model::show;
 use skills::form_runner::{Arg, Args, bind_effects_args, bind_with};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -25,6 +25,9 @@ const PICK_UP: &str = "pick_up";
 const LOOK: &str = "look for one";
 /// The most acts looked through, each for what the one after it needs: play a card, deal, sit in.
 const DEEP: usize = 3;
+/// The most acts one refusal asks about, whatever its entry holds (a creator's kind may have hundreds that lead to one
+/// another): past them the words say to choose another act. No kind content ships comes near it.
+pub(super) const ASKS: usize = 16;
 /// The most values tried as an argument's example, and the most a list of choices names.
 const TRIED: usize = 9;
 
@@ -48,8 +51,17 @@ pub(super) struct On<'a> {
     pub(super) now: Micros,
     /// This tick's entries, copied at the first act whose effects are asked about, for all the acts one refusal asks of.
     pub(super) out: &'a RefCell<Option<Vec<Effect>>>,
+    /// How many acts this refusal has asked about so far, at every depth ([`ASKS`] at most).
+    pub(super) asked: &'a Cell<usize>,
     /// How many acts that lead to one another are behind this one ([`DEEP`] at most).
     pub(super) deep: usize,
+}
+
+impl On<'_> {
+    /// Whether this refusal may ask about one more act.
+    fn may_ask(&self) -> bool {
+        self.asked.get() < ASKS
+    }
 }
 
 /// Why an act cannot be done now, in words, and the step those words end with.
@@ -209,6 +221,9 @@ impl Acts {
         };
         let mut first = None;
         for form in makes_one(act.entry, link) {
+            if !on.may_ask() {
+                break;
+            }
             let none = Args::new();
             let part = Act {
                 form,
@@ -309,6 +324,9 @@ impl Acts {
             }
             _ => return (ANOTHER.to_owned(), None),
         };
+        if !on.may_ask() {
+            return (ANOTHER.to_owned(), None);
+        }
         match self.can(on, take) {
             Ok((_, Some((needs, sent)))) => {
                 let words = format!("; {needs}{NEXT}{said} with, for example, {sent}");
@@ -348,8 +366,11 @@ impl Acts {
             Ok(all) => return Ok((all, None)),
             Err(why) => why,
         };
+        if !why.0.starts_with("arg-missing: ") || !on.may_ask() {
+            return Err(why);
+        }
         let missing = self.missing(on, act, None);
-        if missing.is_empty() || !why.0.starts_with("arg-missing: ") {
+        if missing.is_empty() {
             return Err(why);
         }
         let needs = needs_words(&missing);
@@ -365,6 +386,7 @@ impl Acts {
     /// `act`'s arguments, those left out as the world would choose them, when it finds nothing against it now: who may,
     /// its places, its needs and its reach, as a start asks them. Else what it would be refused for.
     fn against(&self, on: On<'_>, act: Act<'_>) -> Result<Args, Why> {
+        on.asked.set(on.asked.get() + 1);
         let tree = on.tree;
         let said = |t: Told| (t.refusal.detail, t.next);
         let words = |w: &str| Err((w.to_owned(), None));
@@ -569,6 +591,9 @@ impl Acts {
         let rest = rest.ok_or(None)?;
         let mut first = None;
         for (shown, arg) in named.1.examples.iter().take(most) {
+            if !on.may_ask() {
+                break;
+            }
             let mut all = act.args.clone();
             all.insert(named.0.clone(), arg.clone());
             for (k, (_, a)) in &rest {

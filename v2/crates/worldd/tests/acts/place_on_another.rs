@@ -1698,6 +1698,52 @@ fn i9990_a_hold_and_a_thing_left_out_are_said_with_what_can_be_sent() {
     w.run.stop();
 }
 
+/// #9990: what is driven from a place of its own is for whoever is in that place: with nobody there the asker is told to
+/// sit there, with another there to ask them or wait, and the one there drives.
+#[test]
+fn i9990_what_is_driven_from_a_place_names_that_place() {
+    let Json::Obj(mut all) = with_these() else {
+        unreachable!("the entries")
+    };
+    let (_, hooks) = all.iter_mut().find(|(k, _)| k == PEGS).expect("the hooks");
+    let Json::Obj(fields) = hooks else {
+        unreachable!("an entry")
+    };
+    let vehicle = r#"{ "drive": "nook", "steer": "steer", "speed_mm_s": 1000, "ground": "level" }"#;
+    fields.push(("vehicle".to_owned(), parse(vehicle).unwrap()));
+    let steer = r#"{ "who": "holder", "starts": "act", "needs": [], "effects": [],
+      "steps": [{ "step": "wait", "us": 50000 }] }"#;
+    match fields.iter_mut().find(|(k, _)| k == "forms") {
+        Some((_, Json::Obj(forms))) => {
+            forms.push(("steer".to_owned(), parse(steer).unwrap()));
+        }
+        _ => unreachable!("its forms"),
+    }
+    let made = laid_out(false, &[], Vec::new());
+    let mut w = Laid::of_kinds(made, Mem::with(Vec::new()), town, Json::Obj(all));
+    let refused = |w: &mut Laid, from, to| {
+        let (name, words) = w
+            .one(from, to, w1(), "test:steer", pegs(), none())
+            .expect_err("not in its place");
+        println!("#9990 steer: {name}: {words}");
+        assert_eq!(name, "not-permitted");
+        words
+    };
+    assert_eq!(
+        refused(&mut w, 1, 40),
+        "who may: whoever holds it; next: sit in its nook"
+    );
+    w.one(41, 440, w2(), "test:lean", pegs(), none())
+        .expect("the second Soul has the place");
+    assert_eq!(
+        refused(&mut w, 441, 480),
+        "who may: whoever holds it; next: ask whoever sits in its nook, or wait until it is free"
+    );
+    w.one(481, 600, w2(), "test:steer", pegs(), none())
+        .expect("it drives");
+    w.run.stop();
+}
+
 /// #9990: a part that only an act with something to be given gives. The act is named with what it takes and an example,
 /// not said to be impossible.
 #[test]
