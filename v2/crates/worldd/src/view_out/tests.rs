@@ -5107,6 +5107,11 @@ fn goes_on_run(
         if restart == Some(r) {
             drop(out);
             out = open();
+            // What no part holds yet is read from the log again: a record of a thing out of sight.
+            for again in out.source_cursor()..=r {
+                let effects = log[usize::try_from(again).unwrap()].clone();
+                out.push(again, &w3e_packet(h, effects)).unwrap();
+            }
         }
     }
     let starts = BASELINE_STARTS.get() - starts;
