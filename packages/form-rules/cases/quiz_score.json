@@ -1,6 +1,6 @@
 {
   "format": "souls-form-cases/1",
-  "about": "eden:quiz's count (#6490): each vote, end and a new game with every need met and each need unmet; a vote needs the game playing and its side's count below 5; a side's win needs the game playing and its count at 5.",
+  "about": "eden:quiz's count (#6490): each vote, end and a new game with every need met and each need unmet; a vote needs the game playing and its side's count below 5; a side's win needs the game playing and its count at 5. One vote for each Soul and question (#9535): a vote needs the actor among no voters, and the next question needs a vote.",
   "cases": [
     {
       "name": "quiz/vote_side_a_every_need_met",
@@ -745,6 +745,371 @@
       },
       "expect": {
         "verdict": "yes"
+      }
+    },
+    {
+      "name": "quiz/vote_side_a_a_second_time",
+      "act": {
+        "this": "t1",
+        "form": "vote_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:quiz",
+            "fields": {
+              "side_a_score": 1
+            },
+            "links": {
+              "voter": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 3,
+        "says": "already_voted"
+      }
+    },
+    {
+      "name": "quiz/vote_side_a_after_another_s_vote",
+      "act": {
+        "this": "t1",
+        "form": "vote_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:quiz",
+            "fields": {
+              "side_b_score": 1
+            },
+            "links": {
+              "voter": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s2"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "quiz/vote_side_b_a_second_time",
+      "act": {
+        "this": "t1",
+        "form": "vote_side_b"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:quiz",
+            "fields": {
+              "side_b_score": 1
+            },
+            "links": {
+              "voter": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 3,
+        "says": "already_voted"
+      }
+    },
+    {
+      "name": "quiz/vote_side_b_after_another_s_vote",
+      "act": {
+        "this": "t1",
+        "form": "vote_side_b"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:quiz",
+            "fields": {
+              "side_a_score": 1
+            },
+            "links": {
+              "voter": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s2"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "quiz/ask_next_question_every_need_met",
+      "act": {
+        "this": "t1",
+        "form": "ask_next_question"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:quiz",
+            "fields": {},
+            "links": {
+              "voter": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "quiz/ask_next_question_after_the_game_is_over",
+      "act": {
+        "this": "t1",
+        "form": "ask_next_question"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:quiz",
+            "fields": {
+              "phase": "over"
+            },
+            "links": {
+              "voter": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "quiz/ask_next_question_before_any_vote",
+      "act": {
+        "this": "t1",
+        "form": "ask_next_question"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:quiz",
+            "fields": {},
+            "links": {
+              "voter": []
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "not_linked",
+        "need": 1,
+        "says": "no_votes_yet"
       }
     }
   ]

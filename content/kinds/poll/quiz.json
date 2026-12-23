@@ -48,6 +48,16 @@
       "audience": {
         "rule": "everyone"
       }
+    },
+    "question": {
+      "n": 32,
+      "type": "int",
+      "unit": "count",
+      "default": 1,
+      "min": 1,
+      "audience": {
+        "rule": "everyone"
+      }
     }
   },
   "links": {
@@ -63,6 +73,14 @@
       "n": 2,
       "from": "body",
       "most": 4,
+      "audience": {
+        "rule": "everyone"
+      }
+    },
+    "voter": {
+      "n": 3,
+      "from": "soul",
+      "most": 100,
       "audience": {
         "rule": "everyone"
       }
@@ -433,6 +451,12 @@
           "need": "state",
           "field": "side_b_score",
           "at_most": 4
+        },
+        {
+          "need": "unlinked",
+          "link": "voter",
+          "end": "actor",
+          "says": "already_voted"
         }
       ],
       "steps": [
@@ -448,6 +472,12 @@
           "field": "side_a_score",
           "by": 1,
           "event": "voted_side_a"
+        },
+        {
+          "change": "link",
+          "link": "voter",
+          "from": "actor",
+          "event": "vote_counted"
         }
       ]
     },
@@ -469,6 +499,12 @@
           "need": "state",
           "field": "side_a_score",
           "at_most": 4
+        },
+        {
+          "need": "unlinked",
+          "link": "voter",
+          "end": "actor",
+          "says": "already_voted"
         }
       ],
       "steps": [
@@ -484,6 +520,43 @@
           "field": "side_b_score",
           "by": 1,
           "event": "voted_side_b"
+        },
+        {
+          "change": "link",
+          "link": "voter",
+          "from": "actor",
+          "event": "vote_counted"
+        }
+      ]
+    },
+    "ask_next_question": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "phase",
+          "is": "playing"
+        },
+        {
+          "need": "linked",
+          "link": "voter",
+          "says": "no_votes_yet"
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "unlink",
+          "link": "voter",
+          "from": "all",
+          "event": "votes_cleared"
+        },
+        {
+          "change": "set",
+          "field": "question",
+          "by": 1,
+          "event": "next_question"
         }
       ]
     },
@@ -578,6 +651,18 @@
           "field": "phase",
           "to": "playing",
           "event": "new_game"
+        },
+        {
+          "change": "set",
+          "field": "question",
+          "to": 1,
+          "event": "new_game"
+        },
+        {
+          "change": "unlink",
+          "link": "voter",
+          "from": "all",
+          "event": "votes_cleared"
         }
       ]
     }
@@ -705,11 +790,13 @@
     }
   },
   "text": {
-    "card": "A quiz board for two sides of four: vote a point to a side, first to 5 wins.",
+    "card": "A quiz board for two sides of four: one vote a Soul and question; first to 5.",
     "quiz": "quiz",
     "trivia": "trivia",
     "quiz_board": "quiz board",
-    "howto_quiz": "Join a side in front of the board; anyone votes a point to the side that answered right, and the first side to 5 wins; a new game clears the count."
+    "howto_quiz": "Join a side in front of the board; anyone votes a point to the side that answered right, one vote for each Soul and question, and a vote stands. Then ask_next_question, which anyone sends, opens the vote again. The first side to 5 wins; a new game clears the count and the votes.",
+    "already_voted": "You have voted on this question, and a vote stands. Vote again after ask_next_question.",
+    "no_votes_yet": "Nobody has voted on this question yet."
   },
   "card": {
     "text": "card",

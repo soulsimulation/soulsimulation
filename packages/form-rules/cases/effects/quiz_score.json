@@ -1,6 +1,6 @@
 {
   "format": "souls-effect-cases/1",
-  "about": "eden:quiz's count (#6490): a vote raises side_a to 5, a sixth vote refused, side_b's win refused at 1, side_a's win sent by a side_b player, a vote after the end refused, and a new game clearing the count, the winner and the stage.",
+  "about": "eden:quiz's count (#6490): a vote raises side_a to 5, a sixth vote refused, side_b's win refused at 1, side_a's win sent by a side_b player, a vote after the end refused, and a new game clearing the count, the winner and the stage. A vote marks its voter, who cannot vote again until the next question; the next question and a new game clear the marks (#9535).",
   "cases": [
     {
       "name": "quiz/score_to_5_win_and_new_game",
@@ -69,6 +69,13 @@
                 "field": "side_a_score",
                 "n": 30,
                 "to": 5
+              },
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "voter",
+                "n": 3,
+                "end": "b1"
               }
             ],
             "events": [
@@ -77,6 +84,13 @@
                 "node": "t1",
                 "changes": [
                   0
+                ]
+              },
+              {
+                "event": "eden:vote_counted",
+                "node": "t1",
+                "changes": [
+                  1
                 ]
               }
             ],
@@ -202,6 +216,20 @@
                 "field": "phase",
                 "n": 28,
                 "to": "playing"
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "question",
+                "n": 32,
+                "to": 1
+              },
+              {
+                "change": "unlink",
+                "node": "t1",
+                "link": "voter",
+                "n": 3,
+                "end": "b1"
               }
             ],
             "events": [
@@ -232,6 +260,20 @@
                 "changes": [
                   3
                 ]
+              },
+              {
+                "event": "eden:new_game",
+                "node": "t1",
+                "changes": [
+                  4
+                ]
+              },
+              {
+                "event": "eden:votes_cleared",
+                "node": "t1",
+                "changes": [
+                  5
+                ]
               }
             ],
             "timers": []
@@ -245,7 +287,8 @@
             "side_a_score": 0,
             "side_b_score": 0,
             "winner": "none",
-            "phase": "playing"
+            "phase": "playing",
+            "question": 1
           },
           "links": {
             "side_a": [
@@ -253,7 +296,8 @@
             ],
             "side_b": [
               "b2"
-            ]
+            ],
+            "voter": []
           }
         }
       }
@@ -325,6 +369,13 @@
                 "field": "side_b_score",
                 "n": 31,
                 "to": 5
+              },
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "voter",
+                "n": 3,
+                "end": "b2"
               }
             ],
             "events": [
@@ -333,6 +384,13 @@
                 "node": "t1",
                 "changes": [
                   0
+                ]
+              },
+              {
+                "event": "eden:vote_counted",
+                "node": "t1",
+                "changes": [
+                  1
                 ]
               }
             ],
@@ -399,6 +457,291 @@
             ],
             "side_b": [
               "b2"
+            ],
+            "voter": [
+              "b2"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "quiz/one_vote_for_each_soul_and_question",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:quiz",
+            "fields": {},
+            "links": {
+              "side_a": [],
+              "side_b": [],
+              "voter": []
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s2"
+              ]
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "ask_next_question"
+          },
+          "receipt": "quiz_v0",
+          "expect": {
+            "verdict": "no",
+            "reason": "not_linked",
+            "need": 1
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "vote_side_a"
+          },
+          "receipt": "quiz_v1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "side_a_score",
+                "n": 30,
+                "to": 1
+              },
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "voter",
+                "n": 3,
+                "end": "b1"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:voted_side_a",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:vote_counted",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "vote_side_a"
+          },
+          "receipt": "quiz_v2",
+          "expect": {
+            "verdict": "no",
+            "reason": "already_linked",
+            "need": 3
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "vote_side_b"
+          },
+          "receipt": "quiz_v3",
+          "expect": {
+            "verdict": "no",
+            "reason": "already_linked",
+            "need": 3
+          }
+        },
+        {
+          "actor": "b2",
+          "act": {
+            "this": "t1",
+            "form": "vote_side_a"
+          },
+          "receipt": "quiz_v4",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "side_a_score",
+                "n": 30,
+                "to": 2
+              },
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "voter",
+                "n": 3,
+                "end": "b2"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:voted_side_a",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:vote_counted",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "ask_next_question"
+          },
+          "receipt": "quiz_v5",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "unlink",
+                "node": "t1",
+                "link": "voter",
+                "n": 3,
+                "end": "b1"
+              },
+              {
+                "change": "unlink",
+                "node": "t1",
+                "link": "voter",
+                "n": 3,
+                "end": "b2"
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "question",
+                "n": 32,
+                "to": 2
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:votes_cleared",
+                "node": "t1",
+                "changes": [
+                  0,
+                  1
+                ]
+              },
+              {
+                "event": "eden:next_question",
+                "node": "t1",
+                "changes": [
+                  2
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "vote_side_b"
+          },
+          "receipt": "quiz_v6",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "side_b_score",
+                "n": 31,
+                "to": 1
+              },
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "voter",
+                "n": 3,
+                "end": "b1"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:voted_side_b",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:vote_counted",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              }
+            ],
+            "timers": []
+          }
+        }
+      ],
+      "after": {
+        "t1": {
+          "kind": "eden:quiz",
+          "fields": {
+            "side_a_score": 2,
+            "side_b_score": 1,
+            "question": 2
+          },
+          "links": {
+            "side_a": [],
+            "side_b": [],
+            "voter": [
+              "b1"
             ]
           }
         }

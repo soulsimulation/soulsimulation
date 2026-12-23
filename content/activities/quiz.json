@@ -1,14 +1,18 @@
 {
   "format": "souls-activity/1",
   "kind": "eden:quiz",
-  "card": "A quiz board for two sides of four: vote a point to a side, first to 5 wins.",
+  "card": "A quiz board for two sides of four: one vote a Soul and question; first to 5.",
   "category": "quiz",
   "synonyms": ["quiz", "trivia", "quiz_board"],
   "state": {
     "phase": { "n": 28, "type": "enum", "values": ["playing", "over"], "default": "playing", "audience": { "rule": "everyone" } },
     "winner": { "n": 29, "type": "enum", "values": ["none", "side_a", "side_b"], "default": "none", "audience": { "rule": "everyone" } },
     "side_a_score": { "n": 30, "type": "int", "unit": "count", "default": 0, "min": 0, "audience": { "rule": "everyone" } },
-    "side_b_score": { "n": 31, "type": "int", "unit": "count", "default": 0, "min": 0, "audience": { "rule": "everyone" } }
+    "side_b_score": { "n": 31, "type": "int", "unit": "count", "default": 0, "min": 0, "audience": { "rule": "everyone" } },
+    "question": { "n": 32, "type": "int", "unit": "count", "default": 1, "min": 1, "audience": { "rule": "everyone" } }
+  },
+  "links": {
+    "voter": { "n": 3, "from": "soul", "most": 100, "audience": { "rule": "everyone" } }
   },
   "points": {
     "tally": { "role": "contact", "at_mm": [0, 1220, -1360] }
@@ -28,7 +32,7 @@
           "side_a_4": { "at_mm": [-1000, 0, 700] }
         }
       },
-      "howto": { "quiz": "Join a side in front of the board; anyone votes a point to the side that answered right, and the first side to 5 wins; a new game clears the count." }
+      "howto": { "quiz": "Join a side in front of the board; anyone votes a point to the side that answered right, one vote for each Soul and question, and a vote stands. Then ask_next_question, which anyone sends, opens the vote again. The first side to 5 wins; a new game clears the count and the votes." }
     },
     "side_b": {
       "need": "required",
@@ -50,16 +54,23 @@
     "vote_side_a": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{ "need": "state", "field": "phase", "is": "playing" }, { "need": "state", "field": "side_a_score", "at_most": 4 }, { "need": "state", "field": "side_b_score", "at_most": 4 }],
+      "needs": [{ "need": "state", "field": "phase", "is": "playing" }, { "need": "state", "field": "side_a_score", "at_most": 4 }, { "need": "state", "field": "side_b_score", "at_most": 4 }, { "need": "unlinked", "link": "voter", "end": "actor", "says": "already_voted" }],
       "steps": [{ "step": "move", "move": "point", "at": "tally" }],
-      "effects": [{ "change": "set", "field": "side_a_score", "by": 1, "event": "voted_side_a" }]
+      "effects": [{ "change": "set", "field": "side_a_score", "by": 1, "event": "voted_side_a" }, { "change": "link", "link": "voter", "from": "actor", "event": "vote_counted" }]
     },
     "vote_side_b": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{ "need": "state", "field": "phase", "is": "playing" }, { "need": "state", "field": "side_b_score", "at_most": 4 }, { "need": "state", "field": "side_a_score", "at_most": 4 }],
+      "needs": [{ "need": "state", "field": "phase", "is": "playing" }, { "need": "state", "field": "side_b_score", "at_most": 4 }, { "need": "state", "field": "side_a_score", "at_most": 4 }, { "need": "unlinked", "link": "voter", "end": "actor", "says": "already_voted" }],
       "steps": [{ "step": "move", "move": "point", "at": "tally" }],
-      "effects": [{ "change": "set", "field": "side_b_score", "by": 1, "event": "voted_side_b" }]
+      "effects": [{ "change": "set", "field": "side_b_score", "by": 1, "event": "voted_side_b" }, { "change": "link", "link": "voter", "from": "actor", "event": "vote_counted" }]
+    },
+    "ask_next_question": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "state", "field": "phase", "is": "playing" }, { "need": "linked", "link": "voter", "says": "no_votes_yet" }],
+      "steps": [],
+      "effects": [{ "change": "unlink", "link": "voter", "from": "all", "event": "votes_cleared" }, { "change": "set", "field": "question", "by": 1, "event": "next_question" }]
     },
     "side_a_wins": {
       "who": "anyone",
@@ -84,9 +95,15 @@
         { "change": "set", "field": "side_a_score", "to": 0, "event": "new_game" },
         { "change": "set", "field": "side_b_score", "to": 0, "event": "new_game" },
         { "change": "set", "field": "winner", "to": "none", "event": "new_game" },
-        { "change": "set", "field": "phase", "to": "playing", "event": "new_game" }
+        { "change": "set", "field": "phase", "to": "playing", "event": "new_game" },
+        { "change": "set", "field": "question", "to": 1, "event": "new_game" },
+        { "change": "unlink", "link": "voter", "from": "all", "event": "votes_cleared" }
       ]
     }
+  },
+  "text": {
+    "already_voted": "You have voted on this question, and a vote stands. Vote again after ask_next_question.",
+    "no_votes_yet": "Nobody has voted on this question yet."
   },
   "looks": {
     "shape": {"round":10,"shapes":[{"kind":"box","at":[-520,830,-1400],"size":[50,1660,50],"tint":"frame"},{"kind":"box","at":[520,830,-1400],"size":[50,1660,50],"tint":"frame"},{"kind":"box","at":[-520,20,-1400],"size":[60,40,300],"tint":"frame"},{"kind":"box","at":[520,20,-1400],"size":[60,40,300],"tint":"frame"},{"kind":"box","at":[0,1220,-1400],"size":[1000,700,40],"tint":"frame"},{"kind":"box","at":[-237,1220,-1379],"size":[466,640,6],"tint":"side_a"},{"kind":"box","at":[237,1220,-1379],"size":[466,640,6],"tint":"side_b"}],"palette":{"frame":"#b9bec4","side_a":"#e8d9a8","side_b":"#b8d3e8"},"tags":["board","quiz","game","object"]}
