@@ -351,7 +351,7 @@ fn i9464_a_load_that_never_fits_ends_the_world_at_most_twice() {
             }
             _ => None,
         })
-        .last();
+        .next_back();
     assert_eq!(input, Some((h.crews[1], Some(left))));
     let _asked = h.ask(2, "carry:set-down", h.crews[1]);
     assert_eq!(h.ends(60), ended, "the retry its crew asks for hangs too");
