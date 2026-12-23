@@ -77,7 +77,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use replica::bodies::{Class, SkillShape, Want};
-use replica::effects::{Body, Change, Effect, Refusal, TransferRec};
+use replica::effects::{Body, Change, Effect, Refusal, Told, TransferRec};
 use replica::encode::Name;
 use replica::ids::{Id, Minter};
 use replica::kinds::sizes::{Build, Size};
@@ -1792,45 +1792,53 @@ impl Slots {
 
     /// `boarding-frame-away` unless the moving `thing` stands at its home at `now` with `left` of its stop to spare.
     fn at_home(&self, thing: Id, now: Micros, left: Micros) -> R<()> {
-        let Some((t, home)) = self.moving.get(&thing) else {
-            return Ok(());
-        };
+        match self.off_its_stop(thing, now, left) {
+            None => Ok(()),
+            Some((words, _)) => refuse("boarding-frame-away", words),
+        }
+    }
+
+    /// That the moving `thing` does not stand at its home at `now` with `left` of its stop to spare, in words, and in
+    /// how many whole seconds it does, when its course brings it back; `None` while it does, or does not move.
+    fn off_its_stop(&self, thing: Id, now: Micros, left: Micros) -> Option<Away> {
+        let (t, home) = self.moving.get(&thing)?;
         let now = self.judged(now);
         let here = t.at(now).map(|(p, _)| p);
         match (t.stopped(now), here) {
-            (Ok(Some(s)), Ok(p)) if s.left >= left && p == *home => Ok(()),
-            _ => refuse(
-                "boarding-frame-away",
-                format!(
-                    "{} is not at its stop{}",
-                    show(thing),
-                    home_back(t, *home, now, left).map_or(String::new(), |b| format!(
-                        "; back at its stop at {b} us, in {} s",
-                        secs_until(b, now)
-                    ))
-                ),
-            ),
+            (Ok(Some(s)), Ok(p)) if s.left >= left && p == *home => None,
+            _ => {
+                let back = home_back(t, *home, now, left).map(|b| (b, secs_until(b, now)));
+                let when = back.map_or(String::new(), |(b, s)| {
+                    format!("; back at its stop at {b} us, in {s} s")
+                });
+                let words = format!("{} is not at its stop{when}", show(thing));
+                Some((words, back.map(|(_, s)| s)))
+            }
         }
     }
 
     /// `boarding-frame-away` unless `thing`, when it moves on a course, stands at its home at `now` with
     /// [`crate::links::boarding::CROSSING`] of its stop left: asked before a form walks a body to it (#3603), so a body
-    /// is never walked toward a boat that has left.
-    pub fn boardable(&self, thing: Id, now: Micros) -> R<()> {
-        self.at_home(thing, now, crate::links::boarding::CROSSING)
+    /// is never walked toward a boat that has left. The refusal's next step is the wait until it is back (#9480).
+    pub fn boardable(&self, thing: Id, now: Micros) -> Result<(), Told> {
+        match self.off_its_stop(thing, now, crate::links::boarding::CROSSING) {
+            None => Ok(()),
+            Some((words, wait)) => Err(wait_told("boarding-frame-away", words, wait)),
+        }
     }
 
     /// #9075: when thing `thing`, moving on a course of its own, next rests at a stop from world time `now`, with a
-    /// crossing's time of that stop left ([`Slots::rests_on_course`]), world µs; `None` for one on no course here, or
-    /// whose course never stops that long.
-    pub fn next_rest(&self, thing: Id, now: Micros) -> Option<Micros> {
+    /// crossing's time of that stop left ([`Slots::rests_on_course`]): world µs, and the whole seconds until then from
+    /// the time it is judged at ([`Slots::judged`]); `None` for one on no course here, or whose course never stops
+    /// that long.
+    pub fn next_rest(&self, thing: Id, now: Micros) -> Option<(Micros, Micros)> {
         let (t, _) = self.moving.get(&thing)?;
         let now = self.judged(now);
         t.next(now, None, 16)
             .into_iter()
             .map(|stop| (stop.arrives.max(now), stop.leaves))
             .find(|(from, leaves)| leaves.saturating_sub(*from) >= crate::links::boarding::CROSSING)
-            .map(|(from, _)| from)
+            .map(|(from, _)| (from, secs_until(from, now)))
     }
 
     /// #9075: whether thing `thing`, moving on a course of its own, is at rest at `now`: stopped at one of its stops
@@ -1853,34 +1861,42 @@ impl Slots {
     /// `boarding-frame-away` unless a seat of `thing` that moves with its cabin (N14) stands at its own stop at `now`
     /// with a crossing's time of it left (a thing with none is not asked): asked before a form that sits walks a body to
     /// it, so nobody is walked to a cabin that is away. The refusal says when the next is back at its stop, world µs, so
-    /// a client can time itself.
-    pub fn boardable_seat(&self, thing: Id, now: Micros) -> R<()> {
+    /// a client can time itself, and its next step is the wait until then (#9480).
+    pub fn boardable_seat(&self, thing: Id, now: Micros) -> Result<(), Told> {
+        match self.cabins_away(thing, now) {
+            None => Ok(()),
+            Some((words, wait)) => Err(wait_told("boarding-frame-away", words, wait)),
+        }
+    }
+
+    /// That no cabin of `thing` can be boarded at `now`, in words, and in how many whole seconds the next can, when one
+    /// comes back; `None` while one can, or when none of its seats moves with a cabin.
+    fn cabins_away(&self, thing: Id, now: Micros) -> Option<Away> {
         let now = self.judged(now);
         let mut back: Option<Micros> = None;
         let mut any = false;
         for (_, r) in self.runs.range((thing, 0)..=(thing, u64::MAX)) {
             any = true;
             match next_own(r, now) {
-                Some(from) if from <= now => return Ok(()),
+                Some(from) if from <= now => return None,
                 Some(from) => back = Some(back.map_or(from, |b| b.min(from))),
                 None => {}
             }
         }
-        if !any {
-            return Ok(());
-        }
-        refuse(
-            "boarding-frame-away",
-            match back {
-                // #8184: and in how many seconds, as `at_home` says it: the words a Soul waits by.
-                Some(t) => format!(
-                    "{}: its cabins are away; the next is back at its stop at {t} us, in {} s",
-                    show(thing),
-                    secs_until(t, now)
+        any.then(|| match back.map(|t| (t, secs_until(t, now))) {
+            // #8184: and in how many seconds, as `at_home` says it: the words a Soul waits by.
+            Some((t, s)) => (
+                format!(
+                    "{}: its cabins are away; the next is back at its stop at {t} us, in {s} s",
+                    show(thing)
                 ),
-                None => format!("{}: no cabin of it stops where it is boarded", show(thing)),
-            },
-        )
+                Some(s),
+            ),
+            None => (
+                format!("{}: no cabin of it stops where it is boarded", show(thing)),
+                None,
+            ),
+        })
     }
 
     /// Seat ownership changes, drained by the world to wake standing queues.
@@ -2815,7 +2831,10 @@ impl Slots {
                 None if self.place(r.thing).is_none() => return Err(place_unknown(r.thing, None)),
                 // A slot is free but its cabin is away: say when the next is back.
                 None if self.free(c, r.body, r.thing).is_some() => {
-                    self.boardable_seat(r.thing, now)?;
+                    // A sit under way answers in words alone.
+                    if let Some((words, _)) = self.cabins_away(r.thing, now) {
+                        return refuse("boarding-frame-away", words);
+                    }
                     return refuse("boarding-frame-away", show(r.thing));
                 }
                 None => {
@@ -5165,6 +5184,24 @@ fn back(r: &Run, now: Micros) -> String {
     next_own(r, now).map_or(String::new(), |t| {
         format!("; back at its stop at {t} us, in {} s", secs_until(t, now))
     })
+}
+
+/// That a ride is not where it was asked for, in words, and in how many whole seconds it is, where its course says.
+type Away = (String, Option<Micros>);
+
+/// The refusal `name` of one a ride is away from, saying `words`: with `wait` whole seconds until the ride is back, its
+/// next step is that wait, in its words and as the fact (#9480), both from the one number. With none known there is no
+/// number and no step.
+pub fn wait_told(name: &'static str, words: String, wait: Option<Micros>) -> Told {
+    let Some(s) = wait.and_then(|s| u64::try_from(s).ok()) else {
+        let detail = words;
+        return Refusal { name, detail }.into();
+    };
+    let detail = format!("{words}; next: wait {s} s, then ask again");
+    Told {
+        next: Some(Box::new(replica::intents::NextStep::Wait { s })),
+        ..Told::from(Refusal { name, detail })
+    }
 }
 
 /// Whole seconds from `now` until `t`, rounded up: a wait of that long reaches it.
