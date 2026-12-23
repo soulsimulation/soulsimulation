@@ -6,6 +6,10 @@
 //! wrote it: one whose load lies elsewhere in the walkers' tree is owed its map. The map is cut off the clock, judged
 //! by the guard every edit's is, and installed only while the load still lies there on the same map with nobody buried
 //! or cut off by it. Else nothing is installed and it is asked again. No body and no load is moved for it.
+//!
+//! Beside people on foot somebody has nearly always taken a step since the map was cut. When every guard holds and only
+//! that is so, the map is kept and the bodies alone are placed on it again off the clock, as an edit's are (B12b). In a
+//! crowd of 50 a load had waited 42 s: 16 of its 21 refusals were `edit.body-stale`, two seconds apart.
 use super::*;
 use crate::measures::OWED_MAPS;
 use replica::tree::{Place, Tree};
@@ -14,6 +18,13 @@ use replica::world_model::show;
 /// How soon a map refused or gone stale is asked again: at first, and at most (each refusal doubles it).
 const AGAIN: Micros = 50_000;
 const AGAIN_MOST: Micros = 2_000_000;
+/// The same for a stale answer: nothing stands in the way, the world only moved on, so the next ask may well do. About
+/// 70 ms of one thread each in Eden.
+const STALE_MOST: Micros = 200_000;
+/// How long a load is owed before a stale answer is said.
+const STALE_SAID: Micros = 3_000_000;
+/// How often one map's bodies are placed again before it is asked for anew, so another load's turn comes.
+const PLACED_MOST: u32 = 20;
 /// How long a map something stands in the way of waits when neither that nor the ground changes.
 const BLOCKED: Micros = 60_000_000;
 
@@ -32,12 +43,17 @@ struct Owed {
     /// Asked no sooner than this, and what a refusal waits on ([`BLOCKED`] at most). None: a stale answer, asked again.
     at: Micros,
     wait: Micros,
+    /// How long the next stale answer waits.
+    stale: Micros,
     waits: Option<(Waits, Micros)>,
     /// The reasons said, each once.
     said: BTreeSet<&'static str>,
     /// Since when it is owed, and how often each reason kept it waiting: said once it is installed.
     since: Micros,
     refused: BTreeMap<&'static str, u32>,
+    /// How often the bodies about it were placed again on a map that held: they had walked on. An `edit.body-stale` in
+    /// `refused` is then one of them that came or went.
+    placed: u32,
 }
 
 impl Owed {
@@ -106,6 +122,39 @@ pub struct Back {
     load: Id,
     lies: Lies,
     map: Result<PartMaps, NoMap>,
+    /// How often its bodies were placed again.
+    placed: u32,
+}
+
+/// What came of a map at the clock: installed, or its bodies walked on and are placed again from where they are.
+enum Done {
+    Installed,
+    Walked(Vec<sim::controller::BuildBasis>),
+}
+
+impl Back {
+    /// Off the clock: the bodies of a map that only walked on, placed on it again ([`PLACED_MOST`]).
+    pub(super) fn place_again(mut self, bases: &[sim::controller::BuildBasis]) -> Back {
+        self.placed += 1;
+        let placed = match self.map.as_mut().map(|pm| pm.maps.as_mut()) {
+            Ok(Some(maps)) => maps.reprepare(bases),
+            _ => return self,
+        };
+        if let Err(r) = placed {
+            self.map = Err(refused(r));
+        }
+        self
+    }
+}
+
+fn refused(r: Refused) -> NoMap {
+    NoMap {
+        reason: Refusal {
+            name: r.name,
+            detail: r.detail,
+        },
+        waits: None,
+    }
 }
 
 /// The scope of the transfers only the walkers' trees are told, never the log's, named as a motion's are
@@ -267,7 +316,15 @@ pub(super) fn ask(
     events: &Sender<Event>,
 ) -> bool {
     let (n, load, lies) = (ask.n, ask.load, ask.lies);
-    let back = move |map| Event::Owed(Box::new(Back { n, load, lies, map }));
+    let back = move |map| {
+        Event::Owed(Box::new(Back {
+            n,
+            load,
+            lies,
+            map,
+            placed: 0,
+        }))
+    };
     let town = match town {
         Ok(town) => town,
         Err(e) => return events.send(back(Err(e))).is_ok(),
@@ -283,6 +340,14 @@ pub(super) fn ask(
                     None => Err(NoMap::stale("no walkers' map to add the load to")),
                 }));
             let failed = |_| Err(NoMap::stale("preparing the map panicked"));
+            // A served test's large world: the map takes this long to cut.
+            #[cfg(debug_assertions)]
+            if let Some(ms) = std::env::var("WORLDD_TEST_OWED_SLOW_MS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+            {
+                thread::sleep(Duration::from_millis(ms));
+            }
             OWED_MAPS.took(u64::try_from(began.elapsed().as_micros()).unwrap_or(u64::MAX));
             let _ = to.send(back(map.unwrap_or_else(failed)));
         });
@@ -291,7 +356,13 @@ pub(super) fn ask(
         Err(e) => {
             let e = NoMap::stale(&format!("no thread to prepare the map: {e}"));
             let map = Err(e);
-            let back = Back { n, load, lies, map };
+            let back = Back {
+                n,
+                load,
+                lies,
+                map,
+                placed: 0,
+            };
             events.send(Event::Owed(Box::new(back))).is_ok()
         }
     }
@@ -325,10 +396,12 @@ impl Clock {
                         lies: at,
                         at: now,
                         wait: AGAIN,
+                        stale: AGAIN,
                         waits: None,
                         said: BTreeSet::new(),
                         since: now,
                         refused: BTreeMap::new(),
+                        placed: 0,
                     };
                     self.owed.loads.insert(*node, owed);
                 }
@@ -347,7 +420,8 @@ impl Clock {
         if self.owed.out.is_some() {
             return;
         }
-        // The one that has waited longest, then by id.
+        // One is asked for at a time in the whole world. First the one that has been due longest, then by id: a load whose
+        // answers go stale is due again after its pause, so it goes behind every other that was due meanwhile.
         let due = self.owed.loads.iter().filter(|(_, o)| o.due(now, b));
         let Some((load, lies)) = due
             .min_by_key(|(id, o)| (o.at, **id))
@@ -429,7 +503,32 @@ impl Clock {
                 eprintln!("worldd: test-owed: {} is let go of", show(load));
             }
             let owed = there && self.owed.loads.get(&load).map(|o| o.lies) == Some(back.lies);
-            let done = owed.then(|| self.owed_map(load, &mut back.map));
+            let mut done = owed.then(|| self.owed_map(load, &mut back.map));
+            if let Some(Ok(Done::Walked(bases))) = done {
+                let n = back.n;
+                let sent = back.placed < PLACED_MOST
+                    && self.edits.as_ref().is_some_and(|edits| {
+                        // Kept whole for the surfaces its bodies are placed on: dropped by nobody here.
+                        let map = std::mem::replace(&mut back.map, Err(NoMap::stale("sent back")));
+                        let back = Back { map, ..back };
+                        edits
+                            .send(CheckJob::PlaceOwed(Box::new((back, bases))))
+                            .is_ok()
+                    });
+                if sent {
+                    if let Some(o) = self.owed.loads.get_mut(&load) {
+                        o.placed += 1;
+                    }
+                    self.edit_job_out();
+                    self.owed.out = Some(n);
+                    continue;
+                }
+                done = Some(Err(refused(Refused {
+                    op: None,
+                    name: "edit.body-stale",
+                    detail: sim::controller::BODY_MOVED.into(),
+                })));
+            }
             // Whatever was not installed is dropped off the clock.
             if let Ok(pm) = &mut back.map {
                 kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
@@ -438,13 +537,14 @@ impl Clock {
                 continue;
             };
             let Err(no) = done else {
+                let placed = o.placed;
                 let waited = (now - o.since) / 1_000;
                 let refused: Vec<String> =
                     o.refused.iter().map(|(r, n)| format!("{n} {r}")).collect();
                 self.owed.loads.remove(&load);
                 OWED_MAPS.installed();
                 eprintln!(
-                    "worldd: carry.map-installed: {} is on the walkers' map where it was let go, after {waited} ms; refused before: {}",
+                    "worldd: carry.map-installed: {} is on the walkers' map where it was let go, after {waited} ms; bodies placed again: {placed}; refused before: {}",
                     show(load),
                     if refused.is_empty() {
                         "never".into()
@@ -455,10 +555,17 @@ impl Clock {
                 continue;
             };
             *o.refused.entry(no.reason.name).or_default() += 1;
-            o.at = now + o.wait;
-            o.wait = (o.wait * 2).min(AGAIN_MOST);
-            // A stale answer is common and says nothing by itself: said once it has been so for as long as it waits.
-            let (say, name) = (no.waits.is_some() || o.wait == AGAIN_MOST, no.reason.name);
+            // A stale answer is common and says nothing by itself: said once it has gone on for a while
+            // ([`STALE_SAID`]). Something in the way is said at once.
+            let stale = no.waits.is_none();
+            let (wait, most) = if stale {
+                (&mut o.stale, STALE_MOST)
+            } else {
+                (&mut o.wait, AGAIN_MOST)
+            };
+            o.at = now + *wait;
+            *wait = (*wait * 2).min(most);
+            let (say, name) = (!stale || now - o.since >= STALE_SAID, no.reason.name);
             o.waits = no.waits.map(|w| (w, now + BLOCKED));
             if say && o.said.insert(name) {
                 eprintln!(
@@ -475,22 +582,17 @@ impl Clock {
         }
     }
 
-    fn owed_map(&mut self, load: Id, checked: &mut Result<PartMaps, NoMap>) -> Result<(), NoMap> {
-        let refused = |r: Refused| NoMap {
-            reason: Refusal {
-                name: r.name,
-                detail: r.detail,
-            },
-            waits: None,
-        };
+    fn owed_map(&mut self, load: Id, checked: &mut Result<PartMaps, NoMap>) -> Result<Done, NoMap> {
         let pm = match checked {
             Ok(pm) => pm,
             Err(e) => return Err(std::mem::replace(e, NoMap::stale(""))),
         };
         let none = || NoMap::stale("no walkers to map for");
         let b = self.bodies.as_mut().ok_or_else(none)?;
-        b.check_map(pm.maps.as_ref().ok_or_else(none)?)
-            .map_err(refused)?;
+        let maps = pm.maps.as_ref().ok_or_else(none)?;
+        if let Some(bases) = b.check_map_or_walked(maps).map_err(refused)? {
+            return Ok(Done::Walked(bases));
+        }
         let bodies = buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
         pm.commit_verdict(&bodies, &b.classes()).map_err(|e| {
             let by = in_the_way(&e.unsafe_bodies, &bodies);
@@ -521,7 +623,7 @@ impl Clock {
         if let Some(w) = &self.walkers {
             w.caught_up(part, checker);
         }
-        Ok(())
+        Ok(Done::Installed)
     }
 }
 
