@@ -2590,6 +2590,11 @@ impl Runner {
         std::mem::take(&mut self.effect)
     }
 
+    /// Whether the effect lands at the contact of the step in progress, still to come (#9214).
+    pub fn lands_at_contact(&self) -> bool {
+        !self.ended && !self.leaving && !self.effected && self.hand == Some(self.at)
+    }
+
     fn effect_now(&mut self) {
         if !self.effected {
             self.effected = true;
@@ -2612,6 +2617,14 @@ impl Runner {
             && self.steps[..self.at]
                 .iter()
                 .all(|s| matches!(s, Step::Rise | Step::WalkTo { .. }))
+    }
+
+    /// Whether the walk in progress is the last thing its form does with the body (#9248) and goes to the thing itself
+    /// ([`TO_THING`]), where any place about it does: no step after it, and it does not go on from the floor a link
+    /// brought it to. Never a walk to a point the entry names (a player's by a music stand): that point is its place.
+    pub fn last_walk(&self) -> bool {
+        !self.again
+            && matches!(self.ahead(), [Step::WalkTo { point, .. }] if point.as_str() == TO_THING)
     }
 
     /// The steps still to come, the one in progress first; none once the run has ended.

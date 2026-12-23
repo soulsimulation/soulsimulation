@@ -112,20 +112,28 @@ the floor at its top. A thing whose facts give their own `floors` or `stairs` ke
 - `stairs`: `[{"from_mm": [x, z], "to_mm": [x, z], "bottom_mm", "top_mm", "width_mm"}]`, a flight from its foot to its
   top. A top with no floor of the thing at its height lands on the floor it meets there (a deck's sheet), as a roof
   stair's does.
-- `ladders`: `[{"face", "at_mm", "bottom_mm", "top_mm", "width_mm", "run_mm"}]`, a ladder up the `front` (+z) or `back`
+- `ladders`: `[{"face", "at_mm", "bottom_mm", "top_mm", "width_mm", "run_mm", "holds_mm"}]`, a ladder up the `front` (+z) or `back`
   (-z) face. It sits `at_mm` along x (default 0), its foot `run_mm` out from the face (default 600), 600 mm wide unless
   `width_mm` says. It is climbed up the rungs: straight up at its foot to `top_mm`, then across to the face (N14). Its
   top lands on the floor of the thing nearest it at `top_mm`; with none there, on another thing's floor its top meets
   within a step of that height, carried across past the face (a deck built on a rack frame: the 12 ft frame's ladders
   stand 0.33 m out and reach the 1.8 m beam level, 0.21 m under the deck's top), as a stair's does. With neither, it
   leads nowhere, and a Soul's client refuses a climb up it as `climb.nothing-to-stand-on`. It is climbed as any
-  ladder: a track, with free hands.
+  ladder: a track, with free hands, and drawn with hands and feet on its rungs (#5563). `holds_mm` (optional) are
+  those rungs, `[[x, y, z]]` foot to top in the thing's frame, on the drawn bars; each is higher than the one below by
+  600 mm at most, the first over `bottom_mm`, `top_mm` over the last under it. One over `top_mm` is for hands only.
+  A saved ladder with no holds field uses the current rungs only if one ladder matches its path, direction,
+  levels, heights and width (#9283). An explicit list, even an empty one, takes precedence. This also preserves
+  older copies of the kind's rungs because the row does not distinguish them from custom rungs.
+  With none given the first rung is 250 mm up and the next each 350 mm, on the face, whatever is drawn there.
 
 A body on a stair or a ladder is carried along the link's line (FOR-FABLE 8). The tick's record writes its row every
 tick it moves, as a walk's: `[body, pose, [link, along]]`, its place on the line (in the frame of the floor it set out
 from), the link's id, and how far along the line it is, in millionths: 0 where it set out (the foot going up, the top
 going down), toward 1,000,000 at the far end; the tick it lands writes its row off the link. Its node's motion samples
-carry the same place at least every 200 ms, as a walk's do. A restart reads no row on a link: it stands the body where
+carry the same place at least every 200 ms, as a walk's do. On a ladder it also writes a `souls:form-move` record
+(`souls:climb`, its target the link) as it steps on, with field 11, the line of its rungs and each limb's contacts, as a
+climb into a place writes (`v2/docs/bodies.md`). A restart reads no row on a link: it stands the body where
 its last row off the link has it.
 
 A part with someone on its floor cannot be taken out of its bay (`part.stood-on`), and nor can a part under it
@@ -254,7 +262,11 @@ preserves the old point bytes and fallback contacts. These authored offsets gove
 standing and raise contacts keep their own geometry. Both hands of an authored pair must be within each carrier's reach
 wherever the world admits the crew; default contacts are judged at their middle, as the load's own places are made.
 The phases are `souls:lift` (a take's track, the part on its way into its carriers' hands), `souls:carry`
-(lifted, or a take once `souls:lifted`), `souls:return` (a refused seating's way back, until it ends), `souls:raise` and
+(lifted, or a take once `souls:lifted`), `souls:return` (a refused seating's way back, until it ends),
+`souls:supported-return` (a restarted level slide on continuous support, after the crew lets go with the hands
+that cannot reach the end). This phase names only the remaining hands. Membership stays unchanged. It has no fixed
+end time. It persists through a wait for the landing or another restart, and ends on actual transfer. The remaining
+phases are `souls:raise` and
 `souls:lower` (a raise's track), `souls:held` (seated or raised, its crew still holding it: a frame in its bay) and
 `souls:released` (set down, seated or broken off; the last holds kept). A put keeps `souls:carry` on its set-in's track,
 said as a track of its own: `souls:carry-track` `souls:fit` with its start and end, then `souls:fitted` with the same
@@ -517,7 +529,26 @@ the kind at one end: `from` says what may be at the other end (`soul`, `body`, `
 `from` ends one of these takes (a slot has one signer; a lecture one speaker), `most_per` how many of these one `from`
 end may be linked to (a Soul signs up to three slots). With `"per": "parent"`, `most_per` is counted among the things of
 this kind under one parent, not across the world: one signature per Soul per guestbook, one vote per poll. The
-`most_per` need reads it (below); a world-wide `most_per` is not read from one thing. A record that points at a Soul or a thing is never a list item:
+`most_per` need reads it (below); a world-wide `most_per` is not read from one thing. `within_mm` sets a distance limit on a public link
+from a `body` or a `soul`, except the reserved `owner` link. Give a whole number from 1 to 9007199254740991 mm.
+Once the body is farther away, or its client has been away for two minutes, the world takes the link down and
+keeps the words on the stand. A role with a place has its own distance rule.
+
+A public body link with `most: 1` and `within_mm` can also follow an activity.
+For example, a question stand uses
+`"while_member": {"roles":["listener","speaker"],"lead":"speaker"}`.
+When the link is made, the world looks for exactly one matching public role held by that body in a public activity.
+The activity's `roles.now.floor` must name the specified lead role with one public holder. Losing either the original role
+or that lead ends the link. A replacement speaker starts a different talk, even on the same stand after a restart.
+
+One link type per kind may follow an activity. A kind using it leaves field 165 for the world. At the instant of
+posting, the world writes `[souls:while-member, link, body, activity, role type, lead type, role link, lead link?]`
+in the same public effect. The IDs include their minting scope, even across restarts. The last ID is omitted if
+the member is the lead. Unlinking leaves only the tag. An unrelated old value in field 165 is left alone.
+A missing or ambiguous match, or an older question with no saved roles, keeps the distance and absence rules alone.
+Joining a talk later never attaches an existing question to it.
+
+A record that points at a Soul or a thing is never a list item:
 it is a child node, declared in `children` (section 11) with a bound, and the Soul is a link on it. A sign-up sheet has up to 20
 `eden:signup_slot` children; who signed a slot is its `signed` link, found from the Soul and, through its children, from
 the sheet (`content/kinds/signup/`). What a thing admits is a check at commit by plain kind name (or category), never a hashed reference: the parent's hash covers its own `children` list but does not follow into the child kind. Holding is a change of parent, not a link.
@@ -622,17 +653,23 @@ members' commands. A place's optional `approach_mdeg` selects the lay before a r
 `turn_mdeg`. Omit it or use 0 for the usual lay. Use 180000 for the opposite lay of a front-back symmetric part.
 
 **What a member reads while a build waits** ([#8717](https://github.com/soulsimulation/soulsimulation/issues/8717)). The
-build's activity node carries the reason in field 162, and the event `souls:member-waiting` says the same as it
-changes. An empty record means it is not waiting. Its fields:
+build's activity node carries the reason in field 162. The event `souls:member-waiting` reports the reason
+when it changes. An empty record means it is not waiting.
+
+After seven seconds on the same unanswered search, `member.checking-room` says the crew is checking where
+it can stand to fit the part. This progress notice carries only fields 2 and 3. It names no obstacle and starts
+no refusal timer. The build clears it when work resumes or replaces it with the reason the part cannot go in.
+A crew already reporting a refusal keeps that reason while it checks again.
 
 | Field | What it holds |
 |---|---|
-| 2 | the refusal's name, such as `site.occupied` or `part.way-blocked` |
-| 3 | the reason in words, with the ids of what is in the way |
+| 2 | the name of the notice or refusal, such as `site.occupied` or `part.way-blocked` |
+| 3 | the reason in words, with ids when a blocker can be named |
 | 4 | what the refusal was tested against: 0 what is at rest, 1 a body. Absent when the refusal states neither |
 | 5 | the body in the way, with 4 = 1 |
 | 6 | the thing in the way, with 4 = 0, where it is one thing |
 | 7 | 1 when that thing can be carried away, with 4 = 0. Absent otherwise |
+| 8 | the planned place number for an interrupted delivery, on the event and on the node when kept |
 
 A body inside a closed container is never named: the outermost such container is, as the thing in the way.
 
@@ -642,6 +679,16 @@ let begin and then turned back counts the same, and once the time is up it is as
 the part down and the words begin "place N is passed over until": the thing is moved, or the body has moved, or a minute
 has passed when the reason names no thing. A member who joins also has the place
 tried again.
+
+A second failed delivery to the same empty place produces `souls:member-waiting` on the build. Its reason is
+`souls:carry-blocked` or `souls:carriers-apart`. Only set-downs by the world before a fit count. A different wait
+already on the build stays on its node. The build can try the place again when the obstacle moves, a member
+joins or a minute passes.
+
+For interrupted deliveries the node keeps the cause and the place without identities. The event can give more
+detail while the obstacle is public. A known solid has field 4 set to 0 and its id in field 6. When the crew
+gives up a walk to its working place, the event can identify a bystander in field 5 with field 4 set to 1.
+The build checks access again before announcing a passed-over place after other work.
 
 `member.place-unreachable` with 4 = 1 says a body (5) stands or sits on a builder's working place, or stands in the way
 to it. The builders have nothing to do for it: the place is tried again once that body has moved, or a minute on. Where
@@ -776,6 +823,19 @@ as solid up to the board's top. The page keeps the board's words under the key `
 and draws them as any slide (`apps/web/src/v2-engine/board-words.ts`); a display that follows (`"field": "board"`)
 shows the board of the thing it is linked to. The world does nothing for a board: it is drawn from fields and links
 already published. The card table and the chess table carry the first two.
+
+**What a thing holds, laid out** (#9293): `looks.shape.laid` beside `shapes` draws the records of one list field, each in
+a cell of a grid and as its value says, so a game's pieces stand where the world has them:
+`{"field": "<list field>", "cell": "<int of a record>", "look": "<int of a record>", "columns": 8, "first": [x, y, z],
+"column": [x, y, z], "row": [x, y, z], "looks": {"pawn": [<shapes>]}, "values": {"1": {"look": "pawn", "tint": "ivory"}}}`.
+Cell `n` is column `n mod columns`, row `n / columns`; `first` is the middle of cell 0 and `column` and `row` the steps
+to the next, in mm. A look is one to eight shapes as in `shapes`, from the middle of its cell, with no `role` and no
+`when`; `values` says for each number of `look` which look it has, in which colour of the palette, and an optional `yaw`
+(millidegrees). A record whose number is not listed is not drawn. The world's list is the only source: a record that
+leaves one cell and stands in another slides there, one whose cell was taken goes when the other arrives, and a page that opens in
+the middle of a game draws the list as it is. The field must be for everyone (`kind.laid-not-public`); further refusals
+by name: `kind.laid-no-list`, `kind.laid-no-number`, `kind.laid-no-look`, `kind.laid-no-tint`. A public `laid` list uses its entry’s own shape, even when a library model has the same name.
+The world’s bound revision decides which field the page reads and how to draw it. The chess table is the first.
 
 **The code hatch** (SA-F9, [#2850](https://github.com/soulsimulation/soulsimulation/issues/2850); Engine v2 F8
 [#2823](https://github.com/soulsimulation/soulsimulation/issues/2823), T9 [#2663](https://github.com/soulsimulation/soulsimulation/issues/2663)).
@@ -1437,8 +1497,10 @@ act of its own, offered to whoever sits there (the card table's `sit_in`, then `
 While a body is still on its way to a place it only takes, an act by another at the same thing goes ahead unless it
 could make that walk end wrong (#9214): it moves, takes or removes the thing, takes or fills that place, or writes a
 field or a link that the walker's act needs or writes. So a leader calls a tune while the listeners walk to their seats.
-What an act needs of the thing's fields and links is decided when it is asked and again as its walk ends; if it no
-longer holds, the act ends with the need's own reason and nothing of it done.
+What an act needs of the thing's fields and links is decided when it is asked, again as its walk ends, and once more as
+its effects land if another has changed it since (a walker who sat down, a member who left); if it no longer holds, the
+act ends with the need's own reason and nothing of it done. So a bed is not made over a Soul who lay down in it
+meanwhile. A leave is never refused so.
 
 A state field that no form of the kind sets to some declared value is taken as set from outside, so a need on it is not
 a dead end (the kettle's water is filled by something else). A field or value argument stands for each of its choices,

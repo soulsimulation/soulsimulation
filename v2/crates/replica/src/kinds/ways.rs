@@ -47,6 +47,8 @@ pub struct Ladder {
     pub top: i64,
     pub width: i64,
     pub run: i64,
+    /// Its rungs, foot to top, `[x, y, z]` in the thing's frame (`holds_mm`, #5563); none when the entry gives none.
+    pub holds: Vec<[i64; 3]>,
 }
 
 impl Ladder {
@@ -179,7 +181,25 @@ impl Ways {
                 None => Ok(d),
                 v => whole(v, &what(key)),
             };
+            let holds = match l.get("holds_mm") {
+                None => Vec::new(),
+                Some(v) => v
+                    .arr()
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|p| match p.arr() {
+                        Some([x, y, z]) => {
+                            let mm = |v| whole(Some(v), &what("holds_mm"));
+                            Ok([mm(x)?, mm(y)?, mm(z)?])
+                        }
+                        _ => Err(what(
+                            "holds_mm is a list of holds, each [x, y, z] in whole mm",
+                        )),
+                    })
+                    .collect::<Result<_, String>>()?,
+            };
             let ld = Ladder {
+                holds,
                 face,
                 at: opt("at_mm", 0)?,
                 bottom: whole(l.get("bottom_mm"), &what("bottom_mm"))?,
@@ -189,6 +209,24 @@ impl Ways {
             };
             if ld.top <= ld.bottom || ld.width <= 0 || ld.run <= 0 {
                 return Err(what("rises from bottom to top, over a run, with a width"));
+            }
+            // Rung by rung from its bottom to its top: each a step's climb over the last at most, as a place's line of
+            // holds. One over the top is for hands only.
+            if l.get("holds_mm").is_some() {
+                let most = super::defined::HOLD_STEP_MOST_MM;
+                let step = |from: i64, to: i64| to > from && to - from <= most;
+                let mut below = ld.bottom;
+                let rises = ld.holds.iter().all(|h| {
+                    let ok = step(below, h[1]);
+                    below = h[1];
+                    ok
+                });
+                let last = ld.holds.iter().rfind(|h| h[1] <= ld.top);
+                if !rises || last.is_none_or(|h| ld.top - h[1] > most) {
+                    return Err(what(&format!(
+                        "holds_mm rises from bottom_mm to top_mm, each hold at most {most} mm over the one below"
+                    )));
+                }
             }
             w.ladders.push(ld);
         }
@@ -201,7 +239,8 @@ impl Ways {
 
     /// Section 7's keys 4 (floors), 5 (stairs) and 6 (ladders) as diagnostic notation, each a list of whole-mm rows:
     /// a floor `[top, x size, z size, x, z, while joined]`, a stair `[x0, z0, x1, z1, bottom, top, width]`, a ladder
-    /// `[face, x, bottom, top, width, run]`. None for a key with no rows.
+    /// `[face, x, bottom, top, width, run]`, with its holds' points `x, y, z` in turn after when it gives any. None for
+    /// a key with no rows.
     pub fn diag(&self) -> [Option<String>; 3] {
         let list = |r: Vec<Vec<i64>>| {
             (!r.is_empty()).then(|| {
@@ -244,7 +283,12 @@ impl Ways {
             list(
                 self.ladders
                     .iter()
-                    .map(|l| vec![l.face, l.at, l.bottom, l.top, l.width, l.run])
+                    .map(|l| {
+                        let row = [l.face, l.at, l.bottom, l.top, l.width, l.run];
+                        row.into_iter()
+                            .chain(l.holds.iter().flatten().copied())
+                            .collect()
+                    })
                     .collect(),
             ),
         ]
@@ -291,5 +335,43 @@ mod tests {
         .unwrap();
         let why = Ways::read(&e).unwrap_err();
         assert!(why.starts_with("geometry.stairs row 0"), "{why}");
+    }
+
+    /// #5563: a ladder's rungs are read as it gives them, and join its numbers only then; ones that do not go up it rung
+    /// by rung are refused.
+    #[test]
+    fn a_ladder_gives_its_rungs_foot_to_top() {
+        let ways = |holds: &str| {
+            Ways::read(
+                &parse(&format!(
+                    r#"{{"geometry": {{"bounds_mm": [600, 2000, 40],
+                        "ladders": [{{"face": "front", "bottom_mm": 0, "top_mm": 1200, "holds_mm": {holds}}}]}}}}"#
+                ))
+                .unwrap(),
+            )
+        };
+        let w = ways("[[0, 400, 20], [0, 800, 20], [0, 1300, 20]]").unwrap();
+        assert_eq!(
+            w.ladders[0].holds[2],
+            [0, 1300, 20],
+            "one over its top, for hands"
+        );
+        assert_eq!(
+            w.diag()[2].as_deref(),
+            Some("[[1, 0, 0, 1200, 600, 600, 0, 400, 20, 0, 800, 20, 0, 1300, 20]]")
+        );
+        for bad in [
+            "[]",
+            "[[0, 400]]",
+            "[[0, 400, 20], [0, 400, 20], [0, 800, 20]]",
+            "[[0, 500, 20]]",
+            "[[0, 700, 20], [0, 1100, 20]]",
+        ] {
+            let why = ways(bad).unwrap_err();
+            assert!(
+                why.contains("geometry.ladders row 0: holds_mm"),
+                "{bad}: {why}"
+            );
+        }
     }
 }

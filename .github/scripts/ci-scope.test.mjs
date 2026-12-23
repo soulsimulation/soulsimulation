@@ -105,6 +105,20 @@ test('A3: the release tools, v2\'s release and proxy tools and the release workf
   assert.match(workflow, /^          TESTS: \$\{\{ matrix\.tests \}\}$/m);
 });
 
+test('launcher-fast installs Chromium only when the release probe is selected (#9426)', () => {
+  const workflow = readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
+  const fast = workflow.slice(workflow.indexOf('            launcher-fast)'), workflow.indexOf('            ops-tools)'));
+  const probe = LAUNCHER_DIR + 'deploy/release-probe.test.mjs';
+  const tests = launcherFastFiles([probe]);
+  assert.ok(tests.includes(probe));
+  const setup = fast.slice(fast.indexOf('if [['), fast.indexOf('timeout 600'));
+  const installs = selected => execFileSync('bash', ['-eu', '-c',
+    `pnpm() { echo "$*"; }\nread -ra files <<< "$TESTS"\n${setup}`],
+    { encoding: 'utf8', env: { TESTS: selected } }).trim();
+  assert.equal(installs(tests.join(' ')), '--filter @souls/web exec playwright install chromium');
+  assert.equal(installs(`other/${probe} ${probe}.bak`), '');
+});
+
 test('A4: ci-ok names what nothing checked, and fails when no job ran; a docs-only change passes (#6362)', () => {
   const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
   assert.match(workflow, /^      unscoped: \$\{\{ steps\.scope\.outputs\.unscoped \}\}$/m);

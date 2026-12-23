@@ -369,6 +369,7 @@ fn bodies_by_a_place() -> Result<Bodies, replica::effects::Refusal> {
         floor,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })?;
     Ok(b)
 }

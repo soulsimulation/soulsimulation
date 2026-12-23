@@ -67,6 +67,34 @@ fn owned(view: &View, node: Id, ty: &Name) -> Vec<(Id, Id, Audience)> {
     out
 }
 
+impl View<'_> {
+    /// The far ends of the links of type `ty` at `node`, as the tree and the entries written since leave them (#9214): as
+    /// an act's needs read them, whichever end owns the link.
+    pub fn ends(&self, node: Id, ty: &str) -> Vec<Id> {
+        let mut out: Vec<(Id, Id)> = self
+            .tree
+            .links_at(node)
+            .iter()
+            .filter(|e| self.tree.ty(e).as_str() == ty)
+            .map(|e| (e.link, e.other))
+            .collect();
+        for c in self.out.iter().flat_map(|e| e.changes()) {
+            match &c.change {
+                Change::Link {
+                    link, ty: t, ends, ..
+                } if t.as_str() == ty && ends.contains(&node) => {
+                    let other = if ends[0] == node { ends[1] } else { ends[0] };
+                    out.push((*link, other));
+                }
+                Change::Unlink { link } => out.retain(|(l, _)| l != link),
+                Change::Remove { node: gone } => out.retain(|(_, o)| o != gone),
+                _ => {}
+            }
+        }
+        out.into_iter().map(|(_, other)| other).collect()
+    }
+}
+
 fn changes(c: Vec<Change>) -> Body {
     Body::Changes(
         c.into_iter()

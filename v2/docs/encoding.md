@@ -132,3 +132,10 @@ Each of these would give one value two byte forms, or one byte form two values, 
 - **Narrowing the profile later.** Fewer name characters or a lower nesting limit would refuse bytes already stored.
   Widening is safe: it changes no stored byte.
 - **Editing a vector to fit new code.** A vector changes only in its own commit, with the reason (rule 12).
+
+## A ladder climb in a move record
+
+A ladder link uses the same move record field **11** as a climb into a place (#5563). Its value is the
+[hold line](../crates/replica/src/moves.rs) `{1: on, 2: [[x, y, z], ...], 3: [[at, limb, hold?], ...]}`.
+The points share the frame named by `on`. A contact without a hold releases the limb. See
+[bodies](bodies.md) for how the world chooses the contacts.

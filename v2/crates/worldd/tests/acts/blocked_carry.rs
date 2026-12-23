@@ -225,16 +225,45 @@ impl Clock {
     }
 
     fn with(blocked: bool, tick_us: u64, seated: bool) -> Self {
-        let store = Mem::default();
+        Self::resume(
+            blocked,
+            tick_us,
+            seated,
+            Mem::default(),
+            worldd::away::GONE_AFTER,
+        )
+    }
+
+    fn resume(blocked: bool, tick_us: u64, seated: bool, store: Mem, after: i64) -> Self {
+        Self::from_store(blocked, tick_us, seated, store, after, None)
+    }
+    fn from_store(
+        blocked: bool,
+        tick_us: u64,
+        seated: bool,
+        store: Mem,
+        after: i64,
+        owners: Option<[Id; 2]>,
+    ) -> Self {
         let mut cfg = Config::new(LINEAGE, 1);
+        cfg.gone_after = after;
         cfg.lockstep = true;
         cfg.measures = false;
         cfg.tick = Duration::from_micros(tick_us);
         cfg.bodies = Some(Box::new(move |_| native_bodies_with(blocked, seated)));
-        cfg.engine = Some((
-            tree_rules(),
-            vec![activity(CARRY, ["test:front", "test:back"])],
-        ));
+        let mut ruleset = tree_rules();
+        let mut built = fixture_with(blocked, seated);
+        if let Some(souls) = owners {
+            ruleset.souls.extend(souls);
+            add_owners(&mut built, souls);
+            cfg.join = Some(answers::Join {
+                entry: (ground(), origin()),
+                family: humanoid(),
+                kind: name(&fullname(WALKER)),
+                per_tick: 8,
+            });
+        }
+        cfg.engine = Some((ruleset, vec![activity(CARRY, ["test:front", "test:back"])]));
         let Json::Obj(mut kinds) = entries() else {
             unreachable!()
         };
@@ -244,8 +273,7 @@ impl Clock {
             kinds: Json::Obj(kinds).into(),
             moves: Json::Obj(Vec::new()),
         };
-        let world =
-            answers::start(fixture_with(blocked, seated), rules, store.clone(), cfg).unwrap();
+        let world = answers::start(built, rules, store.clone(), cfg).unwrap();
         Self {
             run: Run {
                 world,
@@ -816,3 +844,284 @@ fn i9224_a_soul_seated_by_its_entry_under_a_load_is_named() {
 
 #[path = "crew_tick.rs"]
 mod crew_tick;
+
+fn panel_in_hand(clock: &mut Clock, [front, back]: [Id; 2]) -> Id {
+    let made = clock.act(
+        1,
+        front,
+        "activity:propose",
+        ground(),
+        p(&[(1, Value::Text(name(&fullname(CARRY))))]),
+    );
+    let crew = clock.run.created(&made, CARRY);
+    for (tick, body, role) in [(3, front, "test:front"), (5, back, "test:back")] {
+        clock.act(
+            tick,
+            body,
+            "activity:join",
+            crew,
+            p(&[(1, Value::Text(name(role)))]),
+        );
+    }
+    clock.act(7, front, "activity:start", crew, BTreeMap::new());
+    clock.act(9, front, "carry:lift", crew, p(&[(1, plank().to_value())]));
+    clock.to(40);
+    crew
+}
+
+// Replay the real record through every departure, including a last
+// member whose crew is gone by the time the notice is written.
+fn check_release(
+    store: &Mem,
+    crew: Id,
+    owners: Option<[Id; 2]>,
+    retired: &[usize],
+    reconnect: bool,
+) {
+    let mut r = fixture(false);
+    if let Some(souls) = owners {
+        add_owners(&mut r, souls);
+    }
+    let bodies = positions().map(|p| p.0);
+    let clients = owners.unwrap_or(bodies);
+    let mut seen = [false; 2];
+    let mut lifted = false;
+    let mut transfers = Vec::new();
+    let bytes = store.0.lock().unwrap().bytes.clone();
+    for record in recover(&bytes).unwrap().records {
+        if sim::recorder::is_input(&record) {
+            continue;
+        }
+        let part = Part::read(&record).unwrap();
+        for e in &part.effects {
+            for ev in e
+                .events
+                .iter()
+                .flatten()
+                .filter(|ev| ev.name.as_str() == replica::activity::MEMBER_GONE)
+            {
+                assert_eq!(e.envelope.at, 3_050_000);
+                assert_eq!(ev.fields[&1], crew.to_value());
+                let i = bodies
+                    .iter()
+                    .position(|b| b.to_value() == ev.fields[&2])
+                    .unwrap();
+                assert_eq!(ev.fields[&3], clients[i].to_value());
+                assert_eq!(ev.fields[&4], Value::Uint(2_050_000));
+                assert!(!seen[i]);
+                seen[i] = true;
+            }
+            if let Body::Transfer(replica::effects::TransferRec::Leave { node, pose, .. }) = &e.body
+                && *node == plank()
+            {
+                if pose.frame.node == crew {
+                    assert!(!lifted);
+                    assert_eq!(pose.frame.slot, Some(carry::SLOT));
+                    assert_eq!(pose.support, Support::Slot);
+                    lifted = true;
+                    continue;
+                }
+                assert!(lifted);
+                assert_eq!(
+                    pose.frame,
+                    Frame {
+                        node: ground(),
+                        slot: None
+                    }
+                );
+                assert_eq!(
+                    pose.support,
+                    Support::Surface {
+                        surface: ground(),
+                        height: 0
+                    }
+                );
+                assert_eq!(pose.position, origin());
+                transfers.push(e.envelope.at);
+            }
+        }
+        r.apply(&part).unwrap();
+    }
+    let t = r.tree();
+    let n = t.node(t.handle(plank()).unwrap()).unwrap();
+    assert_eq!((n.parent(), n.slot()), (Some(ground()), None));
+    assert_eq!(n.place().unwrap().position, origin());
+    assert_eq!(t.handle(crew).is_some(), reconnect);
+    for (i, b) in bodies.into_iter().enumerate() {
+        assert_eq!(t.handle(b).is_none(), retired.contains(&i));
+        assert_eq!(seen[i], !reconnect && !retired.contains(&i));
+    }
+    assert_eq!(transfers.len(), 1);
+    if reconnect {
+        assert!(transfers[0] > 3_050_000);
+    } else {
+        assert_eq!(transfers, [3_050_000]);
+    }
+}
+
+#[test]
+fn i9372_both_clients_due_on_the_first_clock_tick() {
+    for (restart, reconnect) in [(false, false), (true, false), (true, true)] {
+        let store = Mem::default();
+        let run = || Clock::resume(false, 50_000, false, store.clone(), 1_000_000);
+        let mut clock = run();
+        let [(front, _), (back, _)] = positions();
+        clock
+            .run
+            .world
+            .events
+            .send(answers::Event::Presence(
+                1,
+                vec![(front, true), (back, true)],
+                true,
+            ))
+            .unwrap();
+        let crew = panel_in_hand(&mut clock, [front, back]);
+        let ready = audit(&clock, false, crew);
+        assert!(ready.legal_carried > 0 && ready.violations.is_empty());
+        clock
+            .run
+            .world
+            .events
+            .send(answers::Event::PresenceEnded(1))
+            .unwrap();
+        clock.to(59);
+        // A logged word immediately before the deadline ensures replay
+        // knows the exact last tick, even when everyone stands still.
+        clock
+            .run
+            .world
+            .events
+            .send(answers::Event::Presence(
+                2,
+                vec![(front, false), (back, false)],
+                true,
+            ))
+            .unwrap();
+        clock.to(60);
+        if restart {
+            clock.run.world.stop();
+            clock = run();
+        }
+        if reconnect {
+            // A fresh gateway word on the deadline keeps both clients
+            // present. The ordinary restart release still runs.
+            clock
+                .run
+                .world
+                .events
+                .send(answers::Event::Presence(
+                    3,
+                    vec![(front, true), (back, true)],
+                    true,
+                ))
+                .unwrap();
+        }
+        clock.to(100);
+        clock.run.world.stop();
+        if restart {
+            let replay = run();
+            replay.to(120);
+            replay.run.world.stop();
+        }
+        check_release(&store, crew, None, &[], reconnect);
+    }
+}
+
+// Use ordinary body-of links so the clock adopts the same physical
+// bodies for real life:leave intents after restoring the log.
+fn add_owners(r: &mut Replica, souls: [Id; 2]) {
+    let effects = positions()
+        .into_iter()
+        .zip(souls)
+        .enumerate()
+        .map(|(i, ((body, _), soul))| Effect {
+            envelope: Envelope {
+                sequence: r.version() + i as u64,
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: body,
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change: Change::Link {
+                    link: id(110 + i as u64),
+                    ty: name("souls:body-of"),
+                    ends: [body, soul],
+                    owner: replica::world_model::End::First,
+                    audience: Audience::Everyone,
+                },
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        })
+        .collect();
+    let part = Part::of_effects(r.header().hash().to_bytes(), effects).unwrap();
+    r.apply(&part).unwrap();
+}
+
+#[test]
+fn i9372_a_retire_and_an_expiry_share_one_release() {
+    for retiring in [vec![0], vec![1], vec![0, 1], vec![1, 0]] {
+        let owners = [id(101), id(102)];
+        let [front, back] = owners;
+        let store = Mem::default();
+        let start =
+            || Clock::from_store(false, 50_000, false, store.clone(), 1_000_000, Some(owners));
+        let mut clock = start();
+        clock
+            .run
+            .world
+            .events
+            .send(answers::Event::Presence(
+                1,
+                vec![(front, true), (back, true)],
+                true,
+            ))
+            .unwrap();
+        let crew = panel_in_hand(&mut clock, owners);
+        let report = owners
+            .into_iter()
+            .enumerate()
+            .map(|(i, s)| (s, retiring.contains(&i)))
+            .collect::<Vec<_>>();
+        clock
+            .run
+            .world
+            .events
+            .send(answers::Event::Presence(1, report.clone(), true))
+            .unwrap();
+        clock.to(59);
+        clock
+            .run
+            .world
+            .events
+            .send(answers::Event::Presence(1, report, true))
+            .unwrap();
+        clock.to(60);
+        let seq = clock.sequences.clone();
+        clock.run.world.stop();
+        clock = start();
+        clock.sequences = seq;
+        let replies = retiring
+            .iter()
+            .map(|&i| clock.ask(61, owners[i], "life:leave", None, BTreeMap::new()))
+            .collect::<Vec<_>>();
+        clock.to(61);
+        for (index, rx) in retiring.iter().zip(replies) {
+            let frames = rx
+                .try_iter()
+                .filter(|f| answers::progress_of(f).is_none())
+                .collect::<Vec<_>>();
+            assert_eq!(frames.len(), 1);
+            let (seq, answer) = answer_in(&frames[0]);
+            assert_eq!(seq, clock.sequences[&owners[*index]]);
+            answer.expect("retired at the first tick");
+        }
+        clock.to(100);
+        clock.run.world.stop();
+        check_release(&store, crew, Some(owners), &retiring, false);
+    }
+}

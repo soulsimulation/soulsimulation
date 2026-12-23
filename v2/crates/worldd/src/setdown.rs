@@ -84,10 +84,35 @@ pub fn landing_blockers(
     outline: &[[i64; 2]; 4],
     band: [i64; 2],
 ) -> R<Vec<Id>> {
+    let solid = replica::kinds::solid::Solid {
+        ring: *outline,
+        y0: band[0],
+        y1: band[1],
+    };
+    descent_blockers(tree, (entries, now), controller, ground, &[solid], 0)
+}
+
+/// A vertical set-down occupies the full remaining descent until it comes
+/// to rest. Only the final solid cuts the walking map. In particular, a
+/// board passing knee height on the way to the floor still needs to miss
+/// every body, but it never creates a knee-high obstacle there.
+pub(crate) fn descent_blockers(
+    tree: &Tree,
+    (entries, now): (&Json, Micros),
+    controller: &sim::controller::Controller,
+    ground: Id,
+    rest: &[replica::kinds::solid::Solid],
+    rise: i64,
+) -> R<Vec<Id>> {
     use sim::ground::{BODY_HIGH, BODY_LOW, cut_round, scene};
 
     let bad = |detail: String| refusal("setdown.body-check", detail);
-    if band[1] <= band[0] {
+    if rest.is_empty()
+        || rise < 0
+        || rest
+            .iter()
+            .any(|q| q.y1 <= q.y0 || q.y1.checked_add(rise).is_none())
+    {
         return Err(bad(
             "a resting load needs an outline and a positive height span".into(),
         ));
@@ -153,13 +178,15 @@ pub fn landing_blockers(
         } else {
             0
         };
-        let touches = band[1] > p.y
-            && band[0] < p.y + build.height_mm * 1000
-            && scene::within(outline, [p.x, p.z], radius * 1000 + long);
-        let off_ground = band[1] > p.y + BODY_LOW * 1000
-            && band[0] < p.y + BODY_HIGH * 1000
-            && cut_round(outline, [p.x, p.z], radius);
-        if touches || off_ground {
+        if rest.iter().any(|q| {
+            let touches = q.y1 + rise > p.y
+                && q.y0 < p.y + build.height_mm * 1000
+                && scene::within(&q.ring, [p.x, p.z], radius * 1000 + long);
+            let off_ground = q.y1 > p.y + BODY_LOW * 1000
+                && q.y0 < p.y + BODY_HIGH * 1000
+                && cut_round(&q.ring, [p.x, p.z], radius);
+            touches || off_ground
+        }) {
             blocked.push(id);
         }
     }

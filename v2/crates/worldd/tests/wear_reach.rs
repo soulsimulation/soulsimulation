@@ -118,6 +118,8 @@ fn i9074_a_class_that_fits_the_door_but_not_the_stair_is_not_named() {
         ("slim".to_owned(), Size::Medium),
         ("plain".to_owned(), Size::Standard),
     ]);
+    // Guard the caller just as the served world guards its clock, including in release.
+    sim::commit::mark_clock_thread();
     let walk = id(100);
     let started = bodies.start(vec![(
         walk,
@@ -149,6 +151,7 @@ fn i9074_a_class_that_fits_the_door_but_not_the_stair_is_not_named() {
             }));
         }
     }
+    assert_eq!(sim::commit::checks_on_clock(), 0);
     let said = said.expect("an answer within 60 s");
     println!("giant, upstairs: {said:?}");
     let e = said.expect_err("a giant cannot go in");

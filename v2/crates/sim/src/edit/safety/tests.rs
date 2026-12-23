@@ -1232,6 +1232,7 @@ fn rise_at(
         floor,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     };
     Arc::new(crate::slots::Rise {
         from: own_at.clone(),

@@ -120,7 +120,7 @@ fn variant_3_the_four_join_from_15_m_beyond_the_stock() {
 }
 
 #[test]
-#[ignore = "gap: #9202"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_4_the_stock_is_laid_out_from_the_plan() {
     let stock = Stock::FromPlan;
     run("stock from the plan", "v4", Variant { stock, ..PLAIN });
@@ -238,10 +238,9 @@ fn variant_11_somebody_walks_into_a_crews_way_for_a_minute() {
 }
 
 /// #9242: as variant 11, but that Soul stands 0.5 m farther on, where the frame would not rest: at 30 s it is set down,
-/// the crew's hands free, its place passed over and tried again. A gap: all that is seen, but then the crew of the second
-/// frame lifts it and sets it down again and again.
+/// the crew's hands free, its place passed over and tried again. The second frame must go up and the bay finish.
 #[test]
-#[ignore = "gap: #6034"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_12_somebody_stands_just_beyond_a_crews_place_for_a_minute() {
     let walks_in = Some(("frame_1", [(1_300, 1_950), (0, 1_950)]));
     let v = Variant { walks_in, ..PLAIN };
@@ -812,6 +811,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         .enumerate()
         .map(|(k, l)| (ids[&(k as u64 + 2)], l.as_str()))
         .collect();
+    let mut cloth = None;
     let mut crews: BTreeMap<Id, String> = BTreeMap::new();
     let mut busy = true;
     let began = Instant::now();
@@ -886,9 +886,11 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                                 let Value::Array(load) = &fields[&F_LOAD] else {
                                     panic!("a carry's load")
                                 };
-                                let part = replica::effects::read_id(&load[0])
-                                    .ok()
-                                    .and_then(|id| staged.get(&id));
+                                let id = replica::effects::read_id(&load[0]).ok();
+                                let part = id.and_then(|id| staged.get(&id));
+                                if part == Some(&"cloth") {
+                                    cloth = id.map(|id| (id, e.envelope.node));
+                                }
                                 let crew: Vec<Id> = crew.members.iter().map(|m| m.body).collect();
                                 let who: Vec<_> = crew
                                     .iter()
@@ -1225,4 +1227,109 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         ));
     }
     assert!(row.faults.is_empty(), "{name}: {}", row.faults.join("; "));
+    if v.plan == SHADE && v.stock == Stock::FromPlan {
+        let (load, crew) = cloth.expect("the cloth and its crew");
+        let (from, to) = held_turn(&w, load, crew);
+        assert!(
+            from.x * to.x + from.z * to.z < 0,
+            "the cloth turned around, {from:?} to {to:?}"
+        );
+    }
+}
+
+/// #9319: follow one load through the crew slot, from the lift to the release. A real
+/// turn changes its axis. No carrier should face away from its own hold on arrival.
+pub(super) fn held_turn(w: &Seeded, load: Id, crew: Id) -> (Vec3, Vec3) {
+    use replica::effects::{Body, Change, TransferRec};
+    use sim::activity::carry::{SLOT, grips};
+
+    let mut feet = BTreeMap::new();
+    let mut moves = BTreeMap::new();
+    let mut slots = BTreeMap::new();
+    let mut holds = BTreeMap::new();
+    for p in logged_all(w) {
+        if let (Some(Value::Uint(t)), Some(Value::Array(rows))) =
+            (p.rest.get(&answers::TICK), p.rest.get(&answers::BODIES))
+        {
+            for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                feet.entry(id)
+                    .or_insert_with(BTreeMap::new)
+                    .insert(*t as i64, pose);
+            }
+        }
+        for e in &p.effects {
+            let tick = e.envelope.at / TICK_US;
+            for ev in e
+                .events
+                .iter()
+                .flatten()
+                .filter(|ev| ev.name.as_str() == grips::GRIPS)
+            {
+                let h = grips::Holds::read(&Value::Map(ev.fields.clone())).unwrap();
+                if h.load == load {
+                    holds.insert(tick, h);
+                }
+            }
+            match &e.body {
+                Body::Transfer(TransferRec::Leave { node, pose, .. }) if *node == load => {
+                    slots.insert(tick, *pose);
+                }
+                Body::Changes(cs) => {
+                    for c in cs {
+                        match &c.change {
+                            Change::Motion(m) if m.node == crew => {
+                                moves.insert(tick, m.pose);
+                            }
+                            Change::Reparent { node, pose, .. } if *node == load => {
+                                slots.insert(tick, *pose);
+                            }
+                            _ => (),
+                        }
+                    }
+                }
+                _ => (),
+            }
+        }
+    }
+    let mut axes = Vec::new();
+    let mut projections = 0;
+    for (tick, node) in moves {
+        let Some((_, slot)) = slots.range(..=tick).next_back() else {
+            continue;
+        };
+        if slot.frame.node != crew || slot.frame.slot != Some(SLOT) {
+            continue;
+        }
+        let axis = slot.orientation.rotate(Vec3::new(1_000_000, 0, 0)).unwrap();
+        axes.push(node.orientation.rotate(axis).unwrap());
+        let (_, h) = holds.range(..=tick).next_back().expect("recorded grips");
+        if h.phase != grips::CARRY {
+            continue;
+        }
+        for hold in &h.holds {
+            // Unchanged bodies need no new restart row.
+            let (_, body) = feet[&hold.body].range(..=tick).next_back().unwrap();
+            let grip = slot
+                .position
+                .plus(slot.orientation.rotate(hold.at).unwrap())
+                .unwrap();
+            let target = node
+                .position
+                .plus(node.orientation.rotate(grip).unwrap())
+                .unwrap();
+            let d = target.minus(body.position).unwrap();
+            let f = body.orientation.rotate(Vec3::new(1_000_000, 0, 0)).unwrap();
+            let dot = f.x * d.x + f.z * d.z;
+            assert!(
+                dot > 0,
+                "tick {tick} at {:?}, {} at {target:?}, forward {f:?}, projection {dot}",
+                body.position,
+                hold.grip
+            );
+            projections += 1;
+        }
+    }
+    assert!(projections > 0, "saw the crew carrying its load");
+    assert_eq!(holds.last_key_value().unwrap().1.phase, grips::RELEASED);
+    (*axes.first().unwrap(), *axes.last().unwrap())
 }

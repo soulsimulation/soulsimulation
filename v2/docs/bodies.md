@@ -257,7 +257,7 @@ change its ground), and a form's approach to a thing in a slot walks to the slot
 **Aimed moves** (0.134 B1). A move that touches nothing says so with the effector `aim` (`{1: 4}`): a point, a wave, a
 nod, a bow and a look aim at their target instead of reaching it. An aimed move that takes one hand takes the free hand
 on its target's side (P4e, `Reach::side`): worldd compares the body's forward (its facing turning +x; in a slot, the
-thing's +z, the way its seat faces) with the line to the thing it aims at; within about 10° of straight ahead or behind,
+thing's +z turned by the slot's own yaw, the way it faces) with the line to the thing it aims at; within about 10° of straight ahead or behind,
 for a body in a slot of a thing whose entry has a `ride` (a thing with only a `vehicle` is not excluded), or when a
 running move holds that hand (a thing carried in it does not), it takes the first free hand as before. A one-hand move
 that reaches with its hand (`hand`) and whose content names a hand as its `contact` (a handshake, a high five and a
@@ -331,7 +331,16 @@ hold as the feet reach it, never a grip; a hand on the highest free hold or grip
 point (scaled the same way), two hands sharing a grip when no free point is in
 reach; a hand whose point leaves the band moves to one in it, and lets go when none is in it, so near the top of a
 line with no grips the hands are free; `[at, limb]` lets go),
-so the page puts hands and feet where the world says. Its reach is its lowest hold's. While a body climbs down, its thing is in use (a take is
+so the page puts hands and feet where the world says. A ladder link is climbed the same way (#5563, `links::climb`,
+`worldd::climbs`): the tick a body steps onto it, the record `souls:climb` is written with the ladder's rungs as the
+line. A saved row uses its recorded holds. Only a missing field can take the current entry's `holds_mm`, and only
+from one matching ladder (#9283). An empty list keeps the default spacing of 250 mm up and then each 350 mm.
+The foot comes first and the landing last,
+and the contacts for the whole way, since the world carries the body at one speed. It is written again only when that
+turns out otherwise: held up (every limb stays on its rung), going on, or off the ladder before it lands (the same
+start, cut short, every limb let go), or a hand filled or emptied. In either climb a hand that holds something, or that
+a carry's grip takes, is given no hold (#9282, `Controller::climbing_hands`, from the world's tree before each step):
+the other hand climbs alone, or the feet do. Its reach is its lowest hold's. While a body climbs down, its thing is in use (a take is
 refused `thing-occupied`, a god edit refused). A restart that finds a body on a line of holds, part-way up or down
 it (`Slots::line_at`), carries it down each hold below it to the foot (`Slots::resume_on_holds`, from `Bodies::begin`),
 never straight down through the thing; its `souls:restarted` entry, `resume-holds`, carries the line and the contacts
@@ -342,12 +351,13 @@ contacts, and it comes down the holds, `resume-holds` again, on the first tick t
 standing to a place more than 35 mm above it (`slots::RESUME_ABOVE`) rises with its glide to the place's height, and
 the move's start-up, so its contact and the hand-in, lasts at least `slots::climb_glide` (2.05 s for 940 mm), so no
 tick lifts it more than 35 mm; a hand-in cut part-way up glides it back down as slowly. A sit (not a lie) turns the body the way the seat
-faces at its start (the seat's +z, toward its stand point: a body faces along its own +x, so its facing is the
-seat's turned a quarter, `PlaceAt::sat_facing`), a form's walk to a sit ends with the body's back to the seat, and a
-body stood up from a sit faces that way too. Entries give no facing per slot, so every seat of a thing faces the
-thing's +z: right for a chair, an armchair, a bench, a pew or a theatre row, wrong for a seat whose stand point is on
-another side (a picnic table's far seats, a chess table's, logs round a fire, amphitheatre steps); a facing per slot
-is its own task. A sit cut before contact (a walk took its legs) glides the body back to where its glide began.
+faces at its start (a body faces along its own +x, so its facing is the seat's turned a quarter,
+`PlaceAt::sat_facing`), a form's walk to a sit ends with the body's back to the seat, and a body stood up from a sit
+faces that way too. A seat faces its thing's +z turned by the slot's own `yaw_mdeg` (`PlaceAt::front`, #9310), read from
+the slots field the thing carries, else from its entry (`replica::kinds::defined::slot_yaw`): the row the page faces a
+sitter by. So a seat on another side of its thing (a card table's far seats, a drummer's stool) names the turn that
+faces it in. The turn is the front's alone: the stand point and a slot's other places stay in the thing's axes, and a
+body in a slot is held in those axes too, its pose without the slot's turn, which the page adds. A sit cut before contact (a walk took its legs) glides the body back to where its glide began.
 Each sit, lie and rise is written as a `souls:form-move` record (the move, the seat's thing as its target, its start
 and phase ends), and again with how it ended when it is cut short, so a viewer plays its clip over the world's time.
 

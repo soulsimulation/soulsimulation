@@ -326,6 +326,8 @@ pub struct Bodies {
     /// #9074: the world's body catalogue as a too-narrow answer names it, each preset's name and class (none: the world
     /// was not given one, and the answer keeps sim's own words).
     presets: Option<Vec<(String, Size)>>,
+    /// Larger preset classes, so sending a walk never scans the catalogue.
+    preset_classes: BTreeSet<Size>,
     /// #8354: the parts whose drawn turn is not over, as the forms last saw them ([`crate::swing::Turning`]): a walk is
     /// not sent to end in one.
     pub turning: Arc<Vec<(crate::swing::Swung, Micros)>>,
@@ -381,6 +383,8 @@ pub struct Bodies {
     /// Where each body crossing a link was last written in a tick's record (FOR-FABLE 8): `logged` keeps where it
     /// last stood, for a restart.
     crossed: BTreeMap<Id, Pose>,
+    /// The climb each body on a ladder is published with (#5563, [`crate::climbs`]).
+    climbs: crate::climbs::Climbs,
     /// Each body's motion as the world last wrote it to its node ([`Bodies::motion`]); read from the tree when absent.
     shown: BTreeMap<Id, Shown>,
     /// Actual pre-step endpoints of rest-to-motion transitions not yet published. A catch-up may contain several.
@@ -707,6 +711,7 @@ impl Bodies {
         })?;
         Ok(Bodies {
             presets: None,
+            preset_classes: BTreeSet::new(),
             turning: Arc::default(),
             planner,
             wait: None,
@@ -755,6 +760,7 @@ impl Bodies {
             away_of: BTreeMap::new(),
             logged: BTreeMap::new(),
             crossed: BTreeMap::new(),
+            climbs: Default::default(),
             shown: BTreeMap::new(),
             motion_starts: BTreeMap::new(),
             hearing: Hearing::new(),
@@ -2048,7 +2054,20 @@ impl Bodies {
     }
 
     /// Hands a batch to the planner, counted (S8).
-    fn send(&mut self, w: Wants) {
+    fn send(&mut self, mut w: Wants) {
+        for (body, _, order) in &w.places {
+            let size = self.town.size_of(body.id);
+            if size > Size::Standard && self.walked_to.contains_key(order) {
+                let classes = self.preset_classes.range(..size).copied().collect();
+                w.narrow.insert(
+                    *order,
+                    sim::planner::NarrowAsk {
+                        abilities: self.town.water.has(body.id),
+                        classes,
+                    },
+                );
+            }
+        }
         let before = self.planner.pending();
         self.planner.send(w);
         self.sent += (self.planner.pending() - before) as u64;
@@ -2611,12 +2630,16 @@ impl Bodies {
     /// #9074: the world's body catalogue, each preset's name and class, for a too-narrow answer's next step
     /// ([`wear_step`]). An earlier revision (`<preset>@<k>`) is left out: its preset's own name is the one worn.
     pub fn set_presets(&mut self, presets: impl IntoIterator<Item = (String, Size)>) {
-        self.presets = Some(
-            presets
-                .into_iter()
-                .filter(|(name, _)| !name.contains('@'))
-                .collect(),
-        );
+        let current: Vec<_> = presets
+            .into_iter()
+            .filter(|(name, _)| !name.contains('@'))
+            .collect();
+        self.preset_classes = current
+            .iter()
+            .map(|(_, size)| *size)
+            .filter(|&size| size > Size::Standard)
+            .collect();
+        self.presets = Some(current);
     }
 
     /// What walk `id` of `body`, refused a place to stand by `name`, answers (#5582): what keeps it from one, and what
@@ -2626,6 +2649,7 @@ impl Bodies {
         world: Option<&World<'_>>,
         id: Id,
         body: Id,
+        planned: &Planned,
         name: &str,
     ) -> Option<Refusal> {
         let (name, detail) = match name {
@@ -2637,62 +2661,26 @@ impl Bodies {
                 let (t, point) = *self.walked_to.get(&id)?;
                 let to = self.goal(world, body, t, point).ok()?;
                 let from = self.pose(body)?;
-                // #8950: a body of a larger class with no way there that a standard body has (a cottage's stair, for a
-                // large one) is told the first link on the standard body's way too narrow for it, as a route refused
-                // for it says it: the link, both widths and a next step. At most two route searches, on this refused
-                // walk only. #9040: only when its own refusal is a missing way (not off its ground, nor a lack of an
-                // ability, where a smaller body is the wrong advice).
-                if let Some(b) = self.runner.controller.body(body).cloned()
-                    && self.town.size_of(body) > Size::Standard
-                    && self.town.view_for(body).is_ok_and(|v| {
-                        v.plan(&b, to.node, to.point())
-                            .is_err_and(|e| sim::routes::no_way(&e))
-                    })
-                    && let Some(legs) = self
-                        .town
-                        .view_for_size(Size::Standard)
-                        .ok()
-                        .and_then(|v| v.plan(&b, to.node, to.point()).ok())
-                    && let Some(words) = self
-                        .town
-                        .view_for(body)
-                        .ok()
-                        .and_then(|v| v.too_narrow_on(&legs))
+                // #9337: use only this refusal's evidence, never search for an explanation on the clock.
+                if planned
+                    .map
+                    .as_ref()
+                    .is_some_and(|m| Arc::ptr_eq(m, &self.form_map))
+                    && let Some(proof) = planned.narrow.get(&body)
+                    && proof.matches(&self.town, self.runner.controller.body(body)?, id, to)
                 {
-                    // #9074: the next step in the world's own presets whose class has a way there, or that none
-                    // does, as many named as an answer's detail holds whole. A class fitting this link may not fit a
-                    // later one, or have ground to the goal: each class above standard is asked for its own route
-                    // (standard's is found above, and small's lies inside it), at most once each, on this refused
-                    // walk only.
-                    let size = self.town.size_of(body);
-                    let asked: BTreeSet<Size> = self
-                        .presets
-                        .iter()
-                        .flatten()
-                        .map(|(_, s)| *s)
-                        .filter(|s| *s < size && *s > Size::Standard)
-                        .collect();
-                    let mut reach: BTreeSet<Size> = [Size::Small, Size::Standard].into();
-                    for class in asked {
-                        if self
-                            .town
-                            .view_for_size(class)
-                            .is_ok_and(|v| v.plan(&b, to.node, to.point()).is_ok())
-                        {
-                            reach.insert(class);
-                        }
-                    }
+                    let words = &proof.words;
                     let detail = self
                         .presets
                         .as_deref()
                         .and_then(|p| {
                             (1..=WEAR_NAMED).rev().find_map(|most| {
-                                let step = wear_step(p, |s| reach.contains(&s), most);
+                                let step = wear_step(p, |s| proof.reach.contains(&s), most);
                                 let said = words.replacen(sim::routes::WEAR_STEP, &step, 1);
                                 (said.len() <= replica::intents::DETAIL_MOST).then_some(said)
                             })
                         })
-                        .unwrap_or(words);
+                        .unwrap_or_else(|| words.clone());
                     return Some(Refusal {
                         name: "spot-none-free",
                         detail,
@@ -3333,6 +3321,20 @@ impl Bodies {
         self.step_with(Some(&world), now, joint)
     }
 
+    /// #9282: which of each body's hands hold something in `world`, by the hands `rules` say a thing takes, for the holds
+    /// a climb gives its hands: said before each step, and before [`Bodies::begin`] for a climb a restart carries on.
+    pub fn hands_in(&mut self, world: &Tree, rules: &replica::tree::Rules) {
+        let c = &self.runner.controller;
+        let full = c
+            .families()
+            .filter_map(|(b, family)| {
+                let full = sim::slots::hands::full_hands(world, rules, b, family);
+                (!full.is_empty()).then_some((b, full))
+            })
+            .collect();
+        self.runner.controller.set_full_hands(full);
+    }
+
     fn step_with(
         &mut self,
         world: Option<&World<'_>>,
@@ -3470,6 +3472,11 @@ impl Bodies {
             self.keep_in_place();
             let rungs = self.unstuck.after(&mut self.runner, &mut self.town);
             self.wind_log.extend(rungs);
+            // A body on a ladder link: its line of holds, once as it steps on (#5563).
+            let climbed = self.climbs.after(&self.runner, &self.town);
+            let at = self.runner.now;
+            self.wind_log
+                .extend(climbed.iter().map(|r| seat_move(at, r.body, r)));
             // Every body in a seat move, with its seat: its reach for the next tick's phase timers.
             let mut seated: Vec<(Id, Id, Id)> = self
                 .live
@@ -3568,7 +3575,7 @@ impl Bodies {
                     how = Ok(());
                 }
                 if let Err(name) = &how
-                    && let Some(said) = self.no_spot_said(world, id, body, name)
+                    && let Some(said) = self.no_spot_said(world, id, body, &planned, name)
                 {
                     self.no_spot.insert(id, said);
                 }
@@ -3801,25 +3808,43 @@ impl Bodies {
     /// `walk.blocked` (C21), steps back out of every body's room it stopped in, as a walk refused `goal-unreachable` or
     /// timed out does ([`sim::unstick::Ladder::step_back`], #5711): at its walking speed in a straight line on legal
     /// ground, at most `BACK_MAX`, never nearer another body on the way; it stays where it is when it has that room
-    /// already or no such point is found. Two bodies whose walks to neighbouring places block each other so never
-    /// rest inside each other's room. A body that takes part in anything with others ([`sim::host::Runner::takes_part`])
-    /// is never stepped: what it takes part in keeps it. The step is recorded on the ladder as a step aside, which
+    /// already or no such point is found. With no straight way out it goes back the way it came (`way`, the points it walked
+    /// through in its node's frame, oldest first, [`sim::unstick::Ladder::step_back_along`], #9248). Two bodies whose walks to neighbouring places block each other so never
+    /// rest inside each other's room. A body others hold where it is ([`sim::host::Runner::held_to_others`])
+    /// is never stepped. The step is recorded on the ladder as a step aside, which
     /// the world writes as the ladder's other rungs. Returns where it stood and where it is carried to.
-    pub fn step_out_blocked(&mut self, body: Id, goal: Vec3) -> Option<(Vec3, Vec3)> {
-        if self.runner.takes_part(body) {
+    pub fn step_out_blocked(&mut self, body: Id, goal: Vec3, way: &[Vec3]) -> Option<(Vec3, Vec3)> {
+        if self.runner.held_to_others(body) {
             return None;
         }
         let from = self.runner.controller.body(body)?.pose.position;
-        let to = self.unstuck.ladder.step_back(
-            &mut self.runner,
-            &self.town,
-            body,
-            body,
-            WALK,
-            goal,
-            None,
-        )?;
+        let ladder = &mut self.unstuck.ladder;
+        let to = ladder
+            .step_back(&mut self.runner, &self.town, body, body, WALK, goal, None)
+            .or_else(|| {
+                ladder.step_back_along(&mut self.runner, &self.town, (body, body, WALK), goal, way)
+            })?;
         Some((from, to))
+    }
+
+    /// #9248: `body`, whose form's last walk got there, comes to rest with both bodies' room from every other, near
+    /// `about` (a point in its node's frame, and how far from it): where it stands, or stepped to the nearest such place
+    /// ([`sim::unstick::Ladder::stand_apart`]). A body others hold where it is stays there.
+    pub fn stand_apart(&mut self, body: Id, about: Option<(Vec3, i64)>) -> sim::unstick::Rest {
+        if self.runner.held_to_others(body) {
+            return sim::unstick::Rest::Room;
+        }
+        self.unstuck
+            .ladder
+            .stand_apart(&mut self.runner, &self.town, (body, body, WALK), about)
+    }
+
+    /// #9248: who fills the ground within `within` of a point in `body`'s node's frame, if no place there is free to it
+    /// ([`sim::unstick::Ladder::full_about`]).
+    pub fn full_about(&self, body: Id, about: (Vec3, i64)) -> Option<Vec<Id>> {
+        self.unstuck
+            .ladder
+            .full_about(&self.runner, &self.town, body, about)
     }
 
     /// Tells the runner which bodies a make-way never steps aside: each in a move of its own (a walk, a sit, a lie, a
@@ -4265,6 +4290,17 @@ impl Bodies {
         todo: &[(Id, Id, Id, Id, Vec3, Quat)],
         joins: &BTreeMap<(Id, Id), Id>,
     ) -> (Taken, Vec<(Id, Id)>) {
+        self.take_places_facing(todo, joins, |_, _, _| false)
+    }
+
+    /// #9319: for a joined lead the given direction is the load's heading.
+    /// Its leader already faces its grip, even on the tick the walk arrives.
+    pub(crate) fn take_places_facing(
+        &mut self,
+        todo: &[(Id, Id, Id, Id, Vec3, Quat)],
+        joins: &BTreeMap<(Id, Id), Id>,
+        holds: impl Fn(Id, Id, Id) -> bool,
+    ) -> (Taken, Vec<(Id, Id)>) {
         self.retain_place_walks(|a, b, _| todo.iter().any(|t| (t.0, t.1) == (a, b)));
         self.places_off
             .retain(|k, _| todo.iter().any(|t| (t.0, t.1) == *k));
@@ -4370,7 +4406,12 @@ impl Bodies {
                 cancelled_by: Vec::new(),
             };
             if let Ok(d) = c.claim(body, &turn) {
-                let _ = c.set(body, d, Part::Facing(facing));
+                if !joins
+                    .get(&key)
+                    .is_some_and(|&join| holds(activity, body, join))
+                {
+                    let _ = c.set(body, d, Part::Facing(facing));
+                }
                 let _ = c.release(body, d);
                 self.logged.remove(&body);
             }
@@ -4499,7 +4540,7 @@ impl Bodies {
             .filter(|n| n.parent() == Some(at.floor))
             .and_then(|n| n.place())
             .map_or(at.point, |p| p.position);
-        let f = at.facing.rotate(Vec3::new(0, 0, 1_000_000)).ok()?;
+        let f = at.front().ok()?;
         Some(StepBack {
             floor: at.floor,
             centre,
@@ -4705,7 +4746,7 @@ pub enum Cut {
     Finishing,
 }
 
-/// A bare sit, lie or rise of `body` as a record for viewers (P4d D6): the `souls:form-move` event a form's move
+/// A bare sit, lie or rise of `body`, or its climb of a ladder link (#5563), as a record for viewers (P4d D6): the `souls:form-move` event a form's move
 /// writes, with the body (2) and the move's record `r` (3), its target the seat's thing; the world's, to everyone.
 fn seat_move(at: Micros, body: Id, r: &replica::moves::MoveRecord) -> Effect {
     use replica::effects::{Body, Cause, Envelope, Event, Rest};
@@ -5534,6 +5575,37 @@ mod taken_tests {
             assert_eq!(b.runner.asks.contains_key(&body), keep);
             assert_eq!(b.runner.granted.contains_key(&body), keep);
             assert_eq!(b.runner.controller.body(body).unwrap().pose.position, at);
+        }
+    }
+
+    #[test]
+    fn i9319_an_arrival_keeps_the_grip_facing_only_for_the_joined_leader() {
+        let (crew, body, join) = (id(100), id(2), id(102));
+        let at = Vec3::new(0, 0, 30 * M);
+        let (mut b, ground) = world(&[(body, at)]);
+        let grip = Quat::from_yaw_mdeg(-90_000).unwrap();
+        let outward = Quat::from_yaw_mdeg(90_000).unwrap();
+        for (a, j, expected) in [
+            (crew, Some(join), grip),
+            (id(104), Some(join), outward),
+            (crew, Some(id(105)), outward),
+            (crew, None, outward),
+        ] {
+            b.runner.controller.face(body, grip).unwrap();
+            let joins = j.map(|j| ((a, body), j)).into_iter().collect();
+            let (arrived, walked) = b.take_places_facing(
+                &[(a, body, id(108), ground, at, outward)],
+                &joins,
+                |a, b, j| (a, b, j) == (crew, body, join),
+            );
+            assert_eq!(arrived.placed, [(a, body)]);
+            assert!(walked.is_empty());
+            assert_eq!(b.runner.controller.input(body).unwrap().facing, expected);
+            b.step(b.runner.now + b.runner.tick);
+            assert_eq!(
+                b.runner.controller.body(body).unwrap().pose.orientation,
+                expected
+            );
         }
     }
 

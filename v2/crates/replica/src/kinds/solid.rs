@@ -66,14 +66,37 @@ fn numbers(r: &Value) -> Result<[i64; 7], String> {
         .map_err(|_| "a solid is [cx, cz, hx, hz, yaw, y0, y1, …]".into())
 }
 
-/// One row's collision box in the reader's frame and the row's composed turn.
-fn collision(n: [i64; 7], at: Vec3, turn: Quat) -> Result<(Solid, Quat), String> {
-    let [cx, cz, hx, hz, yaw, y0, y1] = n;
+fn row_pose(n: [i64; 7], at: Vec3, turn: Quat) -> Result<(Vec3, Quat), String> {
+    let [cx, cz, _, _, yaw, _, _] = n;
     let local = Quat::from_yaw_mdeg(yaw / 1000).map_err(pose)?;
     let origin = at
         .plus(turn.rotate(Vec3::new(cx, 0, cz)).map_err(pose)?)
         .map_err(pose)?;
     let rot = turn.then(local).map_err(pose)?;
+    Ok((origin, rot))
+}
+
+/// The actual vertices of a solid row in the reader's frame, before
+/// projection. A projected top can cover air below a tilted part.
+pub fn row_corners(row: &Value, at: Vec3, turn: Quat) -> Result<[Vec3; 8], String> {
+    let n = numbers(row)?;
+    let [_, _, hx, hz, _, y0, y1] = n;
+    if hx <= 0 || hz <= 0 || y1 <= y0 {
+        return Err("a solid needs positive half-sides and height".into());
+    }
+    let (origin, rot) = row_pose(n, at, turn)?;
+    corners(
+        Vec3::new(0, (y0 + y1) / 2, 0),
+        Vec3::new(hx, (y1 - y0) / 2, hz),
+        origin,
+        rot,
+    )
+}
+
+/// One row's collision box in the reader's frame and the row's composed turn.
+fn collision(n: [i64; 7], at: Vec3, turn: Quat) -> Result<(Solid, Quat), String> {
+    let [_, _, hx, hz, _, y0, y1] = n;
+    let (origin, rot) = row_pose(n, at, turn)?;
     let [_, qx, _, qz] = rot.parts();
     if qx != 0 || qz != 0 {
         // Whole-mm heights have an exact micrometre midpoint, including an odd-mm span.
@@ -146,9 +169,21 @@ pub fn now(fields: &BTreeMap<u64, Value>, at: Vec3, turn: Quat) -> Result<Vec<So
         .collect()
 }
 
-/// Turn every corner about its real origin, then enclose its shadow along the rotated metre X or Z basis with
-/// the longer plan projection (X on equality). The vertical band always comes from corners.
-pub fn project(centre: Vec3, axes: [Vec3; 3], at: Vec3, turn: Quat) -> Result<Solid, String> {
+/// Eight corners of a box, ordered by the sign bits of x, y and z.
+pub fn corners(centre: Vec3, half: Vec3, at: Vec3, turn: Quat) -> Result<[Vec3; 8], String> {
+    vertices(
+        centre,
+        [
+            Vec3::new(half.x, 0, 0),
+            Vec3::new(0, half.y, 0),
+            Vec3::new(0, 0, half.z),
+        ],
+        at,
+        turn,
+    )
+}
+
+fn vertices(centre: Vec3, axes: [Vec3; 3], at: Vec3, turn: Quat) -> Result<[Vec3; 8], String> {
     let mut points = [Vec3::ZERO; 8];
     for (i, p) in points.iter_mut().enumerate() {
         let mut q = centre;
@@ -162,6 +197,13 @@ pub fn project(centre: Vec3, axes: [Vec3; 3], at: Vec3, turn: Quat) -> Result<So
         }
         *p = at.plus(turn.rotate(q).map_err(pose)?).map_err(pose)?;
     }
+    Ok(points)
+}
+
+/// Turn every corner about its real origin, then enclose its shadow along the rotated metre X or Z basis with
+/// the longer plan projection (X on equality). The vertical band always comes from corners.
+pub fn project(centre: Vec3, axes: [Vec3; 3], at: Vec3, turn: Quat) -> Result<Solid, String> {
+    let points = vertices(centre, axes, at, turn)?;
     let ax = turn.rotate(Vec3::new(1_000_000, 0, 0)).map_err(pose)?;
     let az = turn.rotate(Vec3::new(0, 0, 1_000_000)).map_err(pose)?;
     let plan = |v: Vec3| i128::from(v.x).pow(2) + i128::from(v.z).pow(2);

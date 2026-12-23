@@ -20,6 +20,24 @@ pub(super) struct Path {
     length: i64,
 }
 
+impl Path {
+    /// A family node without a controller row stands at its recorded
+    /// position. Reserve the same length as for a seated body in a slot.
+    pub(super) fn recorded(
+        at: Vec3,
+        build: replica::kinds::sizes::Build,
+        slotted: bool,
+    ) -> Option<Self> {
+        let height = build.height_mm.checked_mul(1000)?;
+        Some(Self {
+            feet: [at; 2],
+            size: build.size,
+            height,
+            length: if slotted { height } else { 0 },
+        })
+    }
+}
+
 /// #9097: each place a body in the controller is held in (its thing and slot), with that place's point in its thing's
 /// frame now, as [`sim::setdown::body_on`] reads it: the point its thing lists, else its entry's (`points`); for a seat
 /// that runs round its thing, where its run has it. None when that is not known (nothing gives it, or its thing is away
@@ -146,6 +164,9 @@ pub(super) fn apart(a: Path, b: Path) -> bool {
     !near_chord(p, q, Vec3::ZERO, room)
 }
 
+// Micrometres allowed for rounding transformed coordinates.
+pub(super) const SWEEP_ROUNDING: i64 = 4;
+
 pub(super) struct Sweep {
     centres: [Vec3; 2],
     still: Option<[Vec3; 3]>,
@@ -184,9 +205,16 @@ impl Sweep {
         if over == h.at {
             return Some(down);
         }
-        let mut across = at([h.at, over])?;
+        let via = carry.remaining_corner();
+        let mut across = at([via.unwrap_or(h.at), over])?;
         across.reserve(0)?;
         across.descent = Some(Box::new(down));
+        if let Some(corner) = via {
+            let mut first = at([h.at, corner])?;
+            first.reserve(0)?;
+            first.descent = Some(Box::new(across));
+            return Some(first);
+        }
         Some(across)
     }
 
@@ -254,7 +282,7 @@ impl Sweep {
                 continue;
             }
             let extent = |s: [Vec3; 3]| s.into_iter().map(|v| dot(u, v).abs()).sum::<i128>();
-            let pad = (dot(u, u).isqrt() + 1) * (swing + 4);
+            let pad = (dot(u, u).isqrt() + 1) * (swing + i128::from(SWEEP_ROUNDING));
             axes.push((u, extent(first).max(extent(last)) + pad));
         }
         Some(Self {
@@ -421,14 +449,72 @@ pub(super) fn body_path(
     })
 }
 
-/// Advisory clearance for a joined worker and a translating crew on one ground.
-pub(super) fn walk_clearance(
+/// A world-directed offset has no moving crew to admit it. Check every
+/// occupied body against each remaining leg, including the vertical one.
+pub(super) fn offset_free(
     tree: &Tree,
     c: &Controller,
     carry: &Carry,
-    samples: [Sample; 2],
-    crew: &[(Id, Vec3)],
-    travel: Vec3,
+    places: &PlacesAt,
+    original: Option<&super::contact::Contacts>,
+) -> bool {
+    let Some(h) = carry.hoist else { return false };
+    let Some(node) = tree.handle(carry.board).and_then(|x| tree.node(x)) else {
+        return false;
+    };
+    let Some(slot) = node
+        .place()
+        .filter(|_| node.parent() == Some(carry.activity))
+    else {
+        return false;
+    };
+    let mut leg = Vec::with_capacity(3);
+    let mut from = h.at;
+    let over = (Vec3::new(h.to.0.x, h.at.0.y, h.to.0.z), h.at.1);
+    for to in carry.remaining_corner().into_iter().chain([over, h.to]) {
+        if from == to && to != h.to {
+            continue;
+        }
+        let Some(s) = Sweep::new(&carry.load, (slot.position, slot.orientation), [from, to]) else {
+            return false;
+        };
+        leg.push(s);
+        from = to;
+    }
+    c.ids().all(|id| {
+        body_path(
+            tree,
+            carry.ground,
+            c,
+            &|k| Some([*c.body(k)?; 2]),
+            id,
+            Some(places),
+        )
+        .is_some_and(|path| {
+            leg.iter().all(|s| s.clear(path))
+                || (leg.len() == 2
+                    && leg[1].clear(path)
+                    && original.is_some_and(|pair| pair.opens(tree, c, carry, id)))
+        })
+    })
+}
+
+/// A piece of a crew's walk: each member's feet at its start and its end, and its load's samples there.
+pub(super) type Piece = (Vec<(Id, [Vec3; 2])>, [Sample; 2]);
+
+/// A piece with the room its load takes on it, read once however many workers and places are asked for.
+pub(super) type Swept = (Piece, Option<Sweep>);
+
+pub(super) fn swept(tree: &Tree, carry: &Carry, piece: Piece) -> Swept {
+    let material = Sweep::held(tree, carry, piece.1);
+    (piece, material)
+}
+
+/// Advisory clearance for a joined worker and a crew that walks one straight piece on one ground.
+pub(super) fn walk_clearance(
+    c: &Controller,
+    carry: &Carry,
+    ((crew, _), material): &Swept,
     (walker, feet): (Id, [Vec3; 2]),
 ) -> Option<bool> {
     let body = |id, feet| {
@@ -447,10 +533,9 @@ pub(super) fn walk_clearance(
         })
     };
     let walking = body(walker, feet)?;
-    let material = Sweep::held(tree, carry, samples)?;
-    for &(id, at) in crew {
-        let target = at.plus(travel).ok()?;
-        if !apart(body(id, [at, target])?, walking) {
+    let material = material.as_ref()?;
+    for &(id, way) in crew {
+        if !apart(body(id, way)?, walking) {
             return Some(false);
         }
     }

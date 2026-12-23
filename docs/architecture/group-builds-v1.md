@@ -45,9 +45,10 @@ and passes its place over. A walk held up is asked again from where the crew sta
 does not leave by itself (a seated part, another floor, one of the crew), it is given up; held up by a body that is not of the crew, the crew holds up to 10 s and walks on
 once that body has gone by.
 A lift that has begun and that a body then holds says whose body it is after 5 s, and is counted as a refused put is
-(#9219): after a minute the world ends the lift, the part goes back down where it was taken up, its place is passed over
-until that body has moved, and the build goes on elsewhere. While someone stands where it would come down, the crew
-holds it and the build names them. An ordinary carry says whom its lift waits for and keeps its part.
+(#9219). After a minute the crew passes the place over until that person moves. It keeps holding the part until
+it can return it safely to the pickup point (#9419). While someone stands where it would come down, the build
+names them when visible. A request to leave waits for the same return. After a safe return the build can work
+elsewhere. An ordinary carry says whom its lift waits for and keeps its part.
 The exact policy boundary, affected files and estimate must amend the task before implementation; this contract
 prescribes no new policy field or API.
 
@@ -65,6 +66,13 @@ that is refused keeps the part held and is the wait until it is safe. A put that
 counted with the others. Another cause starts its own time again, but all of them together last at most 60 s from when
 the part last came nearer its place. A put whose time is up is asked once more before the place is passed over. One wait
 has no such end: a member who has not yet come to its place.
+
+If the world sets a lifted part down on its way before a fit, the build counts that failed delivery against the
+empty place. The second failure passes the place over and records the reason even when a different crew took
+the part. Moving the named obstruction, a new join or a minute of world time lets the build try again. Filling
+the place clears the count. Deliberate set-downs, departures and restart recovery do not count (#9202).
+The event can name a public obstacle. The node keeps an anonymous explanation for later readers. Both
+give the planned place in field 8. Restart clears these waits and starts a fresh count.
 
 A member kept off its working place by a body standing there or in the way is such a wait too, and nobody joins again
 for it (#9185). The build names that body, does what needs another working place, and tries this one again once the body

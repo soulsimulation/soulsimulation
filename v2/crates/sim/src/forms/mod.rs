@@ -36,7 +36,10 @@
 //!   seats, so four Souls board one balloon at once. A form that only links the actor to the thing holds it shared too
 //!   ([`own_links_only`]). While a body is still on its way to its place, another's act that takes no place is refused
 //!   for it only when it could make the walk end wrong ([`touch`], #9214), and what the walker's act needs of the thing
-//!   is asked again as it gets there ([`Forms::arrivals`]). The log's reservation link is the same either way. However
+//!   is asked again as it gets there ([`Forms::arrivals`]). What any act needs of the thing is asked once more as its
+//!   effects land, when another has changed it since (`Forms::still_needed`): a slow act let in while a Soul walked
+//!   there, or one a member left in the middle of, writes nothing on needs that no longer hold. The log's reservation
+//!   link is the same either way. However
 //!   a run ends, one entry removes the reservation and names the ending (a `souls:form-ended` event with its name),
 //!   and the world ends the run's walk, move and timers with it: no path frees one alone. Ending never undoes an
 //!   effect.
@@ -415,6 +418,32 @@ struct FormRun {
     kinds: BTreeMap<Id, Name>,
 }
 
+impl FormRun {
+    /// Whether its body comes to rest where the walk in progress ends (#9248): its form's last step, in no long form,
+    /// with nothing taken in hand or put down from there.
+    fn rests(&self) -> bool {
+        self.long.is_none()
+            && self.runner.last_walk()
+            && !self.effects.iter().any(|e| {
+                matches!(
+                    e,
+                    form_runner::Effect::Take { .. } | form_runner::Effect::Put { .. }
+                )
+            })
+    }
+}
+
+/// How a run whose last walk got there goes on ([`Forms::settle`], #9248).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Settle {
+    /// Its body stays where the walk ended.
+    Here,
+    /// The world is carrying its body to a place with room: it goes on there.
+    Stepping,
+    /// There is no such place: the run ends refused, and nothing of it is done.
+    Full(Refusal),
+}
+
 /// Whether a put of loose `thing` is within `body`'s reach where it stands now (#7235), or the words of why not: the
 /// measure, as far as its Soul may be told it ([`Geometry::reach_told`], #8799). `None` where it is not measured.
 fn in_hand<G: Geometry>(geometry: &G, body: Id, thing: Id) -> Option<Result<(), String>> {
@@ -641,8 +670,11 @@ struct Noted {
     uses_held: bool,
     /// What it needs and changes of its thing (#9214); none when that is not known.
     touch: Option<touch::Touch>,
-    /// The form and its arguments, when it needs something of its thing's state: asked again as a walk ends (#9214).
+    /// The form and its arguments, when it needs something of its thing's state: asked again as a walk ends, and as its
+    /// effects land when what the needs read has changed (#9214).
     asked: Option<(String, form_runner::Args)>,
+    /// What those needs read of the thing, as it was when they were last decided.
+    seen: touch::Seen,
 }
 
 /// A body whose walk brought it to the place its act takes (#9214): the host decides whether what the act needs of the
@@ -669,6 +701,7 @@ fn arrival<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> Option<replica:
     let Some(Step::WalkTo { at, on, face, .. }) = fr.runner.step() else {
         return None;
     };
+    let on = *on;
     let b = w.controller.body(fr.body)?;
     if b.pose.frame.slot.is_some() {
         return None;
@@ -679,7 +712,7 @@ fn arrival<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> Option<replica:
         stand: false,
         on: place,
     }) = fr.runner.next_step()
-        && place == on
+        && *place == on
         && let Some(place_at) = w
             .places
             .as_ref()
@@ -687,6 +720,36 @@ fn arrival<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> Option<replica:
     {
         return place_at.sat_facing().ok();
     }
+    let here = |off: Vec3| off_thing(w, fr, on, off);
+    let toward =
+        |off: Vec3| here(off).and_then(|to| crate::controller::facing_toward(b.pose.position, to));
+    match face {
+        Some(f) => {
+            // the stand point's way, from wherever the walk ended (a body cannot stand there: the nearest place)
+            let to = here(add(*at, *f))?;
+            let from = here(*at)?;
+            crate::controller::facing_toward(from, to)
+        }
+        None => toward(*at).or_else(|| toward(Vec3::ZERO)),
+    }
+}
+
+fn add(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3::new(
+        a.x.saturating_add(b.x),
+        a.y.saturating_add(b.y),
+        a.z.saturating_add(b.z),
+    )
+}
+
+/// The point `off` from the origin of the thing run `fr`'s walk goes to (`on`, else the run's own), in the frame its
+/// body stands in. The node is read as the runner read it (the world's geometry, else the tree).
+fn off_thing<G: Geometry, R>(
+    w: &World<'_, G, R>,
+    fr: &FormRun,
+    on: Option<Id>,
+    off: Vec3,
+) -> Option<Vec3> {
     let node = on.unwrap_or(fr.node);
     let (parent, origin) = match w.geometry.read(node) {
         Some(s) => (s.parent?, s.position),
@@ -695,33 +758,27 @@ fn arrival<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> Option<replica:
             (n.parent()?, n.place().map_or(Vec3::ZERO, |p| p.position))
         }
     };
-    let frame = b.pose.frame.node;
-    let here = |p: Vec3| {
-        if parent == frame {
-            Some(p)
-        } else {
-            replica::select::point_in(w.tree, parent, p, frame).ok()
-        }
-    };
-    let add = |a: Vec3, b: Vec3| {
-        Vec3::new(
-            a.x.saturating_add(b.x),
-            a.y.saturating_add(b.y),
-            a.z.saturating_add(b.z),
-        )
-    };
-    let point = add(origin, *at);
-    let toward =
-        |p: Vec3| here(p).and_then(|to| crate::controller::facing_toward(b.pose.position, to));
-    match face {
-        Some(f) => {
-            // the stand point's way, from wherever the walk ended (a body cannot stand there: the nearest place)
-            let to = here(add(point, *f))?;
-            let from = here(point)?;
-            crate::controller::facing_toward(from, to)
-        }
-        None => toward(point).or_else(|| toward(origin)),
+    let (p, frame) = (
+        add(origin, off),
+        w.controller.body(fr.body)?.pose.frame.node,
+    );
+    if parent == frame {
+        Some(p)
+    } else {
+        replica::select::point_in(w.tree, parent, p, frame).ok()
     }
+}
+
+/// Whether run `fr`'s body stands on the point its walk step names (#9248): its entry's own, no approach to the thing.
+fn on_named_point<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> bool {
+    let Some(Step::WalkTo { point, at, on, .. }) = fr.runner.step() else {
+        return false;
+    };
+    let stands = w.controller.body(fr.body).map(|b| b.pose.position);
+    point.as_str() != form_runner::TO_THING
+        && off_thing(w, fr, *on, *at)
+            .zip(stands)
+            .is_some_and(|(p, q)| crate::orders::apart(p, q) <= crate::orders::ARRIVED)
 }
 
 /// The seats a form done at `node` reserves in place of its whole thing (#4575), read from the form's entry as bound:
@@ -966,6 +1023,11 @@ fn own_links_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -
         })
 }
 
+/// The world as an act's needs are decided on it: the tree, what this tick wrote not in it yet.
+fn judged(tree: &Tree) -> amounts::View<'_> {
+    amounts::View { tree, out: &[] }
+}
+
 /// Whether `step` changes the body's posture (a seat taken or left, a ground posture): a run in one is let finish it.
 fn posture(step: &Step) -> bool {
     matches!(step, Step::Sit { .. } | Step::Rise | Step::Settle { .. })
@@ -1040,6 +1102,15 @@ pub struct Forms {
     /// Runs whose rise ended while the world still carries their body out of the seat (E11d, a climb out): each is
     /// woken by how its move ended once the body stands on the floor ([`Forms::tick`]).
     landing: BTreeMap<RunId, Name>,
+    /// Whether the caller sees to the room a body stands with once its form's last walk got there (#9248): such a run is
+    /// kept for [`Forms::take_rested`] until [`Forms::settle`] says. Off, each goes on in the tick its walk ends.
+    pub apart: bool,
+    /// Those runs since the caller last took them.
+    rested: Vec<RunId>,
+    /// The bodies whose run ended refused in the tick its walk got there, since the caller last took them.
+    walk_ended: Vec<Id>,
+    /// Those stepped to a place with room ([`Settle::Stepping`]): each goes on once the world has carried its body there.
+    settling: BTreeSet<RunId>,
     /// Runs whose sit a body moving across its way holds (P4e, `place-way-crossing`): node, slot, lie and stand, asked
     /// again each tick ([`Forms::tick`]) until it starts or is refused.
     seat_way: BTreeMap<RunId, (Id, u64, bool, bool)>,
@@ -2772,7 +2843,12 @@ impl Forms {
             args,
         };
         let binding = bound.as_ref().ok();
-        self.note(intent.id, &act, binding.map(|(s, e)| (&s[..], &e[..])));
+        self.note(
+            w.tree,
+            intent.id,
+            &act,
+            binding.map(|(s, e)| (&s[..], &e[..])),
+        );
         match bound {
             Ok((steps, effects)) => self.start(w, body, node, intent, steps, effects, limits, now),
             Err(stages) => self.start_stages(w, body, node, intent, stages, limits, now),
@@ -2832,9 +2908,11 @@ impl Forms {
     /// Keeps what act `intent`'s entry says of it, before [`Forms::start`]: whether its form needs a thing in the
     /// actor's hand (#5608: a `hand` need that `holds` a kind, or `held_by_actor`; its run's moves use what that hand
     /// holds and are given no empty hand), and what it needs and changes of its thing (#9214, [`touch`]), from its steps
-    /// and effects as `bound` (none for a long form). The run takes it as it opens; a start that does not open drops it.
+    /// and effects as `bound` (none for a long form), and what its needs read of the thing on `tree`, which they were
+    /// decided on. The run takes it as it opens; a start that does not open drops it.
     pub fn note(
         &mut self,
+        tree: &Tree,
         intent: Id,
         act: &touch::Act<'_>,
         bound: Option<(&[Step], &[form_runner::Effect])>,
@@ -2859,12 +2937,14 @@ impl Forms {
             .as_ref()
             .is_some_and(touch::Touch::needs_state)
             .then(|| (act.form.to_owned(), act.args.clone()));
+        let seen = touch.as_ref().map(|t| t.seen(&judged(tree), act.node));
         self.noted.insert(
             intent,
             Noted {
                 uses_held,
                 touch,
                 asked,
+                seen: seen.unwrap_or_default(),
             },
         );
     }
@@ -2889,7 +2969,14 @@ impl Forms {
             stand,
         };
         match still {
-            Ok(()) => self.handle(w, arrival.run, sit, now),
+            Ok(()) => {
+                if let Some(fr) = self.runs.get_mut(&arrival.run)
+                    && let Some(t) = &fr.noted.touch
+                {
+                    fr.noted.seen = t.seen(&judged(w.tree), fr.node);
+                }
+                self.handle(w, arrival.run, sit, now);
+            }
             Err(r) => self.end_refused(w, arrival.run, r, now),
         }
     }
@@ -3345,14 +3432,18 @@ impl Forms {
             &mut staged,
             |h| fr.runner.wake(h, why),
         );
-        let effect = match fr.runner.take_effect() {
+        let (lands, body, node) = (fr.runner.take_effect(), fr.body, fr.node);
+        let sets = sets_of(&fr.effects);
+        let effect = match lands {
             // #8300: checked again as the effects commit, a part turning as they land (a door's leaf, once its open's
             // swing is played): a body that came into its sweep while the move played stops it as one there at the
             // move's start does, and the thing stays as it was.
-            true => match swing_refusal(w, fr.body, fr.node, &sets_of(&fr.effects)) {
+            // #9214: and what the act needs of its thing, when another has changed it since.
+            true => match swing_refusal(w, body, node, &sets).or_else(|| self.still_needed(w, run))
+            {
                 Some(r) => Err(r),
                 None => {
-                    let (geometry, body) = (w.geometry, fr.body);
+                    let geometry = w.geometry;
                     let within = move |thing: Id| in_hand(geometry, body, thing);
                     // #7898: the seats the world holds, which no thing is put or made into
                     let slots = w.places.as_ref().map(|p| &*p.slots);
@@ -3426,6 +3517,33 @@ impl Forms {
             return self.finish(w, run, name("left"), now);
         }
         self.handle(w, run, next, now);
+    }
+
+    /// Why run `run`'s effects may not land now (#9214): what its act needs of its thing was decided when it was asked, or
+    /// as its walk ended, and somebody has changed it since so that it no longer holds. Asked only when what the needs
+    /// read differs from then, the entries written this tick counted. Never of a leave, which is always taken, nor of an
+    /// act on the body itself, whose one run is its own.
+    fn still_needed<G: Geometry, R: Reach>(
+        &self,
+        w: &World<'_, G, R>,
+        run: RunId,
+    ) -> Option<Refusal> {
+        let fr = self.runs.get(&run)?;
+        let (form, args) = fr.noted.asked.as_ref()?;
+        let touch = fr.noted.touch.as_ref()?;
+        if fr.node == fr.body || touch.gives_up() {
+            return None;
+        }
+        let view = amounts::View {
+            tree: w.tree,
+            out: &self.out,
+        };
+        if touch.seen(&view, fr.node) == fr.noted.seen {
+            return None;
+        }
+        w.reach
+            .still_needed(&self.out, fr.body, fr.node, form, args)
+            .err()
     }
 
     /// The world refused run `run`'s step as it started it (a move out of reach, a seat taken): the run is woken by
@@ -3538,8 +3656,10 @@ impl Forms {
                 // #9214: what the act needs of the thing was decided as the walk began; the thing may have changed since.
                 if fr.walked
                     && self.asks_arrivals
-                    && let Some((form, args)) = fr.noted.asked.take()
+                    && let Some((form, args)) = fr.noted.asked.clone()
                 {
+                    // (asked once for this walk)
+                    fr.walked = false;
                     self.arrivals.push(Arrival {
                         run,
                         body,
@@ -4202,6 +4322,7 @@ impl Forms {
         self.planning.remove(&run);
         self.committing.remove(&run);
         self.landing.remove(&run);
+        self.settling.remove(&run);
         self.seat_way.remove(&run);
         self.still_way.remove(&run);
         self.still_told.remove(&run);
@@ -4350,6 +4471,30 @@ impl Forms {
                 self.wake(w, run, Woke::Moved(how), now);
             }
         }
+        let settled: Vec<RunId> = self
+            .settling
+            .iter()
+            .filter(|run| {
+                self.runs
+                    .get(run)
+                    .is_none_or(|fr| !w.controller.carried(fr.body))
+            })
+            .copied()
+            .collect();
+        for run in settled {
+            self.settling.remove(&run);
+            // It turns to its thing again from where it stands now (#9248).
+            if let Some(fr) = self.runs.get(&run)
+                && let Some(q) = arrival(w, fr)
+                && let Ok(d) = w
+                    .controller
+                    .claim(fr.body, &skills::route::Route::sent(0, 0).shape())
+            {
+                let _ = w.controller.set(fr.body, d, Part::Facing(q));
+                let _ = w.controller.release(fr.body, d);
+            }
+            self.wake(w, run, Woke::Walked(Progress::Done), now);
+        }
         for (run, (node, slot, lie, stand)) in std::mem::take(&mut self.seat_way) {
             if self.runs.contains_key(&run) {
                 let sit = Next::Sit {
@@ -4474,13 +4619,88 @@ impl Forms {
             {
                 fr.walked = true;
             }
+            // #9248: there, and nothing more to do with its body: the caller sees that it stands apart first.
+            let there = self.apart && p == Progress::Done;
+            if there && self.runs.get(&run).is_some_and(FormRun::rests) {
+                self.rested.push(run);
+                continue;
+            }
+            let kept = there && self.runs.get(&run).is_some_and(|fr| on_named_point(w, fr));
             self.wake(w, run, Woke::Walked(p), now);
+            let refused = |e: &Ended| e.run == run && e.how.as_str() != "done";
+            if there && !kept && self.ended.iter().rev().any(refused) {
+                self.walk_ended.push(body);
+            }
+        }
+    }
+
+    /// The bodies whose run ended refused in the tick its walk got there since the last call ([`Forms::apart`], #9248):
+    /// what was to follow was not done, so each stays where the walk left it. None that stands on a point its entry
+    /// names.
+    pub fn take_walk_ended(&mut self) -> Vec<Id> {
+        std::mem::take(&mut self.walk_ended)
+    }
+
+    /// The runs whose last walk got there since the last call ([`Forms::apart`]), each with its body and its thing. The
+    /// caller settles every one in the same tick ([`Forms::settle`]).
+    pub fn take_rested(&mut self) -> Vec<(RunId, Id, Id)> {
+        std::mem::take(&mut self.rested)
+            .into_iter()
+            .filter_map(|run| self.runs.get(&run).map(|fr| (run, fr.body, fr.node)))
+            .collect()
+    }
+
+    /// The types of the links run `run` gives its body to its thing (a role joined): none once it has ended.
+    pub fn links_made(&self, run: RunId) -> Vec<Name> {
+        self.runs
+            .get(&run)
+            .into_iter()
+            .flat_map(|fr| &fr.effects)
+            .filter_map(|e| match e {
+                form_runner::Effect::Link {
+                    ty,
+                    soul: false,
+                    next: None,
+                    ..
+                } => Some(ty.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Run `run`, one of [`Forms::take_rested`]'s, goes on as `how` says.
+    pub fn settle<G: Geometry, R: Reach>(
+        &mut self,
+        w: &mut World<'_, G, R>,
+        run: RunId,
+        how: Settle,
+        now: Micros,
+    ) {
+        match how {
+            Settle::Here => self.wake(w, run, Woke::Walked(Progress::Done), now),
+            Settle::Stepping => {
+                self.settling.insert(run);
+            }
+            Settle::Full(r) => self.end_refused(w, run, r, now),
         }
     }
 
     /// Runs a timer the due list handed back, at its due time: a move's phase timer (B2's [`Moves::fire`]; a move's
     /// end wakes its run) or a run's own timer. Returns whether it was either; any other timer is the caller's.
     pub fn fire<G: Geometry, R: Reach>(&mut self, w: &mut World<'_, G, R>, t: &Timer) -> bool {
+        // #9214: a sit whose act lands as it hands the body over is not begun to its end when what the act needs no longer
+        // holds: the seat is given back and the body stands where it walked to, nothing of the act done.
+        if let Some(&run) = self.by_body.get(&t.node)
+            && let Some(fr) = self.runs.get(&run)
+            && matches!(fr.runner.step(), Some(Step::Sit { .. }))
+            && fr.runner.lands_at_contact()
+            && fr.mv.is_some()
+            && fr.mv == w.moves.instance_of(t)
+            && let Some(r) = self.still_needed(w, run)
+        {
+            self.end_refused(w, run, r, t.due);
+            return true;
+        }
         // A seat's move fires through the places (C17): its contact hands the body into the slot, a rise's out.
         let fired = match w.places.as_mut() {
             Some(s) if s.slots.held_by(t.node).is_some() => {

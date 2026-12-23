@@ -728,6 +728,8 @@ pub struct Controller {
     /// stepped out of any body's room once they stand ([`Controller::landed_by_bound`]); the runner drops those left
     /// at its next tick.
     bounded: BTreeMap<Id, i64>,
+    /// The hands of each body that hold something, as the world last said ([`Controller::set_full_hands`]).
+    full_hands: BTreeMap<Id, BTreeSet<Name>>,
 }
 
 /// Moves `body` from one of the controller's maps to the other, at rest in `pose`, for the driver steering it.
@@ -1000,6 +1002,22 @@ impl Controller {
                 .map(|r| r.name.clone())
                 .collect()
         })
+    }
+
+    /// Each body's hands that hold something now, from the world's tree ([`crate::slots::hands::full_hands`], #9282): a
+    /// body not named has none full.
+    pub fn set_full_hands(&mut self, full: BTreeMap<Id, BTreeSet<Name>>) {
+        self.full_hands = full;
+    }
+
+    /// The hands `body` climbs with, in its family's order: a hand that holds something takes no hold (#9282), whether
+    /// the climb is along a ladder or up a line of holds into a place.
+    pub fn climbing_hands(&self, body: Id) -> Vec<Name> {
+        let mut hands = self.limbs(body, Class::Manipulator);
+        if let Some(full) = self.full_hands.get(&body) {
+            hands.retain(|h| !full.contains(h));
+        }
+        hands
     }
 
     /// The admitted build, retained separately from the mover's position.
@@ -1390,6 +1408,16 @@ impl Controller {
         self.carry(body, track)?;
         if let Some(trip) = &mut self.slot(body)?.trip {
             trip.driver = Some(driver);
+        }
+        Ok(())
+    }
+
+    /// A move can start after the mover has stepped for this tick. Publish its starting turn with the
+    /// move, and keep that input for subsequent steps. A body already in a slot keeps its local pose.
+    pub(crate) fn face_now(&mut self, body: Id, driver: Driver, facing: Quat) -> R<()> {
+        self.set(body, driver, Part::Facing(facing))?;
+        if let Some(s) = self.bodies.get_mut(&body) {
+            s.moved.pose.orientation = facing;
         }
         Ok(())
     }
@@ -1945,6 +1973,11 @@ impl Controller {
         Some(&self.bodies.get(&body)?.track.as_ref()?.line)
     }
 
+    /// How fast the track `body` is carried along carries it, µm a second, if one does (#5563).
+    pub fn track_speed(&self, body: Id) -> Option<i64> {
+        Some(self.bodies.get(&body)?.track.as_ref()?.speed)
+    }
+
     /// Whether `body` is being carried, across a link or by the world's own rule (a track or a glide).
     pub fn carried(&self, body: Id) -> bool {
         self.bodies
@@ -1971,6 +2004,14 @@ impl Controller {
     /// Every body the controller holds, each once: those it steps and those resting in a slot (seated, lying, rising).
     pub fn ids(&self) -> impl Iterator<Item = Id> + '_ {
         self.bodies.keys().chain(self.rested.keys()).copied()
+    }
+
+    /// The same bodies as [`Controller::ids`], with their families in one pass.
+    pub fn families(&self) -> impl Iterator<Item = (Id, &Family)> {
+        self.bodies
+            .iter()
+            .chain(&self.rested)
+            .map(|(&id, slot)| (id, slot.claims.family()))
     }
 
     /// Sets one part of `body`'s input, if `driver` holds its resources (`resource-not-held`, `resource-missing`).

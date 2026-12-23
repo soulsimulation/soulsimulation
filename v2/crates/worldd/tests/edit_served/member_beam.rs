@@ -62,6 +62,18 @@ fn supported_sized(
     bodies: Option<&str>,
     before_frames: impl FnOnce(&mut Yard),
 ) -> (Yard, Id, Id, u64) {
+    supported_seeded(tag, shade, floating, right, bodies, None, before_frames)
+}
+
+fn supported_seeded(
+    tag: &str,
+    shade: bool,
+    floating: bool,
+    right: bool,
+    bodies: Option<&str>,
+    setup: Option<(Id, (i64, i64))>,
+    before_frames: impl FnOnce(&mut Yard),
+) -> (Yard, Id, Id, u64) {
     let d = scratch(tag);
     let (facts, slots) = if shade {
         super::super::shade::shade_world(&d, true)
@@ -134,6 +146,9 @@ fn supported_sized(
         set(&mut world, "souls", json::Value::Arr(rows));
         std::fs::write(path, world.to_json()).unwrap();
     }
+    if let Some((id, _)) = setup {
+        static_creator(&w, id);
+    }
     let socket = d.join("s");
     let server = serve_clocked(&w, &socket);
     server.line("listening ", 120);
@@ -156,7 +171,10 @@ fn supported_sized(
             let put = BTreeMap::from([(1, y.id(site).to_value()), (2, Value::Uint(y.slots[slot]))]);
             y.ok(a, "part:put", crew, put, "seat the bent");
             y.leave(b, crew);
-            y.walk(&[(b, (-2_500, 3 * dz))], "clear the approach");
+            let away = setup
+                .filter(|_| b == 4)
+                .map_or((-2_500, 3 * dz), |(_, point)| point);
+            y.walk(&[(b, away)], "clear the approach");
         }
     } else {
         before_frames(&mut y);
@@ -557,6 +575,42 @@ fn member_shade_rail_after_joins() {
             "one rail does not free either bent"
         );
     }
+}
+
+/// #9278 away from the rack. A free body stops a carrier of the lifted
+/// rail. Leave it there through the set-down and pass-over, then walk it off.
+#[test]
+fn i9278_a_rail_set_down_for_a_bystander_goes_onto_both_bents_after_it_leaves() {
+    use super::member_part::{passed_over, recover_after};
+
+    let (mut y, site, stock, slot) = supported("ms-rail-wait", true);
+    y.walk(&[(2, (-2_800, 963))], "beside the rail's way");
+    let body = body_of(&y.w, y.hands[2].soul);
+    let stood = body_at(&y.w, body);
+    let who = replica::world_model::show(body);
+    let members = [1, 0, 5];
+    let parent = join(&mut y, site, &members, 6);
+    let why = "part.way-blocked";
+    until(&y.w, || reason(&y.w, why).is_some());
+    let (build, words) = reason(&y.w, why).unwrap();
+    assert_eq!(build, parent);
+    assert!(words.contains(&who), "{words}");
+    assert!(phase(&y.w, stock, "souls:lifted"));
+    assert!(!phase(&y.w, stock, "souls:set-down"));
+    pass(&y.w, Duration::from_secs(60));
+    until(&y.w, || passed_over(&y.w, why).is_some());
+    let said = passed_over(&y.w, why).unwrap();
+    assert!(
+        said.contains(&format!(
+            "place {slot} is passed over until {who} has moved"
+        )),
+        "{said}"
+    );
+    assert_eq!(body_at(&y.w, body), stood);
+    recover_after(&mut y, (site, stock, slot), &members, (2, (-2_800, 5_000)));
+    let mut both = [y.id("timber-bent-1"), y.id("timber-bent-2")];
+    both.sort();
+    assert_eq!(y.joined(stock), both);
 }
 
 // Two fresh holders stay with the supports through the first connection.
@@ -1578,3 +1632,126 @@ fn holding_stance_blocked_fit_refuses_until_spare_releases() {
 
 #[path = "clear_of_carriers.rs"]
 mod clear_of_carriers;
+
+/// #9405. The former helper has already left its bent. The rail is still
+/// beside that helper when a carrier asks to leave the build.
+#[test]
+fn a_former_helper_can_walk_away_from_the_side_of_a_held_rail() {
+    use worldd::engine::steps::pending_member_leave_answers;
+    let author = creator(0xe9);
+    let (mut y, site, stock, _) = supported_seeded(
+        "rail-out",
+        true,
+        false,
+        false,
+        None,
+        Some((author.0, (-2477, 4381))),
+        |_| {},
+    );
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let socket = y.w.dir.parent().unwrap().join("s");
+    let (_, rules) = served_copy(&y.w);
+    let blocks = [-1, 1].map(|sign| {
+        let mut op = on_ground(
+            &y.w,
+            &rules,
+            "mars:pallet_crates",
+            ((x - 1600) * 1000, (z + sign * 1840) * 1000),
+        );
+        let Op::Place { name, .. } = &mut op else {
+            unreachable!()
+        };
+        *name = if sign < 0 { 1 } else { 2 };
+        op
+    });
+    let ids = super::member_bay::place(&y.w, &socket, author, &blocks);
+    let parent = join(&mut y, site, &[1, 0, 5], 6);
+    let w = &y.w;
+    let helper = body_of(w, y.hands[4].soul);
+    let bents = [y.id("timber-bent-1"), y.id("timber-bent-2")];
+    let start = world_tick(w);
+    while where_is(w, stock).0 == Some(w.ground) {
+        assert!(world_tick(w) - start < 600);
+        pass(w, Duration::from_millis(500));
+    }
+    let lifted = world_tick(w);
+    while world_tick(w) - lifted < 450 {
+        pass(w, Duration::from_millis(500));
+    }
+    super::member_bay::edit_from(
+        w,
+        &socket,
+        author,
+        100,
+        &[Op::Remove {
+            node: Ref::Node(ids[&2]),
+        }],
+        false,
+    );
+    assert!(served_copy(w).0.tree().handle(ids[&2]).is_none());
+    // The crew is held on approach. Let it keep trying the turn before
+    // the carrier asks to leave. No request has been sent to the helper.
+    while reason(w, "member.crew-held-up").is_none() {
+        assert!(world_tick(w) - start < 2400);
+        pass(w, Duration::from_millis(500));
+    }
+    assert_eq!(reason(w, "member.crew-held-up").unwrap().0, parent);
+    pass(w, Duration::from_secs(19));
+    let child = where_is(w, stock).0.unwrap();
+    assert_ne!(child, w.ground);
+    assert_ne!(child, site);
+    let before = body_at(w, helper);
+    assert_eq!(y.hands[4].crew, None);
+    y.hands[0].send("activity:leave", parent, BTreeMap::new());
+    pass(w, Duration::from_secs(5));
+    assert_eq!(tree_members(w, parent), Some(3));
+    assert_eq!(bents.map(|b| crews_on(w, b)), [(1, 0), (1, 0)]);
+    assert_eq!(body_at(w, helper), before);
+    assert_eq!(where_is(w, stock).0, Some(child));
+    assert!(logged(w).iter().flat_map(|p| &p.effects).any(|e| {
+        e.envelope.node == child
+            && e.events
+                .iter()
+                .flatten()
+                .any(|v| v.name.as_str() == "souls:set-down-waiting")
+    }));
+    let pending = pending_member_leave_answers(served_copy(w).0.tree());
+    assert_eq!(pending.len(), 1);
+    let leave = &pending[0];
+    assert_eq!(leave.request.actor, Actor::Soul(y.hands[0].soul));
+    assert_eq!(leave.request.sequence, y.hands[0].sequence);
+    let goal = Vec3::new(before.x + 600_000, 0, before.z - 300_000);
+    y.hands[4].walk_to(w.ground, goal);
+    pass(w, Duration::from_secs(6));
+    let now = body_at(w, helper);
+    assert!(
+        (now.x - goal.x).pow(2) + (now.z - goal.z).pow(2) < 80_000_i64.pow(2),
+        "{before:?} {now:?}"
+    );
+    assert_eq!(where_is(w, stock).0, Some(w.ground));
+    assert_eq!(tree_members(w, parent), Some(2));
+    assert_eq!(bents.map(|b| crews_on(w, b)), [(1, 0), (1, 0)]);
+    assert!(pending_member_leave_answers(served_copy(w).0.tree()).is_empty());
+    for i in [0, 4] {
+        let got = socket_end(&mut y.hands[i].s);
+        assert_eq!(got.kind, 1, "{got:?}");
+    }
+    assert_eq!(
+        logged(w)
+            .iter()
+            .flat_map(|p| &p.effects)
+            .filter(|e| e.envelope.node == parent
+                && e.envelope.cause == replica::effects::Cause::Intent(leave.intent)
+                && e.events
+                    .iter()
+                    .flatten()
+                    .any(|v| v.name.as_str() == "souls:activity-left"))
+            .count(),
+        1
+    );
+    y.hands[0].s.set_nonblocking(true).unwrap();
+    assert!(
+        matches!(y.hands[0].s.read(&mut [0]),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock)
+    );
+    super::super::member_wait::replayed_state(w, &served_copy(w).0);
+}

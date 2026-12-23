@@ -94,6 +94,7 @@ fn world(placed: &Placed, at: i64) -> Result<Bodies, Refusal> {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })?;
     let refused = b.seat_placed(placed, &Default::default(), at);
     assert!(refused.is_empty(), "handed back into the slot: {refused:?}");
@@ -194,6 +195,7 @@ fn i7292_a_restart_with_no_kept_place_stands_the_body_at_its_seats_stand_point()
         // Two places, 600 mm apart.
         more: vec![Vec3::new(600_000, 0, 0)],
         turns: Vec::new(),
+        yaw: 0,
     };
     let stand = seat.stand().expect("the seat's stand point");
     let placed = Placed::from([(

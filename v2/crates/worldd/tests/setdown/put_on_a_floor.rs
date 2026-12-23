@@ -55,14 +55,14 @@ const BOWLS: i64 = 14;
 const BOWLS_AT: [i64; 2] = [-4_000, 12_000];
 
 /// One end of the gateway's socket: who acts, the last sequence, and the world's lineage.
-struct Client(UnixStream, Actor, u64, Scope);
+pub(crate) struct Client(UnixStream, Actor, u64, Scope);
 
 fn int(v: i64) -> Value {
     u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
 }
 
 impl Client {
-    fn act(
+    pub(crate) fn act(
         &mut self,
         verb: &str,
         target: Option<Id>,
@@ -130,7 +130,7 @@ impl Client {
     }
 
     /// Walks to `at` (mm, the frame of floor or ground `node`).
-    fn walk(&mut self, node: Id, at: [i64; 3]) {
+    pub(crate) fn walk(&mut self, node: Id, at: [i64; 3]) {
         let to = Value::Array(at.iter().map(|v| int(v * 1_000)).collect());
         let walked = self.act("eden:walk", Some(node), BTreeMap::from([(1, to)]));
         walked.unwrap_or_else(|e| panic!("walk to {at:?}: {e}"));
@@ -138,7 +138,7 @@ impl Client {
 }
 
 /// A served world; ended when dropped.
-struct Served(Child);
+pub(crate) struct Served(Child);
 
 impl Drop for Served {
     fn drop(&mut self) {
@@ -147,7 +147,7 @@ impl Drop for Served {
     }
 }
 
-fn serve(dir: &Path) -> Served {
+pub(crate) fn serve(dir: &Path) -> Served {
     let mut child = Command::new(env!("CARGO_BIN_EXE_worldd"))
         .args(["serve", "--dir"])
         .arg(dir)
@@ -165,7 +165,7 @@ fn serve(dir: &Path) -> Served {
     served
 }
 
-fn connect(dir: &Path, actor: Actor, lineage: Scope) -> Client {
+pub(crate) fn connect(dir: &Path, actor: Actor, lineage: Scope) -> Client {
     let s = UnixStream::connect(dir.join("gateway.sock")).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(300))).unwrap();
     Client(s, actor, 0, lineage)
@@ -201,7 +201,7 @@ fn placed(dir: &Path, node: Id) -> Option<(Id, Vec3)> {
 }
 
 /// The bodies the log creates, in the order their Souls joined.
-fn bodies(dir: &Path) -> Vec<Id> {
+pub(crate) fn bodies(dir: &Path) -> Vec<Id> {
     let mut out = Vec::new();
     for p in parts(dir) {
         for e in p.effects {

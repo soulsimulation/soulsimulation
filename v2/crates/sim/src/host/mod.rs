@@ -1076,6 +1076,8 @@ pub struct Wants {
     pub marks: Option<Vec<Mark>>,
     /// The walks waiting for their place: the body as it stood, its target and its order.
     pub places: Vec<(Moved, Target, Id)>,
+    /// Only larger walks whose refusal may name a smaller preset. Keyed by order.
+    pub narrow: BTreeMap<Id, crate::planner::NarrowAsk>,
     /// The walkers that need a new line and whose straight way to the leg's end was not clear: the body as it stood
     /// and the leg's end.
     pub lines: Vec<(Moved, Vec3)>,
@@ -1106,6 +1108,8 @@ pub struct Planned {
     pub map: Option<std::sync::Arc<crate::ground::Versions>>,
     /// Each walk given an answer: its order, then its place and legs, or a refusal's name.
     pub places: BTreeMap<Id, (Id, Placed)>,
+    /// Optional width evidence belonging to the same walk refusal, keyed by body.
+    pub narrow: BTreeMap<Id, crate::planner::Narrow>,
     /// The walks whose granted place a change of the ground took away in the planner's spot tables (A2-5): planned
     /// again.
     pub revoked: Vec<Id>,
@@ -1148,6 +1152,7 @@ impl Planned {
             .is_none_or(|map| !std::sync::Arc::ptr_eq(map, current))
         {
             self.places.clear();
+            self.narrow.clear();
             self.lines.clear();
             self.reach.clear();
             self.forms.clear();
@@ -1168,7 +1173,14 @@ impl Planned {
             self.keep_map(map);
             self.map = Some(std::sync::Arc::clone(map));
         }
+        // Even a later answer without advice supersedes the earlier refusal's advice.
+        if !self.narrow.is_empty() {
+            for body in later.places.keys() {
+                self.narrow.remove(body);
+            }
+        }
         self.places.extend(later.places);
+        self.narrow.extend(later.narrow);
         self.lines.extend(later.lines);
         self.reach.extend(later.reach);
         for (key, answer) in later.forms {
@@ -2108,15 +2120,11 @@ impl Runner {
         self.crews.contains(&body)
     }
 
-    /// Whether `body` takes part in anything with other bodies now, as the world last said: a member of a live
-    /// activity ([`Runner::activity_memberships`]), in a crew ([`Runner::crews`]), holding another body
-    /// ([`Runner::holding_each_other`]) or carrying a load ([`Runner::carrying`]).
-    pub fn takes_part(&self, body: Id) -> bool {
+    /// Whether other bodies hold `body` where it is now, as the world last said: in a crew ([`Runner::crews`]), holding
+    /// another body ([`Runner::holding_each_other`]) or carrying a load ([`Runner::carrying`]). Being a member of an
+    /// activity is not enough (#9248): a listener or a player whose own walk ends inside another's room steps out of it.
+    pub fn held_to_others(&self, body: Id) -> bool {
         self.in_crew(body)
-            || self
-                .activity_memberships
-                .get(&body)
-                .is_some_and(|a| !a.is_empty())
             || self.held_pairs.iter().any(|&(a, b)| a == body || b == body)
             || self.carried.iter().any(|l| l.carriers.contains(&body))
     }

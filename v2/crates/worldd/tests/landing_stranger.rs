@@ -146,6 +146,15 @@ impl Case {
     }
 
     fn setup(tag: &str, more: impl FnOnce(&Path, String) -> String, short: bool) -> Self {
+        Self::setup_options(tag, more, short, &[])
+    }
+
+    fn setup_options(
+        tag: &str,
+        more: impl FnOnce(&Path, String) -> String,
+        short: bool,
+        options: &[&str],
+    ) -> Self {
         let d = scratch(tag);
         let text = more(&d, facts(&d));
         let nodes = import_eden::load(&text)
@@ -159,7 +168,7 @@ impl Case {
         }
         // #7515: its sockets in a short folder, never under the checkout (`world_child::socket_dir`).
         let socket = world_child::socket_dir(&d.file_name().unwrap().to_string_lossy()).join("s");
-        let process = serve_with(&w, &socket, None);
+        let process = serve_options(&w, &socket, None, &[], options);
         process.line("listening ", 120);
         let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
         let mut c = Self {
@@ -192,32 +201,51 @@ impl Case {
 
     /// Souls 0 and 1 take the load up as a crew, standing at its two places.
     fn crew(&mut self, name: &str, at: Vec3, load: &json::Value) -> Id {
+        self.lift_with(name, at, load, false)
+    }
+
+    fn lift_with(&mut self, name: &str, at: Vec3, load: &json::Value, side: bool) -> Id {
         let [back, front] = sim::activity::carry::Load::of(load).unwrap().places();
         for (i, z) in [(0, front), (1, back)] {
             self.walk(i, Vec3::new(at.x - 2 * M, 0, at.z + z));
             self.walk(i, Vec3::new(at.x, 0, at.z + z));
         }
-        let body = body_of(&self.w, self.w.souls[1]);
+        let mut invited = vec![body_of(&self.w, self.w.souls[1]).to_value()];
+        if side {
+            let offset = worldd::engine::on_plan(
+                sim::activity::carry::Load::of(load).unwrap().side_places()[0],
+                [0, M],
+            );
+            self.walk(2, Vec3::new(at.x + offset[0], 0, at.z + offset[1]));
+            invited.push(body_of(&self.w, self.w.souls[2]).to_value());
+        }
+        let crew = self.lift_between(name, invited, side);
+        self.settle();
+        crew
+    }
+
+    fn lift_between(&mut self, name: &str, invited: Vec<Value>, side: bool) -> Id {
         let got = self.hands[0].act(
             "activity:offer",
             self.w.ground,
             BTreeMap::from([
                 (1, pinned_activity(&self.w, "mars:carry_activity")),
                 (2, Value::Text(Name::new("mars:front").unwrap())),
-                (3, Value::Array(vec![body.to_value()])),
+                (3, Value::Array(invited)),
             ]),
         );
         assert_eq!(got.kind, 1, "offer: {got:?}");
         let crew = created_by(&self.w, &got.entries, "mars:carry_activity@");
-        let got = self.hands[1].act("activity:accept", crew, BTreeMap::new());
-        assert_eq!(got.kind, 1, "accept: {got:?}");
+        for i in 1..=1 + usize::from(side) {
+            let got = self.hands[i].act("activity:accept", crew, BTreeMap::new());
+            assert_eq!(got.kind, 1, "accept: {got:?}");
+        }
         let got = self.hands[0].act(
             "carry:lift",
             crew,
             BTreeMap::from([(1, self.nodes[name].to_value())]),
         );
         assert_eq!(got.kind, 1, "lift: {got:?}");
-        self.settle();
         crew
     }
 
@@ -521,6 +549,7 @@ fn a_load_the_clock_sets_down_never_lands_on_a_stranger() {
             c.at(hand)
         );
     }
+    departure_rows(&c.w, crew, first, leaver, true);
 }
 
 /// A fixed box with no roles, `half` its half-extents on the plan and `high` tall (mm): a post, a slab.
@@ -761,6 +790,7 @@ fn a_carrier_gone_from_the_world_sets_its_load_down_beside_a_stranger() {
     let stranger = body_of(&c.w, c.w.souls[2]);
     let first = logged(&c.w).len();
     let (_, _, held) = where_is(&c.w, crew);
+    let retired = body_of(&c.w, c.w.souls[1]);
     c.hands[1].send_to("life:leave", None, BTreeMap::new());
     let got = socket_end(&mut c.hands[1].s);
     assert_eq!(got.kind, 1, "Soul 1 leaves the world: {got:?}");
@@ -815,6 +845,7 @@ fn a_carrier_gone_from_the_world_sets_its_load_down_beside_a_stranger() {
         "saying how far aside: {said:?}"
     );
     assert_eq!(c.at(2), stood, "the stranger was not moved");
+    departure_rows(&c.w, crew, first, retired, true);
 }
 
 /// #7270: with no clear ground beside within the load's own length, a load whose carrier is gone from the world stays
@@ -1181,6 +1212,7 @@ fn a_leave_at_a_pen_mouth_never_rests_the_load_across_it() {
             .any(|e| e.fields.get(&3) == Some(&Value::Bytes(b"edit.would-cut-off".to_vec()))),
         "the crew is told why it keeps holding, by the guard's rule: {said:?}"
     );
+    departure_rows(&c.w, crew, first, body_of(&c.w, c.w.souls[1]), false);
     // The last carrier leaves too, its landing refused: nobody holds it, and it is left where it was held, never
     // brought down across the mouth.
     let got = c.hands[0].act("activity:leave", crew, BTreeMap::new());
@@ -1437,6 +1469,7 @@ fn a_waiting_leave_outlives_its_deadline_and_a_restart_and_is_answered_once() {
         under(c.at(2), center),
         "the stranger stands where the load would rest"
     );
+    let first = logged(&c.w).len();
     let leaver = body_of(&c.w, c.w.souls[1]);
     c.hands[1].send("activity:leave", crew, BTreeMap::new());
     let end = Instant::now() + Duration::from_secs(20);
@@ -1502,6 +1535,7 @@ fn a_waiting_leave_outlives_its_deadline_and_a_restart_and_is_answered_once() {
     // A later tick of the world's: still answered once.
     let probe = c.hands[0].act("test:clock-probe", c.w.ground, BTreeMap::new());
     assert_eq!(probe.kind, 2, "the clock probe changes nothing");
+    departure_rows(&c.w, crew, first, leaver, true);
     let got_again = final_answers(&c.w, intent);
     assert_eq!(got_again.len(), 1, "answered once: {got_again:?}");
     let parts = logged(&c.w);
@@ -1627,9 +1661,16 @@ fn a_kept_leave_ended_any_way_is_cleared_with_its_answer_and_never_answered_agai
         let center = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
         c.walk(2, center);
         let leaver = body_of(&c.w, c.w.souls[1]);
+        let holds = |w: &Seeded| {
+            worldd::engine::holds_on(served_copy(w).0.tree(), crew)
+                .expect("the crew holds the crate")
+        };
+        let mut expected = holds(&c.w);
+        assert!(expected.of(leaver).is_some());
         c.hands[1].send("activity:leave", crew, BTreeMap::new());
         let first = c.hands[1].sequence;
         let mut intents = kept_intents(&c, crew, 1);
+        assert_eq!(holds(&c.w), expected, "a pending leave keeps its grip");
         if twice {
             // The same Soul asks to leave again while the first waits: kept too. The stranger steps clear: the first
             // goes through, then the second, no longer a member's, is answered done and changes nothing.
@@ -1661,6 +1702,10 @@ fn a_kept_leave_ended_any_way_is_cleared_with_its_answer_and_never_answered_agai
                 "still in its crew"
             );
         }
+        if twice {
+            expected.holds.retain(|h| h.body != leaver);
+        }
+        assert_eq!(holds(&c.w).holds, expected.holds);
         assert!(
             kept_leaves(&logged(&c.w), crew).is_none_or(|rows| rows.is_empty()),
             "no row is left once each request has ended"
@@ -1688,6 +1733,11 @@ fn a_kept_leave_ended_any_way_is_cleared_with_its_answer_and_never_answered_agai
         assert!(
             kept_leaves(&logged(&c.w), crew).is_none_or(|rows| rows.is_empty()),
             "no row came back"
+        );
+        assert_eq!(
+            holds(&c.w).holds,
+            expected.holds,
+            "restart restores the current grip list"
         );
         if !twice {
             assert!(
@@ -1852,5 +1902,552 @@ fn a_body_on_the_goal_line_after_a_hold_up_is_kept_clear_and_not_moved() {
     assert!(
         near >= 510_000,
         "a carrier came within {near} µm of the body"
+    );
+}
+
+/// #9306: a crate at the same place after restart, with supports
+/// under both ends or only under its long edge.
+#[test]
+fn i9306_a_restarted_crate_balances_or_moves_clear_before_it_comes_down() {
+    for (tag, ledge, blocked) in [
+        ("crate-bridged", 0, false),
+        ("crate-near-ledge", 240_000, false),
+        ("crate-edge", 290_000, false),
+        ("crate-waits", 290_000, true),
+    ] {
+        let mut c = Case::setup(
+            tag,
+            |d, text| {
+                if ledge != 0 {
+                    with_boxes(
+                        d,
+                        text,
+                        &[("shelf", p(4 * M + ledge, 8 * M), [60, 650], 300)],
+                    )
+                } else {
+                    with_boxes(
+                        d,
+                        text,
+                        &[
+                            ("north", p(4 * M, 8 * M + 500_000), [200, 50], 300),
+                            ("south", p(4 * M, 8 * M - 500_000), [200, 50], 300),
+                        ],
+                    )
+                }
+            },
+            blocked,
+        );
+        let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+        c.carry(Vec3::new(4 * M, 0, 0));
+        let load = c.nodes["crate"];
+        assert_eq!(where_is(&c.w, load).0, Some(crew));
+        let at = where_is(&c.w, crew).2;
+        let target = p(4 * M, 8 * M);
+        assert!(
+            (at.x - target.x).abs() < 50_000 && (at.z - target.z).abs() < 50_000,
+            "{at:?}"
+        );
+        if blocked {
+            c.walk(2, p(4 * M - 230_000, 8 * M));
+            assert!(under(c.at(2), at));
+        }
+        c.restart();
+        if blocked {
+            assert_eq!(where_is(&c.w, load).0, Some(crew));
+            assert_eq!(where_is(&c.w, crew).2, at);
+            c.walk(2, p(M, 8 * M));
+        }
+        let until = Instant::now() + Duration::from_secs(10);
+        let (on, slot, rest) = loop {
+            let record = where_is(&c.w, load);
+            if record.0 != Some(crew) {
+                break record;
+            }
+            assert!(
+                Instant::now() < until,
+                "the crate is still held after the restart"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        println!("{tag}: from {at:?} to {rest:?}");
+        assert_eq!((on, slot), (Some(c.w.ground), None));
+        if ledge != 0 {
+            let words = waiting_words(&c, 0);
+            assert!(
+                words.iter().any(|ev| {
+                    ev.fields.get(&2) == Some(&load.to_value())
+                        && ev.fields.get(&3) == Some(&Value::Bytes(b"carry.unbalanced".to_vec()))
+                        && ev.fields.get(&5) == Some(&Value::Array(Vec::new()))
+                        && ev.fields.contains_key(&7)
+                }),
+                "{words:?}"
+            );
+        }
+        if ledge == 290_000 {
+            // The nearest clear floor is 100 mm west.
+            assert_eq!(rest.y, 0);
+            assert!(rest.x + 300_000 <= target.x + ledge - 60_000);
+        } else if ledge == 240_000 {
+            // At 200 mm east the centre lies above the shelf itself.
+            assert_eq!(rest.y, 300_000);
+            assert!((rest.x - target.x - ledge).abs() < 60_000);
+            assert!((rest.z - target.z).abs() < 650_000);
+        } else {
+            assert_eq!(rest, Vec3::new(at.x, 300_000, at.z));
+        }
+    }
+}
+
+/// A crew asks to set down at the same unbalanced shelf. It stays put
+/// with its grips unchanged and can carry on and ask again.
+#[test]
+fn i9306_a_requested_set_down_over_an_edge_keeps_the_grips_for_a_retry() {
+    let mut c = Case::new_with("crate-ask-edge", |d, text| {
+        with_boxes(
+            d,
+            text,
+            &[("shelf", p(4 * M + 240_000, 8 * M), [60, 650], 300)],
+        )
+    });
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let load = c.nodes["crate"];
+    let at = where_is(&c.w, crew);
+    let (copy, _) = served_copy(&c.w);
+    let grips = worldd::engine::holds_on(copy.tree(), crew).unwrap();
+    let got = c.set_down(crew);
+    assert_ne!(got.kind, 1, "{got:?}");
+    assert!(
+        got.why.contains("carry.unbalanced")
+            && got.why.contains(&format!(
+                "carry to {id} <x,z>, then carry set-down {id}",
+                id = replica::world_model::show(crew)
+            )),
+        "{got:?}"
+    );
+    assert_eq!(where_is(&c.w, crew), at);
+    assert_eq!(where_is(&c.w, load).0, Some(crew));
+    let (copy, _) = served_copy(&c.w);
+    assert_eq!(worldd::engine::holds_on(copy.tree(), crew), Some(grips));
+    c.carry(Vec3::new(-2 * M, 0, 0));
+    let got = c.set_down(crew);
+    assert_eq!(got.kind, 1, "retry: {got:?}");
+    let (on, slot, p) = where_is(&c.w, load);
+    assert_eq!((on, slot, p.y), (Some(c.w.ground), None, 0));
+}
+
+/// Compare the event to its own field write. A later effect may release the
+/// load and the last leave may remove the node before the part ends.
+fn grip_event(
+    e: &replica::effects::Effect,
+    crew: Id,
+) -> Option<sim::activity::carry::grips::Holds> {
+    use replica::effects::{Body, Change};
+    use sim::activity::carry::grips;
+    let ev = e
+        .events
+        .iter()
+        .flatten()
+        .find(|v| v.name.as_str() == grips::GRIPS)?;
+    let Body::Changes(cs) = &e.body else {
+        panic!("missing grip field")
+    };
+    let fields = Value::Map(ev.fields.clone());
+    assert!(cs.iter().any(|c| matches!(&c.change,
+        Change::Set{node,field,to,..} if *node==crew && *field==grips::F_GRIPS && to==&fields)));
+    Some(grips::Holds::read(&fields).unwrap())
+}
+
+/// #9354: the first departing carrier may go as soon as the landing is clear of
+/// bodies. The remaining carrier keeps the same grip while the clock lowers.
+/// A release remembers only those holding at rest.
+fn departure_rows(w: &Seeded, crew: Id, before: usize, leaver: Id, expect_rest: bool) {
+    use sim::activity::carry::grips;
+    let (live, _) = served_copy(w);
+    let mut copy = replica::apply::Replica::start(live.header().stored()).unwrap();
+    let mut stayed = Vec::new();
+    let mut after = 0;
+    let mut released = false;
+    let mut departure = None;
+    let mut feet = BTreeMap::new();
+    for (i, p) in logged(w).into_iter().enumerate() {
+        if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+            for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                feet.insert(body, pose.position);
+            }
+        }
+        if !p.effects.is_empty() {
+            copy.apply(&p).unwrap();
+        }
+        let t = copy.tree();
+        if i + 1 == before {
+            let mut initial = worldd::engine::holds_on(t, crew).unwrap();
+            assert_eq!(initial.phase, grips::CARRY);
+            assert!(initial.of(leaver).is_some());
+            let bound = sim::slots::hands::on_load(t, leaver).unwrap();
+            assert_eq!((bound.activity, bound.load), (crew, initial.load));
+            initial.holds.retain(|h| h.body != leaver);
+            stayed = initial.holds;
+        }
+        if i < before {
+            continue;
+        }
+        let field = worldd::engine::holds_on(t, crew);
+        for e in p.effects.iter().filter(|e| e.envelope.node == crew) {
+            let Some(given) = grip_event(e, crew) else {
+                continue;
+            };
+            assert_eq!(given.holds, stayed);
+            if given.phase == grips::RELEASED {
+                // A prepared landing can commit after the end of the track.
+                assert!(given.since <= e.envelope.at);
+                let end = Value::Uint(u64::try_from(given.since).unwrap());
+                assert!(p.effects.iter().any(|track| {
+                    track.envelope.node == crew
+                        && track.envelope.at == e.envelope.at
+                        && track.events.iter().flatten().any(|ev| {
+                            ev.name.as_str() == "souls:carry-track"
+                                && ev.fields.get(&2) == Some(&given.load.to_value())
+                                && matches!(ev.fields.get(&3), Some(Value::Text(phase)) if phase.as_str() == grips::RELEASED)
+                                && ev.fields.get(&5) == Some(&end)
+                        })
+                }));
+                // The final leave may retire the crew in this same part.
+                let load = t.node(t.handle(given.load).unwrap()).unwrap();
+                assert_eq!(load.parent(), Some(w.ground));
+                released = true;
+            } else {
+                // A delayed leave must use its actual departure time and intent.
+                assert_eq!(given.phase, grips::CARRY);
+                assert_eq!(given.since, e.envelope.at);
+                assert!(matches!(
+                    e.envelope.cause,
+                    replica::effects::Cause::Intent(_)
+                ));
+                assert!(p.effects.iter().any(|left| {
+                    let w = left.envelope;
+                    w.node == crew
+                        && w.actor == e.envelope.actor
+                        && w.at == given.since
+                        && w.cause == e.envelope.cause
+                        && left
+                            .events
+                            .iter()
+                            .flatten()
+                            .any(|v| v.name.as_str() == "souls:activity-left")
+                }));
+                assert!(departure.replace(given).is_none());
+            }
+        }
+        let Some(h) = field else { continue };
+        let n = t.node(t.handle(crew).unwrap()).unwrap();
+        let members = replica::activity::Node::from_fields(n.fields())
+            .unwrap()
+            .members;
+        if members.iter().any(|m| m.body == leaver) {
+            assert!(
+                h.of(leaver).is_some(),
+                "the leave is still waiting at record {i}"
+            );
+            continue;
+        }
+        assert_eq!(
+            h.holds, stayed,
+            "a departed or reassigned hand at record {i}"
+        );
+        assert!(sim::slots::hands::on_load(t, leaver).is_none());
+        let load = t.node(t.handle(h.load).unwrap()).unwrap();
+        // These entries use the default grip midpoint. Follow the actual
+        // assignment on every sample, including its change of parent.
+        if let [hold] = h.holds.as_slice() {
+            let slot = load.place().unwrap();
+            let at = slot
+                .position
+                .plus(slot.orientation.rotate(hold.middle()).unwrap())
+                .unwrap();
+            let contact = if load.parent() == Some(crew) {
+                let p = n.place().unwrap();
+                p.position.plus(p.orientation.rotate(at).unwrap()).unwrap()
+            } else {
+                at
+            };
+            let d = contact.minus(feet[&hold.body]).unwrap();
+            assert!(
+                i128::from(d.x).pow(2) + i128::from(d.z).pow(2)
+                    <= i128::from(sim::activity::carry::GRIP_REACH).pow(2),
+                "grip offset {d:?} at record {i}"
+            );
+            assert!(
+                d.y > -worldd::assembly::HOLD_BELOW
+                    && d.y <= sim::slots::standing_reach(replica::kinds::sizes::Build::STANDARD)
+            );
+        }
+        if h.phase == grips::RELEASED {
+            assert_eq!(load.parent(), Some(w.ground));
+            assert!(released);
+        } else {
+            assert_eq!(Some(&h), departure.as_ref());
+            assert_eq!(load.parent(), Some(crew));
+            assert_eq!(members.len(), h.holds.len());
+            assert!(
+                members
+                    .iter()
+                    .all(|m| h.of(m.body).is_some()
+                        && sim::slots::hands::on_load(t, m.body).is_some())
+            );
+            after += 1;
+        }
+    }
+    assert!(
+        after > 0 && !stayed.is_empty(),
+        "saw a real hold after the leave"
+    );
+    assert_eq!(released, expect_rest);
+}
+
+#[test]
+fn i9354_either_end_walks_free_while_the_clock_lowers() {
+    for (tag, k) in [("front-free", 0), ("back-free", 1)] {
+        let mut c = Case::new(tag);
+        let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+        c.carry(Vec3::new(4 * M, 0, 0));
+        let leaver = body_of(&c.w, c.w.souls[k]);
+        let from = c.at(k);
+        let first = logged(&c.w).len();
+        let got = c.hands[k].act("activity:leave", crew, BTreeMap::new());
+        assert_eq!(got.kind, 1, "{got:?}");
+        c.walk(k, Vec3::new(from.x + 3 * M, 0, from.z));
+        c.settle();
+        assert!(distance(from, c.at(k)) > 2 * M);
+        departure_rows(&c.w, crew, first, leaver, true);
+    }
+}
+
+#[test]
+fn i9355_the_opposite_end_and_a_narrower_load_keep_the_actual_remaining_grip() {
+    for (name, leaver) in [("crate", 0), ("rail", 1)] {
+        let (mut c, at, entry) = if name == "rail" {
+            let at = p(-4 * M, 8 * M);
+            let c = Case::setup(
+                "offset-rail",
+                |d, text| {
+                    let facts = with_boxes(d, text, &[("rail", at, [180, 1200], 200)]);
+                    std::fs::write(d.join("entries/rail.json"), rail_entry().to_json()).unwrap();
+                    facts
+                },
+                true,
+            );
+            (c, at, rail_entry())
+        } else {
+            (Case::under_load("offset-front"), p(0, 8 * M), crate_entry())
+        };
+        let crew = c.crew(name, at, &entry);
+        c.carry(Vec3::new(2 * M, 0, 0));
+        let middle = middle_of(c.at(0), c.at(1));
+        c.walk(2, middle);
+        let stood = c.at(2);
+        assert!(under(stood, middle));
+        let first = logged(&c.w).len();
+        let body = body_of(&c.w, c.w.souls[leaver]);
+        c.hands[leaver].send_to("life:leave", None, BTreeMap::new());
+        assert_eq!(socket_end(&mut c.hands[leaver].s).kind, 1);
+        let end = Instant::now() + Duration::from_secs(20);
+        let spot = loop {
+            let (parent, _, at) = where_is(&c.w, c.nodes[name]);
+            if parent == Some(c.w.ground) {
+                break at;
+            }
+            assert!(Instant::now() < end, "{name} is still held");
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        assert_eq!(spot.y, 0);
+        assert_eq!(c.at(2), stood);
+        departure_rows(&c.w, crew, first, body, true);
+        let dx = if stood.x > spot.x { 2 * M } else { -2 * M };
+        c.walk(2, Vec3::new(stood.x + dx, 0, stood.z));
+        self::rest(
+            &c.w,
+            &c.socket,
+            &[
+                body_of(&c.w, c.w.souls[1 - leaver]),
+                body_of(&c.w, c.w.souls[2]),
+            ],
+        );
+        assert!(distance(stood, c.at(2)) > M);
+        assert_eq!(
+            c.hands[1 - leaver]
+                .act("activity:leave", crew, BTreeMap::new())
+                .kind,
+            1
+        );
+    }
+}
+
+#[test]
+fn i9354_a_spare_side_goes_and_the_two_ends_carry_on() {
+    let mut c = Case::new("spare-side");
+    let crew = c.lift_with("crate", p(0, 8 * M), &crate_entry(), true);
+    let leaver = body_of(&c.w, c.w.souls[2]);
+    let first = logged(&c.w).len();
+    let got = c.hands[2].act("activity:leave", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "{got:?}");
+    assert_eq!(members_of(&c.w, crew).len(), 2);
+    c.walk(2, p(-3 * M, 8 * M));
+    c.carry(Vec3::new(4 * M, 0, 0));
+    assert_eq!(c.set_down(crew).kind, 1);
+    departure_rows(&c.w, crew, first, leaver, true);
+}
+
+/// Re-form the crew after the clock released its load. Neither leaving
+/// the old activity nor replaying it may erase the next lift's grips.
+#[test]
+fn i9364_the_same_people_can_take_the_same_load_again_after_a_restart() {
+    let mut c = Case::new("grip-again");
+    let first = c.crew("crate", p(0, 8 * M), &crate_entry());
+    let by = body_of(&c.w, c.w.souls[0]);
+    let start = logged(&c.w).len();
+    assert_eq!(
+        c.hands[0]
+            .act("activity:leave", first, BTreeMap::new())
+            .kind,
+        1
+    );
+    c.walk(0, p(-3 * M, 10 * M));
+    c.settle();
+    departure_rows(&c.w, first, start, by, true);
+    assert_eq!(
+        c.hands[1]
+            .act("activity:leave", first, BTreeMap::new())
+            .kind,
+        1
+    );
+    assert!(copy_lacks(&c.w, first));
+    let (parent, _, rest) = where_is(&c.w, c.nodes["crate"]);
+    assert_eq!(parent, Some(c.w.ground));
+    c.restart();
+    let next = c.crew("crate", rest, &crate_entry());
+    assert_ne!(first, next);
+    let (copy, _) = served_copy(&c.w);
+    let held = worldd::engine::holds_on(copy.tree(), next).unwrap();
+    assert_eq!(held.holds.len(), 2);
+    for i in 0..2 {
+        let body = body_of(&c.w, c.w.souls[i]);
+        let h = sim::slots::hands::on_load(copy.tree(), body).unwrap();
+        assert_eq!((h.activity, h.load), (next, c.nodes["crate"]));
+        assert!(held.of(body).is_some());
+    }
+    assert_eq!(c.set_down(next).kind, 1);
+    let (copy, _) = served_copy(&c.w);
+    let released = worldd::engine::holds_on(copy.tree(), next).unwrap();
+    assert_eq!(released.phase, sim::activity::carry::grips::RELEASED);
+    assert_eq!(released.holds, held.holds);
+}
+
+fn rail_entry() -> json::Value {
+    json::parse(
+        r#"{
+        "format":"souls-entry/1","kind":"test:rail","owner":"thing",
+        "points":{
+            "a":{"role":"grip","at_mm":[0,100,-1200]},
+            "b":{"role":"grip","at_mm":[0,100,1200]}
+        },
+        "geometry":{"bounds_mm":[360,200,2400],"solids_mm":[[0,0,180,1200,0,0,200]]},
+        "motion":{"how":"two_hands"},"loose":{"ever":true}
+    }"#,
+    )
+    .unwrap()
+}
+
+#[test]
+fn i9354_the_last_carrier_of_a_rail_leaves_after_release() {
+    let at = p(-4 * M, 8 * M);
+    let mut c = Case::new_with("rail-last", |d, text| {
+        let facts = with_boxes(d, text, &[("rail", at, [180, 1200], 200)]);
+        std::fs::write(d.join("entries/rail.json"), rail_entry().to_json()).unwrap();
+        facts
+    });
+    let crew = c.crew("rail", at, &rail_entry());
+    let first = logged(&c.w).len();
+    let leaver = body_of(&c.w, c.w.souls[1]);
+    let got = c.hands[1].act("activity:leave", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "{got:?}");
+    let got = c.hands[0].act("activity:leave", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "{got:?}");
+    assert!(members_of(&c.w, crew).is_empty());
+    assert_eq!(where_is(&c.w, c.nodes["rail"]).0, Some(c.w.ground));
+    departure_rows(&c.w, crew, first, leaver, true);
+}
+
+/// A real checkpoint written after map admission and before the lift
+/// finishes. The served clock must read its own recovery extension.
+#[test]
+fn i9359_an_interrupted_lift_from_a_served_checkpoint() {
+    use worldd::answers::LiftHistory;
+    let entry = include_str!("../../../../content/kinds/construction/rack_upright.json")
+        .replace("mars:rack_upright", "test:crate");
+    let load = sim::activity::carry::Load::of(&json::parse(&entry).unwrap()).unwrap();
+    let mut c = Case::setup_options(
+        "tilt-clock",
+        |d, text| {
+            std::fs::write(d.join("entries/crate.json"), entry).unwrap();
+            let text=text.replace("[[0,0,300,1000,0,0,600,5,0]]","[[-572,0,38,38,0,0,2438,5,0],[572,0,38,38,0,0,2438,5,0],[0,0,534,19,0,0,2438,5,0]]");
+            assert!(text.contains("2438,5,0"));
+            text
+        },
+        false,
+        &["--checkpoint-every", "1"],
+    );
+    let stock = c.nodes["crate"];
+    let source = where_is(&c.w, stock);
+    let [back, front] = load.places();
+    for (i, x) in [(0, front), (1, back)] {
+        c.walk(i, p(x, 6 * M));
+        c.walk(i, p(x, 8 * M));
+    }
+    let back = body_of(&c.w, c.w.souls[1]).to_value();
+    let crew = c.lift_between("crate", vec![back], false);
+    let path = c.w.dir.join("checkpoints");
+    let start = Instant::now();
+    loop {
+        if let Some(r) = answers::restore(&path).unwrap()
+            && LiftHistory::read(&r.root.seed).unwrap() != LiftHistory::default()
+        {
+            assert_eq!(
+                r.tree.node(r.tree.handle(stock).unwrap()).unwrap().parent(),
+                Some(crew)
+            );
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "the admitted turn must reach the checkpoint writer"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    c.process.take();
+    let saved = answers::restore(&path).unwrap().unwrap();
+    assert!(saved.rejected.is_empty());
+    assert_ne!(
+        LiftHistory::read(&saved.root.seed).unwrap(),
+        LiftHistory::default()
+    );
+    c.restart();
+    let start = Instant::now();
+    while where_is(&c.w, stock).0 == Some(crew) {
+        assert!(
+            start.elapsed() < Duration::from_secs(8),
+            "the recovered lift must reverse"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(where_is(&c.w, stock), source);
+    assert!(
+        logged(&c.w)
+            .iter()
+            .flat_map(|p| &p.effects)
+            .flat_map(|e| e.events.iter().flatten())
+            .any(|e| e.name.as_str() == "souls:carry-track"
+                && e.fields.get(&1) == Some(&crew.to_value())
+                && e.fields.get(&3) == Some(&Value::Text(Name::new("souls:released").unwrap())))
     );
 }

@@ -15,8 +15,8 @@ use sim::activity::carry::grips::{GRIPS, Holds};
 #[derive(Clone, Copy)]
 struct Beside {
     stand: [[i64; 2]; 2],
-    /// The first carrier in the world's small body.
-    small: bool,
+    /// Optional preset and its independently expected radius in mm for the front carrier.
+    preset: Option<(&'static str, i64)>,
 }
 
 /// How the part leaves what it rests on: unseated from its place on its supports, or taken or lifted from the ground
@@ -26,6 +26,11 @@ enum How {
     Unseat,
     Take,
     Lift,
+    /// Inspect just the pickup, including whether the part rises where it lay.
+    Pickup {
+        vertical: bool,
+        restart: bool,
+    },
 }
 
 /// One sample of the crew's node: its time, its pose on the ground, and where each carrier stood by then.
@@ -173,11 +178,11 @@ fn lowest(
 /// when the part's box is ever deeper in a carrier's body than where it rested. `refused`: the world refuses it from
 /// there, the part not moved, and it goes through from the two places the refusal names.
 fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How, refused: bool) {
-    let small = beside.is_some_and(|b| b.small);
-    let bodies_json = small.then(|| {
+    let preset = beside.and_then(|b| b.preset);
+    let bodies_json = preset.map(|(name, _)| {
         format!(
-            r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"{}","hash":"{}","size":"small","height":1750,"hover":0}}]}}"#,
-            crate::SMALL,
+            r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"{0}","hash":"{1}","size":"{0}","height":1750,"hover":0}}]}}"#,
+            name,
             "53".repeat(32)
         )
     });
@@ -199,11 +204,11 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How, refused: b
         (-572, [-1_780, 1_780], -1_072)
     };
     let sizes = [
-        if small { (200, 1_750) } else { (280, 1_750) },
+        (preset.map_or(280, |(_, radius)| radius), 1_750),
         (280, 1_750),
     ];
-    if small {
-        crate::wear_preset(&mut y.hands[0], crate::SMALL);
+    if let Some((name, _)) = preset {
+        crate::wear_preset(&mut y.hands[0], name);
     }
     let into = BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slot))]);
 
@@ -280,7 +285,7 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How, refused: b
     let verb = match how {
         How::Unseat => "part:unseat",
         How::Take => "part:take",
-        How::Lift => "carry:lift",
+        How::Lift | How::Pickup { .. } => "carry:lift",
     };
     let mut got = y.act(0, verb, c, Yard::part(stock), "released");
     assert_eq!(got.kind != 1, refused, "refused or not: {got:?}");
@@ -353,6 +358,30 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How, refused: b
     }
     let mut phases = Vec::new();
     let all = samples(&y.w, c, ids);
+    if let How::Pickup { vertical, restart } = how {
+        assert_eq!(holds.holds.len(), 2);
+        assert!(rest.iter().all(|c| *c > 0.0));
+        let first = all.first().expect("pickup").1;
+        let last = all.last().unwrap().1;
+        assert!(last.0.y > first.0.y);
+        for (k, (gap, i)) in lowest(&load, slot_pose, &all, sizes)
+            .into_iter()
+            .enumerate()
+        {
+            assert!(gap >= 0.0, "{tag} carrier {k} at sample {i} gap {gap} mm");
+        }
+        if vertical {
+            for &(_, (at, turn), _) in &all {
+                assert_eq!((at.x, at.z, turn), (first.0.x, first.0.z, first.1));
+            }
+        } else {
+            assert!((last.0.x - first.0.x).abs() > 300_000, "clear middle");
+        }
+        if restart {
+            check_restart(y, stock, lay.pos);
+        }
+        return;
+    }
     phases.push(("release", 0, all.len()));
 
     // The carry's start: both walk 600 mm on, away from the seat on the side they stand.
@@ -483,7 +512,7 @@ fn i8486_a_lying_beam_lifted_from_beside_it_stays_clear_of_its_carriers() {
         false,
         Some(Beside {
             stand: [[450, -850], [450, 850]],
-            small: true,
+            preset: Some((crate::SMALL, 200)),
         }),
         How::Lift,
         false,
@@ -499,7 +528,7 @@ fn i8486_control_a_lying_beam_taken_from_beside_it_stays_clear_of_its_carriers()
         false,
         Some(Beside {
             stand: [[450, -850], [450, 850]],
-            small: false,
+            preset: None,
         }),
         How::Take,
         false,
@@ -515,7 +544,7 @@ fn i8486_a_beam_one_carrier_stands_over_is_lifted_no_deeper_into_it() {
         false,
         Some(Beside {
             stand: [[450, -850], [150, 1_200]],
-            small: false,
+            preset: None,
         }),
         How::Lift,
         false,
@@ -531,9 +560,105 @@ fn i8486_a_rail_out_of_reach_from_beside_it_is_lifted_from_the_places_the_refusa
         true,
         Some(Beside {
             stand: [[310, -765], [310, 835]],
-            small: false,
+            preset: None,
         }),
         How::Lift,
         true,
     );
+}
+
+/// #9383: the edge enters the carrier's radius without passing through the centre.
+/// The carrier's assigned grip remains in reach directly above its resting place.
+#[test]
+fn i9383_lift_clear_of_the_outer_part_of_each_carrier() {
+    for (tag, rail, across, along, preset) in [
+        ("beam-edge", false, 400, 1500, None),
+        (
+            "beam-small-edge",
+            false,
+            400,
+            1500,
+            Some((crate::SMALL, 200)),
+        ),
+        (
+            "beam-large-edge",
+            false,
+            540,
+            1500,
+            Some((crate::LARGE, 500)),
+        ),
+        ("rail-edge", true, 420, 1660, None),
+        ("rail-within-reach", true, 600, 1685, None),
+    ] {
+        let beside = Beside {
+            stand: [[across, -along], [across, along]],
+            preset,
+        };
+        released(
+            tag,
+            rail,
+            Some(beside),
+            How::Pickup {
+                vertical: true,
+                restart: preset.is_none() && !rail,
+            },
+            false,
+        );
+    }
+}
+
+#[test]
+fn i9383_when_its_ends_clear_the_carriers_the_load_still_comes_to_the_middle() {
+    for (tag, rail, across, along) in [
+        ("beam-clear", false, 390, 1730),
+        ("rail-clear", true, 380, 1880),
+    ] {
+        let beside = Beside {
+            stand: [[across, -along], [across, along]],
+            preset: None,
+        };
+        released(
+            tag,
+            rail,
+            Some(beside),
+            How::Pickup {
+                vertical: false,
+                restart: false,
+            },
+            false,
+        );
+    }
+}
+
+/// The beam lifted straight up comes back down at its offset, clear of both
+/// carriers. Read the actual material again after the new world starts.
+fn check_restart(mut y: Yard, stock: Id, expected: Vec3) {
+    let tick = world_tick(&y.w);
+    y.hands.clear();
+    drop(y._s);
+    let server = super::super::member_part::restart_on_time(&y.w, tick);
+    server.line("listening ", 120);
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let (parent, slot, at) = where_is(&y.w, stock);
+        if parent == Some(y.w.ground) {
+            assert_eq!(slot, None);
+            assert_eq!(at, expected);
+            break;
+        }
+        assert!(Instant::now() < end, "beam did not come down");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The ends clear the carriers' centres but enter their bodies. A grip
+/// centre is reachable while its farther hand is out of reach straight up.
+/// Keep the rail at rest until both stand where the refusal tells them.
+#[test]
+fn i9383_the_edge_would_clip_and_one_hand_cannot_reach_straight_up() {
+    let beside = Beside {
+        stand: [[590, -1750], [590, 1750]],
+        preset: None,
+    };
+    released("rail-edge-far", true, Some(beside), How::Lift, true);
 }
