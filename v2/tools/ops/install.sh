@@ -525,7 +525,7 @@ launcher_forth() { launcher_lay new supervisor && launcher_lay new "${LAUNCHER[@
 launcher_back() { launcher_lay before "${LAUNCHER[@]:1}" && launcher_loaded && launcher_lay before supervisor; }
 
 launcher_apply() {
-  local sha=$1 want=$2 work=$ETC/.launcher-step n h changes=0 before after
+  local sha=$1 want=$2 work=$ETC/.launcher-step n h was changes=0 before after
   [ ! -e "$BEFORE/laying" ] || die "launcher: an earlier step did not finish: launcher undo first; nothing changed"
   # Root's own copies, checked after the copy: the data folder is the user $ACCOUNT's.
   trap 'rm -rf "$tmp" "$ETC/.launcher-step"' EXIT
@@ -565,10 +565,10 @@ launcher_apply() {
   fi
   rm -f "$BEFORE/laying"
   trap - HUP INT TERM
-  while read -r n h _; do echo "did lay $(place_of "$n") $h"; done < "$BEFORE/laid"
+  while read -r n h was; do [ "$h" = "$was" ] || echo "did lay $(place_of "$n") $h"; done < "$BEFORE/laid"
   after=$(running 'worldd@*' 'souls-*')
   launcher_ran "$before" "$after"
-  echo "applied: the launcher of release $sha, $changes files; undone by: launcher undo"
+  echo "applied: the launcher of release $sha, $changes of ${#LAUNCHER[@]} files; undone by: launcher undo"
 }
 
 # launcher_ran <running before> <running after>: how many go on with their process. A world may wake or sleep meanwhile.
@@ -596,7 +596,7 @@ launcher_undo() {
   trap '' HUP INT TERM
   launcher_back > "$BEFORE/said" 2>&1 || die "launcher: not all could be put back: see $BEFORE/said on the machine, then launcher undo again"
   trap - HUP INT TERM
-  while read -r n h was; do echo "did put back $(place_of "$n") $was"; done < "$BEFORE/laid"
+  while read -r n h was; do [ "$h" = "$was" ] || echo "did put back $(place_of "$n") $was"; done < "$BEFORE/laid"
   rm -rf "$BEFORE"
   after=$(running 'worldd@*' 'souls-*')
   launcher_ran "$before" "$after"
