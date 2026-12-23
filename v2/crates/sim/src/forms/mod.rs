@@ -1852,10 +1852,32 @@ impl Forms {
         true
     }
 
-    /// Node `node` was removed (its removal is logged, with every link that ends in it): a run on it as a body ends
-    /// `body-gone`, and a run that reserves it ends `thing-gone`. The removal took the reservation with it, so the
-    /// ending entry has no unlink.
-    pub fn gone<G: Geometry, R: Reach>(&mut self, w: &mut World<'_, G, R>, node: Id, now: Micros) {
+    /// Node `node` was removed (its removal is logged, with every link that ends in it), or is about to be by the caller,
+    /// in this tick and before what is written here (a Soul that leaves the world for good): a run on it as a body ends
+    /// `body-gone`, wherever in it the body is, and an act of its that waits never begins; a run that reserves it ends
+    /// `thing-gone`. The removal takes the reservation with it, so the ending entry has no unlink. A Soul's leave of its
+    /// act ([`Forms::leave`]) waits for the step it is in to end, with its thing and its seat held till then, and that
+    /// ending's unlink is refused once the body and its links are gone.
+    ///
+    /// Returned: what the ending of a run on `node` as a body writes, for the caller to write before it removes the
+    /// node, with its own part of the leave; before it, in their order, the beginnings and endings of runs
+    /// on `node` that still wait in [`Forms::out`] (an act stopped in this tick, and one that then began). Those of
+    /// others' runs are there, as ever.
+    pub fn gone<G: Geometry, R: Reach>(
+        &mut self,
+        w: &mut World<'_, G, R>,
+        node: Id,
+        now: Micros,
+    ) -> Vec<Effect> {
+        let of = Some(node.to_value());
+        let (mut its, others): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.out).into_iter().partition(|e| {
+                let mut told = e.events.iter().flatten();
+                told.any(|ev| {
+                    [STARTED, ENDED].contains(&ev.name.as_str()) && ev.fields.get(&2) == of.as_ref()
+                })
+            });
+        self.out = others;
         if let Some(p) = self.waiting.remove(&node) {
             self.ended.push(Ended {
                 run: p.run,
@@ -1894,8 +1916,13 @@ impl Forms {
                     self.unreserve(run, held, &taken);
                 }
             }
+            let written = self.out.len();
             self.finish(w, run, name(how), now);
+            if how == "body-gone" {
+                its.extend(self.out.split_off(written));
+            }
         }
+        its
     }
 
     /// Writes the entry that ends run `o`: its reservation removed (when its link still stands) and its ending named,
