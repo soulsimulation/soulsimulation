@@ -4,7 +4,9 @@
 # with it first.
 set -uo pipefail
 mkdir -p out-place; export OUT=$PWD/out-place V2=$PWD CARGO_TERM_COLOR=never
-cargo test --release --locked --no-run -p skills -p sim 2>&1 | tee "$OUT/build.log" | grep -E '^error' -A14 && exit 1
+cargo test --release --locked --no-run -p skills -p sim >"$OUT/build.log" 2>&1 || { grep -E '^error' -A14 "$OUT/build.log"; echo "NOT BUILT"; exit 1; }
+cargo test --release --locked --no-run -p worldd --lib --test acts >"$OUT/build-worldd.log" 2>&1 || { grep -E '^error' -A14 "$OUT/build-worldd.log"; echo "NOT BUILT"; exit 1; }
+touch "$OUT/built"
 B=$V2/$(sed -n 's#.*Executable tests/spots.rs (\(target/[^)]*\)).*#\1#p' "$OUT/build.log" | head -1); [ -x "$B" ] || { echo "no spots"; exit 1; }
 for v in 0 5 9 10; do
   (cd crates/sim && L2V=$v L2DUMP=1 "$B" --exact a2_5_walkers_beyond_a_full_place_end_done_on_overflow_points --nocapture 2>&1) | gzip >"$OUT/place-$v.gz"

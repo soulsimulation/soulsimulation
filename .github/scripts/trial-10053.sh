@@ -2,6 +2,7 @@
 # TRIAL, never merged (#10053): the standstill at a stair's top, with the world's ladder on. And #9252's new unit test,
 # green with the walk that goes in (9) and red without its condition (5).
 set -uo pipefail
+[ -e out-place/built ] || { echo "not built"; exit 1; }
 NEW=$(cat out-place/new 2>/dev/null || echo 9)
 mkdir -p out-10053; export OUT=$PWD/out-10053 V2=$PWD CARGO_TERM_COLOR=never L2GAP=1
 T=i9251_a_hundred_seeds_of_the_stair bad=0

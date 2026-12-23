@@ -277,7 +277,7 @@ pub struct Route {
     rounded: Vec<(Id, Vec3)>,
     /// The leg's end it last kept to a way round on its way to, and how far from it that began, µm (#9252): the next
     /// begins nearer, by a body's room, so in a crowd it goes round a few, and ends as near as the crowd allows.
-    kept: Option<(Vec3, i64)>,
+    round_from: Option<(Vec3, i64)>,
     /// The bodies at rest it walked on past where the way on only grazed their room (#9252): each once, as above.
     grazed: Vec<(Id, Vec3)>,
     /// The bodies near and how many ticks in a row each has been seen at rest.
@@ -365,7 +365,7 @@ impl Route {
             round: None,
             rounded: Vec::new(),
             grazed: Vec::new(),
-            kept: None,
+            round_from: None,
             resting: Vec::new(),
             retry: None,
             giving: None,
@@ -2078,7 +2078,7 @@ impl Route {
         let to = self.legs.get(self.leg)?.to;
         let from = len([to.x - p.x, to.z - p.z]);
         let nearer = form() < 10
-            || (self.kept).is_none_or(|(end, at)| end != to || from + 2 * self.room < at);
+            || (self.round_from).is_none_or(|(end, at)| end != to || from + 2 * self.room < at);
         (!no && nearer && (form() < 9 || stands_there(host, &b)) && !self.went_round(b.id))
             .then_some(Round {
                 at: b,
@@ -2179,7 +2179,7 @@ impl Route {
                     }
                 }
                 self.round = Some(on);
-                self.kept = Some((to, on.from));
+                self.round_from = Some((to, on.from));
                 if events() {
                     println!(
                         "R {} round {} side {} points {} turned {} to {} {}",
