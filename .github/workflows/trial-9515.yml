@@ -10,7 +10,7 @@ jobs:
   long:
     strategy:
       fail-fast: false
-      matrix: { arm: [change, change-let-go-every-50th] }
+      matrix: { arm: [50th-both-1, 50th-both-2, 50th-slow-proof-1, 50th-slow-proof-2, 50th-no-label-1, 50th-no-label-2] }
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     # The pinned `soul` client's download, as smoke's (#7312).
@@ -79,6 +79,52 @@ jobs:
           for a in ("    pub fn gap(&mut self, grant: &str, now: i64) -> bool {\n", "    pub fn let_go(&mut self, grant: &str, n: u64, now: i64) -> io::Result<()> {\n"):
               assert s.count(a)==1
               s=s.replace(a,a+'        if self.entries.get(grant).is_some_and(|e| e.heard_from.is_some() || e.gap_at.is_some()) { eprintln!("trial gap {}", self.file(grant).display()); }\n')
+          a="    fn file(&self, grant: &str) -> PathBuf {"; assert s.count(a)==1
+          s=s.replace(a,"    pub fn file(&self, grant: &str) -> PathBuf {")
+          open(p,'w').write(s)
+          p='v2/crates/gatewayd/src/inbox_runtime.rs'; s=open(p).read()
+          def r(a,b):
+              global s
+              assert s.count(a)==1,(s.count(a),a[:90]); s=s.replace(a,b)
+          r("    async fn capture(self: &Arc<Self>, gw: &Arc<Gateway>, grant: Grant) {\n","""    async fn capture(self: &Arc<Self>, gw: &Arc<Gateway>, grant: Grant) {
+                  let who = self.store().file(&grant.to_text()).display().to_string();
+          """)
+          r("                                owed = heard_to.is_some();\n","""                                owed = heard_to.is_some();
+                                          eprintln!("trace {who} {} subscribed since {heard_to:?}, {} waiting", now(), waiting.len());
+          """)
+          r("                                    owed = false;\n                                    if !whole { self.gap(grant); }\n","""                                    owed = false;
+                                              eprintln!("trace {who} {} sent again, whole {whole}", now());
+                                              if !whole { self.gap(grant); }
+          """)
+          r("                                heard_to = Some(second);\n","""                                if heard_to.is_some_and(|h| h > second) { eprintln!("trace {who} {} counts go back from {heard_to:?} to {second}", now()); }
+                                          heard_to = Some(second);
+          """)
+          r("                                if source_sequence(&item).is_some() { waiting.push(item); }","""                                eprintln!("trace {who} {} word {:?} sequence {:?} second {:?}, heard to {heard_to:?}", now(), r.extract(&dummy,&item).and_then(|i| i.words), source_sequence(&item), source_second(&item).map(|s| s + 1));
+                                          if source_sequence(&item).is_some() { waiting.push(item); }""")
+          r("                        if stuck == TRIES {","""                        eprintln!("trace {who} {} ended, heard to {heard_to:?}, owed {owed}, stuck {stuck}, {} waiting", now(), waiting.len());
+                                  if stuck == TRIES {""")
+          r("        for item in waiting.drain(..) {\n","""        eprintln!("trace {} {} handed {}", self.store().file(&grant.to_text()).display(), now(), waiting.len());
+                  for item in waiting.drain(..) {
+          """)
+          r("        match owner {\n            Owner::Proven(checked, s, _) if","""        eprintln!("trace {} {} proof {}", self.store().file(&grant.to_text()).display(), now(), match &owner { Owner::Proven(..) => "given", Owner::Unanswered => "unanswered", Owner::Refused => "refused" });
+                  match owner {
+                      Owner::Proven(checked, s, _) if""")
+          if 'slow-proof' in os.environ['ARM']:
+              r("        if asks {\n            let asked = self.ask_bodies","        if asks && false {\n            let asked = self.ask_bodies")
+          open(p,'w').write(s)
+          p='v2/crates/worldd/src/views/subscription.rs'; s=open(p).read()
+          r("        for u in said {\n            self.said.push_back((reached, u));\n","""        for u in said {
+                      if !u.1.is_empty() { eprintln!("trace world said second {second} reached {reached}, heard by {}", u.1.len()); }
+                      self.said.push_back((reached, u));
+          """)
+          r("        let Some(s) = self.subs.get_mut(sub).and_then(Option::as_mut) else {\n            return Ok(());\n        };\n        for (second, u) in &self.said {\n","""        eprintln!("trace world again since {since}: {} of {} kept, reached {}", self.said.iter().filter(|(s, _)| *s >= since).count(), self.said.len(), self.reached);
+                  let Some(s) = self.subs.get_mut(sub).and_then(Option::as_mut) else {
+                      return Ok(());
+                  };
+                  for (second, u) in &self.said {
+          """)
+          if 'no-label' in os.environ['ARM']:
+              r("self.said.push_back((reached, u));","self.said.push_back((second, u));")
           open(p,'w').write(s)
           P
       - name: Build the engine's programs, release, and replica's WASM package
@@ -108,4 +154,4 @@ jobs:
         run: |
           d="$RUNNER_TEMP/soul"; git clone -q https://github.com/soulsimulation/soul.git "$d"
           (cd "$d" && npm ci --no-audit --no-fund --silent && npm run --silent kit | tail -2 && git log --oneline -1)
-          node .github/scripts/trial-away-words.mjs --out "$RUNNER_TEMP/aw" --bin "$V2_BIN" --pkg "$SOULS_REPLICA_PKG" --src "$d/src" --rounds 6 --lines 8
+          node .github/scripts/trial-away-words.mjs --out "$RUNNER_TEMP/aw" --bin "$V2_BIN" --pkg "$SOULS_REPLICA_PKG" --src "$d/src" --rounds 5 --lines 8

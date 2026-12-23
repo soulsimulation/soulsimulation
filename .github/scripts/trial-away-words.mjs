@@ -43,6 +43,13 @@ try {
     if (!r) for (const x of [answers[0], answers.find(({ a: y }) => !y.ok)].filter(Boolean)) say(`an answer: ${JSON.stringify(x).slice(0, 700)}`);
     await sleep(75_000);   // past the time the world has to send again what was missed
     const have = kept(name), missing = took.filter(({ words }) => !have.has(words));
+    if (missing.length) {
+      const mine = files(join(out, 'world')).filter((f) => /inbox/.test(f) && f.endsWith('.json') && readFileSync(f, 'utf8').includes(`${name}, line`)).map((f) => f.split('/').at(-1));
+      const lines = files(join(out, 'world')).filter((f) => /gatewayd.*log$/.test(f)).flatMap((f) => readFileSync(f, 'utf8').split('\n')).filter((l) => /^(trace|trial gap)/.test(l) && mine.some((m) => l.includes(m)));
+      console.log(`TRACE of ${name}, the burst from ${t}:\n${lines.map((l) => l.replace(/\S*inbox\/\S+\.json/, '')).slice(-260).join('\n')}`);
+      const world = files(join(out, 'world')).filter((f) => /worldd.*log$/.test(f)).flatMap((f) => readFileSync(f, 'utf8').split('\n')).filter((l) => l.startsWith('trace world'));
+      console.log(`WORLD of ${name}:\n${world.slice(-400).join('\n')}`);
+    }
     all.said += took.length; all.kept += took.length - missing.length;
     say(`${name}: ${answers.length} asked in ${Date.now() - t - 75_000} ms, ${took.length} heard by it, as the world answered (sequences ${Math.min(...took.map((x) => x.a.sequence))} to ${Math.max(...took.map((x) => x.a.sequence))}), ${have.size} kept, ${missing.length} lost, inbox complete ${[...new Set(have.values())]}, gaps noted for it ${gaps(`${name}, line`)}, captures let go in the burst ${letGo() - before}${missing.length ? `; lost: ${missing.map((x) => `${x.words}@${x.a.sequence}`).join(' ')}` : ''}`);
   }
