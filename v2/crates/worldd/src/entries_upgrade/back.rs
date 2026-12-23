@@ -616,16 +616,16 @@ mod tests {
         // A slot for bodies and one for things: who gets up takes nothing out, and a thing taken out is nobody.
         let of = |forms: &str| {
             json::parse(&format!(
-                r#"{{"slots": {{"seat": {{"admits": "body"}}, "under": {{"admits": "thing"}}}}, "forms": {{"f": {forms}}}}}"#
+                r#"{{"slots": {{"spot": {{"admits": "body"}}, "under": {{"admits": "thing"}}}}, "forms": {{"f": {forms}}}}}"#
             ))
             .unwrap()
         };
         let up = r#"{"effects": [{"change": "reparent", "what": "actor", "into": "here"}]}"#;
-        assert!(takes_out(&of(up), "seat"));
+        assert!(takes_out(&of(up), "spot"));
         assert!(!takes_out(&of(up), "under"), "a body that gets up");
         let hand = hand.replace(r#", "slot": "inside""#, "");
         assert!(takes_out(&of(&hand), "under"));
-        assert!(!takes_out(&of(&hand), "seat"), "a thing taken out");
+        assert!(!takes_out(&of(&hand), "spot"), "a thing taken out");
     }
 
     /// #9512: a kind keeps the release's entry while a thing has a link, or is in a slot, that the earlier one could not
