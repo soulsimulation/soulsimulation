@@ -492,6 +492,10 @@ fn i9369_trial_an_edit_beside_a_load_owed_its_map() {
             let boxes = [
                 ("trunk", by, [200, 800], 500),
                 ("post", p(-8 * M, 12 * M), [100, 100], 500),
+                // The ground is cut over the box of what stands on it: these keep the squares round the crate in it.
+                ("west", p(-30 * M, -6 * M), [100, 100], 500),
+                ("east", p(22 * M, -6 * M), [100, 100], 500),
+                ("north", p(4 * M, 36 * M), [100, 100], 500),
             ];
             let facts = with_boxes(d, text, &boxes);
             std::fs::write(d.join("entries/trunk.json"), trunk.to_json()).unwrap();

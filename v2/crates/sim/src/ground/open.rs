@@ -720,6 +720,11 @@ impl Index {
             for j in g[1]..=g[3] {
                 for i in g[0]..=g[2] {
                     let s = (i as i32, j as i32);
+                    if cut(s).is_none() {
+                        eprintln!(
+                            "worldd: TRACE no square {s:?} for a body of {radius} mm, the change {g:?}"
+                        );
+                    }
                     cut(s).ok_or("a square not cut before")?;
                     window = Some(join(window, square_bb(s)));
                     squares.push(s);
