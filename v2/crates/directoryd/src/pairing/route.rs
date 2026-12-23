@@ -360,11 +360,11 @@ pub fn route(
                     app.store.imported_soul(world, former).map_err(|_| "store")
                 };
                 // A world's creator grant the account holds is its to pair alongside imported Souls.
-                let holds = |g: &str| {
-                    app.store
-                        .grants(&account)
-                        .is_ok_and(|gs| gs.iter().any(|(h, _)| h == g))
+                // Not known is not "no": that would refuse the request for good.
+                let Ok(held) = app.store.grants(&account) else {
+                    return Some(refuse(500, "store"));
                 };
+                let holds = |g: &str| held.iter().any(|(h, _)| h == g);
                 match p.approve_combined(&account, &code, now(), &imported, holds, choice) {
                     // V13c: the approving account owns the Soul, and its page follows the Soul's own body.
                     Ok(grant) => match app
