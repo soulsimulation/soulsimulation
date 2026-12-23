@@ -54,7 +54,7 @@ import { disposeSkeletons } from '../../lib/three-resources.ts';
 import { seatHeight } from './fixtures.ts';
 import {blendWaterFoot} from './water-foot-blend.ts';
 import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armsOf, clamp01, contact, curlHand, legTo, legsOf, palm, place, restHand, setWorldQuat, smooth, spineOf, swing, turn, type Arm, type Leg, type Spine } from './rig.ts';
-import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, downTime, kneelDrop, reachDown, reachTurn, shoulderAt, SQUAT_HIP, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
+import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, downTime, kneelDrop, reachBend, reachDown, reachTurn, shoulderAt, SQUAT_HIP, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
 import { groundFootLift } from './ground-foot-fit.ts';
 import { flightOf, gaitAt, stairFootTarget, type Flight, type Gait } from './stair-gait.ts';
 import {measureStairRigContact,stairContactEnvelope,stairBearingRotation,type StairRigContact} from './stair-rig-contact.ts';
@@ -3373,6 +3373,12 @@ function postureLegs(v: View, pz: Posture, knees?: readonly (THREE.Vector3 | nul
  *  (one far off is leaned for), and no more than keeps the hips under 18 m/s2 in the time they have; a deeper bend makes up for the rest. */
 const lowest = (v: View, l: { up: number; stood: number }) => { const d = v.dims!; return Math.max(0, Math.min(d.hipH - SQUAT_HIP, 2.8 * l.stood ** 2, shoulderAt(d, { ...NEUTRAL, bend: REACH_LEAN_MAX }).up - l.up - 0.6 * d.armLen)); };
 const lowTarget = (l: { hand: 'left' | 'right'; f: number; lat: number; up: number }): Target => ({ f: l.f, lat: l.hand === 'left' ? Math.min(l.lat, -0.01) : Math.max(l.lat, 0.01), up: l.up });
+/** How far down it goes for `l`, m, worked out once for each. */
+function depthFor(v: View, l: NonNullable<View['lows']>[number]): number {
+  const known = v.lowDepths ??= new Map(), key = `${l.hand} ${l.f} ${l.lat} ${l.up} ${l.stood}`;
+  let d = known.get(key); if (d === undefined) known.set(key, d = reachDown(v.dims!, lowTarget(l), REACH_LEAN, REACH_LEAN_MAX, 1, lowest(v, l)).drop);
+  return d;
+}
 /** #9788: how far the hips are down for the low things this body takes or lays down, m. They have a clock of their own, by the world's
  *  moment and how far down it is: down when the world has the hand there (half of it on the last steps of a walk), for as long as the arm
  *  stays out, and up again; a body that leaves comes up as it goes. For several at once: as low as the lowest, never their sum. */
@@ -3380,9 +3386,7 @@ function hipsDown(v: View): number {
   if (!v.lows?.length) { v.lowDepths = undefined; return 0; }
   let down = 0, most = 1e-6;
   for (const l of v.lows) {
-    const known = v.lowDepths ??= new Map(), key = `${l.hand} ${l.f} ${l.lat} ${l.up} ${l.stood}`;
-    let d = known.get(key); if (d === undefined) known.set(key, d = reachDown(v.dims!, lowTarget(l), REACH_LEAN, REACH_LEAN_MAX, 1, lowest(v, l)).drop);
-    const off = l.off ?? Infinity, gone = (has: number) => smooth(1 + Math.min(l.t, off, 0) / Math.min(has, Math.max(0.4, downTime(d))));
+    const d = depthFor(v, l), off = l.off ?? Infinity, gone = (has: number) => smooth(1 + Math.min(l.t, off, 0) / Math.min(has, Math.max(0.4, downTime(d))));
     const now = d * 0.5 * (gone(l.has) + gone(l.stood)) * (1 - smooth(Math.max(0, l.t - Math.min(0.3, off)) / Math.max(0.5, 1.2 * downTime(d))));
     most = Math.max(most, d); down += now - down * now / most;
   }
@@ -3393,7 +3397,8 @@ function hipsDown(v: View): number {
  *  down as they go for it (#9788), as much of that as it stands (`stands`). */
 function reachLean(v: View, { at, hand, from, yaw }: Pick<ReachLeft, 'at' | 'hand' | 'from' | 'yaw'>, turns: number, stands: number): number {
   const c = Math.cos(yaw), s = Math.sin(yaw), x = at[0] - from[0], z = at[2] - from[1], up = at[1] - v.rig.holder.position.y, low = v.lows?.find((l) => l.hand === hand && Math.abs(l.up - up) < 0.02);
-  return reachDown(v.dims!, lowTarget({ hand, f: x * c + z * s, lat: z * c - x * s, up }), REACH_LEAN, REACH_LEAN_MAX, turns, low ? lowest(v, low) * stands : 0).bend - REACH_LEAN;
+  const t = lowTarget({ hand, f: x * c + z * s, lat: z * c - x * s, up });
+  return (low ? reachBend(v.dims!, t, REACH_LEAN, turns, depthFor(v, low) * stands) : reachDown(v.dims!, t, REACH_LEAN, REACH_LEAN_MAX, turns, 0).bend) - REACH_LEAN;
 }
 
 /** #8856: the body bent at the hips by `bend`: the hips go back to balance it and down only as far as the legs need to
