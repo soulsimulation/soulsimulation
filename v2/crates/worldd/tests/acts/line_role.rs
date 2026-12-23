@@ -385,7 +385,7 @@ fn i9143_an_order_for_a_role_names_a_link_of_the_thing_and_how_many_it_takes() {
     g.world.stop();
 }
 
-fn words(n: u64) -> Value {
+pub(super) fn words(n: u64) -> Value {
     Value::Map(BTreeMap::from([(
         replica::audience::REFERENCE,
         id(9_000 + n).to_value(),
