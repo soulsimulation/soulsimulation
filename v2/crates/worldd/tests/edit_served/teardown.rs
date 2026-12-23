@@ -686,15 +686,17 @@ impl Bay {
     fn frames_down(&mut self, crews: [Id; 2]) {
         for (f, (c, (a, b))) in crews.into_iter().zip([(2, 3), (4, 5)]).enumerate() {
             let z = FRAME_Z[f];
-            // They change sides one after the other (#9470): the footer, its hands on the frame, steps out of the
-            // lifter's place, the lifter comes round and holds there, and then the footer goes round.
-            let aside = Bay::at(740, z + z.signum() * 630);
-            let (lifts, foots) = (Bay::at(LOWER_SIDE, z), Bay::at(-LOWER_SIDE, z));
-            for (k, to) in [(b, aside), (a, lifts), (b, foots)] {
-                self.walk(
-                    &[(k, to)],
-                    "a frame's lifter, then its footer, beside its base",
-                );
+            let o = Bay::at(0, 0);
+            let mm = |p: Vec3| ((p.x - o.x) / 1000, (p.z - o.z) / 1000);
+            for step in std::env::var("STEPS").unwrap().split(' ') {
+                let v: Vec<&str> = step.split(',').collect();
+                let k = if v[0] == "a" { a } else { b };
+                let (x, out): (i64, i64) = (v[1].parse().unwrap(), v[2].parse().unwrap());
+                let to = Bay::at(x, z + z.signum() * out);
+                self.hands[k].walk_to(self.w.ground, to);
+                let got = socket_end(&mut self.hands[k].s);
+                println!("DIAG frame {} Soul {} to {:?}: {} {} {} at {:?}", f + 1, k + 1, mm(to), got.kind, got.reason, got.detail, mm(body_on(&self.w, body_of(&self.w, self.w.souls[k])).1));
+                assert_eq!(got.kind, 1);
             }
             // Laid away from the bay (parameter 3, a direction on the plan): toward the bay its top would come down
             // across the frame still standing (`raise.way-blocked`).
