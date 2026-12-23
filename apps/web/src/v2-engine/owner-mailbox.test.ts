@@ -65,7 +65,7 @@ test('a put the mailbox never answers fails visibly, and a late answer does not 
   const sock = fakeSocket(() => null);
   const box = new OwnerBox();
   const mb = new V2OwnerMailbox(async (self) => self.attach(box, sock, GRANT));
-  await assert.rejects(mb.send('hello', 20), /did not answer/);
+  await assert.rejects(mb.send('hello', 20), /it may have arrived\. Check before you send it again\./);
   assert.equal((await mb.read()).latest, null);
   sock.onText!(JSON.stringify({ sent: { id: 'late' } }));
   assert.equal((await mb.read()).latest, null);
