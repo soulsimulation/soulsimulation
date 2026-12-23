@@ -1959,8 +1959,9 @@ mod tests {
     /// check's side: `tools/entry/effect-words.test.mjs`).
     #[test]
     fn i9535_the_words_are_the_entry_checks() {
-        let text = include_str!("../../../../../packages/form-rules/cases/words/effects.json");
-        let doc = json::parse(text).unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let at = root.join("packages/form-rules/cases/words/effects.json");
+        let doc = json::parse(&std::fs::read_to_string(at).unwrap()).unwrap();
         let listed: BTreeMap<&str, std::collections::BTreeSet<&str>> = doc
             .get("words")
             .and_then(Json::obj)
