@@ -608,6 +608,11 @@ fn class_differences(t: Class<'_>, w: Class<'_>, routes: usize) -> Vec<String> {
     if a.index.parts() != b.index.parts() {
         out.push("the index's parts".into());
     }
+    // #9584: a floor whose plan is not kept, or too narrow, misses the next change beside it.
+    let unwatched = a.index.unwatched(&b.index);
+    if !unwatched.is_empty() {
+        out.push(format!("not watched from beside: {unwatched:?}"));
+    }
     if a.flags != b.flags {
         out.push("flags".into());
     }
@@ -3090,6 +3095,146 @@ fn a_crate_on_a_floor_beside_anothers_treads_cuts_them_back_and_equals_the_whole
     );
 }
 
+/// #9584: a raised floor gets treads up from the open ground once its last room is taken off it, and loses them when the
+/// room is put back: an edit of the floor alone, whose treads are on the open ground. So too in a thing that has another
+/// floor with no room, 12 m off. After each edit the town equals the whole, in each class.
+#[test]
+fn a_raised_floors_last_room_taken_off_and_put_back_equals_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let (x, z) = clear_row(&town_of(&w.text));
+    let at = Vec3::new((x + 4) * M, 0, (z + 4) * M);
+    for deck in [false, true] {
+        let mut t = town_of(&w.text);
+        t.prepare_classes(CLASSES).unwrap();
+        let mut p = low_platform(&t, at, (2000, 2000), 300, 200);
+        if deck {
+            add_floor(
+                &t,
+                &mut p,
+                new_id(&t, 200),
+                new_id(&t, 203),
+                (10_000, 14_000),
+            );
+        }
+        apply(&mut t, &p);
+        let (floor, room) = (new_id(&t, 201), new_id(&t, 202));
+        assert!(treads(&t, floor, 300_000).is_empty(), "a room: no treads");
+        for off in [true, false, true] {
+            let p = room_change(&t, room, floor, (2000, 2000), off);
+            let (whole, why, _) = apply(&mut t, &p);
+            println!("a room off {off}, a deck {deck}: whole {whole} ({why:?})");
+            assert_eq!(treads(&t, floor, 300_000).len(), if off { 4 } else { 0 });
+            let mut w = whole_of(&t);
+            let d = differences(&mut t, &mut w, 40);
+            assert!(d.is_empty(), "a room off {off}, a deck {deck}: {d:?}");
+        }
+    }
+}
+
+/// #9584: a floor whose room is taken off while something stands along each of its edges reads as it did, with no
+/// treads. Once a neighbour's crate at one edge is gone, an edit of that neighbour alone, the tread there comes.
+#[test]
+fn a_tread_kept_off_by_a_crate_when_the_room_went_comes_once_the_crate_is_gone() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    t.prepare_classes(CLASSES).unwrap();
+    let (x, z) = clear_row(&t);
+    let at = Vec3::new((x + 4) * M, 0, (z + 4) * M);
+    let p = low_platform(&t, at, (2000, 2000), 300, 200);
+    apply(&mut t, &p);
+    // A low floor along its east edge, with a crate as long as that edge.
+    let p = low_platform(
+        &t,
+        Vec3::new(at.x + 4100 * 1000, 0, at.z),
+        (2000, 2000),
+        150,
+        210,
+    );
+    apply(&mut t, &p);
+    let (floor, room, crate_) = (new_id(&t, 201), new_id(&t, 202), new_id(&t, 400));
+    let p = crate_on(&t, crate_, new_id(&t, 211), (0, 0, 2000));
+    apply(&mut t, &p);
+    // A wall on the ground along each other edge, 50 mm off it.
+    let walls = [
+        (0, -2150, 2000, 100),
+        (0, 2150, 2000, 100),
+        (-2150, 0, 100, 2000),
+    ];
+    let made = walls
+        .iter()
+        .enumerate()
+        .map(|(i, &(x, z, hx, hz))| Change::Create {
+            node: new_id(&t, 410 + i as u64),
+            kind: box_kind(&t),
+            pose: on_ground(&t, Vec3::new(at.x + x * 1000, 0, at.z + z * 1000)),
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(
+                F_SOLIDS,
+                Value::Array(vec![row(&[0, 0, hx, hz, 0, 0, 2000, 1, 0])]),
+            )]),
+        });
+    let p = part(&t, made.collect());
+    apply(&mut t, &p);
+    let p = room_change(&t, room, floor, (2000, 2000), true);
+    apply(&mut t, &p);
+    let kept_off = treads(&t, floor, 300_000);
+    assert!(
+        kept_off.is_empty(),
+        "no edge has room for one: {kept_off:?}"
+    );
+    let mut w = whole_of(&t);
+    let set = differences(&mut t, &mut w, 40);
+    let p = part_on(&t, crate_, vec![Change::Remove { node: crate_ }]);
+    apply(&mut t, &p);
+    assert_eq!(treads(&t, floor, 300_000).len(), 1, "the tread comes");
+    let mut w = whole_of(&t);
+    let gone = differences(&mut t, &mut w, 40);
+    assert!(
+        set.is_empty() && gone.is_empty(),
+        "the room off: {set:?}; the crate gone: {gone:?}"
+    );
+}
+
+/// The room `room` over [`low_platform`]'s whole floor, `half` its size (mm), taken off (`off`), or put back.
+fn room_change(t: &Town, room: Id, floor: Id, half: (i64, i64), off: bool) -> Part {
+    if off {
+        return part_on(t, room, vec![Change::Remove { node: room }]);
+    }
+    let made = Change::Create {
+        node: room,
+        kind: building_kinds(t).2,
+        pose: under(floor),
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([
+            (F_LEVEL, int(0)),
+            (F_HEIGHT, int(2500)),
+            (F_OUTLINE, polygon(-half.0, half.0, -half.1, half.1)),
+        ]),
+    };
+    part_on(t, floor, vec![made])
+}
+
+/// A floor of no room more, `floor`, in the thing `b` that `p` makes: 300 mm up, 4 m deep, from `x0` to `x1` mm east.
+fn add_floor(t: &Town, p: &mut Part, b: Id, floor: Id, (x0, x1): (i64, i64)) {
+    let Changes::Changes(made) = &mut p.effects[0].body else {
+        unreachable!()
+    };
+    let surfaces = Value::Array(vec![int(300), polygon(x0, x1, -2000, 2000)]);
+    made.push(ChangeRec {
+        change: Change::Create {
+            node: floor,
+            kind: building_kinds(t).1,
+            pose: under(b),
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([
+                (F_LEVEL, int(0)),
+                (F_SURFACES, Value::Array(vec![surfaces])),
+            ]),
+        },
+        rest: Rest::new(),
+    });
+}
+
 /// #8366: a step found by the neighbour's side alone. A small platform stands beside the middle of a long one's side:
 /// the long side meets open ground past it and is no loose step, the small one's facing edge meets none and is. A
 /// crate on the long floor where that step lands stops it, and taken away lets it begin: an edit of the long floor
@@ -3659,7 +3804,15 @@ fn random_edits(seed: u64) {
         let node = crates(t, k);
         part_on(t, node, vec![Change::Remove { node }])
     };
+    // The room over platform `k`'s floor taken off, or put on it (#9584).
+    let room = |t: &Town, k: usize, half: (i64, i64), off: bool| {
+        room_change(t, new_id(t, 202 + 10 * k as u64), floor(t, k), half, off)
+    };
     let mut there: [Option<Spec>; PLATFORMS + FLIGHTS + POSTS] = [None; _];
+    // Whether platform `k` has its room: a low one is placed with it, a tall one without.
+    let mut roomed = [!tall; PLATFORMS + FLIGHTS + POSTS];
+    // Rooms taken off and put on.
+    let mut rooms = (0, 0);
     let mut loaded: [Option<(i64, i64, i64, i64)>; PLATFORMS + FLIGHTS + POSTS] = [None; _];
     let slots = if tall { there.len() } else { PLATFORMS } as i64;
     // Edits of a floor alone after which steps join otherwise.
@@ -3736,11 +3889,11 @@ fn random_edits(seed: u64) {
         };
         let spec = (a, half, if flight { 0 } else { y }, way);
         let was = there[k];
-        let had = loaded[k];
+        let (had, had_room) = (loaded[k], roomed[k]);
         let (_, rows) = tile_rows(&t);
         // The edit, and what undoes it once it is made.
         type Undo<'a> = Box<dyn Fn(&Town) -> Part + 'a>;
-        let (what, p, undo): (&str, Part, Undo<'_>) = match (draw(8), was) {
+        let (what, p, undo): (&str, Part, Undo<'_>) = match (draw(9), was) {
             (0, _) => {
                 let water = (draw(2) == 0).then_some(-200);
                 let h = if water.is_some() { -900 } else { 1_500 };
@@ -3753,7 +3906,7 @@ fn random_edits(seed: u64) {
                 )
             }
             (_, None) => {
-                there[k] = Some(spec);
+                (there[k], roomed[k]) = (Some(spec), !tall);
                 ("placed", place(&t, k, spec), Box::new(|t| take(t, k)))
             }
             (1..=4, Some(s)) if k < PLATFORMS => match had {
@@ -3784,6 +3937,14 @@ fn random_edits(seed: u64) {
                 (there[k], loaded[k]) = (None, None);
                 ("removed", take(&t, k), Box::new(move |t| place(t, k, s)))
             }
+            (8, Some(s)) if k < PLATFORMS => {
+                roomed[k] = !had_room;
+                (
+                    if had_room { "room off" } else { "room on" },
+                    room(&t, k, s.1, had_room),
+                    Box::new(move |t| room(t, k, s.1, !had_room)),
+                )
+            }
             (_, Some(s)) => {
                 there[k] = Some((a, s.1, s.2, s.3));
                 (
@@ -3810,6 +3971,11 @@ fn random_edits(seed: u64) {
             } else {
                 local += 1;
             }
+            match (what, back) {
+                ("room off", false) | ("room on", true) => rooms.0 += 1,
+                ("room off", true) | ("room on", false) => rooms.1 += 1,
+                _ => {}
+            }
             let after = joined(&t);
             by_crate += usize::from(what.ends_with("loaded") && before != after);
             flights += usize::from(flights_joined(&t) != before_flights);
@@ -3820,17 +3986,19 @@ fn random_edits(seed: u64) {
             let d = differences(&mut t, &mut w, 40);
             assert!(
                 d.is_empty(),
-                "edit {n} ({what} {k}, undone {back}) equals the whole: {d:?}; platforms {there:?}, crates {loaded:?}"
+                "edit {n} ({what} {k}, undone {back}) equals the whole: {d:?}; platforms {there:?}, crates {loaded:?}, rooms {roomed:?}"
             );
         }
         if undone {
             there[k] = was;
             // A platform placed again after its removal comes without its crate.
             loaded[k] = had.filter(|_| what != "removed");
+            // And as it was first placed: a low one with its room, a tall one without.
+            roomed[k] = if what == "removed" { !tall } else { had_room };
         }
     }
     println!(
-        "{local} edits and undos cut alone, {whole_builds} built whole; steps began to join in {begun}, stopped in {stopped}, {by_crate} of them for a crate; flights land otherwise in {flights}; the sheet comes or goes in {sheets}"
+        "{local} edits and undos cut alone, {whole_builds} built whole; steps began to join in {begun}, stopped in {stopped}, {by_crate} of them for a crate; flights land otherwise in {flights}; the sheet comes or goes in {sheets}; rooms off and on {rooms:?}"
     );
     assert!(local > whole_builds, "most are cut alone");
     assert!(
@@ -3844,6 +4012,10 @@ fn random_edits(seed: u64) {
     assert!(
         sheets > 1 || !tall || edits < 200,
         "a crate over the sheet stops it being ground, and one gone lets it be"
+    );
+    assert!(
+        rooms.0 > 0 && rooms.1 > 0 || edits < 200,
+        "rooms are taken off and put on"
     );
     assert!(
         begun > 0 && stopped > 0,
