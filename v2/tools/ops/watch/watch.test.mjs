@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { readWorlds } from '../health/read.mjs';
 import { PRICES, money, unitPrices, utcDay } from '../cost/cost.mjs';
-import { DAY_MS, KEPT_LINES, daily, look, report, serve, services } from './look.mjs';
+import { DAY_MS, GATEWAY, KEPT_LINES, SERVICES, TOLD_OTHERWISE, daily, look, report, serve, services } from './look.mjs';
 import { ISSUE_TITLE, TEST_LINE, dailyMarkdown, facts, factsMarkdown, lateParts, lookAt, openState, publicNames, publicText, reportSince, room, run, scrubAddresses, sealState, sinceMarkdown, sink, standing, stateKey, tickShare, worldList } from './watch.mjs';
 
 const W = (n) => `00aa${n}-01-0`;
@@ -1104,7 +1104,7 @@ test('#6582 two runs in a row with the same check down, the state saved between 
 
 // #6378: the machine itself. The services that should be up, the disk and the room for one more world.
 const fresh = (m) => ({ alarms: m.alarms, cgroup: m.cgroup, routes: m.routes, mark: false, pause: async () => m.beat(), systemctl: (ids) => m.systemctl(ids), statfs: m.statfs });
-const SERVICES5 = ['souls-directory', 'souls-agents', 'souls-origin', 'souls-alarms', 'souls-mcp'];
+const SERVICES6 = ['souls-directory', 'souls-agents', 'souls-origin', 'souls-alarms', 'souls-mcp', 'souls-host'];
 
 test('#6378 A1 the look has services, disk and tasks: one row per unit that should be up, none for a disabled or unknown one', async () => {
   const m = machine();
@@ -1125,7 +1125,7 @@ test('#6378 A1 the look has services, disk and tasks: one row per unit that shou
     { unit: `souls-gateway@${W(2)}`, active: true, state: 'active (running)', restarts: 0 },
   ]);
   assert.equal(m.calls.length, 1, 'one systemctl show for every unit');
-  assert.deepEqual(m.calls[0], [...SERVICES5, `souls-gateway@${W(1)}`, `souls-gateway@${W(2)}`].map((u) => `${u}.service`));
+  assert.deepEqual(m.calls[0], [...SERVICES6, `souls-gateway@${W(1)}`, `souls-gateway@${W(2)}`].map((u) => `${u}.service`));
   assert.equal(r.disk.total_bytes, 400 * GiB);
   assert.equal(Math.round((100 * r.disk.free_bytes) / r.disk.total_bytes), 37);
   assert.deepEqual(r.tasks, { current: 1200, max: 4096 });
@@ -1136,10 +1136,58 @@ test('#6378 A1 the look has services, disk and tasks: one row per unit that shou
   assert.equal((await look(join(m.root, 'not-there'), { ...fresh(m), statfs: undefined, systemctl: null })).disk, null, 'no file system to read');
 });
 
+test('every unit of ours that is always started again is asked for, or named as told of otherwise', () => {
+  const units = new URL('../units/', import.meta.url);
+  const always = readdirSync(units).filter((f) => f.endsWith('.service') && /^Restart=always$/m.test(readFileSync(new URL(f, units), 'utf8'))).map((f) => f.slice(0, -'.service'.length));
+  assert.deepEqual(always.sort(), [...SERVICES, GATEWAY(''), ...Object.keys(TOLD_OTHERWISE)].sort());
+});
+
+test('a host agent that ends at every start, waiting for the next: one message that names it, and none that it is back while it waits', async () => {
+  const m = machine();
+  for (const u of SERVICES6) m.unit(u, {});
+  const A = await instance('a', m), sent = [], send = async (text) => (sent.push(text), true), io = { sleep: async () => {}, env };
+  let state = await run([A.inst], {}, send, io);
+  m.unit('souls-host', { active: 'activating', sub: 'auto-restart', restarts: 58 });
+  state = await run([A.inst], state, send, io);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /- service souls-host on a: service down: activating \(auto-restart\)/);
+  assert.equal((await look(m.root, fresh(m))).services.find((s) => s.unit === 'souls-host').active, false);
+  // Its counter goes on rising for as long as it is down: that is not told again at every run.
+  for (const restarts of [116, 174, 232]) {
+    m.unit('souls-host', { active: 'activating', sub: 'auto-restart', restarts });
+    state = await run([A.inst], state, send, io);
+    assert.equal(sent.length, 1, `not told again at ${restarts}`);
+    assert.equal(state.kills.a.services['souls-host'], restarts, 'the counter is learned');
+  }
+  // Up again: only that; and restarts after it are told as ever.
+  m.unit('souls-host', { active: 'active', sub: 'running', restarts: 280 });
+  const back = await run([A.inst], state, send, io);
+  assert.equal(sent.length, 2);
+  assert.match(sent[1], /^Souls recovered:/);
+  m.unit('souls-host', { restarts: 284 });
+  await run([A.inst], back, send, io);
+  assert.equal(sent.length, 3);
+  assert.match(sent[2], /service restarting: souls-host on a restarted 4 times/);
+  sent.length = 1;
+  // One of the three looks falls on a moment it runs: still down.
+  let asked = 0;
+  const flicker = machine();
+  A.server.close();
+  for (const u of SERVICES6) flicker.unit(u, {});
+  const own = flicker.systemctl.bind(flicker);
+  flicker.systemctl = (ids) => { asked += 1; flicker.unit('souls-host', asked % 3 === 2 ? { active: 'active', sub: 'running', restarts: 290 } : { active: 'activating', sub: 'auto-restart', restarts: 290 }); return own(ids); };
+  const B = await instance('a', flicker);
+  state = await run([{ ...B.inst, name: 'a' }], state, send, io);
+  assert.ok(asked >= 3, `${asked} looks`);
+  assert.equal(sent.length, 1, 'not called back');
+  assert.ok(state.checks['service souls-host on a'], 'kept as down');
+  B.server.close();
+});
+
 test('#6378 A2 a healthy world whose gateway is dead, and the directory inactive: one message naming each unit, one on their return', async () => {
   const m = machine();
   m.set(W(1), { state: 'running' });
-  for (const u of SERVICES5) m.unit(u, {});
+  for (const u of SERVICES6) m.unit(u, {});
   m.unit(`souls-gateway@${W(1)}`, {});
   m.unit('souls-alarms', { file: 'disabled', active: 'inactive', sub: 'dead' });           // disabled and inactive: never told
   const A = await instance('a', m), sent = [], send = async (text) => (sent.push(text), true), io = { sleep: async () => {}, env };
@@ -1181,7 +1229,7 @@ test('#6378 a world removed while its gateway was down: the check leaves with it
 
 test('#6378 A3 service restarting: the relay\'s restarts rising by 4 between two runs send one message; by 1, none; a fall is learned', async () => {
   const m = machine();
-  for (const u of SERVICES5) m.unit(u, {});
+  for (const u of SERVICES6) m.unit(u, {});
   m.unit('souls-agents', { restarts: 1 });
   const A = await instance('a', m), sent = [], send = async (text) => (sent.push(text), true), io = { sleep: async () => {}, env };
   let state = await run([A.inst], {}, send, io);

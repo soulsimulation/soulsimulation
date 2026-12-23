@@ -253,6 +253,15 @@ test('move: the directory and the origin go on the release once, after the world
   assert.equal(read(join(ok.lib, 'proxy/frontdoor-install.sh')), read(join(here, '../proxy/frontdoor-install.sh')));
   assert.match(moved.stdout, /front-door: no live front door here \(\S+caddy\/sites\/soul-game\.caddy\): nothing to compare\nmoved: /);
   assert.doesNotMatch(moved.stdout, /warn: /);
+  // Unit files a release does not lay: the older ones here are named, one that is the release's is not, and none changes.
+  const older = machine('older');
+  writeFileSync(join(older.units, 'souls-gateway@.service'), '# an older unit\n');
+  writeFileSync(join(older.units, 'souls-agents.service'), '# an older unit\n');
+  writeFileSync(join(older.units, 'worldd@.service'), readFileSync(join(unitsDir, 'worldd@.service')));
+  const lag = run(['move', sha], older.env);
+  assert.equal(lag.status, 0, lag.stdout + lag.stderr);
+  assert.match(lag.stdout, /^warn: release\.units-differ: this machine's souls-gateway@\.service souls-agents\.service differ from this release's/m);
+  assert.equal(read(join(older.units, 'souls-gateway@.service')), '# an older unit\n');
   assert.match(moved.stdout, /move: no \S+watch\.env: the watcher's look is not installed on this machine/);
   // #6198: the chat-app connector, installed by its first release: its unit, the pinned client release unpacked (#7361;
   // its modules load where they are), the daemon's library and the release's version; enabled once it answered its card
@@ -1048,7 +1057,9 @@ echo "$$" > "$o/$n/lineage"; echo "$(cat "$s/boot") lineage $$" > "$o/$n/templat
   // logs every other call. curl answers the directory 401, or 500 while BAD_DIRECTORY is set.
   exe(join(shim, 'systemctl'), `case "$*" in
   "is-active --quiet souls-place.service") [ -n "$BUSY" ] ;;
-  "is-active --quiet souls-host.service") [ -z "$PATH_FAILED" ] && [ -z "$HOST_DOWN" ] ;;
+  "is-active --quiet souls-host.service") [ -z "$PATH_FAILED$HOST_DOWN$HOST_ENDS" ] ;;
+  "is-active souls-host.service") if [ -n "$PATH_FAILED" ]; then echo failed; elif [ -n "$HOST_ENDS" ]; then echo activating; elif [ -n "$HOST_DOWN" ]; then echo inactive; else echo active; fi ;;
+  "is-active "souls-*) echo active ;;
   "is-failed --quiet souls-host.service") [ -n "$PATH_FAILED" ] ;;
   "is-active --quiet souls-usage.timer") [ -z "$USAGE_DOWN" ] ;;
   "is-active --quiet "*) exit 0 ;;
@@ -1129,6 +1140,17 @@ esac`);
   assert.match(down.stdout, /refused: release\.host-agent-missing: souls-host\.service does not start .*; nothing renamed/);
   unchanged('a host agent that does not start');
   assert.deepEqual(restarts(), ['enable --now souls-host.service']);
+  rmSync(log);
+
+  // One that ends at each start and waits for its next: it does not stop the release that may mend it, is stopped for the
+  // renames, started again after them, and named when it still does not run.
+  const ends = run(['placement', sha, 'run'], { ...env, BUSY: '1', RELEASE_PLACE_WAIT_S: '1', HOST_ENDS: '1' });
+  assert.equal(ends.status, 3, ends.stdout + ends.stderr);
+  assert.match(ends.stdout, /refused: release\.placement-busy/, 'not refused for the host agent');
+  unchanged('a host agent that ends at each start');
+  assert.match(ends.stdout, /^placement: souls-host\.service ended at each start .*: stopped, started again with the others$/m);
+  assert.match(ends.stdout, /^placement: warning: souls-host\.service is not active after its reset/m);
+  assert.deepEqual(restarts(), ['stop souls-host.service', 'start souls-host.service']);
   rmSync(log);
 
   // A directory that does not answer on the new catalogue: all of it goes back, and it is restarted on the previous one.
@@ -1328,6 +1350,8 @@ case "$*" in
   "is-active --quiet souls-place.service"|"is-failed "*) exit 1 ;;
   "is-active --quiet souls-directory.service") [ ! -e ${down} ]; exit ;;
   "is-active --quiet souls-host.service") [ ! -e ${hostDown} ]; exit ;;
+  "is-active souls-directory.service") [ -e ${down} ] || echo active; exit ;;
+  "is-active souls-host.service") [ -e ${hostDown} ] || echo active; exit ;;
   "stop souls-directory.service") touch ${down} ;;
   "start souls-directory.service"|"restart souls-directory.service") [ -n "$DIRECTORY_DEAD" ] || rm -f ${down} ;;
   "stop souls-host.service") touch ${hostDown}

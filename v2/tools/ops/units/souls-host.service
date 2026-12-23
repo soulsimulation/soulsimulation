@@ -9,6 +9,10 @@
 Description=Souls host agent
 After=network-online.target
 Wants=network-online.target
+# Never given up (as worldd@.service): a cause that passes by itself, a full disk or a file being replaced, must not
+# leave it down for good. The wait grows from RestartSec to 5 s, no more: systemd counts every end since the last start
+# by hand, so a longer one would be waited after each single end of a program that has run for weeks.
+StartLimitIntervalSec=0
 
 [Service]
 User=root
@@ -18,6 +22,8 @@ Environment=SOULS_HOST_PORT=7340
 ExecStart=/usr/bin/env node /usr/local/lib/souls/ops/host-agent/host.mjs
 Restart=always
 RestartSec=1s
+RestartSteps=10
+RestartMaxDelaySec=5s
 # A stop waits for a placement in flight (the agent drains on SIGTERM; its children are not signalled until it exits).
 KillMode=mixed
 TimeoutStopSec=300
