@@ -1091,6 +1091,7 @@ test('the playtest job runs on tools/playtest changes and the full runs; playtes
   assert.ok(names(['.github/scripts/playtest-tests.mjs']).includes('playtest'), 'the list itself (and, as .github, every job)');
   // its tests read the library's entries: #9454 changed one, ran none of them, and left meal.test.mjs red on main
   for (const f of ['content/kinds/food/camp_soup_pot.json', 'content/activities/shared_meal.json']) assert.ok(names([f]).includes('playtest'), f);
+  assert.ok(names(['worlds/core-assets/mars-tops.index.json']).includes('playtest'), 'tools/cdn/cdn.test.mjs pins each index');
   for (const f of ['pnpm-lock.yaml', 'packages/kernel/src/x.ts', 'tools/coordinator/x.mjs']) assert.ok(!names([f]).includes('playtest'), f);
   assert.ok(jobsFor(null).include.some(j => j.name === 'playtest') && jobsFor(null).include.some(j => j.name === 'playtest-nightly'));
   assert.ok(!names(['tools/playtest/x.mjs', 'package.json']).includes('playtest-nightly'));
