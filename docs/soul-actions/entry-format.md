@@ -928,6 +928,15 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   thing's own children, `here` those of the node the actor is in, `parent` those of the thing's parent, `held` what
   the actor holds (#7638: a guitar put back on its stand, a thing put in a bin), never the thing, the actor or a body; by squared distance from the anchor, ties by id; then the rank. None qualifying is
   refused by name: `none_selected` in the rules (`@souls/form-rules`), `thing.none-selected` from the world.
+  A `thing` the act names is held to the same conditions as one the world picks: its selector's `in`, `kind` and `has`,
+  asked before anything of the act is done, again as a walk to a seat ends, and again as the effects land if it was moved
+  since. Otherwise it is refused by name with the next step: `thing.none-selected`, or `held-by-another` when it is in
+  another's hand; one the actor can't see is `thing-missing`. `here` is judged where the act takes the actor, so a thing
+  a step walks to is near however far off it is when asked. A thing shown to the actor alone may be named, though the
+  world never picks one. An argument only the steps name (a point to turn to) is not limited so. The world asks this; the rules
+  (`@souls/form-rules`) do not yet.
+  A thing no hand carries (`motion.how` other than `one_hand` and `two_hands`) comes into a hand only by a form that
+  needs `moves` by `push` for it; any other form is refused `moves_by`.
   A `slot` argument the act leaves out whose selector is `free_slots` `in` `this` and that no body takes (a rack's
   stand) is bound after the things: the free slot its selector ranks, by the slot's own point; none free is
   `place.none-free`. A thing so chosen that the form puts into such a place with no take first (a bicycle wheeled in)

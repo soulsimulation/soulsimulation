@@ -5341,7 +5341,8 @@ impl<'a> Pickable<'a> {
 /// - `here` is judged where the act takes its asker: near it now, or near the act's thing, which it walks to. A thing the
 ///   form walks to itself is near once it is there (the sink a kettle is filled at), so how far off it is now is not
 ///   asked.
-/// - A thing private to its asker may be named, though the world never picks one.
+/// - A thing shown to its asker alone may be named, though the world never picks one. One shown to others only is not
+///   in the world as the asker sees it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn named_right(
     (tree, kinds, out): (&Tree, &Json, &[Effect]),
@@ -5371,18 +5372,13 @@ pub(crate) fn named_right(
         let into = set
             .holds(&n)
             .filter(|p| Some(*p) != n.parent() && *p != body);
-        if hidden_from(tree, kinds, id, body)
+        if !shown_to(tree, n.audience(), (soul, body))
+            || hidden_from(tree, kinds, id, body)
             || into.is_some_and(|p| {
                 kept_from(tree, kinds, p, soul) || hidden_from(tree, kinds, p, body)
             })
         {
             return Err(refusal("thing-missing", gone_words(id)));
-        }
-        if let Some(words) = replica::who_may::private_to(tree, id, soul) {
-            return Err(refusal(
-                "object.private",
-                format!("{key}: who may: {words}"),
-            ));
         }
         let me = body_measured(tree, body, body_at);
         let from = [me, node_at.or_else(|| world_at(tree, node))];
@@ -5410,6 +5406,18 @@ pub(crate) fn named_right(
         return Err(refusal(NONE_SELECTED, not_one(key, id, select, why)));
     }
     Ok(())
+}
+
+/// Whether what is shown to `audience` is shown to the Soul of a body: to everyone, to itself, or to a group it is a
+/// member of ([`replica::audience::members`]).
+fn shown_to(tree: &Tree, audience: replica::world_model::Audience, (soul, body): (Id, Id)) -> bool {
+    let replica::world_model::Audience::Of(of) = audience else {
+        return true;
+    };
+    of == soul
+        || of == body
+        || (tree.links_at(soul).iter())
+            .any(|e| e.other == of && plain(tree.ty(e)) == "souls:member")
 }
 
 /// Refusal `r` of a thing that was right when the act was asked: it says so.
