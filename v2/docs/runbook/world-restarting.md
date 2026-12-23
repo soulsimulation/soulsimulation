@@ -59,8 +59,12 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
 - **A world on an old library entry** (#7412). `health.json` has `"entries_held":[{"kind":"…","why":"…"}]` for each kind
   whose new entry the last deploy, or the last `entries take`, did not give the world, and `"entries_pinned":<n>` for a
   fork, whose start pins its own. The world runs well on what it has. The reason says what holds it: a value on that many
-  things, or an entry of the world's own that reads it. Neither field: the world is on the release's entries. The list is
-  the last stage's: after a deploy that staged and did not swap, or rolled back, a start shows it until the next stage.
+  things, or an entry of the world's own that reads it. Neither field: the world is on the release's entries, or a deploy or
+  a rollback put its entries back, and then what it holds is asked again at the next stage. The list is the last
+  stage's: after a deploy that staged and did not swap, or rolled back and left the entries, a start shows it until the
+  next stage. A deploy or a rollback that put the world's entries back (#9512) removes it, a fork's count with it, and
+  says `entries: entries.held removed`: the world is then on its earlier entries, whole or for the kinds that rollback
+  named.
 - **A full disk** (O10, #2806). The running world exits 87 at the first write the disk refuses; nothing unwritten
   was acknowledged. Its restart waits for room before it writes anything: `worldd: disk.full: <free> bytes free under
   the world, <need> to start (<short> short); the start waits for room` (`need` is 4 MiB and the largest checkpoint's
