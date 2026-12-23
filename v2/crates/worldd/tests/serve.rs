@@ -1646,6 +1646,20 @@ fn r17_a_world_whose_store_times_out_at_start_listens_serves_and_ships_once_it_a
         held.first()
     );
     assert!(held.iter().all(|l| l.contains("timeout")), "{held:?}");
+    // #9769: how many records wait and for how long, for the watcher, though the shipper has not opened yet.
+    let log = |h: &str, field: &str| -> Option<u64> {
+        let of = h.split("\"shipping\":{").nth(1)?.split('}').next()?;
+        let n = of.split(&format!("\"{field}\":")).nth(1)?;
+        n.split(',').next()?.parse().ok()
+    };
+    let h = std::fs::read_to_string(&health).unwrap_or_default();
+    println!(
+        "the log: {:?} waiting for {:?} s",
+        log(&h, "waiting"),
+        log(&h, "behind_s")
+    );
+    assert!(log(&h, "waiting") > Some(0), "{h}");
+    assert!((25..=46).contains(&log(&h, "behind_s").unwrap()), "{h}");
 
     // The store answers: shipping claims and catches up, the archive opens, and the world goes on, never restarted.
     s.stall_reads(0, Duration::ZERO, "");
@@ -1672,6 +1686,16 @@ fn r17_a_world_whose_store_times_out_at_start_listens_serves_and_ships_once_it_a
     assert!(new.iter().all(|p| p.contains(&under)), "{under}: {new:?}");
     walk(&mut c, body, root.scope(), ground, 2, -33, 30);
     assert_eq!(answer(&mut c).0, 1, "a walk after it ends in a receipt");
+    // A piece is at most 10 s old when it is sent; the health file is 2 s old at most.
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let h = std::fs::read_to_string(&health).unwrap_or_default();
+        if log(&h, "behind_s").is_some_and(|s| s <= 20) {
+            break;
+        }
+        assert!(Instant::now() < end, "it has caught up: {h}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
     assert!(
         w.child.try_wait().expect("its state").is_none(),
         "never exits"

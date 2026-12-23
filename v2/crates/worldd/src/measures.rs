@@ -30,7 +30,9 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crate::shipping::{Mark, Waits};
 
 /// This machine's steady clock, µs: `CLOCK_MONOTONIC`, one clock for every process on the machine, so the gateway
 /// and the world may subtract each other's stamps. Not `Instant`, which is a process's own and cannot be sent.
@@ -521,7 +523,10 @@ impl Measures {
         );
         BACKUP.json("stream_backup", &mut o);
         CLEANUP.json(&mut o);
-        SHIPPING.json("shipping", &mut o);
+        match log_waits() {
+            Some(fields) => SHIPPING.json_with("shipping", &fields, &mut o),
+            None => SHIPPING.json("shipping", &mut o),
+        }
         WORLD_BACKUP.json("backup", &mut o);
         ARCHIVE.json_with("archive", &ARCHIVE_QUEUE.fields(), &mut o);
         HISTORY_EXPORT.json(&mut o);
@@ -1300,6 +1305,22 @@ impl Cleanup {
 /// answer, `current` once it did, `stopped` with the fault if that helper ended on a refusal of another kind. The world
 /// listens and serves meanwhile; its log on the disk is the truth, and shipping catches up from it.
 pub static SHIPPING: Stream = Stream(Mutex::new(String::new()));
+/// #9769: the marks of the log's shipper, set by `worldd serve` with a store, and what the health writer has seen of
+/// them: `waiting` (records not in the store yet) and `behind_s` (how long the oldest known to has waited) of `shipping`.
+static LOG_WAITS: Mutex<Option<(Mark, Waits)>> = Mutex::new(None);
+
+/// The log is shipped under `mark`.
+pub fn ships_log(mark: Mark) {
+    *LOG_WAITS.lock().unwrap_or_else(|e| e.into_inner()) = Some((mark, Waits::default()));
+}
+
+fn log_waits() -> Option<String> {
+    let mut held = LOG_WAITS.lock().unwrap_or_else(|e| e.into_inner());
+    let (mark, waits) = held.as_mut()?;
+    let (n, age) = waits.look(mark.landed(), mark.handed(), Instant::now());
+    Some(format!("\"waiting\":{n},\"behind_s\":{}", age.as_secs()))
+}
+
 /// #9580: how the backup of the world's own stores stands (`backup` in `health.json`; `worldd::backup_claim::health`).
 pub static WORLD_BACKUP: Stream = Stream(Mutex::new(String::new()));
 /// R17: the history archive's open (its header, bundle index and public history), as [`SHIPPING`].

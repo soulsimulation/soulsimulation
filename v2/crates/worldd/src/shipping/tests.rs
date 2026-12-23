@@ -627,3 +627,28 @@ fn a_piece_checks_its_bytes() {
     b[3] ^= 1;
     assert_eq!(Piece::read(&b).map_err(|e| e.name), Err("piece-bad"));
 }
+
+/// #9769: how long the log has waited goes on counting while nothing lands, and never counts a shipper that keeps up.
+// Points on the process's own clock, made here: nothing waits for them.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn the_logs_wait_is_the_age_of_what_has_not_landed() {
+    let begun = std::time::Instant::now();
+    let at = |s: u64| begun + Duration::from_secs(s);
+    let mut w = Waits::default();
+    let mut look = |landed, handed, s| {
+        let (n, age) = w.look(landed, handed, at(s));
+        (n, age.as_secs())
+    };
+    assert_eq!(look(0, 0, 0), (0, 0));
+    assert_eq!(look(0, 7, 2), (7, 0));
+    assert_eq!(look(0, 9, 900), (9, 898), "nothing landed");
+    assert_eq!(look(5, 9, 902), (4, 900), "the seventh still waits");
+    assert_eq!(look(7, 12, 904), (5, 0), "those have landed; new ones wait");
+    assert_eq!(look(12, 12, 906), (0, 0));
+    // A piece every ten seconds, records all the time: it never grows.
+    for t in 0..100 {
+        let s = 1_000 + 2 * t;
+        assert!(look(s / 10 * 10, s + 1, s).1 <= 20, "at {s}");
+    }
+}

@@ -4251,6 +4251,7 @@ fn off_machine(
         Ok((shipper, token))
     };
     measures::SHIPPING.recovering();
+    measures::ships_log(mark.clone());
     // Set once the claim is held; the archive writes nothing before it.
     let claimed = Arc::new(std::sync::atomic::AtomicBool::new(false));
     last_records(&mark, &claimed);
