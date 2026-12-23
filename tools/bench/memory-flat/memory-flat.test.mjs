@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,6 +69,22 @@ test('memory swapped out is still the process\'s', () => {
     writeFileSync(join(proc, '9/status'), 'Threads:\t4\n');
     assert.deepEqual(sizeOf(9, proc), { mb: 80, anon: 20, swap: 50, files: null, threads: 4 });
   } finally { rmSync(proc, { recursive: true, force: true }); }
+});
+
+const swapFree = () => { try { return Number(/^SwapFree:\s+(\d+)/m.exec(readFileSync('/proc/meminfo', 'utf8'))[1]) / 1024; } catch { return 0; } };
+test('a real process whose pages the system swapped out reads the same size', { skip: swapFree() < 200 && 'needs Linux with 200 MB of swap free' }, async () => {
+  // 64 MB written, then given to the system to page out (MADV_PAGEOUT, 21), as a machine short of memory does
+  const p = spawn('python3', ['-c', `import mmap,sys
+m = mmap.mmap(-1, 64 << 20, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)
+for i in range(0, 64 << 20, 4096): m[i:i + 8] = i.to_bytes(8, 'little')
+print('in', flush=True); sys.stdin.readline(); m.madvise(21); print('out', flush=True); sys.stdin.readline()`], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const said = () => new Promise((ok, no) => { p.stdout.once('data', (d) => ok(String(d).trim())); p.once('exit', (c) => no(new Error(`python3 ended (${c})`))); });
+  try {
+    assert.equal(await said(), 'in'); const before = sizeOf(p.pid);
+    const out = said(); p.stdin.write('\n'); assert.equal(await out, 'out'); const after = sizeOf(p.pid);
+    assert.ok(after.swap > 50, `paged out: ${JSON.stringify(after)}`);
+    assert.ok(Math.abs(after.mb - before.mb) < 5, `${JSON.stringify(before)} then ${JSON.stringify(after)}`);
+  } finally { p.kill(); }
 });
 
 test('what is new between two heap snapshots is named by kind and by what holds it', () => {
