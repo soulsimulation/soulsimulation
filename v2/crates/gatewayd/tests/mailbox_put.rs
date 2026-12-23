@@ -118,6 +118,9 @@ async fn directory(grant: Grant) -> (String, Arc<Mutex<Held>>) {
                     if path.ends_with("/put") {
                         held.put = Some("m_1".into());
                         r#"{"id":"m_1"}"#.to_owned()
+                    } else if path.ends_with("/close") {
+                        held.put = None;
+                        r#"{"closed":true}"#.to_owned()
                     } else {
                         held.reads.push(Instant::now());
                         match &held.put {
@@ -207,6 +210,76 @@ async fn a7156_a_pages_message_reaches_the_agent_without_waiting_for_the_next_re
     println!(
         "#7156: the agent was given the page's message {waited:?} after the directory took it"
     );
+}
+
+/// #9885: a page puts a message and its connection drops; the agent reads it, notes on it and answers with nobody
+/// there. The page that signs in again is told all of it; before, only whether the agent is connected.
+#[tokio::test]
+async fn a9885_a_page_that_was_away_is_told_the_read_and_the_answer_when_it_signs_in_again() {
+    let mut tokens = Tokens::default();
+    let agent = Token::issue(soul(1)).unwrap();
+    tokens.add(soul(1), agent.hash());
+    let (gw, url) = start(tokens, "9885-away").await;
+    let _ = gw.view_key.set(ViewKey::new(KEY));
+    let (addr, held) = directory(soul(1)).await;
+    let _ = gw.mailbox.set(mailbox::Mailbox {
+        addr,
+        key: "k".into(),
+    });
+    tokio::spawn(mailbox::run(gw.clone()));
+    let mut ws = connect(&url, agent.reveal()).await;
+    let body = format!("view.{}.{}", gatewayd::unix_now() + 60, soul(1).to_text());
+    let view = format!("{body}.{}", to_hex(&ViewKey::new(KEY).mac(body.as_bytes())));
+    let mut page = connect(&url, &view).await;
+    page.send(Message::Text(
+        format!("put {}\nwalk to the library", soul(1).to_text()).into(),
+    ))
+    .await
+    .unwrap();
+    let wait = Duration::from_secs(5);
+    first_text(&mut page, wait, |t| t.starts_with(r#"{"sent""#))
+        .await
+        .expect("the put is answered");
+    drop(page);
+    first_text(&mut ws, wait, |t| t.starts_with(r#"{"mail""#))
+        .await
+        .expect("the agent is given the message");
+    let close = r#"{"close":{"id":"m_1","state":"done","outcome":"arrived","reply":"I am here."}}"#;
+    for said in [
+        r#"{"read":{"id":"m_1"}}"#,
+        r#"{"note":{"id":"m_1","reply":"on my way"}}"#,
+    ] {
+        ws.send(Message::Text(said.into())).await.unwrap();
+    }
+    // back once the note was said: read and noted on
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let mut back = connect(&url, &view).await;
+    let mut heard = Vec::new();
+    while let Some((t, _)) = first_text(&mut back, wait, |_| true).await {
+        heard.push(t);
+        if heard.last().unwrap().starts_with(r#"{"kept""#) {
+            break;
+        }
+    }
+    assert!(
+        heard[1].starts_with(r#"{"mail":{"id":"m_1","state":"read","ago":"#),
+        "{heard:?}"
+    );
+    assert_eq!(heard[2], r#"{"note":{"id":"m_1","reply":"on my way"}}"#);
+    assert_eq!(heard[3], r#"{"kept":["m_1"]}"#);
+    drop(back);
+    // and away again while it is answered
+    ws.send(Message::Text(close.into())).await.unwrap();
+    let until = Instant::now() + wait;
+    while held.lock().unwrap().put.is_some() && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let mut again = connect(&url, &view).await;
+    let (told, _) = first_text(&mut again, wait, |t| t.starts_with(r#"{"close""#))
+        .await
+        .expect("the answer is told to the page that signs in after it");
+    assert_eq!(told, close);
 }
 
 /// #8881: the creator's agent that only asks which edits the world keeps for undo is told to the owner as asking, and

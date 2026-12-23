@@ -303,6 +303,8 @@ async fn main() {
             if let Some(f) = reread.tokens_file.get() {
                 f.refresh(&reread.tokens);
             }
+            // #9885: what is kept of an owner's messages goes with the agent's token
+            reread.tidy_mail();
         }
     });
     let listener = match tokio::net::TcpListener::bind(&listen).await {
