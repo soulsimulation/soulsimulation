@@ -10,7 +10,7 @@
  *      material, mesh, thing or entity (groups/subjects.ts):
  *        detail: { levels: [{ of: 'dome-clay', levels: [{ file: '<sha or address>', triangles: 600000 }] }] }
  *  A level's mesh that has no maps and no vertex colours wears the placed file's material of the same name; any other
- *  keeps its own.
+ *  keeps its own, with its maps fitted as every model's are: 1024 px for colour, 512 for the rest (gen-mesh/texture-budget.ts).
  *
  *  Which level: the coarsest whose usual triangle edge covers at most `edgePx` CSS pixels at the nearest part of the asset.
  *  The placed file's edge is measured, a level's follows from its triangle count. "Nearest part" is the distance to the
