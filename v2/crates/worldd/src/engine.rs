@@ -7278,11 +7278,20 @@ impl Engine {
     }
 
     /// #9719: whether those in crew `a` can carry its load on from where it is held: as many as it takes, their
-    /// distance known. One left alone cannot, nor a crew a restart found not holding it ([`Engine::ready_to_walk`]).
+    /// distance known, and still at both its ends. One left alone cannot, nor a crew a restart found not holding it
+    /// ([`Engine::ready_to_walk`]), nor one whose front or back has left: a side would be read as that end, and the
+    /// carry break off at its first step.
     fn carries_on(&self, a: Id) -> bool {
-        let held = |m: usize, k: &Carry| k.span > 0 && m >= 2 && m as u64 >= k.load.crew;
-        let crew = self.activities.members(a).map_or(0, <[_]>::len);
-        self.carries.get(&a).is_some_and(|k| held(crew, k))
+        let Some([front, back, rest @ ..]) = self.activities.members(a) else {
+            return false;
+        };
+        self.carries.get(&a).is_some_and(|k| {
+            let side = |b: Id| k.sides.iter().any(|(s, _)| *s == b);
+            k.span > 0
+                && rest.len() as u64 + 2 >= k.load.crew
+                && !side(front.body)
+                && !side(back.body)
+        })
     }
 
     /// #9719: carry `k`, found at `here` by a restart and with no ground near, is made ready for its crew to walk it to
