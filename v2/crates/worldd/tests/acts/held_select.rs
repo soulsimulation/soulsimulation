@@ -88,7 +88,7 @@ fn i8122_a_private_thing_of_the_kind_changes_no_word() {
         } = &mut letter.1
         {
             *a = audience;
-            fields.insert(import_eden::F_ENTRY, Value::Text("test:letter".to_owned()));
+            fields.insert(import_eden::F_ENTRY, Value::Text(name("test:letter")));
         }
         let mut all = built();
         all.push(letter);
