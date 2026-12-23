@@ -30,11 +30,12 @@ vec3 airStars( vec3 s, float n, float keep, float faint, float top ) {
 }
 // a small dark moon, lit by the sun; "shape" pulls it out of the round
 vec3 airMoon( vec3 col, vec3 d, vec4 moon, float radius, float shape ) {
+  float edge = max( length( fwidth( d ) ) / radius, 0.02 ); // before the way out below: past it neighbours have no value
   vec3 o = d - moon.xyz; if ( moon.w <= 0.0 || dot( o, o ) > radius * radius * 4.0 ) return col;
   vec3 e1 = normalize( cross( moon.xyz, vec3( 0.3, 1.0, 0.2 ) ) ), e2 = cross( e1, moon.xyz );
   vec2 p = vec2( dot( o, e1 ), dot( o, e2 ) ) / radius; float turn = atan( p.y, p.x );
   p *= vec2( 1.0, 1.0 + 0.38 * shape ) * ( 1.0 + shape * ( 0.07 * sin( turn * 2.0 + 0.8 ) + 0.06 * sin( turn * 3.0 + 2.1 ) ) );
-  float r = length( p ), edge = max( fwidth( r ), 0.02 );
+  float r = length( p );
   vec3 n = e1 * p.x + e2 * p.y - moon.xyz * sqrt( max( 0.0, 1.0 - r * r ) );
   float lit = smoothstep( - 0.05, 0.35, dot( n, uSun.xyz ) ), pits = 1.0 - shape * 0.45 * smoothstep( 0.5, 0.75, texture2D( uNoise, p * 0.4 + 0.3 ).b );
   return mix( col, max( col, vec3( 0.74, 0.7, 0.64 ) * ( lit * pits + 0.02 ) ), smoothstep( 1.0 + edge, 1.0 - edge, r ) * moon.w );
@@ -42,14 +43,16 @@ vec3 airMoon( vec3 col, vec3 d, vec4 moon, float radius, float shape ) {
 vec3 airSky( vec3 col, vec3 d, float up ) {
   float off = length( d - uSun.xyz ), low = uAirSun.x, dusty = mix( 0.5, 1.0, smoothstep( - 0.03, 0.14, d.y ) );
   // away from a low sun the sky is darker
-  col *= 1.0 - low * 0.3 * smoothstep( 0.4, 1.9, off );
+  col *= 1.0 - low * 0.25 * smoothstep( 0.4, 1.9, off );
   if ( uAirSun.w > 0.0 && d.y > 0.0 ) {
     vec3 s = uStarRot * d;
-    float b = dot( s, normalize( vec3( 0.42, 0.55, - 0.72 ) ) ), along = atan( s.z, s.x ) * 2.0;
-    float grain = texture2D( uNoise, vec2( along, b * 6.0 ) * 0.37 ).r, lane = texture2D( uNoise, vec2( along * 0.9, b * 5.4 ) + 0.5 ).g;
-    float milky = exp( - b * b * 22.0 ) * ( 0.35 + grain ) * ( 1.0 - 0.75 * smoothstep( 0.4, 0.75, lane ) * exp( - b * b * 160.0 ) );
-    vec3 stars = airStars( s, 62.0, 0.955, 0.34, 1.7 ) + airStars( s, 170.0, 0.93, 0.05, 0.5 );
-    col += ( stars + vec3( 0.03, 0.029, 0.028 ) * milky ) * uAirSun.w * smoothstep( 0.0, 0.2, d.y );
+    // the Milky Way: a narrow uneven band with a dark lane; whole turns of the noise go round it, so it has no seam
+    float b = dot( s, normalize( vec3( 0.42, 0.55, - 0.72 ) ) ), along = atan( s.z, s.x ) * 0.15915494;
+    float clouds = textureLod( uNoise, vec2( along * 5.0, b * 0.8 ), 0.0 ).r * 0.6 + textureLod( uNoise, vec2( along * 13.0, b * 2.07 + 0.3 ), 0.0 ).a * 0.4;
+    float lane = textureLod( uNoise, vec2( along * 8.0, b * 1.27 + 0.5 ), 0.0 ).g, off = b + ( clouds - 0.5 ) * 0.12;
+    float milky = exp( - off * off * 60.0 ) * smoothstep( 0.15, 0.9, clouds ) * ( 1.0 - 0.7 * smoothstep( 0.45, 0.7, lane ) * exp( - off * off * 500.0 ) );
+    vec3 stars = airStars( s, 62.0, 0.955, 0.36, 1.8 ) + airStars( s, 170.0, 0.88, 0.06, 0.5 );
+    col += ( stars + vec3( 0.021, 0.02, 0.0185 ) * milky ) * uAirSun.w * smoothstep( 0.0, 0.2, d.y );
   }
   col += uAirAround.rgb * exp( - off * uAirAround.w ) * mix( 1.0, dusty, low );
   col = mix( col, uAirNear.rgb, ( 1.0 - exp( - uAirNear.w * ( exp( - off * 24.0 ) + 0.5 * exp( - off * 8.0 ) ) ) ) * mix( 1.0, dusty, low ) );
@@ -78,6 +81,7 @@ export function drawAir(shader: LookShader): boolean {
     && insertShaderText(shader, 'fragmentShader', '#include <colorspace_fragment>', `{
   float light = smoothstep( 0.45, 1.0, dot( gl_FragColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) ) * uEdenGradeA.w * uEdenGradeA.x;
   gl_FragColor.rgb /= 1.0 + vec3( 0.11, 0.022, - 0.11 ) * light;
+  gl_FragColor.rgb /= max( 1.0, max( gl_FragColor.r, max( gl_FragColor.g, gl_FragColor.b ) ) ); // white stays white
 }
 gl_FragColor.rgb += ( h( gl_FragCoord.xy * 0.017 ) - 0.5 ) / 255.0;`);
 }

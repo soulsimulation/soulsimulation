@@ -10,7 +10,7 @@ export const loadTurning = () => (asked ??= import('../../../atmosphere/astro.ts
 
 const TURN = Math.PI * 2, STARS = 24 / 23.9345;   // turns of the stars in a day
 /** Hours each takes to come back over the same place, and where it stands at the clock's zero. */
-const NEAR = { hours: -11.12, from: 0 }, FAR = { hours: 131.4, from: 0 };
+const NEAR = { hours: -11.12, from: -0.17 }, FAR = { hours: 131.4, from: 2.08 };
 export type Turning = { pole: THREE.Vector3; hour: number; near: THREE.Vector3; far: THREE.Vector3 };
 export const turning = (): Turning => ({ pole: new THREE.Vector3(), hour: NaN, near: new THREE.Vector3(), far: new THREE.Vector3() });
 const a = new THREE.Vector3(), b = new THREE.Vector3(), level = new THREE.Vector3(), whole = new THREE.Matrix4();

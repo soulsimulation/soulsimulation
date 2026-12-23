@@ -64,11 +64,11 @@ registerLookFrame({
 
     dome.uZenith.value.lerp(air.zenith, clear); dome.uHorizon.value.lerp(air.horizon, clear); fog?.lerp(air.horizon, clear);
     // no heaped clouds in fair weather; those of real weather take some of the air's colour
-    const heaped = smooth(0.4, 0.7, w.cloud);
+    const heaped = Math.max(smooth(0.4, 0.7, w.cloud), 1 - clear);
     dome.uCloud.value.x = heaped > 0 ? dome.uCloud.value.x * heaped : -1;
     if (heaped > 0) for (const c of [dome.uCloudLit.value, dome.uCloudShade.value]) c.lerp(asBrightAs(air.horizon, c, hue), 0.6 * clear);
     // the blue around a low sun, as the wide band the sky's light knows; the drawn sky has its true shape
-    const band = air.glow * 0.55 * low * open;
+    const band = air.glow * low * open;
     dome.uDusk.value.set(air.around.r, air.around.g, air.around.b, band);
     dome.uSunColor.value.copy(air.near); dome.uMoon.value.w = 0; dome.uBow.value.y = w.stars;
 
