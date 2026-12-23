@@ -129,9 +129,8 @@ async fn i7412_a_field_that_is_gone_holds_an_entry_only_where_something_has_it()
     let said = plan();
     assert!(!said.contains("kept: "), "{said}");
     assert!(said.contains("3 would change"), "{said}");
-    drop((ws, served));
 
-    // An entry of the world's own that fills it.
+    // An entry of the world's own that says the field's name.
     let own = w.dir.join("entries/yard.tap.json");
     std::fs::write(
         &own,
@@ -146,20 +145,39 @@ async fn i7412_a_field_that_is_gone_holds_an_entry_only_where_something_has_it()
     }
     std::fs::remove_file(&own).unwrap();
 
-    // All three taken: the world starts on them, what stood stands, and its past is as it was.
-    let past = log_records(&w);
+    // All three staged; then, before the restart, a second bench is given the field.
     let (code, said) = entries_cmd("stage", &w.dir, &release);
     assert_eq!(code, 0, "{said}");
     assert!(said.contains("3 changed and 0 added staged"), "{said}");
+    let late = BTreeMap::from([(GONE, int(9))]);
+    let put = op(1, &bench, ground, on_the_ground(-22), late);
+    let (got, _) = send(&mut ws, edit_intent(&w, actor, 4, got.version, put)).await;
+    assert_eq!(got.kind, 1, "a bench that has it: {got:?}");
+    let late = got.names[&1];
+    drop((ws, served));
+    let past = log_records(&w);
+
+    // Its last record cut off half-way, as a world that is writing has it: read up to the last whole one.
+    let mut log = std::fs::OpenOptions::new()
+        .append(true)
+        .open(w.dir.join("log"))
+        .unwrap();
+    std::io::Write::write_all(&mut log, &[200, 0, 0, 0, 7, 7, 7, 7, 7, 7, 7, 7]).unwrap();
+    drop(log);
+    let said = plan();
+    assert!(said.contains(&kept("eden:bench", one)), "{said}");
+    assert!(said.contains("2 would change"), "{said}");
+
+    // The world starts on the entries without the field: what stood stands, the late value stays on its thing, unread,
+    // and the past is as it was.
     supervisor::deploy::swap_entries(&w.dir, true).unwrap();
     let served = serve_with(&w, &d.join("s2"), None);
     served.line("listening ", 120);
     let (now, _) = served_copy(&w);
     let state = now.tree().to_state();
-    for kind in [&bench, &chest] {
-        let stand = state.nodes.values().filter(|n| n.kind == *kind).count();
-        assert_eq!(stand, 1, "{kind:?}");
-    }
+    let stand = |kind: &Name| state.nodes.values().filter(|n| n.kind == *kind).count();
+    assert_eq!((stand(&bench), stand(&chest)), (2, 1));
+    assert_eq!(state.nodes[&late].fields.get(&GONE), Some(&int(9)));
     drop(served);
     assert!(log_records(&w).starts_with(&past));
     let _ = std::fs::remove_dir_all(&d);

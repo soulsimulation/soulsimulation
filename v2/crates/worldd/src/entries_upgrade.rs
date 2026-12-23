@@ -24,10 +24,11 @@
 //!   The rehearsal below holds for it too, and any pin of its header the build would leave with no definition refuses
 //!   it (`entries.kind-unpaired`): a fork serves only under every pin its header holds.
 //! - A change is held, by name, where the world's state may no longer fit it: a state field gone that a thing of the
-//!   world carries or an entry it keeps may read (`entries.state-removed`, as [`crate::held_entries`] reads them from the
-//!   world; any field gone from a body's), one given another number or type (`entries.state-retyped`), an enum value gone
-//!   (`entries.state-value-removed`), an int's range narrowed (`entries.state-narrowed`), a slot gone, renumbered or
-//!   admitting less (`entries.slot-removed`, `entries.slot-renumbered`, `entries.slot-narrowed`), a role gone
+//!   world carries, an entry it keeps may read or not everyone may see (`entries.state-removed`, as
+//!   [`crate::held_entries`] reads them from the world; any field gone from a body's), one given another number or type
+//!   (`entries.state-retyped`), an enum value gone (`entries.state-value-removed`), an int's range narrowed
+//!   (`entries.state-narrowed`), a slot gone, renumbered or admitting less (`entries.slot-removed`,
+//!   `entries.slot-renumbered`, `entries.slot-narrowed`), a role gone
 //!   (`entries.role-removed`) or another owner (`entries.owner-changed`). The world keeps its own entry of that kind,
 //!   so what holds it keeps its rules, and the release's other changes and added kinds are staged (#7412: one held
 //!   change kept fourteen new library kinds out of production Eden on 0.159).
@@ -63,7 +64,7 @@ use replica::world_model::plain;
 
 use supervisor::deploy::ENTRIES_NEXT;
 
-use crate::held_entries::{Things, reads};
+use crate::held_entries::{Things, open, reads};
 use crate::serve;
 
 type R<T> = Result<T, String>;
@@ -164,12 +165,15 @@ pub(crate) struct World<'a> {
 
 impl World<'_> {
     /// Why state field `field` (`was`) of `kind` may not go, if it may not. A body's never goes: a Soul may write it at
-    /// any moment. Nor does any while the world cannot be read.
+    /// any moment. Nor does one not everyone may see, nor any while the world cannot be read.
     fn holds(&self, kind: &str, old: &Json, field: &str, was: &Json) -> Option<String> {
         let n = int(was, "n").and_then(|n| u64::try_from(n).ok());
         let (Some(n), false) = (n, old.get("owner").and_then(Json::str) == Some("family")) else {
             return Some("things may hold it".into());
         };
+        if !open(old, field, was) {
+            return Some("things may hold it, for not everyone to see".into());
+        }
         let things = match (self.things)() {
             Ok(t) => t,
             Err(e) => {
@@ -881,13 +885,15 @@ mod tests {
             assert_eq!(why.len() + dropped.len(), 1);
             why.concat()
         };
-        let numbered = r#"{"n": 62, "type": "int"}"#;
+        let numbered = r#"{"n": 62, "type": "int", "audience": {"rule": "everyone"}}"#;
         assert_eq!(why(&empty, "thing", numbered), "");
         let said = why(&unread, "thing", numbered);
         assert!(said.starts_with("entries.state-removed: a:b: "), "{said}");
         assert!(said.contains("not read: no log"), "{said}");
         assert!(!why(&empty, "thing", r#"{"type": "int"}"#).is_empty());
         assert!(!why(&empty, "family", numbered).is_empty());
+        let said = why(&empty, "thing", r#"{"n": 62, "type": "int"}"#);
+        assert!(said.contains("not everyone"), "{said}");
     }
 
     /// #7616: the module an entry names is taken from the release by its hash and installed in the world's hatches

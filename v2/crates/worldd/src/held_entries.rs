@@ -4,17 +4,19 @@
 //! An entry declares a state field and its default; a thing carries the field only once something wrote it: a form, a
 //! maker, an edit, or the seed. So a field that is gone holds the change only when
 //!
-//! - a thing of the kind carries it ([`Things`]). The value is never taken from the thing, and never left there under an
-//!   entry without the field: what says who may see it goes with the field; or
-//! - an entry the world keeps reads it at the other end of a transfer or a link, or in what a stock's things carry
-//!   ([`reads`]): the world's own, one held itself, or a creator's.
+//! - not everyone may see it (`open`): what says who may goes with the field, and a value may be written until the
+//!   restart that reads the new entry; or
+//! - a thing of the kind carries it ([`Things`]). The value is never taken from the thing; or
+//! - an entry the world keeps may read it ([`reads`]): the world's own, one held itself, or a creator's.
 //!
-//! What is read is every node of the world, whatever it is in: its newest checkpoint, then the log after it, up to when
-//! the plan is made. That is the things on the ground, in hands, in slots, in closed containers and on their way to
-//! another zone. A removed thing is in neither, and the edits that could bring one back are in memory only, so none
-//! outlives the restart that reads the new entries. A stock's things not yet taken are made from the entries. A
-//! template's worlds have folders of their own. What a thing is given between the plan and that restart stays on it,
-//! read by nothing.
+//! What is read is every node of the world, whatever it is in: its newest checkpoint, then the log's whole records after
+//! it, up to when the plan is made. That is the things on the ground, in hands, in slots, in closed containers and on
+//! their way to another zone. A removed thing is in neither, and the edits that could bring one back are in memory only,
+//! so none outlives the restart that reads the new entries. A stock's things not yet taken are made from the entries. A
+//! template's worlds have folders of their own.
+//!
+//! What a thing is given between the plan and that restart stays on it, read by nothing. A later entry that gave its
+//! number to a new field would read it as that field's, so a number once used must not be used again.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -38,7 +40,8 @@ pub(crate) struct Things {
 impl Things {
     /// Those of the world at `dir`, which may be running: its folder is only read.
     pub fn read(dir: &Path) -> Result<Things, String> {
-        let world = serve::on_disk(dir)?;
+        // Read again once: a running world may put a new checkpoint or a shorter log in place between the two reads.
+        let world = serve::on_disk(dir).or_else(|_| serve::on_disk(dir))?;
         let state = world.tree().to_state();
         let mut out = Things::default();
         let away = state.in_flight.values().flat_map(|f| f.nodes.values());
@@ -83,28 +86,43 @@ impl Things {
     }
 }
 
-/// Whether `entry` may read field `field` of a thing of another kind: where a transfer lands (`into_field`), what a
-/// stock's things carry (`carries`), or a `field` it does not declare itself. By the name alone, whatever kind is at the
-/// other end.
+/// Whether everyone may see state field `field` of `entry`: its own audience says so, and the entry's `closed` section
+/// does not name it.
+pub(crate) fn open(entry: &Json, field: &str, was: &Json) -> bool {
+    let rule = was.get("audience").and_then(|a| a.get("rule"));
+    let shut = entry.get("closed").and_then(|c| c.get("fields"));
+    let mut shut = shut.and_then(Json::arr).unwrap_or(&[]).iter();
+    rule.and_then(Json::str) == Some("everyone") && !shut.any(|f| f.str() == Some(field))
+}
+
+/// Whether `entry` may read field `field` of a thing of another kind: it says the name anywhere but where it declares a
+/// state field of its own, or a form of it runs code (`hatch`), which reads what no walk of the entry shows. Wide on
+/// purpose: an entry that only shares the word holds the field too.
 pub(crate) fn reads(entry: &Json, field: &str) -> bool {
-    fn walk(v: &Json, field: &str, own: bool) -> bool {
+    fn says(v: &Json, word: &str) -> bool {
         match v {
-            Json::Obj(o) => o.iter().any(|(k, v)| match k.as_str() {
-                "into_field" if v.str() == Some(field) => true,
-                "field" if v.str() == Some(field) => !own,
-                "carries" => v
-                    .arr()
-                    .unwrap_or(&[])
-                    .iter()
-                    .any(|c| c.str() == Some(field)),
-                _ => walk(v, field, own),
-            }),
-            Json::Arr(a) => a.iter().any(|v| walk(v, field, own)),
+            Json::Obj(o) => o.iter().any(|(k, v)| k == word || says(v, word)),
+            Json::Arr(a) => a.iter().any(|v| says(v, word)),
+            v => v.str() == Some(word),
+        }
+    }
+    fn code(v: &Json) -> bool {
+        match v {
+            Json::Obj(o) => o.iter().any(|(k, v)| k == "hatch" || code(v)),
+            Json::Arr(a) => a.iter().any(code),
             _ => false,
         }
     }
-    let own = entry.get("state").is_some_and(|s| s.get(field).is_some());
-    walk(entry, field, own)
+    let sections = entry.obj().unwrap_or(&[]);
+    sections.iter().any(|(section, v)| match section.as_str() {
+        "state" => v
+            .obj()
+            .unwrap_or(&[])
+            .iter()
+            .any(|(_, own)| says(own, field)),
+        "forms" => code(v) || says(v, field),
+        _ => says(v, field),
+    })
 }
 
 #[cfg(test)]
@@ -134,14 +152,35 @@ mod tests {
     fn i7412_an_entry_reads_a_field_of_another_kind() {
         let of = |text: &str| json::parse(text).unwrap();
         let pours = of(
-            r#"{"state":{"level":{"n":28}},"forms":{"pour":{"effects":[{"change":"transfer","field":"level","into_field":"soup"}]}}}"#,
+            r#"{"state":{"level":{"n":28}},"forms":{"pour":{"effects":[
+                {"change":"transfer","field":"level","into_field":"soup"}]}}}"#,
         );
         assert!(reads(&pours, "soup"));
-        assert!(!reads(&pours, "level"), "its own");
+        assert!(reads(&pours, "level"), "the same name at both ends");
         assert!(!reads(&pours, "stand_mm"));
+        let has = of(r#"{"state":{"level":{"n":28,"type":"int"}}}"#);
+        assert!(!reads(&has, "level"), "only declared");
         let shows = of(r#"{"looks":{"shows":{"link":"follows","field":"slide"}}}"#);
         assert!(reads(&shows, "slide"));
         let stock = of(r#"{"stock":{"books":{"kind":"eden:book","carries":["title"]}}}"#);
         assert!(reads(&stock, "title"));
+        let runs = of(r#"{"forms":{"move":{"hatch":{"code":"x"}}}}"#);
+        assert!(reads(&runs, "anything"), "code");
+        let named = of(r#"{"points":{"hatch":{"at_mm":[0,0,0]}}}"#);
+        assert!(!reads(&named, "anything"));
+    }
+
+    #[test]
+    fn i7412_a_field_is_open_when_everyone_may_see_it() {
+        let of = |text: &str| json::parse(text).unwrap();
+        let all = of(r#"{"n":62,"audience":{"rule":"everyone"}}"#);
+        let some = of(r#"{"n":62,"audience":{"rule":"linked","link":"player"}}"#);
+        let plain = of(r#"{"kind":"a:b"}"#);
+        assert!(open(&plain, "x", &all));
+        assert!(!open(&plain, "x", &some));
+        assert!(!open(&plain, "x", &of(r#"{"n":62}"#)), "none said");
+        let shut = of(r#"{"closed":{"audience":{"rule":"creator"},"fields":["x"]}}"#);
+        assert!(!open(&shut, "x", &all));
+        assert!(open(&shut, "y", &all));
     }
 }
