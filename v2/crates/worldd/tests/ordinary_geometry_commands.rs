@@ -1888,12 +1888,12 @@ fn i9359_gone_during_a_restart_with_a_stale_source_leaves_the_load_with_one_who_
         let later = w.engine.gone(&w.tree, &mut w.controller, &gone, w.now);
         w.flush();
         // #9493: the way back is unknown, so no place takes the load, and it is not left in the air with nobody: the last
-        // lost client's body holds on, asked again later.
-        let last = gone.last().unwrap().0;
-        assert_eq!(later, [last], "before first tick {before_first_tick}");
+        // lost client's body holds on, asked again only once something has changed.
+        assert!(later.is_empty(), "before first tick {before_first_tick}");
         for _ in 0..10 {
             w.tick(w.now + 50_000);
             assert_eq!((place(&w, w.crew), place(&w, id(3))), poses);
+            assert!(w.engine.kept_changed().is_empty());
         }
         let n = w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap();
         assert_eq!(n.parent(), Some(w.crew));

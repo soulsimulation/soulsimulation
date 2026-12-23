@@ -3040,23 +3040,27 @@ pub(crate) mod support_tests {
     #[test]
     fn i9493_only_a_lost_client_holds_on() {
         use super::super::{Left, WorldLeave};
-        for (why, for_good) in [
-            (WorldLeave::Gone(5_000_000), false),
-            (WorldLeave::Gone(5_000_000), true),
-            (WorldLeave::Withdrawn("souls:kind-withdrawn"), false),
+        use crate::stalled::Tried;
+        for (why, left_out) in [
+            (WorldLeave::Gone(5_000_000), None),
+            (WorldLeave::Gone(5_000_000), Some(Tried::No)),
+            (WorldLeave::Gone(5_000_000), Some(Tried::Ended)),
+            (WorldLeave::Withdrawn("souls:kind-withdrawn"), None),
         ] {
             let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+            // Its landing is judged beside the clock: with nobody to judge it, it would be on its way down at once.
+            e.judges = matches!(why, WorldLeave::Gone(_)) && left_out.is_none();
             let key = act.target.unwrap();
             let all = e.activities.everyone(key).unwrap().to_vec();
             let board = e.carries[&key].board;
             e.activities.next = tree.next();
             assert!(e.gone_one(&mut tree, &mut c, all[0].soul, 5_000_000, 6_000_000));
             e.no_ground.insert(key);
-            if for_good {
+            if let Some(tried) = left_out {
                 let left = crate::stalled::Left {
                     load: Some(board),
                     build: String::new(),
-                    tried: crate::stalled::Tried::Ended,
+                    tried,
                     at: 1,
                 };
                 e.left.insert(key, left);
@@ -3064,10 +3068,28 @@ pub(crate) mod support_tests {
             e.activities.next = tree.next();
             let holds_on = matches!(why, WorldLeave::Gone(_));
             let left = e.leave_for_world(&mut tree, &mut c, key, all[1].soul, why, 6_050_000);
-            assert_eq!(left == Left::Again, holds_on, "for good {for_good}");
+            // Asked about again when something changes, not every so often: that would keep the world awake.
+            assert!(left != Left::Again, "left out {left_out:?}");
             assert_eq!(e.activities.members(key).is_some(), holds_on);
             let n = tree.node(tree.handle(board).unwrap()).unwrap();
             assert_eq!(n.parent() == Some(key), holds_on);
+            assert_eq!(e.held_on.len(), usize::from(holds_on));
+            if !holds_on {
+                continue;
+            }
+            assert!(e.kept_changed().is_empty(), "nothing changed");
+            assert!(!e.landing_judged(), "and the world may sleep");
+            // Its load lies: it is asked again, once.
+            let carry = e.carries.remove(&key).unwrap();
+            assert_eq!(e.kept_changed(), [(all[1].soul, 5_000_000)]);
+            assert!(e.kept_changed().is_empty());
+            // So it is when another takes hold, and never once its client is back.
+            e.carries.insert(key, carry);
+            e.held_on.insert((key, all[1].soul), (5_000_000, 0));
+            assert_eq!(e.kept_changed(), [(all[1].soul, 5_000_000)]);
+            e.held_on.insert((key, all[1].soul), (5_000_000, 0));
+            e.kept_retain(|_| None);
+            assert!(e.held_on.is_empty());
         }
     }
 
