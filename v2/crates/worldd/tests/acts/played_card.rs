@@ -1261,14 +1261,14 @@ fn i9210_one_who_sits_in_during_a_round_draws_its_hand_and_plays_in_turn() {
     g.world.stop();
 }
 
-/// #9298: the table names the Soul who must take the pile. Three play two rounds in a row: at three cards down
+/// #9298: the table, as shipped, names the Soul who must take the pile. Three play two rounds in a row: at three cards down
 /// `play_card` is refused, naming the act for the fourth, and that act is refused before then; the fourth card leaves
 /// the turn with the one who played it, whose card is on top. Before, the turn went on to a Soul who could do nothing.
 /// Only that one can take the pile, also after a restart, and when it leaves instead both marks go to the next player,
 /// who does.
 #[test]
 fn i9298_the_fourth_card_keeps_the_turn_with_the_one_who_takes_the_pile() {
-    let mut g = Game::new(false);
+    let mut g = Game::shipped();
     let marks = |g: &Game| (holders(&g.now(), ":turn"), holders(&g.now(), ":top"));
     // The first round, 0 dealing: 0, 1, 2 and 0 play.
     g.ok(0, "test:deal", 20);

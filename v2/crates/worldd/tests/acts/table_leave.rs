@@ -105,6 +105,8 @@ pub(super) struct Game {
 /// What stands beside the table.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum More {
+    /// #9298: nothing, and the table and its hand have only the forms content gives them.
+    Shipped,
     Nothing,
     /// #8934: a second table ([`Game::two_tables`]).
     Table,
@@ -227,11 +229,14 @@ fn opened(
             .replace("\"eden:table_hand\"", "\"test:can\"")
             .replace(
                 "    \"draw_a_hand\": {",
-                &format!(
-                    "{}{}    \"draw_a_hand\": {{",
-                    sit_and_count(),
-                    walkers_forms()
-                ),
+                &match more {
+                    More::Shipped => "    \"draw_a_hand\": {".to_owned(),
+                    _ => format!(
+                        "{}{}    \"draw_a_hand\": {{",
+                        sit_and_count(),
+                        walkers_forms()
+                    ),
+                },
             ),
     )
     .unwrap();
@@ -239,9 +244,13 @@ fn opened(
     const TAKEN: &str = r#""forms": { "pick_it_up": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }], "steps": [],
       "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "picked_up" }] } }"#;
     let held = parse(
-        &HAND
-            .replace("\"eden:table_hand\"", "\"test:can\"")
-            .replace("\"forms\": {}", TAKEN),
+        &HAND.replace("\"eden:table_hand\"", "\"test:can\"").replace(
+            "\"forms\": {}",
+            match more {
+                More::Shipped => "\"forms\": {}",
+                _ => TAKEN,
+            },
+        ),
     )
     .unwrap();
     let Json::Obj(mut rules) = entries() else {
@@ -452,6 +461,16 @@ impl Game {
         Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Nothing)
     }
 
+    /// #9298: [`Game::new`] at the table as shipped: content's entries under these tests' names, with no form added.
+    pub(super) fn shipped() -> Game {
+        let starts = vec![start_of(0), start_of(1), start_of(2)];
+        let mut game = Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Shipped);
+        for k in 0..3 {
+            game.sit(k, 200);
+        }
+        game
+    }
+
     /// #9214: [`Game::from`] with content's band beside the table ([`band`]).
     pub(super) fn band(starts: Vec<Vec3>) -> Game {
         Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Band)
@@ -522,7 +541,7 @@ impl Game {
             *f = fields;
         }
         match more {
-            More::Nothing => {}
+            More::Nothing | More::Shipped => {}
             More::Table => built.push(create(second_table(), WHEEL, on, second_at())),
             More::Band => built.push(create(band(), CIRCLE, on, band_at())),
             More::Stand => built.push(match shut {
