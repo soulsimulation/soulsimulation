@@ -414,7 +414,10 @@ replaces input text with its reference; another argument's text remains private 
 thing (0.135 E14b: a lecture's attendee on a hall's bench) is `[id, slot number]`, the slot numbered 1, 2, ... in
 that thing's own entry; the numbered JSON surface writes it `{"node":"<id>","slot":2}`. A seat the act leaves out
 that its form selects from the free slots `in` its `parent` or `here` is chosen by the world in the selector's
-order; two seats it cannot tell apart (as far from the anchor and from the body) are refused `arg-ambiguous`.
+order; of two as far from the anchor, the one nearer the body, and of two as near it too, the one with the lower id,
+then the lower slot number (#9767: until then they were refused `arg-ambiguous`). The end of an act given one of
+several seats equally near names it (`souls:act-ended` field 8): `eden:bench <id>, place right, one of several equally
+near`.
 Arbitrary JSON objects are refused. Duplicate argument names and incompatible physical move targets are refused rather than
 selecting the last value. Signed whole-number parameters keep their exact canonical T0 values, including nested
 coordinate arrays; floating-point parameters remain unsupported. Named room/floor movement uses its separate
