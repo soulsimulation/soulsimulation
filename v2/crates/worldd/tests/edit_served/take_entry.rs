@@ -329,7 +329,11 @@ fn i9483_a_world_without_its_entries_gets_the_set_it_last_served_or_says_so() {
     // As a deploy killed between two renames leaves it.
     std::fs::rename(&live, &before).unwrap();
     let (back, missing, h) = run(2);
-    assert_eq!((back, missing, state(&h)), (1, 0, None), "put back, said once");
+    assert_eq!(
+        (back, missing, state(&h)),
+        (1, 0, None),
+        "put back, said once"
+    );
     assert_eq!(files(&w.dir, "entries").as_ref(), Some(&own));
     assert!(!before.exists());
     let (back, missing, _) = run(3);

@@ -168,7 +168,10 @@ mod tests {
         let has = |set: &str| std::fs::read_to_string(d.join(set).join("sub/a.json")).ok();
         write(ENTRIES_BEFORE, "one");
         assert_eq!(put_back(&d), None, "no digest was kept");
-        assert_eq!((has("entries"), has(ENTRIES_BEFORE)), (None, Some("one".into())));
+        assert_eq!(
+            (has("entries"), has(ENTRIES_BEFORE)),
+            (None, Some("one".into()))
+        );
         write("entries", "one");
         let one = put_back(&d);
         assert!(one.is_some());
@@ -181,7 +184,10 @@ mod tests {
         // An empty folder is no entries.
         std::fs::create_dir_all(d.join("entries")).unwrap();
         assert_eq!(put_back(&d), one);
-        assert_eq!((has("entries"), has(ENTRIES_BEFORE)), (Some("one".into()), None));
+        assert_eq!(
+            (has("entries"), has(ENTRIES_BEFORE)),
+            (Some("one".into()), None)
+        );
         assert_eq!(put_back(&d), one, "and stays");
         let _ = std::fs::remove_dir_all(&d);
     }
