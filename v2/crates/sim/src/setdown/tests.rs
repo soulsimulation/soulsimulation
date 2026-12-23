@@ -96,6 +96,8 @@ struct Eden {
     cleared_as_standard: bool,
     /// Whether a set-down is judged by its body's reach (#8798); the checks of where a thing fits are not.
     reach: bool,
+    /// Set-downs are planned as a running world plans them: no kind gives an outline.
+    live: bool,
     spare: Vec<Id>,
     /// The tree as imported, and every part committed since.
     start: Tree,
@@ -195,6 +197,7 @@ fn eden_of(text: &str) -> Eden {
         sizes: BTreeMap::new(),
         cleared_as_standard: false,
         reach: false,
+        live: false,
         spare,
         start,
         log: Vec::new(),
@@ -462,7 +465,8 @@ impl Eden {
             reach: self.reach_of(body),
         };
         let (kinds, by_plain) = (&self.kinds, &self.by_plain);
-        let outline = |k: &Name| outline(kinds, by_plain, k);
+        let live = self.live;
+        let outline = |k: &Name| (!live).then(|| outline(kinds, by_plain, k)).flatten();
         let mint = &mut self.mint;
         let rules = self.town.doors.rules.clone();
         let at_now = self.at;
@@ -2032,6 +2036,8 @@ fn a_place_is_not_taken_where_the_thing_would_rest_in_a_box_under_its_footprint(
     let low = [top, b(-600, -600, 600, 600, 1000, 1030)];
     assert!(!taken(&low, 0, 0), "under a board lower than it is tall");
 }
+
+mod sized;
 
 /// The Mars campus's facts, with Chiba's projector table where it stood before #8413 when `old`.
 fn campus(old: bool) -> String {

@@ -14508,6 +14508,10 @@ fn edit_checker(
         (None, Some((r, _))) => r.kinds.clone(),
         (None, None) => BTreeMap::new(),
     };
+    // #9948: a set-down keeps clear of things that state a size and no boxes.
+    if let Some((rules, _)) = &mut set_downs {
+        rules.sizes = replica::tree::Sizes::all(&entries);
+    }
     /// Says [`Event::EditsGone`] when the thread ends, by a return or by a panic (#8788).
     struct Gone(Sender<Event>);
     impl Drop for Gone {

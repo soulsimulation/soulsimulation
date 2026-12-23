@@ -3653,6 +3653,8 @@ impl Engine {
         for (rules, filled) in rules.into_iter().zip(self.held_filled.iter_mut()) {
             held_in_hands(&mut rules.kinds, entries, filled);
         }
+        // #9948: what a Soul left behind is put down clear of things that state a size and no boxes.
+        self.rules.sizes = replica::tree::Sizes::all(entries);
         self.entries = Arc::clone(entries);
         // #8844: every reader of a seated body's place reads these entries from now on.
         *self.seat_entries.write().unwrap_or_else(|e| e.into_inner()) = Arc::clone(entries);
