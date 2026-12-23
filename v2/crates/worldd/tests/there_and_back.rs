@@ -321,10 +321,15 @@ impl Place {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
+        // Lines about single entries are counted, not shown.
+        let (single, shown): (Vec<&str>, Vec<&str>) =
+            said.lines().partition(|l| l.contains("entries"));
         println!(
-            "$ {} {}\n{said}[{}]",
+            "$ {} {}\n{}\n({} lines about entries)\n[{}]",
             program.file_name().unwrap().to_string_lossy(),
             args.join(" ").replace(&self.name, "<world>"),
+            shown.join("\n"),
+            single.len(),
             out.status
         );
         (out.status.success(), said)
@@ -439,8 +444,8 @@ impl Place {
         }
     }
 
-    /// Whether the world's own entry of the chest is the new build's (it has links; the earlier one has none).
-    fn new_chest(&self) -> bool {
+    /// Whether stage 2 asks what the others ask.
+    fn plays_on(&self) -> bool {
         let text = std::fs::read_to_string(self.w.dir.join("entries/eden.chest.json"));
         json::parse(&text.expect("the chest's entry"))
             .unwrap()
@@ -1120,12 +1125,11 @@ fn a_world_goes_to_the_new_build_back_and_forward_again() {
         got.kind == 1 && score == [1, 1],
         (&got, score),
     );
-    // The chests are played only where the new build's entry stays.
-    let kept = p.new_chest();
+    let kept = p.plays_on();
     if kept {
         p.play_chests("2 old", 8, 11, 1, 2);
     } else {
-        println!("NOT ASKED 2 old: the chests, their earlier entry is back");
+        println!("NOT ASKED 2: see the release notes");
     }
     p.history("2 old");
     p.healthy("2 old", None);
