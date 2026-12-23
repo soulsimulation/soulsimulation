@@ -2107,12 +2107,14 @@ fn no_room_after_a_restart(tag: &str) -> (Case, Id) {
     c.carry(Vec3::new(4 * M, 0, 0));
     let first = logged(&c.w).len();
     c.restart();
-    let said = c
-        .process
-        .as_ref()
-        .unwrap()
-        .line("worldd: carry.no-clear-ground", 20);
-    assert!(said.contains("unsupported"), "{said}");
+    for hand in &mut c.hands[..2] {
+        hand.crew = Some(crew);
+    }
+    let end = Instant::now() + Duration::from_secs(20);
+    while waiting_words(&c, first).is_empty() {
+        assert!(Instant::now() < end, "its crew is told nothing");
+        std::thread::sleep(Duration::from_millis(100));
+    }
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(where_is(&c.w, c.nodes["crate"]).0, Some(crew), "held");
     let words = waiting_words(&c, first);
