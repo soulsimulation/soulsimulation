@@ -1722,7 +1722,7 @@ fn borne(tree: &Tree, floor: Handle) -> bool {
 
 /// A floor's surfaces (N1's `F_SURFACES`, in the frame of the floor's thing), moved by `x`: none while it is not
 /// [`braced`].
-fn surfaces_of(tree: &Tree, floor: Handle, x: &Xform) -> Result<Vec<Surface>, String> {
+pub(crate) fn surfaces_of(tree: &Tree, floor: Handle, x: &Xform) -> Result<Vec<Surface>, String> {
     if !braced(tree, floor) {
         return Ok(Vec::new());
     }
