@@ -335,7 +335,10 @@ fn run(args: &[String]) -> Result<i32, String> {
                 let record = alarm::Record::load(s, &machine)?;
                 let armed = record.alarms.values().filter(|d| d.is_some()).count();
                 println!("alarms: {armed} armed of {}", record.alarms.len());
-                Daemon::new(record).run(&rx, waker.as_mut(), now_us);
+                for line in &record.unread {
+                    eprintln!("alarms: damaged line {line}");
+                }
+                Daemon::new(record).telling(root.join("not-up.json")).run(&rx, waker.as_mut(), now_us);
                 Ok::<_, String>(())
             })??;
             Ok(0)

@@ -90,6 +90,7 @@ export const STALE_MS = 10_000;     // five missed writes of O4's 2 s health fil
 export const PAUSE_MS = 2_500;      // longer than one health write, so a living writer has written again
 export const LAG_BOUND_MS = 5_000;  // a queue's oldest item; a tick's budget is 50 ms
 export const STREAM_RECOVERING_MS = 5 * 60_000;  // #8431: a stream's first flush takes seconds
+export const NOT_UP_MS = 60_000;     // #9931: a start takes 10 s or so; the alarm daemon calls it lost after 30 s
 export const CGROUP = '/sys/fs/cgroup/souls.slice';
 export const ROUTES = '/var/lib/souls/routes/worlds.json';
 export const STARTS_WINDOW_MS = 15 * 60_000;
@@ -334,6 +335,7 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
   const first = new Map(all.map((w) => [w, healthFile(root, w)]));
   await pause(PAUSE_MS);
   const t = now();
+  const notUp = json(join(root, 'not-up.json')) ?? {};  // #9931: the alarm daemon's word (supervisor's wake.rs)
   const named = names(routes), cost = costDay(root, t, prices);
   const rows = all.map((world) => {
     const sup = json(join(root, 'health', `${world}.json`));
@@ -351,6 +353,9 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
       cost_usd_day: cost.usd?.[world] ?? null };
     // #7783: a world the launcher refused for good is not restarted; it is listed with the reason until an operator acts.
     if (state === 'held') return { ...row, trouble: 'held', detail: sup?.last_exit ?? 'no reason recorded' };
+    if (state === 'asleep' && t - notUp[world] > NOT_UP_MS) {
+      return { ...row, trouble: 'not-waking', detail: `asked for ${Math.round((t - notUp[world]) / 60_000)} min ago, started again since, and not up` };
+    }
     if (!awake) return row;  // asleep, stopped, or never started here: healthy, and never probed
     if (state === 'restart-loop') return { ...row, trouble: 'restart-loop', detail: `${sup.count} starts in 5 min, last exit ${sup.last_exit}` };
     const h = healthFile(root, world), before = first.get(world);

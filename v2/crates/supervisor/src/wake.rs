@@ -30,6 +30,8 @@
 //! - **Only this machine's worlds (#6589):** a line's name must be a world's name with a folder under the worlds
 //!   root, or it is answered `no name` and starts and writes nothing; a line is at most [`LINE_MAX`] bytes sent
 //!   within [`LINE_WITHIN`], and at most [`CONNECTIONS_MAX`] connections are served at once ([`listen`]).
+//! - **A start that brings nothing up is told (#9931):** a world with no `awake` [`WAKE_MAX_US`] after a start is listed
+//!   in `not-up.json` under the worlds root until it is up, asleep anew or stopped, and the machine's look tells it.
 //! - **Idle:** with nothing to fire it blocks on its queue, re-reading the wall clock at least every
 //!   [`RECHECK_US`], so a stepped clock moves an alarm by at most that much (clock jumps are O10's).
 //!
@@ -39,7 +41,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -308,6 +310,10 @@ pub struct Daemon<S: Store> {
     /// when it said so or the origin last said `watched`, the later. In memory only.
     seen: BTreeMap<String, (bool, i64)>,
     wakes: VecDeque<i64>,
+    /// #9931: the worlds whose last start was lost ([`WAKE_MAX_US`]), each since its first lost start; and the file
+    /// that tells the machine's look of them (`v2/tools/ops/watch/look.mjs`), if any.
+    lost: BTreeMap<String, i64>,
+    lost_file: Option<PathBuf>,
 }
 
 impl<S: Store> Daemon<S> {
@@ -320,6 +326,42 @@ impl<S: Store> Daemon<S> {
             held: BTreeMap::new(),
             seen: BTreeMap::new(),
             wakes: VecDeque::new(),
+            lost: BTreeMap::new(),
+            lost_file: None,
+        }
+    }
+
+    /// Tells the worlds asked for that did not come up in `file`, `{"<world>": <ms since its first lost start>}`: a new
+    /// daemon knows of none.
+    pub fn telling(mut self, file: PathBuf) -> Daemon<S> {
+        self.lost_file = Some(file);
+        self.tell_lost();
+        self
+    }
+
+    /// Writes the file whole, by a rename; one that fails is written at the next change.
+    fn tell_lost(&self) {
+        let Some(file) = &self.lost_file else {
+            return;
+        };
+        // A world's name is hex digits and dashes: nothing to escape.
+        let rows: Vec<String> = self
+            .lost
+            .iter()
+            .map(|(w, at)| format!("\"{w}\":{}", at / 1000))
+            .collect();
+        let new = file.with_extension("json.new");
+        let written = std::fs::write(&new, format!("{{{}}}\n", rows.join(",")))
+            .and_then(|()| std::fs::rename(&new, file));
+        if let Err(e) = written {
+            eprintln!("alarms: {}: {e}", file.display());
+        }
+    }
+
+    /// `world` is up, asleep again, or stopped: no longer asked for in vain.
+    fn found(&mut self, world: &str) {
+        if self.lost.remove(world).is_some() {
+            self.tell_lost();
         }
     }
 
@@ -381,13 +423,20 @@ impl<S: Store> Daemon<S> {
         self.starting.retain(|(_, at)| now - at < BATCH_WAIT_US);
         // An alarm start with no `awake` for the longest start is planned again (#5487); #7823: so is a world an
         // intent's start never brought up (its wake lost), named, so no `fired` entry outlives the wake it records.
+        let known = self.lost.len();
         self.fired.retain(|world, (at, by)| {
             let lost = now - *at >= WAKE_MAX_US;
+            if lost {
+                self.lost.entry(world.clone()).or_insert(*at);
+            }
             if lost && *by == By::Intent {
                 eprintln!("alarms: {world}: wake-lost: no awake {WAKE_MAX_US} us after an intent's start; its alarm is planned again");
             }
             !lost
         });
+        if self.lost.len() > known {
+            self.tell_lost();
+        }
         let mut next: Option<i64> = None;
         // #7823: an intent's wake held while its world went down is started now it is down.
         let down: Vec<String> = self
@@ -463,6 +512,7 @@ impl<S: Store> Daemon<S> {
                     self.fired.remove(&world);
                     self.held.remove(&world);
                     self.starting.retain(|(w, _)| *w != world);
+                    self.found(&world);
                 }
                 let _ = answer.send(r.map_or_else(|e| format!("no {e}"), |()| "ok".into()));
             }
@@ -506,6 +556,7 @@ impl<S: Store> Daemon<S> {
                 }
                 // Up: no longer asleep. Written at the next idle second, never one write per world.
                 self.record.forget(&world);
+                self.found(&world);
             }
             // #6531: who could see the world, in memory only. A lazy alarm past due that becomes eager is started at
             // the next `fire`, which follows every message.
@@ -528,6 +579,7 @@ impl<S: Store> Daemon<S> {
                 self.starting.retain(|(w, _)| *w != world);
                 self.armed.remove(&world);
                 self.held.remove(&world);
+                self.found(&world);
                 self.flush();
                 let _ = answer.send("ok".into());
             }
@@ -863,6 +915,42 @@ mod tests {
         d.fire(100_000_000 + WAKE_MAX_US, &mut w);
         d.fire(due, &mut w);
         assert_eq!(w.0, ["a", "a", "a", "a"], "and its alarm fires at its time");
+    }
+
+    /// #9931: a world asked for whose starts bring nothing up is told in the file, since its first lost start, for as
+    /// long as that is so: until it is up, or an operator stops it.
+    #[test]
+    fn a_world_asked_for_and_not_up_is_told_until_it_is_up() {
+        let file =
+            std::env::temp_dir().join(format!("supervisor-not-up-{}.json", std::process::id()));
+        let told = || std::fs::read_to_string(&file).expect("written");
+        let store = Memory::default();
+        let mut d = daemon(&store).telling(file.clone());
+        let mut w = Woken::default();
+        assert_eq!(told(), "{}\n");
+        d.record.set("a", None).expect("set");
+        d.record.set("b", None).expect("set");
+        for world in ["a", "b"] {
+            for again in 0..3 {
+                let (tx, rx) = mpsc::channel();
+                let at = 1_000_000 + again * WAKE_MAX_US;
+                d.handle(Msg::Wake(world.into(), tx), at, &mut w);
+                assert_eq!(rx.recv().expect("answered"), "ok");
+                d.fire(at + WAKE_MAX_US - 1, &mut w);
+                if world == "a" && again == 0 {
+                    assert_eq!(told(), "{}\n", "a start may take that long");
+                }
+                d.fire(at + WAKE_MAX_US, &mut w);
+            }
+        }
+        assert_eq!(told(), "{\"a\":1000,\"b\":1000}\n", "since the first");
+        up(&mut d, &mut w, "a", None, 200_000_000);
+        assert_eq!(told(), "{\"b\":1000}\n");
+        let (tx, rx) = mpsc::channel();
+        d.handle(Msg::Stopped("b".into(), tx), 201_000_000, &mut w);
+        assert_eq!(rx.recv().expect("answered"), "ok");
+        assert_eq!(told(), "{}\n");
+        let _ = std::fs::remove_file(&file);
     }
 
     /// `agents <world> <n>` at `now`.
