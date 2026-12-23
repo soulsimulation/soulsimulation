@@ -70,6 +70,56 @@ after a stand-in machine ships its stores and is lost, directoryd signs the same
 and lists the same world. The bucket stays byte for byte unchanged. Restoring a text store ends by opening it and
 applying its removal list again. The loss limit is five minutes of writes.
 
+## Every world's support in the bucket
+
+A world ships its own support, facts and `world.json` when it runs (`stores.json`: `support`, `facts`, `world-json`).
+One that is archived, asleep or held does not, and neither does one that last started on a build from before #9580:
+until then, this machine may hold the only copy of what its restore needs. `ops support-ship` looks at every world of
+the machine, with the settings the worlds have (`WORLDS_ROOT`, `SOULS_BACKUP_URL`, `SOULS_BACKUP_KEY_FILE`, `AWS_*`,
+`DIRECTORY_STORE_*`):
+
+**On a real machine only with a build that has both #9706 and the claim check that came after it (#9580).** One with #9706
+alone says `fits` for a reseeded world that would not come back, and a folder a world has left can replace its backup.
+
+```sh
+v2/target/release/ops support-ship --check   # writes nothing: one line a world, and how much would go
+v2/target/release/ops support-ship   # puts what is missing into the bucket, reads each copy back, then the same lines
+```
+
+- One line a world, by the first of these that is so:
+
+  | line | what it means | what to do |
+  |---|---|---|
+  | `missing <world>: not in the bucket` | support, facts or `world.json` is not there, or the `generation` of a world whose log lies under a label (one reseeded since #4954) | run it without `--check` |
+  | `missing <world>: there but does not fit` | the bucket has another copy, or one that does not open | a running world ships its own within minutes; else see the next points |
+  | `missing <world>: nothing left to ship` | the folder is gone or broken, and the bucket holds no whole copy | the line says what is wrong with the folder; a world from before `boot` gets one at its next start |
+  | `missing <world>: could not be judged` | a fault of this one world | the line names it |
+  | `log-missing <world>: <why>` | the three are there, but the store holds no record of the world, a log that does not read, or one that ends before the folder's (a stop up to and including 0.197 ships no last piece, and neither does a kill: up to the last ten seconds are then in the folder alone) | start the world with its store and let it ship (`shipping` in its `health.json`) |
+  | `fits <world>` | the three and the log are there, to the end of the folder's: it comes back without this machine | |
+  | `unread <world>: <why>` | the bucket or the store gave no answer | run it again |
+
+- The exit is 0 when every world fits, 1 when some are missing or lack their log, 3 when it could not ask (one `unread`
+  world is enough, and so is a passphrase that opens nothing) or refused, 2 for wrong use. Worlds that the world list
+  places on another machine are not looked at; the last line counts them.
+- `fits` says nothing of the Souls' words or the gateway's uploads: a world ships those itself when it runs.
+- The log is looked at from the world's newest checkpoint on, each piece read, as a restore reads it. The checkpoint
+  itself is only seen to be there. Only a restore into an empty folder shows that a world comes back.
+- By hand no copy is ever replaced. A release (`--in-release`) replaces one that differs or does not open, for a world
+  that does not run and whose folder is whole. The older copy is put aside in the bucket first, and a line says where:
+  `replaced <world>: support, ... is kept at aside/support-ship/<hash>/<key>`. It is not replaced when it has a file
+  the folder lacks and `boot` does not name (`library`, `hatches`, `births.json`, `stock.json`, `header.kinds`,
+  `world.kinds`): the folder may have lost it, and the line names it. Damage inside such a file is not found.
+- To bring an older copy back, copy the object `aside/support-ship/<hash>/<key>` over `<key>` in the bucket, as it is:
+  it is sealed for that key. The world must not run, for a running one ships its folder's again.
+- `--in-release` does not look at the logs. A world whose three copies fit is `support-fits` there, never `fits`.
+- It writes only where nothing lies, deletes nothing, and stops, starts and locks no world. It can be run again after it
+  was stopped halfway, and beside another run. It refuses while a release runs, and stops before it writes when more
+  than 1,000 MB would go (`--most-mb <n>` allows more).
+- A seeded (imported) world's `boot` is not renewed when a release changes entries, so an entry that was damaged and
+  still reads as one is not found: the line says how many entries differ from the seed's.
+
+Check: `node --test tools/ops/support-ship.test.mjs`, from `v2/` after the build its head names.
+
 ## The programs ship their own stores (O20b, #3523)
 
 `worldd serve` keeps its words in `<world folder>/log.text/` and ships them, keyed by the world's lineage as O12's
@@ -93,6 +143,16 @@ A copy that fails is said (`backup: not shipped, ...: <store> (<n> s behind): <w
 holds no other store up, and is tried again after 1 s, then less and less often, up to a minute apart, until it goes
 through; `backup: shipping again: <store> (<n> s behind)` then follows. Up to and including 0.197 a copy that failed once
 was not tried again until its file changed or the program restarted, though the log said it was.
+
+A world with a store (`--store`, `WORLDD_STORE` or `DIRECTORY_STORE_URL`) writes its backup only while it holds the
+world's claim there: before each write it reads the world's record. `claim-taken` in that line means that another
+process has claimed the world since, and this one writes nothing more. `claim-unread` means that the store does not
+answer: the backup waits for it, the list of erased words too. A world with a bucket and no store has no claim. It ships
+all the same, and says `backup: WARNING: this world has no store` at its start; a directory whose store is set by
+`DIRECTORY_STORE_ENDPOINT` alone gives its worlds none, so set `DIRECTORY_STORE_URL`. `backup` in the world's
+`health.json` says how it stands: `state` is `current`, `behind` (the bucket or a file fails), `claim-taken`,
+`claim-unread`, `no-store` or `off` (no bucket), with `stores_behind` and `behind_s`, the longest in seconds. A claim
+that was taken shows at the world's next change of a store, for only then is it asked.
 
 Not yet: O20's drill still runs its own stand-in machine-a. The next step is to make machine-a start `directoryd
 --test-sign-in --pairing ... --gateway-tokens ...` and `worldd serve` on a seeded world, with `SOULS_BACKUP_URL=folder:

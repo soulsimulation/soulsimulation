@@ -48,6 +48,12 @@ No store setting goes in `directory.env`: secrets.env is the one place, and ever
   polls of 50 ms: the hand-over and the look), at 8 MiB, or at once when a record holds an act that cannot be undone.
   So no acknowledged act is older than 10 s when its piece lands, a busy world uploads a piece about every 10 s, and
   **a world with no new records uploads nothing.**
+- **A stop ships what waits** (#9732). At SIGTERM or SIGINT the shipper is asked first and from then on seals at each
+  look, however young the records are. Once the stream's backup is drained, the stop waits for the records the log had
+  then, 3 s at most and inside the stop's own limit, and says one line: `worldd: the log's last records are in the store
+  before the stop`, or `... are not in the store before the stop: <n> wait, from record <k>` (or that this start never
+  held the world's claim). Those are in the world's folder alone until it starts again, and so is what the world wrote
+  after that wait began. A crash, a kill or a lost machine still loses up to the 10 s.
 - **A piece is one object,** created only (`If-None-Match: *`), at T11's part name
   `part/<lineage>/<zone>/<epoch>/<token>/<record>`, its sequence the log record it starts at: `{1: format, 2: T6
   header bytes, 3: first record, 4: [record, ...]}`, then its CRC-32C, little-endian. A retry that finds its own bytes

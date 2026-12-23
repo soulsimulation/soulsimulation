@@ -2,18 +2,10 @@
 // pool of glass bodies draws in the order they were made. A material on `drawOrder` has its pools sorted by distance to the
 // eye, farthest first, and the nearest few drawn with a rounder shape. A pool nobody asked for keeps its slots as they are.
 import * as THREE from 'three';
+import { drawOrder } from './draw-order.ts';
 import { rounder } from './rounder.ts';
 
-/** What the look asks of the pools (look/groups/orbs.ts). Nothing is asked while `materials` is empty. */
-export const drawOrder = {
-  materials: new Set<THREE.Material>(),
-  eye: new THREE.Vector3(),
-  forward: new THREE.Vector3(0, 0, -1),
-  /** Metres the eye goes, or TURN it turns, before the pools are sorted again. */
-  step: 0.25,
-  /** The nearest `count` instances of a pool in view and within `within` metres draw with each triangle cut into `detail`² . */
-  round: { count: 0, within: 0, detail: 3 },
-};
+export { drawOrder };
 /** Cosine of 5 degrees. */
 const TURN = 0.996;
 /** Cosine of how far from the middle of the view a body may stand and still be one of the nearest: about 70 degrees, well
@@ -135,3 +127,6 @@ export function nestPools(pools: readonly { mesh: THREE.InstancedMesh; order: In
     order.bounds(mesh);
   }
 }
+
+drawOrder.make = (capacity) => new InstanceOrder(capacity);
+drawOrder.nest = nestPools;

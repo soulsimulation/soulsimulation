@@ -24,13 +24,13 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     },
 
     // the sun against the fill, #9592
-    light: {},
+    light: { sun: 1.45, hemi: 0.72 },
 
     // light from the sky and the ground, #9591
-    environment: { on: tiered(true, false), skyHue: 0.4, ground: '#b79a6f', nightSky: 1.5, anisotropy: tiered(8, 0) },
+    environment: { on: tiered(true, false), strength: 0.72, skyHue: 0.4, ground: '#b79a6f', bounce: 0.4, nightSky: 2.1, anisotropy: tiered(8, 0) },
 
     // tone curve, #9593
-    tone: {},
+    tone: { curve: 'neutral', exposure: 1.15, nightExposure: 1.96 },
 
     // panes, #9594
     glass: { centre: 0.10, rim: 0.75, power: 3, bothSidesFrom: tiered(20, 0) },
@@ -57,6 +57,6 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     detail: {},
 
     // scanned surfaces, #9609 and #9610
-    surface: {},
+    surface: { maps: tiered(['body:verdelis', 'body:kalama'].map((of) => ({ of, px: { map: 2048, normalMap: 2048 } })), []) },
   },
 };
