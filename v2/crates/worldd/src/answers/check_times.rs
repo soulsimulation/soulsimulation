@@ -5,7 +5,7 @@ use super::*;
 use replica::world_model::show;
 
 /// When a check was sent to the checker's thread, when that thread began it, and when it had its answer.
-pub(super) struct Times {
+pub struct Times {
     asked: Instant,
     begun: Option<Instant>,
     ended: Option<Instant>,
