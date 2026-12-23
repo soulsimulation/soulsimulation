@@ -100,6 +100,19 @@ each then ships everything it has. Was the bucket taken away on purpose, let the
 two of its runs, delete its state (`gh cache list --key watch-state-`, then `gh cache delete <that key>`). Its next run is
 a first run: worlds without a bucket are not told, no "recovered" is sent, and other trouble that stands is told once more.
 
+**The directory's own files** (accounts, pairings, the world list) are told in the same way (#9853), each by itself:
+
+| message | when | what to do |
+|---|---|---|
+| `backup of the directory` | behind for 15 minutes, no look at its files ended for 15 minutes, or, at once, the thread that copies them has ended | read the directory's journal: `backup: not shipped` names the store and the refusal, and the bucket or its keys are what to mend; `thread 'backup' panicked`, or no word at all, needs `souls-directory` started again (keep the journal first) |
+| `claim of the directory` | at once: a copy in the bucket is not the one this directory put there last (looked at with each store, every 270 s) | find what else writes there: a second directory started from a copy or left by a move, with the same `SOULS_BACKUP_URL`. Stop the one that should not run, then restart the right one: it ships all its files again. Until then the newest copy may be the wrong one's, so restore nothing from it. Nothing is held back by itself, for which of the two is right is for a person to say |
+| `backup setting of the directory` | at once: it had a bucket and has none | as for a world's |
+
+They come from `backup.json` beside the account store, which the directory writes every 5 s: a state, how many stores
+are behind, and ages, never a store's name or what it holds. The look hands it on only with `WATCH_TOKEN` set, and only
+while `souls-directory` runs; a build that writes no such file is not told of. `claim of the directory` lasts until the
+directory is started again: that the other one has stopped cannot be seen from here.
+
 Not told: a world that is never awake for 15 minutes at a time, and one that goes to sleep behind before it was told
 (`ops support-ship --check` finds both).
 

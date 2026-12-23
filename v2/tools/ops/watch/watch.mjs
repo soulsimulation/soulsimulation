@@ -318,7 +318,7 @@ export function transitions(prev, seen, instances, now) {
   // A world, memory or machine check that was down and is on no look of a reachable instance (moved, removed, a world's
   // gateway once the world stops) is no longer watched.
   for (const name of Object.keys(checks)) {
-    const m = /^(?:(?:restarts of |late ticks of |stream of |backup of |backup setting of |claim of |archive of )?world .+|memory|service .+|disk|full|backups|backup settings|claims|archives) on (.+)$/.exec(name);
+    const m = /^(?:(?:restarts of |late ticks of |stream of |backup of |backup setting of |claim of |archive of )?world .+|(?:backup|claim|backup setting) of the directory|memory|service .+|disk|full|backups|backup settings|claims|archives) on (.+)$/.exec(name);
     if (m && !seen[name] && instances.includes(m[1]) && reachable(m[1])) {
       up.push(`- ${name} (no longer on the machine)`);
       delete checks[name];
@@ -421,6 +421,26 @@ export function copies(instName, looks, state, down, t) {
   return { seen, since, buckets };
 }
 
+/** #9853: the checks of the directory's own copies for one run, `{seen, buckets}`, from the machine's last answer `body`.
+ *  Its file gives every age itself. A machine that has no directory has no check; where nothing is said of one (an older
+ *  build, one that does not run), what was told stays told. */
+export function directoryCopies(instName, body, state, t) {
+  const at = `the directory on ${instName}`, had = state.buckets?.[at], d = body.directory, seen = {}, buckets = had ? { [at]: had } : {};
+  if (!d && Array.isArray(body.services) && !body.services.some((s) => s.unit === 'souls-directory')) return { seen, buckets };
+  const set = (check, bad, well) => { seen[`${check} of ${at}`] = Array(LOOKS).fill(bad || (well ? null : undefined)); };
+  const ms = (s) => (Number.isFinite(s) ? s * 1000 : 0), pass = ms(d?.last_pass_s), behind = ms(d?.behind_s), files = "the directory's own files";
+  set('backup', d?.state === 'stopped' ? `backup: ${files} are no longer copied off the machine: the thread that does it has ended`
+    : pass >= KEPT_MS ? `backup: ${files} are no longer looked at for a copy, for ${span(pass)}`
+      : d?.state === 'behind' && behind >= KEPT_MS && `backup: the copies of ${files} are behind, for ${span(behind)}`,
+  d?.state === 'current' && pass <= SHIPPED_MS);
+  set('claim', d?.other_writer && `claim: a copy of ${files} in the bucket is not the one it put there: another directory writes to the same bucket, or somebody changed or removed the copy`,
+    !!d && !d.other_writer && ['current', 'behind'].includes(d.state));
+  set('backup setting', had && d?.state === 'off' && `backup: the setting of its bucket is gone, so nothing of ${files} is copied off the machine any more; it was there until ${when(had)}`,
+    !!d && (d.state !== 'off' || !had));
+  if (d && d.state !== 'off') buckets[at] = t;
+  return { seen, buckets };
+}
+
 /** The watcher's own silence (#6527): silence is never health. A gap over SILENT_MS since the last run is told by the
  *  next run (`gaps`, kept until delivered), and the daily line says how the watcher ran since the last one (`runs`:
  *  `{since, count, silent_ms, longest_ms, longest_from}`, the silent time the sum of those gaps). */
@@ -469,6 +489,11 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
     Object.assign(seen, c.seen);
     Object.assign(behind, c.since);
     Object.assign(buckets, c.buckets);
+  }
+  for (const [name, body] of Object.entries(bodies)) {
+    const d = directoryCopies(name, body, state, t);
+    Object.assign(seen, d.seen);
+    Object.assign(buckets, d.buckets);
   }
   const { down, up, checks } = transitions(state.checks ?? {}, seen, instances.map((i) => i.name), t);
   const killed = [], unplanned = [], restarting = [], counted = { ...(state.kills ?? {}) };

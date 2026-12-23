@@ -6,6 +6,9 @@
 //! A store whose shipping failed is tried again until it goes through, and holds no other store up (#9580): the program
 //! with a bucket that cannot be read for one store, and the shipper alone over a store that refuses by key. A program that
 //! may no longer write (a world whose claim another took) writes nothing, and never over the other's copy.
+//!
+//! How the directory's copies stand is in a file on its machine (#9853): off, behind, current, and a second directory on
+//! the same bucket. A shipper that nobody else should share a bucket with tells each copy that is not its own.
 
 use std::cell::{Cell, RefCell};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -20,8 +23,10 @@ use std::time::{Duration, Instant};
 use directoryd::accounts::start::TEST_ISSUER;
 use directoryd::accounts::store::Store as Accounts;
 use directoryd::backup::{
-    Key, Pass, RETRY_MAX_S, SAID_AGAIN_S, Said, Shipper, Standing, URL_ENV, unpack, world_stores,
+    Key, OTHER, Pass, RETRY_MAX_S, SAID_AGAIN_S, Said, Shipper, Standing, URL_ENV, unpack,
+    world_stores,
 };
+use directoryd::backup_standing;
 use directoryd::directory::folder::Folder;
 use directoryd::directory::store::{Memory, Object, R, Store, When, refuse};
 
@@ -98,11 +103,34 @@ fn sign_in(addr: &str, name: &str) -> serde_json::Value {
     serde_json::from_str(out.split("\r\n\r\n").nth(1).unwrap()).unwrap()
 }
 
+/// How the copies of the directory in `dir` stand by its own file, once `is` holds for them, within 30 s.
+// A real process on the real clock.
+#[allow(clippy::disallowed_methods)]
+fn stand(dir: &Path, is: impl Fn(&serde_json::Value) -> bool) -> serde_json::Value {
+    let file = dir.join("directory").join(backup_standing::FILE);
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let mut said: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        let backup = said["backup"].take();
+        if is(&backup) {
+            println!("it stands: {text}");
+            return backup;
+        }
+        assert!(Instant::now() < end, "it stands: {text}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 #[test]
 fn a3_no_bucket_starts_as_before_and_says_so_once() {
     let dir = scratch("a3");
     let (child, addr) = start(&dir, &[]);
     let a = sign_in(&addr, "Ada");
+    assert_eq!(
+        stand(&dir, |b| !b.is_null()),
+        serde_json::json!({"state": "off"})
+    );
     let log = stop(child);
     println!("A3: directoryd's log:\n{log}");
     assert!(
@@ -202,7 +230,12 @@ fn a_store_that_could_not_ship_ships_once_the_bucket_answers() {
     };
     let other = there("store/pairing", 20);
     let refused = folder.get("store/accounts").is_err();
+    let behind = stand(&dir, |b| b["state"] == "behind");
+    assert_eq!(behind["stores_behind"], 1, "{behind}");
+    assert_eq!(behind["other_writer"], false, "{behind}");
     std::fs::remove_file(&copy).unwrap();
+    let current = stand(&dir, |b| b["state"] == "current");
+    assert_eq!(current["behind_s"], serde_json::Value::Null, "{current}");
     // Nobody signs in: the account store stays as it was when it failed.
     let shipped = there("store/accounts", 20);
     std::thread::sleep(Duration::from_millis(1_500));
@@ -216,6 +249,50 @@ fn a_store_that_could_not_ship_ships_once_the_bucket_answers() {
     );
     assert_eq!(log.matches("backup: not shipped").count(), 1, "{log}");
     assert_eq!(log.matches("backup: shipping again").count(), 1, "{log}");
+}
+
+// #9853: a second directory, an old copy started somewhere, writes to the same bucket.
+#[test]
+fn a_second_directory_on_the_same_bucket_is_told_by_both() {
+    let dir = scratch("two");
+    let bucket = dir.join("bucket");
+    let pass = dir.join("recovery.key");
+    std::fs::write(&pass, "a recovery passphrase for the test\n").unwrap();
+    let url = PathBuf::from(format!("folder:{}", bucket.display()));
+    let env: [(&str, &Path); 3] = [
+        (URL_ENV, &url),
+        ("SOULS_BACKUP_KEY_FILE", &pass),
+        ("SOULS_BACKUP_SHIP_S", Path::new("1")),
+    ];
+    let (first, second) = (dir.join("first"), dir.join("second"));
+    let (one, addr) = start(&first, &env);
+    sign_in(&addr, "Ada");
+    // Alone, its copies are its own, whatever it writes after them.
+    let ships = |b: &serde_json::Value| b["state"] == "current";
+    assert_eq!(stand(&first, ships)["other_writer"], false);
+    sign_in(&addr, "Bea");
+    std::thread::sleep(2 * backup_standing::EVERY);
+    assert_eq!(stand(&first, ships)["other_writer"], false);
+    let (two, addr) = start(&second, &env);
+    let told = stand(&first, |b| b["other_writer"] == true);
+    assert_eq!(told["state"], "current", "it still ships: {told}");
+    // The first writes again when somebody signs in there, and then the second sees it too.
+    sign_in(&addr, "Cy");
+    let _ = stand(&second, ships);
+    let (three, addr) = {
+        let log = stop(one);
+        assert!(log.contains("the copy in the bucket is not the one put here last"));
+        start(&first, &env)
+    };
+    sign_in(&addr, "Dee");
+    stand(&second, |b| b["other_writer"] == true);
+    stop(two);
+    let text = std::fs::read_to_string(first.join("directory/backup.json")).unwrap();
+    for word in ["accounts", "pairing", "store", "Ada", "acct_"] {
+        let named = text.replace("stores_behind", "").contains(word);
+        assert!(!named, "{word} is not for the watcher: {text}");
+    }
+    stop(three);
 }
 
 /// What another program does to the bucket in between.
@@ -515,6 +592,70 @@ fn another_ships(bucket: &Memory, copy: &[u8]) {
     let old = bucket.get(key).unwrap().map(|o| o.etag);
     let when = old.as_deref().map_or(When::Absent, When::Is);
     bucket.put(key, copy, when).unwrap();
+}
+
+#[test]
+fn a_shipper_alone_on_its_bucket_tells_each_copy_that_is_not_its_own() {
+    let dir = scratch("lone");
+    let mut said = Said::default();
+    // One pass a second up to `to`: when another's copy was found, by the lines said of it.
+    let mut now = 0;
+    let mut until = |shipper: &mut Shipper<Refuses>, to: u64| {
+        let mut found = Vec::new();
+        while now < to {
+            now += 1;
+            let pass = shipper.due(&|| now * S);
+            let lines = said.lines(&pass);
+            let told = lines.iter().filter(|l| l.contains("is not the one put here"));
+            assert_eq!(told.count(), pass.other.len(), "{lines:?}");
+            found.extend(pass.other.iter().map(|n| (n.clone(), now)));
+        }
+        (found, said.standing(now * S).0)
+    };
+    let facts = |at: u64| vec![("facts".to_owned(), at)];
+    let none = (vec![], vec![]);
+    // A world's, where a claim says who writes, looks for nothing.
+    let mut shipper = world_shipper(&dir.join("world"), "facts", 0);
+    assert_eq!(until(&mut shipper, 10), none);
+    another_ships(&shipper.bucket.inner, b"theirs");
+    assert_eq!(until(&mut shipper, 600), none);
+
+    // Alone: a copy from before it began is nobody else's, and its own are its own, one that arrived though it was
+    // answered as failed too.
+    let mut shipper = world_shipper(&dir, "facts", 1);
+    shipper.lone = true;
+    shipper.bucket.lands = true;
+    another_ships(&shipper.bucket.inner, b"from before");
+    let file = dir.join("w1/facts.json");
+    assert_eq!(until(&mut shipper, 1_200), none);
+    assert_eq!(shipper.bucket.asked(), 2, "one answered as failed, one taken");
+    shipper.bucket.left.lock().unwrap().0 = 1;
+    std::fs::write(&file, "two").unwrap();
+    assert_eq!(until(&mut shipper, 1_800), none);
+    assert_eq!(held(&shipper, "facts").unwrap()[0].1, b"two");
+
+    // Another's copy over its own: found at the next look, told once, and left as it lies while nothing changes here.
+    another_ships(&shipper.bucket.inner, b"theirs");
+    let (found, stands) = until(&mut shipper, 2_400);
+    let at = found[0].1;
+    assert!((1_801..=1_800 + 270).contains(&at), "{found:?}");
+    assert_eq!(found, facts(at));
+    assert_eq!(stands, [(OTHER, 2_400 - at)]);
+    let lies = |s: &Shipper<Refuses>| s.bucket.inner.get("store/worlds/w1/facts").unwrap();
+    assert_eq!(lies(&shipper).unwrap().bytes, b"theirs");
+    // It writes over that when its file changes, as ever; the other's next copy is found again.
+    std::fs::write(&file, "three").unwrap();
+    assert!(until(&mut shipper, 3_000).0.is_empty());
+    assert_eq!(held(&shipper, "facts").unwrap()[0].1, b"three");
+    another_ships(&shipper.bucket.inner, b"theirs again");
+    std::fs::write(&file, "four").unwrap();
+    assert_eq!(until(&mut shipper, 3_600).0.len(), 1, "before a write too");
+    assert_eq!(held(&shipper, "facts").unwrap()[0].1, b"four");
+    // One that somebody took away is not there either.
+    shipper.bucket.inner.delete("store/worlds/w1/facts").unwrap();
+    let (found, stands) = until(&mut shipper, 4_200);
+    assert_eq!(found.len(), 1);
+    assert_eq!(stands, [(OTHER, 4_200 - at)], "since the first");
 }
 
 #[test]

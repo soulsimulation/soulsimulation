@@ -25,6 +25,10 @@
 // judges and times it (watch.mjs, standing()): `backup` {state, stores_behind, behind_s}, the world's own stores; `log`
 // {state, waiting, behind_s}, the pieces of its log; `archive` {state}, its history. Only states, counts and ages; null
 // for a build that says none of them.
+// The directory's own copies off the machine (#9853), `directory`: what the directory writes of them beside its account
+// store every 5 s (v2/crates/directoryd/src/backup_standing.rs), `{state, stores_behind, behind_s, last_pass_s,
+// other_writer}`, its ages counted on by the file's own. States, a count of stores and ages, and only in an answer that
+// WATCH_TOKEN guards. Null without the token, for a build that writes none, and while `souls-directory` does not run.
 // A world the supervisor holds (`held`: the launcher refused it for good, #7783, or it was killed for memory three times
 // within 30 minutes, #8105, so it is not restarted) is in trouble too, `held`, with the launcher's reason, until an
 // operator starts it again, whatever the alarm record says of it.
@@ -64,6 +68,7 @@
 // last look (A4). It reports; it restarts nothing.
 //
 //   node look.mjs --root <worlds root> [--alarms <directory>/alarms/<machine>] [--lag-bound-ms 5000] [--port 8091] [--host 127.0.0.1]
+//     [--directory-backup <worlds root>/../directory/backup.json]
 //     [--cgroup /sys/fs/cgroup/souls.slice] [--routes /var/lib/souls/routes/worlds.json] [--no-mark] [--no-services]
 // `--no-mark` leaves watcher.json alone: a look by hand that must change nothing. `--no-services` asks systemd nothing.
 //   node look.mjs --restarts --root <worlds root> [--since <ISO time>] [--routes <file>]
@@ -81,7 +86,7 @@ import { isMain } from '../is-main.mjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, renameSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { AWAKE, healthFile, worlds } from '../health/read.mjs';
 import { PRICES, daySamples, examplePrice, price, rowTotal, useFromSamples, utcDay } from '../cost/cost.mjs';
 
@@ -325,11 +330,20 @@ function keptOf(h) {
     stream: s?.state ? { state: s.state, behind_s: num(s.behind_s) } : null };
 }
 
-/** One look at every world on the machine: `{at_unix_ms, memory, services, disk, tasks, worlds: [{world, name, state,
+/** #9853: how the directory's own copies stand, from the file it writes, at `t`; null when there is none to read. */
+export function directoryKept(file, t) {
+  const f = json(file), b = f?.backup;
+  if (typeof b?.state !== 'string' || !Number.isFinite(f.at_unix_ms)) return null;
+  const old = Math.max(0, Math.round((t - f.at_unix_ms) / 1000)), aged = (n) => (Number.isFinite(n) ? n + old : null);
+  return { state: b.state, stores_behind: Number.isFinite(b.stores_behind) ? b.stores_behind : null, behind_s: aged(b.behind_s),
+    last_pass_s: aged(b.last_pass_s), other_writer: b.other_writer === true };
+}
+
+/** One look at every world on the machine: `{at_unix_ms, memory, services, disk, tasks, directory, worlds: [{world, name, state,
  *  trouble, detail, oom_kill, last_oom_ms, starts_15m, last_start_ms, unplanned, record_from_ms, record_lines, day,
  *  unit, gateway, held_bytes, in_use_bytes, stream, kept, ticks, parts, cost_usd_day}], cost: {day, example_price}}`. `systemctl` is `services`' run (null: no rows),
- *  `statfs` `disk`'s; tests pass stand-ins. */
-export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = CGROUP, routes = ROUTES, mark = true, now = Date.now, pause = (ms) => new Promise((r) => setTimeout(r, ms)), systemctl: run, statfs, prices = PRICES } = {}) {
+ *  `statfs` `disk`'s; tests pass stand-ins. `directory` is the file directoryKept() reads (none: null). */
+export async function look(root, { alarms, directory, lagBoundMs = LAG_BOUND_MS, cgroup = CGROUP, routes = ROUTES, mark = true, now = Date.now, pause = (ms) => new Promise((r) => setTimeout(r, ms)), systemctl: run, statfs, prices = PRICES } = {}) {
   const sleeping = asleep(alarms);
   const all = worlds(root);
   const first = new Map(all.map((w) => [w, healthFile(root, w)]));
@@ -373,14 +387,15 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
   const tmp = join(root, 'watcher.json.tmp');
   if (mark) try { writeFileSync(tmp, JSON.stringify({ at_unix_ms: t })); renameSync(tmp, join(root, 'watcher.json')); } catch { /* the page shows the last look that was written */ }
   const units = [...SERVICES, ...rows.filter((w) => AWAKE.has(w.state) || w.state === 'asleep').map((w) => GATEWAY(w.world))];
-  return { at_unix_ms: t, memory: sliceMemory(cgroup), services: run === null ? null : services(units, run),
+  const up = run === null ? null : services(units, run), runs = !up || up.some((s) => s.unit === 'souls-directory' && s.active);
+  return { at_unix_ms: t, memory: sliceMemory(cgroup), services: up, directory: directory && runs ? directoryKept(directory, t) : null,
     disk: disk(root, statfs), tasks: sliceTasks(cgroup), cost: { day: cost.day, example_price: cost.example_price }, worlds: rows };
 }
 
 const SUCCESS = 'watch-success.json';
 
 /** A server for the look, and for the time of the watcher's last success. */
-export function serve({ root, alarms, lagBoundMs, cgroup, routes, mark, token = process.env.WATCH_TOKEN, now = Date.now, pause, systemctl, statfs }) {
+export function serve({ root, alarms, directory, lagBoundMs, cgroup, routes, mark, token = process.env.WATCH_TOKEN, now = Date.now, pause, systemctl, statfs }) {
   return createServer(async (req, res) => {
     const send = (status, body) => {
       res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -400,7 +415,7 @@ export function serve({ root, alarms, lagBoundMs, cgroup, routes, mark, token = 
       try { writeFileSync(tmp, JSON.stringify({ at_unix_ms: at })); renameSync(tmp, join(root, SUCCESS)); } catch { return send(500, { error: 'not-written' }); }
       return send(200, { last_success_ms: at });
     }
-    send(200, await look(root, { alarms, lagBoundMs, cgroup, routes, mark, pause, systemctl, statfs }));
+    send(200, await look(root, { alarms, directory: token ? directory : null, lagBoundMs, cgroup, routes, mark, pause, systemctl, statfs }));
   });
 }
 
@@ -416,7 +431,8 @@ if (isMain(import.meta.url)) {
       process.exitCode = 2;
     }
   } else {
-    const server = serve({ root, alarms: opt('alarms', join(root, 'directory', 'alarms', process.env.SOULS_MACHINE ?? 'local')), lagBoundMs: Number(opt('lag-bound-ms', LAG_BOUND_MS)),
+    const server = serve({ root, alarms: opt('alarms', join(root, 'directory', 'alarms', process.env.SOULS_MACHINE ?? 'local')),
+      directory: opt('directory-backup', join(dirname(resolve(root)), 'directory', 'backup.json')), lagBoundMs: Number(opt('lag-bound-ms', LAG_BOUND_MS)),
       cgroup: opt('cgroup', CGROUP), routes: opt('routes', ROUTES), mark: !argv.includes('--no-mark'), ...(argv.includes('--no-services') ? { systemctl: null } : {}) });
     server.listen(Number(opt('port', 8091)), opt('host', '127.0.0.1'), () => console.log(`watch look ${server.address().port}`));
   }
