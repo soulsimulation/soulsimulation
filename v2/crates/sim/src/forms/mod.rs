@@ -3359,7 +3359,9 @@ impl Forms {
                     }),
                 },
                 // #9728: a leave stands when the thing left is gone, without what it would change on that thing.
-                _ if amounts::lets_go(&fr.effects) && cx.falls_away(e) => Ok(Vec::new()),
+                _ if amounts::lets_go(fr.runner.steps(), &fr.effects) && cx.falls_away(e) => {
+                    Ok(Vec::new())
+                }
                 _ => cx.entries(mint, e),
             };
             let entries = match worked {

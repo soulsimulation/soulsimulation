@@ -2627,6 +2627,11 @@ impl Runner {
             && matches!(self.ahead(), [Step::WalkTo { point, .. }] if point.as_str() == TO_THING)
     }
 
+    /// Every step of the run, from its first, whether or not it has ended.
+    pub fn steps(&self) -> &[Step] {
+        &self.steps
+    }
+
     /// The steps still to come, the one in progress first; none once the run has ended.
     pub fn ahead(&self) -> &[Step] {
         if self.ended {

@@ -3754,8 +3754,10 @@ fn i9728_a_leave_goes_through_when_its_thing_is_removed_meanwhile() {
 }
 
 /// #9728: the same for one who stands off its place beside the hooks, by a form that marks the hooks too, whenever in
-/// it a creator removes them. While the body still has its place the removal is refused by name and nothing moves; once
-/// it is out, the hooks go. Either way the leave is done and the body stands on the ground.
+/// it a creator removes them. While the body still has its place the removal is refused `edit.in-use` and nothing moves;
+/// once it has given it back and still steps off, the hooks go. (Asked for the very tick the leave marks them, the
+/// removal is `edit.stale`.) Either way the leave is done and the body stands on the ground. Before, a leave whose
+/// hooks went was refused.
 #[test]
 fn i9728_one_who_rises_is_let_out_whenever_its_place_is_removed() {
     let creator = id(99);
@@ -3784,12 +3786,17 @@ fn i9728_one_who_rises_is_let_out_whenever_its_place_is_removed() {
         );
         told.push((after, off, removed, there, on));
     }
+    let got_in = told.iter().any(|t| !t.3);
+    assert!(got_in, "a removal gets in while it steps off");
     for (after, off, removed, there, on) in told {
         assert_eq!(off, Ok(()), "{after}: the leave");
         assert_eq!(on, (Some(ground()), None), "{after}: out on the ground");
         assert_eq!(removed.is_err(), there, "{after}: refused, or gone");
         if let Err((name, _)) = removed {
-            assert_eq!(name, "thing-in-use", "{after}");
+            assert!(
+                ["edit.in-use", "edit.stale"].contains(&name.as_str()),
+                "{after}: {name}"
+            );
         }
     }
 }

@@ -61,7 +61,7 @@ use replica::time::Micros;
 use replica::timed::Timed;
 use replica::tree::Tree;
 use replica::world_model::{Audience, plain, show};
-use skills::form_runner::{Amount, Effect as Bound, Init, Of, Place};
+use skills::form_runner::{Amount, Effect as Bound, Init, Of, Place, Step};
 
 use crate::slots::{Entry, gone, in_slot, transfer, transfer_at};
 
@@ -547,12 +547,14 @@ pub(crate) struct Cx<'a> {
     pub rules: &'a replica::tree::Rules,
 }
 
-/// Whether a form of `effects` only lets go (#9728): it takes down a link of the actor's own, or hands its body out, and
-/// links it to nothing. Such a form is accepted also when the thing it leaves is gone.
-pub(crate) fn lets_go(effects: &[Bound]) -> bool {
+/// Whether a form of `steps` and `effects` only lets go (#9728): it takes down a link of the actor's own, or hands its
+/// body out, and links it to nothing. A form whose every step is a rise carries its `here` in them, not in its effects.
+/// Such a form is accepted also when the thing it leaves is gone.
+pub(crate) fn lets_go(steps: &[Step], effects: &[Bound]) -> bool {
     let out = |e: &Bound| matches!(e, Bound::Unlink { all: false, .. } | Bound::Here);
     let joins = |e: &Bound| matches!(e, Bound::Link { .. });
-    effects.iter().any(out) && !effects.iter().any(joins)
+    let rises = !steps.is_empty() && steps.iter().all(|s| matches!(s, Step::Rise));
+    (rises || effects.iter().any(out)) && !effects.iter().any(joins)
 }
 
 /// The things effect `e` of a run on `this` names: each must be in the world when the effect is worked out.
@@ -744,9 +746,8 @@ impl Cx<'_> {
     /// before it.
     fn left(&self) -> bool {
         // (`kinds` holds the run's thing only when it was there as the run started)
-        let before = || {
-            self.kinds.contains_key(&self.node) && self.view.tree.handle(self.node).is_none()
-        };
+        let before =
+            || self.kinds.contains_key(&self.node) && self.view.tree.handle(self.node).is_none();
         self.view.removed(self.node) || before()
     }
 

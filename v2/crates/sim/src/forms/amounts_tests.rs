@@ -3341,7 +3341,8 @@ fn i9728_every_shipped_leave_goes_through_with_its_thing_gone() {
     use skills::form_runner::Effect;
     let b = Bench::new(1, 1, &[0]);
     let (body, thing) = (id(2), id(777));
-    let kinds = BTreeMap::from([(thing, Name::new("test:gone").expect("a name"))]);
+    let gone = replica::encode::Name::new("test:gone").expect("a name");
+    let kinds = BTreeMap::from([(thing, gone)]);
     let limits = super::amounts::limits(&b.kinds);
     let cx = Cx {
         view: View {
@@ -3382,7 +3383,7 @@ fn i9728_every_shipped_leave_goes_through_with_its_thing_gone() {
             let Some(forms) = entry.get("forms").and_then(json::Value::obj) else {
                 continue;
             };
-            let of = f.file_stem().expect("a name").to_string_lossy().into_owned();
+            let of = f.file_stem().expect("a name").to_string_lossy();
             for (form, _) in forms {
                 // (a form with an argument binds none here)
                 let Ok(effects) = bind_effects_args(&entry, form, &Args::new()) else {
@@ -3391,7 +3392,8 @@ fn i9728_every_shipped_leave_goes_through_with_its_thing_gone() {
                 };
                 let what = format!("{of} {form}");
                 let mut m = Minter::new(Scope([0xe5; 16]));
-                if lets_go(&effects) {
+                let steps = bind(&entry, form).unwrap_or_default();
+                if lets_go(&steps, &effects) {
                     let away = effects.iter().filter(|e| cx.falls_away(e)).count();
                     // (an activity's end is told by the forms' own writer, never worked out here)
                     let end = |e: &Effect| matches!(e, Effect::End { .. });
@@ -3419,6 +3421,7 @@ fn i9728_every_shipped_leave_goes_through_with_its_thing_gone() {
         "chess_table leave_white",
         "drum_kit stop",
         "dance_floor stop_playing",
+        "wardrobe step_out",
     ] {
         assert!(leaves.get(what).is_some_and(|n| *n > 0), "{what}");
     }
