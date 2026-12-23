@@ -234,7 +234,7 @@ if [ ! -f world/world.json ]; then
     "${RUN[@]}" "$BIN/testworld" --seed 1 --things 0 --out seed > logs/seed.log && mv seed/testworld-s1-t0.facts.json seed/world.facts.json
     cp "$V2/../content/kinds/body/humanoid.json" seed/entries/
   fi
-  "${RUN[@]}" "$BIN/worldd" seed --facts seed/world.facts.json --dir world --souls "${V2_SEED_SOULS:-0}" --at "$AT" --entries seed/entries \
+  "${RUN[@]}" "$BIN/worldd" seed --facts "$DIR/seed/world.facts.json" --dir "$DIR/world" --souls "${V2_SEED_SOULS:-0}" --at "$AT" --entries "$DIR/seed/entries" \
     --creator "$(cat creator)" ${BODIES:+--bodies "$BODIES"} ${STOCK:+--stock "$STOCK"} >> logs/seed.log 2>&1 || die "worldd seed failed: $(tail -n 3 logs/seed.log)"
 fi
 [ -f creator ] || die "$DIR holds a world seeded before its creator was Ada's principal: use a new --dir"

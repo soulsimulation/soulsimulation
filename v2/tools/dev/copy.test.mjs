@@ -1,7 +1,7 @@
 // #9623: what ends a throwaway copy, with stand-ins for its programs (the real ones: copy.smoke.mjs).
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -57,6 +57,18 @@ test('the guard cleans up when run.sh is killed, and not before', async () => {
   owner.kill('SIGKILL');
   await until('the folder goes', () => !existsSync(d));
   await until('the program ends', () => ended(p));
+});
+
+test('one `ps` that gives no answer ends no healthy copy', async () => {
+  const d = folder(), owner = await program('stands in for run.sh'), bin = mkdtempSync(join(tmpdir(), 'ps-')), n = join(bin, 'n');
+  folders.push(bin);
+  // Its 1st, 4th and 9th answers are empty.
+  writeFileSync(join(bin, 'ps'), `#!/bin/sh\necho x >> ${n}\ncase $(wc -l < ${n} | tr -d ' ') in 1 | 4 | 9) exit 1 ;; esac\nPATH=/bin:/usr/bin exec ps "$@"\n`, { mode: 0o700 });
+  spawnSync(process.execPath, [COPY, 'guard', d, String(owner.pid)], { stdio: 'ignore', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+  await until('the guard has asked twelve times', () => existsSync(n) && readFileSync(n, 'utf8').length >= 24);
+  assert.ok(existsSync(d));
+  owner.kill('SIGKILL');
+  await until('and it still cleans up when run.sh is gone', () => !existsSync(d));
 });
 
 test('--copy refuses what it cannot copy and what would lead it off this machine, and leaves no folder', () => {

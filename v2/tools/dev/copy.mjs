@@ -48,10 +48,13 @@ export async function clean(dir, { graceMs = 10_000 } = {}) {
 
 /** Watches `owner` (run.sh) until it is gone or the folder is, and cleans up what it left. */
 async function watch(dir, owner) {
-  const started = ps(owner, 'lstart');
-  while (existsSync(dir)) {
-    if (!started || ps(owner, 'lstart') !== started || ps(owner, 'stat').startsWith('Z')) return clean(dir);
-    await sleep(500);
+  let started = '';
+  // Gone twice in a row: one `ps` that gave no answer on a busy machine ends no healthy copy.
+  for (let gone = 0; existsSync(dir); await sleep(500)) {
+    const now = ps(owner, 'lstart');
+    started ||= now;
+    gone = now && now === started && !ps(owner, 'stat').startsWith('Z') ? 0 : gone + 1;
+    if (gone === 2) return clean(dir);
   }
 }
 

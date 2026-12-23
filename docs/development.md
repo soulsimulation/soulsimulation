@@ -120,6 +120,11 @@ To walk a Soul about in a world that runs your change, before anybody reviews it
 v2/tools/dev/run.sh --copy pond-village
 ```
 
+**Install first:** Node and `caddy` 2.10 ([Requirements](#requirements); some systems' own `caddy` package is too old), `rustup`
+(the build takes the toolchain `v2/rust-toolchain.toml` names) and a C compiler, and `gh`. `pnpm install` and the
+media are not needed. `run.sh` itself downloads the pinned Soul client with `gh`, so with your own GitHub sign-in when
+you have one; that sign-in is not handed to the copy. `--client <folder>` serves a client you built and downloads none.
+
 It builds the engine from this checkout as it is on disk, committed or not, serves a throwaway copy of the template's
 world on this machine only, and pairs one test Soul with it. When it is up it prints five lines: `ready` (the
 address), `world`, `copy` (the template, the commit, how many files differ from it, the build), `soul` (the command
@@ -128,21 +133,30 @@ that drives the test Soul) and `end`. In a second terminal, with the folder the 
 ```sh
 <folder>/soul act life:join --wait        # its body stands in the world
 <folder>/soul look                        # what is around it, by name
-<folder>/soul act bank-bench --wait       # it walks there and sits down
+<folder>/soul act bank-bench --wait       # it walks there
 ```
 
 To see what your change does, run the same acts in a copy without it (a second worktree at the commit you started
-from) and compare the answers.
+from) and compare the answers. For example, with the speed of `WALK` halved in `v2/crates/sim/src/gaits/mod.rs`, `look`
+says "about 57 s left" on the way to that bench where it said "about 27 s left".
 
+- **What it costs.** Measured on a Linux x64 machine with 6 build jobs and an empty compiler cache: 4 minutes to the
+  first copy, 2.5 minutes after a one-line change in `sim`, 6 seconds with nothing changed. A hosted machine with 4
+  processors needed 7 to 10 minutes for a first local world. Disk: about 2.1 GB in all with the checkout, and 0.7 GB
+  for the toolchain. A copy itself is about 50 MB while it runs. Not measured on a Mac.
+- **Ports.** It takes four in a row from 7400; a second copy, or a machine where one is taken, needs another first one
+  (`--port 7500`).
 - **What it is.** The copy is made from the repository's template (`worlds/templates/<name>/facts.json`; `--copy` with
   a wrong name lists those there are), never from a served world. Its name is `<template>-copy-<build>`, the Soul's
   `status` gives that name and the whole build, and every answer carries the header `X-Souls-Copy`.
-- **What stays out.** Its programs get none of your shell's environment, so no key or sign-in reaches them; its
-  accounts are local test ones; it listens on 127.0.0.1. Its Soul has a home inside the copy's folder: your own
-  `~/.souls` is not read.
-- **How it ends.** Ctrl-C ends its programs and its Soul and removes its folder; so does a kill, within a few seconds.
-  If one of its programs falls over, the last lines of that program's log are printed first. Only when the command and
-  its watcher are killed together, or the power goes, does a `souls-copy.*` folder stay in the temporary folder.
+- **What stays out.** Its programs get none of your shell's environment, so no key or sign-in set there reaches them;
+  its accounts are local test ones; it listens on this machine's loopback address only. Its Soul has a home inside the
+  copy's folder: your own `~/.souls` is not read.
+- **How it ends.** Ctrl-C ends its programs and its Soul and removes its folder. So does a kill, by a small watcher:
+  mostly within 2 seconds, and up to about 15 when a program does not end by itself. If one of its programs falls
+  over, the last lines of that program's log are printed first. A build under way when `run.sh` alone is killed goes on
+  to its end. Only when `run.sh` and its watcher are killed together, or the power goes, does a `souls-copy.*` folder
+  stay in the temporary folder, and possibly its programs.
 - The drawn world page is not served (see above): the address answers a Soul, not a browser.
 
 ## Layout
