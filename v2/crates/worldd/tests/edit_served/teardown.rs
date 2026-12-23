@@ -1010,7 +1010,7 @@ fn i10060_a_frame_its_holders_take_out_does_not_turn_in_their_hands() {
     ];
     let mut named = |who: usize| k.hands[who].act("carry:goal", c, BTreeMap::from(to.clone()));
     let got = named(3);
-    assert!(got.why.contains("goal.not-the-opener"), "{got:?}");
+    assert_eq!(got.reason, "goal.not-the-opener", "{got:?}");
     let got = named(2);
     assert_eq!(got.kind, 1, "the opener names the goal: {got:?}");
 
