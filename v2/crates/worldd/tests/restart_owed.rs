@@ -299,9 +299,7 @@ impl Held {
         }
         h.until("the other two come down", |h| h.held() == 1);
         assert_eq!(h.left(1).map(|l| l.tried), Some(Tried::Asked));
-        h.until("health.json counts it", |h| {
-            h.health_left() == Some([1, 1])
-        });
+        h.until("health.json counts it", |h| h.health_left() == Some([1, 1]));
         h
     }
 
@@ -435,7 +433,10 @@ fn i9464_a_load_that_never_fits_ends_the_world_at_most_twice() {
         h.start(&env);
         h.up();
         h.until("the note is gone", |h| !h.note().exists());
-        assert!(h.left(1).is_some_and(|l| l.tried == Tried::Asked), "{start}");
+        assert!(
+            h.left(1).is_some_and(|l| l.tried == Tried::Asked),
+            "{start}"
+        );
         let got = h.act(2, "carry:set-down", h.crews[1], BTreeMap::new());
         assert!(
             got.kind == 2 && got.why.starts_with(worldd::stalled::TOO_LONG),

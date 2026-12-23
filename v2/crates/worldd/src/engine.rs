@@ -8354,7 +8354,8 @@ impl Engine {
                 show(activity),
                 match left.tried {
                     Tried::No => "; tried again when its crew asks or leaves, or by another build",
-                    Tried::Ended => ", also once it had been seen to be quick; tried again by another build only",
+                    Tried::Ended =>
+                        ", also once it had been seen to be quick; tried again by another build only",
                     _ =>
                         ", and again when its crew asked; tried again beside the clock when its last holder leaves, or \
                          by another build",
@@ -8412,7 +8413,11 @@ impl Engine {
                 })
                 .collect();
             for a in asks {
-                match self.trials.get_mut(&a).map(|t| (t.answer(), t.out(), t.again)) {
+                match self
+                    .trials
+                    .get_mut(&a)
+                    .map(|t| (t.answer(), t.out(), t.again))
+                {
                     Some((Some(true), ..)) => quick.push(a),
                     Some((Some(false), ..)) => {
                         if let Some(load) = self.carries.get(&a).map(|k| k.board) {
@@ -8606,7 +8611,9 @@ impl Engine {
             let next = match left.tried {
                 Tried::No => "carry:set-down tries once more",
                 Tried::Ended => "only another build of the world tries again",
-                _ => "it is tried again beside the clock when its last holder leaves, or by another build of the world",
+                _ => {
+                    "it is tried again beside the clock when its last holder leaves, or by another build of the world"
+                }
             };
             return Some(format!(
                 "it was not set down after a restart, as that took too long, and is left held: {next}"
