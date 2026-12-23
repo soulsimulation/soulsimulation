@@ -1887,12 +1887,6 @@ impl Skill for Route {
                             self.yielding = None;
                             // Stepped back: from there it looks for a way round the same body at once.
                             self.retry = back.then_some(*b);
-                        } else if !wait && !head_on && !ending && form() == 4 {
-                            // #9252: nothing from here, not even a step back: close round the body itself, when it
-                            // is one that stood there all along, and not where the walk may end short beside it.
-                            self.detour = self
-                                .close_round(host, (p, aim), *b, &near, space)
-                                .map(|s| (s, self.leg, DETOUR_TICKS));
                         }
                     }
                 }
@@ -2089,33 +2083,6 @@ impl Route {
     /// Whether it kept to a way round body `b`.
     fn went_round(&self, b: Id) -> bool {
         self.rounded.iter().any(|(id, _)| *id == b)
-    }
-
-    /// The first point of a way close round `b` for a walker at `p` that finds no other way past it (#9252): of the
-    /// two ways round, the one whose point lies nearer `aim`.
-    fn close_round(
-        &mut self,
-        host: &mut dyn Host,
-        (p, aim): (Vec3, Vec3),
-        b: Near,
-        near: &[Near],
-        spacing: impl Fn(&Near) -> i64 + Copy,
-    ) -> Option<Vec3> {
-        let r = self.begin_round(b, spacing(&b), (p, p), false)?;
-        let (s, r) = [1, -1]
-            .into_iter()
-            .filter_map(|side| {
-                let r = Round {
-                    side,
-                    points: 1,
-                    ..r
-                };
-                Some((self.point_round(host, p, &r, near, spacing)?, r))
-            })
-            .min_by_key(|(s, _)| len([aim.x - s.x, aim.z - s.z]))?;
-        self.rounded.push((b.id, b.position));
-        self.round = Some(r);
-        Some(s)
     }
 
     /// At the point `s` of its way round a body at rest (#9252), or where that way closed, `left` ticks of it left, the
