@@ -1791,7 +1791,7 @@ impl Town {
         // How far what holds the change may reach, as it was and as it is (#9451).
         let mut beside = Beside {
             fills: basis.index.fills(base, &ids),
-            only: false,
+            ..Beside::default()
         };
         let parent = |t: &Tree, n: Id| t.handle(n).and_then(|h| t.node(h)).and_then(|n| n.parent());
         let parents: BTreeMap<Id, Id> = touched
@@ -1807,7 +1807,7 @@ impl Town {
         if !ways && !touched.contains(&ground) {
             let mut of = basis.index.children(base, &ids);
             of.extend(kids.iter().copied());
-            beside.only = basis.index.seen_beside(base, &of, &beside.fills);
+            beside.only = basis.index.seen_beside(base, &of, &beside);
             if beside.only {
                 touched.insert(ground);
             }

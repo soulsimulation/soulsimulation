@@ -29,7 +29,7 @@ use replica::ids::Id;
 use replica::tree::{Handle, Tree};
 use replica::world_model::show;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// How far past a changed child's bounds its squares are cut again, µm, at least: more than a standard body's radius
 /// with its margin, which a box is grown by. A larger body's cut reaches further ([`affect`]).
@@ -95,6 +95,21 @@ pub struct Beside {
     /// The change touches the open ground only by what stands beside it ([`Index::seen_beside`]): what it changed
     /// itself is all on a floor.
     pub only: bool,
+    /// The children read after the change, each once for every body size: a child's scene is the same in each.
+    read: Mutex<BTreeMap<Id, Option<Part>>>,
+}
+
+impl Beside {
+    /// The ground `gh`'s child `k` as the change left it, on the terrain it left. `None`: it cannot be read.
+    fn part(&self, after: &Tree, gh: Handle, k: Id, terrain: Option<&Terrain>) -> Option<Part> {
+        let kept = || self.read.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(p) = kept().get(&k) {
+            return p.clone();
+        }
+        let p = (after.handle(k)).and_then(|h| Part::of(after, gh, h, terrain).ok());
+        kept().insert(k, p.clone());
+        p
+    }
 }
 
 /// Whether a floor of the thing at `h`, or of one in it, may depend on what stands about it on the ground `gh`.
@@ -438,18 +453,16 @@ impl Index {
     }
 
     /// Whether a floor of a child other than `kids` reads otherwise in `after` for a change in `kids` that reaches
-    /// `fills`, before it or after (#9451): a crate set on one thing's floor cuts back the treads of the floor beside
+    /// `beside`'s fills (#9451): a crate set on one thing's floor cuts back the treads of the floor beside
     /// it. The change touches the open ground then, though all it changed stands on a floor. One that cannot be read
     /// counts as reading otherwise.
-    pub fn seen_beside(&self, after: &Tree, kids: &BTreeSet<Id>, fills: &[[i64; 4]]) -> bool {
+    pub fn seen_beside(&self, after: &Tree, kids: &BTreeSet<Id>, beside: &Beside) -> bool {
         let Some(gh) = after.handle(self.ground) else {
             return true;
         };
-        let near = |(k, p): &(&Id, &Part)| !kids.contains(k) && p.may_see(fills);
+        let near = |(k, p): &(&Id, &Part)| !kids.contains(k) && p.may_see(&beside.fills);
         self.parts.iter().filter(near).any(|(k, p)| {
-            let now = after
-                .handle(*k)
-                .and_then(|h| Part::of(after, gh, h, self.terrain.as_deref()).ok());
+            let now = beside.part(after, gh, *k, self.terrain.as_deref());
             now.is_none_or(|now| !now.reads_as(p))
         })
     }
@@ -500,8 +513,8 @@ impl Index {
             let old = parts.remove(&k);
             let new = match after.handle(k) {
                 Some(h) if after.node(h).and_then(|n| n.parent()) == Some(self.ground) => {
-                    let new = Part::of(after, gh, h, now.as_deref());
-                    Some(new.map_err(|_| "a child that cannot be read")?)
+                    let new = beside.part(after, gh, k, now.as_deref());
+                    Some(new.ok_or("a child that cannot be read")?)
                 }
                 _ => None,
             };
@@ -546,9 +559,8 @@ impl Index {
             .collect();
         let mut reread = Vec::new();
         for k in near {
-            let h = after.handle(k).ok_or("a child that cannot be read")?;
-            let new = Part::of(after, gh, h, now.as_deref())
-                .map_err(|_| "a child that cannot be read")?;
+            let new =
+                (beside.part(after, gh, k, now.as_deref())).ok_or("a child that cannot be read")?;
             let old = &parts[&k];
             if new.reads_as(old) {
                 continue;
