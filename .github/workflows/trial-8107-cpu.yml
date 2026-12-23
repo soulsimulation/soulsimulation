@@ -75,11 +75,11 @@ jobs:
         run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
       - name: The base's worldd and gatewayd, from the same commit without the two files
         run: |
-          mkdir -p "$RUNNER_TEMP/with" "$RUNNER_TEMP/without"; cp -a "$V2_BIN/." "$RUNNER_TEMP/with/" 2>/dev/null || true
+          mkdir -p "$RUNNER_TEMP/with" "$RUNNER_TEMP/without"; find "$V2_BIN" -maxdepth 1 -type f -perm -u+x -exec cp {} "$RUNNER_TEMP/with/" \;
           git fetch -q --depth 1 origin 3381f41fed3f65fa41d6a217bbbfd7b603fda887 || git fetch -q --unshallow origin
           git checkout -q 3381f41fed3f65fa41d6a217bbbfd7b603fda887 -- v2/crates/gatewayd/src/views.rs v2/crates/worldd/src/views/subscription.rs
           (cd v2 && cargo build --release --locked -p worldd -p gatewayd)
-          cp -a "$V2_BIN/." "$RUNNER_TEMP/without/" 2>/dev/null || true
+          find "$V2_BIN" -maxdepth 1 -type f -perm -u+x -exec cp {} "$RUNNER_TEMP/without/" \;
           sha256sum "$RUNNER_TEMP"/with*/{worldd,gatewayd}
       - name: One after the other on this machine, 45 minutes each
         env:
