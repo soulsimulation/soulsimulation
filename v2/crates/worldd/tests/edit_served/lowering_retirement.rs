@@ -215,13 +215,19 @@ pub(super) fn run(test: Lowering, last: FinalRest, pending: bool) {
     let end = world_tick(&y.w);
     assert_eq!(end, asked + 1);
     pass(&y.w, Duration::from_secs(2));
+    // #9493: left in the air with nobody at it, the load comes down by itself a moment later.
+    while last == FinalRest::Pen && where_is(&y.w, stock).2.y > 0 {
+        let since = world_since(&y.w, end);
+        assert!(since < Duration::from_secs(20), "it stays up: {since:?}");
+        pass(&y.w, Duration::from_millis(100));
+    }
     let mut transfers = 0;
     let mut removed = 0;
     let mut waits = 0;
     let mut let_go = 0;
     let t = view.tree();
     let in_slot = t.node(t.handle(stock).unwrap()).unwrap().place().unwrap();
-    let mut motion = None;
+    let (mut motion, mut left) = (None, None);
     for hand in y.hands.iter().take(2) {
         let replies = retirement_answers(&y.w, hand);
         assert_eq!(replies.len(), 1, "one terminal reply");
@@ -289,6 +295,7 @@ pub(super) fn run(test: Lowering, last: FinalRest, pending: bool) {
                     pose.orientation
                 );
                 transfers += 1;
+                left = Some(pose.position);
             }
         }
     }
@@ -352,7 +359,10 @@ pub(super) fn run(test: Lowering, last: FinalRest, pending: bool) {
                     .contains("unsupported")
             );
             assert!(held.y > 102_000);
-            assert_eq!(at, held)
+            // The last carrier reaches 0.7 m, and there is no clear ground that near: it is let go where it is held.
+            assert_eq!(left, Some(held));
+            // With nobody at it, it goes 0.8 m along: just past the pile, between two of the posts.
+            assert_eq!(at, Vec3::new(held.x, 0, held.z - 800_000));
         }
     }
     assert_eq!(
