@@ -14,7 +14,7 @@ cp /usr/bin/true /usr/local/lib/souls/true
 for k in view mailbox host; do openssl rand -hex 32 > /etc/souls/$k.key; done
 echo '{"format":"souls/world-authority/1","worldsRoot":"/var/lib/souls/worlds","worlds":{}}' > /etc/souls/authority.json
 mkdir -p /etc/souls/placement-data && cp /etc/souls/authority.json /etc/souls/placement-data/
-echo "DIRECTORYD_ARGS=--listen 127.0.0.1:7310 --public-url http://127.0.0.1:7310 --test-sign-in --store /var/lib/souls/directory --view-key /etc/souls/view.key --mailbox-key /etc/souls/mailbox.key" > /etc/souls/directory.args
+echo "DIRECTORYD_ARGS=--listen 127.0.0.1:7310 --public-url http://127.0.0.1:7310 --test-sign-in --store /var/lib/souls/directory/accounts.sqlite --view-key /etc/souls/view.key --mailbox-key /etc/souls/mailbox.key" > /etc/souls/directory.args
 echo "GATEWAYD_ARGS=--listen 127.0.0.1:7501 --world /var/lib/souls/w/world.sock --tokens /var/lib/souls/w/tokens --build $(printf '00%.0s' $(seq 34))" > /etc/souls/gateway-w.env
 chown -R root:souls /etc/souls && chmod -R g+rX /etc/souls
 chown -R souls:souls /var/lib/souls
