@@ -17199,10 +17199,8 @@ mod resting_tests {
     }
 
     #[test]
-    fn i9440_the_village_is_given_what_it_was() {
-        let path = "/../../../worlds/templates/pond-village/facts.json";
-        let path = format!("{}{path}", env!("CARGO_MANIFEST_DIR"));
-        alike_all_along(&std::fs::read_to_string(path).unwrap());
+    fn i9440_the_test_world_is_given_what_it_was() {
+        alike_all_along(&testworld::generate(1, 200).unwrap().text);
     }
 
     #[test]
