@@ -1,7 +1,7 @@
 //! Bounded private retention. Sending a snapshot never acknowledges it.
 use super::{Item, Kind};
 use replica::encode::{from_hex, to_hex};
-use replica::ids::{Hash, sha256};
+use replica::ids::sha256;
 use replica::rules::json::{self, Value as Json};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
@@ -42,7 +42,8 @@ pub struct Entry {
     heard_from: Option<i64>,
     heard_at: i64,
     gap_at: Option<i64>,
-    /// #9515: the world, and its second, up to which every word reached this inbox: a capture begun anew asks from there.
+    /// #9515: whom it hears for and where, and the world's second up to which every word reached this inbox: a capture
+    /// begun anew for the same asks from there.
     reached: Option<([u8; 32], u64)>,
 }
 
@@ -415,12 +416,13 @@ impl Store {
         let mut past = false;
         for soul in souls {
             let read = || {
-                let world: [u8; 32] = from_hex(text(&soul, "world")?).ok()?.try_into().ok()?;
+                let of: [u8; 32] = from_hex(text(&soul, "of")?).ok()?.try_into().ok()?;
                 let second = u64::try_from(num(&soul, "second")?).ok()?;
-                let of = (text(&soul, "grant")?, text(&soul, "generation")?);
-                Some((of, (world, second), num(&soul, "from")?))
+                let inbox = (text(&soul, "grant")?, text(&soul, "generation")?);
+                let heard = (num(&soul, "from")?, num(&soul, "overflow")?);
+                Some((inbox, (of, second), heard))
             };
-            let Some(((grant, generation), reached, from)) = read() else {
+            let Some(((grant, generation), reached, (from, overflow))) = read() else {
                 self.reached_unread = true;
                 continue;
             };
@@ -431,10 +433,14 @@ impl Store {
                 continue;
             };
             e.reached = Some(reached);
-            (e.heard_from, e.gap_at) = (Some(from), num(&soul, "gap"));
-            // Said to its reader only once the capture has heard everything again ([`HEARING`]).
-            if e.gap_at.is_none() {
-                (e.complete, e.since) = (true, from);
+            // Words let go for the bound after the line was written are counted in the inbox's own file: that is a gap
+            // the line does not know of, and it stays the one a restart is.
+            if u64::try_from(overflow) == Ok(e.overflow) {
+                (e.heard_from, e.gap_at) = (Some(from), num(&soul, "gap"));
+                // Said to its reader only once the capture has heard everything again ([`HEARING`]).
+                if e.gap_at.is_none() {
+                    (e.complete, e.since) = (true, from);
+                }
             }
             let grant = grant.to_owned();
             disk.reached.insert(grant, soul);
@@ -452,13 +458,14 @@ impl Store {
     /// #9515: how far each Soul's words were heard until now, to be written ([`Reached::write`]).
     pub fn reached_now(&self) -> Reached {
         let souls = self.entries.iter().filter_map(|(grant, e)| {
-            let ((world, second), from) = (e.reached?, e.heard_from?);
+            let ((of, second), from) = (e.reached?, e.heard_from?);
             let mut soul = vec![
                 ("grant".into(), Json::s(grant)),
                 ("generation".into(), Json::s(&e.generation)),
-                ("world".into(), Json::s(&to_hex(&world))),
+                ("of".into(), Json::s(&to_hex(&of))),
                 ("second".into(), Json::Int(second.into())),
                 ("from".into(), Json::Int(from.into())),
+                ("overflow".into(), Json::Int(e.overflow.into())),
             ];
             soul.extend(e.gap_at.map(|at| ("gap".into(), Json::Int(at.into()))));
             Some((grant.clone(), Json::Obj(soul)))
@@ -470,19 +477,19 @@ impl Store {
             souls: souls.collect(),
         }
     }
-    /// #9515: every word said to this recipient in world `world` up to its second `second` has reached the store, or its
-    /// writer.
-    pub fn reached(&mut self, grant: &str, world: &Hash, second: u64) {
+    /// #9515: every word said to this recipient up to second `second` has reached the store, or its writer. `of`: whom it
+    /// is heard for and in which world.
+    pub fn reached(&mut self, grant: &str, of: &[u8; 32], second: u64) {
         if let Some(e) = self.entries.get_mut(grant) {
-            e.reached = Some((world.digest(), second));
+            e.reached = Some((*of, second));
         }
     }
-    /// #9515: the second of world `world` a capture begun now asks it from, and whether that is all the inbox missed:
+    /// #9515: the second a capture begun now for `of` asks its world from, and whether that is all the inbox missed:
     /// not when a word since then may be past its lifetime, nor when more came than the inbox can tell for kept
-    /// ([`SEEN`]); it asks only for what is surely one of them or new. None when it was never heard, or in another world.
-    pub fn resume(&self, grant: &str, world: &Hash, now: i64) -> Option<(u64, bool)> {
+    /// ([`SEEN`]); it asks only for what is surely one of them or new. None when it was never heard, or for another.
+    pub fn resume(&self, grant: &str, of: &[u8; 32], now: i64) -> Option<(u64, bool)> {
         let e = self.entries.get(grant)?;
-        let (_, second) = e.reached.filter(|(of, _)| *of == world.digest())?;
+        let (_, second) = e.reached.filter(|(heard, _)| heard == of)?;
         let lives = now.saturating_sub(TTL);
         let told = match e.seen.front() {
             Some((_, at)) if e.seen.len() >= SEEN => lives.max(*at),
@@ -683,27 +690,26 @@ impl Store {
         };
         e.expire(now);
         // #9515: a world back from an older state counts on from there, so a word of it can have the id of one said
-        // before. A word that comes again was said when it was; one said later is another, under an id of its own, by
-        // which it is told when it comes again.
+        // before. A word that comes again was said when it was, so each is noted by its id and that time; one said at
+        // another time, later or by a clock set back, is another word, under an id of its own. An older gateway noted
+        // the id alone, and when the word was kept, which is no earlier than when it was said.
         let own = format!("{}-{}", item.id, item.said_at);
-        let noted = |id: &str| {
-            e.seen
-                .iter()
-                .rev()
-                .find(|(i, _)| i == id)
-                .map(|(_, at)| *at)
-        };
-        if noted(&own).is_some() {
-            return Ok(());
+        let mut back = false;
+        for (id, at) in &e.seen {
+            let Some(rest) = id.strip_prefix(item.id.as_str()) else {
+                continue;
+            };
+            if *id == own || rest.is_empty() && item.said_at <= *at {
+                return Ok(());
+            }
+            back |= rest.is_empty() || rest.starts_with('-');
         }
-        match noted(&item.id) {
-            Some(at) if item.said_at <= at => return Ok(()),
-            Some(_) => item.id = own,
-            None => {}
+        e.seen.push_back((own.clone(), item.said_at));
+        if back {
+            // What the world said between the older state and its end may never have come here.
+            item.id = own;
+            e.broke(now);
         }
-        // When it was said, not when it is kept: it may have waited for its proof until the other was said. An older
-        // gateway noted when it was kept, which is no earlier.
-        e.seen.push_back((item.id.clone(), item.said_at));
         while e.seen.len() > SEEN {
             e.seen.pop_front();
         }
@@ -965,8 +971,7 @@ mod tests {
     #[test]
     fn i9515_a_restart_is_no_gap_when_it_is_known_how_far_words_were_heard() {
         let path = burst_dir("reached");
-        let world = Hash::of(replica::ids::Purpose::Fixture, b"world");
-        let other = Hash::of(replica::ids::Purpose::Fixture, b"other");
+        let (world, other) = (sha256(b"world"), sha256(b"other"));
         let now = i64::try_from(crate::unix_ms()).unwrap();
         let second = u64::try_from(now / 1_000).unwrap();
         let none = BTreeSet::new;
@@ -995,7 +1000,7 @@ mod tests {
         let mut s = Store::open(path.clone()).unwrap();
         assert!(!s.reached_unread());
         assert_eq!(s.resume("a", &world, now), Some((second, true)));
-        assert_eq!(s.resume("a", &other, now), None, "another world's seconds");
+        assert_eq!(s.resume("a", &other, now), None, "heard for another");
         assert_eq!(s.resume("c", &world, now), None);
         assert!(!complete(&mut s, "a", now), "not before it heard again");
         for grant in ["a", "b", "c"] {
@@ -1036,9 +1041,51 @@ mod tests {
         assert_eq!(s.resume("b", &world, now), None);
         assert!(!named("b"));
     }
+    /// #9515: words let go for the bound after it was written how far words were heard, and before the gateway ended: the
+    /// next one does not say that the inbox is complete, for a day, and still asks from where the last one had heard to.
+    #[test]
+    fn i9515_a_word_let_go_just_before_a_restart_is_a_gap_after_it() {
+        let path = burst_dir("overflow");
+        let of = sha256(b"world");
+        let now = i64::try_from(crate::unix_ms()).unwrap();
+        let second = u64::try_from(now / 1_000).unwrap();
+        let complete = |s: &mut Store, grant: &str, at: i64| {
+            s.heard(grant, at).unwrap();
+            let f = s.frame(grant, at).unwrap();
+            let c = f.get("inbox").unwrap().get("coverage").unwrap().clone();
+            c.get("complete") == Some(&Json::Bool(true))
+        };
+        let mut s = Store::open(path.clone()).unwrap();
+        for grant in ["a", "b"] {
+            s.register(grant, [1; 32], now).unwrap();
+            s.reached(grant, &of, second);
+            assert!(complete(&mut s, grant, now));
+        }
+        s.reached_now().write(&BTreeSet::new()).unwrap();
+        for (grant, words) in [("a", COUNT + 1), ("b", COUNT)] {
+            for n in 0..words as u64 {
+                s.put(grant, item(n, now), now).unwrap();
+            }
+        }
+        assert!(!complete(&mut s, "a", now) && complete(&mut s, "b", now));
+        drop(s);
+        let mut s = Store::open(path.clone()).unwrap();
+        for grant in ["a", "b"] {
+            assert_eq!(s.resume(grant, &of, now), Some((second, true)));
+        }
+        assert!(!complete(&mut s, "a", now + 1), "a word was let go");
+        assert!(complete(&mut s, "b", now + 1), "none was");
+        assert!(!complete(&mut s, "a", now + TTL / 2));
+        // Written again with the count and the gap, it is the same after one more restart.
+        s.reached_now().write(&BTreeSet::new()).unwrap();
+        drop(s);
+        let mut s = Store::open(path).unwrap();
+        assert!(!complete(&mut s, "a", now + 2));
+        assert!(complete(&mut s, "b", now + 2));
+    }
     /// #9515: a world back from an older state gives a new word the id of an old one. Both are kept, each once, also when
-    /// the old one was read or waited so long for its proof that the new one was said meanwhile, and whichever clock is
-    /// ahead.
+    /// the old one was read or waited so long for its proof that the new one was said meanwhile, whichever clock is ahead,
+    /// and when the clock was set back; and the inbox says that words may be missing.
     #[test]
     fn i9515_another_word_under_an_id_had_before_is_kept() {
         let mut s = Store::open(burst_dir("same-id")).unwrap();
@@ -1049,6 +1096,11 @@ mod tests {
         s.ack("a", &["i_5".into()], None).unwrap();
         s.put("a", item(5, 1_000), 1_070).unwrap();
         assert_eq!(s.kept("a"), 0, "read, and it came again");
+        // Another id that begins with this one's is no word of its own.
+        s.put("a", item(50, 1_000), 1_071).unwrap();
+        s.ack("a", &["i_50".into()], None).unwrap();
+        s.heard("a", 1_080).unwrap();
+        assert!(s.entries["a"].complete, "nothing was lost");
         for at in [9_050, 9_060] {
             s.put("a", item(5, 9_000), at).unwrap();
             assert_eq!(s.kept("a"), 1, "another word, once");
@@ -1060,10 +1112,26 @@ mod tests {
         s.put("a", item(7, 9_080), 9_096).unwrap();
         s.put("a", item(7, 9_080), 9_097).unwrap();
         assert_eq!(s.kept("a"), 3, "both, each once");
+        assert!(!s.entries["a"].complete, "its world went back");
         // The world's clock is ahead of the gateway's.
         for at in [9_100, 9_200] {
             s.put("a", item(6, 14_000), at).unwrap();
             assert_eq!(s.kept("a"), 4);
+        }
+        // Its clock was set back: said before the one that has its id, and yet another.
+        for at in [9_300, 9_400] {
+            s.put("a", item(6, 9_250), at).unwrap();
+            assert_eq!(s.kept("a"), 5);
+        }
+        // What an older gateway noted: the id alone, and when it was kept.
+        let mut e = s.entries["a"].clone();
+        e.seen.push_back(("i_8".into(), 9_510));
+        s.commit("a", e).unwrap();
+        s.put("a", item(8, 9_500), 9_520).unwrap();
+        assert_eq!(s.kept("a"), 5, "it came again");
+        for at in [9_530, 9_540] {
+            s.put("a", item(8, 9_525), at).unwrap();
+            assert_eq!(s.kept("a"), 6, "another, once");
         }
     }
     /// #9515: a file that says how far words were heard and cannot be read, whole or in part, is no record: the store
@@ -1071,7 +1139,7 @@ mod tests {
     #[test]
     fn i9515_a_damaged_record_of_what_was_heard_is_no_record() {
         let path = burst_dir("damaged");
-        let world = Hash::of(replica::ids::Purpose::Fixture, b"world");
+        let world = sha256(b"world");
         let now = i64::try_from(crate::unix_ms()).unwrap();
         let mut s = Store::open(path.clone()).unwrap();
         s.register("a", [1; 32], now).unwrap();

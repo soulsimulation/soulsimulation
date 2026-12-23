@@ -347,6 +347,15 @@ enum Restart {
     WorldBehind,
     /// The world, ended at once and started from an older copy of itself: what was said since is no part of it.
     WorldBack,
+    /// The same while no gateway runs: one starts only when the world is past every second the last one had heard.
+    WorldBackBehind,
+    /// The gateway, asked to stop; the Soul has another name when it is back.
+    Renamed,
+}
+impl Restart {
+    fn back(self) -> bool {
+        matches!(self, Restart::WorldBack | Restart::WorldBackBehind)
+    }
 }
 
 /// A copy of the folder `from` at `to`.
@@ -388,7 +397,7 @@ fn burst(tag: &str, what: Restart, every: &str, whole: bool) {
     speakers[1].walk(ground, -38_500, 30_000);
 
     let older = d.join("older");
-    if what == Restart::WorldBack {
+    if what.back() {
         drop(world.take());
         copy(&dir, &older);
         world = Some(serve(&dir, &socket, every));
@@ -396,8 +405,11 @@ fn burst(tag: &str, what: Restart, every: &str, whole: bool) {
 
     let grant = Grant::Actor(Actor::Soul(souls[0]));
     let token = Token::issue(grant).unwrap();
-    let profile = format!("words {} {} -\n", grant.to_text(), to_hex(NAME.as_bytes()));
-    std::fs::write(d.join("profiles"), profile).unwrap();
+    let named = |name: &str| {
+        let profile = format!("words {} {} -\n", grant.to_text(), to_hex(name.as_bytes()));
+        std::fs::write(d.join("profiles"), profile).unwrap();
+    };
+    named(NAME);
     let mut gate = Some(Gate::start(&d, &socket, grant, &token));
     {
         let g = gate.as_ref().unwrap();
@@ -459,12 +471,21 @@ fn burst(tag: &str, what: Restart, every: &str, whole: bool) {
         drop(world.take());
         *world = Some(serve(&dir, &socket, every));
     };
+    let world_older = |world: &mut Option<Served>| {
+        drop(world.take());
+        std::fs::remove_dir_all(&dir).unwrap();
+        copy(&older, &dir);
+        *world = Some(serve(&dir, &socket, every));
+    };
     let second = Duration::from_secs(1);
     match what {
-        Restart::Gateway | Restart::GatewayKilled => {
+        Restart::Gateway | Restart::GatewayKilled | Restart::Renamed => {
             tell("the gateway stops");
             end_gate(&mut gate);
             tell("the gateway is gone");
+            if what == Restart::Renamed {
+                named("somebody else");
+            }
             std::thread::sleep(second);
             gate = Some(Gate::start(&d, &socket, grant, &token));
             tell("a gateway starts");
@@ -479,11 +500,19 @@ fn burst(tag: &str, what: Restart, every: &str, whole: bool) {
             // are proven by the world that comes back, after lines that have their numbers were said to it.
             std::thread::sleep(Duration::from_millis(50));
             tell("the world is killed");
-            drop(world.take());
-            std::fs::remove_dir_all(&dir).unwrap();
-            copy(&older, &dir);
-            world = Some(serve(&dir, &socket, every));
+            world_older(&mut world);
             tell("the world listens");
+        }
+        Restart::WorldBackBehind => {
+            tell("the gateway stops");
+            end_gate(&mut gate);
+            tell("the world is killed");
+            world_older(&mut world);
+            tell("the world listens");
+            // Past every second the gateway had heard: it cannot be told by the second alone that the world went back.
+            std::thread::sleep(2 * second);
+            gate = Some(Gate::start(&d, &socket, grant, &token));
+            tell("a gateway starts");
         }
         Restart::Both => {
             tell("the world is stopped");
@@ -555,7 +584,7 @@ fn burst(tag: &str, what: Restart, every: &str, whole: bool) {
     assert_eq!(once.len(), words.len(), "a line came twice: {words:?}");
     let again: Vec<_> = words.iter().filter(|w| acked.contains(**w)).collect();
     assert!(again.is_empty(), "read already, and here again: {again:?}");
-    if what == Restart::WorldBack {
+    if what.back() {
         // What was said just before its end no world has any more; the inbox says that words may be missing. What was
         // said to the world that came back is there.
         let back = events
@@ -578,7 +607,7 @@ fn burst(tag: &str, what: Restart, every: &str, whole: bool) {
     }
     // All of it is there, so it says so, once it has caught up.
     let waits = Instant::now();
-    while whole && what != Restart::WorldBack && !gate.read(grant).unwrap().complete {
+    while whole && !what.back() && !gate.read(grant).unwrap().complete {
         assert!(
             waits.elapsed() < Duration::from_secs(10),
             "every line is here, and the inbox says that it is not complete"
@@ -615,6 +644,14 @@ fn i9515_words_said_just_before_a_worlds_checkpoint_and_its_restart_are_kept_or_
 #[test]
 fn i9515_words_said_to_a_world_back_from_an_older_state_are_kept_and_it_is_told() {
     burst("back", Restart::WorldBack, FAR, true);
+}
+#[test]
+fn i9515_a_gateway_after_a_world_back_from_an_older_state_is_told() {
+    burst("late", Restart::WorldBackBehind, FAR, true);
+}
+#[test]
+fn i9515_words_said_to_a_name_the_soul_no_longer_has_are_told() {
+    burst("name", Restart::Renamed, FAR, false);
 }
 #[test]
 fn i9515_words_said_over_a_release_are_kept() {

@@ -656,6 +656,10 @@ pub struct Hub {
     said: VecDeque<(i64, Utterance)>,
     /// The first world second of which every utterance is in `said`; none before the first tick.
     said_from: Option<i64>,
+    /// The runs of seconds since then of which no tick was read, first and last (#9515): the world stood still, or did
+    /// not run. Nobody heard of one from this log, so who asks from one heard of it before the world went back to an
+    /// older state. At most [`SAID_KEPT`].
+    holes: VecDeque<(i64, i64)>,
     nodes: BTreeMap<Id, NodeSecond>,
     /// Every node's counts by cell at the last world second, and the grid's size.
     tables: BTreeMap<Id, (i64, Table)>,
@@ -1041,10 +1045,11 @@ impl Hub {
     /// let go of: what a client sends never reaches here.
     ///
     /// A second this world has not reached was heard of it before it went back to an older state: what it has is sent
-    /// from the first, and is not all.
+    /// from the first, and is not all. Nor is it all from a second it has no tick of, though it is past it by now.
     pub fn again(&mut self, sub: usize, since: i64) -> R<()> {
         let ahead = since > self.reached;
-        let whole = !ahead && self.said_from.is_some_and(|from| from <= since);
+        let hole = self.holes.iter().any(|(a, b)| (*a..=*b).contains(&since));
+        let whole = !ahead && !hole && self.said_from.is_some_and(|from| from <= since);
         let Some(s) = self.subs.get_mut(sub).and_then(Option::as_mut) else {
             return Ok(());
         };
@@ -1363,6 +1368,17 @@ impl Hub {
                 tell(s, self.words.as_deref(), u)?;
             }
         }
+        // A word is heard up to the second before its own ([`Hub::again`]), so that one is no hole.
+        let first = part.effects.iter().map(|e| e.envelope.at).min();
+        let last = first.map_or(second, |at| at.div_euclid(SAMPLE_US)) - 2;
+        if self.said_from.is_some() && self.reached < last {
+            self.holes.push_back((self.reached + 1, last));
+            if self.holes.len() > SAID_KEPT
+                && let Some((_, gone)) = self.holes.pop_front()
+            {
+                self.said_from = self.said_from.max(Some(gone + 1));
+            }
+        }
         // The hub's first second may have begun before it did.
         self.reached = self.reached.max(second);
         let reached = self.reached;
@@ -1374,6 +1390,11 @@ impl Hub {
             {
                 self.said_from = self.said_from.max(Some(gone + 1));
             }
+        }
+        while let Some((_, last)) = self.holes.front()
+            && Some(*last) < self.said_from
+        {
+            self.holes.pop_front();
         }
         // #9271: what an order tells its own Soul is urgent, whatever the level of its view: a line forms in a crowd,
         // where the level is lowered to one that sends no entry, and an offer stands for seconds.
@@ -2258,7 +2279,7 @@ mod seed_speech_tests {
         assert_eq!(again(&mut hub, 2, 13), (vec![6], true));
         // Past the bound the oldest are let go, and one who asks from them is told so.
         for n in 0..SAID_KEPT as u64 {
-            whisper(&mut hub, 20, 100 + n, 3);
+            whisper(&mut hub, 14, 100 + n, 3);
         }
         assert_eq!(hub.said.len(), SAID_KEPT);
         // One who was cut off for all of it is sent it within its own budget, as anything else.
@@ -2268,11 +2289,50 @@ mod seed_speech_tests {
             budget: 8_000,
         };
         let sub = hub.subscribe_as(r, BTreeSet::from([id(3)])).unwrap();
-        hub.again(sub, 20).unwrap();
+        hub.again(sub, 14).unwrap();
         let sent: usize = hub.drain(sub).iter().map(|o| o.bytes.len()).sum();
         assert!((1..=8_000).contains(&sent), "{sent} bytes at once");
         hub.unsubscribe(sub);
         assert_eq!(again(&mut hub, 2, 13), (vec![], false));
         assert_eq!(again(&mut hub, 2, 14), (vec![], true));
+        // A log that ends with second 14, and a world that goes on from it in second 40. Who heard up to 25 heard it from
+        // a world that is no more, and is told so though this one is past 25; who heard a word of 40 heard up to 39.
+        let mut hub = Hub::new();
+        whisper(&mut hub, 13, 4_998, 2);
+        whisper(&mut hub, 14, 4_999, 2);
+        whisper(&mut hub, 40, 5_000, 2);
+        whisper(&mut hub, 41, 5_001, 2);
+        for (second, sent, whole) in [
+            (14, vec![4_999, 5_000, 5_001], true),
+            (15, vec![5_000, 5_001], false),
+            (25, vec![5_000, 5_001], false),
+            (38, vec![5_000, 5_001], false),
+            (39, vec![5_000, 5_001], true),
+            (40, vec![5_000, 5_001], true),
+            (41, vec![5_001], true),
+        ] {
+            assert_eq!(again(&mut hub, 2, second), (sent, whole), "{second}");
+        }
+        // A quiet world has many such runs: no more are held than words, and who asks from before the oldest is told that
+        // it is not all.
+        assert_eq!(hub.holes, [(15, 38)]);
+        let runs = SAID_KEPT as i64;
+        for n in 1..=runs {
+            let mut e = effect(id(4), Vec::new(), None);
+            e.envelope.at = (41 + 10 * n) * SAMPLE_US;
+            let part = map(vec![
+                (
+                    1,
+                    Value::Bytes(Hash::of(Purpose::Fixture, b"9515").to_bytes()),
+                ),
+                (2, Value::Array(vec![e.to_value()])),
+            ]);
+            hub.tick(&Part::read(&encode(&part).unwrap()).unwrap())
+                .unwrap();
+        }
+        assert_eq!(hub.holes.len(), SAID_KEPT);
+        assert!(!again(&mut hub, 2, 14).1, "before the oldest run held");
+        assert!(again(&mut hub, 2, 41).1);
+        assert!(again(&mut hub, 2, 41 + 10 * runs).1);
     }
 }

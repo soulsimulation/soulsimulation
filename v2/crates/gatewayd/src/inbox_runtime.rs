@@ -8,7 +8,7 @@ use super::{
 use crate::{Gateway, token::Grant};
 use replica::effects::Actor;
 use replica::encode::{Value, decode, encode, from_hex};
-use replica::ids::{Hash, Purpose};
+use replica::ids::{Hash, Purpose, sha256};
 use replica::rules::json::{self, Value as Json};
 use replica::sync::wire;
 use replica::views::SAMPLE_US;
@@ -79,6 +79,16 @@ impl Tries {
 /// #9515: how often, ms, it is written how far each Soul's words were heard. A gateway that ends leaves that much more
 /// to be asked again; what comes twice is told by its id and kept once.
 const REACHED_EVERY: i64 = 5_000;
+/// #9515: whom a capture hears for, and where: the world, the body, and the name it is called by. What was heard for one
+/// is not asked from for another.
+fn heard_for(world: &Hash, r: &Recipient) -> [u8; 32] {
+    let of = Value::Array(vec![
+        Value::Bytes(world.to_bytes()),
+        r.body.to_value(),
+        Value::Bytes(r.name.as_bytes().to_vec()),
+    ]);
+    sha256(&encode(&of).unwrap_or_default())
+}
 /// #7104: a guard on memory, not a plan: addressed words held while their proof goes unanswered, as many as one Soul
 /// keeps. Past it the oldest are let go, counted as overflow for that Soul (the loss its client reads) and in the
 /// gateway's gauge ([`Runtime::let_go`]).
@@ -653,14 +663,15 @@ impl Runtime {
             self.notify();
         }
     }
-    /// #9515: the capture has every word said to this Soul until now, which is second `reached` of its world. Each was
-    /// handed to the writer before, so what is written of it here never runs ahead of the words on disk.
-    fn heard(&self, gw: &Arc<Gateway>, grant: Grant, reached: Option<(Hash, u64)>) {
+    /// #9515: the capture has every word said to this Soul until now: whom it hears for ([`heard_for`]) and the second it
+    /// reached. Each was handed to the writer before, so what is written of it here never runs ahead of the words on
+    /// disk.
+    fn heard(&self, gw: &Arc<Gateway>, grant: Grant, reached: Option<([u8; 32], u64)>) {
         let at = now();
         let (changed, waits, reached) = {
             let mut store = self.store();
-            if let Some((world, second)) = &reached {
-                store.reached(&grant.to_text(), world, *second);
+            if let Some((of, second)) = &reached {
+                store.reached(&grant.to_text(), of, *second);
             }
             let changed = store.heard(&grant.to_text(), at).unwrap_or(false);
             let last = self.reached_at.load(Ordering::SeqCst);
@@ -699,6 +710,8 @@ impl Runtime {
         let mut tries = Tries::default();
         // Whether a capture has begun here: the first one goes on from where the gateway before this one had heard to.
         let mut begun = false;
+        // Whom it hears for now.
+        let mut hears_for = None;
         let mut metadata_available = false;
         let mut closing = gw.closing.subscribe();
         let mut retry = tokio::time::interval(Duration::from_secs(2));
@@ -758,8 +771,10 @@ impl Runtime {
                                     let owing = std::mem::take(&mut owed);
                                     if heard_to.take().is_some() || owing { self.gap(grant); }
                                     tries.anew();
+                                    let of = heard_for(&stream, &r);
+                                    hears_for = Some(of);
                                     if !std::mem::replace(&mut begun, true) {
-                                        let from = self.store().resume(&grant.to_text(), &stream, now());
+                                        let from = self.store().resume(&grant.to_text(), &of, now());
                                         if !matches!(from, Some((_, true))) { self.gap(grant); }
                                         heard_to = from.map(|(second, _)| second);
                                     }
@@ -840,7 +855,7 @@ impl Runtime {
                             self.prove(gw,grant,r,subscribed_stream,&mut waiting).await;
                         }
                         // Not while a word still waits for its proof.
-                        if whole && waiting.is_empty() { self.heard(gw, grant, subscribed_stream.zip(heard_to)); }
+                        if whole && waiting.is_empty() { self.heard(gw, grant, hears_for.zip(heard_to)); }
                     }
                     // Let go for a full queue: the next beat subscribes again, and is sent what was said meanwhile.
                     if ended {
@@ -1314,6 +1329,26 @@ mod retention_tests {
                 .unwrap();
         }
         (path, runtime, gw, grant, token)
+    }
+    /// #9515: what was heard is noted for the world, the body and the name it was heard for.
+    #[test]
+    fn i9515_heard_for_one_is_not_heard_for_another() {
+        let id = |n| Id::new(Scope([4; 16]), n).unwrap();
+        let soul = |body, name: &str| Recipient {
+            principal: id(1),
+            body: id(body),
+            name: name.into(),
+        };
+        let world = |name: &[u8]| Hash::of(Purpose::Fixture, name);
+        let one = heard_for(&world(b"a"), &soul(2, "Ada"));
+        assert_eq!(one, heard_for(&world(b"a"), &soul(2, "Ada")));
+        for other in [
+            heard_for(&world(b"b"), &soul(2, "Ada")),
+            heard_for(&world(b"a"), &soul(3, "Ada")),
+            heard_for(&world(b"a"), &soul(2, "Eve")),
+        ] {
+            assert_ne!(one, other);
+        }
     }
     /// #9515: a capture let go again and again in one long second of words gives none of them up while each try brings
     /// some; it gives up after [`TRIES`] in turn that brought nothing.
