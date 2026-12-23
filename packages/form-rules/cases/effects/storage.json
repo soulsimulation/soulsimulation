@@ -3749,6 +3749,927 @@
           }
         }
       }
+    },
+    {
+      "name": "crate_one_opens_another_shuts_a_third_opens",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "b3",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:crate"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b3": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "open"
+          },
+          "actor": "b1",
+          "receipt": "rcr1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "open",
+                "n": 29,
+                "to": 1
+              },
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b1"
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "close"
+          },
+          "actor": "b2",
+          "receipt": "rcr2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "open",
+                "n": 29,
+                "to": 0
+              },
+              {
+                "change": "unlink",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b1"
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "open"
+          },
+          "actor": "b3",
+          "receipt": "rcr3",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "open",
+                "n": 29,
+                "to": 1
+              },
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b3"
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "close"
+          },
+          "actor": "b3",
+          "receipt": "rcr4",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "open",
+                "n": 29,
+                "to": 0
+              },
+              {
+                "change": "unlink",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b3"
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "open"
+          },
+          "actor": "b2",
+          "receipt": "rcr5",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "open",
+                "n": 29,
+                "to": 1
+              },
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b2"
+              }
+            ]
+          }
+        }
+      ],
+      "after": {
+        "t1": {
+          "kind": "eden:crate",
+          "fields": {
+            "open": 1
+          },
+          "links": {
+            "opener": [
+              "b2"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "crate_shut_with_an_old_opener_left",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "b3",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:crate",
+            "links": {
+              "opener": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b3": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "open"
+          },
+          "actor": "b3",
+          "receipt": "rcr1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "open",
+                "n": 29,
+                "to": 1
+              },
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b3"
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "close"
+          },
+          "actor": "b3",
+          "receipt": "rcr2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "open",
+                "n": 29,
+                "to": 0
+              },
+              {
+                "change": "unlink",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b1"
+              },
+              {
+                "change": "unlink",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b3"
+              }
+            ]
+          }
+        }
+      ],
+      "after": {
+        "t1": {
+          "kind": "eden:crate",
+          "links": {
+            "opener": []
+          },
+          "fields": {
+            "open": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "wardrobe_one_opens_another_shuts_a_third_opens",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "b3",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:wardrobe"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b3": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "open"
+          },
+          "actor": "b1",
+          "receipt": "rwa1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "open",
+                "n": 28,
+                "to": 1
+              },
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b1"
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "close"
+          },
+          "actor": "b2",
+          "receipt": "rwa2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "open",
+                "n": 28,
+                "to": 0
+              },
+              {
+                "change": "unlink",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b1"
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "open"
+          },
+          "actor": "b3",
+          "receipt": "rwa3",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "open",
+                "n": 28,
+                "to": 1
+              },
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b3"
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "close"
+          },
+          "actor": "b3",
+          "receipt": "rwa4",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "open",
+                "n": 28,
+                "to": 0
+              },
+              {
+                "change": "unlink",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b3"
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "open"
+          },
+          "actor": "b2",
+          "receipt": "rwa5",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "open",
+                "n": 28,
+                "to": 1
+              },
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b2"
+              }
+            ]
+          }
+        }
+      ],
+      "after": {
+        "t1": {
+          "kind": "eden:wardrobe",
+          "fields": {
+            "open": 1
+          },
+          "links": {
+            "opener": [
+              "b2"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "wardrobe_shut_with_an_old_opener_left",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "b3",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:wardrobe",
+            "links": {
+              "opener": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b3": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "open"
+          },
+          "actor": "b3",
+          "receipt": "rwa1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "open",
+                "n": 28,
+                "to": 1
+              },
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b3"
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "close"
+          },
+          "actor": "b3",
+          "receipt": "rwa2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "open",
+                "n": 28,
+                "to": 0
+              },
+              {
+                "change": "unlink",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b1"
+              },
+              {
+                "change": "unlink",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b3"
+              }
+            ]
+          }
+        }
+      ],
+      "after": {
+        "t1": {
+          "kind": "eden:wardrobe",
+          "links": {
+            "opener": []
+          },
+          "fields": {
+            "open": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "dresser_one_opens_another_shuts_a_third_opens",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "b3",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:dresser"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b3": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "open",
+            "args": {
+              "drawer": "top"
+            }
+          },
+          "actor": "b1",
+          "receipt": "rdr1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "open",
+                "n": 28,
+                "to": "top"
+              },
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b1"
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "close"
+          },
+          "actor": "b2",
+          "receipt": "rdr2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "open",
+                "n": 28,
+                "to": "shut"
+              },
+              {
+                "change": "unlink",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b1"
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "open",
+            "args": {
+              "drawer": "top"
+            }
+          },
+          "actor": "b3",
+          "receipt": "rdr3",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "open",
+                "n": 28,
+                "to": "top"
+              },
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b3"
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "close"
+          },
+          "actor": "b3",
+          "receipt": "rdr4",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "open",
+                "n": 28,
+                "to": "shut"
+              },
+              {
+                "change": "unlink",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b3"
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "open",
+            "args": {
+              "drawer": "top"
+            }
+          },
+          "actor": "b2",
+          "receipt": "rdr5",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "open",
+                "n": 28,
+                "to": "top"
+              },
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b2"
+              }
+            ]
+          }
+        }
+      ],
+      "after": {
+        "t1": {
+          "kind": "eden:dresser",
+          "fields": {
+            "open": "top"
+          },
+          "links": {
+            "opener": [
+              "b2"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "dresser_shut_with_an_old_opener_left",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "b3",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:dresser",
+            "links": {
+              "opener": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b3": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "open",
+            "args": {
+              "drawer": "top"
+            }
+          },
+          "actor": "b3",
+          "receipt": "rdr1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "open",
+                "n": 28,
+                "to": "top"
+              },
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b3"
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "t1",
+            "form": "close"
+          },
+          "actor": "b3",
+          "receipt": "rdr2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "open",
+                "n": 28,
+                "to": "shut"
+              },
+              {
+                "change": "unlink",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b1"
+              },
+              {
+                "change": "unlink",
+                "node": "t1",
+                "link": "opener",
+                "n": 1,
+                "end": "b3"
+              }
+            ]
+          }
+        }
+      ],
+      "after": {
+        "t1": {
+          "kind": "eden:dresser",
+          "links": {
+            "opener": []
+          },
+          "fields": {
+            "open": "shut"
+          }
+        }
+      }
     }
   ]
 }

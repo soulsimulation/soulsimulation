@@ -238,6 +238,11 @@ impl Runtime {
                     if refused > 0 {
                         log("kept inbox: the other gateway has ended; taken");
                     }
+                    for name in runtime.store().set_aside_now() {
+                        log(&format!(
+                            "kept inbox: one Soul's file cannot be taken and is set aside as {name}: its inbox says that words may be missing"
+                        ));
+                    }
                     if runtime.store().reached_unread() {
                         log(
                             "kept inbox: how far words were heard cannot be read, and counts as no record: words said while no gateway ran may be missing",
@@ -384,6 +389,17 @@ impl Runtime {
         for grant in grants {
             self.start(gw, grant);
         }
+        // #9923: a file set aside holds a Soul's words, and goes when the last of them would have.
+        let runtime = Arc::downgrade(self);
+        tokio::spawn(async move {
+            while let Some(next) = runtime
+                .upgrade()
+                .and_then(|r| r.store().let_unread_go(now()))
+            {
+                let left = u64::try_from(next.saturating_sub(now())).unwrap_or(0);
+                tokio::time::sleep(Duration::from_millis(left.max(1_000))).await;
+            }
+        });
     }
     fn start(self: &Arc<Self>, gw: &Arc<Gateway>, grant: Grant) {
         if !self
@@ -822,6 +838,9 @@ impl Runtime {
                                     (owed, whole) = (true, false);
                                     self.store().behind(&grant.to_text());
                                 }
+                                // Kept at once: this capture may be let go before the end, and the next one asks only
+                                // for what came after. The rest of them are still owed.
+                                Some(Again::Lost) => self.gap(grant),
                                 Some(Again::Sent { whole }) => {
                                     owed = false;
                                     if !whole { self.gap(grant); }
@@ -1176,18 +1195,22 @@ fn source_item(frame: &[u8]) -> Option<Vec<u8>> {
 enum Again {
     /// The gateway asked the world for them (`{1: 12}`, its own item).
     Asked,
+    /// The world no longer has some of them (`{1: 13}`). What it has comes first, and then [`Again::Sent`].
+    Lost,
     /// The world has sent them again (`{1: 12, 3: 1}`), or those it still had (`{1: 12, 3: 0}`).
     Sent { whole: bool },
 }
 fn sent_again(item: &[u8]) -> Option<Again> {
     let v = decode(item).ok()?.value;
     let m = map(&v)?;
-    (m.get(&1)? == &Value::Uint(12)).then(|| match m.get(&3) {
-        None => Again::Asked,
-        Some(all) => Again::Sent {
+    match (m.get(&1)?, m.get(&3)) {
+        (Value::Uint(12), None) => Some(Again::Asked),
+        (Value::Uint(12), Some(all)) => Some(Again::Sent {
             whole: all == &Value::Uint(1),
-        },
-    })
+        }),
+        (Value::Uint(13), _) => Some(Again::Lost),
+        _ => None,
+    }
 }
 /// The kept-words writer (#7045): takes every job waiting, keeps the words with one write and sync for each changed
 /// file, after the store's lock is let go, then rings each recipient's bell (on the runtime its word came from) or

@@ -894,6 +894,8 @@ test('move: a world whose rehearsal fails keeps its build and the other worlds m
     `echo "$1" >> ${log}`,
     'case $(eval echo "\\${FAIL_$1:-}") in',
     '  rehearsal) echo "  120466 ms  rehearsal failed: rehearsal.no-start: x"; echo "NotDeployed { why: \\"rehearsal.no-start: the build did not serve the scratch copy\\" }"; exit 1 ;;',
+    '  uncounted) echo "NotDeployed { why: \\"deploy.records-uncounted: log-corrupt: x\\" }"; exit 1 ;;',
+    '  pin) echo "NotDeployed { why: \\"deploy.pin-moved: x\\" }"; exit 1 ;;',
     '  canary) echo "RolledBack { fault: \\"canary.unanswered\\" }"; exit 1 ;;',
     'esac',
     'echo Kept',
@@ -926,9 +928,21 @@ test('move: a world whose rehearsal fails keeps its build and the other worlds m
   const kept = run(['move', sha, 'a'], { ...env, FAIL_b: 'rehearsal' });
   assert.equal(kept.status, 3, kept.stdout + kept.stderr);
   assert.match(kept.stdout, /move: b keeps its build: its rehearsal failed; the other worlds move/);
-  assert.match(kept.stdout, /refused: release\.deploy-failed: b kept their build \(rehearsal failed\); every other world moved$/m);
+  assert.match(kept.stdout, /refused: release\.deploy-failed: b kept their build \(refused before their pin, each named above\); every other world moved$/m);
   assert.deepEqual(deployed(), ['a', 'b', 'c']);
   assert.deepEqual(['a', 'b', 'c', 'gateway'].map(moved), [true, false, true, false]);
+
+  // #9726: so does one whose log's records cannot be counted, also refused before its pin; another `deploy.` refusal
+  // stops the move.
+  rmSync(join(rel, 'moved', 'c'));
+  const uncounted = run(['move', sha, 'a'], { ...env, FAIL_b: 'uncounted' });
+  assert.equal(uncounted.status, 3, uncounted.stdout + uncounted.stderr);
+  assert.match(uncounted.stdout, /move: b keeps its build: its log's records could not be counted; the other worlds move/);
+  assert.match(uncounted.stdout, /refused: release\.deploy-failed: b kept their build/);
+  assert.deepEqual(deployed(), ['b', 'c']);
+  const other = run(['move', sha, 'a'], { ...env, FAIL_b: 'pin' });
+  assert.match(other.stdout, /refused: release\.deploy-failed: b \(worlds after it keep their build/);
+  assert.deepEqual(deployed(), ['b']);
 
   // A fault after b's pin (rolled back) stops the move as before; a rerun deploys only b.
   const fault = run(['move', sha, 'a'], { ...env, FAIL_b: 'canary' });
@@ -983,7 +997,14 @@ echo "$$" > "$o/$n/lineage"; echo "$(cat "$s/boot") lineage $$" > "$o/$n/templat
   writeFileSync(join(pkg, 'replica.js'), 'export function initSync() {}\n');   // #6198: mcp.tar carries the daemon's library
   const bundled = run(['bundle', out, sha, '0.143.0', bins, page, client, pkg]);
   assert.equal(bundled.status, 0, bundled.stdout + bundled.stderr);
-  assert.deepEqual(readdirSync(join(out, 'templates')).sort(), ['empty', 'pond-village'], 'no facts of Eden (#9562)');
+  // #9562: Eden's facts too, exported from the repository, every def's settings in them (without, the page draws each wood
+  // with trees the world does not have). A release without them comes first here, and one with small ones after it.
+  assert.deepEqual(readdirSync(join(out, 'templates')).sort(), ['eden-2026', 'empty', 'pond-village']);
+  const eden = JSON.parse(readFileSync(join(out, 'templates/eden-2026/facts.json'), 'utf8'));
+  const woods = eden.things.filter((x) => x.entry === 'eden:woodland');
+  assert.ok(woods.length > 100 && woods.every((x) => JSON.parse(x.params).density > 0), `${woods.length} woods, each with its settings`);
+  assert.ok(eden.things.filter((x) => x.params !== undefined).length > 4000);
+  rmSync(join(out, 'templates/eden-2026'), { recursive: true });
   const env = { RELEASE_DATA: data, WORLDS_ROOT: join(data, 'worlds'), RELEASE_ETC: etc, RELEASE_LIB: lib, RELEASE_SERVICES: 'directory',
     RELEASE_HEALTH_S: '1', RELEASE_DIRECTORY_URL: 'http://directory.test', RELEASE_UNITS: units, PATH: `${shim}:${process.env.PATH}` };
   assert.equal(run(['stage', out], env).status, 0);
@@ -1164,7 +1185,7 @@ esac`);
   assert.equal(readFileSync(join(tpl, 'pond-village/entry.json'), 'utf8'), '[0, 0]');
   assert.deepEqual(kinds(join(tpl, 'pond-village/entries')), kinds(join(repo, 'content/kinds')));
 
-  // #9562: this release carries no facts of Eden, so its template is made again from the catalogue's own, as before: a new
+  // #9562: a release that carries no facts of Eden: its template is made again from the catalogue's own, as before: a new
   // Eden starts with the same bytes. What it replaced is kept whole, as its release made it.
   const own = join(tpl, '.aside/eden-2026.own'), facts = (d) => readFileSync(join(d, 'facts.json'), 'utf8');
   const parts = (d) => Object.fromEntries(readdirSync(d, { recursive: true }).map(String).sort().filter((f) => /^(entries|facts|entry|moves|bodies)/.test(f) && statSync(join(d, f)).isFile()).map((f) => [f, readFileSync(join(d, f), 'utf8')]));
@@ -1960,7 +1981,9 @@ test('the release log: every command `remote` runs prints no world, folder, host
     '[ "$1" != archived ] || { echo active; exit 0; }',
     'echo "$1: pinned in $WORLDS_ROOT/worlds/$1, asked at 10.1.2.3:7411, [fe80::12]:7411 and node-7.example.net:7412 or box.lan"',
     'echo "$1 answered on localhost:7413, port 7414, /srv/other/$1.sock" >&2',
-    `case $1 in b*|c*) echo 'NotDeployed { why: "rehearsal.no-start: x" }'; exit 1 ;; esac`,
+    // with the last a refused copy said (#9726), which may hold a world's words: in the timeline and as it ends
+    `why='rehearsal.no-start: x (the copy said: worldd: kind "moss lantern" (left out) / b / it reads "good night")'`,
+    'case $1 in b*|c*) echo "  120466 ms  rehearsal failed: $why"; echo "NotDeployed { why: \\"$why\\" }"; exit 1 ;; esac',
     'echo Kept',
   ].join('\n'));
   // ssh: its own words (an address) on stderr, then the command as the machine's shell runs it
@@ -1968,7 +1991,7 @@ test('the release log: every command `remote` runs prints no world, folder, host
   exe(ssh, 'echo "ssh: a slow answer from 10.9.8.7 port 7499" >&2; shift; exec bash -c "$*"');
   const env = { RELEASE_DATA: data, WORLDS_ROOT: root, RELEASE_ETC: etc, RELEASE_LIB: join(m, 'lib'), RELEASE_TARGET: 'machine', RELEASE_SSH: ssh };
   const facts = [/[0-9a-f]{32}-[0-9a-f]{32}/, /(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])/, new RegExp(own), new RegExp(m.replaceAll('.', '\\.')),
-    /\/(var|etc|srv|tmp|private|home|usr)\//, /\d+\.\d+\.\d+\.\d+/, /fe80/, /example\.net/, /box\.lan/, /74\d\d/];
+    /\/(var|etc|srv|tmp|private|home|usr)\//, /\d+\.\d+\.\d+\.\d+/, /fe80/, /example\.net/, /box\.lan/, /74\d\d/, /moss lantern|left out|good night/];
   const clean = (r, what) => { for (const f of facts) assert.doesNotMatch(r.stdout + r.stderr, f, what); };
 
   // A move of six worlds, two of which keep their build: counts and fixed reasons, and the command's own exit status.
@@ -1977,13 +2000,16 @@ test('the release log: every command `remote` runs prints no world, folder, host
   clean(moved, 'move');
   assert.match(moved.stdout, /^move: aaaaaaaaaaaa: worldd 1220111111111111…, canary \[world\], then 6 worlds in all$/m);
   assert.match(moved.stdout, /^move: \[world\] keeps its build: its rehearsal failed; the other worlds move/m);
-  assert.match(moved.stdout, /^refused: release\.deploy-failed: \[2 worlds\] kept their build \(rehearsal failed\); every other world moved$/m);
+  const why = 'rehearsal.no-start: x (what the copy said is kept on the machine)';
+  assert.ok(moved.stdout.includes(`rehearsal failed: ${why}`) && moved.stdout.includes(`NotDeployed { why: "${why}" }`), moved.stdout);
+  assert.match(moved.stdout, /^refused: release\.deploy-failed: \[2 worlds\] kept their build \(refused before their pin, each named above\); every other world moved$/m);
   assert.match(moved.stdout, /release-log\.txt on the machine$/m);
   // The names, for whoever is on the machine.
   const kept = join(etc, 'release-log.txt');
   assert.equal(statSync(kept).mode & 0o777, 0o600);
   assert.match(readFileSync(kept, 'utf8'), new RegExp(`^move: ${worlds[1]} keeps its build: its rehearsal failed`, 'm'));
   assert.match(readFileSync(kept, 'utf8'), new RegExp(`${own} answered on localhost:7413`));
+  assert.match(readFileSync(kept, 'utf8'), /NotDeployed \{ why: "rehearsal\.no-start: x \(the copy said: worldd: kind "moss lantern" .* it reads "good night"\)" \}/);
 
   // Any other command, whatever it ends as: the next adds to the file, and an unknown world's refusal names none.
   for (const args of [['verify', sha], ['entries', 'plan', sha], ['mailbox', 'plan'], ['inbox', 'plan'], ['eden-alias', 'plan'], ['bodies', 'worlds', join(m, 'none.tar')],

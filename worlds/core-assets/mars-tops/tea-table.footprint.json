@@ -1,0 +1,39 @@
+{
+ "schema": "lm-building-footprint/1",
+ "id": "mars-tea-table-3",
+ "bounds": {
+  "min": [
+   -0.395,
+   0,
+   -0.645
+  ],
+  "max": [
+   0.395,
+   0.677,
+   0.645
+  ]
+ },
+ "levels": [],
+ "rooms": [],
+ "obstacles": [
+  {
+   "id": "top-0",
+   "kind": "solid",
+   "obb": {
+    "c": [
+     0,
+     0
+    ],
+    "half": [
+     0.395,
+     0.645
+    ],
+    "yaw": 0
+   },
+   "y0": 0,
+   "y1": 0.55
+  }
+ ],
+ "portals": [],
+ "links": []
+}

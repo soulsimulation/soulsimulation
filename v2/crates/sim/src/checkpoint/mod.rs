@@ -59,6 +59,11 @@ mod tests;
 
 type R<T> = Result<T, Refusal>;
 
+/// A checkpoint's format: its root's keys and its tree's records' (`replica::tree`), as `worldd schemas` names it to
+/// a rollback's check (#9726). Raised with any key or shape a build before it would refuse: that build finds both
+/// checkpoints unread and does not start the world. The seed has its keeper's own.
+pub const FORMAT: u64 = 1;
+
 fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
     Err(Refusal {
         name,
