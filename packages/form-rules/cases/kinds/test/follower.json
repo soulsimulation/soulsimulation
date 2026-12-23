@@ -1,0 +1,160 @@
+{
+  "format": "souls-entry/1",
+  "kind": "test:follower",
+  "owner": "thing",
+  "state": {
+    "level": {
+      "n": 1,
+      "type": "int",
+      "default": 0,
+      "min": 0,
+      "max": 9,
+      "audience": {
+        "rule": "everyone"
+      }
+    },
+    "lit": {
+      "n": 2,
+      "type": "bool",
+      "default": false,
+      "audience": {
+        "rule": "everyone"
+      }
+    }
+  },
+  "links": {
+    "follows": {
+      "n": 1,
+      "from": "thing",
+      "most": 1,
+      "clears": [
+        "level"
+      ],
+      "audience": {
+        "rule": "everyone"
+      }
+    }
+  },
+  "geometry": {
+    "bounds_mm": [
+      600,
+      400,
+      60
+    ]
+  },
+  "forms": {
+    "set_level": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "unlinked",
+          "link": "follows",
+          "side": "own"
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "level",
+          "to": 3,
+          "event": "set_a_level"
+        }
+      ]
+    },
+    "light": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "linked",
+          "link": "follows",
+          "side": "other"
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "lit",
+          "to": true,
+          "event": "lit"
+        }
+      ]
+    },
+    "dim": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "unlinked",
+          "link": "follows",
+          "side": "other"
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "lit",
+          "to": false,
+          "event": "dimmed"
+        }
+      ]
+    },
+    "follow": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "source": {
+          "type": "thing"
+        }
+      },
+      "needs": [
+        {
+          "need": "unlinked",
+          "link": "follows",
+          "side": "own"
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "link",
+          "link": "follows",
+          "from": {
+            "arg": "source"
+          },
+          "event": "followed"
+        }
+      ]
+    },
+    "unfollow": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "linked",
+          "link": "follows",
+          "side": "own"
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "unlink",
+          "link": "follows",
+          "from": "all",
+          "event": "unfollowed"
+        }
+      ]
+    }
+  },
+  "text": {
+    "card": "A test panel: it has a level of its own, or follows another thing, never both. Following clears its level."
+  },
+  "card": {
+    "text": "card"
+  }
+}

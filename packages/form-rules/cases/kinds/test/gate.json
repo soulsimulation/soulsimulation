@@ -1,0 +1,133 @@
+{
+  "format": "souls-entry/1",
+  "kind": "test:gate",
+  "owner": "thing",
+  "state": {
+    "open": {
+      "n": 1,
+      "type": "bool",
+      "default": false,
+      "audience": {
+        "rule": "everyone"
+      }
+    }
+  },
+  "links": {
+    "listens": {
+      "n": 1,
+      "from": "thing",
+      "most": 1,
+      "audience": {
+        "rule": "everyone"
+      }
+    }
+  },
+  "geometry": {
+    "bounds_mm": [
+      1200,
+      1100,
+      80
+    ]
+  },
+  "forms": {
+    "open": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "open",
+          "is": false
+        },
+        {
+          "need": "state",
+          "link": "listens",
+          "field": "ringing",
+          "is": true
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "open",
+          "to": true,
+          "event": "opened"
+        }
+      ]
+    },
+    "shut": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "open",
+          "is": true
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "open",
+          "to": false,
+          "event": "shut"
+        }
+      ]
+    },
+    "listen_to": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "bell": {
+          "type": "thing"
+        }
+      },
+      "needs": [
+        {
+          "need": "unlinked",
+          "link": "listens",
+          "side": "own"
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "link",
+          "link": "listens",
+          "from": {
+            "arg": "bell"
+          },
+          "event": "listened"
+        }
+      ]
+    },
+    "stop_listening": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "linked",
+          "link": "listens",
+          "side": "own"
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "unlink",
+          "link": "listens",
+          "from": "all",
+          "event": "stopped_listening"
+        }
+      ]
+    }
+  },
+  "text": {
+    "card": "A test gate that listens to a thing: it opens only while that thing rings."
+  },
+  "card": {
+    "text": "card"
+  }
+}

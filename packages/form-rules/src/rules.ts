@@ -36,6 +36,7 @@ export const REASONS = Object.freeze([
   'motion_unsaid',
   'needs_souls',
   'none_selected',
+  'tied_to_itself',
   'bad_input',
 ]);
 export const MAX_HANDS = 8;
@@ -61,6 +62,9 @@ export type Need = {
   link?: string;
   /** A `linked` / `unlinked` need with `end: "actor"`: whether the actor is one of the link's ends on this thing. */
   end?: string;
+  /** A `linked` / `unlinked` need on a link from a thing: only the ties this thing made (`own`), or only those other
+   *  things made to it (`other`); left out, both. */
+  side?: string;
   /** The thing a need reads, given as a form argument; omitted means this thing. `within_reach`: the thing whose point
    *  it is. `state`: the field is read through that thing's kind. */
   of?: Ref;
@@ -124,9 +128,11 @@ export type Effect = {
 export type DrawRow = { name: string; weight: number | { field: string }; event: string; set: { field: string; to: unknown }[] };
 export type Entry = {
   kind: string;
+  /** What a node of the kind is: a `thing`, a `place`, a body's `family`. */
+  owner?: string;
   state?: Record<string, { n: number; default: unknown; audience: Audience; type?: string; unit?: string; min?: number; max?: number }>;
   /** `most_per` with `per: "parent"`: how many things of this kind under one parent one end may be linked to. */
-  links?: Record<string, { n: number; from?: string; most: number; most_per?: number; per?: string; audience: Audience }>;
+  links?: Record<string, { n: number; from?: string; most: number; most_per?: number; per?: string; clears?: string[]; audience: Audience }>;
   /** #8300: `part`, the moving part (`geometry.parts`) the point rides on. */
   points?: Record<string, { at_mm: number[]; part?: string }>;
   /** #8300: each moving part turns about the vertical through `pivot_mm` by the millidegrees its field's value names. */
@@ -145,6 +151,9 @@ export type Node = {
   kind?: string;
   fields?: Record<string, unknown>;
   links?: Record<string, unknown[]>;
+  /** Of `links`, the ends of those this node made itself (it is their owning end), by link type: what a need's `side`
+   *  reads. Left out where the reader does not know who made them. */
+  owned?: Record<string, unknown[]>;
   slots?: Record<string, unknown[]>;
   hands?: Record<string, string | null>;
   effector_mm?: number[];
@@ -184,7 +193,7 @@ export type Fix = { form: string; args?: Record<string, unknown>; takes?: string
 export type Verdict =
   | { verdict: 'yes'; read: Read[] }
   | { verdict: 'no'; reason: string; need: number; detail: Record<string, unknown>; fix: Fix | null; read: Read[]; says?: string }
-  | { verdict: 'unknown'; need: number; node: string; field?: string; link?: string; read: Read[] };
+  | { verdict: 'unknown'; need: number; node: string; field?: string; link?: string; side?: string; read: Read[] };
 
 type Outcome = { ok: true } | { ok: false; no: Verdict } | { ok: 'unknown'; unknown: Verdict };
 
@@ -416,9 +425,8 @@ export function decide(input: Input): Verdict {
     if ((m.need === 'linked' || m.need === 'unlinked') && typeof m.link === 'string') {
       const def = has(entry.links, m.link) ? entry.links![m.link] : undefined;
       if (!def || !sees(def.audience)) return true;
-      const list = self.links?.[m.link];
-      const ends = Array.isArray(list) ? list : [];
-      return (m.end === 'actor' ? ends.includes(state.actor) : ends.length > 0) === (m.need === 'linked');
+      const ends = countedEnds(self, m);
+      return ends === null || (m.end === 'actor' ? ends.includes(state.actor) : ends.length > 0) === (m.need === 'linked');
     }
     return true;
   });
@@ -509,8 +517,9 @@ export function decide(input: Input): Verdict {
     if ((m.need === 'linked' || m.need === 'unlinked') && typeof m.link === 'string') {
       const def = has(entry.links, m.link) ? entry.links![m.link] : undefined;
       if (!def || !sees(def.audience)) return false;
-      const list = self.links?.[m.link];
-      const ends = Array.isArray(list) ? list : [];
+      const ends = countedEnds(self, m);
+      // Another thing's ties are not this thing's forms' to make or take down.
+      if (ends === null || m.side === 'other') return false;
       const mine = m.end === 'actor';
       const now = mine ? Number(ends.includes(state.actor)) : ends.length;
       let left = now;
@@ -1108,20 +1117,22 @@ export function decide(input: Input): Verdict {
     const def = has(entry!.links, type) ? entry!.links![type] : undefined;
     if (!def) return { ok: false, no: bad(i, 'no_such_link', { link: type }) };
     if (!sees(def.audience)) return { ok: 'unknown', unknown: { verdict: 'unknown', need: i, node: act.this, link: type, read } };
-    const list = self!.links?.[type];
-    const count = Array.isArray(list) ? list.length : 0;
+    const list = countedEnds(self!, n);
+    if (list === null) return { ok: 'unknown', unknown: { verdict: 'unknown', need: i, node: act.this, link: type, side: n.side, read } };
+    const count = list.length;
     read.push([`${act.this}/link/${def.n}`, count]);
     const change = wantLinked ? 'link' : 'unlink';
     if (n.end === 'actor') {
       // Whether the actor is one of the ends (only its author takes a note down; a Soul signs a line once).
-      if ((Array.isArray(list) && list.includes(state.actor)) === wantLinked) return { ok: true };
+      if (list.includes(state.actor) === wantLinked) return { ok: true };
       // Not on it: linking is a fix only while the link has room; another's place is not this actor's to free.
       const fix = !wantLinked || count < def.most ? formFix((e) => e.change === change && e.link === type) : null;
       return { ok: false, no: { verdict: 'no', reason: wantLinked ? 'not_linked' : 'already_linked', need: i, detail: { link: type, count }, fix, read } };
     }
     if (count > 0 === wantLinked) return { ok: true };
-    const fix = formFix(wantLinked ? (e) => e.change === change && e.link === type : unlinkLeaves(type, count, 0));
-    return { ok: false, no: { verdict: 'no', reason: wantLinked ? 'not_linked' : 'already_linked', need: i, detail: { link: type, count }, fix, read } };
+    // A tie another thing made is that thing's to take down, and one it has not made is its own to make.
+    const fix = n.side === 'other' ? null : formFix(wantLinked ? (e) => e.change === change && e.link === type : unlinkLeaves(type, count, 0));
+    return { ok: false, no: { verdict: 'no', reason: wantLinked ? 'not_linked' : 'already_linked', need: i, detail: { link: type, ...(n.side === undefined ? {} : { side: n.side }), count }, fix, read } };
   }
 
   let unknown: Verdict | null = null;
@@ -1140,7 +1151,47 @@ export function decide(input: Input): Verdict {
     if (out.ok === 'unknown' && !unknown) unknown = out.unknown;
   }
   if (noneSelected !== null && !unknown) return { verdict: 'no', reason: 'none_selected', need: -1, detail: { node: act.this, arg: noneSelected }, fix: null, read };
-  return unknown ?? { verdict: 'yes', read };
+  return tieRefused(nodes, kinds, act.this, form, args, bad, read) ?? unknown ?? { verdict: 'yes', read };
+}
+
+/** The argument whose thing a `link` effect ties this thing to (`"from": {"arg": <name>}`, #9211); null for any other. */
+export function tiesTo(e: Effect): string | null {
+  const from = e?.change === 'link' && e.from && typeof e.from === 'object' ? (e.from as { arg?: unknown }).arg : null;
+  return typeof from === 'string' ? from : null;
+}
+
+/** Why the thing an argument names cannot be what form `form` ties `self` to: it is `self`, or it is no thing (a body, a
+ *  place). One the input does not hold, or whose kind it does not, is left to the world. */
+function tieRefused(nodes: Record<string, Node>, kinds: Record<string, Entry>, self: string, form: Form, args: Record<string, unknown>,
+  bad: (need: number, what: string, extra?: Record<string, unknown>) => Verdict, read: Read[]): Verdict | null {
+  for (const e of Array.isArray(form.effects) ? form.effects : []) {
+    const arg = tiesTo(e);
+    const to = arg !== null && has(args, arg) ? args[arg] : null;
+    if (typeof to !== 'string') continue;
+    if (to === self) return { verdict: 'no', reason: 'tied_to_itself', need: -1, detail: { link: e.link ?? null, arg }, fix: null, read };
+    const node = has(nodes, to) ? nodes[to] : undefined;
+    const kind = node?.kind && has(kinds, node.kind) ? kinds[node.kind] : undefined;
+    if (node?.hands || (kind?.owner !== undefined && kind.owner !== 'thing')) return bad(-1, 'not_a_thing', { arg });
+  }
+  return null;
+}
+
+/** The ends of link `m.link` on `node` a `linked` or `unlinked` need counts: every one, or with `side` those of the ties the
+ *  node made itself (`own`) or of those others made to it (`other`). Null when who made them is not in the input. */
+function countedEnds(node: Node, m: Need): unknown[] | null {
+  const all = node.links?.[m.link ?? ''];
+  if (!Array.isArray(all) || !all.length) return [];
+  if (m.side === undefined) return all;
+  const own = node.owned?.[m.link ?? ''];
+  if (!Array.isArray(own)) return null;
+  if (m.side === 'own') return own;
+  // Two things may each be tied to the other: one end for each tie this node did not make.
+  const left = [...own];
+  return all.filter((end) => {
+    const at = left.indexOf(end);
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
 }
 
 // timed:begin. A value that changes with time (SA-F5a, #2845), shared with Engine v2 F5 (#2770).
