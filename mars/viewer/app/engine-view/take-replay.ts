@@ -279,7 +279,6 @@ export class TakePeople {
   private heldWindows:readonly [Take,number][]=[];
   private heldContext={};
   private heldStreams=new WeakMap<Take,Map<string,number[]>>();
-  private readonly heldSettled=new Map<string,{key:string;known:boolean}>();
   /** #8116: what each kept change says about a body's hands, by body and change. That is of the change alone, not of where the body
    *  stands now: worked out once for as long as the windows stay the same, not on every frame of every fade. */
   private readonly heldChanges=new Map<string,Map<string,HeldChange|null>>();
@@ -661,11 +660,6 @@ export class TakePeople {
     const acts=this.acts.get(id),placeAt=new Set<number>();
     if(acts&&this.touching.has(id))for(let k=this.runAt(acts,tick);k>=0;k--){const moved=this.reachMoved(this.reachPlaces(id,acts,k,tick));if(moved){times.add(moved.at);placeAt.add(moved.at);}if((tick-acts.t[k])*this.take.dt>=2*HELD_ARM_EASE)break;}
     const changes=[...times].sort((a,b)=>a-b),dt=this.take.dt;
-    // #8116: once the newest change is older than the ease, the answer is only whether an empty hand came before, and that
-    // stays the same until something changes or the windows do: walked back through once, not on every frame of every body
-    const settled=!((tick-changes.at(-1)!)*dt<HELD_ARM_EASE)&&changes.length?`${current.bodyModel}|${changes.join()}|${[...placeAt].join()}`:undefined;
-    const kept=settled===undefined?undefined:this.heldSettled.get(id);
-    if(kept&&kept.key===settled)return {heldArmKnown:kept.known};
     this.clipChains.delete(id); // as after it (heldOrigin)
     let said=this.heldChanges.get(id);if(!said)this.heldChanges.set(id,said=new Map());
     const change=(i:number)=>{
@@ -677,7 +671,6 @@ export class TakePeople {
     // (#8116: looked for from the newest change back: what lies before an empty hand, or before a pose nobody knows, says no more)
     const knownBy=(i:number)=>{for(;i>=0;i--){const c=change(i);if(!c)return false;if(c.empty)return true;}return false;};
     const known=knownBy(changes.length-1);
-    if(settled!==undefined){this.heldSettled.set(id,{key:settled,known});return {heldArmKnown:known};}
     // the changes whose fades still run, the newest first, each begun within the ease of the one after it
     const chain:{tick:number;age:number;hands:HeldChange['hands']}[]=[];
     for(let i=changes.length-1,next=tick;i>=0&&(next-changes[i])*dt<HELD_ARM_EASE;i--){
@@ -796,7 +789,7 @@ export class TakePeople {
     }
     const heldWindows:[Take,number][]=[];let next:Take|undefined;
     for(let i=windows.length-1;i>=0;i--){const [take,offset]=windows[i];if(take.rulesVersion!==this.take.rulesVersion||next&&!adjacentTakes(take,next))break;heldWindows.unshift([take,offset]);next=take;}
-    this.heldWindows=heldWindows;this.heldContext={};this.heldSettled.clear();this.heldChanges.clear();
+    this.heldWindows=heldWindows;this.heldContext={};this.heldChanges.clear();
     const firstTick=windows[0][0].startTick;
     if(firstTick<this.clipFirstTick){this.clipContext={};this.clipChains.clear();}
     this.clipFirstTick=Math.min(this.clipFirstTick,firstTick);
