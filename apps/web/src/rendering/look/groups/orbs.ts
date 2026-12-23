@@ -10,7 +10,7 @@ export const orbs = {
   sortEvery: 0,
   /** Of each pool the nearest this many in view draw with a rounder shape, up to `roundWithin` metres away. 0: none. */
   roundNearest: 0,
-  roundWithin: 45,
+  roundWithin: 60,
   /** Each triangle of that shape becomes this many squared. */
   roundDetail: 3,
 };
