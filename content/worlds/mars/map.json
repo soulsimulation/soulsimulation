@@ -421,7 +421,17 @@
    "forms": "own"
   },
   {
-   "def": "core-mars-projector-table@1",
+   "def": "core-mars-presenter-laptop@1",
+   "placed": 1,
+   "waiting": "none: scenery, a building or a vehicle, or no entry fits yet"
+  },
+  {
+   "def": "core-mars-projector@1",
+   "placed": 1,
+   "waiting": "none: scenery, a building or a vehicle, or no entry fits yet"
+  },
+  {
+   "def": "core-mars-projector-table@2",
    "placed": 1,
    "entry": "eden:table",
    "forms": "own"
