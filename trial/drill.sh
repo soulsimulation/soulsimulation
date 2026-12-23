@@ -2,14 +2,13 @@
 set -euo pipefail
 src=$1 bin=$2/debug name=$3 here=$(cd "$(dirname "$0")" && pwd)
 made=$RUNNER_TEMP/made-$name data=/var/lib/souls lib=/usr/local/lib/souls
-W=$(cat "$made/instance") at=$data/worlds/worlds/$W commit=$(git -c safe.directory='*' -C "$src" rev-parse HEAD) bad=0
+W=$(cat "$made/instance") at=$data/worlds/worlds/$W bad=0
 test_bin() { DRILL=$1 "$TRIAL_BIN" --ignored --exact "$2" --nocapture --test-threads 1; }
 id souls > /dev/null 2>&1 || useradd --system souls
 systemctl stop "worldd@$W" 2> /dev/null || true
 rm -rf "$data" "$lib" /etc/souls
-mkdir -p "$data/worlds/worlds" "$data/releases/$commit/bin" "$lib" /etc/souls /etc/systemd/system/worldd@.service.d
+mkdir -p "$data/worlds/worlds" "$lib" /etc/souls /etc/systemd/system/worldd@.service.d
 chown souls:souls "$data" "$data/worlds" "$data/worlds/worlds"
-cp "$bin/ops" "$data/releases/$commit/bin/ops"
 cp "$bin/worldd" "$bin/supervisor" "$lib/"
 install -m 640 -g souls "$made/recovery.key" /etc/souls/recovery.key
 printf '%s\n' "WORLDD_STORE=folder:$data/bucket/store" "SOULS_BACKUP_URL=folder:$data/bucket/backup" "SOULS_BACKUP_KEY_FILE=/etc/souls/recovery.key" > /etc/souls/secrets.env
@@ -50,10 +49,9 @@ words() { # what every reference in its log reads as, from a copy of the stopped
   test_bin "$RUNNER_TEMP/look" read | sed -n 's/^.*reads \([0-9]* .*\)$/\1/p' | tee "$RUNNER_TEMP/now.txt"
 }
 same() { if [ "$(cut -d' ' -f2- "$RUNNER_TEMP/now.txt")" = "$1" ]; then echo "AS EXPECTED: $2"; else echo "NOT AS EXPECTED: $2"; bad=1; fi; }
-steps() { # the runbook's one command, with this version's own ops
+ops=(--ops "$RUNNER_TEMP/target-main/debug/ops") # main's, for both: an operator's checkout is main's
+steps() { # the runbook's one command
   rm -rf "$data"/words-mend.*
-  local ops=(--ops "$bin/ops")
-  [ "$name" != main ] || ops=() # there the release's own folder has it
   (cd "$here/.." && bash v2/tools/ops/world-words.sh "$W" "${ops[@]}" "$@") 2>&1 | sed 's/^/  | /'
   echo "file: $(stat -c '%U:%G %a %s' "$at/log.text/$file") bytes; the kept one: $(stat -c '%U %a' $data/words-mend.*) $(ls $data/words-mend.* | tr '\n' ' ')"
 }
@@ -84,11 +82,11 @@ no() { if (cd "$here/.." && bash v2/tools/ops/world-words.sh "$@") 2>&1 | sed 's
 start; up; no "$W"                                      # it runs
 systemctl stop "worldd@$W"; no "$W"                     # its last start was good
 fresh; python3 "$here/damage.py" "$at/log.text/removed" 0 byte; refused; sum=$(sha256sum < "$at/log.text/removed"); no "$W" --no-copy
-fresh; python3 "$here/damage.py" "$at/log.text/removed" 1 byte; refused; no "$W" --ops "$bin/ops" # an erasure the copy lacks
+fresh; python3 "$here/damage.py" "$at/log.text/removed" 1 byte; refused; no "$W" "${ops[@]}" # an erasure the copy lacks
 [ "$sum" != "$(sha256sum < "$at/log.text/removed")" ] && [ -z "$(ls -d $data/words-mend.* 2> /dev/null)" ] && echo "AS EXPECTED: no folder is left" || { echo "NOT AS EXPECTED: a folder is left"; bad=1; }
 echo "########## $name G: the copy in the bucket does not read"
 fresh; python3 "$here/damage.py" "$at/log.text/text" "3 the well" byte; refused; sum=$(sha256sum < "$at/log.text/text")
-k=$(find "$data/bucket/backup" -name text -type f | head -1); mv "$k" "$k.away"; head -c 40 "$k.away" > "$k"; no "$W" --ops "$bin/ops"
+k=$(find "$data/bucket/backup" -name text -type f | head -1); mv "$k" "$k.away"; head -c 40 "$k.away" > "$k"; no "$W" "${ops[@]}"
 [ "$sum" = "$(sha256sum < "$at/log.text/text")" ] && echo "AS EXPECTED: the file is untouched" || bad=1
 systemctl stop "worldd@$W"
 echo "########## $name: $([ "$bad" = 0 ] && echo "all as expected" || echo "SOMETHING IS NOT AS EXPECTED")"
