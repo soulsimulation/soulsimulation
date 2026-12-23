@@ -861,6 +861,8 @@ impl Engine {
         self.carries.insert(a, plan);
         self.elsewhere.remove(&a);
         self.landing_waits.remove(&a);
+        // What its first landing could not do says nothing of this one: it is written with the walkers' maps again.
+        self.landings_unmapped.remove(&a);
         let rule = (replica::edit::BURIES, why);
         self.say_waiting(tree, (a, load), rule, (None, aside), in_way, world);
         self.activities.next = tree.next();
@@ -1010,6 +1012,35 @@ impl Engine {
 mod tests {
     use super::super::turning::support_tests::{fixture, town};
     use super::*;
+
+    /// #9665: a load whose first landing could not be prepared, and that another place is found for, is landed there
+    /// through the walkers' maps as any other, not on the clock.
+    #[test]
+    fn i9665_a_load_that_goes_elsewhere_is_landed_through_the_maps_again() {
+        use super::super::turning::support_tests::board_fixture;
+        use replica::pose::Quat;
+        let under = Some(Vec3::ZERO);
+        let (mut e, mut tree, c, act) = board_fixture(under, 400_000, 0, 0, true, false);
+        let a = act.target.unwrap();
+        let who = c.ids().find(|b| !e.member(a, *b)).expect("SETUP: a third");
+        let mut carry = e.carries.remove(&a).unwrap();
+        let (now, ground) = (6_000_000, carry.ground);
+        // As thick as its box says, as in `a_lowering_that_waits_for_somebody_under_it_says_who`.
+        carry.load.middle.y = 20_000;
+        carry.load.half.y = 20_000;
+        carry.held = Some((Vec3::ZERO, Quat::IDENTITY));
+        carry.load = carry.load.held_at(Vec3::ZERO, Quat::IDENTITY).unwrap();
+        carry
+            .release(&tree, now, ground, None, "souls:partner-left")
+            .unwrap();
+        assert_eq!(carry.aside, None, "SETUP: it goes straight down");
+        e.carries.insert(a, carry);
+        e.landing_unmapped(a);
+        assert!(e.landings_unmapped.contains(&a));
+        let found = e.look_elsewhere(&c, &mut tree, a, now, BTreeSet::from([who]));
+        assert!(found, "SETUP: another place is found");
+        assert!(!e.landings_unmapped.contains(&a));
+    }
 
     #[test]
     fn i9397_a_return_probe_cannot_release_a_later_ordinary_order() {

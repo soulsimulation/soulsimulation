@@ -1370,3 +1370,68 @@ fn without_roles(json: &str) -> String {
     }
     e.to_json()
 }
+
+/// #10038: an activity whose members the world gives their work on the assembly it was made under keeps past its time
+/// while somebody is in it, over a restart too, and can still be joined and started. One nobody is in goes at its time,
+/// and so do one made anywhere else and one whose kind the world gives no work.
+#[test]
+fn i10038_work_on_an_assembly_keeps_as_long_as_somebody_is_in_it() {
+    let worked = || std::collections::BTreeSet::from([plain(CREW_KIND).to_owned()]);
+    let mut w = world();
+    let bay = w.tree.node(w.tree.handle(w.bay).unwrap()).unwrap();
+    let bay = bay.kind().as_str().to_owned();
+    let admits = &mut w.acts.rules.kinds.get_mut(&bay).unwrap().children;
+    admits.insert(plain(CREW_KIND).to_owned());
+    let (site, ground) = (w.bay, w.ground);
+    let (joined, elsewhere) = (w.crew(site, &[0]), w.crew(ground, &[1]));
+    let ask = w.ask(2);
+    w.sync();
+    let (tree, mint, kind) = (&mut w.tree, &mut w.mint, n(CREW_KIND));
+    let empty = w.acts.propose(tree, mint, ask, &kind, site).unwrap();
+    let over = w.t + 600_000_000;
+    let all = [joined, elsewhere, empty];
+    let lapse = all.map(|a| w.acts.lapses(a, &w.acts.live[&a], over));
+    assert_eq!(lapse, [true; 3], "a kind the world gives no work");
+    w.acts.set_worked(worked());
+    assert!(w.acts.next_expiry().is_some_and(|at| at <= over));
+    w.sync();
+    let mut gone = w.acts.expire(&mut w.tree, over);
+    gone.sort();
+    let mut others = vec![elsewhere, empty];
+    others.sort();
+    assert_eq!(gone, others);
+    assert_eq!(w.acts.next_expiry(), None, "it wakes nobody");
+
+    let (header, rules) = (w.header.clone(), w.acts.rules.clone());
+    let structure = w.acts.structure.clone();
+    w.acts = Activities::restore(header, rules, vec![crew_kind()], &w.tree, &mut w.c).unwrap();
+    w.acts.structure = structure;
+    w.acts.set_worked(worked());
+    w.t = over + 300_000_000;
+    assert!(!w.acts.expiring(w.t));
+    let any = n(replica::activity::ANY);
+    let ask = w.ask(2);
+    let W {
+        tree,
+        mint,
+        acts,
+        c,
+        bodies,
+        ..
+    } = &mut w;
+    acts.next = tree.next();
+    acts.join(tree, mint, c, ask, bodies[2], joined, &any, 1)
+        .expect("joined five minutes later");
+    acts.start_members(tree, c, ask, joined).expect("started");
+    assert_eq!(acts.members(joined).map(<[_]>::len), Some(2));
+
+    // Its last member's leave ends it, started or not.
+    let mut w = world();
+    let admits = &mut w.acts.rules.kinds.get_mut(&bay).unwrap().children;
+    admits.insert(plain(CREW_KIND).to_owned());
+    w.acts.set_worked(worked());
+    let site = w.bay;
+    let alone = w.crew(site, &[0]);
+    w.leave(alone, 0).expect("left");
+    assert!(w.acts.members(alone).is_none() && w.tree.handle(alone).is_none());
+}
