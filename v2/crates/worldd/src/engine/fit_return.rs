@@ -1,5 +1,6 @@
 //! A refused step on the return of an explicit put keeps the original order,
 //! clocks and hands. A long stop can end only straight below the held pose.
+use super::wait_told::Told;
 use super::*;
 use crate::assembly::{Assembly, STALLED_CLEARABLE, Setting, Stated as Wait};
 use sim::walk::town::Town;
@@ -380,7 +381,11 @@ impl Engine {
                 if check && now < s.retry_rest {
                     return None;
                 }
-                Some((a, self.return_blocker(tree, why), check.then(|| s.clone())))
+                Some((
+                    a,
+                    self.return_blocker(tree, a, why),
+                    check.then(|| s.clone()),
+                ))
             })
             .collect();
         for a in stale {
@@ -399,7 +404,7 @@ impl Engine {
                         if self
                             .return_said
                             .get(&a)
-                            .is_some_and(|r| r.refusal == egress())
+                            .is_some_and(|r| r.0.refusal == egress())
                         {
                             continue;
                         }
@@ -409,10 +414,9 @@ impl Engine {
                             self.return_notice(tree, a, now, Some(why));
                             continue;
                         }
-                        why = wait(
+                        why = Told::plain(wait(
                             "the landing is still awaiting a safety check. Clear the way back",
-                        )
-                        .into();
+                        ));
                     }
                     Err(r) => {
                         if let Some(setting) =
@@ -420,7 +424,7 @@ impl Engine {
                         {
                             setting.retry_rest = now + 250_000;
                         }
-                        why = r.into();
+                        why = self.wait_told(tree, a, &r, None);
                     }
                 }
             }
@@ -429,48 +433,38 @@ impl Engine {
     }
 
     /// Never replay free text from a check. It can refer to an unread body,
-    /// another carrier or the load. Name only the current public obstruction.
-    fn return_blocker(&self, tree: &Tree, why: &Wait) -> Wait {
+    /// another carrier or the load. Name only the current obstruction, and only
+    /// when everyone in crew `a` may see it (#9545): else it is somebody.
+    fn return_blocker(&self, tree: &Tree, a: Id, why: &Wait) -> Told {
         use sim::activity::Tested;
-        let hidden = || {
-            wait("the way back is blocked. Clear the path and check the carriers' footing").into()
-        };
-        let Some(
-            Tested::Body(id)
-            | Tested::AtRest {
-                thing: Some(id), ..
+        let unnamed =
+            wait("the way back is blocked. Clear the path and check the carriers' footing");
+        let told = self.wait_told(tree, a, &unnamed, why.tested);
+        match told.tested {
+            Some(
+                Tested::Body(id)
+                | Tested::AtRest {
+                    thing: Some(id), ..
+                },
+            ) => Told {
+                refusal: refusal(
+                    why.refusal.name,
+                    format!("{} is in the way. Clear the path back", show(id)),
+                ),
+                ..told
             },
-        ) = why.tested
-        else {
-            return hidden();
-        };
-        if shown_as(tree, Some(&self.closed), id) != id
-            || replica::who_may::ownership(tree, id).is_some_and(|(_, private, _)| private)
-        {
-            return hidden();
-        }
-        let mut at = Some(id);
-        while let Some(n) = at {
-            let Some(node) = tree.handle(n).and_then(|h| tree.node(h)) else {
-                return hidden();
-            };
-            if node.audience() != replica::world_model::Audience::Everyone {
-                return hidden();
-            }
-            at = node.parent();
-        }
-        Wait {
-            refusal: refusal(
-                why.refusal.name,
-                format!("{} is in the way. Clear the path back", show(id)),
-            ),
-            tested: why.tested,
+            _ => told,
         }
     }
 
-    fn return_notice(&mut self, tree: &mut Tree, a: Id, now: Micros, why: Option<Wait>) {
-        if self.return_said.get(&a) == why.as_ref() {
-            return;
+    fn return_notice(&mut self, tree: &mut Tree, a: Id, now: Micros, why: Option<Told>) {
+        // Said again when a leave asked since waits for it too: its member is told so.
+        let mut leaving: BTreeSet<Id> = self.leavers(tree, a).into_values().collect();
+        match (&why, self.return_said.get(&a)) {
+            (None, None) => return,
+            (Some(why), Some((said, of))) if why == said && leaving.is_subset(of) => return,
+            (None, Some((_, of))) => leaving = of.clone(),
+            _ => {}
         }
         // A concurrent ordinary leave is parked without asking any step while
         // this return is busy. Don't overwrite an earlier holder leave notice.
@@ -482,15 +476,11 @@ impl Engine {
             self.return_said.remove(&a);
             return;
         }
-        let note = why.clone().unwrap_or_else(|| refusal("", "").into());
-        self.activities.next = tree.next();
-        match self
-            .activities
-            .member_wait(tree, a, now, &note.refusal, note.tested, false)
-        {
+        let told = why.clone().unwrap_or_else(Told::over);
+        match self.say_wait(tree, a, now, &told, &leaving, (false, None)) {
             Ok(()) => {
                 if let Some(r) = why {
-                    self.return_said.insert(a, r);
+                    self.return_said.insert(a, (r, leaving));
                 } else {
                     self.return_said.remove(&a);
                 }
@@ -1147,16 +1137,23 @@ mod tests {
             refusal: refusal("site.occupied", "unread detail"),
             tested,
         };
+        let a = act.target.unwrap();
         let named = original(Some(Tested::Body(body)));
-        let public = e.return_blocker(&tree, &named);
+        let public = e.return_blocker(&tree, a, &named);
         assert_eq!(public.tested, named.tested);
+        assert!(!public.somebody);
         assert!(public.refusal.detail.contains(&show(body)));
         assert!(!public.refusal.detail.contains("unread"));
-        let hidden = e.return_blocker(&tree, &original(None));
-        assert!(hidden.tested.is_none());
-        assert!(!hidden.refusal.detail.contains("unread"));
+        let unstated = e.return_blocker(&tree, a, &original(None));
+        assert!(unstated.tested.is_none() && !unstated.somebody);
+        assert!(!unstated.refusal.detail.contains("unread"));
+        // One that is not there, or that the crew may not see, is somebody: the same words, no id.
+        let hidden = Told {
+            somebody: true,
+            ..unstated
+        };
         assert_eq!(
-            e.return_blocker(&tree, &original(Some(Tested::Body(act.id)))),
+            e.return_blocker(&tree, a, &original(Some(Tested::Body(act.id)))),
             hidden
         );
         let parent = tree
@@ -1166,7 +1163,7 @@ mod tests {
             .unwrap();
         let container = tree.node(tree.handle(parent).unwrap()).unwrap();
         e.closed.insert(plain(container.kind().as_str()).to_owned());
-        assert_eq!(e.return_blocker(&tree, &named), hidden);
+        assert_eq!(e.return_blocker(&tree, a, &named), hidden);
     }
 
     #[test]
@@ -1217,7 +1214,7 @@ mod tests {
                 panic!("unsafe rest accepted")
             };
             assert_eq!(v[0].name, replica::edit::CUTS_OFF);
-            e.return_notice(&mut tree, a, now, Some(egress().into()));
+            e.return_notice(&mut tree, a, now, Some(Told::plain(egress())));
             assert_eq!(e.activities.stream.len(), start + 1);
             assert_eq!(holds_on(&tree, a).unwrap().holds, holds.holds);
             assert!(e.assembled().0.is_empty());

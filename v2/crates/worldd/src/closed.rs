@@ -272,6 +272,25 @@ fn ids_said(words: &str) -> Vec<(std::ops::Range<usize>, Vec<u8>, u64)> {
     out
 }
 
+/// `words` with what `say` gives, when it gives something, in place of each id in them, asked by its scope's first bytes
+/// and its number ([`ids_said`]).
+pub(crate) fn said_as(
+    words: &str,
+    say: &mut dyn FnMut(&[u8], u64) -> Option<&'static str>,
+) -> String {
+    let mut out = String::with_capacity(words.len());
+    let mut from = 0;
+    for (at, scope, n) in ids_said(words) {
+        if let Some(instead) = say(&scope, n) {
+            out.push_str(&words[from..at.start]);
+            out.push_str(instead);
+            from = at.end;
+        }
+    }
+    out.push_str(&words[from..]);
+    out
+}
+
 /// The closed containers of the world's own tree, kept as its parts apply (#9226): what is hidden now is found from
 /// them, never by walking the whole tree for each refusal.
 #[derive(Debug, Default)]
