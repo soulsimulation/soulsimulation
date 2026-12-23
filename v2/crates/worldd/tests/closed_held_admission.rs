@@ -1706,15 +1706,23 @@ fn r107_a_carrying_crews_ends_are_its_holders_not_a_helper_that_joined_first() {
 /// The part's take written, then `n` ticks a tenth of a second apart: each names the time, the post's parent, where a
 /// metre along its own x points on its ground's plan (mm), and the words the world said.
 fn after_the_take(w: &mut Commands, n: i64) -> Vec<(i64, Option<Id>, [i64; 2], Vec<String>)> {
+    // Only how it is turned: the fixture's frame has no slots' points of its own to stand it from.
     let along = |w: &Commands| {
-        let t = &w.tree;
-        let x = sim::ground::scene::xform_to(t, t.handle(id(3)).unwrap(), t.handle(id(1)).unwrap())
-            .unwrap();
-        let (a, b) = (
-            x.point(Vec3::ZERO).unwrap(),
-            x.point(Vec3::new(1_000_000, 0, 0)).unwrap(),
-        );
-        [(b.x - a.x) / 1000, (b.z - a.z) / 1000]
+        let (mut turns, mut at) = (Vec::new(), id(3));
+        while at != id(1) {
+            let n = w.tree.node(w.tree.handle(at).unwrap()).unwrap();
+            turns.push(n.place().unwrap().orientation);
+            at = n.parent().unwrap();
+        }
+        let x = turns.iter().fold(Vec3::new(1_000_000, 0, 0), |x, q| {
+            sim::ground::scene::Xform {
+                pos: Vec3::ZERO,
+                rot: *q,
+            }
+            .point(x)
+            .unwrap()
+        });
+        [x.x / 1000, x.z / 1000]
     };
     let parent = |w: &Commands| w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap().parent();
     let ready = w.assembled();
