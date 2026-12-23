@@ -449,6 +449,7 @@ struct Seen {
     came: BTreeMap<Id, i64>,
     open: BTreeMap<(Id, Id), (String, i64)>,
     kinds: BTreeMap<String, [u64; 4]>,
+    times: [u64; 3],
 }
 thread_local! { static SEEN: std::cell::RefCell<Seen> = std::cell::RefCell::new(Seen::default()); }
 
@@ -502,8 +503,13 @@ fn measure(r: &Run) {
                 let mut st = [state(x), state(y)]; st.sort();
                 let how = format!("{}{}{}", if land(x) || land(y) { "landed" } else { "walked" }, st.concat(), zone(x).min(zone(y)));
                 s.kinds.entry(how.clone()).or_default()[0] += 1;
-                s.open.insert(key, (how, now));
+                s.open.insert(key, (how, i64::MAX));
             }
+            let was = s.open[&key].1;
+            for (k, m) in [314_000, 200_000, 100_000].into_iter().enumerate() {
+                s.times[k] += u64::from(d < m && was >= m);
+            }
+            s.open.get_mut(&key).unwrap().1 = was.min(d);
             let how = s.open[&key].0.clone();
             let k = s.kinds.entry(how).or_default();
             k[1] += 1; k[2] += u64::from(d < 200_000); k[3] += u64::from(d < 100_000);
@@ -560,10 +566,10 @@ fn zz_measure() {
         println!("WHEN {} {seed} {}", if packed { "packed" } else { "cross" }, sum / 100_000_000);
         for (k, v) in &s.kinds { println!("KIND {} {seed} {k} {} {} {} {}", if packed { "packed" } else { "cross" }, v[0], v[1], v[2], v[3]); }
         println!(
-            "MEAS {} {seed} arrive {} ends {} ticks {} near {} u314 {} u300 {} u200 {} u100 {} off {} still {} rest540 {rest} restnear {}",
+            "MEAS {} {seed} arrive {} ends {} ticks {} near {} u314 {} u300 {} u200 {} u100 {} off {} still {} rest540 {rest} restnear {} e314 {} e200 {} e100 {} came {}",
             if packed { "packed" } else { "cross" },
             r.arrived, by_the_ends(&r), r.ticks, s.near / 1000, s.under[0], s.under[1], s.under[2], s.under[3],
-            s.off, s.still / 1_000_000, rest_near.min(9_999_000) / 1000
+            s.off, s.still / 1_000_000, rest_near.min(9_999_000) / 1000, s.times[0], s.times[1], s.times[2], sum / 100_000_000
         );
     };
     std::thread::scope(|s| {
