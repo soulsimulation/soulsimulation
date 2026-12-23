@@ -712,7 +712,7 @@ export class V2Bridge {
     }
     const last = t.standing?.at(-1);
     if ((!last && heading === null) || last && (at < last.at || last.heading === heading)) return;
-    const ordinary = facingHandoffs(t.samples, heading ?? 0, t.turns, t.standing, t.seatMoves)(at)
+    const ordinary = facingHandoffs(t.samples, heading ?? 0, t.turns, t.standing, t.seatMoves, at)(at)
       ?? motionAt(t.samples, at, heading ?? 0, t.turns, null, t.seatMoves).heading;
     const from = standingFacingAt(t.standing, at, ordinary) ?? ordinary;
     const record = { at, heading, from };
