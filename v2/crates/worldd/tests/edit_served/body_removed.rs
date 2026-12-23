@@ -12,7 +12,16 @@ async fn a_creator_removes_the_body_of_a_soul() {
     s.line("listening ", 60);
     let (url, tokens) = gateway(&socket, &[creator]).await;
     let mut ws = sign_in(&url, &tokens[0]).await;
-    let body = body_of(&w, w.souls[0]);
+    // (a seeded world's Soul is its own body)
+    let body = w.souls[0];
+    let (copy, _) = served_copy(&w);
+    let kind = |r: &replica::apply::Replica| {
+        let t = r.tree();
+        let n = t.handle(body).and_then(|h| t.node(h))?;
+        Some(n.kind().as_str().to_owned())
+    };
+    println!("PROBE the body before: {:?}", kind(&copy));
+    assert!(kind(&copy).is_some(), "it has a body");
     let batch = Asked::Batch(
         vec![Op::Remove {
             node: Ref::Node(body),
