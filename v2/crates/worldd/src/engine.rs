@@ -13268,11 +13268,13 @@ impl Engine {
         self.collect(None);
     }
 
-    /// The crew whose load `body` carries (#5373, T3.2): from the lift (or the take) until the load rests, and while
-    /// its part is on a seating's track or waits for its commit.
+    /// The crew whose load `body` carries (#5373, T3.2): from the lift (or the take) until the load rests, its landing
+    /// being judged included (#9477: a carrier that walked off then left it up with nobody under it), and while its part
+    /// is on a seating's track or waits for its commit.
     fn loaded_crew(&self, body: Id) -> Option<Id> {
         let a = self.activities.holder(body)?;
         let loaded = self.carries.contains_key(&a)
+            || self.carry_landings.contains_key(&a)
             || self.taking.contains_key(&a)
             || self.asm.as_ref().is_some_and(|s| s.busy(a));
         loaded.then_some(a)
