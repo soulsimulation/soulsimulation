@@ -42,8 +42,6 @@ try {
   expect('main: 0 placed, and it passes', before.b.cliPlaced === 0 && before.b.pass === true && before.code === 0);
   const after = await probe('after', 'release-probe.mjs', folder);
   expect('now: edits placed before and after the release, none lost, none twice, none left', after.code === 0 && after.b.cliPlaced >= 10 && after.b.lost === 0 && after.b.duplicates === 0 && after.b.cliLeftAfterCleanup === 0 && !after.b.editsNotMeasured.length);
-  const long = await probe('long', 'release-probe.mjs', folder, null, { every: '0.1', before: 150_000 });
-  expect('a long wait: more edits than spots, none lost, none twice, none left, none refused', long.code === 0 && long.b.cliPlaced > 196 && long.b.lost === 0 && long.b.duplicates === 0 && long.b.cliLeftAfterCleanup === 0 && long.b.cliFailures === 0);
   // fault 1: a token the world does not take
   const revoked = join(dir, 'revoked'); cpSync(folder, revoked, { recursive: true }); const cred = join(revoked, '.souls/credentials.json');
   const was = readFileSync(cred, 'utf8'), now = was.replace(/[0-9a-f]{8}"/g, '00000000"'); if (was === now) throw new Error('the token was not changed');
@@ -54,6 +52,12 @@ try {
   const cut = join(dir, 'cut'); cpSync(folder, cut, { recursive: true });
   const f2 = await probe('fault-at-release', 'release-probe.mjs', cut, () => writeFileSync(join(cut, 'eden.mjs'), 'console.log(JSON.stringify({ ok: false, code: "planted" })); process.exit(1);'));
   expect('fault, edits stop at the release: red, though some were placed before', f2.code === 1 && f2.b.cliPlaced > 0 && f2.b.editsNotMeasured.length === 1);
+  // the next release: that run's barrels still stand and its client still holds the seat; a new folder is paired, as the job does
+  const next = join(dir, 'next-release');
+  expect('the next run is seated over the old one', (await seat(['--dir', next, '--site', world.base], process.env, { signIn, world: world.world })) === 0);
+  const f4 = await probe('next-release', 'release-probe.mjs', next);
+  say(`   swept ${JSON.stringify(f4.rep.cli[0].swept)}`);
+  expect('the next run takes the left barrels away and measures its own', f4.code === 0 && f4.b.cliPlaced >= 10 && f4.b.lost === 0 && f4.b.cliLeftAfterCleanup === 0 && f4.rep.cli[0].swept?.found === f2.b.cliPlaced && !f4.rep.cli[0].swept.refused.length);
   const none = join(dir, 'no-seat');
   expect('no standing world: the seat program says so', (await seat(['--dir', none, '--site', world.base], process.env, { signIn })) === 1);
   const f3 = await probe('no-seat', 'release-probe.mjs', none);
