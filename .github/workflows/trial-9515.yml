@@ -68,6 +68,11 @@ jobs:
                       Ok(()) => None,
           """)
           open(p,'w').write(s)
+          p='v2/crates/gatewayd/src/inbox_store.rs'; s=open(p).read()
+          for a in ("    pub fn gap(&mut self, grant: &str, now: i64) -> bool {\n", "    pub fn let_go(&mut self, grant: &str, n: u64, now: i64) -> io::Result<()> {\n"):
+              assert s.count(a)==1
+              s=s.replace(a,a+'        if self.entries.get(grant).is_some_and(|e| e.heard_from.is_some() || e.gap_at.is_some()) { eprintln!("trial gap {}", self.file(grant).display()); }\n')
+          open(p,'w').write(s)
           P
       - name: Build the engine's programs, release, and replica's WASM package
         timeout-minutes: 30

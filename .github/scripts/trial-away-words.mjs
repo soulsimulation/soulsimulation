@@ -17,6 +17,8 @@ const world = await startWorld({ template: 'worlds/templates/eden-2026.json', di
 let driver = null, failed = false;
 const files = (d) => (existsSync(d) ? readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(d, e.name)) : [join(d, e.name)])) : []);
 const letGo = () => files(join(out, 'world')).filter((f) => /gatewayd.*log|run\.log$/.test(f)).map((f) => (readFileSync(f, 'utf8').match(/kept-words capture's view queue was full/g) ?? []).length).reduce((x, y) => x + y, 0);
+// Whether the gateway holds this Soul's inbox to be complete: said in its file, and no gap since (a gap is not written at once).
+const gaps = (call) => { const mine = files(join(out, 'world')).filter((f) => /inbox/.test(f) && f.endsWith('.json') && readFileSync(f, 'utf8').includes(call)).map((f) => f.split('/').at(-1)); return files(join(out, 'world')).filter((f) => /gatewayd.*log|run\.log$/.test(f)).flatMap((f) => readFileSync(f, 'utf8').split('\n')).filter((l) => l.includes('trial gap') && mine.some((m) => l.includes(m))).length; };
 const kept = (call) => { const at = new Map(); for (const f of files(join(out, 'world')).filter((f) => /inbox/.test(f) && f.endsWith('.json'))) { let j; try { j = JSON.parse(readFileSync(f, 'utf8')); } catch { continue; } for (const i of j.items ?? []) if (i.words?.startsWith(call)) at.set(i.words, j.complete ?? j.coverage?.complete); } return at; };
 try {
   say(`world up ${world.bootMs} ms`);
@@ -42,7 +44,7 @@ try {
     await sleep(75_000);   // past the time the world has to send again what was missed
     const have = kept(name), missing = took.filter(({ words }) => !have.has(words));
     all.said += took.length; all.kept += took.length - missing.length;
-    say(`${name}: ${answers.length} asked in ${Date.now() - t - 75_000} ms, ${took.length} heard by it, as the world answered (sequences ${Math.min(...took.map((x) => x.a.sequence))} to ${Math.max(...took.map((x) => x.a.sequence))}), ${have.size} kept, ${missing.length} lost, inbox complete ${[...new Set(have.values())]}, captures let go in the burst ${letGo() - before}${missing.length ? `; lost: ${missing.map((x) => `${x.words}@${x.a.sequence}`).join(' ')}` : ''}`);
+    say(`${name}: ${answers.length} asked in ${Date.now() - t - 75_000} ms, ${took.length} heard by it, as the world answered (sequences ${Math.min(...took.map((x) => x.a.sequence))} to ${Math.max(...took.map((x) => x.a.sequence))}), ${have.size} kept, ${missing.length} lost, inbox complete ${[...new Set(have.values())]}, gaps noted for it ${gaps(`${name}, line`)}, captures let go in the burst ${letGo() - before}${missing.length ? `; lost: ${missing.map((x) => `${x.words}@${x.a.sequence}`).join(' ')}` : ''}`);
   }
   say(`in all: ${all.said} said, ${all.kept} kept, ${all.said - all.kept} lost; captures let go: ${letGo()}`);
   say(`files: ${files(join(out, 'world')).filter((f) => /inbox/.test(f)).map((f) => f.replace(out, '')).slice(0, 8)}`);
