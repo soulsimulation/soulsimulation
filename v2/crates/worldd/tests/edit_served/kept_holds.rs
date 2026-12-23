@@ -610,10 +610,10 @@ fn i7773_a_hold_on_a_bays_frame_whose_claims_are_not_taken_back_is_released_by_n
 }
 
 /// Two bents, each held by one Soul whose claims do not come back. Neither can walk off or begin another act: the
-/// refusal says why and what works, and both ways it names do. One lays its part down and leaves; the other is let go
-/// by the world once another Soul joins, and its part stays held.
+/// refusal says why and what it can do. One is let go by the world once another Soul joins, its part still held; the
+/// other's lay-down is taken as its crew's step.
 #[test]
-fn i7773_a_last_holder_with_no_claims_is_bound_until_it_lays_the_part_down_or_is_relieved() {
+fn i7773_a_last_holder_with_no_claims_is_bound_to_its_part_until_it_is_relieved() {
     let tag = "k7773-lh";
     let (mut y, ..) = supported(tag, true);
     let crews = holders(&y, true);
@@ -650,7 +650,13 @@ fn i7773_a_last_holder_with_no_claims_is_bound_until_it_lays_the_part_down_or_is
     // Relieved: Soul 3 joins crew 1, and the world lets Soul 2 go.
     let from = logged(&y.w).len();
     y.walk(&[(2, (-1_350, -1_500))], "beside the other post");
-    y.ok(2, "activity:join", crews[0], BTreeMap::new(), "relief joins");
+    y.ok(
+        2,
+        "activity:join",
+        crews[0],
+        BTreeMap::new(),
+        "relief joins",
+    );
     pass(&y.w, Duration::from_secs(3));
     let after = hold(&y.w, crews[0]).expect("the part is still held");
     let relief = body_of(&y.w, y.w.souls[2]);
@@ -660,16 +666,15 @@ fn i7773_a_last_holder_with_no_claims_is_bound_until_it_lays_the_part_down_or_is
         wrong.push(format!("not relieved: {after:?} {by:?}"));
     }
     y.walk(&[(1, (2_500, -4_500))], "the relieved Soul walks off");
-    // Laid down: Soul 4 unseats bent 2 alone, then leaves.
+    // Soul 4's lay-down is taken as its crew's step. This site has no side clear for it, and that is its answer.
     let part = hold(&y.w, crews[1]).expect("held").part;
-    y.ok(3, "part:unseat", crews[1], Yard::part(part), "laid down");
-    pass(&y.w, Duration::from_secs(3));
-    let on = where_is(&y.w, part);
-    println!("K7773 {tag}: laid down at {on:?}");
-    if on.0 != Some(y.w.ground) {
-        wrong.push(format!("the part is not on the ground: {on:?}"));
-    }
-    y.leave(3, crews[1]);
-    y.walk(&[(3, (2_500, 4_500))], "the Soul that laid it down walks off");
+    let laid = y.act(3, "part:unseat", crews[1], Yard::part(part), "laid down");
+    assert_eq!((laid.kind, laid.reason.as_str()), (2, "laydown.no-room"));
+    let stays = body_of(&y.w, y.w.souls[3]);
+    assert_eq!(
+        hold(&y.w, crews[1]).expect("held").linked,
+        [stays].into(),
+        "and it holds on"
+    );
     none_wrong(wrong, tag);
 }

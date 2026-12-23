@@ -13072,8 +13072,8 @@ impl Engine {
     /// a restart having not given them back: nothing else would stop its walk or its hands, and the part would stand
     /// held by nobody. The crew's own verbs at it, a decline, any `activity:leave` and speech are taken, as
     /// [`Engine::bound`] takes them of a loaded carrier. The part's last holder cannot leave (B18), so the refusal names
-    /// what it can do: lay the part down, or be relieved by one who joins (the world lets it go then,
-    /// [`Engine::withdraw_members`]).
+    /// what it can do: be relieved by one who joins (the world lets it go then, [`Engine::withdraw_members`]), or lay the
+    /// part down.
     fn bound_unclaimed(
         &self,
         live: &Tree,
@@ -13089,30 +13089,20 @@ impl Engine {
             Some(v) if target == Some(a) && v.of_crew() => return None,
             _ => {}
         }
+        let (who, crew, part) = (show(body), show(a), show(held));
+        // `; next: ` keeps the step whole where an answer's words are cut (`replica::intents::answer_detail`).
         let next = if load.is_some() {
-            format!(
-                "wait: the world sets it down, then lets {} go",
-                show(body)
-            )
+            format!("wait, the world sets it down and lets {who} go")
         } else {
             format!(
-                "part:unseat {} {} (lays it down), then activity:leave {}; or another Soul's activity:join {}, and the \
-                 world lets {} go",
-                show(a),
-                show(held),
-                show(a),
-                show(a),
-                show(body)
+                "another Soul joins (activity:join {crew}) and {who} is let go, or part:unseat {crew} {part} lays it down \
+                 where there is room"
             )
         };
         Some(refusal(
             "in-a-crew",
             format!(
-                "{} holds {} with crew {}, and its hold on it did not come back whole at a restart: if it walked off or \
-                 used its hands, the part could be left held by nobody; try: {next}",
-                show(body),
-                show(held),
-                show(a)
+                "{who} holds {part} with crew {crew}, its hold not whole since a restart; next: {next}"
             ),
         ))
     }
