@@ -18,7 +18,7 @@ import type { EntityInstancer } from '../../EntityInstancer.ts';
 import { pickLevel } from './detail-levels.ts';
 import { compileObject } from '../../gen-mesh/texture-budget.ts';
 import { lookMatches } from './groups/subjects.ts';
-import { balls, grow, plan, roomFor, shapesOf, unitOf, type GrownKind } from './growth/plan.ts';
+import { balls, grow, measure, plan, shapesOf, unitOf, type GrownKind } from './growth/plan.ts';
 import { dice } from './growth/sheet.ts';
 import { GROWN, surfaceUniforms } from './plant-surface.ts';
 import type { LookFrame, LookFrameContext } from './registry.ts';
@@ -68,7 +68,7 @@ class Kind {
     for (let v = 0; v < this.rule.variants; v++) {
       const groups = [];
       for (const group of plan(shapes, this.rule, v)) {
-        const rooms = []; for (const fine of LEVELS) { const room = roomFor(group, fine); rooms.push(room); points += room.points; corners += room.corners; yield; }
+        const rooms = []; for (const fine of LEVELS) { const room = yield* measure(group, fine); rooms.push(room); points += room.points; corners += room.corners; yield; }
         groups.push({ group, rooms });
       }
       if (!groups.length) return null;

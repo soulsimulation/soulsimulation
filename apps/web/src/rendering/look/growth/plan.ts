@@ -48,7 +48,8 @@ export function ruleFor(s: Shape, rules: readonly GrowthRule[]): GrowthRule | nu
   return rules.find(({ from: f }) => f.kind === s.kind && (f.radial === undefined || f.radial === !!s.radial) && (!f.r || ((s.r ?? 0) >= f.r[0] && (s.r ?? 0) <= f.r[1]))) ?? null;
 }
 
-type Job = (g: Growth, fine: number) => void;
+/** Grows one form; one made of many parts stops after each, so that no frame waits for all of it. */
+type Job = (g: Growth, fine: number) => void | Generator<void>;
 /** What one plant is made of, in groups that are drawn, and made coarser, each on its own. `error`: how far, in metres, the
  *  finest level's flat faces stray from the true curve; a level half as fine strays four times as far. */
 export type Group = { name: 'crown' | 'stems'; error: number; jobs: Job[] };
@@ -184,9 +185,11 @@ export function balls(shapes: readonly Shape[], part: string, like: THREE.Buffer
 /** Metres that hold every plant of a kind: its places are kept as fractions of it (sheet.ts). */
 export const unitOf = (shapes: readonly Shape[]) => 1.4 * Math.max(0.5, ...shapes.map((s) => { const r = (s.r ?? 0) * Math.max(...(s.scale ?? [1])) + (s.radial?.r ?? 0), h = (s.h ?? 0) / 2, far = (p: readonly number[], more: number) => Math.max(...p.map((x) => Math.abs(x) + more)); return Math.max(far(s.at, r + h), ...(s.path ?? []).map((p) => far(p, r) + Math.max(...s.at.map(Math.abs))), ...(s.profile ?? []).map((p) => far(p, 0) + Math.max(...s.at.map(Math.abs))), s.from ? far(s.from, r) : 0, s.to ? far(s.to, r) : 0); }));
 /** The room a group takes at a fineness, without growing it. */
-export function roomFor(group: Group, fine: number) { const g = new Growth(); for (const job of group.jobs) job(g, fine); return { points: g.points, corners: g.corners }; }
+export function* measure(group: Group, fine: number): Generator<void, { points: number; corners: number }> { const g = new Growth(); for (const job of group.jobs) { yield* job(g, fine) ?? []; yield; } return { points: g.points, corners: g.corners }; }
+/** All of a growth at once. */
+export function whole<T>(steps: Generator<void, T>): T { let n = steps.next(); while (!n.done) n = steps.next(); return n.value; }
 /** A group's geometry, a form a step. */
-export function* grow(group: Group, fine: number, unit: number, room = roomFor(group, fine)): Generator<void, THREE.BufferGeometry> {
-  const g = new Growth(unit, room); for (const job of group.jobs) { job(g, fine); yield; }
+export function* grow(group: Group, fine: number, unit: number, room = whole(measure(group, fine))): Generator<void, THREE.BufferGeometry> {
+  const g = new Growth(unit, room); for (const job of group.jobs) { yield* job(g, fine) ?? []; yield; }
   return g.geometry();
 }

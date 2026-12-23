@@ -85,7 +85,7 @@ export type RosetteLook = {
 export const ROSETTE: RosetteLook = { petals: [26, 36], width: 0.3, thick: 0.2, open: 0.16, shut: 1.2, bend: 0.42, cup: 0.5, wave: 0.07, point: 0.9, edge: '#a83f55', under: '#a9a29a', dry: '#8a6a4c', base: '#a9ba94', tip: '#d0707f', turned: 0.3, blush: 0.42, old: 0.22, bitten: 0.12, thin: 0.8 };
 
 /** Petal over petal, each turned by the golden angle: flat and long below, short and shut at the heart. */
-export function rosette(g: Growth, { at, radius, height, outer, inner }: { at: V3; radius: number; height: number; outer: Rgb; inner: Rgb }, k: RosetteLook, d: Dice, fine: number) {
+export function* rosette(g: Growth, { at, radius, height, outer, inner }: { at: V3; radius: number; height: number; outer: Rgb; inner: Rgb }, k: RosetteLook, d: Dice, fine: number): Generator<void> {
   const n = round(d.between(k.petals[0], k.petals[1])), turn = d() * TURN, opened = d.between(-0.1, 0.12), broad = d.between(0.9, 1.14), lean = d.between(0, 0.14), leanTo = d() * TURN;
   const edge = rgb(k.edge), under = rgb(k.under), dry = rgb(k.dry), hue = d.between(0, 1), sage = rgb(k.base), rose = rgb(k.tip), turned = k.turned * d.between(0.5, 1.2);
   const lay = blend(outer, inner, hue * 0.35);
@@ -103,7 +103,7 @@ export function rosette(g: Growth, { at, radius, height, outer, inner }: { at: V
       bite: isBitten ? c.between(0.55, 0.85) : 0, biteSide: c() < 0.5 ? -1 : 1, biteDeep: c.between(0.35, 0.7),
       foot: isOld ? dry : blend(own, sage, turned), body: isOld ? blend(dry, colour, 0.2) : colour, edge: isOld ? blend(dry, [0.03, 0.015, 0.01], 0.5) : ending, under: isOld ? dry : blend(under, colour, 0.8),
       blush: clamp(k.blush * c.between(0.6, 1.4)), hollow: mix(0.3, 0.42, t), thin: k.thin * (isOld ? 1 : mix(1, 0.7, t)), phase: c(), skin: SKIN.petal,
-    }, fine, t > 0.6 ? 12 : 16, t > 0.6 ? 12 : 16);
+    }, fine, t > 0.6 ? 12 : 16, t > 0.6 ? 12 : 16); yield;
   }
 }
 
@@ -279,7 +279,7 @@ const OLIVE: Rgb = rgb('#a3b892'), DEEP: Rgb = rgb('#6d977c');
 
 /** An umbrella of leaves in the room of a published cap: as wide, flat above. Spokes spread from the stem's end, and the
  *  leaves sit along them, so that their tips are spread evenly over the whole cap; sizes, ages and tilts differ. */
-export function crown(g: Growth, { at, radius: R, half: H, colour }: { at: V3; radius: number; half: number; colour: Rgb }, k: CrownLook, d: Dice, fine: number) {
+export function* crown(g: Growth, { at, radius: R, half: H, colour }: { at: V3; radius: number; half: number; colour: Rgb }, k: CrownLook, d: Dice, fine: number): Generator<void> {
   const n = round(d.between(k.leaves[0], k.leaves[1]) * mix(0.8, 2.3, smooth(0.5, 3, R))), turn = d() * TURN, spokes = round(5 + R * 1.3), tilt = d.between(0, 0.1), to = d() * TURN;
   const heart = rgb(k.heart), under = rgb(k.under), edge = rgb(k.edge), dry = rgb(k.dry), shade = d(), hub = at[1] - H * 0.8;
   /** How high the umbrella's skin is, this far out, on this side. */
@@ -287,7 +287,7 @@ export function crown(g: Growth, { at, radius: R, half: H, colour }: { at: V3; r
   const lines = Array.from({ length: spokes }, (_, i) => { const c = d.fork(`s${i}`), a = turn + ((i + c.between(-0.22, 0.22)) * TURN) / spokes; return { a, bend: c.between(-0.35, 0.35), reach: R * c.between(0.5, 0.7), c }; });
   /** A point of a spoke: it leaves the stem steeply and flattens out under the leaves. */
   const along = (l: (typeof lines)[number], far: number): V3 => { const t = clamp(far / l.reach), a = l.a + l.bend * t * t, x = cos(a) * far, z = sin(a) * far; return [at[0] + x, mix(hub, skin(x, z) - H * 0.35, pow(t, 0.62)), at[2] + z]; };
-  for (const l of lines) stem(g, { path: [0, 0.2, 0.45, 0.72, 1].map((t) => along(l, l.reach * t)), radius: max(0.007, R * 0.015), colour: blend(colour, heart, 0.5), laid: true }, { ...STEM, ribs: 3, knots: 0.2, taper: 0.15 }, l.c.fork('grow'), fine, 0.5);
+  for (const l of lines) { stem(g, { path: [0, 0.2, 0.45, 0.72, 1].map((t) => along(l, l.reach * t)), radius: max(0.007, R * 0.015), colour: blend(colour, heart, 0.5), laid: true }, { ...STEM, ribs: 3, knots: 0.2, taper: 0.15 }, l.c.fork('grow'), fine, 0.5); yield; }
   for (let i = 0; i < n; i++) {
     const c = d.fork(i), q = Math.sqrt((i + 0.6) / n), a = turn + i * GOLDEN + c.between(-0.2, 0.2), tipX = cos(a) * R * q, tipZ = sin(a) * R * q, isYoung = q < 0.92 && c() < k.young, aged = !isYoung && c() < k.old;
     const l = lines.reduce((x, y) => (abs(sin((x.a - a) / 2)) < abs(sin((y.a - a) / 2)) ? x : y)), sizes = pow(c(), 1.3), wants = R * mix(1, 0.72, smooth(0.9, 2.4, R)) * mix(k.long[0], k.long[1], sizes) * (isYoung ? 0.75 : 1), from = along(l, clamp(R * q - wants, 0.05 * R, l.reach));
@@ -297,6 +297,6 @@ export function crown(g: Growth, { at, radius: R, half: H, colour }: { at: V3; r
       from, azimuth: Math.atan2(dz, dx), rise: Math.atan2(climb, level) + droop * 0.42 + (isYoung ? c.between(0.35, 0.8) : c.between(-0.12, 0.16)), droop: isYoung ? droop * 0.4 : droop,
       length: long, width: long * mix(k.width[0], k.width[1], c()) * mix(1.15, 0.92, sizes), thick: max(0.005, long * k.thick), belly: c.between(0.68, 1.15), point: c(), fold: isYoung ? c.between(0.9, 1.35) : k.fold * c.between(0.2, 1.7), wave: k.wave * c.between(0.5, 1.6), waves: c.between(1.2, 2.6), swing: c() * TURN, roll: c.between(-0.4, 0.4),
       colour: aged ? blend(own, dry, 0.6) : light, heart: blend(heart, own, 0.4), under: blend(under, own, 0.3), edge: aged ? dry : edge, dry: aged ? 1 : c.between(0, 0.85), open: lower ? 0.72 : 1, thin: k.thin, phase: c(),
-    }, fine);
+    }, fine); yield;
   }
 }
