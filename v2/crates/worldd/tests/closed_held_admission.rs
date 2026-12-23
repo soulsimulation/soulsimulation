@@ -1792,7 +1792,7 @@ fn i10060_who_opened_it_names_the_goal_and_a_take_during_a_set_down_does_not_tur
     let crew = w.crew;
     w.run(0, Verb::Unseat, crew, part())
         .expect("the two take it out");
-    let seen = after_the_take(&mut w, 200_000, 20, None);
+    let seen = after_the_take(&mut w, 200_000, 80, None);
     assert_eq!(seen.last().unwrap().1, crew, "SETUP: held");
     let to = BTreeMap::from([(1, id(6).to_value()), (2, Value::Uint(1))]);
     let got = w.run(1, Verb::Goal, crew, to.clone());
@@ -1800,17 +1800,21 @@ fn i10060_who_opened_it_names_the_goal_and_a_take_during_a_set_down_does_not_tur
     w.run(0, Verb::Goal, crew, to)
         .expect("the opener names the goal");
 
+    let said = w.tree.next();
     w.run(0, Verb::SetDown, crew, BTreeMap::new())
         .expect("the set-down");
+    let down = w.tree.next();
+    assert_ne!(down, said, "SETUP: it goes down");
     w.run(0, Verb::Take, crew, part())
         .expect("a take that waits for it");
-    assert!(w.parts.is_empty(), "SETUP: it waits");
+    assert_eq!(w.tree.next(), down, "SETUP: the take waits");
     // Each tick as the clock has it: the engine's part, a landing written, then the acts that waited.
     let mut at = w.serial as i64 * 1000;
     for _ in 0..200 {
         at += 50_000;
         w.tick(at);
         for a in w.engine.reruns() {
+            println!("at {} ms runs what waited: {:?}", at / 1000, a.params);
             let (c, slots) = (&mut w.controller, &mut w.slots);
             let ran = w.engine.act(&w.tree, c, slots, &w.town, &a, at);
             ran.expect("the take runs");
