@@ -62,6 +62,16 @@ removal end to end (W7) and who may act (F6) are not here.
    stream begun before keeps them until its next generation, which starts without them and, when that differs, with
    no hand-off (a viewer starts again from its baseline). Code: `v2/crates/worldd/src/closed.rs`,
    `v2/crates/worldd/src/view_out/mod.rs`.
+   **A field's audience is kept on delivery.** A field whose `audience` in its kind's `state` is not everyone's, or
+   which the kind's `closed` section names, is told to that audience alone, resolved at the thing itself as rule 2
+   has it, by the links as they stand now. A Soul outside it has the thing's record without the field in its sync
+   copy (a field held as a record of its own included), and is sent an entry without the change that writes it; the
+   public stream, which asks as nobody, has it neither in its state nor in its entries (a generation that does so
+   says it in its seed's field 18; one begun before keeps its rule until the next). The world's creator is told
+   every field. A rule this build does not know, or a field with no audience written, is kept to the creator. One
+   who takes up the link has the value at its next sync; one who lets go has it no more. A kind a creator defines in
+   the running world is read the same way. The log, the stored state and every format are unchanged. Code:
+   `Closed::kept_from`, `Inside::told_kept` in `v2/crates/worldd/src/closed.rs`.
 4. **How far a voice reaches is not who may read it** (E13). Speech is an event, `souls:said {1: reference, 2: reach
    in mm}`. Ordinary speech has the public audience and a short reach; a whisper has an audience of one, the
    listener. The speaker's own client keeps what it said. Reach is measured over the floor the bodies are on: a body
