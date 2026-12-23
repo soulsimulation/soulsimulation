@@ -233,6 +233,8 @@
 .time-panel-row button:hover:not(:disabled){background:color-mix(in srgb,var(--fg) 12%,transparent)}
 .time-panel-row button:disabled{opacity:.45;cursor:default}
 .time-panel-row button.time-panel-live{border:0;background:var(--fg);color:var(--bg)}
+.time-panel-by-hand{order:1;flex:1 1 100%;display:grid;gap:4px;color:var(--dim);font-size:13px}
+.time-panel-by-hand input{box-sizing:border-box;width:100%;height:34px;padding:0 10px;border-radius:10px;border:1px solid color-mix(in srgb,var(--fg) 16%,transparent);background:color-mix(in srgb,var(--fg) 6%,transparent);color:var(--fg);font:12px ui-monospace,monospace}
 @media(pointer:coarse){.time-panel-row button{height:44px}}
 @media(prefers-reduced-motion:reduce){.time-panel{animation:none}}
 /* Lane P6 (2026-10-19): small screens only (HudMore.tsx sets html.phone-tidy there, never on desktop). Secondary controls

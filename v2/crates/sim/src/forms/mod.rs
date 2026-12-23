@@ -106,6 +106,7 @@
 //! Not here: accepting the intent (I4),
 //! queueing for a reserved thing (B7), things for several users, a thing made or set down where there is no slot (E4).
 
+pub mod ahead;
 pub mod amounts;
 mod links;
 pub mod stock;
@@ -2897,6 +2898,7 @@ impl Forms {
         runner.makes(here);
         runner.puts(&effects);
         runner.held(held);
+        runner.leave(noted.leave);
         let kinds = amounts::kinds_named(w.tree, node, &effects);
         self.runs.insert(
             run,
@@ -3145,11 +3147,20 @@ impl Forms {
         );
     }
 
-    /// Keeps what the asker of act `intent` named, its own thing among it, before [`Forms::start`]: asked again as each
-    /// walk, move and sit of its run begins, as a sit hands the body over and as its effects land
-    /// ([`Reach::out_of_sight`], #3915). What the world picked for the act is not among it.
-    pub fn named(&mut self, intent: Id, named: BTreeSet<Id>) {
-        self.noted.entry(intent).or_default().named = named;
+    /// Keeps what the asker of run `run` named, its own thing among it, as the run starts, whichever way it was started:
+    /// asked again as each later walk, move and sit of it begins, as a sit hands the body over and as its effects land
+    /// ([`Reach::out_of_sight`], #3915). What the world picked for the act is not among it. An act that waits for its
+    /// body to sit down or stand up keeps it too, and is asked as it starts.
+    pub fn named(&mut self, run: RunId, named: BTreeSet<Id>) {
+        let noted = match self.runs.get_mut(&run) {
+            Some(fr) => Some(&mut fr.noted),
+            None => (self.waiting.values_mut())
+                .find(|p| p.run == run)
+                .map(|p| &mut p.noted),
+        };
+        if let Some(noted) = noted {
+            noted.named = named;
+        }
     }
 
     /// Why run `run` may not go on: something its asker named is gone, or out of the asker's sight, since. Never of a
@@ -3160,12 +3171,22 @@ impl Forms {
         run: RunId,
     ) -> Option<Refusal> {
         let fr = self.runs.get(&run)?;
-        let noted = &fr.noted;
+        self.lost_to(w, fr.body, &fr.noted, fr.long.is_some())
+    }
+
+    /// [`Forms::lost_sight`] of an act of `body` by what is `noted` of it, begun or not; `long`: a long form's.
+    fn lost_to<G: Geometry, R: Reach>(
+        &self,
+        w: &World<'_, G, R>,
+        body: Id,
+        noted: &Noted,
+        long: bool,
+    ) -> Option<Refusal> {
         let leaves = noted.leave || noted.touch.as_ref().is_some_and(touch::Touch::gives_up);
-        if noted.named.is_empty() || leaves || fr.long.is_some() {
+        if noted.named.is_empty() || leaves || long {
             return None;
         }
-        w.reach.out_of_sight(&self.out, fr.body, &noted.named)
+        w.reach.out_of_sight(&self.out, body, &noted.named)
     }
 
     /// The answer to `arrival` (#9214): the body takes its place now, or its run ends by `still`'s refusal with nothing
@@ -4734,19 +4755,24 @@ impl Forms {
         });
         if let Some(p) = self.waiting.remove(&fr.body) {
             let (body, run) = (fr.body, p.run);
-            let opened = self.open(
-                w,
-                body,
-                p.node,
-                p.intent,
-                p.steps,
-                p.effects,
-                p.long,
-                p.limits,
-                now,
-                Some(run),
-                p.noted,
-            );
+            // What its asker named may have gone out of its sight while it waited (#3915): then it never starts, and
+            // the body doesn't get up for it.
+            let opened = match self.lost_to(w, body, &p.noted, p.long.is_some()) {
+                Some(r) => Err(r),
+                None => self.open(
+                    w,
+                    body,
+                    p.node,
+                    p.intent,
+                    p.steps,
+                    p.effects,
+                    p.long,
+                    p.limits,
+                    now,
+                    Some(run),
+                    p.noted,
+                ),
+            };
             match opened {
                 Ok(_) => self.late.push(run),
                 Err(r) => self.ended.push(Ended {

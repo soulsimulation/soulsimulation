@@ -38,13 +38,33 @@ fn seen_by(r: &Room, copy: &mut Client) -> Vec<&'static str> {
     r.made.iter().filter_map(there).collect()
 }
 
+/// What Soul `who` is answered to `verb` at `thing`; out of reach, it walks to where the answer says to stand and asks
+/// again.
+fn near(r: &mut Room, who: usize, verb: &str, thing: &str, args: &BTreeMap<u64, Value>) -> Got {
+    let id = r.made[thing];
+    let got = r.hands[who].act(verb, id, args.clone());
+    let Some(stand) = got.stand.filter(|_| got.reason == "out-of-reach") else {
+        return got;
+    };
+    let [x, y, z] = stand.at;
+    r.hands[who].walk_to(stand.on, v3(x, y, z));
+    let walked = socket_end(&mut r.hands[who].s);
+    assert_eq!(walked.kind, 1, "walks: {walked:?}");
+    r.hands[who].act(verb, id, args.clone())
+}
+
+fn take(r: &mut Room, who: usize, verb: &str, thing: &str) {
+    let got = near(r, who, verb, thing, &BTreeMap::new());
+    assert_eq!(got.kind, 1, "{verb} {thing}: {got:?}");
+    r.holds(who, thing);
+}
+
 fn put(r: &mut Room, who: usize, thing: &str, word: &str, on: Option<&str>) {
     let mut to = BTreeMap::from([(1, Value::Text(Name::new(word).unwrap()))]);
     if let Some(on) = on {
         to.insert(2, r.made[on].to_value());
     }
-    let id = r.made[thing];
-    let got = r.hands[who].act("hands:set-down", id, to);
+    let got = near(r, who, "hands:set-down", thing, &to);
     assert_eq!(got.kind, 1, "{thing} set down {word} {on:?}: {got:?}");
     if let Some(on) = on {
         let place = r.places()[thing].clone();
@@ -82,11 +102,10 @@ async fn i3915_what_stands_on_a_shut_thing_is_seen_and_taken_and_what_is_in_it_i
     };
     // As the creator placed them: one in each, and one on the trunk's lid, in a numbered place of it.
     both(&r, "as placed", [false; 2]);
-    r.done(0, "test:take", "jug", &[]);
+    take(&mut r, 0, "test:take", "jug");
     put(&mut r, 0, "jug", "place:on", Some("chest"));
     both(&r, "set on the shut chest", [false; 2]);
-    r.done(0, "test:take", "jug", &[]);
-    r.holds(0, "jug");
+    take(&mut r, 0, "test:take", "jug");
     put(&mut r, 0, "jug", "place:on", Some("chest"));
     // Opened and shut in between: what is in it is shown to who looks, and what is on it to both all along.
     r.done(1, "eden:open", "chest", &[]);
@@ -108,23 +127,20 @@ async fn i3915_what_stands_on_a_shut_thing_is_seen_and_taken_and_what_is_in_it_i
     let [kept, never] = missing(&mut r, "kept");
     assert_eq!((kept.0, kept.1.as_str()), (2, "thing-missing"));
     assert_eq!(kept, never);
-    r.done(1, "test:take", "jug", &[]);
-    r.holds(1, "jug");
+    take(&mut r, 1, "test:take", "jug");
 
     // The trunk carried off with what it bears, set down and handed its jug again: what is on it is seen, and what is
     // in it is not, in a hand as on the ground.
     put(&mut r, 1, "jug", "place:on", Some("trunk"));
     both(&r, "set on the trunk", [false; 2]);
-    r.done(0, "test:take", "trunk", &[]);
-    r.holds(0, "trunk");
+    take(&mut r, 0, "test:take", "trunk");
     both(&r, "the trunk in a hand", [false; 2]);
     put(&mut r, 0, "trunk", "place:here", None);
     both(&r, "the trunk set down", [false; 2]);
     let on = |r: &Room, thing: &str| r.places()[thing].0;
     let trunk = Some(r.made["trunk"]);
     assert_eq!(["jug", "coin", "pin"].map(|t| on(&r, t)), [trunk; 3]);
-    r.done(1, "eden:take", "pin", &[]);
-    r.holds(1, "pin");
+    take(&mut r, 1, "eden:take", "pin");
 
     // What was told as it was done to a Soul who stood by: the jug set on the chest, and never the coin.
     let (jug, chest, coin) = (r.made["jug"], r.made["chest"], r.made["coin"]);
@@ -160,7 +176,7 @@ async fn i3915_visitors_are_shown_what_stands_on_a_shut_thing_by_the_later_rule_
             },
         )
         .await;
-        r.done(0, "test:take", "jug", &[]);
+        take(&mut r, 0, "test:take", "jug");
         put(&mut r, 0, "jug", "place:on", Some("chest"));
         let newest = |r: &Room| {
             let parts = logged(&r.w);
@@ -174,7 +190,7 @@ async fn i3915_visitors_are_shown_what_stands_on_a_shut_thing_by_the_later_rule_
         assert!(!held(kept, set), "{tag}: in it");
         let (told, ..) = stream(&r.w, set, jug, &[]);
         assert!(!told.entries.iter().any(|(_, b)| names(b, kept)), "{tag}");
-        r.done(1, "test:take", "jug", &[]);
+        take(&mut r, 1, "test:take", "jug");
         let taken = newest(&r);
         let shown = stream(&r.w, taken, jug, &[]).2.last().unwrap().2;
         assert!(shown, "{tag}: in a hand");

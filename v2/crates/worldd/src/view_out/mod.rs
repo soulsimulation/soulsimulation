@@ -3663,6 +3663,9 @@ impl<S: ObjectStore> PublicWriter<S> {
             if w.keeps {
                 seed.insert(18, Value::Uint(1));
             }
+            if w.tops {
+                seed.insert(19, Value::Uint(1));
+            }
             let seed = wire(Value::Map(seed))?;
             w.baseline_text = obj_bytes(&object_map(&seed)?, 9)?;
             w.seed = w.put(&seed)?;

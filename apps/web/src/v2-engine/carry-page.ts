@@ -10,6 +10,10 @@ export type CarryHands={left:[number,number,number];right:[number,number,number]
 // assignment describes the adapter's unlabelled-pair drawing choice, never a native left/right fact.
 export type NativeCarryBody={body:string;crew:string;load:string;grip:string;phase:string;sinceUs:number;untilUs?:number;hands:CarryHands;order:[number,number];weight:number;assignment:Omit<DrawingAssignment,'order'>;preparing?:boolean};
 export type CarryPageFrame={at:number;loads:Record<string,NativePose>;bodies:Record<string,NativeCarryBody>;observations:CarryObservation[];preparations:CarryGrips[];contactStates:ReturnType<CarriedParts['recorded']['contactStates']>;phaseHistory:Record<string,CarryGrips[]>;evidence:Record<string,ReturnType<CarriedParts['recorded']['evidence']>>;errors:string[]};
+/** #6499: what a page's `bodies` were read from, for who draws them and needs more of the record than the holds of that moment (stoop.ts). */
+export type CarriersRead={bodies:Record<string,NativeCarryBody>;records:CarriedParts['recorded'];at:number;byBody:ReadonlyMap<string,string>;unsure:ReadonlySet<string>};
+const readFrom=new WeakMap<object,CarriersRead>();
+export const carriersFrom=(bodies:object)=>readFrom.get(bodies);
 let current:CarriedParts|null=null;
 let bodies:ReadonlyMap<string,string>=new Map();
 export const setNativeBodyEntities=(map:ReadonlyMap<string,string>)=>{bodies=map;};
@@ -59,6 +63,7 @@ export function carryPageAt(at:number,byBody:ReadonlyMap<string,string>,source:C
    bodies[entity]={body:h.body,crew:g.crew,load:g.load,grip:h.grip,phase:g.phase,sinceUs:g.sinceUs,hands,order,assignment:{source:choice.source,chosenAt:choice.chosenAt},weight,preparing:true};
   }
  }
+ readFrom.set(bodies,{bodies,records,at,byBody,unsure:ambiguous});
  const contactStates=records.contactStates(at);return{at,loads,bodies,observations,preparations:preparing.map(p=>p.grips),contactStates,phaseHistory:Object.fromEntries(contactStates.map(o=>[o.crew,records.phaseHistory(o.crew,at)])),evidence,errors};
 }
 

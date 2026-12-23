@@ -132,6 +132,8 @@ fn kinds() -> Vec<(&'static str, String)> {
         "eden:mosaic_board",
         // #9150: a Soul's body by the name the view tier follows bodies by.
         BODY,
+        // #9728: a thing that borrows a shipped entry.
+        "test:borrower",
         // #3915: a cart with a place on it, and a sign to tie to one.
         "test:cart",
         "test:sign",
@@ -385,6 +387,16 @@ fn tree_rules() -> TreeRules {
                         (2, BTreeSet::from(["thing".to_owned()])),
                         (3, BTreeSet::from(["family".to_owned()])),
                     ]),
+                    ..k("thing", &[], &[], None)
+                },
+            ),
+            // #9728: a thing that borrows a shipped entry, whichever its places are and whatever they take.
+            (
+                fullname("test:borrower"),
+                Kind {
+                    slots: (1..=40)
+                        .map(|s| (s, ["thing", "family"].map(str::to_owned).into()))
+                        .collect(),
                     ..k("thing", &[], &[], None)
                 },
             ),
