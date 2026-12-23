@@ -105,3 +105,79 @@ fn i9252_a_walker_is_past_a_body_that_closes_the_way_at_a_corner_within_4_s() {
     }
     assert!(late.is_empty(), "{late:?}");
 }
+
+/// TRIAL, never merged: the served walk past bodies at many places off the corner.
+#[test]
+#[ignore = "trial"]
+fn trial_served() {
+    let (one, other) = (by_the_house(11 * M, 0), by_the_house(2 * M, 9 * M));
+    let corner = by_the_house(8 * M, 6 * M);
+    let run = lockstep_with(move || one_stays(one, at2()));
+    walk_in(&run, other, 400);
+    let way = path(&run);
+    run.world.stop();
+    let near = (way.windows(2))
+        .flat_map(|w| {
+            let (p, q) = (w[0].1, w[1].1);
+            (0..=10)
+                .map(move |k| Vec3::new(p.x + (q.x - p.x) * k / 10, 0, p.z + (q.z - p.z) * k / 10))
+        })
+        .min_by_key(|p| dist(*p, corner))
+        .unwrap();
+    let l = dist(near, corner);
+    println!("S9252 alone: {} mm off the corner", l / 1000);
+    let mut cases: Vec<Vec<i64>> = (-4..=28).map(|k| vec![k * 25]).collect();
+    for a in 0..=10 {
+        cases.push(vec![a * 50, a * 50 + 400]);
+        cases.push(vec![a * 50, a * 50 + 500]);
+        cases.push(vec![a * 50, a * 50 + 400, a * 50 + 800]);
+    }
+    for offs in cases {
+        let holders: Vec<Vec3> = (offs.iter())
+            .map(|off| {
+                Vec3::new(
+                    near.x + (near.x - corner.x) * off * 1000 / l,
+                    0,
+                    near.z + (near.z - corner.z) * off * 1000 / l,
+                )
+            })
+            .collect();
+        for (from, to) in [(one, other), (other, one)] {
+            let hs = holders.clone();
+            let run = lockstep_with(move || {
+                let mut b = one_stays(from, hs[0])?;
+                let (town, ground) = town();
+                let frame = Frame {
+                    node: ground,
+                    slot: None,
+                };
+                for (k, h) in hs[1..].iter().enumerate() {
+                    let who = id(40 + k as u64);
+                    b.add_body(
+                        humanoid(),
+                        town.surfaces[&ground].place(who, frame, *h, Quat::IDENTITY)?,
+                    )?;
+                    b.runner.staying.insert(who);
+                }
+                Ok(b)
+            });
+            let (answer, rungs) = walk_in(&run, to, 700);
+            let way = path(&run);
+            let met = (way.iter()).find(|(_, p)| holders.iter().any(|h| dist(*p, *h) < M));
+            let past = (way.iter()).find(|(_, p)| {
+                holders
+                    .iter()
+                    .all(|h| dist(*p, to) + 300_000 < dist(*h, to))
+            });
+            let took = met.zip(past).map(|(a, b)| (b.0 - a.0) / 1000);
+            println!(
+                "S9252 offs {offs:?} back {}: past {took:?} ms, ok {}, ended {:?} ms, rungs {:?}",
+                from == other,
+                matches!(answer, (1, Ok(_))),
+                way.last().map(|w| w.0 / 1000),
+                names(&rungs)
+            );
+            run.world.stop();
+        }
+    }
+}

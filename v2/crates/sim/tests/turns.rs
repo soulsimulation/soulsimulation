@@ -1809,3 +1809,26 @@ fn i7664_two_reaching_a_links_two_ends_in_one_tick_land_two_radii_apart() {
         "two reaching the stair's two ends at once came within two radii: {nearest:?}"
     );
 }
+
+/// TRIAL, never merged: the stair's walk over other seeds, each seed's arrivals.
+#[test]
+#[ignore = "trial"]
+fn trial_more_seeds() {
+    let n = |k: &str| std::env::var(k).unwrap().parse::<u64>().unwrap();
+    let (from, many) = (n("L2FROM"), n("L2N"));
+    let next = std::sync::atomic::AtomicU64::new(from);
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                loop {
+                    let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if seed >= from + many {
+                        return;
+                    }
+                    let r = swap(seed, true, true, false);
+                    println!("SEED {seed} {} {}", r.arrived, by_the_ends(&r));
+                }
+            });
+        }
+    });
+}

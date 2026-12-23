@@ -53,6 +53,19 @@ if [[ $1 == seeds ]]; then
     t -p sim --test turns -- --ignored --exact i9251_a_hundred_seeds_of_the_stair --nocapture 2>&1 | grep -a "stair, a hundred\|test result"
   done
 fi
+if [[ $1 == served ]]; then
+  for v in 0 1; do
+    L2V=$v t -p worldd --test acts trial_served -- --ignored --nocapture >"out/served-$v.txt" 2>&1; tail -3 "out/served-$v.txt"
+  done
+  paste -d '|' <(grep -a S9252 out/served-0.txt) <(grep -a S9252 out/served-1.txt)
+fi
+if [[ $1 == more* ]]; then
+  export L2FROM=$((${1#more} * 200 - 99)) L2N=200
+  for v in 0 1; do
+    L2V=$v t -p sim --test turns trial_more_seeds -- --ignored --nocapture 2>&1 | grep -a "SEED\|test result" | sort -k2n >"out/more-$v.txt"
+    echo "form $v from $L2FROM: $(awk '/SEED/{a+=$(NF-1);e+=$NF;n++}END{print a, "of", 100*n, "arrive,", e, "by the ends"}' "out/more-$v.txt")"
+  done
+fi
 if [[ $1 == suites ]]; then
   unset L2V
   echo "== the suites, as committed"
