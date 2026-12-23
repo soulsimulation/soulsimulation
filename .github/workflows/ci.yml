@@ -84,4 +84,4 @@ jobs:
         run: node tools/first-day/hour.mjs --out .local/hour --part page --minutes 25 --gpu swiftshader
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        with: { name: page, path: '.local/hour/shots', retention-days: 3 }
+        with: { name: page, path: '.local/hour/browser/video', retention-days: 3 }

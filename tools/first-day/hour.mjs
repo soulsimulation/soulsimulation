@@ -51,7 +51,7 @@ function home(label) {
   return h;
 }
 
-let page = null, con = null, n = 0;
+let page = null, con = null, n = 0, keepWindow = false;
 /** A click as a hand makes it; a page drawn too slowly to hold still for one gets it from the script, and the step's line
  *  says so (`byScript` counts them). */
 let byScript = 0;
@@ -61,7 +61,7 @@ async function press(where, ms = 12_000) {
   if (ok) byScript++;
   return ok;
 }
-async function still(id, tag) { if (page) await shot(page, join(out, 'shots', `${id}-${tag}.png`)); }
+async function still(id, tag) { if (page && !keepWindow) await shot(page, join(out, 'shots', `${id}-${tag}.png`)); }
 /** One step: its time, what was answered, what the page showed. `fn` returns {ok, say, ...}; a throw is a failed step. */
 async function step(title, limit, fn) {
   const id = `S${String(++n).padStart(2, '0')}`;
@@ -90,7 +90,8 @@ async function pairOnPage(h, world, name, extra = []) {
   if (!card) return { ok: false, say: `no card on the page in 60 s; the client: ${brief((await running).answer)}` };
   await still(`S${String(n).padStart(2, '0')}`, `card-${name}`);
   let by = await approveCard(page, card), covered = false; const scripted = byScript;
-  if (!by) { covered = true; await page.locator('button.bring-agent-close').click({ timeout: 2000 }).catch(() => {}); by = await approveCard(page, card); }
+  if (!by && keepWindow) by = await approveCard(page, card);
+  if (!by && !keepWindow) { covered = true; await page.locator('button.bring-agent-close').click({ timeout: 2000 }).catch(() => {}); by = await approveCard(page, card); }
   if (!by && await press(page.locator(card.button).first(), 15_000)) by = byScript > scripted ? 'the script (no click landed)' : 'the card on the page';
   const approved = Date.now();
   const seenAt = await until(async () => ((await soulOnPage(name)) ? Date.now() : null), 60, 250);
@@ -275,22 +276,26 @@ const browser = await openBrowser({ out: join(out, 'browser'), gpu: opt('gpu', '
 /** The two page mends (#9959, #9960), in a real browser: the New Soul window as it is before the Soul comes and after, once
  *  taken and once not; then a first own look and a walk, with the camera's button read all the way. */
 async function pagePart() {
+  keepWindow = true;   // nothing here presses the window's own close button
   const stack = await startOldPage({ template: 'worlds/templates/eden-2026.json', dir: join(out, 'stack-page'), pkg: PKG, bin: process.env.V2_BIN });
   const me = home('me'), friend = home('friend'), box = 'section.bring-agent';
   const open = () => page.locator(box).count().then((c) => c > 0);
   const chip = async () => { const s = await pageState(page), m = s.souls.find((x) => x.name === NAME); return { t: Date.now(), ...s.chip, at: m?.p?.map((v) => Math.round(v * 10) / 10) }; };
   try {
     page = await browser.context.newPage(); con = watchConsole(page);
+    const gone = {}; page.on('response', (r) => { if (r.status() === 404) { const k = new URL(r.url()).pathname.replace(/[0-9a-f]{16,}/g, (x) => x.slice(0, 6) + '~'); (gone[k] ??= []).push(Date.now()); } });
     const world = stack.page;
     await step('open the world', 60, async () => { await page.goto(world); const s = await waitLive(page, 45); return { ok: s != null, say: `live after ${s} s` }; });
     await step('sign in', 40, async () => { const ok = await signIn(page); await waitLive(page, 20); return { ok, say: String(ok) }; });
     const window_ = async (name, copy) => { await press(page.locator('button.bring-agent-open, [data-menu="new-soul"]').first()); await page.locator(`${box} .bring-agent-name input`).first().fill(name, { timeout: 10_000 }); if (copy) await press(page.locator(`${box} button.primary`).first()); };
     await step('window: named and copied', 40, async () => { await window_(NAME, true); return { ok: await open(), say: `open ${await open()}` }; });
-    await step('window: closes when the Soul has come', 240, async () => { await me.fetch(world); const r = await pairOnPage(me, world, NAME); await friend.fetch(world); const shut = await until(async () => !(await open()), 15, 200); await sleep(3000); return { ok: r.ok && !!shut, say: `closed ${!!shut}; ${JSON.stringify(await chip())}; ${r.say}` }; });
+    await step('window: closes when the Soul has come', 240, async () => { await me.fetch(world); const line = []; let on = true; const watch = (async () => { let was = ''; while (on) { const now = `${await open() ? 'open' : 'closed'}, ${(await soulOnPage(NAME)) ? 'the Soul there' : 'no Soul'}`; if (now !== was) line.push([Date.now(), was = now]); await sleep(150); } })(); const r = await pairOnPage(me, world, NAME); await friend.fetch(world); const shut = await until(async () => !(await open()), 15, 200); await sleep(3000); on = false; await watch; return { ok: r.ok && !!shut, say: `closed ${!!shut}; ${JSON.stringify(line.map(([t, w]) => [(t - line[0][0]) / 1000, w]))}; ${JSON.stringify(await chip())}; ${r.say}` }; });
     await step('a first own look', 60, async () => { const before = await chip(), a = await me.cli('look', 'set', 'casual'), seen = []; for (let i = 0; i < 40; i++) { seen.push(await chip()); await sleep(200); } return { ok: a.ok !== false && seen.every((c) => c.camera === before.camera && c.followSoul === before.followSoul), before, seen, say: `${brief(a)}; before ${JSON.stringify(before)}; after ${JSON.stringify([...new Set(seen.map((c) => `${c.camera} ${c.followSoul}`))])}` }; });
-    await step('it walks off', 120, async (id) => { const b = await chip(), f = await me.find('fountain'), seen = []; let on = true; const watch = (async () => { for (let i = 0; on; i++) { seen.push(await chip()); if (i % 6 === 0) await still(id, `walk${String(i / 6).padStart(2, '0')}`); await sleep(500); } })(); const a = await me.act(90, `walk:${f.found[0]?.id ?? 'fountain'}`); on = false; await watch; const e = await chip(); return { ok: a.phase === 'done' && dist(b.at, e.at) > 1.5 && seen.every((c) => c.camera === 'follow'), seen, say: `${brief(a)}; ${dist(b.at, e.at)} m; ${JSON.stringify([...new Set(seen.map((c) => `${c.camera} ${c.followSoul}`))])}` }; });
-    await step('window: another name, not copied; it stays', 240, async () => { await window_(FRIEND, false); const r = await pairOnPage(friend, world, FRIEND); const text = await until(async () => { const t = await page.locator('.bring-agent-arrived').first().innerText({ timeout: 500 }); return t || null; }, 20); return { ok: r.ok && !!text && await open(), say: `open ${await open()}, says ${JSON.stringify(text)}; ${r.say}` }; });
+    await step('it walks off', 120, async (id) => { const b = await chip(), f = await me.find('fountain'), seen = []; let on = true; const watch = (async () => { for (let i = 0; on; i++) { seen.push(await chip()); await sleep(500); } })(); const a = await me.act(90, `walk:${f.found[0]?.id ?? 'fountain'}`); on = false; await watch; const e = await chip(); return { ok: a.phase === 'done' && dist(b.at, e.at) > 1.5 && seen.every((c) => c.camera === 'follow'), seen, say: `${brief(a)}; ${dist(b.at, e.at)} m; ${JSON.stringify([...new Set(seen.map((c) => `${c.camera} ${c.followSoul}`))])}` }; });
+    await step('window: another name, not copied; it stays', 240, async () => { await window_(FRIEND, false); await page.setViewportSize({ width: 375, height: 812 }); const r = await pairOnPage(friend, world, FRIEND); const text = await until(async () => { const t = await page.locator('.bring-agent-arrived').first().innerText({ timeout: 500 }); return t || null; }, 20); return { ok: r.ok && !!text && await open(), say: `open ${await open()}, says ${JSON.stringify(text)}; ${r.say}` }; });
     await step('its button goes to the Soul', 40, async () => { await press(page.locator('.bring-agent-arrived button').first()); await sleep(4000); return { ok: !(await open()) && (await pageState(page)).chip?.camera === 'follow', say: `open ${await open()}; ${JSON.stringify((await pageState(page)).chip)}; friend ${friend.soul}` }; });
+    await step('how far the page is behind at the end of a walk', 200, async () => { const a = await friend.act(170, `walk:${NAME}`), t0 = Date.now(), seen = []; for (let i = 0; i < 24; i++) { const d = dist((await soulOnPage(NAME))?.p, (await soulOnPage(FRIEND))?.p); seen.push([Math.round((Date.now() - t0) / 100) / 10, d]); await sleep(500); } return { ok: seen.at(-1)[1] < 4, seen, say: `${brief(a)}; seconds after the client's answer, metres on the page: ${JSON.stringify(seen)}; ticks ${JSON.stringify((await pageState(page)).ticks)}` }; });
+    for (const [k, v] of Object.entries(gone)) console.log(`404 x${v.length} over ${Math.round((v.at(-1) - v[0]) / 1000)} s ${k}`);
   } finally { for (const h of [me, friend]) await h.cli('quit').catch(() => {}); await stack.stop?.(); }
 }
 
