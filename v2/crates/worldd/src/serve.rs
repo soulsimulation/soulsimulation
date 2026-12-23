@@ -4399,7 +4399,7 @@ fn off_machine(
         Ok(true)
     })
     .map_err(refusal)?;
-    Ok(off)
+    Ok((off, may))
 }
 
 /// The world's time zone as its row in the directory `spec` names it (#8253, `directoryd::worlds::list::time_zone_of`),
