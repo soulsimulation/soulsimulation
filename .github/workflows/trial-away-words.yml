@@ -1,0 +1,75 @@
+# A trial, not for main: the published client 0.6.37 and words said to a Soul while its client runs and while it is
+# stopped, on this branch's programs and on those of Souls 0.197. Everything runs on the job's own machine; publishes nothing.
+name: trial-away-words
+on:
+  push:
+    branches: [trial/0637-away-words]
+permissions:
+  contents: read
+concurrency: { group: trial-away-words, cancel-in-progress: true }
+jobs:
+  trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix: { programs: [here, '0.197'] }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRAIN_MODE: fake
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - if: matrix.programs == '0.197'
+        name: The kit's programs, by the client's own pin
+        run: |
+          git clone -q --depth 1 --branch v0.6.37 https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul" && cd "$RUNNER_TEMP/soul"
+          npm install --no-audit --no-fund && node tools/kit.mjs fetch
+          for p in worldd gatewayd directoryd testworld; do
+            f=$(find kit/bin -type f -name "$p" | head -1); test -n "$f"
+            echo "$(echo $p | tr a-z A-Z)=$PWD/$f" >> "$GITHUB_ENV"
+          done
+      - if: matrix.programs == 'here'
+        name: Restore cargo cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - if: matrix.programs == 'here'
+        name: Build this branch's programs
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          cargo build --locked -p worldd -p gatewayd -p directoryd -p testworld
+      - run: npm install --no-save --no-package-lock --no-audit --no-fund --prefix packages zod@4.6.7
+      - name: Which list shows a word, said while the client runs and while it is stopped
+        id: probe
+        continue-on-error: true
+        working-directory: v2
+        run: node --test --test-reporter=spec client/test/compat/pinned/walk.probe.mjs
+      - name: The changed walk of 0.6.37 and 0.6.36
+        id: walk
+        continue-on-error: true
+        working-directory: v2
+        run: |
+          WALK_PART=0/25 node --test --test-reporter=spec client/test/compat/pinned/walk.test.mjs
+          WALK_PART=1/25 node --test --test-reporter=spec client/test/compat/pinned/walk.test.mjs
+      - name: A gateway that keeps nothing fails the walk
+        id: nothing
+        continue-on-error: true
+        working-directory: v2
+        run: |
+          sed -i "s/, '--inbox-dir', join(folder, 'inbox')\]/]/; s/^  world = { directory/  mkdirSync(join(folder, 'inbox'), { recursive: true });\n&/" client/test/compat/pinned/walk.test.mjs
+          ! grep -q "'--inbox-dir'" client/test/compat/pinned/walk.test.mjs
+          if WALK_PART=0/25 node --test --test-reporter=spec client/test/compat/pinned/walk.test.mjs > "$RUNNER_TEMP/nothing.txt" 2>&1; then cat "$RUNNER_TEMP/nothing.txt"; exit 1; fi
+          grep -E "timed out waiting for|✔|✖" "$RUNNER_TEMP/nothing.txt"
+          grep -q "timed out waiting for the gateway keeping words for Alder" "$RUNNER_TEMP/nothing.txt"
+      - run: test "${{ steps.probe.outcome }} ${{ steps.walk.outcome }} ${{ steps.nothing.outcome }}" = "success success success"
