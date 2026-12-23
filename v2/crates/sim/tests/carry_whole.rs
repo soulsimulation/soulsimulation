@@ -38,7 +38,15 @@ const MORE: &str = r#"[
                "y0": 0, "y1": 940}]},
   {"id": "x_far", "def": "x-far@1", "ref": "x-far@1", "parent": null, "pose": [90000, 0, 60000, 30000],
    "world": [90000, 0, 60000, 30000], "scale_ppm": 1000000, "name": "x-far",
-   "solids": [[0, -60000, 400, 400, 0, 0, 1200, 0, 0]]}
+   "solids": [[0, -60000, 400, 400, 0, 0, 1200, 0, 0]]},
+  {"id": "x_porch", "def": "x-deck@1", "ref": "x-deck@1", "parent": null, "pose": [110000, 0, 0, 0],
+   "world": [110000, 0, 0, 0], "scale_ppm": 1000000, "name": "x-porch",
+   "solids": [[0, 0, 1000, 500, 0, 0, 380, 0, 0], [-1600, 0, 50, 1100, 0, 0, 2000, 0, 0],
+              [1600, 0, 50, 1100, 0, 0, 2000, 0, 0], [0, -1100, 1700, 50, 0, 0, 2000, 0, 0]],
+   "floors": [{"level": 1, "y": 400, "polygon": [[-1500, -1000], [1500, -1000], [1500, 1000], [-1500, 1000]]}]},
+  {"id": "x_ledge", "def": "x-deck@1", "ref": "x-deck@1", "parent": null, "pose": [110000, 0, 3700, 0],
+   "world": [110000, 0, 3700, 0], "scale_ppm": 1000000, "name": "x-ledge",
+   "floors": [{"level": 1, "y": 900, "polygon": [[-2500, -1500], [2500, -1500], [2500, 1500], [-2500, 1500]]}]}
 ]"#;
 
 /// The village's facts with [`MORE`] and `extra` plain boxes in a far field.
@@ -190,16 +198,20 @@ impl World {
     }
 
     fn pose(&self, x: i64, z: i64, yaw: i64) -> Pose {
+        self.pose_at([x, 0, z], yaw)
+    }
+
+    fn pose_at(&self, [x, y, z]: [i64; 3], yaw: i64) -> Pose {
         Pose {
             frame: Frame {
                 node: self.ground,
                 slot: None,
             },
-            position: Vec3::new(x, 0, z),
+            position: Vec3::new(x, y, z),
             orientation: Quat::from_yaw_mdeg(yaw).unwrap(),
             support: Support::Surface {
                 surface: self.ground,
-                height: 0,
+                height: y,
             },
         }
     }
@@ -208,6 +220,7 @@ impl World {
         // An entry writes its own node, and makes nodes under it.
         let own = match &change {
             Change::Remove { node } | Change::Set { node, .. } => *node,
+            Change::Create { pose, .. } => pose.frame.node,
             _ => self.ground,
         };
         let e = Effect {
@@ -237,7 +250,7 @@ impl World {
     /// A thing comes, goes, or has its boxes changed, among the platforms and in the village.
     fn change(&mut self, tree: &mut Tree) {
         let (x, z) = (
-            self.any(120_000) as i64 * 1_000 - 15 * M,
+            self.any(130_000) as i64 * 1_000 - 15 * M,
             self.any(12_000) as i64 * 1_000 - 6 * M,
         );
         let (yaw, half, high) = (
@@ -249,11 +262,13 @@ impl World {
             0 | 1 => {
                 let node = self.mint.mint().unwrap();
                 let far = self.any(2) as i64 * 30_000;
+                // On the ground, or as high as a raised floor.
+                let up = [0, 0, 400_000, 900_000][self.any(4) as usize];
                 self.put.push(node);
                 let c = Change::Create {
                     node,
                     kind: self.kind.clone(),
-                    pose: self.pose(x, z, yaw),
+                    pose: self.pose_at([x, up, z], yaw),
                     audience: Audience::Everyone,
                     fields: BTreeMap::from([(F_SOLIDS, a_box([far, 0], half, high))]),
                 };
@@ -340,6 +355,58 @@ fn the_ground_kept_is_the_ground_after_every_change() {
         counts.insert(held(&im.tree, w.ground, &format!("change {k}")));
     }
     assert!(counts.len() > 20, "the changes change it");
+}
+
+/// A crate set down on a floor 900 mm up reaches over its edge, before the only free edge of the porch next to it: the
+/// porch loses its tread there, and the low box on it has nothing to be measured from. Nothing of the porch changed, and
+/// the crate stands higher than any square of the ground is cut. Taken up again, the porch is as it was. The crate is
+/// the ground's child, then the ledge's.
+#[test]
+fn a_crate_on_a_raised_floor_changes_the_porch_beside_it() {
+    let mut im = village(0);
+    let mut w = world(&im);
+    let ledge = im.nodes["x_ledge"];
+    let deck = im.tree.node(im.tree.handle(ledge).unwrap()).unwrap();
+    let deck = deck.kind().as_str().to_owned();
+    let crate_kind = plain(w.kind.as_str()).to_owned();
+    (w.rules.kinds.get_mut(&deck).unwrap().children).insert(crate_kind);
+    let lies = held(&im.tree, w.ground, "before");
+    let before = Fixed::of(&im.tree, w.ground).unwrap();
+    // The porch's low box: 2 m wide, 1 m deep, its top 380 mm up.
+    let low = |f: &Fixed| {
+        (f.quads.iter().zip(&f.heights))
+            .find(|(q, _)| {
+                q.iter()
+                    .all(|p| (p[0] - 110 * M).abs() == M && p[1].abs() == M / 2)
+            })
+            .map(|(_, h)| *h)
+    };
+    assert_eq!(low(&before), Some([-200_000, 180_000]), "from its tread");
+    for on in [w.ground, ledge] {
+        let node = w.mint.mint().unwrap();
+        let mut pose = w.pose_at([110 * M, 900_000, 2_600_000], 0);
+        if on == ledge {
+            pose.frame.node = ledge;
+            pose.position = Vec3::new(0, 900_000, -1_100_000);
+            pose.support = Support::Surface {
+                surface: ledge,
+                height: 900_000,
+            };
+        }
+        let put = Change::Create {
+            node,
+            kind: w.kind.clone(),
+            pose,
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(F_SOLIDS, a_box([0, 0], 1_600, 600))]),
+        };
+        w.commit(&mut im.tree, put);
+        held(&im.tree, w.ground, "a crate on the ledge");
+        assert_eq!(low(&Fixed::of(&im.tree, w.ground).unwrap()), None);
+        w.commit(&mut im.tree, Change::Remove { node });
+        assert_eq!(held(&im.tree, w.ground, "taken up"), lies);
+        assert!(Fixed::of(&im.tree, w.ground).unwrap() == before);
+    }
 }
 
 /// Two copies of one world go their own ways and are read in turn on one thread, as the engine's tick reads its tree
