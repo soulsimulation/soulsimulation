@@ -1,0 +1,42 @@
+# Trial, never merged (#9895): a creator's list of letters.
+name: trial-9895
+on: { push: { branches: [trial/9895-creator-letters] } }
+permissions: { contents: read }
+defaults: { run: { shell: 'bash -eo pipefail {0}', working-directory: v2 } }
+jobs:
+  letters:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env: { CARGO_INCREMENTAL: '0', CARGO_PROFILE_DEV_DEBUG: line-tables-only, BRAIN_MODE: fake }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - id: a
+        continue-on-error: true
+        run: cargo fmt -p directoryd --check && cargo clippy -p directoryd --all-targets --locked -- -D warnings 2>&1 | tail -80
+      - id: b
+        continue-on-error: true
+        run: cargo test -p directoryd --locked 2>&1 | grep -vE '^test .* ok$|Compiling|Download' | tail -150
+      - id: c
+        name: The new tests against the directory as it was; each must fail
+        continue-on-error: true
+        run: |
+          cp crates/directoryd/tests/letters.rs /tmp/letters.rs
+          git worktree add -q /tmp/before 008c062fdc
+          cp /tmp/letters.rs /tmp/before/v2/crates/directoryd/tests/
+          cd /tmp/before/v2; cargo test -p directoryd --locked --test letters --target-dir /tmp/before-target > /tmp/before.txt 2>&1 || true
+          grep -E '^test |panicked|assertion|test result|^error' /tmp/before.txt | cut -c1-300
+          [ "$(grep -cE '^test .* FAILED$' /tmp/before.txt)" = 5 ]
+      - id: d
+        name: A switch back to the last release and forth again, and the time a list takes
+        continue-on-error: true
+        run: |
+          cargo build --release -p directoryd --bin directoryd --locked 2>&1 | tail -2
+          git worktree add -q /tmp/last v0.197; git -C /tmp/last log -1 --format=%H
+          (cd /tmp/last/v2 && cargo build --release -p directoryd --bin directoryd --locked --target-dir /tmp/last-target 2>&1 | tail -2)
+          sha256sum target/release/directoryd /tmp/last-target/release/directoryd
+          python3 ../.github/trial/letters.py target/release/directoryd /tmp/last-target/release/directoryd
+      - if: always()
+        run: |
+          echo "a ${{ steps.a.outcome }} b ${{ steps.b.outcome }} c ${{ steps.c.outcome }} d ${{ steps.d.outcome }}"
+          [ "${{ steps.a.outcome }}${{ steps.b.outcome }}${{ steps.c.outcome }}${{ steps.d.outcome }}" = successsuccesssuccesssuccess ]
