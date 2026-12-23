@@ -526,13 +526,19 @@ impl Measures {
             ",\"stream_files\":{{\"queued\":{queued},\"queued_bytes\":{queued_bytes},\"done\":{done},\"busy_ms\":{}}}",
             busy_ns / 1_000_000
         );
-        BACKUP.json("stream_backup", &mut o);
+        match BACKUP_LATE.field(BACKUP.is("degraded")) {
+            Some(late) => BACKUP.json_with("stream_backup", &late, &mut o),
+            None => BACKUP.json("stream_backup", &mut o),
+        }
         CLEANUP.json(&mut o);
         match log_waits() {
             Some(fields) => SHIPPING.json_with("shipping", &fields, &mut o),
             None => SHIPPING.json("shipping", &mut o),
         }
-        WORLD_BACKUP.json("backup", &mut o);
+        match last_pass(&BACKUP_PASS) {
+            Some(pass) => WORLD_BACKUP.json_with("backup", &pass, &mut o),
+            None => WORLD_BACKUP.json("backup", &mut o),
+        }
         ARCHIVE.json_with(
             "archive",
             &archive_fields(&ARCHIVE, &ARCHIVE_QUEUE, &ARCHIVE_LATE),
@@ -1342,22 +1348,47 @@ fn log_waits() -> Option<String> {
     Some(format!("\"waiting\":{n},\"behind_s\":{}", age.as_secs()))
 }
 
-/// #9769: since when the health writer has seen the archiver behind.
-static ARCHIVE_LATE: Mutex<Option<Instant>> = Mutex::new(None);
+/// #9769: since when the health writer has seen a helper behind its store.
+struct Late(Mutex<Option<Instant>>);
 
-/// The archiver's backlog, and `behind_s` while it is behind: how long this spell has lasted.
-fn archive_fields(archive: &Stream, queue: &Backlog, late: &Mutex<Option<Instant>>) -> String {
-    let mut late = late.lock().unwrap_or_else(|e| e.into_inner());
-    if !archive.is_behind() {
-        *late = None;
-        return queue.fields();
+static ARCHIVE_LATE: Late = Late(Mutex::new(None));
+static BACKUP_LATE: Late = Late(Mutex::new(None));
+
+impl Late {
+    /// `"behind_s":n` while it is `behind`: how long this spell has lasted.
+    fn field(&self, behind: bool) -> Option<String> {
+        let mut since = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if !behind {
+            *since = None;
+            return None;
+        }
+        let s = since.get_or_insert_with(Instant::now).elapsed().as_secs();
+        Some(format!("\"behind_s\":{s}"))
     }
-    let since = *late.get_or_insert_with(Instant::now);
-    format!(
-        "{},\"behind_s\":{}",
-        queue.fields(),
-        since.elapsed().as_secs()
-    )
+}
+
+/// The archiver's backlog, and `behind_s` while it is behind.
+fn archive_fields(archive: &Stream, queue: &Backlog, late: &Late) -> String {
+    match late.field(archive.is_behind()) {
+        Some(late) => format!("{},{late}", queue.fields()),
+        None => queue.fields(),
+    }
+}
+
+/// #9769: when the backup's thread last ended a pass over the world's own stores, or began its first.
+static BACKUP_PASS: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// The backup's thread starts, or a pass of it has ended: `state` is [`WORLD_BACKUP`]'s from now on.
+pub fn backup_passed(state: String) {
+    *BACKUP_PASS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    WORLD_BACKUP.set_json(state);
+}
+
+/// `"last_pass_s":n`: how long ago that was. It is counted by the health writer, so it goes on when the thread hangs or
+/// has panicked, while `state` stays the thread's last word.
+fn last_pass(at: &Mutex<Option<Instant>>) -> Option<String> {
+    let at = (*at.lock().unwrap_or_else(|e| e.into_inner()))?;
+    Some(format!("\"last_pass_s\":{}", at.elapsed().as_secs()))
 }
 
 /// #9580: how the backup of the world's own stores stands (`backup` in `health.json`; `worldd::backup_claim::health`).
@@ -1549,10 +1580,12 @@ impl Stream {
 
     /// Whether a running helper waits for the store ([`Stream::behind`]).
     pub fn is_behind(&self) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .starts_with("{\"state\":\"behind\"")
+        self.is("behind")
+    }
+
+    fn is(&self, state: &str) -> bool {
+        let said = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        said.starts_with(&format!("{{\"state\":\"{state}\""))
     }
 
     fn set(&self, json: String) {
@@ -1756,7 +1789,7 @@ mod tests {
             Stream(Mutex::new(String::new())),
             Backlog(Mutex::new((0, 0, 0))),
         );
-        let late = Mutex::new(None);
+        let late = Late(Mutex::new(None));
         let json = || {
             let mut o = String::new();
             archive.json_with("archive", &archive_fields(&archive, &queue, &late), &mut o);
@@ -1770,7 +1803,7 @@ mod tests {
             ",\"archive\":{\"state\":\"behind\",\"fault\":\"store-unreachable: k: timeout: receive response\",\"tries\":3,\"next_try_ms\":4000,\"queued\":2,\"queued_bytes\":25,\"in_log\":7,\"behind_s\":0}"
         );
         // The spell goes on from try to try, and a new one is counted from its own start.
-        *late.lock().unwrap() = Instant::now().checked_sub(Duration::from_secs(70));
+        *late.0.lock().unwrap() = Instant::now().checked_sub(Duration::from_secs(70));
         archive.behind("store-unreachable: k: timeout: receive response", 4, 8000);
         assert!(json().ends_with(",\"behind_s\":70}"), "{}", json());
         archive.current();
@@ -1780,6 +1813,17 @@ mod tests {
         );
         archive.behind("store-unreachable: k: timeout: receive response", 1, 1000);
         assert!(json().ends_with(",\"behind_s\":0}"), "{}", json());
+    }
+
+    /// #9769: the age of the backup's last pass goes on whatever its state says, and a pass ends it.
+    #[test]
+    fn a_backup_whose_thread_ends_no_pass_grows_old() {
+        let at = Mutex::new(None);
+        assert_eq!(last_pass(&at), None, "no backup runs: no field");
+        *at.lock().unwrap() = Instant::now().checked_sub(Duration::from_secs(901));
+        assert_eq!(last_pass(&at).unwrap(), "\"last_pass_s\":901");
+        *at.lock().unwrap() = Some(Instant::now());
+        assert_eq!(last_pass(&at).unwrap(), "\"last_pass_s\":0");
     }
 
     /// The Souls embodied as the last tick left them are `souls` in `health.json`; never set, no field (26 Nov).

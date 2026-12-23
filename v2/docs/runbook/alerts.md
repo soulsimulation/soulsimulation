@@ -75,8 +75,8 @@ fix.**
 | `stream` | public stream (`health.json` `stream.state`) is `stopped`, still `recovering` more than 5 minutes after its last start, or `degraded` (its recovery refused, tried again) for more than 15 minutes, timed by the watcher from the run that first saw it (#8431): the world answers but no viewer sees it. The message names the fault |
 | `restarting` | started three times or more in the last 15 minutes (a world killed every few minutes never reaches `restart-loop`) |
 | `late ticks` | ticks on time under 99 % between two runs, on two runs in a row (#6527): from the world's own counters (`health.json` `ticks.count` and `over_budget`); a run whose counters fell, a restart, is skipped |
-| `backup` | copies off the machine have been behind, or their store has given no answer, for 15 minutes (#9769): `health.json`'s `backup` (its stores), `shipping` (its log) and `archive` (its history), each by its own `behind_s`; a start that waits for its store, by the time since the run that first saw it. It heals by itself |
-| `claim` | claim is held by another process (`backup.state` is `claim-taken`): told at once, for what this process writes is not in the world's backup any more |
+| `backup` | copies off the machine have been behind, or their store has given no answer, for 15 minutes (#9769): `health.json`'s `backup` (its stores), `shipping` (its log), `archive` (its history) and `stream_backup` (its public stream's copy), each by its own `behind_s`; a start that waits for its store, by the time since the run that first saw it. It heals by itself, but for `its backup has stopped looking at its stores`: its thread has ended no look at them for 15 minutes (`backup.last_pass_s`; one a second is right), so it hangs or has panicked, and what `backup.state` says is old |
+| `claim` | claim is held by another process (`backup.state` is `claim-taken`), or its public stream's copy is written by one (`stream_backup.state` is `fenced`): told at once, for what this process writes is not in the world's copies any more |
 | `archive` | history archiver ended, on a refusal of its store or by a panic (`archive.state` is `stopped`): told at once. Only a store that does not answer is tried again, so no history is written any more, and the log on the disk is never cut, until the world is started again |
 | `backup setting` | machine's setting of the backup's bucket is gone (`backup.state` is `off`, and was not before): told at once. A world that never had one is not told: it has none by choice |
 
@@ -88,15 +88,17 @@ again or cannot tell yet stays in trouble until then.
 **What to do for `backup`, `claim` and `archive`:** [restore-stores.md](restore-stores.md) says what each state of a
 backup means. For one world, read its journal for `backup: not shipped` and `the archive is behind`. For the machine, the
 store or the bucket is what gives no answer: its provider's status and the keys in `secrets.env` first. The worlds go on
-and ship what waits by themselves once it answers; a restart ships nothing sooner. For `claim`, find the second process of that world (a copy of its
-folder that was started, or a folder left by a move) and stop the one that should not run. For `archive`, `health.json`
+and ship what waits by themselves once it answers; a restart ships nothing sooner. Only a backup that has stopped looking at its stores needs one: look for `thread 'backup' panicked` in the world's journal
+first and keep it, then restart the world. For `claim`, find the second process of that world (a copy of its
+folder that was started, or a folder left by a move) and stop the one that should not run; for a stream's copy, `fenced` in
+[world-restarting.md](world-restarting.md) says how the right one goes on. For `archive`, `health.json`
 has the refusal (`archive.fault`): mend its cause first, then restart the world; it archives on from its log, which has
 kept what is missing. Until then watch the disk. For `backup setting`, compare `SOULS_BACKUP_URL` in the settings the
 machine's worlds start with against what it was: a release or a hand took it away. Put it back and restart the worlds;
 each then ships everything it has.
 
 Not told: a world that is never awake for 15 minutes at a time, and one that goes to sleep behind before it was told
-(`ops support-ship --check` finds both), and the backup's own thread if it panics, whose last state then stays.
+(`ops support-ship --check` finds both).
 
 The instance itself is trouble when its look does not answer in 8 s, or answers anything but a list of worlds, and
 `memory` when the slice's anonymous bytes are 85 % of its cap or more (`--memory-pct` on the watcher, which judges it,

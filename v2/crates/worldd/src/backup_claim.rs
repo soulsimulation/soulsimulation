@@ -135,6 +135,9 @@ pub fn may<S: Store + Clone + Send + 'static>(
     })
 }
 
+/// `backup` in `health.json` until the first pass over the stores has ended (#9769).
+pub const STARTING: &str = "{\"state\":\"starting\"}";
+
 /// `backup` in `health.json`: `state`, and with any store behind how many are and for how long (the longest, in
 /// seconds). `current` is said only of a world whose copies are all in the bucket under its own claim: `claim-taken`,
 /// `claim-unread` and `behind` (the bucket, or a store's own files) are failures, `no-store` a world that ships with no

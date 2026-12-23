@@ -14,7 +14,7 @@ import { ISSUE_TITLE, TEST_LINE, dailyMarkdown, facts, factsMarkdown, lateParts,
 
 const W = (n) => `00aa${n}-01-0`;
 
-/** A worlds root with fake worlds: `set(world, {state, ticks, written, ageMs, oldestUs, stream, backup, shipping, archive})` writes its files as O1 and O4 would. */
+/** A worlds root with fake worlds: `set(world, {state, ticks, written, ageMs, oldestUs, stream, backup, shipping, archive, stream_backup})` writes its files as O1 and O4 would. */
 function machine() {
   const root = mkdtempSync(join(tmpdir(), 'o15-'));
   for (const d of ['health', 'worlds', 'cache', 'directory/alarms', 'cgroup']) mkdirSync(join(root, d), { recursive: true });
@@ -33,6 +33,7 @@ function machine() {
       ...(s.backup ? { backup: s.backup } : {}),
       ...(s.shipping ? { shipping: s.shipping } : {}),
       ...(s.archive ? { archive: s.archive } : {}),
+      ...(s.stream_backup ? { stream_backup: s.stream_backup } : {}),
     }));
   };
   return {
@@ -338,6 +339,47 @@ test('#9769 short spells with everything shipped between them never add up, and 
   assert.equal(await m.go(2), 3);
   assert.match(m.sent[1], /- backup of world 00aa1-01-0 on a: backup: its store gives no answer, for 15 min$/);
   assert.match(m.sent[2], /^Souls recovered:\n- instance a /);
+});
+
+test('#9769 a backup whose thread hangs or has ended is told after 15 min, whatever its last word says', async (t) => {
+  const m = await off(t, 4), says = (state, last_pass_s) => m.a.set(W(1), { ...WELL, backup: { state, last_pass_s } });
+  for (const [state, age] of [['current', 1], ['starting', 400], ['current', 899]]) {
+    says(state, age);
+    assert.equal(await m.go(), 0, `${state}, ${age} s`);
+  }
+  says('current', 901);
+  assert.equal(await m.go(), 1);
+  assert.match(m.sent[0], /- backup of world 00aa1-01-0 on a: backup: its backup has stopped looking at its stores, for 15 min$/);
+  // Started again: its first look is under way.
+  says('starting', 300);
+  assert.equal(await m.go(), 1);
+  says('current', 0);
+  assert.equal(await m.go(), 2);
+  assert.match(m.sent[1], /^Souls recovered:\n- backup of world 00aa1-01-0 on a /);
+  says('starting', 1000);
+  assert.equal(await m.go(), 3, 'one whose first look never ends');
+});
+
+test("#9769 a public stream's copy that is behind is told after 15 min, one that another process writes at once", async (t) => {
+  const m = await off(t, 4), says = (stream_backup) => m.a.set(W(1), { ...WELL, stream_backup });
+  says({ state: 'degraded', tries: 4, behind: 90, behind_s: 890 });
+  assert.equal(await m.go(), 0);
+  says({ state: 'degraded', tries: 5, behind: 95, behind_s: 1190 });
+  assert.equal(await m.go(), 1);
+  assert.match(m.sent[0], /- backup of world 00aa1-01-0 on a: backup: its public stream's copy is behind, for 20 min$/);
+  says({ state: 'current' });
+  assert.equal(await m.go(), 2);
+  says({ state: 'fenced', fault: 'stream-fenced' });
+  assert.equal(await m.go(), 3);
+  assert.match(m.sent[2], /- claim of world 00aa1-01-0 on a: claim: another process has written the copy of the public stream of world 00aa1-01-0 in the store, so this one no longer writes it$/);
+  // Its claim is held all the while, and a stream that starts again says nothing: neither ends it.
+  for (const s of [undefined, { state: 'degraded', tries: 1, behind: 3, behind_s: 2 }]) {
+    says(s);
+    assert.equal(await m.go(), 3);
+  }
+  says({ state: 'current' });
+  assert.equal(await m.go(), 4);
+  assert.match(m.sent[3], /^Souls recovered:\n- claim of world 00aa1-01-0 on a /);
 });
 
 test('#9769 a bucket setting that is lost is told at once, one that was never there is not', async (t) => {

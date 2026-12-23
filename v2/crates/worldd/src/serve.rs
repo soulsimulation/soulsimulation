@@ -5258,11 +5258,13 @@ fn serve(args: &[String]) -> R<()> {
     let with = directoryd::backup::With {
         may,
         standing: Some(Box::new(move |s| {
-            measures::WORLD_BACKUP.set_json(worldd::backup_claim::health(Some(s), claims));
+            measures::backup_passed(worldd::backup_claim::health(Some(s), claims));
         })),
         ..Default::default()
     };
-    if !ships {
+    if ships {
+        measures::backup_passed(worldd::backup_claim::STARTING.to_owned());
+    } else {
         measures::WORLD_BACKUP.set_json(worldd::backup_claim::health(None, claims));
     }
     let backup = directoryd::backup::run("worldd", dir.clone(), stores, with, &strip)

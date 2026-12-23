@@ -37,10 +37,10 @@
 // both tests use the same table and each names the other.
 //
 // A world's copies off the machine (#9769), judged here from the look's `kept` (copies()), each a state: `backup` when its
-// backup, its log or its history has been behind, or its store has given no answer, for KEPT_MS (15 min); it heals by
-// itself. Each reason has its own time: the world's own count, and only where it gives none (a start that waits for its
+// backup, its log, its history or its public stream's copy has been behind, its store has given no answer, or its backup
+// has not looked at its stores, for KEPT_MS (15 min); only the last does not heal by itself. Each reason has its own time: the world's own count, and only where it gives none (a start that waits for its
 // store, an older build) the time since the run that first saw it, begun again once a look has seen it well. `claim` at
-// once: another process holds the world's claim. `archive` at once: the thread that writes its history ended, for good,
+// once: another process holds the world's claim, or writes its public stream's copy. `archive` at once: the thread that writes its history ended, for good,
 // and the log on the disk is never cut again. `backup setting` at once: a world that had a bucket has none; one that never
 // had one has chosen so. When half of the machine's worlds or more say the same at once (two at least), the cause is not
 // one world's: one message for the machine (`backups on <instance>`, `claims`, `archives`, `backup settings`) and none for
@@ -334,7 +334,8 @@ export const when = (ms) => `${new Date(ms).toISOString().slice(0, 16).replace('
  *  the world's own count, or null when it gives none (a start that waits for its store has counted from that start only);
  *  `well`, seen to be right. Neither is not known: a field that is not there yet, a log still catching up. */
 export function standing(kept) {
-  const b = kept?.backup, l = kept?.log, a = kept?.archive, silent = 'its store gives no answer';
+  const b = kept?.backup, l = kept?.log, a = kept?.archive, s = kept?.stream, silent = 'its store gives no answer';
+  const pass = Number.isFinite(b?.last_pass_s) ? b.last_pass_s * 1000 : null;
   const age = (x) => (Number.isFinite(x?.behind_s) ? x.behind_s * 1000 : null), starting = (x) => ['degraded', 'recovering'].includes(x?.state);
   const of = (bad, ms, well) => ({ bad: bad || null, ms, well });
   return {
@@ -344,8 +345,14 @@ export function standing(kept) {
       // The last records always wait for their piece, up to 10 s: only an age over the bar is behind.
       log: of(starting(l) ? silent : age(l) > KEPT_MS && 'its log is behind', starting(l) ? null : age(l), l?.state === 'current' && !(age(l) > SHIPPED_MS)),
       history: of(starting(a) ? silent : a?.state === 'behind' && 'its history is behind', starting(a) ? null : age(a), a?.state === 'current'),
+      stream: of(s?.state === 'degraded' && "its public stream's copy is behind", age(s), s?.state === 'current'),
+      // It looks at every store once a second. When it hangs or has ended, all its other words are old ones.
+      pass: of(pass > KEPT_MS && 'its backup has stopped looking at its stores', pass, pass != null && pass <= SHIPPED_MS),
     },
-    claim: { claim: of(b?.state === 'claim-taken' && 'taken', Infinity, b?.state === 'current') },
+    claim: {
+      claim: of(b?.state === 'claim-taken' && 'taken', Infinity, b?.state === 'current'),
+      stream: of(s?.state === 'fenced' && 'fenced', Infinity, s?.state === 'current'),
+    },
     archive: { archive: of(a?.state === 'stopped' && 'ended', Infinity, a?.state === 'current') },
     'backup setting': { bucket: of(b?.state === 'off' && 'gone', Infinity, !!b && b.state !== 'off') },
   };
@@ -366,7 +373,7 @@ export function copies(instName, looks, state, down, t) {
     if ((b && b !== 'off') || had) buckets[at] = b && b !== 'off' ? t : had;
     // A world with no bucket from the start has chosen so.
     if (!had) now['backup setting'].bucket.bad = null;
-    const awake = !!w.kept && !!((b && (b !== 'off' || had)) || w.kept.log || w.kept.archive);
+    const awake = !!w.kept && !!((b && (b !== 'off' || had)) || w.kept.log || w.kept.archive || w.kept.stream);
     if (awake) judged += 1;
     for (const c of kinds) {
       const key = `${c} of world ${at}`, told = !!(down[key] || down[`${c}s on ${instName}`]), first = { ...state.behind?.[key] }, bad = [];
@@ -392,13 +399,13 @@ export function copies(instName, looks, state, down, t) {
   const most = (list) => [...new Set(list)].sort((x, y) => list.filter((v) => v === y).length - list.filter((v) => v === x).length)[0];
   const one = {
     backup: (x) => `backup: ${x.why}, for ${span(x.ms)}`,
-    claim: (x) => `claim: another process holds the claim of ${who(x.w)}, so what this one writes is not in its backup`,
+    claim: (x) => `claim: ${x.why.split(', ').map((y) => (y === 'taken' ? `another process holds the claim of ${who(x.w)}, so what this one writes is not in its backup` : `another process has written the copy of the public stream of ${who(x.w)} in the store, so this one no longer writes it`)).join('; ')}`,
     archive: (x) => `archive: the history of ${who(x.w)} is no longer written, and its log on the disk is no longer cut, until it is started again`,
     'backup setting': (x) => `backup: the setting of its bucket is gone, so nothing of ${who(x.w)} is copied off the machine any more; it was there until ${when(buckets[`${x.w.world} on ${instName}`])}`,
   };
   const sum = {
     backup: (r) => `backup: ${r.length} of ${judged} worlds are behind, the longest for ${span(Math.max(...r.map((x) => x.ms)))}; most of them: ${most(r.map((x) => x.why))}`,
-    claim: (r) => `claim: another process holds the claims of ${r.length} of ${judged} worlds`,
+    claim: (r) => `claim: another process writes the copies of ${r.length} of ${judged} worlds, so theirs are held back`,
     archive: (r) => `archive: the history of ${r.length} of ${judged} worlds is no longer written, and their logs on the disk are no longer cut, until they are started again`,
     'backup setting': (r) => `backup: the setting of the bucket is gone, so nothing of ${r.length} of ${judged} worlds is copied off the machine any more`,
   };
