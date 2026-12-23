@@ -92,7 +92,7 @@ jobs:
       - name: Install caddy
         run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
       - name: The candidate client, built from soul as its release builds it, in the pinned one's place (this checkout only)
-        env: { SOUL_SHA: e86d3efd2b3c2a7b787607e0657c538c8a8c472c }
+        env: { SOUL_SHA: fc9bfd2c3941a902c95e076c227df31a422ecdb2 }
         run: |
           git clone -q https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul" && cd "$RUNNER_TEMP/soul" && git checkout -q "$SOUL_SHA"
           npm install --no-audit --no-fund && node tools/kit.mjs fetch && node tools/release.mjs build --version 0.6.36 --commit "$SOUL_SHA" --out "$RUNNER_TEMP/new"
