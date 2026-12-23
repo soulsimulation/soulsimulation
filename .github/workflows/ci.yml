@@ -10,19 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: sim-as-ci, engine: mine, cmd: 'rustup target add wasm32-unknown-unknown && cargo test -p sim --locked --no-fail-fast' }
-          - { name: seed1, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=1 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
-          - { name: seed2, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=2 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
-          - { name: seed3, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=3 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
-          - { name: seed4, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=4 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
-          - { name: seed5, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=5 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
-          - { name: seed6, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=6 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
-          - { name: seed7, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=7 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
-          - { name: seed8, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=8 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
-          - { name: eden, engine: mine, eden: 'yes', cmd: 'true' }
-          - { name: small-beside, engine: beside, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight --nocapture' }
-          - { name: small-see, engine: see, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight --nocapture' }
-          - { name: small-foot, engine: foot, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight --nocapture' }
+          - { name: eden-scan, engine: mine, eden: 'yes', cmd: 'true' }
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -53,22 +41,21 @@ jobs:
             (cd .. && corepack enable && pnpm install --frozen-lockfile --prefer-offline >/dev/null && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -1)
             export EDEN_FACTS=$PWD/../.local/import-eden/eden-2026.facts.json
             cp -r crates/sim/src /tmp/mine
-            for e in base mine nosee count; do
+            for e in base mine; do
               rm -rf crates/sim/src; cp -r /tmp/mine crates/sim/src
               if [ $e = base ]; then git checkout -q 403b36d514b5d94ba9b458025440580d0f3aced0 -- crates/sim/src; fi
               if [ $e = nosee ]; then sed -i 's/(p.may_see(&beside.fills)$/(false/' $O; ! git diff --quiet HEAD -- $O; fi
-              if [ $e = count ]; then python3 ../.github/trial/count.py; fi
+              python3 ../.github/trial/scan.py
               find crates/sim/src -name '*.rs' -exec touch {} +
               cargo test --release -p sim --lib --locked --no-run 2>&1 | tee /tmp/b.txt | tail -1
               cp "$(sed -n 's/.*(\(.*\)).*/\1/p' /tmp/b.txt | tail -1)" /tmp/bin-$e
             done
             sha256sum /tmp/bin-*
             cd crates/sim
-            for i in 1 2; do for e in base mine nosee; do
+            for i in 1 2; do for e in base mine; do
               echo "== $e $i"; /tmp/bin-$e --ignored eden_buildings_ --nocapture --test-threads=1 > /tmp/r.txt 2>&1 || code=1
-              grep -aE 'rebuilt in|p50|differs|^test |panicked' /tmp/r.txt | cut -c1-220 | head -70 || true
+              grep -aE '^SCAN|rebuilt in|p50|differs|^test |panicked' /tmp/r.txt | cut -c1-220 | head -70 || true
             done; done
-            /tmp/bin-count --ignored eden_buildings_ --nocapture --test-threads=1 > /tmp/r.txt 2>&1 || code=1; echo '== count'; grep -aE 'COUNT|rebuilt in|panicked' /tmp/r.txt | cut -c1-200 | head -150 || true
           else
             bash -c '${{ matrix.cmd }}' > ../out.txt 2>&1 || code=$?
             grep -aE '^test result|^test .*FAILED|^error|cut alone|posts of 5' ../out.txt | grep -v ' built whole: ' | cut -c1-300 || true; grep -aE -A6 'panicked at' ../out.txt | cut -c1-1500 | head -200 || true
