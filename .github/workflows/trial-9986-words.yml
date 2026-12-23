@@ -42,11 +42,11 @@ jobs:
               DRILL=$RUNNER_TEMP/made-$n "$bin" --ignored --exact make --nocapture --test-threads 1 | grep -a 'said \|test result' )
           done
           df -h / | tail -1
-      - name: The runbook's steps, on today's programs
-        run: sudo RUNNER_TEMP="$RUNNER_TEMP" TRIAL_BIN="$(cat "$RUNNER_TEMP/bin-main")" bash trial/drill.sh "$RUNNER_TEMP/src-main" "$RUNNER_TEMP/target-main" "$GITHUB_WORKSPACE/v2/docs/runbook/world-restarting.md" main
-      - name: The runbook's steps, on 0.197's
+      - name: The runbook's command, on today's programs
+        run: sudo RUNNER_TEMP="$RUNNER_TEMP" TRIAL_BIN="$(cat "$RUNNER_TEMP/bin-main")" bash trial/drill.sh "$RUNNER_TEMP/src-main" "$RUNNER_TEMP/target-main" main
+      - name: The runbook's command, on 0.197's
         if: always()
-        run: sudo RUNNER_TEMP="$RUNNER_TEMP" TRIAL_BIN="$(cat "$RUNNER_TEMP/bin-v0.197")" bash trial/drill.sh "$RUNNER_TEMP/src-v0.197" "$RUNNER_TEMP/target-v0.197" "$GITHUB_WORKSPACE/v2/docs/runbook/world-restarting.md" v0.197
+        run: sudo RUNNER_TEMP="$RUNNER_TEMP" TRIAL_BIN="$(cat "$RUNNER_TEMP/bin-v0.197")" bash trial/drill.sh "$RUNNER_TEMP/src-v0.197" "$RUNNER_TEMP/target-v0.197" v0.197
       - name: The journal, when something is not as expected
         if: failure()
         run: sudo journalctl -u 'worldd@*' -o cat -n 120 | cut -c1-300

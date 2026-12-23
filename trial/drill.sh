@@ -1,6 +1,6 @@
 # drill.sh <checkout> <its target folder> <runbook> <name>: root, a machine with systemd. A throwaway world, made-up words.
 set -euo pipefail
-src=$1 bin=$2/debug book=$3 name=$4 here=$(cd "$(dirname "$0")" && pwd)
+src=$1 bin=$2/debug name=$3 here=$(cd "$(dirname "$0")" && pwd)
 made=$RUNNER_TEMP/made-$name data=/var/lib/souls lib=/usr/local/lib/souls
 W=$(cat "$made/instance") at=$data/worlds/worlds/$W commit=$(git -c safe.directory='*' -C "$src" rev-parse HEAD) bad=0
 test_bin() { DRILL=$1 "$TRIAL_BIN" --ignored --exact "$2" --nocapture --test-threads 1; }
@@ -50,10 +50,12 @@ words() { # what every reference in its log reads as, from a copy of the stopped
   test_bin "$RUNNER_TEMP/look" read | sed -n 's/^.*reads \([0-9]* .*\)$/\1/p' | tee "$RUNNER_TEMP/now.txt"
 }
 same() { if [ "$(cut -d' ' -f2- "$RUNNER_TEMP/now.txt")" = "$1" ]; then echo "AS EXPECTED: $2"; else echo "NOT AS EXPECTED: $2"; bad=1; fi; }
-steps() {
-  python3 "$here/steps.py" "$book" "$W" "$file" "$byte" "$commit" "$@" > "$RUNNER_TEMP/steps.sh"
-  (cd "$src" && bash "$RUNNER_TEMP/steps.sh") 2>&1 | sed 's/^/  | /'
-  echo "file: $(stat -c '%U:%G %a %s' "$at/log.text/$file") bytes; the mend's folder: $(stat -c '%U %a' $data/words-mend.* | tail -1)"
+steps() { # the runbook's one command, with this version's own ops
+  rm -rf "$data"/words-mend.*
+  local ops=(--ops "$bin/ops")
+  [ "$name" != main ] || ops=() # there the release's own folder has it
+  (cd "$here/.." && bash v2/tools/ops/world-words.sh "$W" "${ops[@]}" "$@") 2>&1 | sed 's/^/  | /'
+  echo "file: $(stat -c '%U:%G %a %s' "$at/log.text/$file") bytes; the kept one: $(stat -c '%U %a' $data/words-mend.*) $(ls $data/words-mend.* | tr '\n' ' ')"
 }
 all=$'1 the bread is warm\n(removed)\n3 the well is deep\n(removed)\n5 the lamp is lit\n6 rain is coming\n7 the gate is open\n8 good night'
 echo "########## $name: the world as it was"
@@ -73,9 +75,18 @@ fresh; python3 "$here/damage.py" "$at/log.text/text" "6 rain" byte
 refused && steps && up && words && same $'1 the bread is warm\n(removed)\n3 the well is deep\n(removed)\n5 the lamp is lit\n(text-unknown)\n(text-unknown)\n(text-unknown)' "lost: the words since the copy" || bad=1
 echo "-- and one more sentence is said"
 start; up; DRILL_SOCKET=/run/tw/s DRILL_WORDS="9 a later sentence" test_bin "$at" speak | grep -a answer; sleep 3; words
-echo "########## $name E: as A, and no copy that reads (size=0)"
+echo "########## $name E: as A, and no copy that reads (--no-copy)"
 fresh; python3 "$here/damage.py" "$at/log.text/text" "3 the well" byte
-refused && steps size=0 && up && words && same $'1 the bread is warm\n(removed)\n(text-unknown)\n(text-unknown)\n(text-unknown)\n(text-unknown)\n(text-unknown)\n(text-unknown)' "lost: the words from the damaged one on" || bad=1
+refused && steps --no-copy && up && words && same $'1 the bread is warm\n(removed)\n(text-unknown)\n(text-unknown)\n(text-unknown)\n(text-unknown)\n(text-unknown)\n(text-unknown)' "lost: the words from the damaged one on" || bad=1
+echo "########## $name F: what it refuses"
+no() { if (cd "$here/.." && bash v2/tools/ops/world-words.sh "$@") 2>&1 | sed 's/^/  | /'; then echo "NOT REFUSED: $*"; bad=1; fi; }
+start; up; no "$W"                                      # it runs
+systemctl stop "worldd@$W"; no "$W"                     # its last start was good
+fresh; python3 "$here/damage.py" "$at/log.text/removed" 0 byte; refused; sum=$(sha256sum < "$at/log.text/removed"); no "$W" --no-copy
+echo "########## $name G: the copy in the bucket does not read"
+fresh; python3 "$here/damage.py" "$at/log.text/text" "3 the well" byte; refused; sum=$(sha256sum < "$at/log.text/text")
+k=$(find "$data/bucket/backup" -name text -type f | head -1); mv "$k" "$k.away"; head -c 40 "$k.away" > "$k"; no "$W" --ops "$bin/ops"
+[ "$sum" = "$(sha256sum < "$at/log.text/text")" ] && echo "AS EXPECTED: the file is untouched" || bad=1
 systemctl stop "worldd@$W"
 echo "########## $name: $([ "$bad" = 0 ] && echo "all as expected" || echo "SOMETHING IS NOT AS EXPECTED")"
 exit "$bad"

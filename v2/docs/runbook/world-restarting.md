@@ -355,57 +355,33 @@ processor time from every other world for as long as it looped, so its next laun
 
 A world keeps its words in `log.text/text`, and the list of the hidden and the erased ones in `log.text/removed`. When
 one of the two is damaged, a start that cannot read it ends, exit 1. The unit tries again for ever (`restart-loop`), and
-no try can succeed: the file stays as it is. `journalctl -u worldd@<world>` names the file and the byte:
+no try can succeed: the file stays as it is. The last line of each try in `journalctl -u worldd@<world>` names the file
+and the byte: `worldd serve: the text store: text-corrupt: text: the record at byte 8421 does not check`, or `... is
+damaged, and a whole one follows at byte 8533`; `removed:` in the place of `text:` for the list.
 
-```text
-worldd serve: the text store: text-corrupt: text: the record at byte 8421 does not check
-worldd serve: the text store: text-corrupt: text: the record at byte 8421 is damaged, and a whole one follows at byte 8533
-```
-
-Both files only grow, and each record keeps its place, so the backup's copy is an earlier beginning of the same file.
-The whole file is that copy, and after it what the world's own file has beyond the copy's end. As root, from a checkout
-of the running release:
+As root on its machine, from a checkout of the running release:
 
 ```sh
-world=<world> file=<text or removed> byte=<byte>        # as the journal names them
-ops=/var/lib/souls/releases/<commit>/bin/ops            # the running release's
-at=/var/lib/souls/worlds/worlds/$world
-mend=$(mktemp -d /var/lib/souls/words-mend.XXXXXX)      # root's alone: it will hold people's words
-bash v2/tools/ops/world-stop.sh "$world"
-systemd-run --quiet --wait --pipe --collect -p EnvironmentFile=-/etc/souls/directory.env \
-  -p EnvironmentFile=/etc/souls/secrets.env "$ops" world-restore "$world" --to "$mend/copy" --from "$at"
-size=$(stat -c %s "$mend/copy/log.text/$file")
+bash v2/tools/ops/world-words.sh <world>
 ```
 
-`world-restore` only reads the bucket and the world's folder, and writes into the new one. It reads the world's whole
-log, so an old world takes minutes and the room of its log. A release up to and including 0.197 carries no `ops`: build it
-there with `cargo build --release -p ops`. When it ends with its line `world-restore: <world> records ...`, go on:
+Both files only grow and each record keeps its place, so the backup's copy is an earlier beginning of the same file. The
+command stops the world, reads that copy from the bucket, puts after it what the world's own file has beyond the copy's
+end, and starts the world. It writes nothing to the bucket, and says what is lost and where the damaged file is kept. It
+reads the world's whole log on the way, so an old world takes minutes and, meanwhile, the room of its log. A release up
+to and including 0.197 has neither this script nor `ops` on the machine: take the script from a later checkout, build
+`ops` at the running release's commit (`cargo build --release -p ops`) and name it with `--ops`.
 
-```sh
-( set -eu
-  : "${size:?no copy came back}"
-  cp -p "$at/log.text/$file" "$mend/damaged"
-  if [ "$byte" -lt "$size" ]; then
-    { cat "$mend/copy/log.text/$file"; tail -c "+$((size + 1))" "$mend/damaged"; } > "$mend/whole"
-  else
-    head -c "$byte" "$mend/damaged" > "$mend/whole"
-  fi
-  chown --reference="$mend/damaged" "$mend/whole"
-  chmod --reference="$mend/damaged" "$mend/whole"
-  mv "$mend/whole" "$at/log.text/$file"
-) && bash v2/tools/ops/world-start.sh "$world"
-```
-
-- **What is lost:** nothing, when the damaged byte lies within the copy (`byte` below `size`). Past its end, the words
-  from the damaged one on: they were said after the last copy, which is at most 270 s old while `backup` in
-  `health.json` says `current`. What was erased or hidden stays so.
-- **A second damaged place** is named by the next start: do the same again with its byte.
-- **When `world-restore` refuses with `text-corrupt` itself,** the copy does not read either. For `text`, set `size=0` and
-  run the second part: the world comes back without the words from the damaged one on, and `damaged` still has them. For
-  `removed` do not: words that were erased or hidden would be read again. Keep the world stopped, keep both files, and
-  file an issue with the two lines.
-- **Afterwards** remove the `words-mend` folder, once the world has run for a day and `backup` in its `health.json` is
-  `current`.
+- **What is lost:** nothing, when the damaged byte lies within the copy. Past its end, the words from the damaged one
+  on: they were said after the last copy, which is at most 270 s old while `backup` in `health.json` says `current`.
+  What was erased or hidden stays so.
+- **A second damaged place** is named by the next start: run it again.
+- **When it says that the copy does not read either,** nothing has changed and the world stays stopped. For `text:` run
+  it again with `--no-copy`: the world comes back without the words from the damaged one on, and the kept file still has
+  them. For `removed:` it refuses that, because words that were erased or hidden would be read again: keep the world
+  stopped and file an issue with the line.
+- **Afterwards** remove the folder it names (`words-mend.…`, root's alone: people's words are in it), once the world has
+  run for a day and `backup` in its `health.json` says `current`.
 
 ## The health record
 
