@@ -1078,7 +1078,16 @@ async fn a_burst_is_kept(test: &str, gap: Option<Gap>) {
     assert_eq!(goes_on(100, true).await, whole, "it hears everything");
     for (n, words) in (0..WORDS).zip(burst) {
         match gap {
-            Some(Gap::LetGo) if n == 5 => gw.views.let_captures_go(),
+            Some(Gap::LetGo) if n == 5 => {
+                gw.views.let_captures_go();
+                tokio::time::timeout(Duration::from_secs(1), async {
+                    while complete() == whole {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                })
+                .await
+                .expect("it does not say that it is complete while it is behind");
+            }
             Some(Gap::LinkDown) if n == 5 => views_link.abort(),
             Some(Gap::LinkDown) if n == 15 => {
                 views_link = tokio::spawn(crate::views::run(gw.clone(), views_path.clone()));
