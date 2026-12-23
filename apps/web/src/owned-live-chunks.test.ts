@@ -69,3 +69,35 @@ test('P2 arrival: a frozen wire entity is checked like a copy would be; anything
  detachedData(c,undefined,frozenBudget,0,e);detachedData(JSON.parse(JSON.stringify(c)),undefined,copiedBudget,0);
  assert.equal(frozenBudget.nodes,copiedBudget.nodes);
 });
+
+/** Every object and array in `v`, each once. */
+const all=(v:any,seen=new Set<any>())=>{if(v&&typeof v==='object'&&!seen.has(v)){seen.add(v);for(const k of Reflect.ownKeys(v))all(v[k],seen);}return seen;};
+const shut=(v:any):any=>{for(const o of all(v))Object.freeze(o);return v;};
+
+test('what is handed over can be changed in every place, and the owned chunk stays as it was (#9689)',()=>{
+ const look=shut({hair:'bob',worn:[{id:'hat',at:[0,1]}]}),ajar=Object.freeze({hair:'bun',worn:[{id:'scarf'}]});
+ const raw:any=chunk(1,{e0:{...entity(0),look},e1:{...entity(1),look:ajar},e2:entity(2)}),one:any=ownLiveChunk(raw),before=JSON.stringify(one);
+ assert.deepEqual(one,JSON.parse(JSON.stringify(raw)));
+ for(const o of all(one))assert.ok(Object.isFrozen(o));
+ assert.equal(one.take.finalState.entities.e0.look,look,'frozen all the way down: used as it is');
+ assert.notEqual(one.take.finalState.entities.e1.look,ajar,'an open part in it: copied');
+ let changed=0;
+ for(const o of all(raw)){if(Object.isFrozen(o))continue;changed++;for(const k of Object.keys(o))o[k]=typeof o[k]==='object'?null:'changed';o.more=1;}
+ assert.ok(changed>20);assert.equal(JSON.stringify(one),before);
+});
+
+test('a frozen part is refused for what an open one is (#9689)',()=>{
+ const bad:Record<string,()=>unknown>={
+  accessor:()=>Object.freeze(Object.defineProperty({},'a',{get:()=>1,enumerable:true})),
+  'number that is not finite':()=>shut({a:[1,Infinity]}),
+  cycle:()=>{const a:any={};a.a={a};return shut(a);},
+  'other prototype':()=>Object.freeze(new Date(0)),
+  symbol:()=>shut({[Symbol('a')]:1}),
+  depth:()=>{let v:any=1;for(let i=0;i<70;i++)v={v};return shut(v);},
+ };
+ assert.ok(ownLiveChunk(chunk(1,{e0:{...entity(0),look:shut({a:1})}})));
+ for(const [what,make] of Object.entries(bad))assert.equal(ownLiveChunk(chunk(1,{e0:{...entity(0),look:make()}})),null,what);
+ // counted in full each time, though only looked through once
+ const big=shut(Array.from({length:1000},(_,i)=>({i}))),with_=(n:number)=>chunk(1,{e0:{...entity(0),looks:Array.from({length:n},()=>big)}});
+ assert.ok(ownLiveChunk(with_(900)));assert.equal(ownLiveChunk(with_(1001)),null,'too much data');
+});
