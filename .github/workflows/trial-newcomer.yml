@@ -73,7 +73,7 @@ jobs:
             step pnpm assets:pull 2>&1 | tail -4
             command -v caddy || echo '### no caddy on this runner'
             step v2/tools/dev/run.sh --port 7400 --dir .local/dev 2>&1 | tail -4
-            step sudo apt-get install -y -q caddy 2>&1 | tail -3; caddy version; sudo systemctl stop caddy 2>/dev/null
+            PATH="$(bash .github/scripts/install-caddy.sh):$PATH"; export PATH; command -v caddy; caddy version
             world() { # starts a world, waits for its ready line, asks its page for an answer, stops it
               local t0=$SECONDS p; v2/tools/dev/run.sh --port 7400 --dir .local/dev > "$N/world.log" 2>&1 & p=$!
               while kill -0 $p 2>/dev/null && ! grep -q '^ready' "$N/world.log" && [ $((SECONDS - t0)) -lt 3600 ]; do sleep 2; done
@@ -83,8 +83,7 @@ jobs:
               kill -TERM $p 2>/dev/null; wait $p; }
             world 'first start'; sizes
             world 'second start'
-            ( cd v2 && step cargo build --release -p worldd 2>&1 | tail -3 )
-            touch v2/crates/worldd/src/main.rs; ( cd v2 && echo '### after a change in worldd' && step cargo build --release -p worldd 2>&1 | tail -2 ); sizes ;;
+            df -BM --output=used,avail "$N" | tail -1 ;;
           others)
             step node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/v2-engine/history.test.ts 2>&1 | tail -12
             cd v2 || exit 1
