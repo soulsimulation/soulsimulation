@@ -486,9 +486,13 @@ fn reach(b: &Building) -> Option<[i64; 4]> {
 /// step lands on no building whose [`reach`] is apart from its box, both grown for a wide body, so an edit reads only
 /// the buildings that a step of theirs, or one onto them, may join (#8366).
 ///
-/// A flight that ends nowhere and is not loose (no room on it, `crate::links::Building::read_checked`) may be loose
-/// once the open ground at its foot changes, which reads its building again only for a link with an end there: such a
-/// building's whole reach is kept, so it is read whenever it is near, as it always was.
+/// What is kept holds for a building the edit does not read. It is loose by its own floors and solids, which the edit
+/// did not change, and by the open ground:
+/// - an outline step by its own meets there and the pieces under them, and whoever holds a link whose meets or their
+///   pieces changed is read again (`Town::recut`);
+/// - a flight by where its foot finds the ground, which moves its line past its own solids. That building is read again
+///   only for a link with an end there, so for one whose link ends nowhere and is not loose the whole reach is kept:
+///   it is read whenever it is near, as it always was.
 fn loose_steps(b: &Building) -> Vec<[i64; 4]> {
     let mut out: Vec<[i64; 4]> = b
         .loose
@@ -511,9 +515,7 @@ fn loose_steps(b: &Building) -> Vec<[i64; 4]> {
         })
         .collect();
     let dropped = |l: &crate::links::Link| {
-        matches!(l.kind, Kind::Stairs | Kind::Ramp | Kind::Ladder)
-            && l.ends.iter().all(Option::is_none)
-            && !b.loose.iter().any(|s| s.link == l.id)
+        l.ends.iter().all(Option::is_none) && !b.loose.iter().any(|s| s.link == l.id)
     };
     if b.links.iter().any(dropped) {
         out.extend(reach(b));
