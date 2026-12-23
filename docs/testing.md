@@ -520,6 +520,20 @@ tool refuses to run outside CI, because it installs a real OS job. Restart and l
 gh workflow run away-native.yml --ref main -f idle_minutes=60
 ```
 
+## The page with many Souls (#8116)
+
+`node tools/bench/capacity/page/page.mjs` measures the world's page in a real browser with 12, 50, 200 and 500 Souls
+walking in a local Eden, seeded and served as soul.game serves one (fake minds). It opens the page as a desktop, as a
+laptop (the processor slowed twice) and as a phone (slowed four times), with the free view and with the live director,
+and writes frame times, long tasks, draws, triangles, memory, the time until the first Soul moves and a processor
+profile by source file, with the owner's bars marked. It needs a graphics card: a software renderer ends the run.
+
+```sh
+pnpm --filter @souls/web exec vite build --sourcemap   # names in the profile; a plain build works too
+CUDA_VISIBLE_DEVICES=0 node tools/bench/capacity/page/page.mjs --out .local/page-bench
+node tools/bench/capacity/page/page.mjs --souls 50 --repeats 4 --ab 'off=some=0;on=some=1'   # one change, before and after
+```
+
 ## Away at scale (#5888)
 
 `node v2/tools/bench/away-scale/away-scale.mjs` measures Away with many Souls in one home: one daemon per Soul, at 5, 20
