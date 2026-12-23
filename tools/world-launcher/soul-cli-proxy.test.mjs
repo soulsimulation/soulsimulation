@@ -156,7 +156,10 @@ for (const [mode, tunnel] of MODES) {
   });
 
   test(`${mode}: a proxy that cannot be reached, or refuses the tunnel, is said once by its code, without its address, and not retried`, { timeout: 60_000 }, async (t) => {
-    const closed = createHttp(); await new Promise((r) => closed.listen(0, '127.0.0.1', r)); const port = closed.address().port; await new Promise((r) => closed.close(r));
+    // Nothing listens on the near end of an open connection, and no test beside this one that asks for a free port is given it (#9548).
+    const far = createHttp(); await new Promise((r) => far.listen(0, '127.0.0.1', r));
+    const near = connect(far.address().port, '127.0.0.1'); await new Promise((r) => near.once('connect', r)); const port = near.localPort;
+    t.after(() => { near.destroy(); far.close(); });
     const w = await world(t), refusing = await proxy(t, w.port, { refuse: 403 }), hanging = await proxy(t, w.port, { hangUp: true });
     for (const [why, at, code] of [['nothing listening', port, /ECONNREFUSED/], ['403 to CONNECT', refusing.port, /ERR_PROXY_TUNNEL|403/], ['closed without an answer', hanging.port, /ERR_PROXY_TUNNEL|ECONNRESET/]]) {
       const r = await runIn(tmp(t, 'down'), { HTTPS_PROXY: withAuth(at, 's3cret'), EDEN_PROXY_TUNNEL: tunnel })('register', 'https://world.test/w/proxied');

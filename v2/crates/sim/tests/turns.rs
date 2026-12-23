@@ -755,6 +755,63 @@ fn c6263_a_held_carry_climbs_the_ladder() {
     }
 }
 
+/// #9344: nobody is named as closing the way of a walk that waits for a stair taken in turns, nor of one held at the
+/// stair's end: what it waits for is at the far end, and the next in the queue is no help. A body stays where the first
+/// walker lands; two more come after it.
+#[test]
+fn i9344_a_walk_that_waits_for_a_stair_is_not_told_of_the_next_in_the_queue() {
+    let (mut t, nodes) = town();
+    let (f0, f1) = (nodes["building/floor-0"], nodes["building/floor-1"]);
+    let (down, up) = (spots(&t, f0), spots(&t, f1));
+    let (mut c, mut ladder) = (Runner::new(TICK), Ladder::new());
+    let blocker = id(9);
+    let who = [id(1), id(2), id(3)];
+    for (k, w) in who.into_iter().enumerate() {
+        let body = stand(&t, w, f0, down[k]);
+        let legs = walk(&mut c, &mut t, body, SPEED, f1, up[20 + k]).expect("a plan");
+        ladder.add(w, w, SPEED, f1, up[20 + k], legs);
+    }
+    let mut lands = None;
+    let (mut waited, mut held, mut on_line) = (0, 0, 0);
+    for _ in 0..1_200 {
+        ladder.step(&mut c, &mut t).expect("a step");
+        if lands.is_none()
+            && let Some(w) = who
+                .into_iter()
+                .find(|w| c.controller.carrying(*w).is_some())
+        {
+            let at = c.controller.lands_at(w).expect("where it lands");
+            c.add_body(humanoid(), stand(&t, blocker, at.0, at.1))
+                .expect("a body");
+            c.stay(blocker);
+            lands = Some(at);
+        }
+        for w in who {
+            let waits = sim::host::waiting(c.fields.get(&w)).is_some();
+            if !waits && !c.controller.held(w) {
+                continue;
+            }
+            assert_eq!(ladder.closers(&c, &t, w), None, "{} waits", show(w));
+            (waited, held) = (waited + i64::from(waits), held + i64::from(!waits));
+            let b = c.controller.body(w).expect("a walker");
+            let (node, p) = (sim::walk::node_of(b), b.pose.position);
+            if let Some((n, aim)) = t.next_corner(w).filter(|_| waits)
+                && n == node
+            {
+                let by = sim::walk::stall::closers(&c.controller, w, node, [p.x, p.z], aim);
+                on_line += i64::from(!by.is_empty());
+            }
+        }
+    }
+    println!("#9344 at the stair: ticks waited {waited}, held {held}, one on the line {on_line}");
+    assert!(
+        waited * TICK > 5_000_000,
+        "one waits for the stair: {waited}"
+    );
+    assert!(held * TICK > 5_000_000, "one is held at its end: {held}");
+    assert!(on_line > 0, "the next in the queue stands on a line");
+}
+
 /// #6263 A1, review: a body that comes to stand where a crossing taken in turns lands while it is under way holds it at
 /// its end while it stands there, never set down on it after LANDING_WAIT (the stair's end has no free spot beside it),
 /// up to HOLD_MAX; once the body walks off, it lands APART from every body and arrives.

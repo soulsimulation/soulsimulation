@@ -235,6 +235,7 @@ impl W {
             seed: None,
             parts: vec![Committed {
                 part,
+                version: self.live.version(),
                 map,
                 late: false,
             }],

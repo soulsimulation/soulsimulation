@@ -960,6 +960,11 @@ pub struct Engine {
     /// #5378: (crew, Soul) pairs whose gone member still holds the crew's part up alone, already said
     /// (`souls:hold-kept`): since when its client has been away, and the crew's members then.
     kept_named: BTreeMap<(Id, Id), (Micros, usize)>,
+    /// #9552: (crew, Soul) pairs of gone members who are out of a crew that keeps their share of its hold, said to be
+    /// missing (`souls:hold-kept`), with the body of each and the part held; and those of them whose clients are back,
+    /// not said yet. In memory only: after a restart in between nobody is told that one is back.
+    missing: BTreeMap<(Id, Id), (Id, Id)>,
+    back: BTreeMap<(Id, Id), (Id, Id)>,
     /// #9493: the Souls whose clients are lost and whose bodies hold on alone to a load no place near takes, by crew and
     /// Soul: since when each has been away, and its crew's members then.
     held_on: BTreeMap<(Id, Id), (Micros, usize)>,
@@ -3943,6 +3948,8 @@ impl Engine {
             raise_specs: BTreeMap::new(),
             raising: BTreeMap::new(),
             kept_named: BTreeMap::new(),
+            missing: BTreeMap::new(),
+            back: BTreeMap::new(),
             held_on: BTreeMap::new(),
             withdraw_kept: BTreeMap::new(),
             taking: BTreeMap::new(),
@@ -7265,6 +7272,46 @@ impl Engine {
         self.between.get(&a).is_some_and(|n| *n < SHIFTS)
     }
 
+    /// #9719: whether crew `a`'s load is kept as no place near takes it, or none has been found yet.
+    fn without_ground(&self, a: Id) -> bool {
+        self.no_ground.contains(&a) || self.looks_on(a)
+    }
+
+    /// #9719: whether those in crew `a` can carry its load on from where it is held: as many as it takes, their
+    /// distance known. One left alone cannot, nor a crew a restart found not holding it ([`Engine::ready_to_walk`]).
+    fn carries_on(&self, a: Id) -> bool {
+        let held = |m: usize, k: &Carry| k.span > 0 && m >= 2 && m as u64 >= k.load.crew;
+        let crew = self.activities.members(a).map_or(0, <[_]>::len);
+        self.carries.get(&a).is_some_and(|k| held(crew, k))
+    }
+
+    /// #9719: carry `k`, found at `here` by a restart and with no ground near, is made ready for its crew to walk it to
+    /// some ([`Engine::held_as_lifted`]): only by a whole crew whose every member holds it.
+    fn ready_to_walk(
+        &self,
+        t: &Tree,
+        c: &Controller,
+        k: &mut Carry,
+        here: (Vec3, replica::pose::Quat),
+        now: Micros,
+    ) -> Option<()> {
+        let crew = self.activities.members(k.activity)?;
+        let h = holds_on(t, k.activity)?;
+        if h.phase != grips::CARRY
+            || h.load != k.board
+            || h.holds.len() != crew.len()
+            || crew.iter().any(|m| h.of(m.body).is_none())
+            || (crew.len() as u64) < k.load.crew
+        {
+            return None;
+        }
+        let reach = |b| {
+            let build = c.build(b).unwrap_or(replica::kinds::sizes::Build::STANDARD);
+            sim::slots::standing_reach(build)
+        };
+        self.held_as_lifted(t, c, reach, k, (crew, &h), here, now)
+    }
+
     /// Probe the unshifted landing only if it balances, then nearby alternatives: on the rings first, and once they
     /// have none, at each later judging one of the looks between them too (#9719), each place by the same checks. That
     /// there is no ground is said once every look found none.
@@ -7463,6 +7510,14 @@ impl Engine {
             self.between.remove(&activity);
             true
         };
+        // Only its crew can bring it to ground now: its walk is taken from here on ([`Engine::restart_holds`]).
+        if all
+            && why == RESTARTED
+            && carry.span == 0
+            && let Some((at, _)) = here
+        {
+            let _ = self.ready_to_walk(tree, c, &mut carry, at, now);
+        }
         if all && self.no_ground.insert(activity) {
             eprintln!(
                 "worldd: carry.no-clear-ground: {} stays where it is, unsupported: no ground below it or beside it \
@@ -8901,6 +8956,7 @@ impl Engine {
         self.landed.clear();
         self.retain_departures();
         self.settle_departures(live, c);
+        self.say_back(live, now);
         if !self.steered.is_empty() {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
             self.out.extend(home);
@@ -10614,6 +10670,49 @@ impl Engine {
             .retain(|(_, soul), (since, _)| away(*soul) == Some(*since));
         self.kept_named
             .retain(|(_, soul), (since, _)| away(*soul) == Some(*since));
+        let missing = std::mem::take(&mut self.missing).into_iter();
+        let (missing, back): (_, BTreeMap<_, _>) =
+            missing.partition(|((_, soul), _)| away(*soul).is_some());
+        self.missing = missing;
+        self.back.extend(back);
+    }
+
+    /// Tells the members that hold a crew's part that one said to be missing from the crew is back (#9552,
+    /// [`replica::activity::MEMBER_BACK`]), once. Nothing when its share is kept no more, when the part has left the
+    /// place it was held in or that crew ([`Engine::holds_in_place`]), or when its body has left the world meanwhile.
+    fn say_back(&mut self, live: &Tree, now: Micros) {
+        if self.back.is_empty() {
+            return;
+        }
+        let back = std::mem::take(&mut self.back);
+        let said = self.member_tree(live).and_then(|mut tree| {
+            for ((activity, soul), (body, part)) in back {
+                if kept_of(&tree, activity) == 0
+                    || !self.holds_in_place(&tree, activity, part)
+                    || tree.handle(body).is_none()
+                {
+                    continue;
+                }
+                let who = self.told_of(&tree, activity, body).then_some(soul);
+                let why = (replica::activity::MEMBER_BACK, Some(who));
+                let world = (now, Actor::World, Cause::World);
+                self.say_hold_kept(&mut tree, activity, part, why, None, world)?;
+            }
+            Ok(())
+        });
+        if let Err(r) = said {
+            eprintln!("worldd: that one missing is back was not said: {r}");
+        }
+        self.collect(None);
+    }
+
+    /// Whether crew `activity` holds `part` where it stands in its assembly: the part in it, the crew's node under it.
+    fn holds_in_place(&self, tree: &Tree, activity: Id, part: Id) -> bool {
+        let node = |id: Id| tree.handle(id).and_then(|h| tree.node(h));
+        let over = node(part).and_then(|n| n.parent()).and_then(node);
+        let assembly = self.asm.as_ref().zip(over);
+        node(activity).and_then(|n| n.parent()) == Some(part)
+            && assembly.is_some_and(|(asm, n)| asm.is_bay(n.kind().as_str()))
     }
 
     /// [`Engine::gone`] for one Soul, on `tree`: whether it is done with (it left, or stays holding a part alone).
@@ -10815,6 +10914,10 @@ impl Engine {
             );
         }
         if let (true, Some(part)) = (kept, part) {
+            // Out of the crew: to be said when it is back ([`Engine::say_back`]).
+            if matches!(why, WorldLeave::Gone(_)) && !self.member(activity, m.body) {
+                self.missing.insert((activity, soul), (m.body, part));
+            }
             let why = match why {
                 WorldLeave::Withdrawn(why @ sim::activity::CLAIMS_NOT_RESTORED) => why,
                 _ => replica::activity::MEMBER_GONE,
@@ -10830,6 +10933,7 @@ impl Engine {
         if self.activities.members(activity).is_none() {
             self.raising.remove(&activity);
             self.kept_named.retain(|(a, _), _| *a != activity);
+            self.missing.retain(|(a, _), _| *a != activity);
             if let Some(s) = self.asm.as_mut() {
                 s.ended(activity);
             }
@@ -14234,6 +14338,21 @@ impl Engine {
         if let Some(why) = self.restart_holds(a) {
             return Some(bound(why));
         }
+        // #9719: with too few left to carry it on it would stay behind. Nobody joins a crew whose load is up, so what
+        // is left to them is to let go: taken at once where no place near takes it, else as soon as that is known.
+        if self.without_ground(a) && !self.carries_on(a) {
+            return Some(refusal(
+                "in-a-crew",
+                format!(
+                    "{} carries {what} with crew {}: no ground near is found to set it down on, and those left in the \
+                     crew cannot carry it on, so this walk is not taken; try: activity:leave {} (you are free then, \
+                     and it stays where it is held)",
+                    show(body),
+                    show(a),
+                    show(a)
+                ),
+            ));
+        }
         if self.carries.get(&a).is_none_or(Carry::lowering) {
             // #5665: a load the world is setting down is said so; a part on another track (an assembly's step) keeps
             // main's words.
@@ -14553,7 +14672,8 @@ impl Engine {
         if walk && let Some(a) = crew.or_else(|| self.front_of(body)) {
             // #7408: a carry kept as its landing was judged, or refused, goes on held with its crew's walk: nothing
             // rests where it would cut a Soul off, and the crew can always move on.
-            if self.no_break_off(a) {
+            // #9719: so does one no ground was found for: its crew carries it to some.
+            if self.no_break_off(a) || self.without_ground(a) && self.carries_on(a) {
                 self.kept.remove(&a);
                 self.waiting_said.remove(&a);
             }
