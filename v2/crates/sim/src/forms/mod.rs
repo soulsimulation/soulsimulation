@@ -2895,6 +2895,7 @@ impl Forms {
         runner.makes(here);
         runner.puts(&effects);
         runner.held(held);
+        runner.leave(noted.leave);
         let kinds = amounts::kinds_named(w.tree, node, &effects);
         self.runs.insert(
             run,
