@@ -151,7 +151,7 @@ cmd_plan() {
   [ -n "$only" ] || return 0
   [ -f "$(envfile "$only")" ] || die "$only is not placed on this machine"
   if [ "$(mode "$only")" = sleep ]; then say "apply $only would change nothing: sleep is on"; return 0; fi
-  [ "$p" != "not installed" ] || say "apply would install the alarm daemon (install.sh apply --from <bundle>) and start it"
+  [ "$p" != "not installed" ] || say "apply would run the full install (install.sh apply --from <bundle> --machine-has-worlds): the alarm daemon, started, and every program of the bundle over the ones here"
   say "apply would back up $(envfile "$only") under $STATE/$only/<time>/"
   has_dropin "$only" || say "apply would write $(dropin "$only") (SOULS_SLEEP=1)"
   has_wake "$only" || say "apply would add --wake $SOCK --world-name $only to its GATEWAYD_ARGS"
@@ -165,7 +165,7 @@ cmd_apply() {
   grep -q '^GATEWAYD_ARGS=' "$(envfile "$w")" || die "$(envfile "$w") has no GATEWAYD_ARGS line"
   if [ ! -f "$UNITS/$ALARMS" ]; then
     if [ -n "${ROLLOUT_INSTALL:-}" ]; then $ROLLOUT_INSTALL
-    elif [ -n "$from" ]; then bash "$from/install.sh" apply --from "$from"
+    elif [ -n "$from" ]; then bash "$from/install.sh" apply --from "$from" --machine-has-worlds
     else die "the alarm daemon is not installed: pass --from <the release's bundle> (install.sh apply), or run the install first; nothing changed"; fi
     for _ in $(seq 10); do [ -S "$SOCK" ] && break; sleep 1; done
   fi
