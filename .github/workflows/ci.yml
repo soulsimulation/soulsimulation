@@ -10,14 +10,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: all, mutate: '', tests: 'walk::town::local_tests ground::', env: 'RANDOM_EDITS=12' }
-          - { name: seed-1, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=250 RANDOM_SEED=1' }
-          - { name: seed-2, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=250 RANDOM_SEED=2' }
-          - { name: seed-3, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=250 RANDOM_SEED=3' }
-          - { name: seed-4, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=250 RANDOM_SEED=4' }
+          - { name: all, mutate: '', tests: 'walk::town::local_tests ground::', env: 'RANDOM_EDITS=40' }
+          - { name: seed-1, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=1' }
+          - { name: seed-2, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=2' }
+          - { name: seed-3, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=3' }
+          - { name: seed-4, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=4' }
           # These two must fail: the neighbours' own steps left out, and the boxes not grown for a wide body.
-          - { name: wrong-theirs, mutate: 's/if mine.iter().any(|b| overlap(\*b, s)) {/if false {/', tests: 'random_edits', env: 'RANDOM_EDITS=250 RANDOM_SEED=1' }
-          - { name: wrong-grow, mutate: 's/let wider = |b: \[i64; 4\]| \[.*/let wider = |b: [i64; 4]| b;/', tests: 'random_edits', env: 'RANDOM_EDITS=250 RANDOM_SEED=1' }
+          - { name: wrong-theirs, mutate: 's/if mine.iter().any(|b| overlap(\*b, s)) {/if false {/', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=1' }
+          - { name: wrong-grow, mutate: 's/let wider = |b: \[i64; 4\]| \[.*/let wider = |b: [i64; 4]| b;/', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=1' }
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
