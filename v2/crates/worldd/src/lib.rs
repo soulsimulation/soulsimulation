@@ -51,3 +51,8 @@ pub mod unstick;
 pub mod view_out;
 pub mod views;
 pub mod words;
+
+/// Trial only: the number the environment gives `name`, 0 when none.
+pub fn trial(name: &str) -> i64 {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
