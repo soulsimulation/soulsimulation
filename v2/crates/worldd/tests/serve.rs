@@ -4377,20 +4377,19 @@ fn rehearsed(dir: &Path, scratch: &Path, window: usize) -> supervisor::deploy::R
     )
 }
 
-/// A world made from a published template in `d`, as New world makes one (seed, publish-template, `worldd fork
-/// --template`); not yet served. Its folder.
-fn made_from_template(d: &Path) -> PathBuf {
-    // A rack bay and an upright on the ground: v2/tools/templates/publish.test.mjs's world.
-    made_from(
-        d,
-        r#"{"format":"souls/import-eden/1","kinds":[{"ref":"t-bay@1","hash":"aa","name":"mars:rack_bay","form":"point"},
+/// A rack bay and an upright on one tile of ground: the facts of v2/tools/templates/publish.test.mjs's world.
+const YARD: &str = r#"{"format":"souls/import-eden/1","kinds":[{"ref":"t-bay@1","hash":"aa","name":"mars:rack_bay","form":"point"},
 {"ref":"t-upright@1","hash":"bb","name":"mars:rack_upright","form":"point"},
 {"ref":"t-beam@1","hash":"cc","name":"mars:rack_beam","form":"point"}],"things":[{"id":"e_bay","def":"t-bay@1",
 "ref":"t-bay@1","parent":null,"pose":[0,0,0,0],"world":[0,0,0,0],"scale_ppm":1000000},{"id":"e_upright","def":"t-upright@1",
 "ref":"t-upright@1","parent":null,"pose":[3000,0,0,0],"world":[3000,0,0,0],"scale_ppm":1000000}],"doors":[],"places":[],
 "ground":{"tileM":2,"tiles":[{"tx":0,"tz":0,"heights":"AAAAAOgDAADQBwAAAAAAAOgDAADQBwAADP7///QBAADcBQAA","classes":"AAECAw=="}]},
-"bake":{"things":2},"byRef":{"t-bay@1":1,"t-upright@1":1}}"#,
-    )
+"bake":{"things":2},"byRef":{"t-bay@1":1,"t-upright@1":1}}"#;
+
+/// A world made from a published template in `d`, as New world makes one (seed, publish-template, `worldd fork
+/// --template`); not yet served. Its folder.
+fn made_from_template(d: &Path) -> PathBuf {
+    made_from(d, YARD)
 }
 
 /// [`made_from_template`], of the template with the facts `text`. Its creator is `ab…:1`, its lineage `cd…`.
@@ -4566,6 +4565,8 @@ fn of_its_creator(dir: &Path) -> (Vec<String>, usize) {
 /// the start's check of a fork's support (`served-fork-support-mismatch`) finds in the copy what it finds in the world:
 /// a definition is in the log and the checkpoint, never in the header or `boot`. The world then starts again with its
 /// thing, and takes one of the second kind.
+// A real process on the real clock: the wait for its checkpoint is real time.
+#[allow(clippy::disallowed_methods)]
 #[test]
 fn a_fork_with_kinds_its_creator_defined_is_rehearsed_and_goes_back() {
     use replica::edit::wire::{VERB, parameters};
@@ -4574,7 +4575,20 @@ fn a_fork_with_kinds_its_creator_defined_is_rehearsed_and_goes_back() {
     use replica::pose::{Quat, Support, Vec3};
     use std::os::unix::fs::PermissionsExt as _;
     let d = scratch("ownkinds");
-    let text = testworld::generate(1, 0).expect("the test world").text;
+    // The yard on a tile of 40 m, all level and of one class, so that there is room beside the rack.
+    let text = [
+        ("\"tileM\":2", "\"tileM\":40".to_owned()),
+        (
+            "AAAAAOgDAADQBwAAAAAAAOgDAADQBwAADP7///QBAADcBQAA",
+            "A".repeat(48),
+        ),
+        ("AAECAw==", "AAAAAA==".to_owned()),
+    ]
+    .iter()
+    .fold(YARD.to_owned(), |t, (was, is)| {
+        assert!(t.contains(was), "{was}");
+        t.replace(was, is)
+    });
     let ground = import_eden::load(&text).expect("loads").nodes["ground"];
     let dir = made_from(&d, &text);
     let made = sim::checkpoint::restore(&dir.join("checkpoints"))
@@ -4612,7 +4626,7 @@ fn a_fork_with_kinds_its_creator_defined_is_rehearsed_and_goes_back() {
         parent: Ref::Node(ground),
         at: Spot {
             slot: None,
-            position: Vec3::new(x * 1_000_000, 0, 30_000_000),
+            position: Vec3::new(x * 1_000_000, 0, 10_000_000),
             orientation: Quat::IDENTITY,
             support: Support::Surface {
                 surface: ground,
@@ -4669,7 +4683,7 @@ fn a_fork_with_kinds_its_creator_defined_is_rehearsed_and_goes_back() {
     live.line("listening");
     let mut s = connect(&socket);
     edit(&mut s, &[define(1, &lantern), define(2, &stool)]);
-    edit(&mut s, &[place(&lantern, -30)]);
+    edit(&mut s, &[place(&lantern, 10)]);
     let one = vec![full(&lantern)];
     let end = Instant::now() + Duration::from_secs(30);
     while of_its_creator(&dir).1 < 2 {
@@ -4704,7 +4718,7 @@ fn a_fork_with_kinds_its_creator_defined_is_rehearsed_and_goes_back() {
     assert!(files(&dir) == before, "the world's folder is only read");
     let again = serve(&dir, &socket);
     again.line("listening");
-    edit(&mut connect(&socket), &[place(&stool, -26)]);
+    edit(&mut connect(&socket), &[place(&stool, 14)]);
     again.kill();
     assert_eq!(of_its_creator(&dir).0, [full(&lantern), full(&stool)]);
     let _ = std::fs::remove_dir_all(&d);
