@@ -4023,9 +4023,10 @@ fn report<T: Send + 'static>(what: &'static str, h: std::thread::JoinHandle<Resu
 /// ([`persistently`]), so a store out of reach never stops the archiver (`archive` says `behind` meanwhile).
 ///
 /// #9833: an archiver that ends otherwise, by a panic too, begins anew after each of `pauses` ms (of `waits`, when the
-/// store refused its open) when [`begins_anew`] says so: what it held in memory is let go, `open` runs again as at a start, and the parts its closed objects do not
-/// hold are read from the log ([`Feed::read_again`]). So what it writes then is what a restart of the world would have
-/// it write, and the world never waits for it. The pauses grow until it has passed the place where it ended.
+/// store refused its open) when [`begins_anew`] says so: what it held in memory is let go, `open` runs again as at a
+/// start, and the parts its closed objects do not hold are read from the log ([`Feed::read_again`]). So what it writes
+/// then is what a restart of the world would have it write, and the world never waits for it. The pauses grow until it
+/// has passed the place where it ended.
 fn archiving(
     mut open: impl FnMut() -> Result<Archiver<Again>, Refusal> + Send + 'static,
     mut feed: Feed,
