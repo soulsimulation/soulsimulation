@@ -193,8 +193,11 @@ fn i9493_a_load_with_no_clear_ground_comes_down_once_there_is_some() {
             std::thread::sleep(Duration::from_millis(300));
         }
         here_are(&c, &mut socket, [false, false, true]);
-        let process = c.process.as_ref().unwrap();
-        process.line("worldd: carry.no-clear-ground", 20);
+        // A start says it before it listens, among the lines already read.
+        if !restarted {
+            let process = c.process.as_ref().unwrap();
+            process.line("worldd: carry.no-clear-ground", 20);
+        }
         std::thread::sleep(Duration::from_secs(4));
         assert!(!members_of(&c.w, crew).is_empty(), "the last one holds on");
         let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);

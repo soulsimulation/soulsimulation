@@ -6827,7 +6827,9 @@ impl Engine {
         if !member || side_goes_on(carry, body).is_some() {
             return BTreeSet::new();
         }
-        self.release_onto(c, tree, carry, None, now)
+        // #9493: one found held at a restart has no sample of its own: it is judged from where it was found.
+        let found = self.kept.get(&activity).and_then(|k| k.1);
+        self.release_onto(c, tree, carry, found.map(|h| h.0), now)
     }
 
     /// The bodies outside `carry`'s crew standing where breaking it off now would rest its load (#7250, #7259): lowered
