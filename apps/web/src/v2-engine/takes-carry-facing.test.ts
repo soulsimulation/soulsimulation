@@ -7,6 +7,8 @@ import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { chunkOf, motionAt, TICK_US, type Body } from './takes.ts';
 import { setCarryHeading } from './carry-heading.ts';
+import { CarriedParts, bundledEntries } from './take-parts.ts';
+import { setCarryPage, setNativeBodyEntities } from './carry-page.ts';
 
 const FROM = 1000, t0 = FROM * TICK_US;
 /** Walks +x at 1 m/s for 2 s, then stands. Travel heading 0. */
@@ -53,15 +55,16 @@ test('motionAt: the carried heading replaces only the heading; a seated body kee
 // no more of the hold than the world has said by then (parts of half a second, chunks 300 ms behind them).
 // `quiet`: a still world writes no part, its pointer says every 100 ms up to when nothing happens, this many ms off the grid of
 // the parts: a chunk may then be made knowing 300 ms past its end and no more.
+// `again`: it has let go of another load and stands there still (#9733).
 const RATE = 22.6 * Math.PI / 180; // TURN_RATE at the middle of its ease, a tick
-for (const quiet of [undefined, 0, 30, 60, 90]) for (const wide of [40, 90, -90, 135, 179, -120, -179]) for (const phase of [1, 4, 7, 8, 9, 10]) {
-  test(`#9319: a body turned ${wide} degrees by its hold, ${phase * 50} ms into a part${quiet === undefined ? '' : `, in a world still before it (${quiet} ms off the grid)`}: turned by the hold, at the page's own rate, and from there when it walks off`, () => {
+for (const again of [false, true]) for (const quiet of [undefined, 0, 30, 60, 90]) for (const wide of [40, 90, -90, 135, 179, -120, -179]) for (const phase of [1, 4, 7, 8, 9, 10]) {
+  test(`${again ? '#9733: a body that stands where it let go' : '#9319: a body'} turned ${wide} degrees by its hold, ${phase * 50} ms into a part${quiet === undefined ? '' : `, in a world still before it (${quiet} ms off the grid)`}: turned by the hold, at the page's own rate, and from there when it walks off`, () => {
     const hold = t0 + 2_000_000 + phase * TICK_US, free = hold + 2_000_000, to = wide * Math.PI / 180, own = { from: 0, to };
     const at = (x: number): [number, number, number] => [10_000 + x, 0, 5_000];
     const samples = [{ at: t0 - 1_000_000, p: at(-1000) }, { at: t0, p: at(0) }, { at: free, p: at(0) },
       ...Array.from({ length: 10 }, (_, i) => ({ at: free + (i + 1) * 200_000, p: at((i + 1) * 200) }))];
     let known = -Infinity;
-    setCarryHeading((_, t) => known >= hold && t >= hold && t < free ? to : null);
+    setCarryHeading((_, t) => known >= hold && t >= hold && t < free ? to : again && t < hold ? { stands: 0 } : again && t <= free + TICK_US ? { stands: to } : null);
     try {
       const yaws: [number, number][] = [];
       for (let from = FROM; from < FROM + 130; from += 10) {
@@ -108,4 +111,48 @@ test('#9319: only the bodies a hold names are asked for, and the chunk is the sa
     assert.deepEqual(chunkOf(two, FROM, frame), all);
     assert.deepEqual([...asked], ['v2_a_1']);
   } finally { setCarryHeading(null); }
+});
+
+const Q = 2 ** 30, turned = (deg: number) => { const a = -deg * Math.PI / 360; return [Math.round(Math.cos(a) * Q), 0, Math.round(Math.sin(a) * Q), 0]; };
+const apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+const yawsOf = (body: unknown, from: number, to: number) => { const out: [number, number][] = []; for (let f = from; f < to; f += 10) { const take = chunkOf([body] as never, f, frame, 10).take as unknown as Take; for (let k = 0; k < 10; k++) out.push([(f + k) * TICK_US, Object.values(sampleTake(take, k * .05).entities)[0].yaw]); } return out; };
+const most = (yaws: [number, number][]) => Math.max(...yaws.slice(1).map((y, i) => apart(y[1], yaws[i][1])));
+
+// Two carry a load backwards (they face 0 and walk the other way), let go at 4 s and stand there; then the world turns them, to a
+// second hold or for a reason of its own. Read from the page's own carry feed.
+for (const second of [true, false]) for (const wide of [40, 90, 135, 179]) for (const gap of [300_000, 2_000_000]) {
+  test(`#9733: ${gap / 1000} ms after letting go, still standing there, turned ${wide} degrees ${second ? 'by a second hold' : 'by the world'}: it stays as it stood until then, and turns at the page's own rate`, () => {
+    const two = ['b0', 'b1'], node = (id: string, parent: string | null, extra = {}) => ({ id, parent, kind: 'fixture:part', slot: null, pos: [0, 0, 0], rot: turned(0), at: null, ...extra });
+    const parts = new CarriedParts({ apply: () => {} }, bundledEntries({ load: { kind: 'fixture:part', points: { grip: { role: 'grip', at_mm: [0, 0, 0] } }, geometry: { bounds_mm: [1000, 1000, 3000] } } } as never));
+    const grips = (at: number, phase = 'souls:held') => ({ crew: 'crew', load: 'load', phase, sinceUs: at, holds: two.map((body, i) => ({ body, grip: 'point:' + i, gripUm: [0, 0, 0], handsUm: [[0, 0, 0], [1e5, 0, 0]] })) });
+    const held = 2_000_000, free = 4_000_000, next = free + gap, end = 8_000_000, x = (t: number) => -Math.max(0, Math.min(free, t) - held) / 2;
+    parts.receive({ t: 'snapshot', s: { removed: [], nodes: [node('ground', null), ...two.map((b) => node(b, 'ground', { kind: 'souls:body', soul: 's-' + b })), node('crew', 'ground', { slots: [[1, 0, 0, 0]] }), node('load', 'crew', { slot: 1 })] } } as never);
+    parts.receive({ t: 'part', p: { number: 0, from: 0, to: end, nodes: [], removed: [], moves: [], runEnds: [],
+      samples: two.flatMap((b) => [[0, 0], [held, 0], [free, 0], [next - 1, 0], [next, wide], [end, wide]].map(([t, deg]) => [b, 'ground', null, t, x(t), 0, 0, turned(deg)])),
+      carryChanges: [{ at: held, node: 'crew', members: two.map((body) => ({ body, role: 'souls:side', soul: 's-' + body, link: 'l', intent: 'i' })) }, { at: held, node: 'crew', grips: grips(held) },
+        { at: free, node: 'crew', grips: grips(free, 'souls:released') }, ...(second ? [{ at: next, node: 'crew', grips: grips(next) }] : [])] } } as never);
+    setNativeBodyEntities(new Map(two.map((b) => [b, 'draw-' + b]))); setCarryPage(parts);
+    try {
+      const to = wide * Math.PI / 180, samples = [0, held, ...Array.from({ length: 10 }, (_, i) => held + (i + 1) * 200_000), end].map((at) => ({ at, p: [x(at) / 1000, 0, 0] }));
+      const yaws = yawsOf({ entity: 'draw-b0', soul: 's', name: 'A', heading: 0, samples, turns: [{ at: next, from: 0, to }] }, 50, 150);
+      for (const [t, yaw] of yaws) if (t < free) assert.ok(apart(yaw, 0) < .002, 'it faces the world\'s way while it holds');
+        else if (t <= (second ? Math.max(free, next - 600_000) : next)) assert.ok(apart(yaw, 0) < .002, `it stays as it stood when it let go (${(t - free) / 1000} ms after: ${yaw})`);
+        else if (t >= next + (second ? 0 : 600_000)) assert.ok(apart(yaw, to) < .002, `and then faces the world's way (${(t - next) / 1000} ms after)`);
+      // (a turn that the world leaves less time than it takes at the page's rate is spread over the time there is)
+      const bound = second && wide * Math.PI / 180 > Math.PI / .6 * gap / 1e6 ? 1.5 * to * TICK_US / gap : RATE;
+      assert.ok(most(yaws) <= bound, `${(most(yaws) * 180 / Math.PI).toFixed(0)} degrees in one tick`);
+    } finally { setCarryPage(null); setNativeBodyEntities(new Map()); }
+  });
+}
+
+test('#9745: the last carrier walks up, the world faces it one way as it arrives and its hold another soon after: it turns to its hold at the page\'s own rate', () => {
+  for (const gap of [5, 6, 8, 10, 12]) for (const faces of [30, 90, 150, 180, -120, -60]) for (const holds of [0, 60, 120, 180, -90, -150]) for (const phase of [0, 3, 6]) {
+    const ends = (FROM + 50 + phase) * TICK_US, hold = ends + gap * TICK_US, way = faces * Math.PI / 180, to = holds * Math.PI / 180, p = (m: number) => [10_000 + m, 0, 5_000];
+    const samples = [{ at: ends - 3_000_000, p: p(0) }, ...Array.from({ length: 11 }, (_, i) => ({ at: ends - (10 - i) * 200_000, p: p(i * 250) })), { at: hold + 2_000_000, p: p(2500) }];
+    setCarryHeading((_, t) => (t >= hold ? to : null));
+    try {
+      const yaws = yawsOf({ entity: 'v2_c_1', soul: 's', name: 'C', heading: 0, samples, turns: [{ at: ends, from: 0, to: way }, { at: hold, from: way, to }] }, FROM + 40, FROM + 90);
+      assert.ok(most(yaws) <= RATE, `faced ${faces}, held ${holds} degrees round ${gap * 50} ms later: ${(most(yaws) * 180 / Math.PI).toFixed(0)} degrees in one tick`);
+    } finally { setCarryHeading(null); }
+  }
 });

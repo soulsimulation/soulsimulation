@@ -458,6 +458,13 @@ impl Surface {
         Ok(())
     }
 
+    /// Refused where something hangs too low for `body` over `at` itself, wherever it stands now (#9691).
+    pub(crate) fn check_headroom_at(&self, body: &Body, at: Vec3) -> R<()> {
+        let mut there = *body;
+        there.pose.position = at;
+        self.check_headroom(&there, at)
+    }
+
     /// Replaces the pieces `drop` with `add` (G3b, #3449: the open ground's squares cut again after a change): the
     /// dropped pieces are left empty, so no body stands on them and every other piece keeps its number; the new ones
     /// follow the last, each with whether each of its triangles lies on the terrain (`on`, when the surface has one).
