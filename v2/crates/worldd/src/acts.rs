@@ -5399,7 +5399,7 @@ pub(crate) fn named_right(
             true => refusal("thing-missing", gone_words(id)),
             false => refusal(
                 "thing-missing",
-                format!("{key}: what was to be taken is no longer there; next: ask again"),
+                format!("{key}: the thing meant is no longer there; next: ask again"),
             ),
         };
         if !shown_to(tree, n.audience(), (soul, body)) {

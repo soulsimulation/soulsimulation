@@ -1549,16 +1549,18 @@ impl Cx<'_> {
 /// #8809: whether place `slot` of `into` takes `thing`, one question for every asker: the put where it is judged
 /// ([`Cx`]'s `Bound::Put`, the run alone refused and the thing left in the hand) and the act before any walk, for a
 /// named place and for each place the world may choose ([`place_takes`]), so a place chosen is never one the put
-/// refuses. Two answers, in this order:
+/// refuses. Three answers, in this order:
 /// - **kind**: the slot's list, or the list of the entry `into` borrows (field 27), holds the thing's kind or category
 ///   ([`replica::tree::Rules::takes_in`]), else `child-not-admitted`, saying what the slot takes and never what is in
 ///   it. A body is not asked: its place is the seats' matter.
+/// - **room**: a place that states its room and names no kinds takes what stands in it ([`room_there`]), else
+///   `child-not-admitted` too, saying both sizes.
 /// - **judged where fixed**: a thing of a creator's kind with solids goes where it is fixed geometry (a slot its holder
 ///   gives a point, N19) only by an edit or a set-down, which judge what it would bury or cut off (BUILDSAFE). A form's
 ///   put or reparent judges nothing, so it is refused `solid-into-slot` (#3697 re-review); a boot thing keeps today's
 ///   behaviour (C12).
 ///
-/// Room (the slot's `most`, its places) is not asked here: it changes with time, and is `slot-occupied` or
+/// Whether a place is free (the slot's `most`, its places) is not asked here: it changes with time, and is `slot-occupied` or
 /// `place.none-free`. Cost: two kind lookups, one list scan and two field reads; a holder that borrows an entry adds one
 /// lookup in the rules' plain-name index, and only rules with no index read every kind's name for it (#8951).
 pub(crate) fn takes_there(

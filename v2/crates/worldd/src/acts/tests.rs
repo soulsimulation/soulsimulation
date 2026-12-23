@@ -5220,7 +5220,7 @@ fn what_the_world_picks_in_a_closed_place_is_taken_unseen() {
     for when in [AskedAt::Start(&none), AskedAt::Since(&since)] {
         let gone = ask(other, when).expect_err("gone out of sight");
         assert_eq!(gone.name, "thing-missing");
-        assert!(gone.detail.starts_with("x: what was to be taken"));
+        assert!(gone.detail.starts_with("x: the thing meant is"));
         let its = replica::world_model::show(inside);
         assert!(!gone.detail.contains(&its), "its id: {gone:?}");
     }
