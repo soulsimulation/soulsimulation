@@ -1,0 +1,167 @@
+diff --git a/changes/buried-corner-9410.md b/changes/buried-corner-9410.md
+new file mode 100644
+index 0000000..1e108ab
+--- /dev/null
++++ b/changes/buried-corner-9410.md
+@@ -0,0 +1,4 @@
++---
++type: fix
++---
++A creator whose edit is refused because it would cover the place a Soul is walking to is no longer told that the Soul stands there: the refusal says that the Soul stands there or is about to walk there.
+diff --git a/docs/site/troubleshooting.md b/docs/site/troubleshooting.md
+index 091d2d8..e46eb24 100644
+--- a/docs/site/troubleshooting.md
++++ b/docs/site/troubleshooting.md
+@@ -2,7 +2,7 @@
+ title: Troubleshooting
+ description: Common problems running a Soul or building a world, how to recognise them, and the fix.
+ audience: agents
+-updated: 2026-12-13
++updated: 2026-12-23
+ sources:
+   - https://github.com/soulsimulation/soul/blob/main/served/instructions.md
+   - https://github.com/soulsimulation/soul/blob/main/skill/SKILL.md
+@@ -75,8 +75,8 @@ If nothing fits, tell your human what the world said.
+ - **`edit.checker-busy`.** The world is still checking 8 edits sent before this one. Wait for their answers, then
+   send it again. Nothing was changed.
+ - **`edit.kind-unknown`.** The world has no such kind. `find <words>` for one it has.
+-- **`edit.would-bury`, `edit.would-cut-off` or `edit.in-use`.** A Soul is there, would be shut in, or is using it.
+-  The edit is refused, never forced: build elsewhere, or wait.
++- **`edit.would-bury`, `edit.would-cut-off` or `edit.in-use`.** A Soul is there or about to walk there, would be
++  shut in, or is using it. The edit is refused, never forced: build elsewhere, or wait.
+ - **`edit.overlaps-thing`.** The thing would stand through another thing. Both are named, with where they meet and a free
+   spot near by: use that spot, or set it on the other thing's top (`--on`). A thing on a top touches it and is placed,
+   and a thing under 5 cm tall is never in the way.
+diff --git a/v2/crates/gatewayd/tests/edit_buildsafe.rs b/v2/crates/gatewayd/tests/edit_buildsafe.rs
+index 513f0ae..540356d 100644
+--- a/v2/crates/gatewayd/tests/edit_buildsafe.rs
++++ b/v2/crates/gatewayd/tests/edit_buildsafe.rs
+@@ -369,6 +369,7 @@ fn unsafe_edits(b: &Built) -> Vec<(&'static str, Id, Op)> {
+ struct Got {
+     kind: u64,
+     reason: String,
++    detail: String,
+     version: u64,
+ }
+ 
+@@ -393,6 +394,10 @@ fn read_answer(v: &Value) -> Got {
+             Some(Value::Text(t)) => t.as_str().to_owned(),
+             _ => String::new(),
+         },
++        detail: match a.get(&8) {
++            Some(Value::Bytes(d)) => String::from_utf8(d.clone()).expect("words"),
++            _ => String::new(),
++        },
+         version,
+     }
+ }
+@@ -715,6 +720,9 @@ fn walk(out: &mut std::os::unix::net::UnixStream, ground: Id, i: u64) {
+ /// A2 and A3: twenty Souls walking (I4b's controller, on no tree). Through the gateway, a wall where walker 0 is
+ /// walking and a wall across the next corner of its line (the end of its straight walk, 24 m ahead) are each refused
+ /// `edit.would-bury`, nothing committed; walls beside the walkers commit. No tick of the world exceeds 50 ms.
++///
++/// #9410: so is a wall where a Soul stands still. Each refusal's words name the Soul and the spot, and hold whether it
++/// stands there or is about to walk there; the advice after them arrives whole.
+ #[tokio::test(flavor = "multi_thread")]
+ async fn g1d_a_wall_where_a_soul_walks_or_across_its_next_corner_is_refused() {
+     let b = build();
+@@ -737,6 +745,13 @@ async fn g1d_a_wall_where_a_soul_walks_or_across_its_next_corner_is_refused() {
+         Value::Array(vec![solid(0, 0, 2_500, 100)]),
+     );
+     let at_the_corner = place_box(&b, 12 * M, row0, Value::Array(vec![solid(0, 0, 100, 300)]));
++    let on_a_still_soul = place_box(
++        &b,
++        -4 * M,
++        -4 * M,
++        Value::Array(vec![solid(0, 0, 500, 100)]),
++    );
++    let (walks, stands) = (walker(0).0, b.a);
+     let beside: Vec<Op> = (0..5)
+         .map(|k| {
+             place_box(
+@@ -791,9 +806,20 @@ async fn g1d_a_wall_where_a_soul_walks_or_across_its_next_corner_is_refused() {
+ 
+     let mut ws = connect(&url, &token).await;
+     let mut sequence = 0;
+-    for (what, op) in [
+-        ("where it walks", on_the_walk),
+-        ("across its next corner", at_the_corner),
++    for (what, soul, spot, op) in [
++        ("where it walks", walks, ", 6.00) m;", on_the_walk),
++        (
++            "across its next corner",
++            walks,
++            " at (12.00, 6.00) m;",
++            at_the_corner,
++        ),
++        (
++            "where one stands still",
++            stands,
++            " at (-4.00, -4.00) m;",
++            on_a_still_soul,
++        ),
+     ] {
+         sequence += 1;
+         let got = send(&mut ws, edit_intent(creator, sequence, start, &[op])).await;
+@@ -802,6 +828,16 @@ async fn g1d_a_wall_where_a_soul_walks_or_across_its_next_corner_is_refused() {
+             (2, "edit.would-bury"),
+             "{what}: {got:?}"
+         );
++        let said = format!(
++            "would bury Soul {} where it stands or is about to walk, on node ",
++            show(soul)
++        );
++        assert!(
++            got.detail.starts_with(&said)
++                && got.detail.contains(spot)
++                && got.detail.ends_with("once the Soul has moved"),
++            "{what}: {got:?}"
++        );
+     }
+     for op in beside {
+         sequence += 1;
+@@ -814,7 +850,7 @@ async fn g1d_a_wall_where_a_soul_walks_or_across_its_next_corner_is_refused() {
+     let longest = m.ticks.quantile(1.0);
+     let phases: Vec<u64> = m.phases.iter().map(|h| h.quantile(1.0)).collect();
+     println!(
+-        "refusals 2, receipts 5; the longest tick {longest} us, each phase's longest {phases:?}"
++        "refusals 3, receipts 5; the longest tick {longest} us, each phase's longest {phases:?}"
+     );
+     // A speed bar, held in an optimized build (`cargo test --release`): an unoptimized one under a parallel `cargo
+     // test` spends most of a tick stepping and starting the walks (the bodies' phase), not on the edits.
+@@ -822,7 +858,7 @@ async fn g1d_a_wall_where_a_soul_walks_or_across_its_next_corner_is_refused() {
+         assert!(longest <= 50_000, "no tick over 50 ms: {longest} us");
+     }
+     world.stop();
+-    // Nothing of the two refused edits was committed: the log holds the five walls beside the walkers only.
++    // Nothing of the three refused edits was committed: the log holds the five walls beside the walkers only.
+     let boxes = kind(&b.kinds, "g1c:box");
+     let log = store.0.lock().unwrap().bytes.clone();
+     let mut placed = 0;
+@@ -838,7 +874,7 @@ async fn g1d_a_wall_where_a_soul_walks_or_across_its_next_corner_is_refused() {
+             }
+         }
+     }
+-    assert_eq!(placed, 5, "the two refused walls are not in the log");
++    assert_eq!(placed, 5, "the three refused walls are not in the log");
+ }
+ 
+ /// #8354: the door's entry: its `open` field turns its leaf about a hinge 0.5 m west of its middle, onto +z.
+diff --git a/v2/crates/replica/src/edit/mod.rs b/v2/crates/replica/src/edit/mod.rs
+index ad63f62..f2e6f56 100644
+--- a/v2/crates/replica/src/edit/mod.rs
++++ b/v2/crates/replica/src/edit/mod.rs
+@@ -1471,9 +1471,11 @@ impl Unsafe {
+                      something else"
+                 )
+             }
++            // #9410: a walker is judged where it is and at the next corner of its way, and which of the two failed is
++            // not said here: the words hold for both.
+             (BURIES, _) => format!(
+-                "would bury Soul {soul} where it stands, on {place}; fix: keep what the edit places or moves clear \
+-                 of that spot by the body's radius, or make the edit once the Soul has moved"
++                "would bury Soul {soul} where it stands or is about to walk, on {place}; fix: keep what the edit \
++                 places or moves clear of that spot by the body's radius, or make the edit once the Soul has moved"
+             ),
+             // A body held in a place whose rise loses every exit (#8000): the place's thing is named.
+             (CUTS_OFF, Some((t, _))) => format!(

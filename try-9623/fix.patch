@@ -1,0 +1,18 @@
+diff --git a/v2/crates/replica/src/edit/mod.rs b/v2/crates/replica/src/edit/mod.rs
+index ad63f62..f2e6f56 100644
+--- a/v2/crates/replica/src/edit/mod.rs
++++ b/v2/crates/replica/src/edit/mod.rs
+@@ -1471,9 +1471,11 @@ impl Unsafe {
+                      something else"
+                 )
+             }
++            // #9410: a walker is judged where it is and at the next corner of its way, and which of the two failed is
++            // not said here: the words hold for both.
+             (BURIES, _) => format!(
+-                "would bury Soul {soul} where it stands, on {place}; fix: keep what the edit places or moves clear \
+-                 of that spot by the body's radius, or make the edit once the Soul has moved"
++                "would bury Soul {soul} where it stands or is about to walk, on {place}; fix: keep what the edit \
++                 places or moves clear of that spot by the body's radius, or make the edit once the Soul has moved"
+             ),
+             // A body held in a place whose rise loses every exit (#8000): the place's thing is named.
+             (CUTS_OFF, Some((t, _))) => format!(
