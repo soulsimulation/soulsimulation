@@ -1,0 +1,75 @@
+# A trial, never merged: the commands posted on #6824, #8095 and other open issues, run from a fresh clone of main with
+# no cache, as a newcomer has it. It reports how long each step took and how much disk the clone and the downloads hold.
+name: trial-newcomer
+on:
+  push:
+    branches: [agent/6824-newcomer-trial]
+permissions:
+  contents: read
+jobs:
+  newcomer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        what: ['6824', '8095', 'others']
+    steps:
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { version: 10.27.0 }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - name: Run
+        shell: bash
+        env:
+          WHAT: ${{ matrix.what }}
+        run: |
+          set -uo pipefail
+          unset CI
+          N="$RUNNER_TEMP/newcomer"; mkdir "$N" && cd "$N" || exit 9
+          export CARGO_HOME="$N/cargo-home" npm_config_store_dir="$N/pnpm-store" CARGO_TERM_COLOR=never
+          step() { local t0=$SECONDS rc; echo "### $*"; "$@"; rc=$?; echo "### rc=$rc after $((SECONDS - t0)) s; folder $(du -sm "$N" | cut -f1) MB"; return $rc; }
+          echo "### $(nproc) processors, $(free -g | awk '/Mem/{print $2}') GB memory, node $(node -v), pnpm $(pnpm -v), $(df -h --output=avail "$N" | tail -1) free"
+          step git clone -q https://github.com/soulsimulation/soulsimulation s || exit 1
+          cd s && git log -1 --format='### main %H'
+          step pnpm install --frozen-lockfile --reporter=append-only 2>&1 | tail -6
+          bad=0
+          T=i3799_a4_the_public_stream_carries_a_soul_walking_sitting_and_rising
+          case "$WHAT" in
+          6824)
+            step node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json 2>&1 | tail -12
+            cd v2 || exit 1
+            step cargo build --release -p worldd 2>&1 | tail -4
+            step cargo test --release -p worldd --test eden -- --ignored --exact $T 2>&1 | tail -14
+            ok=0
+            for i in 1 2 3 4 5 6 7 8 9 10; do
+              t0=$SECONDS
+              if timeout 900 cargo test --release -p worldd --test eden -- --ignored --exact $T --nocapture > "$N/run$i.log" 2>&1 && grep -q '1 passed' "$N/run$i.log"; then
+                ok=$((ok + 1)); echo "### run $i passed in $((SECONDS - t0)) s: $(grep -E 'after its answer|test result' "$N/run$i.log" | cut -c1-240 | tr '\n' ' ')"
+              else echo "### run $i FAILED after $((SECONDS - t0)) s"; tail -60 "$N/run$i.log" | cut -c1-800; fi
+            done
+            echo "### $ok of 10 passed"; [ "$ok" = 10 ] || bad=1 ;;
+          8095)
+            step node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json 2>&1 | tail -4
+            F=.local/import-eden/eden-2026.facts.json
+            step node v2/tools/dev/engine-build.mjs 2> "$N/build.log" || bad=1
+            tail -4 "$N/build.log"; ls -d v2/target/debug v2/target/release v2/target/wasm-load/pkg
+            echo '### the line as first posted'
+            step node tools/bench/capacity/viewers/v2.mjs --facts $F --bin v2/target/debug --souls 8 --steps 1 --drivers 1 2>&1 | grep -v '^    at' | tail -6
+            echo '### with 1024 open files'
+            ( ulimit -Sn 1024; step node tools/bench/capacity/viewers/v2.mjs --facts $F --souls 8 --steps 1 --drivers 1 2>&1 | grep -v '^    at' | tail -6 )
+            echo '### with 4096 open files'
+            ulimit -Sn 4096
+            step node tools/bench/capacity/viewers/v2.mjs --facts $F --souls 8 --steps 1 --drivers 1 --out .local/walk 2>&1 | tail -20 || bad=1
+            ls .local/walk .local/walk/r1 .local/walk/r1/world; du -sm .local/walk
+            find .local/walk/r1/world/views -type f | sed 's/[0-9a-f]\{20,\}/HASH/g' | sort | head -12; find .local/walk/r1/world/views -type f | wc -l ;;
+          others)
+            step node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/v2-engine/history.test.ts 2>&1 | tail -12
+            cd v2 || exit 1
+            for a in '-p replica' '-p sim walk::' '-p sim edit::safety' '-p gatewayd --test edit_buildsafe g1d_'; do
+              # shellcheck disable=SC2086
+              step cargo test $a > "$N/t.log" 2>&1 || bad=1
+              grep -E '^test result: .* [1-9][0-9]* (passed|failed)|FAILED|panicked|^error|^###' "$N/t.log" | tail -25
+            done ;;
+          esac
+          echo '### all done'; exit $bad
