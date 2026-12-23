@@ -628,7 +628,7 @@ test('#8111: memory-flat runs on the daily and manual full runs only, with its b
   const job = workflow.slice(workflow.indexOf('\n  memory-flat:'), workflow.indexOf('\n  release-bundle:'));
   assert.match(job, /if: needs\.scope\.outputs\.any == 'true' && \(github\.event_name == 'schedule' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.pr == ''\)\)/);
   assert.doesNotMatch(job, /continue-on-error/);
-  assert.match(job, /memory-flat\/run\.mjs --out \S+ --minutes 30 --warm 10 --restart 0 [\s\S]*--souls 10 [\s\S]*--slope-mb-h \d+,world=\d+ --end-pct Infinity\n/);
+  assert.match(job, /memory-flat\/run\.mjs --out \S+ --minutes 30 --warm 10 --restart 0 [\s\S]*--souls 10 [\s\S]*--slope-mb-h '\d+,Soul client=\d+,world=\d+' --end-pct Infinity\n/);
   const ok = workflow.slice(workflow.indexOf('\n  ci-ok:'));
   assert.match(ok, /MEMORY_FLAT: \$\{\{ needs\.memory-flat\.result \}\}/);
   assert.match(ok, /case "\$\{MEMORY_FLAT:-\}" in failure\|cancelled\)[^\n]*exit 1;; esac/);

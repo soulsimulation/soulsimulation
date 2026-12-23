@@ -814,10 +814,11 @@ jobs:
 
   # Memory stays flat (#8107, #8111): one local world on Eden's template and everything that serves it, ten scripted Souls
   # and two real clients for thirty minutes, each process's memory read every 15 s. From minute 10 a process whose
-  # memory climbs faster than the bar fails the job, which names it. The bar, MB an hour: 25 for the world, 300 for each
-  # other process, from the steepest 20-minute slope of the two-hour run of 22 Dec (#8107): 11 for the world, whose bytes
-  # in use are counted, and 203 for the others, whose collectors swing. The size at the end is not judged here: 20
-  # minutes are too short. A slower leak is the two-hour run's to find.
+  # memory climbs faster than the bar fails the job, which names it. The bar, MB an hour, from the steepest 20-minute
+  # slopes measured on 22 Dec: 25 for the world (11 in the two-hour run of #8107, 6 in a clean run of this job), 300 for
+  # the two real Soul clients together (203 and 90), 100 for each other process (19 here; its collectors swing more on a
+  # loaded machine). A stand-in leak of 10 MB a minute (--leak 10) read 553 and failed the job by name. The size at the
+  # end is not judged here: 20 minutes are too short. A slower leak is the two-hour run's to find.
   # Daily and manual full runs only. tools/bench/memory-flat/run.mjs says what runs.
   memory-flat:
     needs: scope
@@ -889,7 +890,7 @@ jobs:
           BRAIN_MODE: fake
         run: |
           node tools/bench/memory-flat/run.mjs --out "$RUNNER_TEMP/memory-flat" --minutes 30 --warm 10 --restart 0 \
-            --souls 10 --clients 2 --hosted 0 --page no --slope-mb-h 300,world=25 --end-pct Infinity
+            --souls 10 --clients 2 --hosted 0 --page no --slope-mb-h '100,Soul client=300,world=25' --end-pct Infinity
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
