@@ -108,9 +108,9 @@ class Kind {
   }
   get growing() { return this.steps !== null; }
 
-  /** The published parts: not drawn while this is. A pool that grew has new meshes. */
+  /** The published parts: not drawn while this is (it waits for its shader). A pool that grew has new meshes. */
   cover() {
-    if (!this.ready) return;
+    if (!this.ready || !this.mesh?.visible) return;
     for (const m of this.pool.meshes) if (!this.hidden.has(m) && this.replaces(m)) this.hidden.set(m, undrawn(m));
     const { round } = this.rule, shapes = round && this.pool.meshes.some((m) => !this.rounded.has(m)) ? shapesOf((this.pool.def as Def).make?.args) : null;
     if (round && shapes) for (const m of this.pool.meshes) {
@@ -194,7 +194,7 @@ export function grownPlants(): LookFrame {
         const rule = plants.kinds.find((k) => lookMatches([k.of], { name } as THREE.Material, null)); if (rule) kinds.set(pool.key, new Kind(pool, rule, material));
       }
       let fresh = false; const until = performance.now() + (shot ? Infinity : GROW_MS);
-      for (const k of kinds.values()) { if (!k.growing) continue; const had = k.mesh; if (k.step(until)) fresh = true; const { mesh } = k; if (mesh && !had) { instancer.group.add(mesh); if (!shot) { mesh.visible = false; void compileObject(mesh).then(() => { mesh.visible = true; }); } } if (performance.now() >= until) break; }
+      for (const k of kinds.values()) { if (!k.growing) continue; const had = k.mesh; if (k.step(until)) fresh = true; const { mesh } = k; if (mesh && !had) { instancer.group.add(mesh); if (!shot) { mesh.visible = false; void compileObject(mesh).finally(() => { mesh.visible = true; }); } } if (performance.now() >= until) break; }
       const ppu = renderer.domElement.clientHeight / (2 * Math.tan((camera.fov * Math.PI) / 360)) * (camera.zoom || 1);
       for (const k of kinds.values()) { k.cover(); if (moved || fresh) k.place(instancer); k.levels(camera.position, ppu, plants.strayPx); }
       if (fresh) instancer.revision++;

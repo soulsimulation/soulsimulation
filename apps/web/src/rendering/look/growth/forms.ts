@@ -149,7 +149,7 @@ export type StemLook = {
   /** Side shoots with a leaf; strands that climb a trunk. */
   twigs: number; strands: number;
 };
-export const STEM: StemLook = { taper: 0.55, ribs: 5, rib: 0.07, twist: 0.16, knots: 0.13, knotEvery: 9, foot: 4.2, footHigh: 3.6, toes: 4, wander: 1.2, low: '#9a8f6c', lowMuch: 0.4, lowHigh: 0.8, furrow: '#8f9474', dye: '#ffffff', dyed: 0, thin: 0.1, uneven: 0.12, twigs: 0, strands: 0 };
+export const STEM: StemLook = { taper: 0.55, ribs: 5, rib: 0.07, twist: 0.16, knots: 0.13, knotEvery: 9, foot: 3.5, footHigh: 4.4, toes: 4, wander: 1.2, low: '#9a8f6c', lowMuch: 0.4, lowHigh: 0.8, furrow: '#8f9474', dye: '#ffffff', dyed: 0, thin: 0.1, uneven: 0.12, twigs: 0, strands: 0 };
 const tangent = new THREE.Vector3(), here = new THREE.Vector3(), side = new THREE.Vector3(), over = new THREE.Vector3();
 /** How far a stem's finest level strays from the true curve (metres): by its cuts round, and by its rows along. */
 export const stemStrays = (radius: number, long: number) => max(radius * (radius > 0.3 ? 0.0065 : 0.012), long * 1.6e-4);
