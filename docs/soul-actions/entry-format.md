@@ -998,7 +998,8 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   lifetime and frame only (Engine v2 T2, `v2/docs/world-model.md`), and never from a global weather call. Who links a
   thing to its place is outside the kind (Engine v2 E4, E6); a rain collector collects only while it rains there.
   A need read through a tie to a thing in a closed container is answered as if there were no tie, unless the asker may
-  see into the container.
+  see into the container: a gate that depends on a thing in a closed box is shut to everybody the box's `audience` leaves
+  out, the world's creator and whoever put the thing there too. The words say that nothing is "in sight", tied or not.
   A `state` need with `of` reads the **thing an argument names**: `{"need": "state", "of": {"arg": "mug"}, "field":
   "dirt", "at_most": 0}`, where `mug` is a `thing` argument. The field is the named thing's kind's, read by its number
   and only by its audience (an asker outside it gets `unknown` naming the thing and the field); a missing argument is
