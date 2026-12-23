@@ -7,7 +7,7 @@ mkdir -p "$out"
 main=$out/main-src; mkdir -p "$main"
 git -C "$here/.." archive HEAD | tar -x -C "$main" || exit 1
 (cd "$main" && patch -s -p1 < v2/diag/to-main.patch) || exit 1
-bin() { (cd "$1" && CARGO_TARGET_DIR=$2 cargo test -p worldd --test landing_stranger --no-run 2>&1 | sed -n 's/.*Executable .*(\(.*\))/\1/p' | tail -1); }
+bin() { (cd "$1" && CARGO_BUILD_BUILD_DIR=$2 CARGO_TARGET_DIR=$2 cargo test -p worldd --test landing_stranger --no-run 2>&1 | sed -n 's/.*Executable .*(\(.*\))/\1/p' | tail -1); }
 F=$(bin "$here" "$here/target"); M=$(bin "$main/v2" "$out/target-main")
 case $F in /*) ;; *) F=$here/$F ;; esac
 [ -x "$F" ] && [ -x "$M" ] && [ "$F" != "$M" ] || { echo "no two binaries: $F | $M"; exit 1; }
