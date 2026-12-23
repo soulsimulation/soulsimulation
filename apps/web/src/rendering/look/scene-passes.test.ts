@@ -63,6 +63,16 @@ void test('the share of sky and bounced light goes into the alpha of opaque lit 
     const text = (m: THREE.Material, lib: 'standard' | 'lambert' | 'phong' | 'toon' | 'basic') => { const shader = { ...THREE.ShaderLib[lib], uniforms: {} } as unknown as Parameters<THREE.Material['onBeforeCompile']>[0]; m.onBeforeCompile(shader, null as unknown as THREE.WebGLRenderer); return shader.fragmentShader; };
     for (const [i, lib] of (['standard', 'lambert', 'phong', 'toon'] as const).entries()) assert.ok(text(lit[i], lib).includes('gl_FragColor.a = 1.0 - lookPart;'), lib);
     for (const [i, lib] of (['standard', 'basic'] as const).entries()) assert.ok(!text(not[i], lib).includes('uLookShare'), lib);
+    assert.match(text(not[1], 'basic'), /void lookDrawn\(\)[^]*void main\(\) \{ lookDrawn\(\); gl_FragColor = clamp\( gl_FragColor, 0\.0, 1\.0 \); \}\s*$/, 'every material ends in the canvas\'s range');
+    const glow = [new THREE.SpriteMaterial({ blending: THREE.AdditiveBlending }), new THREE.ShaderMaterial({ blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor, fragmentShader: 'void main() { gl_FragColor = vec4( 0.1 ); }' })], cover = new THREE.ShaderMaterial({ blending: THREE.CustomBlending });
+    for (const m of [...glow, cover]) scene.add(new THREE.Mesh(new THREE.BufferGeometry(), m)); look.scan(scene);
+    const alpha = (m: THREE.Material) => [m.blending, m.blendSrc, m.blendDst, m.blendSrcAlpha, m.blendDstAlpha];
+    const marked = [[THREE.CustomBlending, THREE.OneFactor, THREE.OneFactor, THREE.OneFactor, THREE.OneMinusSrcAlphaFactor], [THREE.CustomBlending, THREE.OneFactor, THREE.OneMinusSrcColorFactor, THREE.OneFactor, THREE.OneMinusSrcAlphaFactor]];
+    assert.deepEqual(glow.map(alpha), marked, 'glow lessens the share by its own brightness');
+    look.values({ light: { sun: 3 } }); assert.deepEqual(glow.map(alpha), marked, 'also when asked again');
+    const keys = glow.map((m) => m.customProgramCacheKey()); assert.ok(keys[0].includes('glow-share-byAlpha') && keys[1].includes('glow-share-plain'));
+    assert.equal(cover.blendSrcAlpha, null, 'what covers, covers the share');
+    look.set(false); assert.deepEqual([glow[0].blending, glow[0].blendSrcAlpha, glow[1].blendDstAlpha], [THREE.AdditiveBlending, null, null], 'the look is off: as they were');
     look.dispose();
   } finally { off(); }
 });

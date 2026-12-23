@@ -8,14 +8,14 @@
 //
 // Shade needs to know how much of a pixel's light came from the sky and from bounces. Opaque lit materials write the rest,
 // 1 minus that share, into alpha, which nothing else reads there; whatever knows nothing of it writes 1, "nothing to
-// darken", and a see-through thing drawn over it covers the share as it covers the colour. That spares the scene a second
+// darken", a see-through thing drawn over it covers the share as it covers the colour, and glow by as much as it is bright. That spares the scene a second
 // time through its triangles for a depth drawn first, and the materials a texture lookup each, and it is as exact: the
 // map belongs to this same frame, and direct sun is left alone.
 import * as THREE from 'three';
 import type { SceneDrawn, SceneFinish } from '../WorldLook.ts';
 import { UNDO_TONE } from './inside-mirror.ts';
 import { insertShaderText, lookWarn } from './material-hooks.ts';
-import { lookPasses, registerLookPatch, type LookFrameContext, type LookPass, type LookPassContext } from './registry.ts';
+import { lookPasses, registerLookPatch, type LookFrameContext, type LookPass, type LookPassContext, type LookShader } from './registry.ts';
 import type { LookRecord } from './record.ts';
 import type { LookTier } from './tiered.ts';
 
@@ -104,7 +104,8 @@ ${of('light', (v) => `over = ${v}; light = light * over.a + over.rgb;`)}	shown +
 
 /** 1 only while the scene is drawn into the look's own target: elsewhere alpha keeps its usual meaning. */
 const share = { value: 0 };
-const shadeWanted = (record: LookRecord, tier: LookTier) => tier === 'full' && lookPasses().some((p) => p.gives === 'shade' && p.wants(record, tier));
+const anyWanted = (record: LookRecord, tier: LookTier, gives?: LookPass['gives']) => tier === 'full' && lookPasses().some((p) => (!gives || p.gives === gives) && p.wants(record, tier));
+const shadeWanted = (record: LookRecord, tier: LookTier) => anyWanted(record, tier, 'shade');
 registerLookPatch({
   id: 'sky-share', order: 950, uniforms: { uLookShare: share },
   applies: (m, _object, record, tier) => (['isMeshStandardMaterial', 'isMeshLambertMaterial', 'isMeshPhongMaterial', 'isMeshToonMaterial'] as const).some((k) => k in m)
@@ -119,6 +120,43 @@ registerLookPatch({
 	#endif
 	gl_FragColor.a = 1.0 - lookPart;
 }`),
+});
+
+// A canvas takes no colour below 0 or above 1; a half-float target takes them all, and then blends with them. So every
+// material's last word is what the canvas would have made of it.
+const MAIN = /void\s+main\s*\(\s*(?:void)?\s*\)/;
+/** Only a shader that names three's own output can be ended this way; another is left as it is. */
+const canEnd = (text: string) => MAIN.test(text) && /gl_FragColor|<opaque_fragment>/.test(text);
+/** Put `text` behind everything the shader does, wherever it returns. */
+const endWith = (shader: LookShader, name: string, text: string) => { shader.fragmentShader = `${shader.fragmentShader.replace(MAIN, `void ${name}()`)}\nvoid main() { ${name}(); ${text} }\n`; };
+registerLookPatch({
+  id: 'canvas-range', order: 990,
+  applies: (_material, _object, record, tier) => anyWanted(record, tier),
+  patch: (shader) => { if (canEnd(shader.fragmentShader)) endWith(shader, 'lookDrawn', 'gl_FragColor = clamp( gl_FragColor, 0.0, 1.0 );'); },
+});
+// Glow adds light to what it lies on: the share there gets smaller by as much as the glow is bright, and stays where a
+// halo's disc is dark. `glows`: which kind a material was, for the next time it is asked.
+const glows = new WeakMap<THREE.Material, 'byAlpha' | 'plain'>();
+function glowOf(m: THREE.Material): 'byAlpha' | 'plain' | null {
+  const own = m as THREE.ShaderMaterial, had = glows.get(m); if (had) return had;
+  if (own.isShaderMaterial && !canEnd(own.fragmentShader)) return null;
+  if (m.blending === THREE.AdditiveBlending) return m.premultipliedAlpha ? 'plain' : 'byAlpha';
+  return m.blending === THREE.CustomBlending && m.blendSrcAlpha === null && m.blendSrc === THREE.OneFactor && (m.blendDst === THREE.OneFactor || m.blendDst === THREE.OneMinusSrcColorFactor) ? 'plain' : null;
+}
+for (const kind of ['byAlpha', 'plain'] as const) registerLookPatch({
+  id: `glow-share-${kind}`, order: 991, uniforms: { uLookShare: share },
+  applies: (m, _object, record, tier) => shadeWanted(record, tier) && glowOf(m) === kind,
+  patch: (shader) => {
+    endWith(shader, 'lookGlow', `${kind === 'byAlpha' ? 'gl_FragColor.rgb *= gl_FragColor.a; ' : ''}gl_FragColor.a = uLookShare * max( gl_FragColor.r, max( gl_FragColor.g, gl_FragColor.b ) );`);
+    shader.fragmentShader = `uniform float uLookShare;\n${shader.fragmentShader}`;
+  },
+  enter: (m) => {
+    const { blending, blendSrc, blendDst, blendEquation, blendSrcAlpha, blendDstAlpha } = m;
+    glows.set(m, kind);
+    if (blending === THREE.AdditiveBlending) Object.assign(m, { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor });
+    m.blendSrcAlpha = THREE.OneFactor; m.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
+    return () => { glows.delete(m); Object.assign(m, { blending, blendSrc, blendDst, blendEquation, blendSrcAlpha, blendDstAlpha }); };
+  },
 });
 
 type Running = { pass: LookPass; undo: (() => void) | void };
