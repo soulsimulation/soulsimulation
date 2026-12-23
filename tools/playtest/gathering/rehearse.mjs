@@ -3,7 +3,7 @@
 //
 // SCRIPTED. Every Soul here is driven by this file's fixed script, never by a mind (`BRAIN_MODE=fake`, no model). The
 // script sends only what any Soul's agent could: the pinned Soul client's ordinary commands (`now`, `calendar`, `invite`, `say`,
-// `act push|pick_up|walk|sit|deal|play_card|take_the_pile`, `set-down`, `join`, `leave`). No club or card command, no
+// `act push|pick_up|walk|sit|deal|play_card|play_fourth_card|take_the_pile`, `set-down`, `join`, `leave`). No club or card command, no
 // construction, no creator edit after the world starts. A rehearsal that passes shows the steps can be done; it is not
 // a voluntary return (#8659) and its "return" is minutes later, not a real day (#8649).
 //
@@ -407,10 +407,12 @@ export async function perform({ seats, viewer, onPart, log = () => {}, record = 
     }
     observed.turns.push({ card: n, turn: who.name });
     const before = table();
+    // the fourth card has an act of its own, which keeps the turn: its player takes the pile (#9298)
+    const fourth = Number(before.pile) === 3, form = fourth ? 'play_fourth_card' : 'play_card';
     for (let tries = 0; ; tries++) {
       // the Soul's own copy can be a moment behind another Soul's act: its client then stops the act itself
-      const a = await step('C play', who, ['act', `play_card:${ids.table}`, '--wait'], { moved: false, takes: tries < 3 ? ['done', 'not-sent:stopped-locally'] : ['done'],
-        check: async (ans, settle) => { if (outcomeOf(ans) !== 'done') return []; await settle(); const t = table(); return [{ name: 'card down', pass: t.pile === Number(before.pile) + 1 && t.links.some((l) => l.link === 'top' && l.who === who.name), detail: `pile ${before.pile} to ${t.pile}, top ${t.links.find((l) => l.link === 'top')?.who ?? 'nobody'}, cards ${t.cards}` }]; } });
+      const a = await step('C play', who, ['act', `${form}:${ids.table}`, '--wait'], { moved: false, takes: tries < 3 ? ['done', 'not-sent:stopped-locally'] : ['done'],
+        check: async (ans, settle) => { if (outcomeOf(ans) !== 'done') return []; await settle(); const t = table(); return [{ name: 'card down', pass: t.pile === Number(before.pile) + 1 && t.links.some((l) => l.link === 'top' && l.who === who.name) && t.links.some((l) => l.link === 'turn' && (l.who === who.name || !fourth)), detail: `pile ${before.pile} to ${t.pile}, top ${t.links.find((l) => l.link === 'top')?.who ?? 'nobody'}, turn ${t.links.find((l) => l.link === 'turn')?.who ?? 'nobody'}, cards ${t.cards}` }]; } });
       if (outcomeOf(a) === 'done' || tries >= 3) return who;
       await sleep(800);
     }

@@ -203,7 +203,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "yes", "read": [["t1/field/29", "playing"], ["t1/field/30", 1], ["b1/hand/left", null], ["b1/hand/right", "h1"]]}
+      "expect": {"verdict": "yes", "read": [["t1/field/29", "playing"], ["t1/field/30", 1], ["t1/field/30", 1], ["b1/hand/left", null], ["b1/hand/right", "h1"]]}
     },
     {
       "name": "play_a_card_with_no_round_on",
@@ -248,7 +248,81 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "yes", "read": [["t1/field/29", "playing"], ["t1/field/30", 2], ["b1/hand/left", null], ["b1/hand/right", "h1"]]}
+      "expect": {"verdict": "yes", "read": [["t1/field/29", "playing"], ["t1/field/30", 2], ["t1/field/30", 2], ["b1/hand/left", null], ["b1/hand/right", "h1"]]}
+    },
+    {
+      "name": "the_fourth_card_by_play_card_names_its_own_act",
+      "act": {"this": "t1", "form": "play_card"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "fields": {"phase": "playing", "pile": 3, "cards": 49}, "links": {"player": ["b1", "b2"], "turn": ["b1"], "top": ["b2"]}, "slots": {"north": ["b1"], "east": ["b2"]}},
+          "b1": {"hands": {"left": null, "right": "h1"}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "h1": {"kind": "eden:table_hand", "fields": {"cards": 4}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 2, "detail": {"field": "pile", "found": 3, "wanted": {"at_most": 2}}, "fix": null, "says": "fourth_card", "read": [["t1/field/29", "playing"], ["t1/field/30", 3], ["t1/field/30", 3]]}
+    },
+    {
+      "name": "play_the_fourth_card_with_three_down",
+      "act": {"this": "t1", "form": "play_fourth_card"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "fields": {"phase": "playing", "pile": 3, "cards": 49}, "links": {"player": ["b1", "b2"], "turn": ["b1"], "top": ["b2"]}, "slots": {"north": ["b1"], "east": ["b2"]}},
+          "b1": {"hands": {"left": null, "right": "h1"}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "h1": {"kind": "eden:table_hand", "fields": {"cards": 4}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "yes", "read": [["t1/field/29", "playing"], ["t1/field/30", 3], ["t1/field/30", 3], ["b1/hand/left", null], ["b1/hand/right", "h1"]]}
+    },
+    {
+      "name": "play_the_fourth_card_with_two_down_names_play_card",
+      "act": {"this": "t1", "form": "play_fourth_card"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "fields": {"phase": "playing", "pile": 2, "cards": 50}, "links": {"player": ["b1", "b2"], "turn": ["b1"], "top": ["b2"]}, "slots": {"north": ["b1"], "east": ["b2"]}},
+          "b1": {"hands": {"left": null, "right": "h1"}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "h1": {"kind": "eden:table_hand", "fields": {"cards": 4}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 2, "detail": {"field": "pile", "found": 2, "wanted": {"at_least": 3}}, "fix": null, "says": "not_the_fourth", "read": [["t1/field/29", "playing"], ["t1/field/30", 2], ["t1/field/30", 2]]}
+    },
+    {
+      "name": "play_the_fourth_card_when_four_are_down",
+      "act": {"this": "t1", "form": "play_fourth_card"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "fields": {"phase": "playing", "pile": 4, "cards": 48}, "links": {"player": ["b1", "b2"], "turn": ["b1"], "top": ["b2"]}, "slots": {"north": ["b1"], "east": ["b2"]}},
+          "b1": {"hands": {"left": null, "right": "h1"}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "h1": {"kind": "eden:table_hand", "fields": {"cards": 4}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 1, "detail": {"field": "pile", "found": 4, "wanted": {"at_most": 3}}, "fix": null, "says": "round_down", "read": [["t1/field/29", "playing"], ["t1/field/30", 4]]}
+    },
+    {
+      "name": "play_the_fourth_card_holding_no_hand_names_draw_a_hand",
+      "act": {"this": "t1", "form": "play_fourth_card"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "fields": {"phase": "playing", "pile": 3, "cards": 49}, "links": {"player": ["b1", "b2"], "turn": ["b1"], "top": ["b2"]}, "slots": {"north": ["b1"], "east": ["b2"]}},
+          "b1": {"hands": {"left": null, "right": null}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "not_holding_kind", "need": 3, "detail": {"kind": "eden:table_hand"}, "fix": {"step": "take", "kind": "eden:table_hand"}, "says": "no_cards", "read": [["t1/field/29", "playing"], ["t1/field/30", 3], ["t1/field/30", 3], ["b1/hand/left", null], ["b1/hand/right", null]]}
     },
     {
       "name": "take_the_pile_when_four_are_down",
@@ -304,7 +378,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "not_holding_kind", "need": 2, "detail": {"kind": "eden:table_hand"}, "fix": {"step": "take", "kind": "eden:table_hand"}, "says": "no_cards", "read": [["t1/field/29", "playing"], ["t1/field/30", 1], ["b1/hand/left", null], ["b1/hand/right", null]]}
+      "expect": {"verdict": "no", "reason": "not_holding_kind", "need": 3, "detail": {"kind": "eden:table_hand"}, "fix": {"step": "take", "kind": "eden:table_hand"}, "says": "no_cards", "read": [["t1/field/29", "playing"], ["t1/field/30", 1], ["t1/field/30", 1], ["b1/hand/left", null], ["b1/hand/right", null]]}
     },
     {
       "name": "draw_a_hand_holding_none",

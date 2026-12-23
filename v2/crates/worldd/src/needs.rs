@@ -751,10 +751,10 @@ fn decide(
         })
         .map(replica::world_model::show);
     // The kinds the world itself defines (#7636), read only for a refused amount, whose way out may be their act, and a
-    // count one act of this entry moves, which their act may move too (#8721).
+    // count this entry's acts for one link move, which their act may move too (#8721).
     let need = i.and_then(|i| needs.get(i));
     let own = if matches!(reason, "not_enough" | "no_room")
-        || sole_mover(entry, need, reason, &verdict).is_some()
+        || sole_movers(entry, need, reason, &verdict).is_some()
     {
         Value::Obj(
             replica::kinds::defined::nodes(tree)
@@ -1124,11 +1124,14 @@ impl Asked<'_> {
         offered(entry, node, false).map(|name| format!("{name} on {}", said(node)))
     }
 
-    /// #8721: the one act that moves this thing's own count the way the refused need asks ([`sole_mover`]), and whose it
-    /// is, as a fact: "rises only by <form>, which is for its <link> (<ends>)". R2 names no fix there. Never that one of
+    /// #8721: the acts that move this thing's own count the way the refused need asks ([`sole_movers`]), and whose they
+    /// are, as a fact: "rises only by <form>, which is for its <link> (<ends>)". R2 names no fix there. Never that one of
     /// them may start it now, which this input cannot say (it holds no node for a link's other end), nor that asking
     /// again works. None where nobody holds the link, the actor does, or another kind's act moves it too.
-    fn others_move(&self, (name, link, field, up): (&str, &str, &str, bool)) -> Option<String> {
+    fn others_move(&self, movers: &Movers<'_>) -> Option<String> {
+        let Movers {
+            link, field, up, ..
+        } = *movers;
         let this = self.act.get("this")?;
         let ends = self.ends(Some(this), "links", link);
         if ends.is_empty() || self.is_among(ends) || self.moved_elsewhere(this, field, up).is_ok() {
@@ -1136,8 +1139,10 @@ impl Asked<'_> {
         }
         let who: Vec<String> = ends.iter().map(said).collect();
         Some(format!(
-            "{} only by {name}, which is for its {} ({})",
+            "{} only by {}, which {} for its {} ({})",
             if up { "rises" } else { "falls" },
+            listed(&movers.forms),
+            if movers.forms.len() == 1 { "is" } else { "are" },
             link.replace('_', " "),
             listed(&who)
         ))
@@ -1326,17 +1331,27 @@ impl Asked<'_> {
     }
 }
 
+/// The forms that alone move a count of a thing's own one way ([`sole_movers`]).
+struct Movers<'a> {
+    forms: Vec<String>,
+    /// The link whose holders alone may start them.
+    link: &'a str,
+    field: &'a str,
+    /// Whether the count must rise.
+    up: bool,
+}
+
 /// #8721: where a need on this thing's own whole-number field is short of its `at_least` or over its `at_most` and R2
-/// names no fix: the one form of `entry` that moves the field that way, with the link its `who` names, the field and
-/// whether it must rise. None where a second form may move it too (a field an argument names counts), where the one
-/// does not surely move this thing's own (another thing's, a rate), or where the field changes by itself. A transfer
-/// raises the field it lands in and lowers the one it comes out of (#8854).
-fn sole_mover<'a>(
+/// names no fix: the forms of `entry` that move the field that way, all for the one link their `who` names (#9298: the
+/// card table's pile rises by two acts of the turn's holder). None where a form for anyone else may move it too (a field
+/// an argument names counts), where one of them does not surely move this thing's own (another thing's, a rate), or where
+/// the field changes by itself. A transfer raises the field it lands in and lowers the one it comes out of (#8854).
+fn sole_movers<'a>(
     entry: &'a Value,
     need: Option<&Value>,
     reason: &str,
     verdict: &'a Value,
-) -> Option<(&'a str, &'a str, &'a str, bool)> {
+) -> Option<Movers<'a>> {
     let d = verdict.get("detail")?;
     if reason != "field_differs"
         || !matches!(verdict.get("fix"), None | Some(Value::Null))
@@ -1388,21 +1403,24 @@ fn sole_mover<'a>(
         (own && named.str().is_some() && that_way == Some(true)).then_some(true)
     };
     let may = |e: &Value| e.get("field").is_some() && moves(e) != Some(false);
-    let mut movers = entry
-        .get("forms")?
-        .obj()?
-        .iter()
-        .filter(|(_, f)| effects(f).iter().any(may));
-    let (Some((name, f)), None) = (movers.next(), movers.next()) else {
-        return None;
-    };
-    let surely = effects(f).iter().any(|e| moves(e) == Some(true));
-    (surely && f.get("starts")?.str()? == "act").then_some((
-        name.as_str(),
-        f.get("who")?.get("link")?.str()?,
+    let mut movers = Movers {
+        forms: Vec::new(),
+        link: "",
         field,
         up,
-    ))
+    };
+    let forms = entry.get("forms")?.obj()?.iter();
+    for (name, f) in forms.filter(|(_, f)| effects(f).iter().any(may)) {
+        let link = f.get("who")?.get("link")?.str()?;
+        let surely = effects(f).iter().any(|e| moves(e) == Some(true));
+        let same = movers.forms.is_empty() || movers.link == link;
+        if !surely || !same || f.get("starts")?.str()? != "act" {
+            return None;
+        }
+        movers.link = link;
+        movers.forms.push(name.clone());
+    }
+    (!movers.forms.is_empty()).then_some(movers)
 }
 
 /// An unmet need's refusal in words from the need (#8188): what is wrong, the kind's own words for it (its `says`, read
@@ -1676,11 +1694,11 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
             .unwrap_or(key);
         out.push_str(&format!(": {says}"));
     }
-    // A count of this thing's own that one act moves, for others only, and R2 names no fix (#8721): said as a fact.
-    if let Some(mover) = sole_mover(asked.entry, need, reason, verdict)
-        && let Some(fact) = asked.others_move(mover)
+    // A count of this thing's own that only acts for others move, and R2 names no fix (#8721): said as a fact.
+    if let Some(movers) = sole_movers(asked.entry, need, reason, verdict)
+        && let Some(fact) = asked.others_move(&movers)
     {
-        out.push_str(&format!("; its {} {fact}", mover.2.replace('_', " ")));
+        out.push_str(&format!("; its {} {fact}", movers.field.replace('_', " ")));
     }
     if let Some(step) = way.or_else(|| asked.next(verdict.get("fix")))
         && !own_slot
@@ -2436,7 +2454,7 @@ mod tests {
         }
     }
 
-    /// #8721: one act is named as the only one that moves a count when the entry says so, never on less.
+    /// #8721: the acts that alone move a count are named when the entry says so and all are for one link, never on less.
     #[test]
     fn i8721_the_sole_mover_is_read_from_the_entry() {
         let p = |s: &str| replica::rules::json::parse(s).unwrap();
@@ -2448,8 +2466,8 @@ mod tests {
                 r#"{{"state": {{"n": {{"type": "{ty}"}}}}, "forms": {{"add": {{"who": {{"link": "turn"}},
                 "starts": "act", "effects": [{effect}]}}{more}}}}}"#
             ));
-            sole_mover(&entry, None, "field_differs", &verdict)
-                .map(|(name, link, field, up)| format!("{name} {link} {field} {up}"))
+            sole_movers(&entry, None, "field_differs", &verdict)
+                .map(|m| format!("{} {} {} {}", m.forms.join("+"), m.link, m.field, m.up))
         };
         let step = r#"{"change": "set", "field": "n", "by": 1}"#;
         let one = Some("add turn n true".to_owned());
@@ -2460,6 +2478,15 @@ mod tests {
         let named = other(r#"{"change": "set", "field": {"arg": "cell"}, "to": {"arg": "v"}}"#);
         assert_eq!(of("int", step, &named), None, "a field an argument names");
         assert_eq!(of("int", step, &other(step)), None, "a second mover");
+        // #9298: a second for the same link's holders is named beside the first; for another link's it is not the only one.
+        let of_link = |link: &str| {
+            format!(
+                r#", "other": {{"who": {{"link": "{link}"}}, "starts": "act", "effects": [{step}]}}"#
+            )
+        };
+        let two = Some("add+other turn n true".to_owned());
+        assert_eq!(of("int", step, &of_link("turn")), two);
+        assert_eq!(of("int", step, &of_link("top")), None, "another's act");
         assert_eq!(
             of("timed", step, ""),
             None,
