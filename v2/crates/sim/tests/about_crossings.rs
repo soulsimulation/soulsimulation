@@ -278,12 +278,12 @@ fn a_part_by_very_many_flights_is_seen_by_all_of_them() {
     y.edit(&p, &all("open"), "and back");
 }
 
-/// A thing spread out on both sides of a flight, far from it (an orchard round a house): moving it reads no more
-/// things again than it does with the check off.
+/// A thing spread out on both sides of a flight, far from it (an orchard round a house): moving it reads nothing
+/// again, as with the check off.
 #[test]
 fn a_part_spread_round_a_flight_but_by_none_of_it_reads_it_not_again() {
-    let mut round = part("round", [-2000, 0, 0], "[0, -9000, 50, 50, 0, 0, 3500]");
-    round.solids.push("[0, 9000, 50, 50, 0, 0, 3500]");
+    let mut round = part("round", [-2000, 0, 0], "[0, -30000, 50, 50, 0, 0, 3500]");
+    round.solids.push("[0, 30000, 50, 50, 0, 0, 3500]");
     let read = [false, true].map(|room| {
         let im = yard(&[two_ways(), round.clone()]);
         let (mut t, nodes) = common::town_reading(im, b"souls/about/7", room);
