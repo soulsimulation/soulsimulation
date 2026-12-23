@@ -719,6 +719,9 @@ fn i8941_two_still_bodies_in_a_form_sits_way_are_each_told_once_by_one_clock() {
 /// On the bare path a body hidden when first named counts as told for that wait although no make-way was written: were
 /// the two to see each other later in the same wait, it would not be told then. That fails closed (nobody learns of a
 /// body it may not see); it is noted here, not changed.
+///
+/// #9344: a private house hides nobody in it. The same two are named to each other, in the note, the refusal and the
+/// make-way alike, whoever owns it: a third, the one who sits, or the one in the way.
 #[test]
 fn i8941_a_body_kept_from_the_one_who_sits_is_never_named_on_either_path() {
     let name = replica::world_model::show(member(1));
@@ -726,15 +729,14 @@ fn i8941_a_body_kept_from_the_one_who_sits_is_never_named_on_either_path() {
         ("bare", at_the_sofa(), "eden:sit", sofa()),
         ("form", at_the_table(), "test:sit_in", wheel()),
     ] {
-        for hidden in [false, true] {
-            let mut g = Game::standing(
-                starts,
-                if hidden {
-                    Shut::GroundIn(0)
-                } else {
-                    Shut::Open
-                },
-            );
+        for (hidden, shut) in [
+            (false, Shut::Open),
+            (true, Shut::GroundIn(0)),
+            (false, Shut::House(2)),
+            (false, Shut::House(0)),
+            (false, Shut::House(1)),
+        ] {
+            let mut g = Game::standing(starts, shut);
             let a = g.all_said(vec![(0, verb, Some(thing), BTreeMap::new())], 1_300);
             let words = way_words(&g);
             let told = told_to_move(&g);

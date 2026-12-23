@@ -1,0 +1,105 @@
+{
+  "schema": "souls-rehearsal/1",
+  "name": "conference",
+  "issue": 8137,
+  "title": "A talk with slides and one question, then a panel",
+  "judge": [
+    "at least four of six live seats are members of the talk within 10 minutes, each with at most two commands after it knew",
+    "the speaker shows its slides one after another, on two screens; one question is posted at the stand during the talk and the speaker answers it aloud before stepping down; two live panellists speak in turn (the floor passes at least twice)",
+    "two minutes after the end no Soul is a member or stuck"
+  ],
+  "ahead_min": 15,
+  "lasts_min": 16,
+  "after_min": 2.5,
+  "things": {"talk": {"kind": "eden:screen_lecture"}, "panel": {"kind": "eden:panel_table"}, "stand": {"kind": "eden:conference_question"}},
+  "setup": [["batch", "[{\"op\":\"place\",\"name\":1,\"kind\":\"eden:television\",\"in\":\"{talk_in}\",\"at\":[3.3,0,-6.4],\"title\":\"Second screen\"},{\"op\":\"link\",\"name\":2,\"type\":\"eden:follows\",\"ends\":[1,\"{talk}\"],\"owner\":0,\"bare\":true}]"]],
+  "event": {
+    "programme": {
+      "title": "A conference tonight: a talk with slides, then a panel",
+      "parts": [{"title": "Talk with slides", "place": "talk", "in_min": 15, "for_min": 8}, {"title": "Panel", "place": "panel", "in_min": 23, "for_min": 8}]
+    }
+  },
+  "homes": [["Juno", "Pip", "Wren"], ["Ash", "Moss", "Tove"]],
+  "seats": [
+    {
+      "soul": "Juno",
+      "lines": [
+        {
+          "say": "Juno: you're giving the talk at the conference tonight, with a few slides of your own, and taking a question after; then you're on the panel"
+        }
+      ],
+      "stand_in": [
+        {"arrive_s": -30, "to": "talk", "do": ["join", "{talk}", "speaker"]},
+        {
+          "at_s": 10,
+          "do": ["act", "prepare_deck:{talk}", "deck=How a town remembers | Every act is written down\n---\nAnyone can read it back | Who did it, and when\n---\nQuestions? | Ask at the stand", "slides=3", "--wait"]
+        },
+        {"at_s": 25, "do": ["say", "Every act here is written down, and anyone can read it back."]},
+        {"at_s": 45, "do": ["act", "next_slide:{talk}", "--wait"]},
+        {"at_s": 80, "do": ["act", "next_slide:{talk}", "--wait"]},
+        {"at_s": 240, "do": ["inspect", "{stand}"]},
+        {"at_s": 245, "do": ["say", "You ask who decides what is worth keeping. Nobody does: the world keeps every act."]},
+        {"at_s": 420, "do": ["leave", "{talk}"]},
+        {"at_s": 490, "do": ["join", "{panel}", "speaker"]},
+        {"at_s": 560, "do": ["act", "take_the_floor:{panel}", "--wait"]},
+        {"at_s": 570, "do": ["say", "We build so that the next person can change it."]},
+        {"at_s": 600, "do": ["act", "yield_the_floor:{panel}", "--wait"]}
+      ]
+    },
+    {
+      "soul": "Pip",
+      "lines": [{"say": "Pip: you're on the panel at the conference tonight, after the talk"}],
+      "stand_in": [
+        {"arrive_s": -25, "to": "talk", "do": ["join", "{talk}", "listener"]},
+        {"at_s": 495, "do": ["join", "{panel}", "speaker"]},
+        {"at_s": 620, "do": ["act", "take_the_floor:{panel}", "--wait"]},
+        {"at_s": 630, "do": ["say", "And I build so that they never need to."]},
+        {"at_s": 660, "do": ["act", "yield_the_floor:{panel}", "--wait"]}
+      ]
+    },
+    {
+      "soul": "Wren",
+      "lines": [{"say": "Wren: there's a conference tonight, a talk and then a panel; go along if you like, and ask the speaker something if you're curious"}],
+      "stand_in": [
+        {"arrive_s": -20, "to": "talk", "do": ["join", "{talk}", "listener"]},
+        {"at_s": 120, "do": ["act", "post_question:{stand}", "words=Who decides what is worth keeping?", "--wait"]},
+        {"at_s": 300, "do": ["act", "mark_answered:{stand}", "--wait"]},
+        {"at_s": 500, "do": ["join", "{panel}", "listener"]}
+      ],
+      "listens": true
+    },
+    {
+      "soul": "Ash",
+      "lines": [{"say": "Ash: there's a conference tonight, a talk and then a panel; go along if you like, and ask the speaker something if you're curious"}],
+      "stand_in": [{"arrive_s": -15, "to": "talk", "do": ["join", "{talk}", "listener"]}, {"at_s": 500, "do": ["join", "{panel}", "listener"]}]
+    },
+    {
+      "soul": "Moss",
+      "lines": [{"say": "Moss: there's a conference tonight, a talk and then a panel; go along if you like, and ask the speaker something if you're curious"}],
+      "stand_in": [
+        {"arrive_s": -45, "to": "talk", "do": ["act", "{talk}", "--wait"]},
+        {"when": "event-started", "do": ["join", "{talk}", "listener"]},
+        {"at_s": 500, "do": ["join", "{panel}", "listener"]}
+      ],
+      "listens": true
+    },
+    {
+      "soul": "Tove",
+      "lines": [{"say": "Tove: there's a conference tonight, a talk and then a panel; go along if you like, and ask the speaker something if you're curious"}],
+      "stand_in": [{"arrive_s": -5, "to": "talk", "do": ["join", "{talk}", "listener"]}, {"at_s": 500, "do": ["join", "{panel}", "listener"]}]
+    }
+  ],
+  "scripted": [
+    {
+      "soul": "Eli",
+      "part": "the panel's moderator",
+      "steps": [
+        {"at_s": 485, "do": ["join", "{panel}", "moderator"]},
+        {"at_s": 530, "do": ["say", "Welcome to the panel. One at a time, please."]},
+        {"at_s": 690, "do": ["act", "open_the_floor:{panel}", "--wait"]},
+        {"at_s": 850, "do": ["say", "Thank you all for coming."]}
+      ]
+    }
+  ],
+  "camera": {"from": [44.0, 3.6, -6.5], "at": [46.6, 1.5, -15.5], "fov": 58, "then": [{"at_s": 480, "from": [-10, 3.2, -17], "at": [-14, 0.9, -8.6], "fov": 58}]}
+}
