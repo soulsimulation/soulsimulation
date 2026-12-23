@@ -439,7 +439,16 @@ place_of() { if [ "$1" = supervisor ]; then echo "$LIB/$1"; else echo "$UNITS/$1
 file_hash() { { sha256sum "$1" 2> /dev/null || shasum -a 256 "$1"; } | awk '{print "1220" substr($1, 1, 64); exit}'; }
 # named <manifest.json | files.json> <name>: the hash a release gives it (release.sh writes one name a line)
 named() { sed -n 's/^{"name":"\([^"]*\)","hash":"\(1220[0-9a-f]\{64\}\)".*/\1 \2/p' "$1" | awk -v n="$2" '$1 == n {print $2; exit}'; }
-settings() { grep -v '^[[:space:]]*\(#\|$\)' "$1" || true; }
+# A unit's settings, one a line: without comments, a line that ends in a backslash with the next, as systemd reads them.
+settings() {
+  awk '/^[[:space:]]*[#;]/ {next} {whole = whole $0} /\\$/ {sub(/\\$/, " ", whole); next} {tell()} END {tell()}
+    function tell() {if (whole !~ /^[[:space:]]*$/) print whole; whole = ""}' "$1"
+}
+# The names only of the settings read: a line that is none is not shown.
+names() {
+  awk '/^[[:space:]]*[A-Za-z][A-Za-z0-9-]*[[:space:]]*=/ {sub(/[[:space:]]*=.*/, ""); sub(/^[[:space:]]*/, ""); print; next}
+    /^\[[A-Za-z0-9-]+\][[:space:]]*$/ {print; next} {print "(a line that names no setting)"}'
+}
 
 # launcher_from <commit> <list>: refuses unless this machine runs that release and the list names every file whole.
 launcher_from() {
@@ -487,7 +496,7 @@ launcher_plan() {
     # Only the names of settings that go: a file changed by hand may hold what no log should show.
     settings "$R$(place_of "$n")" > "$tmp/now"
     settings "$from/$n" > "$tmp/then"
-    grep -vxFf "$tmp/then" "$tmp/now" | sed 's/=.*//; s/^/        - /' || true
+    grep -vxFf "$tmp/then" "$tmp/now" | names | sed 's/^/        - /' || true
     grep -vxFf "$tmp/now" "$tmp/then" | sed 's/^/        + /' || true
   done
   echo "would start, stop or restart: nothing"
@@ -593,6 +602,8 @@ launcher_undo() {
   done < "$BEFORE/laid"
   before=$(running 'worldd@*' 'souls-*')
   touch "$BEFORE/laying"
+  # An undo cut short may have put the units back and not told systemd: tell it whatever stands here now.
+  UNITS_CHANGED=1
   trap '' HUP INT TERM
   launcher_back > "$BEFORE/said" 2>&1 || die "launcher: not all could be put back: see $BEFORE/said on the machine, then launcher undo again"
   trap - HUP INT TERM
@@ -603,7 +614,8 @@ launcher_undo() {
   echo "undone: the launcher and its unit files are what they were"
 }
 
-# launcher_which: what is here. The date is the file's own, which the step keeps when it puts a file back.
+# launcher_which: what is here. The list that the step laid it by comes first, since a later release may stage the same
+# launcher, and a release's folder may go. The date is the file's own, which the step keeps when it puts a file back.
 launcher_which() {
   local now f pid at=$R$LIB/supervisor
   [ -f "$at" ] || die "launcher: none here"
@@ -614,7 +626,10 @@ launcher_which() {
     sed -n 's/^{"commit":"\([0-9a-f]*\)".*/launcher: commit \1/p' "$f"
     now=""
     break
-  done < <(ls -t "$R$DATA"/releases/*/launcher/files.json 2> /dev/null || true)
+  done < <(
+    [ ! -r "$R$BEFORE/files.json" ] || echo "$R$BEFORE/files.json"
+    ls -t "$R$DATA"/releases/*/launcher/files.json 2> /dev/null || true
+  )
   [ -z "$now" ] || echo "launcher: laid $(stat -c %Y "$at" 2> /dev/null || stat -f %m "$at")"
   [ -z "$R" ] || return 0
   pid=$(systemctl show -p MainPID --value "$ALARMS")
@@ -809,7 +824,7 @@ check_launcher() {
   echo old > "$m$LIB/supervisor"
   echo new > "$rel/launcher/supervisor"
   for n in "${LAUNCHER[@]:1}"; do cp "$HERE/units/$n" "$rel/launcher/$n" && cp "$HERE/units/$n" "$m$UNITS/$n"; done
-  sed -i.bak 's/^RestartPreventExitStatus=.*/RestartPreventExitStatus=75/; s/^MemoryMax=.*/&\nX-By-Hand=secret/' "$m$UNITS/worldd@.service"
+  sed -i.bak 's/^RestartPreventExitStatus=.*/RestartPreventExitStatus=75/; s/^MemoryMax=.*/&\nX-By-Hand=secret \\\n# a note \\\n  secret two \\\n  secret=three\nsecret four/' "$m$UNITS/worldd@.service"
   listing() { # <folder> <name>...
     local d=$1
     shift
@@ -825,6 +840,7 @@ check_launcher() {
   for n in "launcher: its list files.json is $(file_hash "$rel/launcher/files.json"): apply wants this hash from that release's own run" \
     "would replace $LIB/supervisor" "        now  $(file_hash "$m$LIB/supervisor")" "        then $(file_hash "$rel/launcher/supervisor")" \
     "would replace $UNITS/worldd@.service" "        - RestartPreventExitStatus" "        + RestartPreventExitStatus=75 76" "        - X-By-Hand" \
+    "        - (a line that names no setting)" \
     "same  $UNITS/souls-agents.service $(file_hash "$HERE/units/souls-agents.service")" "would start, stop or restart: nothing" "plan: 2 of 4 files; nothing changed"; do
     grep -qxF -- "$n" "$tmp/launcher.out" || die "check: the launcher's plan does not say '$n': $(cat "$tmp/launcher.out")"
   done
@@ -843,8 +859,10 @@ check_launcher() {
   echo later >> "$m$LIB/gatewayd"
   refused "this machine does not run that release"
   mkdir -p "$tmp/placed$DATA/worlds/worlds/a"
-  INSTALL_ROOT=$tmp/placed bash "$0" plan --from "$tmp/b" | grep -qF "apply will refuse without --machine-has-worlds" || die "check: a full install does not say that it refuses a machine with worlds"
-  ! INSTALL_ROOT=$tmp/placed bash "$0" plan --from "$tmp/b" --machine-has-worlds | grep -qF "apply will refuse" || die "check: a full install told of the worlds still refuses"
+  INSTALL_ROOT=$tmp/placed bash "$0" plan --from "$tmp/b" > "$tmp/full.out" || die "check: the plan of a full install over worlds refused"
+  grep -qF "apply will refuse without --machine-has-worlds" "$tmp/full.out" || die "check: a full install does not say that it refuses a machine with worlds"
+  INSTALL_ROOT=$tmp/placed bash "$0" plan --from "$tmp/b" --machine-has-worlds > "$tmp/full.out" || die "check: the plan of a full install told of the worlds refused"
+  ! grep -qF "apply will refuse" "$tmp/full.out" || die "check: a full install told of the worlds still refuses"
   rm -rf "$tmp/placed$DATA/worlds"
   echo "check: the launcher alone: planned by hash, refused where that release does not run; a full install refuses a machine with worlds unless told"
 }
