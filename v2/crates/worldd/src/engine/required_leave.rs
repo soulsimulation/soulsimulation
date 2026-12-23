@@ -7,6 +7,70 @@ use super::*;
 pub(in crate::engine) struct Departures {
     waiting: BTreeMap<Id, Waiting>,
     lowering: BTreeMap<Id, Descent>,
+    /// The crews carrying their load back to where it lay, for a leave that waits ([`Return`]).
+    returning: BTreeMap<Id, Return>,
+}
+
+/// The most a crew's front walks to carry its load back to where it lay, beyond the distance between its two ends,
+/// µm, and the most in all: to back a load out of where it cannot rest, a crew moves by its own length and a step more.
+const BACK_MORE: i64 = 2_000_000;
+const BACK_MOST: i64 = 8_000_000;
+/// How many walks of one way back a crew is led on before it is given up: each pose of a way found is one, and a walk
+/// held up is led again.
+const BACK_LEADS: u32 = 16;
+
+/// A crew's way back to where its load last lay, for a leave that waits on a load with no rest where the crew stands:
+/// where its front and back stand there (µm, its floor's frame) and the load's heading, checked before the first step.
+struct Return {
+    part: Id,
+    front: Vec3,
+    back: Vec3,
+    face: Quat,
+    leads: u32,
+    /// Given up: the place is not what it was checked to be, no way was found, or the load could not rest there
+    /// either. The crew holds, as with no such place.
+    over: bool,
+}
+
+/// What a crew whose load cannot rest where it stands does about it.
+enum Back {
+    /// Nothing: there is no checked place within reach, or it was given up.
+    Hold,
+    /// It holds while the place or the way to it is judged off the clock.
+    Looking,
+    /// It turns where it stands, as its way asks.
+    Turning,
+    /// Its front is led one walk on, by the join it works under.
+    Go(Place, Id),
+}
+
+fn looking() -> Refusal {
+    refusal(
+        "member.leave-looking",
+        "the crew cannot put its part down here. The world is checking the place where it lay, a few steps back",
+    )
+}
+
+fn carried_back() -> Refusal {
+    refusal(
+        "member.leave-carried-back",
+        "the crew cannot put its part down here. It carries it back to where it lay and puts it down there",
+    )
+}
+
+/// `v` on the plan, turned by the turn that takes `a` to `b` (both on the plan, neither zero).
+fn turned_as(v: Vec3, a: [i128; 2], b: [i128; 2]) -> Option<Vec3> {
+    let (c, s) = (a[0] * b[0] + a[1] * b[1], a[0] * b[1] - a[1] * b[0]);
+    let n = ((a[0] * a[0] + a[1] * a[1]) * (b[0] * b[0] + b[1] * b[1])).isqrt();
+    if n == 0 {
+        return None;
+    }
+    let (x, z) = (i128::from(v.x), i128::from(v.z));
+    Some(Vec3::new(
+        i64::try_from((x * c - z * s) / n).ok()?,
+        v.y,
+        i64::try_from((x * s + z * c) / n).ok()?,
+    ))
 }
 
 struct Waiting {
@@ -373,7 +437,11 @@ impl Engine {
         parent: Id,
         now: Micros,
         busy: &impl Fn(Id, Id) -> bool,
-    ) {
+    ) -> Option<(Place, Id)> {
+        let carries = &self.carries;
+        self.departures
+            .returning
+            .retain(|a, r| carries.get(a).is_some_and(|k| k.board == r.part));
         let Some((id, crew, body)) = self.departures.waiting.iter().find_map(|(&id, w)| {
             let a = w.crew;
             if member_parent(t, a) != Some(parent)
@@ -396,11 +464,11 @@ impl Engine {
                 self.required_leave(t, a, &ask).then_some((id, a, ask.body))
             })
         }) else {
-            return;
+            return None;
         };
         let c = &b.runner.controller;
         if self.kept.contains_key(&crew) {
-            return;
+            return None;
         }
         let since = *self
             .departures
@@ -427,24 +495,243 @@ impl Engine {
             }
         }
         if blocked_now {
-            return;
+            return None;
         }
         let lift = self.lift_held_for(crew, now).is_some();
-        let tried = if lift
+        let resting = !(lift
             || pending
             || self.working(c, crew, now)
-            || self.departures.waiting[&id].retry > now
-        {
-            None
-        } else {
-            Some(self.start_departure(t, b, crew, now, busy))
-        };
+            || self.departures.waiting[&id].retry > now);
+        // On its way back to where its load lay, the rest is not asked where the crew stands: only there.
+        let on_its_way = self
+            .departures
+            .returning
+            .get(&crew)
+            .is_some_and(|r| !r.over && !self.back_there(t, c, crew, r));
+        let mut tried = (resting && !on_its_way).then(|| self.start_departure(t, b, crew, now, busy));
+        let mut walk = None;
+        if resting && (on_its_way || matches!(tried, Some(Err(_)))) {
+            let why = match self.walk_back(t, b, crew, now, busy) {
+                Back::Hold => None,
+                Back::Looking | Back::Turning => Some(looking()),
+                Back::Go(place, join) => {
+                    walk = Some((place, join));
+                    Some(carried_back())
+                }
+            };
+            if let Some(why) = why {
+                self.say_leave_wait(t, crew, id, Some(&why), now);
+                self.collect(None);
+                return walk;
+            }
+            // No place to carry it back to: as with none, the rest where it stands is what is said.
+            if on_its_way {
+                tried = Some(Err(blocked()));
+            }
+        }
         let began = tried.is_some();
         if self.leave_wait_said(t, (crew, parent), id, (since, now), (lift, pending), tried)
             || began
         {
             self.collect(None);
         }
+        None
+    }
+
+    /// Whether `crew` stands where its way back ends.
+    fn back_there(&self, t: &Tree, c: &Controller, crew: Id, r: &Return) -> bool {
+        let Some((front, back)) = self.ends_now(t, c, crew) else {
+            return false;
+        };
+        apart(front.1, r.front) <= skills::route::AT_SPOT
+            && apart(back.1, r.back) <= 3 * skills::route::AT_SPOT
+    }
+
+    /// `crew`'s front and back as its holds order them, and where each stands on the floor it carries on.
+    fn ends_now(&self, t: &Tree, c: &Controller, crew: Id) -> Option<((Member, Vec3), (Member, Vec3))> {
+        let k = self.carries.get(&crew)?;
+        let d = self.bound_crew(t, k)?;
+        let order = by_holders(t, crew, &d.crew);
+        let (f, b) = (order.first()?.clone(), order.get(1)?.clone());
+        let front = stands_on(t, c, k.ground, f.body).ok()?;
+        let back = stands_on(t, c, k.ground, b.body).ok()?;
+        Some(((f, front), (b, back)))
+    }
+
+    /// Where `crew` would stand to have its load where it last lay (its origin, on the floor the crew carries on), when
+    /// that is within the walk-back's bound and the load can be set down there as things are: its front, its back and
+    /// the load's heading there. The crew's ends, and every other holder, are carried there by the one turn and shift on
+    /// the plan that takes the load from where it is held to where it lay; each one's straight way there must be ground
+    /// it may stand on. None otherwise; nothing is searched.
+    fn place_back(
+        &self,
+        t: &Tree,
+        b: &crate::bodies::Bodies,
+        crew: Id,
+        now: Micros,
+    ) -> Option<Return> {
+        let c = &b.runner.controller;
+        let k = self.carries.get(&crew)?;
+        let ground = k.ground;
+        let origin = sim::activity::carry::origin(t, k.board)?;
+        if origin.frame.node != ground || origin.frame.slot.is_some() {
+            return None;
+        }
+        let ((f, front), (_, back)) = self.ends_now(t, c, crew)?;
+        let (_, p, q) = *k.track.last()?;
+        let slot = t.handle(k.board).and_then(|h| t.node(h))?.place()?;
+        let held_at = p.plus(q.rotate(slot.position).ok()?).ok()?;
+        let held_turn = q.then(slot.orientation).ok()?;
+        // The same axis of the load, as it is held and as it lay: one that lies along the plan in both.
+        let on_plan = |turn: Quat, axis: Vec3| {
+            let v = turn.rotate(axis).ok()?;
+            let (x, z) = (i128::from(v.x), i128::from(v.z));
+            (x * x + z * z >= (1i128 << 38)).then_some([x, z])
+        };
+        let (a, to) = [Vec3::new(1 << 20, 0, 0), Vec3::new(0, 0, 1 << 20)]
+            .into_iter()
+            .find_map(|axis| Some((on_plan(held_turn, axis)?, on_plan(origin.orientation, axis)?)))?;
+        let there = |at: Vec3| {
+            let off = turned_as(at.minus(held_at).ok()?, a, to)?;
+            Some(Vec3::new(origin.position.x + off.x, at.y, origin.position.z + off.z))
+        };
+        let (front_there, back_there) = (there(front)?, there(back)?);
+        let way = apart(front, front_there);
+        if way <= skills::route::AT_SPOT
+            || way > (apart(front, back) + BACK_MORE).min(BACK_MOST)
+        {
+            return None;
+        }
+        // Every holder's standing place there, and its straight way to it.
+        let d = self.bound_crew(t, k)?;
+        for m in &d.crew {
+            let feet = stands_on(t, c, ground, m.body).ok()?;
+            if !way_is_ground(c, &b.town, ground, m.body, feet, there(feet)?) {
+                return None;
+            }
+        }
+        // The whole of it at rest there: the set-down itself, planned on a copy, and that it lies where it lay.
+        let mut trial = k.planning_copy();
+        trial
+            .set_down(t, now, ground, front_there, back_there, Some((f.intent, f.soul)), f.intent)
+            .ok()?;
+        let rest = trial.hoist?.rest;
+        if rest.0 != ground || apart(rest.1, origin.position) > sim::activity::carry::ORIGIN_NEAR {
+            return None;
+        }
+        let d = front_there.minus(back_there).ok()?;
+        Some(Return {
+            part: k.board,
+            front: front_there,
+            back: back_there,
+            face: sim::activity::carry::yaw_toward([d.x, d.z]).ok()?,
+            leads: 0,
+            over: false,
+        })
+    }
+
+    /// One pass of a crew whose load cannot rest where it stands, for a leave that waits: see [`Back`]. The place is
+    /// worked out once a lift ([`Engine::place_back`]); its landing is judged off the clock as any set-down's is, and
+    /// the way there is searched off the clock as a build's crew's is ([`Engine::way_there`]), before the first step.
+    /// The walk is the crew's ordinary one, led by its front under its own join. Nothing here sets anything down.
+    fn walk_back(
+        &mut self,
+        t: &Tree,
+        b: &mut crate::bodies::Bodies,
+        crew: Id,
+        now: Micros,
+        busy: &impl Fn(Id, Id) -> bool,
+    ) -> Back {
+        if !self.judges || self.departures.returning.get(&crew).is_some_and(|r| r.over) {
+            return Back::Hold;
+        }
+        let c = &b.runner.controller;
+        let Some(k) = self.carries.get(&crew) else {
+            return Back::Hold;
+        };
+        if k.hoist.is_some() {
+            return Back::Hold;
+        }
+        let (ground, part) = (k.ground, k.board);
+        let lifted = k.track.first().map_or(0, |s| s.0);
+        let Some(d) = self.bound_crew(t, k) else {
+            return Back::Hold;
+        };
+        // Standing still, each of them: a crew on its walk is left to it.
+        if d.crew.iter().any(|m| {
+            busy(crew, m.body)
+                || b.asking(m.body)
+                || b.moving(m.body).is_some()
+                || c.carried(m.body)
+                || c.body(m.body).is_none_or(|v| v.linear != Vec3::ZERO)
+        }) {
+            return Back::Looking;
+        }
+        if !self.departures.returning.contains_key(&crew) {
+            let Some(r) = self.place_back(t, b, crew, now) else {
+                return Back::Hold;
+            };
+            self.departures.returning.insert(crew, r);
+        }
+        let c = &b.runner.controller;
+        let Some(((f, front), (_, back))) = self.ends_now(t, c, crew) else {
+            return Back::Hold;
+        };
+        let r = &self.departures.returning[&crew];
+        let (to, back_to, face, leads) = (r.front, r.back, r.face, r.leads);
+        let give_up = |e: &mut Self| {
+            if let Some(r) = e.departures.returning.get_mut(&crew) {
+                r.over = true;
+            }
+            Back::Hold
+        };
+        if leads >= BACK_LEADS {
+            return give_up(self);
+        }
+        // Where it would rest there, judged off the clock before the first step and again before each walk on.
+        let plan = self.carries[&crew].planning_copy();
+        let verdict = self.judge_landing(t, &plan, now, |p, tree| {
+            p.set_down(tree, now, ground, to, back_to, Some((f.intent, f.soul)), f.intent)
+                .map(|_| ())
+        });
+        match verdict.and_then(may_begin) {
+            Ok(true) => {}
+            Ok(false) => return Back::Looking,
+            Err(_) => return give_up(self),
+        }
+        let params = BTreeMap::from([(CREW_WALK, crew.to_value())]);
+        if self.bound(t, f.body, "carry:walk", Some(ground), &params).is_some() {
+            return Back::Looking;
+        }
+        let errand = Errand {
+            part,
+            goal: (ground, 0),
+            lifted,
+        };
+        let c = &b.runner.controller;
+        let next = match self.on_route(t, c, crew, errand, (front, back), now) {
+            Next::Free => self.way_there(t, c, crew, errand, (front, back), (to, face)),
+            next => next,
+        };
+        let (point, face) = match next {
+            Next::Wait => return Back::Looking,
+            Next::Blocked(..) => return give_up(self),
+            Next::Turn(h) => {
+                let v = [h[0], 0, h[1]].map(replica::sky::int).to_vec();
+                let turn = at_member(&f, crew, Verb::Turn, BTreeMap::from([(3, Value::Array(v))]));
+                let turned = self.act(t, &mut b.runner.controller, &mut b.slots, &b.town, &turn, now);
+                return match turned {
+                    Ok(()) => Back::Turning,
+                    Err(_) => give_up(self),
+                };
+            }
+            Next::Free => (to, face),
+            Next::Go(point, face) => (point, face),
+        };
+        if let Some(r) = self.departures.returning.get_mut(&crew) {
+            r.leads += 1;
+        }
+        Back::Go((crew, f.body, f.soul, ground, point, face), f.intent)
     }
 
     /// What a waiting leave's crew says after one pass, and whether anything was to be said. `lift`: its lift is held;

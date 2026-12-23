@@ -1518,7 +1518,13 @@ impl Engine {
                 continue;
             }
             if self.scope_leaving(&tree, activity) {
-                self.rest_before_leave(&mut tree, b, activity, now, &busy);
+                // A crew whose load cannot rest where it stands is led back to where it lay (one walk a pass).
+                if let Some((place, join)) =
+                    self.rest_before_leave(&mut tree, b, activity, now, &busy)
+                {
+                    joins.insert((place.0, place.1), join);
+                    todo.push(place);
+                }
                 continue;
             }
             if members.len() > 1 && self.release_workers(&mut tree, b, activity, now, queued) {
