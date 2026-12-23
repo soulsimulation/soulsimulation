@@ -89,13 +89,13 @@ echo "########## $name G: the copy in the bucket does not read"
 fresh; python3 "$here/damage.py" "$at/log.text/text" "3 the well" byte; refused || bad=1; sum=$(sha256sum < "$at/log.text/text")
 k=$(find "$data/bucket/backup" -name text -type f | head -1); echo "the words' copy: ${k#$data/}"; mv "$k" "$k.away"; head -c 40 "$k.away" > "$k"; no "$W" "${ops[@]}"
 [ "$sum" = "$(sha256sum < "$at/log.text/text")" ] && echo "AS EXPECTED: the file is untouched" || bad=1
-# With an ops that mends as it opens (#10058's head).
-new=(--ops "$RUNNER_TEMP/target-10058/debug/ops")
-hurt() { HURT=$1 SOULS_BACKUP_KEY_FILE=/etc/souls/recovery.key DRILL=$data/bucket/backup "$(cat "$RUNNER_TEMP/bin-main")" --ignored --exact hurt --nocapture --test-threads 1 | grep -a 'hurt: '; chown -R souls:souls "$data/bucket"; }
+# The ops mends as it opens (#10058).
+new=("${ops[@]}")
+hurt() { HURT=$1 SOULS_BACKUP_KEY_FILE=/etc/souls/recovery.key DRILL=$data/bucket/backup "$TRIAL_BIN" --ignored --exact hurt --nocapture --test-threads 1 | grep -a 'hurt: '; chown -R souls:souls "$data/bucket"; }
 own() { if [ "$1" = text ]; then python3 "$here/damage.py" "$at/log.text/text" "3 the well" byte; else python3 "$here/damage.py" "$at/log.text/removed" 0 byte; fi; }
 for f in text removed; do
   echo "########## $name H $f: the copy damaged at the same place"
-  for which in main 10058; do
+  for which in main; do
     fresh; own $f; hurt $f; refused || bad=1; sum=$(sha256sum < "$at/log.text/$f"); rm -rf "$data"/words-mend.*
     echo "-- with ${which}'s ops"; no "$W" --ops "$RUNNER_TEMP/target-$which/debug/ops" | tee "$RUNNER_TEMP/no.txt"
     grep -q 'The copy does not read either' "$RUNNER_TEMP/no.txt" && ! grep -q 'NOT REFUSED' "$RUNNER_TEMP/no.txt" && [ "$sum" = "$(sha256sum < "$at/log.text/$f")" ] && [ -z "$(ls -d $data/words-mend.* 2> /dev/null)" ] && echo "AS EXPECTED: refused, the file is untouched, no folder is left" || { echo "NOT AS EXPECTED"; bad=1; }

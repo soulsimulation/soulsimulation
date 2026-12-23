@@ -100,7 +100,12 @@ export const STARTS_WINDOW_MS = 15 * 60_000;
 export const KEPT_LINES = 200;      // the lines of a restart record the supervisor keeps (health.rs KEEP)
 export const DAY_MS = 24 * 3600_000;
 /** The machine's own units that should be up when their unit file is enabled (v2/tools/ops/units). */
-export const SERVICES = ['souls-directory', 'souls-agents', 'souls-origin', 'souls-alarms', 'souls-mcp'];
+export const SERVICES = ['souls-directory', 'souls-agents', 'souls-origin', 'souls-alarms', 'souls-mcp', 'souls-host'];
+/** The units of ours that are always started again and are in neither SERVICES nor GATEWAY, and what tells of them. */
+export const TOLD_OTHERWISE = {
+  'worldd@': 'each world has a row of its own, judged from its health file and restart record',
+  'souls-watch-look': 'it is this look: when it does not answer, the watcher says so of the whole machine',
+};
 export const GATEWAY = (world) => `souls-gateway@${world}`;
 const UNIT_PROPS = 'Id,LoadState,UnitFileState,ActiveState,SubState,NRestarts';
 
@@ -343,12 +348,14 @@ export function routesFile(routes, now = Date.now()) {
 
 /** #9769: how an awake world's copies off the machine stand, from its health file `h`. */
 function keptOf(h) {
-  const num = (n) => (Number.isFinite(n) ? n : null), b = h?.backup, l = h?.shipping, a = h?.archive, s = h?.stream_backup;
+  const num = (n) => (Number.isFinite(n) ? n : null), b = h?.backup, l = h?.shipping, a = h?.archive, s = h?.stream_backup, w = h?.kept_words;
   if (!b?.state && !l?.state && !a?.state && !s?.state) return null;
   return { backup: b?.state ? { state: b.state, stores_behind: num(b.stores_behind), behind_s: num(b.behind_s), last_pass_s: num(b.last_pass_s) } : null,
     log: l?.state ? { state: l.state, waiting: num(l.waiting), behind_s: num(l.behind_s) } : null,
     archive: a?.state ? { state: a.state, behind_s: num(a.behind_s) } : null,
-    stream: s?.state ? { state: s.state, behind_s: num(s.behind_s) } : null };
+    stream: s?.state ? { state: s.state, behind_s: num(s.behind_s) } : null,
+    // Only a world whose kept words were damaged since it started has this one (#9986).
+    ...(w ? { words: { lost: num(w.lost), held_back: num(w.held_back), damaged: num(w.damaged) } } : {}) };
 }
 
 /** Of how many Souls the gateway of `world` set a file of kept words aside (#9923), a Soul's several counted once; null

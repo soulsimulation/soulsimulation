@@ -22,11 +22,10 @@ jobs:
         with: { fetch-depth: 0, persist-credentials: false }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
-      - name: Build, and a throwaway world with made-up words, by each of the two
+      - name: Build, and a throwaway world with made-up words, by 0.197
         run: |
           git worktree add -q --detach "$RUNNER_TEMP/src-v0.197" v0.197
-          ln -s "$GITHUB_WORKSPACE" "$RUNNER_TEMP/src-main"
-          for n in main v0.197; do
+          for n in v0.197; do
             src=$RUNNER_TEMP/src-$n
             python3 trial/gen.py "$src"
             ( cd "$src/v2"
@@ -41,14 +40,11 @@ jobs:
               echo "== $n"
               DRILL=$RUNNER_TEMP/made-$n "$bin" --ignored --exact make --nocapture --test-threads 1 | grep -a 'said \|test result' )
           done
-          git fetch -q origin f7970238f329d488104d742264ff9540a38b6ae0
-          git worktree add -q --detach "$RUNNER_TEMP/src-10058" f7970238f329d488104d742264ff9540a38b6ae0
-          ( cd "$RUNNER_TEMP/src-10058/v2"
+          ( cd v2 # The operator's ops: this checkout's, with #10058 in it.
             channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
-            CARGO_TARGET_DIR=$RUNNER_TEMP/target-10058 CARGO_BUILD_BUILD_DIR=$RUNNER_TEMP/target-10058 RUSTUP_TOOLCHAIN=$channel cargo build --locked -q -p ops )
+            rustup toolchain install "$channel" --profile minimal --no-self-update > /dev/null 2>&1
+            CARGO_TARGET_DIR=$RUNNER_TEMP/target-main CARGO_BUILD_BUILD_DIR=$RUNNER_TEMP/target-main RUSTUP_TOOLCHAIN=$channel cargo build --locked -q -p ops )
           df -h / | tail -1
-      - name: The runbook's command, on today's programs
-        run: sudo RUNNER_TEMP="$RUNNER_TEMP" TRIAL_BIN="$(cat "$RUNNER_TEMP/bin-main")" bash trial/drill.sh "$RUNNER_TEMP/src-main" "$RUNNER_TEMP/target-main" main
       - name: The runbook's command, on 0.197's
         if: always()
         run: sudo RUNNER_TEMP="$RUNNER_TEMP" TRIAL_BIN="$(cat "$RUNNER_TEMP/bin-v0.197")" bash trial/drill.sh "$RUNNER_TEMP/src-v0.197" "$RUNNER_TEMP/target-v0.197" v0.197

@@ -363,6 +363,21 @@ impl Slow {
     }
 }
 
+/// How long somebody stops a load on its way down before another place is looked for, and the longest time between two
+/// such looks, each twice as long after the last (#9665).
+const ELSEWHERE_FROM: Micros = replica::time::MICROS_PER_SECOND;
+const ELSEWHERE_MOST: Micros = 16 * replica::time::MICROS_PER_SECOND;
+
+/// #9665: when another place is looked for, for a load that somebody stops on its way down.
+pub(super) struct Elsewhere {
+    /// The place it goes to, on the plan: another starts this anew.
+    to: [i64; 2],
+    next: Micros,
+    pace: Micros,
+    /// A place is being judged off the clock.
+    judging: bool,
+}
+
 pub(super) struct Retirement<'a> {
     pub body: Id,
     pub live: &'a replica::apply::Replica,
@@ -743,6 +758,118 @@ impl Engine {
             self.collect(None);
         }
         owed.is_some()
+    }
+
+    /// #9665: whether another place is to be looked for now for crew `a`'s load, which somebody stops on its way down:
+    /// after a second of that, then ever more seldom. Only for a break-off's load, level, that one person still holds:
+    /// two who hold it, or the one who asked for it to be put here, can act themselves.
+    pub(super) fn elsewhere_due(&mut self, tree: &Tree, a: Id, now: Micros) -> bool {
+        use sim::activity::carry::Phase;
+        let Some(carry) = self.carries.get(&a) else {
+            return false;
+        };
+        let Some(h) = carry.hoist.filter(|h| {
+            matches!(h.phase, Phase::Release(why) if why != LIFT_RETURN && why != fit_return::HELD)
+                && !h.clock.undoes_lift
+                && h.from.1 == h.to.1
+                && matches!(h.at.1.parts(), [_, 0, _, 0])
+        }) else {
+            return false;
+        };
+        let one = super::holds_on(tree, a).is_some_and(|x| {
+            x.load == carry.board && x.phase == grips::CARRY && x.holds.len() == 1
+        });
+        if !one || self.departures.rests_for(a) {
+            return false;
+        }
+        let out = self.probe_out(a);
+        let to = [h.to.0.x, h.to.0.z];
+        let anew = || Elsewhere {
+            to,
+            next: now + ELSEWHERE_FROM,
+            pace: ELSEWHERE_FROM,
+            judging: false,
+        };
+        let e = self.elsewhere.entry(a).or_insert_with(anew);
+        if e.to != to {
+            *e = anew();
+        }
+        if e.judging { !out } else { now >= e.next }
+    }
+
+    /// #9665: looks for another place for crew `a`'s load from where it hangs, as `in_way` keep it from the one it goes
+    /// to: judged as the first was ([`Engine::place_beside`]), and within the reach of the one who holds it. Whether it
+    /// goes there from now on. If not, it still goes to the place it had, as soon as that is clear.
+    pub(super) fn look_elsewhere(
+        &mut self,
+        c: &Controller,
+        tree: &mut Tree,
+        a: Id,
+        now: Micros,
+        in_way: BTreeSet<Id>,
+    ) -> bool {
+        use sim::activity::carry::Phase;
+        let Some(carry) = self.carries.get(&a) else {
+            return false;
+        };
+        let (Some(Phase::Release(why)), Some(here)) =
+            (carry.hoist.map(|h| h.phase), carry.lowering_here())
+        else {
+            return false;
+        };
+        let mut plan = carry.planning_copy();
+        plan.hoist = None;
+        plan.track.clear();
+        plan.aside = None;
+        plan.bend = None;
+        let (load, ground) = (carry.board, carry.ground);
+        let world = (now, Actor::World, Cause::World);
+        let mut judging = false;
+        let found = match in_way.is_empty() {
+            true => None,
+            false => {
+                let fixed = (Fixed::of(tree, ground).ok(), false);
+                match self.place_beside(c, tree, plan, Some(here), why, world, fixed) {
+                    Beside::Goes(plan) => Some(plan),
+                    Beside::Judging(_) => {
+                        judging = true;
+                        None
+                    }
+                    Beside::Nowhere(..) => None,
+                }
+            }
+        };
+        let begun = found.and_then(|mut plan| {
+            let aside = plan.aside;
+            match plan.release(tree, now, ground, Some(here), why) {
+                Ok(Some(times)) => Some((plan, aside, times)),
+                _ => None,
+            }
+        });
+        let Some((mut plan, aside, times)) = begun else {
+            if let Some(e) = self.elsewhere.get_mut(&a) {
+                if !judging {
+                    e.next = now + e.pace;
+                    e.pace = (e.pace * 2).min(ELSEWHERE_MOST);
+                }
+                e.judging = judging;
+            }
+            return false;
+        };
+        let written = plan.log.parts.drain(..).flatten();
+        self.activities.stream.extend(written);
+        self.carries.insert(a, plan);
+        self.elsewhere.remove(&a);
+        self.landing_waits.remove(&a);
+        let rule = (replica::edit::BURIES, why);
+        self.say_waiting(tree, (a, load), rule, (None, aside), in_way, world);
+        self.activities.next = tree.next();
+        if let Err(e) =
+            (self.activities).carry_track(tree, a, load, "souls:set-down", times, Some(why), world)
+        {
+            eprintln!("worldd: the way to another place was not said: {e}");
+        }
+        true
     }
 
     /// Says on crew `activity` that its load is still held as where it may land is not judged yet, once.

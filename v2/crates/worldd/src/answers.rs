@@ -2619,7 +2619,37 @@ type Checked = (
     Option<buildsafe::PreparedMaps>,
     crate::edit_places::Projection,
     (Vec<String>, Option<engine::Physical>),
+    // What became of the state values that their fields do not take, in words ([`crate::state_values`]).
+    Option<String>,
 );
+
+/// The receipt of an edit that made `entries` and `names`: with the words of `brought` when it brought state values to
+/// ones their fields take.
+fn edit_receipt(
+    (actor, sequence, intent): (Actor, u64, Id),
+    entries: Vec<u64>,
+    names: BTreeMap<u64, Id>,
+    brought: Option<String>,
+) -> Answer {
+    match brought {
+        Some(words) => Answer::ReceiptLeft {
+            actor,
+            sequence,
+            intent,
+            entries,
+            names,
+            left: vec![name(crate::state_values::BROUGHT)],
+            words,
+        },
+        None => Answer::Receipt {
+            actor,
+            sequence,
+            intent,
+            entries,
+            names,
+        },
+    }
+}
 
 /// Only creator records affect this projection. Empty activity and release pins are independent.
 fn definition_basis(tree: &replica::tree::Tree) -> Vec<String> {
@@ -6279,6 +6309,7 @@ impl Clock {
                             sequence,
                             intent: id,
                             entries,
+                            names: BTreeMap::new(),
                             left: vec![Name::new(WEATHER_STAYS).expect("a constant name")],
                             words: WEATHER_STAYS_WORDS.to_owned(),
                         },
@@ -6308,7 +6339,7 @@ impl Clock {
     fn edits(&mut self, now: Micros) {
         let mut kept = Vec::new();
         let mut keep = |checked: &mut Result<Checked, Refused>| {
-            if let Ok((.., Some(maps), _, _)) = checked {
+            if let Ok((.., Some(maps), _, _, _)) = checked {
                 kept.push(std::mem::take(&mut maps.surfaces));
             }
         };
@@ -6325,7 +6356,7 @@ impl Clock {
             }
             // Every guard first; a body that only walked on sends the same edit back to be placed again (B12b).
             let walked = match (&self.bodies, &checked) {
-                (Some(b), Ok((.., Some(maps), _, _))) => b.check_map_or_walked(maps),
+                (Some(b), Ok((.., Some(maps), _, _, _))) => b.check_map_or_walked(maps),
                 _ => Ok(None),
             };
             let checked = match walked {
@@ -6408,7 +6439,8 @@ impl Clock {
             // entries and no names; nothing is written, installed or kept for an undo.
             if check {
                 let judged = checked.and_then(|prepared| {
-                    let (c, souls, classes, mut reserved, maps, places, (_, update)) = prepared;
+                    let (c, souls, classes, mut reserved, maps, places, (_, update), brought) =
+                        prepared;
                     let structure = update.as_ref().map_or(&self.structure, |u| &u.structure);
                     if let Some(b) = &self.bodies {
                         places.check(&b.slots, &b.runner.controller)?;
@@ -6440,22 +6472,20 @@ impl Clock {
                         }),
                         (None, _) => check(),
                     }
+                    .map(|_| brought)
                 });
                 self.steps.remove(&id);
                 match judged {
-                    Ok(_) => self.end(id, |_| Answer::Receipt {
-                        actor,
-                        sequence,
-                        intent: id,
-                        entries: Vec::new(),
-                        names: BTreeMap::new(),
+                    Ok(brought) => self.end(id, |_| {
+                        edit_receipt((actor, sequence, id), Vec::new(), BTreeMap::new(), brought)
                     }),
                     Err(r) => self.end(id, |k| k.edit_refusal(actor, sequence, &r)),
                 }
                 continue;
             }
             let committed = checked.and_then(|prepared| {
-                let (c, souls, classes, mut reserved, maps, places, (_, update)) = prepared;
+                let (c, souls, classes, mut reserved, maps, places, (_, update), brought) =
+                    prepared;
                 let structure = update.as_ref().map_or(&self.structure, |u| &u.structure);
                 if let Some(b) = &self.bodies {
                     places.check(&b.slots, &b.runner.controller)?;
@@ -6499,11 +6529,11 @@ impl Clock {
                     }),
                     (None, _) => commit().map(|c| (c, None)),
                 };
-                done.map(|(c, mine)| (c, mine, places, before, update))
+                done.map(|(c, mine)| (c, mine, places, before, update, brought))
             });
             let step = self.steps.remove(&id);
             match committed {
-                Ok((c, mine, places, before, update)) => {
+                Ok((c, mine, places, before, update, brought)) => {
                     let part = Arc::clone(&c.part);
                     let replaced = places.things(&c.names);
                     if let Some(b) = &mut self.bodies {
@@ -6549,12 +6579,9 @@ impl Clock {
                         sim::edit::undo::When { at: now, actor },
                         &closes,
                     );
-                    self.end(id, |k| Answer::Receipt {
-                        actor,
-                        sequence,
-                        intent: id,
-                        entries: k.receipts.entries(id).to_vec(),
-                        names: c.names,
+                    self.end(id, |k| {
+                        let entries = k.receipts.entries(id).to_vec();
+                        edit_receipt((actor, sequence, id), entries, c.names, brought)
                     });
                 }
                 Err(r) => self.end(id, |k| k.edit_refusal(actor, sequence, &r)),
@@ -8997,6 +9024,10 @@ impl Clock {
             // each walk said as its step once it is under way.
             let mut joins = e.member_joins(&todo);
             let regular = todo.len();
+            e.step_clears_give_way(|body| {
+                self.forms.forms.running(body)
+                    || self.forming.iter().any(|(_, act, ..)| act.body == body)
+            });
             e.member_builds(
                 self.replica.tree(),
                 &self.engine_acts,
@@ -15213,6 +15244,13 @@ fn edit_checker(
                             let physical = Arc::clone(&proposed.entries);
                             world.creator = c;
                             let mut e = e;
+                            // #9928: the edit as it was sent, before anything is added to it; one of somebody who may
+                            // not edit is refused for that below, and told nothing of the thing.
+                            let brought = if edit::claims::admits(&e, &copy, c) {
+                                crate::state_values::judged(&mut e, &entries, copy.tree())?
+                            } else {
+                                None
+                            };
                             buildsafe::with_buildings(&mut e, &entries, &world.kinds, copy.tree())
                                 .and_then(|parts| {
                                     let entries = Arc::clone(&physical);
@@ -15238,7 +15276,7 @@ fn edit_checker(
                                     Ok(checked)
                                 })
                                 .and_then(|c| definitions_form_checked(&c).map(|()| c))
-                                .map(|c| (basis, update, physical, c))
+                                .map(|c| (basis, update, physical, brought, c))
                         }
                         None => Err(Refused {
                             op: None,
@@ -15248,7 +15286,7 @@ fn edit_checker(
                     };
                     stages.end(measures::EDIT_CHECK);
                     checked
-                        .and_then(|(basis, update, physical, c)| {
+                        .and_then(|(basis, update, physical, brought, c)| {
                             let t = town.on(&copy, ground, false);
                             // #5006: a creator's arrival place Souls born at could walk away from, judged on the town.
                             if let (Some(t), Some((from, set))) = (t.as_deref(), arriving) {
@@ -15266,9 +15304,9 @@ fn edit_checker(
                                 reserved.clone(),
                             );
                             stages.end(measures::EDIT_PLAN);
-                            planned.map(|p| (basis, update, physical, p))
+                            planned.map(|p| (basis, update, physical, brought, p))
                         })
-                        .and_then(|(basis, update, physical, mut p)| {
+                        .and_then(|(basis, update, physical, brought, mut p)| {
                             let kept = p.take_map();
                             let (mut places, places_part) =
                                 crate::edit_places::Projection::prepare(
@@ -15329,6 +15367,7 @@ fn edit_checker(
                                 maps,
                                 places,
                                 (basis, update),
+                                brought,
                             ))
                         })
                 }))
