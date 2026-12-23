@@ -364,6 +364,17 @@ fn variant_12_somebody_stands_just_beyond_a_crews_place_for_a_minute() {
     run("somebody just beyond the place", "v12", v);
 }
 
+/// A crew has brought the last sheet to where it is fed in, and a Soul that never joined stands half a metre beside the
+/// back carrier's place there, for a minute (where one whose client had gone was left standing in a hosted world). The
+/// build says who, and the crew gives the sheet up, as for anybody else in the way.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_13_somebody_stands_beside_the_back_carriers_place_for_a_minute() {
+    let walks_in = Some(("sheet_1_2", [(0, 3_000), (1_082, 1_167)]));
+    let v = Variant { walks_in, ..PLAIN };
+    run("somebody beside the back carrier", "v13", v);
+}
+
 /// #9242 on a plan that is no rack: the same as two carry a rail of the shade, which lies 3.6 m from its place. (Not its
 /// cloth: that is fed in only from right under its place, with or without anybody in the way, #9172.) The rail is set
 /// down for the body too, and from where it then lies it cannot be fed in, as the cloth cannot.
