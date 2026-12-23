@@ -59,18 +59,16 @@ pub(super) struct Owing {
     /// The asks sent so far, which number their transfers, and the one out.
     asks: u64,
     out: Option<u64>,
-    /// Whether the bodies were asked for, for the next ask to read.
-    primed: bool,
+    /// The tick the bodies were asked for in, for a later tick's ask to read.
+    primed: Option<i64>,
 }
 
-/// One owed map asked for: the load, where it lies, the transfer its part is written as (in no log), and the replica's
-/// version when asked.
+/// One owed map asked for: the load, where it lies, and the transfer its part is written as (in no log).
 pub(super) struct Ask {
     pub n: u64,
     pub load: Id,
     pub lies: Lies,
     pub transfer: Id,
-    pub planned: u64,
 }
 
 /// Why there is no map yet, and what that waits on (None: the ask was stale).
@@ -311,7 +309,7 @@ impl Clock {
             }
         }
         if self.owed.loads.is_empty() {
-            self.owed.primed = false;
+            self.owed.primed = None;
             return;
         }
         // Taken up, moved by an edit or mapped with another change since: nothing is owed for where it lay.
@@ -328,20 +326,22 @@ impl Clock {
             .min_by_key(|(id, o)| (o.at, **id))
             .map(|(id, o)| (*id, o.lies))
         else {
-            self.owed.primed = false;
+            self.owed.primed = None;
             return;
         };
         let Some(edits) = &self.edits else { return };
         // The bodies are built at a tick's commits when asked for: asked for now and read by the next tick's ask, so
         // the checker's thread waits for none.
-        if !std::mem::replace(&mut self.owed.primed, true) {
-            edits.walkers.want();
-            return;
+        match self.owed.primed {
+            None => {
+                edits.walkers.want();
+                self.owed.primed = Some(self.tick);
+                return;
+            }
+            Some(tick) if tick == self.tick => return,
+            Some(_) => {}
         }
-        if edits.walkers.asked() {
-            return;
-        }
-        self.owed.primed = false;
+        self.owed.primed = None;
         self.owed.asks += 1;
         let n = self.owed.asks;
         let Some(transfer) = transfer(self.replica.header(), n) else {
@@ -352,7 +352,6 @@ impl Clock {
             load,
             lies,
             transfer,
-            planned: self.replica.version(),
         };
         #[cfg(debug_assertions)]
         if std::env::var_os("WORLDD_TEST_MAP").is_some() {
