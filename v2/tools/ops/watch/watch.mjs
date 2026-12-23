@@ -44,10 +44,14 @@
 // backup, its log, its history or its public stream's copy has been behind, its store has given no answer, or its backup
 // has not looked at its stores, for KEPT_MS (15 min); only the last does not heal by itself. Each reason has its own time: the world's own count, and only where it gives none (a start that waits for its
 // store, an older build) the time since the run that first saw it, begun again once a look has seen it well. `claim` at
-// once: another process holds the world's claim, or writes its public stream's copy. `archive` at once: the thread that writes its history ended, for good,
-// and the log on the disk is never cut again. `backup setting` at once: a world that had a bucket has none; one that never
-// had one has chosen so. When half of the machine's worlds or more say the same at once (two at least), the cause is not
-// one world's: one message for the machine (`backups on <instance>`, `claims`, `archives`, `backup settings`) and none for
+// once: another process holds the world's claim, or writes its public stream's copy. `archive` at once: the thread that
+// writes its history ended for good (what may pass it tries again by itself, `behind` meanwhile, #9833): the history does
+// not fit together, or another process holds the claim. The log on the disk is never cut again, and a restart meets the
+// same bytes. `backup setting` at once: a world that had a bucket has none; one that never
+// had one has chosen so. `word store` (#9986) when words of a world have been held back for KEPT_MS, or the files that
+// keep them damaged: a save mends them within minutes when the saved copy has what is missing, and else a person has to.
+// When half of the machine's worlds or more say the same at once (two at least), the cause is not
+// one world's: one message for the machine (`backups on <instance>`, `claims`, `archives`, `word stores`, `backup settings`) and none for
 // each world. They are judged on the run's last look. "Recovered" is said only when a look has seen the good state itself:
 // a world that stops, starts again or cannot tell while it is told stays told. One that stops before it was told is not.
 //
@@ -209,12 +213,13 @@ export function kills(instName, prev, body) {
 }
 
 /** `service restarting`: the lines for units whose restart counter rose by RESTARTS or more since `prev` (one
- *  instance's state at the last run), or none. A unit not counted before, or a counter that fell, is only learned. */
-export function serviceRestarts(instName, prev, body) {
+ *  instance's state at the last run), or none. A unit not counted before, or a counter that fell, is only learned; so
+ *  is one told as `service down` before this run or on it (`checks`, each run's), whose counter rises until it is up. */
+export function serviceRestarts(instName, prev, body, ...checks) {
   if (!prev?.services || !Array.isArray(body?.services)) return [];
   return body.services.flatMap((s) => {
-    const was = prev.services[s.unit];
-    return was != null && s.restarts - was >= RESTARTS ? [`- service restarting: ${s.unit} on ${instName} restarted ${s.restarts - was} times since the last run (${was} -> ${s.restarts})`] : [];
+    const was = prev.services[s.unit], down = checks.some((c) => c[`service ${s.unit} on ${instName}`]);
+    return was != null && !down && s.restarts - was >= RESTARTS ? [`- service restarting: ${s.unit} on ${instName} restarted ${s.restarts - was} times since the last run (${was} -> ${s.restarts})`] : [];
   });
 }
 
@@ -332,7 +337,7 @@ export function transitions(prev, seen, instances, now) {
   for (const [name, vals] of Object.entries(seen)) {
     if (vals.every((v) => typeof v === 'string') && (!checks[name] || (vals.every(held) && !held(checks[name].reason)) || more(name, vals[LOOKS - 1]))) {
       checks[name] = { since: name.startsWith('words ') ? checks[name]?.since ?? now : now, reason: vals[LOOKS - 1] };
-      down.push({ name, line: `- ${name}: ${vals[LOOKS - 1]}${/^(late ticks|words|backups?|claims?|archives?) /.test(name) ? '' : ` (${LOOKS} looks over ${(GAP_MS * (LOOKS - 1)) / 1000} s)`}` });
+      down.push({ name, line: `- ${name}: ${vals[LOOKS - 1]}${/^(late ticks|words|backups?|claims?|archives?|word stores?) /.test(name) ? '' : ` (${LOOKS} looks over ${(GAP_MS * (LOOKS - 1)) / 1000} s)`}` });
     } else if (vals.every((v) => v === null) && checks[name]) {
       const none = name.startsWith('words ') ? ': no file stands aside any more, each taken back or let go' : '';
       up.push({ name, line: `- ${name}${none} (down since ${stamp(checks[name].since)}, ${Math.round((now - checks[name].since) / 60_000)} min)` });
@@ -342,7 +347,7 @@ export function transitions(prev, seen, instances, now) {
   // A world, memory or machine check that was down and is on no look of a reachable instance (moved, removed, a world's
   // gateway once the world stops) is no longer watched.
   for (const name of Object.keys(checks)) {
-    const m = /^(?:(?:restarts of |late ticks of |words of |stream of |backup of |backup setting of |claim of |archive of )?world .+|(?:backup|claim|backup setting) of the directory|memory|service .+|disk|full|routes|routes lock|backups|backup settings|claims|archives) on (.+)$/.exec(name);
+    const m = /^(?:(?:restarts of |late ticks of |words of |stream of |backup of |backup setting of |claim of |archive of |word store of )?world .+|(?:backup|claim|backup setting) of the directory|memory|service .+|disk|full|routes|routes lock|backups|backup settings|claims|archives|word stores) on (.+)$/.exec(name);
     if (m && !seen[name] && instances.includes(m[1]) && reachable(m[1])) {
       up.push({ name, gone: true, line: `- ${name} (no longer on the machine)` });
       delete checks[name];
@@ -355,7 +360,7 @@ export function transitions(prev, seen, instances, now) {
  *  half of its worlds (copies()), so its words say no more. */
 const MOST = 'half or more of the worlds on ';
 const copiesOf = (name) => {
-  const m = /^(?:backup|claim|archive|backup setting)(?:s on (.+)| of (?:(world .+ on .+)|(the directory) on .+))$/.exec(name);
+  const m = /^(?:backup|claim|archive|word store|backup setting)(?:s on (.+)| of (?:(world .+ on .+)|(the directory) on .+))$/.exec(name);
   return m && (m[2] ?? m[3] ?? `${MOST}${m[1]}`);
 };
 
@@ -421,6 +426,7 @@ export const when = (ms) => `${new Date(ms).toISOString().slice(0, 16).replace('
  *  `well`, seen to be right. Neither is not known: a field that is not there yet, a log still catching up. */
 export function standing(kept) {
   const b = kept?.backup, l = kept?.log, a = kept?.archive, s = kept?.stream, silent = 'its store gives no answer';
+  const { lost = 0, held_back: held = 0, damaged = 0 } = kept?.words ?? {}, harmed = held > 0 || damaged > 0;
   const pass = Number.isFinite(b?.last_pass_s) ? b.last_pass_s * 1000 : null;
   const age = (x) => (Number.isFinite(x?.behind_s) ? x.behind_s * 1000 : null), starting = (x) => ['degraded', 'recovering'].includes(x?.state);
   const of = (bad, ms, well) => ({ bad: bad || null, ms, well });
@@ -441,6 +447,8 @@ export function standing(kept) {
       stream: of(s?.state === 'fenced' && 'fenced', Infinity, s?.state === 'current'),
     },
     archive: { archive: of(a?.state === 'stopped' && 'ended', Infinity, a?.state === 'current') },
+    // A word that no copy has stays lost, and nobody can do anything about it: that alone is no trouble.
+    'word store': { words: of(harmed && `its files are damaged (${held} words held back, ${lost} lost)`, null, !!b && !harmed) },
     'backup setting': { bucket: of(b?.state === 'off' && 'gone', Infinity, !!b && b.state !== 'off') },
   };
 }
@@ -449,7 +457,8 @@ export function standing(kept) {
 const ONE = {
   backup: (x) => `backup: ${x.why}, for ${span(x.ms)}`,
   claim: (x) => `claim: ${x.why.split(', ').map((y) => (y === 'taken' ? `another process holds the claim of ${who(x.w)}, so what this one writes is not in its backup` : `another process has written the copy of the public stream of ${who(x.w)} in the store, so this one no longer writes it`)).join('; ')}`,
-  archive: (x) => `archive: the history of ${who(x.w)} is no longer written, and its log on the disk is no longer cut, until it is started again`,
+  archive: (x) => `archive: the history of ${who(x.w)} is no longer written, and its log on the disk is no longer cut. A restart may not mend it, and the world may not come up again: read archive.fault in its health.json first`,
+  'word store': (x) => `word store: ${x.why}, for ${span(x.ms)}`,
 };
 
 /** `--copies`: what is wrong with the copies off the machine now, in full, from one look (`body`): one line for each trouble
@@ -460,7 +469,7 @@ export function copiesNow(body) {
     if (w.trouble === 'down') lines.push(`- ${who(w)}: ${w.detail}, so what it says of its copies is old`);
     for (const [c, reasons] of Object.entries(standing(w.kept))) {
       for (const p of Object.values(reasons).filter((x) => x.bad)) {
-        lines.push(`- ${who(w)}: ${c === 'backup setting' ? 'backup: no bucket is set, so nothing of it is copied off the machine' : p.ms == null ? `backup: ${p.bad}, since when is not known here` : ONE[c]({ why: p.bad, ms: p.ms, w })}`);
+        lines.push(`- ${who(w)}: ${c === 'backup setting' ? 'backup: no bucket is set, so nothing of it is copied off the machine' : p.ms == null ? `${c}: ${p.bad}, since when is not known here` : ONE[c]({ why: p.bad, ms: p.ms, w })}`);
       }
     }
   }
@@ -476,7 +485,7 @@ export function copiesNow(body) {
  *  look has seen it right, and so is a check: not knowing ends neither. */
 export function copies(instName, looks, state, down, t) {
   const seen = {}, since = {}, buckets = {}, all = (v) => Array(LOOKS).fill(v), body = looks.at(-1);
-  const kinds = ['backup', 'claim', 'archive', 'backup setting'], rows = Object.fromEntries(kinds.map((c) => [c, []]));
+  const kinds = ['backup', 'claim', 'archive', 'word store', 'backup setting'], rows = Object.fromEntries(kinds.map((c) => [c, []]));
   const unsure = Object.fromEntries(kinds.map((c) => [c, 0])), well = { ...unsure };
   let judged = 0;
   for (const w of body.worlds) {
@@ -513,7 +522,8 @@ export function copies(instName, looks, state, down, t) {
   const sum = {
     backup: (r) => `backup: ${r.length} of ${judged} worlds are behind, the longest for ${span(Math.max(...r.map((x) => x.ms)))}; most of them: ${most(r.map((x) => x.why))}`,
     claim: (r) => `claim: another process writes the copies of ${r.length} of ${judged} worlds, so theirs are held back`,
-    archive: (r) => `archive: the history of ${r.length} of ${judged} worlds is no longer written, and their logs on the disk are no longer cut, until they are started again`,
+    archive: (r) => `archive: the history of ${r.length} of ${judged} worlds is no longer written, and their logs on the disk are no longer cut. A restart may not mend it, and a world may not come up again: read archive.fault in each health.json first`,
+    'word store': (r) => `word store: the files of ${r.length} of ${judged} worlds are damaged, the longest for ${span(Math.max(...r.map((x) => x.ms)))}`,
     'backup setting': (r) => `backup: the setting of the bucket is gone, so nothing of ${r.length} of ${judged} worlds is copied off the machine any more`,
   };
   for (const c of kinds) {
@@ -622,7 +632,7 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
     const prev = state.kills?.[name], r = unplannedRestarts(name, prev, body, checks);
     killed.push(...kills(name, prev, body));
     unplanned.push(...r.lines);
-    restarting.push(...serviceRestarts(name, prev, body));
+    restarting.push(...serviceRestarts(name, prev, body, state.checks ?? {}, checks));
     const units = Array.isArray(body.services) ? Object.fromEntries(body.services.map((s) => [s.unit, s.restarts])) : prev?.services;
     const downNow = Object.keys(checks).flatMap((c) => { const m = /^service (.+) on (.+)$/.exec(c); return m && m[2] === name ? [m[1]] : []; });
     counted[name] = { ...counters(body), told: r.told, at: t, ...(units ? { services: units } : {}),

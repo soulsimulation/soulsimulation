@@ -12,6 +12,8 @@ assets = { path = "../assets" }
 # WebSocket through axum's upgrade, one task per socket (I1's design).
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-util", "signal"] }
+# Several items in one write to a WebSocket (axum's own, already built for it).
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 # Constant-time compare of token hashes; a token's 32 bytes from the operating system's random source.
 subtle = "2.6"
 getrandom = "0.3"
