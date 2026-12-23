@@ -126,7 +126,8 @@ test('N14: a Soul in a seat that moves with its cabin is carried by the seat, an
 });
 
 test('#10093: a car is drawn only for a ride that does not have its riders in or on itself', () => {
-  // the entries as they are published; each ride's seats stand on courses of their own, as a world writes them
+  // the published entries (vite.test.ts holds that the build hands their `ride` to the page); the seats stand on courses, as a world
+  // writes them
   const rides = { cable_car: 'rides', big_wheel: 'rides', carousel: 'rides', locomotive: 'vehicles' };
   const entries = new Map(Object.entries(rides).map(([kind, dir]) => [`eden:${kind}`, readFileSync(new URL(`../../../../content/kinds/${dir}/${kind}.json`, import.meta.url))]));
   const drawn = () => {

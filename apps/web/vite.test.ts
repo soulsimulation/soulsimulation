@@ -19,6 +19,19 @@ test('#8653: a kind\'s grip goes with its looks, with where a body stands, and n
   assert.ok(grips > 100, `${grips} grips`);
 });
 
+// #10093: the page draws a car under the riders of a ride by what its entry says of the ride (seat-turns.ts needsCar); the page's
+// copy of the entries dropped that.
+test('#10093: what an entry says of its ride goes with its looks', () => {
+  const plugin = kindBounds(), emitted = new Map<string, string>(), read: string[] = [];
+  const context = { addWatchFile(f: string) { read.push(f); }, emitFile(a: { name: string; source: string }) { emitted.set(a.name, a.source); return a.name; } };
+  (plugin.configResolved as (c: { command: string }) => void)({ command: 'build' });
+  (plugin.transform as (this: typeof context, code: string, id: string) => unknown).call(context, '', '/src/v2-engine/source/kind-bounds.ts');
+  const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, { ride?: object }>; let rides = 0;
+  for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as { kind: string; ride?: { ground: string; returns: boolean } }; if (!looks[e.kind]) continue;
+    assert.deepEqual(looks[e.kind].ride, e.ride && { ground: e.ride.ground, returns: e.ride.returns }, e.kind); if (e.ride) rides++; }
+  assert.ok(rides >= 5, `${rides} rides`);
+});
+
 test('physical entries with roles retain their shape, state and declared slot posture; activities stay object-free', async () => {
   const plugin = kindBounds(), emitted = new Map<string, string>();
   const context = { addWatchFile() {}, emitFile(a: { name: string; source: string }) { emitted.set(a.name, a.source); return a.name; } };
