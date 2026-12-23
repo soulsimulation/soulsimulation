@@ -28,7 +28,7 @@ jobs:
           git checkout -q -- .
           skip='^\s*(Compiling|Downloaded|Downloading|Checking) '
           bad=0
-a=0
+          a=0
           cargo test -p worldd --locked --bin worldd -- i9833 2>&1 | grep -vE "$skip" | tail -n 90; b=${PIPESTATUS[0]}; echo "EXIT i9833 $b"
           change() { python3 - "$f" "$1" "$2" <<'PY'
           import sys
