@@ -22,7 +22,8 @@ jobs:
       - name: The install's own check, and the tests beside it
         run: |
           bash v2/tools/ops/install.sh check
-          node --test v2/tools/ops/launcher-since.test.mjs v2/tools/ops/installed-imports.test.mjs v2/tools/ops/place-created-world.test.mjs v2/tools/ops/host-agent/host.test.mjs v2/tools/ops/runbook-check.test.mjs .github/scripts/*.test.mjs 2>&1 | grep -E '^(✖|ℹ (pass|fail))'
+          node --test v2/tools/ops/launcher-since.test.mjs v2/tools/ops/installed-imports.test.mjs v2/tools/ops/place-created-world.test.mjs v2/tools/ops/host-agent/host.test.mjs v2/tools/ops/runbook-check.test.mjs .github/scripts/*.test.mjs > "$RUNNER_TEMP/t.txt" 2>&1 || { grep -A30 '^not ok\|^✖' "$RUNNER_TEMP/t.txt" | head -90; exit 1; }
+          grep -E '^(#|ℹ) (pass|fail)' "$RUNNER_TEMP/t.txt"
           systemctl --version | head -1
       - name: Launchers of three earlier releases and today's, a target folder each
         run: |
