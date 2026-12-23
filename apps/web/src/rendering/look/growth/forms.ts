@@ -187,12 +187,12 @@ export function stem(g: Growth, { path, radius, colour: own, widths, laid, narro
   if (footed) { const [p, q] = line, away = here.subVectors(p, q).setY(0).multiplyScalar(0.15); line.unshift(p.clone().add(away).setY(-deep)); }
   if (ends) { const p = line[line.length - 1], q = line[line.length - 2], away = here.subVectors(p, q).setY(0); if (away.length() > 1e-6) away.setLength(radius * 2.5); line.push(p.clone().add(away).setY(-radius * 1.4)); }
   const curve = new THREE.CatmullRomCurve3(line), long = curve.getLength(), ribTurn = d() * TURN, twist = k.twist * d.between(0.5, 1.5) * (d() < 0.5 ? -1 : 1), knotAt = d() * TURN, toeTurn = d() * TURN, lumpAt = d() * TURN, lumps = d.between(0.75, 1.3), lobes = d.fork('toes');
-  const toes = max(3, k.toes + round(lobes.between(-1, 1))), windB = lobes() * TURN, high = k.footHigh * radius * lobes.between(0.85, 1.25), tipHigh = radius * 0.36;
+  const toes = max(3, k.toes + round(lobes.between(-1, 1))), windB = lobes() * TURN, high = k.footHigh * radius * lobes.between(0.85, 1.25), tipHigh = radius * 0.4, sunk = tipHigh * 0.5;   // sunk: the steep lower side of a root lies under the ground
   // where the rows lie: close together over the foot, even along the stem, and the last few round its end off
   const body = max(3, round((laid ? min(26, (long / radius) * 0.7 + 6) : min(76, (long / radius) * 1.15 + 8)) * fine)), tips = fine > 0.4 ? 3 : fine > 0.2 ? 2 : 1, feet = footed ? max(2, round(20 * fine)) : 0;
-  const tail = min(0.12, (1.3 * radius * (widths ? 1 : k.taper)) / long), start = footed ? min(0.6, (deep + tipHigh + high) / long) : 0, us: number[] = [0], caps: number[] = [1];
+  const tail = min(0.12, (1.3 * radius * (widths ? 1 : k.taper)) / long), start = footed ? min(0.6, (deep - sunk + tipHigh + high) / long) : 0, us: number[] = [0], caps: number[] = [1];
   const nosed = min(feet - 1, max(1, round(feet * 0.3)));   // the rows over a root's round end; the others follow its back up to the stem
-  for (let n = 0; n < feet; n++) { us.push(min(0.6, (deep + (n < nosed ? tipHigh * sin((n * PI) / 2 / nosed) : tipHigh + high * pow((n - nosed + 0.35) / (feet - nosed + 0.35), 2.5))) / long)); caps.push(1); }
+  for (let n = 0; n < feet; n++) { us.push(min(0.6, (deep - sunk + (n < nosed ? tipHigh * sin((n * PI) / 2 / nosed) : tipHigh + high * pow((n - nosed + 0.35) / (feet - nosed + 0.35), 2.5))) / long)); caps.push(1); }
   for (let n = footed ? 0 : 1; n <= body; n++) { us.push(start + (1 - tail - start) * pow(n / body, joint ? 1.35 : footed ? 1.3 : 1)); caps.push(1); }
   for (let n = 1; n <= tips; n++) { us.push(1 - tail + tail * sin((n * PI) / 2 / tips)); caps.push(n === tips ? 0 : cos((n * PI) / 2 / tips)); }
   const rows = us.length - 1, around = footed ? toes * (fine > 0.7 ? (toes > 4 ? 10 : toes > 3 ? 12 : 14) : fine > 0.5 ? (radius < 0.08 ? 8 : toes > 4 ? 4 : 5) : fine > 0.3 ? (radius < 0.08 ? 5 : 3) : 2) : cuts(radius > 0.6 ? 44 : radius > 0.3 ? 28 : laid ? 14 : 20, fine, radius > 0.2 ? 8 : fine > 0.2 ? 6 : 4);
@@ -214,7 +214,7 @@ export function stem(g: Growth, { path, radius, colour: own, widths, laid, narro
       if (joint) r *= (1 + max(0, min(1.9, (0.64 * joint) / radius) - 1) * exp(-max(0, run - joint * 2.6) / (radius * 3))) * mix(0.4, 1, clamp(run / (joint * 0.6)));
       if (ends) r *= mix(1, 0.3, pow(u, 1.4));
       r *= caps[row];
-      spread = footed ? pow(clamp(1 - h / (high + tipHigh)), 3) : 0;
+      spread = footed ? pow(clamp(1 - (h + sunk) / (high + tipHigh)), 3) : 0;
     }
     // the points crowd together on the backs of the roots, where the outline is
     const crowd = 0.8 * min(1, spread * 5), a = v * TURN - (crowd * sin(v * TURN * toes)) / toes, rib = ribbed * cos(a * k.ribs + ribTurn + (twist * run * TURN) / (radius * 10));
@@ -224,7 +224,7 @@ export function stem(g: Growth, { path, radius, colour: own, widths, laid, narro
     if (spread > 0) {
       // a root on each of `toes` sides, winding, no two as long: half a finger, thinner the further out, with a round end
       toe = 0.5 + 0.5 * cos(a * toes);
-      const off = (2 / toes) * Math.asin(min(1, abs(sin((a * toes) / 2)))), reach = rootReach(off, max(0, h), radius, radius * k.foot * (1 + 0.4 * sin(a + toeTurn)), high, tipHigh, windB + 1.5 * sin(a * toes));
+      const off = (2 / toes) * Math.asin(min(1, abs(sin((a * toes) / 2)))), reach = rootReach(off, max(0, h + sunk), radius, radius * k.foot * (1 + 0.4 * sin(a + toeTurn)), high, tipHigh, windB + 1.5 * sin(a * toes));
       // each curves its own way as it runs out
       const turn = a + 0.55 * sin(2.4 * (round((a * toes) / TURN) % toes) + windB) * pow(reach / (radius * (k.foot + 1)), 1.6), e = cos(turn), f = sin(turn);
       p.x += (over.x * e + side.x * f) * reach; p.z += (over.z * e + side.z * f) * reach;
