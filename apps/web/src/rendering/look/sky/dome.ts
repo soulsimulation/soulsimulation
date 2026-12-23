@@ -54,15 +54,15 @@ vec2 airBank( vec2 f, float turn, float height, vec2 soft, float bend, float y )
 vec3 airDust( vec3 col, vec3 d ) {
   float y = max( d.y, 0.0 ); vec2 f = d.xz / max( length( d.xz ), 1e-3 );
   float side = 0.55 * sin( dot( f, vec2( 2.1, 1.4 ) ) + uAirDust.x ) + 0.45 * sin( dot( f, vec2( - 1.8, 2.7 ) ) + uAirDust.y + 2.1 );
-  col = mix( col, uHorizon * vec3( 1.06, 1.05, 1.03 ), exp( - y / ( 0.11 + 0.055 * side ) ) * ( 0.6 + 0.3 * side ) * uAirDust.z );
+  col = mix( col, uHorizon * vec3( 1.06, 1.05, 1.03 ), exp( - y / ( 0.12 + 0.065 * side ) ) * ( 0.6 + 0.3 * side ) * uAirDust.z );
   vec2 bank = airBank( f, uAirDust.x + 0.9, 0.21, vec2( 0.016, 0.008 ), 1.0, y ) + vec2( 0.8, 0.6 ) * airBank( f, uAirDust.y + 3.6, 0.43, vec2( 0.03, 0.016 ), 2.3, y );
-  return col * ( 1.0 + uAirDust.z * ( bank.x * vec3( 0.17, 0.16, 0.135 ) - bank.y * vec3( 0.045, 0.055, 0.07 ) ) );
+  return col * ( 1.0 + uAirDust.z * ( bank.x * vec3( 0.28, 0.265, 0.225 ) - bank.y * vec3( 0.075, 0.09, 0.11 ) ) );
 }
 vec3 airSky( vec3 col, vec3 d, float up ) {
   float off = length( d - uSun.xyz ), low = uAirSun.x, pixel = length( fwidth( d ) ), dusty = mix( 0.65, 1.0, smoothstep( - 0.03, 0.14, d.y ) );
   if ( uAirDust.z > 0.0 ) col = airDust( col, d );
   // away from the sun the sky is darker, more so when it is low
-  col *= 1.0 - mix( 0.08 * uAirDust.z, 0.12, low ) * smoothstep( 0.4, 1.8, off );
+  col *= 1.0 - mix( 0.14 * uAirDust.z, 0.12, low ) * smoothstep( 0.4, 1.8, off );
   if ( uAirSun.w > 0.0 && d.y > 0.0 ) {
     vec3 s = uStarRot * d;
     // the Milky Way: a narrow uneven band with a dark lane; whole turns of the noise go round it, so it has no seam.

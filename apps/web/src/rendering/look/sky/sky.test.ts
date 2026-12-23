@@ -10,7 +10,7 @@ const { LookNext } = await import('../index.ts');
 const { SKIES, airNow, luma, readAir } = await import('./air.ts');
 const { drawAir, isFarLand, isSkyDome, lightFar } = await import('./dome.ts');
 const { loadTurning, turning, turnSky } = await import('./moons.ts');
-const { readWeather, weatherNow } = await import('./weather-now.ts');
+const { heightFor, readWeather, weatherNow } = await import('./weather-now.ts');
 const { WORLD_LOOKS } = await import('../worlds.ts');
 const { resolveLook } = await import('../record.ts');
 const { iceAt } = await import('../groups/sky.ts');
@@ -72,6 +72,13 @@ void test('under a low sun the light this sky gives is raised by what the sky lo
   assert.ok(Math.abs(luma(p.light.hemi.color) / hemi - lost) < 0.1, `${luma(p.light.hemi.color) / hemi} for ${lost}`);
   p.look.values({ sky: { kind: 'mars', hold: 0 } }); p.frame(3); assert.ok(Math.abs(luma(p.light.hemi.color) - hemi) < 1e-6);
   p.done();
+});
+
+void test('the sky stays as light as the day does when the sun is already down, and it never jumps', () => {
+  assert.ok(heightFor(-6.5, 0.25) > -2); assert.equal(heightFor(-6.5, 0), -6.5); assert.equal(heightFor(50, 1), 50); assert.equal(heightFor(12, 1), 12);
+  for (let sun = -20; sun < 30; sun += 0.5) for (let day = 0; day <= 1; day += 0.01) {
+    const h = heightFor(sun, day); assert.ok(h >= sun && Math.abs(heightFor(sun, Math.min(1, day + 0.001)) - h) < 0.5 && Math.abs(heightFor(sun + 0.05, day) - h) < 0.5, `${sun} ${day}`);
+  }
 });
 
 void test('a creator\'s weather is read back from the page and wins', () => {

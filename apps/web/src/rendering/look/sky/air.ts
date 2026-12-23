@@ -39,10 +39,10 @@ export const SKIES = {
   ] },
   /** The same with less brown in it, and cooler and lighter overhead. */
   'mars-held': { dust: '#bb9a76', reach: [0.5, 0.42], rows: [
-    row(40, '#857e73', '#cbbea9', '#e8dec9', 0.36, '#fffaf0', '#fff3e2'),
-    row(16, '#817b72', '#c6b7a2', '#d2d0c9', 0.4, '#fbf9f4', '#fef2e2'),
+    row(40, '#746d63', '#cbbea9', '#e8dec9', 0.36, '#fffaf0', '#fff3e2'),
+    row(16, '#75706a', '#c6b7a2', '#d2d0c9', 0.4, '#fbf9f4', '#fef2e2'),
     row(6, '#7f7f7b', '#bcb1a1', '#66a5d4', 0.74, '#e4edff', '#f1f1f1'),
-    row(-1, '#4e4f50', '#90877b', '#509dcf', 0.72, '#c0d9fb', '#e4eaf2'),
+    row(-1, '#5a5a5a', '#968c80', '#509dcf', 0.72, '#c0d9fb', '#e4eaf2'),
     row(-8, '#292725', '#413d38', '#2c5e80', 0.2, '#4e84aa', '#e4eaf2'),
     row(-16, '#1d1b19', '#2b2826', '#000000', 0, '#2b2826', '#e4eaf2'),
   ] },

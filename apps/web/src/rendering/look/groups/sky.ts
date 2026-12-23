@@ -12,7 +12,7 @@ import { registerLookFrame, registerLookPatch } from '../registry.ts';
 import { airNow, airOf, asBrightAs, luma, readAir, type SkyAir, type SkyKind } from '../sky/air.ts';
 import { domeUniforms as drawn, drawAir, isFarLand, isSkyDome, lightFar } from '../sky/dome.ts';
 import { turning, turnSky, type Turning } from '../sky/moons.ts';
-import { readWeather, smooth, weatherNow } from '../sky/weather-now.ts';
+import { heightFor, readWeather, smooth, weatherNow } from '../sky/weather-now.ts';
 import { tiered } from '../tiered.ts';
 
 export const sky = {
@@ -68,15 +68,15 @@ registerLookFrame({
     if (!own || !dome || daylight === null) { lift = 1; letGo(scene); return; }
     let h = held.get(scene); if (!h) held.set(scene, h = hold(light));
     const fog = (scene.fog as THREE.FogExp2 | null)?.color ?? null, day = daylight, w = readWeather(dome, day, weather);
-    readAir(own, w.sun, w.dust, air);
+    const height = heightFor(w.sun, day); readAir(own, height, w.dust, air);
     // how much of this sky the weather leaves
     const clear = (1 - 0.75 * smooth(0.55, 1, w.cloud)) * (1 - smooth(0.2, 0.85, w.fog)) * (1 - 0.6 * w.rain), open = clear * (1 - smooth(0.45, 0.8, w.cloud));
-    const low = 1 - smooth(3, 22, w.sun);
+    const low = 1 - smooth(3, 22, height);
 
     const was = luma(dome.uZenith.value) + luma(dome.uHorizon.value);
     dome.uZenith.value.lerp(air.zenith, clear); dome.uHorizon.value.lerp(air.horizon, clear); fog?.lerp(air.horizon, clear);
     const share = (luma(dome.uZenith.value) + luma(dome.uHorizon.value)) / Math.max(1e-5, was);
-    lift = 1 + (1 / Math.max(0.2, share) - 1) * (share < 1 ? k.hold : 1) * low; drawn.uAirFar.value = 1 + (Math.min(1, share) - 1) * low;
+    lift = Math.min(2, 1 + (1 / Math.max(0.2, share) - 1) * (share < 1 ? k.hold : 1) * low); drawn.uAirFar.value = 1 + (Math.min(1, share) - 1) * low;
     // no heaped clouds in fair weather; those of real weather take some of the air's colour
     const heaped = Math.max(smooth(0.4, 0.7, w.cloud), 1 - clear);
     dome.uCloud.value.x = heaped > 0 ? dome.uCloud.value.x * heaped : -1;
@@ -98,11 +98,11 @@ registerLookFrame({
     if (!k.drawn) return;
     const { uAirAround: around, uAirNear: near, uAirSun: disc, uAirIce: ice, uAirDust: dust, uAirMoonNear: m1, uAirMoonFar: m2 } = drawn;
     around.value.set(air.around.r * air.glow * open, air.around.g * air.glow * open, air.around.b * air.glow * open, 1 / air.reach);
-    near.value.set(air.near.r, air.near.g, air.near.b, (0.9 + 0.5 * low) * open * smooth(-6, 0, w.sun));
+    near.value.set(air.near.r, air.near.g, air.near.b, (0.9 + 0.5 * low) * open * smooth(-6, 0, height));
     const ms = clockMs(light.clock), sky = ms !== null && turnSky(ms, h.turning, dome.uStarRot.value) ? open * (0.2 + 0.8 * (1 - day)) : 0;
     disc.value.set(low, 0.0098, ms === null ? 0 : k.ice * iceAt(ms, k.iceTime) * open, w.stars);
     // round the sky once in 18 and in 27 hours: nobody sees that move, and no two hours are alike
-    const hours = (ms ?? 0) / 3600e3; dust.value.set((hours / 18) % 1 * TURN, (hours / 27) % 1 * TURN, k.dust * open * (1 - w.dust) * smooth(-4, 8, w.sun), 0);
+    const hours = (ms ?? 0) / 3600e3; dust.value.set((hours / 18) % 1 * TURN, (hours / 27) % 1 * TURN, k.dust * open * (1 - w.dust) * smooth(-4, 8, height), 0);
     ice.value.copy(ICE).multiplyScalar(Math.min(1, 1.25 * luma(air.horizon) + 0.02));
     for (const [to, m] of [[m1, h.turning.near], [m2, h.turning.far]] as const) to.value.copy(at.set(m.x, m.y, m.z, sky * smooth(-0.01, 0.05, m.y)));
   },

@@ -15,6 +15,9 @@ export type WeatherNow = {
 };
 export const weatherNow = (): WeatherNow => ({ cloud: 0, rain: 0, fog: 0, dust: 0, sun: 0, stars: 0 });
 export const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+/** The sun's height to read the air's colours at. A world's daylight can outlast its sun by more than half an hour: then the sky
+ *  is as light as the day still is, or it would go dark over a bright ground. */
+export function heightFor(sun: number, day: number): number { return sun + Math.max(0, 14 * day - 4.5 - sun) * smooth(0, 0.1, day) * (1 - smooth(6, 10, sun)); }
 const unit = (x: number) => Math.max(0, Math.min(1, x));
 
 /** Before the look writes into those numbers. `day`: 0 night .. 1 day. */
