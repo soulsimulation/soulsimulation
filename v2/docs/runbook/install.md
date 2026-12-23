@@ -172,6 +172,16 @@ gh workflow run install-v2.yml --ref main -f action=launcher-undo
   alone). It refuses when another hand laid one of them since. If systemd refuses a unit, apply puts all back itself; an
   apply that was killed half way leaves a mark, the next apply refuses, and undo puts everything back.
 
+**How old is a machine's launcher?** One command, read only, from a checkout with the full history:
+
+```sh
+INSTALL_TARGET=<ssh target> bash v2/tools/ops/install.sh remote launcher which
+```
+
+It names the commit the installed launcher was built from (by its hash, when a release on the machine names it; else by
+the install run that was under way when the file was laid), the changes to it and its unit files since, and whether the
+alarm daemon still runs an older one. The workflow does not offer it: its log is public.
+
 `v2/tools/ops/tests/launcher-step.sh` runs all of this under a real systemd (`sleep-linux.yml`).
 
 ## Installed migration commands
