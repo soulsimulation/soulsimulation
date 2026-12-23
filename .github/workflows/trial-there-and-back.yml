@@ -1,0 +1,42 @@
+name: trial there and back
+on:
+  push:
+    branches: [trial/there-and-back]
+permissions:
+  contents: read
+jobs:
+  there-and-back:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: v0.197, path: .old }
+      - name: The older checkout beside this one
+        run: mv .old "$RUNNER_TEMP/old"
+      - name: Install the pinned Rust toolchain
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+      - name: The older build, when an earlier run kept it
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/old/v2/target/release/worldd
+          key: trial-there-and-back-worldd-v0.197
+      - name: There and back
+        run: bash v2/tools/ops/tests/there-and-back.sh "$RUNNER_TEMP/old" /tmp/tb
+      - name: What the worlds left
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/kept" && cd /tmp/tb && cp -- *.txt "$RUNNER_TEMP/kept/" || true
+          for w in a b; do cp "/tmp/tb/$w/unit/log" "$RUNNER_TEMP/kept/$w-unit.log" || true; done
+          sudo chown -R "$USER" /tmp/tb || true
+          tar --exclude=builds --exclude='*.tokens' --exclude=tokens -czf "$RUNNER_TEMP/kept/worlds.tgz" a/m b/m || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: there-and-back
+          path: ${{ runner.temp }}/kept
+          if-no-files-found: warn
+          retention-days: 14

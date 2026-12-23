@@ -1,0 +1,1075 @@
+//! A world moved to a new build, back to the one before it, and forward again, with the real builds and the real
+//! `deploy`: does it start each time, does every thing stand where it stood, do Souls go on, does its history go on?
+//!
+//! `v2/tools/ops/tests/there-and-back.sh` builds both builds and runs this; by itself it is ignored. What it reads:
+//! `THERE_OLD` and `THERE_NEW` (each a `worldd`), `THERE_OLD_KINDS` and `THERE_NEW_KINDS` (each build's `content/kinds`),
+//! `THERE_BIN` (the folder of `deploy` and `supervisor`) and `THERE_OUT` (a short, empty folder for the worlds).
+//!
+//! The world runs as on a machine: the folders of `$WORLDS_ROOT`, a pin in the store, `supervisor launch`, and the
+//! store is the local S3 stand-in, so the shipper and the archiver are on. A small `systemctl` plays the service manager.
+//! Each question prints one `ASK` line, and the test fails at its end if one was answered no.
+#![allow(clippy::disallowed_methods, dead_code)]
+
+include!("landing_stranger/support.rs");
+include!("landing_stranger/positions.rs");
+
+use directoryd::directory::stand_in::{KEY_ID, StandIn};
+use replica::effects::State;
+use replica::encode::to_hex;
+
+const SYSTEMCTL: &str = r#"#!/usr/bin/env bash
+# The service manager's part for one world: stop by SIGTERM, start by the launcher, and whether it still runs.
+set -u
+dir=$UNIT_DIR
+runs() { [ -f "$dir/pid" ] && kill -0 "$(cat "$dir/pid")" 2> /dev/null; }
+stop() {
+  runs || return 0
+  kill "$(cat "$dir/pid")"
+  for _ in $(seq 300); do runs || { echo "unit: stopped" >> "$dir/log"; return 0; }; sleep 0.1; done
+  echo "unit: did not stop in 30 s: killed" >> "$dir/log"
+  kill -9 "$(cat "$dir/pid")"
+}
+case $1 in
+  restart)
+    stop
+    n=${*: -1}; n=${n#worldd@}; n=${n%.service}
+    echo "unit: start" >> "$dir/log"
+    WORLDD_SOCKET=$WORLDS_ROOT/../run/$n.sock setsid "$THERE_BIN/supervisor" launch "$n" >> "$dir/log" 2>&1 < /dev/null &
+    echo $! > "$dir/pid" ;;
+  stop) stop ;;
+  show)
+    case "$*" in
+      *NRestarts*) if runs; then echo 0; else echo 1; fi ;;
+      *) echo ActiveState=active; echo ExecMainStatus=0 ;;
+    esac ;;
+esac
+"#;
+
+fn given(name: &str) -> PathBuf {
+    PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("{name} is not set")))
+}
+
+fn copy_all(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let p = e.unwrap().path();
+        let at = to.join(p.file_name().unwrap());
+        if p.is_dir() {
+            copy_all(&p, &at);
+        } else {
+            std::fs::copy(&p, &at).unwrap();
+        }
+    }
+}
+
+/// A two-grip load with no roles (`landing_stranger.rs`'s).
+fn crate_entry() -> json::Value {
+    json::parse(
+        r#"{
+      "format":"souls-entry/1", "kind":"test:crate", "owner":"thing",
+      "points": {
+        "left":{"role":"grip","at_mm":[0,300,-1000]},
+        "middle":{"role":"grip","at_mm":[0,300,0]},
+        "right":{"role":"grip","at_mm":[0,300,1000]}
+      },
+      "geometry":{"bounds_mm":[600,600,2000],"solids_mm":[[0,0,300,1000,0,0,600]]},
+      "motion":{"how":"two_hands"}, "loose":{"ever":true}
+    }"#,
+    )
+    .unwrap()
+}
+
+/// A thing of the world: its name, its kind (`crate`, a wall's own, else one of the library's) and its middle, mm.
+struct Thing {
+    id: String,
+    kind: String,
+    at: [i64; 2],
+    solids: String,
+}
+
+fn thing(id: &str, kind: &str, at: [i64; 2]) -> Thing {
+    let solids = match kind {
+        "crate" => "[[0,0,300,1000,0,0,600,5,0]]",
+        "chest" => "[[0,0,420,220,0,0,480,5,0]]",
+        "bowl" => "[[0,0,80,80,0,0,60,0,0]]",
+        _ => "[]",
+    };
+    Thing {
+        id: id.into(),
+        kind: kind.into(),
+        at,
+        solids: solids.into(),
+    }
+}
+
+/// The pen `landing_stranger.rs` holds a load in: no place beside to put it down, a gap where each Soul comes in. Its
+/// walls about the load at `at`, mm, their entries written to `entries`.
+fn pen(entries: &Path, at: [i64; 2]) -> Vec<Thing> {
+    let [back, front] = sim::activity::carry::Load::of(&crate_entry())
+        .unwrap()
+        .places()
+        .map(|v| v / 1000);
+    let r = sim::ground::HUMAN_RADIUS;
+    let (lo, hi, g) = (back - (r + 600), front + (r + 600), (2 * r + 400) / 2);
+    let side = |x: i64, a: i64, b: i64| ([x, (a + b) / 2], [50, (b - a) / 2]);
+    [
+        ("east", side(600, lo, hi)),
+        ("west_a", side(-600, lo, back - g)),
+        ("west_b", side(-600, back + g, -g)),
+        ("west_c", side(-600, g, front - g)),
+        ("west_d", side(-600, front + g, hi)),
+        ("end_back", ([0, lo - 50], [650, 50])),
+        ("end_front", ([0, hi + 50], [650, 50])),
+    ]
+    .map(|(name, ([x, z], [hx, hz]))| {
+        let entry = format!(
+            r#"{{"format":"souls-entry/1","kind":"test:{name}","owner":"thing","geometry":{{"bounds_mm":[{},2000,{}],"solids_mm":[[0,0,{hx},{hz},0,0,2000]]}}}}"#,
+            2 * hx,
+            2 * hz
+        );
+        std::fs::write(entries.join(format!("{name}.json")), entry).unwrap();
+        Thing {
+            id: name.into(),
+            kind: name.into(),
+            at: [at[0] + x, at[1] + z],
+            solids: format!("[[0,0,{hx},{hz},0,0,2000,5,0]]"),
+        }
+    })
+    .into()
+}
+
+/// N2's test world with `things` on its open ground.
+fn facts(things: &[Thing], entries: &Path) -> String {
+    let own = |k: &str| entries.join(format!("{k}.json")).is_file();
+    let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
+    let json::Value::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    for (key, value) in top.iter_mut() {
+        match (key.as_str(), value) {
+            ("kinds", json::Value::Arr(a)) => {
+                let kinds: std::collections::BTreeSet<&str> =
+                    things.iter().map(|t| t.kind.as_str()).collect();
+                for k in kinds {
+                    let space = if own(k) { "test" } else { "core" };
+                    let r = format!("{space}-{k}@1");
+                    let hash = to_hex(&replica::ids::sha256(r.as_bytes()));
+                    a.push(
+                        json::parse(&format!(
+                            r#"{{"ref":"{r}","hash":"{hash}","name":"{space}:{k}","form":"point"}}"#
+                        ))
+                        .unwrap(),
+                    );
+                }
+            }
+            ("things", json::Value::Arr(a)) => {
+                for Thing {
+                    id,
+                    kind,
+                    at: [x, z],
+                    solids,
+                } in things
+                {
+                    let r = format!("{}-{kind}@1", if own(kind) { "test" } else { "core" });
+                    a.push(
+                        json::parse(&format!(
+                            r#"{{"id":"{id}","ref":"{r}","def":"{r}","parent":null,"pose":[{x},0,{z},0],"scale_ppm":1000000,"name":"{id}","solids":{solids}}}"#
+                        ))
+                        .unwrap(),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    f.to_json()
+}
+
+/// One world on its own machine, its Souls and the answers so far.
+struct Place {
+    base: PathBuf,
+    name: String,
+    w: Seeded,
+    socket: PathBuf,
+    hands: Vec<Hand>,
+    nodes: BTreeMap<String, Id>,
+    stand_in: StandIn,
+    old: String,
+    new: String,
+    no: Vec<String>,
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let _ = self.systemctl(&["stop"]).status();
+    }
+}
+
+impl Place {
+    /// The world seeded by the old build from `library` (a folder of entries), `short` Souls 700 mm high.
+    fn new(tag: &str, library: &Path, things: &[Thing], souls: u64, short: &[usize]) -> Place {
+        let base = given("THERE_OUT").join(tag);
+        for d in [
+            "m/builds",
+            "m/worlds",
+            "m/cache",
+            "m/health",
+            "m/deploys",
+            "m/rehearsals",
+            "run",
+            "unit",
+            "bin",
+        ] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
+        let base = base.canonicalize().unwrap();
+        let ctl = base.join("bin/systemctl");
+        std::fs::write(&ctl, SYSTEMCTL).unwrap();
+        let mode = <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755);
+        std::fs::set_permissions(&ctl, mode).unwrap();
+        let [old, new] = ["THERE_OLD", "THERE_NEW"].map(|k| {
+            let bytes = std::fs::read(given(k)).unwrap();
+            let hash = supervisor::build_hash(&bytes);
+            let at = supervisor::build_path(&base.join("m"), &hash);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::copy(given(k), &at).unwrap();
+            to_hex(&hash)
+        });
+        let text = facts(things, library);
+        let path = base.join("facts.json");
+        std::fs::write(&path, &text).unwrap();
+        let im = import_eden::load(&text).expect("the facts load");
+        let seeded = base.join("seeded");
+        let out = Command::new(given("THERE_OLD"))
+            .args(["seed", "--facts"])
+            .arg(&path)
+            .arg("--dir")
+            .arg(&seeded)
+            .arg("--entries")
+            .arg(library)
+            .args(["--souls", &souls.to_string(), "--at", "-42,32"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "seed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        if !short.is_empty() {
+            shorten(&seeded, short);
+        }
+        let meta = std::fs::read_to_string(seeded.join("world.json")).unwrap();
+        let meta = json::parse(&meta).unwrap();
+        let said = |k: &str| meta.get(k).and_then(json::Value::str).unwrap().to_owned();
+        let name = said("name");
+        let scope: [u8; 16] = from_hex(&said("souls_scope")).unwrap().try_into().unwrap();
+        let dir = base.join("m/worlds").join(&name);
+        std::fs::rename(&seeded, &dir).unwrap();
+        let mut p = Place {
+            socket: base.join("run").join(format!("{name}.sock")),
+            w: Seeded {
+                dir,
+                souls: (1..=souls)
+                    .map(|c| Id::new(Scope(scope), c).unwrap())
+                    .collect(),
+                root: im.nodes["world"],
+                ground: im.nodes["ground"],
+            },
+            nodes: im.nodes.into_iter().collect(),
+            base,
+            name,
+            hands: Vec::new(),
+            stand_in: StandIn::start(100).expect("the store"),
+            old,
+            new,
+            no: Vec::new(),
+        };
+        let old = p.old.clone();
+        p.pin(&old);
+        p.hands = p.connect(vec![0; souls as usize]);
+        p
+    }
+
+    fn env<'a>(&self, c: &'a mut Command) -> &'a mut Command {
+        let path = std::env::var("PATH").unwrap_or_default();
+        c.env("PATH", format!("{}:{path}", self.base.join("bin").display()))
+            .env("WORLDS_ROOT", self.base.join("m"))
+            .env("UNIT_DIR", self.base.join("unit"))
+            .env("DIRECTORY_STORE_URL", self.stand_in.url("souls"))
+            .env("AWS_ACCESS_KEY_ID", KEY_ID)
+            .env("AWS_SECRET_ACCESS_KEY", "stand-in")
+            .env("WORLDD_MACHINE", "one")
+            .env("BRAIN_MODE", "fake")
+    }
+
+    fn systemctl(&self, args: &[&str]) -> Command {
+        let mut c = Command::new(self.base.join("bin/systemctl"));
+        self.env(&mut c).args(args);
+        c
+    }
+
+    /// Runs `program` with the machine's environment and prints what it says.
+    fn run(&self, program: &Path, args: &[&str]) -> (bool, String) {
+        let mut c = Command::new(program);
+        let out = self.env(&mut c).args(args).output().unwrap();
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        println!(
+            "$ {} {}\n{said}[{}]",
+            program.file_name().unwrap().to_string_lossy(),
+            args.join(" ").replace(&self.name, "<world>"),
+            out.status
+        );
+        (out.status.success(), said)
+    }
+
+    /// The world on `build` by its pin alone: its entries stay as they are.
+    fn pin(&self, build: &str) {
+        let bin = given("THERE_BIN").join("supervisor");
+        let (ok, said) = self.run(&bin, &["pin", &self.name, build]);
+        assert!(ok, "pinned: {said}");
+        let unit = format!("worldd@{}.service", self.name);
+        assert!(
+            self.systemctl(&["restart", &unit])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut s = connect_socket(&self.socket);
+        let _ = s.flush();
+    }
+
+    /// Each Soul's connection to the running world, its intents numbered on from `sequences`.
+    fn connect(&self, sequences: Vec<u64>) -> Vec<Hand> {
+        self.w
+            .souls
+            .iter()
+            .zip(sequences)
+            .map(|(s, sequence)| Hand {
+                sequence,
+                ..Hand::new(&self.socket, &self.w, *s)
+            })
+            .collect()
+    }
+
+    /// Runs `switch`, and connects every Soul again.
+    fn switched(&mut self, switch: impl FnOnce(&Place) -> bool) -> bool {
+        let old: Vec<(u64, Option<Id>)> =
+            self.hands.drain(..).map(|h| (h.sequence, h.crew)).collect();
+        let ok = switch(self);
+        self.hands = self.connect(old.iter().map(|o| o.0).collect());
+        for (h, (_, crew)) in self.hands.iter_mut().zip(old) {
+            h.crew = crew;
+        }
+        ok
+    }
+
+    /// Forward to the new build, as a release moves a world: its entries staged, then `deploy`.
+    fn forward(&mut self) -> bool {
+        self.switched(|p| {
+            let (dir, kinds) = (p.w.dir.display().to_string(), given("THERE_NEW_KINDS"));
+            let stage = [
+                "entries",
+                "stage",
+                "--dir",
+                &dir,
+                "--kinds",
+                kinds.to_str().unwrap(),
+            ];
+            let (staged, _) = p.run(&given("THERE_NEW"), &stage);
+            let deploy = given("THERE_BIN").join("deploy");
+            let (ok, _) = p.run(&deploy, &[&p.name, &p.new, "--window-s", "10"]);
+            staged && ok
+        })
+    }
+
+    fn back(&mut self) -> bool {
+        self.switched(|p| {
+            let kinds = given("THERE_OLD_KINDS");
+            let deploy = given("THERE_BIN").join("deploy");
+            let kinds = kinds.to_str().unwrap();
+            let args = [
+                "rollback", &p.name, &p.old, "--from", &p.new, "--kinds", kinds,
+            ];
+            p.run(&deploy, &args).0
+        })
+    }
+
+    fn ask(&mut self, what: &str, yes: bool, detail: impl std::fmt::Debug) {
+        println!("ASK {}  {what}  {detail:?}", if yes { "yes" } else { "NO " });
+        if !yes {
+            self.no.push(what.to_owned());
+        }
+    }
+
+    /// The world as its log leaves it, each part applied after the one before.
+    fn state(&self) -> State {
+        fn find(dir: &Path, name: &str) -> Option<PathBuf> {
+            std::fs::read_dir(dir).ok()?.find_map(|e| {
+                let p = e.ok()?.path();
+                match p.is_dir() {
+                    true => find(&p, name),
+                    false => (p.file_name()?.to_str()? == name).then_some(p),
+                }
+            })
+        }
+        self.copy_with(find).tree().to_state()
+    }
+
+    fn copy_with(
+        &self,
+        find: fn(&Path, &str) -> Option<PathBuf>,
+    ) -> replica::apply::Replica {
+        let parts = logged(&self.w);
+        let header = to_hex(&parts[0].header);
+        let file = find(&self.w.dir.join("views"), &header).expect("the served header");
+        let header = replica::effects::Header::read(&std::fs::read(file).unwrap()).unwrap();
+        let mut copy = replica::apply::Replica::start(header.stored()).unwrap();
+        for part in parts.iter().filter(|p| !p.effects.is_empty()) {
+            copy.apply(part).expect("the log goes on");
+        }
+        copy
+    }
+
+    fn body(&self, soul: usize) -> Option<Id> {
+        let s = self.w.souls[soul];
+        let state = self.state();
+        state
+            .links
+            .values()
+            .find(|l| l.ty.as_str() == "souls:body-of" && l.ends.contains(&s))
+            .map(|l| if l.ends[0] == s { l.ends[1] } else { l.ends[0] })
+    }
+
+    fn at(&self, soul: usize) -> Option<Vec3> {
+        last_row(&self.w, self.body(soul)?)
+    }
+
+    /// Where the thing `name` is: its parent, its slot, its height there (µm).
+    fn put(&self, name: &str) -> (Option<Id>, Option<u64>, Option<i64>) {
+        let state = self.state();
+        let Some(n) = state.nodes.get(&self.nodes[name]) else {
+            return (None, None, None);
+        };
+        let high = match &n.place {
+            Some(Value::Map(m)) => m.values().find_map(|v| match v {
+                Value::Array(a) if a.len() == 3 => match a[1] {
+                    Value::Uint(y) => i64::try_from(y).ok(),
+                    Value::Nint(y) => i64::try_from(y).ok().map(|y| -1 - y),
+                    _ => None,
+                },
+                _ => None,
+            }),
+            _ => None,
+        };
+        (n.parent, n.slot, high)
+    }
+
+    fn field(&self, name: &str, n: u64) -> Option<Value> {
+        let state = self.state();
+        state.nodes.get(&self.nodes[name])?.fields.get(&n).cloned()
+    }
+
+    /// The answer that ends what `soul` last sent, within `secs`: none when there is none.
+    fn end(&mut self, soul: usize, secs: u64) -> Option<Got> {
+        let until = Instant::now() + Duration::from_secs(secs);
+        let s = &mut self.hands[soul].s;
+        loop {
+            let left = until.checked_duration_since(Instant::now())?;
+            s.set_read_timeout(Some(left.max(Duration::from_millis(1))))
+                .unwrap();
+            let mut len = [0u8; 4];
+            s.read_exact(&mut len).ok()?;
+            let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
+            s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            s.read_exact(&mut frame).ok()?;
+            let got = read_answer(&decode(&frame).ok()?.value);
+            if got.kind != 3 {
+                return Some(got);
+            }
+        }
+    }
+
+    fn act(
+        &mut self,
+        soul: usize,
+        verb: &str,
+        target: Option<Id>,
+        p: BTreeMap<u64, Value>,
+    ) -> Got {
+        self.hands[soul].send_to(verb, target, p);
+        self.end(soul, 60).unwrap_or(Got {
+            kind: 0,
+            why: "no answer in 60 s".into(),
+            entries: Vec::new(),
+        })
+    }
+
+    /// `soul` acts on the thing `name`; whether it was done.
+    fn on(&mut self, soul: usize, verb: &str, name: &str) -> Got {
+        let node = self.nodes[name];
+        self.act(soul, verb, Some(node), BTreeMap::new())
+    }
+
+    fn with(&mut self, soul: usize, verb: &str, target: Id, what: &str) -> Got {
+        let arg = Value::Array(vec![
+            Value::Bytes(b"thing".to_vec()),
+            self.nodes[what].to_value(),
+        ]);
+        let p = BTreeMap::from([(1, Value::Array(vec![arg]))]);
+        self.act(soul, verb, Some(target), p)
+    }
+
+    fn walk(&mut self, soul: usize, [x, z]: [i64; 2]) -> Got {
+        let to = Vec3::new(x * 1000, 0, z * 1000);
+        let p = BTreeMap::from([(1, Value::Array(vec![int(to.x), int(0), int(to.z)]))]);
+        let ground = self.w.ground;
+        let got = self.act(soul, "eden:walk", Some(ground), p);
+        if got.kind != 1 {
+            println!("walk of Soul {soul} to {x},{z}: {got:?}");
+        }
+        got
+    }
+
+    /// Souls `[front, back]` take up the crate `name` lying at `at`, mm.
+    fn lift(&mut self, [front, back]: [usize; 2], name: &str, at: [i64; 2]) -> Id {
+        let [b, f] = sim::activity::carry::Load::of(&crate_entry())
+            .unwrap()
+            .places()
+            .map(|v| v / 1000);
+        for (soul, z) in [(front, f), (back, b)] {
+            self.walk(soul, [at[0] - 2000, at[1] + z]);
+            let got = self.walk(soul, [at[0], at[1] + z]);
+            assert_eq!(got.kind, 1, "to its place at {name}: {got:?}");
+        }
+        let partner = self.body(back).unwrap().to_value();
+        let ground = self.w.ground;
+        let got = self.act(
+            front,
+            "activity:offer",
+            Some(ground),
+            BTreeMap::from([
+                (1, pinned_activity(&self.w, "mars:carry_activity")),
+                (2, Value::Text(Name::new("mars:front").unwrap())),
+                (3, Value::Array(vec![partner])),
+            ]),
+        );
+        assert_eq!(got.kind, 1, "offer: {got:?}");
+        let crew = created_by(&self.w, &got.entries, "mars:carry_activity@");
+        let got = self.act(back, "activity:accept", Some(crew), BTreeMap::new());
+        assert_eq!(got.kind, 1, "accept: {got:?}");
+        let got = self.lift_again(front, crew, name);
+        assert_eq!(got.kind, 1, "lift {name}: {got:?}");
+        crew
+    }
+
+    fn lift_again(&mut self, soul: usize, crew: Id, name: &str) -> Got {
+        let load = BTreeMap::from([(1, self.nodes[name].to_value())]);
+        self.act(soul, "carry:lift", Some(crew), load)
+    }
+
+    /// The crew's front walks `x` mm east, with its load.
+    fn carry(&mut self, front: usize, x: i64) -> Got {
+        let at = self.at(front).unwrap();
+        self.walk(front, [at.x / 1000 + x, at.z / 1000])
+    }
+
+    /// What stands where: every node and link of the log's world, and every Soul's body by its last row.
+    fn seen(&self) -> Seen {
+        std::thread::sleep(Duration::from_secs(1));
+        let state = self.state();
+        Seen {
+            rows: (0..self.w.souls.len()).map(|s| self.at(s)).collect(),
+            records: logged(&self.w).len(),
+            state,
+        }
+    }
+
+    fn name_of(&self, id: Id) -> String {
+        let known = self.nodes.iter().find(|(_, n)| **n == id);
+        known.map_or_else(|| replica::world_model::show(id), |(k, _)| k.clone())
+    }
+
+    /// Whether everything of `before` stands where it stood; every difference is printed.
+    fn compare(&mut self, stage: &str, before: &Seen) {
+        let after = self.seen();
+        let (mut moved, mut changed) = (Vec::new(), Vec::new());
+        for (id, b) in &before.state.nodes {
+            let name = format!("{} ({})", self.name_of(*id), b.kind.as_str());
+            let Some(a) = after.state.nodes.get(id) else {
+                moved.push(format!("{name} is gone"));
+                continue;
+            };
+            if (a.parent, a.slot, &a.place) != (b.parent, b.slot, &b.place) {
+                moved.push(format!(
+                    "{name}: {:?} -> {:?}",
+                    (b.parent, b.slot, &b.place),
+                    (a.parent, a.slot, &a.place)
+                ));
+            }
+            let keys: std::collections::BTreeSet<u64> =
+                b.fields.keys().chain(a.fields.keys()).copied().collect();
+            for k in keys {
+                if a.fields.get(&k) != b.fields.get(&k) {
+                    let cut = |v: Option<&Value>| {
+                        format!("{v:?}").chars().take(160).collect::<String>()
+                    };
+                    changed.push(format!(
+                        "{name} field {k}: {} -> {}",
+                        cut(b.fields.get(&k)),
+                        cut(a.fields.get(&k))
+                    ));
+                }
+            }
+        }
+        for (id, l) in before.state.links.iter() {
+            if after.state.links.get(id) != Some(l) {
+                let ends = l.ends.map(|e| self.name_of(e));
+                moved.push(format!("link {} {ends:?} is gone", l.ty.as_str()));
+            }
+        }
+        let made: Vec<String> = after
+            .state
+            .nodes
+            .iter()
+            .filter(|(id, _)| !before.state.nodes.contains_key(id))
+            .map(|(id, n)| format!("{} ({})", self.name_of(*id), n.kind.as_str()))
+            .collect();
+        for line in &changed {
+            println!("  changed: {line}");
+        }
+        for line in &made {
+            println!("  made: {line}");
+        }
+        println!("  records {} -> {}", before.records, after.records);
+        self.ask(
+            &format!("{stage}: every thing and link where it stood"),
+            moved.is_empty(),
+            &moved,
+        );
+        let bodies: Vec<_> = before
+            .rows
+            .iter()
+            .zip(&after.rows)
+            .enumerate()
+            .filter(|(_, (b, a))| b != a)
+            .collect();
+        self.ask(
+            &format!("{stage}: every body where it stood"),
+            bodies.is_empty(),
+            &bodies,
+        );
+        self.ask(
+            &format!("{stage}: the log goes on"),
+            after.records >= before.records,
+            after.records,
+        );
+    }
+
+    /// What the store holds of the world's history, and what the world says of its health.
+    fn history(&mut self, stage: &str, before: usize) -> usize {
+        let held = |p: &Place| {
+            let paths = p.stand_in.paths();
+            (paths.iter().filter(|k| k.contains("/h/")).count(), paths.len())
+        };
+        let until = Instant::now() + Duration::from_secs(60);
+        while held(self).0 <= before && Instant::now() < until {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        let now = held(self);
+        self.ask(
+            &format!("{stage}: the archive goes on"),
+            now.0 > before,
+            (before, now),
+        );
+        let health = std::fs::read_to_string(self.w.dir.join("health.json")).unwrap_or_default();
+        println!("  health: {}", health.replace('\n', " "));
+        let files: Vec<_> = std::fs::read_dir(&self.w.dir)
+            .unwrap()
+            .filter_map(|e| Some(e.ok()?.file_name().to_string_lossy().into_owned()))
+            .collect();
+        println!("  folder: {files:?}");
+        now.0
+    }
+
+    fn done(self) {
+        let no = self.no.clone();
+        drop(self);
+        assert!(no.is_empty(), "answered no: {no:#?}");
+    }
+}
+
+struct Seen {
+    state: State,
+    rows: Vec<Option<Vec3>>,
+    records: usize,
+}
+
+/// The Souls `short` of the seeded world in `dir` 700 mm high, so that one stands under a held load.
+fn shorten(dir: &Path, short: &[usize]) {
+    let bodies = format!(
+        r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"short","hash":"{}","size":"standard","height":700,"hover":0}}]}}"#,
+        "31".repeat(32)
+    );
+    std::fs::write(dir.join("bodies.json"), bodies).unwrap();
+    let file = dir.join("world.json");
+    let mut meta = json::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let json::Value::Obj(top) = &mut meta else {
+        panic!("world")
+    };
+    let (_, json::Value::Arr(rows)) = top.iter_mut().find(|(k, _)| k == "souls").unwrap() else {
+        panic!("souls")
+    };
+    for n in short {
+        let json::Value::Arr(row) = &mut rows[*n] else {
+            panic!("a Soul")
+        };
+        row.push(json::Value::s("short"));
+    }
+    std::fs::write(file, meta.to_json()).unwrap();
+}
+
+const CHESTS: [[i64; 2]; 2] = [[-24_000, 29_000], [-24_000, 34_000]];
+const BOWLS: [[i64; 2]; 4] = [
+    [-28_000, 27_000],
+    [-28_000, 28_500],
+    [-28_000, 30_000],
+    [-28_000, 34_000],
+];
+
+fn chests_and_bowls() -> Vec<Thing> {
+    let mut out = vec![
+        thing("chest_1", "chest", CHESTS[0]),
+        thing("chest_2", "chest", CHESTS[1]),
+    ];
+    for (i, at) in BOWLS.iter().enumerate() {
+        out.push(thing(&format!("bowl_{}", i + 1), "bowl", *at));
+    }
+    out
+}
+
+impl Place {
+    fn front_of(&mut self, soul: usize, chest: usize) {
+        let [x, z] = CHESTS[chest - 1];
+        self.walk(soul, [x, z + 1200]);
+    }
+
+    /// `soul` fetches the bowl `bowl` into its hand.
+    fn fetch(&mut self, soul: usize, bowl: usize) -> Got {
+        let [x, z] = BOWLS[bowl - 1];
+        self.walk(soul, [x + 600, z]);
+        let body = self.body(soul).unwrap();
+        self.with(soul, "eden:pick_up", body, &format!("bowl_{bowl}"))
+    }
+
+    /// `soul` puts a bowl in a chest and shuts it, and locks it when `lock`.
+    fn fill(&mut self, stage: &str, soul: usize, bowl: usize, chest: usize, lock: bool) {
+        let name = format!("chest_{chest}");
+        let mut said = vec![self.fetch(soul, bowl)];
+        self.front_of(soul, chest);
+        said.push(self.on(soul, "eden:open", &name));
+        let node = self.nodes[&name];
+        said.push(self.with(soul, "eden:put_in", node, &format!("bowl_{bowl}")));
+        said.push(self.on(soul, "eden:close", &name));
+        if lock {
+            said.push(self.on(soul, "eden:lock", &name));
+        }
+        let inside = self.put(&format!("bowl_{bowl}")).0 == Some(node);
+        self.ask(
+            &format!("{stage}: chest {chest} filled and shut, locked: {lock}"),
+            said.iter().all(|g| g.kind == 1) && inside,
+            &said,
+        );
+    }
+
+    /// The chest's whole play: `keeper` locked chest 1 with `one` in it, chest 2 is shut with `two` in it. It ends as it
+    /// began, but for the bowls: `one` and `two` have changed places.
+    fn play_chests(&mut self, stage: &str, keeper: usize, other: usize, one: usize, two: usize) {
+        let (a, b) = (self.nodes["chest_1"], self.nodes["chest_2"]);
+        self.front_of(other, 1);
+        for verb in ["eden:unlock", "eden:unlock_unkept", "eden:open"] {
+            let got = self.on(other, verb, "chest_1");
+            self.ask(
+                &format!("{stage}: {verb} of the locked chest by another Soul is refused"),
+                got.kind == 2,
+                &got,
+            );
+        }
+        let (one, two) = (format!("bowl_{one}"), format!("bowl_{two}"));
+        // Another Soul empties the shut chest that nobody locked.
+        self.front_of(other, 2);
+        let got = self.on(other, "eden:open", "chest_2");
+        self.ask(&format!("{stage}: the unlocked chest opens"), got.kind == 1, &got);
+        let got = self.with(other, "eden:take_out", b, &two);
+        let out = self.put(&two).0 != Some(b);
+        self.ask(
+            &format!("{stage}: a thing is taken out of it"),
+            got.kind == 1 && out,
+            &got,
+        );
+        // Its keeper unlocks the other, takes its thing out and puts the second in.
+        self.front_of(keeper, 1);
+        let mut said = vec![self.on(keeper, "eden:unlock", "chest_1")];
+        said.push(self.on(keeper, "eden:open", "chest_1"));
+        said.push(self.with(keeper, "eden:take_out", a, &one));
+        let out = self.put(&one).0 != Some(a);
+        self.ask(
+            &format!("{stage}: its keeper unlocks the locked chest and takes its thing out"),
+            said.iter().all(|g| g.kind == 1) && out,
+            &said,
+        );
+        self.walk(keeper, [CHESTS[0][0] + 1500, CHESTS[0][1] + 1800]);
+        self.front_of(other, 1);
+        let got = self.on(other, "eden:look_in", "chest_1");
+        println!("  look_in: {got:?}");
+        let mut said = vec![self.with(other, "eden:put_in", a, &two)];
+        said.push(self.on(other, "eden:close", "chest_1"));
+        self.front_of(other, 2);
+        self.front_of(keeper, 1);
+        said.push(self.on(keeper, "eden:lock", "chest_1"));
+        let inside = self.put(&two).0 == Some(a);
+        self.ask(
+            &format!("{stage}: a thing is put in, the chest shut and locked again"),
+            said.iter().all(|g| g.kind == 1) && inside,
+            &said,
+        );
+        self.walk(other, [CHESTS[1][0] + 1500, CHESTS[1][1] + 1800]);
+        self.front_of(keeper, 2);
+        let got = self.on(keeper, "eden:look_in", "chest_2");
+        println!("  look_in: {got:?}");
+        let mut said = vec![self.with(keeper, "eden:put_in", b, &one)];
+        said.push(self.on(keeper, "eden:close", "chest_2"));
+        let inside = self.put(&one).0 == Some(b);
+        self.ask(
+            &format!("{stage}: the other thing is put in the unlocked chest, and it is shut"),
+            said.iter().all(|g| g.kind == 1) && inside,
+            &said,
+        );
+        self.front_of(other, 2);
+    }
+
+    /// `soul` walks 2 m and back and says something.
+    fn walk_and_talk(&mut self, stage: &str, soul: usize, at: [i64; 2]) {
+        let there = self.walk(soul, [at[0], at[1] + 2000]);
+        let got = self.walk(soul, at);
+        self.ask(
+            &format!("{stage}: a Soul walks"),
+            there.kind == 1 && got.kind == 1,
+            (&there, &got),
+        );
+        let line = Value::Bytes(format!("said {stage}").into_bytes());
+        let words = Value::Map(BTreeMap::from([(worldd::words::WORDS, line)]));
+        let got = self.act(soul, "eden:say", None, BTreeMap::from([(1, words)]));
+        self.ask(&format!("{stage}: a Soul talks"), got.kind == 1, &got);
+    }
+}
+
+const A: [i64; 2] = [-36_000, 38_000];
+const B: [i64; 2] = [-36_000, 50_000];
+const C: [i64; 2] = [-36_000, 26_000];
+const PISTE: [i64; 2] = [-20_000, 56_000];
+const QUIZ: [i64; 2] = [-24_000, 44_000];
+const TALK: [i64; 2] = [-20_000, 34_000];
+
+/// The library of the old build with this test's own entries beside it.
+fn library(tag: &str) -> PathBuf {
+    let out = given("THERE_OUT").join(format!("{tag}-library"));
+    copy_all(&given("THERE_OLD_KINDS"), &out);
+    std::fs::write(out.join("crate.json"), crate_entry().to_json()).unwrap();
+    out
+}
+
+#[test]
+#[ignore = "needs two builds: v2/tools/ops/tests/there-and-back.sh"]
+fn a_world_goes_to_the_new_build_back_and_forward_again() {
+    let library = library("a");
+    let mut things = chests_and_bowls();
+    things.extend([
+        thing("crate_a", "crate", A),
+        thing("crate_b", "crate", B),
+        thing("crate_c", "crate", C),
+        thing("piste", "petanque_piste", PISTE),
+        thing("quiz", "quiz", QUIZ),
+    ]);
+    things.extend(pen(&library, B));
+    let mut p = Place::new("a", &library, &things, 12, &[4, 7]);
+    let int_of = |v: Option<Value>| match v {
+        Some(Value::Uint(n)) => n,
+        _ => 0,
+    };
+    p.walk_and_talk("0 old", 11, TALK);
+    let before = p.seen();
+    let ok = p.forward();
+    p.ask("1 new: it starts", ok, "deploy");
+    p.compare("1 new", &before);
+
+    // A load held by a crew, a load left in the air, a leave that waits; two games under way; two chests.
+    p.fill("1 new", 8, 1, 1, true);
+    p.fill("1 new", 8, 2, 2, false);
+    p.walk(8, [QUIZ[0], QUIZ[1] - 300]);
+    let got = p.on(8, "eden:vote_side_a", "quiz");
+    p.ask("1 new: a vote in the quiz", got.kind == 1, &got);
+    p.walk(9, [PISTE[0] - 800, PISTE[1] - 6500]);
+    p.walk(10, [PISTE[0] + 800, PISTE[1] - 6500]);
+    let said = [
+        p.on(9, "eden:join_side_a", "piste"),
+        p.on(10, "eden:join_side_b", "piste"),
+        p.on(9, "eden:throw_jack", "piste"),
+        p.on(9, "eden:score_side_a", "piste"),
+    ];
+    p.ask(
+        "1 new: a round of petanque under way",
+        said.iter().all(|g| g.kind == 1),
+        &said,
+    );
+    let crew_a = p.lift([0, 1], "crate_a", A);
+    let got = p.carry(0, 4000);
+    p.ask("1 new: a crew carries", got.kind == 1, &got);
+    p.lift([2, 3], "crate_b", B);
+    p.carry(2, 100);
+    p.walk(4, [B[0] - 1900, B[1]]);
+    let got = p.walk(4, [B[0] + 100, B[1]]);
+    p.ask("1 new: a Soul stands under the load", got.kind == 1, &got);
+    for soul in [3, 2] {
+        let got = p.act(soul, "life:leave", None, BTreeMap::new());
+        p.ask("1 new: a carrier leaves the world", got.kind == 1, &got);
+    }
+    std::thread::sleep(Duration::from_secs(3));
+    let hangs = p.put("crate_b");
+    p.ask(
+        "1 new: its load hangs in the air",
+        hangs.0 == Some(p.w.ground) && hangs.2.unwrap_or(0) > 100_000,
+        (hangs, p.field("crate_b", 167)),
+    );
+    let crew_c = p.lift([5, 6], "crate_c", C);
+    p.carry(5, 4000);
+    p.walk(7, [C[0] + 2000, C[1]]);
+    let got = p.walk(7, [C[0] + 4000, C[1]]);
+    p.ask("1 new: a Soul stands under the next load", got.kind == 1, &got);
+    let archived = p.history("1 new", 0);
+    for soul in [5, 6] {
+        p.hands[soul].send("activity:leave", crew_c, BTreeMap::new());
+    }
+    std::thread::sleep(Duration::from_secs(2));
+    let waits: Vec<_> = [5, 6].map(|soul| p.end(soul, 1)).into();
+    p.ask(
+        "1 new: two leaves wait",
+        waits.iter().all(Option::is_none) && p.put("crate_c").0 == Some(crew_c),
+        &waits,
+    );
+    let asked = [5, 6].map(|soul: usize| p.hands[soul].last.clone());
+
+    let before = p.seen();
+    let ok = p.back();
+    p.ask("2 old: it starts", ok, "deploy rollback");
+    p.compare("2 old", &before);
+    p.walk_and_talk("2 old", 11, TALK);
+    let got = p.carry(0, 1000);
+    p.ask(
+        "2 old: the crew carries on",
+        got.kind == 1 && p.put("crate_a").0 == Some(crew_a),
+        &got,
+    );
+    let got = p.act(1, "carry:set-down", Some(crew_a), BTreeMap::new());
+    p.ask("2 old: and sets its load down", got.kind == 1, &got);
+    std::thread::sleep(Duration::from_secs(3));
+    let got = p.lift_again(0, crew_a, "crate_a");
+    p.ask("2 old: and lifts it again", got.kind == 1, &got);
+    for (soul, bytes) in [5, 6].into_iter().zip(asked) {
+        p.hands[soul].send_bytes(bytes);
+    }
+    let first: Vec<_> = [5, 6].map(|soul| p.end(soul, 15)).into();
+    println!("  2 old: the two leaves sent again, 15 s each: {first:?}");
+    println!("  2 old: their load: {:?}", p.put("crate_c"));
+    p.walk(7, [C[0] + 4000, C[1] + 4000]);
+    let then: Vec<_> = [5, 6].map(|soul| p.end(soul, 15)).into();
+    println!("  2 old: once the Soul under it has gone: {then:?}");
+    let put = p.put("crate_c");
+    p.ask(
+        "2 old: the two leaves end and their load is down",
+        put.0 == Some(p.w.ground) && put.2.unwrap_or(0) < 100_000,
+        put,
+    );
+    let hung = p.put("crate_b");
+    p.ask("2 old: the load left in the air is where it was", hung == hangs, hung);
+    let got = p.on(10, "eden:score_side_b", "piste");
+    let score = [31, 32].map(|n| int_of(p.field("piste", n)));
+    p.ask(
+        "2 old: the round goes on",
+        got.kind == 1 && score == [1, 1],
+        (&got, score),
+    );
+    let got = p.on(8, "eden:vote_side_a", "quiz");
+    p.ask("2 old: a second vote is still refused", got.kind == 2, &got);
+    p.walk(11, [QUIZ[0], QUIZ[1] - 300]);
+    let got = p.on(11, "eden:vote_side_b", "quiz");
+    let score = [30, 31].map(|n| int_of(p.field("quiz", n)));
+    p.ask(
+        "2 old: the quiz goes on",
+        got.kind == 1 && score == [1, 1],
+        (&got, score),
+    );
+    let archived = p.history("2 old", archived);
+
+    let before = p.seen();
+    let ok = p.forward();
+    p.ask("3 new: it starts", ok, "deploy");
+    p.compare("3 new", &before);
+    p.walk_and_talk("3 new", 11, TALK);
+    let got = p.carry(0, 1000);
+    p.ask("3 new: the crew carries on", got.kind == 1, &got);
+    let got = p.act(1, "carry:set-down", Some(crew_a), BTreeMap::new());
+    p.ask("3 new: and sets its load down", got.kind == 1, &got);
+    let hung = p.put("crate_b");
+    p.ask("3 new: the load left in the air is where it was", hung == hangs, hung);
+    let got = p.on(9, "eden:score_side_a", "piste");
+    let score = [31, 32].map(|n| int_of(p.field("piste", n)));
+    p.ask(
+        "3 new: the round goes on",
+        got.kind == 1 && score == [2, 1],
+        (&got, score),
+    );
+    let got = p.on(11, "eden:ask_next_question", "quiz");
+    p.ask(
+        "3 new: the quiz goes on",
+        got.kind == 1 && int_of(p.field("quiz", 32)) == 2,
+        &got,
+    );
+    p.play_chests("3 new", 8, 11, 1, 2);
+    p.history("3 new", archived);
+    p.done();
+}
+
+/// The chest on the old build with the entry the new one gave it: the pin goes back and the entries do not.
+#[test]
+#[ignore = "needs two builds: v2/tools/ops/tests/there-and-back.sh"]
+fn a_chest_keeps_its_entry_on_the_old_build() {
+    let library = library("b");
+    let mut p = Place::new("b", &library, &chests_and_bowls(), 2, &[]);
+    p.walk_and_talk("0 old", 1, TALK);
+    let ok = p.forward();
+    p.ask("1 new: it starts", ok, "deploy");
+    p.fill("1 new", 0, 1, 1, true);
+    p.fill("1 new", 0, 2, 2, false);
+    p.play_chests("1 new", 0, 1, 1, 2);
+    let before = p.seen();
+    let old = p.old.clone();
+    p.switched(|p| {
+        p.pin(&old);
+        true
+    });
+    p.compare("2 old, entry kept", &before);
+    p.play_chests("2 old, entry kept", 0, 1, 2, 1);
+    let before = p.seen();
+    let new = p.new.clone();
+    p.switched(|p| {
+        p.pin(&new);
+        true
+    });
+    p.compare("3 new", &before);
+    p.play_chests("3 new", 0, 1, 1, 2);
+    p.done();
+}
