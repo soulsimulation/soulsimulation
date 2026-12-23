@@ -17,5 +17,8 @@ case "$1" in
   measure) taskset -a -c -p 32-39 $$ > /dev/null; OUT=$HERE/.local/out-$(date +%m%d-%H%M); mkdir -p "$OUT"; uptime
     arm "$2" 0197-a && arm "$HERE" main-a && arm "$HERE" main-b && arm "$2" 0197-b; rc=$?
     uptime; node tools/smooth/rig/rig.mjs --report "$OUT"/*/*-1.json | cut -c1-900; echo "out $OUT, exit $rc"; exit $rc ;;
+  still) taskset -a -c -p 32-39 $$ > /dev/null; OUT=$HERE/.local/out-$(date +%m%d-%H%M); mkdir -p "$OUT"; uptime
+    still() { ( cd "$1" && set -a && . .local/engine.env && set +a && CUDA_VISIBLE_DEVICES=0 node "$HERE/tools/smooth/rig/rig.mjs" --out "$OUT/$2" --name "$2" --seconds "${SECS:-270}" --trips live --browser-cpus 24-31 --souls 1 --pause 1000,2000,3000,5000 ); }
+    still "$2" lock && still "$HERE" page; rc=$?; uptime; echo "out $OUT, exit $rc"; exit $rc ;;
   *) echo "page | build | measure <checkout of 0.197>"; exit 2 ;;
 esac

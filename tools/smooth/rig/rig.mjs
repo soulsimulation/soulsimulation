@@ -13,10 +13,11 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { report } from './report.mjs';
+import { still } from './still.mjs';
 
 const { values: o, positionals } = parseArgs({ allowPositionals: true, options: { out: { type: 'string' }, name: { type: 'string', default: 'page' }, query: { type: 'string', multiple: true, default: [''] }, seconds: { type: 'string', default: '240' }, souls: { type: 'string', default: '6' },
-  report: { type: 'boolean', default: false }, hit: { type: 'string', default: '30' }, miss: { type: 'string', default: '190' }, trips: { type: 'string', default: 'fixed' }, 'browser-cpus': { type: 'string' }, control: { type: 'string', multiple: true, default: [] }, 'allow-software': { type: 'boolean', default: false }, view: { type: 'string', default: 'eye=0,16,36&at=0,0,0' } } });
-if (o.report) { console.log(report(positionals.map((f) => JSON.parse(readFileSync(f, 'utf8'))))); process.exit(0); }
+  report: { type: 'boolean', default: false }, pause: { type: 'string' }, hit: { type: 'string', default: '30' }, miss: { type: 'string', default: '190' }, trips: { type: 'string', default: 'fixed' }, 'browser-cpus': { type: 'string' }, control: { type: 'string', multiple: true, default: [] }, 'allow-software': { type: 'boolean', default: false }, view: { type: 'string', default: 'eye=0,16,36&at=0,0,0' } } });
+if (o.report) { if (o.pause) { for (const f of positionals) console.log(still(JSON.parse(readFileSync(f, 'utf8')))); process.exit(0); } console.log(report(positionals.map((f) => JSON.parse(readFileSync(f, 'utf8'))))); process.exit(0); }
 const ROOT = process.cwd(), OUT = resolve(o.out), HIT = Number(o.hit), MISS = Number(o.miss), sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 const log = (s) => console.error(`[rig ${new Date().toISOString().slice(11, 19)}] ${s}`), of = (p) => import(pathToFileURL(join(ROOT, p)).href);
 // a trip: fixed, or drawn from the public site's own (trips.json), the same row of draws in every run
@@ -47,6 +48,7 @@ function admit(world) {
   const file = join(world.dir, 'world/tokens'), own = readFileSync(file, 'utf8').trim(), seeded = readFileSync(join(world.dir, 'world/souls.tokens'), 'utf8').trim().split('\n');
   writeFileSync(file, [own, ...seeded.map((t) => `${t.slice(0, t.lastIndexOf('.'))} ${createHash('sha256').update(t).digest('hex')}`)].filter(Boolean).join('\n') + '\n');
 }
+const PAUSES = o.pause?.split(',').map(Number); let turn = 0;
 function walkers(world, targets) {
   const meta = JSON.parse(readFileSync(join(world.dir, 'world/world.json'), 'utf8')), scope = Buffer.from(meta.souls_scope, 'hex');
   const tokens = readFileSync(join(world.dir, 'world/souls.tokens'), 'utf8').trim().split('\n'), counts = { signedIn: 0, sent: 0, refused: 0, ended: 0, closed: 0 };
@@ -54,7 +56,7 @@ function walkers(world, targets) {
     const counter = BigInt(/^soul-[0-9a-f]+-(\d+)\./.exec(token)[1]);
     let ws = null, seq = 0n, timer = null, step = 'hello', on = true, signed = false;
     const again = (ms) => { clearTimeout(timer); timer = setTimeout(walk, ms); };
-    const walk = () => { if (!on || ws.readyState !== 1) return; ws.send(wire.wireIntent(scope, counter, 'world:walk', ++seq, new Uint8Array(), BigInt(Number.MAX_SAFE_INTEGER), targets[Math.floor(Math.random() * targets.length)])); counts.sent++; again(90_000); };
+    const walk = () => { if (!on || ws.readyState !== 1) return; ws.send(wire.wireIntent(scope, counter, 'world:walk', ++seq, new Uint8Array(), BigInt(Number.MAX_SAFE_INTEGER), PAUSES ? targets[turn++ % targets.length] : targets[Math.floor(Math.random() * targets.length)])); counts.sent++; again(90_000); };
     const open = () => {
       ws = new WebSocket(world.gateway); ws.binaryType = 'arraybuffer'; step = 'hello';
       ws.onopen = () => ws.send(wire.wireHello());
@@ -65,7 +67,7 @@ function walkers(world, targets) {
         if (f[0] === 'outcome' && step === 'outcome') { step = 'on'; if (!signed) { signed = true; counts.signedIn++; } again(Math.random() * 2000); return; }
         if (f[0] !== 'answer' || f[1] !== String(seq)) return;
         if (f[3] === '2') counts.refused++; else if (f[3] === '1') counts.ended++; else if (f[3] !== '4') return;
-        again(300 + Math.random() * 1000);
+        again(PAUSES ? PAUSES[turn % PAUSES.length] : 300 + Math.random() * 1000);
       };
       ws.onclose = () => { clearTimeout(timer); if (on) { counts.closed++; timer = setTimeout(open, 1000 + Math.random() * 3000); } };
     };
@@ -150,10 +152,11 @@ const INIT = `(() => {
     const p = m.p, at = wall(); P.parts.push([at, p.number, p.from, p.to]); for (const s of p.samples) P.samples.push([at, s[0], s[1], s[2], s[3], s[4], s[5], s[6]]); }); } };
   // how far the machine's clock is ahead of the page's own (the page's drifts from it by some ms over an hour)
   P.clock = () => { let d = Infinity; for (let i = 0; i < 4000; i++) d = Math.min(d, -(Date.now() - wall())); return [wall(), -d - 0.5]; };
+  const ride = (e) => { const all = e?.transportFrame?.().entities ?? {}, out = []; for (const id in all) if (/balloon/.test(all[id].def ?? '')) { const q = all[id].p; out.push(id, Math.round(q[0] * 1e4) / 1e4, Math.round(q[1] * 1e4) / 1e4, Math.round(q[2] * 1e4) / 1e4); } return out; };
   const frame = () => {
     if (P.on) { const l = window.__soulsLive, v = window.__soulsV2, e = window.__soulsEntity, at = wall(), r = e?.residents?.() ?? [], xs = [];
       for (const b of r) { let i = P.bodies.indexOf(b.body); if (i < 0) i = P.bodies.push(b.body) - 1; xs.push(i, Math.round(b.p[0] * 1e4) / 1e4, Math.round(b.p[2] * 1e4) / 1e4); }
-      P.frames.push([at, l.tick, l.target, l.newest, v.parts, v.newestTo, v.takes.serverTick, v.follow?.ticks ?? v.takes.playDelay, e?.depictedTick ?? null, xs]); }
+      P.frames.push([at, l.tick, l.target, l.newest, v.parts, v.newestTo, v.takes.serverTick, v.follow?.ticks ?? v.takes.playDelay, e?.depictedTick ?? null, xs, ride(e)]); }
     requestAnimationFrame(frame); };
   requestAnimationFrame(frame);
   const send = window.fetch, read = (m) => ['GET', 'HEAD', 'OPTIONS'].includes(String(m ?? 'GET').toUpperCase());
@@ -171,7 +174,10 @@ try {
   page = await startOldPage({ template: 'worlds/templates/eden-2026.json', dir: join(OUT, 'world'), pkg: PKG, bin: resolve(process.env.V2_BIN), log, timeoutMs: 600_000 });
   const bf = join(OUT, 'world', 'binding.json'), binding = JSON.parse(readFileSync(bf, 'utf8'));
   writeFileSync(bf, JSON.stringify({ ...binding, streamOriginDefault: 'https://stream.soul.game' }));
-  const near = (await thingsOf(page)).filter((n) => { const m = Math.hypot(n.pos[0], n.pos[2]); return m > 3000 && m <= 30_000; }).map((n) => n.id);
+  const all = (await thingsOf(page)).filter((n) => { const m = Math.hypot(n.pos[0], n.pos[2]); return m > 3000 && m <= 30_000; });
+  // stop and go: two groups of things 7 to 10 m apart, so that a walk takes about 5 s
+  const pairs = all.flatMap((a, i) => all.slice(i + 1).filter((b) => { const d = Math.hypot(a.pos[0] - b.pos[0], a.pos[2] - b.pos[2]); return d >= 7000 && d <= 10_000; }).map((b) => [a.id, b.id, Math.hypot(a.pos[0], a.pos[2])])).sort((x, y) => x[2] - y[2]);
+  const near = PAUSES ? pairs[0].slice(0, 2) : all.map((n) => n.id);
   admit(page.world); await sleep(4000);
   walk = walkers(page.world, near);
   const asks = [], looks = [], files = [], gens = [];
@@ -220,7 +226,7 @@ try {
     const run = { arm: `${o.name}${query ? ` ?${query}` : ''}`, n: i + 1, began, renderer, load, souls: Number(o.souls), trips: LIVE ? 'live' : `${HIT} / ${MISS} ms`, seconds: Number(o.seconds), errors, net, asks: asks.slice(from.asks), lookups: looks.slice(from.looks), files: files.slice(from.files), gens: gens.slice(from.gens), walks: { ...walk.counts }, control: holding, holds, c0, ...d };
     const file = join(OUT, `${o.name}-${i + 1}.json`); writeFileSync(file, JSON.stringify(run));
     log(`run ${run.arm} #${i + 1}: ${d.frames.length} frames, ${d.parts.length} parts, ${d.samples.length} samples, ${files.length} files seen, load ${load.map((x) => x.toFixed(1))}, errors ${errors.length}, ${d.view.error ?? 'no stream error'} -> ${file}`);
-    console.log(report([run])); console.log();
+    console.log(o.pause ? still(run) : report([run])); console.log();
   }
   const wl = readFileSync(join(page.world.dir, 'logs/worldd.log'), 'utf8').split('\n').filter((l) => /^stream-trace (part|step)/.test(l)); writeFileSync(join(OUT, `${o.name}-trace.log`), wl.join('\n'));
 } finally { await end(); }
