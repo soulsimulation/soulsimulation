@@ -184,7 +184,15 @@ fn keep(file: &Path, folder: &Path, name: &str) -> R<Option<PathBuf>> {
     if std::fs::symlink_metadata(file).is_err() {
         return Ok(None);
     }
-    std::fs::create_dir_all(folder).map_err(io(folder))?;
+    if !folder.is_dir() {
+        std::fs::create_dir(folder).map_err(io(folder))?;
+        // The new folder's own name, before the changed file leaves its place.
+        if let Some(dir) = folder.parent() {
+            std::fs::File::open(dir)
+                .and_then(|f| f.sync_all())
+                .map_err(io(dir))?;
+        }
+    }
     let to = folder.join(name);
     match std::fs::hard_link(file, &to) {
         Ok(()) => {}
