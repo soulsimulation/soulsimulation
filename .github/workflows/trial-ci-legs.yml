@@ -14,12 +14,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [worldd-slow, worldd-long, worldd-edit-0]
-        v: [base, o1, t8]
-        include:
-          - { leg: worldd-edit-1, v: o1 }
-          - { leg: worldd, v: o1 }
-          - { leg: worldd-slow, v: o1t8 }
+        # o1: every crate optimised; pkg: only replica, sim and the crates.io packages
+        leg: [worldd-slow, worldd-long, worldd-edit-0, worldd, rust, client]
+        v: [o1, pkg]
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
@@ -50,6 +47,7 @@ jobs:
       - name: The leg
         env:
           V: ${{ matrix.v }}
+          GH_TOKEN: ${{ github.token }}
           LEG: ${{ matrix.leg }}
         run: |
           nproc; df -h /; du -sh v2/target || true
@@ -60,7 +58,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/timed"
           export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=$RUNNER_TEMP/timed
           case "$V" in *o1*) export CARGO_PROFILE_DEV_OPT_LEVEL=1;; esac
-          case "$V" in *t8*) export RUST_TEST_THREADS=8;; esac
+          if [ "$V" = pkg ]; then printf '\n[profile.dev.package."*"]\nopt-level = 1\n[profile.dev.package.replica]\nopt-level = 1\n[profile.dev.package.sim]\nopt-level = 1\n' >> v2/Cargo.toml; fi
           bash v2/tools/ci.sh "$LEG"
       - if: always()
         run: df -h /; du -sh v2/target || true

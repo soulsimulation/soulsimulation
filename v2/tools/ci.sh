@@ -104,13 +104,27 @@ tests_rest() {
   step tests cargo test --workspace --exclude sim --exclude worldd --locked --all-targets
 }
 tests_sim() { step tests-sim cargo test -p sim --locked; }
+# worldd's served tests wait on the wall clock far more than they compute (#9490: carry_served took 681 s with 18% of one
+# core busy), so a file runs WORLDD_THREADS tests at a time, whatever the cores, and side_by_side runs WORLDD_FILES files
+# at a time, each in its own `cargo test` once all are built. A file's output (kept in target/side-by-side) is printed
+# whole as it ends. Every file runs, also after one failed; one failure fails the step.
+WORLDD_THREADS=${RUST_TEST_THREADS:-16} WORLDD_FILES=8
+side_by_side() {
+  local out=${CARGO_TARGET_DIR:-target}/side-by-side f
+  mkdir -p "$out"
+  printf '%s\n' "$@" | RUST_TEST_THREADS=$WORLDD_THREADS xargs -P "$WORLDD_FILES" -I{} bash -c '
+    rc=0; cargo test -p worldd --locked --test "$1" >"$2/$1.log" 2>&1 || rc=1; echo "$1"; exit "$rc"' _ {} "$out" |
+    while read -r f; do cat "$out/$f.log"; done
+}
 tests_worldd() {
-  local f args=()
+  local f args=() files=()
   for f in crates/worldd/tests/*.rs; do
     f=${f##*/}; f=${f%.rs}
-    [[ $f == edit_served || " ${WORLDD_LONG[*]} ${WORLDD_SLOW[*]} " == *" $f "* ]] || args+=(--test "$f")
+    [[ $f == edit_served || " ${WORLDD_LONG[*]} ${WORLDD_SLOW[*]} " == *" $f "* ]] || { args+=(--test "$f"); files+=("$f"); }
   done
-  step tests-worldd cargo test -p worldd --locked --lib --bins "${args[@]}"
+  step build-worldd cargo test -p worldd --locked --no-run --lib --bins "${args[@]}"
+  step tests-worldd-units cargo test -p worldd --locked --lib --bins
+  step tests-worldd side_by_side "${files[@]}"
   step tests-worldd-doc cargo test -p worldd --locked --doc
 }
 # The tests that fill a disk (#8759): `#[ignore = "needs a small file system ..."]`, picked by that reason. Each fills a
@@ -143,7 +157,8 @@ tests_worldd_files() {
     [[ -f crates/worldd/tests/$f.rs ]] || { echo "v2: $1 names tests/$f.rs, which is gone" >&2; return 1; }
     args+=(--test "$f")
   done
-  step "$2" cargo test -p worldd --locked "${args[@]}"
+  step "build-${2#tests-}" cargo test -p worldd --locked --no-run "${args[@]}"
+  step "$2" side_by_side "${!list}"
 }
 tests_worldd_long() { tests_worldd_files WORLDD_LONG tests-worldd-long; }
 tests_worldd_slow() { tests_worldd_files WORLDD_SLOW tests-worldd-slow; }
@@ -164,7 +179,7 @@ tests_worldd_edit() {
     { echo "v2: the halves of edit_served are not the whole of it" >&2; return 1; }
   log=$(mktemp)
   # shellcheck disable=SC2086 # one filter per name
-  step "tests-worldd-edit-$1" cargo test -p worldd --locked --test edit_served -- --exact $mine | tee "$log"
+  step "tests-worldd-edit-$1" env RUST_TEST_THREADS="$WORLDD_THREADS" cargo test -p worldd --locked --test edit_served -- --exact $mine | tee "$log"
   [[ $(sed -n 's/^test result: ok\. \([0-9]*\) passed; 0 failed; \([0-9]*\) ignored;.*/\1 \2/p' "$log" | awk '{ print $1 + $2 }') == "$n" ]] ||
     { echo "v2: worldd-edit-$1: not all of its $n tests were run or counted as ignored" >&2; return 1; }
   rm -f "$log"
