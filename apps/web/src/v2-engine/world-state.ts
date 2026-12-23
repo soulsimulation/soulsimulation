@@ -567,7 +567,8 @@ export class WorldState {
       const was = this.nodes.get(n.id);
       if (!was) continue;
       moves = true;
-      const now = { ...was, ...n, origin: was.origin };
+      const now: NodeLike = { ...was, ...n, origin: was.origin };
+      if (!n.gone) delete now.gone; // back: what stands on others is read from here again when they move (`hands`)
       if (alike(was, now)) continue; // a frame that stands still is handed on at each step
       if (!stays(was, now) && !isBody(now)) shifted.push(n.id);
       this.changed.add(n.id);

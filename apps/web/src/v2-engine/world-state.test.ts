@@ -260,6 +260,27 @@ test('a cup put on a tray later goes with it into a hand', () => {
   assert.deepEqual([drawn('e_cup'), drawn('e_bowl')], [undefined, undefined]);
 });
 
+test('the picture behind the stream: a tray\'s cup goes into the hand with it, and one that was away for a moment stays drawn when its table moves', () => {
+  const { ws, l, apply, drawn, are } = laid();
+  // the picture reaches the taking, and the putting down, before any part's record says them here (CarriedParts.frames)
+  ws.frames([table([0, 0, 0], { parent: 'b.1', slot: 4 })] as never);
+  apply(ws.diff(l, 0));
+  assert.deepEqual(['e_tablea', 'e_cup', 'e_bowl', 'e_jug'].map(drawn), [undefined, undefined, undefined, undefined], 'all of it');
+  ws.frames([table([5_000_000, 0, 2_000_000])] as never);
+  apply(ws.diff(l, 0));
+  are([5, 0.75, 2], [5.2, 0.75, 2], 'put down');
+  // the cup put away and set there again
+  ws.frames([{ ...CUPS[0], gone: true }] as never);
+  apply(ws.diff(l, 0));
+  assert.equal(drawn('e_cup'), undefined, 'away');
+  ws.frames([CUPS[0]] as never);
+  apply(ws.diff(l, 0));
+  are([5, 0.75, 2], [5.2, 0.75, 2], 'and back');
+  ws.receive(part([table([3_000_000, 0, 2_000_000])]));
+  apply(ws.diff(l, 0));
+  are([3, 0.75, 2], [3.2, 0.75, 2], 'with the table when it moves');
+});
+
 test('what the stream no longer names is not brought back by its place moving, and what stands on a thing that is gone stays where it was', () => {
   const { ws, l, apply, drawn, are } = laid();
   // put out of sight in it (a cupboard shut): both leave the stream; the cupboard is moved
