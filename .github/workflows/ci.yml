@@ -8,6 +8,7 @@ jobs:
     timeout-minutes: 50
     env:
       BRAIN_MODE: fake
+      SERVED_ECHO: '1'
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_INCREMENTAL: '0'
     defaults:
