@@ -10,6 +10,7 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { worldRoutes } from '../../origin/world-routes.mjs';
 import { cutoverFence } from '../../../../tools/world-launcher/cutover.mjs';
+import { v2Switch } from '../../../../tools/world-launcher/v2-switch.mjs';
 import { look, routesFile } from '../watch/look.mjs';
 import { gone, updateWorldRoute } from './route-config.mjs';
 
@@ -110,6 +111,13 @@ test('the table before each change stays beside it; a lost or a bad table is nev
   unlinkSync(file);
   await assert.rejects(updateWorldRoute(file, 'third', row('third')), /world-routes-missing/);
   assert.equal(existsSync(file), false); assert.equal(existsSync(`${file}.lock`), false);
+  // the switch of an old world's page writes the table too, and refuses alike; with none ever there it begins one
+  for (const n of ['replica.js', 'replica_bg.wasm', 'soul-client.json', 'bodies.json']) writeFileSync(join(dir, n), '{}');
+  const binding = join(dir, 'binding.json'), turn = (routes) => v2Switch({ binding, slug: 'eden', stream: '/s/eden/', routes, client: dir, staticDir: join(dir, 'static'), bodies: dir, unit: false });
+  assert.throws(() => turn(file), /v2-switch.routes-missing/); assert.equal(existsSync(file), false);
+  turn(join(dir, 'first.json')); assert.deepEqual(Object.keys(worldsOf(join(dir, 'first.json'))), ['eden']);
+  const lost = join(dir, 'first.json'); writeFileSync(`${lost}.before`, first); unlinkSync(lost);
+  assert.throws(() => v2Switch({ binding, slug: 'eden', back: true }), /v2-switch.routes-missing/, 'and so does its way back'); assert.equal(existsSync(lost), false);
 });
 
 test('the origin: good, then cut, empty, missing, then one bad row: the good worlds answer 200 throughout', async () => {

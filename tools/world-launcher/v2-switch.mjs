@@ -86,6 +86,8 @@ export function v2Switch({ binding: file, back = false, slug, oldWorld, stream, 
     if (binding.staticDir) { if (unit) staticWritable(binding.staticDir, stage); else notUnitData(binding.staticDir); mkdirSync(binding.staticDir, { recursive: true }); }
     write = whole;
   }
+  // the table before its last change is there and the table is not: it was lost, and is mended, never begun with this world alone
+  if (!existsSync(binding.routesFile) && existsSync(`${binding.routesFile}.before`)) throw Error('v2-switch.routes-missing');
   const table = readJson(binding.routesFile) ?? { schema: 'souls/world-routes/1', worlds: {} };
   if (table.schema !== 'souls/world-routes/1' || !table.worlds || typeof table.worlds !== 'object') throw Error('v2-switch.routes-invalid');
   const route = { ...(table.worlds[binding.canonicalSlug] ?? {}), ...(stream ? { stream } : {}), canonical: !back };

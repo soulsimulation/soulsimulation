@@ -135,9 +135,12 @@ named by its world's public name.
 (`v2/tools/ops/proxy/route-config.mjs`), by rename, and `worlds.json.before` beside it is the table as it was before the
 last change.
 
-- **The table is damaged or gone.** Compare the two files. Where only the last change is missing from `.before`, copy
+- **The table is damaged or gone.** Look at the date of `.before` first: after a release was switched back and forth it can
+  be more than one change old. Compare the two files. Where only the last change is missing from `.before`, copy
   it (`cp -p`) to `worlds.json.mended`, put that change in, and `mv` it over `worlds.json`: a reader never sees half a file. An
-  archived world's row must say `"archived": true`. The programs read it again by themselves; restart nothing.
+  archived world's row must say `"archived": true`. The site and the launcher read it again by themselves; restart neither. The
+  connector for chat apps reads it only at its start: if `journalctl -u souls-mcp` says `the last list stays`, run
+  `systemctl restart souls-mcp` once the table is mended (this ends its open sessions).
 - **A row is bad.** Mend that row the same way. The writers refuse to publish beside it, so it is never dropped.
 - **The lock is old.** `readlink worlds.json.lock` names its owner: `pid`, and since when. A folder in its place was
   left by a build from before the lock had an owner. Only when no placing, archiving or switching runs
