@@ -82,6 +82,17 @@ test('a reading after the run\'s last minute decides nothing (#9795)', () => {
   assert.equal(verdict(run(0.6, 650)), 'over (slope)');
 });
 
+test('a process gone or unread before the run\'s end is not measured, however flat it was: a world killed for its memory is no pass (#9795)', () => {
+  const world = (read) => every(75, () => 680).map((s) => ({ ...s, name: 'world (worldd)', pid: 1, ...(read(s.m) ? {} : { mb: null }) }));
+  const verdict = (xs) => judge(xs, { expected: ['world (worldd)'], warm: 10, minutes: 75, slopeMbH: 20, endPct: Infinity }).rs[0].verdict;
+  assert.equal(verdict(world(() => true)), 'flat');
+  assert.equal(verdict(world((m) => m < 28).filter((s) => s.m < 28)), 'not measured (no reading from minute 27.75 to 75)', 'gone');
+  assert.equal(verdict(world((m) => m < 28)), 'not measured (no reading from minute 27.75 to 75)', 'its health not to be read');
+  assert.equal(verdict(world((m) => m < 71)), 'not measured (no reading from minute 70.75 to 75)', 'gone inside the last five minutes');
+  assert.equal(verdict(world((m) => m < 40 || m > 44)), 'not measured (no reading from minute 39.75 to 44.25)');
+  assert.equal(verdict(world((m) => m < 60 || m > 62)), 'flat', 'a restart');
+});
+
 test('a world\'s health is read only when that process wrote it: not the one before its restart (#9795)', () => {
   const seen = new Map(), at = (t) => ({ at_unix_ms: t });
   assert.equal(ownHealth(at(90), 1, 100, seen), null, 'written before it was seen');
@@ -90,6 +101,8 @@ test('a world\'s health is read only when that process wrote it: not the one bef
   assert.equal(ownHealth(at(190), 2, 215, seen), null);
   assert.deepEqual(ownHealth(at(214), 2, 230, seen), at(214));
   assert.equal(ownHealth(null, 2, 245, seen), null);
+  assert.deepEqual(ownHealth(at(300), 2, 30_300, seen), at(300));
+  assert.equal(ownHealth(at(300), 2, 30_301, seen), null, 'no longer written');
 });
 
 test('medians fall in their buckets and a line needs three points', () => {

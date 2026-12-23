@@ -48,10 +48,21 @@ export function barOf(words) {
   return (name) => by.find(([k]) => name.startsWith(k))?.[1] ?? Number(all);
 }
 
-/** One process's row. A process with too few medians for a line has no verdict but `not measured`: never a pass. */
+/** The first stretch of a run with a known end in which `key` was not read for over GAP_MIN minutes, its last minutes
+ *  among them, as `{after, till}`; none is null. A sample is due every 15 s and a restarted world is back within a minute. */
+export const GAP_MIN = 3;
+export function gap(samples, { from = WARM_MIN, to = Infinity, key = 'mb' } = {}) {
+  if (to === Infinity) return null;
+  const at = [from, ...samples.filter((s) => s.m >= from && s.m < to && Number.isFinite(s[key])).map((s) => s.m), to];
+  const k = at.findIndex((m, i) => m - at[i - 1] > GAP_MIN);
+  return k < 0 ? null : { after: at[k - 1], till: at[k] };
+}
+
+/** One process's row. A process with too few medians for a line, or one that was gone or unread for a while before the
+ *  run's end (a world killed for its memory), has no verdict but `not measured`: never a pass. */
 export function row(name, samples, { slopeMbH = SLOPE_MB_H, endPct = END_PCT, ...span } = {}) {
-  const ms = medians(samples, span), line = fit(ms.map((p) => ({ x: p.m / 60, y: p.v })));
-  if (!line) return { name, first: ms[0]?.v ?? null, last: ms.at(-1)?.v ?? null, slope: null, noise: null, error: null, pct: null, verdict: 'not measured' };
+  const ms = medians(samples, span), line = fit(ms.map((p) => ({ x: p.m / 60, y: p.v }))), gone = gap(samples, span);
+  if (!line || gone) return { name, first: ms[0]?.v ?? null, last: ms.at(-1)?.v ?? null, slope: null, noise: null, error: null, pct: null, verdict: `not measured${gone && ms.length ? ` (no reading from minute ${gone.after} to ${gone.till})` : ''}` };
   const first = ms[0].v, last = ms.at(-1).v, pct = first ? ((last - first) / first) * 100 : 0;
   const over = [line.slope > (typeof slopeMbH === 'function' ? slopeMbH(name) : slopeMbH) && 'slope', pct > endPct && 'end'].filter(Boolean);
   return { name, first, last, slope: line.slope, noise: line.noise, error: line.error, pct, verdict: over.length ? `over (${over.join(', ')})` : 'flat' };
@@ -106,11 +117,13 @@ export function judge(samples, { warm, minutes = Infinity, expected, ...opts }) 
   return { rs: rows(named, { expected, ...span }), whole: wholeRow(named, span), archive: archiveFaults(named) };
 }
 
-/** The world's health.json if the process `pid` wrote it, else null: after a restart the old process's file, `current`
- *  and all, is there until the new one writes its own. `seen` keeps when each process was first seen. */
+/** The world's health.json if the process `pid` wrote it in the last HEALTH_OLD_MS, else null: after a restart the old
+ *  process's file, `current` and all, is there until the new one writes its own, and a file no longer written says the
+ *  same for ever. `seen` keeps when each process was first seen. */
+export const HEALTH_OLD_MS = 30_000;
 export function ownHealth(h, pid, now, seen) {
   if (!seen.has(pid)) seen.set(pid, now);
-  return h?.at_unix_ms >= seen.get(pid) ? h : null;
+  return h?.at_unix_ms >= seen.get(pid) && now - h.at_unix_ms <= HEALTH_OLD_MS ? h : null;
 }
 
 export const failed = (rs) => rs.filter((r) => r.verdict !== 'flat');

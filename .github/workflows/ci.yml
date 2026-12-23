@@ -867,11 +867,13 @@ jobs:
   # climbs faster than the bar fails the job, which names it. 75 minutes, not 30: minutes 10 to 30 read the same world 41,
   # 56 and 60 MB an hour in three runs, minutes 10 to 75 are good to about 1 (#9795). The world is measured less its
   # archive's open object (kept until it makes 64 MiB, 32 MB an hour here), and a run whose archive is not `current` all
-  # through, or whose object passes 64 MiB, fails too: the first bar was measured on worlds whose archiver had died.
+  # through, whose object passes 64 MiB, or in which a process was gone for 3 minutes, fails too: the first bar was
+  # measured on worlds whose archiver had died.
   # The bar, MB an hour, from two runs of 75 minutes on 23 Dec: 20 for the world, whose rest read 3 and 10, so a doubling
   # fails; it comes down when the cause of those 10 is mended (#9795). 150 for the two real Soul clients together (36 and
   # 43), 100 for each other process (35 at most, the gateway's). A stand-in leak of 10 MB a minute (--leak 10) read 553
-  # and failed the job by name. The size at the end is not judged here. A slower leak is the two-hour run's to find.
+  # and failed the job by name. The size at the end is not judged here. A slower leak needs a longer run
+  # without a restart (--minutes 120 --restart 0): one in the middle hides the climb on both sides of it.
   # Daily and manual full runs only. tools/bench/memory-flat/run.mjs says what runs.
   memory-flat:
     needs: scope
