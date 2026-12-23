@@ -44,7 +44,7 @@ export function petal(g: Growth, s: PetalShape, fine: number, along = 14, around
     const angle = mix(rise[k], rise[k + 1], t), o = mix(out[k], out[k + 1], t), h = mix(up[k], up[k + 1], t);
     // the outline: a narrow foot, widest at the belly, a round end drawn out to a small point
     const past = clamp((u - s.belly) / (1 - s.belly)), side = cos(turn * TURN), lid = sin(turn * TURN);
-    let wide = s.width * mix(0.42, 1, smooth(0, s.belly, u)) * pow(max(0, 1 - pow(past, mix(2.6, 1.9, s.point))), mix(0.5, 0.78, s.point));
+    let wide = s.width * mix(0.42, 1, smooth(0, s.belly, u)) * Math.sqrt(smooth(-0.02, 0.14, u)) * pow(max(0, 1 - pow(past, mix(2.6, 1.9, s.point))), mix(0.5, 0.78, s.point));
     if (s.bite && side * s.biteSide > 0) wide *= 1 - s.biteDeep * exp(-(((u - s.bite) / 0.075) ** 2)) * smooth(0.15, 0.7, abs(side));
     const across = Math.sign(side) * pow(abs(side), 0.86), edge = abs(across), x = across * wide;
     const body = s.thick * mix(0.85, 1, smooth(0, 0.35, u)) * mix(1, 0.42, past * past) * min(1, (wide / s.width) * 2.2);
@@ -84,22 +84,22 @@ export const ROSETTE: RosetteLook = { petals: [26, 36], width: 0.3, thick: 0.2, 
 /** Petal over petal, each turned by the golden angle: flat and long below, short and shut at the heart. */
 export function rosette(g: Growth, { at, radius, height, outer, inner }: { at: V3; radius: number; height: number; outer: Rgb; inner: Rgb }, k: RosetteLook, d: Dice, fine: number) {
   const n = round(d.between(k.petals[0], k.petals[1])), turn = d() * TURN, opened = d.between(-0.1, 0.12), broad = d.between(0.9, 1.14), lean = d.between(0, 0.14), leanTo = d() * TURN;
-  const edge = rgb(k.edge), under = rgb(k.under), dry = rgb(k.dry), hue = d.between(0, 1), sage = rgb(k.base), rose = rgb(k.tip);
+  const edge = rgb(k.edge), under = rgb(k.under), dry = rgb(k.dry), hue = d.between(0, 1), sage = rgb(k.base), rose = rgb(k.tip), turned = k.turned * d.between(0.25, 1.1);   // some stay nearly as published
   const lay = blend(outer, inner, hue * 0.35);
   for (let i = 0; i < n; i++) {
     const c = d.fork(i), t = i / (n - 1), azimuth = turn + i * GOLDEN + c.between(-0.13, 0.13), low = i < n * 0.14;
     const isOld = low && c() < k.old, isBitten = !isOld && t < 0.6 && c() < k.bitten;
     const long = radius * mix(1, 0.56, pow(t, 1.2)) * c.between(0.9, 1.05) * (isOld ? 0.74 : 1), shut = pow(t, 1.05);
-    const own = blend(lay, inner, clamp(t * 1.1 + c.between(-0.14, 0.14))), colour = blend(own, rose, k.turned * c.between(0.75, 1.15));
+    const own = blend(lay, inner, clamp(t * 1.1 + c.between(-0.14, 0.14))), colour = blend(own, rose, turned * c.between(0.75, 1.15));
     petal(g, {
       from: [at[0] + cos(azimuth) * radius * 0.05 * (1 - t), at[1] + height * mix(0.05, 0.3, t), at[2] + sin(azimuth) * radius * 0.05 * (1 - t)],
       azimuth, rise: mix(k.open + opened, k.shut, shut) + lean * cos(azimuth - leanTo) - (isOld ? 0.16 : 0), bend: k.bend * mix(1, 0.42, t) * c.between(0.75, 1.25) * (isOld ? -0.1 : 1), tip: isOld ? -0.5 : mix(0.3, -0.25, t) + c.between(-0.2, 0.2),
       length: long, width: long * k.width * broad * mix(1, 1.18, t) * c.between(0.92, 1.08) * (isOld ? 0.8 : 1), thick: long * k.thick * mix(1, 1.25, t) * (isOld ? 0.5 : 1), cup: k.cup * mix(1, 1.5, t) * (isOld ? 2 : 1) * c.between(0.8, 1.2),
       belly: 0.58, point: clamp(k.point + c.between(-0.15, 0.15)), wave: k.wave * c.between(0.5, 1.4) * (isOld ? 2 : 1), waves: c.between(1.2, 2.1), swing: c() * TURN,
       bite: isBitten ? c.between(0.55, 0.85) : 0, biteSide: c() < 0.5 ? -1 : 1, biteDeep: c.between(0.35, 0.7),
-      foot: isOld ? dry : blend(own, sage, k.turned * 1.4), body: isOld ? blend(dry, colour, 0.2) : colour, edge: isOld ? blend(dry, [0.03, 0.015, 0.01], 0.5) : edge, under: isOld ? dry : blend(under, colour, 0.4),
+      foot: isOld ? dry : blend(own, sage, clamp(turned * 1.4)), body: isOld ? blend(dry, colour, 0.2) : colour, edge: isOld ? blend(dry, [0.03, 0.015, 0.01], 0.5) : edge, under: isOld ? dry : blend(under, colour, 0.4),
       blush: clamp(k.blush * c.between(0.6, 1.4)), hollow: mix(0.3, 0.42, t), thin: k.thin * (isOld ? 1 : mix(1, 0.7, t)), phase: c(), skin: SKIN.petal,
-    }, fine, t > 0.6 ? 14 : 18, t > 0.6 ? 14 : 22);
+    }, fine, t > 0.6 ? 16 : 24, t > 0.6 ? 16 : 26);
   }
 }
 
