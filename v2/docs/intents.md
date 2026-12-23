@@ -170,20 +170,29 @@ prove interrupted pending operations or crash replay.
    is away for less than that does not give the leave up.
    A crew's set-down is answered so once, to its asker alone, as its landing goes to be judged or its load starts down
    (#9568): its deadline stays the one it got on arrival, and its receipt or refusal follows as before.
-   A refusal whose next step is one act of the asker's own, or a wait, says it as a fact too (#9480), `10: {1: act, 2:
-   node, 3: [[argument, value], ...]}` or `10: {4: seconds}`: the act by its plain name, the thing it is done on, and
-   its arguments (a choice or a place of the thing's own as a name, a number, or a thing by its id; 3 left out when it
-   gives none). A wait is the seconds until the world itself has made the asked act possible, which is then asked again.
-   It is made of the one value the words after `; next: ` are, never read out of them, so a name in the words cannot
-   make one. It is one step, with no list and no ranking, and names only what the asked act was decided with (its
-   thing, the things it was given or the world chose for an argument it left out) or the asker's own body. Where both
-   an act and a wait would do, it is the act; the words say both. An act is told only when the rules that refused,
-   asked of that act on the same world by one who sees only what is everyone's, say yes: a field or a link the kind
-   keeps from others never shows in whether there is a step. It is left out when it names a thing or a body a closed
-   container keeps from the asker, whoever chose it. **Left out means "read the words", never "there is no step"**: a
-   thing to find, a hand to empty, an argument to choose, a wait of no known length and another Soul's act are in the
-   words alone. The world checks the step as any act when it is sent.
-   Today the refusals of a kind's needs (`worldd::needs`) carry one.
+   A refusal whose next step is one act of the asker's own, a wait, or a thing to look for first (#10067) says it as a
+   fact too (#9480), `10: {1: act, 2: node, 3: [[argument, value], ...]}`, `10: {4: seconds}` or `10: {5: [kind, ...],
+   6: set}`: the act by its plain name, the thing it is done on, and its arguments (a choice or a place of the thing's
+   own as a name, a number, or a thing by its id; 3 left out when it gives none). A wait is the seconds until the
+   world itself has made the asked act possible, which is then asked again. It is made of the one value the words
+   after `; next: ` are, never read out of them, so a name in the words cannot make one. It is one step, with no list
+   of steps and no ranking, and names only what the asked act was decided with (its thing, the things it was given or
+   the world chose for an argument it left out) or the asker's own body. Where both an act and a wait would do, it is
+   the act; the words say both. An act is told only when the rules that refused, asked of that act on the same world
+   by one who sees only what is everyone's, say yes: a field or a link the kind keeps from others never shows in
+   whether there is a step. It is left out when it names a thing or a body a closed container keeps from the asker,
+   whoever chose it. A thing to look for is told by the kinds that would do, any one of them, by their plain names in
+   the entry's order, at most 16 (more: no step, never a part of the list), and by the set the act then takes it from,
+   in the entry's own words: `held` (the asker's hand), `here` (its hand, or within the 20 m a thing is chosen from by
+   itself) or `this` (in the thing asked of). It never says which thing, nor that there is one: it is made of the
+   kind's entry and of which words are said, so it tells nothing they do not. It is left out where the words say
+   another step (none is out anywhere, the nearest is on another floor, a hand to empty first) and where a place on a
+   thing is sought. A client may name the nearest one its own copy shows; one that does not know this form finds
+   neither an act nor a wait in it, and reads the words. **Left out means "read the words", never "there is no
+   step"**: a thing to find that no kind is named for, a hand to empty, an argument to choose, a wait of no known
+   length and another Soul's act are in the words alone. The world checks the step as any act when it is sent.
+   Today the refusals of a kind's needs (`worldd::needs`) carry one, and those of a thing the act chooses by itself
+   and finds none of (`thing.none-selected`).
 9. **A move inside a joint activity is accepted, then resolved:** `{.., 3: 3, 4: intent id}`, then `{.., 3: 4, 4:
    outcome}`; a miss is an outcome, not a refusal. Its parameter may name one of the activity's next beats, at most
    about two seconds ahead (B8): a parameter of a move already accepted, not an order waiting on the world.
@@ -364,7 +373,9 @@ where it stepped off.
     within that time; before its first read it refuses `edit.creator-not-read-yet`, which means ask again. An undo's or
     redo's receipt lists its own entries (rule 8), and the edit it turned is the one whose `first` is among them.
     Nothing is written: no part, no log row, no kept answer, and the creator's own mailbox calls it a question, not an
-    edit (#8881). The history is in memory, so a start has none. A world
+    edit (#8881). The history is in memory, so a start has none: a creator who edited before it and has no edit since is
+    refused an undo or a redo `undo.before-start` (#10099), whose detail says that those edits stand and are changed by
+    hand; `undo.nothing` and `undo.nothing-to-redo` are for one with none at all. A world
     before it refuses the question unread, `intent.edit-not-a-batch`.
     This adds a kind and two optional answer fields and changes no other kind's bytes
     (`goldens.txt`): additive, as the coordinator decided on #3362, so the protocol stays version 1.

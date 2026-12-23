@@ -1204,11 +1204,15 @@ impl Audit {
 /// The sync thread's copy (`crate::syncs`, #1960): its seals, the records requests refused `sync-unknown-hash` (a
 /// record replaced longer ago than its window), and how far back each window of replaced records reached at the last
 /// seal, in seals and ms (`replica::sync::Records::windows`), and the parts it could not read back (#5707: the copy
-/// falls behind by each one, so it is counted, not only printed). One per process, written by the sync thread.
+/// falls behind by each one, so it is counted, not only printed), how many askers' redactions it holds (one for each
+/// Soul here or lately here, #10015), and how many fields' records did not read and are left out of them. One per
+/// process, written by the sync thread.
 pub struct Syncs {
     seals: AtomicU64,
     unknown_hash: AtomicU64,
     unread_parts: AtomicU64,
+    redactions: AtomicU64,
+    left_out: AtomicU64,
     small_seals: AtomicU64,
     small_ms: AtomicU64,
     big_seals: AtomicU64,
@@ -1220,6 +1224,8 @@ pub static SYNCS: Syncs = Syncs {
     seals: AtomicU64::new(0),
     unknown_hash: AtomicU64::new(0),
     unread_parts: AtomicU64::new(0),
+    redactions: AtomicU64::new(0),
+    left_out: AtomicU64::new(0),
     small_seals: AtomicU64::new(0),
     small_ms: AtomicU64::new(0),
     big_seals: AtomicU64::new(0),
@@ -1247,15 +1253,23 @@ impl Syncs {
         self.unread_parts.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// `{"seals":n,"unknown_hash":n,"unread_parts":n,"small_window":{"seals":n,"ms":n},"big_window":{"seals":n,"ms":n}}`.
+    /// How many askers' redactions are held now, and how many fields' records are left out of them unread.
+    pub fn redactions(&self, held: usize, left_out: usize) {
+        self.redactions.store(held as u64, Ordering::Relaxed);
+        self.left_out.store(left_out as u64, Ordering::Relaxed);
+    }
+
+    /// `{"seals":n,"unknown_hash":n,"unread_parts":n,"redactions":n,"left_out":n,"small_window":{"seals":n,"ms":n},"big_window":{"seals":n,"ms":n}}`.
     pub fn json(&self, o: &mut String) {
         let l = |a: &AtomicU64| a.load(Ordering::Relaxed);
         let _ = write!(
             o,
-            "{{\"seals\":{},\"unknown_hash\":{},\"unread_parts\":{},\"small_window\":{{\"seals\":{},\"ms\":{}}},\"big_window\":{{\"seals\":{},\"ms\":{}}}}}",
+            "{{\"seals\":{},\"unknown_hash\":{},\"unread_parts\":{},\"redactions\":{},\"left_out\":{},\"small_window\":{{\"seals\":{},\"ms\":{}}},\"big_window\":{{\"seals\":{},\"ms\":{}}}}}",
             l(&self.seals),
             l(&self.unknown_hash),
             l(&self.unread_parts),
+            l(&self.redactions),
+            l(&self.left_out),
             l(&self.small_seals),
             l(&self.small_ms),
             l(&self.big_seals),

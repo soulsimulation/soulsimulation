@@ -139,19 +139,40 @@ function addBlocks(model: WorldModel, e: Entity, pad: number, cells: BlockCells,
  *  and cylinders no taller than a collider, their underside within 5 cm of the ground and at least 0.5 m across, as
  *  world boxes. A taller shape has a footprint already; one up in the air (a plate on a table) covers no ground. */
 function groundShapes(model: WorldModel, e: Entity, args: unknown): { c: [number, number]; half: [number, number]; yaw: number }[] {
-  let shapes: KitShape[];
-  try { shapes = expandKitProgram(args, (e.params ?? {}) as Record<string, unknown>).shapes; } catch { return []; }
+  const shapes = flatShapesOf(args, (e.params ?? {}) as Record<string, unknown>); if (!shapes.length) return [];
   const world = e.in.parent === 'world' && model.resolvedDef(e.def)?.form !== 'point', wp = world ? null : model.worldPose(e);
   const co = wp ? Math.cos(wp.yaw) : 1, si = wp ? Math.sin(wp.yaw) : 0, s = wp?.s ?? 1, out: { c: [number, number]; half: [number, number]; yaw: number }[] = [];
+  for (const { at, half, h, yaw } of shapes) {
+    const x = wp ? wp.x + (at[0] * co + at[2] * si) * s : at[0], z = wp ? wp.z + (-at[0] * si + at[2] * co) * s : at[2];
+    const under = (wp ? wp.y + (at[1] - h / 2) * s : at[1] - h / 2 + model.terrain.sample(x, z)) - model.terrain.sample(x, z);
+    if (Math.abs(under) > 0.05) continue;
+    out.push({ c: [x, z], half: [half[0] * s, half[1] * s], yaw: (wp?.yaw ?? 0) + yaw });
+  }
+  return out;
+}
+type FlatShape = { at: readonly number[]; half: readonly [number, number]; h: number; yaw: number };
+/** The upright, low, wide shapes of a kit in its own frame. They follow from its program and the thing's params alone, so
+ *  they are read once for each pair, not for every thing with every change of the world: reading the programs was 0.37 of
+ *  the 0.5 s a world with 200 Souls spent on blocked ground before its card went (#10100). Freed with the def. */
+const flatShapes = new WeakMap<object, Map<string, readonly FlatShape[]>>();
+const FLAT_PARAMS = 512;   // the most params kept for one kit: past them it starts over
+function flatShapesOf(args: unknown, params: Record<string, unknown>): readonly FlatShape[] {
+  if (!args || typeof args !== 'object') return [];   // no program
+  let of = flatShapes.get(args); if (!of) flatShapes.set(args, of = new Map());
+  const key = JSON.stringify(params); let out = of.get(key);
+  if (!out) { out = readFlatShapes(args, params); if (of.size >= FLAT_PARAMS) of.clear(); of.set(key, out); }
+  return out;
+}
+function readFlatShapes(args: object, params: Record<string, unknown>): FlatShape[] {
+  let shapes: KitShape[];
+  try { shapes = expandKitProgram(args, params).shapes; } catch { return []; }
+  const out: FlatShape[] = [];
   for (const sh of shapes) {
-    if (!kitWhen(sh.when, e.params ?? {}) || Math.abs(sh.pitch ?? 0) > 1e-6 || Math.abs(sh.roll ?? 0) > 1e-6) continue;
+    if (!kitWhen(sh.when, params) || Math.abs(sh.pitch ?? 0) > 1e-6 || Math.abs(sh.roll ?? 0) > 1e-6) continue;
     const box = sh.kind === 'box' || sh.kind === 'rbox', h = box ? sh.size?.[1] ?? 1 : sh.kind === 'cyl' ? sh.h ?? 1 : NaN;
     const half: [number, number] = box ? [(sh.size?.[0] ?? 1) / 2, (sh.size?.[2] ?? 1) / 2] : [sh.r ?? 0.5, sh.r ?? 0.5];
     if (!(h < 0.3) || Math.min(half[0], half[1]) < 0.25) continue;
-    const x = wp ? wp.x + (sh.at[0] * co + sh.at[2] * si) * s : sh.at[0], z = wp ? wp.z + (-sh.at[0] * si + sh.at[2] * co) * s : sh.at[2];
-    const under = (wp ? wp.y + (sh.at[1] - h / 2) * s : sh.at[1] - h / 2 + model.terrain.sample(x, z)) - model.terrain.sample(x, z);
-    if (Math.abs(under) > 0.05) continue;
-    out.push({ c: [x, z], half: [half[0] * s, half[1] * s], yaw: (wp?.yaw ?? 0) + (sh.yaw ?? 0) });
+    out.push({ at: sh.at, half, h, yaw: sh.yaw ?? 0 });
   }
   return out;
 }

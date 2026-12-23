@@ -1370,6 +1370,38 @@ fn a5_rewinding_to_a_step_undoes_later_batches_newest_first_and_stops_at_the_fir
     );
 }
 
+/// #10099: when the creator's edits are all from before the start, an undo and a redo say so; the edits since the start
+/// are undone and redone as ever, and to a creator who never edited there is nothing, as before.
+#[test]
+fn i10099_a_creator_who_edited_before_the_start_is_told_so() {
+    for earlier in [false, true] {
+        let mut w = W::new(usize::MAX);
+        let (_, cr, _, _) = w.furnish(None);
+        let Actor::Creator(id) = w.creator() else {
+            panic!("a creator")
+        };
+        let before = BTreeSet::from_iter(earlier.then_some(id));
+        w.history = History::default().after(before);
+        let name = |w: &mut W, redo: bool| {
+            let r = match redo {
+                false => w.undo(&mut ok()),
+                true => w.redo(),
+            };
+            r.map(|_| ()).map_err(|e| e.name)
+        };
+        let (undo, redo) = match earlier {
+            false => (Err("undo.nothing"), Err("undo.nothing-to-redo")),
+            true => (Err(BEFORE_START), Err(BEFORE_START)),
+        };
+        assert_eq!((name(&mut w, false), name(&mut w, true)), (undo, redo));
+        w.set(cr, 2, None);
+        assert_eq!(name(&mut w, true), Err("undo.nothing-to-redo"));
+        assert_eq!((name(&mut w, false), name(&mut w, false)), (Ok(()), undo));
+        assert_eq!(name(&mut w, true), Ok(()));
+    }
+    assert!(BEFORE_START_SAYS.len() <= replica::intents::DETAIL_MOST);
+}
+
 #[test]
 fn a5_the_kept_before_values_are_bounded() {
     assert_eq!(KEPT_MOST, 64 * 1024 * 1024);

@@ -686,6 +686,11 @@ to place parts. The carry's `member_steps` defaults to `assembly`. A carry on op
 members' commands. A place's optional `approach_mdeg` selects the lay before a raise, independently of
 `turn_mdeg`. Omit it or use 0 for the usual lay. Use 180000 for the opposite lay of a front-back symmetric part.
 
+Such a build waits for its others as long as somebody is in it ([#10038](https://github.com/soulsimulation/soulsimulation/issues/10038)).
+One that nobody joined is gone after the time its kind states, 60 s for a carry. It ends when the last one in it leaves.
+A member whose client has been gone for two minutes is taken out by the world, so one who joined alone and went away
+leaves no build behind. A carry on open ground that has not started is gone after its kind's time, whoever is in it.
+
 **What a member reads while a build waits** ([#8717](https://github.com/soulsimulation/soulsimulation/issues/8717)). The
 build's activity node carries the reason in field 162. The event `souls:member-waiting` reports the reason
 when it changes, and every member of the activity is told it wherever it stands
@@ -980,6 +985,12 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   can be taken out. A creator's own placing, in an edit, is not asked. A place open upwards states 1200 mm of height,
   whatever its rim's: what stands in it may stick out. The world asks this; the rules (`@souls/form-rules`) do not, so a
   test over every shipped case does (`tools/entry/room.test.mjs`).
+  A put, or a thing made into a place, is refused `place-blocked` when something loose on the same thing lies where it
+  would go, with what lies there and the next step (take it away, then ask again) (#9806). What stands in a slot is not
+  loose, and what the Soul could not take away itself bars nothing: a thing no hand carries, one that needs more hands
+  than its body has, one private to someone else. A set-down with no spot named goes to the middle of a top, so a slot there is
+  barred by the first cup set down: put a slot beside the middle where the top is also a place to set things on. The
+  world asks this; the rules (`@souls/form-rules`) do not.
   A thing no hand carries (`motion.how` other than `one_hand` and `two_hands`) comes into a hand only by a form that
   needs `moves` by `push` for it; any other form is refused `moves_by`.
   A `slot` argument the act leaves out whose selector is `free_slots` `in` `this` and that no body takes (a rack's
@@ -988,7 +999,8 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   must be held or within reach, else `out-of-reach` by its name, before any walk (#7196). Within reach is measured from
   the slot's stand point. A walk may end 300 mm from its point: where the thing would be out of reach from there, the
   walk ends on the point, or as much nearer the thing as the put needs, never more than those 300 mm (#8799). A slot whose kinds do not
-  take the thing the form puts there is passed over; when none of them takes it, `child-not-admitted` (#8745).
+  take the thing the form puts there is passed over; when none of them takes it, `child-not-admitted` (#8745). So is
+  one where something loose lies in the way; when no other is free, `place-blocked` (#9806).
   One whose selector is `free_slots` `in` `here` or `parent` and that no body takes (a board's patch a held sheet is
   mounted in) is bound after the things too: of the things its selector ranks, none private to someone else, carried
   by a body or inside a closed container the Soul may not see in, the first with a free place whose kinds take the
@@ -1276,11 +1288,13 @@ not prove visible contact.
 
   `floor` is the link type whose ends have the floor. `stage` is an enum field. `ends` is a timed field (SA-F5a)
   counting down in microseconds; the activity ends at the first microsecond it reaches 0. A part the asker may not
-  see is left out and named as unseen. A `stage` that joining sets is taken back by the leave of the one who holds that
-  role (the lecture's `step_down`). Where several may hold it, leave `stage` out: no form can say "the last one", and
-  the links already tell who is there and who has the floor (`tools/entry/stage.test.mjs`, #9535). A field that a kind
-  with roles no longer uses stays declared under its number, told to the world's `creator` alone and set by no form:
-  taken out, it would hold the whole entry back in every world that has the kind (`entries.state-removed`).
+  see is left out and named as unseen. A `stage` that joining sets, or an act of one who has joined, is taken back by
+  the leave of the one who holds that role (the lecture's `step_down`). Where several may hold it, leave `stage` out:
+  no form can say "the last one", and the links already tell who is there and who has the floor
+  (`tools/entry/stage.test.mjs`, #9535). A field that a kind with roles no longer uses stays declared under its number,
+  told to the world's `creator` alone and named by no form. Taken out, it would hold the whole entry back in every
+  world that has the kind (`entries.state-removed`); a form that still set it or asked for it would leave every act of
+  the kind unnamed to those who look on.
   The check gate takes a role or a link of the kind for `floor` (or a held thing's, below), an enum field
   for `stage` and a timed field for `ends`. A link that is no role is a floor held by one member at a time: the
   panel (`content/kinds/hall/panel.json`, #6092) has a `floor` link of `most` 1 that a speaker's `take_the_floor`
