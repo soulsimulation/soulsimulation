@@ -12,9 +12,10 @@
 //!    restarted. It must serve within `start_within` and answer the probe within `answer_within`, every
 //!    `every`, for `window`. The first miss is a fault, by name: `canary.not-serving`, `canary.unanswered`,
 //!    `canary.refused` (with the world's reason).
-//! 3. **Roll back** ([`roll_back`]): code rolls back, data never. If the new build wrote any record, the old build
-//!    must read every schema the new one writes (T6), or the rollback is refused `rollback.schema-unread` and the
-//!    world keeps running what it runs. Otherwise the pin goes back and the world is restarted.
+//! 3. **Roll back** ([`roll_back`]): code rolls back, data never. If the new build wrote any record, or it cannot be
+//!    told, the old build must read every schema the new one writes (T6; asked of the two builds, not of the log), or
+//!    the rollback is refused `rollback.schema-unread` and the world keeps running what it runs. Otherwise the pin goes
+//!    back and the world is restarted.
 //!
 //! A release's library entries for the world, when it staged them (`<state>/entries.next`, `worldd entries stage`),
 //! go with the build: the rehearsal runs on them, the restart after the pin takes them (the world's own kept as
@@ -39,6 +40,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use directoryd::backup::SUPPORT;
 use directoryd::directory::store::Store;
 use replica::effects::{Actor, read_id};
 use replica::encode::Name;
@@ -46,7 +48,8 @@ use replica::encode::{Value, decode, encode, to_hex};
 use replica::ids::{Id, Scope, sha256};
 use replica::intents::Intent;
 use replica::sync::wire;
-use sim::log::{FileStore, Log, recover};
+use sim::log::compact::{cut_path, read_cut};
+use sim::log::{FileStore, Header, Log, Recovered, look};
 
 use crate::{World, build_path, pin, set_pin};
 
@@ -93,23 +96,13 @@ pub const REHEARSAL_ENV: [&str; 8] = [
     "RUST_BACKTRACE",
 ];
 
-/// What `worldd serve` reads from a world's folder besides its log and checkpoints: copied into a rehearsal's scratch
-/// folder. A fork's `boot` pins its support (its facts, the entries it was made with, kinds, `moves.json`, `entry.json`
-/// and `bodies.json`) and `serve` refuses a fork without it or with any of them changed; an entry `boot` does not name
-/// is taken only as a kind the release added since (`served-fork-support-mismatch` otherwise, #6802). Every world
-/// reads its entry, its body catalogue and the code hatches its entries name.
-const FOLDER: [&str; 10] = [
-    "world.json",
-    "facts.json",
-    "header",
-    "header.kinds",
-    "moves.json",
-    "entries",
-    "boot",
-    "entry.json",
-    "bodies.json",
-    "hatches",
-];
+/// What `worldd serve` reads from a world's folder besides its log and checkpoints, beside the files its backup keeps
+/// together ([`SUPPORT`]): all of it is copied into a rehearsal's scratch folder. A fork's `boot` pins its support (its
+/// facts, the entries it was made with, kinds, `moves.json`, `entry.json` and `bodies.json`) and `serve` refuses a fork
+/// without it or with any of them changed; an entry `boot` does not name is taken only as a kind the release added since
+/// (`served-fork-support-mismatch` otherwise, #6802), and a pin this build makes otherwise only from `world.kinds`
+/// (#7715). Every world reads its entry, its body catalogue and the code hatches its entries name.
+const FOLDER: [&str; 3] = ["world.json", "facts.json", "header"];
 
 /// Whether a world's folder is a fork's: one made from a template or another world (`worldd fork --template`, which
 /// writes `"fork": true` in its `world.json`). A fork starts from its checkpoint, not from an import's part.
@@ -1010,9 +1003,8 @@ pub struct Rehearsal {
     pub receipts: usize,
     /// The refusals among them, by name.
     pub refused: std::collections::BTreeMap<String, usize>,
-    /// The served log: its length and SHA-256 when the rehearsal began, and whether those bytes were the same after.
-    pub served_len: usize,
-    pub served_sha: String,
+    /// The served log: its length when the rehearsal began, and whether it still held every record of it after.
+    pub served_len: u64,
     pub served_kept: bool,
     /// An earlier rehearsal of this build left its scratch probe receipt and its copy is no longer served: the receipt
     /// was dropped with the copy (`rehearsal.probe-dropped`).
@@ -1232,10 +1224,102 @@ impl Drop for Killed {
     }
 }
 
+/// Copies what a start reads from the world's folder `state` but its log and checkpoints into `scratch`, with the
+/// entries under `entries` in place of the world's own.
+fn copy_support(state: &Path, scratch: &Path, entries: &Path) -> Result<(), String> {
+    for name in FOLDER.into_iter().chain(SUPPORT) {
+        let from = match name {
+            "entries" => entries.to_path_buf(),
+            _ => state.join(name),
+        };
+        if from.exists() {
+            copy_tree(&from, &scratch.join(name)).map_err(|e| format!("scratch: {name}: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// A world's log as it was found, and the records of it that a scratch copy holds: from the first the log still has up
+/// to `to`.
+struct Copied {
+    found: Recovered,
+    from: u64,
+    to: u64,
+}
+
+/// Copies the log in the world's folder `state` into `scratch` as it stood `window` records before its end, with the
+/// checkpoints that log reaches, so the copy starts as the world itself would: from its newest checkpoint and the log
+/// after it. The log is read as a start reads it ([`look`]), only its whole records are copied, and a compacted one
+/// begins at its cut, each record at the offset it had, where a checkpoint names it (#9726). `state` is only read.
+fn copy_log(state: &Path, scratch: &Path, window: usize) -> Result<Copied, String> {
+    let bad = |what: &dyn std::fmt::Display| format!("scratch: {what}");
+    let (served, copy) = (log_path(state), log_path(scratch));
+    // The checkpoints before the log, so the log reaches every one copied; the cut after it, since a compaction under
+    // way moves it only forward.
+    let dir = scratch.join("checkpoints");
+    let mut kept = Vec::new();
+    for (n, from) in checkpoints(state) {
+        let at = dir.join(from.file_name().unwrap_or_default());
+        std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::copy(&from, &at))
+            .map_err(|e| bad(&format!("{}: {e}", from.display())))?;
+        kept.push((n, at));
+    }
+    let found = look(&served).map_err(|e| match e.name {
+        "log-io" => format!("no-log: {e}"),
+        _ => format!("log-unread: {e}"),
+    })?;
+    match std::fs::copy(cut_path(&served), cut_path(&copy)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(bad(&e)),
+        _ => {}
+    }
+    let cut = read_cut(&copy).map_err(|e| bad(&e))?.map(|c| c.at);
+    let from = cut.map_or(found.first, |at| at.record);
+    let end = from.max(found.first + found.records.len() as u64);
+    // A served world's first record is its import's part, the world from empty (C1): always copied.
+    let mut to = end.saturating_sub(window as u64).max(end.min(from + 1));
+    // A fork's first record follows its checkpoint (K6), and `serve` starts a fork from its checkpoint or refuses it
+    // (`served-fork-checkpoint-missing`); a compacted log follows one too (`log-compacted-past-checkpoint`). Only the
+    // last two are kept, so a copy whose window begins before the oldest reaches that one.
+    if let Some(&(oldest, _)) = kept.first()
+        && (is_fork(state) || from > 0)
+    {
+        to = to.max(oldest.min(end));
+    }
+    for (_, at) in kept.iter().filter(|(n, _)| *n > to) {
+        std::fs::remove_file(at).map_err(|e| bad(&e))?;
+    }
+    let header = found.header.unwrap_or(Header::new(1));
+    if let Some(at) = cut {
+        // As a compaction leaves a log: its header, then a hole up to the cut.
+        std::fs::write(&copy, header.to_bytes())
+            .and_then(|()| std::fs::OpenOptions::new().write(true).open(&copy))
+            .and_then(|f| f.set_len(at.offset))
+            .map_err(|e| bad(&e))?;
+    }
+    let store = FileStore::open(&copy).map_err(|e| bad(&e))?;
+    let (mut log, _) = Log::open(store, header.epoch).map_err(|e| bad(&e))?;
+    for r in found.after(from).iter().take((to - from) as usize) {
+        log.append(r.clone()).map_err(|e| bad(&e))?;
+    }
+    log.wait_durable(to).map_err(|e| bad(&e))?;
+    drop(log.close());
+    Ok(Copied { found, from, to })
+}
+
+/// Whether the log at `served`, once `found` in it over `len` bytes, still holds every record of it. A compaction that
+/// ran since gave back only records before its cut.
+fn still_holds(served: &Path, found: &Recovered, len: u64) -> bool {
+    let long = std::fs::metadata(served).is_ok_and(|m| m.len() >= len);
+    long && look(served).is_ok_and(|now| {
+        let from = found.first.max(now.first);
+        now.after(from).starts_with(found.after(from))
+    })
+}
+
 /// Runs `build` as `worldd serve` on a scratch copy of the world's folder `state` (into `scratch`, which it empties):
-/// its log as it stood `window` records before its end, then the intents those last records took, in order, then the
-/// probe. An imported world's checkpoints are not copied: the build replays the copied log from its start, the
-/// import's part. A fork's are, those its copied log reaches: a fork starts from its checkpoint.
+/// its log as it stood `window` records before its end ([`copy_log`]), then the intents those last records took, in
+/// order, then the probe.
 pub fn rehearse(
     build: &Path,
     state: &Path,
@@ -1244,31 +1328,34 @@ pub fn rehearse(
     c: &Canary,
     probe: &mut Probe,
 ) -> Result<Rehearsal, String> {
-    let served = &log_path(state);
-    let bytes = std::fs::read(served).map_err(|e| format!("rehearsal.no-log: {e}"))?;
-    let (served_len, served_sha) = (bytes.len(), to_hex(&sha256(&bytes)));
-    let found = recover(&bytes).map_err(|e| format!("rehearsal.log-unread: {e}"))?;
-    let epoch = found.header.map_or(1, |h| h.epoch);
-    // A served world's first record is its import's part, the world from empty (C1): always copied.
-    let mut keep = found
-        .records
-        .len()
-        .saturating_sub(window)
-        .max(found.records.len().min(1));
-    // A fork's first record follows its checkpoint (K6), and `serve` starts a fork from its checkpoint or refuses it
-    // (`served-fork-checkpoint-missing`): the copy takes the checkpoints its copied log reaches. Only the last two are
-    // kept, so a fork whose oldest is later than the window's start has its copy start there.
-    let forked = if is_fork(state) {
-        checkpoints(state)
-    } else {
-        Vec::new()
-    };
-    if let Some(&(oldest, _)) = forked.first() {
-        keep = keep.max(usize::try_from(oldest).map_or(keep, |n| n.min(found.records.len())));
+    let receipt = scratch.join("operator.probe");
+    let mut dropped_probe = false;
+    if matches!(probe, Probe::Operator(_)) && receipt.exists() {
+        // Its lock first: a rehearsal of this build still running owns it (`canary.probe-busy`).
+        let mut previous = Probe::operator(&receipt)?;
+        // A scratch probe's body lives only in the scratch copy, emptied below. A copy still served (an interrupted
+        // deploy's build, left running) retires it as any watch does; one no longer served never can, and waiting on
+        // its socket refused every later rehearsal of this build (`canary.probe-pending`). Its receipt goes with the
+        // copy, by name in the deploy's record.
+        if UnixStream::connect(socket_path(scratch)).is_ok() {
+            cleanup_operator(&socket_path(scratch), c, &mut previous, &mut || None)?;
+        } else {
+            dropped_probe = true;
+        }
     }
+    let _ = std::fs::remove_dir_all(scratch);
+    std::fs::create_dir_all(scratch).map_err(|e| format!("rehearsal.scratch: {e}"))?;
+    // The release's entries, when it staged some: the new build is rehearsed with what its restart will read.
+    let staged = Some(state.join(ENTRIES_NEXT)).filter(|next| next.is_dir());
+    let entries = staged.unwrap_or_else(|| state.join("entries"));
+    let named = |e: String| format!("rehearsal.{e}");
+    copy_support(state, scratch, &entries).map_err(named)?;
+    let served = &log_path(state);
+    let copied = copy_log(state, scratch, window).map_err(named)?;
+    let served_len = (copied.found.end + copied.found.torn.map_or(0, |t| t.dropped)) as u64;
     // The recorded intents, one group per tick that answered them, fed a tick at a time in that order.
     let mut fed: Vec<Vec<Fed>> = Vec::new();
-    for r in &found.records[keep..] {
+    for r in copied.found.after(copied.to) {
         let Ok(Value::Map(part)) = decode(r).map(|d| d.value) else {
             continue;
         };
@@ -1287,52 +1374,6 @@ pub fn rehearse(
         }
     }
     let total: usize = fed.iter().map(Vec::len).sum();
-    let receipt = scratch.join("operator.probe");
-    let mut dropped_probe = false;
-    if matches!(probe, Probe::Operator(_)) && receipt.exists() {
-        // Its lock first: a rehearsal of this build still running owns it (`canary.probe-busy`).
-        let mut previous = Probe::operator(&receipt)?;
-        // A scratch probe's body lives only in the scratch copy, emptied below. A copy still served (an interrupted
-        // deploy's build, left running) retires it as any watch does; one no longer served never can, and waiting on
-        // its socket refused every later rehearsal of this build (`canary.probe-pending`). Its receipt goes with the
-        // copy, by name in the deploy's record.
-        if UnixStream::connect(socket_path(scratch)).is_ok() {
-            cleanup_operator(&socket_path(scratch), c, &mut previous, &mut || None)?;
-        } else {
-            dropped_probe = true;
-        }
-    }
-    let _ = std::fs::remove_dir_all(scratch);
-    std::fs::create_dir_all(scratch).map_err(|e| format!("rehearsal.scratch: {e}"))?;
-    for name in FOLDER {
-        if state.join(name).exists() {
-            copy_tree(&state.join(name), &scratch.join(name))
-                .map_err(|e| format!("rehearsal.scratch: {name}: {e}"))?;
-        }
-    }
-    for (_, ckpt) in forked.iter().filter(|(n, _)| *n <= keep as u64) {
-        let to = scratch.join("checkpoints");
-        std::fs::create_dir_all(&to)
-            .and_then(|()| std::fs::copy(ckpt, to.join(ckpt.file_name().unwrap_or_default())))
-            .map_err(|e| format!("rehearsal.scratch: {}: {e}", ckpt.display()))?;
-    }
-    // The release's entries, when it staged some: the new build is rehearsed with what its restart will read.
-    if state.join(ENTRIES_NEXT).is_dir() {
-        let _ = std::fs::remove_dir_all(scratch.join("entries"));
-        copy_tree(&state.join(ENTRIES_NEXT), &scratch.join("entries"))
-            .map_err(|e| format!("rehearsal.scratch: {ENTRIES_NEXT}: {e}"))?;
-    }
-    let copy = log_path(scratch);
-    let store = FileStore::open(&copy).map_err(|e| format!("rehearsal.scratch: {e}"))?;
-    let (mut log, _) = Log::open(store, epoch).map_err(|e| format!("rehearsal.scratch: {e}"))?;
-    for r in &found.records[..keep] {
-        log.append(r.clone())
-            .map_err(|e| format!("rehearsal.scratch: {e}"))?;
-    }
-    log.wait_durable(keep as u64)
-        .map_err(|e| format!("rehearsal.scratch: {e}"))?;
-    drop(log.close());
-
     let err = std::fs::File::create(scratch.join("worldd.err"))
         .map_err(|e| format!("rehearsal.scratch: {e}"))?;
     let mut serve = Command::new(build);
@@ -1433,19 +1474,15 @@ pub fn rehearse(
         (Err(e), Err(cleanup)) => Err(format!("{e}; {cleanup}")),
     }
     .map_err(|e| format!("rehearsal.{e}"))?;
-    let after = std::fs::read(served).unwrap_or_default();
-    let served_kept =
-        after.len() >= served_len && to_hex(&sha256(&after[..served_len])) == served_sha;
     Ok(Rehearsal {
         scratch: scratch.to_path_buf(),
-        copied: keep,
+        copied: (copied.to - copied.from) as usize,
         fed: total,
         ended,
         receipts,
         refused,
         served_len,
-        served_sha,
-        served_kept,
+        served_kept: still_holds(served, &copied.found, served_len),
         dropped_probe,
     })
 }
@@ -1608,18 +1645,8 @@ pub fn left_out(
     let unasked = |why: String| format!("entries.unasked: {why}");
     let _ = std::fs::remove_dir_all(scratch);
     std::fs::create_dir_all(scratch).map_err(|e| unasked(format!("scratch: {e}")))?;
-    // The checkpoints before the log, so the copied log reaches every one of them.
-    let kept = checkpoints(state);
-    for name in FOLDER {
-        let from = match (name, entries) {
-            ("entries", Some(mix)) => mix.to_path_buf(),
-            _ => state.join(name),
-        };
-        if from.exists() {
-            copy_tree(&from, &scratch.join(name))
-                .map_err(|e| unasked(format!("scratch: {name}: {e}")))?;
-        }
-    }
+    let own = state.join("entries");
+    copy_support(state, scratch, entries.unwrap_or(&own)).map_err(unasked)?;
     let (out, err) = (scratch.join("unread.out"), scratch.join("worldd.err"));
     let mut ask = cleared(build);
     ask.args(["entries", "unread", "--dir"]).arg(scratch);
@@ -1641,29 +1668,8 @@ pub fn left_out(
         }
         _ => {}
     }
-    let bytes = std::fs::read(log_path(state)).map_err(|e| unasked(format!("no log: {e}")))?;
-    let found = recover(&bytes).map_err(|e| unasked(format!("log unread: {e}")))?;
-    let epoch = found.header.map_or(1, |h| h.epoch);
+    copy_log(state, scratch, 0).map_err(unasked)?;
     let io = |e: std::io::Error| unasked(format!("scratch: {e}"));
-    for (_, ckpt) in kept
-        .iter()
-        .filter(|(n, _)| *n <= found.records.len() as u64)
-    {
-        let to = scratch.join("checkpoints");
-        std::fs::create_dir_all(&to)
-            .and_then(|()| std::fs::copy(ckpt, to.join(ckpt.file_name().unwrap_or_default())))
-            .map_err(io)?;
-    }
-    let store =
-        FileStore::open(&log_path(scratch)).map_err(|e| unasked(format!("scratch: {e}")))?;
-    let (mut log, _) = Log::open(store, epoch).map_err(|e| unasked(format!("scratch: {e}")))?;
-    for r in &found.records {
-        log.append(r.clone())
-            .map_err(|e| unasked(format!("scratch: {e}")))?;
-    }
-    log.wait_durable(found.records.len() as u64)
-        .map_err(|e| unasked(format!("scratch: {e}")))?;
-    drop(log.close());
     let said = File::create(&err).map_err(io)?;
     let child = cleared(build)
         .arg("serve")
@@ -1890,12 +1896,11 @@ pub enum Ended {
     Refused { why: String },
 }
 
-/// The records in the world's served log now.
-pub fn records(state: &Path) -> usize {
-    std::fs::read(log_path(state))
-        .ok()
-        .and_then(|b| recover(&b).ok())
-        .map_or(0, |f| f.records.len())
+/// The records the world has written to its served log, those a compaction gave back among them; why, when they cannot
+/// be counted (never 0 then: that would read as a build that wrote nothing).
+pub fn records(state: &Path) -> Result<u64, String> {
+    let found = look(&log_path(state)).map_err(|e| e.to_string())?;
+    Ok(found.first + found.records.len() as u64)
 }
 
 /// One world, one deploy.
@@ -1975,7 +1980,14 @@ impl Deploy<'_> {
             "rehearsed on a scratch copy: {} records copied, {} recorded intents fed, {} named ends",
             r.copied, r.fed, r.ended
         ));
-        let before = records(&state);
+        let before = match records(&state) {
+            Ok(n) => n,
+            Err(e) => {
+                let why = format!("deploy.records-uncounted: {e}");
+                note(format!("not deployed: {why}"));
+                return (Ended::NotDeployed { why }, tl, Some(r));
+            }
+        };
         if let Err(why) = set_pin(self.store, &self.world, new) {
             return (Ended::NotDeployed { why }, tl, Some(r));
         }
@@ -2029,7 +2041,15 @@ impl Deploy<'_> {
             Err(f) => f,
         };
         note(format!("fault: {fault}"));
-        let wrote = records(&state) > before;
+        // It wrote nothing only where the log holds exactly what it held. One that cannot be counted, or holds fewer,
+        // is taken as written, as the rollback by hand takes every one: the schemas are compared then.
+        let now = records(&state);
+        let wrote = now != Ok(before);
+        note(match now {
+            Ok(n) if n >= before => format!("the new build wrote {} records", n - before),
+            Ok(n) => format!("the log holds {n} records, {before} before: taken as written to"),
+            Err(e) => format!("the log's records cannot be counted, taken as written to: {e}"),
+        });
         // Code rolls back, data never: the world's own entries go back only when the new build wrote nothing under
         // the release's (a body may already hold a slot only they declare).
         // Under records the release's set stays, but for the kinds the old build cannot read (#9512, in the rollback).
@@ -2307,6 +2327,203 @@ mod tests {
             writes: writes.iter().map(|x| x.to_string()).collect(),
             ..Schemas::default()
         }
+    }
+
+    /// Writes the log in `state` on to `n` records and compacts it to begin at record `cut`, as a compactor does.
+    fn compacted_log(state: &Path, cut: u64, n: u64) {
+        use sim::log::compact::{Cut, prepare};
+        std::fs::create_dir_all(state).unwrap();
+        let path = log_path(state);
+        let (mut log, found) = Log::open(FileStore::open(&path).unwrap(), 1).unwrap();
+        let empty = encode(&Value::Map(BTreeMap::new())).unwrap();
+        for _ in found.first + found.records.len() as u64..cut {
+            log.append(empty.clone()).unwrap();
+        }
+        log.wait_durable(cut).unwrap();
+        let at = log.durable_at();
+        let durable = log.durable_mark();
+        durable.compact(prepare(&path, Cut { at, note: 0 }, at).unwrap().unwrap());
+        for _ in cut..n {
+            log.append(empty.clone()).unwrap();
+        }
+        log.wait_durable(n).unwrap();
+        // The writer finishes the copy just after the sync that `wait_durable` saw.
+        let until = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < until {
+            match durable.compacted() {
+                Some(done) => return assert_eq!(done.expect("compacted").at, at),
+                None => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+        panic!("the log was not compacted");
+    }
+
+    /// #9726: the records of a world whose log was compacted count on from its cut (they counted 0), and a log that
+    /// cannot be read has no count.
+    #[test]
+    fn a_compacted_logs_records_are_counted_from_the_worlds_first() {
+        let dir = std::env::temp_dir().join(format!("counted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        compacted_log(&dir, 12, 20);
+        assert_eq!(records(&dir), Ok(20));
+        let (mut log, _) = Log::open(FileStore::open(&log_path(&dir)).unwrap(), 1).unwrap();
+        log.append(vec![1]).unwrap();
+        log.wait_durable(21).unwrap();
+        drop(log.close());
+        assert_eq!(records(&dir), Ok(21), "one record more is seen");
+        std::fs::remove_file(log_path(&dir)).unwrap();
+        assert!(records(&dir).unwrap_err().starts_with("log-io"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #9726: after a fault the new build is taken to have written nothing only where the log holds exactly what it held
+    /// before the pin. A log it had compacted in the watch counted 0 records, so the world went back to a build that
+    /// does not read what was written, unasked. The check compares what the two builds say they read and write, never
+    /// the log, so it is made for a log that cannot be read too.
+    #[test]
+    fn i9726_a_fault_after_the_new_build_compacted_the_log_asks_whether_the_old_one_reads_it() {
+        use directoryd::directory::store::Memory;
+        use std::os::unix::fs::PermissionsExt;
+        /// The unit: its first start is the new build's, which does `wrote` to the log and ends; the next is the old
+        /// build's, which serves and answers the probe.
+        struct Stand {
+            wrote: fn(&Path),
+            state: PathBuf,
+            socket: PathBuf,
+            starts: usize,
+        }
+        impl Unit for Stand {
+            fn restart(&mut self) -> Result<(), String> {
+                self.starts += 1;
+                if self.starts == 1 {
+                    (self.wrote)(&self.state);
+                    return Ok(());
+                }
+                let listener = std::os::unix::net::UnixListener::bind(&self.socket)
+                    .map_err(|e| format!("stand-in: {e}"))?;
+                std::thread::spawn(move || {
+                    let (mut s, _) = listener.accept().unwrap();
+                    while let Ok(frame) = read_or_closed(&mut s, Duration::from_secs(10)) {
+                        let Value::Map(m) = decode(&frame).unwrap().value else {
+                            panic!("a map")
+                        };
+                        let answer = Value::Map(BTreeMap::from([
+                            (1, Value::Uint(1)),
+                            (wire::ASK, m[&wire::ASK].clone()),
+                            (wire::IDS, Value::Array(vec![Value::Bytes(vec![1])])),
+                        ]));
+                        if !send(&mut s, &encode(&answer).unwrap()) {
+                            return;
+                        }
+                    }
+                });
+                Ok(())
+            }
+            fn exited(&mut self) -> Option<String> {
+                Some("canary.exited: stand-in".into())
+            }
+        }
+        let root = std::env::temp_dir().join(format!("rb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let world = World {
+            lineage: [7; 16],
+            zone: Id::new(Scope([8; 16]), 1).unwrap(),
+        };
+        let state = state_path(&root, &world);
+        let socket = served_socket(&root, &world);
+        // A Unix socket's path is at most 104 bytes on macOS, whose temporary folder is a long one: the old build's
+        // start fails there, once the world is pinned back.
+        let fits = socket.as_os_str().len() < 104;
+        // The new build is the catch-up test's fake world; it writes two schemas, and one of the old builds reads both.
+        let exe = std::env::current_exe().unwrap();
+        let quoted = format!("'{}'", exe.to_string_lossy().replace('\'', "'\\''"));
+        let serves = format!(
+            "export {CHILD}=\"$5\" SOULS_REHEARSAL_DELAY_MS=0\nexec {quoted} --exact {NAME} --nocapture"
+        );
+        let build = |name: &str, schemas: &str, body: &str| {
+            let hash = crate::build_hash(name.as_bytes());
+            let path = build_path(&root, &hash);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let schemas = format!("[ \"$1\" != schemas ] || {{ printf '{schemas}'; exit 0; }}");
+            std::fs::write(&path, format!("#!/bin/sh\n{schemas}\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            hash
+        };
+        let reads_both = build("reads both", r"reads s\nreads t\nwrites s\n", "");
+        let reads_one = build("reads one", r"reads s\nwrites s\n", "");
+        let new = build("new", r"reads s\nreads t\nwrites s\nwrites t\n", &serves);
+        // What the log is at the deploy, and what the new build does to it before it ends.
+        let whole: fn(&Path) = |state| {
+            let (mut log, _) = Log::open(FileStore::open(&log_path(state)).unwrap(), 1).unwrap();
+            for _ in 0..3 {
+                log.append(encode(&Value::Map(BTreeMap::new())).unwrap())
+                    .unwrap();
+            }
+            log.wait_durable(3).unwrap();
+            drop(log.close());
+        };
+        let compacted: fn(&Path) = |state| compacted_log(state, 5, 8);
+        let more: fn(&Path) = |state| compacted_log(state, 9, 12);
+        let nothing: fn(&Path) = |_| {};
+        let damaged: fn(&Path) = |state| {
+            let mut bytes = std::fs::read(log_path(state)).unwrap();
+            bytes[sim::log::HEADER_LEN + sim::log::HEAD_LEN] ^= 1;
+            std::fs::write(log_path(state), bytes).unwrap();
+        };
+        let fewer: fn(&Path) = |state| {
+            std::fs::remove_file(log_path(state)).unwrap();
+            drop(Log::open(FileStore::open(&log_path(state)).unwrap(), 1).unwrap());
+        };
+        for (held, wrote, old, back, said) in [
+            (whole, compacted, &reads_one, false, "wrote 5 records"),
+            (whole, compacted, &reads_both, true, "wrote 5 records"),
+            (compacted, more, &reads_one, false, "wrote 4 records"),
+            (compacted, more, &reads_both, true, "wrote 4 records"),
+            (compacted, nothing, &reads_one, true, "wrote 0 records"),
+            (whole, damaged, &reads_one, false, "cannot be counted"),
+            (whole, damaged, &reads_both, true, "cannot be counted"),
+            (whole, fewer, &reads_one, false, "holds 0 records, 3 before"),
+        ] {
+            let _ = std::fs::remove_dir_all(&state);
+            std::fs::create_dir_all(&state).unwrap();
+            held(&state);
+            let store = Memory::default();
+            set_pin(&store, &world, old).unwrap();
+            let d = Deploy {
+                store: &store,
+                root: &root,
+                world,
+                canary: Canary {
+                    window: Duration::from_secs(1),
+                    start_within: Duration::from_secs(5),
+                    answer_within: Duration::from_millis(200),
+                    every: Duration::from_millis(100),
+                },
+                window: 2,
+                leave_asleep: false,
+            };
+            let mut unit = Stand {
+                wrote,
+                state: state.clone(),
+                socket: socket.clone(),
+                starts: 0,
+            };
+            let (ended, tl, _) = d.run(&new, &mut unit, &mut Probe::Ask(0));
+            let pinned = pin(&store, &root, &world).unwrap().0;
+            if back {
+                assert_eq!((&pinned, unit.starts), (old, 2), "{ended:?} {tl:?}");
+                let rolled_back = matches!(ended, Ended::RolledBack { .. });
+                assert!(rolled_back || !fits, "{ended:?} {tl:?}");
+            } else {
+                assert_eq!((&pinned, unit.starts), (&new, 1), "{ended:?} {tl:?}");
+                assert!(
+                    matches!(&ended, Ended::Refused { why } if why.starts_with("rollback.schema-unread")),
+                    "{ended:?} {tl:?}"
+                );
+            }
+            assert!(tl.0.iter().any(|(_, s)| s.contains(said)), "{said}: {tl:?}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// #9486: a switch back to a build that does not read the public stream format the new one writes is said, and
@@ -3463,6 +3680,11 @@ mod tests {
             std::fs::read_to_string(state.join("entries/a.json")).unwrap(),
             "a newer"
         );
+        // A world whose log was compacted is asked as any other (#9726).
+        std::fs::remove_file(log_path(&state)).unwrap();
+        compacted_log(&state, 5, 9);
+        let left = left_out(&old, &state, &scratch, None, within).expect("asked, compacted");
+        assert_eq!(left.len(), 1, "{left:?}");
         // A build that has the command: no start (this one has none to give).
         let new = planted(
             &root,
