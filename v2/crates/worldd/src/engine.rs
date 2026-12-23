@@ -8342,6 +8342,11 @@ impl Engine {
                 }),
             });
             let owed = self.rider_held(tr, c, activity, load, now);
+            if let Some(k) = self.carries.get(&activity) {
+                let here = self.kept.get(&activity).and_then(|k| k.1);
+                let k = (k.planning_copy(), here, now + 90_000_000, 0);
+                crate::stalled::PROBE.with_borrow_mut(|p| p.get_or_insert(k).3 += 0);
+            }
             let Some(left) = left.filter(|_| owed) else {
                 continue;
             };
@@ -8682,6 +8687,11 @@ impl Engine {
             eprintln!("worldd: the ground's fixed geometry was not read: {e}");
         }
         self.landed.clear();
+        let mint = self.mint.clone();
+        crate::stalled::probe(live, now, || {
+            let mut mint = mint;
+            mint.mint().ok()
+        });
         if !self.steered.is_empty() {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
             self.out.extend(home);

@@ -287,6 +287,55 @@ pub struct Trial {
     pub again: i64,
 }
 
+/// Scratch measurement, not for main: a restart's first load, tried again and again with the allocator's bytes read.
+pub(crate) type Probe = (Carry, Option<super::engine::Here>, i64, u32);
+thread_local! {
+    pub(crate) static PROBE: std::cell::RefCell<Option<Probe>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn probe(tree: &Tree, now: i64, transfer: impl FnOnce() -> Option<Id>) {
+    PROBE.with_borrow_mut(|p| {
+        let Some((carry, here, next, n)) = p.as_mut() else {
+            return;
+        };
+        if now < *next || *n >= 6 {
+            return;
+        }
+        *next = now + 15_000_000;
+        *n += 1;
+        let n = *n;
+        let Some(transfer) = transfer() else { return };
+        let mb = || {
+            let (used, held) = crate::measures::MEMORY.get().and_then(|m| m()).unwrap_or((0, 0));
+            (used >> 20, held >> 20)
+        };
+        let before = mb();
+        let from = steady_us();
+        let copy = tree.frozen();
+        let copied = steady_us() - from;
+        let mut t = Trial::begin(carry.planning_copy(), copy, *here, now, transfer);
+        let began = steady_us();
+        std::thread::spawn(move || {
+            let mut peak = before;
+            let mut quick = None;
+            while quick.is_none() {
+                quick = t.answer();
+                let m = mb();
+                peak = (peak.0.max(m.0), peak.1.max(m.1));
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            let took = (steady_us() - began) / 1000;
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let after = mb();
+            std::thread::sleep(std::time::Duration::from_secs(11));
+            let later = mb();
+            eprintln!(
+                "worldd: carry trial {n}: quick {quick:?}, copy on the clock {copied} us, whole {took} ms; MB (in use, held): before {before:?} peak {peak:?} after 1 s {after:?} after 12 s {later:?}"
+            );
+        });
+    });
+}
+
 impl Trial {
     /// Begins one of `carry`'s break-off at `now`, `here` where its crew's node was found.
     pub fn begin(
