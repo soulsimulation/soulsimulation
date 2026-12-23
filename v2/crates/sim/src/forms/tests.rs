@@ -2886,6 +2886,49 @@ impl Bench {
     }
 }
 
+/// #8746: a form's sit out of reach with a body in its way gives that body to the host ([`Forms::way_named`]), which
+/// says "somebody" of one kept from the asker, as it does at a wait's bound; with nobody there, none.
+#[test]
+fn i8746_a_forms_sit_out_of_reach_gives_the_body_in_its_way_to_the_host() {
+    for there in [false, true] {
+        let (mut b, body, chair, slot, stand) = seat_bench();
+        b.snap.far = true;
+        let by = there.then(|| {
+            let by = b.mint.mint().expect("id");
+            let frame = Frame {
+                node: fixture(1),
+                slot: None,
+            };
+            let placed = b.surfaces[&fixture(1)]
+                .place(by, frame, Vec3::new(0, 0, stand.z / 2), Quat::IDENTITY)
+                .expect("placed");
+            b.c.add(family(), placed).expect("added");
+            by
+        });
+        let sit = skills::form_runner::Step::Sit {
+            slot,
+            lie: false,
+            stand: false,
+            on: None,
+        };
+        b.steps(body, chair, vec![sit], intent(body, 0), Limits::default())
+            .expect("started");
+        b.run(30_000_000);
+        let e = b.forms.ended.pop().expect("ended");
+        println!("#8746 a form's sit, somebody there {there}: {:?}", e.why);
+        assert_eq!(e.how.as_str(), "out-of-reach");
+        assert_eq!(b.forms.way_named.values().next().copied(), by);
+        assert_eq!(b.forms.way_named.contains_key(&e.run), there);
+        if let Some(by) = by {
+            assert!(
+                e.why
+                    .expect("words")
+                    .contains(&replica::world_model::show(by))
+            );
+        }
+    }
+}
+
 /// #4187 review: an act waiting on its body's seat step that is itself cancelled, or whose deadline passes, is left
 /// alone and never starts. `worldd` does both through one call, the leave naming the act (`souls:cancel` names it by
 /// its sequence; the deadline sweep by its id). The run it waited on goes on and ends `done`.
