@@ -3553,6 +3553,42 @@ impl view_out::History for OnDisk {
     }
 }
 
+/// The world at `dir` as its disk has it now: its newest checkpoint and the log after it. Only read, so the world may be
+/// running; a record it is still writing is not there yet.
+pub(crate) fn on_disk(dir: &Path) -> Result<Replica, String> {
+    let header =
+        Header::read(&std::fs::read(dir.join("header")).map_err(io(dir))?).map_err(refusal)?;
+    let checkpoints = dir.join("checkpoints");
+    let newest = match checkpoints.is_dir() {
+        true => answers::restore(&checkpoints).map_err(refusal)?,
+        false => None,
+    };
+    let (mut world, mut from, at) = match newest {
+        Some(r) => (
+            Replica::restored(header, r.tree, r.root.version.sequence),
+            r.root.record,
+            r.root.log,
+        ),
+        None => (Replica::start(header.stored()).map_err(refusal)?, 0, None),
+    };
+    let mut log = LogReader {
+        path: dir.join("log"),
+        at,
+    };
+    loop {
+        let was = log.at;
+        let (records, reached) = log.batch(from, u64::MAX).map_err(refusal)?;
+        for (_, bytes) in records.iter().filter(|(_, b)| !recorder::is_input(b)) {
+            let part = replica::effects::Part::read(bytes).map_err(refusal)?;
+            world.apply(&part).map_err(refusal)?;
+        }
+        if records.is_empty() && log.at == was {
+            return Ok(world);
+        }
+        from = from.max(reached);
+    }
+}
+
 impl LogReader {
     /// The bytes one batch reads; a record longer than that is read whole.
     const BATCH: usize = 8 << 20;
@@ -5156,6 +5192,11 @@ fn serve(args: &[String]) -> R<()> {
     println!("{backup}");
     cfg.synced = Some(tx);
     cfg.synced_to = Some(Arc::clone(&synced_to));
+    // #9464: the load the run before ended itself on, if it did: this start leaves it held.
+    cfg.build = build_id();
+    cfg.note = worldd::stalled::read(&dir);
+    let work = cfg.work.clone();
+    let mut noted = Some(dir.clone());
     // A failed log or text store ends the process by name; the unit restarts the world from its log (#4134).
     cfg.halted = Some(answers::exit_on_halt());
     // E6's day, night and weather on the world's calendar in its own zone, written at the first tick of a world whose
@@ -5404,7 +5445,12 @@ fn serve(args: &[String]) -> R<()> {
     worldd::directory::watch(told, world.events.clone(), answers);
     // A served test's clock stops between its runs by design: no watchdog reads it as stalled (#6999).
     if !test_clock {
-        crate::watchdog::watch(world.beat.clone(), world.real, crate::watchdog::LIMIT_MS);
+        crate::watchdog::watch(
+            world.beat.clone(),
+            world.real,
+            crate::watchdog::LIMIT_MS,
+            (dir.clone(), build_id(), work),
+        );
     }
     let views_dir = views.clone();
     // "Listening" means the world takes connections: its engine has started and its clock runs. A connection needs
@@ -5461,6 +5507,10 @@ fn serve(args: &[String]) -> R<()> {
                     hand(s);
                 }
                 if to != i64::MIN {
+                    // The first tick is on the disk, and with it what the note said (#9464).
+                    if let Some(dir) = noted.take() {
+                        worldd::stalled::remove(&dir);
+                    }
                     stream_handed.handed_to(to);
                 }
             }
