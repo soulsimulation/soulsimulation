@@ -1,0 +1,39 @@
+name: trial-refusals-say
+on: { push: { branches: [trial/refusals-say] } }
+permissions: { contents: read }
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Checks
+        working-directory: v2
+        run: |
+          set +e
+          bad=0
+          cargo fmt --all; echo "PATCH-BEGIN"; git diff --no-color -- crates | base64 -w 160; echo "PATCH-END"
+          t() { n=$1; shift; "$@" > /tmp/$n.log 2>&1; r=$?; grep -E 'panicked|left:|right:|FAILED|failed|^error|test result|#9990' -A6 /tmp/$n.log | cut -c1-500 | head -200; echo "EXIT $n=$r"; }
+          bash -c 'eval "$(sed -n "/^ENGINE_OWN=/,/^no_kind_names()/p" tools/ci.sh | sed "\$d")"; kind_names'; k=$?; echo "EXIT names=$k"
+          cargo clippy --locked -p worldd -p sim --all-targets -- -D warnings 2>&1 | grep -E -A14 '^(error|warning)' | head -160; l=${PIPESTATUS[0]}; echo "EXIT clippy=$l"
+          t lib cargo test --locked -p worldd --lib -- --nocapture i9990 needs::; bad=$((bad + (r != 0)))
+          t acts cargo test --locked -p worldd --test acts -- --nocapture --test-threads=1 i9990 i10005 named_args; bad=$((bad + (r != 0)))
+          sed -i 's/ASKS: usize = 16;/ASKS: usize = usize::MAX;/' crates/worldd/src/acts/ways.rs
+          t before cargo test --locked -p worldd --lib -- --nocapture i9990_one_refusal; [ $r != 0 ] && grep -q panicked /tmp/before.log || { bad=$((bad + 1)); echo "NOT FAILING BEFORE"; }
+          echo "EXITS bad=$bad clippy=$l names=$k"; [ "$bad$l$k" = 000 ]
