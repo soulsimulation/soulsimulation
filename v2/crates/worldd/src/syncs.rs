@@ -533,10 +533,7 @@ mod tests {
         };
         let soul = Some(Actor::Soul(Id::new(Scope([9; 16]), 1).unwrap()));
         let creator = Some(Actor::Creator(Id::new(Scope([9; 16]), 2).unwrap()));
-        assert_eq!(
-            read(&sync_as(&tree, &kept, &mut w, creator)),
-            (true, true)
-        );
+        assert_eq!(read(&sync_as(&tree, &kept, &mut w, creator)), (true, true));
         for asker in [soul, None] {
             let mut copy = sync_as(&tree, &kept, &mut w, asker);
             assert_eq!(read(&copy), (true, false));
@@ -595,7 +592,9 @@ mod tests {
             }
         }
 
+        /// Time passes, once the thread has taken all it was sent before.
         fn pass(&self, d: Duration) {
+            self.held();
             (self.passed).fetch_add(d.as_secs(), std::sync::atomic::Ordering::SeqCst);
         }
 
@@ -641,7 +640,10 @@ mod tests {
         }
 
         fn hashes(&self) -> Vec<Option<Vec<u8>>> {
-            match self.ask((wire::IDS, Value::Array(vec![]))).remove(&wire::IDS) {
+            match self
+                .ask((wire::IDS, Value::Array(vec![])))
+                .remove(&wire::IDS)
+            {
                 Some(Value::Array(hs)) => (hs.into_iter())
                     .map(|h| match h {
                         Value::Bytes(b) => Some(b).filter(|b| !b.is_empty()),
@@ -721,11 +723,21 @@ mod tests {
             .expect("the thing's record in the copy");
         let without: Vec<u64> = has.into_iter().filter(|f| *f != field).collect();
         assert_eq!(fields_in(copy.record(&told).unwrap(), thing), Some(without));
-        assert_eq!(soul.records(std::slice::from_ref(&real)), [Vec::<u8>::new()], "withheld");
+        assert_eq!(
+            soul.records(std::slice::from_ref(&real)),
+            [Vec::<u8>::new()],
+            "withheld"
+        );
 
         let asks = [
-            ("the real record alone", records_of(std::slice::from_ref(&real))),
-            ("its own record alone", records_of(std::slice::from_ref(&told))),
+            (
+                "the real record alone",
+                records_of(std::slice::from_ref(&real)),
+            ),
+            (
+                "its own record alone",
+                records_of(std::slice::from_ref(&told)),
+            ),
             ("both", records_of(&[real, told])),
             ("the hashes", (wire::IDS, Value::Array(vec![]))),
             ("the bodies", (wire::BODIES, Value::Uint(1))),
@@ -974,7 +986,13 @@ mod tests {
         let header = import_eden::header(root, &im.rules).unwrap();
         let rows = |last: Id| {
             let row = |id: Id| Value::Array(vec![Value::Uint(7), id.to_value(), root.to_value()]);
-            Value::Array([[root; 40].as_slice(), &[last]].concat().into_iter().map(row).collect())
+            Value::Array(
+                [[root; 40].as_slice(), &[last]]
+                    .concat()
+                    .into_iter()
+                    .map(row)
+                    .collect(),
+            )
         };
         let set = |(field, to)| ChangeRec {
             change: Change::Set {
