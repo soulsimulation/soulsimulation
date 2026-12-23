@@ -116,6 +116,56 @@ fn i9559_a_leave_that_waits_over_a_restart_has_one_true_end() {
     waiting_leaves("leave-waits-restart", true);
 }
 
+/// A leave whose own expiry passes while it waits is refused `intent.expired`, and that is true too: once the body has
+/// gone the Soul is still in the crew, holding. Before, it had no answer from the world, and it left.
+#[test]
+fn i9559_a_leave_that_runs_out_while_it_waits_is_never_carried_out() {
+    let mut c = Case::under_load("leave-runs-out");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let (a, b) = (c.at(0), c.at(1));
+    let center = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+    c.walk(2, center);
+    let hand = &mut c.hands[1];
+    hand.sequence += 1;
+    let leave = Intent {
+        actor: Actor::Soul(hand.soul),
+        verb: Name::new("activity:leave").unwrap(),
+        target: Some(Target::Node(crew)),
+        parameters: BTreeMap::new(),
+        sequence: hand.sequence,
+        basis: basis(hand.lineage, 0),
+        expiry: answers::now() + 14_000_000,
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: None,
+        body: None,
+        reflex: false,
+    };
+    hand.send_bytes(encode(&leave.to_value()).unwrap());
+    told_it_waits(&mut c, 1, 5);
+    let end = Instant::now() + Duration::from_secs(30);
+    let got = loop {
+        match heard(&mut c.hands[1], 5) {
+            Some(got) if got.kind != 3 => break got,
+            _ => assert!(Instant::now() < end, "the leave never ran out"),
+        }
+    };
+    assert_eq!(got.kind, 2, "it ran out: {got:?}");
+    assert!(
+        got.why.starts_with("intent.expired you are still in the crew"),
+        "in words: {got:?}"
+    );
+    c.walk(2, Vec3::new(center.x + 3 * M, 0, center.z));
+    std::thread::sleep(Duration::from_secs(5));
+    assert_eq!(times_left(&c.w, crew, c.w.souls[1]), 0, "it did not leave");
+    assert_eq!(
+        where_is(&c.w, c.nodes["crate"]).0,
+        Some(crew),
+        "the crew still holds the load"
+    );
+}
+
 /// A leave of a crew that is over, or that the Soul has left, says so in words. Before, it was a bare
 /// `act.not-written`.
 #[test]
