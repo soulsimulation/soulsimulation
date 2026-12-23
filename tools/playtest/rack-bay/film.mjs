@@ -3,9 +3,10 @@
 // local world, four real Soul clients with fake minds, one `join` and one `leave` each), its page recorded uncut at real
 // speed by launch-video/capture.mjs, from ten seconds before the build opens to ten seconds after the last leave.
 //
-//   node tools/playtest/rack-bay/film.mjs --out <file.mp4> [--plan mars:deck_single] [--camera x,y,z/x,y,z/fov]
+//   node tools/playtest/rack-bay/film.mjs --out <file.mp4> [--plan mars:deck_single] [--camera x,y,z/x,y,z/fov[@seconds] ...]
 //        [--hour HH:MM] [--weather clear] [--size 1920x1080] [--fps 60] [--mbps 40] [--stills <folder> --cameras <a> --cameras <b>]
 //
+// More than one --camera is one slow move: each is reached at its `@seconds` into the film, and the last is kept.
 // --stills: no film; the staged site from each named camera, two seconds each, to choose a place from. It needs what
 // arena/new-engine/old-page.mjs needs, and a graphics card for the full frame rate.
 import { mkdir } from 'node:fs/promises';
@@ -31,9 +32,17 @@ export function cameraOf(text) {
   return { position, target, fov: fov[0] };
 }
 
+/** One place, or a move through several, each `<camera>@<seconds into the film>`. */
+export function moveOf(cameras) {
+  if (cameras.length === 1) return { fixed: cameraOf(cameras[0].split('@')[0]) };
+  const path = cameras.map(text => { const [pose, at] = text.split('@'); return { at: Number(at ?? NaN), ...cameraOf(pose) }; });
+  if (!path.every((p, i) => p.at >= 0 && (i === 0 || p.at > path[i - 1].at))) throw Error('each camera of a move is <camera>@<seconds>, in order');
+  return { path };
+}
+
 async function main(argv) {
   const { values: o } = parseArgs({ args: argv, options: {
-    out: { type: 'string' }, plan: { type: 'string', default: 'mars:deck_single' }, camera: { type: 'string', default: CAMERA },
+    out: { type: 'string' }, plan: { type: 'string', default: 'mars:deck_single' }, camera: { type: 'string', multiple: true, default: [CAMERA] },
     hour: { type: 'string', default: '16:00' }, weather: { type: 'string', default: 'clear' }, size: { type: 'string', default: '1920x1080' },
     fps: { type: 'string', default: '60' }, mbps: { type: 'string', default: '40' }, stills: { type: 'string' }, cameras: { type: 'string', multiple: true, default: [] },
   } });
@@ -44,7 +53,7 @@ async function main(argv) {
     const url = new URL(page);
     if (o.weather !== 'world') url.searchParams.set('weather', o.weather);
     return capture({ url: url.href, out: resolve(out), size: o.size, hour: more.hour ?? o.hour, fps: Number(o.fps), mbps: Number(o.mbps), preset: 'veryfast', log: console.error,
-      shot: cameraShot({ fixed: cameraOf(camera) }, more.seconds, width / height), ...more });
+      shot: cameraShot(moveOf([camera].flat()), more.seconds, width / height), ...more });
   };
   const t0 = Date.now(), say = (...words) => console.error(((Date.now() - t0) / 1000).toFixed(1), ...words);
   const onError = error => say('failed', error.step ?? '', error.detail ?? '', error.stack ?? error);
@@ -52,7 +61,7 @@ async function main(argv) {
     await mkdir(o.stills, { recursive: true });
     await rehearseLocal({ plan: o.plan, onError, onReady: async ({ page }) => {
       // a camera may carry its own hour: x,y,z/x,y,z/fov@HH:MM
-      for (const [i, camera] of (o.cameras.length ? o.cameras : [o.camera]).entries()) {
+      for (const [i, camera] of (o.cameras.length ? o.cameras : o.camera).entries()) {
         const [pose, hour] = camera.split('@');
         await take(page, join(o.stills, `camera-${i + 1}.mp4`), pose, { seconds: 2, settle: 4, ...(hour ? { hour } : {}) });
         say(`camera ${i + 1}: ${camera}`);
