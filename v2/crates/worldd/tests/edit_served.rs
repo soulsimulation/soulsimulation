@@ -4267,6 +4267,8 @@ mod slow_edit;
 
 #[path = "edit_served/held_unstuck.rs"]
 mod held_unstuck;
+#[path = "edit_served/last_way_shut.rs"]
+mod last_way_shut;
 #[path = "edit_served/teardown.rs"]
 mod teardown;
 
