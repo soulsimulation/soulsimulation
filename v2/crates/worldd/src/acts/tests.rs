@@ -5143,3 +5143,105 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
     }
     assert!(other_floor > 0, "a thing on another floor");
 }
+
+/// A thing shown to one Soul alone: the world picks it for nobody; that Soul may name it, and to any other it is not in
+/// the world, in the words of a thing that never was.
+#[test]
+fn a_thing_shown_to_one_soul_is_named_by_it_alone() {
+    use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Rest};
+    use replica::encode::{Value, encode};
+    use replica::pose::{Frame, Pose, Quat, Support};
+    use replica::world_model::Audience;
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let mut tree = imported.tree;
+    let ground = imported.nodes["ground"];
+    let first = |tree: &replica::tree::Tree| {
+        let all = tree.children(tree.handle(ground).unwrap()).unwrap();
+        let n = all.iter().filter_map(|h| tree.node(*h));
+        n.filter(|n| n.place().is_some())
+            .map(|n| (n.id(), n.kind().clone()))
+            .next()
+            .unwrap()
+    };
+    let (this, kind) = first(&tree);
+    let id = |n| Id::new(Scope([0xc8; 16]), n).unwrap();
+    let (its, other, thing) = (id(1), id(2), id(3));
+    let audience = Audience::Of(its);
+    let effect = Effect {
+        envelope: Envelope {
+            sequence: tree.to_state().next,
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience,
+            node: thing,
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change: Change::Create {
+                node: thing,
+                kind,
+                pose: Pose {
+                    frame: Frame {
+                        node: this,
+                        slot: None,
+                    },
+                    position: Vec3::ZERO,
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: this,
+                        height: 0,
+                    },
+                },
+                audience,
+                fields: BTreeMap::new(),
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    let part = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(header.hash().to_bytes())),
+        (2, Value::Array(vec![effect.to_value()])),
+    ])))
+    .unwrap();
+    tree.apply(&header, &replica::effects::Part::read(&part).unwrap())
+        .expect("the thing made");
+    let entry = replica::rules::json::parse(
+        r#"{"forms": {"use": {"takes": {"x": {"type": "thing", "select": {"of": "things", "in": "this", "anchor": "this",
+          "order": "nearest", "rank": 1}}}, "effects": [{"change": "remove", "what": {"arg": "x"}}]}}}"#,
+    )
+    .unwrap();
+    let takes = entry
+        .get("forms")
+        .and_then(|f| f.get("use")?.get("takes")?.get("x"));
+    let select = takes.and_then(|t| t.get("select")).unwrap();
+    let ask = |who: Id| {
+        let args = BTreeMap::from([("x".to_owned(), skills::form_runner::Arg::Node(thing))]);
+        let world = (&tree, &Json::Null, &[][..]);
+        named_right(
+            world,
+            &entry,
+            "use",
+            &args,
+            (this, who),
+            (None, None),
+            None,
+            0,
+        )
+    };
+    assert_eq!(ask(its), Ok(()), "its own");
+    let said = ask(other).expect_err("another's");
+    assert_eq!(said, refusal("thing-missing", gone_words(thing)));
+    for who in [its, other] {
+        let near = OnceLock::new();
+        let (ranked, _) =
+            ranked_things(&tree, &Json::Null, &near, select, this, who, None).expect("read");
+        assert!(
+            ranked.iter().all(|(_, id)| *id != thing),
+            "picked for nobody"
+        );
+    }
+}
