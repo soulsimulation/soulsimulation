@@ -15,6 +15,11 @@ export function followLink(worldUrl: string, soulId: string) {
   const u = new URL(worldUrl, location.origin); u.searchParams.set('follow', '1'); u.hash = soulFragment(soulId);
   return u.pathname + u.search + u.hash;
 }
+/** #9693: why the Soul of an archived world is offline, in the words its owner's own agent uses too (the Soul client). */
+export const archivedText = (name: string) => `This world is archived: it was taken down on purpose, and nothing is broken. ${name === 'Unnamed Soul' ? 'Your Soul' : name} is not retired, and nothing of it is lost. `
+  + "It can go on there if the world is restored: ask the world's creator, or the site's operator, who can restore it.";
+/** Whether every world the Soul lives in is archived: it is offline for that reason. */
+export const isAway = (soul: Pick<HomeSoul, 'worlds'>) => soul.worlds.length > 0 && soul.worlds.every((w) => w.archived);
 const DAY = 86_400_000;
 export function bornText(bornAt: number, now = Date.now()) {
   const days = Math.max(0, Math.floor((now - bornAt) / DAY));
@@ -37,7 +42,7 @@ export default function HomeSoulCards({ souls }: { souls: HomeSoul[] }) {
       {souls.map((s) => (
         <button key={s.id} type="button" className="lh-card hs-card" data-home-soul={s.id} title={s.name} onClick={() => setOpen(s)} onPointerEnter={() => { if (s.body) void loadBody(); }}>
           <SoulPicture soul={s} />
-          <span className="lh-label-over"><span className="hs-name">{s.name}</span></span>
+          <span className="lh-label-over"><span className="hs-name">{s.name}</span>{isAway(s) && <span className="hs-away">World archived</span>}</span>
         </button>
       ))}
     </div>
@@ -45,7 +50,7 @@ export default function HomeSoulCards({ souls }: { souls: HomeSoul[] }) {
   </>;
 }
 
-function SoulModal({ soul, onClose }: { soul: HomeSoul; onClose: () => void }) {
+export function SoulModal({ soul, onClose }: { soul: HomeSoul; onClose: () => void }) {
   const close = useRef<HTMLButtonElement>(null), closing = useRef(onClose); closing.current = onClose;
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null; close.current?.focus();
@@ -70,7 +75,8 @@ function SoulModal({ soul, onClose }: { soul: HomeSoul; onClose: () => void }) {
           <h3 className="lh-label">{soul.worlds.length === 1 ? 'World' : 'Worlds'}</h3>
           <ul className="hs-worlds">
             {soul.worlds.map((w) => (
-              <li key={w.slug}><a href={followLink(w.url, soul.id)} data-follow-world={w.slug}><span>{w.name}</span><span className="hs-go">Follow {soul.name} →</span></a></li>
+              <li key={w.slug}>{w.archived ? <div className="hs-archived" data-archived-world={w.slug}><span>{w.name}</span><span className="hs-go">Archived</span><p>{archivedText(soul.name)}</p></div>
+                : <a href={followLink(w.url, soul.id)} data-follow-world={w.slug}><span>{w.name}</span><span className="hs-go">Follow {soul.name} →</span></a>}</li>
             ))}
           </ul>
         </div>

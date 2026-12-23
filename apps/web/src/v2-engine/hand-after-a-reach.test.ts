@@ -76,15 +76,15 @@ function takesOf(r: Reach) {
   return chunks.map((c) => ({ take: c.take, walked: gait.offsets(chunks as never, c as never) }));
 }
 type Frame = { ms: number; activity: string; palm: Record<'left' | 'right', THREE.Vector3>; holds: boolean; body: HumanViews; root: THREE.Object3D };
-/** Every picture from 0.6 s before the world's moment to 2.4 s after it, at 60 a second, `phase` s into the idle turns. */
-function play(tpl: Awaited<ReturnType<typeof template>>, r: Reach, phase: number, each?: (f: Frame) => void): Frame[] {
+/** Every picture from `before` µs before the world's moment (0.6 s) to 2.4 s after it, at 60 a second, `phase` s into the idle turns. */
+function play(tpl: Awaited<ReturnType<typeof template>>, r: Reach, phase: number, each?: (f: Frame) => void, before = 600_000): Frame[] {
   const takes = takesOf(r); let inLayer = true;
   const picture = (_entry?: unknown, mode?: string) => { if (mode !== 'probe' && inLayer) return null; const object = new THREE.Mesh(new THREE.BoxGeometry(.08, .08, .08), new THREE.MeshBasicMaterial()); return { object, grip: [0, .04, 0] as [number, number, number], bounds: { min: [-.04, 0, -.04] as [number, number, number], max: [.04, .08, .04] as [number, number, number] }, dispose() { object.geometry.dispose(); } }; };
   const people = new TakePeople(takes[0].take, { heldPicture: picture as never }), views = (people as unknown as { humans: HumanViews }).humans, out: Frame[] = [];
   const setFrame = views.setFrame.bind(views); views.setFrame = (s, ...more) => setFrame(s.map(({ bodyModel: _, ...p }) => p as never), ...more); // each rig in turn, whatever look the id picks
   people.setTemplates([tpl]);
   try {
-    for (let t = AT - 600_000; t < AT + 2_400_000; t += FRAME) {
+    for (let k = 0, t = AT - before; t < AT + 2_400_000; t = AT - before + ++k * FRAME) {
       const tick = t / 50_000, { take, walked } = takes.find((x) => x.take.startTick <= tick && tick < x.take.startTick + x.take.ticks)!;
       people.setTake(take, walked); people.setWaterHistory(takes.map((x) => x.take).filter((x) => x.startTick <= take.startTick + take.ticks && x.startTick + x.ticks >= tick - 80)); // the windows the live page keeps (WorldMotionHistory)
       people.show((tick - take.startTick) * 0.05, t / 1e6 + phase);
@@ -412,6 +412,23 @@ test('#8876: while the world says a hand touches a place, idle life does not mov
         });
     }
   } finally { setHumanGround(null); t.diagnostic(`the touching palm moved by idle life, most mm: ${JSON.stringify(Object.fromEntries(Object.entries(most).map(([k, v]) => [k, Math.round(v * 1000)])))}; its largest step in one frame, mm: ${JSON.stringify(Object.fromEntries(Object.entries(steps).map(([k, v]) => [k, Math.round(v * 1000)])))}`); }
+});
+/** #9659: speech over a take: when it starts and ends, ms from the world's moment. */
+const SPEECH: [string, number, number][] = [['before the reach and through it', -1e9, 1e9], ['until just before the reach', -1e9, -450], ['until the hand is out', -1e9, 100], ['until after it', -1e9, 1500], ['from the moment on', 0, 1e9], ['for a tenth of a second', 1200, 1300]];
+test('#9659: a body that starts or stops speaking moves its hands there, with a reach before, during or after it', async (t) => {
+  setHumanGround(() => 0);
+  let most = 0;
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) {
+      const tpl = await template(name);
+      for (const seated of [false, true]) for (const [when, from, to] of SPEECH) await t.test(`${name}, ${seated ? 'seated' : 'standing'}: speaks ${when}`, () => {
+        for (const phase of [0, 5, 11, 17.5]) {
+          const f = play(tpl, { mode: 'take', hand: 2, ahead: 450, aside: 100, ...(seated ? { seated: true as const } : {}) }, phase, ({ ms, body }) => body.setSpeaking(new Set(ms >= from && ms < to ? Object.keys(body.bones()) : [])), 2_000_000); // (it has long spoken when the reach begins, and a picture falls on that very moment)
+          for (let i = 1; i < f.length; i++) for (const s of ['left', 'right'] as const) { const d = f[i].palm[s].distanceTo(f[i - 1].palm[s]); most = Math.max(most, d); assert.ok(d <= ONE_FRAME, `${phase} s: the ${s} hand goes ${d.toFixed(2)} m in one frame at ${f[i].ms.toFixed(0)} ms`); }
+        }
+      });
+    }
+  } finally { setHumanGround(null); t.diagnostic(`a hand in one frame: at most ${Math.round(most * 1000)} mm`); }
 });
 /** #9637: ten takes and four puts at the end of a walk: the hand, the way it walks up, and where the thing is. */
 const ARRIVALS: Reach[] = [...([1, 2] as const).flatMap((hand) => [-80, -40, 0, 45, 100].map((walksIn) => ({ mode: 'take' as const, hand, walksIn, ahead: 420, aside: hand === 1 ? -120 : 150 }))),
