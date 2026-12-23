@@ -10740,14 +10740,14 @@ impl Engine {
             );
         }
         if let (true, Some(part)) = (kept, part) {
-            self.activities.next = tree.next();
-            let missing = match why {
+            let why = match why {
                 WorldLeave::Withdrawn(why @ sim::activity::CLAIMS_NOT_RESTORED) => why,
                 _ => replica::activity::MEMBER_GONE,
             };
+            // #9552: a Soul is told of as its body is.
+            let missing = self.told_of(tree, activity, m.body).then_some(soul);
             if let Err(r) =
-                self.activities
-                    .hold_kept_missing(tree, activity, part, (soul, missing), world)
+                self.say_hold_kept(tree, activity, part, (why, Some(missing)), None, world)
             {
                 eprintln!("worldd: a kept hold was not named: {r}");
             }
@@ -10838,7 +10838,7 @@ impl Engine {
                 "worldd: {} not laid down at its holder's retire: {r}; held on by the rest",
                 show(part)
             );
-            self.kept_word(tree, activity, part, now, by)?;
+            self.kept_word(tree, activity, part, None, now, by)?;
         }
         Ok(())
     }
@@ -10889,29 +10889,56 @@ impl Engine {
                 effects,
                 holders: Vec::new(),
             }),
-            _ => self.kept_word(tree, activity, part, now, by)?,
+            _ => self.kept_word(tree, activity, part, Some(body), now, by)?,
         }
         Ok(())
     }
 
     /// The world's word that kept hold `activity` on `part` stays (`souls:hold-kept`,
-    /// `souls:holder-left-structure-kept`), for `by` at `now`.
+    /// `souls:holder-left-structure-kept`), for `by` at `now`. `leaving`: a holder on its way out, still a member.
     fn kept_word(
         &mut self,
         tree: &mut Tree,
         activity: Id,
         part: Id,
+        leaving: Option<Id>,
         now: Micros,
         by: (Id, Id),
     ) -> R<()> {
-        self.activities.next = tree.next();
-        self.activities.hold_kept(
-            tree,
-            activity,
-            part,
-            "souls:holder-left-structure-kept",
-            (now, Actor::Soul(by.1), Cause::Intent(by.0)),
-        )
+        let why = ("souls:holder-left-structure-kept", None);
+        let by = (now, Actor::Soul(by.1), Cause::Intent(by.0));
+        self.say_hold_kept(tree, activity, part, why, leaving, by)
+    }
+
+    /// Says that crew `activity`'s hold on `part` is kept as it stands, and `why` (with the Soul missing, None for one
+    /// a member may not see): to each member whose hands are on the part, but one `leaving`, in an entry of its own
+    /// (#9552); with none left, once and to nobody, for the log.
+    fn say_hold_kept(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        part: Id,
+        why: (&'static str, Option<Option<Id>>),
+        leaving: Option<Id>,
+        by: (Micros, Actor, Cause),
+    ) -> R<()> {
+        let mut to: Vec<Option<Id>> = holds_on(tree, activity)
+            .filter(|h| h.load == part && h.phase != grips::RELEASED)
+            .into_iter()
+            .flat_map(|h| h.holds)
+            .map(|k| k.body)
+            .filter(|b| Some(*b) != leaving && self.member(activity, *b))
+            .map(Some)
+            .collect();
+        if to.is_empty() {
+            to.push(None);
+        }
+        for holder in to {
+            self.activities.next = tree.next();
+            self.activities
+                .hold_kept(tree, activity, part, why, holder, by)?;
+        }
+        Ok(())
     }
 
     /// How a retiring last holder's structure is set down (0.135 A2): each part joined to `part` in the bay (it would
@@ -11742,12 +11769,11 @@ impl Engine {
                 hands,
             });
         }
-        let holders: Vec<Id> = h.holds.iter().map(|k| k.body).collect();
         for (body, ground, at, full, by_way) in stand_at {
-            // One kept from a member is "somebody", never named; who is in the crew the members know.
-            let known =
-                |id: Id| self.member(activity, id) || self.visible_beside(tree, activity, id);
-            let by_way = by_way.map(|id| known(id).then_some(id));
+            // One a member may not see is "somebody", never named (#9552).
+            let named = |id: Id| self.told_of(tree, activity, id).then_some(id);
+            let holders: Vec<Option<Id>> = h.holds.iter().map(|k| named(k.body)).collect();
+            let by_way = by_way.map(named);
             self.activities.next = tree.next();
             self.activities.hold_out_of_reach(
                 tree,
@@ -13647,7 +13673,8 @@ impl Engine {
                 .and_then(|h| tree.node(h))
                 .and_then(|n| n.parent());
             if let Some(part) = part {
-                match self.kept_word(&mut tree, r.activity, part, now, (intent, soul)) {
+                let by = (intent, soul);
+                match self.kept_word(&mut tree, r.activity, part, None, now, by) {
                     Ok(()) => self.collect(Some((intent, soul))),
                     Err(e) => eprintln!("worldd: a kept hold was not named: {e}"),
                 }
@@ -13664,7 +13691,8 @@ impl Engine {
                     .and_then(|h| tree.node(h))
                     .and_then(|n| n.parent())
             {
-                match self.kept_word(&mut tree, r.activity, part, now, (intent, soul)) {
+                let by = (intent, soul);
+                match self.kept_word(&mut tree, r.activity, part, None, now, by) {
                     Ok(()) => self.collect(Some((intent, soul))),
                     Err(e) => eprintln!("worldd: a kept hold was not named: {e}"),
                 }
