@@ -1491,6 +1491,44 @@ mod tests {
         assert!(!aside.exists());
         assert_eq!(holds(&mut s, "b", now).0, Vec::<String>::new());
     }
+    /// #9923: a good file there is no room for is set aside too, and comes back whole at the first start with room for it.
+    #[test]
+    fn i9923_an_inbox_there_is_no_room_for_comes_back_at_the_first_start_with_room() {
+        let now = i64::try_from(crate::unix_ms()).unwrap();
+        let path = burst_dir("unread-no-room");
+        let mut s = Store::open(path.clone()).unwrap();
+        s.register("0", [1; 32], now).unwrap();
+        s.put("0", item(1, now), now).unwrap();
+        let e = s.entries()["0"].clone();
+        for n in 1..=REGISTRATIONS {
+            let grant = n.to_string();
+            fs::write(s.file(&grant), e.json(&grant).to_json()).unwrap();
+        }
+        drop(s);
+        let s = Store::open(path.clone()).unwrap();
+        assert_eq!(s.entries().len(), REGISTRATIONS);
+        let [aside] = s.set_aside_now() else {
+            panic!("one too many: {:?}", s.set_aside_now())
+        };
+        let aside = path.join(aside);
+        let out = (0..=REGISTRATIONS).map(|n| n.to_string());
+        let out: Vec<_> = out.filter(|g| !s.entries().contains_key(g)).collect();
+        let [out] = &out[..] else {
+            panic!("one is out: {out:?}")
+        };
+        drop(s);
+        // Still no room: it stays, and is named no more.
+        let mut s = Store::open(path.clone()).unwrap();
+        assert!(s.set_aside_now().is_empty() && aside.exists());
+        assert!(!s.entries().contains_key(out));
+        let one = s.entries().keys().next().unwrap().clone();
+        s.remove(&one).unwrap();
+        drop(s);
+        let mut s = Store::open(path).unwrap();
+        assert!(!aside.exists());
+        assert_eq!(s.entries().len(), REGISTRATIONS);
+        assert_eq!(holds(&mut s, out, now).0, ["i_1"], "its word is back");
+    }
     /// #9923: the gateway's own opening goes on past such a file and says once which it is: no Soul's name, no word.
     #[tokio::test]
     async fn i9923_the_gateway_opens_past_the_file_and_says_which_it_is() {
