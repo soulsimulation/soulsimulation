@@ -11,7 +11,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { WORLD_PARTS } from '../ops/archive-world.mjs';
@@ -156,6 +157,97 @@ test('a world forked from the published eden-2026 has a seeded Eden\'s punts and
     assert.ok(want.some((c) => c.loop) && want.length > 1, `Eden's seed puts punts and rides on courses: ${want.length}`);
     assertSameCourses(want, treeCourses(join(forked, 'checkpoints')));
     console.log(`eden-2026: ${want.length} things on a course in the seed and in the forked world`);
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+});
+
+// #9562: a release that carries Eden's facts replaces the template the catalogue held, on a machine whose worlds were
+// made from it: release.sh's own `placement`, with the built worldd and publish-template. The worlds that exist keep
+// every byte, still open, and the next new world has the release's facts.
+const hashed = (root) => Object.fromEntries(readdirSync(root, { recursive: true }).sort().filter((f) => statSync(join(root, f)).isFile())
+  .map((f) => [f, `${createHash('sha256').update(readFileSync(join(root, f))).digest('hex')} ${statSync(join(root, f)).mtimeMs}`]));
+const settings = (facts) => JSON.parse(readFileSync(facts, 'utf8')).things.filter((t) => t.params !== undefined).length;
+
+/** The template `eden-2026` published from `before` with `kinds`, a world forked from it, then the release's placement
+ *  carrying `after`. */
+function placed(d, before, after, kinds, timeout) {
+  const data = join(d, 'data'), etc = join(d, 'etc'), lib = join(d, 'lib'), shim = join(d, 'shim'), sha = 'c'.repeat(40);
+  const rel = join(data, 'releases', sha), worlds = join(data, 'worlds/worlds'), tpl = join(lib, 'templates');
+  const { forked } = seedPublishFork(join(d, 'first'), before, kinds, 'eden-2026', ['--at', '1.5,-0.5'], timeout);
+  for (const p of [worlds, tpl, etc, shim, join(d, 'units'), join(lib, 'ops'), join(rel, 'bin'), join(rel, 'ops'), join(rel, 'reseed'), join(rel, 'templates/eden-2026')]) mkdirSync(p, { recursive: true });
+  cpSync(join(d, 'first/out/eden-2026'), join(tpl, 'eden-2026'), { recursive: true });
+  cpSync(forked, join(worlds, 'made-before'), { recursive: true });
+  cpSync(kinds, join(rel, 'reseed/kinds'), { recursive: true });
+  copyFileSync(after, join(rel, 'templates/eden-2026/facts.json'));
+  copyFileSync(join(BIN, 'templates'), join(rel, 'bin/templates'));
+  const worldd = readFileSync(join(BIN, 'worldd')), pin = `1220${createHash('sha256').update(worldd).digest('hex')}`;
+  const units = join(d, 'units.tar');
+  assert.equal(spawnSync('tar', ['-cf', units, '-C', join(d, 'units'), '.']).status, 0);
+  const unitsPin = `1220${createHash('sha256').update(readFileSync(units)).digest('hex')}`;
+  for (const [p, name, from] of [[pin, 'worldd', join(BIN, 'worldd')], [unitsPin, 'units.tar', units]]) {
+    mkdirSync(join(data, 'worlds/builds', p), { recursive: true });
+    copyFileSync(from, join(data, 'worlds/builds', p, name));
+  }
+  writeFileSync(join(rel, 'manifest.json'), `{"commit":"${sha}","version":"0","artifacts":[\n{"name":"worldd","hash":"${pin}","bytes":${worldd.length}},\n{"name":"units.tar","hash":"${unitsPin}","bytes":1}\n],"served":[\n]}\n`);
+  copyFileSync(join(BIN, 'worldd'), join(lib, 'worldd'));
+  writeFileSync(join(etc, 'host.key'), 'ab'.repeat(32));
+  writeFileSync(join(etc, 'placement.json'), JSON.stringify({ build: pin, templates: tpl, library: lib }));
+  // systemctl: every service runs but the placing one; nothing real is asked
+  writeFileSync(join(shim, 'systemctl'), '#!/bin/sh\ncase "$*" in *souls-place.service|is-failed*) exit 1 ;; esac\nexit 0\n');
+  chmodSync(join(shim, 'systemctl'), 0o755);
+  const was = hashed(worlds), start = performance.now();
+  const r = spawnSync('bash', [join(V2, 'tools/ops/release/release.sh'), 'placement', sha, 'run'], { encoding: 'utf8', timeout, maxBuffer: 1 << 28,
+    env: { ...process.env, PATH: `${shim}:${process.env.PATH}`, RELEASE_DATA: data, WORLDS_ROOT: join(data, 'worlds'), RELEASE_ETC: etc, RELEASE_LIB: lib, RELEASE_UNITS: join(d, 'units'), RELEASE_SERVICES: 'none' } });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const took = Math.round(performance.now() - start);
+  assert.ok(Object.keys(was).length > 5, 'the world made before is there to compare');
+  assert.deepEqual(hashed(worlds), was, 'the world made before keeps every byte and every time');
+  assert.equal(readFileSync(join(tpl, 'eden-2026/entry.json'), 'utf8'), readFileSync(join(tpl, '.aside/eden-2026.own/entry.json'), 'utf8'), 'people arrive where they did');
+  assert.equal(readFileSync(join(tpl, '.aside/eden-2026.own/facts.json'), 'utf8'), readFileSync(before, 'utf8'), 'the old facts are kept');
+  const next = join(d, 'made-after'), made = join(tpl, 'eden-2026');
+  const fork = run('worldd', ['fork', '--from', join(made, 'ckpt'), '--template', made, '--to', next, '--through', `${'ab'.repeat(16)}:2`, '--scope', 'ce'.repeat(16)], timeout);
+  assert.equal(fork.status, 0, `fork: ${fork.stderr}`);
+  assert.equal(readFileSync(join(next, 'facts.json'), 'utf8'), readFileSync(after, 'utf8'), 'a new world has the release\'s facts');
+  // the world made before still opens on this build (on a copy: opening is allowed to write)
+  const copy = join(d, 'opened');
+  cpSync(join(worlds, 'made-before'), copy, { recursive: true });
+  const open = run('worldd', ['entries', 'plan', '--dir', copy, '--kinds', kinds], timeout);
+  assert.equal(open.status, 0, `open: ${open.stdout}${open.stderr}`);
+  return { said: r.stdout, took, next, old: join(worlds, 'made-before') };
+}
+
+test('a release that carries a template\'s facts changes what new worlds start with, and no world that exists', () => {
+  const d = mkdtempSync(join(tmpdir(), 'tpl-placed-'));
+  try {
+    const before = join(d, 'before.json'), after = join(d, 'after.json'), kinds = join(d, 'kinds');
+    writeFileSync(before, JSON.stringify(FACTS));
+    const more = { id: 'e_upright2', def: 't-upright@1', ref: 't-upright@1', parent: null, pose: [6000, 0, 0, 0], world: [6000, 0, 0, 0], scale_ppm: 1000000 };
+    writeFileSync(after, JSON.stringify({ ...FACTS, things: [...FACTS.things.map((t) => ({ ...t, params: '{"tint":"red"}' })), more], bake: { things: 3 }, byRef: { ...FACTS.byRef, 't-upright@1': 2 } }));
+    mkdirSync(kinds);
+    for (const f of readdirSync(join(KINDS, 'construction')).filter((f) => f.endsWith('.json'))) copyFileSync(join(KINDS, 'construction', f), join(kinds, f));
+    copyFileSync(join(KINDS, 'body/humanoid.json'), join(kinds, 'humanoid.json'));
+    const { said } = placed(d, before, after, kinds, 120_000);
+    assert.match(said, /^placement: eden-2026: facts before: 2 things, 0 with settings, 0 naming an entry; after: 3 things, 2 with settings, 0 naming an entry; 1 added, 0 removed$/m);
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('the same with Eden itself: its template from before the settings, then the repository\'s', { skip: !existsSync(EDEN) && `no Eden 2026 facts at ${EDEN}` }, () => {
+  const d = mkdtempSync(join(tmpdir(), 'tpl-placed-eden-'));
+  try {
+    // EDEN_FACTS_BEFORE: an older export; without one, today's with its settings taken away
+    let before = process.env.EDEN_FACTS_BEFORE;
+    if (!before) {
+      const f = JSON.parse(readFileSync(EDEN, 'utf8'));
+      for (const t of f.things) delete t.params;
+      writeFileSync(before = join(d, 'before.json'), JSON.stringify(f));
+    }
+    assert.equal(settings(before), 0);
+    assert.ok(settings(EDEN) > 4000, 'today\'s Eden carries its settings');
+    const { said, took } = placed(d, before, EDEN, KINDS, 1_800_000);
+    console.log(`${said.split('\n').filter((l) => l.includes('eden-2026')).join('\n')}\nplacement of Eden's template alone: ${took} ms`);
   } finally {
     rmSync(d, { recursive: true, force: true });
   }

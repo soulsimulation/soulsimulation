@@ -24,7 +24,8 @@
 #                                                      Eden's stock with its libraries (reseed/stock, #4837); ops/
 #                                                      the placement scripts (install.sh ops), for `placement`;
 #                                                      templates/ the repository's own templates (worlds/templates/
-#                                                      <name>/facts.json and entry.json: `empty`, E105)
+#                                                      <name>/facts.json and entry.json: `empty`, E105), and the
+#                                                      facts of each of EXPORTED, made here from its genesis (#9562)
 #   bash release.sh publish <version> <sha> <date>     in a checkout of main: the tag, the GitHub Release and the
 #                                                      changelog pull request, each only if it is not there yet
 #   RELEASE_TARGET=<ssh target> bash release.sh remote stage <bundle>
@@ -134,7 +135,10 @@
 #                                  ops/ (the previous: .worldd.prev, .ops.prev), the pin (.placement.json.prev) and each
 #                                  template (templates/.aside/<name>), and starts them again; if a rename fails or the
 #                                  directory is then unhealthy, all of it goes back. A failure before the renames
-#                                  changes nothing: the previous templates stay
+#                                  changes nothing: the previous templates stay. An exported template (EXPORTED,
+#                                  #9562) takes its facts and kinds from the release and its entry point, moves and
+#                                  body catalogue from the catalogue's; what it first replaced stays for good under
+#                                  templates/.aside/<name>.own. No world's folder is read or written
 #   news <sha> <version> <link> <date>   one release entry in $DATA/news.jsonl, keyed by its link; refuses
 #                                  `release.not-live` unless this release moved every world
 # A refusal prints `refused: <name>: <why>` and exits 3; it changes nothing it has not already done.
@@ -154,6 +158,9 @@ export WORLDS_ROOT
 # the viewers' origin and the watcher's look (watch.tar, M10 #5490: its unit runs it as souls, which cannot read the
 # production checkout, so each release refreshes this copy).
 ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar watch.tar mcp.tar proxy.tar)
+# The repository's templates kept as a genesis, not as facts (#9562), each `<name> <genesis> <map>`: `bundle` exports
+# their facts, so the generated 12 MB are never committed.
+EXPORTED=('eden-2026 worlds/templates/eden-2026.json content/worlds/eden/map.json')
 # The front door's files (#6558): proxy.tar, unpacked to $LIB/proxy by the move; Caddy's folder, whose
 # sites/soul-game.caddy is the live front door; the routes table its world lines are made from.
 FRONT_DOOR_FILES=(soul-game-moved.caddy moved-install.sh frontdoor-install.sh front-paths.json souls-game.caddy)
@@ -285,6 +292,15 @@ bundle() {
     [ -f "$t" ] || continue
     mkdir -p "$out/templates/$(basename "$(dirname "$t")")"
     cp "$(dirname "$t")"/{facts,entry}.json "$out/templates/$(basename "$(dirname "$t")")/"
+  done
+  local name genesis map to
+  to=$(cd "$out/templates" && pwd)
+  for t in "${EXPORTED[@]}"; do
+    read -r name genesis map <<< "$t"
+    mkdir -p "$to/$name"
+    (cd "$(dirname "$0")/../../../.." && node v2/tools/import-eden/export/export.ts --template "$genesis" --map "$map" --out "$to/$name/facts.json") > /dev/null \
+      || die "bundle: $name's facts could not be exported from $genesis (packages: prepare.sh)"
+    echo "bundle: template $name: $(wc -c < "$to/$name/facts.json" | tr -d ' ') bytes of facts from $genesis"
   done
   for a in "${ARTIFACTS[@]}"; do
     lines+=("$(printf '{"name":"%s","hash":"%s","bytes":%s}' "$a" "$(hash "$out/artifacts/$a")" "$(wc -c < "$out/artifacts/$a" | tr -d ' ')")")
@@ -1461,6 +1477,13 @@ repository() (
     basename "$(dirname "$t")"
   done
 )
+# FACTS <the catalogue's facts.json> <the release's>: what a new world of a template starts with, before and after (#9562):
+# its things, how many carry their settings (`params`: colours, a wood's trees, a roof) and how many name their entry,
+# and which are in only one of the two. It only reads: a file it cannot read is said so and stops nothing.
+FACTS='const fs = require("fs"), read = (f) => { try { const t = JSON.parse(fs.readFileSync(f, "utf8")).things; return Array.isArray(t) ? t : null; } catch { return null; } };
+const say = (t) => t ? `${t.length} things, ${t.filter((x) => x.params !== undefined).length} with settings, ${t.filter((x) => x.entry !== undefined).length} naming an entry` : "none that can be read";
+const [a, b] = process.argv.slice(1).map(read), only = (x, y) => { const have = new Set(y.map((t) => t.id)); return x.filter((t) => !have.has(t.id)).length; };
+process.stdout.write(`before: ${say(a)}; after: ${say(b)}${a && b ? `; ${only(b, a)} added, ${only(a, b)} removed` : ""}`);'
 # swap <new> <live> <prev>: the previous <live> kept as <prev> (replacing an older one), then <new> renamed to <live>,
 # over a file in one rename, so it is never missing. Returns 1 at the first failure, with what it did recorded.
 swap() {
@@ -1539,7 +1562,7 @@ republish() {
 }
 
 placement() {
-  local sha=${1:-} act=${2:-} cfg=$ETC/placement.json rel lib tpl pin h w next was now names own t s dir= plan=()
+  local sha=${1:-} act=${2:-} cfg=$ETC/placement.json rel lib tpl pin h w next was now names own t s dir= plan=() keep=()
   [[ $sha =~ ^[0-9a-f]{40}$ ]] && { [ "$act" = check ] || [ "$act" = run ]; } || die "placement <sha> check|run"
   rel=$DATA/releases/$sha
   [ -f "$rel/manifest.json" ] || refuse "release.not-staged: $sha"
@@ -1583,6 +1606,11 @@ placement() {
       mkdir -p "$next/$t/source"
       cp "$rel/templates/$t/"*.json "$next/$t/source/"
       cp -R "$rel/reseed/kinds" "$next/$t/source/entries"
+      # What the repository does not say of it stays the catalogue's: where people arrive, its moves, its bodies.
+      for s in entry.json moves.json bodies.json; do
+        if [ ! -f "$next/$t/source/$s" ] && [ -f "$tpl/$t/$s" ]; then cp "$tpl/$t/$s" "$next/$t/source/$s"; fi
+      done
+      echo "placement: $t: facts $(node -e "$FACTS" "$tpl/$t/facts.json" "$next/$t/source/facts.json" || echo 'not counted')"
       republish "$t" "$next/$t/source" "$next/$t" "$w" "$rel/bin/templates"
     else
       republish "$t" "$tpl/$t" "$next/$t" "$w" "$rel/bin/templates"
@@ -1605,6 +1633,13 @@ placement() {
   fi
   if [ "$pin" != "$h" ]; then node -e "$PIN" "$cfg" "$h" "$ETC/.placement.json.new"; fi
   for t in $names; do chmod -R u=rwX,go=rX "$next/$t/out/$t"; done
+  # The template an exported one first replaces is kept for good, whole: .aside/<name> holds only the last release's.
+  for t in "${EXPORTED[@]}"; do
+    t=${t%% *}
+    if [ ! -f "$rel/templates/$t/facts.json" ] || [ ! -f "$tpl/$t/facts.json" ] || [ -e "$tpl/.aside/$t.own" ]; then continue; fi
+    cp -Rp "$tpl/$t" "$next/$t/own" || refuse "release.template-own: $tpl/$t could not be copied to keep; nothing renamed"
+    keep+=("$t")
+  done
   now=$(for t in $names; do echo "$t $(hash "$next/$t/out/$t/template")"; done)
   # Then the renames, back to back, with nothing creating: no placement starts, one already placing finishes (a template
   # renamed under its fork would leave that world half made), and the directory, which takes a create under the lineage
@@ -1668,9 +1703,12 @@ placement() {
   if [ -f "$lib/.worldd.new" ]; then put "$lib/.worldd.new" "$lib/worldd" "$lib/.worldd.prev"; fi
   if [ -d "$lib/.ops.new" ]; then put "$lib/.ops.new" "$lib/ops" "$lib/.ops.prev"; fi
   if [ -f "$ETC/.placement.json.new" ]; then put "$ETC/.placement.json.new" "$cfg" "$ETC/.placement.json.prev"; fi
+  # with no previous, so an unswap takes it away again
+  for t in ${keep[@]+"${keep[@]}"}; do put "$next/$t/own" "$tpl/.aside/$t.own" "$next/$t/none"; done
   for t in $names; do put "$next/$t/out/$t" "$tpl/$t" "$tpl/.aside/$t"; done
   resume
   echo "placement: renamed into place: ${plan[*]:-nothing}"
+  for t in ${keep[@]+"${keep[@]}"}; do echo "placement: $t: the one it replaced is kept for good in $tpl/.aside/$t.own"; done
   if [ "$now" = "$was" ]; then
     echo "placement: the catalogue the directory reads is unchanged: not restarted"
   elif [ -z "$dir" ]; then

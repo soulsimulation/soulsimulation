@@ -198,14 +198,24 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    forked by its `worldd`, all in `.templates.next` beside the catalogue, never in it (the directory lists every folder
    in it holding a `template` file; a dot-named one is refused, `release.placement-stray`). The repository's own
    templates are made the same way, from the repository instead of the catalogue: each `worlds/templates/<name>/`
-   holding a `facts.json` and its `entry.json` (today `empty`, E105: open flat grass 200 m across, its entry point at
-   the middle, no things and no bodies; `genesis.json` beside them is its source, exported with
+   holding a `facts.json` and its `entry.json` (`pond-village`, #6606, and
+   `empty`, E105: open flat grass 200 m across, its entry point at the middle, no things and no bodies; `genesis.json` beside them is its source, exported with
    `node v2/tools/import-eden/export/export.ts --template worlds/templates/empty/genesis.json --out
    worlds/templates/empty/facts.json`) is carried in the bundle's `templates/`, seeded with the release's whole kind
    library (`reseed/kinds`, content/kinds at its commit) as its entries, published and dry-run forked, and goes into
    the catalogue whether or not one was there, so the New world dialog offers it (`Empty plain`, first). A kind added
    to the library reaches every empty world made after the next release in its template, and one made before it by
-   the release's move (a fork gets added kinds, above). A dry run stops there and
+   the release's move (a fork gets added kinds, above).
+   `eden-2026` is made from the repository too (#9562), but its genesis is an old-format file and its facts are
+   generated (12.7 MB), so `bundle` exports them (`EXPORTED` in `release.sh`: `worlds/templates/eden-2026.json` with
+   `content/worlds/eden/map.json`) and they are never committed. Its entry point, moves and body catalogue stay the
+   catalogue's. `placement`, a check too, prints for each repository template what a new world starts with before and
+   after (things, things with settings, added, removed). The template this first replaced is kept whole, for good, in
+   `templates/.aside/eden-2026.own`; `.aside/eden-2026` holds only the last release's. `rollback-v2.yml` leaves
+   the templates alone, as below. A release cut without the `EXPORTED` line makes the template again from the
+   catalogue's facts, by then the repository's; with `.aside/eden-2026.own` copied back over `templates/eden-2026`
+   first, it makes the old one again, on its own build. None of this reads or writes a world that exists: a world made from
+   a template has its own copy of it. A dry run stops there and
    changes nothing. A real release then renames into place, back to back: the release's `worldd` and `ops/` in the
    library (the previous kept as `.worldd.prev`, `.ops.prev`), the pin (`.placement.json.prev`) and each template (the
    previous under `templates/.aside/<name>`); a file is renamed over the live one, so it is never missing. Nothing

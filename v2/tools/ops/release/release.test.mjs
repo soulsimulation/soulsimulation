@@ -8,7 +8,7 @@
 import { strict as assert } from 'node:assert';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -997,7 +997,7 @@ echo "$$" > "$o/$n/lineage"; echo "$(cat "$s/boot") lineage $$" > "$o/$n/templat
     writeFileSync(join(t, 'template'), 'pins old lineage old\n');
     for (const [f, text] of Object.entries(extra)) writeFileSync(join(t, f), text);
   };
-  template('eden-2026', '[0, 0]', { 'bodies.json': '{"format": "souls/bodies/1", "bodies": []}' });
+  template('eden-2026', '[4000, -2500]', { 'bodies.json': '{"format": "souls/bodies/1", "bodies": []}' });
   template('mars-camp', '[12345, -6789]', { 'moves.json': '{"moves": []}' });
   mkdirSync(join(tpl, '.aside/mars-camp.20261126'), { recursive: true });
   const config = { format: 'souls/placement/1', build: pinOf(join(lib, 'worldd')), worldsRoot: join(data, 'worlds'), templates: tpl,
@@ -1030,6 +1030,18 @@ esac`);
     walk(root);
     return seen;
   };
+  // The worlds that exist, Eden and one made from its template, as the machine holds them (#9562): byte for byte, times too.
+  for (const w of ['eden-2026', 'made-from-eden']) {
+    const d = join(data, 'worlds/worlds', w);
+    mkdirSync(join(d, 'entries'), { recursive: true });
+    mkdirSync(join(d, 'checkpoints'));
+    for (const f of ['facts.json', 'world.json', 'boot', 'entry.json', 'entries/mars.rack_bay.json', 'checkpoints/7']) writeFileSync(join(d, f), `${w}'s own ${f}\n`);
+    if (w !== 'eden-2026') writeFileSync(join(d, 'world.json'), '{"format":"souls/world/1","fork":true}');
+  }
+  const stamps = (root) => readdirSync(root, { recursive: true }).sort().map((f) => { const s = statSync(join(root, f)); return [f, s.ino, s.mtimeMs, s.ctimeMs, s.mode]; });
+  const worldsNow = () => ({ bytes: tree(join(data, 'worlds/worlds')), stamps: stamps(join(data, 'worlds/worlds')) });
+  const worldsBefore = worldsNow();
+  assert.equal(Object.keys(worldsBefore.bytes).length, 18, 'two worlds of six files and three folders');
   const before = { ...tree(lib), ...tree(etc) };
   const unchanged = (what) => assert.deepEqual({ ...tree(lib), ...tree(etc) }, before, `${what} changes nothing`);
   const restarts = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []);
@@ -1039,9 +1051,11 @@ esac`);
   assert.match(check.stdout, /^placement: eden-2026 republished and dry-run forked: fork: lineage \d+ at sequence 7/m);
   assert.match(check.stdout, /^placement: mars-camp republished and dry-run forked: fork: lineage \d+ at sequence 7/m);
   // E105: the repository's empty template, which the catalogue does not hold yet, made from its facts and the kinds
-  assert.match(check.stdout, /templates: eden-2026 empty mars-camp pond-village \(from the repository: empty pond-village\)$/m);
+  assert.match(check.stdout, /templates: eden-2026 empty mars-camp pond-village \(from the repository: eden-2026 empty pond-village\)$/m);
   assert.match(check.stdout, /^placement: empty republished and dry-run forked: fork: lineage \d+ at sequence 7/m);
   assert.match(check.stdout, /run would rename into place: the library's worldd its ops\/ the pin \(was 1220[0-9a-f]{12}…\) eden-2026 empty mars-camp pond-village; check only, nothing changed/);
+  // #9562: what new Eden worlds start with, before and after; the catalogue's stand-in facts hold no things
+  assert.match(check.stdout, /^placement: eden-2026: facts before: none that can be read; after: \d{4} things, [1-9]\d{3} with settings, \d{4} naming an entry$/m);
   unchanged('a check');
   assert.deepEqual(restarts(), []);
 
@@ -1115,7 +1129,7 @@ esac`);
   assert.equal(JSON.parse(readFileSync(join(etc, '.placement.json.prev'), 'utf8')).build, config.build);
   // Only the three templates beside the aside folder: nothing stray the directory would list.
   assert.deepEqual(readdirSync(tpl).sort(), ['.aside', 'eden-2026', 'empty', 'mars-camp', 'pond-village']);
-  assert.deepEqual(readdirSync(join(tpl, '.aside')).sort(), ['eden-2026', 'mars-camp', 'mars-camp.20261126']);
+  assert.deepEqual(readdirSync(join(tpl, '.aside')).sort(), ['eden-2026', 'eden-2026.own', 'mars-camp', 'mars-camp.20261126']);
   assert.equal(existsSync(join(lib, '.templates.next')), false);
   for (const n of ['eden-2026', 'mars-camp']) {
     assert.match(readFileSync(join(tpl, n, 'template'), 'utf8'), /^pins new lineage \d+$/m, n);
@@ -1124,7 +1138,7 @@ esac`);
   assert.equal(readFileSync(join(tpl, 'mars-camp/entry.json'), 'utf8'), '[12345, -6789]', 'the entry point exactly');
   assert.equal(readFileSync(join(tpl, 'mars-camp/moves.json'), 'utf8'), '{"moves": []}');
   assert.equal(readFileSync(join(tpl, 'eden-2026/bodies.json'), 'utf8'), '{"format": "souls/bodies/1", "bodies": []}');
-  assert.equal(readFileSync(join(tpl, 'eden-2026/entries/mars.rack_bay.json'), 'utf8'), '{"kind": "mars:rack_bay"}');
+  assert.equal(readFileSync(join(tpl, 'mars-camp/entries/mars.rack_bay.json'), 'utf8'), '{"kind": "mars:rack_bay"}');
   // E105: the empty template is the repository's facts and entry point, its entries every kind of the library
   const repo = join(here, '../../../..');
   assert.match(readFileSync(join(tpl, 'empty', 'template'), 'utf8'), /^pins new lineage \d+$/m);
@@ -1138,11 +1152,47 @@ esac`);
   assert.equal(readFileSync(join(tpl, 'pond-village/entry.json'), 'utf8'), '[0, 0]');
   assert.deepEqual(kinds(join(tpl, 'pond-village/entries')), kinds(join(repo, 'content/kinds')));
 
+  // #9562: Eden's template takes its facts from the repository, exported by the bundle: every def's settings are in
+  // them (without, the page draws each wood with trees the world does not have). What the repository does not say
+  // stays the catalogue's (its bodies, above; its entry point). What it replaced is kept whole.
+  const eden = JSON.parse(readFileSync(join(tpl, 'eden-2026/facts.json'), 'utf8'));
+  const woods = eden.things.filter((x) => x.entry === 'eden:woodland');
+  assert.ok(woods.length > 100 && woods.every((x) => JSON.parse(x.params).density > 0), `${woods.length} woods, each with its settings`);
+  assert.equal(readFileSync(join(tpl, 'eden-2026/entry.json'), 'utf8'), '[4000, -2500]', 'people arrive where they did');
+  assert.deepEqual(kinds(join(tpl, 'eden-2026/entries')), kinds(join(repo, 'content/kinds')));
+  const own = join(tpl, '.aside/eden-2026.own');
+  assert.equal(readFileSync(join(own, 'facts.json'), 'utf8'), '{"name": "eden-2026"}');
+  assert.equal(readFileSync(join(own, 'template'), 'utf8'), 'pins old lineage old\n');
+  assert.match(ran.stdout, /^placement: eden-2026: the one it replaced is kept for good in .*\/\.aside\/eden-2026\.own$/m);
+  // No world that exists was touched: not a byte, not a time.
+  assert.deepEqual(worldsNow(), worldsBefore);
+
   // Once per release: a second run changes and restarts nothing.
   const again = run(['placement', sha, 'run'], env);
   assert.equal(again.status, 0, again.stdout + again.stderr);
   assert.match(again.stdout, /already done by this release/);
   assert.equal(restarts().length, 4);
+
+  // Going back (#9562). A release from before it carries no facts of Eden: it makes the template again from the
+  // catalogue's, which are then the new ones, so nothing breaks and nothing goes back by itself.
+  const without = () => { rmSync(join(data, 'releases', sha, 'templates/eden-2026'), { recursive: true, force: true }); rmSync(join(data, 'releases', sha, 'moved/placement')); };
+  const facts = (d) => readFileSync(join(d, 'facts.json'), 'utf8');
+  const repositorys = facts(join(tpl, 'eden-2026'));
+  without();
+  const older = run(['placement', sha, 'run'], env);
+  assert.equal(older.status, 0, older.stdout + older.stderr);
+  assert.equal(facts(join(tpl, 'eden-2026')), repositorys);
+  assert.equal(facts(own), '{"name": "eden-2026"}', 'the first one is still kept, though .aside/eden-2026 now holds the last release\'s');
+  assert.equal(facts(join(tpl, '.aside/eden-2026')), repositorys);
+  // With the kept one put back in the catalogue first, that release makes the old template again on its own build.
+  rmSync(join(tpl, 'eden-2026'), { recursive: true });
+  cpSync(own, join(tpl, 'eden-2026'), { recursive: true });
+  without();
+  const back = run(['placement', sha, 'run'], env);
+  assert.equal(back.status, 0, back.stdout + back.stderr);
+  assert.equal(facts(join(tpl, 'eden-2026')), '{"name": "eden-2026"}');
+  assert.match(readFileSync(join(tpl, 'eden-2026/template'), 'utf8'), /^pins new lineage \d+$/m);
+  assert.deepEqual(worldsNow(), worldsBefore);
 });
 
 // #6558: the front door, from a staged release's proxy.tar (the repository's files), on a machine whose live file is
