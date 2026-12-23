@@ -528,6 +528,11 @@ laptop (the processor slowed twice) and as a phone (slowed four times), with the
 and writes frame times, long tasks, draws, triangles, memory, the time until the first Soul moves and a processor
 profile by source file, with the owner's bars marked. It needs a graphics card: a software renderer ends the run.
 
+The Souls first walk in from where they are seeded, for up to `--gather-sec` (900). `--hour` (12:00) is the time of day
+the page shows: lamps cost at night. A page that does not arrive in five minutes is a result: its row says so, with a
+picture and a profile of the wait, and a page slowed as much or more is not waited for again at that size. `--out` is a
+fresh folder each time.
+
 ```sh
 pnpm --filter @souls/web exec vite build --sourcemap   # names in the profile; a plain build works too
 CUDA_VISIBLE_DEVICES=0 node tools/bench/capacity/page/page.mjs --out .local/page-bench

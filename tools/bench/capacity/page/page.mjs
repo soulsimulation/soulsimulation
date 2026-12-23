@@ -24,7 +24,7 @@
 // Writes <out>/{results.json, REPORT.md}, a picture per arm and the profiles. Loopback only, never a live world.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { availableParallelism, loadavg } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -79,24 +79,28 @@ function walkers(world, targets) {
   const meta = JSON.parse(readFileSync(join(world.dir, 'world/world.json'), 'utf8')), scope = Buffer.from(meta.souls_scope, 'hex');
   const tokens = readFileSync(join(world.dir, 'world/souls.tokens'), 'utf8').trim().split('\n'), counts = { signedIn: 0, sent: 0, refused: 0, ended: 0, as: {}, arrived: 0, closed: 0 };
   const stops = tokens.map((token) => {
-    const counter = BigInt(/^soul-[0-9a-f]+-(\d+)\./.exec(token)[1]), ws = new WebSocket(world.gateway);
-    let seq = 0n, timer = null, step = 'hello', on = true, arrived = false;
-    ws.binaryType = 'arraybuffer';
+    const counter = BigInt(/^soul-[0-9a-f]+-(\d+)\./.exec(token)[1]);
+    let ws = null, seq = 0n, timer = null, step = 'hello', on = true, arrived = false, signed = false;
     const again = (ms) => { clearTimeout(timer); timer = setTimeout(walk, ms); };
     const walk = () => { if (!on) return; ws.send(wire.wireIntent(scope, counter, 'world:walk', ++seq, new Uint8Array(), BigInt(Number.MAX_SAFE_INTEGER), targets[Math.floor(Math.random() * targets.length)])); counts.sent++; again(90_000); };
-    ws.onopen = () => ws.send(wire.wireHello());
-    ws.onmessage = (m) => {
-      if (step === 'hello') { ws.send(wire.wireSignIn(token, new Uint8Array(), undefined)); step = 'outcome'; return; }
-      if (typeof m.data === 'string' || !m.data.byteLength) return; // a keep-alive
-      const f = wire.wireFrame(new Uint8Array(m.data)).split(' ');
-      if (f[0] === 'outcome' && step === 'outcome') { step = 'on'; counts.signedIn++; again(Math.random() * 4000); return; }
-      if (f[0] !== 'answer' || f[1] !== String(seq)) return;
-      const k = f[3] === '2' ? `refused ${f[4]}` : `${f[3]} ${f[4]}`; counts.as[k] = (counts.as[k] ?? 0) + 1;
-      // 3: under way; 1: its receipt, the walk done; 4: ended otherwise
-      if (f[3] === '2') counts.refused++; else if (f[3] === '1') { counts.ended++; if (!arrived) { arrived = true; counts.arrived++; } } else if (f[3] !== '4') return;
-      again(Math.random() * 4000);
+    const open = () => {
+      ws = new WebSocket(world.gateway); ws.binaryType = 'arraybuffer'; step = 'hello';
+      ws.onopen = () => ws.send(wire.wireHello());
+      ws.onmessage = (m) => {
+        if (step === 'hello') { ws.send(wire.wireSignIn(token, new Uint8Array(), undefined)); step = 'outcome'; return; }
+        if (typeof m.data === 'string' || !m.data.byteLength) return; // a keep-alive
+        const f = wire.wireFrame(new Uint8Array(m.data)).split(' ');
+        if (f[0] === 'outcome' && step === 'outcome') { step = 'on'; if (!signed) { signed = true; counts.signedIn++; } again(Math.random() * 4000); return; }
+        if (f[0] !== 'answer' || f[1] !== String(seq)) return;
+        const k = f[3] === '2' ? `refused ${f[4]}` : `${f[3]} ${f[4]}`; counts.as[k] = (counts.as[k] ?? 0) + 1;
+        // 3: under way; 1: its receipt, the walk done; 4: ended otherwise
+        if (f[3] === '2') counts.refused++; else if (f[3] === '1') { counts.ended++; if (!arrived) { arrived = true; counts.arrived++; } } else if (f[3] !== '4') return;
+        again(Math.random() * 4000);
+      };
+      // a client whose connection ends comes back (the gateway turns part of a burst of new connections away)
+      ws.onclose = () => { clearTimeout(timer); if (on) { counts.closed++; timer = setTimeout(open, 1000 + Math.random() * 3000); } };
     };
-    ws.onclose = () => { if (on) counts.closed++; clearTimeout(timer); };
+    open();
     return () => { on = false; clearTimeout(timer); ws.close(); };
   });
   return { counts, stop: () => stops.forEach((f) => f()) };
@@ -149,7 +153,19 @@ async function arm(browser, url, tier, { shot, profile }) {
     ctx.on('requestfinished', async (r) => { if (!measuring) return; const s = await r.sizes().catch(() => null); if (s) read += s.responseBodySize + s.responseHeadersSize; });
     if (TIER[tier].slow > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate: TIER[tier].slow });
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 180_000 });
-    await page.waitForFunction(worldArrived, null, { timeout: 300_000, polling: 250 });
+    const marks = () => page.evaluate(() => performance.getEntriesByType('mark').filter((m) => m.name.startsWith('sim:')).map((m) => [m.name.slice(4), +(m.startTime / 1000).toFixed(1)])).catch(() => null);
+    const profiled = async (ms) => { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start'); await sleep(ms); return (await cdp.send('Profiler.stop')).profile; };
+    const wait = (ms) => page.waitForFunction(worldArrived, null, { timeout: ms, polling: 250 }).then(() => true, () => false);
+    if (!(await wait(60_000))) {
+      // a page still loading after a minute: what it is doing, then the rest of its five minutes
+      const p = await profiled(10_000), file = shot?.replace(/\.png$/, '-loading.cpuprofile');
+      if (file) writeFileSync(file, JSON.stringify(p));
+      log(`still loading after 60 s; ${JSON.stringify(await marks())}; ${costs(p, naming ? { name: await naming(p), top: 8 } : { top: 8 }).inclusive.map((x) => `${x.what} ${Math.round(100 * x.share)} %`).join('; ')}`);
+      if (!(await wait(230_000))) {
+        if (shot) await page.screenshot({ path: shot.replace(/\.png$/, '-not-arrived.png'), timeout: 60_000 }).catch(() => {});
+        throw new Error(`the world did not arrive in 300 s: ${JSON.stringify({ souls: await page.evaluate(() => window.__soulsEntity?.residents?.().length ?? null).catch(() => null), errors: errors.slice(0, 3), marks: await marks() })}`);
+      }
+    }
     const arrivedS = await page.evaluate(() => performance.now() / 1000);
     await page.waitForFunction(() => window.__pageBench.moved !== null, null, { timeout: 60_000, polling: 250 }).catch(() => {});
     await sleep(Number(o['warm-sec']) * 1000);
@@ -163,12 +179,11 @@ async function arm(browser, url, tier, { shot, profile }) {
         geometries: s.geometries ?? null, textures: s.textures ?? null, souls: all.length, inView, camera: document.querySelector('canvas[data-camera-mode]')?.dataset.cameraMode ?? null };
     });
     measuring = false;
-    const row = { arrivedS: +arrivedS.toFixed(1), firstMoveS: d.moved === null ? null : +(d.moved / 1000).toFixed(1), frame: frameStats(d.frames, d.parts), long: { perMinute: d.long.length * 60 / d.secs, msPerS: d.long.reduce((a, b) => a + b, 0) / d.secs, worst: Math.round(Math.max(0, ...d.long)) },
+    const row = { marks: await marks(), arrivedS: +arrivedS.toFixed(1), firstMoveS: d.moved === null ? null : +(d.moved / 1000).toFixed(1), frame: frameStats(d.frames, d.parts), long: { perMinute: d.long.length * 60 / d.secs, msPerS: d.long.reduce((a, b) => a + b, 0) / d.secs, worst: Math.round(Math.max(0, ...d.long)) },
       draws: { p50: quantile(d.perFrame.map(([n]) => n), 0.5), trisK: (quantile(d.perFrame.map(([, t]) => t), 0.5) ?? 0) / 1000 }, heapMb: d.heapMb, geometries: d.geometries, textures: d.textures, readKbS: read / 1024 / d.secs, soulsInPage: d.souls, inView: d.inView, cameraMode: d.camera, errors: errors.slice(0, 5) };
     if (shot) await page.screenshot({ path: shot }).catch(() => {});
     if (profile) {
-      await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start'); await sleep(10_000);
-      const { profile: p } = await cdp.send('Profiler.stop');
+      const p = await profiled(10_000);
       writeFileSync(profile, JSON.stringify(p));
       row.profile = costs(p, naming ? { name: await naming(p) } : {});
     }
@@ -206,11 +221,12 @@ try {
   log(`renderer ${res.renderer}`);
   if (!o['allow-software'] && /none|swiftshader|llvmpipe|software/i.test(res.renderer)) throw new Error('a software renderer: its times are no result (--allow-software to try the bench itself)');
   for (const souls of SIZES) {
+    if (existsSync(join(OUT, `w${souls}`))) throw new Error(`${OUT} already holds a world of ${souls} Souls: a fresh --out`);
     process.env.V2_SEED_SOULS = String(souls);
     page = await startOldPage({ template: 'worlds/templates/eden-2026.json', dir: join(OUT, `w${souls}`), pkg: REPLICA_PKG, bin: resolve(process.env.V2_BIN), log, timeoutMs: 600_000 });
     // the Souls are seeded round the middle of the open ground (run.sh `--at 0,0`)
     const near = (await thingsOf(page)).filter((n) => Math.hypot(n.pos[0], n.pos[2]) <= Number(o.radius) * 1000).map((n) => n.id);
-    log(`${souls} Souls; ${near.length} things within ${o.radius} m to walk to`);
+    log(`${souls} Souls; ${near.length} things within ${o.radius} m to walk to; the page: ${page.page}`);
     if (near.length < 2) throw new Error('nothing near the Souls to walk to');
     admit(page.world);
     await sleep(5000); // the gateway looks at the file every 2 s
@@ -220,12 +236,13 @@ try {
     await sleep(10_000);
     log(`walks: ${JSON.stringify(walk.counts)}`);
     if (walk.counts.signedIn < souls) throw new Error(`${walk.counts.signedIn} of ${souls} Souls signed in`);
-    const free = 'eye=0,16,36&at=0,0,0';
+    const free = 'eye=0,16,36&at=0,0,0', never = new Map(); // per variant, the least slowed page that did not arrive: a page slowed as much or more is not waited for again
     for (let repeat = 1; repeat <= REPEATS; repeat++) for (const tier of TIERS) for (const camera of CAMERAS) for (const v of repeat % 2 ? VARIANTS : [...VARIANTS].reverse()) {
       const q = [`hour=${o.hour}`, TIER[tier].query, camera === 'free' ? free : '', v.query].filter(Boolean).join('&'), name = [souls, tier, camera, v.name].filter(Boolean).join('-'), load = +loadavg()[0].toFixed(1);
       let row;
-      try { row = await arm(browser, `${page.page}${q ? `?${q}` : ''}`, tier, { shot: repeat === 1 ? join(OUT, `${name}.png`) : null, profile: repeat === 1 && PROFILE_AT.has(souls) && tier !== 'desktop' ? join(OUT, `${name}.cpuprofile`) : null }); }
-      catch (e) { row = { error: String(e?.message ?? e).split('\n')[0].slice(0, 200) }; }
+      if (never.get(v.name) <= TIER[tier].slow) row = { error: `not waited for again: at this size a page slowed ${never.get(v.name)} times did not arrive in 300 s` };
+      else try { row = await arm(browser, `${page.page}${q ? `?${q}` : ''}`, tier, { shot: repeat === 1 ? join(OUT, `${name}.png`) : null, profile: repeat === 1 && PROFILE_AT.has(souls) && tier !== 'desktop' ? join(OUT, `${name}.cpuprofile`) : null }); }
+      catch (e) { row = { error: String(e?.message ?? e).split('\n')[0].slice(0, 600) }; if (/did not arrive/.test(row.error)) never.set(v.name, Math.min(never.get(v.name) ?? Infinity, TIER[tier].slow)); }
       res.rows.push({ souls, tier, camera, variant: v.name, repeat, load, ...row });
       log(`${name} r${repeat}: ${row.error ?? `p50 ${row.frame.p50} p95 ${row.frame.p95} worst ${row.frame.worst} ms, ${row.inView} in view of ${row.soulsInPage}, ${row.cameraMode}, load ${load}`}`);
       save();
