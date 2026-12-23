@@ -573,6 +573,23 @@ fn goes_away(legs: &[Leg], sits: Path) -> bool {
         })
 }
 
+/// #9665: those who sit or lie, each with its whole length kept clear every way.
+pub(super) fn sitters(tree: &Tree, c: &Controller, ground: Id, places: &PlacesAt) -> Vec<Path> {
+    let still = |k| Some([*c.body(k)?; 2]);
+    c.ids()
+        .filter_map(|id| body_path(tree, ground, c, &still, id, Some(places)))
+        .filter(|p| p.length > 0)
+        .collect()
+}
+
+/// Whether a load `held` so in its crew's hands comes straight down from `over` to `to` clear of all of `sits`, as
+/// [`offset_free`] asks of it: asked of each place before the nearest few are taken, since those beside one who sits
+/// were all of them in their room, and a clear one farther off was never looked at.
+pub(super) fn down_clear(load: &Load, held: Sample, way: [Sample; 2], sits: &[Path]) -> bool {
+    sits.is_empty()
+        || Sweep::new(load, held, way).is_some_and(|down| sits.iter().all(|s| down.clear(*s)))
+}
+
 /// A world-directed offset has no moving crew to admit it. Check every
 /// occupied body against each remaining leg, including the vertical one.
 pub(super) fn offset_free(
@@ -1215,6 +1232,16 @@ mod tests {
             !goes(&[[out, 0]], Path { length: 0, ..sits }),
             "one who stands is judged as before"
         );
+        // Which places are worth more than a look: those it comes down on clear of all of that room.
+        let down = |x| {
+            down_clear(
+                &load,
+                origin,
+                [at(x, 320_000, 0), at(x, 300_000, 0)],
+                &[sits],
+            )
+        };
+        assert!(down(out) && !down(out + 40_000) && !down(0));
     }
 
     /// #9652: a step from outside into the room a load needs where it comes to rest is held, though it stays clear of the
