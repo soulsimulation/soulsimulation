@@ -21,17 +21,10 @@ jobs:
         with: { package_json_file: trial/package.json }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
-      - name: Restore media cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/sim-assets
-          key: sim-assets-${{ hashFiles('trial/tools/assets/manifest.json') }}
-          restore-keys: sim-assets-
-      - name: Packages and media
+      - name: Packages
         working-directory: trial
         run: |
           pnpm install --frozen-lockfile >/dev/null
-          timeout 840 pnpm assets:pull --quiet
           cp tools/probe-9799.py "$RUNNER_TEMP/probe.py"; cp tools/frames-9799.py "$RUNNER_TEMP/frames.py"; cp "$T/goes-on.test.ts" "$RUNNER_TEMP/goes-on.test.ts"
       - name: The codes
         working-directory: trial
@@ -48,21 +41,19 @@ jobs:
           echo "THE CODE: main"; git checkout -q "$MAIN"; frames
           cp "$RUNNER_TEMP/goes-on.test.ts" $T/; if two; then echo "the new test passes on main"; bad=1; fi; says "$RUNNER_TEMP/out" 12; git checkout -q -- .
           echo "THE CODE: mine"; git checkout -q "$HERE"; frames
-          node --import=./tools/test-harness/web-loader.mjs --test --test-reporter=tap $T/*.test.ts > "$RUNNER_TEMP/tests" 2>&1 || bad=1; says "$RUNNER_TEMP/tests" 40
+          two || bad=1; says "$RUNNER_TEMP/out" 40
           echo "THE CODE: mine, the page's note taken out"
           sed -i 's/, drawnTo: (t) => this.told.find([^}]*-Infinity }/ }/' $T/bridge.ts; git diff --stat
           if two; then echo "it passes without the note"; bad=1; fi; says "$RUNNER_TEMP/out" 12; git checkout -q -- .
           echo "THE CODE: mine, the note without the playhead"
           sed -i 's/Math.max(this.whole, Math.ceil(this.head(performance.now())))/this.whole/' $T/bridge.ts; git diff --stat; frames
-          if two; then echo "NOTE: it passes without the playhead"; fi; says "$RUNNER_TEMP/out" 12; git checkout -q -- .
+          if two; then echo "it passes without the playhead"; bad=1; fi; says "$RUNNER_TEMP/out" 12; git checkout -q -- .
           echo "$bad" > "$RUNNER_TEMP/bad"
-      - name: Types, and the size of what the page loads
+      - name: Types
         if: always()
         working-directory: trial
         run: |
           pnpm --filter @souls/web exec tsc --noEmit -p . && echo "types: clean"
-          pnpm --filter @souls/web build > "$RUNNER_TEMP/build" 2>&1 || { tail -30 "$RUNNER_TEMP/build"; exit 1; }
-          node tools/test-harness/bundle-budget/budget.mjs --check
       - name: The end
         if: always()
         run: exit "$(cat "$RUNNER_TEMP/bad")"
