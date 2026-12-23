@@ -170,8 +170,13 @@ fn one_goes_one_stays(tag: &str, shade: bool) {
     assert_ne!(body_at(&p.y.w, p.body(last)), stood[last], "it stepped");
     assert_eq!(p.named(), p.bodies([last]), "and holds on");
 
-    // Back in reach, the first holds again; stopped on its way out by its own Soul, it is told as before.
-    p.y.walk(&[(gone + 1, p.at[gone])], "back beside the part");
+    // At the point the world told it, the first holds again; stopped on its way out by its own Soul, it is told so.
+    let (to, by_way) = told_to_stand(&p.y.w, p.crew, p.body(gone));
+    println!("K9470 {tag}: told to stand at {to:?}, {by_way:?} in the way");
+    assert_eq!(by_way, None, "a clear point is named");
+    let g = p.y.w.ground;
+    p.y.hands[gone + 1].walk_to(g, to);
+    assert_eq!(p.ends(gone).kind, 1, "to the point the world named");
     pass(&p.y.w, Duration::from_millis(200));
     assert_eq!(p.named(), p.bodies([0, 1]), "both hold it again");
     let from = logged(&p.y.w).len();
