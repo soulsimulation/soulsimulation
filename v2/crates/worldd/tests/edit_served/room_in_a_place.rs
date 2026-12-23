@@ -97,8 +97,9 @@ async fn a_place_that_names_no_kinds_takes_what_stands_in_it() {
     assert_eq!(at("mug").0, Some(r.made["shelf"]));
 }
 
-/// What is too large for a place is refused where the Soul stands: it is not sent there to hear it (#9972, #10088). What has room
-/// is walked there. On the made-up rack, and on the display case as it ships, whose glass is 270 mm above its shelf.
+/// What is too large for a place is refused where the Soul stands: it is not sent there to hear it (#10088). What has room
+/// is walked there. On the made-up rack, whose refusal is told ahead (#9972), and on the display case as it ships, whose glass
+/// is 270 mm above its shelf and whose refusal comes from the choice of a free place (#8745).
 #[tokio::test(flavor = "multi_thread")]
 async fn what_has_no_room_is_refused_before_the_walk() {
     let put = PUT.replace("PLACE", "low");
