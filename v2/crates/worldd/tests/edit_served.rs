@@ -14425,6 +14425,38 @@ fn a_fork_gets_the_releases_new_kinds_at_its_move_and_defines_them_at_its_start(
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// The log of `dir`, from where it was cut.
+fn l12_log(dir: &Path) -> sim::log::Recovered {
+    let bytes = std::fs::read(dir.join("log")).unwrap();
+    match sim::log::compact::read_cut(&dir.join("log")).unwrap() {
+        None => sim::log::recover(&bytes).unwrap(),
+        Some(c) => {
+            let from = usize::try_from(c.at.offset).unwrap();
+            sim::log::recover_from(&bytes[..sim::log::HEADER_LEN], &bytes[from..], c.at)
+                .unwrap()
+                .expect("a log after its cut")
+        }
+    }
+}
+
+/// [`fork_node`] of a folder whose log may have been cut.
+fn l12_node(dir: &Path, id: Id) -> (String, Vec<u8>) {
+    let header = replica::effects::Header::read(&std::fs::read(dir.join("header")).unwrap()).unwrap();
+    let r = sim::checkpoint::restore(&dir.join("checkpoints")).unwrap().expect("a checkpoint");
+    let record = r.root.record;
+    let mut copy = replica::apply::Replica::restored(header, r.tree, r.root.version.sequence);
+    let log = l12_log(dir);
+    assert!(log.first <= record, "the log starts after the checkpoint");
+    for bytes in log.after(record) {
+        if !sim::recorder::is_input(bytes) {
+            copy.apply(&replica::effects::Part::read(bytes).unwrap()).expect("the log applies");
+        }
+    }
+    let t = copy.tree();
+    let n = t.node(t.handle(id).expect("the node")).unwrap();
+    (n.kind().as_str().to_owned(), encode(&Value::Map(n.fields().clone())).unwrap())
+}
+
 /// A served world started by `bin`'s `worldd`, what it said so far.
 struct L12 {
     child: Child,
@@ -14606,7 +14638,13 @@ fn l12_drill(made: &str, bins: &[(String, PathBuf)], bad: &mut Vec<String>) {
             wall: header.kinds[0].clone(),
         }
     } else {
-        let w = seed(&d, &testworld::generate(1, 0).unwrap().text, 1, (-40, 30));
+        let own = d.join("own");
+        std::fs::create_dir_all(&own).unwrap();
+        let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+        for (from, to) in [("body/humanoid.json", "humanoid.json"), ("street/railing.json", "railing.json")] {
+            std::fs::copy(format!("{root}/content/kinds/{from}"), own.join(to)).unwrap();
+        }
+        let w = seed_entries(&d, &testworld::generate(1, 0).unwrap().text, 1, (-40, 30), Some(&own));
         static_creator(&w, c);
         w
     };
@@ -14640,7 +14678,8 @@ fn l12_drill(made: &str, bins: &[(String, PathBuf)], bad: &mut Vec<String>) {
         let mut still = 0;
         while still < 4 {
             std::thread::sleep(Duration::from_secs(1));
-            let disk = sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap()).unwrap().records.len() as u64;
+            let log = l12_log(&w.dir);
+            let disk = log.first + log.records.len() as u64;
             let there = worldd::shipping::fetch(&store, &w.root.scope().0, w.zone)
                 .ok()
                 .and_then(|f| f.pieces.last().map(|p| p.first + p.records.len() as u64));
@@ -14650,7 +14689,7 @@ fn l12_drill(made: &str, bins: &[(String, PathBuf)], bad: &mut Vec<String>) {
         }
         got.names[&1]
     };
-    let was = fork_node(&w.dir, placed);
+    let was = l12_node(&w.dir, placed);
     assert_eq!(was.0, one_full);
     let meta = json::parse(&std::fs::read_to_string(w.dir.join("world.json")).unwrap()).unwrap();
     let instance = meta.get("name").and_then(json::Value::str).unwrap().to_owned();
@@ -14664,7 +14703,7 @@ fn l12_drill(made: &str, bins: &[(String, PathBuf)], bad: &mut Vec<String>) {
                 bad.push(format!("{made} | {what} | {program} | {text}"));
             }
         };
-        let after = match std::panic::catch_unwind(|| fork_node(dir, placed)) {
+        let after = match std::panic::catch_unwind(|| l12_node(dir, placed)) {
             Ok(n) => n,
             Err(_) => return say("the thing is not in the folder".into(), false),
         };
@@ -14683,7 +14722,7 @@ fn l12_drill(made: &str, bins: &[(String, PathBuf)], bad: &mut Vec<String>) {
                 say(format!("start {round}: its creator places another of {k}: {}{}", got.kind, got.reason), got.kind == 1);
             }
         }
-        let after = fork_node(dir, placed);
+        let after = l12_node(dir, placed);
         say(format!("after two starts the thing is as it was: {}", after == was), after == was);
     };
     look("the same folder, not restored", "branch", &lost, &here, None);
@@ -14715,6 +14754,11 @@ fn l12_drill(made: &str, bins: &[(String, PathBuf)], bad: &mut Vec<String>) {
     look("restored, and served with its store", name, &to, bin, Some(&spec));
     // The issue's own case, for comparison: a fork of the world itself.
     let forked = d.join("forked");
+    std::fs::rename(lost.join("checkpoints"), lost.join("ckpt")).unwrap();
     let (ok, said) = run(&worldd, &["fork".as_ref(), "--from".as_ref(), lost.join("ckpt").as_ref(), "--template".as_ref(), lost.as_ref(), "--to".as_ref(), forked.as_ref(), "--through".as_ref(), through.as_ref()], &[]);
     println!("L12 {made} | `worldd fork` of the world itself | ok: {ok} {said}");
+    if ok {
+        let mut b = L12::start(&here, &forked, &d.join("s"), None, &[]);
+        println!("L12 {made} | and that fork starts | {:?}", b.line("listening"));
+    }
 }
