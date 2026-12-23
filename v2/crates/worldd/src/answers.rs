@@ -4393,13 +4393,13 @@ impl Clock {
             && !matches!(intent.kind(), Ok(Kind::Edit))
             && let Ok(body) = self.body_of(&intent)
             && let Some(r) = self.engine.as_ref().and_then(|e| {
-                e.bound(
-                    self.replica.tree(),
-                    body,
-                    intent.verb.as_str(),
-                    at,
-                    &intent.parameters,
-                )
+                let (tree, verb) = (self.replica.tree(), intent.verb.as_str());
+                e.bound(tree, body, verb, at, &intent.parameters)
+                    .or_else(|| {
+                        // #9470: a standing part's holder that it needs does not walk away from it.
+                        let c = &self.bodies.as_ref()?.runner.controller;
+                        e.holder_stays(tree, c, body, verb, at, &intent.parameters)
+                    })
             })
         {
             let a = self.refused(actor, sequence, &r);
@@ -9217,7 +9217,7 @@ impl Clock {
             e.forms_wrote(&self.forms.forms.out);
             // #9110: the members whose walks ended take their holds, once a crew.
             if let Some(b) = self.bodies.as_ref() {
-                e.walk_ends_hold(self.replica.tree(), &b.runner.controller, now);
+                e.walk_ends_hold(self.replica.tree(), &b.runner.controller, &b.town, now);
             }
         }
         // The way thread ended: every lift still waiting for a way is refused by name, and none waits again.
@@ -10646,20 +10646,7 @@ impl Clock {
                 continue;
             };
             self.next_intent += 1;
-            let cancel = Intent {
-                actor: o.actor,
-                verb: Name::new(replica::intents::CANCEL).unwrap_or_else(|| unreachable!("a name")),
-                target: None,
-                parameters: BTreeMap::new(),
-                sequence: o.sequence.saturating_add(1),
-                basis: basis.clone(),
-                expiry: now.saturating_add(60_000_000),
-                resources: Vec::new(),
-                fallbacks: Vec::new(),
-                replaces: Some(o.sequence),
-                body: None,
-                reflex: false,
-            };
+            let cancel = cancel_of(&o, now);
             let _ = crate::orders::accept(b, &cancel, walker, id, now);
         }
         // The front's walk stops where it is, ended by why its carry broke off.
@@ -10692,6 +10679,65 @@ impl Clock {
                 detail,
             };
             self.settle_with(walk, Err(CREW_HELD_UP.to_owned()), Some(&said), now);
+        }
+    }
+
+    /// #9470, after the tick's walks have started: a standing part's holder that goes off holds nothing from here on;
+    /// one its part needs is stopped where it stands, whatever drives its legs, and its act ends by why
+    /// ([`Engine::holders_there`]).
+    fn holders_there(&mut self, now: Micros) {
+        let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_ref()) else {
+            return;
+        };
+        for (body, why) in e.holders_there(self.replica.tree(), b, now) {
+            let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) else {
+                return;
+            };
+            // A walk the world gives a crew's member is its crew's to stop.
+            let placed: Vec<Id> = b
+                .place_walks()
+                .into_iter()
+                .filter(|w| w.1 == body)
+                .map(|w| w.0)
+                .collect();
+            if let (Some(crew), Some(walk)) = (placed.first(), b.moving(body)) {
+                e.stop_member_walk(self.replica.tree(), b, *crew, walk, why, now);
+                continue;
+            }
+            if let Some(o) = b.orders.open(body).cloned() {
+                if let Some(id) = Id::new(self.lineage, self.next_intent) {
+                    self.next_intent += 1;
+                    let _ = crate::orders::accept(b, &cancel_of(&o, now), body, id, now);
+                }
+                continue;
+            }
+            let Some(id) = b.moving(body).or_else(|| self.forms.forms.run_intent(body)) else {
+                continue;
+            };
+            let walks = self.walks.contains_key(&id);
+            let cut = b.cancel(id);
+            if walks && cut == Some(Cut::Stopped) {
+                self.settle_with(id, Err(why.name.to_owned()), Some(&why), now);
+                continue;
+            }
+            // A form's own walk: its run is left, as its deadline leaves it. A sit or a lie under way runs to its end.
+            if cut == Some(Cut::Finishing) {
+                continue;
+            }
+            self.forms.leave(
+                self.replica.tree(),
+                self.bodies.as_mut(),
+                body,
+                Some(id),
+                now,
+            );
+            if cut == Some(Cut::Stopped) {
+                self.note(id, MOVE_ENDED, Some(why.name), now);
+            }
+            if let Some(o) = self.open.get(&id) {
+                let (actor, sequence) = (o.actor, o.sequence);
+                self.end(id, |c| c.refused(actor, sequence, &why));
+            }
         }
     }
 
@@ -11404,6 +11450,7 @@ impl Clock {
         self.places_follow();
         self.start_forms(now);
         self.start_moves(now);
+        self.holders_there(now);
         self.follow_orders(now);
         self.take_parts(now);
         self.end_entries(now);
@@ -15095,6 +15142,24 @@ fn io(e: std::io::Error) -> Refusal {
     Refusal {
         name: "thread",
         detail: e.to_string(),
+    }
+}
+
+/// The world's cancel, at `now`, of the standing order `o`.
+fn cancel_of(o: &sim::orders::Order, now: Micros) -> Intent {
+    Intent {
+        actor: o.actor,
+        verb: Name::new(replica::intents::CANCEL).unwrap_or_else(|| unreachable!("a name")),
+        target: None,
+        parameters: BTreeMap::new(),
+        sequence: o.sequence.saturating_add(1),
+        basis: o.source.basis.clone(),
+        expiry: now.saturating_add(60_000_000),
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: Some(o.sequence),
+        body: None,
+        reflex: false,
     }
 }
 

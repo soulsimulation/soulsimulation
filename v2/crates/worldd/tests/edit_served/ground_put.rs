@@ -659,3 +659,222 @@ fn i9386_a_creator_edit_must_clear_held_material_including_the_last_half_mm() {
 fn i9386_a_crew_step_already_accepted_is_checked_before_a_material_write() {
     during_lowering("moving-beam", "mars:deck_beam", 1885, ChangeAt::Moving);
 }
+
+/// What a set-down over a thing lying under the held part ends as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rest {
+    /// The part comes down and rests on the thing, its underside this high, µm.
+    On(i64),
+    /// The crew keeps the part: its rest there would not be level.
+    Held,
+}
+
+/// #9320: a crew of two holds a part over the place it took it from, a creator lays another thing under it (`other`,
+/// `dx` and `dz` mm from the part's own place, turned `yaw`), and the crew asks the ordinary set-down. Whatever the
+/// In each of the eight placements below the two never share solid volume, before or after: the part rests on top of
+/// the thing, or stays in its crew's hands as high as it was held. A set-down is lowered onto what is under it; it is
+/// not a put at a named point.
+fn set_down_over(
+    tag: &str,
+    kind: &str,
+    other: &str,
+    station: i64,
+    (dx, dz, yaw): (i64, i64, i64),
+    ends: Rest,
+) {
+    let d = scratch(tag);
+    let _ = super::super::shade::shade_world(&d, false);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let w = seed_entries(
+        &d,
+        &testworld::generate(1, 0).unwrap().text,
+        2,
+        ((x - 4000) / 1000, (z - 5000) / 1000),
+        Some(&d.join("entries")),
+    );
+    let author = creator(0xe3);
+    static_creator(&w, author.0);
+    let socket = d.join("s");
+    let server = serve_clocked(&w, &socket);
+    server.line("listening ", 120);
+    let (_, rules) = served_copy(&w);
+    let stock = on_ground(&w, &rules, kind, ((x - 4000) * 1000, z * 1000));
+    let ids = super::super::member_bay::place(&w, &socket, author, &[stock]);
+    let stock = ids[&1];
+    let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let mut y = Yard {
+        w,
+        _s: server,
+        hands,
+        slots: BTreeMap::new(),
+        nodes: BTreeMap::new(),
+        x,
+        z,
+    };
+    y.walk(
+        &[(0, (-4000, station)), (1, (-4000, -station))],
+        "at the ends",
+    );
+    let crew = y.crew(0, &[1]);
+    y.ok(0, "part:take", crew, Yard::part(stock), "the loose part");
+    pass(&y.w, Duration::from_secs(2));
+    assert_eq!(where_is(&y.w, stock).0, Some(crew));
+    let at = ((x - 4000 + dx) * 1000, (z + dz) * 1000);
+    let mut under = on_ground(&y.w, &rules, other, at);
+    let Op::Place { at, .. } = &mut under else {
+        unreachable!()
+    };
+    at.orientation = Quat::from_yaw_mdeg(yaw).unwrap();
+    let under = super::super::member_bay::edit_from(
+        &y.w,
+        &socket,
+        author,
+        100,
+        std::slice::from_ref(&under),
+        true,
+    )[&1];
+    let lay = where_is(&y.w, under);
+    // Each one's solids in the ground's frame, wherever it is: on the ground or in its crew's slot.
+    let boxes = |id: Id| {
+        let (copy, _) = served_copy(&y.w);
+        let t = copy.tree();
+        let n = t.node(t.handle(id).unwrap()).unwrap();
+        let at = n.place().unwrap();
+        let from = t.handle(n.parent().unwrap()).unwrap();
+        let frame = sim::ground::scene::xform_to(t, from, t.handle(y.w.ground).unwrap()).unwrap();
+        let (p, q) = (
+            frame.point(at.position).unwrap(),
+            frame.rot.then(at.orientation).unwrap(),
+        );
+        replica::kinds::solid::now(n.fields(), p, q).unwrap()
+    };
+    let apart = |when: &str| {
+        let (a, b) = (boxes(stock), boxes(under));
+        assert!(!a.is_empty() && !b.is_empty(), "{tag}: both have solids");
+        for i in &a {
+            for j in &b {
+                let band = i.y1.min(j.y1) - i.y0.max(j.y0);
+                assert!(
+                    band <= 0 || !sim::activity::carry::overlap(&i.ring, &j.ring),
+                    "{tag} {when}: the two share {band} µm of height where their outlines cross: {i:?} {j:?}"
+                );
+            }
+        }
+        a[0].y0
+    };
+    let held_at = apart("before the set-down");
+    y.hands[0].send("carry:set-down", crew, BTreeMap::new());
+    pass(&y.w, Duration::from_secs(8));
+    assert_eq!(where_is(&y.w, under), lay, "{tag}: the thing under moved");
+    let (on, slot, p) = where_is(&y.w, stock);
+    let underside = apart("after the set-down");
+    if ends == Rest::Held {
+        assert_eq!(on, Some(crew), "{tag}: the part left its crew, to {p:?}");
+        let (copy, _) = served_copy(&y.w);
+        let h = worldd::engine::holds_on(copy.tree(), crew).expect("the crew's holds");
+        assert_eq!((h.load, h.holds.len()), (stock, 2), "{tag}");
+        // Not part of the way down either: as high as it was held before the set-down was asked.
+        assert_eq!(underside, held_at, "{tag}: the held part's underside");
+        // What the set-down itself was answered, within the 8 s: never that it is done.
+        y.hands[0]
+            .s
+            .set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        let mut answers = Vec::new();
+        loop {
+            let mut len = [0u8; 4];
+            if y.hands[0].s.read_exact(&mut len).is_err() {
+                break;
+            }
+            let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
+            y.hands[0].s.read_exact(&mut frame).expect("a whole frame");
+            let got = read_answer(&decode(&frame).expect("a frame").value);
+            answers.push((got.kind, got.reason));
+        }
+        eprintln!("9320: {tag}: the set-down was answered {answers:?}");
+        assert!(
+            answers.iter().all(|(kind, _)| *kind != 1),
+            "{tag}: {answers:?}"
+        );
+        assert_eq!(answers.last().map(|a| (a.0, a.1.as_str())), HELD, "{tag}");
+        return;
+    }
+    assert_eq!((on, slot), (Some(y.w.ground), None), "{tag}: {p:?}");
+    assert_eq!(Rest::On(underside), ends, "{tag}: the part's underside");
+}
+
+/// What a set-down that keeps the part in its crew's hands is last answered within 8 s.
+const HELD: Option<(u64, &str)> = Some((2, "carry.unbalanced"));
+
+const BEAM: &str = "mars:deck_beam";
+const RAIL: &str = "mars:timber_rail";
+
+#[test]
+fn i9320_a_beam_set_down_over_a_rail_crossing_its_middle_rests_on_it() {
+    let lies = (0, 0, 90_000);
+    set_down_over(
+        "down-beam-rail-across",
+        BEAM,
+        RAIL,
+        1885,
+        lies,
+        Rest::On(100_000),
+    );
+}
+
+#[test]
+fn i9320_a_beam_set_down_over_a_rail_alongside_rests_on_it() {
+    let lies = (30, 0, 0);
+    set_down_over(
+        "down-beam-rail-along",
+        BEAM,
+        RAIL,
+        1885,
+        lies,
+        Rest::On(100_000),
+    );
+}
+
+#[test]
+fn i9320_a_beam_set_down_over_a_beam_crossing_its_middle_rests_on_it() {
+    let lies = (0, 0, 90_000);
+    set_down_over(
+        "down-beam-beam-across",
+        BEAM,
+        BEAM,
+        1885,
+        lies,
+        Rest::On(102_000),
+    );
+}
+
+#[test]
+fn i9320_a_beam_set_down_over_a_sheet_rests_on_it() {
+    let lies = (0, 0, 0);
+    let sheet = "mars:plywood_sheet";
+    set_down_over("down-beam-sheet", BEAM, sheet, 1885, lies, Rest::On(19_000));
+}
+
+#[test]
+fn i9320_a_beam_over_a_rail_crossing_off_its_middle_stays_held() {
+    let lies = (0, 1000, 90_000);
+    set_down_over("held-beam-rail-off", BEAM, RAIL, 1885, lies, Rest::Held);
+}
+
+#[test]
+fn i9320_a_beam_over_a_beam_crossing_off_its_middle_stays_held() {
+    let lies = (0, 1200, 90_000);
+    set_down_over("held-beam-beam-off", BEAM, BEAM, 1885, lies, Rest::Held);
+}
+
+#[test]
+fn i9320_a_beam_over_a_beam_alongside_half_under_it_stays_held() {
+    let lies = (25, 0, 0);
+    set_down_over("held-beam-beam-along", BEAM, BEAM, 1885, lies, Rest::Held);
+}
+
+#[test]
+fn i9320_a_rail_over_a_beam_alongside_half_under_it_stays_held() {
+    let lies = (25, 0, 0);
+    set_down_over("held-rail-beam-along", RAIL, BEAM, 2000, lies, Rest::Held);
+}
