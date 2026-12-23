@@ -230,6 +230,10 @@ export class V2Bridge {
     return p.quietUntil === null ? t : Math.max(p.quietUntil, t);
   }
   private readonly frame: Omit<Frame, 'datetime'>;
+  /** #9799: how far it had drawn when a chunk first asked about a hold, by the hold's moment, world µs: to the end of the chunks made
+   *  of what the world had said, or to the playhead where that was further (the chunks past them are made again). By the ask, not by
+   *  what the world has told: a window of the past, or the state read anew, may know of a hold before its own time gets there. */
+  private readonly told = new Map<number, number>();
   private readonly hour: string | undefined;
 
   /** `hour` (HH:MM) shows the picture at that hour of the world's day; the world's clock is not changed. */
@@ -237,7 +241,8 @@ export class V2Bridge {
   private readonly chunk: number;
   private readonly keep: number;
   constructor(frame: Omit<Frame, 'datetime'>, hour?: string, chunk = CHUNK) {
-    this.frame = frame; this.hour = hour; this.chunk = chunk; this.keep = Math.round(KEEP_CHUNKS_US / (chunk * TICK_US));
+    const drawnTo = (t: number) => { let d = this.told.get(t); if (d === undefined) this.told.set(t, d = Math.max(this.whole, Math.ceil(this.head(performance.now()))) * TICK_US); return d; };
+    this.frame = { ...frame, drawnTo }; this.hour = hour; this.chunk = chunk; this.keep = Math.round(KEEP_CHUNKS_US / (chunk * TICK_US));
   }
 
   start(stream: string, make: () => Worker): void {
@@ -945,6 +950,7 @@ export class V2Bridge {
     // samples kept a body: a minute of world time before the oldest chunk kept
     const cut = first * TICK_US - KEEP_CHUNKS_US - 60_000_000;
     keepPlaces(this.places, undefined, cut);
+    for (const t of this.told.keys()) if (t < cut) this.told.delete(t);
     for (const [id, t] of this.tracks) {
       if (t.gone !== null && t.gone < cut) { this.tracks.delete(id); continue; }
       let k = 0;
