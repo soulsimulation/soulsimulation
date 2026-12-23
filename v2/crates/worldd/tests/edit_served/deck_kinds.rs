@@ -190,7 +190,8 @@ impl Yard {
         );
         let socket = d.join("s");
         // TRIAL: on the wall clock when 0.196 serves it, as it is stopped and started again.
-        let s = match d.join("old-serve").exists() {
+        let wall = std::env::var_os("TRIAL_CLOCKED").is_none();
+        let s = match d.join("old-serve").exists() && wall {
             true => serve_with(&w, &socket, None),
             false => serve_clocked(&w, &socket),
         };
@@ -1713,4 +1714,68 @@ fn trial_three_hold_a_sheet_across_the_move() {
     let p = y.ground_at(dx, dz);
     y.ok(1, "part:put", c, p, "laid down");
     assert_eq!(where_is(&y.w, sheet).0, Some(y.w.ground));
+}
+
+/// TRIAL: worlds of the test clock stopped and started again on it: what each start writes in 30 s, and whether it says
+/// it listens. `OLD_LATER` set: born on 0.196 and moved between the two.
+#[test]
+fn trial_clock_started_again() {
+    for hold in [false, true] {
+        let tag = format!("again{}", u8::from(hold));
+        let mut y = Yard::serve(&tag, 6);
+        if hold {
+            let sheet = y.id("plywood-sheet");
+            y.walk(
+                &[
+                    (1, (5_000 - 1_264, 0)),
+                    (2, (5_000 + 1_264, 0)),
+                    (3, (4_700, -960)),
+                ],
+                "three about the sheet",
+            );
+            let c = y.crew(1, &[2, 3]);
+            y.ok(1, "part:take", c, Yard::part(sheet), "three take the sheet");
+        }
+        pass(&y.w, Duration::from_secs(1));
+        let tick = world_tick(&y.w);
+        y.hands.clear();
+        let _ = y._s.child.kill();
+        let _ = y._s.child.wait();
+        let old = y.w.dir.with_file_name("old-serve");
+        let moved = old.exists();
+        if moved {
+            let (code, said) = entries_cmd("stage", &y.w.dir, &y.w.dir.with_file_name("entries"));
+            assert_eq!(code, 0, "{said}");
+            println!("STAGED {said}");
+            supervisor::deploy::swap_entries(&y.w.dir, true).unwrap();
+            std::fs::remove_file(&old).unwrap();
+        }
+        let case = format!("moved from 0.196: {moved}, a crew of three holds a sheet: {hold}");
+        println!("CASE {case}: stopped at tick {tick}");
+        let mut s = serve_clocked(&y.w, &y.w.dir.with_file_name("again"));
+        let end = std::time::Instant::now() + Duration::from_secs(30);
+        let mut listens = false;
+        while let Some(left) = end.checked_duration_since(std::time::Instant::now()) {
+            let Ok(l) = s.lines.recv_timeout(left) else {
+                break;
+            };
+            println!("LOG {l}");
+            if l.starts_with("listening ") {
+                listens = true;
+                break;
+            }
+        }
+        println!(
+            "CASE {case}: on the test clock again: listens {listens}, still running {}",
+            matches!(s.child.try_wait(), Ok(None))
+        );
+        drop(s);
+        let on = member_part::restart_on_time(&y.w, tick);
+        let began = std::time::Instant::now();
+        on.line("listening ", 120);
+        println!(
+            "CASE {case}: on the machine's clock: listens after {} ms",
+            began.elapsed().as_millis()
+        );
+    }
 }

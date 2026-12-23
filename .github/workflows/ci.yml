@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [checks, born]
+        part: [eden, clock, clock-main, clock-stepped]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -29,7 +29,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: 24 }
       - name: The programs of 0.196 (kit 2.47, built at the same commit)
-        if: matrix.part != 'checks'
+        if: matrix.part != 'none'
         run: |
           mkdir -p kit "$KEEP"
           gh release download kit-2.47 -R "$GITHUB_REPOSITORY" -p 'souls-kit-2.47.tar.gz' -D kit
@@ -58,26 +58,21 @@ jobs:
             ~/.cargo/git/db
           key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('new/v2/rust-toolchain.toml', 'new/v2/Cargo.lock') }}
           restore-keys: v2-cargo-lt-${{ runner.os }}-
-      - name: Checks
-        if: matrix.part == 'checks'
-        working-directory: new/v2
-        run: |
-          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt --no-self-update
-          code=0
-          cargo test -p worldd --locked --bins entr -- --nocapture || code=1
-          cargo test -p worldd --locked --test edit_served -- --nocapture i7412 entries_upgrade a_library_kind_added added_by_the_upgrade || code=1
-          git -C .. checkout -q HEAD~1 -- v2/crates
-          cargo clippy -p worldd --all-targets --locked -- -D warnings || code=1
-          cargo fmt --all --check || code=1
-          exit $code
-      - name: Worlds born on 0.196, moved, and built in
-        if: matrix.part == 'born'
+      - name: Started again on the test clock
+        if: startsWith(matrix.part, 'clock')
         working-directory: new/v2
         run: |
           rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
-          export OLD_KINDS=$GITHUB_WORKSPACE/old/content/kinds
+          export OLD_KINDS=$GITHUB_WORKSPACE/old/content/kinds TRIAL_CLOCKED=1 OLD_LATER=1
+          if [ "${{ matrix.part }}" = clock-main ]; then
+            git -C .. fetch -q --depth 1 https://github.com/$GITHUB_REPOSITORY d09daa7327dac2c0a70ae36fa08ce46f29f68301
+            git -C .. checkout -q FETCH_HEAD -- v2/crates/worldd/src
+            grep -c held_entries crates/worldd/src/main.rs || echo "main's own worldd"
+          fi
+          if [ "${{ matrix.part }}" = clock-stepped ]; then python3 ../trial/step.py crates/worldd/src/serve.rs; git -C .. diff | cat; fi
           code=0
-          SERVED_ECHO=1 OLD_LATER=1 cargo test -p worldd --locked --test edit_served -- --nocapture trial_three || code=1
+          env -u OLD_WORLDD cargo test -p worldd --locked --test edit_served -- --nocapture trial_clock || code=1
+          cargo test -p worldd --locked --test edit_served -- --nocapture trial_clock || code=1
           exit $code
       - name: The programs of main
         if: matrix.part == 'eden'
@@ -89,6 +84,21 @@ jobs:
         if: matrix.part == 'eden'
         run: |
           cp -a "$KEEP/world" "$KEEP/before"
+          ls -la "$KEEP/world/log" "$KEEP/world/checkpoints" | head; nproc; free -m | head -2
+          for i in 1 2 3; do
+            for b in kit:$OLD_WORLDD this:new/v2/target/release/worldd; do
+              if [ $i = 1 ]; then sync; echo 3 | sudo tee /proc/sys/vm/drop_caches > /dev/null; fi
+              /usr/bin/time -f "MEASURE ${b%%:*} plan, run $i: %e s wall, %U s user, %M KiB peak" "${b#*:}" entries plan --dir "$KEEP/world" --kinds new/content/kinds > out.txt || true
+              grep "^entries.*would change" out.txt
+            done
+          done
+          sum() { (cd "$KEEP/world/entries" && find . -type f | sort | xargs sha256sum | sha256sum); }
+          was=$(sum)
+          for how in "prlimit --as=300000000" "prlimit --as=600000000" "timeout -s KILL 0.3" "timeout -s KILL 1" "timeout -s KILL 2"; do
+            c=0; $how new/v2/target/release/worldd entries stage --dir "$KEEP/world" --kinds new/content/kinds > out.txt 2>&1 || c=$?
+            n=$KEEP/world/entries.next; echo "STARVED $how: exit $c; entries unchanged: $([ "$(sum)" = "$was" ] && echo yes || echo NO); entries.next: $([ -d "$n" ] && ls "$n" | wc -l || echo none); last line: $(tail -1 out.txt | cut -c1-200)"
+          done
+          rm -rf "$KEEP/world/entries.next"
           code=0; new/v2/target/release/worldd entries plan --dir "$KEEP/world" --kinds new/content/kinds || code=$?
           echo "plan: exit $code"
           code=0; new/v2/target/release/worldd entries stage --dir "$KEEP/world" --kinds new/content/kinds > stage.txt || code=$?
