@@ -7,11 +7,11 @@ env:
 jobs:
   memory-flat:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 130
     strategy:
       fail-fast: false
       matrix:
-        sha: ['fd6f465bb9', '024e43c2f1', 'f68765c10d', 'd1f20964c6', 'd0bb7493fa']
+        sha: ['5273d9e3da', '8a1eec3196']
     # The pinned `soul` client's download, as smoke's (#7312).
     env:
       GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
@@ -23,6 +23,9 @@ jobs:
           here=$(git rev-parse HEAD)
           git checkout -q ${{ matrix.sha }}
           git checkout -q "$here" -- tools/bench/memory-flat
+          # #9654 alone on the older one: without it the archiver stops within minutes
+          git merge-base --is-ancestor 5d272c6aa2 HEAD || { git diff 5d272c6aa2^ 5d272c6aa2 -- v2 > /tmp/9654.diff && git apply --3way /tmp/9654.diff; }
+          git status --short | head
           git log -1 --format='%h %s'
       # Same dest, store path and key as the qualify legs, so this job reads main's pnpm store entry (restore only).
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -79,12 +82,12 @@ jobs:
           (cd v2/web && V2_REPLICA_PKG="$SOULS_REPLICA_PKG" npx vite build --logLevel warn)
       - name: Install caddy
         run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
-      - name: Fourteen minutes, ten Souls
+      - name: Seventy-five minutes, ten Souls
         env:
           BRAIN_MODE: fake
         run: |
           (n=0; while sleep 60; do n=$((n+1)); for f in $(find "$RUNNER_TEMP" /tmp .local -path '*/world/health.json' -mmin -1 2>/dev/null | head -1); do jq -c --arg n $n '{minute:$n}+.' "$f"; done; done > "$RUNNER_TEMP/health.jsonl") &
-          node tools/bench/memory-flat/run.mjs --out "$RUNNER_TEMP/memory-flat" --minutes 14 --warm 8 --restart 0 \
+          node tools/bench/memory-flat/run.mjs --out "$RUNNER_TEMP/memory-flat" --minutes 75 --warm 10 --restart 0 \
             --souls 10 --clients 2 --hosted 0 --page no --slope-mb-h '100,Soul client=300,world=25' --end-pct Infinity || echo "its verdict: over"
           grep '"name":"world' "$RUNNER_TEMP/memory-flat/samples.jsonl" | jq -r '"WORLD ${{ matrix.sha }} \(.m) \(.mb)"'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
