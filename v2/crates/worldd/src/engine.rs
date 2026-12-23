@@ -9158,12 +9158,13 @@ impl Engine {
                 })
         });
         self.lift_contacts = pickups;
-        // #9914: what a crew was told of its load, and who stood in the way, end with that carry, also when nothing else
-        // is carried: its next load is another wait.
+        // #9914: who stood in the way, and what a crew was told of its load, end with that carry, also when nothing else
+        // is carried: its next load is another wait. Told stays while the landing is written, so [`Engine::say_owed`]
+        // says once that it is not judged yet, whoever stood in the way before.
         let (carries, landings) = (&self.carries, &self.carry_landings);
-        let carried = |a: &Id| carries.contains_key(a) || landings.contains_key(a);
-        self.waiting_said.retain(|a, _| carried(a));
-        self.load_said.retain(|a, _| carried(a));
+        self.waiting_said.retain(|a, _| carries.contains_key(a));
+        self.load_said
+            .retain(|a, _| carries.contains_key(a) || landings.contains_key(a));
         if !self.carries.is_empty() {
             let tr = tree.get_or_insert_with(|| live.frozen());
             let mut gone = Vec::new();
