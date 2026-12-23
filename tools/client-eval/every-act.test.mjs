@@ -216,3 +216,10 @@ test('judge: a reserved thing is refused by a stated rule with its way out, wait
   // the same code with no way out named is still a defect
   assert.equal(judge({ phase: 'refused', code: 'thing-reserved', detail: 'cloth-bound volume is held by Wren' }).why, 'no-way-named');
 });
+
+test('judge: a leave asked by a Soul in no place of the thing is refused by a stated rule with its way out (#9480)', () => {
+  const out = (detail) => judge({ phase: 'refused', code: 'not-in-place', detail });
+  assert.equal(out('Wren (b2-0) holds no place of wardrobe (a1-3); next: go into one of its places first').result, 'refused');
+  // the same code with no way out named is still a defect
+  assert.equal(out('Wren (b2-0) holds no place of wardrobe (a1-3)').why, 'no-way-named');
+});
