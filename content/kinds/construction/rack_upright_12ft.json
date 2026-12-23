@@ -51,6 +51,15 @@
     "rule": "everyone"
    }
   },
+  "member_stand_mm": {
+   "n": 62,
+   "type": "int",
+   "unit": "mm",
+   "default": 1860,
+   "audience": {
+    "rule": "everyone"
+   }
+  },
   "member_raise_foot_mm": {
    "n": 63,
    "type": "int",
@@ -192,9 +201,6 @@
    ],
    "yaw_mdeg": 180000
   }
- },
- "crew": {
-  "carry_mm": [[0, -31, 0], [0, 3689, 0]]
  },
  "geometry": {
   "under": "open",

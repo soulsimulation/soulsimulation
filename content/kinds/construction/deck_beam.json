@@ -11,6 +11,24 @@
    "audience": {
     "rule": "everyone"
    }
+  },
+  "member_stand_mm": {
+   "n": 62,
+   "type": "int",
+   "unit": "mm",
+   "default": 850,
+   "audience": {
+    "rule": "everyone"
+   }
+  },
+  "member_across_mm": {
+   "n": 64,
+   "type": "int",
+   "unit": "mm",
+   "default": 450,
+   "audience": {
+    "rule": "everyone"
+   }
   }
  },
  "links": {
@@ -80,10 +98,6 @@
     1197
    ]
   }
- },
- "crew": {
-  "carry_mm": [[0, 0, -760], [0, 0, 760]],
-  "put_off_mm": 450
  },
  "geometry": {
   "bounds_mm": [
