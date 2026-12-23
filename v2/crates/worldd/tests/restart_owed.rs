@@ -335,6 +335,38 @@ impl Held {
         h
     }
 
+    /// How far Soul `i`'s body had moved, µm on the plan, when each crate was let go for the last time, in the log's
+    /// order.
+    fn moved_when_let_go(&self, i: usize) -> Vec<i64> {
+        use replica::effects::{Body, TransferRec};
+        let body = body_of(&self.w, self.w.souls[i]);
+        let (mut first, mut moved) = (None, 0);
+        let mut at = BTreeMap::new();
+        for (k, part) in logged(&self.w).iter().enumerate() {
+            for e in &part.effects {
+                if let Body::Transfer(TransferRec::Leave { node, .. }) = &e.body
+                    && self.loads.contains(node)
+                {
+                    at.insert(*node, (k, moved));
+                }
+            }
+            let Some(Value::Array(rows)) = part.rest.get(&worldd::answers::BODIES) else {
+                continue;
+            };
+            for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                if b == body {
+                    let p = pose.position;
+                    let from = *first.get_or_insert(p);
+                    moved = (p.x - from.x).abs().max((p.z - from.z).abs());
+                }
+            }
+        }
+        assert_eq!(at.len(), self.loads.len(), "each crate was let go");
+        let mut at: Vec<_> = at.into_values().collect();
+        at.sort();
+        at.into_iter().map(|(_, moved)| moved).collect()
+    }
+
     /// Every crate lies on the ground, and each of its carriers walks off.
     fn all_down_and_free(&mut self) {
         self.until("every crate comes down", |h| h.held() == 0);
@@ -389,6 +421,13 @@ fn i9464_a_start_that_owes_more_than_the_watchdog_allows_comes_up() {
     assert_eq!(got.kind, 1, "the free Soul's walk: {got:?}");
     assert!(waiting > 0, "a walk came while its load was held");
     h.all_down_and_free();
+    // The free Soul was not kept waiting for the loads: it had walked before the last was let go.
+    let moved = h.moved_when_let_go(6);
+    println!("#9464: the free Soul had moved {moved:?} um as each crate was let go");
+    assert!(
+        moved.last() > Some(&100_000),
+        "it walks while loads are held: {moved:?}"
+    );
     assert!(!h.note().exists());
 }
 

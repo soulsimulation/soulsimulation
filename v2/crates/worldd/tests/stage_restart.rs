@@ -784,6 +784,9 @@ fn stand_of(kind: &str, slot: u64) -> [i64; 3] {
 /// carousel past it and a fourth picks it up. On main the bowl was written at once at the stop's stand point itself,
 /// for the cable car 119 m ahead of its cabin and half a minute before it came. The stand points are the shipped entries' numbers. (The big wheel's gondola aloft, and a
 /// rider after a restart in the middle of a run: #8906.)
+///
+/// It does not cover a world that runs behind its clock: the test moves the clock, so the tick an act is judged at is
+/// never late (#9548). `i8906_a_rider_is_where_its_ride_has_it_after_a_restart_mid_ride` below runs on the machine's.
 #[test]
 fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there() {
     use sim::courses::Table;

@@ -880,10 +880,12 @@ async fn i8784_a_long_table_is_carried_on_the_hall_floor_as_a_beam_is() {
 async fn i9359_a_turn_upstairs_returns_to_the_same_face_on_the_rotated_floor() {
     for n in 1..=6 {
         let reached = stopped_in_a_turn_upstairs(n).await;
-        println!("#9548: try {n}, stopped during the lift: {reached}");
         if reached {
             return;
         }
+        println!(
+            "#9548: try {n}: the lift was over before the world was stopped, so it is set up again"
+        );
     }
     panic!("the world was never stopped during the lift");
 }
