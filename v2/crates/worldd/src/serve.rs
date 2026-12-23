@@ -4682,7 +4682,12 @@ pub fn run(args: &[String]) -> i32 {
         Ok(()) => 0,
         Err(e) => {
             let _ = writeln!(std::io::stderr(), "worldd serve: {e}");
-            1
+            match arg(args, "--dir") {
+                Some(dir) if e.starts_with(crate::lost_log::BEHIND) => {
+                    crate::lost_log::held(Path::new(dir), answers::now() / 1000)
+                }
+                _ => 1,
+            }
         }
     }
 }
@@ -4845,6 +4850,7 @@ fn serve(args: &[String]) -> R<()> {
     let bucket = store_spec(args);
     let (store, found) = crate::lost_log::open(
         &dir,
+        &name,
         resumes,
         bucket.is_some(),
         EPOCH,

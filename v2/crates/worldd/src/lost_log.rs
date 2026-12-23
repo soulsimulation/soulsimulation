@@ -14,7 +14,9 @@
 //! - The public stream may show what was lost, so it begins anew from the checkpoint (#9486).
 //!
 //! **A world with a store is not started** ([`BEHIND`]). The store may hold those records and later ones, which a start
-//! from the checkpoint would number new ones over: a restore brings them back. Nothing of it is changed.
+//! from the checkpoint would number new ones over: a restore brings them back, and the refusal names its command. Nothing
+//! of it is changed. No retry can help, so on a machine with a supervisor the world is held ([`held`]): the unit does
+//! not start it again and the watcher tells it with the reason.
 //!
 //! A log that lost only records after its newest checkpoint looks like one cut off by a power cut, and is not noticed.
 
@@ -24,6 +26,8 @@ use replica::effects::Refusal;
 use sim::checkpoint::Root;
 use sim::log::compact::{begin_at, read_cut};
 use sim::log::{FileStore, HEADER_LEN, Log, Recovered};
+use supervisor::EXIT_HELD;
+use supervisor::health::{self, Event};
 
 /// The refusal of a world with a store whose log ends before its checkpoint.
 pub const BEHIND: &str = "log-behind-checkpoint";
@@ -78,11 +82,30 @@ impl Missing {
     }
 }
 
+/// The exit code of a start refused so ([`BEHIND`]): where the supervisor keeps the restart record of the world in `dir`
+/// (`<root>/health/`, the folder being `<root>/worlds/<world>`), the reason goes there and the world is held; elsewhere 1.
+pub fn held(dir: &Path, now_ms: i64) -> i32 {
+    let at = || Some((dir.parent()?.parent()?, dir.file_name()?.to_str()?));
+    let Some((root, world)) = at().filter(|(r, w)| !health::read(r, w).is_empty()) else {
+        return 1;
+    };
+    // The watcher tells this, in public too: nothing of the world's copies, and no name. The journal has the command.
+    let why = format!(
+        "held: {BEHIND}: its log ends before its newest checkpoint; what to do is in its journal and in \
+         v2/docs/runbook/world-restarting.md"
+    );
+    if let Err(e) = health::record(root, world, now_ms, Event::Exit(why)) {
+        eprintln!("worldd: health record: {e}");
+    }
+    EXIT_HELD
+}
+
 /// Opens the log in `dir` as a start does, read on from its newest checkpoint `root`; a log that ends before that
-/// checkpoint is set aside and begun anew first, or refused where the world is `stored`. A log that does not is opened
-/// as ever: only its length is looked at besides.
+/// checkpoint is set aside and begun anew first, or refused where the world, `name`, is `stored`. A log that does not
+/// is opened as ever: only its length is looked at besides.
 pub fn open(
     dir: &Path,
+    name: &str,
     root: Option<&Root>,
     stored: bool,
     epoch: u64,
@@ -125,8 +148,8 @@ pub fn open(
             name: BEHIND,
             detail: format!(
                 "the log {ends}, and the newest checkpoint holds the records before {record}. The store may hold what \
-                 is missing and what came after, so nothing is changed here: restore the world from it \
-                 (v2/docs/runbook/restore.md)"
+                 is missing and what came after, so nothing is changed here. Restore the world from it: \
+                 ops world-restore {name} --to <a new folder> (v2/docs/runbook/restore.md)"
             ),
         });
     }
