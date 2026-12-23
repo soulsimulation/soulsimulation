@@ -1,3 +1,72 @@
-// #9593: the tone curve and its exposure.
-// Fields with neutral defaults go here; this file also registers the feature (../registry.ts) or imports the file that does.
-export const tone = {};
+// #9593: the tone curve and its exposure. The sky dome is not tone mapped and fog is mixed in after the curve, so
+// neither changes with it; land beyond the ground, drawn by a shader of its own, takes the ground's curve.
+import type * as THREE from 'three';
+import { lookExposure } from '../../WorldLook.ts';
+import { insertShaderText } from '../material-hooks.ts';
+import type { LookRecord } from '../record.ts';
+import { registerLookFrame, registerLookPatch } from '../registry.ts';
+
+export type ToneCurve = 'page' | 'neutral' | 'agx';
+export const tone = {
+  /** How light becomes screen colour. 'page': the page's own, per channel, straight below 0.8. 'neutral': Khronos PBR
+   *  Neutral, which keeps a surface's own colour and pales only what is very bright. 'agx': softer, less saturated. */
+  curve: 'page' as ToneCurve,
+  /** Times the page's own exposure, by day. Curves differ in how bright they show a middle grey: this evens it out. */
+  exposure: 1,
+  /** The same at night. The page's own rise at night stays underneath. */
+  nightExposure: 1,
+  /** Takes off up to this much of the light every colour channel shares (linear, 0 to about 0.1): dark parts get deeper
+   *  and colours fuller. Neutral has 0.04 of it built in. */
+  veil: 0,
+};
+
+/** The page's exposure under the look, and what the look last wrote: any other number there is the page's. */
+type Held = { page: number; written: number | null };
+const held = new WeakMap<THREE.WebGLRenderer, Held>();
+const readPage = (renderer: THREE.WebGLRenderer, h: Held) => { if (renderer.toneMappingExposure !== h.written) h.page = renderer.toneMappingExposure; };
+const veil = { value: 0 };
+
+registerLookFrame({
+  id: 'tone',
+  start: ({ renderer }) => {
+    const h: Held = { page: renderer.toneMappingExposure, written: null };
+    held.set(renderer, h);
+    return () => { readPage(renderer, h); renderer.toneMappingExposure = h.page; held.delete(renderer); };
+  },
+  frame: ({ renderer, daylight, changed, record: { tone: k } }) => {
+    const h = held.get(renderer)!, day = lookExposure(daylight, 0);
+    if (changed) veil.value = k.veil;
+    readPage(renderer, h);
+    renderer.toneMappingExposure = h.written = h.page * (k.nightExposure + (k.exposure - k.nightExposure) * day);
+  },
+});
+
+/* The curve is set in each material's own text, not as renderer.toneMapping: the page's setting is never touched, and far
+ * land can take the same curve as the ground. All of three's curves are in every tone mapped program already. */
+const CURVES: Partial<Record<ToneCurve, string>> = { neutral: 'NeutralToneMapping', agx: 'AgXToneMapping' };
+const VEIL = /* glsl */`{ // the toe of Khronos PBR Neutral, by any amount
+		float toneLeast = max( min( gl_FragColor.r, min( gl_FragColor.g, gl_FragColor.b ) ) * toneMappingExposure, 0.0 );
+		gl_FragColor.rgb -= ( toneLeast < 2.0 * uToneVeil ? toneLeast - toneLeast * toneLeast / ( 4.0 * uToneVeil ) : uToneVeil ) / toneMappingExposure;
+	}`;
+const CHUNK = '#include <tonemapping_fragment>', ENCODE = '#include <colorspace_fragment>';
+const asks = ({ tone: k }: LookRecord) => [CURVES[k.curve] ?? '', k.veil > 0 ? 'veil' : ''];
+/** Where the curve goes in a material's text: three's own place; in a hand-written shader that stands in the scene's fog
+ *  but has no curve (far land), before its display encoding, or it would part from the ground it continues. */
+function place(material: THREE.Material): string | null {
+  const own = material as THREE.ShaderMaterial;
+  if (!material.toneMapped) return null;
+  if (!own.isShaderMaterial || own.fragmentShader.includes(CHUNK)) return CHUNK;
+  return own.fog && !own.transparent && own.fragmentShader.includes(ENCODE) ? ENCODE : null;
+}
+registerLookPatch({
+  id: 'tone', order: 900, uniforms: { uToneVeil: veil }, // last: what the others add goes through the same curve
+  variant: (record) => asks(record).join('+'),
+  applies: (material, _object, record) => asks(record).some(Boolean) && place(material) !== null,
+  patch: (shader, { material, record }) => {
+    const [curve, veiled] = asks(record), at = place(material)!, before = veiled && VEIL;
+    const text = at === CHUNK ? curve && `#define toneMapping ${curve}` : `gl_FragColor.rgb = ${curve || 'toneMapping'}( gl_FragColor.rgb );`;
+    if (!insertShaderText(shader, 'fragmentShader', at, `#ifdef TONE_MAPPING\n${before}\n${text}\n#endif`, 'before')) return false;
+    if (curve && at === CHUNK) insertShaderText(shader, 'fragmentShader', CHUNK, '#undef toneMapping');
+    if (veiled) shader.fragmentShader = `uniform float uToneVeil;\n${shader.fragmentShader}`;
+  },
+});
