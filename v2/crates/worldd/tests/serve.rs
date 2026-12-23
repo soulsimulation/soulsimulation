@@ -44,8 +44,18 @@ fn progress_once(frame: &[u8]) -> bool {
     true
 }
 
+thread_local! {
+    /// TRIAL: another program than this build's, and another release's entries.
+    static PROGRAM: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    static KINDS: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
 fn worldd() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_worldd"))
+    Command::new(
+        PROGRAM
+            .with(|p| p.borrow().clone())
+            .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_worldd"))),
+    )
 }
 
 fn scratch(tag: &str) -> PathBuf {
@@ -778,7 +788,9 @@ fn seeded(d: &Path) -> (PathBuf, Id, Id, Id) {
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("loads");
     let (root, ground) = (im.nodes["world"], im.nodes["ground"]);
     let dir = d.join("w");
-    let entries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/doors");
+    let entries = KINDS.with(|k| k.borrow().clone()).unwrap_or_else(|| {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/doors")
+    });
     let out = worldd()
         .args(["seed", "--facts"])
         .arg(&facts)
@@ -4413,4 +4425,172 @@ fn live(socket: &Path, bodies: &[Id]) -> BTreeMap<Id, (replica::pose::Vec3, bool
         }
     }
     out
+}
+
+/// TRIAL, never merged (#9486): a world born on the release before (`OLD_WORLDD`, with its `OLD_KINDS`), moved to this
+/// build, its stream made unreadable, begun anew here, then served by the release before again and by this build.
+// A real process on the real clock.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn trial_9486_the_release_before_reads_a_stream_begun_anew() {
+    use directoryd::directory::stand_in::{KEY_ID, StandIn};
+    use std::ffi::OsStr;
+    let old = PathBuf::from(std::env::var_os("OLD_WORLDD").expect("OLD_WORLDD"));
+    let kinds = PathBuf::from(std::env::var_os("OLD_KINDS").expect("OLD_KINDS")).join("doors");
+    let by = |program: Option<&PathBuf>| PROGRAM.with(|p| *p.borrow_mut() = program.cloned());
+    let d = scratch("t9486");
+    by(Some(&old));
+    KINDS.with(|k| *k.borrow_mut() = Some(kinds));
+    let (dir, body, root, ground) = seeded(&d);
+    let socket = d.join("s");
+    let env = [
+        ("AWS_ACCESS_KEY_ID", KEY_ID),
+        ("AWS_SECRET_ACCESS_KEY", "stand-in-secret"),
+    ];
+    let s = StandIn::start(1000).expect("a stand-in");
+    let spec = format!("{}/t9486", s.url("souls"));
+    let args = [
+        OsStr::new("--store"),
+        OsStr::new(&spec),
+        OsStr::new("--machine"),
+        OsStr::new("test-machine"),
+    ];
+    let health = dir.join("health.json");
+    let serving = "\"stream\":{\"state\":\"serving\"";
+    let health_until = |want: &str| -> String {
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let h = std::fs::read_to_string(&health).unwrap_or_default();
+            if h.contains(want) {
+                return h;
+            }
+            assert!(Instant::now() < end, "no {want} in health.json: {h}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let walks = |from: u64| {
+        let mut c = connect(&socket);
+        for n in from..from + 2 {
+            let x = if n % 2 == 0 { -40 } else { -34 };
+            walk(&mut c, body, root.scope(), ground, n, x, 30);
+            assert_eq!(answer(&mut c).0, 1, "walk {n} ends in a receipt");
+        }
+        std::thread::sleep(Duration::from_millis(1_500));
+    };
+    let about_stream = |w: &Served| -> String {
+        let all = w.all.lock().unwrap();
+        all.iter()
+            .filter(|l| l.contains("stream") || l.contains("left out"))
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let started = |who: &str, program: Option<&PathBuf>| -> Served {
+        by(program);
+        let _ = std::fs::remove_file(&health);
+        let t0 = Instant::now();
+        let w = serve_env(&dir, &socket, &args, &env);
+        w.line("listening");
+        println!("== {who}: listening after {:?}", t0.elapsed());
+        w
+    };
+
+    let w = started("the release before, on the world it seeded", Some(&old));
+    health_until(serving);
+    walks(1);
+    let (_, born) = served_stream(&dir);
+    let end = Instant::now() + Duration::from_secs(30);
+    while !s
+        .paths()
+        .iter()
+        .any(|p| p.contains("/stream-recovery/") && p.ends_with("/head"))
+    {
+        assert!(Instant::now() < end, "the stream's backup wrote its head");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    w.kill();
+
+    let w = started("this build, moved forward", None);
+    health_until(serving);
+    walks(3);
+    served_stream(&dir);
+    println!("{}", about_stream(&w));
+    assert!(
+        !about_stream(&w).contains("degraded"),
+        "forward: never degraded"
+    );
+    std::thread::sleep(Duration::from_millis(2_000));
+    w.kill();
+
+    i9486_unread(&dir);
+    let w = started("this build, its chain unreadable", None);
+    w.line("worldd: the public stream is set aside and begins anew (time 1): ");
+    health_until(serving);
+    walks(5);
+    w.line("worldd: the public stream begun anew has its first generation, ");
+    walks(7);
+    let (_, anew) = served_stream(&dir);
+    println!("{}", about_stream(&w));
+    for (path, bytes) in &born {
+        assert_eq!(
+            std::fs::read(path).ok().as_ref(),
+            Some(bytes),
+            "{path:?} is as it was"
+        );
+    }
+    let dirs = |f: &BTreeMap<PathBuf, Vec<u8>>| -> std::collections::BTreeSet<PathBuf> {
+        f.keys()
+            .map(|p| p.parent().unwrap().to_path_buf())
+            .filter(|p| p.to_string_lossy().contains("/g/"))
+            .collect()
+    };
+    assert!(dirs(&born).is_disjoint(&dirs(&anew)), "a new address");
+    std::thread::sleep(Duration::from_millis(2_000));
+    w.kill();
+    println!(
+        "the world's folder: {:?}",
+        std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect::<Vec<_>>()
+    );
+    println!(
+        "stream-anew:\n{}",
+        std::fs::read_to_string(dir.join("stream-anew")).unwrap()
+    );
+
+    let w = started("the release before, on the stream begun anew", Some(&old));
+    let h = health_until(serving);
+    println!("the release before: {h}");
+    walks(9);
+    let (_, back) = served_stream(&dir);
+    println!("{}", about_stream(&w));
+    assert!(
+        !about_stream(&w).contains("degraded"),
+        "the release before reads it"
+    );
+    assert_eq!(
+        dirs(&back),
+        dirs(&anew),
+        "and goes on in the same generation"
+    );
+    std::thread::sleep(Duration::from_millis(2_000));
+    w.kill();
+
+    let w = started("this build again", None);
+    let h = health_until(serving);
+    assert!(
+        h.contains("\"stream_anew\":{\"n\":1,\"state\":\"recovered\""),
+        "{h}"
+    );
+    walks(11);
+    served_stream(&dir);
+    println!("{}", about_stream(&w));
+    assert!(
+        !about_stream(&w).contains("degraded"),
+        "forward again: never degraded"
+    );
+    w.kill();
+    let _ = std::fs::remove_dir_all(&d);
 }
