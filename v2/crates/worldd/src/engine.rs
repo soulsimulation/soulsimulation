@@ -63,6 +63,7 @@ use sim::moves::{Moves, Reach};
 use sim::slots::Slots;
 use sim::timers::DueList;
 
+mod asked_way;
 mod carrier_way;
 mod carry_room;
 mod contact;
@@ -17110,15 +17111,10 @@ mod resting_tests {
         let kind = tree.node(tree.handle(thing).unwrap()).unwrap();
         let kind = kind.kind().clone();
         let ground = im.nodes["ground"];
-        let mut last = None;
-        // Lifted into a slot of a thing, seated in another of its slots, set down on the ground.
-        for (n, (on, slot)) in [(thing, Some(1)), (thing, Some(2)), (ground, None)]
-            .into_iter()
-            .enumerate()
-        {
-            let node = Id::new(Scope([0x95; 16]), n as u64 + 1).unwrap();
+        let put = |tree: &mut Tree, node, kind: &Name, (on, slot): (Id, Option<u64>), fields| {
             let support = match slot {
                 Some(_) => Support::Slot,
+                None if on == header.zone => Support::None,
                 None => Support::Surface {
                     surface: ground,
                     height: 0,
@@ -17134,7 +17130,7 @@ mod resting_tests {
                     support,
                 },
                 audience: Audience::Everyone,
-                fields: BTreeMap::new(),
+                fields,
             };
             let effect = Effect {
                 envelope: Envelope {
@@ -17152,10 +17148,47 @@ mod resting_tests {
                 events: None,
                 rest: Rest::new(),
             };
-            apply(&mut tree, &header, vec![effect]);
+            apply(tree, &header, vec![effect]);
+        };
+        let mut last = None;
+        // Lifted into a slot of a thing, seated in another of its slots, set down on the ground.
+        for (n, (on, slot)) in [(thing, Some(1)), (thing, Some(2)), (ground, None)]
+            .into_iter()
+            .enumerate()
+        {
+            let node = Id::new(Scope([0x95; 16]), n as u64 + 1).unwrap();
+            put(&mut tree, node, &kind, (on, slot), BTreeMap::new());
             assert_eq!(alike(&e, &tree, "one more without"), n + 1);
             last = Some(node);
         }
+        // A kind a creator defined in this world, which no entry of the start names: its things are given their
+        // geometry from their own record.
+        let creators = replica::kinds::defined::read(
+            br#"{"format": "souls-entry/1", "kind": "trial:stand", "owner": "thing",
+                "geometry": {"bounds_mm": [1000, 1200, 1000], "solids_mm": [[0, 0, 400, 300, 0, 0, 900]]},
+                "text": {"name": "stand"}}"#,
+            &|_| false,
+        )
+        .unwrap();
+        let own_id = |n| Id::new(Scope([0x96; 16]), n).unwrap();
+        let full = Name::new(&creators.full).unwrap();
+        let definition = BTreeMap::from([
+            (replica::kinds::defined::NAME, Value::Text(full.clone())),
+            (replica::kinds::defined::ENTRY, Value::Bytes(creators.bytes)),
+        ]);
+        let source = Name::new(&replica::kinds::defined::kind().0).unwrap();
+        put(
+            &mut tree,
+            own_id(1),
+            &source,
+            (header.zone, None),
+            definition,
+        );
+        assert_eq!(alike(&e, &tree, "a creator's kind"), 3);
+        put(&mut tree, own_id(2), &full, (ground, None), BTreeMap::new());
+        assert_eq!(alike(&e, &tree, "a thing of a creator's kind"), 4);
+        let rests = e.resting(&tree, 7, false).unwrap();
+        assert!(rests.iter().any(|x| x.envelope.node == own_id(2)));
         let boxes = |e: &Engine| {
             let all = e.resting(&tree, 7, false).unwrap();
             let one = all.into_iter().find(|x| Some(x.envelope.node) == last);

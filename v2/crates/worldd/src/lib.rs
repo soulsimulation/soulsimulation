@@ -13,6 +13,7 @@ pub mod buildsafe;
 pub mod carrier;
 pub mod checkers;
 pub mod climbs;
+pub mod clock_end;
 pub mod closed;
 pub mod courses;
 pub mod directory;
