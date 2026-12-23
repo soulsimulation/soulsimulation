@@ -10,6 +10,7 @@ use replica::encode::{Value, encode};
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
+use replica::tree::Tree;
 use replica::world_model::Audience;
 use sim::ground::OpenGround;
 use sim::ground::scene::Scene;
@@ -102,8 +103,12 @@ pub fn yard(things: &[Thing]) -> Import {
 /// A world's route map and buildings for a body of `size`, read with the room check (`room`) or by the crossings' ends,
 /// the flights that land on a neighbour's floor joined to it.
 pub fn read(im: &Import, size: Size, room: bool) -> (Map, Vec<Building>) {
-    let ground = im.nodes["ground"];
-    let scene = Scene::of(&im.tree, ground).expect("the open ground");
+    read_in(&im.tree, im.nodes["ground"], size, room)
+}
+
+/// [`read`], of a tree as it stands.
+pub fn read_in(tree: &Tree, ground: Id, size: Size, room: bool) -> (Map, Vec<Building>) {
+    let scene = Scene::of(tree, ground).expect("the open ground");
     let tops = (scene.terrain.as_ref())
         .map(|t| t.with_tops(&[&scene.covers[..], &scene.tops[..]].concat()));
     let mut open = OpenGround::prepare(&scene, size.radius_mm()).expect("prepared");
@@ -112,7 +117,7 @@ pub fn read(im: &Import, size: Size, room: bool) -> (Map, Vec<Building>) {
     }
     let cuts = open.cut_all(4);
     let (map, mut bs, joins) = Map::build_cut(
-        &im.tree,
+        tree,
         ground,
         size,
         &|_| 0,
