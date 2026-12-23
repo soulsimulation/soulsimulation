@@ -3386,6 +3386,26 @@ impl Forms {
         Ok(())
     }
 
+    /// #9477: whether act `intent`'s run has put its body where it says, or is past stopping: a sit or a lie it began has
+    /// handed the body into its place and the body is in it still, by the tree, or its rise or its settling is under
+    /// way as the last it does. True when only the rest of that move is left, and its run ends with it; false for a body
+    /// it seated with more to do. `None`: neither.
+    pub fn posture(&self, tree: &Tree, intent: Id) -> Option<bool> {
+        let fr = self.runs.get(self.by_intent.get(&intent)?)?;
+        let last = fr.runner.next_step().is_none();
+        if let Some(Step::Rise | Step::Settle { .. }) = fr.runner.step() {
+            return (last && fr.mv.is_some()).then_some(true);
+        }
+        let n = tree.node(tree.handle(fr.body)?)?;
+        let place = (n.parent()?, n.slot()?);
+        let sat = |s: &Step| matches!(s, Step::Sit { slot, on, .. } if (on.unwrap_or(fr.node), *slot) == place);
+        let begun = fr.runner.begun();
+        begun
+            .iter()
+            .any(sat)
+            .then(|| last && begun.last().is_some_and(sat))
+    }
+
     /// Whether this intent still waits at its effect boundary; a leave or replacement cancels that wait.
     pub fn committing(&self, intent: Id) -> bool {
         self.by_intent

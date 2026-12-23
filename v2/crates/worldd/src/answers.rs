@@ -26,7 +26,8 @@
 //! (W11, #4087); a form act whose list goes on to its next alternative gets one for each run it starts (#8276). A walk that makes no progress is the never-stuck ladder's (0.133 N1, `crate::unstick`): routed again,
 //! still bodies stepped aside, a shoulder turn, then its order ended `goal-unreachable` at 15 s.
 //! No move outlives its act: a walk still going at its act's deadline stops in that tick and ends `act.timed-out`; a
-//! sit, a lie or a rise runs to its end (a seat is never left half taken) and ends so then; a walk a new move
+//! sit, a lie or a rise runs to its end (a seat is never left half taken) and is answered as it ended, `done` when the
+//! body is seated (#9477); one not begun by then never begins; a walk a new move
 //! replaces ends `claim-taken` in the tick the new move starts.
 //!
 //! **A restart** starts from the newest checkpoint that verifies, when the world takes them (K5, K18c #3176): its
@@ -2087,9 +2088,6 @@ struct Clock {
     /// Whether the open `souls:follow` orders beside a leader (0.135 R1) were checked against the holds after the
     /// world opened: one whose hold a restart ended is cancelled.
     besides_checked: bool,
-    /// Acts whose deadline passed while their sit, lie or rise was going: each ends `act.timed-out` when its move
-    /// ends, so no move outlives its act.
-    overdue: BTreeSet<Id>,
     /// Until when each set-down past its deadline is waited for, its load on its way down (#9477, [`DOWN_LATE`]).
     down_late: BTreeMap<Id, Micros>,
     /// How far from its target the walk being ended stood, mm, for its end's field 7 ([`Clock::note_away`]).
@@ -4413,13 +4411,13 @@ impl Clock {
             && !matches!(intent.kind(), Ok(Kind::Edit))
             && let Ok(body) = self.body_of(&intent)
             && let Some(r) = self.engine.as_ref().and_then(|e| {
-                e.bound(
-                    self.replica.tree(),
-                    body,
-                    intent.verb.as_str(),
-                    at,
-                    &intent.parameters,
-                )
+                let (tree, verb) = (self.replica.tree(), intent.verb.as_str());
+                e.bound(tree, body, verb, at, &intent.parameters)
+                    .or_else(|| {
+                        // #9470: a standing part's holder that it needs does not walk away from it.
+                        let c = &self.bodies.as_ref()?.runner.controller;
+                        e.holder_stays(tree, c, body, verb, at, &intent.parameters)
+                    })
             })
         {
             let a = self.refused(actor, sequence, &r);
@@ -9244,7 +9242,7 @@ impl Clock {
             e.forms_wrote(&self.forms.forms.out);
             // #9110: the members whose walks ended take their holds, once a crew.
             if let Some(b) = self.bodies.as_ref() {
-                e.walk_ends_hold(self.replica.tree(), &b.runner.controller, now);
+                e.walk_ends_hold(self.replica.tree(), &b.runner.controller, &b.town, now);
             }
         }
         // The way thread ended: every lift still waiting for a way is refused by name, and none waits again.
@@ -10683,20 +10681,7 @@ impl Clock {
                 continue;
             };
             self.next_intent += 1;
-            let cancel = Intent {
-                actor: o.actor,
-                verb: Name::new(replica::intents::CANCEL).unwrap_or_else(|| unreachable!("a name")),
-                target: None,
-                parameters: BTreeMap::new(),
-                sequence: o.sequence.saturating_add(1),
-                basis: basis.clone(),
-                expiry: now.saturating_add(60_000_000),
-                resources: Vec::new(),
-                fallbacks: Vec::new(),
-                replaces: Some(o.sequence),
-                body: None,
-                reflex: false,
-            };
+            let cancel = cancel_of(&o, now);
             let _ = crate::orders::accept(b, &cancel, walker, id, now);
         }
         // The front's walk stops where it is, ended by why its carry broke off.
@@ -10729,6 +10714,65 @@ impl Clock {
                 detail,
             };
             self.settle_with(walk, Err(CREW_HELD_UP.to_owned()), Some(&said), now);
+        }
+    }
+
+    /// #9470, after the tick's walks have started: a standing part's holder that goes off holds nothing from here on;
+    /// one its part needs is stopped where it stands, whatever drives its legs, and its act ends by why
+    /// ([`Engine::holders_there`]).
+    fn holders_there(&mut self, now: Micros) {
+        let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_ref()) else {
+            return;
+        };
+        for (body, why) in e.holders_there(self.replica.tree(), b, now) {
+            let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) else {
+                return;
+            };
+            // A walk the world gives a crew's member is its crew's to stop.
+            let placed: Vec<Id> = b
+                .place_walks()
+                .into_iter()
+                .filter(|w| w.1 == body)
+                .map(|w| w.0)
+                .collect();
+            if let (Some(crew), Some(walk)) = (placed.first(), b.moving(body)) {
+                e.stop_member_walk(self.replica.tree(), b, *crew, walk, why, now);
+                continue;
+            }
+            if let Some(o) = b.orders.open(body).cloned() {
+                if let Some(id) = Id::new(self.lineage, self.next_intent) {
+                    self.next_intent += 1;
+                    let _ = crate::orders::accept(b, &cancel_of(&o, now), body, id, now);
+                }
+                continue;
+            }
+            let Some(id) = b.moving(body).or_else(|| self.forms.forms.run_intent(body)) else {
+                continue;
+            };
+            let walks = self.walks.contains_key(&id);
+            let cut = b.cancel(id);
+            if walks && cut == Some(Cut::Stopped) {
+                self.settle_with(id, Err(why.name.to_owned()), Some(&why), now);
+                continue;
+            }
+            // A form's own walk: its run is left, as its deadline leaves it. A sit or a lie under way runs to its end.
+            if cut == Some(Cut::Finishing) {
+                continue;
+            }
+            self.forms.leave(
+                self.replica.tree(),
+                self.bodies.as_mut(),
+                body,
+                Some(id),
+                now,
+            );
+            if cut == Some(Cut::Stopped) {
+                self.note(id, MOVE_ENDED, Some(why.name), now);
+            }
+            if let Some(o) = self.open.get(&id) {
+                let (actor, sequence) = (o.actor, o.sequence);
+                self.end(id, |c| c.refused(actor, sequence, &why));
+            }
         }
     }
 
@@ -11006,10 +11050,6 @@ impl Clock {
             }
         }
         let Some(o) = self.open.get(&id) else { return };
-        let how = match self.overdue.remove(&id) {
-            true => Err(TIMED_OUT.to_owned()),
-            false => how,
-        };
         let stopped_refusal;
         // A walk held off its goal by a crowd standing at it ends done as near as the crowd allows (A2-4, after being
         // sent again while the crowd might move); one with no way nearer is a named stop.
@@ -11247,8 +11287,9 @@ impl Clock {
             }
         }
         // 1. Due timers: acts whose deadline passed. A walk going for one stops in this tick and its end is written
-        // by the deadline's name; a sit, a lie or a rise runs to its end, and the act ends with it. What was only being
-        // prepared off the clock is dropped (#9477).
+        // by the deadline's name; a sit, a lie or a rise runs to its end, and the act ends with it, as it ended: a body
+        // that is seated is never told its act ran out of time. What was only being prepared off the clock is dropped
+        // (#9477).
         while let Some(id) = self.deadlines.due(now) {
             let Some(o) = self.open.get(&id) else {
                 continue;
@@ -11293,6 +11334,14 @@ impl Clock {
                 self.end(id, |c| c.refused(actor, sequence, &why));
                 continue;
             }
+            // #9477: a form that has sat its body down is no more told it ran out of time than a bare sit is, nor one
+            // that is standing it up as its last step. With only the rest of that move to come its run ends with it,
+            // within the step's own deadline, and is answered so; with more to do from a seat it took it is left here,
+            // and answered as a stop there is: the body is still seated.
+            let seated = self.forms.forms.posture(self.replica.tree(), id);
+            if seated == Some(true) {
+                continue;
+            }
             let cut = self.bodies.as_mut().and_then(|b| b.time_out(id));
             // A form's run whose act timed out is left: it ends at its next stable moment (F3). An act still waiting
             // on its body's run (#4187) is left alone, and never starts.
@@ -11313,10 +11362,7 @@ impl Clock {
                     self.end(id, |c| c.refused(actor, sequence, &why));
                     continue;
                 }
-                Some(Cut::Finishing) => {
-                    self.overdue.insert(id);
-                    continue;
-                }
+                Some(Cut::Finishing) => continue,
                 None => {}
             }
             self.stop_put(id, now);
@@ -11325,7 +11371,10 @@ impl Clock {
                 false => "",
             };
             let why = Refusal {
-                name: TIMED_OUT,
+                name: match seated {
+                    Some(_) => acts::STILL_SEATED,
+                    None => TIMED_OUT,
+                },
                 detail: detail.to_owned(),
             };
             self.end(id, |c| c.refused(actor, sequence, &why));
@@ -11441,6 +11490,7 @@ impl Clock {
         self.places_follow();
         self.start_forms(now);
         self.start_moves(now);
+        self.holders_there(now);
         self.follow_orders(now);
         self.take_parts(now);
         self.end_entries(now);
@@ -13408,7 +13458,6 @@ pub fn start<S: Storage + 'static>(
         follow_walks: crate::follow_walks::Walks::default(),
         headings: BTreeMap::new(),
         besides_checked: false,
-        overdue: BTreeSet::new(),
         down_late: BTreeMap::new(),
         away_next: None,
         passage_next: None,
@@ -15132,6 +15181,24 @@ fn io(e: std::io::Error) -> Refusal {
     Refusal {
         name: "thread",
         detail: e.to_string(),
+    }
+}
+
+/// The world's cancel, at `now`, of the standing order `o`.
+fn cancel_of(o: &sim::orders::Order, now: Micros) -> Intent {
+    Intent {
+        actor: o.actor,
+        verb: Name::new(replica::intents::CANCEL).unwrap_or_else(|| unreachable!("a name")),
+        target: None,
+        parameters: BTreeMap::new(),
+        sequence: o.sequence.saturating_add(1),
+        basis: o.source.basis.clone(),
+        expiry: now.saturating_add(60_000_000),
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: Some(o.sequence),
+        body: None,
+        reflex: false,
     }
 }
 
