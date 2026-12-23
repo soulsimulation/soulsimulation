@@ -1,0 +1,75 @@
+name: trial-mend
+on:
+  push:
+    branches: ['trial/9586-l20-2']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  repeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      BRAIN_MODE: fake
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-o1-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-o1-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+      - name: Build
+        working-directory: v2
+        run: |
+          cargo test -p worldd --locked --test landing_stranger --no-run 2>&1 | tail -40 | tee /tmp/build.txt
+          echo "BIN=$PWD/$(sed -n 's/.*(\(target[^)]*\)).*/\1/p' /tmp/build.txt | tail -1)" >> "$GITHUB_ENV"
+      - name: The runner of one test
+        run: |
+          mkdir -p /tmp/out /tmp/run
+          cat >/tmp/one.sh <<'SH'
+          set=$1; t=$2; n=$3; d=/tmp/run/$set-$t-$n; mkdir -p "$d" "/tmp/out/$set"; t0=$(date +%s)
+          SERVED_ECHO=1 SOULS_TEST_SCRATCH=$d "$BIN" --exact "$t" --nocapture 2>&1 |
+            perl -MTime::HiRes=time -ne 'BEGIN { $| = 1 } printf "%.3f %s", time, $_' >"$d.log" || true
+          ok=$(grep -c '^[0-9.]* test result: ok. 1 passed' "$d.log" || true)
+          echo "RUN $set $t $n ok=$ok took $(($(date +%s) - t0)) s $(grep -m1 -A1 panicked "$d.log" | tail -1 | cut -c1-200)"
+          if [ "$ok" != 1 ] || [ "$n" -le 2 ]; then cp "$d.log" "/tmp/out/$set/"; tar -C /tmp/run -czf "/tmp/out/$set/$t-$n.tgz" "$set-$t-$n"; fi
+          rm -rf "$d"
+          SH
+          cat >/tmp/new.sh <<'SH'
+          cd "$GITHUB_WORKSPACE/v2/crates/worldd"
+          for t in $("$BIN" --list | sed -n 's/^\(i9652_.*\): test$/\1/p'); do for n in $(seq 10); do echo "$1 $t $n"; done; done |
+            xargs -P 6 -L1 bash /tmp/one.sh | tee "/tmp/out/$1.txt"
+          for t in $(awk '{print $3}' "/tmp/out/$1.txt" | sort -u); do
+            echo "TOTAL $1 $t $(grep " $t " "/tmp/out/$1.txt" | grep -c 'ok=1' || true) passed of $(grep -c " $t " "/tmp/out/$1.txt")"
+          done
+          SH
+      - name: The new tests with the mend, 10 times each
+        run: bash /tmp/new.sh mend
+      - name: The test that failed by chance, 240 times, 24 at a time
+        working-directory: v2/crates/worldd
+        run: |
+          T=i9586_a_load_both_holders_wait_to_leave_comes_down_after_a_restart_too
+          seq 240 | xargs -P 24 -I{} bash /tmp/one.sh repeat $T {} | tee /tmp/out/repeat.txt
+          echo "TOTAL repeat $(grep -c 'ok=1' /tmp/out/repeat.txt) passed of $(grep -c '^RUN' /tmp/out/repeat.txt)"
+      - name: The new tests on main's engine, 10 times each
+        run: |
+          git fetch -q --depth 1 origin 650a7b419917cb1e5b4cedc075780393dd225612
+          git checkout -q 650a7b419917cb1e5b4cedc075780393dd225612 -- v2/crates/worldd/src
+          git diff --cached --stat
+          cd v2 && cargo test -p worldd --locked --test landing_stranger --no-run 2>&1 | tail -5
+          bash /tmp/new.sh main
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: out, path: /tmp/out, retention-days: 7 }
