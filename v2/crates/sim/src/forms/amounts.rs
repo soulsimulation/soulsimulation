@@ -54,6 +54,7 @@ use replica::effects::{
 use replica::encode::{Name, Value};
 use replica::host::Made;
 use replica::ids::{Id, Minter};
+use replica::kinds::on_top::At;
 use replica::kinds::{Field, Kinds, Type};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json::Value as Json;
@@ -219,6 +220,14 @@ pub fn parent_now(tree: &Tree, out: &[Effect], node: Id) -> Option<Id> {
     View { tree, out }.at(node).map(|f| f.node)
 }
 
+/// Where `node` is in what holds it, as the tree and the entries `out` written since leave it (#3915).
+pub fn place_now(tree: &Tree, out: &[Effect], node: Id) -> Option<At> {
+    match (View { tree, out }).posed(node) {
+        Some(pose) => pose.as_ref().map(At::from),
+        None => At::of(&tree.node(tree.handle(node)?)?),
+    }
+}
+
 /// Field `field` of `node`, as the tree and the entries `out` written since leave it (#9214).
 pub fn field_now(tree: &Tree, out: &[Effect], node: Id, field: u64) -> Option<Value> {
     View { tree, out }.field(node, field)
@@ -248,29 +257,39 @@ impl View<'_> {
         })
     }
 
-    /// Where `node` is: its parent and slot, or `None` once removed (or never there).
-    pub fn at(&self, node: Id) -> Option<Frame> {
+    /// The pose the entries written since last gave `node`: `None` when they gave it none, and no pose once removed.
+    fn posed(&self, node: Id) -> Option<Option<Pose>> {
         for e in self.out.iter().rev() {
             match &e.body {
                 Body::Transfer(TransferRec::Leave { node: n, pose, .. }) if *n == node => {
-                    return Some(pose.frame);
+                    return Some(Some(*pose));
                 }
                 Body::Changes(cs) => {
                     for c in cs.iter().rev() {
                         match &c.change {
-                            Change::Remove { node: n } if *n == node => return None,
+                            Change::Remove { node: n } if *n == node => return Some(None),
                             Change::Create { node: n, pose, .. }
                             | Change::Reparent { node: n, pose, .. }
                                 if *n == node =>
                             {
-                                return Some(pose.frame);
+                                return Some(Some(*pose));
                             }
+                            // (one that moves stays in its frame)
+                            Change::Motion(m) if m.node == node => return Some(Some(m.pose)),
                             _ => {}
                         }
                     }
                 }
                 _ => {}
             }
+        }
+        None
+    }
+
+    /// Where `node` is: its parent and slot, or `None` once removed (or never there).
+    pub fn at(&self, node: Id) -> Option<Frame> {
+        if let Some(pose) = self.posed(node) {
+            return pose.map(|p| p.frame);
         }
         let n = self.tree.node(self.tree.handle(node)?)?;
         Some(Frame {

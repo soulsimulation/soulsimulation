@@ -75,6 +75,7 @@ use replica::encode::Name;
 use replica::host::{Answer, Ask, F_CROSSING, Seen};
 use replica::ids::{Id, Minter, Scope};
 use replica::intents::{Intent as WireIntent, Target};
+use replica::kinds::on_top::Tops;
 use replica::kinds::sizes::Build;
 use replica::moves::{Effector, Move};
 use replica::pose::Vec3;
@@ -5359,16 +5360,20 @@ impl<'a> Pickable<'a> {
     }
 
     /// Whether what holds `n`, at any depth, keeps it from the act's body: it is a closed container, the act's own thing
-    /// aside, or shown to somebody else alone.
+    /// aside, and one that `n`, or what holds it, stands on; or it is shown to somebody else alone.
     fn shut_in(&self, n: &replica::tree::NodeRef<'_>) -> bool {
-        let mut up = self.holds(n);
+        let world = (self.tree, self.out);
+        let (mut child, mut up) = (n.id(), self.holds(n));
         for _ in 0..64 {
             let Some(p) = up else { return false };
             let Some(pn) = self.tree.handle(p).and_then(|h| self.tree.node(h)) else {
                 return false;
             };
             let entry = self.kinds.get(plain(pn.kind()));
-            if p != self.node && entry.and_then(|e| e.get("closed")).is_some() {
+            if p != self.node
+                && let Some(entry) = entry.filter(|e| e.get("closed").is_some())
+                && !crate::closed::stands_on(&Tops::of(entry), world, child, p)
+            {
                 return true;
             }
             let shown = pn.audience() == replica::world_model::Audience::Everyone || {
@@ -5378,7 +5383,7 @@ impl<'a> Pickable<'a> {
             if !shown {
                 return true;
             }
-            up = pn.parent();
+            (child, up) = (p, pn.parent());
         }
         true
     }

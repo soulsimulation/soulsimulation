@@ -160,10 +160,17 @@ pub fn tops(fields: &BTreeMap<u64, Value>, at: Vec3, turn: Quat) -> Result<Vec<S
 /// Ordinary field-12 boxes in the reader's frame. Off-level composed row rotations project all eight corners;
 /// exact level boxes retain their planar arithmetic and vertical band.
 pub fn now(fields: &BTreeMap<u64, Value>, at: Vec3, turn: Quat) -> Result<Vec<Solid>, String> {
-    fields
-        .get(&F_SOLIDS)
-        .map(rows)
-        .unwrap_or_default()
+    let boxes = fields.get(&F_SOLIDS).map(rows).unwrap_or_default();
+    placed(boxes, at, turn)
+}
+
+/// The boxes of `value`, a thing's field [`F_SOLIDS`], in the thing's own frame.
+pub fn own(value: &Value) -> Result<Vec<Solid>, String> {
+    placed(rows(value), Vec3::ZERO, Quat::IDENTITY)
+}
+
+fn placed(boxes: &[Value], at: Vec3, turn: Quat) -> Result<Vec<Solid>, String> {
+    boxes
         .iter()
         .map(|r| collision(numbers(r)?, at, turn).map(|(b, _)| b))
         .collect()

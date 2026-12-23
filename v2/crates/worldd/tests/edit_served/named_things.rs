@@ -82,25 +82,26 @@ const POT: &str = r#"{ "format": "souls-entry/1", "kind": "garden:pot", "owner":
     "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } } }"#;
 
 /// Where a thing is: what holds it, in which place, and how much water it has.
-type Where = (Option<Id>, Option<u64>, Option<Value>);
+pub(super) type Where = (Option<Id>, Option<u64>, Option<Value>);
 
-struct Room {
-    w: Seeded,
+pub(super) struct Room {
+    pub(super) w: Seeded,
+    pub(super) socket: PathBuf,
     _s: Served,
-    hands: [Hand; 2],
-    made: BTreeMap<&'static str, Id>,
+    pub(super) hands: [Hand; 2],
+    pub(super) made: BTreeMap<&'static str, Id>,
     /// The world's creator: its socket, itself, its last edit's sequence and the version it planned on.
     god: (Ws, Actor, u64, u64),
 }
 
 /// What is asked for a thing: its name, its kind, and where it is: on the ground (x and z, m) or in another's place.
-enum At {
+pub(super) enum At {
     Ground(i64, i64),
     In(&'static str, usize),
 }
 
 /// A served world with two Souls at (-30, 30) and (-28, 30) and `things`, each placed by the world's creator.
-async fn room(tag: &str, things: &[(&'static str, &str, At)]) -> Room {
+pub(super) async fn room(tag: &str, things: &[(&'static str, &str, At)]) -> Room {
     let d = scratch(tag);
     let facts = testworld::generate(1, 0).unwrap().text;
     let shipped = entries(&d);
@@ -117,6 +118,7 @@ async fn room(tag: &str, things: &[(&'static str, &str, At)]) -> Room {
     }
     std::fs::write(shipped.join("stand.json"), STAND).unwrap();
     std::fs::write(shipped.join("jug.json"), JUG).unwrap();
+    std::fs::write(shipped.join("trunk.json"), super::on_closed::TRUNK).unwrap();
     let bowl = JUG.replace("test:jug", "test:bowl");
     std::fs::write(shipped.join("bowl.json"), bowl).unwrap();
     let w = seed_entries(&d, &facts, 2, (-40, 30), Some(&shipped));
@@ -205,6 +207,7 @@ async fn room(tag: &str, things: &[(&'static str, &str, At)]) -> Room {
     });
     Room {
         w,
+        socket,
         _s: s,
         hands,
         made,
@@ -227,7 +230,7 @@ impl Room {
         }
     }
 
-    fn act(&mut self, who: usize, verb: &str, on: &str, named: &[(&str, &str)]) -> Got {
+    pub(super) fn act(&mut self, who: usize, verb: &str, on: &str, named: &[(&str, &str)]) -> Got {
         let (args, on) = (self.args(named), self.on(who, on));
         let got = self.hands[who].act(verb, on, args);
         println!(
@@ -257,7 +260,7 @@ impl Room {
         }
     }
 
-    fn done(&mut self, who: usize, verb: &str, on: &str, named: &[(&str, &str)]) {
+    pub(super) fn done(&mut self, who: usize, verb: &str, on: &str, named: &[(&str, &str)]) {
         let got = self.act(who, verb, on, named);
         assert_eq!(got.kind, 1, "{verb} {named:?}: {got:?}");
     }
@@ -276,7 +279,7 @@ impl Room {
     }
 
     /// Each thing's [`Where`].
-    fn places(&self) -> BTreeMap<&'static str, Where> {
+    pub(super) fn places(&self) -> BTreeMap<&'static str, Where> {
         let copy = served_copy(&self.w).0;
         let tree = copy.tree();
         self.made
@@ -300,7 +303,7 @@ impl Room {
         assert_eq!(self.places(), before, "{verb} {named:?}: nothing moved");
     }
 
-    fn holds(&self, who: usize, thing: &str) {
+    pub(super) fn holds(&self, who: usize, thing: &str) {
         let me = body_of(&self.w, self.w.souls[who]);
         assert_eq!(self.places()[thing].0, Some(me), "{thing} in its hand");
     }
