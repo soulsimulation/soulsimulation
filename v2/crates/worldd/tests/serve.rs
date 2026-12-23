@@ -25,7 +25,7 @@ use worldd::answers::{self, STATE};
 mod full_pipe;
 mod world_child;
 use full_pipe::fill;
-use world_child::SpawnWorld;
+use world_child::{SpawnWorld, ended};
 
 thread_local! {
     /// The acts that had their one progress answer (C20) on this test's thread.
@@ -139,39 +139,6 @@ impl Served {
         // SIGKILL: no flush, no goodbye.
         let _ = self.child.kill();
         let _ = self.child.wait();
-    }
-}
-
-/// How the child `pid` ended, read without reaping it (its `Drop` still waits for it): an exit code or a signal, or
-/// that it is still running. Its pipes close as it exits, so the end is looked for a little while.
-// A real process on the real clock.
-#[allow(clippy::disallowed_methods)]
-fn ended(pid: u32) -> String {
-    let until = Instant::now() + Duration::from_secs(2);
-    loop {
-        // SAFETY: `info` is a zeroed siginfo_t that waitid fills; WNOWAIT leaves the child to be reaped by its owner.
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        let r = unsafe {
-            libc::waitid(
-                libc::P_PID,
-                pid as libc::id_t,
-                &mut info,
-                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
-            )
-        };
-        // SAFETY: si_pid and si_status are set by waitid for a child that changed state.
-        let (who, status) = unsafe { (info.si_pid(), info.si_status()) };
-        if r == 0 && who != 0 {
-            return match info.si_code {
-                libc::CLD_EXITED => format!("exited with code {status}"),
-                libc::CLD_KILLED | libc::CLD_DUMPED => format!("was ended by signal {status}"),
-                c => format!("ended ({c}, {status})"),
-            };
-        }
-        if r != 0 || Instant::now() > until {
-            return "is still running".to_owned();
-        }
-        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
