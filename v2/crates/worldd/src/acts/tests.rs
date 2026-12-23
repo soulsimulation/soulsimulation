@@ -3304,6 +3304,45 @@ fn i7028_an_away_pass_the_world_cannot_mint_takes_the_turn_down_and_names_why() 
     );
 }
 
+/// #9552: who is taken out of a round for being away is named to those there by the rule of a crew's own word: by id, or
+/// as "somebody" when its body is private.
+#[test]
+fn i9552_an_away_member_of_a_round_is_somebody_when_its_body_may_not_be_seen() {
+    use replica::effects::{Actor, Cause, Change, ChangeRec, Envelope, Part, Rest};
+    use replica::encode::Value;
+    let (mut tree, mut acts, [s51, _], body, _) = story_circle_held();
+    let who = |acts: &mut Acts, tree: &Tree| {
+        let (fields, _) = member_gone(&acts.away_leaves(tree, s51, body, 0, 1_000));
+        [fields[&2].clone(), fields[&3].clone()]
+    };
+    assert_eq!(who(&mut acts, &tree), [body.to_value(), s51.to_value()]);
+    let set = Effect {
+        envelope: Envelope {
+            sequence: tree.next(),
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: replica::world_model::Audience::Everyone,
+            node: body,
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change: Change::Set {
+                node: body,
+                field: replica::who_may::F_ACCESS,
+                to: Value::Uint(2),
+                by: None,
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    let part = Part::of_effects(acts.header.hash().to_bytes(), vec![set]).unwrap();
+    tree.apply(&acts.header, &part).unwrap();
+    let somebody = Value::Text(Name::new("souls:somebody").unwrap());
+    assert_eq!(who(&mut acts, &tree), [somebody.clone(), somebody]);
+}
+
 /// #7028: a refused write of an away member's leave is asked again shortly (`away.again`), counted; after
 /// [`AWAY_TRIES`] refusals the next ask passes nothing on and only takes the turn down (`away-leave-unwritten`), so a
 /// turn never stays held while the world is awake. A write that lands forgets the count.
