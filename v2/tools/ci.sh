@@ -16,6 +16,9 @@
 set -euo pipefail
 leg=${1:-all}
 case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-slots | wasm | client | optimised | speed-bars | facts-sim-[01] | facts-worldd-[0-6] | facts-tools | crowd-gate | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+# V2_SKIP: steps the change cannot reach, as ci-scope.mjs says (NOT_SIM): `sim-tests` is the sim crate's tests and the hatch.
+skip=${V2_SKIP:-}
+case "$skip" in '' | sim-tests) ;; *) echo "ci.sh: unknown V2_SKIP '$skip'" >&2; exit 2 ;; esac
 cd "$(dirname "$0")/.."
 
 step() {
@@ -80,7 +83,7 @@ step arch node tools/arch/check.mjs
 # No document or skill names a path that is gone (V3, #4039): a self-test, then docs/ and .claude/ on X8's delete list.
 step no-dead-paths node tools/ci/no-dead-paths.mjs
 }
-# On the sim leg, which every change that runs the rust leg runs too: with them the rust leg took 15 to 18 minutes (#9490).
+# On the sim leg, with rust_checks: every change that runs the rust leg runs it too. With them the rust leg took 15 to 18 minutes (#9490).
 lints() {
 step lints cargo clippy --workspace --all-targets --locked -- -D warnings
 # replica's WASM-only code (the wasm-bindgen export) is linted on its own target too.
@@ -417,6 +420,8 @@ step ops-health bash -c 'cargo build -p supervisor --locked --quiet && node --te
 step templates-publish bash -c 'cargo build -p worldd -p templates --locked --quiet && node --test tools/templates/publish.test.mjs'
 # A world made from a template before a release comes back from its backup after it, with its own support (#9580).
 step restore-after-release bash -c 'cargo build -p worldd -p templates -p ops -p supervisor --locked --quiet && node --test tools/ops/restore-after-release.test.mjs'
+# What a restore needs of a world that does not start by itself reaches the bucket all the same (#9580).
+step support-ship bash -c 'cargo build -p worldd -p templates -p ops -p supervisor --locked --quiet && node --test tools/ops/support-ship.test.mjs'
 }
 small_node2() {
 # Imported Souls approved again per day (X15, #3322): counts only, no Soul or account id.
@@ -636,6 +641,8 @@ step two-machines bash -c 'node --test tools/ops/tests/two-machines-ports.test.m
 step directory-remote bash -c 'cargo build -p gatewayd -p worldd -p directoryd -p testworld --locked --quiet && bash tools/ops/tests/directory-remote.sh target/debug target/wasm-load/pkg'
 # Forsake world (#5006) against the real directory, its machine's host agent and the gateway (#6591).
 step forsake bash -c 'cargo build -p gatewayd -p worldd -p directoryd --bins --locked --quiet && node --test tools/ops/tests/forsake.test.mjs'
+# The operator's archive there and back on a real world that has stopped answering (#8083).
+step operator-archive bash -c 'cargo build -p gatewayd -p worldd -p directoryd -p supervisor -p templates --bins --locked --quiet && node --test tools/ops/tests/operator-archive.test.mjs'
 # The world's side of the served client (R17, #2818; K43): a machine's switch between served sets, and the pinned
 # client on served worlds: a calendar item (E7), a climb onto a deck bay, a walk on open ground, and speech.
 step client-served bash -c 'cargo build -p directoryd -p gatewayd -p worldd --locked --quiet &&
@@ -776,12 +783,19 @@ if [[ $leg == quick ]]; then quick; exit 0; fi
 # The legs. `all` keeps one order that satisfies every read above.
 on() { [[ $leg == all || $leg == "$1" ]]; }
 if on rust; then
-  rust_checks; tests_rest; small_node; small_node2
+  tests_rest; small_node; small_node2
   # The cargo cache every leg restores is this leg's target folder: on the run that saves it (ci.yml), Clippy's builds
   # and the WASM package are in it too.
   [[ -z ${V2_SAVES_CACHE:-} ]] || { lints; wasm_pkg; }
 fi
-if on sim; then lints; tests_sim; wasm_pkg; hatch; rules_equal; fi
+# The checks that build nothing run here too: a change to worldd's own tests runs this leg and not the rust leg (#9723).
+if on sim; then
+  rust_checks; lints
+  [[ $skip == sim-tests ]] || tests_sim
+  wasm_pkg
+  [[ $skip == sim-tests ]] || hatch
+  rules_equal
+fi
 if on worldd; then tests_worldd; tests_worldd_disk; fi
 if on worldd-long; then tests_worldd_long; fi
 if on worldd-slow; then tests_worldd_slow; fi

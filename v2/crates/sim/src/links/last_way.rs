@@ -12,18 +12,21 @@
 //!
 //! - **For each size of body.** A way narrower than the body and its clearance is no way for it: it joins nothing and
 //!   is not kept.
-//! - **From the building alone.** A building is read again when it changes or the ground at its links' ends does, not
-//!   when a neighbour or the ground farther off changes. A choice that looked there would be another in a running world
-//!   than after a restart, which reads every building. So a flight that lands on another thing's floor
-//!   ([`super::Loose`]) is always kept: what else leads to that floor is not seen from here. And a floor whose other
-//!   way leads over a neighbour keeps its refused one too. That is a crossing too many, never one too few: as each
-//!   building's places stay joined as their ends join them, so do the world's.
+//! - **A building's own floors from the building alone.** A building is read again when it changes or the ground at its
+//!   links' ends does, not when what leads to a neighbour changes. A choice that looked there would be another in a
+//!   running world than after a restart, which reads every building. So a floor whose other way leads over a neighbour
+//!   keeps its refused one too. That is a crossing too many, never one too few: as each building's places stay joined
+//!   as their ends join them, so do the world's.
+//! - **A flight onto another thing's floor where it is joined to it** ([`landings`], #8498): things joined by such
+//!   steps and flights are always read again together, so there every way to that floor is seen, and one with no room
+//!   is kept only if nothing else leads there.
 //! - **The limit.** The open ground is one place. A yard closed all round, whose only way in is a refused step or
 //!   flight of a house that has another door, is not kept open. A doorway is never refused for room.
 //!
 //! What is kept is listed ([`kept_ways`]): each is a place a body still passes through something, to be mended.
 
-use super::{Building, End, Kind, Open};
+use super::{Building, End, Kind, Link, Open};
+use crate::ground::sizes::too_narrow;
 use crate::ground::{Patch, SQUARE};
 use replica::ids::Id;
 use replica::pose::Vec3;
@@ -46,18 +49,18 @@ pub(super) enum Place {
     Alone(Id, usize),
 }
 
-/// The place where end `k` of the crossing `link` lies.
-pub(super) fn place_of(
+/// The place where end `k` of the crossing `link` lies, `floor` giving each floor's patch.
+pub(super) fn place_of<'a>(
     link: (Id, Kind),
     k: usize,
     end: &End,
-    floors: &BTreeMap<Id, (i64, Patch)>,
+    floor: &dyn Fn(Id) -> Option<&'a Patch>,
     open: Option<&Open>,
 ) -> Place {
     let at = end.middle();
     let (id, kind) = link;
-    let on = match (floors.get(&end.floor), open) {
-        (Some((_, patch)), _) => {
+    let on = match (floor(end.floor), open) {
+        (Some(patch), _) => {
             // A flight's end was carried onto its floor; a doorway's or a step's lies on its edge, within the grid's
             // rounding.
             let off = if matches!(kind, Kind::Doorway | Kind::Step) {
@@ -124,6 +127,47 @@ pub(super) fn kept(clear: &[[Place; 2]], mut refused: Vec<Refused>) -> BTreeSet<
         .filter(|(_, _, [a, b])| joined.join(*a, *b))
         .map(|(_, id, _)| id)
         .collect()
+}
+
+/// Decides which of the flights in `joins` with no room stay: they land on another thing's floor, and are found with
+/// every step and flight that joins the things `bs` ([`super::floor_joins`]). What each thing's own crossings join, and
+/// the joins with room, join first; the rest are taken as the rule above takes them. One not kept is `link-no-room`,
+/// its line emptied. `bs` holds every thing that shares a step or a flight with one of them, so an edit that reads some
+/// things again decides as a whole build does: two things not joined so meet on the open ground alone, and no way round
+/// from one of them to its own floor leads through the other.
+pub fn landings<K>(bs: &[&Building], joins: &mut [(K, Link)]) {
+    if joins.iter().all(|(_, l)| l.kept.is_none()) {
+        return;
+    }
+    let rooms: Vec<_> = bs.iter().filter_map(|b| b.room.as_deref()).collect();
+    let floors: BTreeMap<Id, &Patch> = (bs.iter())
+        .flat_map(|b| b.floors.iter().map(|(f, (_, p))| (*f, p)))
+        .collect();
+    let mut clear: Vec<_> = rooms.iter().flat_map(|r| r.joins.iter().copied()).collect();
+    let mut refused = Vec::new();
+    let radius = rooms.first().map_or(0, |r| r.radius);
+    let wide = |l: &Link| l.kind == Kind::Ladder || !too_narrow(l.width, radius);
+    for (_, l) in joins.iter().filter(|(_, l)| wide(l)) {
+        let [Some(a), Some(b)] = &l.ends else {
+            continue;
+        };
+        let floor = |f: Id| floors.get(&f).copied();
+        let place = |k, e| place_of((l.id, l.kind), k, e, &floor, None);
+        let foot = rooms.iter().find_map(|r| Some(r.flights.get(&l.id)?.0));
+        let places = [foot.unwrap_or_else(|| place(0, a)), place(1, b)];
+        match l.kept {
+            None => clear.push(places),
+            Some(depth) => refused.push((depth, l.id, places)),
+        }
+    }
+    let stay = kept(&clear, refused);
+    for (_, l) in joins {
+        if l.kept.is_some() && !stay.contains(&l.id) {
+            l.kept = None;
+            l.blocked = Some("link-no-room");
+            l.line.clear();
+        }
+    }
 }
 
 /// Places joined so far: each names another of its part, the first of a part itself.

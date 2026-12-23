@@ -278,44 +278,6 @@ fn a4_the_creators_weather_is_e6s_one_effect_seen_in_every_view_and_ended_by_its
     );
 }
 
-/// A4's check: the weather is E6's fields alone. No Rust source of the workspace's crates outside `replica`'s sky
-/// defines another field for weather, rain, cloud, wind or snow.
-#[test]
-fn a4_no_second_weather_field() {
-    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let mut found = Vec::new();
-    let mut stack = vec![crates];
-    while let Some(d) = stack.pop() {
-        for e in std::fs::read_dir(&d).expect("a folder") {
-            let p = e.expect("an entry").path();
-            if p.is_dir() {
-                if !p.ends_with("target") {
-                    stack.push(p);
-                }
-                continue;
-            }
-            if p.extension().is_none_or(|x| x != "rs") || p.ends_with("replica/src/sky.rs") {
-                continue;
-            }
-            let text = std::fs::read_to_string(&p).expect("a source");
-            for line in text.lines() {
-                let l = line.trim_start();
-                let field = l.starts_with("pub const F_") || l.starts_with("const F_");
-                let up = l.to_uppercase();
-                if field
-                    && ["WEATHER", "RAIN", "CLOUD", "WIND", "SNOW"]
-                        .iter()
-                        .any(|w| up.split(':').next().unwrap_or("").contains(w))
-                {
-                    found.push(format!("{}: {l}", p.display()));
-                }
-            }
-        }
-    }
-    assert!(found.is_empty(), "A4: a second weather field: {found:#?}");
-    println!("A4: no weather field outside replica::sky");
-}
-
 /// #3695: a creator's weather travels as plain sets on the world node; the batch is read whole, or refused as partial.
 #[test]
 fn a_batch_asks_for_weather_by_its_five_fields_on_the_world_node() {

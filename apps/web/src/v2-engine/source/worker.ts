@@ -264,6 +264,9 @@ async function run(stream: URL) {
   let active: string | undefined;
   let version = 0;
   let busy = false;
+  /** A read of the edge's pointer is on its way, and the one that waits for the lock with it. */
+  let reading = false, waiting: (() => void) | null = null;
+  const release = () => { busy = false; const go = waiting; waiting = null; go?.(); };
   let quiet: number | null = null;
   /** Up to when the courses' places are posted (K4): a still world writes no part, yet its rides go on moving. */
   let coursedTo = -Infinity;
@@ -730,7 +733,7 @@ async function run(stream: URL) {
     busy = true;
     ask!.looks++;
     try { const b = await get(origin, LOOK_MS); p = b && readPtr(b) as StreamPointer; } catch { /* the edge's pointer says it */ }
-    busy = false;
+    release();
     if (p?.generation && p.generation !== ptr.generation) return void poll(p);
     if (p) ask!.looked(n, p.newest ?? -1, Date.now()); else ask!.stop();
     askDue();
@@ -754,11 +757,13 @@ async function run(stream: URL) {
   };
   // #8808: by a clock that is never put back
   const tick = () => (performance.now() - dueRead < POLL_MS || (ask?.going && askAt() !== null && performance.now() - pointerRead < POINTER_MS + 2 * POLL_MS) ? undefined : poll());
-  // #8089: one ask for the next part by its number, under the pointer reads' lock (the player plays one part at a time).
+  // #8089: one ask for the next part by its number, under the lock (the player plays one part at a time).
   // What holds the lock plans the next ask as it lets go. A part that comes is played as any other, and what the page
   // knows as the newest moves on with it.
   const askPart = async () => {
-    if (hidden || busy || askAt() === null) return;
+    // #9710: past a read of the pointer that is on its way only while asks bring the parts, and quickly: on a line too slow
+    // for them, and where the pointer brings the parts, that read goes first, as before
+    if (hidden || busy || (reading && (!ask!.going || slow > 0 || spells > 0)) || askAt() === null) return;
     const n = Number(player.next()), file = path(ptr, String(n));
     busy = true;
     refused = false;
@@ -786,7 +791,7 @@ async function run(stream: URL) {
       refusedPart = null;
       post({ t: 'error', message: String((e as Error)?.stack ?? e) });
     } finally {
-      busy = false;
+      release();
       fails = refused ? fails + 1 : 0;
       wait = Math.floor((anew ? Math.random() * RETAKE_MS : backoffMs(fails)) / POLL_MS);
       if (slow >= SLOW) { slow = 0; askAfter = performance.now() + SLOW_MS[Math.min(spells++, SLOW_MS.length - 1)]!; ask!.stop(); }
@@ -796,20 +801,38 @@ async function run(stream: URL) {
   };
   /** `given` (#8096): a pointer the origin has just given, in place of a read of the edge's. */
   const poll = async (given?: StreamPointer) => {
-    if (hidden || busy) return;
+    if (hidden || busy || (reading && !given)) return;
     if (wait > 0 && !given) return void wait--;
+    // #9710: the pointer is read without the lock. Its answer can take longer than a part lasts, and the part that is due
+    // meanwhile is asked for and played; what the answer says is looked at once no part is on its way. What the read met is
+    // kept apart until then (`refused` is the part's own).
+    let b: Uint8Array | null = null, failed: unknown, no = false, answered = 0;
+    if (!given) {
+      reading = true;
+      pointerRead = performance.now();
+      try {
+        const res = await fetch(new URL('pointer', stream), { cache: 'no-store', signal: AbortSignal.timeout(READ_MS) });
+        no = !res.ok && res.status !== 404;
+        if (res.ok) b = new Uint8Array(await res.arrayBuffer());
+      } catch (e) { failed = e; no = true; }
+      answered = Date.now();
+      while (busy) await new Promise<void>((go) => { waiting = go; });
+      reading = false;
+      // a part met on the way was refused, and the wait it set stands (#8808: a random one, so that a world's pages do not all
+      // take a new copy at once): the pointer is read again after it
+      if (wait > 0) { if (failed) post({ t: 'error', message: String((failed as Error)?.stack ?? failed) }); return; }
+    }
     busy = true;
-    refused = false;
+    refused = no;
     partRead = false;
     // #8808: `anew`: a new copy is to be taken; `starting`: a baseline is being read, or its format
     let anew = false, starting = false;
     try {
-      pointerRead = performance.now();
-      const b = given ? null : await get(new URL('pointer', stream), READ_MS);
+      if (failed) throw failed;
       let latest = given ?? (b ? readPtr(b) as StreamPointer : ptr);
       if (!given && left !== undefined && latest.generation === left && performance.now() - leftAt < LEFT_MS) latest = ptr;
       // #7644: a newer part than the last read named, for when the next is due
-      if (b && latest.generation === ptr.generation && latest.newest !== null && (ptr.newest === null || latest.newest > ptr.newest)) { due.arrived(latest, Date.now()); ask?.named(latest, Date.now()); }
+      if (b && latest.generation === ptr.generation && latest.newest !== null && (ptr.newest === null || latest.newest > ptr.newest)) { due.arrived(latest, answered); ask?.named(latest, answered); }
       // #8089: an edge's pointer can be older than the parts this page has asked for: what it knows as the newest stays
       else if (latest.generation === ptr.generation && ptr.newest !== null && (latest.newest ?? -1) < ptr.newest) latest = { ...latest, newest: ptr.newest, newestTo: ptr.newestTo };
       // #8808: out of step, and the world is in the same generation still: what this page cannot play is not asked for again
@@ -886,7 +909,7 @@ async function run(stream: URL) {
       if (String((e as Error)?.message).startsWith('stream-format')) refused = retake = true;
       post({ t: 'error', message: String((e as Error)?.stack ?? e) });
     } finally {
-      busy = false;
+      release();
       fails = refused ? fails + 1 : 0;
       wait = Math.floor((anew ? Math.random() * RETAKE_MS : backoffMs(fails)) / POLL_MS);
       askDue();

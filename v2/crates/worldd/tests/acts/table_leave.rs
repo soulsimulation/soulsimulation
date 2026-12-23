@@ -176,6 +176,8 @@ pub(super) enum Shut {
     GroundIs(&'static [usize]),
     /// The sofa itself is a locker player `k` owns, on the open ground.
     SofaIs(usize),
+    /// #9344: nothing, and the ground is a private house of player `k`, its table and sofa open to all.
+    House(usize),
     /// #9143: the question stand stands in a locker those players own, on the open ground.
     StandIn(&'static [usize]),
 }
@@ -632,6 +634,13 @@ impl Game {
         // The closed node and who owns it (an owner link each).
         let (mut built, closed): (Vec<(Id, Change)>, Closing) = match shut {
             Shut::Open => (vec![create(g, OPEN_GROUND, zone_place(), Vec3::ZERO)], None),
+            Shut::House(k) => {
+                let mut house = create(g, OPEN_GROUND, zone_place(), Vec3::ZERO);
+                if let Change::Create { fields, .. } = &mut house.1 {
+                    fields.extend(crate::marks(member(k), 2));
+                }
+                (vec![house], None)
+            }
             Shut::GroundIn(k) => (
                 vec![
                     create(locker(), LOCKER, zone_place(), Vec3::ZERO),
@@ -662,11 +671,14 @@ impl Game {
         // it, on the zone's place over the ground (both at the origin, so at the same point).
         let on = match shut {
             Shut::GroundIn(_) | Shut::GroundIs(_) => zone_place(),
-            Shut::Open | Shut::SofaIs(_) | Shut::StandIn(_) => g,
+            Shut::Open | Shut::House(_) | Shut::SofaIs(_) | Shut::StandIn(_) => g,
         };
         built.push(create(wheel(), WHEEL, on, at));
         if let Some((_, Change::Create { fields: f, .. })) = built.last_mut() {
             *f = fields;
+            if let Shut::House(k) = shut {
+                f.extend(crate::marks(member(k), 1));
+            }
         }
         match more {
             More::Nothing | More::Shipped | More::Ballot => {}

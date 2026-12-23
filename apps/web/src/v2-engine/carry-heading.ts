@@ -3,7 +3,12 @@
 /** The heading (radians, atan2(dz, dx)) the world has body `entity` turned to at world time t µs while it holds a
  *  carried load, else null. */
 type CarryHeading = (entity: string, t: number) => number | null;
-let source: CarryHeading | null = null;
-/** Set by the page's carry feed; null (the default): no body holds a native carry. */
-export const setCarryHeading = (f: CarryHeading | null) => { source = f; };
-export const carryHeading: CarryHeading = (entity, t) => (source ? source(entity, t) : null);
+let source: CarryHeading | null = null, names: (() => ReadonlySet<string>) | undefined;
+/** Set by the page's carry feed; null (the default): no body holds a native carry. `carriers`: the bodies any hold it knows of
+ *  names; no other has a heading here at any time. */
+export const setCarryHeading = (f: CarryHeading | null, carriers?: () => ReadonlySet<string>) => { source = f; names = carriers; };
+/** To ask many times over (a chunk): the bodies no hold names are passed over, not looked for in every crew at every tick. */
+export function carryHeadings(): CarryHeading {
+  const f = source, some = names?.();
+  return (entity, t) => (f && (!some || some.has(entity)) ? f(entity, t) : null);
+}

@@ -218,17 +218,20 @@ fn there(path: &Path) -> R<Option<std::fs::Metadata>> {
     }
 }
 
-/// A file as a listing found it: its length and when it was last written.
-type Stamp = (u64, Option<std::time::SystemTime>);
+/// A file as a listing found it: its length, when it was last written, and which file it is (its inode). The clock of a
+/// file system moves in steps of some milliseconds, so a file replaced by one of its length within a step has its length
+/// and time too. The stores listed here write a file whole beside its place and rename it, or append to it.
+type Stamp = (u64, Option<std::time::SystemTime>, u64);
 
 /// Every file at or under `root/name`, in order, by its path under `root`. Nothing there lists nothing; a folder that
 /// cannot be read refuses, for it would otherwise pass for an empty one.
 fn listing(root: &Path, name: &str) -> R<Vec<(String, Stamp)>> {
+    use std::os::unix::fs::MetadataExt;
     fn walk(root: &Path, at: &Path, out: &mut Vec<(String, Stamp)>) -> R<()> {
         let Some(m) = there(at)? else { return Ok(()) };
         if !m.is_dir() {
             if let Ok(rel) = at.strip_prefix(root) {
-                let stamp = (m.len(), m.modified().ok());
+                let stamp = (m.len(), m.modified().ok(), m.ino());
                 out.push((rel.to_string_lossy().into_owned(), stamp));
             }
             return Ok(());
@@ -373,7 +376,8 @@ pub type Files = Vec<(String, Vec<u8>)>;
 /// The owning program's copy of a store held exclusively: writes a consistent copy to the path given.
 pub type Hook = Box<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
 
-fn pack(files: &Files) -> Vec<u8> {
+/// A copy as one run of bytes, before it is sealed: what a shipper compares and [`unpack`] reads.
+pub fn pack(files: &Files) -> Vec<u8> {
     let mut out = Vec::new();
     for (p, b) in files {
         out.extend_from_slice(&(p.len() as u32).to_be_bytes());
@@ -437,13 +441,87 @@ fn sqlite_backup(from: &Path, to: &Path) -> R<()> {
         .or_else(fail)
 }
 
-/// A consistent copy of `e` (its path under `root`), or `None` when the store is not there yet.
+/// The mark in a world's folder that a restore has begun and not finished (`ops world-restore`): written first, taken
+/// away last, once every file is on the disk. A folder with it may lack any of its files. The restore holds its lock.
+pub const UNFINISHED: &str = "restore-unfinished";
+
+/// Refuses, by the mark's name, a folder whose restore has not ended: it is not restored from, not served and not shipped.
+/// The refusal says which case it is and what to do then, and never to empty or delete the folder: a program from before
+/// the mark may have started a world in it.
+pub fn finished(dir: &Path) -> R<()> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    match std::fs::symlink_metadata(dir.join(UNFINISHED)) {
+        Err(e) if matches!(e.kind(), NotFound | NotADirectory) => Ok(()),
+        Err(e) => refuse("io", format!("{}: {e}", dir.display())),
+        Ok(_) => refuse(
+            UNFINISHED,
+            format!("{}: {}", dir.display(), unfinished(dir)),
+        ),
+    }
+}
+
+/// How a folder with the mark stands, by what can be seen in it, and what to do: the restore holds the mark's lock while
+/// it runs, a served world its log's, and a world that ran left files that no restore writes.
+fn unfinished(dir: &Path) -> String {
+    let held = |f: &str| {
+        std::fs::File::open(dir.join(f))
+            .is_ok_and(|f| matches!(f.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock)))
+    };
+    if held(UNFINISHED) {
+        return "a restore is writing into this folder now. Wait for it to end".into();
+    }
+    let cut = "a restore into this folder was cut off, so it may lack files";
+    let keep = "Keep this folder: it may hold hours that are nowhere else. Move what is in it aside only when somebody \
+                has compared the two";
+    if held("log") {
+        return format!(
+            "{cut}, and a world is running in it. Stop that world, so that it ships its last hours, and then restore \
+             into a new, empty folder. {keep}"
+        );
+    }
+    let others = not_restored(dir);
+    if others.is_empty() {
+        return format!(
+            "{cut}. Restore again into a new, empty folder, and leave this one as it is until the world runs from the \
+             new one"
+        );
+    }
+    format!(
+        "{cut}, and a world seems to have run in it since (no restore writes {}). Restore again into a new, empty \
+         folder. {keep}",
+        others.join(", ")
+    )
+}
+
+/// The names in a world's folder that `ops world-restore` never writes.
+fn not_restored(dir: &Path) -> Vec<String> {
+    let mut known: Vec<String> = [UNFINISHED, "header", "log.cut"].map(str::to_owned).into();
+    known.extend(SUPPORT.map(str::to_owned));
+    for e in checked_in().unwrap_or_default() {
+        if let Some(p) = e.path.strip_prefix("worlds/<world>/") {
+            known.extend(p.split('/').next().map(str::to_owned));
+        }
+    }
+    let mut out: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| !known.contains(n) && !n.ends_with(".restoring"))
+        .collect();
+    out.sort();
+    out
+}
+
+/// A consistent copy of `e` (its path under `root`), or `None` when the store is not there yet. Refused in a folder
+/// whose restore was cut off ([`finished`]).
 pub fn copy(
     root: &Path,
     e: &Entry,
     hooks: &BTreeMap<String, Hook>,
     staging: &Path,
 ) -> R<Option<Files>> {
+    finished(root)?;
     let at = root.join(&e.path);
     let one = |b: Option<Vec<u8>>| b.map(|b| vec![(String::new(), b)]);
     match e.copy {
@@ -950,14 +1028,37 @@ mod tests {
     }
 
     #[test]
+    fn a_file_replaced_by_one_of_the_same_length_and_time_is_seen() {
+        let d = scratch("replaced");
+        let (a, new) = (d.join("a"), d.with_extension("new"));
+        let lists = Cell::new(0);
+        let files = steady(&d, || {
+            let l = listing(&d, "")?;
+            lists.set(lists.get() + 1);
+            if lists.get() == 1 {
+                let time = std::fs::metadata(&a).unwrap().modified().unwrap();
+                std::fs::write(&new, "b").unwrap();
+                let f = std::fs::File::options().write(true).open(&new).unwrap();
+                f.set_modified(time).unwrap();
+                std::fs::rename(&new, &a).unwrap();
+            }
+            Ok(l)
+        })
+        .unwrap();
+        assert_eq!(lists.get(), 4, "the first copy is not taken");
+        assert_eq!(files[0], ("a".to_owned(), b"b".to_vec()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn files_that_change_during_every_copy_are_no_copy() {
         let d = scratch("changing");
-        // Cut short, and longer again, after each listing.
+        // Cut short, and longer again, after each listing: never the length it had, for its time may be the same.
         let lists = Cell::new(0usize);
         let copy = steady(&d, || {
             let l = listing(&d, "")?;
             lists.set(lists.get() + 1);
-            std::fs::write(d.join("a"), "x".repeat(lists.get() % 2)).unwrap();
+            std::fs::write(d.join("a"), "x".repeat((lists.get() + 1) % 2)).unwrap();
             Ok(l)
         });
         assert_eq!(copy.unwrap_err().name, "store-changing");

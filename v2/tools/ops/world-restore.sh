@@ -108,7 +108,9 @@ TO=$ROOT/worlds/$INSTANCE
 
 # Written beside its place and moved in only once checked, so a refused restore leaves nothing to clear.
 STAGE=$ROOT/worlds/.restoring-$INSTANCE
-[ ! -e "$STAGE" ] || die "$STAGE is there: a restore is running, or one stopped; remove it to run again"
+[ ! -e "$STAGE" ] || die "$STAGE is there: a restore is running, or one was cut off. If none is running, move it aside (mv $STAGE $STAGE.cut-off), run this again, and leave it until the world runs"
+# Whether the stage is another restore's by now: this one's was moved aside, and the mark is of the one that writes there.
+other_stage() { [ -e "$STAGE/restore-unfinished" ]; }
 # A support given by hand is used as given (--from-only); a created world's fork only when the bucket holds no support
 # of the world's own, and then only if it fits (ops world-restore checks it as the world's start does, #9580).
 FROM=()
@@ -118,8 +120,8 @@ else
   FROM=(--from "$SUPPORT" --from-only)
 fi
 OUT=$("$OPS" world-restore "$INSTANCE" --to "$STAGE" ${FROM[@]+"${FROM[@]}"} --store "$STORE" 2>&1) || {
+  # What it wrote it has taken away itself, and only that.
   printf '%s\n' "$OUT" >&2
-  rm -rf "$STAGE"
   [ -z "${NOFORK:-}" ] || echo "world-restore: $NOFORK" >&2
   if grep -q 'restore-support-mismatch' <<< "$OUT" && [ -n "$ROW" ]; then
     WHY="there is no fork of $TEMPLATE to use instead"
@@ -140,17 +142,18 @@ printf '%s\n' "$OUT"
 OWN=''
 ! grep -q "^support: the world's own" <<< "$OUT" || OWN=1
 if [ -n "$ROW" ] && [ -z "$OWN" ] && [ -z "$SUPPORT" ]; then
-  rm -rf "$STAGE"
+  other_stage || rm -rf "$STAGE"
   die "the bucket holds no support of $SLUG's own (it has not started on a build that ships it), and $NOFORK"
 fi
 if [ -n "$ROW" ] && [ -z "$OWN" ]; then
   PINNED=$(printf '%s\n' "$OUT" | sed -n 's/^world-restore: .*, build \([0-9a-f]*\)$/\1/p')
   USED=1220$( (command -v sha256sum > /dev/null && sha256sum "$WORLDD" || shasum -a 256 "$WORLDD") | cut -c1-64)
   if [ "$PINNED" != "$USED" ]; then
-    rm -rf "$STAGE"
+    other_stage || rm -rf "$STAGE"
     die "the directory pins build $PINNED and the fork used $USED: run again with --worldd $ROOT/builds/$PINNED/worldd"
   fi
 fi
+! other_stage || die "$STAGE is another restore's by now: this one's folder was moved aside. Wait for that one to end"
 [ ! -e "$TO" ] || rmdir "$TO" || die "$TO is not empty: a restore never writes over a world"
 mv "$STAGE" "$TO"
 echo "world-restore: $SLUG restored to $TO; start it by its unit to take it over, or as a drill copy that ships nothing: env -u SOULS_BACKUP_URL -u WORLDD_STORE -u DIRECTORY_STORE_URL worldd serve --dir $TO"
