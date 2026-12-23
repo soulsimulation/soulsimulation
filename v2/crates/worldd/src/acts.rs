@@ -5885,8 +5885,9 @@ impl Acts {
     }
 
     /// Reads the ties of the world as it stands, once ([`Acts::tie_from_state`]). The world asks it before anything
-    /// moves a body in its first tick (#9535): one that leaves its seat in that tick is in none when the tick ends, so
-    /// a tie read then is missed, and the links of a Soul that has gone stay.
+    /// moves a body in its first tick (#9535): a body whose thing's own form takes it out in that tick (a duet's
+    /// `leave_primo`) is in no seat when the tick ends, so its tie would be missed then, and a link that leave does not
+    /// take down itself would stay.
     pub fn read_ties(&mut self, tree: &Tree, b: &Bodies) {
         if !std::mem::replace(&mut self.tied, true) {
             self.tie_from_state(tree, b);
