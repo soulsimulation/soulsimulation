@@ -356,6 +356,8 @@ pub struct LinkInfo {
     pub ends: [usize; 2],
     /// The piece each end's first portal lies on.
     pub pieces: [Option<u32>; 2],
+    /// Something stands on it, and it is offered as a floor's last way ([`crate::links::Link::kept`]).
+    pub kept: bool,
 }
 
 /// Where a body stands: a piece of the map and a point on it (mm, the piece's frame).
@@ -1765,8 +1767,9 @@ impl Map {
     /// led, stays. So does one with no more in it than before where ways with less in them still lead: a building
     /// keeps its own flight though a neighbour's floor leads there too, as it does not see that, and a change that
     /// touches neither has shut nothing. One shut with no more in it than before, as a better way went, is
-    /// [`LAST_NOW`] instead: nothing was put where a body on it is. For the edit guard's own map of the ground after a
-    /// change (`crate::edit::safety`); no body walks by it.
+    /// [`LAST_NOW`] instead: nothing was put there that shuts it. The ways are followed whatever a body can do: where
+    /// a neighbour's ladder goes, one who does not climb is cut off too, though it could use only the flight. For the
+    /// edit guard's own map of the ground after a change (`crate::edit::safety`); no body walks by it.
     pub(crate) fn shut_newly_kept(&mut self, before: &Map) {
         let offered = |l: &LinkRec| !l.gone && l.blocked.is_none();
         let was: HashMap<Id, i64> = (before.links.iter().filter(|l| offered(l)))
@@ -1836,6 +1839,7 @@ impl Map {
                         .first()
                         .map(|&p| self.portals[p as usize].pieces[0])
                 }),
+                kept: l.kept > 0,
             })
             .collect()
     }

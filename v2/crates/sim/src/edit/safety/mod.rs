@@ -57,7 +57,8 @@
 //! - **Partway across a link** (#3280): a body crossing a doorway, stair, ramp or ladder ([`Who::crossing`]) runs the
 //!   crossing to an end. A change that removes the link or newly blocks it (its passage filled, an end covered)
 //!   buries the body in it; one that leaves neither end's piece with a way out cuts it off.
-//!   A last way that is as it was and counts as shut only because a better one went (above) buries nobody on it.
+//!   A last way that is as it was and counts as shut only because a better one went (above) buries nobody on it. On one
+//!   that stays open though something stands on it, a body is buried by a box the change stands where it is (#9127).
 //! - **A zone with no open ground** (`ground` none): no ground is cut, so only what a body uses is judged.
 //!
 //! - **Other body classes** (S12): [`guard_for`] cuts the whole world for a class on both sides;
@@ -76,9 +77,8 @@ pub use overlap::{Free, LOW, OVERLAPS, Overlap, SPOT_REACH, TOUCH, overlaps, ref
 pub(crate) use overlap::{overlaps_read, reads_in_part};
 
 use crate::activity::carry::grips::{F_GRIPS, Holds, RELEASED};
-use crate::ground::Solid;
-use crate::ground::Versions;
 use crate::ground::scene::{Terrain, slot_points, solids_under, within, xform_to};
+use crate::ground::{BODY_HIGH, BODY_LOW, Solid, Versions};
 use crate::links::swept::no_room;
 use crate::links::{Building, Link};
 use crate::routes::{ALL, GroundIn, LAST_NOW, Map, Mask, SWIM, Spot, WADE};
@@ -134,6 +134,8 @@ struct Side {
     parts: Vec<Vec<u32>>,
     main: Vec<Option<u32>>,
     links: BTreeMap<Id, (Option<&'static str>, Vec<u32>)>,
+    /// The ones something stands on that are offered as a floor's last way (#9127).
+    kept: BTreeSet<Id>,
 }
 
 /// Both sides of the change, and where each thing stands before it: its floor or the open ground, and its origin
@@ -301,8 +303,9 @@ impl Side {
             );
             parts.push(p);
         }
-        let links = map
-            .links()
+        let infos = map.links();
+        let kept = infos.iter().filter(|l| l.kept).map(|l| l.id).collect();
+        let links = infos
             .iter()
             .zip(map.link_pieces())
             .map(|(l, pieces)| (l.id, (l.blocked, pieces)))
@@ -313,6 +316,7 @@ impl Side {
             parts,
             main,
             links,
+            kept,
         }
     }
 
@@ -594,14 +598,23 @@ impl Sides {
         a.shut_newly_kept(&b);
         let b = Side::of(b, b_tops);
         let places = places(before, zone, ground, &b.map);
-        let (filled, near, unlisted) = filled_near(before, after, part, ground, &places, true);
+        let (filled, near, mut unlisted) = filled_near(before, after, part, ground, &places, true);
+        let a = Side::of(a, a_tops);
+        // The frames a body on a way kept open is judged in: each end's floor, or the ground (#9127).
+        if let Some(g) = before.handle(ground).filter(|_| !unlisted.new.is_empty()) {
+            let ends = a.kept.iter().filter_map(|l| a.links.get(l));
+            for node in ends.flat_map(|(_, q)| q).map(|&q| a.map.patch_of(q).node) {
+                let frame = || xform_to(before, before.handle(node)?, g).ok();
+                unlisted.frames.entry(node).or_insert_with(frame);
+            }
+        }
         Sides {
             filled,
             unlisted,
             near,
             places,
             before: b,
-            after: Side::of(a, a_tops),
+            after: a,
             rises: Rises::default(),
             in_way: BTreeMap::new(),
         }
@@ -668,6 +681,14 @@ fn meets(new: &[Solid], p: Vec3) -> bool {
     let r = Size::Standard.radius_mm() * 1000;
     new.iter()
         .any(|s| s.y1 > p.y && s.y0 < p.y + SEATED * 1000 && within(&s.ring, [p.x, p.z], r))
+}
+
+/// Whether a box of `new` meets a body of `radius` mm with its feet at `p` (the open ground's frame, µm), over the
+/// height the ground is cut for ([`BODY_LOW`] to [`BODY_HIGH`]).
+fn meets_standing(new: &[Solid], p: Vec3, radius: i64) -> bool {
+    let (low, high) = (p.y + BODY_LOW * 1000, p.y + BODY_HIGH * 1000);
+    new.iter()
+        .any(|s| s.y1 > low && s.y0 < high && within(&s.ring, [p.x, p.z], radius * 1000))
 }
 
 /// What makes two boxes the same box: their corners and height span.
@@ -1130,6 +1151,16 @@ impl Guard {
             };
             // One counted as shut though nothing was put on it (#9127) is no way out, and buries nobody on it.
             if was.is_none() && now.is_some_and(|n| n != LAST_NOW) {
+                return fail(BURIES, None);
+            }
+            // One something stands on already stays open with no more in it than before: what the change stands where
+            // the body is buries it all the same.
+            let u = &s.unlisted;
+            if s.after.kept.contains(&link)
+                && let Some(Some(x)) = u.frames.get(&frame.node)
+                && let Ok(p) = x.point(at)
+                && meets_standing(&u.new, p, s.after.map.size.radius_mm())
+            {
                 return fail(BURIES, None);
             }
             let out = |side: &Side, ends: &[u32]| ends.iter().any(|&q| side.out_piece(q, w.has));
