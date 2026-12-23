@@ -1853,8 +1853,8 @@ fn one_answer(
 
 /// #9477: what a crew does once its held-up set-down was handed to the world, the load still on its way down: a carrier
 /// walks off or leaves the crew, the crew asks for the load again, or its clients or its Souls are gone. The landing is
-/// judged only after that. The load comes to lie on the ground, or is held up again by its crew, and never hangs; each
-/// asker gets one answer, and it is so.
+/// judged only after that. A load still up has both its carriers at it, so neither walks off from under it; then it
+/// comes to lie on the ground, or is lifted again, and never hangs. Each asker gets one answer, and it is so.
 #[test]
 fn i9477_a_load_handed_to_the_world_rests_whatever_its_crew_does_next() {
     type Asks = &'static [(fn() -> Id, &'static str)];
@@ -1933,10 +1933,13 @@ fn i9477_a_load_handed_to_the_world_rests_whatever_its_crew_does_next() {
         let lifted = said
             .iter()
             .any(|(v, a)| *v == "carry:lift" && matches!(a, Some(Ok(_))));
-        let there = match lifted {
-            true => after == up,
-            false => after == "ground, 0 um up",
-        };
+        // Nobody walks off from under a load that is still up.
+        let alone = between.0.starts_with("in its crew: true") && between.1.max(between.2) > 700;
+        let there = !alone
+            && match lifted {
+                true => after == up,
+                false => after == "ground, 0 um up",
+            };
         if !there || twice || said.iter().any(|(_, a)| a.is_none()) {
             wrong.push(what);
         }
