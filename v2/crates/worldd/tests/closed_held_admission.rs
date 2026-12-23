@@ -1577,19 +1577,25 @@ fn holds(w: &Commands) -> Option<sim::activity::carry::grips::Holds> {
 /// #9096: the post standing in its bay, its crew joined by Soul 3 first (a helper, holding nothing of it), then Souls 1
 /// and 2, whose holds name them on the post.
 fn helper_first() -> Commands {
-    use sim::activity::carry::grips::{F_GRIPS, HELD, Hold, Holds};
     let mut w = Commands::new_with(
         false,
         true,
         &[(3, "test:side"), (0, "test:front"), (1, "test:back")],
     );
     assert_eq!(members(&w), vec![id(7), id(4), id(5)], "the helper first");
+    say_holds(&mut w, [id(4), id(5)]);
+    w
+}
+
+/// The crew's holds on the post said as `bodies`, in that order.
+fn say_holds(w: &mut Commands, bodies: [Id; 2]) {
+    use sim::activity::carry::grips::{F_GRIPS, HELD, Hold, Holds};
     let said = Holds {
         load: id(3),
         phase: HELD.to_owned(),
         since: 0,
         until: None,
-        holds: [id(4), id(5)]
+        holds: bodies
             .into_iter()
             .map(|body| Hold {
                 body,
@@ -1621,7 +1627,6 @@ fn helper_first() -> Commands {
         events: None,
         rest: Rest::new(),
     }]);
-    w
 }
 
 /// #9096: a kept leave's step is carried by the part's holders as B18 reads them, never by a member holding nothing of
@@ -1696,4 +1701,77 @@ fn r107_a_carrying_crews_ends_are_its_holders_not_a_helper_that_joined_first() {
     );
     w.run(1, Verb::SetDown, w.crew, BTreeMap::new())
         .expect("Soul 2's set-down is taken");
+}
+
+/// How the post is turned: where a metre along its own x points on the ground's plan, mm. Its parents' turns only: the
+/// fixture's crew states no point of its slot.
+fn heading(w: &Commands) -> [i64; 2] {
+    let (mut x, mut at) = (Vec3::new(1_000_000, 0, 0), id(3));
+    while at != id(1) {
+        let n = w.tree.node(w.tree.handle(at).unwrap()).unwrap();
+        x = n.place().unwrap().orientation.rotate(x).unwrap();
+        at = n.parent().unwrap();
+    }
+    [x.x / 1000, x.z / 1000]
+}
+
+/// The post's take written with the walkers' maps, then `n` ticks a tenth of a second apart, a restart before tick
+/// `again` when one is named: after each, whose the post is and how it is turned.
+fn after_the_take(w: &mut Commands, n: i64, again: Option<i64>) -> Vec<(i64, Id, [i64; 2])> {
+    let on = |w: &Commands| {
+        let post = w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap();
+        post.parent().unwrap()
+    };
+    let ready = w.assembled();
+    assert_eq!(ready.len(), 1, "SETUP: the take");
+    for r in ready {
+        w.commit(r.effects.clone());
+        w.engine.part_written(&r, true, 200_000, &w.tree);
+        w.flush();
+    }
+    let mut out = vec![(200, on(w), heading(w))];
+    for k in 1..=n {
+        let at = 200_000 + k * 100_000;
+        w.serial = at as u64 / 1000;
+        if again == Some(k) {
+            w.restart();
+        }
+        w.engine
+            .tick(&w.tree, &mut w.controller, &mut w.slots, &w.town, at);
+        w.flush();
+        out.push((at / 1000, on(w), heading(w)));
+    }
+    out
+}
+
+/// #10060: a part two take out of its place keeps its turn in their hands, whichever of them held it first. A take has
+/// its first holder for its front (R107); read as they joined, front and back changed places on the next tick, and the
+/// carry turned the part toward them, 51 degrees in 1.1 s.
+#[test]
+fn i10060_a_part_two_take_out_is_not_turned_by_who_held_it_first() {
+    for first in [[id(4), id(5)], [id(5), id(4)]] {
+        for again in [None, Some(3)] {
+            let mut w = Commands::new_at(false, true);
+            assert_eq!(members(&w), vec![id(4), id(5)], "SETUP: as they joined");
+            say_holds(&mut w, first);
+            let was = heading(&w);
+            let part = BTreeMap::from([(1, id(3).to_value())]);
+            w.run(0, Verb::Unseat, w.crew, part)
+                .expect("the two take it out");
+            let seen = after_the_take(&mut w, 20, again);
+            for (at, on, now) in &seen {
+                let off = (now[0] - was[0]).abs() + (now[1] - was[1]).abs();
+                println!(
+                    "held first by {first:?}, again {again:?}: at {at} ms on {on:?}, {off} mm a metre"
+                );
+                assert!(off < 50, "turned from {was:?} to {now:?} at {at} ms");
+                assert!(again.is_some() || *on == w.crew, "held on at {at} ms");
+            }
+            let held = holds(&w).expect("its holds");
+            if again.is_none() {
+                let bodies: Vec<Id> = held.holds.iter().map(|h| h.body).collect();
+                assert_eq!(bodies, first, "each at the end it had");
+            }
+        }
+    }
 }

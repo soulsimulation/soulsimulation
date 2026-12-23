@@ -1,5 +1,6 @@
 //! #7773: a crew one of whose bodies is not back at a restart, still carrying its load. Nobody is taken out of it before
 //! the load is down; then only the one without its claims is, by the world, told why; the other holds on with its own.
+//! #10060: and a crew that carries over a restart has the ends it had.
 use super::turning::support_tests::fixture;
 use super::*;
 use replica::encode::Value;
@@ -114,4 +115,61 @@ fn i7773_a_crew_a_body_is_left_out_of_lowers_its_load_before_that_one_is_let_go(
             assert!(!e.withdrawing(), "said once");
         }
     }
+}
+
+/// #10060: the second to join held the load first, so it is the front of their carry. It still is after a restart, which
+/// reads it from the holds their node keeps, and until the load is out of their hands; then they are read as they joined.
+#[test]
+fn i10060_a_crew_carries_over_a_restart_with_the_ends_it_had() {
+    let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+    let crew = act.target.unwrap();
+    let load = e.carries[&crew].board;
+    let read = |e: &Engine| -> Vec<Id> {
+        let m = e.activities.members(crew).unwrap();
+        m.iter().map(|m| m.body).collect()
+    };
+    let joined = read(&e);
+    let first = e.activities.members(crew).unwrap()[0].clone();
+    e.keep_ends(&tree, crew, load);
+    assert_eq!(e.activities.carried_as().count(), 0, "held as they joined");
+
+    let mut holds = holds_on(&tree, crew).unwrap();
+    holds.holds.reverse();
+    e.activities.next = tree.next();
+    let word = (5_000_000, Actor::World, Cause::World);
+    (e.activities)
+        .carry_grips(&mut tree, crew, &holds, word)
+        .unwrap();
+    e.keep_ends(&tree, crew, load);
+    let held = [joined[1], joined[0]];
+    assert_eq!(read(&e), held, "as they hold it");
+    let ask = Ask {
+        soul: first.soul,
+        intent: act.id,
+        at: 5_000_000,
+    };
+    e.activities.next = tree.next();
+    e.activities.start(&mut tree, &mut c, ask, crew).unwrap();
+
+    // The restart: nothing is stored of the carry but its nodes.
+    e.carries.clear();
+    for b in &joined {
+        for d in c.claims(*b).unwrap().running().clone().into_keys() {
+            c.release(*b, d).unwrap();
+        }
+    }
+    e.restore(&tree, &mut c, &mut Slots::new()).unwrap();
+    assert_eq!(e.riding, [(crew, load)], "still carrying");
+    assert_eq!(read(&e), held, "read back from their node");
+    e.ends_over();
+    assert_eq!(read(&e), held, "and kept until the load is found");
+    e.activities.next = tree.next();
+    e.rider_before_departure(&mut tree, &c, crew, 6_000_000);
+    assert!(e.riding.is_empty() && e.carries.contains_key(&crew));
+    e.ends_over();
+    assert_eq!(read(&e), held, "and while they carry it");
+
+    e.carries.remove(&crew);
+    e.ends_over();
+    assert_eq!(read(&e), joined, "out of their hands");
 }
