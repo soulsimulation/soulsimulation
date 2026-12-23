@@ -121,7 +121,10 @@ const WRONG_WORD = new Set(['bad_input', 'act-not-offered', 'form-unknown']);
 async function take(seat, s, id) {
   if (s.kind === 'act') {
     const a = await finish(seat, await seat.cli(...s.cli));
-    const v = a?.sent === undefined && a?.ok !== false ? { result: 'done' } : judge(a);
+    // a command with no receipt to wait for (`set-down`, `leave`): sent and not refused, it is given its time to land
+    const plain = s.cli[0] !== 'act' && s.cli[0] !== 'join' && a?.ok === true && !a?.phase && !a?.code;
+    if (plain) await new Promise((r) => setTimeout(r, 3000));
+    const v = (a?.sent === undefined || plain) && a?.ok !== false ? { result: 'done' } : judge(a);
     return { ok: v.result === 'done', commands: 1, answer: a, code: v.code ?? v.why ?? null };
   }
   const found = ((await seat.cli(...s.cli)).found ?? []).filter((r) => r.id && r.id !== id).slice(0, 4);
