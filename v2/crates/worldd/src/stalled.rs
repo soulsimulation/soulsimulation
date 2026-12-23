@@ -322,6 +322,8 @@ mod tests {
 
     /// A disk that takes nothing at that moment, here a pipe nobody reads in the file's place, holds the end of the
     /// process up no longer than it is given; a write that fails, as on a full disk, not at all. Neither leaves a note.
+    // Real time: how long the end of a process is held up.
+    #[allow(clippy::disallowed_methods)]
     #[test]
     fn i9464_a_stuck_or_failing_disk_never_holds_up_the_end() {
         use std::time::{Duration, Instant};
