@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: ['8095']
+        what: ['world']
     steps:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { version: 10.27.0 }
@@ -66,6 +66,25 @@ jobs:
             step node tools/bench/capacity/viewers/v2.mjs --facts $F --souls 8 --steps 1 --drivers 1 --out .local/walk 2>&1 | tail -20 || bad=1
             ls .local/walk .local/walk/r1 .local/walk/r1/world; du -sm .local/walk
             find .local/walk/r1/world/views -type f | sed 's/[0-9a-f]\{20,\}/HASH/g' | sort | head -12; find .local/walk/r1/world/views -type f | wc -l ;;
+          world)
+            # docs/development.md's First run, on this clone: before and after caddy is there, then a second start.
+            sizes() { du -sm .git node_modules v2/target v2/web/node_modules "$CARGO_HOME" "$N/pnpm-store" .local ~/.rustup/toolchains/* 2>/dev/null; df -BM --output=used,avail "$N" | tail -1; }
+            df -BM --output=used,avail "$N" | tail -1
+            step pnpm assets:pull 2>&1 | tail -4
+            command -v caddy || echo '### no caddy on this runner'
+            step v2/tools/dev/run.sh --port 7400 --dir .local/dev 2>&1 | tail -4
+            step sudo apt-get install -y -q caddy 2>&1 | tail -3; caddy version; sudo systemctl stop caddy 2>/dev/null
+            world() { # starts a world, waits for its ready line, asks its page for an answer, stops it
+              local t0=$SECONDS p; v2/tools/dev/run.sh --port 7400 --dir .local/dev > "$N/world.log" 2>&1 & p=$!
+              while kill -0 $p 2>/dev/null && ! grep -q '^ready' "$N/world.log" && [ $((SECONDS - t0)) -lt 3600 ]; do sleep 2; done
+              echo "### $1: $(grep '^ready' "$N/world.log" || echo NOT READY) after $((SECONDS - t0)) s"; tail -4 "$N/world.log" | cut -c1-300
+              grep -q '^ready' "$N/world.log" || bad=1
+              curl -s -o /dev/null -w '### soul.mjs answers %{http_code}\n' http://127.0.0.1:7400/w/dev/soul.mjs
+              kill -TERM $p 2>/dev/null; wait $p; }
+            world 'first start'; sizes
+            world 'second start'
+            ( cd v2 && step cargo build --release -p worldd 2>&1 | tail -3 )
+            touch v2/crates/worldd/src/main.rs; ( cd v2 && echo '### after a change in worldd' && step cargo build --release -p worldd 2>&1 | tail -2 ); sizes ;;
           others)
             step node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/v2-engine/history.test.ts 2>&1 | tail -12
             cd v2 || exit 1
