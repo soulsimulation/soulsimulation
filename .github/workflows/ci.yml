@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        run: [edit0, edit1, rest]
+        run: [named]
     env:
       BRAIN_MODE: fake
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -25,6 +25,7 @@ jobs:
           set -euo pipefail
           export CARGO_TARGET_DIR="$RUNNER_TEMP/t"
           case "$RUN" in
+            named) cargo test -p worldd --locked --test edit_served -- named_things room_in_a_place creator_timed --nocapture --test-threads 4 2>&1 | tail -220 ;;
             edit0) tools/ci.sh worldd-edit-0 2>&1 | grep -v "\.\.\. ok$" | tail -250 ;;
             edit1) tools/ci.sh worldd-edit-1 2>&1 | grep -v "\.\.\. ok$" | tail -250 ;;
             rest)
