@@ -1073,7 +1073,7 @@ test('a host agent that ends at every start, waiting for the next: one message t
     assert.equal(state.kills.a.services['souls-host'], restarts, 'the counter is learned');
   }
   // Up again: only that; and restarts after it are told as ever.
-  m.unit('souls-host', { restarts: 280 });
+  m.unit('souls-host', { active: 'active', sub: 'running', restarts: 280 });
   const back = await run([A.inst], state, send, io);
   assert.equal(sent.length, 2);
   assert.match(sent[1], /^Souls recovered:/);
