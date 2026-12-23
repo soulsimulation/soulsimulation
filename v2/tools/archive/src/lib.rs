@@ -34,7 +34,7 @@ use miniz_oxide::inflate::decompress_to_vec_with_limit;
 use replica::audience::{REFERENCE, WORDS};
 use replica::effects::{Effect, Header, Part, Refusal, State, read_id};
 use replica::encode::{Name, Value, decode, encode};
-use replica::history::events::{ClosedKinds, HOUR, Indexer, PUBLIC, YEAR_DAYS};
+use replica::history::events::{ClosedKinds, HOUR, Indexer, KeptFields, PUBLIC, YEAR_DAYS};
 use replica::history::shown::Shown;
 use replica::history::{Bundle, DAY, DayIndex, WINDOW_LEAST, day_of, public_snapshot};
 use replica::ids::{Id, sha256};
@@ -959,9 +959,14 @@ impl Bundler {
         })
     }
     /// A bundler not yet fed, to tell nothing of what is inside a thing of a `closed` kind (#8861).
-    pub fn keeping(mut self, closed: ClosedKinds) -> Self {
-        if !closed.is_empty() {
-            let (shown, public) = Shown::new(self.after, closed);
+    pub fn keeping(self, closed: ClosedKinds) -> Self {
+        self.keeping_fields(closed, None)
+    }
+    /// [`Bundler::keeping`], to tell nothing either of the fields `kept` names, when given, nor then of the fields a kind
+    /// a creator defined in the world keeps (`Shown::keeping`).
+    pub fn keeping_fields(mut self, closed: ClosedKinds, kept: Option<KeptFields>) -> Self {
+        if !closed.is_empty() || kept.is_some() {
+            let (shown, public) = Shown::keeping(self.after, closed, kept);
             self.before = public.clone();
             self.after = public;
             self.shown = Some(shown);
@@ -1594,6 +1599,8 @@ pub struct Archiver<S: Store> {
     indexer: Indexer,
     /// The kinds whose contents the public event index says nothing of (#8801).
     closed: ClosedKinds,
+    /// The fields the bundles say nothing of ([`Bundler::keeping_fields`]).
+    kept: Option<KeptFields>,
     header: Header,
     /// A based archive's canonical tree and base. Its records are not kept here (M20, #5554): the store and the
     /// packer's open object hold them.
@@ -1624,6 +1631,7 @@ impl<S: Store + Clone> Archiver<S> {
             bundler: Bundler::new(root, kind),
             indexer: Indexer::default(),
             closed: ClosedKinds::default(),
+            kept: None,
             header: header.clone(),
             based: None,
             stale,
@@ -1632,10 +1640,16 @@ impl<S: Store + Clone> Archiver<S> {
     }
     /// An unbased archive just opened, its event index to say nothing of what goes into a thing of a `closed` kind
     /// (#8801). A based one is given them as it opens, where it derives its index.
-    pub fn keeping(mut self, closed: ClosedKinds) -> Archiver<S> {
+    pub fn keeping(self, closed: ClosedKinds) -> Archiver<S> {
+        self.keeping_fields(closed, None)
+    }
+    /// [`Archiver::keeping`], its bundles to say nothing either of the fields `kept` names
+    /// ([`Bundler::keeping_fields`]).
+    pub fn keeping_fields(mut self, closed: ClosedKinds, kept: Option<KeptFields>) -> Archiver<S> {
         self.indexer = Indexer::new(Redactions::default(), closed.clone());
-        self.bundler = self.bundler.keeping(closed.clone());
+        self.bundler = self.bundler.keeping_fields(closed.clone(), kept.clone());
         self.closed = closed;
+        self.kept = kept;
         self
     }
 }
@@ -1657,6 +1671,18 @@ impl<S: Store + Clone> Archiver<S> {
         candidate: &Base,
         redactions: Redactions,
         closed: ClosedKinds,
+    ) -> R<Self> {
+        Self::open_based_keeping(store, prefix, candidate, redactions, closed, None)
+    }
+    /// [`Archiver::open_based_with_redactions`], its bundles to say nothing either of the fields `kept` names
+    /// ([`Bundler::keeping_fields`]).
+    pub fn open_based_keeping(
+        store: S,
+        prefix: &str,
+        candidate: &Base,
+        redactions: Redactions,
+        closed: ClosedKinds,
+        kept: Option<KeptFields>,
     ) -> R<Self> {
         let checked = Base::read(&candidate.header, &candidate.checkpoint)?;
         if checked.record != candidate.record {
@@ -1686,9 +1712,10 @@ impl<S: Store + Clone> Archiver<S> {
             packer: Packer::open_based(store.clone(), prefix, &base)?,
             shelf: Shelf::new_based(store, prefix),
             bundler: Bundler::from_base_with_redactions(&base, redactions.clone())?
-                .keeping(closed.clone()),
+                .keeping_fields(closed.clone(), kept.clone()),
             indexer: Indexer::new(redactions.clone(), closed.clone()),
             closed,
+            kept,
             header,
             based: Some((canonical, base)),
             stale: BTreeMap::new(),
@@ -1745,7 +1772,7 @@ impl<S: Store> Archiver<S> {
             return Ok(());
         };
         let mut bundler = Bundler::from_base_with_redactions(base, redactions.clone())?
-            .keeping(self.closed.clone());
+            .keeping_fields(self.closed.clone(), self.kept.clone());
         let mut indexer = Indexer::new(redactions, self.closed.clone());
         // #8939: every bundle there now, which a window this remake does not write again leaves.
         self.shelf.stale = self.shelf.bundle_objects()?;
@@ -2190,11 +2217,20 @@ pub fn rebuild_bundles_with_redactions(
     redactions: Redactions,
     closed: ClosedKinds,
 ) -> R<Vec<Bundle>> {
+    rebuild_bundles_keeping(f, redactions, closed, None)
+}
+/// [`rebuild_bundles_with_redactions`], told nothing either of the fields `kept` names ([`Bundler::keeping_fields`]).
+pub fn rebuild_bundles_keeping(
+    f: &Fetched,
+    redactions: Redactions,
+    closed: ClosedKinds,
+    kept: Option<KeptFields>,
+) -> R<Vec<Bundle>> {
     let mut b = match &f.base {
         Some(base) => Bundler::from_base_with_redactions(base, redactions)?,
         None => Bundler::new(f.head.root, f.head.kind.clone()),
     }
-    .keeping(closed);
+    .keeping_fields(closed, kept);
     let mut out = Vec::new();
     for s in &f.segments {
         let h = Header::read(&s.header)?;

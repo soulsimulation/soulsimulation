@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 use crate::effects::{Body, Change, Effect, TransferRec, read_id};
 use crate::encode::Value;
 use crate::ids::Id;
+use crate::rules::json::Value as Json;
 
 /// The id `v` is, when it is one.
 fn id_of(v: &Value) -> Option<Id> {
@@ -231,6 +232,39 @@ pub fn entry(e: &Effect, hidden: &impl Fn(Id) -> bool) -> Option<Effect> {
     }
     let empty = matches!(&out.body, Body::Changes(cs) if cs.is_empty()) && out.events.is_none();
     (!gone || !empty).then_some(out)
+}
+
+/// Each state field of a kind's `entry` by its number, with the audience it is told to: the `closed` section's for a
+/// field that section names, else the field's own; none when none is written.
+pub fn field_audiences(entry: &Json) -> Vec<(u64, Option<&Json>)> {
+    let closed = entry.get("closed");
+    let named = |field: &str| {
+        let fields = closed.and_then(|c| c.get("fields")).and_then(Json::arr);
+        fields.is_some_and(|f| f.iter().any(|v| v.str() == Some(field)))
+    };
+    let mut out = Vec::new();
+    for (name, def) in entry.get("state").and_then(Json::obj).unwrap_or(&[]) {
+        let Some(Json::Int(n)) = def.get("n") else {
+            continue;
+        };
+        let Ok(n) = u64::try_from(*n) else { continue };
+        let audience = match named(name) {
+            true => closed.and_then(|c| c.get("audience")),
+            false => def.get("audience"),
+        };
+        out.push((n, audience));
+    }
+    out
+}
+
+/// The numbers of the state fields of a kind's `entry` that are not everyone's ([`field_audiences`]): only a written
+/// rule keeps, one that is not known among them; a field with no audience written is everyone's.
+pub fn kept_fields(entry: &Json) -> std::collections::BTreeSet<u64> {
+    let everyone = |a: &Json| a.get("rule").and_then(Json::str) == Some("everyone");
+    let all = field_audiences(entry).into_iter();
+    all.filter(|(_, a)| a.is_some_and(|a| !everyone(a)))
+        .map(|(n, _)| n)
+        .collect()
 }
 
 /// Each field `e` writes, with its node, to `f`: a set's, a row change's, each of a create's, an arrival's creates
