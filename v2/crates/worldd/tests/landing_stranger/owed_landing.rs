@@ -199,6 +199,19 @@ fn i9493_a_load_with_no_clear_ground_comes_down_once_there_is_some() {
             process.line("worldd: carry.no-clear-ground", 20);
         }
         std::thread::sleep(Duration::from_secs(4));
+        while let Ok(l) = c.process.as_ref().unwrap().lines.try_recv() {
+            eprintln!("DBG {l}");
+        }
+        eprintln!("DBG {restarted} {:?}", where_is(&c.w, c.nodes["crate"]));
+        if restarted {
+            for p in logged(&c.w).iter().rev().take(260).rev() {
+                for e in &p.effects {
+                    for v in e.events.iter().flatten() {
+                        eprintln!("DBG event {} {:?}", v.name.as_str(), v.fields);
+                    }
+                }
+            }
+        }
         assert!(!members_of(&c.w, crew).is_empty(), "the last one holds on");
         let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
         assert_eq!(parent, Some(crew), "the load is held");

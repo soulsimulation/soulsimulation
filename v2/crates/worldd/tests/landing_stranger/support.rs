@@ -29,8 +29,11 @@ impl Served {
         let end = Instant::now() + Duration::from_secs(secs);
         while let Some(left) = end.checked_duration_since(Instant::now()) {
             match self.lines.recv_timeout(left) {
-                Ok(l) if l.starts_with(prefix) => return l,
-                Ok(_) => {}
+                Ok(l) if l.starts_with(prefix) => {
+                    eprintln!("DBG {l}");
+                    return l;
+                }
+                Ok(l) => eprintln!("DBG {l}"),
                 Err(_) => break,
             }
         }
