@@ -4868,6 +4868,7 @@ fn serve(args: &[String]) -> R<()> {
     let base_record = resumed.as_ref().map_or(0, |(_, r)| *r);
     // The body classes' grounds were cut with the towns (S12), each once, the planner given a copy.
     stamp("body classes");
+    crate::kept_ways::tell(&dir, &mut town);
     // The world's entry (C3): `world.json`'s `entry`, else the first place it lists for a Soul. The ground that holds
     // it is the main ground: a stand point or a restart is never put in ground no walk from there reaches.
     let int = |v: &Json| match v {
