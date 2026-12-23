@@ -1,10 +1,12 @@
 # Group builds V1: authored plans, continuous safety, valid restart
 
-Current owner contract, refined 4 December 2026 under [#5879](https://github.com/soulsimulation/soulsimulation/issues/5879)
-and [#5733](https://github.com/soulsimulation/soulsimulation/issues/5733); its gate is the one the lane tracker
-[#6392](https://github.com/soulsimulation/soulsimulation/issues/6392) set on 6 December. This is the current acceptance for
-[group builds](group-builds.md), not evidence that the runner has passed it. Earlier requirements and proof
-remain historical records; deferred behavior has a [resumable V2 backlog](group-builds-v2.md).
+The [joined construction contract](group-builds.md) covers physical safety and recovery.
+The [tracker](https://github.com/soulsimulation/soulsimulation/issues/6392) separates the
+[one-bay demonstration](https://github.com/soulsimulation/soulsimulation/issues/6499)
+from [rack reliability](https://github.com/soulsimulation/soulsimulation/milestone/52).
+Earlier decisions [#5879](https://github.com/soulsimulation/soulsimulation/issues/5879) and
+[#5733](https://github.com/soulsimulation/soulsimulation/issues/5733) preserve the design history.
+Deferred behavior has a [resumable V2 backlog](group-builds-v2.md).
 
 ## Supported delivery
 
@@ -81,15 +83,26 @@ later behavior. The historical #5988 clip is not current-page or full-build proo
 
 ## Delivery and evidence
 
-The gate is the one the lane tracker #6392 set. It replaces the six-build, two-runs-each acceptance of 4 December.
+The 22 December decision changes the scope of the live demonstration. All physical checks,
+restart invariants and existing test coverage remain in force.
 
 - **Pull-request CI** covers the four one-part tests, the no-load control and two whole builds,
   the five-part timber shade and the 13-place bay.
-- **Nightly runs** should cover the 25-, 23- and 31-place builds. These remain outside the pull-request gate.
-- **Live proof** requires a fresh flat world on soul.game. A god places the 13-place plan and its parts.
-  Four Souls, each driven by a real agent through the released client, join once and later leave.
-  All 13 places are filled with their 24 joints, with no restart and no creator edit after the first join,
-  twice on two fresh sites. The timber shade is built the same way once. One uncut, real-speed clip of the second pass is taken from the page.
+- **Rack reliability** keeps the nightly engine and real-client checks, including the larger builds
+  above. Track five consecutive clean scheduled nights, shifted stock, variants and automatic
+  recovery from interruptions under [milestone 52](https://github.com/soulsimulation/soulsimulation/milestone/52).
+  Preserve failures and incomplete runs.
+- **Rack Bay V1** requires one staged bay on soul.game. Rehearse the same setup twice locally
+  on the intended revisions. For the live run use one fresh, flat yard. Finish setup, including the
+  plan and known working stock layout, before the first join. Four independently driven Souls each
+  send one `join` through the released client. The world completes 13 placements and 24 joints.
+  All four Souls leave safely. Capture the build through the departures in one uncut, real-speed
+  clip from the page. No restart or creator edit after joining. On interruption, stop safely
+  and retain the evidence. Verify contact, support, clearance and grip against the world records.
+
+A defect blocks V1 if it prevents the staged run from completing safely or independently blocks
+release of the candidate. A successful rehearsal grants no permission to release, run a live
+sitting or incur costs. Each needs separate approval.
 
 Reduce a failing build to one operation first. Record the pull request, CI run and named test result
 for each case. Static validation alone cannot demonstrate execution. The ordinary carry issues #6300

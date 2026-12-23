@@ -13,13 +13,14 @@ six-volunteer rack bay are useful milestones; neither completes this program.
 
 ## Decisions of 6 Dec 2026
 
-Binding, from the rack lane's tracker [#6392](https://github.com/soulsimulation/soulsimulation/issues/6392) and the activities lane's [#6391](https://github.com/soulsimulation/soulsimulation/issues/6391).
+The [22 December decision](https://github.com/soulsimulation/soulsimulation/issues/6499) supersedes
+the earlier two-site and timber-shade filming requirements. The current
+[delivery and evidence section](../architecture/group-builds-v1.md#delivery-and-evidence) defines
+one staged bay, four independent joins, 13 placements, 24 joints, four safe departures and one
+uncut page recording. The shade remains a test of reusable mechanics. The trackers for
+[construction](https://github.com/soulsimulation/soulsimulation/issues/6392) and
+[activities](https://github.com/soulsimulation/soulsimulation/issues/6391) give the current order.
 
-- The gate for joined building is one demo: four ordinary Souls, each driven by its owner's agent through the
-  released client, build a 13-place rack bay on soul.game, twice, on two fresh sites, with one uncut clip of the
-  second pass taken from the page. A timber shade, which is not a rack, is built the same way once.
-- It replaces the earlier acceptance of six builds with two runs each (#5879). Larger builds are nightly tests,
-  not gates.
 - The rack bay is the most ambitious instance of a group activity made from general blocks: nothing in the engine
   names a rack.
 - The work lands as a short train of pull requests, each green by itself, engine first and switched off by data.
