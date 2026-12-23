@@ -519,6 +519,13 @@ impl Door {
     }
 }
 
+/// Tells the sync thread the gateway's word of whose clients are here, for what it holds for each Soul.
+fn present(syncs: &Sender<ToSync>, word: Option<&Input>) {
+    if let Some(word) = word {
+        let _ = syncs.send(ToSync::Presence(word.clone()));
+    }
+}
+
 /// The most the auditor's slice takes of a tick (K21, #3422): it stops there and carries on next tick.
 pub const AUDIT_TIME: Duration = Duration::from_millis(2);
 /// The fault lines the auditor's printer queues (#3422): a line the queue has no room for is dropped and counted.
@@ -14224,9 +14231,15 @@ pub fn start<S: Storage + 'static>(
                         }
                     }
                     Event::Presence(conn, rows, whole) => {
-                        c.presence.extend(c.away.told(conn, rows, whole));
+                        let word = c.away.told(conn, rows, whole);
+                        present(&clock_syncs, word.as_ref());
+                        c.presence.extend(word);
                     }
-                    Event::PresenceEnded(conn) => c.presence.extend(c.away.ended(conn)),
+                    Event::PresenceEnded(conn) => {
+                        let word = c.away.ended(conn);
+                        present(&clock_syncs, word.as_ref());
+                        c.presence.extend(word);
+                    }
                     Event::InputAt { tick, input } => {
                         c.scheduled_inputs.entry(tick).or_default().push(input)
                     }
@@ -16666,6 +16679,74 @@ mod tests {
             copy.take(&mut d, &asked, sync::read_records(&a).unwrap())
                 .unwrap();
         }
+    }
+
+    /// #10015: what the sync thread worked out for a Soul goes by the gateway's word, which the clock thread hands on:
+    /// never while its client is here, and once it is not, or the gateway itself has gone, after its time.
+    #[test]
+    #[allow(clippy::disallowed_methods)] // the test's seal clock starts at the machine's now, off the world's clock
+    fn a_souls_redaction_goes_by_the_gateways_word() {
+        use replica::rules::json::{Value as Json, parse};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let w = toggles::World::build(1, 1, 0);
+        // The lamps' kind made a closed container, so a Soul's copy is not the world's own.
+        let mut rules = toggles::rules();
+        let kinds = (rules.kinds.obj().unwrap().iter()).map(|(kind, entry)| {
+            let mut entry = entry.obj().unwrap().to_vec();
+            let closed = r#"{"audience": {"rule": "creator"}, "fields": []}"#;
+            entry.push(("closed".into(), parse(closed).unwrap()));
+            (kind.clone(), Json::Obj(entry))
+        });
+        rules.kinds = Json::Obj(kinds.collect()).into();
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.lockstep = true;
+        cfg.measures = false;
+        let (from, passed) = (Instant::now(), Arc::new(AtomicU64::new(0)));
+        let clock = Arc::clone(&passed);
+        cfg.seal_clock = Some(Arc::new(move || {
+            from + Duration::from_secs(clock.load(Ordering::SeqCst))
+        }));
+        let world = start(w.replica, rules, Held::new(Vec::new()), cfg).expect("the world starts");
+        let soul = Id::new(Scope([9; 16]), 1).unwrap();
+        let key = Value::Map([(1, Value::Uint(1)), (2, soul.to_value())].into());
+        let key = Value::Bytes(encode(&key).unwrap());
+        let asks = || {
+            let a = ask(
+                &world,
+                BTreeMap::from([
+                    (wire::ASK, Value::Uint(1)),
+                    (wire::IDS, Value::Array(vec![])),
+                    (wire::ACTOR, key.clone()),
+                ]),
+            );
+            assert!(a.contains_key(&wire::IDS), "{a:?}");
+        };
+        // `word`, taken by the clock thread, then how many redactions are held once the time has passed.
+        let mut tick = 0;
+        let held = || {
+            let (to, held) = channel();
+            world.syncs.send(ToSync::Held(to)).unwrap();
+            held.recv().unwrap()
+        };
+        let mut after = |word: Event| {
+            tick += 1;
+            world.events.send(word).unwrap();
+            let (done, ran) = channel();
+            world.events.send(Event::RunTo { tick, done }).unwrap();
+            ran.recv().unwrap();
+            // The sync thread has taken the word before the time passes.
+            held();
+            passed.fetch_add(syncs::KEPT_FOR.as_secs(), Ordering::SeqCst);
+            held()
+        };
+        asks();
+        let here = |whole| Event::Presence(1, vec![(soul, true)], whole);
+        assert_eq!(after(here(true)), 1, "its client is here");
+        assert_eq!(after(Event::Presence(1, vec![(soul, false)], false)), 0);
+        asks();
+        assert_eq!(after(here(false)), 1, "made again, its client back");
+        assert_eq!(after(Event::PresenceEnded(1)), 0, "the gateway has gone");
+        world.stop();
     }
 
     #[test]
