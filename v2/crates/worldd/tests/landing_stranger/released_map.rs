@@ -358,3 +358,183 @@ fn i9568_a_crews_lift_and_set_down_leave_the_checkers_town_as_a_whole_build_woul
         "the checker's town was built whole: {lines:?}"
     );
 }
+
+/// The world's one creator, on a socket of its own.
+struct Editor {
+    s: UnixStream,
+    actor: Actor,
+    sequence: u64,
+}
+
+impl Editor {
+    fn id() -> Id {
+        Id::new(Scope([0x69; 16]), 1).unwrap()
+    }
+
+    /// Names the creator in the stopped world `w`'s record.
+    fn named(w: &Seeded) {
+        let path = w.dir.join("world.json");
+        let mut meta = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let json::Value::Obj(top) = &mut meta else {
+            panic!("world")
+        };
+        let id = Self::id();
+        let scope = replica::encode::to_hex(&id.scope().0);
+        let named = json::Value::s(&format!("{scope}-{}", id.counter()));
+        top.push(("creator".into(), named));
+        std::fs::write(path, meta.to_json()).unwrap();
+    }
+
+    fn new(c: &Case) -> Editor {
+        let s = connect_socket(&c.socket);
+        s.set_read_timeout(Some(Duration::from_secs(90))).unwrap();
+        Editor {
+            s,
+            actor: Actor::Creator(Self::id()),
+            sequence: 0,
+        }
+    }
+
+    /// What `asked` ends as, sent again while it is stale.
+    fn ask(&mut self, w: &Seeded, asked: &replica::edit::wire::Asked) -> Got {
+        loop {
+            self.sequence += 1;
+            let i = Intent {
+                actor: self.actor,
+                verb: Name::new(replica::edit::wire::VERB).unwrap(),
+                target: None,
+                parameters: replica::edit::wire::parameters_of(asked),
+                sequence: self.sequence,
+                basis: basis(w.root.scope(), served_copy(w).0.version()),
+                expiry: i64::MAX,
+                resources: Vec::new(),
+                fallbacks: Vec::new(),
+                replaces: None,
+                body: None,
+                reflex: false,
+            };
+            let bytes = encode(&i.to_value()).unwrap();
+            let long = u32::try_from(bytes.len()).unwrap();
+            self.s.write_all(&long.to_be_bytes()).unwrap();
+            self.s.write_all(&bytes).unwrap();
+            let got = socket_end(&mut self.s);
+            if !got.why.contains("edit.stale") {
+                return got;
+            }
+        }
+    }
+
+    /// One thing of the boxes `solids` (middle and half sizes on the plan, mm, 2 m high) placed on the ground at `at`.
+    fn place(&mut self, w: &Seeded, at: Vec3, solids: &[[i64; 4]]) -> Got {
+        let (_, rules) = served_copy(w);
+        let kind = rules.kinds.keys().find(|k| k.starts_with("test:post@"));
+        let row = |[x, z, hx, hz]: [i64; 4]| {
+            Value::Array([x, z, hx, hz, 0, 0, 2_000, 5, 0].map(int).to_vec())
+        };
+        let op = replica::edit::Op::Place {
+            name: 1,
+            kind: Name::new(kind.expect("the post's kind")).unwrap(),
+            parent: replica::edit::Ref::Node(w.ground),
+            at: replica::edit::Spot {
+                slot: None,
+                position: at,
+                orientation: replica::pose::Quat::IDENTITY,
+                support: replica::pose::Support::Surface {
+                    surface: w.ground,
+                    height: 0,
+                },
+            },
+            audience: replica::world_model::Audience::Everyone,
+            fields: BTreeMap::from([(
+                import_eden::F_SOLIDS,
+                Value::Array(solids.iter().copied().map(row).collect()),
+            )]),
+        };
+        self.ask(w, &replica::edit::wire::Asked::Batch(vec![op], None))
+    }
+}
+
+/// What the checker's town was found to be since last asked, once its thread has idled.
+fn own_town(c: &Case, when: &str) -> Vec<String> {
+    std::thread::sleep(Duration::from_secs(4));
+    let lines = c.process.as_ref().unwrap().lines.try_iter();
+    let said: Vec<String> = lines
+        .filter(|l| l.contains("test-own-town") || l.contains("ground-whole"))
+        .collect();
+    eprintln!("TOWN {when}: {said:#?}");
+    said
+}
+
+#[test]
+fn i9369_trial_an_edit_beside_a_load_owed_its_map() {
+    for (lift, first, undo) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        (true, true, true),
+    ] {
+        let case = format!("lift {lift}, an edit before {first}, undone {undo}");
+        eprintln!("CASE {case}");
+        let trunk = json::parse(
+            r#"{
+            "format":"souls-entry/1","kind":"test:trunk","owner":"thing",
+            "points":{
+                "a":{"role":"grip","at_mm":[0,250,-800]},
+                "b":{"role":"grip","at_mm":[0,250,800]}
+            },
+            "geometry":{"bounds_mm":[400,500,1600],"solids_mm":[[0,0,200,800,0,0,500]]},
+            "motion":{"how":"two_hands"},"loose":{"ever":true}
+        }"#,
+        )
+        .unwrap();
+        let by = p(-4 * M, 8 * M);
+        let mut c = Case::new_with("map-owed-edit", |d, text| {
+            let boxes = [
+                ("trunk", by, [200, 800], 500),
+                ("post", p(-8 * M, 12 * M), [100, 100], 500),
+            ];
+            let facts = with_boxes(d, text, &boxes);
+            std::fs::write(d.join("entries/trunk.json"), trunk.to_json()).unwrap();
+            facts
+        });
+        c.process.take();
+        Editor::named(&c.w);
+        let envs = [
+            ("WORLDD_GONE_AFTER_MS", "1500"),
+            ("WORLDD_TEST_OWED_HELD", "1"),
+            ("WORLDD_TEST_OWN_TOWN", "1"),
+        ];
+        restart_with(&mut c, &envs);
+        let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+        c.carry(Vec3::new(4 * M, 0, 0));
+        let mut socket = connect_socket(&c.socket);
+        here(&c, &mut socket, true);
+        here(&c, &mut socket, false);
+        c.process.as_ref().unwrap().line("worldd: test-owed: the map of", 30);
+        all_let_go(&c, crew);
+        let (at, ..) = axes_of(&c.w, c.nodes["crate"]);
+        c.walk(2, Vec3::new(at.x - 1_200_000, 0, at.z));
+        own_town(&c, "let go");
+        if lift {
+            here(&c, &mut socket, true);
+            c.crew("trunk", by, &trunk);
+            own_town(&c, "another crew lifts");
+        }
+        let mut e = Editor::new(&c);
+        if first {
+            let got = e.place(&c.w, Vec3::new(at.x + 1_500_000, 0, at.z), &[[0, 0, 100, 100]]);
+            eprintln!("BESIDE {got:?}");
+            own_town(&c, "a post beside it");
+            if undo {
+                let got = e.ask(&c.w, &replica::edit::wire::Asked::Undo);
+                eprintln!("UNDONE {got:?}");
+                own_town(&c, "the post undone");
+            }
+        }
+        // Three walls that shut Soul 2 in with the crate as the fourth.
+        let walls = [[0, 800, 850, 50], [0, -800, 850, 50], [-900, 0, 50, 850]];
+        let got = e.place(&c.w, Vec3::new(at.x - 1_200_000, 0, at.z), &walls);
+        eprintln!("SHUT IN ({case}): {got:?}");
+        own_town(&c, "the walls");
+    }
+}
