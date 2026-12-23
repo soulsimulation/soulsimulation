@@ -11,6 +11,7 @@ use replica::effects::{Actor, Header, schema_hash};
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Hash, Id, Purpose, Scope};
 use replica::intents::{Intent, Target};
+use replica::kinds::sizes::Build;
 use replica::moves::Place;
 use replica::pose::{ControllerInput, Frame, Mode, Quat, Support, Vec3};
 use sim::controller::Controller;
@@ -40,6 +41,10 @@ fn family() -> Family {
     }
 }
 fn town() -> (Town, Id, Id) {
+    town_with(None)
+}
+/// The town with one `more` thing in it.
+fn town_with(more: Option<Json>) -> (Town, Id, Id) {
     let generated = testworld::generate(1, 0).unwrap();
     let mut facts = json::parse(&generated.text).unwrap();
     let row = json::parse(include_str!("fixtures/queue-chairs.json")).unwrap();
@@ -51,6 +56,7 @@ fn town() -> (Town, Id, Id) {
             panic!("facts array")
         };
         values.extend_from_slice(row.get(key).unwrap().arr());
+        values.extend(more.clone().filter(|_| key == "things"));
     }
     let mut text = String::new();
     testworld::write(&facts, &mut text);
@@ -456,6 +462,79 @@ fn b7c_planner_refused_approach_ends_no_way_and_others_walk_on() {
         from.x - to.x > 1_000_000,
         "the walker walked on: {from:?} to {to:?}"
     );
+}
+
+/// #9691: a queue whose head is too tall for its way ends by name, and holds nobody up. A roof 1.85 m up hangs over the
+/// ground before the chair. The head, 1.9 m tall, is told `souls:no-way` within a second and has not set out; the one
+/// behind it, of the usual height, takes the chair. Before, the head walked up to the roof and stood there until its
+/// order ran out, the chair free and the other behind it.
+#[test]
+fn i9691_a_head_too_tall_for_its_way_ends_no_way_and_the_next_takes_the_seat() {
+    let roof = json::parse(
+        r#"{"id":"e_00009691","def":"core-long-table@1","ref":"core-long-table@1","parent":null,
+        "pose":[21900,0,5109,0],"world":[21900,0,5109,0],"scale_ppm":1000000,"name":"roof",
+        "solids":[[0,0,1500,1500,0,1850,1950,0,0]],
+        "slots":[{"n":1,"id":"top","kind":"surface","at":[0,1950,0],"yaw":0,"capacity":1}]}"#,
+    )
+    .unwrap();
+    let (town, ground, chair) = town_with(Some(roof));
+    let tall = Build {
+        height_mm: 1900,
+        ..Build::STANDARD
+    };
+    let starts = [(1, 22_900_000, tall), (2, 24_000_000, Build::STANDARD)];
+    let bodies = starts.map(|(n, x, build)| {
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let at = Vec3::new(x, 0, 8_000_000);
+        let body = town.surfaces[&ground]
+            .place_built(id(n), frame, at, Quat::IDENTITY, build)
+            .unwrap();
+        (body, build)
+    });
+    let mut b = Bodies::new(town, TICK).unwrap();
+    for (body, build) in bodies {
+        b.add_body_built(family(), body, build).unwrap();
+    }
+    b.add_place(PlaceAt {
+        thing: chair,
+        place: Place {
+            slot: 1,
+            height: 470_000,
+            stand: [0, 489_000],
+        },
+        point: Vec3::new(21_900_000, 470_000, 4_620_000),
+        facing: Quat::IDENTITY,
+        floor: ground,
+        more: Vec::new(),
+        turns: Vec::new(),
+        yaw: 0,
+    })
+    .unwrap();
+    let mut now = 0;
+    for who in [id(1), id(2)] {
+        let order = id(100 + who.counter());
+        worldd::orders::accept(&mut b, &queue(who, chair), who, order, now).unwrap();
+    }
+    while now < 1_000_000 && b.orders.open(id(1)).is_some() {
+        tick(&mut b, &mut now);
+    }
+    let ended = (b.orders.log.iter())
+        .filter(|e| e.envelope.node == id(1))
+        .find_map(|e| {
+            (e.events.iter().flatten())
+                .find_map(sim::orders::end_reason)
+                .map(str::to_owned)
+        });
+    assert_eq!(ended.as_deref(), Some(sim::orders::NO_WAY), "at {now} µs");
+    let p = b.runner.controller.body(id(1)).unwrap().pose.position;
+    assert!(p.z > 7_000_000, "it set out: {p:?}");
+    while now < 25_000_000 && b.slots.holder_in(chair, 1).is_none() {
+        tick(&mut b, &mut now);
+    }
+    assert_eq!(takes(&b), [id(2)], "at {now} µs");
 }
 
 /// #8871: a queue for a thing nobody can stand at to take (every place of it judged so, `Slots::set_ground`) waited for

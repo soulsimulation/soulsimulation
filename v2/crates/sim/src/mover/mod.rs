@@ -38,7 +38,7 @@ use replica::pose::{
     ControllerInput, Frame, HandOff, Mode, Owner, Pose, Quat, Scene, Support, Vec3,
 };
 use replica::time::Micros;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// Slides a step may take before it stops where it stands.
@@ -447,15 +447,20 @@ impl Surface {
 
     pub(crate) fn check_headroom(&self, body: &Body, end: Vec3) -> R<()> {
         let start = body.pose.position;
-        if !self.cut.headroom.permits(
-            self.cut.terrain.as_deref(),
-            body.extent(),
-            [start.x, start.z],
-            [end.x, end.z],
-        ) {
+        if !self.room_over(body, [start.x, start.z], [end.x, end.z]) {
             return refuse("no-route", "not enough headroom");
         }
         Ok(())
+    }
+
+    /// Whether nothing over the line from `a` to `b` (x and z, µm) hangs too low for `body`.
+    pub(crate) fn room_over(&self, body: &Body, a: [i64; 2], b: [i64; 2]) -> bool {
+        (self.cut.headroom).permits(self.cut.terrain.as_deref(), body.extent(), a, b)
+    }
+
+    /// The bounds (µm) of what hangs too low for `body` within `bb`, already grown by the body's radius (#9691).
+    pub(crate) fn too_low(&self, body: &Body, bb: [i64; 4]) -> BTreeSet<[i64; 4]> {
+        (self.cut.headroom).too_low(self.cut.terrain.as_deref(), body.extent(), bb)
     }
 
     /// Replaces the pieces `drop` with `add` (G3b, #3449: the open ground's squares cut again after a change): the
