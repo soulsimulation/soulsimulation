@@ -115,3 +115,103 @@ fn trial_9691_ways() {
         );
     }
 }
+
+/// Trial only (#9691): plans from ten places to every dry place 7 m apart on Eden, for bodies of 1.75 and 1.9 m: what a
+/// plan costs, the first time and again, and how the tall one's refusals compare with the other's.
+#[test]
+#[ignore = "trial"]
+fn trial_9691_plans() {
+    let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").unwrap()).unwrap();
+    let mut t = town_of(&text);
+    let ground = t.ground;
+    let frame = Frame { node: ground, slot: None };
+    let starts = [
+        [6_000, -81_500], [0, 0], [-12_000, -100_000], [3_500, -80_000], [23_000, -41_000],
+        [-93_000, -140_000], [89_000, 28_000], [-51_000, -98_000], [60_000, -60_000], [12_000, -66_000],
+    ];
+    let mut goals = Vec::new();
+    for x in (-100_000..101_000).step_by(7_000) {
+        for z in (-140_000..41_000).step_by(7_000) {
+            goals.push(Vec3::new(x * 1000, 0, z * 1000));
+        }
+    }
+    let mut who_n = 90_000u64;
+    let mut found: Vec<Vec<Option<bool>>> = Vec::new();
+    for height in [1_750, 1_900] {
+        let build = replica::kinds::sizes::Build { height_mm: height, ..replica::kinds::sizes::Build::STANDARD };
+        let (mut first, mut again, mut no) = (Vec::new(), Vec::new(), Vec::new());
+        let mut names: std::collections::BTreeMap<String, u32> = Default::default();
+        let mut got = Vec::new();
+        for s in starts {
+            who_n += 40;
+            let at = Vec3::new(s[0] * 1000, 0, s[1] * 1000);
+            let Ok(body) = t.surfaces[&ground].place_built(new_id(&t, who_n), frame, at, Quat::IDENTITY, build) else {
+                println!("PLANS {height} mm: no place at {s:?}");
+                got.extend(goals.iter().map(|_| None));
+                continue;
+            };
+            for &goal in &goals {
+                // The goal is a dry place for a body of the usual height.
+                if t.surfaces[&ground].place(new_id(&t, 89_000), frame, goal, Quat::IDENTITY).is_err() {
+                    got.push(None);
+                    continue;
+                }
+                let mut took = [0f64; 3];
+                let mut end = None;
+                for k in &mut took {
+                    let t0 = std::time::Instant::now();
+                    let r = t.plan(&body, ground, goal);
+                    *k = t0.elapsed().as_secs_f64() * 1e6;
+                    end = Some(r);
+                }
+                let least = took[1].min(took[2]);
+                let r = end.unwrap();
+                let what = (s, [goal.x / 1000, goal.z / 1000]);
+                first.push((took[0], what));
+                again.push((least, what));
+                if let Err(e) = &r {
+                    no.push((least, what));
+                    *names.entry(format!("{} {}", e.name, e.detail)).or_default() += 1;
+                }
+                got.push(Some(r.is_ok()));
+            }
+        }
+        for (name, mut v) in [("the first time", first), ("again", again), ("refused", no)] {
+            v.sort_by(|a, b| a.0.total_cmp(&b.0));
+            if v.is_empty() {
+                continue;
+            }
+            let at = |q: usize| v[(v.len() - 1) * q / 1000].0;
+            println!(
+                "PLANS {height} mm, {name}: {} plans, mean {:.0} µs, median {:.0}, p95 {:.0}, p99 {:.0}, most {:.0}; over 10 ms: {}; the slowest {:?}",
+                v.len(), v.iter().map(|x| x.0).sum::<f64>() / v.len() as f64, at(500), at(950), at(990), at(1000),
+                v.iter().filter(|x| x.0 > 10_000.0).count(), v.iter().rev().take(4).collect::<Vec<_>>()
+            );
+        }
+        for (name, n) in names {
+            println!("PLANS {height} mm: {n} x {name}");
+        }
+        found.push(got);
+    }
+    let (mut both, mut only, mut under) = (0, 0, 0);
+    let mut some = Vec::new();
+    for (k, (a, b)) in found[0].iter().zip(&found[1]).enumerate() {
+        match (a, b) {
+            (Some(true), Some(true)) => both += 1,
+            (Some(true), Some(false)) => {
+                let (s, goal) = (starts[k / goals.len()], goals[k % goals.len()]);
+                let who = new_id(&t, 89_001);
+                let tall = replica::kinds::sizes::Build { height_mm: 1_900, ..replica::kinds::sizes::Build::STANDARD };
+                // Its own goal is under something too low: no way can end there.
+                if t.surfaces[&ground].place_built(who, frame, goal, Quat::IDENTITY, tall).is_err() {
+                    under += 1;
+                } else {
+                    only += 1;
+                    some.push((s, [goal.x / 1000, goal.z / 1000]));
+                }
+            }
+            _ => {}
+        }
+    }
+    println!("PLANS both find a way: {both}; the tall one refused, its goal under something low: {under}; refused though it may stand there: {only} {:?}", &some[..some.len().min(30)]);
+}

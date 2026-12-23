@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [tests, ways, served]
+        leg: [plans]
     name: tall ${{ matrix.leg }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -95,3 +95,10 @@ jobs:
           echo 'NOT THERE, 1.9 m:'
           for name in mended now; do echo "$name: $(grep '^1900 ' $name.1 | grep -v no-place | grep -vc ' there at' || true)"; done
           grep '^1900 ' now.1 | grep -v no-place | grep -v ' there at' | head -80 || true
+      - name: Plans from ten places to every dry place of Eden
+        if: matrix.leg == 'plans'
+        working-directory: engine
+        run: |
+          export EDEN_FACTS="$PWD/.local/import-eden/eden-2026.facts.json"
+          cat ../trial/tools/release/probe/ways.rs >> v2/crates/sim/src/walk/town_local_tests.rs
+          cd v2 && cargo test --release --locked -p sim --lib trial_9691_plans -- --ignored --nocapture
