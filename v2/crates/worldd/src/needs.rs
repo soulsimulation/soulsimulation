@@ -33,7 +33,8 @@
 //!
 //! Deterministic: ordered maps only, no clock but the world's `now`, no float.
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
 use replica::effects::{Effect, Refusal};
 use replica::encode::Value as Cbor;
@@ -43,6 +44,7 @@ use replica::rules::json::Value;
 use replica::rules::{REASONS, decide_parts};
 use replica::time::Micros;
 use replica::tree::Tree;
+use replica::world_model::Audience;
 use sim::forms::amounts::{ends_now, field_now, in_slot_now, kind_now};
 use skills::form_runner::{Arg, Args, Step};
 
@@ -138,9 +140,48 @@ struct State<'a> {
     /// The records of the kinds the world defines that the act reads (a creator's, #7636), by plain name: R2 reads
     /// them as it reads the world's entries.
     defined: BTreeMap<String, Value>,
+    /// #8761: the links, as `(node, link name)`, with an end the asker could not read by looking: a link of another
+    /// audience than everyone's or the asker's own, as who may reads it (`sim::forms::may`). R2 judges by every end,
+    /// whatever its audience; a refusal's words name the ends of none of these.
+    hidden: RefCell<Hidden>,
 }
 
+/// The links whose ends a refusal does not name, as `(node, link name)`.
+type Hidden = BTreeSet<(String, String)>;
+
 impl State<'_> {
+    /// #8761: whether the links of type `ty` at `id` that this tick's entries `out` write are all ones the asker could
+    /// read by looking, and there is one: false when none is found, so a link read from nowhere is never public.
+    fn written_seen(&self, out: &[Effect], id: Id, ty: &str) -> bool {
+        use replica::effects::{Body, Change};
+        let mut links = out
+            .iter()
+            .filter_map(|e| match &e.body {
+                Body::Changes(cs) => Some(cs.iter().map(|c| &c.change)),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|c| match c {
+                Change::Link {
+                    ty: t,
+                    ends,
+                    audience,
+                    ..
+                } if t.as_str() == ty && ends.contains(&id) => Some(*audience),
+                _ => None,
+            })
+            .peekable();
+        links.peek().is_some() && links.all(|a| self.sees(a))
+    }
+
+    /// Whether the asker (the actor's Soul, or its body with none) reads a record of audience `a` by looking.
+    fn sees(&self, a: Audience) -> bool {
+        match a {
+            Audience::Everyone => true,
+            Audience::Of(of) => Some(of) == self.soul || of == self.body,
+        }
+    }
+
     fn entry(&self, kind: &str) -> Option<&Value> {
         self.kinds.get(plain(kind))
     }
@@ -213,6 +254,21 @@ impl State<'_> {
                 let ty = replica::audience::link_type(&kind, name);
                 let out = if self.written { self.out } else { &[] };
                 let ends = ends_now(self.tree, out, id, &ty);
+                // #8761: a holder the asker could not read by looking is never named. A link the tree does not hold
+                // yet (written this tick) keeps the audience its entry in `out` gives it; one whose entry is not
+                // found there is kept as private, never as public.
+                let at: Vec<_> = self
+                    .tree
+                    .links_at(id)
+                    .iter()
+                    .filter(|e| self.tree.ty(e).as_str() == ty)
+                    .collect();
+                let unread = ends.iter().any(|o| !at.iter().any(|e| e.other == *o));
+                if (unread && !self.written_seen(out, id, &ty))
+                    || at.iter().any(|e| !self.sees(e.audience))
+                {
+                    self.hidden.borrow_mut().insert((key(id), name.clone()));
+                }
                 let ends: Vec<Value> = ends.into_iter().map(|other| self.end(other)).collect();
                 links.push((name.clone(), Value::Arr(ends)));
             }
@@ -583,6 +639,7 @@ fn decide(
         now,
         nodes: BTreeMap::new(),
         defined: BTreeMap::new(),
+        hidden: RefCell::new(Hidden::new()),
     };
     let held = s.actor();
     s.add(node);
@@ -701,6 +758,7 @@ fn decide(
         ("form".into(), Value::s(form)),
         ("args".into(), Value::Obj(act_args)),
     ]);
+    let hidden = s.hidden.take();
     let state = Value::Obj(vec![
         ("actor".into(), Value::Str(key(body))),
         ("nodes".into(), Value::Obj(s.nodes.into_iter().collect())),
@@ -778,6 +836,7 @@ fn decide(
             state: &state,
             kinds: [&by_kind, kinds, &own],
             holder,
+            hidden: &hidden,
         },
     );
     // When the world itself changes the need's field (R2's `changes`, #8184): said after the words, its wait one more
@@ -933,9 +992,17 @@ struct Asked<'a> {
     kinds: [&'a Value; 3],
     /// The other body holding the thing R2's `take` fix names, by its short id.
     holder: Option<String>,
+    /// The links whose ends the words never name ([`State::hidden`], #8761).
+    hidden: &'a Hidden,
 }
 
 impl Asked<'_> {
+    /// #8761: whether the words may name who is at link `name` of `id`: the asker could read that link by looking.
+    fn names(&self, id: Option<&Value>, name: &str) -> bool {
+        let id = id.and_then(Value::str).unwrap_or_default();
+        !self.hidden.contains(&(id.to_owned(), name.to_owned()))
+    }
+
     fn node(&self, id: Option<&Value>) -> Option<&Value> {
         self.state.get("nodes")?.get(id?.str()?)
     }
@@ -1138,13 +1205,18 @@ impl Asked<'_> {
             return None;
         }
         let who: Vec<String> = ends.iter().map(said).collect();
+        // #8761: who that is, only where the asker could read the link by looking; else the role alone.
+        let who = if self.names(Some(this), link) {
+            format!(" ({})", listed(&who))
+        } else {
+            String::new()
+        };
         Some(format!(
-            "{} only by {}, which {} for its {} ({})",
+            "{} only by {}, which {} for its {}{who}",
             if up { "rises" } else { "falls" },
             listed(&movers.forms),
             if movers.forms.len() == 1 { "is" } else { "are" },
             link.replace('_', " "),
-            listed(&who)
         ))
     }
 
@@ -1557,6 +1629,8 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
         "already_linked" => match asked.ends(this, "links", &link) {
             [] => format!("its {link} place is taken"),
             ends if asked.is_among(ends) => format!("you are already its {link}"),
+            // #8761: a link the asker could not read by looking is said by its role alone.
+            _ if !asked.names(this, &link) => format!("its {link} place is taken"),
             ends => format!(
                 "its {link} place is taken by {}",
                 ends.iter().map(said).collect::<Vec<_>>().join(", ")
@@ -2043,6 +2117,7 @@ mod tests {
             state: input.get("state").unwrap_or(&none),
             kinds: [&none, &none, &none],
             holder: None,
+            hidden: &Hidden::new(),
         };
         words(need, reason, verdict, &asked)
     }
@@ -2199,6 +2274,7 @@ mod tests {
                     if kinds.obj().is_some() { &empty } else { &none },
                 ],
                 holder: None,
+                hidden: &Hidden::new(),
             };
             let reason = verdict
                 .get("reason")
@@ -2278,6 +2354,7 @@ mod tests {
             state: input.get("state").unwrap(),
             kinds: [&kinds, &kinds, &own],
             holder: None,
+            hidden: &Hidden::new(),
         };
         assert_eq!(
             words(None, "not_enough", &short, &asked),
@@ -2298,6 +2375,7 @@ mod tests {
                 state: input.get("state").unwrap(),
                 kinds: [&kinds, &kinds, &own],
                 holder: None,
+                hidden: &Hidden::new(),
             };
             assert_eq!(
                 words(None, "not_enough", &short, &asked),
@@ -2385,6 +2463,17 @@ mod tests {
                     .and_then(|n| n.get(usize::try_from(*i).ok()?)),
                 _ => None,
             };
+            // #8761: a case's `hidden` lists the links the asker could not read by looking, as `[node, link]`.
+            let hidden: Hidden = case
+                .get("hidden")
+                .and_then(Value::arr)
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(|l| {
+                    let l = l.arr()?;
+                    Some((l.first()?.str()?.to_owned(), l.get(1)?.str()?.to_owned()))
+                })
+                .collect();
             let w = words(
                 need,
                 verdict.get("reason").and_then(Value::str).unwrap_or(""),
@@ -2395,6 +2484,7 @@ mod tests {
                     state,
                     kinds: [&kinds, &kinds, &Value::Obj(Vec::new())],
                     holder: case.get("holder").map(said),
+                    hidden: &hidden,
                 },
             );
             let says = case.get("says").and_then(Value::str).unwrap();
@@ -2439,6 +2529,7 @@ mod tests {
                 state: &state,
                 kinds: [&none, &none, &none],
                 holder: None,
+                hidden: &Hidden::new(),
             };
             words(None, "bad_input", &verdict, &asked)
         };
@@ -2557,6 +2648,159 @@ mod tests {
         assert_eq!(
             with_wait("it is ringing; it must not be; next: hush", stops),
             format!("it is ringing; it must not be{stops}; next: hush")
+        );
+    }
+
+    /// #8761: a refusal names who is at a link only where the asker could read that link by looking. A made-up kind
+    /// whose `player` is held by another Soul: through a link everyone sees, the outsider is told who holds it;
+    /// through one shown to an audience the outsider is not in, only that the place is taken. The verdict is the same.
+    #[test]
+    fn i8761_a_private_links_holder_is_not_named() {
+        let kinds = replica::world_model::parse_kinds(&format!(
+            "{}\n{{1: \"test:stand\", 2: \"thing\"}}",
+            replica::world_model::FIXTURE_KINDS
+        ))
+        .expect("the kinds");
+        let entry = replica::rules::json::parse(
+            r#"{"kind": "test:stand",
+                "links": {"player": {"n": 1, "from": "soul", "most": 1, "audience": {"rule": "everyone"}}},
+                "forms": {"join": {"who": "anyone", "starts": "act",
+                    "needs": [{"need": "unlinked", "link": "player"}], "steps": []}}}"#,
+        )
+        .expect("the entry");
+        let entries = Value::object([("test:stand", entry.clone())]);
+        let said = |audience: &str| {
+            let world = format!(
+                r#"{{1: [100, 101], 2: {{9: [100]}}, 3: [
+                    {{1: 1, 2: "souls:place"}},
+                    {{1: 2, 2: "test:stand", 3: 1}},
+                    {{1: 3, 2: "souls:body", 3: 1}},
+                    {{1: 4, 2: "souls:body", 3: 1}}
+                ], 4: [
+                    {{1: 5, 2: "souls:body-of", 3: [3, 100], 4: 0, 5: "everyone"}},
+                    {{1: 6, 2: "souls:body-of", 3: [4, 101], 4: 0, 5: "everyone"}},
+                    {{1: 7, 2: "test:player", 3: [100, 2], 4: 1, 5: {audience}}}
+                ]}}"#
+            );
+            let draft = replica::world_model::parse_world(&kinds, &world).expect("the world");
+            let (tree, _) = Tree::load(&draft).expect("loads");
+            let id = |n| Id::new(replica::ids::FIXTURE_SCOPE_A, n).unwrap();
+            let r = check(
+                &tree,
+                None,
+                &entries,
+                &[],
+                id(4),
+                id(2),
+                &entry,
+                "join",
+                &Args::new(),
+                0,
+            )
+            .expect_err("the place is taken");
+            println!("#8761 link shown to {audience}: {}: {}", r.name, r.detail);
+            assert_eq!(r.name, "already_linked");
+            r.detail
+        };
+        let holder = replica::world_model::show(
+            Id::new(replica::world_model::FIXTURE_SCOPE_SOULS, 100).unwrap(),
+        );
+        let open = said("\"everyone\"");
+        assert!(
+            open.contains("its player place is taken by") && open.contains(&holder),
+            "a link everyone sees names its holder: {open}"
+        );
+        let private = said("9");
+        assert!(
+            private.contains("its player place is taken") && !private.contains(&holder),
+            "a link the asker cannot read names the role alone: {private}"
+        );
+    }
+
+    /// #8761, the same tick: one act's entry links a Soul as `player` and is not in the tree yet; another act, landing
+    /// in that tick, is refused by it. The link keeps the audience its entry gives it: one the asker is not in names
+    /// the role alone, one everyone sees names the holder.
+    #[test]
+    fn i8761_a_private_link_written_this_tick_is_not_named() {
+        use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Envelope, Rest};
+        let kinds = replica::world_model::parse_kinds(&format!(
+            "{}\n{{1: \"test:stand\", 2: \"thing\"}}",
+            replica::world_model::FIXTURE_KINDS
+        ))
+        .expect("the kinds");
+        let entry = replica::rules::json::parse(
+            r#"{"kind": "test:stand",
+                "links": {"player": {"n": 1, "from": "soul", "most": 1, "audience": {"rule": "everyone"}}},
+                "forms": {"join": {"who": "anyone", "starts": "act",
+                    "needs": [{"need": "unlinked", "link": "player"}], "steps": []}}}"#,
+        )
+        .expect("the entry");
+        let entries = Value::object([("test:stand", entry.clone())]);
+        let world = r#"{1: [100, 101], 2: {9: [100]}, 3: [
+                {1: 1, 2: "souls:place"},
+                {1: 2, 2: "test:stand", 3: 1},
+                {1: 3, 2: "souls:body", 3: 1},
+                {1: 4, 2: "souls:body", 3: 1}
+            ], 4: [
+                {1: 5, 2: "souls:body-of", 3: [3, 100], 4: 0, 5: "everyone"},
+                {1: 6, 2: "souls:body-of", 3: [4, 101], 4: 0, 5: "everyone"}
+            ]}"#;
+        let draft = replica::world_model::parse_world(&kinds, world).expect("the world");
+        let (tree, _) = Tree::load(&draft).expect("loads");
+        let id = |n| Id::new(replica::ids::FIXTURE_SCOPE_A, n).unwrap();
+        let soul = Id::new(replica::world_model::FIXTURE_SCOPE_SOULS, 100).unwrap();
+        let ty = replica::audience::link_type("test:stand", "player");
+        let said = |audience: Audience| {
+            let written = Effect {
+                envelope: Envelope {
+                    sequence: tree.next(),
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience,
+                    node: id(2),
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change: Change::Link {
+                        link: id(7),
+                        ty: replica::encode::Name::new(&ty).expect("a name"),
+                        ends: [soul, id(2)],
+                        owner: replica::world_model::End::Second,
+                        audience,
+                    },
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            };
+            let args = Args::new();
+            let r = landing(
+                &tree,
+                &entries,
+                &[written],
+                id(4),
+                id(2),
+                (&entry, "join", &args),
+                0,
+            )
+            .expect_err("the place was taken in this tick");
+            println!(
+                "#8761 link written this tick for {audience:?}: {}: {}",
+                r.name, r.detail
+            );
+            assert_eq!(r.name, "already_linked");
+            r.detail
+        };
+        let holder = replica::world_model::show(soul);
+        let open = said(Audience::Everyone);
+        assert!(
+            open.contains("its player place is taken by") && open.contains(&holder),
+            "a link everyone sees, written this tick, names its holder: {open}"
+        );
+        let private = said(Audience::Of(id(9)));
+        assert!(
+            private.contains("its player place is taken") && !private.contains(&holder),
+            "a link the asker cannot read, written this tick, names the role alone: {private}"
         );
     }
 }
