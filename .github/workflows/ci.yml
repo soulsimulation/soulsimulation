@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [control, swap]
+        part: [swap]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -75,13 +75,13 @@ jobs:
         working-directory: new/v2
         run: |
           rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt --no-self-update
-          git -C .. fetch -q --depth 1 https://github.com/$GITHUB_REPOSITORY 96541dafed3910130df5cc233fbf01a5363e4d5f
+          git -C .. fetch -q --depth 1 https://github.com/$GITHUB_REPOSITORY 266da47998d6de7b4751d6f9dce254d2e1391010
           git -C .. checkout -q --detach FETCH_HEAD
           code=0
           cargo fmt --all --check || code=1
-          cargo test -p supervisor --locked --lib -- --nocapture entries swap || code=1
+          cargo test -p supervisor --locked --lib || code=1
           cargo test -p worldd --locked --bins -- --nocapture entr || code=1
-          cargo test -p worldd --locked --test edit_served -- --nocapture i9483 i9462 || code=1
+          cargo test -p worldd --locked --test edit_served -- --nocapture i9483 i9462 i7412 || code=1
           cargo clippy -p worldd -p supervisor --all-targets --locked -- -D warnings || code=1
           exit $code
       - name: The release script's test
