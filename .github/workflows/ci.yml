@@ -3,9 +3,9 @@ on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  trial-9252:
+  trial-9719:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 45
     env:
       BRAIN_MODE: fake
       CARGO_INCREMENTAL: '0'
@@ -20,7 +20,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Trial
         working-directory: v2
-        run: bash ../.github/scripts/trial-9252-restart.sh
+        run: bash ../.github/scripts/trial-9719.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: out, path: v2/out, retention-days: 5 }

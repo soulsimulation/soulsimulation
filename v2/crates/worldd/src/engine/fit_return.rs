@@ -265,7 +265,7 @@ impl Engine {
         Ok(blocked)
     }
 
-    fn physical_blockers(
+    pub(super) fn physical_blockers(
         &self,
         live: &Tree,
         carry: &Carry,

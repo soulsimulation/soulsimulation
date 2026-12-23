@@ -7318,8 +7318,12 @@ impl Engine {
                     .map(|h| h.at)
                     .or_else(|| carry.track.last().map(|t| (t.1, t.2)))
                     .or(from);
+                let held_said = format!("{held:?}");
                 let selected = held
                     .filter(|h| h.holds.len() == 1 && h.load == load && h.phase == grips::CARRY);
+                if std::env::var_os("L2W").is_some() {
+                    eprintln!("L2W holds {held_said} start {start:?} why {why}");
+                }
                 let Some((h, start)) = selected
                     .zip(start)
                     .filter(|(_, (_, q))| matches!(q.parts(), [_, 0, _, 0]))
@@ -7329,7 +7333,11 @@ impl Engine {
                         .ok();
                 };
                 checked_offset = true;
-                let holder = self.offset_holder(tree, c, &carry, &h, start)?;
+                let holder = self.offset_holder(tree, c, &carry, &h, start);
+                if std::env::var_os("L2W").is_some() {
+                    eprintln!("L2W one holder, usable {}", holder.is_some());
+                }
+                let holder = holder?;
                 let check = |d: [i64; 2], q: &sim::activity::carry::Quad, band: [i64; 2]| {
                     holder.leg([0, 0], d)
                         && holder.can_lower(d, band[0] + carry.load.rest - carry.load.above)
@@ -7373,6 +7381,25 @@ impl Engine {
             carry.bend = place.and_then(|d| bends.get(&d).copied());
             if checked_offset && place.is_some() {
                 let mut plan = carry.planning_copy();
+                if std::env::var_os("L2W").is_some() {
+                    let mut p2 = carry.planning_copy();
+                    let r = p2
+                        .release(tree, now, ground, here, why)
+                        .map(|x| x.is_some());
+                    let d = self.physical_descent_clear(tree, &p2, c, now, 0);
+                    let b = self.physical_blockers(tree, &p2, c, now, 0);
+                    let o = carry_room::offset_free(
+                        tree,
+                        c,
+                        &p2,
+                        &carry_room::places_at(tree, c, Some(&*points), now),
+                        self.offset_contacts.get(&activity),
+                    );
+                    eprintln!(
+                        "L2W place {place:?} bend {:?}: release {r:?}, on the way down {d:?} {b:?}, room free {o}",
+                        carry.bend
+                    );
+                }
                 if !matches!(plan.release(tree, now, ground, here, why), Ok(Some(_)))
                     // At this point one grip can still be leaving. Check
                     // the planned landing for the remaining assignment.
@@ -7392,6 +7419,15 @@ impl Engine {
             let judged = self.judge_landing(tree, &carry, now, |p, t| {
                 p.release(t, now, ground, here, why).map(|_| ())
             });
+            if std::env::var_os("L2W").is_some() {
+                let word = match &judged {
+                    Ok(Judged::Clear) => "clear".to_owned(),
+                    Ok(Judged::Pending) => "asked".to_owned(),
+                    Ok(Judged::Refused(v)) => format!("refused {v:?}"),
+                    Err(r) => format!("error {r}"),
+                };
+                eprintln!("L2W place {place:?} judged: {word}");
+            }
             match judged {
                 Err(_) if carry.bend.is_some() => continue,
                 Ok(Judged::Clear) | Err(_) => {
