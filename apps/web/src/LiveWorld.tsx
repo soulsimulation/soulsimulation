@@ -667,7 +667,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       locationPage:()=>{if(expansion||!entityLayer.active||past.current)return null;const page=contextViews.page();if(!page)return page;
         // K18: the count says the named places too, less the listed rows they stand for (#7415: a renamed imported place
         // found by its new name stands for none, and the count said "1 of 0")
-        const more=namedCount(namedLocations(buildNodes() as ReadonlyMap<string,NamedNode>|null,page.query),contextViews.locations);return more?{...page,total:page.total+more}:page;},
+        // counted when it is read (#8116): only Explore's open dialog shows it, and the page asks for this on every render
+        return {...page,get total(){return page.total+namedCount(namedLocations(buildNodes() as ReadonlyMap<string,NamedNode>|null,page.query),contextViews.locations);}};},
       searchLocations:query=>void contextViews.search(query),
       moreLocations:()=>void contextViews.more(),
       cancelLocationPictures:()=>contextViews.cancelPictures(),

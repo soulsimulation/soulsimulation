@@ -6,7 +6,7 @@ const Q=2**30,resources=[['souls:hand-left',2,7],['souls:hand-right',2,4]];
 const held=(at:number,soup?:number)=>({observedAt:at,entries:soup===undefined?[]:[{id:'same',kind:'eden:soup_bowl@aa',parent:'native',slot:7,pos:[0,0,0] as const,rot:[Q,0,0,0] as const,fields:{28:soup}}]});
 const body=(observations:ReturnType<typeof held>[])=>({entity:'person',soul:'soul',name:'Person',heading:0,samples:[{at:0,p:[0,0,0] as [number,number,number]}],held:[],heldEntries:observations,look:{family:'humanoid',nativeBody:'native',nativeKindHash:'ab'.repeat(32),nativeResources:resources}});
 const take=(observations:ReturnType<typeof held>[],from=0,rulesVersion='held-arm')=>chunkOf([body(observations)],from,{rulesVersion,datetime:null},40).take as unknown as Take;
-function reader(t:Take,history:Take[]=[]){const p=new TakePeople(t);if(history.length)p.setWaterHistory(history);let current:SampledHuman|undefined;(p as unknown as{humans:HumanViews}).humans.setFrame=f=>{current=f[0];};return{at(time:number){p.show(time,9000);return current!;},dispose:()=>p.dispose()};}
+function reader(t:Take,history:Take[]=[]){const p=new TakePeople(t);if(history.length)p.setWaterHistory(history);let current:SampledHuman|undefined;(p as unknown as{humans:HumanViews}).humans.setFrame=f=>{current=f[0];};return{people:p,at(time:number){p.show(time,9000);return current!;},dispose:()=>p.dispose()};}
 test('held binding ignores quantity but ambiguous occupants remain unknown',()=>{
  const hands={body:'native',kindHash:'ab'.repeat(32),resources:resources as [string,number,number][]};
  assert.equal(heldArmBinding({nativeHands:hands,heldEntries:held(0,2)}),heldArmBinding({nativeHands:hands,heldEntries:held(1,0)}));
@@ -36,4 +36,16 @@ test('partner-only contact boundaries invalidate free-arm origins without changi
 test('sleep-pose owners invalidate history and known-empty observations suppress stale held props',()=>{
  const t=take([held(0),held(100000,2),held(400000)]);t.changes.push([0,'person','prop','plate'],[4,'person','sleepPose',{owner:'native'}],[6,'person','sleepPose',null]);t.changes.sort((a,b)=>a[0]-b[0]);
  const r=reader(t);try{assert.equal(r.at(.25).heldArmKnown,false);assert.equal(r.at(.325).heldArmKnown,false);assert.equal(r.at(.45).prop,undefined,'known empty clears stale public legacy held prop');}finally{r.dispose();}
+});
+test('#8116: long after the last change the answer is kept and not worked out again, and is the one a fresh reader gives',()=>{
+  const t=take([held(0),held(100000,2),held(700000),held(1200000,3)]),r=reader(t);
+  const inner=r.people as unknown as {heldSample(...a:unknown[]):unknown},was=inner.heldSample.bind(r.people);let samples=0;inner.heldSample=(...a)=>{samples++;return was(...a);};
+  try{
+    // forward, back and forward again: before the entry, in each ease, and long after each change
+    for(const at of [.05,.15,.2,.55,.6,.65,.75,.85,1.15,1.25,1.65,1.7,1.9,.65,.15,1.9,.55,1.15]){
+      const fresh=reader(t);try{const a=r.at(at),b=fresh.at(at);assert.equal(a.heldArmKnown,b.heldArmKnown,String(at));assert.equal(a.heldArmOrigin?.at,b.heldArmOrigin?.at,String(at));assert.deepEqual(a.heldArmOrigin?.hands,b.heldArmOrigin?.hands,String(at));}finally{fresh.dispose();}
+    }
+    r.at(1.7);samples=0;for(let k=0;k<20;k++)r.at(1.7+k*.01);
+    assert.equal(samples,0,'twenty frames with nothing new read no past pose');
+  }finally{r.dispose();}
 });
