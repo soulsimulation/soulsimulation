@@ -1,0 +1,79 @@
+name: trial-10060
+on:
+  push:
+    branches: ['trial/10060-l20']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  repeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      BRAIN_MODE: fake
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-o1-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-o1-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt --no-self-update
+      - name: The ends of a carry, with the change and without it
+        run: |
+          mkdir -p /tmp/out; bad=0; main=36926e13f4d3774af792f94571f2e201d2efb346
+          cd v2
+          cargo fmt --all -- --check >/tmp/out/fmt.txt 2>&1 || { echo "format is off"; head -40 /tmp/out/fmt.txt; bad=1; }
+          cp crates/worldd/tests/closed_held_admission.rs /tmp/tests.rs
+          python3 - <<'P'
+          p='crates/worldd/tests/closed_held_admission.rs'; s=open(p).read()
+          a='    fn commit(&mut self, mut out: Vec<Effect>) {\n'
+          assert s.count(a)==1
+          s=s.replace(a,a+"""        if let Ok(to) = std::env::var("TRIAL_DUMP") {
+                      use std::io::Write;
+                      let mut f = std::fs::OpenOptions::new().create(true).append(true).open(to).unwrap();
+                      let t = std::thread::current();
+                      for e in &out { writeln!(f, "{} {e:?}", t.name().unwrap_or("")).unwrap(); }
+                  }
+          """)
+          open(p,'w').write(s)
+          P
+          red() { grep -aE "^error|panicked|FAILED|failed$" -A6 "$1" | cut -c1-500 | head -80 || true; }
+          arm() {
+            local n=$1; echo "ARM $n"
+            rm -f /tmp/out/dump-$n.txt
+            TRIAL_DUMP=/tmp/out/dump-$n.txt cargo test --locked -p worldd --test closed_held_admission -- --nocapture --test-threads=1 --skip i10060 >/tmp/out/old-$n.txt 2>&1 && x=0 || x=$?; echo "the tests there were: $x"; red /tmp/out/old-$n.txt
+            wc -l /tmp/out/dump-$n.txt; sha256sum /tmp/out/dump-$n.txt | cut -c1-16
+            cargo test --locked -p worldd --test closed_held_admission i10060 -- --nocapture --test-threads=1 >/tmp/out/engine-$n.txt 2>&1 && x=0 || x=$?; echo "the engine's own test: $x"; red /tmp/out/engine-$n.txt; grep -a "held first by" /tmp/out/engine-$n.txt | cut -c1-260 | awk 'NR%7==1' | head -40 || true
+            timeout 1500 cargo test --locked -p worldd --test edit_served i10060 -- --nocapture --test-threads=1 >/tmp/out/served-$n.txt 2>&1 && x=0 || x=$?; echo "the served test: $x"; red /tmp/out/served-$n.txt; grep -a "#10060" /tmp/out/served-$n.txt | cut -c1-200 | head -40 || true
+          }
+          arm with
+          for f in old engine served; do grep -aq "^test result: ok" /tmp/out/$f-with.txt || bad=1; done
+          for x in "sim i10060" "worldd i10060" "worldd i7773" "worldd i9152" "sim activity"; do
+            set -- $x
+            cargo test --locked -p $1 --lib $2 -- --nocapture --test-threads=4 >/tmp/out/lib-$1-$2.txt 2>&1 || { bad=1; echo "red: $x"; red /tmp/out/lib-$1-$2.txt; }
+            grep -a "^test result" /tmp/out/lib-$1-$2.txt | head -2 || true
+          done
+          cp crates/worldd/tests/closed_held_admission.rs /tmp/dumped.rs; cp /tmp/tests.rs crates/worldd/tests/closed_held_admission.rs
+          cargo clippy --locked -p sim -p worldd --all-targets >/tmp/out/clippy.txt 2>&1 || bad=1; grep -aE "^(warning|error)" -A5 /tmp/out/clippy.txt | head -60 || true
+          cp /tmp/dumped.rs crates/worldd/tests/closed_held_admission.rs
+          git fetch -q --depth 1 origin $main
+          git checkout -q $main -- crates/sim/src/activity/mod.rs crates/sim/src/activity/tests.rs crates/worldd/src/engine.rs crates/worldd/src/engine/restored_claims.rs
+          arm without
+          for f in engine served; do if grep -aq "^test result: ok" /tmp/out/$f-without.txt; then echo "without the change the $f test is not red"; bad=1; fi; done
+          cmp /tmp/out/dump-with.txt /tmp/out/dump-without.txt && echo "every entry of the tests there were is the same" || { bad=1; diff /tmp/out/dump-with.txt /tmp/out/dump-without.txt | cut -c1-600 | head -12 || true; }
+          exit $bad
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: out, path: /tmp/out, retention-days: 7 }
