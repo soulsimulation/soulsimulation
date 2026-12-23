@@ -164,14 +164,14 @@ fn i9211_a_sign_is_never_left_tied_to_a_thing_that_is_gone() {
         let mut g = Game::with_one(SIGN, at_the_table());
         let follow = (0, "test:follow", Some(band()), source(wheel()));
         let gone = (1, "test:clear_away", Some(wheel()), BTreeMap::new());
-        let acts = if first == 0 { vec![follow, gone] } else { vec![gone, follow] };
-        let said = g.all_said(acts, 5);
+        let acts = if first == 0 { vec![(0, follow), (0, gone)] } else { vec![(0, gone), (0, follow)] };
+        let said = g.each_at(acts, 5);
         println!("#9211 its source gone, asked {first} first: {said:?}");
-        let follow = &said[first];
-        assert!(
-            follow.is_ok() || follow.as_ref().is_err_and(|w| w.starts_with("thing-missing: ")),
-            "{follow:?}"
-        );
+        for (k, answer) in &said {
+            let taken = answer.is_ok() || *answer == Err("thing-missing".to_owned());
+            assert!(if *k == 0 { taken } else { answer.is_ok() }, "{said:?}");
+        }
+        assert_eq!(said.len(), 2, "each answered once: {said:?}");
         let r = g.now();
         assert!(r.tree().handle(wheel()).is_none(), "the table is gone");
         assert_eq!(ties(&r, band()), vec![]);
