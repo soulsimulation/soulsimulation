@@ -1384,12 +1384,8 @@ impl Engine {
                 let by = (now, Actor::Soul(s.soul), Cause::Intent(s.join));
                 match self.member_tree(live) {
                     Ok(mut tree) => {
-                        self.activities.next = tree.next();
                         let at = (s.ground, to, far);
-                        match self
-                            .activities
-                            .stepping_clear(&mut tree, s.build, id, at, by)
-                        {
+                        match self.say_stepping_clear(&mut tree, s.build, id, at, by) {
                             Ok(()) => self.collect(None),
                             Err(r) => eprintln!("worldd: a step clear was not said: {r}"),
                         }

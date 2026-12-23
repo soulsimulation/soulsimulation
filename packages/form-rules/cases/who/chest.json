@@ -1,0 +1,316 @@
+{
+  "format": "souls-who-cases/1",
+  "about": "#9526: only who looks into an open chest takes out of it, so the answer to anybody else is the same whether something is inside or not.",
+  "cases": [
+    {
+      "name": "chest_take_out_by_one_who_looks_in",
+      "act": {
+        "this": "x1",
+        "form": "take_out"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:chest",
+            "fields": {
+              "open": true
+            },
+            "links": {
+              "looker": [
+                "b1"
+              ]
+            },
+            "slots": {
+              "inside": [
+                "f0"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s2"
+              ]
+            }
+          },
+          "f0": {
+            "kind": "eden:cut_flower"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes",
+        "who": {
+          "link": "looker"
+        }
+      }
+    },
+    {
+      "name": "chest_take_out_not_looked_in_one_thing_inside",
+      "act": {
+        "this": "x1",
+        "form": "take_out"
+      },
+      "state": {
+        "actor": "b2",
+        "nodes": {
+          "x1": {
+            "kind": "eden:chest",
+            "fields": {
+              "open": true
+            },
+            "links": {
+              "looker": [
+                "b1"
+              ]
+            },
+            "slots": {
+              "inside": [
+                "f0"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s2"
+              ]
+            }
+          },
+          "f0": {
+            "kind": "eden:cut_flower"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "not_permitted",
+        "who": {
+          "link": "looker"
+        }
+      }
+    },
+    {
+      "name": "chest_take_out_not_looked_in_empty",
+      "act": {
+        "this": "x1",
+        "form": "take_out"
+      },
+      "state": {
+        "actor": "b2",
+        "nodes": {
+          "x1": {
+            "kind": "eden:chest",
+            "fields": {
+              "open": true
+            },
+            "links": {
+              "looker": [
+                "b1"
+              ]
+            },
+            "slots": {
+              "inside": []
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s2"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "not_permitted",
+        "who": {
+          "link": "looker"
+        }
+      }
+    },
+    {
+      "name": "chest_take_out_shut_one_thing_inside",
+      "act": {
+        "this": "x1",
+        "form": "take_out"
+      },
+      "state": {
+        "actor": "b2",
+        "nodes": {
+          "x1": {
+            "kind": "eden:chest",
+            "fields": {
+              "open": false
+            },
+            "links": {
+              "looker": []
+            },
+            "slots": {
+              "inside": [
+                "f0"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s2"
+              ]
+            }
+          },
+          "f0": {
+            "kind": "eden:cut_flower"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "not_permitted",
+        "who": {
+          "link": "looker"
+        }
+      }
+    },
+    {
+      "name": "chest_take_out_shut_empty",
+      "act": {
+        "this": "x1",
+        "form": "take_out"
+      },
+      "state": {
+        "actor": "b2",
+        "nodes": {
+          "x1": {
+            "kind": "eden:chest",
+            "fields": {
+              "open": false
+            },
+            "links": {
+              "looker": []
+            },
+            "slots": {
+              "inside": []
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s2"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "not_permitted",
+        "who": {
+          "link": "looker"
+        }
+      }
+    }
+  ]
+}

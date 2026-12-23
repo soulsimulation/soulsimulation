@@ -7,9 +7,9 @@ import {readFileSync} from 'node:fs';
 import * as F from './format.mjs';
 
 const {words} = JSON.parse(readFileSync(new URL('../../packages/form-rules/cases/words/effects.json', import.meta.url), 'utf8'));
-// Taken here and not read by the engine, which refuses a new kind that has one: a change, and a word of a change (a
-// thing made at a place the act names). No shipped entry has either. One the engine learns goes from here to the list.
-const NOT_THE_ENGINES = {changes: ['draw'], words: {create: ['into.arg']}};
+// A change taken here and not read by the engine, which refuses a new kind that has it. No shipped entry has one. Once
+// the engine learns it, it goes from here to the list.
+const NOT_THE_ENGINES = ['draw'];
 
 const all = {rule: 'everyone'};
 const entry = (effect) => ({
@@ -80,6 +80,16 @@ function taken(change) {
 }
 
 test('#9535: the effects this check takes are the engine\'s, change by change and word by word', () => {
-  assert.deepEqual(F.CHANGES.filter((c) => !NOT_THE_ENGINES.changes.includes(c)).sort(), Object.keys(words).sort());
-  for (const change of Object.keys(words)) assert.deepEqual([...taken(change)].sort(), [...words[change], ...(NOT_THE_ENGINES.words[change] ?? [])].sort(), change);
+  assert.deepEqual(F.CHANGES.filter((c) => !NOT_THE_ENGINES.includes(c)).sort(), Object.keys(words).sort());
+  for (const change of Object.keys(words)) assert.deepEqual([...taken(change)].sort(), [...words[change]].sort(), change);
+});
+
+test('#9535: a thing is not made at a place the act names, and the refusal says what to write instead', () => {
+  const make = (into) => errors({change: 'create', kind: 'test:cup', into, event: 'made'});
+  for (const into of ['actor_hand', 'here', 'top']) assert.deepEqual(make(into), [], into);
+  for (const into of [{arg: 'slot'}, 'nowhere', undefined]) {
+    const [e, ...more] = make(into);
+    assert.deepEqual([e.path, more], [`${AT}.into`, []]);
+    assert.match(e.reason, /^actor_hand, here, or a slot of this kind by its name, never an argument: .* make it in the hand/);
+  }
 });
