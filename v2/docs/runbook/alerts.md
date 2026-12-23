@@ -75,6 +75,15 @@ fix.**
 | `stream` | public stream (`health.json` `stream.state`) is `stopped`, still `recovering` more than 5 minutes after its last start, or `degraded` (its recovery refused, tried again) for more than 15 minutes, timed by the watcher from the run that first saw it (#8431): the world answers but no viewer sees it. The message names the fault |
 | `restarting` | started three times or more in the last 15 minutes (a world killed every few minutes never reaches `restart-loop`) |
 | `late ticks` | ticks on time under 99 % between two runs, on two runs in a row (#6527): from the world's own counters (`health.json` `ticks.count` and `over_budget`); a run whose counters fell, a restart, is skipped |
+| `backup` | copies off the machine (`health.json` `backup`, and `shipping` for its history) have been behind, or their store has given no answer, for 15 minutes, by the world's own count or since the run that first saw it (#9769). When half of the machine's worlds or more are behind at once, it is one message for the machine (`backups on <machine>`) and none for each world |
+| `claim` | claim is held by another process (`backup.state` is `claim-taken`): told at once, for this process writes no backup and no history any more |
+
+**What to do for `backup` and `claim`:** [restore-stores.md](restore-stores.md) says what each state means. For one
+world, read its journal for `backup: not shipped`. For the machine, the store or the bucket is what gives no answer: its
+provider's status and the keys in `secrets.env` first. The worlds go on and ship what waits by themselves once it answers;
+a restart ships nothing sooner. A world that stops while it is behind stays in trouble until it runs again and is well. For
+`claim`, find the second process of that world (a copy of its folder that was started, or a folder left by a move) and
+stop the one that should not run.
 
 The instance itself is trouble when its look does not answer in 8 s, or answers anything but a list of worlds, and
 `memory` when the slice's anonymous bytes are 85 % of its cap or more (`--memory-pct` on the watcher, which judges it,
