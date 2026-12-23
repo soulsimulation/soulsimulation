@@ -66,7 +66,7 @@ void test('lamps: one per thing whatever its parts, one per placed instance, and
   assert.deepEqual(found, [[10, 1.2, 0, 'published'], [4, 2, 0, 'subject'], [-10, 3, 0, 'subject'], [-20, 3, 0, 'subject']]);
 });
 
-void test('the feature: nothing by day, no lookup on phones; at night one lookup lit by strength; a moved lamp fills it again; off lets go', () => {
+void test('the feature: nothing by day, no lookup on phones; at night one lookup lit by strength; a moved lamp fills it again; off lets go', (t) => {
   installNightLighting();
   for (const tier of ['full', 'phone'] as const) {
     const { scene, thing, material } = place(), renderer = { renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) } } as unknown as THREE.WebGLRenderer;
@@ -81,7 +81,12 @@ void test('the feature: nothing by day, no lookup on phones; at night one lookup
     assert.equal(uVolume.value, null);
     frame(0.5); const half = uVolumeLight.value.r, first = uVolume.value; assert.ok(first && half > 0);
     frame(1); assert.ok(Math.abs(uVolumeLight.value.r - 2 * half) < 1e-6); assert.equal(uVolume.value, first, 'the same lamps are not added up again');
-    const { version } = volumeLamps; thing.position.x += 3; scene.updateMatrixWorld(true); look.values({ volume: { reach: 12 } }); frame(1);
+    // a pool draws its instances in another order (InstanceOrder.ts): the same lamps
+    const row = scene.children.find((o) => o.name === 'lamp-row') as THREE.InstancedMesh, [a, b] = [new THREE.Matrix4(), new THREE.Matrix4()];
+    row.getMatrixAt(0, a); row.getMatrixAt(1, b); row.setMatrixAt(0, b); row.setMatrixAt(1, a);
+    const { version } = volumeLamps, now = performance.now(), later = t.mock.method(performance, 'now', () => now + 5000); frame(1); later.mock.restore();
+    assert.equal(volumeLamps.version, version, 'not added up again');
+    thing.position.x += 3; scene.updateMatrixWorld(true); look.values({ volume: { reach: 12 } }); frame(1);
     assert.equal(volumeLamps.version, version + 1); assert.notEqual(uVolume.value, first); assert.ok(volumeLamps.clusters(100).length >= 1);
     frame(0); assert.equal(uVolumeLight.value.r, 0);
     look.set(false); assert.equal(uVolume.value, null); assert.equal(volumeLamps.all.length, 0);

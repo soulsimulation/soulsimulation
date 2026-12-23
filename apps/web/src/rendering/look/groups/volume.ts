@@ -135,8 +135,8 @@ function hand(held: readonly VolumeLamp[], painted: readonly VolumeLamp[], v: Lo
 export function lampPools(all: readonly VolumeLamp[], { pool, poolSize, color }: LookFrameContext['record']['volume']): NightShare['pools'] {
   return pool > 0 ? all.filter((l) => l.from === 'subject').map(({ x, y, z, weight }) => ({ x, y, z, radius: poolSize, halo: poolSize * 1.6, intensity: pool * weight, color })) : [];
 }
-/** To half a metre: a lamp that bobs is not a new one. A published light by its exact name, the one the painted map uses. */
-const lampsKey = (of: readonly VolumeLamp[]) => { const half = (m: number) => Math.round(m * 2); return of.map((l) => `${l.from === 'published' ? lightKey(l) : `${half(l.x)},${half(l.y)},${half(l.z)}`},${l.weight.toFixed(1)}`).join(' '); };
+/** To half a metre: a lamp that bobs is not a new one, nor is a pool drawn in another order (InstanceOrder.ts). A published light by its exact name, the one the painted map uses. */
+const lampsKey = (of: readonly VolumeLamp[]) => { const half = (m: number) => Math.round(m * 2); return of.map((l) => `${l.from === 'published' ? lightKey(l) : `${half(l.x)},${half(l.y)},${half(l.z)}`},${l.weight.toFixed(1)}`).sort().join(' '); };
 function forget() {
   uniforms.uVolume.value?.dispose(); uniforms.uVolume.value = null; uniforms.uVolumeLight.value.setRGB(0, 0, 0);
   if (lamps.length) version++;
