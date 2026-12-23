@@ -30,5 +30,8 @@ jobs:
           mv /tmp/programs/* /tmp/; chmod +x /tmp/old/* /tmp/new/*
           sha256sum /tmp/old/worldd /tmp/new/worldd | cut -c1-16
           pnpm install --frozen-lockfile > /tmp/install.log 2>&1
+      - name: The same six starts by 0.197 alone
+        env: { CARRY_ALL: old }
+        run: node v2/tools/bench/late-parts/trial-carry.mjs /tmp/facts.json /tmp/alone /tmp/old /tmp/new /tmp/pkg content/kinds
       - name: Written by 0.197, carried on by this build, then by 0.197 again, and read throughout
         run: node v2/tools/bench/late-parts/trial-carry.mjs /tmp/facts.json /tmp/carry /tmp/old /tmp/new /tmp/pkg content/kinds

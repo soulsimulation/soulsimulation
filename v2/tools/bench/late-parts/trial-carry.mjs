@@ -57,6 +57,7 @@ const seeds = () => { try { return new Map(readFileSync(join(out, 'seeds.txt'), 
 
 let page = null;
 const stages = [['0.197', old, {}], ['this build', now, {}], ['this build, SOULS_STREAM_UNNAMES=1', now, { SOULS_STREAM_UNNAMES: '1' }], ['0.197 again', old, {}], ['this build again', now, {}], ['0.197, after a kill', old, {}]];
+if (process.env.CARRY_ALL === 'old') for (const s of stages) { s[0] = `0.197 alone, start ${stages.indexOf(s) + 1}`; s[1] = old; s[2] = {}; }
 const by = new Map(), begins = [];
 for (const [k, [name, bin, env]] of stages.entries()) {
   const had = k ? new Set(generations().map((g) => g.id)) : new Set(), sock = join(out, `w${k}.sock`), said = page?.parts.length ?? 0;
@@ -94,8 +95,10 @@ console.log('\ngenerations in order: ' + all.map((x) => `${x.id.slice(0, 6)}(${x
 check(all.slice(1).every((x) => x.rule !== undefined), "every generation's recovery seed was read, but the stream's first, which holds no copy of the world");
 const turns = all.filter((x, i) => i > 1 && x.rule !== all[i - 1].rule);
 console.log(`changes of rule: ${turns.map((x) => `${all[all.indexOf(x) - 1].rule} to ${x.rule}, by ${x.by}, ${x.from ? 'handed over' : 'no hand-off'}`).join('; ')}`);
-check(turns.some((x) => x.by.startsWith('this build')), 'this build made a change of rule');
-check(turns.some((x) => x.by.startsWith('0.197')), '0.197 made the change back');
+if (process.env.CARRY_ALL !== 'old') {
+  check(turns.some((x) => x.by.startsWith('this build')), 'this build made a change of rule');
+  check(turns.some((x) => x.by.startsWith('0.197')), '0.197 made the change back');
+}
 const apart = all.filter((x, i) => i && x.from !== all[i - 1].id);
 check(apart.every((x) => x.from === null && turns.includes(x)), `each generation hands over from the one before it, but for ${apart.length} at a change of rule`);
 // the page: every part of every generation read and played; a whole picture at its start and where nothing is handed over
@@ -103,11 +106,14 @@ const mine = reads.get('page'), whole = all.filter((x) => mine.get(x.id)?.has('b
 const back = page.parts.filter((p, i) => i && p.from < page.parts[i - 1].to), gaps = page.parts.filter((p, i) => i && p.number !== 0 && p.number !== page.parts[i - 1].number + 1 && !page.wholeAt.has(i));
 console.log(`\nthe page: ${page.parts.length} parts drawn of ${all.reduce((a, x) => a + x.parts, 0)} in ${all.length} generations; whole pictures ${page.whole}; baselines read ${whole.length}; said ${JSON.stringify(page.said.slice(0, 8))}`);
 check(!lacks.length, `it read every part of every generation${lacks.length ? `: ${lacks.slice(0, 9)}` : ''}`);
-// a part that begins before the one before it ended: where, by how much, and whether the world had just been started again
-const told = back.map((p) => { const i = page.parts.indexOf(p), b = begins.find(([n], k) => k && n === i); return { restart: b?.[1] ?? null, text: `part ${i} (its number ${p.number}) of [${p.from}, ${p.to}] after [${page.parts[i - 1].from}, ${page.parts[i - 1].to}]${b ? `, the first of ${b[1]}` : ''}` }; });
+// A part closed by a record that is past its half second holds that record and ends at its time (`sp.to = sp.to.max(..)`);
+// the next begins on its own half second. So an overlap is that record's time into the half second, and never more.
+const HALF = 500_000, whose = (i) => begins.findLast(([n]) => n <= i)[1], over = back.map((p) => { const i = page.parts.indexOf(p); return [i, page.parts[i - 1], p]; });
 console.log(`the first part each start of the world gave: ${begins.slice(1).map(([i, name]) => `${name}: number ${page.parts[i]?.number}, begins ${((page.parts[i]?.from - page.parts[i - 1]?.to) / 1e6).toFixed(3)} s after the last one's end`).join('; ')}`);
-for (const t of told.slice(0, 20)) console.log(`  begins before the last one ended: ${t.text}`);
-check(told.every((t) => t.restart), `${told.length} parts begin before the last one ended, each the first after a start`);
+for (const [i, a, b] of over) console.log(`  begins ${(a.to - b.from) / 1000} ms before the last one ended: part ${i}, written by ${whose(i)}: [${a.from}, ${a.to}] then [${b.from}, ${b.to}]`);
+for (const [k, [n, name]] of begins.entries()) { const end = begins[k + 1]?.[0] ?? page.parts.length; console.log(`  ${name}: ${over.filter(([i]) => i >= n && i < end).length} of ${end - n} parts`); }
+check(over.every(([, a, b]) => b.from === Math.floor(a.to / HALF) * HALF && a.to % HALF !== 0), `each of the ${over.length} parts that begin before the last one ended begins on the half second its closing record fell in`);
+check(page.parts.every((p, i) => !i || p.to > page.parts[i - 1].to), 'every part ends after the one before it');
 check(!gaps.length, `none drawn twice or out of order${gaps.length ? `; after a gap ${gaps.length}: ${gaps.slice(0, 5).map((p) => p.number)}` : ''}`);
 check(whole.length === 1 + apart.length, `it read a baseline at its start and at the ${apart.length} changes with no hand-off alone`);
 check(!page.said.length, 'it said nothing wrong');
