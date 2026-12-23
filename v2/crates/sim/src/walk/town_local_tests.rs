@@ -3017,6 +3017,10 @@ fn random_edits_of_platforms_and_land_and_their_undos_equal_the_whole() {
     };
     let edits = number("RANDOM_EDITS", 12);
     let mut seed = number("RANDOM_SEED", 0x8366);
+    // An even seed draws floors a stride up at most, with crates on them; an odd one higher floors, which have treads,
+    // without crates (or with `RANDOM_CRATES=1`).
+    let tall = !seed.is_multiple_of(2);
+    let crated = !tall || number("RANDOM_CRATES", 0) == 1;
     let mut draw = move |n: i64| {
         seed = seed
             .wrapping_mul(6_364_136_223_846_793_005)
@@ -3102,7 +3106,11 @@ fn random_edits_of_platforms_and_land_and_their_undos_equal_the_whole() {
         };
         let a = Vec3::new((x0 * 1000 + a.0) * 1000, 0, (z0 * 1000 + a.1) * 1000);
         let b = (x0 + draw(20), z0 + draw(12));
-        let spec = (a, half, 150 + draw(3) * 100);
+        let spec = (
+            a,
+            half,
+            if tall { 150 } else { 100 } + draw(3) * if tall { 100 } else { 50 },
+        );
         let was = there[k];
         let had = loaded[k];
         let (_, rows) = tile_rows(&t);
@@ -3124,7 +3132,7 @@ fn random_edits_of_platforms_and_land_and_their_undos_equal_the_whole() {
                 there[k] = Some(spec);
                 ("placed", place(&t, k, spec), Box::new(|t| take(t, k)))
             }
-            (1..=4, Some(s)) => match had {
+            (1..=4, Some(s)) if crated => match had {
                 Some(c) => {
                     loaded[k] = None;
                     ("unloaded", unload(&t, k), Box::new(move |t| load(t, k, c)))
@@ -3193,6 +3201,10 @@ fn random_edits_of_platforms_and_land_and_their_undos_equal_the_whole() {
         "{local} edits and undos cut alone, {whole_builds} built whole; steps began to join in {begun}, stopped in {stopped}, {by_crate} of them for a crate"
     );
     assert!(local > whole_builds, "most are cut alone");
+    assert!(
+        by_crate > 0 || !crated,
+        "a crate begins or stops a neighbour's step"
+    );
     assert!(
         begun > 0 && stopped > 0,
         "steps begin ({begun}) and stop ({stopped}) joining a neighbour"
