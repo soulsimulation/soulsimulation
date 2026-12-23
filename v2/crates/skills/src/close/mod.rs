@@ -660,7 +660,16 @@ impl Follow {
                 (8 * i128::from(far(from).min(far(offset))) * i128::from(ACROSS)).isqrt(),
             )
             .unwrap_or(i64::MAX);
-            let most = most.min(round.max(THERE));
+            // Only a step that goes round: one straight to or from its leader (and one whose place is its leader's
+            // own point) cuts across nothing.
+            let aside = (i128::from(from[0]) * i128::from(offset[1])
+                - i128::from(from[1]) * i128::from(offset[0]))
+            .abs()
+                / i128::from(far(from).max(far(offset)).max(1));
+            let most = match aside > i128::from(THERE) {
+                true => most.min(round.max(THERE)),
+                false => most,
+            };
             let to = match gap <= most {
                 true => offset,
                 false => {
