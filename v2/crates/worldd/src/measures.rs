@@ -533,7 +533,11 @@ impl Measures {
             None => SHIPPING.json("shipping", &mut o),
         }
         WORLD_BACKUP.json("backup", &mut o);
-        ARCHIVE.json_with("archive", &archive_fields(&ARCHIVE, &ARCHIVE_QUEUE, &ARCHIVE_LATE), &mut o);
+        ARCHIVE.json_with(
+            "archive",
+            &archive_fields(&ARCHIVE, &ARCHIVE_QUEUE, &ARCHIVE_LATE),
+            &mut o,
+        );
         HISTORY_EXPORT.json(&mut o);
         HISTORY_COPIES.json(&mut o);
         CREATOR.json("creator", &mut o);
@@ -1349,7 +1353,7 @@ fn archive_fields(archive: &Stream, queue: &Backlog, late: &Mutex<Option<Instant
         return queue.fields();
     }
     let since = *late.get_or_insert_with(Instant::now);
-    format!("{},"behind_s":{}", queue.fields(), since.elapsed().as_secs())
+    format!("{},\"behind_s\":{}", queue.fields(), since.elapsed().as_secs())
 }
 
 /// #9580: how the backup of the world's own stores stands (`backup` in `health.json`; `worldd::backup_claim::health`).
