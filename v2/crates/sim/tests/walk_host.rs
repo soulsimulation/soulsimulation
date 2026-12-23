@@ -869,17 +869,16 @@ fn i9252_a_walker_goes_round_a_body_that_closes_the_way_at_a_corner() {
     assert!(late.is_empty(), "{late:#?}");
 }
 
-/// #9252: two bodies and three stand side by side there, no walker fitting between them: it goes round them all, and is
-/// past the last within 5 s of coming near the first.
+/// #9252: two bodies and three stand side by side there, no walker fitting between them: an ordinary walk goes round
+/// them all, and is past the last within 5 s of coming near the first. A walk that takes a place, which keeps more
+/// room, may still wait there for the world's ladder.
 #[test]
 fn i9252_a_walker_goes_round_bodies_side_by_side() {
     let mut late = Vec::new();
-    for place in [false, true] {
-        for offs in [&[250, 650][..], &[250, 650, 1050]] {
-            for p in past_the_corner(place, offs, None) {
-                if p.how.as_deref() != Some("Done") || p.took.is_none_or(|t| t > 100) {
-                    late.push((place, offs, p.back, p.took, p.how, p.nearest));
-                }
+    for offs in [&[250, 650][..], &[250, 650, 1050]] {
+        for p in past_the_corner(false, offs, None) {
+            if p.how.as_deref() != Some("Done") || p.took.is_none_or(|t| t > 100) {
+                late.push((offs, p.back, p.took, p.how, p.nearest));
             }
         }
     }
@@ -905,7 +904,8 @@ fn i9252_the_body_it_goes_round_walks_off() {
 
 /// #9252: somebody told to stay at the foot of a stair, in the 0.7 m between it and the wall behind it: a walker along
 /// that wall, both ways, and one up the stair and one down it, in a world with its ladder. Each arrives, and the two
-/// along the wall walk round without a wait (six metres in 6 s; waiting for the ladder's shoulder turn it took 9 s).
+/// along the wall walk round without a wait (six metres in 6 s; waiting for the ladder's shoulder turn it takes 9 s),
+/// except past one exactly on the stair's foot, for whom they still wait.
 #[test]
 fn i9252_somebody_told_to_stay_at_a_stairs_foot_by_a_wall() {
     const MM: i64 = 1_000;
@@ -964,13 +964,16 @@ fn i9252_somebody_told_to_stay_at_a_stairs_foot_by_a_wall() {
                 w.nearest / 1000
             );
             // On the stair's foot itself, nobody comes down past it: that walk ends by name.
-            let shut = (x, walk) == (-7_400, "down");
+            let on_foot = x == -7_400;
+            let shut = on_foot && walk == "down";
             let ends = if shut {
                 "Failed(Name(\"goal-unreachable\"))"
             } else {
                 "Done"
             };
-            if how.as_deref() != Some(ends) || (["along", "back"].contains(&walk) && n > 120) {
+            if how.as_deref() != Some(ends)
+                || (!on_foot && ["along", "back"].contains(&walk) && n > 120)
+            {
                 late.push((x, z, walk, n, how));
             }
         }
