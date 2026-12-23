@@ -1262,13 +1262,13 @@ mod tests {
             goes_away(&legs, sits, stance)
         };
         let goes = |stops: &[[i64; 2]], sits: Path| goes_by(stops, sits, Stance::Sit);
-        let seat = |x, z| Path {
+        let sitter = |x, z| Path {
             height: 700_000,
             length: 700_000,
             ..path(Vec3::new(x, 0, z), Vec3::new(x, 0, z))
         };
         let r = Size::Standard.radius_mm() * 1000;
-        let sits = seat(1_000_000, 0);
+        let sits = sitter(1_000_000, 0);
         let room = 300_000 + r + 700_000;
         let out = -(room - 1_000_000) - 20_000;
         assert!(goes(&[[out, 0]], sits), "away");
@@ -1285,7 +1285,7 @@ mod tests {
             "nearer on its second leg"
         );
         assert!(
-            !goes(&[[out - 700_000, 0]], seat(300_000 + r / 2, 0)),
+            !goes(&[[out - 700_000, 0]], sitter(300_000 + r / 2, 0)),
             "it meets the body itself"
         );
         assert!(
@@ -1296,7 +1296,7 @@ mod tests {
             assert!(!goes_by(&[[out, 0]], sits, stance), "beside one who lies");
         }
         // Half a metre from the place, where their legs may be beside the load.
-        let near = seat(800_000, 0);
+        let near = sitter(800_000, 0);
         let far = -(room - 800_000) - 20_000;
         assert!(goes(&[[far, 0]], near), "straight away from near by");
         assert!(goes(&[[far, 0], [far, 600_000]], near), "then to the side");
@@ -1307,7 +1307,7 @@ mod tests {
         assert!(!goes(&[[far, 900_000]], near), "aslant past them");
         // Farther off than their whole length, but within the room kept round them.
         assert!(
-            goes(&[[0, 600_000], [out, 600_000]], seat(1_200_000, 0)),
+            goes(&[[0, 600_000], [out, 600_000]], sitter(1_200_000, 0)),
             "sideways beyond their reach"
         );
     }

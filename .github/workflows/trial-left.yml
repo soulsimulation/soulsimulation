@@ -1,5 +1,5 @@
 # TRIAL, never merged: a load somebody stops on its way down (#9665). Runs on this branch only.
-name: trial-elsewhere-9
+name: trial-elsewhere-10
 on:
   push:
     branches: ['trial/9665-l10']
@@ -83,7 +83,7 @@ jobs:
       - name: Clippy
         if: ${{ !cancelled() && env.BIN != '' && matrix.leg == 'mend' }}
         run: |
-          cd v2 && rustup component add clippy && cargo clippy -p sim -p worldd --locked --lib --bins --test landing_stranger -- -D warnings 2>&1 | tail -60
+          cd v2 && rustup component add clippy && cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tail -60
       - name: The unit tests of the loads' room, the carry and the lowering
         if: ${{ !cancelled() && env.BIN != '' && matrix.leg == 'mend' }}
         run: |
