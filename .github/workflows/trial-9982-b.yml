@@ -1,0 +1,95 @@
+name: trial-9982-b
+on:
+  push:
+    branches: [trial/9982-launcher-b]
+permissions:
+  contents: read
+concurrency:
+  group: trial-9982-b
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  step:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The install's own check, and the tests beside it
+        run: |
+          bash v2/tools/ops/install.sh check
+          node --test v2/tools/ops/installed-imports.test.mjs v2/tools/ops/place-created-world.test.mjs v2/tools/ops/host-agent/host.test.mjs v2/tools/ops/runbook-check.test.mjs .github/scripts/*.test.mjs 2>&1 | grep -E '^(✖|ℹ (pass|fail))'
+          systemctl --version | head -1
+      - name: Launchers of three earlier releases and today's, a target folder each
+        run: |
+          one() { # <ref> <folder> [cargo options]
+            local ref=$1 d=$2; shift 2
+            git worktree add -q --detach "$RUNNER_TEMP/src-$ref" "$ref"
+            ( cd "$RUNNER_TEMP/src-$ref/v2"
+              channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+              rustup toolchain install "$channel" --profile minimal --no-self-update > /dev/null 2>&1
+              CARGO_TARGET_DIR=$RUNNER_TEMP/target-$ref cargo build --release --locked -q -p supervisor --bin supervisor "$@" )
+            mkdir -p "$d"
+            cp "$RUNNER_TEMP/target-$ref/release/supervisor" "$d/"
+            for u in worldd@ souls-gateway@ souls-agents; do cp "$RUNNER_TEMP/src-$ref/v2/tools/ops/units/$u.service" "$d/"; done
+            sha256sum "$d/supervisor" | sed "s,$RUNNER_TEMP,,"
+          }
+          for t in v0.158 v0.165 v0.197; do one "$t" "$RUNNER_TEMP/old-$t"; done
+          one HEAD "$RUNNER_TEMP/new" --example sleeper
+          cp "$RUNNER_TEMP/target-HEAD/release/examples/sleeper" "$RUNNER_TEMP/sleeper"
+      - name: Today's full install, as sleep-linux does it
+        run: |
+          d=$RUNNER_TEMP/b && mkdir -p "$d/bins" "$d/page" "$d/client"
+          for p in worldd gatewayd assets-check directoryd register-world deploy gateway-upgrade import-world templates; do
+            printf '#!/bin/sh\necho stand-in\n' > "$d/bins/$p"
+          done
+          cp "$RUNNER_TEMP/new/supervisor" "$d/bins/"
+          echo '<!doctype html>' > "$d/page/index.html"
+          echo '{}' > "$d/client/soul-client.json"
+          bash v2/tools/ops/install.sh bundle "$d/bundle" "$d/bins" "$d/page" "" "$d/client"
+          echo "BUNDLE=$d/bundle" >> "$GITHUB_ENV"
+          sudo env PATH="$PATH" bash "$d/bundle/install.sh" apply --from "$d/bundle" | tail -1
+      - name: The step over each of the three
+        run: |
+          for t in v0.158 v0.165 v0.197; do
+            echo "=== over $t"
+            sudo env PATH="$PATH" bash v2/tools/ops/tests/launcher-step.sh "$BUNDLE/install.sh" "$RUNNER_TEMP/sleeper" "$RUNNER_TEMP/new/supervisor" "$RUNNER_TEMP/old-$t"
+          done
+      - name: As sleep-linux runs it, the full install's refusal with it
+        run: |
+          cp "$RUNNER_TEMP/new/supervisor" "$RUNNER_TEMP/newer" && echo newer >> "$RUNNER_TEMP/newer"
+          sudo env PATH="$PATH" BUNDLE="$BUNDLE" bash v2/tools/ops/tests/launcher-step.sh "$BUNDLE/install.sh" "$RUNNER_TEMP/sleeper" "$RUNNER_TEMP/newer"
+      - name: Bundled and staged by release.sh itself, then laid
+        run: |
+          s=v2/tools/ops/release/release.sh sha=$(git rev-parse HEAD)
+          { echo 'set -euo pipefail; DATA=/var/lib/souls'
+            grep '^LAUNCHER=(' $s
+            sed -n '/^hash() {/,/^}/p; /^entries() {/p; /^artifact() {/p; /^launcher_bundle() {/,/^}/p; /^launcher_stage() {/,/^}/p' $s
+          } | sed "s,\$(dirname \"\$0\")/../units,$PWD/v2/tools/ops/units," > "$RUNNER_TEMP/fns.sh"
+          cat > "$RUNNER_TEMP/laid.sh" <<'IN'
+          . "$1/fns.sh"
+          sha=$2 rel=$DATA/releases/$2
+          mkdir -p "$rel" "$1/rb"
+          { printf '{"commit":"%s","version":"0.0.1","artifacts":[\n' "$sha"
+            printf '{"name":"gatewayd","hash":"%s","bytes":1},\n{"name":"directoryd","hash":"%s","bytes":1}\n]}\n' "$(hash /usr/local/lib/souls/gatewayd)" "$(hash /usr/local/lib/souls/directoryd)"
+          } > "$rel/manifest.json"
+          install -m 755 "$1/old-v0.158/supervisor" /usr/local/lib/souls/supervisor
+          launcher_bundle "$1/rb" "$sha" 0.0.1 "$1/new" | tee "$1/rb.txt"
+          launcher_stage "$1/rb" "$rel"
+          list=$(sed -n 's/^  files.json  *\(1220[0-9a-f]*\),.*/\1/p' "$1/rb.txt")
+          echo "the hash of the release's own output: $list"
+          bash v2/tools/ops/install.sh launcher plan "$sha"
+          bash v2/tools/ops/install.sh launcher apply "$sha" "$list"
+          cmp /usr/local/lib/souls/supervisor "$1/new/supervisor"
+          bash v2/tools/ops/install.sh launcher undo
+          cmp /usr/local/lib/souls/supervisor "$1/old-v0.158/supervisor"
+          IN
+          sudo env PATH="$PATH" bash "$RUNNER_TEMP/laid.sh" "$RUNNER_TEMP" "$sha"
+      - name: uninstall, after it all
+        run: |
+          sudo env PATH="$PATH" bash "$BUNDLE/install.sh" uninstall | tail -2
+          [ ! -e /etc/systemd/system/souls-alarms.service ] && ! systemctl is-active --quiet souls-alarms.service
