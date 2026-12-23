@@ -663,7 +663,14 @@ impl Engine {
 
     /// Whether no body outside `crew` stands where its load would come down with its ends at `ends`, each by its own
     /// class's radius, as an asked set-down is judged ([`under`]).
-    fn back_free(&self, t: &Tree, c: &Controller, crew: Id, ends: (Vec3, Vec3), now: Micros) -> bool {
+    fn back_free(
+        &self,
+        t: &Tree,
+        c: &Controller,
+        crew: Id,
+        ends: (Vec3, Vec3),
+        now: Micros,
+    ) -> bool {
         let Some(k) = self.carries.get(&crew) else {
             return false;
         };
