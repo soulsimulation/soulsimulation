@@ -143,6 +143,32 @@ for (const [what, moves] of [['moved', [11]], ['moved twice', [11, 12]], ['moved
   });
   for (const page of places) assert.equal(page.at(-1), /away/.test(what) ? '"not here"' : `[${19 + moves.length},0,0]`, page.join(' '));
 });
+// one change a second to one of the world's own chairs, from second 6, and the places it is drawn at from then on (null: not drawn)
+for (const [ops, places] of [
+  ['take put move take gone back', [null, 7, 8, null, 9]], // it waits, is taken and goes again before its turn
+  ['take move', [null, 7]], ['take gone back', [null, 7]], // never where it stood before it was taken
+  ['take put move move', [null, 7, 9]], // the place between is not shown
+  ['take put move gone back', [null, 7, 9]], ['take put gone back take', [null, 7, 8, null]],
+] as [string, (number | null)[]][]) test(`one of the world’s own things: ${ops}`, () => {
+  const Q = 2 ** 30, T0 = (plain.parts[0] as Part).from, who = { id: 'b.1', kind: 'souls:body@1', parent: 'w.0', slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: null, soul: 'soul-1' };
+  const thing = plain.first.nodes.find((n) => n.origin && !n.origin.includes('/') && /:chair@/.test(n.kind))!, script: Record<number, [object[], string[], object[]]> = { 0: [[who], [], []] };
+  let now = thing, x = 6, fresh = 0;
+  ops.split(' ').forEach((op, i) => {
+    const k = 6 + i, was = now, anew = op === 'move' || op === 'back';
+    if (op === 'take') now = { ...now, parent: 'b.1', slot: 5, pos: [0, 0, 0] }; else if (op !== 'gone') now = { ...now, parent: 'w.0', slot: null, pos: [++x * S, 0, 0], ...(anew ? { id: `w.9999${fresh++}` } : {}) };
+    const change = { at: T0 + (k + 0.5) * S, node: now.id, pose: { parent: now.parent, slot: now.slot, pos: now.pos, rot: now.rot } };
+    script[k] = [op === 'gone' ? [] : [now], op === 'gone' || op === 'move' ? [was.id] : [], op === 'gone' ? [] : [change]];
+  });
+  // every diff the page is handed, so a place shown for one step of 0.2 s counts too
+  const drawn: (number | null)[] = [];
+  for (const line of one(script).out) {
+    const { diff } = JSON.parse(line.replace(/^hand /, '')) as { diff: { upserts: { id: string; p: number[] }[]; removes: string[] } }, there = diff.upserts.find((e) => e.id === thing.origin);
+    const at = there ? Math.round(there.p[0]) : diff.removes.includes(thing.origin!) ? null : undefined;
+    if (at !== undefined && (!drawn.length || drawn.at(-1) !== at)) drawn.push(at);
+  }
+  if (drawn[0] === Math.round(thing.pos[0] / S)) drawn.shift(); // where it stands from the first, told once
+  assert.deepEqual(drawn, places);
+});
 test('the kinds’ state table comes after the world, and a kind of the world’s own is met late', () => {
   const own = plain.first.nodes.filter((n) => n.origin && !n.origin.includes('/')), lamp = own.find((n) => /:lamp_post@/.test(n.kind))!, chair = own.find((n) => /:chair@/.test(n.kind))!;
   let p!: Page;

@@ -395,7 +395,10 @@ export class WorldState {
     if (!c) return;
     // a node record does not say when in its part it changed: its end, so a change is never drawn before it happened
     const tick = 'to' in c && typeof c.to === 'number' ? Math.ceil(c.to / TICK_US) : 0;
-    for (const id of c.removed) if (!this.keeps(id)) this.remove(id, tick); else if (this.captured.has(id)) this.leaving.set(id, this.captured.get(id)!);
+    for (const id of c.removed) {
+      const o = this.captured.get(id) ?? this.awaiting.get(id); // one that waits may go again before its turn
+      if (!this.keeps(id)) this.remove(id, tick); else if (o) this.leaving.set(id, o);
+    }
     let moves = false;
     // #8874: back in the world after it left: drawn where the world has it now (`place`), also at its first place, never
     // where the layer last had it
@@ -431,8 +434,9 @@ export class WorldState {
     this.leaving.delete(id); this.awaiting.delete(id);
     // as if it came now: a thing gone and back under its origin
     for (const [then, origin] of this.awaiting) if (origin === was) {
-      const n = this.nodes.get(then)!; this.awaiting.delete(then); this.nodes.delete(then);
+      const n = this.nodes.get(then)!, leaves = this.leaving.has(then); this.awaiting.delete(then); this.nodes.delete(then); this.leaving.delete(then);
       this.receive({ t: 'part', p: { nodes: [n], removed: [], to: tick * TICK_US } } as never);
+      if (leaves) this.leaving.set(then, origin); // it has gone too, and leaves once the picture is there
       break;
     }
   }
@@ -517,6 +521,7 @@ export class WorldState {
     for (const [id, o] of this.captured) if (within(this.nodes, id, ids)) only.add(o);
     this.frames(nodes);
     for (const id of removed) this.remove(id, 0);
+    if (removed.length) this.check(layer); // what came in for one that left stands where the world has it, not where it was last
     return only.size ? worldDiff(layer, this.things, this.weather, 0, this.ticks, this.moved, this.tilted, this.hidden, this.stash, undefined, this.holding, this.handOut, only, this.removing) : null;
   }
 
