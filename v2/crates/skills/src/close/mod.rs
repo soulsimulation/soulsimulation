@@ -660,29 +660,46 @@ impl Follow {
                 (8 * i128::from(far(from).min(far(offset))) * i128::from(ACROSS)).isqrt(),
             )
             .unwrap_or(i64::MAX);
-            // Only a step that goes round: one straight to or from its leader (and one whose place is its leader's
-            // own point) cuts across nothing.
-            let aside = (i128::from(from[0]) * i128::from(offset[1])
-                - i128::from(from[1]) * i128::from(offset[0]))
-            .abs()
-                / i128::from(far(from).max(far(offset)).max(1));
-            let most = match aside > i128::from(THERE) {
-                true => most.min(round.max(THERE)),
-                false => most,
-            };
-            let to = match gap <= most {
+            // The straight step toward its place, as a follower always took: kept when nowhere on it is it nearer
+            // its leader than at the nearer of where it stands and its place, less [`ACROSS`] (a carrier fallen
+            // behind or aside, one coming in or going out, one whose place is its leader's own point). Only a step
+            // that would cut across the turn goes round instead.
+            let straight = match gap <= most {
                 true => offset,
                 false => {
-                    // [`swung`] turns evenly along a chord of the whole swing, so a step of a wide one can come
-                    // out longer than asked: cut to what was.
-                    let to = swung(from, offset, most, gap);
-                    let chord = far([to[0] - from[0], to[1] - from[1]]);
-                    match chord > most {
-                        true => {
-                            let k = i128::from(most) * i128::from(most) / i128::from(chord);
-                            swung(from, offset, i64::try_from(k).unwrap_or(most), gap)
+                    let part = |a: i64, b: i64| {
+                        a + i64::try_from(i128::from(b - a) * i128::from(most) / i128::from(gap.max(1)))
+                            .unwrap_or(0)
+                    };
+                    [part(from[0], offset[0]), part(from[1], offset[1])]
+                }
+            };
+            let nearest = {
+                let e = [straight[0] - from[0], straight[1] - from[1]].map(i128::from);
+                let d = from.map(i128::from);
+                let (num, den) = (-(d[0] * e[0] + d[1] * e[1]), e[0] * e[0] + e[1] * e[1]);
+                let num = num.clamp(0, den);
+                let at = |k: usize| i64::try_from(d[k] + e[k] * num / den.max(1)).unwrap_or(0);
+                far([at(0), at(1)])
+            };
+            let to = if nearest + ACROSS >= far(from).min(far(offset)) {
+                straight
+            } else {
+                let most = most.min(round.max(THERE));
+                match gap <= most {
+                    true => offset,
+                    false => {
+                        // [`swung`] turns evenly along a chord of the whole swing, so a step of a wide one can come
+                        // out longer than asked: cut to what was.
+                        let to = swung(from, offset, most, gap);
+                        let chord = far([to[0] - from[0], to[1] - from[1]]);
+                        match chord > most {
+                            true => {
+                                let k = i128::from(most) * i128::from(most) / i128::from(chord);
+                                swung(from, offset, i64::try_from(k).unwrap_or(most), gap)
+                            }
+                            false => to,
                         }
-                        false => to,
                     }
                 }
             };
