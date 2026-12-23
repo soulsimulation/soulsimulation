@@ -204,7 +204,7 @@ export async function localCreate({ directory, routesFile, slugs, template, from
   const server = createServer(async (req, res) => {
     const chunks = []; for await (const c of req) chunks.push(c);
     const body = Buffer.concat(chunks);
-    if (req.url === '/v1/worlds' && req.method === 'GET') return answer(res, 200, { worlds: [...rows.values()].map((m) => m.row).filter((r) => r.unlisted !== true), templates: [template] });
+    if (req.url.split('?')[0] === '/v1/worlds' && req.method === 'GET') return answer(res, 200, { worlds: [...rows.values()].map((m) => m.row).filter((r) => r.unlisted !== true), templates: [template] });
     // a world made here is this stand-in's row, which run.sh's directory does not have: its maker's own list, and the
     // switch that takes it off the public one (directoryd `Worlds::mine`, `settings`)
     const asker = /^Bearer test:(\S+)$/.exec(req.headers.authorization ?? '')?.[1];
