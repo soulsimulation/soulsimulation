@@ -242,7 +242,9 @@ identity's bounded port, configures the existing units, probes native and advanc
 only that world's authority row, refreshes routing and writes a new protected ready receipt. A mismatch refuses;
 existing world data is retained. Imported aliases remain explicit operator configuration.
 
-This also recovers an interrupted placement with the same request identity. A partial fork without its complete
-serving metadata is retained and named `placement-fork-incomplete`; it requires operator inspection rather than an
-automatic destructive refork. A route refresh failure leaves the protected request pending and can be retried without
+This also recovers an interrupted placement with the same request identity. Each try forks into a folder of its own,
+`creating/<request>.try-<n>`, and only a whole fork is renamed to `creating/<request>`; a cut one is kept and the next
+try forks again: eight tries at once, then one a minute. `placement-fork-incomplete` means such a pause, or a cut
+`creating/<request>` that a placed world may stand on (a ready receipt, a folder under `worlds/`, an authority row, or
+one of them unreadable), which an operator inspects. The `.try-<n>` folders can go once the world is placed. A route refresh failure leaves the protected request pending and can be retried without
 replacing its world or touching another route, including preview Eden.

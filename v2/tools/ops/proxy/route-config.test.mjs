@@ -1,0 +1,166 @@
+// The file every world is reached by: its writers' lock when a writer dies, and its readers when the file is damaged.
+// Real processes are killed and held between taking the lock and giving it back; no world runs.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { worldRoutes } from '../../origin/world-routes.mjs';
+import { cutoverFence } from '../../../../tools/world-launcher/cutover.mjs';
+import { look, routesFile } from '../watch/look.mjs';
+import { gone, updateWorldRoute } from './route-config.mjs';
+
+let dir;
+before(() => { const scratch = fileURLToPath(new URL('../../../../.local/', import.meta.url)); mkdirSync(scratch, { recursive: true }); dir = mkdtempSync(join(scratch, 'route-config-')); });
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+const row = (name, more = {}) => ({ gateway: 'http://127.0.0.1:1', stream: `/s/${name}/`, canonical: true, ...more });
+const worldsOf = (file) => JSON.parse(readFileSync(file, 'utf8')).worlds;
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(what, ms = 10_000) { for (const end = Date.now() + ms; !what();) { if (Date.now() > end) throw Error(`never: ${what}`); await pause(5); } }
+/** A writer in its own process that writes `names`; with `signal`, it sends itself that signal once it holds the lock. */
+function writer(file, names, signal) {
+  const code = `import { lstatSync } from 'node:fs'; import { updateWorldRoute } from ${JSON.stringify(new URL('./route-config.mjs', import.meta.url).href)};
+    const file = ${JSON.stringify(file)}; let sent = !${JSON.stringify(signal ?? null)};
+    const held = () => { try { lstatSync(file + '.lock'); } catch { return false; } return true; };
+    const see = () => { if (sent) return; if (held()) { sent = true; process.kill(process.pid, ${JSON.stringify(signal ?? 'SIGKILL')}); } setImmediate(see); }; see();
+    await Promise.all(${JSON.stringify(names)}.map((n) => updateWorldRoute(file, n, { gateway: 'http://127.0.0.1:1', stream: '/s/' + n + '/', canonical: true })));`;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'ignore', 'pipe'] });
+  child.said = ''; child.stderr.on('data', (d) => { child.said += d; }); child.ended = once(child, 'close');
+  return child;
+}
+/** What this process says on stderr while `run` runs. */
+async function heard(run) {
+  const lines = [], was = console.error; console.error = (...a) => lines.push(a.join(' '));
+  try { await run(); } finally { console.error = was; }
+  return lines;
+}
+
+test('a writer killed while it holds the lock: the next ones take it over once, say so, and lose no row', async () => {
+  const file = join(dir, 'killed.json');
+  await updateWorldRoute(file, 'eden', row('eden'));
+  const dead = writer(file, ['never'], 'SIGKILL'); await dead.ended;
+  const held = JSON.parse(readlinkSync(`${file}.lock`));
+  assert.equal(held.pid, dead.pid, 'the lock it left names it');
+  const names = [1, 2, 3, 4].map((i) => [1, 2, 3].map((k) => `w${i}-${k}`)), others = names.map((n) => writer(file, n));
+  await Promise.all(others.map((o) => o.ended));
+  for (const o of others) assert.equal(o.exitCode, 0, o.said);
+  assert.deepEqual(Object.keys(worldsOf(file)).filter((n) => n !== 'never').sort(), ['eden', ...names.flat()].sort());
+  assert.equal(others.map((o) => o.said).join('').match(/taken over from a writer that is gone/g).length, 1, 'by one of them, once');
+  assert.match(others.map((o) => o.said).join(''), new RegExp(`pid ${dead.pid}`));
+  assert.deepEqual(readdirSync(dir).filter((n) => n.startsWith('killed.json')).sort(), ['killed.json', 'killed.json.before'], 'no lock and no half-written file left');
+});
+
+test('a living writer\'s lock is never taken, however long it holds it', async () => {
+  const file = join(dir, 'living.json');
+  await updateWorldRoute(file, 'eden', row('eden'));
+  const slow = writer(file, ['slow'], 'SIGSTOP');
+  try {
+    await until(() => existsSync(file) && (() => { try { return lstatSync(`${file}.lock`); } catch { return null; } })());
+    await pause(100);
+    await assert.rejects(updateWorldRoute(file, 'garden', row('garden')), /world-route-update-busy/);
+    assert.equal(JSON.parse(readlinkSync(`${file}.lock`)).pid, slow.pid);
+  } finally { slow.kill('SIGCONT'); }
+  await slow.ended; assert.equal(slow.exitCode, 0, slow.said);
+  await updateWorldRoute(file, 'garden', row('garden'));
+  assert.deepEqual(Object.keys(worldsOf(file)).sort(), ['eden', 'garden', 'slow']);
+});
+
+test('an owner is gone only when that is sure; what cannot be told is a living one', () => {
+  const me = { pid: 9, boot: 'b1', ns: 'n1', machine: 'm1' }, dead = { alive: () => false, started: () => null }, living = { alive: () => true, started: () => '100' };
+  const words = (o) => JSON.stringify({ pid: 7, start: '100', boot: 'b1', ns: 'n1', machine: 'm1', at: 1, id: 'x', ...o });
+  assert.equal(gone(words(), me, dead), true, 'no such process');
+  assert.equal(gone(words(), me, living), false, 'the same process');
+  assert.equal(gone(words({ start: '50' }), me, living), true, 'its pid is another process\'s now');
+  assert.equal(gone(words(), me, { alive: () => true, started: () => null }), false, 'there, and hidden from this user');
+  assert.equal(gone(words({ boot: 'b0' }), me, living), true, 'the machine started again since');
+  assert.equal(gone(words({ boot: 'b0', machine: 'm2' }), me, dead), false, 'another machine: its processes are not seen here');
+  assert.equal(gone(words({ ns: 'n2' }), me, dead), false, 'another container: its pids are not these');
+  assert.equal(gone(words(), { ...me, boot: null }, dead), false, 'this boot is not known');
+  for (const w of ['', '{', '7', 'null', '/some/path', words({ pid: 0 }), words({ boot: null }), words({ ns: null })]) assert.equal(gone(w, me, dead), false, w);
+  assert.equal(gone(JSON.stringify({ pid: process.pid, boot: me.boot, ns: me.ns }), me), false, 'asked of the system: this process');
+});
+
+test('a folder an older writer left is refused, not taken, and the look tells its age', async () => {
+  const file = join(dir, 'old.json');
+  await updateWorldRoute(file, 'eden', row('eden'));
+  mkdirSync(`${file}.lock`);
+  await assert.rejects(updateWorldRoute(file, 'garden', row('garden')), /world-route-update-busy/);
+  assert.deepEqual({ ...routesFile(file, Date.now() + 600_000).lock, age_ms: null }, { age_ms: null, pid: null });
+  assert.ok(routesFile(file, Date.now() + 600_000).lock.age_ms >= 599_000);
+  rmSync(`${file}.lock`, { recursive: true });
+});
+
+test('the table before each change stays beside it; a lost or a bad table is never written over', async () => {
+  const file = join(dir, 'before.json');
+  await assert.rejects(updateWorldRoute(file, 'eden', row('eden'), { begin: false }), /world-routes-missing/, 'the caller knows of other worlds');
+  await updateWorldRoute(file, 'eden', row('eden'));
+  assert.equal(existsSync(`${file}.before`), false, 'there was none');
+  const first = readFileSync(file, 'utf8');
+  await updateWorldRoute(file, 'garden', row('garden'));
+  assert.equal(readFileSync(`${file}.before`, 'utf8'), first);
+  // a bad row: refused, and what is kept beside the file is still the last good one
+  const bad = JSON.stringify({ schema: 'souls/world-routes/1', worlds: { ...worldsOf(file), broken: { stream: 7 } } });
+  writeFileSync(file, bad);
+  await assert.rejects(updateWorldRoute(file, 'third', row('third')), /world-routing-unconfigured/);
+  assert.equal(readFileSync(file, 'utf8'), bad, 'the bad row is not dropped in silence'); assert.equal(readFileSync(`${file}.before`, 'utf8'), first);
+  unlinkSync(file);
+  await assert.rejects(updateWorldRoute(file, 'third', row('third')), /world-routes-missing/);
+  assert.equal(existsSync(file), false); assert.equal(existsSync(`${file}.lock`), false);
+});
+
+test('the origin: good, then cut, empty, missing, then one bad row: the good worlds answer 200 throughout', async () => {
+  const file = join(dir, 'origin.json'), write = (worlds) => writeFileSync(file, JSON.stringify({ schema: 'souls/world-routes/1', worlds }));
+  const worlds = worldRoutes(file, join(dir, 'no-machines.json'));
+  const server = createServer((req, res) => { if (!worlds.handle(req, res)) res.writeHead(404).end(); });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  const ask = async (world) => (await fetch(`http://127.0.0.1:${server.address().port}/w/${world}/v1/bootstrap`)).status;
+  try {
+    const said = await heard(async () => {
+      assert.equal(await ask('eden'), 503, 'no table yet: refused as before, not `no such world`');
+      write({ eden: row('eden'), garden: row('garden'), gone: row('gone', { archived: true }) });
+      assert.deepEqual([await ask('eden'), await ask('garden'), await ask('gone'), await ask('nobody')], [200, 200, 410, 404]);
+      for (const damage of [() => writeFileSync(file, readFileSync(file, 'utf8').slice(0, 90)), () => writeFileSync(file, ''), () => writeFileSync(file, '{"schema":"other"}'), () => unlinkSync(file)]) {
+        damage();
+        assert.deepEqual([await ask('eden'), await ask('garden'), await ask('gone'), await ask('nobody')], [200, 200, 410, 404], `${damage}`);
+      }
+      // a table that reads again rules at once: garden's row is bad and is not filled from the kept one; gone stays gone
+      write({ eden: row('eden'), garden: { ...row('garden'), gateway: 'https://elsewhere.example' }, gone: row('gone', { archived: true }) });
+      assert.deepEqual([await ask('eden'), await ask('garden'), await ask('gone')], [200, 503, 410]);
+      write({ eden: row('eden', { archived: true }) });
+      assert.deepEqual([await ask('eden'), await ask('garden')], [410, 404], 'never beside a good table');
+    });
+    assert.equal(said.filter((l) => /cannot be read/.test(l)).length, 2, `once when it began, before and after the first table: ${said.join('\n')}`);
+    assert.equal(said.filter((l) => /reads again/.test(l)).length, 2);
+  } finally { server.close(); }
+});
+
+test('the launcher\'s list keeps both worlds while the file is cut; with none ever read it says so, not `no worlds`', () => {
+  const file = join(dir, 'launcher.json'), logged = [];
+  const make = () => cutoverFence({ binding: { oldWorldId: 'old', canonicalSlug: 'old', routesFile: file, clientDir: dir }, log: (l) => logged.push(l) });
+  const good = JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: row('eden'), garden: row('garden'), gone: row('gone', { archived: true }) } });
+  writeFileSync(file, good.slice(0, 80));
+  const cold = make(); assert.equal(cold.unread(), true); assert.deepEqual(cold.routeOnly(), []);
+  writeFileSync(file, good);
+  assert.equal(cold.unread(), false); assert.deepEqual(cold.routeOnly(), ['eden', 'garden']);
+  writeFileSync(file, good.slice(0, 80));
+  assert.deepEqual(cold.routeOnly(), ['eden', 'garden']); assert.deepEqual(cold.archived(), ['gone']); assert.equal(cold.unread(), false);
+  assert.equal(logged.filter((l) => /cannot be read/.test(l)).length, 2);
+  writeFileSync(file, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: row('eden'), garden: 7 } }));
+  assert.deepEqual(cold.routeOnly(), ['eden'], 'a bad row costs its own world');
+});
+
+test('the look tells of a file that cannot be read, of bad rows by their number, and of a held lock', async () => {
+  const file = join(dir, 'look.json');
+  assert.equal(routesFile(file), null, 'no routes on this machine');
+  await updateWorldRoute(file, 'eden', row('eden')); await updateWorldRoute(file, 'garden', row('garden'));
+  assert.deepEqual(routesFile(file), { file: null, bad_rows: 0, lock: null });
+  writeFileSync(file, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: row('eden'), garden: { stream: 7 } } }));
+  assert.equal(routesFile(file).bad_rows, 1);
+  writeFileSync(file, '{"sch'); assert.equal(routesFile(file).file, 'cut or damaged');
+  unlinkSync(file); assert.equal(routesFile(file).file, 'missing');
+  assert.deepEqual((await look(join(dir, 'no-worlds'), { routes: file, mark: false, pause: async () => {}, systemctl: null, statfs: () => { throw Error('none'); } })).routes, { file: 'missing', bad_rows: 0, lock: null });
+});

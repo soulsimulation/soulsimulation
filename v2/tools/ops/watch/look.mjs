@@ -79,7 +79,7 @@
 // is-main.mjs is the ops folder's copy of tools/lib's (byte for byte): the release installs this look with it (install.sh watch).
 import { isMain } from '../is-main.mjs';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, renameSync, statSync, statfsSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readlinkSync, renameSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { AWAKE, healthFile, worlds } from '../health/read.mjs';
@@ -315,6 +315,28 @@ export function names(routes) {
   return out;
 }
 
+/** The routes file itself, which every world is reached by (../proxy/route-config.mjs writes it): `{file, bad_rows, lock}`.
+ *  `file` is null while it reads as a table, else why not; a missing one is told only where one was (its `.before` is
+ *  there). `bad_rows` counts the rows no reader can use, never naming them. `lock` is `{age_ms, pid}` while a writer holds
+ *  it (a moment, unless the writer was killed), pid null when the lock does not say. Null: no routes on this machine. */
+export function routesFile(routes, now = Date.now()) {
+  let file = null, bad_rows = 0, lock = null;
+  try {
+    const value = JSON.parse(readFileSync(routes, 'utf8'));
+    if (value?.schema !== 'souls/world-routes/1' || !value.worlds || typeof value.worlds !== 'object' || Array.isArray(value.worlds)) file = 'not a routes table';
+    else {
+      const flag = (v) => v === undefined || typeof v === 'boolean', path = (p) => typeof p === 'string' && /^\/s\/.+\/$/.test(p);
+      bad_rows = Object.values(value.worlds).filter((r) => !path(r?.stream) || !/^http:\/\/[^/]+$/.test(r.gateway ?? '') || (r.history !== undefined && !path(r.history)) || !flag(r.canonical) || !flag(r.archived)).length;
+    }
+  } catch (e) { file = e.code === 'ENOENT' ? (existsSync(`${routes}.before`) ? 'missing' : 'none') : e.code ? `unreadable (${e.code})` : 'cut or damaged'; }
+  try {
+    const at = lstatSync(`${routes}.lock`);
+    let pid = null; try { pid = JSON.parse(readlinkSync(`${routes}.lock`)).pid ?? null; } catch { /* an older writer's folder */ }
+    lock = { age_ms: Math.max(0, Math.round(now - at.mtimeMs)), pid: Number.isSafeInteger(pid) ? pid : null };
+  } catch { /* free */ }
+  return file === 'none' ? (lock && { file: null, bad_rows, lock }) : { file, bad_rows, lock };
+}
+
 /** #9769: how an awake world's copies off the machine stand, from its health file `h`. */
 function keptOf(h) {
   const num = (n) => (Number.isFinite(n) ? n : null), b = h?.backup, l = h?.shipping, a = h?.archive, s = h?.stream_backup, w = h?.kept_words;
@@ -327,7 +349,7 @@ function keptOf(h) {
     ...(w ? { words: { lost: num(w.lost), held_back: num(w.held_back), damaged: num(w.damaged) } } : {}) };
 }
 
-/** One look at every world on the machine: `{at_unix_ms, memory, services, disk, tasks, worlds: [{world, name, state,
+/** One look at every world on the machine: `{at_unix_ms, memory, services, disk, tasks, routes, worlds: [{world, name, state,
  *  trouble, detail, oom_kill, last_oom_ms, starts_15m, last_start_ms, unplanned, record_from_ms, record_lines, day,
  *  unit, gateway, held_bytes, in_use_bytes, stream, kept, ticks, parts, cost_usd_day}], cost: {day, example_price}}`. `systemctl` is `services`' run (null: no rows),
  *  `statfs` `disk`'s; tests pass stand-ins. */
@@ -376,7 +398,7 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
   if (mark) try { writeFileSync(tmp, JSON.stringify({ at_unix_ms: t })); renameSync(tmp, join(root, 'watcher.json')); } catch { /* the page shows the last look that was written */ }
   const units = [...SERVICES, ...rows.filter((w) => AWAKE.has(w.state) || w.state === 'asleep').map((w) => GATEWAY(w.world))];
   return { at_unix_ms: t, memory: sliceMemory(cgroup), services: run === null ? null : services(units, run),
-    disk: disk(root, statfs), tasks: sliceTasks(cgroup), cost: { day: cost.day, example_price: cost.example_price }, worlds: rows };
+    disk: disk(root, statfs), tasks: sliceTasks(cgroup), routes: routesFile(routes, t), cost: { day: cost.day, example_price: cost.example_price }, worlds: rows };
 }
 
 const SUCCESS = 'watch-success.json';

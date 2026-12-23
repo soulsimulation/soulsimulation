@@ -12,8 +12,11 @@ the machine, not a person. The code is `v2/crates/supervisor/src/deploy.rs`; the
    last `--records` records of its `log` (the first it has, always), are copied to `$WORLDS_ROOT/rehearsals/<build>/`,
    with the checkpoints the copied log reaches, so the copy starts as the world would: from its newest checkpoint and
    the log after it. A compacted log is read and copied from its cut. Such a world, and one made through New world (a
-   fork of a template), starts only from a checkpoint: when it keeps none that early, its copy reaches its oldest. The
-   new build is started
+   fork of a template), starts only from a checkpoint: when it keeps none that early, its copy reaches the oldest its log
+   still reaches. Nothing is copied when the disk has no room for the copy and 1 GiB beside it (`rehearsal.no-room`).
+   The copy of a build that passes is removed. A refused one's stays until that build is rehearsed again, in a release on
+   the next world, so the refusal ends with the last three lines the build said there (`the copy said: ...`); a
+   release's public log leaves them out, and `release-log.txt` on the machine has them. The new build is started
    on that copy as the launcher starts it, `worldd serve --dir <scratch> --socket <scratch>/gateway.sock`, with
    `WORLDD_REHEARSAL=1` (its output goes to `<scratch>/worldd.err`) and otherwise only `PATH`, `HOME`, `TMPDIR`,
    `LANG`, `LC_ALL`, `TZ`, `RUST_LOG` and `RUST_BACKTRACE` from the deploy's environment: no store, backup, socket,
@@ -49,9 +52,11 @@ the machine, not a person. The code is `v2/crates/supervisor/src/deploy.rs`; the
    `canary.not-serving` (it does not start, or dies), `canary.exited`, `canary.unanswered` (its clock does not tick),
    `canary.refused: <reason>` (it refuses the probe).
 3. **Roll back on a fault, by itself.** Code rolls back, data never. If the new build wrote any record (the timeline
-   says how many; a log that cannot be counted, or holds fewer than before, is taken as written to), the old build
-   must read every schema the new one writes (each build prints them: `worldd schemas`), or the rollback is refused
-   `rollback.schema-unread` and the world keeps running the new build: a person decides then. Otherwise the pin goes
+   says how many the log gained; a log that cannot be counted, or holds fewer than before, is taken as written to), the
+   old build must read every schema the new one writes and every format it keeps a world in: its checkpoint's, that
+   one's seed's (`carry`), its log's and its cut file's (each build prints them: `worldd schemas`; 0.197 and before
+   print no such format and read the first of each). Else the rollback is refused `rollback.schema-unread` or
+   `rollback.kept-unread` and the world keeps running the new build: a person decides then. Otherwise the pin goes
    back, the world restarts, and the deploy ends when the old build answers the probe.
 
 **A rollback puts back the entries the old build cannot read** (#9512). A build from before a release leaves out
