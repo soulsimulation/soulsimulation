@@ -4156,7 +4156,8 @@ fn a_selector_that_finds_nothing_says_what_where_and_next() {
         r#"{ "t:letter": { "forms": { "take": { "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand" }] } } },
         "t:sink": { "forms": { "turn_on": { "effects": [] } } } }"#,
     );
-    let at = |s: &str, far: bool| sought("k", &j(s), &kinds, far, None);
+    let at = |s: &str, far: bool| sought("k", &j(s), &kinds, (far, false), None);
+    let nowhere = |s: &str, far: bool| sought("k", &j(s), &kinds, (far, true), None);
     let s = |kind: &str, set: &str| {
         format!(
             r#"{{ "of": "things", {kind} "in": "{set}", "anchor": "me", "order": "nearest", "rank": 1 }}"#
@@ -4169,6 +4170,20 @@ fn a_selector_that_finds_nothing_says_what_where_and_next() {
     assert_eq!(
         at(&s(r#""kind": "t:sink","#, "here"), false),
         "k: no t:sink within 20 m; next: stand within 20 m of one"
+    );
+    // #8122: none out anywhere in the world: never the step that cannot be done. Only a set read near (`here`), and
+    // never to one too far to be told what is there.
+    assert_eq!(
+        nowhere(&s(r#""kind": "t:sink","#, "here"), false),
+        "k: no t:sink is out anywhere in this world now, so walking finds none; next: choose another act"
+    );
+    assert_eq!(
+        nowhere(&s(r#""kind": "t:letter","#, "held"), false),
+        at(&s(r#""kind": "t:letter","#, "held"), false)
+    );
+    assert_eq!(
+        nowhere(&s(r#""kind": "t:sink","#, "here"), true),
+        at(&s(r#""kind": "t:sink","#, "here"), true)
     );
     assert_eq!(
         at(&s(r#""kind": ["t:sink", "t:letter"],"#, "held"), false),
@@ -4744,7 +4759,7 @@ fn a_thing_selector_with_has_takes_only_things_with_the_field() {
         "a has that is not a name is not read"
     );
     // The refusal's words name the field.
-    let words = sought("into", &has, &kinds, false, None);
+    let words = sought("into", &has, &kinds, (false, false), None);
     assert!(
         words.starts_with("into: nothing that holds water "),
         "{words}"

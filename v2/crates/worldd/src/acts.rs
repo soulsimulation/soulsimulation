@@ -4275,7 +4275,16 @@ pub const NONE_SELECTED: &str = "thing.none-selected";
 /// as `that holds <field>`. A place of another thing (`of: free_slots`, #8745) is said as the things it is sought on,
 /// `with a place free to you`. `unfit`: the thing to put there when places were found that do not take it, and whether
 /// others that do are taken; the words then say which of the two it is.
-fn sought(key: &str, select: &Json, kinds: &Json, far: bool, unfit: Option<(Id, bool)>) -> String {
+///
+/// `nowhere` (#8122): no thing of the selector's kinds is out anywhere in the world ([`Here::has_out`]). The words then
+/// never send the asker to stand near one: a step that cannot be done is not offered.
+fn sought(
+    key: &str,
+    select: &Json,
+    kinds: &Json,
+    (far, nowhere): (bool, bool),
+    unfit: Option<(Id, bool)>,
+) -> String {
     let ids: Vec<&str> = match select.get("kind") {
         None => Vec::new(),
         Some(Json::Arr(l)) => l.iter().filter_map(Json::str).collect(),
@@ -4362,6 +4371,12 @@ fn sought(key: &str, select: &Json, kinds: &Json, far: bool, unfit: Option<(Id, 
         }
     }
     let what = ids.join(" or ");
+    // A thing sought near, never a place on one (`a_place`): whether a place is free to the asker is another rule.
+    if nowhere && !far && !any && !a_place && select.get("in").and_then(Json::str) == Some("here") {
+        return format!(
+            "{key}: no {what}{holds} is out anywhere in this world now, so walking finds none; next: choose another act"
+        );
+    }
     match (far, any) {
         (false, true) => format!("{key}: nothing{holds} {place}; next: {next}"),
         (false, false) => format!("{key}: no {what}{holds} {place}; next: {next}"),
@@ -4388,6 +4403,12 @@ pub const HERE_REACH_MM: i64 = 20_000;
 /// total order, so the order a cell keeps its nodes in reaches nothing.
 pub(crate) struct Here {
     cells: BTreeMap<(i64, i64), Vec<(replica::tree::Handle, Vec3)>>,
+    /// #8122: the kinds, by plain name and by entry, of the nodes with a place that a `here` selector could name
+    /// ([`named_here`]: seen by everyone, no body, no named place) and that lie in no closed container: what is out in
+    /// the world at all, wherever. Gathered on the walk that fills the cells, so a refusal that found none near reads
+    /// whether walking could find one without a second walk of the tree. A thing kept from anyone (a private
+    /// audience, a closed container) is left out, as the selector leaves it out: whether one exists changes no word.
+    out: BTreeSet<String>,
 }
 
 impl Here {
@@ -4400,8 +4421,17 @@ impl Here {
     /// where a node sits in a slot that runs or has a course.
     pub(crate) fn of(tree: &Tree, kinds: &Json, now: Micros) -> Self {
         let mut cells: BTreeMap<(i64, i64), Vec<_>> = BTreeMap::new();
-        let mut stack = vec![(tree.root(), Vec3::ZERO)];
-        while let Some((h, above)) = stack.pop() {
+        let mut out = BTreeSet::new();
+        // The kinds whose entry closes what they hold, read once: a look-up in the entries is a scan of them.
+        let closes: BTreeSet<&str> = kinds
+            .obj()
+            .unwrap_or(&[])
+            .iter()
+            .filter(|(_, e)| e.get("closed").is_some())
+            .map(|(k, _)| k.as_str())
+            .collect();
+        let mut stack = vec![(tree.root(), Vec3::ZERO, false)];
+        while let Some((h, above, shut)) = stack.pop() {
             let Some(n) = tree.node(h) else { continue };
             let still = world_at(tree, n.id());
             let runs = |parent, slot| {
@@ -4422,12 +4452,26 @@ impl Here {
                     .unwrap_or(above),
                 _ => above,
             };
-            stack.extend(tree.children(h).unwrap_or(&[]).iter().map(|c| (*c, step)));
+            let (kind, entry) = (plain(n.kind()), entry_of(&n));
+            let entry = entry.split_once('@').map_or(entry, |(p, _)| p);
+            let closed = closes.contains(kind);
+            let below = tree.children(h).unwrap_or(&[]).iter();
+            stack.extend(below.map(|c| (*c, step, shut || closed)));
             if let Some(p) = still.and_then(|p| p.plus(step).ok()) {
                 cells.entry(Self::cell(p)).or_default().push((h, p));
+                // Asked of a node only while its kind is not yet known to be out: a kind's first open thing settles it.
+                let new = [kind, entry].iter().any(|k| !out.contains(*k));
+                if !shut && new && named_here(tree, &n) {
+                    out.extend([kind.to_owned(), entry.to_owned()]);
+                }
             }
         }
-        Self { cells }
+        Self { cells, out }
+    }
+
+    /// Whether a thing of one of `kinds` is out in the world, wherever: in no closed container.
+    fn has_out(&self, kinds: &[&str]) -> bool {
+        kinds.iter().any(|k| self.out.contains(*k))
     }
 
     fn cell(p: Vec3) -> (i64, i64) {
@@ -4445,6 +4489,19 @@ impl Here {
             .filter_map(|c| self.cells.get(&c))
             .flatten()
     }
+}
+
+/// Whether a selector over what is near (`in: here`) may name node `n` at all, wherever it is and whoever asks (#8122):
+/// everyone may see it, it is no body, and no named place or room. The one rule for [`ranked_things`], which picks among
+/// such nodes, and for [`Here::has_out`], which says whether any of a kind is out in the world: the two cannot differ,
+/// so a refusal's words never turn on a thing the asker may not see.
+fn named_here(tree: &Tree, n: &replica::tree::NodeRef<'_>) -> bool {
+    n.audience() == replica::world_model::Audience::Everyone
+        && replica::arrival::middle(n.fields()).is_none()
+        && !tree
+            .links_at(n.id())
+            .iter()
+            .any(|e| plain(tree.ty(e)) == "souls:body-of")
 }
 
 /// How near a body stands to a thing to be within a form's reach of it, mm, beyond the thing's own half size.
@@ -5099,7 +5156,11 @@ fn ranked_things_at(
         })
         // After the reach: an entry lookup per candidate costs only for those near the anchor (#5202).
         .filter(|(n, _)| has_field(n))
-        .filter(|(n, _)| !is_body(n.id()))
+        // Near: by the rule the index of what is out goes by ([`named_here`]; the two tests before it are parts of it).
+        .filter(|(n, _)| match here {
+            true => named_here(tree, n),
+            false => !is_body(n.id()),
+        })
         .filter(|(n, _)| !here || (same_place(n.id()) && !closed_above(n.id())))
         .map(|(n, p)| (anchor.zip(p).map(|(a, p)| d2(a, p)), n.id()))
         .collect();
@@ -7121,14 +7182,22 @@ impl Acts {
                             if own
                                 || within_reach(tree, entry, body, (body_at, node_at), *node, more)
                             {
+                                // #8122: read from the cells the selector itself built; with none built (no
+                                // `here` set was read), nothing is said of the world.
+                                let ids: Vec<&str> = match select.get("kind") {
+                                    None => Vec::new(),
+                                    Some(Json::Arr(l)) => l.iter().filter_map(Json::str).collect(),
+                                    Some(k) => k.str().into_iter().collect(),
+                                };
+                                let nowhere = near.get().is_some_and(|h| !h.has_out(&ids));
                                 Err(refusal(
                                     NONE_SELECTED,
-                                    sought(&key, select, &self.kinds, false, unfit),
+                                    sought(&key, select, &self.kinds, (false, nowhere), unfit),
                                 ))
                             } else {
                                 Err(refusal(
                                     "out-of-reach",
-                                    sought(&key, select, &self.kinds, true, None),
+                                    sought(&key, select, &self.kinds, (true, false), None),
                                 ))
                             }
                         },
