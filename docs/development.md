@@ -126,15 +126,27 @@ media are not needed. `run.sh` itself downloads the pinned Soul client with `gh`
 you have one; that sign-in is not handed to the copy. `--client <folder>` serves a client you built and downloads none.
 
 It builds the engine from this checkout as it is on disk, committed or not, serves a throwaway copy of the template's
-world on this machine only, and pairs one test Soul with it. When it is up it prints five lines: `ready` (the
+world on this machine only, and pairs one test Soul with it. When it is up it prints six lines: `ready` (the
 address), `world`, `copy` (the template, the commit, how many files differ from it, the build), `soul` (the command
-that drives the test Soul) and `end`. In a second terminal, with the folder the `soul` line names:
+that drives the test Soul), `god` (the command that acts as the copy's creator) and `end`. In a second terminal, with the folder the `soul` line names:
 
 ```sh
 <folder>/soul act life:join --wait        # its body stands in the world
 <folder>/soul look                        # what is around it, by name
 <folder>/soul act bank-bench --wait       # it walks there
 ```
+
+When the change is about what a world's creator does (an edit, or its refusal), act as the copy's creator. The commands
+are those of [the building guide](https://soul.game/docs/build-a-world), with `<folder>/god` in place of
+`node ~/.souls/soul.mjs god`:
+
+```sh
+<folder>/god describe                     # what is there; the ground is the thing of kind eden:ground
+<folder>/god place eden:bench --in <the ground's id> --at -6,0,-4
+```
+
+The first of them takes some seconds: it pairs the creator, a test person of this copy. Both commands are for this copy
+on this machine alone. Neither pairs with another world, and their sign-in is gone with the copy.
 
 To see what your change does, run the same acts in a copy without it (a second worktree at the commit you started
 from) and compare the answers. For example, with the speed of `WALK` halved in `v2/crates/sim/src/gaits/mod.rs`, `look`

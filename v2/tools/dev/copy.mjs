@@ -8,6 +8,7 @@
 //   node copy.mjs read <folder> <file>           reads an export file (`god export`) once into the folder, as what the
 //                                                copy is seeded with, and prints its name; refuses what is not one
 //   node copy.mjs soul <folder> <base> <world>   pairs one test Soul with the copy, in a home inside the folder
+//   node copy.mjs creator <folder> <base> <world>  pairs the copy's creator there too: `<folder>/god` does, once
 //
 // What is ended: a process whose id one of the copy's programs (or a command of its Soul) wrote into `<folder>/pids`
 // before it became that program, or that the Soul's client wrote into its own lock, and only while its command line names this folder: an id
@@ -128,7 +129,25 @@ function readExport(dir, from) {
   return name.slice(0, 30).replace(/-+$/, '');
 }
 
-/** One test Soul paired with the copy as a person's is, approved by the local test sign-in; `<folder>/soul` drives it. */
+const q = (s) => `'${s.replaceAll("'", "'\\''")}'`;
+/** One command of the copy's client → its answer. */
+function cli(dir, ...words) {
+  const r = spawnSync(join(dir, 'soul'), words, { encoding: 'utf8', timeout: 90_000 });
+  for (const line of (r.stdout ?? '').trim().split('\n').reverse()) try { return JSON.parse(line); } catch { /* not its answer */ }
+  throw new Error(`soul ${words.join(' ').slice(0, 40)} gave no answer: ${(r.stderr ?? '').slice(-300)}`);
+}
+/** Pairs as a person's agent does (`words`), approved by the local test sign-in of the copy's creator; an address that is
+ *  not this machine's own is asked nothing. */
+async function pair(dir, base, ...words) {
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(base).hostname)) throw new Error(`${base} is not a copy on this machine`);
+  const asked = cli(dir, ...words);
+  if (!asked.code) throw new Error(`the pairing gave no code: ${JSON.stringify(asked).slice(0, 300)}`);
+  const yes = await fetch(new URL('/v1/pair/approve', base), { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ code: asked.code, confirm: true, test_person: process.env.V2_CREATOR || 'Ada' }) });
+  if (!yes.ok) throw new Error(`the approval answered ${yes.status}`);
+}
+
+/** One test Soul paired with the copy; `<folder>/soul` drives it, and `<folder>/god` acts as the copy's creator. */
 async function soul(dir, base, world) {
   dir = own(dir);
   const home = join(dir, 'home'), client = join(home, 'soul.mjs'), command = join(dir, 'soul');
@@ -136,23 +155,31 @@ async function soul(dir, base, world) {
   const got = await fetch(new URL('soul.mjs', world));
   if (!got.ok) throw new Error(`the copy's client answered ${got.status}`);
   writeFileSync(client, Buffer.from(await got.arrayBuffer()));
-  const q = (s) => `'${s.replaceAll("'", "'\\''")}'`;
   // Its own home, nothing of the shell's environment, and the replica built with the copy's engine.
   const env = { PATH: process.env.PATH, HOME: home, TMPDIR: join(dir, 'tmp'), SOULS_HOME: join(home, '.souls'), SOULS_REPLICA_PKG: process.env.COPY_PKG, BRAIN_MODE: 'fake' };
-  writeFileSync(command, `#!/bin/sh\necho $$ >> ${q(join(dir, 'pids'))} && cd ${q(home)} && exec env -i ${Object.entries(env).map(([k, v]) => `${k}=${q(v)}`).join(' ')} ${q(process.execPath)} ${q(client)} "$@"\n`);
+  // Its Soul's and its creator's sign-in are for this copy alone, kept in this home; no other world is paired from it.
+  const only = `if [ "$1" = pair ]; then to=$2; elif [ "$1 $2" = 'god pair' ]; then to=$3; else to=${q(world)}; fi
+[ "$to" = ${q(world)} ] || { echo ${q(`this is for the throwaway copy ${world} on this machine, paired already, and for no other world`)} >&2; exit 2; }`;
+  writeFileSync(command, `#!/bin/sh\n${only}\necho $$ >> ${q(join(dir, 'pids'))} && cd ${q(home)} && exec env -i ${Object.entries(env).map(([k, v]) => `${k}=${q(v)}`).join(' ')} ${q(process.execPath)} ${q(client)} "$@"\n`);
   chmodSync(command, 0o700);
-  const cli = (...words) => {
-    const r = spawnSync(command, words, { encoding: 'utf8', timeout: 90_000 });
-    for (const line of (r.stdout ?? '').trim().split('\n').reverse()) try { return JSON.parse(line); } catch { /* not its answer */ }
-    throw new Error(`soul ${words[0]} gave no answer: ${(r.stderr ?? '').slice(-300)}`);
-  };
-  const asked = cli('pair', world);
-  if (!asked.code) throw new Error(`the pairing gave no code: ${JSON.stringify(asked).slice(0, 300)}`);
-  const yes = await fetch(new URL('/v1/pair/approve', base), { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ code: asked.code, confirm: true, test_person: 'Ada' }) });
-  if (!yes.ok) throw new Error(`the approval answered ${yes.status}`);
-  const started = cli('start');
+  const god = join(dir, 'god'), made = join(dir, 'god.paired');
+  writeFileSync(god, `#!/bin/sh
+[ -f ${q(made)} ] || ${[process.execPath, fileURLToPath(import.meta.url), 'creator', dir, base, world].map(q).join(' ')} || exit 1
+exec ${q(command)} god "$@"
+`);
+  chmodSync(god, 0o700);
+  await pair(dir, base, 'pair', world);
+  const started = cli(dir, 'start');
   if (!started.started) throw new Error(`the Soul did not start: ${JSON.stringify(started).slice(0, 300)}`);
+}
+
+/** The copy's creator (the test person the copy was made for), paired and connected in the test Soul's home. */
+async function creator(dir, base, world) {
+  dir = own(dir);
+  await pair(dir, base, 'god', 'pair', world, '--creator', `creator-${readFileSync(join(dir, 'creator'), 'utf8').trim()}`);
+  cli(dir, 'god', 'start');
+  for (const end = Date.now() + 60_000; !cli(dir, 'god', 'status').connected; await sleep(250)) if (Date.now() > end) throw new Error('the copy\'s creator did not connect');
+  writeFileSync(join(dir, 'god.paired'), '');
 }
 
 if (isMain(import.meta.url)) {
@@ -163,6 +190,7 @@ if (isMain(import.meta.url)) {
     else if (what === 'watch') await watch(own(dir), rest[0]);
     else if (what === 'read') console.log(readExport(dir, rest[0]));
     else if (what === 'soul') await soul(dir, ...rest);
-    else throw new Error('usage: copy.mjs clean|guard|read|soul <folder> ...');
+    else if (what === 'creator') await creator(dir, ...rest);
+    else throw new Error('usage: copy.mjs clean|guard|read|soul|creator <folder> ...');
   } catch (e) { console.error(`copy: ${e.message}`); process.exitCode = 1; }
 }

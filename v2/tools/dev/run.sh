@@ -28,9 +28,10 @@
 #   --copy  a throwaway copy of a template's world (`worlds/templates/<template>/facts.json`, such as pond-village) on
 #           the engine built from this checkout, to try a change with a Soul (#9623; docs/development.md, "Try an
 #           engine change"). It lives in a new folder of the system's temporary folder, holds one test Soul already
-#           paired (`<folder>/soul look`), and is gone when this command ends, however it ends (copy.mjs). Its world is
-#           named `<template>-copy-<build>` and every answer carries `X-Souls-Copy`. Its programs get none of the
-#           shell's environment. No --dir, --facts, --bodies, --stock or --host beside it.
+#           paired (`<folder>/soul look`), its creator's commands are `<folder>/god`, for this copy alone, and it is gone
+#           when this command ends, however it ends (copy.mjs). Its world is named `<template>-copy-<build>` and every
+#           answer carries `X-Souls-Copy`. Its programs get none of the shell's environment. No --dir, --facts,
+#           --bodies, --stock or --host beside it.
 #           With a file in the template's place, a copy of the world a creator wrote to it (`god export`), at any
 #           release: read once, never a served world or a world's folder. Its things stand where the file has them, each
 #           by this checkout's entry for its kind; what this engine cannot read ends the run, saying what. No Soul and no
@@ -70,7 +71,7 @@ while [ $# -gt 0 ]; do
     --facts) GIVEN+=" $1" FACTS=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
     --bodies) GIVEN+=" $1" BODIES=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
     --stock) GIVEN+=" $1" STOCK=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
-    *) sed -n '2,46p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,47p' "$0" >&2; exit 2 ;;
   esac
 done
 die() { echo "run.sh: $*" >&2; exit 1; }
@@ -349,6 +350,7 @@ if [ -n "$COPY" ]; then
   echo "copy  a throwaway copy of $COPY on the engine of ${V2_BIN:+V2_BIN, not }this checkout: commit $FROM and $CHANGED changed file(s) in v2/ and content/; build $BUILD"
   if COPY_PKG=$PKG node "$V2/tools/dev/copy.mjs" soul "$DIR" "$BASE" "$BASE/w/$WORLD/"; then
     echo "soul  $DIR/soul look   (then: act <id> --wait, say, help; one test Soul, paired with this copy only)"
+    echo "god   $DIR/god map   (then: describe, place, move, remove; this copy's creator, on this machine, and no other world's)"
   else
     echo "soul  none: the test Soul could not be paired (above); the world is served all the same"
   fi

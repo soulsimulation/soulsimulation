@@ -37,14 +37,10 @@ async function copy(...of) {
   return c;
 }
 const soul = (c, ...words) => JSON.parse(spawnSync(join(c.dir, 'soul'), words, { encoding: 'utf8', timeout: 120_000 }).stdout.trim().split('\n').at(-1));
+const god = (c, ...words) => JSON.parse(spawnSync(join(c.dir, 'god'), words, { encoding: 'utf8', timeout: 120_000 }).stdout.trim().split('\n').at(-1));
 /** The copy's world as its creator, the test person Ada, exports it to `file`. */
-async function exported(c, file) {
-  const asked = soul(c, 'god', 'pair', c.world, '--creator', `creator-${readFileSync(join(c.dir, 'creator'), 'utf8').trim()}`);
-  const yes = await fetch(new URL('/v1/pair/approve', c.world), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: asked.code, confirm: true, test_person: 'Ada' }) });
-  assert.ok(yes.ok, `the approval answered ${yes.status}`);
-  soul(c, 'god', 'start');
-  for (const end = Date.now() + 60_000; !soul(c, 'god', 'status').connected; await sleep(250)) assert.ok(Date.now() < end, 'the creator is not connected');
-  const did = soul(c, 'god', 'export', file);
+function exported(c, file) {
+  const did = god(c, 'export', file);
   assert.ok(did.ok, JSON.stringify(did));
   return JSON.parse(readFileSync(file, 'utf8'));
 }
@@ -80,7 +76,16 @@ assert.equal(soul(c, 'act', 'life:join', '--wait').phase, 'done');
 const t0 = Date.now(), walked = soul(c, 'act', 'bank-bench', '--wait');
 assert.equal(walked.phase, 'done', JSON.stringify(walked).slice(0, 500));
 console.log(`the Soul walked ${walked.resolved?.metres} m to ${walked.resolved?.name} in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-const files = mkdtempSync(join(tmpdir(), 'export-')), first = await exported(c, join(files, 'mine.souls.json'));
+// Its creator's commands, ready with it: a thing put into the copy is there for its Soul, and they pair no other world.
+const put = god(c, 'place', 'eden:bench', '--at', '-6,0,-4', '--in', god(c, 'describe').nodes?.find((n) => n.kind === 'eden:ground')?.id, '--title', 'Bench of the copy');
+assert.ok(put.ok, JSON.stringify(put));
+for (const end = Date.now() + 10_000; soul(c, 'find', 'Bench of the copy').found?.[0]?.name !== 'Bench of the copy'; await sleep(100)) assert.ok(Date.now() < end, 'the Soul does not see it');
+for (const words of [['god', 'pair'], ['soul', 'pair'], ['soul', 'god', 'pair']]) {
+  const other = spawnSync(join(c.dir, words[0]), [...words.slice(1), 'https://world.invalid/w/other/'], { encoding: 'utf8' });
+  assert.equal(other.status, 2, `${words}: ${other.stdout}`); assert.match(other.stderr, /for no other world/);
+}
+console.log('its creator set a bench in it, which its Soul finds');
+const files = mkdtempSync(join(tmpdir(), 'export-')), first = exported(c, join(files, 'mine.souls.json'));
 c.ids = running(c.dir);
 process.kill(-c.p.pid, 'SIGINT'); await c.closed;   // to its whole group, as a terminal's Ctrl-C is
 await nothingLeft(c, 'Ctrl-C');
@@ -92,7 +97,7 @@ assert.match(new URL(c.world).pathname, /^\/w\/pond-village-copy-[0-9a-f]{8}\/$/
 assert.equal(soul(c, 'act', 'life:join', '--wait').phase, 'done');
 const again = soul(c, 'act', 'bank-bench', '--wait');
 assert.equal(again.phase, 'done', JSON.stringify(again).slice(0, 500));
-const second = await exported(c, join(files, 'again.souls.json'));
+const second = exported(c, join(files, 'again.souls.json'));
 assert.deepEqual(things(second), things(first), 'the copy holds what the file holds, each where it stood');
 assert.deepEqual(second.names, first.names);
 console.log(`a Soul walked to ${again.resolved?.name} in a copy of an export: ${/^from .*/m.exec(c.out)?.[0]}`);
