@@ -19,6 +19,8 @@ export const groundUniforms = {
   uGroundLand: { value: null as THREE.Texture | null },
   /** The same for the wide land around, coarse. */
   uGroundFar: { value: null as THREE.Texture | null },
+  /** Its middle. */
+  uGroundFarAt: { value: new THREE.Vector2() },
   /** How ripples bend, and the slope of low humps. */
   uGroundBend: { value: null as THREE.Texture | null },
   /** 1; larger: every layer goes at a shorter distance, as if pixels were that much larger. */
@@ -81,7 +83,7 @@ vec4 groundBend( vec2 gp ) { return vec4( ( groundSoft( gp, 19.0, vec2( 0.37, 0.
 `;
 export const GROUND_PARS = GROUND_READ + /* glsl */`
 uniform sampler2D uGroundColour, uGroundField, uGroundLand, uGroundFar, uGroundBend;
-uniform vec4 uGroundRegion, uGroundRelief, uGroundMix, uGroundMore; uniform vec3 uGroundSun, uGroundDust, uGroundSand, uGroundRock; uniform vec4 uGroundOwn; uniform float uGroundCoarse;
+uniform vec4 uGroundRegion, uGroundRelief, uGroundMix, uGroundMore; uniform vec3 uGroundSun, uGroundDust, uGroundSand, uGroundRock; uniform vec4 uGroundOwn; uniform vec2 uGroundFarAt; uniform float uGroundCoarse;
 /** A material tinted by the ground's own colour, as bright as it was. */
 vec3 groundTint( vec3 what, vec3 own, float share ) { const vec3 k = vec3( 0.2126, 0.7152, 0.0722 ); return mix( what, own * dot( what, k ) / max( dot( own, k ), 0.02 ), share ); }
 `;
@@ -118,7 +120,7 @@ float groundSparkle = 0.0, groundTouch = 0.0;
     // right behind a thing its shadow begins a little late, and a bright line would run along its foot
     if ( field.r > 0.3 && uGroundSun.y > 0.0 ) groundTouch = smoothstep( 0.54, 0.70, texture2D( uGroundField, gUv + normalize( uGroundSun.xz + 1e-4 ) * 0.22 * uGroundRegion.z ).r ) * step( 0.02, length( uGroundSun.xz ) );
   }
-  if ( gMap < 1.0 ) land += ( 1.0 - gMap ) * texture2D( uGroundFar, ( gp - uGroundRegion.xy ) * ${(1 / FAR).toFixed(8)} + 0.5 ); // laid out from above too, coarsely
+  if ( gMap < 1.0 ) land += ( 1.0 - gMap ) * texture2D( uGroundFar, ( gp - uGroundFarAt ) * ${(1 / FAR).toFixed(8)} + 0.5 ); // laid out from above too, coarsely
   float gather = smoothstep( 0.10, 0.70, field.g ), wild = 1.0 - tended, open = wild * ( 1.0 - gather );
   float steep = smoothstep( 0.96, 0.86, gN.y );
 

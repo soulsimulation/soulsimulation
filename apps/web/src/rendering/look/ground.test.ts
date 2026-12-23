@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { regionFor } from './ground/map.ts';
 import type { GroundMap } from './ground/map.ts';
-import { AT_WALL, CLASSES, driftGeometry, hash, STEP, stoneGeometry, tailGeometry, thickness, UNDERFOOT } from './ground/stones.ts';
+import { AT_WALL, driftGeometry, driftTile, UNDERFOOT } from './ground/drift.ts';
+import { patience, Still } from './ground/still.ts';
+import { CLASSES, hash, STEP, stoneGeometry, tailGeometry, thickness } from './ground/stones.ts';
 import { bodiesOf, restone, Strewn } from './ground/strewn.ts';
 import { groundUniforms } from './ground/surface.ts';
 import { findGround, ground } from './groups/ground.ts';
@@ -95,4 +97,25 @@ void test('strewn rocks become stone where they lay: as many, as large, and give
 
 void test('no stone it adds stands higher than a foot steps over', () => {
   for (const c of CLASSES) for (let k = 0; k < 40; k++) { const size = c.least + (c.most - c.least) * (k / 39), sunk = Math.max(0.06, 1.3 - STEP / size); assert.ok(size * (0.42 - sunk + 0.95) <= STEP + 0.02, `${size}`); }
+});
+
+void test('the ground is drawn again for what was built or moved, not for what moves by itself or is only sorted', () => {
+  const box = (x: number) => { const m = mesh('thing'); m.position.x = x; m.updateMatrixWorld(true); return m; };
+  const wall = box(0), fan = box(100), pool = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial(), 4), m = new THREE.Matrix4();
+  [1, 2, 3, 40].forEach((x, i) => pool.setMatrixAt(i, m.makeTranslation(x, 0, 1))); const all = [wall, fan, pool], still = new Still();
+  still.look(all, 0, 0); assert.ok(still.changed().length > 0); still.drew(); assert.deepEqual(still.changed(), []);
+  [40, 3, 1, 2].forEach((x, i) => pool.setMatrixAt(i, m.makeTranslation(x, 0, 1))); pool.instanceMatrix.needsUpdate = true;
+  still.look(all, 0, 2000); assert.deepEqual(still.changed(), [], 'the same places in another order');
+  pool.setMatrixAt(0, m.makeTranslation(50, 0, 1)); pool.instanceMatrix.needsUpdate = true;
+  still.look(all, 0, 4000); assert.ok(still.changed().length > 0 && still.changed().every((c) => c.x0 === 32), 'one copy moved: only its own square'); still.drew();
+  let redrawn = 0; for (let t = 0; t < 300; t++) { fan.position.x += 1; fan.updateMatrixWorld(true); still.look(all, 0, 6000 + t * 2000); if (still.changed().length) { redrawn++; still.drew(); } }
+  assert.ok(redrawn <= 1, `drawn ${redrawn} times for a thing that never rests`); assert.ok(still.restless(fan) && !still.restless(wall));
+  still.look(all, 0, 6000 + 299 * 2000 + patience(300)); assert.ok(still.changed().length > 0, 'and once more when it rests');
+  still.drew(); wall.position.x = 5; wall.updateMatrixWorld(true); still.look(all, 0, 2e6); assert.equal(still.changed().length, 2, 'a wall moved once counts at once: where it was and where it is');
+});
+void test('sand worked out in tiles is the sand worked out at once, without a seam', () => {
+  const map = flatMap((_i, j) => j === 16), run = (w: Generator<void, THREE.BufferGeometry | null>) => { for (;;) { const s = w.next(); if (s.done) return s.value!; } };
+  const points = (g: THREE.BufferGeometry) => { const p = g.attributes.position, n = g.attributes.normal, out = new Set<string>(); for (let i = 0; i < p.count; i++) out.add([p.getX(i), p.getY(i), p.getZ(i), n.getX(i), n.getY(i), n.getZ(i)].map((v) => v.toFixed(5)).join()); return out; };
+  const whole = points(driftGeometry(map, 0.42)!), tiles = new Set([...points(run(driftTile(map, 0.42, 0, 0, 16, 32))), ...points(run(driftTile(map, 0.42, 16, 0, 32, 32)))]);
+  assert.deepEqual([...tiles].sort(), [...whole].sort());
 });

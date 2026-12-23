@@ -22,8 +22,8 @@ export function hash(i: number, j: number, s: number): number {
   let h = (Math.imul(i, 374761393) + Math.imul(j, 668265263) + Math.imul(s, 1442695041)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; h = Math.imul(h, 2246822519); h ^= h >>> 13;
   return (h >>> 0) / 4294967296;
 }
-const smooth = (a: number, b: number, v: number) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
-function noise(x: number, z: number, s: number) { const i = Math.floor(x), j = Math.floor(z), u = smooth(0, 1, x - i), v = smooth(0, 1, z - j); return (hash(i, j, s) * (1 - u) + hash(i + 1, j, s) * u) * (1 - v) + (hash(i, j + 1, s) * (1 - u) + hash(i + 1, j + 1, s) * u) * v; }
+export const smooth = (a: number, b: number, v: number) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+export function noise(x: number, z: number, s: number) { const i = Math.floor(x), j = Math.floor(z), u = smooth(0, 1, x - i), v = smooth(0, 1, z - j); return (hash(i, j, s) * (1 - u) + hash(i + 1, j, s) * u) * (1 - v) + (hash(i, j + 1, s) * (1 - u) + hash(i + 1, j + 1, s) * u) * v; }
 /** How thick stones lie here, 0 to 1: in loose fields with bare places between, and thicker near what stands there. */
 export function thickness(x: number, z: number, near: number): number {
   const wide = noise(x / 23, z / 23, 5) * 0.55 + noise(x / 5.1, z / 5.1, 6) * 0.45;
@@ -36,7 +36,7 @@ export function thickness(x: number, z: number, near: number): number {
  *  `chips`: small breaks at its corners. `flat`: a slab, split along its bed: level top and bottom, broken sides. */
 export function stoneGeometry(seed: number, chips: number, flat = false, plain = false): THREE.BufferGeometry {
   const cuts: { n: THREE.Vector3; at: number }[] = [], r = (k: number, s: number) => hash(k, seed, s), add = (x: number, y: number, z: number, at: number) => cuts.push({ n: new THREE.Vector3(x, y, z).normalize(), at });
-  if (flat) { add((r(1, 1) - 0.5) * 0.14, 1, (r(1, 2) - 0.5) * 0.14, 0.42 + 0.1 * r(1, 3)); add(0, -1, 0, 0.5); const sides = 7 + Math.floor(r(1, 4) * 4); for (let k = 0; k < sides; k++) { const a = (k + 0.75 * r(k, 5)) / sides * Math.PI * 2; add(Math.cos(a), 0.10 + 0.34 * (r(k, 6) - 0.4), Math.sin(a), 0.70 + 0.26 * r(k, 7)); } }
+  if (flat) { add((r(1, 1) - 0.5) * 0.22, 1, (r(1, 2) - 0.5) * 0.22, 0.42 + 0.1 * r(1, 3)); add(0, -1, 0, 0.5); const sides = 7 + Math.floor(r(1, 4) * 4); for (let k = 0; k < sides; k++) { const a = (k + 0.95 * r(k, 5)) / sides * Math.PI * 2; add(Math.cos(a), 0.05 + 0.6 * (r(k, 6) - 0.4), Math.sin(a), 0.52 + 0.46 * r(k, 7)); } }
   else { const planes = 9 + Math.floor(r(1, 4) * 4); for (let k = 0; k < planes; k++) { const y = 1 - 2 * (k + 0.5) / planes, a = k * 2.399963 + (r(k, 5) - 0.5) * 1.6, w = Math.sqrt(1 - y * y); add(Math.cos(a) * w, y + (r(k, 6) - 0.5) * 0.6, Math.sin(a) * w, 0.50 + 0.42 * r(k, 7)); } }
   const v = new THREE.Vector3(), broken = cuts.length;
   for (let k = 0; k < chips; k++) { const a = r(k, 11) * Math.PI * 2, y = r(k, 12) * 1.5 - 0.45; v.set(Math.cos(a), y, Math.sin(a)).normalize(); let reach = 9; for (let c = 0; c < broken; c++) { const d = cuts[c].n.dot(v); if (d > 1e-3) reach = Math.min(reach, cuts[c].at / d); } cuts.push({ n: v.clone(), at: Math.min(1.2, reach) * (0.86 + 0.10 * r(k, 13)) }); }
@@ -73,7 +73,7 @@ export function tailGeometry(): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(index); g.computeVertexNormals(); return g;
 }
 
-const quiet = (mesh: THREE.Mesh, name: string) => { mesh.name = name; mesh.frustumCulled = false; mesh.castShadow = false; mesh.receiveShadow = true; mesh.raycast = () => {}; mesh.userData.cameraTransparent = true; mesh.userData.lookGround = true; };
+export const quiet = (mesh: THREE.Mesh, name: string) => { mesh.name = name; mesh.frustumCulled = false; mesh.castShadow = false; mesh.receiveShadow = true; mesh.raycast = () => {}; mesh.userData.cameraTransparent = true; mesh.userData.lookGround = true; };
 const shared = { uStoneSun: { value: new THREE.Vector4(1, 0, 1, 1) }, uStoneDust: { value: new THREE.Color(1, 1, 1) } };
 
 /** Rock: a skin, dust on what faces up. `reach`: gone at this many metres; 0: a shape that brings its own `stoneOwn` and `stoneKind`. */
@@ -96,7 +96,7 @@ float stoneNoise( vec3 p ) { vec3 i = floor( p ), t = p - i; t = t * t * ( 3.0 -
   return mix( mix( mix( stoneHash( i ), stoneHash( i + e.yxx ), t.x ), mix( stoneHash( i + e.xyx ), stoneHash( i + e.yyx ), t.x ), t.y ), mix( mix( stoneHash( i + e.xxy ), stoneHash( i + e.yxy ), t.x ), mix( stoneHash( i + e.xyy ), stoneHash( i + e.yyy ), t.x ), t.y ), t.z ); }
 /** How deep the stone's skin lies here: a grain, and on a few stones the bubbles of lava. Each goes before it is smaller than two
  *  points of the screen. */
-float stoneSkin( vec3 p, float px ) { float fine = smoothstep( 0.050, 0.018, px ), pits = vStoneKind.x < 0.22 ? smoothstep( 0.62, 0.92, stoneNoise( p * 9.0 + 5.0 ) ) : 0.0; return 0.55 * stoneNoise( p * 4.0 ) + fine * ( 0.22 * stoneNoise( p * 11.0 + 3.0 ) - 0.45 * pits ); }`)
+float stoneSkin( vec3 p, float px ) { float fine = smoothstep( 0.050, 0.018, px ), pits = vStoneKind.x < 0.22 ? smoothstep( 0.62, 0.92, stoneNoise( p * 9.0 + 5.0 ) ) : 0.0; return ${reach ? '0.0' : '0.42 * smoothstep( 0.10, 0.03, px ) * stoneNoise( p * vec3( 1.3, 9.0, 1.3 ) + 7.0 )'} + 0.55 * stoneNoise( p * 4.0 ) + fine * ( 0.22 * stoneNoise( p * 11.0 + 3.0 ) - 0.45 * pits ); }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 {
   vec3 p = vStoneOwn + vStoneKind.xyy * 13.0; float px = length( fwidth( vStoneOwn ) ), near = smoothstep( 0.13, 0.05, px ), skin = stoneSkin( p, px ), face = inverseTransformDirection( normal, viewMatrix ).y;
@@ -133,10 +133,13 @@ function shadeMaterial(reach: number): THREE.ShadowMaterial {
   m.customProgramCacheKey = () => `look-ground-shade:${reach}`; return m;
 }
 
+/** Only what is in use goes to the card. */
+const send = (a: THREE.InstancedBufferAttribute, count: number) => { a.clearUpdateRanges(); a.addUpdateRange(0, count * a.itemSize); a.needsUpdate = true; };
 type Laid = { spec: StoneClass; meshes: THREE.InstancedMesh[]; shade: THREE.InstancedMesh | null; stone: THREE.InstancedBufferAttribute | null; tails: THREE.InstancedMesh | null; /** Where the camera was when they were laid, and for which map. */ at: THREE.Vector2; made: string };
 export class GroundStones {
   readonly group = new THREE.Group();
   private readonly laid: Laid[] = [];
+  private work: Generator<void, void> | null = null;
   /** `sand`: what the ground wears, for the tails. */
   constructor(sand: THREE.Material) {
     this.group.name = 'look ground stones'; this.group.userData.cameraTransparent = true;
@@ -151,17 +154,22 @@ export class GroundStones {
   /** `sun`: towards it; `share`: how much of the light on level ground is the sun's, 0 to 1. */
   light(sun: THREE.Vector3, share: number, dust: THREE.Color) { shared.uStoneDust.value.copy(dust); const flat = Math.hypot(sun.x, sun.z) || 1; shared.uStoneSun.value.set(sun.x / flat, sun.z / flat, Math.min(9, flat / Math.max(0.05, sun.y)), share); }
   /** Lay them again when the camera has gone on by a part of a class's reach, or the map or the amount is another one: one
-   *  class a frame, so that no frame waits for all. */
-  update(map: GroundMap, eye: THREE.Vector3, amount: number, palette: readonly THREE.Color[], wind: number) {
+   *  class at a time, and no longer in a frame than `until`. */
+  update(map: GroundMap, eye: THREE.Vector3, amount: number, palette: readonly THREE.Color[], wind: number, until = Infinity) {
     if (!map.ready) return;
-    const key = `${map.version}|${amount}|${wind}`, k = this.laid.findIndex((l) => l.made !== key || Math.hypot(eye.x - l.at.x, eye.z - l.at.y) > l.spec.reach * 0.1); if (k < 0) return;
-    const due = this.laid[k]; due.made = key; due.at.set(eye.x, eye.z);
+    if (!this.work) {
+      const key = `${map.version}|${amount}|${wind}`, k = this.laid.findIndex((l) => l.made !== key || Math.hypot(eye.x - l.at.x, eye.z - l.at.y) > l.spec.reach * 0.1); if (k < 0) return;
+      const due = this.laid[k]; due.made = key; due.at.set(eye.x, eye.z); this.work = this.lay(due, k, map, eye.clone(), amount, palette, wind);
+    }
+    do { if (this.work.next().done) { this.work = null; return; } } while (performance.now() < until);
+  }
+  /** Works out where they lie, then hands all of a class over in one go, so that no half-laid field is seen. */
+  private *lay(due: Laid, k: number, map: GroundMap, eye: THREE.Vector3, amount: number, palette: readonly THREE.Color[], wind: number): Generator<void, void> {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), turn = new THREE.Quaternion(), turnTo = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), n = new THREE.Vector3(), p = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color(), one = new THREE.Vector3(1, 1, 1), axis = new THREE.Vector3(), lee = new THREE.Quaternion().setFromAxisAngle(up, -wind), long = new THREE.Vector3();
-    {
       const { spec, meshes, shade, stone, tails } = due, counts = meshes.map(() => 0), most = meshes[0].instanceMatrix.count, high = Math.max(0, eye.y - (map.height(eye.x, eye.z) ?? map.region!.base)), flat = Math.sqrt(Math.max(0, spec.reach ** 2 - high * high)); let shades = 0, tailed = 0;
       const each = Math.max(1, Math.round(spec.dense * amount * spec.cell * spec.cell)), i0 = Math.floor((eye.x - flat) / spec.cell), i1 = Math.floor((eye.x + flat) / spec.cell), j0 = Math.floor((eye.z - flat) / spec.cell), j1 = Math.floor((eye.z + flat) / spec.cell);
-      const lie: number[] = []; // place, cell and number of each
-      if (amount > 0 && flat > 0) for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) for (let e = 0; e < each; e++) {
+      const lie: number[] = [], stone_: number[][] = meshes.map(() => []), tint: number[][] = meshes.map(() => []), shadeAt: number[] = [], tailAt: number[] = [], sizes: number[] = []; // place, cell and number of each
+      if (amount > 0 && flat > 0) for (let j = j0; j <= j1; j++, yield) for (let i = i0; i <= i1; i++) for (let e = 0; e < each; e++) {
         const seed = k * 1000 + e * 11, x = (i + hash(i, j, seed)) * spec.cell, z = (j + hash(i, j, seed + 1)) * spec.cell; if (Math.hypot(x - eye.x, z - eye.z) > flat) continue;
         const contact = map.mark(x, z, 0); if (contact > 0.45) continue;
         if (hash(i, j, seed + 2) > thickness(x, z, map.mark(x, z, 1)) * (1 - 0.5 * map.mark(x, z, 2)) * (1 - 0.8 * map.mark(x, z, 3))) continue;
@@ -169,60 +177,26 @@ export class GroundStones {
       }
       const room = 0.8 * CAP * 5 / Math.max(1, lie.length); // too many: fewer everywhere, not none on one side
       for (let a = 0; a < lie.length; a += 5) {
-        const [x, z, i, j, e] = lie.slice(a, a + 5), seed = k * 1000 + e * 11; if (room < 1 && hash(i, j, seed + 14) > room) continue;
+        if (a % 160 === 0) yield; const x = lie[a], z = lie[a + 1], i = lie[a + 2], j = lie[a + 3], e = lie[a + 4], seed = k * 1000 + e * 11; if (room < 1 && hash(i, j, seed + 14) > room) continue;
         const y = map.height(x, z); if (y === null) continue;
         const dx = (map.height(x + 0.4, z) ?? y) - (map.height(x - 0.4, z) ?? y), dz = (map.height(x, z + 0.4) ?? y) - (map.height(x, z - 0.4) ?? y); n.set(-dx, 0.8, -dz).normalize(); if (n.y < 0.75) continue;
-        const shape = Math.floor(hash(i, j, seed + 3) * spec.shapes) + (Math.hypot(x - eye.x, y - eye.y, z - eye.z) > PLAIN * spec.most ? spec.shapes : 0), mesh = meshes[shape]; if (counts[shape] >= most) continue;
+        const shape = Math.floor(hash(i, j, seed + 3) * spec.shapes) + (Math.hypot(x - eye.x, y - eye.y, z - eye.z) > PLAIN * spec.most ? spec.shapes : 0), own = counts[shape]; if (own >= most) continue;
         const size = spec.least + (spec.most - spec.least) * hash(i, j, seed + 4) ** 3, sunk = Math.max(0.06 + 0.4 * hash(i, j, seed + 5), 1.3 - STEP / size);
         q.setFromUnitVectors(up, n); axis.set(hash(i, j, seed + 6) - 0.5, 0, hash(i, j, seed + 7) - 0.5).normalize(); turn.setFromAxisAngle(up, hash(i, j, seed + 8) * 6.2832);
         p.set(x, y, z);
-        if (shade && stone && shades < CAP) { m.compose(p, q, one); shade.setMatrixAt(shades, m); stone.setXY(shades++, size * 0.86, size * (0.66 - sunk * 0.7)); }
-        if (tails && tailed < CAP) { tails.setMatrixAt(tailed++, m.compose(p, turnTo.copy(q).multiply(lee), long.set(size * (1.7 + 1.5 * hash(i, j, seed + 13)), size * (0.22 - 0.2 * sunk), size * 0.8))); }
+        if (shade && stone && shades < CAP) { shades++; shadeAt.push(...m.compose(p, q, one).elements); sizes.push(size * 0.86, size * (0.66 - sunk * 0.7)); }
+        if (tails && tailed < CAP) { tailed++; tailAt.push(...m.compose(p, turnTo.copy(q).multiply(lee), long.set(size * (1.7 + 1.5 * hash(i, j, seed + 13)), size * (0.22 - 0.2 * sunk), size * 0.8)).elements); }
         q.multiply(turn).multiply(turn.setFromAxisAngle(axis, (hash(i, j, seed + 9) - 0.5) * 0.7));
-        p.addScaledVector(n, size * (0.42 - sunk)); s.setScalar(size); m.compose(p, q, s); mesh.setMatrixAt(counts[shape], m);
+        p.addScaledVector(n, size * (0.42 - sunk)); s.setScalar(size); stone_[shape].push(...m.compose(p, q, s).elements);
         const pick = hash(i, j, seed + 10), v = hash(i, j, seed + 12); // stones broken off the rock around, each a little its own
         if (palette.length) c.copy(palette[Math.min(palette.length - 1, Math.floor(pick ** 1.6 * palette.length))]); else map.tint(x, z, c).multiplyScalar(0.5);
         c.multiplyScalar(0.8 + 0.7 * v);
-        mesh.setColorAt(counts[shape]++, c);
+        counts[shape]++; tint[shape].push(c.r, c.g, c.b);
       }
-      meshes.forEach((mesh, a) => { mesh.count = counts[a]; mesh.visible = counts[a] > 0; mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; });
-      if (tails) { tails.count = tailed; tails.visible = tailed > 0; tails.instanceMatrix.needsUpdate = true; }
-      if (shade && stone) { shade.count = shades; shade.visible = shades > 0; shade.instanceMatrix.needsUpdate = stone.needsUpdate = true; }
-    }
+      meshes.forEach((mesh, a) => { mesh.instanceMatrix.array.set(stone_[a]); mesh.instanceColor!.array.set(tint[a]); mesh.count = counts[a]; mesh.visible = counts[a] > 0; send(mesh.instanceMatrix, counts[a]); send(mesh.instanceColor!, counts[a]); });
+      if (tails) { tails.instanceMatrix.array.set(tailAt); tails.count = tailed; tails.visible = tailed > 0; send(tails.instanceMatrix, tailed); }
+      if (shade && stone) { shade.instanceMatrix.array.set(shadeAt); stone.array.set(sizes); shade.count = shades; shade.visible = shades > 0; send(shade.instanceMatrix, shades); send(stone, shades); }
   }
   get count() { return this.laid.reduce((n, l) => n + l.meshes.reduce((a, m) => a + m.count, 0), 0); }
-  dispose() { this.group.removeFromParent(); for (const { meshes, shade, tails } of this.laid) { if (tails) { tails.geometry.dispose(); tails.dispose(); } for (const m of [...meshes, ...(shade ? [shade] : [])]) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); m.dispose(); } } }
+  dispose() { this.work = null; this.group.removeFromParent(); for (const { meshes, shade, tails } of this.laid) { if (tails) { tails.geometry.dispose(); tails.dispose(); } for (const m of [...meshes, ...(shade ? [shade] : [])]) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); m.dispose(); } } }
 }
-
-/** Height of the sand gathered at a place, as a share of the most there is. */
-export const gathered = (mark: number) => smooth(0.08, 0.85, mark);
-/** Metres: sand lies this high at a wall's face and slopes as loose sand does; where a body can stand it hides no foot. */
-export const AT_WALL = 0.2, UNDERFOOT = 0.05;
-/** Metres to either side within which two things make a doorway: the way through stays swept. */
-const PASSAGE = 1.8, WAYS = [[1, 0], [0, 1], [1, 1], [1, -1]] as const;
-/** The gathered sand as a mesh over the map's own squares, where it is at least a finger high. It sinks into the ground at
- *  its foot, and wears the ground's own look, so no border shows. */
-export function driftGeometry(map: GroundMap, most: number): THREE.BufferGeometry | null {
-  const r = map.region; if (!r || !map.ready || !(most > 0)) return null;
-  const n = map.side, step = r.size / n, least = 0.012, sink = 0.016, ids = new Map<number, number>(), pos: number[] = [], index: number[] = [];
-  const x = (i: number) => r.x + ((i + 0.5) / n - 0.5) * r.size, z = (j: number) => r.z + ((j + 0.5) / n - 0.5) * r.size;
-  const high = new Float32Array(n * n), stands = (i: number, j: number) => map.stands(i, j);
-  // is something within two metres this way? and is this a way through: something on both sides, and nothing ahead or behind
-  const near = (i: number, j: number, a: number, b: number) => { for (let k = 1; k <= Math.round(PASSAGE / step / Math.hypot(a, b)); k++) if (stands(i + a * k, j + b * k)) return true; return false; };
-  const passage = (i: number, j: number) => WAYS.some(([a, b]) => near(i, j, a, b) && near(i, j, -a, -b) && !near(i, j, b, -a) && !near(i, j, -b, a));
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const g = map.mark(x(i), z(j), 1); if (g < 0.08) continue;
-    const full = most * gathered(g) * (0.72 + 0.56 * noise(x(i) / 1.9, z(j) / 1.9, 9));
-    high[j * n + i] = stands(i, j) ? Math.min(full, AT_WALL) : full <= least || passage(i, j) ? 0 : UNDERFOOT * (1 - Math.exp(-full / UNDERFOOT));
-  }
-  const rise = (i: number, j: number) => high[j * n + i];
-  const id = (i: number, j: number): number => { const k = j * n + i; let v = ids.get(k); if (v === undefined) { const y = map.height(x(i), z(j)); v = y === null ? -1 : pos.push(x(i), y + rise(i, j) - sink, z(j)) / 3 - 1; ids.set(k, v); } return v; };
-  for (let j = 1; j < n - 2; j++) for (let i = 1; i < n - 2; i++) {
-    if (Math.max(rise(i, j), rise(i + 1, j), rise(i, j + 1), rise(i + 1, j + 1)) < least) continue;
-    const a = id(i, j), b = id(i + 1, j), c = id(i, j + 1), d = id(i + 1, j + 1); if (a < 0 || b < 0 || c < 0 || d < 0) continue;
-    index.push(a, c, b, b, c, d);
-  }
-  if (!index.length) return null;
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(index); g.computeVertexNormals(); g.computeBoundingSphere(); return g;
-}
-export function driftMesh(geometry: THREE.BufferGeometry, material: THREE.Material): THREE.Mesh { const m = new THREE.Mesh(geometry, material); quiet(m, 'look ground drift'); m.frustumCulled = true; return m; }

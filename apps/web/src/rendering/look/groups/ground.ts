@@ -8,7 +8,9 @@ import { insertShaderText } from '../material-hooks.ts';
 import { registerLookFrame, registerLookPatch, type LookFrameContext } from '../registry.ts';
 import { GroundDetail } from '../ground/detail.ts';
 import { GroundMap, regionFor, type MapThing } from '../ground/map.ts';
-import { driftGeometry, driftMesh, GroundStones } from '../ground/stones.ts';
+import { Drift } from '../ground/drift.ts';
+import { meets, Still, type Square } from '../ground/still.ts';
+import { GroundStones } from '../ground/stones.ts';
 import { rises, skylineMaterial, skylineUniforms } from '../ground/skyline.ts';
 import { Strewn } from '../ground/strewn.ts';
 import { GROUND_LIT, GROUND_MAIN, GROUND_OWN, GROUND_PARS, groundUniforms } from '../ground/surface.ts';
@@ -67,16 +69,20 @@ registerLookPatch({
     && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', GROUND_LIT, 'before'),
 });
 
-/** Seconds between two looks at what stands there. */
-const LOOK_AGAIN_MS = 2000, MAP_AGAIN_MS = 5000;
+/** Between two looks at what stands there; and how long a frame works on sand and stones. */
+const LOOK_AGAIN_MS = 2000, WORK_MS = 1.2;
 let skyline: { mesh: THREE.Mesh; was: THREE.Material; now: THREE.Material } | null = null;
 type Worn = { mesh: THREE.Mesh; was: THREE.Material; now: THREE.Material };
-let detail: GroundDetail | null = null, map: GroundMap | null = null, stones: GroundStones | null = null, drift: THREE.Mesh | null = null, driftOf = '', wear: THREE.MeshStandardMaterial | null = null, tail: THREE.MeshStandardMaterial | null = null;
-let strewn: Strewn | null = null;
-let worn: Worn[] = [], copies = new Map<THREE.Material, THREE.Material>(), lookedAt = -Infinity, mappedAt = -Infinity, seen = '', mapped = '', standing: MapThing[] = [];
+let detail: GroundDetail | null = null, map: GroundMap | null = null, stones: GroundStones | null = null, drift: Drift | null = null, wear: THREE.MeshStandardMaterial | null = null, tail: THREE.MeshStandardMaterial | null = null;
+let strewn: Strewn | null = null, breaking = false, still = new Still(), changes: Square[] = [], shown = -1, afresh = true;
+/** For the probe: script time of the last frame, and why the last picture from above was begun. */
+let took = 0, why = '';
+let worn: Worn[] = [], copies = new Map<THREE.Material, THREE.Material>(), lookedAt = -Infinity, standing: MapThing[] = [];
 const forward = new THREE.Vector3(), sun = new THREE.Vector3();
 
 /** What of the scene is ground, and what stands on it and keeps still: no glass, nothing soft, no body that walks. */
+/** Another drawing stands in for this one (#9941: plants the page grows itself, in one mesh beside it). It still says where they stand. */
+const grownBeside = (plants: readonly string[], mesh: THREE.Mesh) => !!mesh.userData.undrawn && !!mesh.parent?.children.some((o) => (o as THREE.BatchedMesh).isBatchedMesh && lookMatches(plants, (o as THREE.BatchedMesh).material as THREE.Material, o));
 export function findGround(scene: THREE.Scene, of: readonly string[], plants: readonly string[]): { ground: THREE.Mesh[]; standing: MapThing[] } {
   const ground: THREE.Mesh[] = [], standing: MapThing[] = [];
   const visit = (o: THREE.Object3D) => {
@@ -85,7 +91,7 @@ export function findGround(scene: THREE.Scene, of: readonly string[], plants: re
     if (mesh.isMesh && mesh.geometry.attributes.position) {
       const m = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
       if (lookMatches(of, m, mesh)) ground.push(mesh);
-      else if (!m.transparent && m.visible && !(m as unknown as THREE.ShaderMaterial).isShaderMaterial && !(mesh as unknown as THREE.SkinnedMesh).isSkinnedMesh && !(mesh as unknown as THREE.BatchedMesh).isBatchedMesh && !o.userData.shadowProxy && m.colorWrite) standing.push({ object: mesh, plant: lookMatches(plants, m, mesh) });
+      else if (!m.transparent && m.visible && !(m as unknown as THREE.ShaderMaterial).isShaderMaterial && !(mesh as unknown as THREE.SkinnedMesh).isSkinnedMesh && !(mesh as unknown as THREE.BatchedMesh).isBatchedMesh && !o.userData.shadowProxy && m.colorWrite) standing.push({ object: mesh, plant: lookMatches(plants, m, mesh) || grownBeside(plants, mesh) });
     }
     for (const c of o.children) visit(c);
   };
@@ -105,7 +111,6 @@ function paintSkyline(scene: THREE.Scene, on: boolean) {
   if (!mesh.geometry.attributes.rise) mesh.geometry.setAttribute('rise', rises(mesh.geometry));
   mesh.material = now; skyline = { mesh, was, now };
 }
-const nameOf = (m: THREE.Mesh) => `${m.id}:${m.geometry.id}:${(m as THREE.InstancedMesh).isInstancedMesh ? `${(m as THREE.InstancedMesh).count}/${(m as THREE.InstancedMesh).instanceMatrix.version}` : m.matrixWorld.elements.slice(12, 15).map((v) => v.toFixed(1)).join()}`;
 
 /** The material a ground mesh wears while the look is on: its own, copied, with the hooks it had before the look. */
 function dress(meshes: readonly THREE.Mesh[]) {
@@ -121,15 +126,15 @@ function undress() { for (const { mesh, was, now } of worn) if (mesh.material ==
 function forget(scene?: THREE.Scene) {
   strewn?.dispose(scene); strewn = null;
   if (skyline) { if (skyline.mesh.material === skyline.now) skyline.mesh.material = skyline.was; skyline.now.dispose(); skyline = null; }
-  undress(); stones?.dispose(); drift?.removeFromParent(); drift?.geometry.dispose(); wear?.dispose(); tail?.dispose(); map?.dispose(); detail?.dispose();
-  detail = null; map = null; stones = null; drift = null; wear = tail = null; standing = []; driftOf = seen = mapped = ''; lookedAt = mappedAt = -Infinity;
+  undress(); stones?.dispose(); drift?.dispose(); wear?.dispose(); tail?.dispose(); map?.dispose(); detail?.dispose();
+  detail = null; map = null; stones = null; drift = null; wear = tail = null; standing = []; changes = []; still = new Still(); breaking = false; afresh = true; shown = -1; lookedAt = -Infinity;
   const u = groundUniforms; u.uGroundDetail.value = u.uGroundColour.value = u.uGroundField.value = u.uGroundLand.value = u.uGroundFar.value = u.uGroundBend.value = null; u.uGroundRegion.value.w = 0;
 }
 const luminance = (c: THREE.Color, k: number) => (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) * k;
 
 registerLookFrame({
   id: 'ground', order: 60,
-  start: ({ scene }) => () => forget(scene),
+  start: ({ scene }) => { (globalThis as { __lookGround?: unknown }).__lookGround = () => ({ maps: map?.version ?? 0, making: !!map?.busy, ms: took, why }); return () => forget(scene); }, // probe
   frame({ renderer, scene, camera, record, tier, changed, light, target }: LookFrameContext) {
     const v = record.ground;
     if (tier !== 'full' || !v.of.length) { if (detail) forget(scene); return; }
@@ -138,32 +143,42 @@ registerLookFrame({
     map ??= new GroundMap();
     if (changed) {
       u.uGroundRelief.value.set(v.ripples, v.crust, v.lumps, v.grains); u.uGroundMix.value.set(v.border, v.dust, 0, v.sand); u.uGroundMore.value.set(v.sparkle, Math.cos(wind), Math.sin(wind), v.bedrock);
-      u.uGroundCoarse.value = v.coarse; u.uGroundDust.value.set(v.dustColor); u.uGroundSand.value.set(v.sandColor); u.uGroundRock.value.set(v.rockColor); u.uGroundOwn.value.set(v.own, v.ownTended, 1 - v.skyline, v.tendedLight); const s = skylineUniforms; s.uRockAmount.value = v.skyline; s.uRockDust.value.set(v.dustColor); s.uRockSand.value.set(v.sandColor); s.uRockStone.value.set(v.rockColor); lookedAt = -Infinity; mapped = ''; driftOf = '';
+      u.uGroundCoarse.value = v.coarse; u.uGroundDust.value.set(v.dustColor); u.uGroundSand.value.set(v.sandColor); u.uGroundRock.value.set(v.rockColor); u.uGroundOwn.value.set(v.own, v.ownTended, 1 - v.skyline, v.tendedLight); const s = skylineUniforms; s.uRockAmount.value = v.skyline; s.uRockDust.value.set(v.dustColor); s.uRockSand.value.set(v.sandColor); s.uRockStone.value.set(v.rockColor); lookedAt = -Infinity; afresh = true;
     }
     sun.copy(light.sun.position).sub(light.sun.target.position).normalize(); u.uGroundSun.value.copy(sun);
-    if (now - lookedAt >= LOOK_AGAIN_MS) {
-      lookedAt = now; if (v.rocks.length || v.instead.length || strewn) (strewn ??= new Strewn()).dress(named(scene, v.rocks), named(scene, v.instead), v.stoneColors, `${v.rocks}|${v.instead}`);
-      const found = findGround(scene, v.of, v.plants); dress(found.ground); paintSkyline(scene, v.skyline > 0); standing = found.standing;
-      seen = [...found.ground, ...standing.map((t) => t.object)].map(nameOf).join(' ');
+    const until = now + WORK_MS;
+    if (now - lookedAt >= LOOK_AGAIN_MS || breaking) {
+      breaking = (v.rocks.length || v.instead.length || strewn) ? (strewn ??= new Strewn()).dress(named(scene, v.rocks), named(scene, v.instead), v.stoneColors, `${v.rocks}|${v.instead}`) : false;
+      if (now - lookedAt >= LOOK_AGAIN_MS) {
+        lookedAt = now; const found = findGround(scene, v.of, v.plants); dress(found.ground); paintSkyline(scene, v.skyline > 0);
+        still.look([...found.ground, ...found.standing.map((t) => t.object)], found.ground.length, now); standing = found.standing.filter((t) => !still.restless(t.object)); changes = still.changed();
+      }
     }
-    // the picture from above: when the camera has gone on, and when something was built, moved or taken away
-    const region = regionFor(camera.position, camera.getWorldDirection(forward), map.region ? map.height(target.x, target.z) ?? map.region.base : target.y, v.square, map.region), key = `${v.plants}|${v.tended}|${v.wind}|${seen}`;
-    if (worn.length && (region !== map.region || (key !== mapped && (mapped === '' || now - mappedAt >= MAP_AGAIN_MS)))) {
-      mapped = key; mappedAt = now; const all = worn.map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) }));
-      map.draw(renderer, region, all, standing, { contact: 0.3, gather: 1.25, growth: 0.95, wind }, detail.texture);
-      u.uGroundColour.value = map.colour.texture; u.uGroundField.value = map.field.texture; u.uGroundLand.value = map.land.texture; u.uGroundFar.value = map.far.texture; u.uGroundBend.value = map.bend.texture; u.uGroundRegion.value.set(region.x, region.z, 1 / region.size, 1);
+    // the pictures from above, a piece a frame: when the camera has gone on, and when something was built, moved or taken away
+    if (worn.length && !map.busy && !breaking) {
+      const last = map.region, region = regionFor(camera.position, camera.getWorldDirection(forward), last ? map.height(target.x, target.z) ?? last.base : target.y, v.square, last), h = region.size / 2;
+      if (region !== last || afresh || changes.some((c) => meets(c, { x0: region.x - h, z0: region.z - h, x1: region.x + h, z1: region.z + h }))) {
+        why = afresh ? 'first' : region !== last ? 'on' : `changed ${changes.length}`; if (afresh) { changes = [{ x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity }]; map.farAt.set(Infinity, Infinity); } afresh = false;
+        map.start(renderer, region, worn.map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) })), standing, { contact: 0.3, gather: 1.25, growth: 0.95, wind }, detail.texture);
+        if (!wear) { wear = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); wear.name = 'look ground drift'; grounds.add(wear); }
+        if (!drift) { drift = new Drift(wear); scene.add(drift.group); }
+        drift.touch(changes); still.drew(); changes = [];
+      }
     }
-    if (map.ready && driftOf !== `${map.version}|${v.drift}`) {
-      driftOf = `${map.version}|${v.drift}`; drift?.removeFromParent(); drift?.geometry.dispose(); drift = null;
-      const shape = driftGeometry(map, v.drift);
-      if (shape) { if (!wear) { wear = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); wear.name = 'look ground drift'; grounds.add(wear); } drift = driftMesh(shape, wear); scene.add(drift); }
+    map.step();
+    if (map.version !== shown) {
+      shown = map.version; const r = map.region;
+      if (r) { u.uGroundColour.value = map.colour.texture; u.uGroundField.value = map.field.texture; u.uGroundLand.value = map.land.texture; u.uGroundBend.value = map.bend.texture; u.uGroundRegion.value.set(r.x, r.z, 1 / r.size, 1); }
     }
+    if (map.region) { u.uGroundFar.value = map.far.texture; u.uGroundFarAt.value.copy(map.farAt); }
+    drift?.update(map, v.drift, until);
     const direct = luminance(light.sun.color, light.sun.intensity) * Math.max(0, sun.y), rest = luminance(light.hemi.color, light.hemi.intensity);
     skylineUniforms.uRockSun.value.copy(sun); skylineUniforms.uRockShare.value = direct > 0 ? Math.min(1, 1.3 * direct / (direct + rest)) : 0;
     if (v.stones > 0) {
       if (!stones) { tail = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); tail.name = 'look ground tail'; tail.defines = { ...tail.defines, GROUND_TAIL: '' }; grounds.add(tail); stones = new GroundStones(tail); scene.add(stones.group); }
       stones.light(sun, direct > 0 ? Math.min(0.9, direct / (direct + rest + 0.25)) : 0, u.uGroundDust.value);
-      stones.update(map, camera.position, v.stones / Math.max(1, v.coarse), v.stoneColors.map((c) => new THREE.Color(c)), wind);
+      stones.update(map, camera.position, v.stones / Math.max(1, v.coarse), v.stoneColors.map((c) => new THREE.Color(c)), wind, until);
     } else if (stones) { stones.dispose(); tail?.dispose(); stones = null; }
+    took = performance.now() - now;
   },
 });
