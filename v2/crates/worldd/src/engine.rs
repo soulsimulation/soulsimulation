@@ -957,6 +957,9 @@ pub struct Engine {
     /// #5378: (crew, Soul) pairs whose gone member still holds the crew's part up alone, already said
     /// (`souls:hold-kept`): since when its client has been away, and the crew's members then.
     kept_named: BTreeMap<(Id, Id), (Micros, usize)>,
+    /// #9493: the Souls whose clients are lost and whose bodies hold on alone to a load no place near takes, by crew and
+    /// Soul: since when each has been away, and its crew's members then.
+    held_on: BTreeMap<(Id, Id), (Micros, usize)>,
     /// #7320: the Souls of a withdrawn kind's activity kept holding a part alone (their leave would drop it), by
     /// (activity, Soul), with how many members it had then: named once, and asked again when its crew changes.
     withdraw_kept: BTreeMap<(Id, Id), usize>,
@@ -3927,6 +3930,7 @@ impl Engine {
             raise_specs: BTreeMap::new(),
             raising: BTreeMap::new(),
             kept_named: BTreeMap::new(),
+            held_on: BTreeMap::new(),
             withdraw_kept: BTreeMap::new(),
             taking: BTreeMap::new(),
             take_lifting: BTreeSet::new(),
@@ -10471,7 +10475,7 @@ impl Engine {
     }
 
     /// The Souls kept holding a part alone ([`Engine::gone`]) whose crew's members changed since (another holder
-    /// joined, or one left), with since when each has been away: to be asked again. Kept holds whose crew ended are
+    /// joined, or one left), and those holding on to a load no place took whose load is down since (#9493), with since when each has been away: to be asked again. Kept holds whose crew ended are
     /// forgotten.
     pub fn kept_changed(&mut self) -> Vec<(Id, Micros)> {
         let acts = &self.activities;
@@ -10485,6 +10489,19 @@ impl Engine {
                 out.push((*soul, *since));
             }
         }
+        // #9493: one holding on to a load no place took, once the load is down or its crew changed.
+        let held_on = std::mem::take(&mut self.held_on);
+        for ((a, soul), (since, n)) in held_on {
+            let Some(now) = self.activities.members(a).map(<[_]>::len) else {
+                continue;
+            };
+            let up = self.carries.contains_key(&a) || self.carry_landings.contains_key(&a);
+            if up && now == n {
+                self.held_on.insert((a, soul), (since, n));
+            } else {
+                out.push((soul, since));
+            }
+        }
         out.sort();
         out.dedup();
         out
@@ -10492,6 +10509,8 @@ impl Engine {
 
     /// Forgets the kept holds of the Souls `away` no longer says have been away since then (their clients came back).
     pub fn kept_retain(&mut self, away: impl Fn(Id) -> Option<Micros>) {
+        self.held_on
+            .retain(|(_, soul), (since, _)| away(*soul) == Some(*since));
         self.kept_named
             .retain(|(_, soul), (since, _)| away(*soul) == Some(*since));
     }
@@ -10569,13 +10588,19 @@ impl Engine {
             || self.raise_parked(activity);
         // #9493: its body still has the load, and where the load may land is not judged yet: it holds on until it is down.
         // One of a withdrawn kind does not: its activity ends, as before.
-        if carried
-            && matches!(why, WorldLeave::Gone(_))
-            && self.landing_owed(c, tree, activity, m.body, None, now)
-        {
-            self.say_owed(tree, activity, now);
-            self.slow_down(activity, now);
-            return Left::Again;
+        if carried && let WorldLeave::Gone(since) = why {
+            let owed = self.landing_owed(c, tree, activity, m.body, None, now);
+            if owed != lowering::Owed::No {
+                self.say_owed(tree, activity, now);
+                self.slow_down(activity, now);
+                if owed == lowering::Owed::Soon {
+                    return Left::Again;
+                }
+                // Nothing here may keep the world from its sleep: asked again once something has changed.
+                let n = self.activities.members(activity).map_or(0, <[_]>::len);
+                self.held_on.insert((activity, soul), (since, n));
+                return Left::Done;
+            }
         }
         if carried
             && let Err(r) = self.carrier_leaves(
@@ -12864,8 +12889,12 @@ impl Engine {
     /// answer is read before it sleeps.
     /// #9464: nor while a restart still owes a load its first try, or one is tried beside the clock.
     pub fn landing_judged(&self) -> bool {
+        // #9493: but for one asked slowly: no place took it, and a wake asks again.
         self.restart_owes()
-            || self.carries.keys().any(|a| self.probe_out(*a))
+            || self
+                .carries
+                .keys()
+                .any(|a| !self.slow.contains_key(a) && self.probe_out(*a))
             || self.trials.values().any(crate::stalled::Trial::awaited)
     }
 

@@ -1969,6 +1969,8 @@ struct Open {
 /// How long an accepted leave of the world waits at most, in world time, for the load the Soul holds alone to come down
 /// (#9493). Coming down and its judgment take a second or two; past this it leaves as it did before.
 const LEAVE_WAITS_MOST: Micros = 30 * replica::time::MICROS_PER_SECOND;
+// Over before a world still since that leave was asked could go to sleep.
+const _: () = assert!(LEAVE_WAITS_MOST < supervisor::sleep::QUIET_US);
 
 /// A Soul's accepted leave of the world, waiting for the load it holds alone to come down (#9493), until `until` at
 /// most: that end is on its row among the open acts, so a restart, or a second ask, never moves it.
@@ -11858,6 +11860,8 @@ impl Clock {
             // #7408: a landing judged off the clock is answered, and the load goes down, before the world sleeps.
             && self.seated.is_empty()
             && self.engine.as_ref().is_none_or(|e| !e.landing_judged())
+            // #9493: an accepted leave that waits for its load is done first, or its time is over (LEAVE_WAITS_MOST).
+            && self.leaves_waiting.is_empty()
             && self.bodies.as_ref().is_none_or(Bodies::still)
     }
 
