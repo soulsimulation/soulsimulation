@@ -1098,7 +1098,12 @@ fn a_served_public_part_is_synced_in_one_wait() {
         int(&health, "part_waits"),
     );
     println!("{parts} parts, {syncs} files synced, {waits} waits");
-    assert_eq!(waits, parts, "one wait a part");
+    // Never more waits than parts. Fewer when the disk held some up: what waits for it is synced together and shares
+    // one wait (#8092, `what_waits_for_a_slow_disk_is_written_in_one_wait`).
+    assert!(
+        (1..=parts).contains(&waits),
+        "one wait a part, or one for parts that waited together: {waits} waits for {parts} parts"
+    );
     assert!(
         syncs >= parts && syncs <= 8 * parts,
         "each of a part's files synced once: {syncs} for {parts} parts"
@@ -1615,10 +1620,19 @@ fn r17_a_world_whose_store_times_out_at_start_listens_serves_and_ships_once_it_a
     w.line("listening");
     until("shipping", "current", Duration::from_secs(30));
     until("archive", "current", Duration::from_secs(30));
+    // `current` says that its archive is open, not that it wrote a bundle: the last start here reads one.
+    let end = Instant::now() + Duration::from_secs(30);
+    while !s.paths().iter().any(|p| p.contains("/bundles/")) {
+        assert!(
+            Instant::now() < end,
+            "the first start writes bundles: {:?}",
+            s.paths()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
     w.kill();
-    let bundles = s.paths().iter().any(|p| p.contains("/bundles/"));
     println!(
-        "the store after the first start: {} objects, bundles {bundles}",
+        "the store after the first start: {} objects",
         s.paths().len()
     );
     let _ = std::fs::remove_file(&health);
@@ -1699,7 +1713,6 @@ fn r17_a_world_whose_store_times_out_at_start_listens_serves_and_ships_once_it_a
     w.kill();
 
     // Production's exact read: only the archive's bundle reads held, 45 s, past the reads' own patience (about 34 s).
-    assert!(bundles, "the first start wrote bundles");
     let _ = std::fs::remove_file(&health);
     s.stall_reads(usize::MAX, Duration::from_secs(6), "/bundles/");
     let begun = Instant::now();
