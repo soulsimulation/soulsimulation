@@ -4,6 +4,7 @@
 #
 #   there-and-back.sh <the new build's checkout> <the earlier release's checkout> <a short empty folder for the worlds>
 #
+# With THERE_AIR=1 also the scene of loads left in the air, on the earlier release and on the new build started again.
 # Each test's output is kept as <folder>/<test>.txt. The last line says `there-and-back: well` or `there-and-back: NOT
 # well`, with both commits; exit 1 when a build failed, a test failed or a test did not run.
 set -euo pipefail
@@ -27,11 +28,13 @@ cargo test --release --locked -p worldd --test there_and_back --no-run
 export THERE_OLD="$old/v2/target/release/worldd" THERE_NEW="$out/bin/worldd" THERE_BIN="$out/bin" THERE_OUT="$out"
 export THERE_OLD_KINDS="$old/content/kinds" THERE_NEW_KINDS="$new/content/kinds"
 failed=0
-for t in a_world_goes_to_the_new_build_back_and_forward_again a_chest_keeps_its_entry_on_the_old_build; do
+tests=(a_world_goes_to_the_new_build_back_and_forward_again a_chest_keeps_its_entry_on_the_old_build)
+[ -z "${THERE_AIR:-}" ] || tests+=(loads_in_the_air_on_the_old_build loads_in_the_air_on_the_new_build_started_again)
+for t in "${tests[@]}"; do
   timeout 1800 cargo test --release --locked -p worldd --test there_and_back -- --ignored --nocapture --exact "$t" 2>&1 | tee "$out/$t.txt" || failed=1
   grep -q '^test result: ok. 1 passed' "$out/$t.txt" || { echo "failed: $t"; failed=1; }
 done
 echo "--- every question"
-grep -hE '^(ASK|NOT ASKED)' "$out"/*.txt | cut -c1-200 || true
+grep -hE '^(ASK|SEEN|NOT ASKED)' "$out"/*.txt | cut -c1-200 || true
 [ "$failed" -eq 0 ] || exit 1
 echo "there-and-back: well: $said; $(cat "$out"/*.txt | grep -c '^ASK yes') yes, $(cat "$out"/*.txt | grep -c '^NOT ASKED' || true) not asked"

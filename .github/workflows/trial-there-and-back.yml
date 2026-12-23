@@ -5,6 +5,7 @@ on:
     inputs:
       commit: { description: "The new build: a full commit", required: true }
       earlier: { description: The release to go back to, default: v0.197 }
+      air: { description: Also the loads left in the air, type: boolean, default: false }
 run-name: there and back ${{ inputs.commit }}
 permissions:
   contents: read
@@ -32,6 +33,7 @@ jobs:
           path: old/v2/target/release/worldd
           key: trial-there-and-back-worldd-${{ inputs.earlier }}
       - name: There and back
+        env: { THERE_AIR: "${{ inputs.air && '1' || '' }}" }
         run: bash trial/v2/tools/ops/tests/there-and-back.sh new old /tmp/tb
       - name: Keep the older build for a next run
         if: always()
@@ -44,9 +46,9 @@ jobs:
         if: always()
         run: |
           mkdir -p "$RUNNER_TEMP/kept" && cd /tmp/tb && cp -- *.txt "$RUNNER_TEMP/kept/" || true
-          for w in a b; do cp "/tmp/tb/$w/unit/log" "$RUNNER_TEMP/kept/$w-unit.log" || true; done
+          for w in a b c d; do cp "/tmp/tb/$w/unit/log" "$RUNNER_TEMP/kept/$w-unit.log" || true; done
           sudo chown -R "$USER" /tmp/tb || true
-          tar --exclude=builds --exclude='entries*' --exclude='*.tokens' --exclude=tokens -czf "$RUNNER_TEMP/kept/worlds.tgz" a/m b/m || true
+          tar --exclude=builds --exclude='entries*' --exclude='*.tokens' --exclude=tokens -czf "$RUNNER_TEMP/kept/worlds.tgz" */m || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
