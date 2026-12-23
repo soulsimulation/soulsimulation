@@ -59,8 +59,12 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
 - **A world on an old library entry** (#7412). `health.json` has `"entries_held":[{"kind":"…","why":"…"}]` for each kind
   whose new entry the last deploy, or the last `entries take`, did not give the world, and `"entries_pinned":<n>` for a
   fork, whose start pins its own. The world runs well on what it has. The reason says what holds it: a value on that many
-  things, or an entry of the world's own that reads it. Neither field: the world is on the release's entries. The list is
-  the last stage's: after a deploy that staged and did not swap, or rolled back, a start shows it until the next stage.
+  things, or an entry of the world's own that reads it. Neither field: the world is on the release's entries, or a deploy or
+  a rollback put its entries back, and then what it holds is asked again at the next stage. The list is the last
+  stage's: after a deploy that staged and did not swap, or rolled back and left the entries, a start shows it until the
+  next stage. A deploy or a rollback that put the world's entries back (#9512) removes it, a fork's count with it, and
+  says `entries: entries.held removed`: the world is then on its earlier entries, whole or for the kinds that rollback
+  named.
 - **A full disk** (O10, #2806). The running world exits 87 at the first write the disk refuses; nothing unwritten
   was acknowledged. Its restart waits for room before it writes anything: `worldd: disk.full: <free> bytes free under
   the world, <need> to start (<short> short); the start waits for room` (`need` is 4 MiB and the largest checkpoint's
@@ -105,9 +109,30 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
 - **A public stream this build cannot read** (#9486). A world whose public stream began on a later build, switched back
   to one that does not read that stream's format, is degraded as above with the fault `public-stream-format: baseline
   format <n>: this build reads 1 to <m>` (a build from before #9486 says `public-stream-record: baseline identity`). The
-  store is not at fault and no later try reads it: the world serves its Souls with no viewers until it runs a build that
-  reads the format, so move it forward again. Nothing of its log is touched. A world whose stream began on the older
+  store is not at fault and no later try reads it: after the second such refusal the stream is set aside and begun
+  anew (next point), or move the world forward again. Nothing of its log is touched. A world whose stream began on the older
   build keeps that format until its next generation begins, and is served.
+- **A public stream begun anew** (#9486). Some refusals no later try cures: the recovery chain is in a format the
+  build does not read (a world switched back from a later build), the build works out another baseline or state than
+  the chain holds, or the chain is damaged (`public-stream-format`, `public-stream-record`, `stream-recovery`,
+  `stream-recovery-hash`). After two such refusals with the same words the start sets the stream aside and begins it
+  again from the log. The refused chain is kept whole (of earlier sets only the first and the newest two, below):
+  the spool becomes `<world>/stream-backup.aside-<n>/`, with the refusal in
+  `set-aside.txt` and the pointer as it stood; the store keeps the chain, its head copied to
+  `stream-set-aside/<stream>/<n>/head`. The journal says `worldd: the public stream is set aside and begins anew
+  (time <n>): <fault>` once, and `health.json` has
+  `"stream_anew":{"n":…,"state":"pending"|"begun"|"recovered","at_ms":…,"why":…}` from then on (the record is
+  `<world>/stream-anew`). The log is read again from the engine's newest checkpoint; the world serves
+  meanwhile. Of the sets kept, the first and the newest two stay and the ones between are removed as a new one is
+  kept (`stream_anew.kept` lists them); remove one by hand once it has been looked at. Until the first generation
+  nothing is published and viewers keep the old pointer. That generation begins past the log's end, at the world's next record, or after 10 still seconds (or when
+  the world asks to sleep) at the end itself: an address no earlier generation has, so a cache that kept the old
+  stream holds nothing under it. Viewers start again from its baseline. A stream refused again before any start
+  recovered it is not set aside a second time within a day (`worldd: the public stream is not set aside:
+  stream-anew-again`): the world stays degraded as above, and both chains are there to look at. A build from before
+  this rule that starts between the set-aside and the first generation refuses as it refused the stream (it finds
+  the store's copy of the chain, or a pointer and no chain: `stream-recovery-missing`); after it, it finds an
+  ordinary chain.
 - **A public stream behind the world.** The stream writes each half second of the world as a part on its own thread:
   the part's files (its recovery objects, the chain's head, the part and its words, the pointer) are written, synced
   together with one wait on the disk, then named, each after the files it names (until late November 2026, four waits

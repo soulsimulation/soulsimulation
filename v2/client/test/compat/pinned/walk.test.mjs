@@ -14,6 +14,7 @@
 // leg does it; WORLDD, GATEWAYD, DIRECTORYD and TESTWORLD name other builds). Fetching the release needs gh's sign-in
 // or GH_TOKEN; with neither, an unreachable release skips the walk with a line that says so.
 //   node --test client/test/compat/pinned/walk.test.mjs
+// WALK_PART=<k>/<n> walks every n-th release from the k-th, so that n runs side by side walk each release once (ci.sh).
 
 import { strict as assert } from 'node:assert';
 import { spawn } from 'node:child_process';
@@ -194,7 +195,9 @@ async function looked(run) {
 const named = (name, r) => `${name}-${r.version.replaceAll('.', '-')}`;
 
 const pin = readPin();
-for (const r of [pin, ...pin.supported]) {
+const [part, parts] = (process.env.WALK_PART ?? '0/1').split('/').map(Number);
+assert.ok(part >= 0 && part < parts, `WALK_PART=${process.env.WALK_PART}: <k>/<n>, k from 0 to n - 1`);
+for (const r of [pin, ...pin.supported].filter((_, i) => i % parts === part)) {
   test(`${r.version}: from an empty folder, the served client pairs, looks, finds, acts and answers its owner`, { timeout: 180_000 }, async (t) => {
     const set = await servedSet(r, pin, t);
     if (!set) return;

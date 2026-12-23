@@ -561,13 +561,19 @@ fn member_frame_restarts_after_the_lay_without_another_join() {
 /// behind and run its ticks back to back, which a world's off-clock work (a part's maps) does not keep up with
 /// (#8305). A debug build's world reads the step (`WORLDD_TEST_CLOCK_STEP`).
 pub(crate) fn restart_on_time(w: &Seeded, tick: i64) -> Served {
+    restart_on_time_as(w, tick, &[])
+}
+
+/// [`restart_on_time`] with more of its environment set.
+pub(super) fn restart_on_time_as(w: &Seeded, tick: i64, envs: &[(&str, &str)]) -> Served {
     let step = w.dir.with_file_name("clock-step");
     let real = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap();
     let real = i64::try_from(real.as_micros()).unwrap();
     std::fs::write(&step, ((tick + 1) * TICK_US - real).to_string()).unwrap();
-    let env = [("WORLDD_TEST_CLOCK_STEP", step.to_str().unwrap())];
+    let mut env = envs.to_vec();
+    env.push(("WORLDD_TEST_CLOCK_STEP", step.to_str().unwrap()));
     serve_env(w, &w.dir.with_file_name("r"), None, &env)
 }
 
