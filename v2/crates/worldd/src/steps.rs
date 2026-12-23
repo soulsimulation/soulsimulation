@@ -1640,7 +1640,6 @@ impl Engine {
         self.room_checks.retain(|a, _| active(a));
         self.joined_clearances.retain(|a, _| active(a));
         self.stations_off.retain(|a, _| active(a));
-        self.stepped_onto.retain(|(a, _), _| active(a));
         self.unfinished.retain(active);
         let joined = |b: &Id| {
             let mut all = candidates.iter().flat_map(|(_, _, m)| m);
@@ -2001,8 +2000,10 @@ impl Engine {
                 && free.iter().zip(&places).all(|(m, (_, point, _))| {
                     !walking.contains(&(activity, m.body))
                         && b.moving(m.body).is_none()
-                        && c.body(m.body).is_some_and(|b| b.linear == Vec3::ZERO)
-                        && self.on_station(c, (activity, m.body), *point)
+                        && c.body(m.body).is_some_and(|body| {
+                            body.linear == Vec3::ZERO
+                                && apart(body.pose.position, *point) <= crate::bodies::ON_PLACE
+                        })
                 })
             {
                 let result = self.start_work(
@@ -2083,11 +2084,11 @@ impl Engine {
             self.build_wait(&mut tree, activity, short, now);
             for (m, (node, point, facing)) in free.iter().zip(places) {
                 let key = (activity, m.body);
-                if !walking.contains(&key) && self.on_station(c, key, point) {
+                if !walking.contains(&key)
+                    && c.body(m.body)
+                        .is_some_and(|b| apart(b.pose.position, point) <= crate::bodies::ON_PLACE)
+                {
                     continue;
-                }
-                if wide(c, m.body) {
-                    self.stepped_onto.insert(key, point);
                 }
                 todo.push((activity, m.body, m.soul, node, point, facing));
                 joins.insert(key, m.intent);
@@ -2106,19 +2107,6 @@ impl Engine {
                 self.build_wait(&mut tree, a, None, now);
             }
         }
-    }
-
-    /// Whether member `key` (its build and its body) has taken its working place `at`: within [`ON_PLACE`] of it. A
-    /// wider body than the usual one has a few centimetres between its hands' reach and the part's way (#8145), so
-    /// it walks right onto its place first. Where that walk ended short, it works from there as the others do.
-    ///
-    /// [`ON_PLACE`]: crate::bodies::ON_PLACE
-    fn on_station(&self, c: &Controller, key: (Id, Id), at: Vec3) -> bool {
-        c.body(key.1).is_some_and(|b| {
-            let gap = apart(b.pose.position, at);
-            let walked = || !wide(c, key.1) || self.stepped_onto.get(&key) == Some(&at);
-            gap <= skills::route::ON_SPOT || (gap <= crate::bodies::ON_PLACE && walked())
-        })
     }
 
     /// The same final cut as Put, for each idle worker's own size. Only a destination
@@ -4085,11 +4073,6 @@ fn end_contacts(load: &Load) -> Option<[i64; 2]> {
         return None;
     }
     Some(load.grips.map(|g| load.hold_along(g)))
-}
-
-/// Whether `body` is of a wider class than the usual one.
-fn wide(c: &Controller, body: Id) -> bool {
-    body_class(c, body).reach_more_mm() > 0
 }
 
 /// Where a carrier of class `size` may stand beside a lying part, along it and off its line, µm, the first choice
