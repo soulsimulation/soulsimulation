@@ -11,6 +11,7 @@ import { groundUniforms } from './ground/surface.ts';
 import { findGround, ground } from './groups/ground.ts';
 import { lookFrames, lookPatches, type LookPatchContext, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
+import { WORLD_LOOKS } from './worlds.ts';
 import { installNightLighting } from '../../WorldNightLights.ts';
 
 const mesh = (name: string, material: THREE.Material = new THREE.MeshStandardMaterial()) => { const m = new THREE.Mesh(new THREE.BoxGeometry(), material); m.name = name; return m; };
@@ -118,4 +119,11 @@ void test('sand worked out in tiles is the sand worked out at once, without a se
   const points = (g: THREE.BufferGeometry) => { const p = g.attributes.position, n = g.attributes.normal, out = new Set<string>(); for (let i = 0; i < p.count; i++) out.add([p.getX(i), p.getY(i), p.getZ(i), n.getX(i), n.getY(i), n.getZ(i)].map((v) => v.toFixed(5)).join()); return out; };
   const whole = points(driftGeometry(map, 0.42)!), tiles = new Set([...points(run(driftTile(map, 0.42, 0, 0, 16, 32))), ...points(run(driftTile(map, 0.42, 16, 0, 32, 32)))]);
   assert.deepEqual([...tiles].sort(), [...whole].sort());
+});
+
+void test('a plant the page grows itself is a plant to the ground: its published drawing says where, the grown mesh beside it that it is one', () => {
+  const scene = new THREE.Scene(), kinds = new THREE.Group(), pot = (undrawn: boolean) => { const m = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial(), 2); m.name = 'instances:kit/2|0123:{}::0'; m.userData.undrawn = undrawn; return m; };
+  const grown = new THREE.BatchedMesh(4, 100, 100, new THREE.MeshStandardMaterial()); grown.name = 'grown forms'; const hidden = pot(true), drawn = pot(false); kinds.add(hidden, drawn, grown); scene.add(kinds);
+  const plant = (o: THREE.Object3D) => findGround(scene, [], (WORLD_LOOKS['verdelis-eden-1'].ground as { plants: string[] }).plants).standing.find((s) => s.object === o)?.plant;
+  assert.equal(plant(hidden), true); assert.equal(plant(drawn), false); assert.equal(plant(grown), undefined);
 });

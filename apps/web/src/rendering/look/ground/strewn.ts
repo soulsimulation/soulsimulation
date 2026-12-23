@@ -55,9 +55,10 @@ function weather(g: THREE.BufferGeometry, times: number, seed: number, by: THREE
     p = q; n = m;
   }
   const lump = (x: number, y: number, z: number) => { let s = 0; for (const [f, a] of [[2.3, 0.6], [5.1, 0.28], [11.3, 0.14]]) { const j = Math.floor(y * f * 1.6), u = smooth(0, 1, y * f * 1.6 - j); s += a * (noise(x * f, z * f, seed + j * 3) * (1 - u) + noise(x * f, z * f, seed + j * 3 + 3) * u - 0.5); } return s; };
+  const known = new Map<string, number[]>(), at = (x: number, y: number, z: number) => { const k = `${Math.round(x * 1e4)},${Math.round(y * 1e4)},${Math.round(z * 1e4)}`; let v = known.get(k); if (!v) { const h = lump(x, y, z); known.set(k, v = [h, (lump(x + E, y, z) - h) / E, (lump(x, y + E, z) - h) / E, (lump(x, y, z + E) - h) / E]); } return v; }; // most corners are shared by six
   const out = new Float32Array(p.length), facing = new Float32Array(p.length), E = 0.01;
   for (let i = 0; i < p.length; i += 3) {
-    const x = p[i], y = p[i + 1], z = p[i + 2], l = Math.hypot(x, y, z) || 1, h = lump(x, y, z), dx = (lump(x + E, y, z) - h) / E, dy = (lump(x, y + E, z) - h) / E, dz = (lump(x, y, z + E) - h) / E;
+    const x = p[i], y = p[i + 1], z = p[i + 2], l = Math.hypot(x, y, z) || 1, [h, dx, dy, dz] = at(x, y, z);
     out[i] = x + x / l * h * by.x; out[i + 1] = y + y / l * h * by.y; out[i + 2] = z + z / l * h * by.z; // from the middle outward: one way for all that meet in a corner
     const a = n[i] - dx * by.x, b = n[i + 1] - dy * by.y, c = n[i + 2] - dz * by.z, along = (n[i] * dx * by.x + n[i + 1] * dy * by.y + n[i + 2] * dz * by.z); facing[i] = a + n[i] * along; facing[i + 1] = b + n[i + 1] * along; facing[i + 2] = c + n[i + 2] * along;
   }
