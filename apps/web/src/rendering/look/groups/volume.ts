@@ -110,7 +110,7 @@ registerLookFrame({
     const now = performance.now();
     if (!filling && now - lookedAt >= LOOK_AGAIN_MS) {
       lookedAt = now;
-      const next = findLamps(scene, record), key = next.map((l) => `${l.x.toFixed(1)},${l.y.toFixed(1)},${l.z.toFixed(1)},${l.weight.toFixed(2)}`).join(' ');
+      const next = findLamps(scene, record), half = (m: number) => Math.round(m * 2), key = next.map((l) => `${half(l.x)},${half(l.y)},${half(l.z)},${l.weight.toFixed(1)}`).join(' '); // to half a metre: a lamp that bobs is not a new one
       if (key !== found) { found = key; lamps = next; version++; filling = new VolumeFill(box, next, v, THREE.DataUtils.toHalfFloat); }
     }
     if (filling?.step(shot ? Infinity : FILL_MS)) { show(filling, box, v.push); filling = null; }
