@@ -216,7 +216,19 @@ fn walkers_forms() -> String {
         clear.trim_end_matches(", "),
         clear.trim_end_matches(", ")
     );
+    // #8122: a closed ballot: two acts anyone may do, each counted where only the table's owner may read it.
+    let vote = |name: &str| {
+        format!(
+            r#"    "vote_{name}": {{
+      "who": "anyone", "starts": "act", "needs": [], "steps": [],
+      "effects": [{{ "change": "set", "field": "{name}", "by": 1, "event": "voted" }}]
+    }},
+"#
+        )
+    };
     [
+        vote("yes"),
+        vote("no"),
         tidy,
         sit("sit_if_clear", clear, "player"),
         sit("sit_on_top", "", "top"),
@@ -240,6 +252,11 @@ fn opened(
     const HAND: &str = include_str!("../../../../../content/kinds/games/table_hand.json");
     const BAND: &str = include_str!("../../../../../content/kinds/music/band.json");
     const BED: &str = include_str!("../../../../../content/kinds/rest/bed.json");
+    // #8122: the ballot's two counts ([`walkers_forms`]), its owner's alone to read.
+    const VOTES: &str = r#"  "state": {
+    "yes": {"n": 40, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 9, "audience": {"rule": "owner"}},
+    "no": {"n": 41, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 9, "audience": {"rule": "owner"}},
+"#;
     let at = table_at();
     let hand = fullname(CAN);
     let table = parse(
@@ -250,6 +267,13 @@ fn opened(
                 &format!("\"create\", \"kind\": \"{hand}\""),
             )
             .replace("\"eden:table_hand\"", "\"test:can\"")
+            .replace(
+                "  \"state\": {\n",
+                match more {
+                    More::Shipped => "  \"state\": {\n",
+                    _ => VOTES,
+                },
+            )
             .replace(
                 "    \"draw_a_hand\": {",
                 &match more {

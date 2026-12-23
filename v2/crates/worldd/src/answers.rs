@@ -2093,6 +2093,8 @@ struct Clock {
     words_next: Option<String>,
     /// The other body nearest a crowded walk's point, for the next note (field 11, A2-4).
     held_next: Option<Id>,
+    /// #8122: the act that ended and its thing, for the next note (fields 12 and 13, [`Acts::tellable`]).
+    act_next: Option<(String, Id)>,
     /// Where edits and set-downs go to be checked off the clock thread (G1b, #3604): with the world's edits, its
     /// wear or its engine; and whether it takes edits.
     edits: Option<EditQueue>,
@@ -7619,6 +7621,10 @@ impl Clock {
         if let Some(by) = self.held_next.take() {
             fields.insert(11, by.to_value());
         }
+        if let Some((act, thing)) = self.act_next.take() {
+            fields.insert(12, Value::Bytes(act.into_bytes()));
+            fields.insert(13, thing.to_value());
+        }
         if let Some((thing, kind)) = self.passage_next.take() {
             fields.insert(9, thing.to_value());
             fields.insert(10, Value::Bytes(passage_word(kind).as_bytes().to_vec()));
@@ -9655,6 +9661,7 @@ impl Clock {
     /// A form's run ended: an entry naming how (and for a walk that stalled, what blocked it: C21), then its intent's
     /// answer, a receipt when `done`, else a refusal with `why` as its words (what blocked the walk; a move out of
     /// reach: how far and the reach, #5019 follow-up), which only a blocked walk's entry carries too.
+    /// #8122: a done one's entry says which act it was and at what thing (fields 12 and 13), or neither.
     /// #8833: `place` is the place to stand `why` names, when the step that refused named one: answered as
     /// [`Clock::told`] answers an engine act's, the fact beside the words or neither.
     fn form_ended(
@@ -9665,6 +9672,10 @@ impl Clock {
         place: Option<Box<replica::effects::Place>>,
         now: Micros,
     ) {
+        // #8122: which act it was and at what thing, when all of it is everyone's; an act not done changed nothing to
+        // tell of. Asked first, so what is kept of a run nobody waits for (one the world started) goes with it.
+        let told = self.forms.tellable(self.replica.tree(), id);
+        let told = told.filter(|_| how == "done");
         let Some(o) = self.open.get(&id) else { return };
         let (actor, sequence, body) = (o.actor, o.sequence, o.body);
         let noted = match &why {
@@ -9676,6 +9687,7 @@ impl Clock {
         if how == "done" && self.words_next.is_none() {
             self.words_next = self.chosen.remove(&id);
         }
+        self.act_next = told;
         self.note(id, FORM_ENDED, Some(&noted), now);
         if how == "done" {
             self.end(id, |c| Answer::Receipt {
@@ -13129,6 +13141,7 @@ pub fn start<S: Storage + 'static>(
         passage_next: None,
         words_next: None,
         held_next: None,
+        act_next: None,
         edits,
         editing,
         set_down: Vec::new(),
