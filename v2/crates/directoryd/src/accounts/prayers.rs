@@ -10,6 +10,12 @@
 //! the creator named when it was sent: a handoff does not move waiting prayers, and a creator of two worlds lists both
 //! worlds' prayers in one list (#5006 row 15 review, M2). The gateway has already checked the grant. A prayer is `waiting` until answered; an answer may be changed, and each answer is given to the Soul's socket until its daemon
 //! says it has it (`delivered`). Text limits are in characters, as today's server counts them.
+//!
+//! The creator's list (#9895) is one that is fair to every Soul: each Soul's newest [`EACH`] prayers come first,
+//! newest first among them, then each Soul's next [`EACH`], and so on, a page of [`LIST_MOST`] at a time with the
+//! place to read on from. A creator may put a waiting prayer aside without an answer (`prayers_aside_v1`, a table of
+//! its own, so a directory from before it opens this store and lists that prayer as waiting): it is then in the list
+//! of `all` only, as `set-aside`, and may still be answered. Its Soul is told nothing; its own list says `set-aside`.
 
 use super::random;
 use super::store::{Store, StoreError};
@@ -22,7 +28,22 @@ pub const ANSWER_MOST: usize = 4000;
 /// An answer not taken by its Soul in this many seconds is no longer offered (the Soul's list still shows it).
 pub const OFFER_MOST_S: u64 = 7 * 24 * 3600;
 /// The most prayers one list gives.
-const LIST_MOST: i64 = 100;
+const LIST_MOST: u64 = 100;
+/// How many of one Soul's prayers come before the next of every other Soul's in the creator's list.
+const EACH: u64 = 3;
+/// The places in a list of `all` kept for the prayers answered or put aside, when there are as many.
+const HANDLED_KEPT: u64 = 50;
+
+/// What was put aside, and the order of the creator's list, read from the index alone. Run at each open.
+pub(super) const SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS prayers_aside_v1(id TEXT PRIMARY KEY, at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS prayers_v1_each ON prayers_v1(scope, soul, at DESC, id, answered_at);";
+
+/// A prayer's columns as [`row`] reads them, and where from.
+const COLUMNS: &str = "p.id, p.soul, p.text, p.at, p.answer, p.answered_at, a.at";
+const FROM: &str = "prayers_v1 p LEFT JOIN prayers_aside_v1 a ON a.id = p.id";
+/// The scopes a creator lists under, as a statement's first parameter gives them ([`scopes`]).
+const MINE: &str = "p.scope IN (SELECT value FROM json_each(?1))";
 
 /// One prayer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +55,53 @@ pub struct Prayer {
     pub at: u64,
     pub answer: Option<String>,
     pub answered_at: Option<u64>,
+    /// When its creator put it aside, if it did.
+    pub aside_at: Option<u64>,
+}
+
+impl Prayer {
+    /// Its state, by name: an answer counts over having been put aside.
+    pub fn state(&self) -> &'static str {
+        match (&self.answer, self.aside_at) {
+            (Some(_), _) => "answered",
+            (None, Some(_)) => "set-aside",
+            (None, None) => "waiting",
+        }
+    }
+}
+
+/// One page of a creator's list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Letters {
+    /// The waiting ones, then those answered or put aside.
+    pub prayers: Vec<Prayer>,
+    /// How many wait in all.
+    pub waiting: u64,
+    /// Where to read on in the waiting ones; `None` at their end.
+    pub more: Option<String>,
+    /// With `all`: how many are answered or put aside in all, and where to read on in them.
+    pub handled: Option<u64>,
+    pub more_handled: Option<String>,
+}
+
+/// A place in a creator's list, after a prayer already given: `w.<turn>.<at>.<id>` in the waiting ones,
+/// `h.<at>.<id>` in those answered or put aside. It holds nothing its reader was not given with that prayer but how
+/// many turns of [`EACH`] its Soul has taken before it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Place {
+    Waiting(i64, i64, String),
+    Handled(i64, String),
+}
+
+impl Place {
+    fn read(text: &str) -> Option<Place> {
+        let number = |w: &str| w.parse::<i64>().ok().filter(|n| *n >= 0);
+        match text.split('.').collect::<Vec<_>>()[..] {
+            ["w", turn, at, id] => Some(Place::Waiting(number(turn)?, number(at)?, id.to_string())),
+            ["h", at, id] => Some(Place::Handled(number(at)?, id.to_string())),
+            _ => None,
+        }
+    }
 }
 
 /// The scope hex of a grant of `kind` (`soul` or `creator`): `<kind>-<32 hex>-<counter>`.
@@ -114,30 +182,157 @@ impl Store {
     /// `soul`'s own prayers, newest first.
     pub fn prayers_of(&self, soul: &str) -> Result<Vec<Prayer>, StoreError> {
         let db = self.db.lock().expect("the store");
-        let mut q = db.prepare(
-            "SELECT id, soul, text, at, answer, answered_at FROM prayers_v1 WHERE soul = ?1
-             ORDER BY at DESC, id LIMIT ?2",
-        )?;
+        let mut q = db.prepare(&format!(
+            "SELECT {COLUMNS} FROM {FROM} WHERE p.soul = ?1 ORDER BY p.at DESC, p.id LIMIT ?2"
+        ))?;
         let rows = q
-            .query_map(params![soul, LIST_MOST], row)?
+            .query_map(params![soul, LIST_MOST as i64], row)?
             .collect::<Result<_, _>>()?;
         Ok(rows)
     }
 
-    /// The prayers to the creator of `worlds` ([`creator_worlds`]): waiting ones first, oldest first; with `all`, then
-    /// the answered ones, newest first.
-    pub fn prayers_to(&self, worlds: &[String], all: bool) -> Result<Vec<Prayer>, StoreError> {
-        let scopes = serde_json::to_string(worlds).unwrap_or_default();
+    /// A page of the prayers to the creator of `worlds` ([`creator_worlds`]): the waiting ones, in the order the head
+    /// of this file gives; with `all`, then those answered or put aside, the latest first. `after` reads on from a
+    /// place an earlier page gave, in its own list alone. A place stays good whatever is answered, put aside or sent
+    /// meanwhile: a Soul's turns are counted over all its prayers, so none moves up past a page already read.
+    pub fn prayers_to(
+        &self,
+        worlds: &[String],
+        all: bool,
+        after: Option<&str>,
+    ) -> Result<Result<Letters, &'static str>, StoreError> {
+        let after = match after.map(Place::read) {
+            None => None,
+            Some(Some(p)) => Some(p),
+            Some(None) => return Ok(Err("prayer.no-such-place")),
+        };
+        // a place among those answered or put aside asks for them, with `all` beside it or not
+        let all = all || matches!(after, Some(Place::Handled(..)));
+        let scopes = scopes(worlds);
         let db = self.db.lock().expect("the store");
-        let mut q = db.prepare(
-            "SELECT id, soul, text, at, answer, answered_at FROM prayers_v1
-             WHERE scope IN (SELECT value FROM json_each(?1)) AND (answer IS NULL OR ?2)
-             ORDER BY answer IS NOT NULL, CASE WHEN answer IS NULL THEN at ELSE -answered_at END, id LIMIT ?3",
-        )?;
-        let rows = q
-            .query_map(params![scopes, all, LIST_MOST], row)?
-            .collect::<Result<_, _>>()?;
-        Ok(rows)
+        let count = |sql: &str| -> Result<u64, StoreError> {
+            let n: i64 = db.query_row(sql, params![scopes], |r| r.get(0))?;
+            Ok(n as u64)
+        };
+        let unanswered = count(&format!(
+            "SELECT COUNT(*) FROM prayers_v1 p WHERE {MINE} AND p.answered_at IS NULL"
+        ))?;
+        let aside = count(&format!(
+            "SELECT COUNT(*) FROM prayers_aside_v1 a JOIN prayers_v1 p ON p.id = a.id
+             WHERE {MINE} AND p.answered_at IS NULL"
+        ))?;
+        let handled = match all {
+            true => Some(
+                aside
+                    + count(&format!(
+                        "SELECT COUNT(*) FROM prayers_v1 p WHERE {MINE} AND p.answered_at IS NOT NULL"
+                    ))?,
+            ),
+            false => None,
+        };
+        let (from_waiting, from_handled) = match after {
+            None => (
+                Some((-1, 0, String::new())),
+                all.then_some((i64::MAX, String::new())),
+            ),
+            Some(Place::Waiting(turn, at, id)) => (Some((turn, at, id)), None),
+            Some(Place::Handled(at, id)) => (None, Some((at, id))),
+        };
+        let kept = match &from_handled {
+            Some(_) => handled.unwrap_or(0).min(HANDLED_KEPT),
+            None => 0,
+        };
+        let mut out = Letters {
+            prayers: Vec::new(),
+            waiting: unanswered - aside,
+            more: None,
+            handled,
+            more_handled: None,
+        };
+        if let Some((turn, at, id)) = from_waiting {
+            let most = LIST_MOST - kept;
+            let mut q = db.prepare(&format!(
+                "SELECT {COLUMNS}, o.turn FROM (
+                   SELECT * FROM (
+                     SELECT p.id, p.at, p.answered_at,
+                            (ROW_NUMBER() OVER (PARTITION BY p.scope, p.soul ORDER BY p.at DESC, p.id) - 1) / ?2 AS turn
+                     FROM prayers_v1 p WHERE {MINE}) r
+                   WHERE r.answered_at IS NULL AND (r.turn, -r.at, r.id) > (?3, -?4, ?5)
+                     AND NOT EXISTS (SELECT 1 FROM prayers_aside_v1 a WHERE a.id = r.id)
+                   ORDER BY r.turn, r.at DESC, r.id LIMIT ?6) o
+                 JOIN prayers_v1 p ON p.id = o.id LEFT JOIN prayers_aside_v1 a ON a.id = p.id
+                 ORDER BY o.turn, o.at DESC, o.id"
+            ))?;
+            let mut rows: Vec<(Prayer, i64)> = q
+                .query_map(
+                    params![scopes, EACH as i64, turn, at, id, most as i64 + 1],
+                    |r| Ok((row(r)?, r.get(7)?)),
+                )?
+                .collect::<Result<_, _>>()?;
+            if rows.len() as u64 > most {
+                rows.truncate(most as usize);
+                out.more = rows
+                    .last()
+                    .map(|(p, turn)| format!("w.{turn}.{}.{}", p.at, p.id));
+            }
+            out.prayers.extend(rows.into_iter().map(|(p, _)| p));
+        }
+        if let Some((at, id)) = from_handled {
+            let most = LIST_MOST - out.prayers.len() as u64;
+            let mut q = db.prepare(&format!(
+                "SELECT {COLUMNS} FROM (
+                   SELECT p.id, p.answered_at AS t FROM prayers_v1 p WHERE {MINE} AND p.answered_at IS NOT NULL
+                   UNION ALL
+                   SELECT p.id, a.at FROM prayers_aside_v1 a JOIN prayers_v1 p ON p.id = a.id
+                   WHERE {MINE} AND p.answered_at IS NULL) o
+                 JOIN prayers_v1 p ON p.id = o.id LEFT JOIN prayers_aside_v1 a ON a.id = p.id
+                 WHERE (-o.t, o.id) > (-?2, ?3) ORDER BY o.t DESC, o.id LIMIT ?4"
+            ))?;
+            let mut rows: Vec<Prayer> = q
+                .query_map(params![scopes, at, id, most as i64 + 1], row)?
+                .collect::<Result<_, _>>()?;
+            if rows.len() as u64 > most {
+                rows.truncate(most as usize);
+                out.more_handled = rows.last().map(|p| {
+                    let t = p.answered_at.or(p.aside_at).unwrap_or(0);
+                    format!("h.{t}.{}", p.id)
+                });
+            }
+            out.prayers.extend(rows);
+        }
+        Ok(Ok(out))
+    }
+
+    /// The creator of `worlds` puts the waiting prayer `id` aside (`aside`), or back among the waiting ones; the
+    /// prayer, or the refusal's name. Its Soul is told nothing. One already answered is not put aside.
+    pub fn put_aside(
+        &self,
+        worlds: &[String],
+        id: &str,
+        aside: bool,
+        now: u64,
+    ) -> Result<Result<Prayer, &'static str>, StoreError> {
+        let scopes = scopes(worlds);
+        let db = self.db.lock().expect("the store");
+        let found: Option<bool> = db
+            .query_row(
+                &format!(
+                    "SELECT p.answered_at IS NOT NULL FROM prayers_v1 p WHERE {MINE} AND p.id = ?2"
+                ),
+                params![scopes, id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match (found, aside) {
+            (None, _) => return Ok(Err("prayer.not-found")),
+            (Some(true), true) => return Ok(Err("prayer.answered")),
+            (_, true) => db.execute(
+                "INSERT OR IGNORE INTO prayers_aside_v1(id, at) VALUES (?1, ?2)",
+                params![id, now as i64],
+            )?,
+            (_, false) => db.execute("DELETE FROM prayers_aside_v1 WHERE id = ?1", params![id])?,
+        };
+        Ok(Ok(one(&db, id)?))
     }
 
     /// The creator of `worlds` answers prayer `id` (again, if answered before); the prayer, or the refusal's name.
@@ -148,7 +343,7 @@ impl Store {
         text: &str,
         now: u64,
     ) -> Result<Result<Prayer, &'static str>, StoreError> {
-        let scopes = serde_json::to_string(worlds).unwrap_or_default();
+        let scopes = scopes(worlds);
         match sized(text, ANSWER_MOST) {
             Err("empty") => return Ok(Err("answer.empty")),
             Err(_) => return Ok(Err("answer.too-long")),
@@ -163,21 +358,16 @@ impl Store {
         if n != 1 {
             return Ok(Err("prayer.not-found"));
         }
-        let p = db.query_row(
-            "SELECT id, soul, text, at, answer, answered_at FROM prayers_v1 WHERE id = ?1",
-            params![id],
-            row,
-        )?;
-        Ok(Ok(p))
+        Ok(Ok(one(&db, id)?))
     }
 
     /// The answers not yet taken by their Souls, oldest first, within [`OFFER_MOST_S`].
     pub fn answers_open(&self, now: u64) -> Result<Vec<Prayer>, StoreError> {
         let db = self.db.lock().expect("the store");
-        let mut q = db.prepare(
-            "SELECT id, soul, text, at, answer, answered_at FROM prayers_v1
-             WHERE answer IS NOT NULL AND delivered = 0 AND answered_at + ?1 > ?2 ORDER BY answered_at, id",
-        )?;
+        let mut q = db.prepare(&format!(
+            "SELECT {COLUMNS} FROM {FROM}
+             WHERE p.answer IS NOT NULL AND p.delivered = 0 AND p.answered_at + ?1 > ?2 ORDER BY p.answered_at, p.id"
+        ))?;
         let rows = q
             .query_map(params![OFFER_MOST_S as i64, now as i64], row)?
             .collect::<Result<_, _>>()?;
@@ -197,14 +387,21 @@ impl Store {
     /// One prayer, by id.
     pub fn prayer(&self, id: &str) -> Result<Option<Prayer>, StoreError> {
         let db = self.db.lock().expect("the store");
-        Ok(db
-            .query_row(
-                "SELECT id, soul, text, at, answer, answered_at FROM prayers_v1 WHERE id = ?1",
-                params![id],
-                row,
-            )
-            .optional()?)
+        Ok(one(&db, id).optional()?)
     }
+}
+
+/// `worlds` as [`MINE`] takes them.
+fn scopes(worlds: &[String]) -> String {
+    serde_json::to_string(worlds).unwrap_or_default()
+}
+
+fn one(db: &rusqlite::Connection, id: &str) -> rusqlite::Result<Prayer> {
+    db.query_row(
+        &format!("SELECT {COLUMNS} FROM {FROM} WHERE p.id = ?1"),
+        params![id],
+        row,
+    )
 }
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Prayer> {
@@ -215,6 +412,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Prayer> {
         at: r.get::<_, i64>(3)? as u64,
         answer: r.get(4)?,
         answered_at: r.get::<_, Option<i64>>(5)?.map(|t| t as u64),
+        aside_at: r.get::<_, Option<i64>>(6)?.map(|t| t as u64),
     })
 }
 
@@ -224,6 +422,11 @@ mod tests {
 
     const T0: u64 = 1_800_000_000;
     const SCOPE: &str = "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b";
+
+    /// The creator's first page.
+    fn list(s: &Store, worlds: &[String], all: bool) -> Vec<Prayer> {
+        s.prayers_to(worlds, all, None).unwrap().unwrap().prayers
+    }
 
     fn store() -> (Store, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!(
@@ -245,13 +448,10 @@ mod tests {
             .pray(&soul, "and a bridge", T0 + 1, None)
             .unwrap()
             .unwrap();
-        // The world's creator sees both waiting, oldest first; another world's creator sees none.
+        // The world's creator sees both waiting, newest first; another world's creator sees none.
         let ids = |v: Vec<Prayer>| v.into_iter().map(|p| p.id).collect::<Vec<_>>();
-        assert_eq!(
-            ids(s.prayers_to(&creator, false).unwrap()),
-            [a.as_str(), b.as_str()]
-        );
-        assert!(s.prayers_to(&other, true).unwrap().is_empty());
+        assert_eq!(ids(list(&s, &creator, false)), [b.as_str(), a.as_str()]);
+        assert!(list(&s, &other, true).is_empty());
         assert_eq!(creator_worlds(&soul, &[]), None);
         // Only that world's creator answers it.
         assert_eq!(
@@ -261,11 +461,8 @@ mod tests {
         let p = s.answer(&creator, &a, "it will", T0 + 3).unwrap().unwrap();
         assert_eq!(p.answer.as_deref(), Some("it will"));
         // Waiting first; answered ones with all.
-        assert_eq!(ids(s.prayers_to(&creator, false).unwrap()), [b.as_str()]);
-        assert_eq!(
-            ids(s.prayers_to(&creator, true).unwrap()),
-            [b.as_str(), a.as_str()]
-        );
+        assert_eq!(ids(list(&s, &creator, false)), [b.as_str()]);
+        assert_eq!(ids(list(&s, &creator, true)), [b.as_str(), a.as_str()]);
         // The answer is offered until the Soul's daemon takes it, and only its own Soul takes it.
         assert_eq!(ids(s.answers_open(T0 + 4).unwrap()), [a.as_str()]);
         assert!(!s.answer_taken(&a, &format!("soul-{SCOPE}-9")).unwrap());
@@ -300,7 +497,7 @@ mod tests {
             .pray(&soul, "a well by the square", T0, Some(&creator))
             .unwrap()
             .unwrap();
-        let listed = s.prayers_to(&mine(&creator), false).unwrap();
+        let listed = list(&s, &mine(&creator), false);
         assert_eq!(
             listed.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
             [id.as_str()]
@@ -311,8 +508,7 @@ mod tests {
             format!("creator-{SCOPE}-4"),
         ] {
             assert!(
-                s.prayers_to(&mine(&other), true)
-                    .unwrap()
+                list(&s, &mine(&other), true)
                     .into_iter()
                     .all(|p| p.id != id),
                 "{other}"
@@ -331,8 +527,7 @@ mod tests {
         // with no creator named (a world with none), under the Soul's own scope, as before
         let lost = s.pray(&soul, "hello?", T0 + 2, None).unwrap().unwrap();
         assert!(
-            s.prayers_to(&mine(&creator), true)
-                .unwrap()
+            list(&s, &mine(&creator), true)
                 .into_iter()
                 .all(|p| p.id != lost)
         );

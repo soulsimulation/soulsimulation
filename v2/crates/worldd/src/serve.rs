@@ -5720,6 +5720,7 @@ fn serve(args: &[String]) -> R<()> {
     let set = |k: &str| std::env::var(k).is_ok_and(|v| !v.trim().is_empty());
     let ships = set(directoryd::backup::URL_ENV);
     let with = directoryd::backup::With {
+        mend: Some(worldd::words::mend()),
         standing: Some(Box::new(move |s| {
             measures::backup_passed(worldd::backup_claim::health(Some(s), claims));
         })),
