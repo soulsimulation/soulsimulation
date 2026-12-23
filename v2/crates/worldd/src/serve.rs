@@ -2785,7 +2785,7 @@ impl Again {
     /// copy's sync took up to 35 s, and the page's event index fell a minute behind the store's. A thread that cannot
     /// be started leaves each copy placed in its write, as before.
     fn copying(mut self) -> Again {
-        let copier = Arc::new(Copier::default());
+        let copier = Arc::new(Copier::new(COPIES_MOST));
         let (placer, c) = (self.clone(), Arc::clone(&copier));
         let started = std::thread::Builder::new()
             .name("history-copies".into())
@@ -2803,19 +2803,35 @@ impl Again {
                 w = c.ready.wait(w).unwrap_or_else(|e| e.into_inner());
                 continue;
             };
-            let Some((write, bytes)) = w.bytes.remove(&key) else {
+            let Some((write, copy)) = w.take(&key) else {
                 continue;
             };
-            w.held -= bytes.as_ref().map_or(0, Vec::len) as u64;
-            measures::HISTORY_COPIES.waiting(w.order.len() as u64, w.held);
+            w.say();
             drop(w);
-            let placed = match &bytes {
-                Some(bytes) => self.place(&key, bytes),
-                None => self.unplace(&key),
+            let placed = match &copy {
+                Waiting::Bytes(bytes) => self.place(&key, bytes),
+                Waiting::InStore => self.place_stored(&key),
+                Waiting::Gone => self.unplace(&key),
             };
             w = c.lock();
             self.settled(&key, write, placed);
         }
+    }
+    /// `key`'s copy placed from the store's bytes, for one whose own were let go ([`COPIES_MOST`], #9795): they are its
+    /// newest, checked as at a start. A store that does not answer is asked again, on this thread alone, until it does;
+    /// a key the store no longer holds has its removal waiting behind this one.
+    fn place_stored(&self, key: &str) -> Result<(), Refusal> {
+        let object = loop {
+            match self.store.get(key) {
+                Err(e) if e.name == "store-unreachable" => std::thread::sleep(COPIES_ASK_AGAIN),
+                answer => break answer?,
+            }
+        };
+        let Some(object) = object else {
+            return Ok(());
+        };
+        self.check(key, &object.bytes)?;
+        self.place(key, &object.bytes)
     }
     /// The public copy of `key`: its bytes checked ([`Again::check`]), then placed ([`Again::place`]), either refusal
     /// returned (the tests' strict form of [`Again::mirrored`]).
@@ -3111,38 +3127,115 @@ impl Again {
     }
 }
 
+/// The most bytes of public copies that wait in memory for their thread (#9795). An open minute is written under its
+/// content's hash, so each of its publishes, every few seconds, is a new key with a whole bundle: behind a folder that
+/// does not keep up they grew without end. Now one waits for each window, and past this many bytes a waiting key keeps
+/// its place and not its bytes, which the thread reads from the store at its turn.
+const COPIES_MOST: u64 = 64 << 20;
+/// How long the copies' thread waits before it asks a store that did not answer again.
+const COPIES_ASK_AGAIN: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// #8031: the public copies waiting for their thread ([`Again::copying`]): each key once, with its newest bytes, in
-/// the order the keys were first handed; `history_copies` in `health.json` says how many and how long.
-#[derive(Default)]
+/// the order the keys were first handed; `history_copies` in `health.json` says how many, their bytes and how many
+/// wait without them.
 struct Copier {
     waiting: std::sync::Mutex<Copies>,
     ready: std::sync::Condvar,
+    /// The most bytes kept in memory ([`COPIES_MOST`]; a test's own).
+    most: u64,
+}
+/// What a waiting key's copy is to be.
+enum Waiting {
+    /// These bytes.
+    Bytes(Vec<u8>),
+    /// The store's bytes, read when its turn comes: these would have passed [`COPIES_MOST`].
+    InStore,
+    /// None: the key was deleted from the store, and its copy goes (#8939).
+    Gone,
 }
 #[derive(Default)]
 struct Copies {
     order: std::collections::VecDeque<String>,
-    /// `None`: the key was deleted from the store, and its copy goes (#8939).
-    bytes: std::collections::BTreeMap<String, (u64, Option<Vec<u8>>)>,
+    copy: std::collections::BTreeMap<String, (u64, Waiting)>,
     held: u64,
+    in_store: u64,
+}
+impl Copies {
+    /// `key`'s waiting copy, its counts with it; its place in the order is the caller's.
+    fn take(&mut self, key: &str) -> Option<(u64, Waiting)> {
+        let taken = self.copy.remove(key);
+        match &taken {
+            Some((_, Waiting::Bytes(bytes))) => self.held -= bytes.len() as u64,
+            Some((_, Waiting::InStore)) => self.in_store -= 1,
+            Some((_, Waiting::Gone)) | None => {}
+        }
+        taken
+    }
+    /// The waiting copies that `key`'s makes needless (#9795): an open window's bundle is written under its content's
+    /// hash (`bundles/<day>/<start>-<hash>`), and the day's index names only the newest of a start. A removal is never
+    /// one of them.
+    fn passed_by(&self, key: &str) -> Vec<String> {
+        let mut parts = key.splitn(3, '/');
+        let (Some("bundles"), Some(day), Some(name)) = (parts.next(), parts.next(), parts.next())
+        else {
+            return Vec::new();
+        };
+        let start = name.split('-').next().unwrap_or(name);
+        let older = format!("bundles/{day}/{start}-");
+        self.copy
+            .range(older.clone()..)
+            .take_while(|(k, _)| k.starts_with(&older))
+            .filter(|(k, (_, copy))| k.as_str() != key && !matches!(copy, Waiting::Gone))
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
+    fn say(&self) {
+        measures::HISTORY_COPIES.waiting(self.order.len() as u64, self.held, self.in_store);
+    }
 }
 impl Copier {
+    fn new(most: u64) -> Copier {
+        Copier {
+            waiting: std::sync::Mutex::default(),
+            ready: std::sync::Condvar::new(),
+            most,
+        }
+    }
     fn lock(&self) -> std::sync::MutexGuard<'_, Copies> {
         self.waiting.lock().unwrap_or_else(|e| e.into_inner())
     }
     /// `key`'s copy of `bytes`, its write `write` ([`Pending::begin`]), handed to the thread; the key stays pending
-    /// until the copy of its newest write is placed ([`Pending::placed`]).
+    /// until the copy of its newest write is placed ([`Pending::placed`]). The store holds `bytes` already. A newer
+    /// bundle of an open window takes the place of an older one still waiting ([`Copies::passed_by`]), which the store
+    /// keeps and a start copies as any key the directory lacks.
     fn hand(&self, key: &str, write: u64, bytes: Option<&[u8]>, pending: &Pending) {
         let mut w = self.lock();
         pending.failed(key);
-        w.held += bytes.map_or(0, <[u8]>::len) as u64;
-        match w
-            .bytes
-            .insert(key.to_owned(), (write, bytes.map(<[u8]>::to_vec)))
-        {
-            Some((_, old)) => w.held -= old.as_ref().map_or(0, Vec::len) as u64,
-            None => w.order.push_back(key.to_owned()),
+        let waits = w.take(key).is_some();
+        let passed = bytes.map_or(Vec::new(), |_| w.passed_by(key));
+        let place = w.order.iter().position(|k| passed.contains(k));
+        w.order.retain(|k| !passed.contains(k));
+        for old in &passed {
+            if let Some((write, _)) = w.take(old) {
+                pending.placed(old, write);
+            }
         }
-        measures::HISTORY_COPIES.waiting(w.order.len() as u64, w.held);
+        if !waits {
+            let place = place.unwrap_or(w.order.len());
+            w.order.insert(place, key.to_owned());
+        }
+        let copy = match bytes {
+            None => Waiting::Gone,
+            Some(b) if w.held + b.len() as u64 > self.most => Waiting::InStore,
+            Some(b) => Waiting::Bytes(b.to_vec()),
+        };
+        match &copy {
+            Waiting::Bytes(b) => w.held += b.len() as u64,
+            Waiting::InStore => w.in_store += 1,
+            Waiting::Gone => {}
+        }
+        w.copy.insert(key.to_owned(), (write, copy));
+        w.say();
         self.ready.notify_one();
     }
 }
@@ -8030,6 +8123,131 @@ mod tests {
         assert_eq!(
             std::fs::read(public.join("header")).unwrap(),
             header.stored()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #9795: behind a folder that does not keep up, the waiting copies keep at most so many bytes in memory: the rest wait
+    /// by name, and are read from the store at their turn. No key is lost, each copy is its newest bytes, and a key
+    /// deleted meanwhile leaves none.
+    #[test]
+    fn i9795_copies_behind_a_slow_folder_wait_in_bounded_memory() {
+        use replica::history::events::{EventIndex, events_key};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("copies-limit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bucket = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        let under = Under {
+            store: bucket,
+            prefix: "w/".into(),
+        };
+        let public = dir.join("history");
+        let mut again = Again::new(under, public.clone(), header.stored().to_vec());
+        again.put("header", header.stored(), When::Absent).unwrap();
+        again.restore_public().unwrap();
+        let index = |day: i64, split: Vec<i64>| {
+            EventIndex {
+                day,
+                hour: None,
+                split,
+                rows: Vec::new(),
+            }
+            .to_bytes()
+            .unwrap()
+        };
+        let days = 20_000..20_040;
+        let most = 3 * index(days.start, vec![1, 2]).len() as u64;
+        // The folder stands still: copies are handed and none is placed.
+        let copier = Arc::new(Copier::new(most));
+        again.copier = Some(Arc::clone(&copier));
+        for split in [vec![1], vec![1, 2]] {
+            for day in days.clone() {
+                let bytes = index(day, split.clone());
+                again
+                    .put(&events_key(day, None), &bytes, When::Absent)
+                    .unwrap();
+                let w = copier.lock();
+                assert!(w.held <= most, "{} bytes of at most {most}", w.held);
+                assert_eq!(w.order.len(), w.copy.len(), "each key once");
+            }
+        }
+        again.delete(&events_key(days.start, None)).unwrap();
+        let last = events_key(days.end - 1, None);
+        again.delete(&last).unwrap();
+        {
+            let w = copier.lock();
+            assert_eq!(w.order.len(), days.clone().count());
+            assert!(w.in_store > 30, "{} wait by name", w.in_store);
+        }
+        // It goes on: every key's copy is its newest bytes.
+        let placer = again.clone();
+        std::thread::spawn(move || placer.copies(&copier));
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while again.pending.before() != Some(Default::default()) && std::time::Instant::now() < end
+        {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(again.pending.before(), Some(Default::default()));
+        for day in days.start + 1..days.end - 1 {
+            let copy = std::fs::read(public.join(events_key(day, None))).unwrap();
+            assert_eq!(copy, index(day, vec![1, 2]), "day {day}");
+        }
+        assert!(!public.join(events_key(days.start, None)).exists());
+        assert!(!public.join(last).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #9795: of an open window's bundles, each under its own hash, only the newest waits, in the older one's place, so
+    /// before the index that names it; another window's, a closed one's and a removal stay.
+    #[test]
+    fn i9795_a_newer_open_window_takes_the_place_of_the_one_that_waits() {
+        let dir = std::env::temp_dir().join(format!("copies-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pending = Pending::open(dir.join("pending"));
+        let copier = Copier::new(1000);
+        let hand = |key: &str, bytes: Option<&[u8]>| {
+            copier.hand(key, pending.begin(key), bytes, &pending);
+        };
+        hand("bundles/1/60", Some(b"closed"));
+        hand("bundles/1/120-gone", None);
+        for n in 0..50 {
+            hand(&format!("bundles/1/120-{n:02}"), Some(b"open"));
+            hand("bundles/1/index", Some(b"index"));
+        }
+        let order = || copier.lock().order.iter().cloned().collect::<Vec<_>>();
+        let waiting = [
+            "bundles/1/60",
+            "bundles/1/120-gone",
+            "bundles/1/120-49",
+            "bundles/1/index",
+        ];
+        assert_eq!(order(), waiting);
+        assert_eq!(copier.lock().held, 15);
+        let listed = pending.lock().failed.clone();
+        let named = std::collections::BTreeSet::from(waiting.map(str::to_owned));
+        assert_eq!(listed, named, "and no more pending");
+        // Its close, and the next window.
+        hand("bundles/1/120", Some(b"closed"));
+        hand("bundles/1/180-00", Some(b"open"));
+        assert_eq!(
+            order(),
+            [
+                "bundles/1/60",
+                "bundles/1/120-gone",
+                "bundles/1/120",
+                "bundles/1/index",
+                "bundles/1/180-00"
+            ]
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
