@@ -28,4 +28,4 @@ jobs:
         run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
       - name: Main, the last carrier goes while somebody walks by
         working-directory: v2
-        run: cargo test -p worldd --locked --test landing_stranger -- 9493 --nocapture 2>&1 | grep -v Compiling | tail -260
+        run: cargo test -p worldd --locked --test landing_stranger -- i9493 --nocapture 2>&1 | grep -v Compiling | tail -260
