@@ -30,7 +30,9 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crate::shipping::{Mark, Waits};
 
 /// This machine's steady clock, µs: `CLOCK_MONOTONIC`, one clock for every process on the machine, so the gateway
 /// and the world may subtract each other's stamps. Not `Instant`, which is a process's own and cannot be sent.
@@ -526,11 +528,18 @@ impl Measures {
         );
         BACKUP.json("stream_backup", &mut o);
         CLEANUP.json(&mut o);
-        SHIPPING.json("shipping", &mut o);
+        match log_waits() {
+            Some(fields) => SHIPPING.json_with("shipping", &fields, &mut o),
+            None => SHIPPING.json("shipping", &mut o),
+        }
         WORLD_BACKUP.json("backup", &mut o);
         ARCHIVE.json_with(
             "archive",
-            &format!("{},{}", ARCHIVE_QUEUE.fields(), ARCHIVE_OPEN.fields()),
+            &format!(
+                "{},{}",
+                archive_fields(&ARCHIVE, &ARCHIVE_QUEUE, &ARCHIVE_LATE),
+                ARCHIVE_OPEN.fields()
+            ),
             &mut o,
         );
         HISTORY_EXPORT.json(&mut o);
@@ -1321,6 +1330,40 @@ impl Cleanup {
 /// answer, `current` once it did, `stopped` with the fault if that helper ended on a refusal of another kind. The world
 /// listens and serves meanwhile; its log on the disk is the truth, and shipping catches up from it.
 pub static SHIPPING: Stream = Stream(Mutex::new(String::new()));
+/// #9769: the marks of the log's shipper, set by `worldd serve` with a store, and what the health writer has seen of
+/// them: `waiting` (records not in the store yet) and `behind_s` (how long the oldest known to has waited) of `shipping`.
+static LOG_WAITS: Mutex<Option<(Mark, Waits)>> = Mutex::new(None);
+
+/// The log is shipped under `mark`.
+pub fn ships_log(mark: Mark) {
+    *LOG_WAITS.lock().unwrap_or_else(|e| e.into_inner()) = Some((mark, Waits::default()));
+}
+
+fn log_waits() -> Option<String> {
+    let mut held = LOG_WAITS.lock().unwrap_or_else(|e| e.into_inner());
+    let (mark, waits) = held.as_mut()?;
+    let (n, age) = waits.look(mark.landed(), mark.handed(), Instant::now());
+    Some(format!("\"waiting\":{n},\"behind_s\":{}", age.as_secs()))
+}
+
+/// #9769: since when the health writer has seen the archiver behind.
+static ARCHIVE_LATE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// The archiver's backlog, and `behind_s` while it is behind: how long this spell has lasted.
+fn archive_fields(archive: &Stream, queue: &Backlog, late: &Mutex<Option<Instant>>) -> String {
+    let mut late = late.lock().unwrap_or_else(|e| e.into_inner());
+    if !archive.is_behind() {
+        *late = None;
+        return queue.fields();
+    }
+    let since = *late.get_or_insert_with(Instant::now);
+    format!(
+        "{},\"behind_s\":{}",
+        queue.fields(),
+        since.elapsed().as_secs()
+    )
+}
+
 /// #9580: how the backup of the world's own stores stands (`backup` in `health.json`; `worldd::backup_claim::health`).
 pub static WORLD_BACKUP: Stream = Stream(Mutex::new(String::new()));
 /// R17: the history archive's open (its header, bundle index and public history), as [`SHIPPING`].
@@ -1381,24 +1424,25 @@ impl ExportFaults {
 /// The public history's copies waiting for their own thread (`history_copies` in `health.json`, #8031): the keys the
 /// archive store holds whose copy into the world's public history directory is not placed yet, and their bytes. A key
 /// written again before its copy is placed waits once, with its newest bytes, so they are at most the public keys
-/// written since, never the writes. No field until the first copy waits.
-pub struct Copies(Mutex<Option<(u64, u64)>>);
+/// written since, never the writes. Past the most bytes kept in memory a key waits without them (`waiting_in_store`,
+/// #9795): above 0, the directory does not keep up. No field until the first copy waits.
+pub struct Copies(Mutex<Option<(u64, u64, u64)>>);
 
 /// This process's public history copies.
 pub static HISTORY_COPIES: Copies = Copies(Mutex::new(None));
 
 impl Copies {
-    /// `keys` copies wait now, `bytes` long in all.
-    pub fn waiting(&self, keys: u64, bytes: u64) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((keys, bytes));
+    /// `keys` copies wait now, with `bytes` in memory; `in_store` of them wait without theirs.
+    pub fn waiting(&self, keys: u64, bytes: u64, in_store: u64) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((keys, bytes, in_store));
     }
 
-    /// `,"history_copies":{"waiting":n,"waiting_bytes":b}`, or nothing before the first copy waits.
+    /// `,"history_copies":{"waiting":n,"waiting_bytes":b,"waiting_in_store":n}`, or nothing before the first copy waits.
     fn json(&self, o: &mut String) {
-        if let Some((keys, bytes)) = *self.0.lock().unwrap_or_else(|e| e.into_inner()) {
+        if let Some((keys, bytes, in_store)) = *self.0.lock().unwrap_or_else(|e| e.into_inner()) {
             let _ = write!(
                 o,
-                ",\"history_copies\":{{\"waiting\":{keys},\"waiting_bytes\":{bytes}}}"
+                ",\"history_copies\":{{\"waiting\":{keys},\"waiting_bytes\":{bytes},\"waiting_in_store\":{in_store}}}"
             );
         }
     }
@@ -1738,9 +1782,10 @@ mod tests {
             Stream(Mutex::new(String::new())),
             Backlog(Mutex::new((0, 0, 0))),
         );
+        let late = Mutex::new(None);
         let json = || {
             let mut o = String::new();
-            archive.json_with("archive", &queue.fields(), &mut o);
+            archive.json_with("archive", &archive_fields(&archive, &queue, &late), &mut o);
             o
         };
         assert_eq!(json(), "", "unset: no field");
@@ -1748,13 +1793,19 @@ mod tests {
         queue.set(2, 25, 7);
         assert_eq!(
             json(),
-            ",\"archive\":{\"state\":\"behind\",\"fault\":\"store-unreachable: k: timeout: receive response\",\"tries\":3,\"next_try_ms\":4000,\"queued\":2,\"queued_bytes\":25,\"in_log\":7}"
+            ",\"archive\":{\"state\":\"behind\",\"fault\":\"store-unreachable: k: timeout: receive response\",\"tries\":3,\"next_try_ms\":4000,\"queued\":2,\"queued_bytes\":25,\"in_log\":7,\"behind_s\":0}"
         );
+        // The spell goes on from try to try, and a new one is counted from its own start.
+        *late.lock().unwrap() = Instant::now().checked_sub(Duration::from_secs(70));
+        archive.behind("store-unreachable: k: timeout: receive response", 4, 8000);
+        assert!(json().ends_with(",\"behind_s\":70}"), "{}", json());
         archive.current();
         assert_eq!(
             json(),
             ",\"archive\":{\"state\":\"current\",\"queued\":2,\"queued_bytes\":25,\"in_log\":7}"
         );
+        archive.behind("store-unreachable: k: timeout: receive response", 1, 1000);
+        assert!(json().ends_with(",\"behind_s\":0}"), "{}", json());
     }
 
     /// #9795: the archive's open object is said beside its state, whatever the state.

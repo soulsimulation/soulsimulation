@@ -56,12 +56,13 @@ use replica::host::Made;
 use replica::ids::{Id, Minter};
 use replica::kinds::{Field, Kinds, Type};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
+use replica::rules::json::Value as Json;
 use replica::rules::unit_scale;
 use replica::time::Micros;
 use replica::timed::Timed;
 use replica::tree::Tree;
 use replica::world_model::{Audience, plain, show};
-use skills::form_runner::{Amount, Effect as Bound, Init, Of, Place};
+use skills::form_runner::{Amount, Effect as Bound, Init, Of, Place, Step};
 
 use crate::slots::{Entry, gone, in_slot, transfer, transfer_at};
 
@@ -204,6 +205,11 @@ pub fn in_slot_now(tree: &Tree, out: &[Effect], parent: Id, slot: u64) -> Option
 /// The kind of `node`, one made by the entries `out` included.
 pub fn kind_now(tree: &Tree, out: &[Effect], node: Id) -> Option<Name> {
     View { tree, out }.kind(node)
+}
+
+/// What holds `node`, as the tree and the entries `out` written since leave it.
+pub fn parent_now(tree: &Tree, out: &[Effect], node: Id) -> Option<Id> {
+    View { tree, out }.at(node).map(|f| f.node)
 }
 
 /// Field `field` of `node`, as the tree and the entries `out` written since leave it (#9214).
@@ -536,6 +542,10 @@ pub(crate) struct Cx<'a> {
     /// Whether a thing is within a form's reach of where the body stands now (the world's geometry,
     /// [`crate::host::Geometry::reach_gap`]), or the words of why not; `None` where it is not measured.
     pub within_reach: &'a dyn Fn(Id) -> Option<Result<(), String>>,
+    /// How a thing no hand carries moves instead ([`crate::moves::Reach::pushed`]).
+    pub pushed: &'a dyn Fn(&[Effect], crate::slots::hands::Going<'_>) -> Option<String>,
+    /// The things the form needs to move by push: they alone of those go into the hand.
+    pub pushes: &'a std::collections::BTreeSet<Id>,
     /// Whether the world holds slot `slot` of a thing as a seat (#7898: a body's place, [`crate::slots::Slots`]): no
     /// thing is put or made into one.
     pub body_place: &'a dyn Fn(Id, u64) -> bool,
@@ -545,6 +555,26 @@ pub(crate) struct Cx<'a> {
     /// #8809: every kind and what each slot takes (the clock's, held once): a put or a make into a slot asks it
     /// ([`takes_there`]). Empty asks nothing.
     pub rules: &'a replica::tree::Rules,
+}
+
+/// Whether form `form` of `entry`, bound to `steps` and `effects`, is a leave (#9728): it hands the actor's body out, or
+/// it is only for one who holds a link and takes that same link down (a player's `leave`, a drummer's `stop`); and it
+/// links the actor to nothing. A form whose every step is a rise carries its `here` in them, not in its effects. A form
+/// for anyone that takes a link down on its way (a fridge's `close`, a chest's `unlock`) is none. A leave is accepted
+/// also when the thing left is gone.
+pub(crate) fn lets_go(entry: &Json, form: &str, steps: &[Step], effects: &[Bound]) -> bool {
+    let who = entry.get("forms").and_then(|f| f.get(form)?.get("who"));
+    let role = who.and_then(|w| w.get("link")).and_then(Json::str);
+    let kind = entry.get("kind").and_then(Json::str).unwrap_or_default();
+    let role = role.map(|l| replica::audience::link_type(kind, l));
+    let own = |e: &Bound| match e {
+        Bound::Unlink { ty, all: false, .. } => role.as_deref() == Some(ty.as_str()),
+        _ => false,
+    };
+    let out = |e: &Bound| own(e) || matches!(e, Bound::Here);
+    let joins = |e: &Bound| matches!(e, Bound::Link { .. });
+    let rises = !steps.is_empty() && steps.iter().all(|s| matches!(s, Step::Rise));
+    (rises || effects.iter().any(out)) && !effects.iter().any(joins)
 }
 
 /// The things effect `e` of a run on `this` names: each must be in the world when the effect is worked out.
@@ -730,6 +760,34 @@ impl Cx<'_> {
             .kind(thing)
             .or_else(|| self.kinds.get(&thing).cloned());
         Err(gone(thing, kind.as_ref().map(Name::as_str)))
+    }
+
+    /// Whether the run's own thing has gone out of the world since the run started (#9680): by an entry of this tick, or
+    /// before it.
+    fn left(&self) -> bool {
+        // (`kinds` holds the run's thing only when it was there as the run started)
+        let before =
+            || self.kinds.contains_key(&self.node) && self.view.tree.handle(self.node).is_none();
+        self.view.removed(self.node) || before()
+    }
+
+    /// Whether effect `e` writes on the run's own thing, or takes from it or puts into it.
+    fn on_it(&self, e: &Bound) -> bool {
+        matches!(
+            e,
+            Bound::Set { .. }
+                | Bound::Add { .. }
+                | Bound::Timed { .. }
+                | Bound::Timer { .. }
+                | Bound::Link { .. }
+                | Bound::TransferHeld { .. }
+        ) || things(e, self.node).contains(&self.node)
+    }
+
+    /// Whether effect `e` of a leave falls away (#9728): the thing left is gone, and `e` would only change that thing
+    /// (the music it plays, the phase of its game). The rest of the leave stands.
+    pub fn falls_away(&self, e: &Bound) -> bool {
+        self.on_it(e) && self.left()
     }
 
     /// The amount fields of `node`: those of the entry its map row borrows ([`F_ENTRY`]; W14, #4090), as its needs and
@@ -1033,26 +1091,23 @@ impl Cx<'_> {
     /// The entries effect `e` writes, in order, as one part: refused by name when it cannot be done. A thing it names
     /// that is gone (removed, or under a thing removed, this tick or before) is refused `thing-missing`. So is an effect
     /// that writes on the run's own thing once that is gone (#9680): its entry would name a node the world has no more.
-    /// An unlink or a `here` there is not asked yet: such a leave is still refused by the world with the bare id.
+    /// What only lets go is done there (#9728): the links went with the thing, and the body is in no place of it. An
+    /// unlink or a `here` then writes its entry of no change at the body, so a leave is accepted; what else a leave
+    /// writes on the thing falls away ([`Cx::falls_away`]).
     pub fn entries(&self, m: &mut Minter, e: &Bound) -> R<Vec<Entry>> {
         let named = things(e, self.node);
         let missing = |t: &Id| self.view.at(*t).is_none() || self.view.removed(*t);
         if let Some(t) = named.iter().find(|t| missing(t)) {
             return self.gone(*t);
         }
-        let on_it = matches!(
-            e,
-            Bound::Set { .. }
-                | Bound::Add { .. }
-                | Bound::Timed { .. }
-                | Bound::Timer { .. }
-                | Bound::Link { .. }
-        );
-        // (`kinds` holds the run's thing only when it was there as the run started)
-        let left =
-            self.kinds.contains_key(&self.node) && self.view.tree.handle(self.node).is_none();
-        if self.view.removed(self.node) || (on_it && left) {
-            return self.gone(self.node);
+        if self.left() {
+            if matches!(e, Bound::Unlink { .. } | Bound::Here) {
+                let nothing = Body::Changes(Vec::new());
+                return Ok(vec![(self.body, Audience::Everyone, nothing)]);
+            }
+            if self.on_it(e) {
+                return self.gone(self.node);
+            }
         }
         match e {
             Bound::Set { field, to } => Ok(vec![(
@@ -1183,6 +1238,9 @@ impl Cx<'_> {
                 // names places, else the slot's point.
                 let (frame, spot) = match into {
                     Place::Hand => {
+                        let going = crate::slots::hands::Going::Kind(kind.as_str());
+                        let how = (self.pushed)(self.view.out, going);
+                        crate::slots::hands::not_pushed(self.node, how)?;
                         let need = crate::slots::hands::occupies(self.rules, kind.as_str());
                         (self.free_hand(need.unwrap_or(1))?, None)
                     }
@@ -1360,6 +1418,10 @@ impl Cx<'_> {
                     self.body,
                     thing,
                 )?;
+                if !self.pushes.contains(&thing) {
+                    let going = crate::slots::hands::Going::Thing(thing);
+                    crate::slots::hands::not_pushed(thing, (self.pushed)(self.view.out, going))?;
+                }
                 self.not_in_use(thing)?;
                 let need = self.rules.hands_of(self.view.tree, thing).unwrap_or(1);
                 let to = self.free_hand(need)?;

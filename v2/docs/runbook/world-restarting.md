@@ -204,9 +204,10 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   outage of any length costs at most that memory, and nothing is dropped. The journal says `worldd: the archive is
   behind, the world goes on: <fault>; try <n> unanswered, the next in <ms> ms`, then `the archive caught up`.
   `health.json` has `"archive":{"state":"behind","fault":…,"tries":…,"next_try_ms":…,"queued":<parts>,
-  "queued_bytes":<bytes>,"in_log":<records>}` (`current` once answered; the counts are in every state, `in_log` the
-  records left in the log for it; `open_records` and `open_bytes` beside them are the records of the archive's open
-  object, kept in memory until they make 64 MiB or a day ends). A write whose answer was lost is read back: these bytes there are this write's. A refusal of another kind ends the archiver with `"state":"stopped"` and its fault; a restart
+  "queued_bytes":<bytes>,"in_log":<records>,"behind_s":<seconds>}` (`current` once answered; the counts are in every
+  state, `in_log` the records left in the log for it; `behind_s` only while it is behind, how long it has been;
+  `open_records` and `open_bytes`, also in every state, are the records of the archive's open object, kept in memory
+  until they make 64 MiB or a day ends). A write whose answer was lost is read back: these bytes there are this write's. A refusal of another kind ends the archiver with `"state":"stopped"` and its fault; a restart
   starts it again from the log.
 - **A world's writes wait for their answer by their size.** A write's body is sent once the connection's buffer holds
   it, so a large object's tail may still be on the wire while the answer is awaited: a world's store waits 5 s for a

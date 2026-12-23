@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
-import { COMPRESS_FROM, IMMUTABLE, REVALIDATE, TEXT, createOrigin, sharedFiles, watchedSender } from './origin.mjs';
+import { COMPRESS_FROM, IMMUTABLE, POINTER_HEADER, REVALIDATE, TEXT, createOrigin, sharedFiles, watchedSender } from './origin.mjs';
 import { joinedFor, readJoined } from '../../../apps/web/src/v2-engine/source/joined.ts';
 import { readWorldRoutes } from './world-routes.mjs';
 import { localAddresses, worldAddress } from '../../web/src/source/address.ts';
@@ -875,6 +875,10 @@ test('#6531: a world\'s stream pointer served tells the alarm daemon `watched <w
   await new Promise((ok) => s.listen(0, '127.0.0.1', ok));
   const at = `http://127.0.0.1:${s.address().port}`;
   try {
+    // #9657: the pointer that a part's "not there" carries is not one served
+    assert.equal((await fetch(`${at}/w/${world}/views/s1/g/${'ab'.repeat(32)}/5`)).headers.get(POINTER_HEADER), 'oA==');
+    await new Promise((ok) => setTimeout(ok, 100));
+    assert.deepEqual(said, []);
     for (const path of [`w/${world}/views/s1/pointer`, `w/${world}/views/s1/pointer`, `w/${world}/history/live`, 'loose/pointer']) {
       assert.equal((await fetch(`${at}/${path}`)).status, 200, path);
     }
@@ -893,4 +897,48 @@ test('#6531: a world\'s stream pointer served tells the alarm daemon `watched <w
     daemon.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('#9657 a part of a stream that is not there: the answer carries the stream\'s pointer, in its body and in a header; no other does', async () => {
+  const gen = generation('still', 3), pointer = randomBytes(211), other = generation('no-pointer', 1);
+  const { s, stats, url } = await origin();
+  try {
+    assert.ok(isMiss(await raw(url(gen, '3'))), 'a stream with no pointer: as ever');
+    writeFileSync(join(gen, '../../pointer'), pointer);
+    const r = await raw(url(gen, '3'));
+    assert.deepEqual([r.res.statusCode, r.res.headers['cache-control'], r.res.headers['content-length']], [404, 'no-store', '211']);
+    assert.ok(r.body.equals(pointer));
+    assert.equal(r.res.headers[POINTER_HEADER], pointer.toString('base64'));
+    assert.equal(r.res.headers['access-control-expose-headers'], POINTER_HEADER, 'a page on another name may read it');
+    const head = await fetch(url(gen, '3'), { method: 'HEAD' });
+    assert.deepEqual([head.status, head.headers.get(POINTER_HEADER), (await head.arrayBuffer()).byteLength], [404, pointer.toString('base64'), 0]);
+    for (const file of ['3.text', '0-3', '0-3.text', '3.tmp', '3?x=1', 'baseline', '../3']) assert.ok(isMiss(await raw(url(gen, file))), file);
+    assert.ok(isMiss(await raw(url(other, '1'))));
+    assert.equal((await raw(url(gen, '2'))).body.toString(), 'part 2');
+    assert.equal(stats.pointer, 0, 'nor is it counted as one');
+    assert.match(await (await fetch(url(gen, '3'), { headers: { accept: 'text/html' } })).text(), /No page here/, 'a person gets the page');
+  } finally { s.close(); }
+});
+
+test('#9657 a pointer in a "not there" never names the part it says is not there, however the writer and the ask meet', async () => {
+  // the writer puts the part, then the pointer (worldd's PublicWriter::flush), again and again, while it is asked for.
+  // Each second part waits until one ask for it was answered "not there" (on a slow machine none would be), the others don't
+  const gen = generation('meets', 0), at = join(gen, '../../pointer'), { s, url } = await origin();
+  const put = (file, bytes) => { writeFileSync(`${file}.tmp`, bytes); renameSync(`${file}.tmp`, file); };
+  put(at, 'newest -1');
+  let last = -1, writing = true, carried = 0, missed = -1;
+  const writer = (async () => { for (let n = 0; writing && n < 500; n++) { while (writing && n % 2 && missed < n) await new Promise((ok) => setImmediate(ok)); put(join(gen, String(n)), `part ${n}`); put(at, `newest ${n}`); last = n; await new Promise((ok) => setTimeout(ok, 2 * Math.random())); } writing = false; })();
+  const asks = async () => {
+    while (writing) {
+      const n = last + 1, r = await raw(url(gen, String(n)));
+      if (r.res.statusCode === 200) continue;
+      carried++; missed = n;
+      const newest = Number(r.body.toString().slice(7));
+      assert.ok(newest < n, `part ${n} is said not to be there, by a pointer that names ${newest}`);
+    }
+  };
+  try {
+    await Promise.all([writer, ...Array.from({ length: 6 }, asks)]);
+    assert.ok(carried >= 250, `${carried}`);
+  } finally { writing = false; s.close(); }
 });
