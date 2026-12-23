@@ -21,7 +21,7 @@ jobs:
           set -uo pipefail
           rustup component add clippy
           f='^ *(Compiling|Downloaded|Checking)|\.\.\. ok$|^worldd:'
-          cargo test -p worldd --locked --test acts -- --nocapture i9344 i9248 i8941 2>&1 | grep -E '^#9344|^#8941 d|^test |^error|^ +-->|panicked' | cut -c1-600 | head -80 || true
+          cargo test -p worldd --locked --test acts -- --nocapture --test-threads 1 i9344 i9248 i8941 2>&1 | grep -E '^#9344|^#8941 d|^test |^error|^ +-->|panicked' | cut -c1-600 | head -80 || true
           cargo test -p worldd --locked --lib 2>&1 | grep -vE "$f" | tail -60 || true
           cargo test -p worldd --locked --test acts --test make_way_view 2>&1 | grep -vE "$f" | tail -60 || true
           cargo clippy -p worldd --all-targets --locked -- -D warnings 2>&1 | grep -vE "$f" | tail -40 || true
