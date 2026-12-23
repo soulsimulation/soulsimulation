@@ -8,7 +8,7 @@
   "slots": {
     "top": { "admits": "thing", "kinds": ["eden:wooden_blank"], "most": 1, "at_mm": [-50, 990, 20], "stand": "worker" }
   },
-  "geometry": { "bounds_mm": [900, 1120, 650] },
+  "geometry": { "bounds_mm": [900, 1120, 650], "solids_mm": [[0, 0, 450, 325, 0, 0, 980]] },
   "forms": {
     "set_blank": {"who": "anyone", "starts": "act", "takes": {"thing": {"type": "thing", "select": {"of": "things", "kind": ["eden:wooden_blank"], "in": "held", "anchor": "me", "order": "nearest", "rank": 1}}}, "needs": [{"need": "held_by_actor", "thing": {"arg": "thing"}}, {"need": "slot_free", "slot": "top"}], "steps": [{"step": "walk_to", "point": "worker"}], "effects": [{"change": "reparent", "what": {"arg": "thing"}, "into": "top", "event": "blank_set"}]},
     "take_blank": {"who": "anyone", "starts": "act", "takes": {"thing": {"type": "thing", "select": {"of": "things", "in": "this", "anchor": "me", "order": "nearest", "rank": 1}}}, "needs": [{"need": "hand", "free": true}], "steps": [{"step": "walk_to", "point": "worker"}], "effects": [{"change": "reparent", "what": {"arg": "thing"}, "into": "actor_hand", "event": "blank_taken"}]}
