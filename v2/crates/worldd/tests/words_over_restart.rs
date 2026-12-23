@@ -1,0 +1,535 @@
+//! #9515: words said to an away Soul while its gateway or its world restarts. A real `worldd serve` and a gateway of the
+//! same code `gatewayd` runs (its links, its kept inbox and that inbox's folder), restarted in the middle of a burst.
+//! Two Souls speak to a third whose client is away: one by name, aloud, the other in whispers. They speak on the
+//! world's own socket, so a stopped gateway does not silence them, and each line is said once: one whose answer a
+//! restart took is sent again under its own number, as a client does.
+//!
+//! Every line the world answered must be in the inbox at the end, once. One that is not is told with its moment.
+
+// A real process and a real gateway on the real clock: the waits are real time.
+#![allow(clippy::disallowed_methods)]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use gatewayd::receipts::Receipts;
+use gatewayd::token::{Grant, Token, Tokens};
+use gatewayd::{Gateway, Log, inbox, views, world_link};
+use replica::effects::{Actor, Body, Change, Part};
+use replica::encode::{Name, Value, decode, encode, from_hex, to_hex};
+use replica::ids::{Id, Scope, Version};
+use replica::intents::{Intent, Target};
+use replica::rules::json::{self, Value as Json};
+use worldd::answers;
+
+mod world_child;
+use world_child::SpawnWorld;
+
+/// How many lines are said, fewer than an inbox keeps (64), and how long each speaker waits between two.
+const LINES: usize = 56;
+const PAUSE: Duration = Duration::from_millis(200);
+/// How many lines are said before the restart.
+const BEFORE: usize = 14;
+const NAME: &str = "Ada";
+
+// --- The world ------------------------------------------------------------------------------------------------------
+
+struct Served {
+    child: Child,
+    lines: Receiver<String>,
+}
+impl Drop for Served {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// `worldd serve`, a checkpoint each `every` bytes of its log, once it listens.
+fn serve(dir: &Path, socket: &Path, every: &str) -> Served {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_worldd"))
+        .args(["serve", "--dir"])
+        .arg(dir)
+        .arg("--socket")
+        .arg(socket)
+        .args(["--checkpoint-every", every])
+        .env_remove("WORLDD_STORE")
+        .env_remove("DIRECTORY_STORE_URL")
+        .env_remove("SOULS_BACKUP_URL")
+        .env_remove("SOULS_BACKUP_KEY_FILE")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn_world()
+        .expect("worldd serve starts");
+    let (tx, lines) = channel();
+    let out = child.stdout.take().expect("stdout");
+    let err = child.stderr.take().expect("stderr");
+    for pipe in [Box::new(out) as Box<dyn Read + Send>, Box::new(err)] {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            for l in BufReader::new(pipe).lines().map_while(Result::ok) {
+                let _ = tx.send(l);
+            }
+        });
+    }
+    world_child::line(&lines, child.id(), "listening ", 180);
+    Served { child, lines }
+}
+
+/// N2's test world with three Souls: its folder, its lineage, its open ground and the Souls.
+fn seed(d: &Path) -> (PathBuf, Scope, Id, Vec<Id>) {
+    let facts = testworld::generate(1, 0).expect("the test world").text;
+    std::fs::write(d.join("facts.json"), &facts).unwrap();
+    let dir = d.join("w");
+    let entries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/doors");
+    let out = Command::new(env!("CARGO_BIN_EXE_worldd"))
+        .args(["seed", "--facts"])
+        .arg(d.join("facts.json"))
+        .arg("--dir")
+        .arg(&dir)
+        .arg("--entries")
+        .arg(&entries)
+        .args(["--souls", "3", "--at", "-40,30"])
+        .output()
+        .expect("seed runs");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "seed: {said}");
+    let meta = json::parse(&std::fs::read_to_string(dir.join("world.json")).unwrap()).unwrap();
+    let scope = from_hex(meta.get("souls_scope").and_then(Json::str).unwrap()).unwrap();
+    let scope = Scope(scope.try_into().unwrap());
+    let im = import_eden::load(&facts).expect("loads");
+    let souls = (1..=3).map(|c| Id::new(scope, c).unwrap()).collect();
+    (dir, im.nodes["world"].scope(), im.nodes["ground"], souls)
+}
+
+/// The body the log ties to `soul`.
+fn body_of(dir: &Path, soul: Id) -> Id {
+    let log = sim::log::recover(&std::fs::read(dir.join("log")).unwrap()).unwrap();
+    let parts = log
+        .records
+        .iter()
+        .filter(|r| !sim::recorder::is_input(r))
+        .filter_map(|r| Part::read(r).ok());
+    parts
+        .flat_map(|p| p.effects)
+        .filter_map(|e| match e.body {
+            Body::Changes(cs) => Some(cs),
+            _ => None,
+        })
+        .flatten()
+        .find_map(|c| match c.change {
+            Change::Link { ty, ends, .. }
+                if ty.as_str().starts_with("souls:body-of") && ends.contains(&soul) =>
+            {
+                ends.into_iter().find(|e| *e != soul)
+            }
+            _ => None,
+        })
+        .expect("the Soul's body is in the log")
+}
+
+// --- The speakers ---------------------------------------------------------------------------------------------------
+
+/// A Soul that acts on the world's own socket.
+struct Speaker {
+    soul: Id,
+    lineage: Scope,
+    socket: PathBuf,
+    link: Option<UnixStream>,
+    sequence: u64,
+}
+impl Speaker {
+    /// One act, sent until the world answers it: over a restart, again under the same number.
+    fn act(&mut self, verb: &str, target: Option<Id>, parameters: BTreeMap<u64, Value>) {
+        self.sequence += 1;
+        let intent = Intent {
+            actor: Actor::Soul(self.soul),
+            verb: Name::new(verb).unwrap(),
+            target: target.map(Target::Node),
+            parameters,
+            sequence: self.sequence,
+            basis: Version {
+                lineage: self.lineage,
+                zone: Id::new(self.lineage, 0).unwrap(),
+                epoch: 1,
+                sequence: 0,
+            }
+            .to_value(),
+            expiry: answers::now() + 120_000_000,
+            resources: Vec::new(),
+            fallbacks: Vec::new(),
+            replaces: None,
+            body: None,
+            reflex: false,
+        };
+        let bytes = encode(&intent.to_value()).unwrap();
+        let until = Instant::now() + Duration::from_secs(120);
+        loop {
+            assert!(Instant::now() < until, "{verb} is not answered");
+            if let Some(answer) = self.ask(&bytes) {
+                assert_eq!(answer.0, 1, "{verb}: a receipt, not {}", answer.1);
+                return;
+            }
+            self.link = None;
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    /// The final answer to `bytes`: its kind and its reason; none when the connection ended first.
+    fn ask(&mut self, bytes: &[u8]) -> Option<(u64, String)> {
+        if self.link.is_none() {
+            self.link = Some(UnixStream::connect(&self.socket).ok()?);
+        }
+        let s = self.link.as_mut()?;
+        s.set_read_timeout(Some(Duration::from_secs(30))).ok()?;
+        s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .ok()?;
+        s.write_all(bytes).ok()?;
+        loop {
+            let mut len = [0u8; 4];
+            s.read_exact(&mut len).ok()?;
+            let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
+            s.read_exact(&mut frame).ok()?;
+            let Value::Map(m) = decode(&frame).unwrap().value else {
+                continue;
+            };
+            let Some(Value::Map(a)) = m.get(&2) else {
+                continue;
+            };
+            match (a.get(&2), a.get(&3)) {
+                (Some(Value::Uint(n)), Some(Value::Uint(kind)))
+                    if *n == self.sequence && *kind != 3 =>
+                {
+                    return Some((*kind, format!("{a:?}")));
+                }
+                _ => {}
+            }
+        }
+    }
+    fn walk(&mut self, ground: Id, x_mm: i64, z_mm: i64) {
+        let int = |v: i64| {
+            u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
+        };
+        let to = Value::Array(vec![int(x_mm * 1000), int(0), int(z_mm * 1000)]);
+        self.act("eden:walk", Some(ground), BTreeMap::from([(1, to)]));
+    }
+    /// `line`, whispered to `to`, or aloud.
+    fn say(&mut self, to: Option<Id>, line: &str) {
+        let words = Value::Bytes(line.as_bytes().to_vec());
+        let words = Value::Map(BTreeMap::from([(worldd::words::WORDS, words)]));
+        let verb = to.map_or("eden:say", |_| "eden:whisper");
+        self.act(verb, to, BTreeMap::from([(1, words)]));
+    }
+}
+
+// --- The gateway ----------------------------------------------------------------------------------------------------
+
+/// A gateway on threads of its own, as `gatewayd` starts one with `--inbox-dir`.
+struct Gate {
+    threads: tokio::runtime::Runtime,
+    gw: Arc<Gateway>,
+    inbox: Arc<inbox::Runtime>,
+}
+impl Gate {
+    fn start(d: &Path, socket: &Path, grant: Grant, token: &Token) -> Gate {
+        let threads = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut tokens = Tokens::default();
+        tokens.add(grant, token.hash());
+        let log: Log = Arc::new(|l| println!("  gateway: {l}"));
+        let gw = Gateway::with_receipts(tokens, vec![0x12, 0x20], log, Receipts::off());
+        let folder = (d.join("inbox"), d.join("profiles"));
+        let inbox = threads
+            .block_on(inbox::Runtime::open_when_free(folder.0, folder.1, &*gw.log))
+            .expect("the kept inbox opens");
+        assert!(gw.inbox.set(inbox.clone()).is_ok());
+        {
+            let _on = threads.enter();
+            inbox.restore(&gw);
+        }
+        threads.spawn(views::run(gw.clone(), socket.with_extension("views")));
+        threads.spawn(world_link::run(gw.clone(), socket.to_owned()));
+        Gate { threads, gw, inbox }
+    }
+    /// Ends it: asked to (`gatewayd` at a SIGTERM), or at once.
+    fn end(self, asked: bool) {
+        if asked {
+            self.gw.closing.send_replace(true);
+            let until = Instant::now() + Duration::from_secs(5);
+            while (self.gw.closing.receiver_count() > 0 || self.inbox.waiting() > 0)
+                && Instant::now() < until
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        self.threads.shutdown_timeout(Duration::from_secs(5));
+    }
+    /// The inbox as the Soul's client reads it: each line kept (its id and its words), the words lost by count, and
+    /// whether it says that it is complete.
+    fn read(&self, grant: Grant) -> Option<Kept> {
+        let frame = json::parse(&self.inbox.frame(&self.gw, grant)?).unwrap();
+        let inbox = frame.get("inbox").unwrap();
+        let items = inbox.get("items").and_then(Json::arr).unwrap();
+        let text = |i: &Json, k: &str| i.get(k).and_then(Json::str).unwrap_or("").to_owned();
+        let lost = |k: &str| match inbox.get("losses").and_then(|l| l.get(k)) {
+            Some(Json::Int(n)) => *n,
+            _ => -1,
+        };
+        Some(Kept {
+            items: items
+                .iter()
+                .map(|i| (text(i, "id"), text(i, "words")))
+                .collect(),
+            lost: lost("overflow") + lost("expired"),
+            complete: inbox.get("coverage").and_then(|c| c.get("complete"))
+                == Some(&Json::Bool(true)),
+        })
+    }
+    fn ack(&self, grant: Grant, ids: &[String]) {
+        let ids: Vec<_> = ids.iter().map(|i| format!("\"{i}\"")).collect();
+        let raw = format!(r#"{{"inboxAck":{{"ids":[{}]}}}}"#, ids.join(","));
+        assert!(self.inbox.ack(&self.gw, grant, &raw));
+    }
+}
+struct Kept {
+    items: Vec<(String, String)>,
+    lost: i128,
+    complete: bool,
+}
+
+// --- The burst ------------------------------------------------------------------------------------------------------
+
+/// What restarts in the middle of the burst.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Restart {
+    /// The gateway, asked to stop as an upgrade does, back after a second.
+    Gateway,
+    /// The gateway, ended at once.
+    GatewayKilled,
+    /// The world, ended at once; the gateway stays.
+    World,
+    /// A release: the world, then the gateway.
+    Both,
+    /// The world while no gateway runs.
+    WorldBehind,
+}
+
+/// Says [`LINES`] lines to an away Soul, restarts `what` after the first [`BEFORE`], and holds the inbox against what was
+/// said. `every`: the bytes of log between two checkpoints of the world.
+fn burst(tag: &str, what: Restart, every: &str) {
+    let d = std::env::temp_dir().join(format!("souls-9515-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let sockets = world_child::socket_dir(&format!("{tag}-{}", std::process::id()));
+    let socket = sockets.join("s");
+    let (dir, lineage, ground, souls) = seed(&d);
+    let mut world = Some(serve(&dir, &socket, every));
+    let speaker = |n: usize| Speaker {
+        soul: souls[n],
+        lineage,
+        socket: socket.clone(),
+        link: None,
+        sequence: 0,
+    };
+    // The away Soul has a body in the world and no client; the two who speak to it stand a step away.
+    speaker(0).walk(ground, -40_000, 30_000);
+    let ada = body_of(&dir, souls[0]);
+    let mut speakers = [speaker(1), speaker(2)];
+    speakers[0].walk(ground, -40_000, 31_500);
+    speakers[1].walk(ground, -38_500, 30_000);
+
+    let grant = Grant::Actor(Actor::Soul(souls[0]));
+    let token = Token::issue(grant).unwrap();
+    let profile = format!("words {} {} -\n", grant.to_text(), to_hex(NAME.as_bytes()));
+    std::fs::write(d.join("profiles"), profile).unwrap();
+    let mut gate = Some(Gate::start(&d, &socket, grant, &token));
+    {
+        let g = gate.as_ref().unwrap();
+        let _on = g.threads.enter();
+        g.inbox.register(&g.gw, grant, token.hash()).unwrap();
+    }
+    // Until the inbox hears all: it says that it is complete.
+    let hears = Instant::now();
+    while !gate.as_ref().unwrap().read(grant).unwrap().complete {
+        assert!(
+            hears.elapsed() < Duration::from_secs(60),
+            "the inbox never says that it is complete"
+        );
+        speakers[0].say(None, "a line to nobody, so that the world goes on");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+
+    let from = Instant::now();
+    let ms = move |t: Instant| t.duration_since(from).as_millis();
+    // Each line: when it was sent, and when the world had answered it.
+    let said = Arc::new(Mutex::new(BTreeMap::<String, (u128, u128)>::new()));
+    let talk: Vec<_> = speakers
+        .into_iter()
+        .enumerate()
+        .map(|(k, mut s)| {
+            let said = said.clone();
+            std::thread::spawn(move || {
+                for n in (k..LINES).step_by(2) {
+                    let line = format!("{NAME}, line {n}");
+                    let sent = Instant::now();
+                    s.say((k == 1).then_some(ada), &line);
+                    let took = (ms(sent), ms(Instant::now()));
+                    said.lock().unwrap().insert(line, took);
+                    std::thread::sleep(PAUSE);
+                }
+            })
+        })
+        .collect();
+    while said.lock().unwrap().len() < BEFORE {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // The first lines were read by the Soul's own client: they must not come again.
+    let mut acked: BTreeSet<String> = BTreeSet::new();
+    let mut events = Vec::new();
+    let mut tell = |what: &str| events.push((ms(Instant::now()), what.to_owned()));
+    let read = gate.as_ref().unwrap().read(grant).unwrap();
+    let ids: Vec<String> = read.items.iter().take(5).map(|(id, _)| id.clone()).collect();
+    gate.as_ref().unwrap().ack(grant, &ids);
+    acked.extend(read.items.into_iter().take(5).map(|(_, words)| words));
+
+    let end_gate = |gate: &mut Option<Gate>| gate.take().unwrap().end(what != Restart::GatewayKilled);
+    let world_again = |world: &mut Option<Served>| {
+        drop(world.take());
+        *world = Some(serve(&dir, &socket, every));
+    };
+    let second = Duration::from_secs(1);
+    match what {
+        Restart::Gateway | Restart::GatewayKilled => {
+            tell("the gateway stops");
+            end_gate(&mut gate);
+            tell("the gateway is gone");
+            std::thread::sleep(second);
+            gate = Some(Gate::start(&d, &socket, grant, &token));
+            tell("a gateway starts");
+        }
+        Restart::World => {
+            tell("the world is killed");
+            world_again(&mut world);
+            tell("the world listens");
+        }
+        Restart::Both => {
+            tell("the world is killed");
+            world_again(&mut world);
+            tell("the world listens");
+            std::thread::sleep(second);
+            tell("the gateway stops");
+            end_gate(&mut gate);
+            gate = Some(Gate::start(&d, &socket, grant, &token));
+            tell("a gateway starts");
+        }
+        Restart::WorldBehind => {
+            tell("the gateway stops");
+            end_gate(&mut gate);
+            tell("the gateway is gone");
+            std::thread::sleep(second);
+            tell("the world is killed");
+            world_again(&mut world);
+            tell("the world listens");
+            gate = Some(Gate::start(&d, &socket, grant, &token));
+            tell("a gateway starts");
+        }
+    }
+    let gate = gate.unwrap();
+    let hears = Instant::now();
+    while gate.gw.views.held() == 0 && hears.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    tell("the inbox listens again");
+    talk.into_iter().for_each(|t| t.join().expect("a speaker"));
+    tell("the last line is said");
+    let said = said.lock().unwrap().clone();
+    assert_eq!(said.len(), LINES);
+
+    // Until every line is there, at most 15 s.
+    let mut got = gate.read(grant).unwrap();
+    let missing = |got: &Kept| -> Vec<String> {
+        let here = |l: &String| acked.contains(l) || got.items.iter().any(|(_, w)| w == l);
+        said.keys().filter(|l| !here(l)).cloned().collect()
+    };
+    let waits = Instant::now();
+    while !missing(&got).is_empty() && waits.elapsed() < Duration::from_secs(15) {
+        std::thread::sleep(Duration::from_millis(100));
+        got = gate.read(grant).unwrap();
+    }
+    let mut lost: Vec<(u128, u128, String)> = missing(&got)
+        .into_iter()
+        .map(|l| (said[&l].0, said[&l].1, l))
+        .collect();
+    lost.sort();
+    println!(
+        "[{tag}] {what:?}, a checkpoint each {every} bytes: {} lines said, {} kept, {} lost; losses told {}; complete {}",
+        said.len(),
+        said.len() - lost.len(),
+        lost.len(),
+        got.lost,
+        got.complete
+    );
+    for (at, what) in &events {
+        println!("  {at:>6} ms  {what}");
+    }
+    for (sent, answered, line) in &lost {
+        println!("  LOST {line:?}: sent {sent} ms, answered {answered} ms");
+    }
+    let words: Vec<&String> = got.items.iter().map(|(_, w)| w).collect();
+    let once: BTreeSet<&&String> = words.iter().collect();
+    assert_eq!(once.len(), words.len(), "a line came twice: {words:?}");
+    let again: Vec<_> = words.iter().filter(|w| acked.contains(**w)).collect();
+    assert!(again.is_empty(), "read already, and here again: {again:?}");
+    assert!(lost.is_empty(), "{} of {LINES} lines lost", lost.len());
+    // All of it is there, so it says so, once it has caught up.
+    let waits = Instant::now();
+    while !gate.read(grant).unwrap().complete {
+        assert!(
+            waits.elapsed() < Duration::from_secs(10),
+            "every line is here, and the inbox says that it is not complete"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    gate.end(true);
+    drop(world);
+    let _ = std::fs::remove_dir_all(&d);
+    let _ = std::fs::remove_dir_all(&sockets);
+}
+
+/// No checkpoint falls in a run this short.
+const FAR: &str = "8388608";
+/// A checkpoint every few entries: the last one stands just before the world's end.
+const CLOSE: &str = "2048";
+
+#[test]
+fn i9515_words_said_while_the_gateway_restarts_are_kept() {
+    burst("gw", Restart::Gateway, FAR);
+}
+#[test]
+fn i9515_words_said_after_a_gateway_was_killed_are_kept() {
+    burst("gk", Restart::GatewayKilled, FAR);
+}
+#[test]
+fn i9515_words_said_while_the_world_restarts_are_kept() {
+    burst("w", Restart::World, FAR);
+}
+#[test]
+fn i9515_words_said_just_before_a_worlds_checkpoint_and_its_restart_are_kept() {
+    burst("wc", Restart::World, CLOSE);
+}
+#[test]
+fn i9515_words_said_over_a_release_are_kept() {
+    burst("both", Restart::Both, FAR);
+}
+#[test]
+fn i9515_words_said_with_no_gateway_before_the_world_restarts_are_kept() {
+    burst("wb", Restart::WorldBehind, CLOSE);
+}
