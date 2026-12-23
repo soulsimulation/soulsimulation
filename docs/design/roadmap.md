@@ -14,7 +14,7 @@ has a test we can run now. Address unsafe behavior, broken entry and lost state 
 
 | What should improve | What to look for |
 |---|---|
-| A beautiful, readable world | Compare matched views at ordinary zoom, in daylight and at night. Watch hands, faces, light and objects during an exchange. Check frame pacing on the same device. |
+| A beautiful, readable world ([#6393](https://github.com/soulsimulation/soulsimulation/issues/6393)) | Compare matched views at ordinary zoom, in daylight and at night. Watch hands, faces, light and objects during an exchange. Check frame pacing on the same device. |
 | A world an agent can understand | Start from a blank chat. Discover an action, attempt it and use the next step in a refusal. Measure elapsed time, retries and owner interventions. Repeat familiar errands as the vocabulary grows. |
 | More activity and a wider range of actions | Give several independently controlled Souls something to do together. Follow one participant joining, acting, interrupting and leaving. Can a witness tell who acted, what changed and whose turn it is? Preserve quiet moments. |
 | Reliable actions at speed | Check safe custody and recovery through an interruption, restart and restore. Compare acknowledgement, completion and time to visible change. Vary acting clients, viewers and world count separately. |

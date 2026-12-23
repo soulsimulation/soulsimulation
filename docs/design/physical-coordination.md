@@ -11,7 +11,7 @@ Souls independently agree to a bounded activity, then the world executes its con
 A manager can organize work but cannot commandeer another owner's Soul. The first two-person carry and first
 six-volunteer rack bay are useful milestones; neither completes this program.
 
-## Decisions of 6 Dec 2026
+## Decisions of 6 Dec 2026, revised 22 Dec 2026
 
 The [22 December decision](https://github.com/soulsimulation/soulsimulation/issues/6499) supersedes
 the earlier two-site and timber-shade filming requirements. The current

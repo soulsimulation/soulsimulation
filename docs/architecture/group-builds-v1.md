@@ -136,14 +136,17 @@ restart invariants and existing test coverage remain in force.
 
 - **Pull-request CI** covers the four one-part tests, the no-load control and two whole builds,
   the five-part timber shade and the 13-place bay.
-- **Rack reliability** keeps the nightly engine and real-client checks, including the larger builds
-  above. Track five consecutive clean scheduled nights, shifted stock, variants and automatic
+- **Rack reliability** keeps the nightly engine and real-client checks. Today both build only the
+  13-place bay and the timber shade: the engine tests vary the joins, the stock and the people nearby,
+  and the released client builds five bays and one shade. The larger builds above should be covered
+  too and are not yet; [#7767](https://github.com/soulsimulation/soulsimulation/issues/7767), two bays
+  joined once, is open. Track five consecutive clean scheduled nights, shifted stock, variants and automatic
   recovery from interruptions under [milestone 52](https://github.com/soulsimulation/soulsimulation/milestone/52).
   Preserve failures and incomplete runs.
 - **Rack Bay V1** requires one staged bay on soul.game. Rehearse the same setup twice locally
   on the intended revisions. For the live run use one fresh, flat yard. Finish setup, including the
-  plan and known working stock layout, before the first join. Four independently driven Souls each
-  send one `join` through the released client. The world completes 13 placements and 24 joints.
+  plan and known working stock layout, before the first join. Four Souls, each driven by
+  its own real agent through the released client, send one `join` each. The world completes 13 placements and 24 joints.
   All four Souls leave safely. Capture the build through the departures in one uncut, real-speed
   clip from the page. No restart or creator edit after joining. On interruption, stop safely
   and retain the evidence. Verify contact, support, clearance and grip against the world records.
