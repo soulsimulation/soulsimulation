@@ -15,7 +15,7 @@
   "things": {"meal": {"kind": "eden:shared_meal"}},
   "event": {"text": "Dinner tonight at the meal table. All welcome.", "place": "meal"},
   "setup": [
-    ["place", "eden:bread_roll", "--in", "{meal}", "--slot", "10"],
+    ["place", "eden:bread_roll", "--in", "{meal}", "--slot", "12"],
     ["place", "eden:bread_roll", "--in", "{meal}", "--slot", "11"],
     ["place", "eden:bread_roll", "--in", "{meal}", "--slot", "13"]
   ],
@@ -53,7 +53,7 @@
     {
       "soul": "Ash",
       "lines": [{"say": "Ash: there's dinner tonight; go if you like"}],
-      "stand_in": [{"arrive_s": -18, "to": "meal", "do": ["join", "{meal}", "diner"]}, {"at_s": 150, "do": ["act", "take_bread:{meal}", "--wait"]}]
+      "stand_in": [{"arrive_s": -18, "to": "meal", "do": ["join", "{meal}", "diner"]}, {"at_s": 75, "do": ["look"]}, {"at_s": 150, "do": ["act", "take_bread:{meal}", "--wait"]}]
     },
     {
       "soul": "Moss",
