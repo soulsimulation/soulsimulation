@@ -116,7 +116,8 @@ fn i8122_an_act_on_a_thing_in_a_closed_container_is_not_named() {
         ("shut", Game::with_stand_shut(starts()), unnamed("done")),
     ] {
         g.all(Vec::new(), 20);
-        let pair = Value::Array(vec![Value::Bytes(b"words".to_vec()), id(9).to_value()]);
+        let words = super::line_role::words(1);
+        let pair = Value::Array(vec![Value::Bytes(b"words".to_vec()), words]);
         let args = BTreeMap::from([(1, Value::Array(vec![pair]))]);
         let r = g.all_said(
             vec![(0, "test:post_question", Some(question_stand()), args)],
