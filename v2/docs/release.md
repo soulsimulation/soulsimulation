@@ -217,9 +217,10 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    says so), then remove the older release's mark, `releases/<its sha>/moved/placement`, or it says "already done" and changes nothing; run
    its placement; and see that `souls-directory.service` answers, since that script does not start one a killed run
    had stopped. None of this writes a world that exists: a world made from
-   a template has its own copy of it. With no entry point in the repository, the catalogue or `.aside/`, it is not made
-   (`warn: release.template-entry`). A dry run stops there and
-   changes nothing. A real release then renames into place, back to back: the release's `worldd` and `ops/` in the
+   a template has its own copy of it. A template whose facts the release carries is not made when neither the repository,
+   the catalogue nor `.aside/` has an entry point for it (`warn: release.template-entry`), and if it is in the catalogue
+   the whole placement waits. One made again from the catalogue's own facts has its entry point at 0, 0 when the catalogue
+   has no `entry.json` for it. A dry run stops there and changes nothing. A real release then renames into place, back to back: the release's `worldd` and `ops/` in the
    library (the previous kept as `.worldd.prev`, `.ops.prev`), the pin (`.placement.json.prev`) and each template (the
    previous under `templates/.aside/<name>`); a file is renamed over the live one, so it is never missing. Each rename is
    first written to `.placement.renaming` in the library, and so is each service before it is stopped: after a run that
@@ -249,10 +250,13 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    bucket that does not fit or does not open is replaced and the old one kept: the log counts them, and
    `/etc/souls/support-replaced.txt` names each and where the old one lies. A release from before this
    carries no `ops` and goes on without the call. Nothing
-   creates meanwhile: the host agent (`souls-host.service`, which places the directory's creates, #6591) is stopped
-   once the placement it is running finishes (it drains on stop, up to 300 s; the release lays its unit from
-   `units.tar` first, so this holds on a machine installed before), an operator's placement in flight
-   (`souls-place.service`) waited for (`release.placement-busy` after 300 s; a host
+   creates meanwhile: while `.placement.renaming` stands, the host agent (`souls-host.service`, which places the
+   directory's creates, #6591) refuses new placement and archive requests (`host-worlds-paused`) and goes on with the
+   rest, writing tokens among it; the placement it is running finishes first (up to 300 s), and after the renames it
+   restarts once, on the new `ops/` (#9694). Whoever asks for a new world reads that new worlds are paused for some
+   minutes, and the same click makes the world afterwards. An agent from before that is stopped for the renames instead
+   (it drains on stop, up to 300 s; the release lays its unit from `units.tar` first). An operator's placement in flight
+   (`souls-place.service`) is waited for (`release.placement-busy` after 300 s; a host
    agent systemd failed for its start limit is reset and started again with it), and the directory, which reads the catalogue (each template's name, lineage and zone) only at its
    start and would take a create under the old lineage, is down from just before the renames until just after, when
    that catalogue changed (a republished template has a fresh lineage). It must then answer `401` as above; if it does
