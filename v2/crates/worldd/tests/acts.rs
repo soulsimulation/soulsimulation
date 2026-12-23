@@ -797,13 +797,18 @@ fn world_of(g: Id, changes: Vec<(Id, Change)>) -> Replica {
         .into_iter()
         .enumerate()
         .map(|(k, (node, change))| {
+            // An entry's audience is that of what it creates: a thing kept from most is written in an entry of its own.
+            let audience = match &change {
+                Change::Create { audience, .. } => *audience,
+                _ => Audience::Everyone,
+            };
             Effect {
                 envelope: Envelope {
                     sequence: k as u64,
                     at: 0,
                     cause: Cause::World,
                     actor: Actor::World,
-                    audience: Audience::Everyone,
+                    audience,
                     node,
                 },
                 body: Body::Changes(vec![ChangeRec {
@@ -1168,6 +1173,20 @@ fn serve_on(tag: &str, store: Mem) -> (Run, Client, Client) {
 }
 
 /// [`serve_on`], the world given bodies only when `with_bodies` (a world with none takes forms with no steps).
+/// [`serve`] of world `made` in place of [`world`].
+fn serve_made(tag: &str, made: Replica) -> (Run, Client, Client) {
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
+    cfg.engine = Some((
+        tree_rules(),
+        vec![
+            activity(PAIR, ["test:first", "test:second"]),
+            activity(CARRY, ["test:front", "test:back"]),
+        ],
+    ));
+    serve_world(tag, made, entries(), cfg, Mem::with(Vec::new()))
+}
+
 fn serve_as(tag: &str, store: Mem, with_bodies: bool) -> (Run, Client, Client) {
     let mut cfg = Config::new(LINEAGE, 1);
     if with_bodies {

@@ -4,12 +4,13 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use replica::effects::Refusal;
 
-use super::compact::{Prepared, compact_path, finish, read_cut};
+use super::compact::{Prepared, compact_path, finish, read_cut, sync_dir};
 use super::record::At;
 
 type R<T> = Result<T, Refusal>;
@@ -191,40 +192,77 @@ pub struct FileStore {
     failed: bool,
 }
 
+/// How often [`FileStore::open`] opens a log that is replaced between its open and its lock. A compaction replaces it
+/// at most once in the moment between the two, so a second open finds it; past this many something else moves the file.
+const OPENS_MOST: usize = 8;
+
 impl FileStore {
-    /// Opens or creates the log at `path` and takes its lock (`log-locked` while another process holds it).
+    /// Opens or creates the log at `path` and takes its lock (`log-locked` while another process holds it). The lock
+    /// is on the file, not on its name: a compaction (rule 9) may rename its copy over the log after this opened it and
+    /// let the old file go before this locked it. So the lock counts only while `path` still names the file it is on;
+    /// else the path is opened again, and refused `log-moved` when it is replaced every time ([`OPENS_MOST`]). Once it
+    /// holds, only this store replaces the log, since a compaction needs the lock of the file it replaces.
     pub fn open(path: &Path) -> R<FileStore> {
+        FileStore::open_seen(path, |_| {})
+    }
+
+    /// [`FileStore::open`], with `opened` run between each open and its lock (the tests replace the log there).
+    fn open_seen(path: &Path, mut opened: impl FnMut(&File)) -> R<FileStore> {
         let io = |e: std::io::Error| Refusal {
             name: "log-io",
             detail: format!("{}: {e}", path.display()),
         };
-        let existed = path.exists();
-        let file = OpenOptions::new()
-            .read(true)
-            .append(true)
-            .create(true)
-            .open(path)
-            .map_err(io)?;
-        if file.try_lock().is_err() {
-            return refuse("log-locked", "another writer holds this log");
-        }
-        // A compacted copy a crash left unfinished (rule 9): the log and its cut file stand without it.
-        match std::fs::remove_file(compact_path(path)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(e)),
-            _ => {}
-        }
-        if !existed {
-            // A new file's name is only durable once its directory is synced.
-            let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
-            File::open(dir.unwrap_or(Path::new(".")))
-                .and_then(|d| d.sync_all())
+        let mut new = false;
+        for _ in 0..OPENS_MOST {
+            new |= !path.exists();
+            let file = OpenOptions::new()
+                .read(true)
+                .append(true)
+                .create(true)
+                .open(path)
                 .map_err(io)?;
+            opened(&file);
+            if file.try_lock().is_err() {
+                return refuse("log-locked", "another writer holds this log");
+            }
+            // From here on the store holds the lock, and every way out but the last lets it go by name (its drop).
+            let store = FileStore {
+                file,
+                path: path.to_path_buf(),
+                failed: false,
+            };
+            if !store.is_named().map_err(io)? {
+                continue;
+            }
+            // A compacted copy a crash left unfinished (rule 9): the log and its cut file stand without it.
+            match std::fs::remove_file(compact_path(path)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(e)),
+                _ => {}
+            }
+            if new {
+                // A new file's name is only durable once its directory is synced.
+                sync_dir(path).map_err(io)?;
+            }
+            return Ok(store);
         }
-        Ok(FileStore {
-            file,
-            path: path.to_path_buf(),
-            failed: false,
-        })
+        refuse(
+            "log-moved",
+            format!(
+                "{}: replaced each of the {OPENS_MOST} times it was opened",
+                path.display()
+            ),
+        )
+    }
+
+    /// Whether the store's path names the file it holds.
+    fn is_named(&self) -> std::io::Result<bool> {
+        let named = match std::fs::metadata(&self.path) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        let held = self.file.metadata()?;
+        Ok((named.dev(), named.ino()) == (held.dev(), held.ino()))
     }
 
     fn io(&self, name: &'static str, e: std::io::Error) -> Refusal {
@@ -395,6 +433,101 @@ mod tests {
         assert_eq!(second.read().unwrap(), b"onetwo");
         refused();
         drop(second);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What `store`'s compaction does to the log's name (rule 9): a locked copy with the same bytes is renamed over it,
+    /// and the store goes on with the copy and closes the old file.
+    fn compacted(store: &mut FileStore) {
+        let bytes = store.read().unwrap();
+        let tmp = compact_path(&store.path);
+        let mut file = OpenOptions::new()
+            .read(true)
+            .append(true)
+            .create_new(true)
+            .open(&tmp)
+            .unwrap();
+        file.try_lock().unwrap();
+        file.write_all(&bytes).unwrap();
+        store
+            .compact(Prepared {
+                file,
+                tmp,
+                log: store.path.clone(),
+                cut: crate::log::compact::Cut::default(),
+                upto: At {
+                    offset: bytes.len() as u64,
+                    ..At::default()
+                },
+            })
+            .unwrap();
+    }
+
+    /// A compaction between a second writer's open and its lock: the old file is let go, and the second writer's lock
+    /// on it is free to take, but no path names it. It is refused while the first writer lives, and gets the log the
+    /// path names once the first is gone.
+    #[test]
+    fn a_log_compacted_between_the_open_and_the_lock_is_not_opened_beside_its_writer() {
+        let dir = scratch("swap");
+        let path = dir.join("log");
+        let mut first = FileStore::open(&path).unwrap();
+        first.append(b"one").unwrap();
+        let mut opens = 0;
+        let second = FileStore::open_seen(&path, |_| {
+            opens += 1;
+            if opens == 1 {
+                compacted(&mut first);
+            }
+        });
+        assert_eq!(second.map(|_| ()).unwrap_err().name, "log-locked");
+        assert_eq!(opens, 2, "opened again, and only once");
+        first.append(b"two").unwrap();
+
+        let mut first = Some(first);
+        let mut second = FileStore::open_seen(&path, |_| {
+            if let Some(mut f) = first.take() {
+                compacted(&mut f);
+            }
+        })
+        .expect("the first writer is gone");
+        second.append(b"three").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"onetwothree");
+        drop(second);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A log that something replaces at every open is refused by name after a bounded number of tries.
+    #[test]
+    fn a_log_replaced_at_every_open_is_refused_by_name() {
+        let dir = scratch("moved");
+        let path = dir.join("log");
+        let other = dir.join("other");
+        let mut opens = 0;
+        let store = FileStore::open_seen(&path, |_| {
+            opens += 1;
+            std::fs::write(&other, b"another").unwrap();
+            std::fs::rename(&other, &path).unwrap();
+        });
+        assert_eq!(store.map(|_| ()).unwrap_err().name, "log-moved");
+        assert_eq!(opens, OPENS_MOST);
+        assert!(FileStore::open(&path).is_ok(), "no lock is left behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An open that fails after it took the lock lets the lock go by name too: a copy of its descriptor in a child
+    /// being started does not hold the next open off.
+    #[test]
+    fn a_failed_open_leaves_no_lock_while_a_starting_child_still_holds_a_copy() {
+        let dir = scratch("failed-open");
+        let path = dir.join("log");
+        // A leftover compacted copy that cannot be removed: a folder stands there.
+        std::fs::create_dir(compact_path(&path)).unwrap();
+        let mut copy = None;
+        let store = FileStore::open_seen(&path, |f| copy = Some(f.try_clone().unwrap()));
+        assert_eq!(store.map(|_| ()).unwrap_err().name, "log-io");
+        std::fs::remove_dir(compact_path(&path)).unwrap();
+        assert!(FileStore::open(&path).is_ok(), "no writer holds it");
+        drop(copy);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

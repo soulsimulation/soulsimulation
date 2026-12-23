@@ -123,6 +123,7 @@ fn serve_options(
     command.envs(envs.iter().copied());
     command
         .env("BRAIN_MODE", "fake")
+        .env("WORLDD_TEST_MAP", "1")
         .env("DATA_DIR", &w.dir)
         .env("TMPDIR", w.dir.parent().unwrap());
     command
