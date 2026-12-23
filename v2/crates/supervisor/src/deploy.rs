@@ -2309,6 +2309,51 @@ mod tests {
         }
     }
 
+    /// Writes a log of records `..n` in `state` and compacts it to begin at record `cut`, as a world's compactor does.
+    fn compacted_log(state: &Path, cut: u64, n: u64) {
+        use sim::log::compact::{Cut, prepare};
+        std::fs::create_dir_all(state).unwrap();
+        let path = log_path(state);
+        let (mut log, _) = Log::open(FileStore::open(&path).unwrap(), 1).unwrap();
+        let empty = encode(&Value::Map(BTreeMap::new())).unwrap();
+        for _ in 0..cut {
+            log.append(empty.clone()).unwrap();
+        }
+        log.wait_durable(cut).unwrap();
+        let at = log.durable_at();
+        let durable = log.durable_mark();
+        durable.compact(prepare(&path, Cut { at, note: 0 }, at).unwrap().unwrap());
+        for _ in cut..n {
+            log.append(empty.clone()).unwrap();
+        }
+        log.wait_durable(n).unwrap();
+        // The writer finishes the copy just after the sync that `wait_durable` saw.
+        let until = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < until {
+            match durable.compacted() {
+                Some(done) => return assert_eq!(done.expect("compacted").at, at),
+                None => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+        panic!("the log was not compacted");
+    }
+
+    /// #9726: the records of a world whose log was compacted count on from its cut, so a build that wrote some is known
+    /// to have written: a rollback asks then whether the old build reads them. They counted 0, before and after.
+    #[test]
+    fn a_compacted_logs_records_are_counted_from_the_worlds_first() {
+        let dir = std::env::temp_dir().join(format!("counted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        compacted_log(&dir, 12, 20);
+        assert_eq!(records(&dir), 20);
+        let (mut log, _) = Log::open(FileStore::open(&log_path(&dir)).unwrap(), 1).unwrap();
+        log.append(vec![1]).unwrap();
+        log.wait_durable(21).unwrap();
+        drop(log.close());
+        assert_eq!(records(&dir), 21, "one record more is seen");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// #9486: a switch back to a build that does not read the public stream format the new one writes is said, and
     /// the check itself still passes.
     #[test]
