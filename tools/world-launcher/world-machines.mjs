@@ -92,3 +92,33 @@ export function dialOf(entry, machines = null) {
 export function machinesOrProblem(file, here) {
   try { return { machines: readMachines(file, here), problem: null }; } catch (error) { return { machines: null, problem: error.why ?? 'unreadable' }; }
 }
+
+/**
+ * The routes file as a program that goes on serving reads it: `read()` gives the table or throws; the answer is a
+ * function that reads it again each time and, only while it cannot be read (cut, empty, missing), gives the last good
+ * table this program read (`kept()` says so). With none yet it throws, as `read` does. Said once when it begins and once
+ * when it is over.
+ *
+ * Why the kept table is safe: a writer reads the file first and refuses while it is unreadable
+ * (v2/tools/ops/proxy/route-config.mjs), so no world is made, moved or archived meanwhile, and one good table later the
+ * kept one is never looked at again. It can lack only a change made between this program's last read and the damage; a
+ * world is stopped and fenced against a start before its row says archived (v2/tools/ops/archive-world.mjs), so its old
+ * gateway refuses whatever such a table still says.
+ */
+export function keptRoutes(read, { file, log = (line) => console.error(line) } = {}) {
+  let good = null, bad = false;
+  const table = () => {
+    let value;
+    try { value = read(); } catch (error) {
+      if (!bad) log(`world-routes: ${file} cannot be read (${error.code ?? error.message}): ${good ? 'the last good table stays until it can' : 'there is no table yet, so no world of it is served'}`);
+      bad = true;
+      if (!good) throw error;
+      return good;
+    }
+    if (bad) log(`world-routes: ${file} reads again`);
+    bad = false;
+    return (good = value);
+  };
+  table.kept = () => bad;
+  return table;
+}

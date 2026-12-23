@@ -390,7 +390,7 @@ step page-reuse node --test tools/dev/page-reuse.test.mjs
 # What ends a throwaway copy of a world (#9623), with stand-ins for its programs; the real ones run in ci.yml's smoke job.
 step copy node --test tools/dev/copy.test.mjs
 # One list of what goes where behind soul.game (#6338): both front-door files, the launcher's and the origin's copies held to it.
-step front-paths node --test tools/ops/proxy/front-paths.test.mjs
+step front-paths node --test tools/ops/proxy/front-paths.test.mjs tools/ops/proxy/route-config.test.mjs
 # front-check.mjs's sign-in and domains points (#4972): soul.game is the sign-in home; the old domains redirect.
 step front-check node --test tools/ops/front-check.test.mjs
 # The install (O17, #2810): nothing it would write, and no unit, user or port it names, is today's system's.

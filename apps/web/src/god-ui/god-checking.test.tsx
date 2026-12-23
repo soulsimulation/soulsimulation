@@ -37,11 +37,20 @@ class Ws {
   binaryType = ''; readyState = 0; sent: Map<number, unknown>[] = [];
   onopen: (() => void) | null = null; onmessage: ((e: { data: unknown }) => void) | null = null; onclose: (() => void) | null = null; onerror: (() => void) | null = null;
   constructor() { Ws.made.push(this); }
-  send(b: Uint8Array) { this.sent.push(decode(b, { useMaps: true }) as Map<number, unknown>); }
+  /** The commands put, in order: the gateway takes each and answers with its id, m_1 first. */
+  puts: string[] = [];
+  /** The gateway takes a command and its answer never comes. */
+  mute = false;
+  send(b: Uint8Array | string) {
+    if (typeof b !== 'string') return void this.sent.push(decode(b, { useMaps: true }) as Map<number, unknown>);
+    const id = `m_${this.puts.push(b.slice(b.indexOf('\n') + 1))}`;
+    if (!this.mute) queueMicrotask(() => this.tells({ sent: { id } }));
+  }
+  tells(frame: object) { this.onmessage?.({ data: JSON.stringify(frame) }); }
   close() { this.readyState = 3; this.onclose?.(); }
   opens() { this.readyState = 1; this.onopen?.(); this.onmessage?.({ data: encode(new Map([[1, 2]])).buffer }); }
   signsIn() { this.onmessage?.({ data: encode(new Map([[4, 'view.started']])).buffer }); }
-  says(connected: boolean) { this.onmessage?.({ data: JSON.stringify({ agent: { grant: GRANT, connected, listening: connected } }) }); }
+  says(connected: boolean, listening = connected) { this.tells({ agent: { grant: GRANT, connected, listening } }); }
 }
 Object.assign(g, { document: doc, window: g, localStorage, HTMLIFrameElement: class {}, IS_REACT_ACT_ENVIRONMENT: true, location: new URL('http://localhost:5960/w/eden/'),
   addEventListener: page.addEventListener.bind(page), removeEventListener: page.removeEventListener.bind(page), dispatchEvent: page.dispatchEvent.bind(page), WebSocket: Ws,
@@ -51,7 +60,7 @@ const { createRoot } = await import('react-dom/client');
 const { publishSession } = await import('../auth-session.ts');
 const { keepGodHint } = await import('./god-early.ts');
 const { v2Creator } = await import('./god-api.ts');
-const { godState, watchInbox } = await import('./god-store.ts');
+const { godState, sendCommand, watchInbox } = await import('./god-store.ts');
 const { CHECKING_MOST_MS } = await import('./god-agent-state.ts');
 const { OwnerGod } = await import('./GodModal.tsx');
 const { AGENT_NOW_MS } = await import('../v2-engine/creator-socket.ts');
@@ -173,4 +182,104 @@ test('#8060: Checking lasts five seconds: then the line, or in words that the wo
     stop = watchInbox(); await settle(); await panel({});
     assert.doesNotMatch(box.textContent, LINE, 'connected after all: the command box');
   } finally { stop(); await act(async () => root.unmount()); o.done(); }
+});
+
+/** #9886: the panel of a creator whose agent is connected, over the real store and the creator's box. */
+async function commanding(account: string, listening = true) {
+  const o = await owner(account, agentIs(true), viewed), stop = watchInbox();
+  await settle();
+  const ws = () => Ws.made.at(-1)!;
+  const signIn = async () => { ws().opens(); await settle(); ws().signsIn(); ws().says(true, listening); await settle(); };
+  await signIn();
+  const box = create('div'), root = createRoot(box as unknown as Element);
+  await act(async () => root.render(<OwnerGod connectUrl="https://soul.example/w/eden/creator.md" grant={GRANT} tools={null} forsake={null} paired ownTools />));
+  const button = (words: string) => box.buttons().filter((b) => b.textContent === words);
+  return { box, ws, signIn, button,
+    send: async (text: string) => { await act(async () => { await sendCommand(text); }); await settle(); },
+    press: async (b: Node_) => { await act(async () => { (Object.entries(b).find(([k]) => k.startsWith('__reactProps$'))![1] as { onClick(): void }).onClick(); }); await settle(); },
+    done: async () => { stop(); await act(async () => root.unmount()); o.done(); } };
+}
+const times = (text: string, words: string) => text.split(words).length - 1;
+
+test('#9886: every command sent from this page is in the log, newest first, each with what happened to it, and none offers a Withdraw that cannot work', async () => {
+  const g = await commanding('acct_log');
+  try {
+    await g.send('Build a well'); await g.send('Plant a birch'); await g.send('Raise a wall');
+    assert.deepEqual(godState().inbox?.log?.map((t) => t.text), ['Raise a wall', 'Plant a birch', 'Build a well']);
+    await act(async () => { g.ws().tells({ mail: { id: 'm_1', state: 'read' } }); g.ws().tells({ close: { id: 'm_1', state: 'done', outcome: 'done', reply: 'The well stands by the square.' } }); g.ws().tells({ mail: { id: 'm_2', state: 'read' } }); });
+    await pass(12_000);
+    const text = g.box.textContent;
+    for (const words of ['Build a well', 'Plant a birch', 'Raise a wall', 'The well stands by the square.', 'Done', 'In progress', 'Pending', '2 commands in the queue']) assert.ok(text.includes(words), words);
+    assert.equal(g.button('Withdraw').length, 0);
+  } finally { await g.done(); }
+});
+
+test('#9886: a command nobody read lapses after 15 minutes: the panel says so, counts it no more and offers to send it again', async () => {
+  const g = await commanding('acct_lapse', false);
+  try {
+    await g.send('Build a well');
+    await pass(60_000);
+    assert.match(g.box.textContent, /Pending/); assert.match(g.box.textContent, /1 command waiting for your agent/);
+    assert.match(g.box.textContent, /The command waits for it until \d\d:\d\d\./);
+    assert.equal(g.button('Send again').length, 0);
+    await pass(15 * 60_000);
+    assert.match(g.box.textContent, /Lapsed/); assert.match(g.box.textContent, /Your agent did not read this by \d\d:\d\d, so it was dropped\./);
+    assert.doesNotMatch(g.box.textContent, /Pending|1 command|is queued|command waits for it until/);
+    await g.press(g.button('Send again')[0]);
+    assert.deepEqual(g.ws().puts, ['Build a well', 'Build a well']);
+    await pass(12_000);
+    assert.match(g.box.textContent, /Pending/); assert.equal(g.button('Send again').length, 0, 'sent again once');
+    assert.equal(times(g.box.textContent, 'Build a well'), 2);
+  } finally { await g.done(); }
+});
+
+test('#9886: a command the agent read and did not answer in 15 minutes, and one open while the connection broke: neither is offered again as if unread', async () => {
+  const g = await commanding('acct_read');
+  try {
+    await g.send('Build a well');
+    await act(async () => g.ws().tells({ mail: { id: 'm_1', state: 'read' } }));
+    await pass(16 * 60_000);
+    assert.match(g.box.textContent, /Not answered/); assert.match(g.box.textContent, /It may still be at work/);
+    assert.equal(g.button('Send again').length, 0);
+    await g.send('Plant a birch');
+    await act(async () => g.ws().close());
+    await pass(1500); await g.signIn(); await pass(12_000);
+    assert.match(g.box.textContent, /Not known/); assert.match(g.box.textContent, /can't tell whether your agent read it/);
+    assert.doesNotMatch(g.box.textContent, /in the queue/);
+    await pass(16 * 60_000);
+    assert.doesNotMatch(g.box.textContent, /Lapsed|did not read/); assert.equal(g.button('Send again').length, 0);
+  } finally { await g.done(); }
+});
+
+for (const [how, broke] of [['the connection broke', true], ['no answer came', false]] as const) test(`#9886: "Send again" when ${how}: the row says that it may have arrived, never that it was not sent`, async () => {
+  const g = await commanding(`acct_again_${broke}`, false);
+  try {
+    await g.send('Build a well'); await pass(15 * 60_000 + 12_000);
+    const ws = g.ws(); ws.mute = true;
+    await g.press(g.button('Send again')[0]);
+    if (broke) await act(async () => ws.close());
+    await pass(6000);
+    assert.deepEqual(ws.puts, ['Build a well', 'Build a well'], 'it went out once more');
+    assert.match(g.box.textContent, /it may have arrived\. Check before you send it again\./);
+    assert.doesNotMatch(g.box.textContent, /Not sent|Try again/);
+  } finally { await g.done(); }
+});
+
+test('#9886: the exchange\'s first word on an agent that is connected and does not listen says so', async () => {
+  const o = await owner('acct_first', () => Response.json({ token: 't', grant: GRANT, expires_in: 300, agent: { grant: GRANT, connected: true, listening: false } }), () => new Promise<Response>(() => {})), stop = watchInbox();
+  try {
+    await settle();
+    assert.equal(godState().inbox?.connected, true); assert.notEqual(godState().inbox?.presence, 'listening');
+  } finally { stop(); o.done(); }
+});
+
+test('#9886: "Agent listening" only when the agent\'s client says that somebody reads its messages', async () => {
+  const g = await commanding('acct_hears', false);
+  try {
+    assert.match(g.box.textContent, /Agent connected, not listening/); assert.doesNotMatch(g.box.textContent, /Agent listening/);
+    await act(async () => g.ws().says(true, true)); await pass(12_000);
+    assert.match(g.box.textContent, /Agent listening/);
+    await act(async () => g.ws().says(true, false)); await pass(12_000);
+    assert.match(g.box.textContent, /Agent connected, not listening/);
+  } finally { await g.done(); }
 });

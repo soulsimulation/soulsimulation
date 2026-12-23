@@ -3891,7 +3891,7 @@ fn o20b_a1_served_words_outlive_sigkill_and_erased_stay_refused() {
 /// O20b (#3523) A2, A3: `worldd serve` runs O20's shipper for the world's own stores. With no bucket set it serves as
 /// before and says so once (A3). With a folder standing in for the offsite bucket it ships its words under the world's
 /// lineage, and O12's restore step (`backup::restore`, the world's lines) brings a sentence said while it ran back into
-/// a fresh folder, where it reads (A2).
+/// a fresh folder, where it reads (A2); also when its record was damaged on the disk since, with one said after that.
 // A real process on the real clock: the wait for its copy is real time.
 #[allow(clippy::disallowed_methods)]
 #[test]
@@ -3947,6 +3947,26 @@ fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
     walk_with_words(&mut s, body, root.scope(), ground, 1, line);
     assert_eq!(answer(&mut s), (1, String::new()), "a receipt");
     wait("the copy with the sentence", &|| etag(&text_key) != first);
+    // The first record's length, damaged under the running world; what is saved from now on is mended from that copy.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(dir.join("log.text/text"))
+        .unwrap();
+    let mut byte = [0];
+    std::os::unix::fs::FileExt::read_exact_at(&file, &mut byte, 2).unwrap();
+    std::os::unix::fs::FileExt::write_all_at(&file, &[byte[0] ^ 1], 2).unwrap();
+    let after = "and the rope is short";
+    walk_with_words(&mut s, body, root.scope(), ground, 2, after);
+    assert_eq!(answer(&mut s), (1, String::new()), "a receipt");
+    println!("{}", w.line("worldd: backup: text: 1 damaged place"));
+    let key = backup::Key::from_passphrase(b"a recovery passphrase for the test").unwrap();
+    wait("the copy with the sentence after it", &|| {
+        use directoryd::directory::store::Store as _;
+        let copy = folder.get(&text_key).unwrap().expect("a copy");
+        let plain = key.open(&text_key, &copy.bytes).unwrap();
+        plain.windows(after.len()).any(|w| w == after.as_bytes())
+    });
     w.kill();
 
     // Machine-b: a fresh folder, the bucket and the passphrase alone.
@@ -3959,7 +3979,6 @@ fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
         .into_iter()
         .filter(|e| e.path.starts_with(&prefix))
         .collect();
-    let key = backup::Key::from_passphrase(b"a recovery passphrase for the test").unwrap();
     let restored = backup::restore(&folder, Some(&key), &stores, &b, &prefix).expect("restores");
     println!(
         "A2: restored {:?}; keys {:?}",
@@ -3981,8 +4000,8 @@ fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
     t.close();
     assert_eq!(
         back,
-        vec![line.as_bytes().to_vec()],
-        "the sentence reads on machine-b"
+        vec![line.as_bytes().to_vec(), after.as_bytes().to_vec()],
+        "both sentences read on machine-b"
     );
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -4516,6 +4535,26 @@ fn a_world_made_from_a_template_is_rehearsed_and_served_again_as_a_deploy_moves_
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// #9726: `worldd schemas` names the format of each thing a world's folder keeps beside its records, for a rollback's
+/// check. 0.197 names none and reads the first of each, so a world may still go back to it. A build that raises one of
+/// them fails here: from then on no world it wrote goes back to a build before it.
+#[test]
+fn i9726_a_build_names_the_formats_it_keeps_a_world_in() {
+    use supervisor::deploy::{FIRST_KEPT, rollback_check, schemas_said};
+    let said = worldd().arg("schemas").output().expect("worldd").stdout;
+    let said = String::from_utf8(said).unwrap();
+    let kept = |l: &&str| l.starts_with("kept-");
+    assert_eq!(said.lines().filter(kept).count(), 2 * FIRST_KEPT.len());
+    let this = schemas_said(&said);
+    assert!(this.kept_writes.is_subset(&this.kept_reads), "{this:?}");
+    let first: Vec<&str> = this.kept_writes.iter().map(String::as_str).collect();
+    assert_eq!(first, FIRST_KEPT);
+    // 0.197's answer: this build's without the lines it did not have.
+    let before: Vec<&str> = said.lines().filter(|l| !kept(l)).collect();
+    let old = schemas_said(&before.join("\n"));
+    assert_eq!(rollback_check(&old, &this, true), Ok(()));
+}
+
 /// #9726: a world whose log was compacted is rehearsed as any other: its log is read from its cut, as its start reads
 /// it. It was refused (`rehearsal.log-unread: log-corrupt`), which left the world on its old build. The rehearsal
 /// changes nothing in the served folder, and the deploy's restart after it serves the world.
@@ -4722,11 +4761,13 @@ fn a_fork_with_kinds_its_creator_defined_is_rehearsed_and_goes_back() {
     live.kill();
     assert_eq!(of_its_creator(&dir), (one.clone(), 2));
     let before = files(&dir);
-    for window in [200, 0] {
+    // Both of its edits are fed, or none.
+    for (window, edits) in [(200, 2), (0, 0)] {
         let copy = d.join("r");
         let r = rehearsed(&dir, &copy, window);
         println!("the last {window} records: {r:?}");
         assert!(r.served_kept && r.ended == r.fed, "{r:?}");
+        assert!(r.fed >= edits, "{r:?}");
         assert_eq!(of_its_creator(&copy).0, one, "the copy's");
     }
     // The way back, by this build and by one that has no `entries unread` and is started on the copy.
