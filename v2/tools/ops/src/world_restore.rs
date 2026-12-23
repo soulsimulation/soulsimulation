@@ -46,11 +46,16 @@
 //!    in the bucket (`restore-no-facts`), never restored to a folder its start refuses. `--from-only` leaves the
 //!    bucket's support where it is and takes `--from`'s: the operator's own choice of support. For a world that is not
 //!    a fork a given `--from` is always taken so, as before.
+//!    Such a world's own support comes back with no `--from`; the folder that run writes is the `--from` of the restore
+//!    (its start checks no `boot`, and the bucket keeps one copy: `restore.md`, "An imported world").
 //!
-//! It claims nothing. **Who claims is decided by how the folder is started:** `worldd serve` with no store runs a drill
-//! copy that claims and ships nothing; with the store it takes the next epoch as any restart does
+//! It claims nothing. **Who claims is decided by how the folder is started:** `worldd serve` with no store and no
+//! `$SOULS_BACKUP_URL` runs a drill copy that claims and ships nothing (with that one set it ships its stores, claim or
+//! not: `restore.md`); with the store it takes the next epoch as any restart does
 //! ([`shipping::take_over`]), and the store then refuses the old writer (`claim-taken`). The folder must not exist or
-//! be empty: a restore never writes over a world.
+//! be empty: a restore never writes over a world. A mark ([`backup::UNFINISHED`]) lies in it from before the first file
+//! until the last is on the disk, so one that was cut off is not taken for a restored world: not by this command as
+//! `--from`, not by `worldd serve`, not by the backup's shipper.
 //!
 //! Prints the fetch's lines, then `world-restore: <instance> records <first> to <end>, checkpoint <record|none>,
 //! <n> stores, header <hash>, build <the build the directory pins>`.
@@ -142,16 +147,56 @@ pub fn run(args: &[String]) -> R<()> {
     if out.is_err()
         && let (Some(to), Some(Some(existed))) = (&to, blank)
     {
-        if existed {
-            for e in std::fs::read_dir(to).into_iter().flatten().flatten() {
-                let p = e.path();
-                let _ = std::fs::remove_dir_all(&p).or_else(|_| std::fs::remove_file(&p));
-            }
-        } else {
-            let _ = std::fs::remove_dir_all(to);
+        // The mark last, and only from a folder with nothing else in it: this may be cut off too.
+        let mark = to.join(backup::UNFINISHED);
+        let rest = || {
+            std::fs::read_dir(to)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+        };
+        for p in rest().filter(|p| *p != mark) {
+            let _ = std::fs::remove_dir_all(&p).or_else(|_| std::fs::remove_file(&p));
+        }
+        if rest().all(|p| p == mark) {
+            let _ = std::fs::remove_file(&mark);
+        }
+        if !existed {
+            let _ = std::fs::remove_dir(to);
         }
     }
     out
+}
+
+/// Makes the folder with the mark that it is not finished ([`backup::UNFINISHED`]), on the disk before anything else is.
+fn begin(to: &Path) -> R<()> {
+    io(to, std::fs::create_dir_all(to))?;
+    let mark = to.join(backup::UNFINISHED);
+    let text = "A restore into this folder has begun and not ended. If none is running, it was cut off: empty this \
+                folder and run it again.\n";
+    let written = std::fs::File::create(&mark).and_then(|mut f| {
+        f.write_all(text.as_bytes())?;
+        f.sync_all()
+    });
+    io(&mark, written)?;
+    io(to, std::fs::File::open(to).and_then(|d| d.sync_all()))
+}
+
+/// Takes the mark away, once every file and folder is on the disk.
+fn finish(to: &Path) -> R<()> {
+    fn synced(at: &Path) -> std::io::Result<()> {
+        if std::fs::symlink_metadata(at)?.is_dir() {
+            for e in std::fs::read_dir(at)? {
+                synced(&e?.path())?;
+            }
+        }
+        std::fs::File::open(at)?.sync_all()
+    }
+    io(to, synced(to))?;
+    let mark = to.join(backup::UNFINISHED);
+    io(&mark, std::fs::remove_file(&mark))?;
+    io(to, std::fs::File::open(to).and_then(|d| d.sync_all()))
 }
 
 fn restore(args: &[String]) -> R<()> {
@@ -181,6 +226,10 @@ fn restore(args: &[String]) -> R<()> {
             format!("{USAGE}: no store (--store, $WORLDD_STORE or $DIRECTORY_STORE_URL)"),
         );
     };
+    // Neither from a folder whose restore was cut off, nor into one.
+    for d in from.iter().chain([&to]) {
+        backup::finished(d)?;
+    }
     let generation = match (arg("--generation"), &from) {
         (Some(g), _) => Some(g),
         (None, Some(f)) => supervisor::generation(f).map_err(|e| err("generation-bad", &e))?,
@@ -192,6 +241,7 @@ fn restore(args: &[String]) -> R<()> {
             format!("{}: a restore never writes over a world", to.display()),
         );
     }
+    begin(&to)?;
     // #6752: else the label the world's stores last shipped. Its copy is keyed outside every generation, so it is read
     // before the world's objects, from the backup's bucket or the world's store as the other stores are (step 4).
     let generation = match generation {
@@ -332,7 +382,7 @@ fn restore(args: &[String]) -> R<()> {
                 "restore-support-mismatch",
                 format!(
                     "the support in {} is not the one this world was made with ({why}), and the bucket holds no \
-                     support of the world's own: nothing is restored; the directory pins build {}",
+                     support of the world's own that fits: nothing is restored; the directory pins build {}",
                     f.display(),
                     pinned
                 ),
@@ -345,6 +395,7 @@ fn restore(args: &[String]) -> R<()> {
         );
     }
     let hash = replica::effects::Header::read(&header)?.hash().to_bytes();
+    finish(&to)?;
     say(&format!(
         "world-restore: {instance} records {first} to {end}, checkpoint {}, {} stores, header {}, build {}",
         f.checkpoint

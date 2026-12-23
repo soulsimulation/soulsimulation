@@ -329,3 +329,23 @@ fn i7797_a_worlds_facts_and_world_json_ship_and_a_reseeds_come_back() {
     );
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// #9580: a folder whose restore was cut off may lack any file, so none of its stores is copied, whichever it has.
+#[test]
+fn a_folder_whose_restore_was_cut_off_ships_nothing() {
+    let root = scratch("cut-off");
+    std::fs::write(root.join("facts.json"), "{}").unwrap();
+    let stores = backup::world_stores("w1").unwrap();
+    let facts = stores.iter().find(|e| e.name == "facts").unwrap();
+    let copy = || {
+        let e = backup::Entry {
+            path: "facts.json".into(),
+            ..facts.clone()
+        };
+        backup::copy(&root, &e, &Default::default(), &root.join("staging"))
+    };
+    assert!(copy().unwrap().is_some(), "a folder without the mark");
+    std::fs::write(root.join(backup::UNFINISHED), "").unwrap();
+    assert_eq!(copy().unwrap_err().name, "restore-unfinished");
+    let _ = std::fs::remove_dir_all(root);
+}

@@ -4495,6 +4495,8 @@ fn serve(args: &[String]) -> R<()> {
          [--compact-after <bytes>] [--store <store>] [--machine <name>] [--directory <file>] [--rate <num>/<den>] \
          [--sleep <alarm socket> [--world-name <name>]]",
     )?);
+    // A folder whose restore was cut off lacks files that no later check names (#9580): it is not started.
+    directoryd::backup::finished(&dir).map_err(refusal)?;
     room_to_start(&dir);
     let socket = arg(args, "--socket")
         .map(PathBuf::from)

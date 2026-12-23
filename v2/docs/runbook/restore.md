@@ -53,7 +53,7 @@ enough) and claims nothing:
 5. **The support files** the release's bundle gives (`world.json`, `facts.json`, `entries/`, `boot`, `moves.json`,
    `bodies.json`, the stock, `hatches/`, ...) from `--from`: for a created world the wrapper makes it by `worldd fork`
    of its template under its lineage and creator, with the build the directory pins (it refuses another); for an
-   imported world it is a seed of the same facts on its build, given as `--instance` and `--support`. The world's own
+   imported world it is given by hand, as `--instance` and `--support` ("An imported world", below). The world's own
    `facts.json` and `world.json` are among its stores (#7797), shipped by its shipper when it is placed or reseeded:
    step 4 brings them back from the bucket and the support folder's copies are used only when the bucket holds none.
    **The rest of the support is the world's own too (#9580):** a world ships its `boot`, `entries/`, kinds texts,
@@ -66,21 +66,68 @@ enough) and claims nothing:
    template that has changed since the world was made is refused (`restore-support-mismatch`) and nothing is left,
    where it used to say "restored" and the world's start refused. **The way back for such a world, by hand:** fork
    the template as the world's release made it, with that release's `worldd` (`worldd fork --from <template>/ckpt
-   --template <template> --to <folder> --through <creator> --scope <lineage>`; the template from a kept copy, or made
-   again at that release's commit by `worldd seed` of `worlds/templates/<name>/` with `content/kinds` as its entries
-   and `publish-template`), then `world-restore.sh <slug> --to <data root> --instance <instance> --support <folder>`.
+   --template <template> --to <folder> --through <creator> --scope <lineage>`), then `world-restore.sh <slug> --to
+   <data root> --instance <instance> --support <folder>`. The template is a kept copy of it. Only one the repository
+   holds whole (`worlds/templates/<name>/facts.json`: `empty`, `pond-village`) can also be made again at that
+   release's commit, by `worldd seed` of that folder with `content/kinds` as its entries and `publish-template`. A
+   release makes `eden-2026` and `mars-camp` again from what the machine's catalogue holds, so without a kept copy
+   nothing gives those back. If the template its release made does not fit either, the world's facts or header in the
+   bucket are what is wrong: keep the bucket as it is and file an issue with the refusal's lines.
    A support given with `--support` is always used as given (`ops world-restore --from <folder> --from-only`).
-   So an imported world (Eden) needs nothing from the lost machine: run `ops world-restore <instance> --to <scratch>`
-   once with no `--from` to get its `facts.json` from the bucket, seed those facts on its build as the release's
-   reseed does (`worldd seed --facts <scratch>/facts.json ...`) for the support, and restore with it.
 
-**Who claims is decided by how the folder is started.** `worldd serve --dir <folder>` with no store is a drill copy: it
-claims nothing, ships nothing, and production's world is untouched. Started by its unit with the store, it takes the
-next epoch as any restart does (`shipping::take_over`), and the store then refuses the old writer (`claim-taken`).
+#### An imported world
+
+An imported world (Eden: seeded, not made from a template, so not in the world list) needs nothing from the lost
+machine once it has started on a build that ships its support. Its start checks no `boot`, so no step here can tell a
+right support from a wrong one: look at it before the world starts. Its `<instance>` is `<lineage>-<zone>` as the
+store names its log, `part/<lineage>/<zone>/...` (under `g/<label>/` when it was reseeded), so it can be read there when
+the machine is gone.
+
+1. **Get what the bucket holds:** `ops world-restore <instance> --to <scratch> --store <store>`, with no `--from`. It
+   prints `support: the world's own, from its stores` when the bucket holds the world's support, and the scratch folder
+   then has it.
+2. **Restore with it:** `world-restore.sh <name> --to <data root> --instance <instance> --support <scratch>`. The
+   world comes back with the entries it had, byte for byte. That matters: at a release a world keeps its own entry of a
+   kind when the library's change would not fit its state (`kept: entries...`).
+3. **Keep the scratch folder until the restored world has run well.** The bucket holds only the newest copy of a
+   world's support (a bucket with versions off, and R2 has none), and the world ships its folder's support over that
+   copy at its first start. The scratch folder is then the only other one: if the support turns out to be wrong, stop
+   the world, move its folder away and do step 2 again, and its next start ships the right one again. **Do not run step
+   1 again, and never empty or start this folder:** the bucket may already hold the wrong support. A refusal
+   `restore-folder-not-empty` means an earlier step 1 wrote here and ended; the folder is good if that run said `support:
+   the world's own, from its stores`. If it is needed again, give it another folder. The folder holds the world's words
+   and tokens: keep it on the machine, readable by root only, and remove it afterwards.
+
+A step 1 that was cut off leaves the file `restore-unfinished` in its folder, and that folder lacks files. Step 2,
+`worldd serve` and the backup refuse it by that name. Here emptying is right, for nothing has run in it: empty it, and
+run step 1 again. (Up to and including 0.197 there is no such mark: there a folder is good only if the run that wrote it
+ended with the line `world-restore: <instance> records ...`.)
+
+**A seed only when there is nothing better:** the bucket holds no support of the world (step 1 prints `support: none
+copied`), or a drill copy (below) of a second restore with it does not start. Seed the facts the bucket
+holds on the world's build, as the release's reseed does (`worldd seed --facts <scratch>/facts.json ...`), and give that
+folder with `--support`. A seed takes today's entry of every kind, also of those the world kept its own of: places a
+Soul or a thing holds may then be gone or carry another number. So when step 1 did bring a support, compare first
+(`diff -rq <seed>/entries <scratch>/entries`), and prefer the world's own file of each kind that differs.
+
+**Who claims is decided by how the folder is started.** A drill copy is started with no store and no bucket:
+
+    env -u SOULS_BACKUP_URL -u WORLDD_STORE -u DIRECTORY_STORE_URL /usr/local/lib/souls/worldd serve --dir <folder>
+
+It claims nothing, ships nothing, and production's world is untouched. The three settings must go, because the shell
+that ran the restore may have them: with either store setting the copy claims the world, and with `SOULS_BACKUP_URL`
+alone it claims nothing but still ships every one of its stores at once, so its older words, tokens and support replace
+those of a world that is running elsewhere. Look at what it says: `worldd: backup: no bucket (SOULS_BACKUP_URL is not
+set); its stores are not shipped`, and no line `shipping: epoch ...`. If the first line is missing, or a `shipping:
+epoch` line is there, stop it.
+Started by its unit with the store, a restored folder takes the next epoch as any restart does (`shipping::take_over`),
+and the store then refuses the old writer (`claim-taken`).
 Lost and not restored: the gateway's `receipts/` (usage counts) and its kept inbox (words kept 24 hours); `history/`
 and `views/` are rebuilt by the world; the gateway's `uploads/` is not shipped off the machine yet (#6590's
 inventory). Check: `cargo test -p ops --test world_restore` (a served world killed, its folder deleted, restored: the
-same state hash, a new act answered, nothing written to the store, and the old writer refused once it is taken over).
+same state hash, a new act answered, nothing written to the store, and the old writer refused once it is taken over)
+and `node --test tools/ops/restore-after-release.test.mjs` (the support of a created and of an imported world after a
+release).
 
 1. **Fetch:** the directory record, the checkpoint pointer, one checkpoint and the pieces after it, not a world's
    whole life (`shipping::fetch`; each piece's CRC checked, a gap refused). Restore time depends on the checkpoint

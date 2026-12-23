@@ -379,13 +379,36 @@ fn sqlite_backup(from: &Path, to: &Path) -> R<()> {
         .or_else(fail)
 }
 
-/// A consistent copy of `e` (its path under `root`), or `None` when the store is not there yet.
+/// The mark in a world's folder that a restore has begun and not finished (`ops world-restore`): written first, taken
+/// away last, once every file is on the disk. A folder with it may lack any of its files.
+pub const UNFINISHED: &str = "restore-unfinished";
+
+/// Refuses, by the mark's name, a folder whose restore was cut off: it is not restored from, not served and not shipped.
+pub fn finished(dir: &Path) -> R<()> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    match std::fs::symlink_metadata(dir.join(UNFINISHED)) {
+        Err(e) if matches!(e.kind(), NotFound | NotADirectory) => Ok(()),
+        Err(e) => refuse("io", format!("{}: {e}", dir.display())),
+        Ok(_) => refuse(
+            UNFINISHED,
+            format!(
+                "{}: a restore into this folder was cut off, so it may lack files. Nothing has run in it: empty it, and \
+                 run that restore again",
+                dir.display()
+            ),
+        ),
+    }
+}
+
+/// A consistent copy of `e` (its path under `root`), or `None` when the store is not there yet. Refused in a folder
+/// whose restore was cut off ([`finished`]).
 pub fn copy(
     root: &Path,
     e: &Entry,
     hooks: &BTreeMap<String, Hook>,
     staging: &Path,
 ) -> R<Option<Files>> {
+    finished(root)?;
     let at = root.join(&e.path);
     let one = |b: Option<Vec<u8>>| b.map(|b| vec![(String::new(), b)]);
     match e.copy {

@@ -22,23 +22,26 @@
 #                 refuses, leaving nothing. The way back then is that world's support given by hand, as below.
 #   by hand:      --instance and --support, for any world: the support folder is used as given, and the bucket's
 #                 copy of the world's support is left alone (a created world's is still checked as its start does).
-#   an imported world (Eden, not in the list): --instance and --support, a seed on its build of the facts.json the
-#                 bucket holds (#7797; restore.md step 5), with its `generation` file when the world has one.
+#   an imported world (Eden, not in the list): --instance and --support, the folder a first `ops world-restore
+#                 <instance> --to <scratch>` with no --from writes: it has the world's own support from the bucket, its
+#                 kept entries with it. A seed only when the bucket holds none (restore.md, "An imported world").
 #   --store       the world's store, else $WORLDD_STORE or $DIRECTORY_STORE_URL; a read-only key is enough.
 #   --ops         the release's `ops` (not in the install bundle): default this checkout's v2/target/release/ops,
 #                 from `cargo build -p ops --release` at the release's commit.
 #
-# Who claims is decided by how the folder is started, not here: `worldd serve --dir <folder>` with no store is a drill
-# copy that claims and ships nothing; started by its unit with the store, it takes the next epoch and the store refuses
-# the old writer. Never run this against production's folder or with a key that can write production's bucket in a
-# drill. The folder is left for the operator to place (its owner, its units: place-world.sh --resume --data-only).
+# Who claims is decided by how the folder is started, not here: `env -u SOULS_BACKUP_URL -u WORLDD_STORE -u
+# DIRECTORY_STORE_URL worldd serve --dir <folder>` is a drill copy that claims and ships nothing (with SOULS_BACKUP_URL
+# left set it ships its stores over a running world's: restore.md); started by its unit with the store, it takes the
+# next epoch and the store refuses the old writer. Never run this against production's folder or with a key that can
+# write production's bucket in a drill. The folder is left for the operator to place (its owner, its units:
+# place-world.sh --resume --data-only).
 set -euo pipefail
 
 die() {
   echo "world-restore: $*" >&2
   exit 2
 }
-usage() { sed -n '2,34s/^# \{0,1\}//p' "$0"; }
+usage() { sed -n '2,37s/^# \{0,1\}//p' "$0"; }
 
 [ "${1:-}" != --help ] && [ "${1:-}" != -h ] || { usage; exit 0; }
 SLUG=${1:-}
@@ -118,13 +121,17 @@ OUT=$("$OPS" world-restore "$INSTANCE" --to "$STAGE" ${FROM[@]+"${FROM[@]}"} --s
   printf '%s\n' "$OUT" >&2
   rm -rf "$STAGE"
   [ -z "${NOFORK:-}" ] || echo "world-restore: $NOFORK" >&2
-  if grep -q 'restore-support-mismatch' <<< "$OUT" && [ -n "$ROW" ] && [ -n "$SUPPORT" ]; then
-    # A fork by another build than the world's is not its support either: say that first, as before.
-    PINNED=$(printf '%s\n' "$OUT" | sed -n 's/.*the directory pins build \([0-9a-f]*\).*/\1/p' | head -1)
-    USED=1220$( (command -v sha256sum > /dev/null && sha256sum "$WORLDD" || shasum -a 256 "$WORLDD") | cut -c1-64)
-    [ -z "$PINNED" ] || [ "$PINNED" = "$USED" ] ||
-      die "the directory pins build $PINNED and the fork used $USED: run again with --worldd $ROOT/builds/$PINNED/worldd"
-    die "the $TEMPLATE in $TEMPLATES is not the one $SLUG was made from, and the bucket holds no support of its own: nothing is restored. Give its support by hand: a fork of $TEMPLATE as its release made it, by that release's worldd (worldd fork --from <template>/ckpt --template <template> --to <folder> --through $CREATOR --scope $LINEAGE), then --instance $INSTANCE --support <folder>"
+  if grep -q 'restore-support-mismatch' <<< "$OUT" && [ -n "$ROW" ]; then
+    WHY="there is no fork of $TEMPLATE to use instead"
+    if [ -n "$SUPPORT" ]; then
+      # A fork by another build than the world's is not its support either: say that first, as before.
+      PINNED=$(printf '%s\n' "$OUT" | sed -n 's/.*the directory pins build \([0-9a-f]*\).*/\1/p' | head -1)
+      USED=1220$( (command -v sha256sum > /dev/null && sha256sum "$WORLDD" || shasum -a 256 "$WORLDD") | cut -c1-64)
+      [ -z "$PINNED" ] || [ "$PINNED" = "$USED" ] ||
+        die "the directory pins build $PINNED and the fork used $USED: run again with --worldd $ROOT/builds/$PINNED/worldd"
+      WHY="the $TEMPLATE in $TEMPLATES is not the one $SLUG was made from"
+    fi
+    die "$WHY, and the bucket holds no support of its own that fits: nothing is restored. Give its support by hand: a fork of $TEMPLATE as its release made it, by that release's worldd (worldd fork --from <template>/ckpt --template <template> --to <folder> --through $CREATOR --scope $LINEAGE), then --instance $INSTANCE --support <folder>. If the template its release made does not fit either, the world's facts or header in the bucket are what is wrong"
   fi
   die "ops world-restore refused"
 }
@@ -146,4 +153,4 @@ if [ -n "$ROW" ] && [ -z "$OWN" ]; then
 fi
 [ ! -e "$TO" ] || rmdir "$TO" || die "$TO is not empty: a restore never writes over a world"
 mv "$STAGE" "$TO"
-echo "world-restore: $SLUG restored to $TO; start it with no store for a drill copy, or by its unit to take it over"
+echo "world-restore: $SLUG restored to $TO; start it by its unit to take it over, or as a drill copy that ships nothing: env -u SOULS_BACKUP_URL -u WORLDD_STORE -u DIRECTORY_STORE_URL worldd serve --dir $TO"
