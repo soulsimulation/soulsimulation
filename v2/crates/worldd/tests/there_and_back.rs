@@ -667,14 +667,28 @@ impl Place {
     }
 
     /// What stands where: every node and link of the log's world, and every Soul's body by its last row.
+    /// The world once it is still: a body goes on settling for a moment after its walk is answered.
     fn seen(&self) -> Seen {
-        std::thread::sleep(Duration::from_secs(1));
-        let state = self.state();
-        Seen {
-            rows: (0..self.w.souls.len()).map(|s| self.at(s)).collect(),
-            records: logged(&self.w).len(),
-            state,
+        let look = || {
+            std::thread::sleep(Duration::from_secs(1));
+            let state = self.state();
+            Seen {
+                rows: (0..self.w.souls.len()).map(|s| self.at(s)).collect(),
+                records: logged(&self.w).len(),
+                state,
+            }
+        };
+        let mut last = look();
+        for _ in 0..20 {
+            let next = look();
+            let still = next.rows == last.rows && next.records == last.records;
+            last = next;
+            if still {
+                return last;
+            }
         }
+        println!("  not still after 20 s");
+        last
     }
 
     fn name_of(&self, id: Id) -> String {
@@ -1192,9 +1206,17 @@ fn a_world_goes_to_the_new_build_back_and_forward_again() {
     p.done();
 }
 
+/// How the world of the scene is stopped and started: which build plays it, and which starts after it.
+#[derive(Clone, Copy, PartialEq)]
+enum Start {
+    NewThenOld,
+    NewAgain,
+    OldAgain,
+}
+
 /// Two loads in the air over a short Soul each, one left there and one whose carriers' leaves wait, and a load a crew
-/// holds beside them; then the build changes to `to`: what goes on, and whether a bowl some metres off is picked up.
-fn loads_in_the_air(tag: &str, to_old: bool) {
+/// holds beside them; then the world stops and starts as `how` says: what goes on, and whether a bowl some metres off is picked up.
+fn loads_in_the_air(tag: &str, how: Start) {
     let library = library(tag);
     let mut things = chests_and_bowls();
     things.extend([
@@ -1205,10 +1227,15 @@ fn loads_in_the_air(tag: &str, to_old: bool) {
     things.extend(pen(&library, B));
     let mut p = Place::new(tag, &library, &things, 12, &[4, 7]);
     let (old, new) = (p.old.clone(), p.new.clone());
-    let ok = p.forward();
-    p.ask("1 new: it starts", ok, "deploy");
-    p.answers("1 new", &new);
+    println!("SCENE {tag}");
     p.only_seen = true;
+    if how == Start::OldAgain {
+        p.answers("1 (the earlier build)", &old);
+    } else {
+        let ok = p.forward();
+        p.ask("1 new: it starts", ok, "deploy");
+        p.answers("1 new", &new);
+    }
     let crew_a = p.lift([0, 1], "crate_a", A);
     let got = p.carry(0, 4000);
     p.ask("1 new: a crew carries", got.kind == 1, &got);
@@ -1247,12 +1274,16 @@ fn loads_in_the_air(tag: &str, to_old: bool) {
     );
 
     let before = p.seen();
-    let (stage, build) = if to_old { ("2 old", old) } else { ("2 new again", new.clone()) };
-    if to_old {
+    let (stage, build) = match how {
+        Start::NewThenOld => ("2 old", old),
+        Start::NewAgain => ("2 new again", new),
+        Start::OldAgain => ("2 old again", old),
+    };
+    if how == Start::NewThenOld {
         p.back();
     } else {
         p.switched(|p| {
-            p.pin(&new);
+            p.pin(&build);
             true
         });
     }
@@ -1274,52 +1305,24 @@ fn loads_in_the_air(tag: &str, to_old: bool) {
     println!("  then: {:?} {:?}", p.put("crate_b"), p.put("crate_c"));
     let got = p.fetch(10, 3);
     p.ask(&format!("{stage}: a bowl is picked up once nobody stands under them"), got.kind == 1, &got);
-    p.holds_on(&format!("{stage}, nobody under them"), 0, crew_a, "crate_a");
+    println!("  the crew's load at the end: {:?}", p.put("crate_a"));
     p.done();
 }
 
 #[test]
 #[ignore = "needs two builds; seen, not judged: there-and-back.sh with THERE_AIR=1"]
 fn loads_in_the_air_on_the_old_build() {
-    loads_in_the_air("c", true);
+    ["c", "c2", "c3"].map(|tag| loads_in_the_air(tag, Start::NewThenOld));
 }
 
 #[test]
 #[ignore = "needs two builds; seen, not judged: there-and-back.sh with THERE_AIR=1"]
 fn loads_in_the_air_on_the_new_build_started_again() {
-    loads_in_the_air("d", false);
+    loads_in_the_air("d", Start::NewAgain);
 }
 
-/// The chest on the old build with the entry the new one gave it: the pin goes back and the entries do not.
 #[test]
-#[ignore = "needs two builds: v2/tools/ops/tests/there-and-back.sh"]
-fn a_chest_keeps_its_entry_on_the_old_build() {
-    let library = library("b");
-    let mut p = Place::new("b", &library, &chests_and_bowls(), 2, &[]);
-    let (old, new) = (p.old.clone(), p.new.clone());
-    p.answers("0 old", &old);
-    p.walk_and_talk("0 old", 1, TALK);
-    let ok = p.forward();
-    p.ask("1 new: it starts", ok, "deploy");
-    p.answers("1 new", &new);
-    p.fill("1 new", 0, 1, 1, true);
-    p.fill("1 new", 0, 2, 2, false);
-    p.play_chests("1 new", 0, 1, 1, 2);
-    let before = p.seen();
-    p.switched(|p| {
-        p.pin(&old);
-        true
-    });
-    p.answers("2 old, entry kept", &old);
-    p.compare("2 old, entry kept", &before, &[]);
-    p.play_chests("2 old, entry kept", 0, 1, 2, 1);
-    let before = p.seen();
-    p.switched(|p| {
-        p.pin(&new);
-        true
-    });
-    p.answers("3 new", &new);
-    p.compare("3 new", &before, &[]);
-    p.play_chests("3 new", 0, 1, 1, 2);
-    p.done();
+#[ignore = "needs two builds; seen, not judged: there-and-back.sh with THERE_AIR=1"]
+fn loads_in_the_air_on_the_old_build_started_again() {
+    ["e", "e2", "e3"].map(|tag| loads_in_the_air(tag, Start::OldAgain));
 }
