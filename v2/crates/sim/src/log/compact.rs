@@ -17,14 +17,19 @@
 //!    log, read from the same place. A `<log>.compact` left by a crash is removed when the log is next opened.
 //! 5. **Only what every reader has passed.** Which place that is (the oldest checkpoint kept, and the copies that
 //!    follow the log off the clock) is the caller's to say; this never chooses one.
+//! 6. **A log that lost records a checkpoint holds** (#9916; deleted, copied by hand, a disk that lied) is not written
+//!    on: its next record would take a number the checkpoint has passed. [`begin_at`] sets it aside whole and begins
+//!    one at the checkpoint's record, in the shape a compaction leaves: a header, a hole, and a cut file naming the
+//!    record. Nothing before that record is in it, and its first byte lies past every byte the old one had.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use replica::effects::Refusal;
 
-use super::record::{At, HEAD_LEN, HEADER_LEN, crc32c};
+use super::record::{At, HEAD_LEN, HEADER_LEN, Header, crc32c};
 
 type R<T> = Result<T, Refusal>;
 
@@ -110,6 +115,74 @@ pub(super) fn sync_dir(path: &Path) -> std::io::Result<()> {
     File::open(dir.unwrap_or(Path::new("."))).and_then(|d| d.sync_all())
 }
 
+/// Writes `<log>.cut` whole.
+fn write_cut(log: &Path, cut: Cut) -> R<()> {
+    let (file, tmp) = (cut_path(log), beside(log, ".cut.tmp"));
+    (|| -> std::io::Result<()> {
+        let mut f = File::create(&tmp)?;
+        f.write_all(&cut.to_bytes())?;
+        f.sync_all()?;
+        fs::rename(&tmp, &file)?;
+        sync_dir(&file)
+    })()
+    .map_err(io(&file))
+}
+
+/// Begins the log at `log` anew at record `record` (rule 6), which a checkpoint read on from `place` holds the records
+/// before; the caller holds the old log's lock. The old log is kept as `<log>.lost-<n>`, with the cut it had beside it
+/// (`<log>.lost-<n>.cut`): gives that path, `None` for a log that held nothing.
+///
+/// A crash at any point leaves a log that is found short again, and this begins it again: before the cut file is
+/// replaced, the old log and its cut; after it, the old log under a cut past its end; after the rename, the new log.
+pub fn begin_at(log: &Path, record: u64, place: Option<At>, epoch: u64) -> R<Option<PathBuf>> {
+    let header = Header::new(epoch);
+    let old = fs::metadata(log).map_err(io(log))?;
+    let same =
+        |p: &Path| fs::metadata(p).is_ok_and(|m| (m.dev(), m.ino()) == (old.dev(), old.ino()));
+    let mut aside = None;
+    if old.len() > HEADER_LEN as u64 {
+        let kept = (1u64..)
+            .map(|n| beside(log, &format!(".lost-{n}")))
+            .find(|p| same(p) || fs::symlink_metadata(p).is_err())
+            .expect("a name that is free");
+        if !same(&kept) {
+            let cut = cut_path(log);
+            if cut.exists() {
+                fs::copy(&cut, cut_path(&kept)).map_err(io(&cut))?;
+            }
+            fs::hard_link(log, &kept).map_err(io(&kept))?;
+        }
+        aside = Some(kept);
+    }
+    let from = place.unwrap_or(At {
+        record: 0,
+        offset: HEADER_LEN as u64,
+        crc: header.salt,
+    });
+    // A place at this record is the checkpoint's own, which its readers go to. Else one no byte of the old log had, so
+    // a place kept in that one is never taken for one in this.
+    let at = match from.record == record {
+        true => from,
+        false => At {
+            record,
+            offset: from.offset.max(old.len()) + 1,
+            crc: from.crc,
+        },
+    };
+    write_cut(log, Cut { at, note: 0 })?;
+    let tmp = compact_path(log);
+    (|| -> std::io::Result<()> {
+        let mut f = File::create(&tmp)?;
+        f.write_all(&header.to_bytes())?;
+        f.set_len(at.offset)?;
+        f.sync_all()?;
+        fs::rename(&tmp, log)?;
+        sync_dir(log)
+    })()
+    .map_err(io(log))?;
+    Ok(aside)
+}
+
 /// A compacted copy, made up to a durable place, for the log's writer to finish ([`crate::log::Durable::compact`]).
 #[derive(Debug)]
 pub struct Prepared {
@@ -154,16 +227,7 @@ pub fn prepare(log: &Path, cut: Cut, upto: At) -> R<Option<Prepared>> {
         }
     }
     // The cut file first: its place reads the same in the whole log and in the compacted one.
-    let cut_file = cut_path(log);
-    let cut_tmp = beside(log, ".cut.tmp");
-    (|| -> std::io::Result<()> {
-        let mut f = File::create(&cut_tmp)?;
-        f.write_all(&cut.to_bytes())?;
-        f.sync_all()?;
-        fs::rename(&cut_tmp, &cut_file)?;
-        sync_dir(&cut_file)
-    })()
-    .map_err(io(&cut_file))?;
+    write_cut(log, cut)?;
     let tmp = compact_path(log);
     match fs::remove_file(&tmp) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(&tmp)(e)),

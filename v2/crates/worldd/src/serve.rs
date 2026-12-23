@@ -4687,9 +4687,23 @@ pub fn run(args: &[String]) -> i32 {
         Ok(()) => 0,
         Err(e) => {
             let _ = writeln!(std::io::stderr(), "worldd serve: {e}");
-            1
+            match arg(args, "--dir") {
+                Some(dir) if e.starts_with(crate::lost_log::BEHIND) => {
+                    crate::lost_log::held(Path::new(dir), answers::now() / 1000)
+                }
+                _ => 1,
+            }
         }
     }
+}
+
+/// The store the world is served with, if one is named.
+fn store_spec(args: &[String]) -> Option<String> {
+    arg(args, "--store")
+        .cloned()
+        .or_else(|| std::env::var("WORLDD_STORE").ok())
+        .or_else(|| std::env::var(directoryd::directory::s3::URL_ENV).ok())
+        .filter(|s| !s.trim().is_empty())
 }
 
 fn serve(args: &[String]) -> R<()> {
@@ -4835,14 +4849,24 @@ fn serve(args: &[String]) -> R<()> {
         ),
         None => (None, engine_restored.as_ref().map(copy)),
     };
-    let place = fork_restored
-        .as_ref()
-        .or(newest.as_ref())
-        .and_then(|r| r.root.log);
+    let resumes = fork_restored.as_ref().or(newest.as_ref()).map(|r| &r.root);
+    let place = resumes.and_then(|r| r.log);
     let log_path = dir.join("log");
-    let (log, found) = Log::open_at(FileStore::open(&log_path).map_err(refusal)?, EPOCH, place)
-        .map_err(refusal)?;
-    let store = log.close();
+    let bucket = store_spec(args);
+    let (store, found) = crate::lost_log::open(
+        &dir,
+        &name,
+        resumes,
+        bucket.is_some(),
+        EPOCH,
+        answers::now() / 1000,
+    )
+    .map_err(refusal)?;
+    // #9916: records its newest checkpoint holds that the log lost, at this start or before.
+    let missing = crate::lost_log::Missing::read(&dir);
+    if let Some(m) = &missing {
+        measures::LOG_MISSING.set_json(m.json());
+    }
     // The log on the disk, for the readers that start before the checkpoint (the public stream, the shipper, the
     // archive): they read it a batch at a time, so nothing holds the whole log (#2803).
     let disk = OnDisk {
@@ -5266,11 +5290,6 @@ fn serve(args: &[String]) -> R<()> {
     if let Some(line) = shared_line("kinds", joined.takes()) {
         println!("{line}");
     }
-    let bucket = arg(args, "--store")
-        .cloned()
-        .or_else(|| std::env::var("WORLDD_STORE").ok())
-        .or_else(|| std::env::var(directoryd::directory::s3::URL_ENV).ok())
-        .filter(|s| !s.trim().is_empty());
     let creator = match &bucket {
         Some(spec) => Some(creator(spec, &built)?),
         None => None,
@@ -5838,6 +5857,34 @@ fn serve(args: &[String]) -> R<()> {
                 if let Some(a) = view_out::Anew::read(&spool) {
                     measures::STREAM_ANEW.set_json(a.json(&spool));
                 }
+                let set_aside = |why: &str| {
+                    let pointer = views_dir
+                        .join(stream::dir(&stream_header, &key))
+                        .join(stream::POINTER);
+                    let now = answers::now() / 1000;
+                    match view_out::set_aside(&spool, &pointer, &stream_header, &stream_store, why, now) {
+                        Ok(a) => {
+                            measures::STREAM_ANEW.set_json(a.json(&spool));
+                            eprintln!(
+                                "worldd: the public stream is set aside and begins anew (time {}): {why}; the refused chain is kept whole in {}",
+                                a.n,
+                                a.aside(&spool).file_name().unwrap_or_default().to_string_lossy()
+                            );
+                            true
+                        }
+                        Err(kept) => {
+                            eprintln!("worldd: the public stream is not set aside: {}", refusal(kept));
+                            false
+                        }
+                    }
+                };
+                // #9916: it may show what the log lost, and it reads on from a record the log does not hold. Once for
+                // each loss: a stream begun anew since then began from what the world has.
+                if missing.is_some_and(|m| {
+                    view_out::Anew::read(&spool).is_none_or(|a| a.at_ms < m.at_ms)
+                }) {
+                    set_aside("the log lost records its checkpoint holds");
+                }
                 let mut tries = 0u64;
                 // The last refusal, and whether this start has already set a stream aside or been told not to.
                 let (mut last, mut anew) = (None::<String>, false);
@@ -5852,30 +5899,8 @@ fn serve(args: &[String]) -> R<()> {
                             let fault = refusal(e);
                             if unread && !anew && last.as_deref() == Some(fault.as_str()) {
                                 anew = true;
-                                let pointer = views_dir
-                                    .join(stream::dir(&stream_header, &key))
-                                    .join(stream::POINTER);
-                                match view_out::set_aside(
-                                    &spool,
-                                    &pointer,
-                                    &stream_header,
-                                    &stream_store,
-                                    &fault,
-                                    answers::now() / 1000,
-                                ) {
-                                    Ok(a) => {
-                                        measures::STREAM_ANEW.set_json(a.json(&spool));
-                                        eprintln!(
-                                            "worldd: the public stream is set aside and begins anew (time {}): {fault}; the refused chain is kept whole in {}",
-                                            a.n,
-                                            a.aside(&spool).file_name().unwrap_or_default().to_string_lossy()
-                                        );
-                                        continue;
-                                    }
-                                    Err(kept) => eprintln!(
-                                        "worldd: the public stream is not set aside: {}",
-                                        refusal(kept)
-                                    ),
+                                if set_aside(&fault) {
+                                    continue;
                                 }
                             }
                             last = Some(fault.clone());

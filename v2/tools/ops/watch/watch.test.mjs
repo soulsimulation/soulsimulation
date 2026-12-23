@@ -34,6 +34,7 @@ function machine() {
       ...(s.shipping ? { shipping: s.shipping } : {}),
       ...(s.archive ? { archive: s.archive } : {}),
       ...(s.stream_backup ? { stream_backup: s.stream_backup } : {}),
+      ...(s.log_missing ? { log_missing: s.log_missing } : {}),
     }));
   };
   return {
@@ -641,6 +642,50 @@ test('#9769 the state between runs has no names of the checks of saved copies, a
   assert.equal(sealState(m.state(), null), m.state());
 });
 
+// #9916: a log that had lost records which the newest checkpoint holds.
+test('#9916 a world that went on without the records its log had lost is told at the next run, once for each loss', async (t) => {
+  const m = await off(t, 3), key = stateKey([m.inst], env), at = Date.parse('2026-12-08T09:00:00Z');
+  assert.equal(await m.go(), 0);
+  m.a.set(W(1), { log_missing: { from: 247, to: 402, at_ms: at } });
+  assert.equal(await m.go(), 1);
+  assert.equal(m.sent[0], `Souls alert: a world or machine is in trouble\n- log of world ${W(1)} on a: log: at its start of 2026-12-08 09:00 UTC it had lost the records from 247 on, and its checkpoint holds those before 402: `
+    + 'it went on from there with a new log. What was done after the checkpoint is gone; the old log is kept beside it (log.lost-*)');
+  assert.doesNotMatch(JSON.stringify(sealState(m.state(), key)), /log of|247|lost/, 'the state on the disk does not say it');
+  // It stays in the world's health for good, also after a sleep: nothing more, and no recovery.
+  for (const row of [{}, { state: 'stopped', frozen: true, ageMs: 600_000 }, { state: 'running', frozen: false, ageMs: 0 }]) {
+    m.a.set(W(1), row);
+    assert.equal(await m.go(), 1);
+  }
+  m.a.set(W(1), { log_missing: { from: 402, to: 500, at_ms: at + 1 } });
+  m.a.set(W(2), { log_missing: { from: 0 } });
+  assert.equal(await m.go(), 2, 'the next loss, and nothing of a record that is not whole');
+  // One that could not be sent is told at the next run.
+  m.a.set(W(3), { log_missing: { from: null, to: 2, at_ms: at } });
+  const io = { sleep: async () => {}, env }, failed = await run([m.inst], m.state(), async () => false, io), again = [];
+  assert.match(JSON.stringify(failed.last.sent), new RegExp(`log of world ${W(3)} on a: log: at its start of .* it had lost records, and`));
+  await run([m.inst], failed, async (text) => (again.push(text), true), io);
+  assert.deepEqual(again.map((s) => s.match(/log of world \S+/)[0]), [`log of world ${W(3)}`]);
+});
+
+test('#9916 in public a lost log reads as saved copies that need a look, and a held world as it ever does', async (t) => {
+  const m = await off(t, 2), open = [], own = [], io = { sleep: async () => {}, env, slugs: new Set(['eden']) };
+  const say = (to, more = {}) => Object.assign(async (text) => (to.push(text), true), more);
+  const both = async (s) => [await run([m.inst], s[0], say(own), io), await run([m.inst], s[1], say(open, { public: true }), io)];
+  let states = await both([{}, {}]);
+  m.a.set(W(1), { log_missing: { from: 247, to: 402, at_ms: 1 } });
+  states = await both(states);
+  assert.equal(own.length, 1);
+  assert.match(open.join('\n'), /^Souls alert: a world or machine is in trouble\n- unlisted-1 on a: its saved copies need a look, since \S+ \S+ UTC$/);
+  // One with a store is not started (serve.rs): told at the first run after it, and not again.
+  const why = 'held: log-behind-checkpoint: its log ends before its newest checkpoint; what to do is in its journal and in v2/docs/runbook/world-restarting.md';
+  m.a.set(W(2), { state: 'held', lastExit: why, frozen: true, ageMs: 600_000 });
+  states = await both(await both(states));
+  assert.deepEqual([own.length, open.length], [2, 2]);
+  assert.match(own[1], new RegExp(`\n- world ${W(2)} on a: held: ${why} \\(3 looks`));
+  assert.match(open[1], /\n- unlisted-2 on a: held: held: log-behind-checkpoint: /);
+  assert.doesNotMatch(open.join('\n'), /backup|store|bucket|247|402|00aa/);
+});
+
 test('#9769 a command on the machine says in full what is wrong with its copies, and changes nothing', async (t) => {
   const a = machine(), files = () => readdirSync(a.root, { recursive: true }).sort().map((f) => [f, statSync(join(a.root, f)).mtimeMs]);
   t.after(() => rmSync(a.root, { recursive: true, force: true }));
@@ -649,6 +694,7 @@ test('#9769 a command on the machine says in full what is wrong with its copies,
   a.set(W(3), WELL);
   a.set(W(4), { ...WELL, ageMs: 60_000 });
   a.set(W(5), { ...WELL, state: 'stopped', backup: { state: 'claim-taken' } });
+  a.set(W(3), { ...WELL, log_missing: { from: 247, to: 402, at_ms: 0 } });
   writeFileSync(a.routes, JSON.stringify({ worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` } } }));
   const before = files(), ask = (root) => spawnSync(process.execPath, ['v2/tools/ops/watch/watch.mjs', '--copies', '--root', root, '--routes', a.routes], { cwd: new URL('../../../..', import.meta.url), encoding: 'utf8' });
   const said = ask(a.root);
@@ -659,7 +705,8 @@ test('#9769 a command on the machine says in full what is wrong with its copies,
     `- world ${W(2)}: backup: its store gives no answer, since when is not known here`,
     `- world ${W(2)}: backup: no bucket is set, so nothing of it is copied off the machine`,
     `- world ${W(4)}: no health written for N s, so what it says of its copies is old`,
-    '4 awake worlds asked, 5 troubles']);
+    `- world ${W(3)}: log: at its start of 1970-01-01 00:00 UTC it had lost the records from 247 on, and its checkpoint holds those before 402: it went on from there with a new log. What was done after the checkpoint is gone; the old log is kept beside it (log.lost-*)`,
+    '4 awake worlds asked, 6 troubles']);
   assert.deepEqual(files(), before);
   assert.equal(ask(join(a.root, 'health')).status, 2, 'no worlds there');
 });

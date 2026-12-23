@@ -51,6 +51,10 @@
 // each world. They are judged on the run's last look. "Recovered" is said only when a look has seen the good state itself:
 // a world that stops, starts again or cannot tell while it is told stays told. One that stops before it was told is not.
 //
+// A world whose log had lost records its newest checkpoint holds (#9916): with a store it is not started, and the check of the
+// world itself says `held` with the reason; without one it goes on from its checkpoint, and that is an event, said once
+// (lostLogs()). A public sink says of the event what it says of the copies above.
+//
 // `words` (#9923), a state, from the look's `words_aside`: the gateway set files of kept words aside at its start. It says
 // how many Souls' words that is, whether the world is awake or asleep, once and again when the number is twice the one
 // told or more, and is over when a look finds none: a file is taken back once it can be read, or goes with its words, and
@@ -355,9 +359,27 @@ export function transitions(prev, seen, instances, now) {
  *  of its worlds (copies()), so its words say no more. */
 const MOST = 'half or more of the worlds on ';
 const copiesOf = (name) => {
-  const m = /^(?:backup|claim|archive|backup setting)(?:s on (.+)| of (world .+ on .+))$/.exec(name);
+  const m = /^(?:backup|claim|archive|backup setting|log)(?:s on (.+)| of (world .+ on .+))$/.exec(name);
   return m && (m[2] ?? `${MOST}${m[1]}`);
 };
+
+/** #9916: each world that went on from its checkpoint with a new log, for its old one had lost records: `{down, lost}`, the lines
+ *  told of it, once for each loss, and `lost` {world on machine: when}, kept between runs. It is over when it is told: there
+ *  is no "recovered". One the watcher first hears of is told whatever its age. */
+export function lostLogs(bodies, known) {
+  const down = [], lost = {};
+  for (const [name, body] of Object.entries(bodies)) {
+    for (const w of body.worlds) {
+      const key = `world ${w.world} on ${name}`, at = w.log_missing?.at_ms ?? known?.[key];   // a world not awake says nothing
+      if (at == null) continue;
+      lost[key] = at;
+      if (known?.[key] !== at) down.push({ name: `log of ${key}`, line: `- log of ${key}: ${lostText(w.log_missing)}` });
+    }
+  }
+  return { down, lost };
+}
+const lostText = (m) => `log: at its start of ${when(m.at_ms)} it had lost ${m.from == null ? 'records' : `the records from ${m.from} on`}, and its checkpoint holds those before ${m.to}: it went on from there with a new log. `
+  + 'What was done after the checkpoint is gone; the old log is kept beside it (log.lost-*)';
 
 /** The lines of transitions(`before`) for a public sink. What is wrong with a world's copies off the machine is for its
  *  owner alone, so anyone else reads that they need a look, since the run that told it, and later that they are in order:
@@ -390,11 +412,11 @@ export function stateKey(instances, env = process.env) {
 /** The state as a run leaves it on the disk. */
 export function sealState(state, key) {
   if (!key) return state;
-  const { behind, buckets, ...open } = state, iv = randomBytes(12), c = createCipheriv('aes-256-gcm', key, iv);
-  const text = Buffer.from(JSON.stringify({ checks: split(state.checks, true), behind, buckets }));
+  const { behind, buckets, lost, ...open } = state, iv = randomBytes(12), c = createCipheriv('aes-256-gcm', key, iv);
+  const text = Buffer.from(JSON.stringify({ checks: split(state.checks, true), behind, buckets, lost }));
   const body = Buffer.concat([c.update(Buffer.concat([text, Buffer.alloc(SEALED_BYTES - (text.length % SEALED_BYTES), ' ')])), c.final()]);
   const sent = state.last.sent.flatMap((m) => {
-    const all = m.split('\n'), left = all.filter((l) => !/^- (?:backup|claim|archive)/.test(l));
+    const all = m.split('\n'), left = all.filter((l) => !/^- (?:backup|claim|archive|log of)/.test(l));
     return left.length === 1 && all.length > 1 ? [] : [left.join('\n')];
   });
   return { ...open, checks: split(state.checks, false), last: { ...state.last, seen: split(state.last.seen, false), sent }, sealed: Buffer.concat([iv, c.getAuthTag(), body]).toString('base64') };
@@ -464,6 +486,7 @@ export function copiesNow(body) {
       }
     }
   }
+  for (const w of body.worlds) if (w.log_missing) lines.push(`- ${who(w)}: ${lostText(w.log_missing)}`);
   return [...lines, `${awake.length} awake world${awake.length === 1 ? '' : 's'} asked, ${lines.length} trouble${lines.length === 1 ? '' : 's'}`].join('\n');
 }
 
@@ -578,6 +601,8 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
     Object.assign(buckets, c.buckets);
   }
   const told = transitions(state.checks ?? {}, seen, instances.map((i) => i.name), t), { checks } = told;
+  const losses = lostLogs(bodies, state.lost), lost = { ...keptOf(state.lost), ...losses.lost };
+  told.down.push(...losses.down);
   const { down, up } = send.public ? publicLines(told, state.checks ?? {}, t) : { down: told.down.map((x) => x.line), up: told.up.map((x) => x.line) };
   const killed = [], unplanned = [], restarting = [], counted = { ...(state.kills ?? {}) };
   for (const [name, body] of Object.entries(bodies)) {
@@ -617,7 +642,8 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
   const last = { at: t, seen, sent: msgs, delivered, daily: posted, silent_ms: quiet.gaps.reduce((n, g) => n + g.to - g.from, 0) };
   // `door`: when the hourly check (door.mjs, #8113) was last asked for, carried for door.mjs `due`
   return { checks: delivered ? checks : (state.checks ?? {}), kills: kept, ...(daily ? { daily } : {}), runs, ...(delivered ? {} : { silent: quiet.gaps }), last,
-    ...(state.door ? { door: state.door } : {}), ...(Object.keys(degraded).length ? { degraded } : {}), ...(Object.keys(behind).length ? { behind } : {}), ...(Object.keys(buckets).length ? { buckets } : {}) };
+    ...(state.door ? { door: state.door } : {}), ...(Object.keys(degraded).length ? { degraded } : {}), ...(Object.keys(behind).length ? { behind } : {}), ...(Object.keys(buckets).length ? { buckets } : {}),
+    ...(Object.keys((delivered ? lost : state.lost) ?? {}).length ? { lost: delivered ? lost : state.lost } : {}) };
 }
 
 /** One world's day: its share of time up (null when it was stopped or asleep all day), restarts, ticks on time

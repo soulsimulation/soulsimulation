@@ -83,9 +83,11 @@ fix.**
 | `archive` | history archiver ended, on a refusal of its store or by a panic (`archive.state` is `stopped`): told at once. Only a store that does not answer is tried again, so no history is written any more, and the log on the disk is never cut, until the world is started again |
 | `backup setting` | machine's setting of the backup's bucket is gone (`backup.state` is `off`, and was not before): told at once. A world that never had one is not told: it has none by choice |
 | `words` | gateway set files of kept words aside at its start (`<name>.json.unread` in the world's `inbox` folder, #9923), awake or asleep: the message says how many Souls' words that is, and comes again when there are twice as many. Or that folder is there and cannot be opened: then the gateway does not start either (`service down`), and this says why. Over when a look finds none: taken back, or gone with its words, which the message cannot tell |
+| `held` | log ends before its newest checkpoint and which has a store (#9916, `log-behind-checkpoint` in the reason): it is not started, so told at the next run. [world-restarting.md](world-restarting.md) has what to do under that name, and the world's journal the command |
+| `log` | log had lost records at a start, and which has no store (#9916, `health.json`'s `log_missing`): told at the next run, once, with no "recovered" after it. The world goes on from its checkpoint; what was done after that is gone. The old log is kept beside the new one as `log.lost-<n>`: see "A log that ends before its checkpoint" in [world-restarting.md](world-restarting.md) |
 
-When half of a machine's worlds or more (two at least) say one of the four before it at once, it is one message for the machine
-(`backups on <machine>`, `claims`, `archives`, `backup settings`) and none for each world. "Recovered" follows only when a
+When half of a machine's worlds or more (two at least) say one of `backup`, `claim`, `archive` and `backup setting` at
+once, it is one message for the machine (`backups on <machine>`, `claims`, `archives`, `backup settings`) and none for each world. "Recovered" follows only when a
 look has seen the good state itself: `current`, and for a lost setting any state but `off`. A world that stops, starts
 again or cannot tell yet stays in trouble until then. A machine's message ends with the worlds that are awake: one that
 sleeps through it is looked at afresh when it wakes.
@@ -115,7 +117,8 @@ once more. (Only the listing has been run so far, not the delete.)
 **Where these four are told in full.** The owner's own channel gets the whole sentence. The public issue `Souls watcher`,
 which is the channel while no Discord channel is set, says only `<world>: its saved copies need a look, since <when>` (for
 a machine's message `half or more of the worlds on <machine>: their saved copies need a look`) and later `its saved
-copies are in order again`: once for all four together, so neither the words nor their number say which. While a
+copies are in order again`: once for all four together, so neither the words nor their number say which. A `log` is told
+there with the same first sentence, and nothing follows it. While a
 machine's line stands none of its worlds is said to be in order, for it may be among those meant. "Since" is the run that
 told it, not when the trouble began, for the four differ in that. To read what is wrong, run this on the machine, as
 `souls` or root. It reads the files the look reads, opens no port, writes nothing and wakes no world:
