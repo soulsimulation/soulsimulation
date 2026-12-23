@@ -1860,25 +1860,38 @@ impl Slots {
 
     /// `boarding-frame-away` unless a seat of `thing` that moves with its cabin (N14) stands at its own stop at `now`
     /// with a crossing's time of it left (a thing with none is not asked): asked before a form that sits walks a body to
-    /// it, so nobody is walked to a cabin that is away. The refusal says when the next is back at its stop, world µs, so
-    /// a client can time itself, and its next step is the wait until then (#9480).
+    /// it, so nobody is walked to a cabin that is away. The refusal says when the next with a free place is back at its
+    /// stop, world µs, so a client can time itself, and its next step is the wait until then (#9480).
     pub fn boardable_seat(&self, thing: Id, now: Micros) -> Result<(), Told> {
-        match self.cabins_away(thing, now) {
+        self.boardable_seat_unless(thing, now, &|_| false)
+    }
+
+    /// [`Slots::boardable_seat`], no place free in each slot `taken` says is taken ([`Slots::free_unless`]).
+    pub fn boardable_seat_unless(
+        &self,
+        thing: Id,
+        now: Micros,
+        taken: &dyn Fn(u64) -> bool,
+    ) -> Result<(), Told> {
+        match self.cabins_away(thing, now, taken) {
             None => Ok(()),
             Some((words, wait)) => Err(wait_told("boarding-frame-away", words, wait)),
         }
     }
 
-    /// That no cabin of `thing` can be boarded at `now`, in words, and in how many whole seconds the next can, when one
-    /// comes back; `None` while one can, or when none of its seats moves with a cabin.
-    fn cabins_away(&self, thing: Id, now: Micros) -> Option<Away> {
+    /// That no cabin of `thing` can be boarded at `now`, in words, and in how many whole seconds the next with a free
+    /// place can, when one comes back; `None` while a cabin stands at its stop, full or not, or when none of its seats
+    /// moves with a cabin. A cabin whose places are all held, or `taken`, is passed over: a wait for it would end in no
+    /// place (#9480). With no place free in any that comes back, the words say that, and no wait.
+    fn cabins_away(&self, thing: Id, now: Micros, taken: &dyn Fn(u64) -> bool) -> Option<Away> {
         let now = self.judged(now);
         let mut back: Option<Micros> = None;
-        let mut any = false;
-        for (_, r) in self.runs.range((thing, 0)..=(thing, u64::MAX)) {
+        let (mut any, mut full) = (false, false);
+        for ((_, slot), r) in self.runs.range((thing, 0)..=(thing, u64::MAX)) {
             any = true;
             match next_own(r, now) {
                 Some(from) if from <= now => return None,
+                Some(_) if self.full(thing, *slot) || taken(*slot) => full = true,
                 Some(from) => back = Some(back.map_or(from, |b| b.min(from))),
                 None => {}
             }
@@ -1887,10 +1900,17 @@ impl Slots {
             // #8184: and in how many seconds, as `at_home` says it: the words a Soul waits by.
             Some((t, s)) => (
                 format!(
-                    "{}: its cabins are away; the next is back at its stop at {t} us, in {s} s",
+                    "{}: its cabins are away; the next with a free place is back at its stop at {t} us, in {s} s",
                     show(thing)
                 ),
                 Some(s),
+            ),
+            None if full => (
+                format!(
+                    "{}: its cabins are away, and no place in them is free; next: wait until one is free, or ask for another place",
+                    show(thing)
+                ),
+                None,
             ),
             None => (
                 format!("{}: no cabin of it stops where it is boarded", show(thing)),
@@ -2832,7 +2852,7 @@ impl Slots {
                 // A slot is free but its cabin is away: say when the next is back.
                 None if self.free(c, r.body, r.thing).is_some() => {
                     // A sit under way answers in words alone.
-                    if let Some((words, _)) = self.cabins_away(r.thing, now) {
+                    if let Some((words, _)) = self.cabins_away(r.thing, now, &|_| false) {
                         return refuse("boarding-frame-away", words);
                     }
                     return refuse("boarding-frame-away", show(r.thing));
