@@ -490,7 +490,8 @@ async fn a_creators_kind_is_right_by_name_where_the_act_tells_what_it_needs() {
     )
     .await;
     let none = "thing.none-selected";
-    // The world picks no pot by itself.
+    // The world picks no pot by itself (that nothing is there to pick is told only within reach of the stand).
+    r.walk(0, -30, 28);
     r.refused("test:fill", "stand", &[], none, "");
     r.done(0, "test:fill", "stand", &[("jug", "pot")]);
     assert_eq!(r.places()["pot"].2, Some(int(6)), "poured into the pot");
