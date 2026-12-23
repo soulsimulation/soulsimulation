@@ -1475,7 +1475,13 @@ fn went(things: &[Placed], height: i64, from: [i64; 2], to: [i64; 2]) -> Went {
 fn headroom_over_the_look_ahead_leaves_the_way_round_open() {
     let things = [
         boxes("wall", [0, 0], [100, 5000], 2400, "[0,0,100,5000,0,0,2400]"),
-        boxes("low", [-1000, 2200], [200, 200], 1980, "[0,0,200,200,0,1880,1980]"),
+        boxes(
+            "low",
+            [-1000, 2200],
+            [200, 200],
+            1980,
+            "[0,0,200,200,0,1880,1980]",
+        ),
     ];
     for height in [1750, 1900] {
         let w = went(&things, height, [-3000, 0], [3000, 3000]);
@@ -1495,14 +1501,20 @@ fn headroom_on_the_only_way_ends_the_walk_by_name() {
             2400,
             "[0,-2000,100,5000,0,0,2400],[0,5700,100,1300,0,0,2400]",
         ),
-        boxes("low", [0, 3700], [600, 700], 1980, "[0,0,600,700,0,1880,1980]"),
+        boxes(
+            "low",
+            [0, 3700],
+            [600, 700],
+            1980,
+            "[0,0,600,700,0,1880,1980]",
+        ),
     ];
     let (from, to) = ([-3000, 0], [3000, 0]);
     assert!(went(&things, 1750, from, to).arrived, "the way is there");
     let w = went(&things, 1900, from, to);
     assert!(!w.arrived);
-    assert_eq!(w.ended, Some("goal-unreachable"), "{}", w.skill);
-    assert!(w.searches <= 20, "one search a second at most: {}", w.searches);
+    assert_eq!(w.ended, Some("no-route"), "{}", w.skill);
+    assert!(w.searches <= 5, "{} searches", w.searches);
     for p in &w.places {
         assert!(
             p.x.abs() > 600_000 || (p.z - 3_700_000).abs() > 700_000,
