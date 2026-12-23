@@ -3381,6 +3381,37 @@ fn actor_key(bytes: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
+/// The creators whose edits an earlier run of the world took (#10099), by the answers kept of each: one that is a
+/// receipt, or as many as are kept, when an older one is no longer there to say.
+fn edited(sequences: &Sequences) -> BTreeSet<Id> {
+    let field = |v: &Value, n: u64| match v {
+        Value::Map(m) => m.get(&n).cloned(),
+        _ => None,
+    };
+    let receipt = |frame: &[u8]| {
+        let answer = decode(frame).ok().and_then(|v| field(&v.value, 2));
+        answer.and_then(|a| field(&a, 3)) == Some(Value::Uint(1))
+    };
+    let mut out = BTreeSet::new();
+    for (actor, _, mut answers) in sequences.kept() {
+        // An actor's record: 1 is 2 for a creator, and 2 its id.
+        let Ok(actor) = decode(actor).map(|v| v.value) else {
+            continue;
+        };
+        if field(&actor, 1) != Some(Value::Uint(2)) {
+            continue;
+        }
+        let id = field(&actor, 2).and_then(|v| replica::effects::read_id(&v).ok());
+        let mut n = 0;
+        let took = answers.any(|(_, frame)| {
+            n += 1;
+            n == sim::commit::acts::KEPT || receipt(frame)
+        });
+        out.extend(id.filter(|_| took));
+    }
+    out
+}
+
 /// Whether a value holds words (T8's field 23) anywhere.
 fn has_words(v: &Value) -> bool {
     match v {
@@ -13758,6 +13789,7 @@ pub fn start<S: Storage + 'static>(
         cfg.seal_clock.take(),
     )
     .map_err(io)?;
+    let edited_before = edited(&sequences);
     let fresh = if cfg.checkpoints.is_some() {
         first.nodes
     } else {
@@ -13875,7 +13907,7 @@ pub fn start<S: Storage + 'static>(
         ways_out: 0,
         ways_gone: false,
         edited: Vec::new(),
-        history: sim::edit::undo::History::of(&kinds),
+        history: sim::edit::undo::History::of(&kinds).after(edited_before),
         closed,
         containers,
         creator: edits_of,
