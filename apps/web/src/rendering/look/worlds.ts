@@ -48,10 +48,10 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     volume: { strength: 10, shell: ['eden-ceramic', 'eden-glass'] },
 
     // real lights near the camera, #9601
-    glints: {},
+    glints: { lamps: 6 },
 
     // halos, #9602
-    halos: {},
+    halos: { strength: 0.3, reach: 2.7, start: 0.3, crowd: 1 },
 
     // levels of detail, #9606
     detail: {},

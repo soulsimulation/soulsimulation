@@ -12,6 +12,9 @@ use std::sync::Mutex;
 
 /// An unknown key id makes a fetch at most this often (seconds).
 pub const REFETCH_AFTER_S: u64 = 60;
+/// How long the provider has to give its keys (#9787): every sign-in with a key not seen yet waits for it, and a gateway
+/// waits 5 s for the directory's word.
+const KEYS_WITHIN: std::time::Duration = std::time::Duration::from_secs(4);
 /// Clock difference allowed on `exp` and `nbf` (seconds).
 pub const LEEWAY_S: u64 = 5;
 
@@ -35,6 +38,9 @@ pub struct Jwks {
 impl KeySource for Jwks {
     fn fetch(&self) -> Result<BTreeMap<String, PublicKey>, String> {
         let text = ureq::get(&self.url)
+            .config()
+            .timeout_global(Some(KEYS_WITHIN))
+            .build()
             .call()
             .map_err(|e| format!("the provider's keys: {e}"))?
             .body_mut()
@@ -89,7 +95,7 @@ pub enum Refused {
     Algorithm,
     /// No key with the token's key id, after the one fetch a minute allows.
     UnknownKey,
-    /// The keys could not be fetched.
+    /// The keys could not be fetched, now or within the last minute. It says nothing about the token ([`status_of`]).
     KeysUnavailable,
     Signature,
     Issuer,
@@ -118,9 +124,21 @@ impl Refused {
     }
 }
 
+/// The status a refused sign-in is answered with, by its name (#9787): 503 when the provider's keys are not to be had,
+/// which the caller asks again; else 401, the sign-in's own.
+pub fn status_of(name: &str) -> u16 {
+    if name == Refused::KeysUnavailable.name() {
+        503
+    } else {
+        401
+    }
+}
+
 struct Cache {
     keys: BTreeMap<String, PublicKey>,
     fetched_at: Option<u64>,
+    /// Whether that fetch failed.
+    failed: bool,
     fetches: u64,
 }
 
@@ -141,6 +159,7 @@ impl Verifier {
             cache: Mutex::new(Cache {
                 keys: BTreeMap::new(),
                 fetched_at: None,
+                failed: false,
                 fetches: 0,
             }),
         }
@@ -221,11 +240,17 @@ impl Verifier {
         if c.fetched_at
             .is_some_and(|t| now < t.saturating_add(REFETCH_AFTER_S))
         {
-            return Err(Refused::UnknownKey);
+            return Err(if c.failed {
+                Refused::KeysUnavailable
+            } else {
+                Refused::UnknownKey
+            });
         }
         c.fetched_at = Some(now);
         c.fetches += 1;
-        c.keys = self.source.fetch().map_err(|_| Refused::KeysUnavailable)?;
+        let got = self.source.fetch();
+        c.failed = got.is_err();
+        c.keys = got.map_err(|_| Refused::KeysUnavailable)?;
         c.keys.get(kid).cloned().ok_or(Refused::UnknownKey)
     }
 }
