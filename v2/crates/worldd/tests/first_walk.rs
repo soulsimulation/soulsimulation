@@ -353,9 +353,7 @@ fn told(name: &str) -> String {
 /// agree.
 fn soul_at_rest(dir: &Path, soul: Id) -> Pose {
     let read = || {
-        let records = sim::log::recover(&std::fs::read(dir.join("log")).unwrap())
-            .unwrap()
-            .records;
+        let records = sim::log::look(&dir.join("log")).unwrap().records;
         let parts: Vec<Part> = records
             .iter()
             .filter(|r| !sim::recorder::is_input(r))
@@ -375,6 +373,7 @@ fn soul_at_rest(dir: &Path, soul: Id) -> Pose {
                 } if ty.as_str() == "souls:body-of" && *s == soul => Some(*b),
                 _ => None,
             })
+            .or_else(|| born_before(dir, soul))
             .expect("a body born for the Soul");
         parts
             .iter()
@@ -396,6 +395,19 @@ fn soul_at_rest(dir: &Path, soul: Id) -> Pose {
         }
     }
     panic!("never at rest");
+}
+
+/// `soul`'s body in the newest checkpoint of the world in `dir`: a restored log begins there, and a served world cuts its
+/// own, so the record of a birth before it is gone.
+fn born_before(dir: &Path, soul: Id) -> Option<Id> {
+    let r = sim::checkpoint::restore(&dir.join("checkpoints")).unwrap()?;
+    let state = r.tree.to_state();
+    let of = |ty: &str| ty.split('@').next() == Some("souls:body-of");
+    let link = state
+        .links
+        .values()
+        .find(|l| of(l.ty.as_str()) && l.ends[1] == soul);
+    link.map(|l| l.ends[0])
 }
 
 /// The restore drill's Soul joins and walks to each point of `DRILL_TO` (`x,z` m, a space between two). It prints where
@@ -428,7 +440,7 @@ fn drill_a_soul_walks() {
 
 /// One past the number of the last record in the log of the world's folder `dir`.
 fn log_end(dir: &Path) -> u64 {
-    let log = sim::log::recover(&std::fs::read(dir.join("log")).unwrap()).unwrap();
+    let log = sim::log::look(&dir.join("log")).unwrap();
     log.first + log.records.len() as u64
 }
 
@@ -443,7 +455,7 @@ fn state_before(dir: &Path, end: u64) -> String {
     let at = r.root.record;
     assert!(at <= end, "a checkpoint at {at}, past {end}");
     let mut copy = replica::apply::Replica::restored(header, r.tree, r.root.version.sequence);
-    let log = sim::log::recover(&std::fs::read(dir.join("log")).unwrap()).unwrap();
+    let log = sim::log::look(&dir.join("log")).unwrap();
     assert!(
         log.first <= at,
         "the log begins at {}, after its checkpoint at {at}",
@@ -469,7 +481,8 @@ fn drill_the_restored_state_is_the_lost_one() {
         PathBuf::from(told("DRILL_LOST")),
         PathBuf::from(told("DRILL_WORLD")),
     );
-    let read = |d: &Path| sim::log::recover(&std::fs::read(d.join("log")).unwrap()).unwrap();
+    // From its cut, as a start reads it: the records before that are given back to the disk.
+    let read = |d: &Path| sim::log::look(&d.join("log")).unwrap();
     let (a, b) = (read(&lost), read(&back));
     let end = b.first + b.records.len() as u64;
     let least: u64 = told("DRILL_RECORDS").parse().unwrap();
