@@ -4696,7 +4696,11 @@ impl Here {
     /// Whether a thing of one of `kinds` is out in the world, wherever: in no closed container, and in no place kept from
     /// the asker, who is told of what `told` says.
     fn has_out(&self, kinds: &[&str], told: &dyn Fn(Id) -> bool) -> bool {
-        let kept = |k: &&str| self.kept.get(*k).is_some_and(|l| l.iter().any(|i| told(*i)));
+        let kept = |k: &&str| {
+            self.kept
+                .get(*k)
+                .is_some_and(|l| l.iter().any(|i| told(*i)))
+        };
         kinds.iter().any(|k| self.out.contains(*k) || kept(k))
     }
 
