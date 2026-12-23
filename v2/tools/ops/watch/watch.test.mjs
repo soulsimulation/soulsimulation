@@ -9,12 +9,12 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { readWorlds } from '../health/read.mjs';
 import { PRICES, money, unitPrices, utcDay } from '../cost/cost.mjs';
-import { DAY_MS, KEPT_LINES, daily, look, report, serve, services } from './look.mjs';
+import { DAY_MS, GATEWAY, KEPT_LINES, SERVICES, TOLD_OTHERWISE, daily, look, report, serve, services } from './look.mjs';
 import { ISSUE_TITLE, TEST_LINE, dailyMarkdown, facts, factsMarkdown, lateParts, lookAt, openState, publicNames, publicText, reportSince, room, run, scrubAddresses, sealState, sinceMarkdown, sink, standing, stateKey, tickShare, worldList } from './watch.mjs';
 
 const W = (n) => `00aa${n}-01-0`;
 
-/** A worlds root with fake worlds: `set(world, {state, ticks, written, ageMs, oldestUs, stream, backup, shipping, archive, stream_backup})` writes its files as O1 and O4 would. */
+/** A worlds root with fake worlds: `set(world, {state, ticks, written, ageMs, oldestUs, stream, backup, shipping, archive, stream_backup, kept_words})` writes its files as O1 and O4 would. */
 function machine() {
   const root = mkdtempSync(join(tmpdir(), 'o15-'));
   for (const d of ['health', 'worlds', 'cache', 'directory/alarms', 'cgroup']) mkdirSync(join(root, d), { recursive: true });
@@ -34,6 +34,7 @@ function machine() {
       ...(s.shipping ? { shipping: s.shipping } : {}),
       ...(s.archive ? { archive: s.archive } : {}),
       ...(s.stream_backup ? { stream_backup: s.stream_backup } : {}),
+      ...(s.kept_words ? { kept_words: s.kept_words } : {}),
     }));
   };
   return {
@@ -147,6 +148,20 @@ test('a world asked for that does not come up is told after a minute, until it d
   writeFileSync(join(m.root, 'not-up.json'), '{}\n');
   assert.deepEqual(await troubles(), none, 'told as well again');
   writeFileSync(join(m.root, 'not-up.json'), '{"cut');
+  assert.deepEqual(await troubles(), none, 'an unreadable file says nothing');
+});
+
+test('a world asleep that nothing wakes is told after a minute, a stopped one never', async () => {
+  const m = machine(), t = Date.now();
+  for (const i of [1, 2, 3, 4]) m.set(W(i), { state: i === 3 ? 'stopped' : 'asleep', frozen: true, ageMs: 600_000 });
+  m.sleep(W(4));
+  const troubles = async () => Object.fromEntries((await look(m.root, { alarms: m.alarms, now: () => t, pause: async () => m.beat() })).worlds.map((w) => [w.world, w.trouble]));
+  const none = { [W(1)]: null, [W(2)]: null, [W(3)]: null, [W(4)]: null };
+  assert.deepEqual(await troubles(), none, 'no such file, as before the daemon that writes it');
+  // Seen 5 minutes ago; 40 s ago; stopped since; asleep anew since.
+  writeFileSync(join(m.root, 'no-alarm.json'), JSON.stringify({ [W(1)]: t - 300_000, [W(2)]: t - 40_000, [W(3)]: t - 300_000, [W(4)]: t - 300_000 }));
+  assert.deepEqual(await troubles(), { ...none, [W(1)]: 'no-alarm' });
+  writeFileSync(join(m.root, 'no-alarm.json'), '{"cut');
   assert.deepEqual(await troubles(), none, 'an unreadable file says nothing');
 });
 
@@ -450,6 +465,32 @@ test("#9769 a public stream's copy that is behind is told after 15 min, one that
   says({ state: 'current' });
   assert.equal(await m.go(), 4);
   assert.match(m.sent[3], /^Souls recovered:\n- claim of world 00aa1-01-0 on a /);
+});
+
+test('#9986 words held back are told after 15 min, once, and beside a backup that is behind; a word that is lost for good is not', async (t) => {
+  const m = await off(t, 4), says = (kept_words, more = {}) => m.a.set(W(1), { ...WELL, kept_words, ...more });
+  says({ lost: 1, held_back: 0, damaged: 0 });
+  for (let i = 0; i < 5; i++) assert.equal(await m.go(), 0, 'nothing to be done');
+  // A save mends them before it is told.
+  says({ lost: 0, held_back: 7, damaged: 0 });
+  assert.equal(await m.go(), 0);
+  says({ lost: 0, held_back: 0, damaged: 0 });
+  assert.equal(await m.go(), 0);
+  says({ lost: 1, held_back: 7, damaged: 0 });
+  for (let i = 0; i < 3; i++) assert.equal(await m.go(), 0, `${i * 5} min`);
+  assert.equal(await m.go(), 1);
+  assert.match(m.sent[0], /- word store of world 00aa1-01-0 on a: word store: its files are damaged \(7 words held back, 1 lost\), for 15 min$/);
+  says({ lost: 1, held_back: 9, damaged: 0 }, { backup: { state: 'behind', stores_behind: 1, behind_s: 1000 } });
+  assert.equal(await m.go(), 2);
+  assert.match(m.sent[1], /- backup of world 00aa1-01-0 on a: backup: its backup is behind/);
+  says({ lost: 1, held_back: 0, damaged: 0 });
+  assert.equal(await m.go(), 3);
+  assert.match(m.sent[2], /^Souls recovered:\n/);
+  assert.match(m.sent[2], /- word store of world 00aa1-01-0 on a /);
+  // Damaged under a running world, which costs it nothing yet.
+  says({ lost: 0, held_back: 0, damaged: 2 });
+  for (let i = 0; i < 4; i++) await m.go();
+  assert.match(m.sent[3], /word store: its files are damaged \(0 words held back, 0 lost\), for 15 min$/);
 });
 
 test('#9769 a bucket setting that is lost is told at once, one that was never there is not', async (t) => {
@@ -1104,7 +1145,7 @@ test('#6582 two runs in a row with the same check down, the state saved between 
 
 // #6378: the machine itself. The services that should be up, the disk and the room for one more world.
 const fresh = (m) => ({ alarms: m.alarms, cgroup: m.cgroup, routes: m.routes, mark: false, pause: async () => m.beat(), systemctl: (ids) => m.systemctl(ids), statfs: m.statfs });
-const SERVICES5 = ['souls-directory', 'souls-agents', 'souls-origin', 'souls-alarms', 'souls-mcp'];
+const SERVICES6 = ['souls-directory', 'souls-agents', 'souls-origin', 'souls-alarms', 'souls-mcp', 'souls-host'];
 
 test('#6378 A1 the look has services, disk and tasks: one row per unit that should be up, none for a disabled or unknown one', async () => {
   const m = machine();
@@ -1125,7 +1166,7 @@ test('#6378 A1 the look has services, disk and tasks: one row per unit that shou
     { unit: `souls-gateway@${W(2)}`, active: true, state: 'active (running)', restarts: 0 },
   ]);
   assert.equal(m.calls.length, 1, 'one systemctl show for every unit');
-  assert.deepEqual(m.calls[0], [...SERVICES5, `souls-gateway@${W(1)}`, `souls-gateway@${W(2)}`].map((u) => `${u}.service`));
+  assert.deepEqual(m.calls[0], [...SERVICES6, `souls-gateway@${W(1)}`, `souls-gateway@${W(2)}`].map((u) => `${u}.service`));
   assert.equal(r.disk.total_bytes, 400 * GiB);
   assert.equal(Math.round((100 * r.disk.free_bytes) / r.disk.total_bytes), 37);
   assert.deepEqual(r.tasks, { current: 1200, max: 4096 });
@@ -1136,10 +1177,58 @@ test('#6378 A1 the look has services, disk and tasks: one row per unit that shou
   assert.equal((await look(join(m.root, 'not-there'), { ...fresh(m), statfs: undefined, systemctl: null })).disk, null, 'no file system to read');
 });
 
+test('every unit of ours that is always started again is asked for, or named as told of otherwise', () => {
+  const units = new URL('../units/', import.meta.url);
+  const always = readdirSync(units).filter((f) => f.endsWith('.service') && /^Restart=always$/m.test(readFileSync(new URL(f, units), 'utf8'))).map((f) => f.slice(0, -'.service'.length));
+  assert.deepEqual(always.sort(), [...SERVICES, GATEWAY(''), ...Object.keys(TOLD_OTHERWISE)].sort());
+});
+
+test('a host agent that ends at every start, waiting for the next: one message that names it, and none that it is back while it waits', async () => {
+  const m = machine();
+  for (const u of SERVICES6) m.unit(u, {});
+  const A = await instance('a', m), sent = [], send = async (text) => (sent.push(text), true), io = { sleep: async () => {}, env };
+  let state = await run([A.inst], {}, send, io);
+  m.unit('souls-host', { active: 'activating', sub: 'auto-restart', restarts: 58 });
+  state = await run([A.inst], state, send, io);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /- service souls-host on a: service down: activating \(auto-restart\)/);
+  assert.equal((await look(m.root, fresh(m))).services.find((s) => s.unit === 'souls-host').active, false);
+  // Its counter goes on rising for as long as it is down: that is not told again at every run.
+  for (const restarts of [116, 174, 232]) {
+    m.unit('souls-host', { active: 'activating', sub: 'auto-restart', restarts });
+    state = await run([A.inst], state, send, io);
+    assert.equal(sent.length, 1, `not told again at ${restarts}`);
+    assert.equal(state.kills.a.services['souls-host'], restarts, 'the counter is learned');
+  }
+  // Up again: only that; and restarts after it are told as ever.
+  m.unit('souls-host', { active: 'active', sub: 'running', restarts: 280 });
+  const back = await run([A.inst], state, send, io);
+  assert.equal(sent.length, 2);
+  assert.match(sent[1], /^Souls recovered:/);
+  m.unit('souls-host', { restarts: 284 });
+  await run([A.inst], back, send, io);
+  assert.equal(sent.length, 3);
+  assert.match(sent[2], /service restarting: souls-host on a restarted 4 times/);
+  sent.length = 1;
+  // One of the three looks falls on a moment it runs: still down.
+  let asked = 0;
+  const flicker = machine();
+  A.server.close();
+  for (const u of SERVICES6) flicker.unit(u, {});
+  const own = flicker.systemctl.bind(flicker);
+  flicker.systemctl = (ids) => { asked += 1; flicker.unit('souls-host', asked % 3 === 2 ? { active: 'active', sub: 'running', restarts: 290 } : { active: 'activating', sub: 'auto-restart', restarts: 290 }); return own(ids); };
+  const B = await instance('a', flicker);
+  state = await run([{ ...B.inst, name: 'a' }], state, send, io);
+  assert.ok(asked >= 3, `${asked} looks`);
+  assert.equal(sent.length, 1, 'not called back');
+  assert.ok(state.checks['service souls-host on a'], 'kept as down');
+  B.server.close();
+});
+
 test('#6378 A2 a healthy world whose gateway is dead, and the directory inactive: one message naming each unit, one on their return', async () => {
   const m = machine();
   m.set(W(1), { state: 'running' });
-  for (const u of SERVICES5) m.unit(u, {});
+  for (const u of SERVICES6) m.unit(u, {});
   m.unit(`souls-gateway@${W(1)}`, {});
   m.unit('souls-alarms', { file: 'disabled', active: 'inactive', sub: 'dead' });           // disabled and inactive: never told
   const A = await instance('a', m), sent = [], send = async (text) => (sent.push(text), true), io = { sleep: async () => {}, env };
@@ -1181,7 +1270,7 @@ test('#6378 a world removed while its gateway was down: the check leaves with it
 
 test('#6378 A3 service restarting: the relay\'s restarts rising by 4 between two runs send one message; by 1, none; a fall is learned', async () => {
   const m = machine();
-  for (const u of SERVICES5) m.unit(u, {});
+  for (const u of SERVICES6) m.unit(u, {});
   m.unit('souls-agents', { restarts: 1 });
   const A = await instance('a', m), sent = [], send = async (text) => (sent.push(text), true), io = { sleep: async () => {}, env };
   let state = await run([A.inst], {}, send, io);

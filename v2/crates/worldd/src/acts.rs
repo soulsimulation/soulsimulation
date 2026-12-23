@@ -5549,7 +5549,11 @@ pub(crate) fn named_right(
 
 /// Whether what is shown to `audience` is shown to the Soul of a body: to everyone, to itself, or to a group it is a
 /// member of ([`replica::audience::members`]).
-fn shown_to(tree: &Tree, audience: replica::world_model::Audience, (soul, body): (Id, Id)) -> bool {
+pub(crate) fn shown_to(
+    tree: &Tree,
+    audience: replica::world_model::Audience,
+    (soul, body): (Id, Id),
+) -> bool {
     let replica::world_model::Audience::Of(of) = audience else {
         return true;
     };
@@ -5878,7 +5882,7 @@ fn kept_from(tree: &Tree, kinds: &Json, thing: Id, soul: Id) -> bool {
 /// The one rule a walk asks too ([`crate::closed::Closed::hides_from`], #8812, #8878). What `body` itself holds, at any
 /// depth, is never hidden from it, also while it hides in a closed container: its Soul's copy has it, as the sync
 /// thread keeps a hidden body and what it holds in its own Soul's copy ([`crate::closed::Withhold`]).
-fn hidden_from(tree: &Tree, kinds: &Json, id: Id, body: Id) -> bool {
+pub(crate) fn hidden_from(tree: &Tree, kinds: &Json, id: Id, body: Id) -> bool {
     let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
     !std::iter::successors(Some(id), up).any(|n| n == body)
         && crate::closed::Closed::of(kinds.obj().unwrap_or(&[])).hides_from(tree, id, body)
