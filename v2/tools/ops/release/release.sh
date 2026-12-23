@@ -1383,6 +1383,11 @@ rollback() {
   [ -n "$rel" ] || refuse "rollback.from-unknown: no staged release has worldd $from"
   rel=$(dirname "$rel")
   [ -f "$WORLDS_ROOT/builds/$to/worldd" ] || refuse "rollback.to-missing: $to is not on this machine"
+  # The library of the release that brought <to>, when it is still staged: a kind <to> cannot read whose earlier
+  # entry the world does not keep (a world made since) is taken from it (#9512).
+  local was kinds=()
+  was=$(grep -l "\"name\":\"worldd\",\"hash\":\"$to\"" "$DATA"/releases/*/manifest.json 2> /dev/null | head -1 || true)
+  if [ -n "$was" ] && [ -d "$(dirname "$was")/reseed/kinds" ]; then kinds=(--kinds "$(dirname "$was")/reseed/kinds"); fi
   directory_env
   for w in "$@"; do
     echo "rollback: $w to ${to:0:16}… from ${from:0:16}…"
@@ -1394,7 +1399,7 @@ rollback() {
       continue
     fi
     # a sleeper is pinned back and stays asleep (#6586)
-    if "$rel/bin/deploy" rollback "$w" "$to" --from "$from" --leave-asleep; then
+    if "$rel/bin/deploy" rollback "$w" "$to" --from "$from" --leave-asleep --entries-within-s "$ENTRIES_WITHIN_S" ${kinds[@]+"${kinds[@]}"}; then
       rm -f "$rel/moved/$w"
     else
       status=3

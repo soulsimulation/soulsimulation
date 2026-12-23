@@ -4271,6 +4271,8 @@ mod defined_assembly;
 mod edge_walk;
 #[path = "edit_served/edit_order.rs"]
 mod edit_order;
+#[path = "edit_served/entries_back.rs"]
+mod entries_back;
 #[path = "edit_served/live_cut_off.rs"]
 mod live_cut_off;
 #[path = "edit_served/live_ground.rs"]

@@ -268,6 +268,10 @@ build that reads its stream ([world-restarting.md](runbook/world-restarting.md))
 (`rollback.from-unknown`), and `to` must be on the machine. Code rolls back; data never does. The gateway goes back by
 running `gateway-upgrade` with its old build ([gateway-upgrade.md](runbook/gateway-upgrade.md)).
 
+The entries the old build cannot read are put back on the way, from the world's `entries.before` or the old release's
+library, within 300 s; what is put back, what is held and why is in the rollback's output, and none of it stops the
+rollback ([deploy-and-roll-back.md](runbook/deploy-and-roll-back.md)).
+
 A fork that has taken the release's added kinds (#6802) does not start on a build from before #6802: once the new
 build has written a record (the first tick's definitions are one), the deploy keeps the release's entries, and an
 older build refuses a fork whose `entries/` holds a file its `boot` does not name (`served-fork-support-mismatch`).
