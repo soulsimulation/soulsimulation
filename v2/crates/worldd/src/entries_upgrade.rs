@@ -27,9 +27,10 @@
 //! - A change is held, by name, where the world's state may no longer fit it: a state field gone that a thing of the
 //!   world carries, an entry it keeps may read or not everyone may see (`entries.state-removed`, as
 //!   [`crate::held_entries`] reads them from the world; any field gone from a body's entry, or from one with roles),
-//!   one given another number or type (`entries.state-retyped`), an enum value gone (`entries.state-value-removed`),
-//!   an int's range narrowed (`entries.state-narrowed`), a slot gone, renumbered or admitting less
-//!   (`entries.slot-removed`, `entries.slot-renumbered`, `entries.slot-narrowed`), a role gone
+//!   one given another number or type (`entries.state-retyped`), a new one whose number a thing of the kind has a
+//!   value under already (`entries.state-number-held`), an enum value gone (`entries.state-value-removed`), an int's
+//!   range narrowed (`entries.state-narrowed`), a slot gone, renumbered or admitting less (`entries.slot-removed`,
+//!   `entries.slot-renumbered`, `entries.slot-narrowed`), a role gone
 //!   (`entries.role-removed`) or another owner (`entries.owner-changed`). The world keeps its own entry of that kind,
 //!   so what holds it keeps its rules, and the release's other changes and added kinds are staged (#7412: one held
 //!   change kept fourteen new library kinds out of production Eden on 0.159).
@@ -84,8 +85,10 @@ use supervisor::deploy::{
     Canary, ENTRIES_BEFORE, ENTRIES_NEXT, Probe, Rehearsal, rehearse, settle_entries,
 };
 
-use crate::held_entries::{Things, open, reads};
+use crate::held_entries::{Kept, Things, open, reads};
 use crate::serve;
+
+mod back;
 
 type R<T> = Result<T, String>;
 
@@ -111,6 +114,8 @@ pub(crate) struct Plan {
     /// The world's own entries a release change of would not fit its state, each `entries.<name>: <kind>: <why>`:
     /// kept as they are, the rest staged (#7412).
     pub held: Vec<String>,
+    /// Every kind the release has an entry of.
+    pub offered: BTreeSet<String>,
     /// The state fields a change drops that nothing in the world holds: each `<kind>: <field>`.
     pub dropped: Vec<String>,
     /// `entries.<name>: <kind>: <why>` each: nothing of the world is staged.
@@ -285,6 +290,34 @@ pub(crate) fn unfit(
             ));
         }
     }
+    // A value a thing kept under a number no entry had for a while is never read as a new field's. A body needs no such
+    // look: an entry of a body that loses a field is always held ([`World::holds`]), so no number of one is ever free.
+    if no != Some("family") {
+        let old_state = obj(old, "state");
+        for (field, now) in new_state {
+            let n = int(now, "n").and_then(|n| u64::try_from(n).ok());
+            // The number of a field gone in this same change is that field's to hold, above, by the same count.
+            let known = old_state
+                .iter()
+                .any(|(f, was)| f == field || int(was, "n") == int(now, "n"));
+            let Some(n) = n.filter(|_| !known) else {
+                continue;
+            };
+            let why = match (world.things)() {
+                Ok(t) => match t.carrying(kind, n) {
+                    0 => continue,
+                    1 => "1 thing of this kind holds an older value under it".into(),
+                    c => format!("{c} things of this kind hold an older value under it"),
+                },
+                Err(e) => {
+                    format!("things may hold an older value under it (the world was not read: {e})")
+                }
+            };
+            out.push(format!(
+                "entries.state-number-held: {kind}: new state field {field} is number {n}, and {why}"
+            ));
+        }
+    }
     // Slots are numbered in the entry's order (1, 2, ...): one gone or moved renumbers what a body or a thing holds.
     let new_slots = obj(new, "slots");
     for (k, (slot, was)) in obj(old, "slots").iter().enumerate() {
@@ -397,6 +430,7 @@ pub(crate) fn plan(dir: &Path, kinds: &Path) -> R<Plan> {
     }
     let _ = import_eden::clear_stand_points(&import_eden::load(&facts)?, &mut release);
     let release: BTreeMap<String, Json> = release.into_iter().collect();
+    p.offered = release.keys().cloned().collect();
     let read = std::cell::OnceCell::new();
     let things = || read.get_or_init(|| Things::read(dir));
     // A kind held keeps its own entry, which may read a field of another: looked at again until no more are held. Not of
@@ -888,9 +922,9 @@ fn take(dir: &Path, world: &str, kinds: &Path, within: Option<u64>) -> i32 {
         Err(why) if why.starts_with("canary.") => return refused(&why),
         Err(why) => return refused(&format!("rehearsal.scratch: {why}")),
     };
-    let mut installed = Vec::new();
+    let mut left = Left::default();
     let had_hatches = dir.join("hatches").is_dir();
-    let mut code = plan_or_stage("take", dir, world, kinds, &mut installed);
+    let mut code = plan_or_stage("take", dir, world, kinds, &mut left);
     let staged = code == 0 && dir.join(ENTRIES_NEXT).is_dir();
     if staged {
         println!(
@@ -913,10 +947,13 @@ fn take(dir: &Path, world: &str, kinds: &Path, within: Option<u64>) -> i32 {
     }
     drop(probe);
     let _ = std::fs::remove_dir_all(&room);
+    if code == 0 && !left.offered.is_empty() {
+        Kept::read(dir).with(left.kept, &left.offered).write(dir);
+    }
     if code != 0 {
         let _ = std::fs::remove_dir_all(dir.join(ENTRIES_NEXT));
         let _ = std::fs::remove_dir_all(dir.join(format!(".{ENTRIES_BEFORE}.new")));
-        for file in &installed {
+        for file in &left.installed {
             let _ = std::fs::remove_file(file);
         }
         if !had_hatches {
@@ -948,6 +985,12 @@ fn take(dir: &Path, world: &str, kinds: &Path, within: Option<u64>) -> i32 {
 pub fn run(args: &[String]) -> i32 {
     let usage = "usage: worldd entries plan|stage|take --dir <world folder> --kinds <a folder of entries> \
                  [--start-within-s <n>, take's bound on the copy's start, 120]";
+    // A world going back to an older build (#9512).
+    match args.get(2).map(String::as_str) {
+        Some("back") => return back::run(args),
+        Some("unread") => return back::unread(args),
+        _ => {}
+    }
     let within = arg(args, "--start-within-s").map(|s| s.parse::<u64>());
     let (
         Some(act @ ("plan" | "stage" | "take")),
@@ -973,18 +1016,28 @@ pub fn run(args: &[String]) -> i32 {
     if act == "take" {
         return take(dir, &world, kinds, within.and_then(Result::ok));
     }
-    plan_or_stage(act, dir, &world, kinds, &mut Vec::new())
+    let mut left = Left::default();
+    let code = plan_or_stage(act, dir, &world, kinds, &mut left);
+    // A release offers every library entry, so its list replaces the last one whole.
+    if act == "stage" && code == 0 && !left.offered.is_empty() {
+        left.kept.write(dir);
+    }
+    code
 }
 
-/// `plan`, or `stage` (for the deploy, or for [`take`]), its lines printed and its exit code. The hatch files it
-/// installed go in `installed`.
-fn plan_or_stage(
-    act: &str,
-    dir: &Path,
-    world: &str,
-    kinds: &Path,
-    installed: &mut Vec<PathBuf>,
-) -> i32 {
+/// What [`plan_or_stage`] leaves for its caller.
+#[derive(Default)]
+struct Left {
+    /// The hatch files it installed.
+    installed: Vec<PathBuf>,
+    /// The kinds the folder has an entry of; none when nothing was planned.
+    offered: BTreeSet<String>,
+    /// Those the world keeps its own entry of.
+    kept: Kept,
+}
+
+/// `plan`, or `stage` (for the deploy, or for [`take`]), its lines printed and its exit code.
+fn plan_or_stage(act: &str, dir: &Path, world: &str, kinds: &Path, left: &mut Left) -> i32 {
     // A stage replaces what an earlier one left: only this release's entries go with this release's deploy.
     // After a deploy killed as it swapped the entries, that may be the world's own set: it gets its name first (#9483).
     if act != "plan" {
@@ -1013,6 +1066,8 @@ fn plan_or_stage(
         println!("entries: {world}: kept: {why}");
         return 0;
     }
+    left.offered.clone_from(&p.offered);
+    left.kept = Kept::of(&p.held, p.pinned.len());
     for c in &p.changes {
         println!(
             "entries: {world}: change {} {}..{} ({})",
@@ -1088,7 +1143,7 @@ fn plan_or_stage(
         return 3;
     }
     if act != "plan" && !p.hatches.is_empty() {
-        installed.extend(p.hatches.iter().map(|(m, _)| {
+        left.installed.extend(p.hatches.iter().map(|(m, _)| {
             let hex = m.trim_start_matches("prov-1220");
             dir.join("hatches").join(format!("1220{hex}.wasm"))
         }));
@@ -1192,6 +1247,58 @@ mod tests {
         let meal = r#""owner": "thing", "roles": {"diner": {"most": 4}}"#;
         let said = why(&empty, meal, numbered);
         assert!(said.contains("open activity"), "{said}");
+    }
+
+    /// #7412: a new field never reads what a thing kept under its number from an entry before the last.
+    #[test]
+    fn i7412_a_new_field_waits_while_a_thing_has_a_value_under_its_number() {
+        let of = |text: &str| json::parse(text).unwrap();
+        let (unread, empty) = (Err("no log".to_owned()), Ok(Things::default()));
+        let mut one = Things::default();
+        one.add(
+            "a:b@00",
+            &BTreeMap::from([(62, replica::encode::Value::Uint(7))]),
+        );
+        let one = Ok(one);
+        let old = of(r#"{"owner": "thing", "state": {"level": {"n": 28, "type": "int"}}}"#);
+        let why = |things: &R<Things>, n: u64| {
+            let new = of(&format!(
+                r#"{{"owner": "thing", "state": {{"level": {{"n": 28, "type": "int"}}, "tilt": {{"n": {n}, "type": "int"}}}}}}"#
+            ));
+            let world = World {
+                things: &|| things,
+                kept: Vec::new(),
+            };
+            unfit("a:b", &old, &new, &world, &mut Vec::new()).concat()
+        };
+        assert_eq!(why(&empty, 62), "");
+        assert_eq!(why(&one, 63), "");
+        let said = why(&one, 62);
+        assert!(
+            said.starts_with("entries.state-number-held: a:b: "),
+            "{said}"
+        );
+        assert!(said.contains("1 thing of this kind"), "{said}");
+        assert!(why(&unread, 62).contains("not read: no log"));
+
+        // The number of a field gone in the same change: the gone field holds the entry, by the same count.
+        let gone = |things: &R<Things>| {
+            let of = |field: &str| {
+                json::parse(&format!(
+                    r#"{{"owner": "thing", "state": {{"{field}": {{"n": 62, "type": "int", "audience": {{"rule": "everyone"}}}}}}}}"#
+                ))
+                .unwrap()
+            };
+            let world = World {
+                things: &|| things,
+                kept: Vec::new(),
+            };
+            unfit("a:b", &of("level"), &of("tilt"), &world, &mut Vec::new()).concat()
+        };
+        assert_eq!(gone(&empty), "");
+        let said = gone(&one);
+        assert!(said.starts_with("entries.state-removed: a:b: "), "{said}");
+        assert!(said.contains("1 thing of this kind"), "{said}");
     }
 
     /// #7616: the module an entry names is taken from the release by its hash and installed in the world's hatches

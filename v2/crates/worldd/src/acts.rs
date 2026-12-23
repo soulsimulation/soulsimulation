@@ -70,7 +70,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
-use replica::effects::{Actor, Body, Effect, Header, Refusal, TimerRec};
+use replica::effects::{Actor, Body, Effect, Header, Refusal, TimerRec, Told};
 use replica::encode::Name;
 use replica::host::{Answer, Ask, F_CROSSING, Seen};
 use replica::ids::{Id, Minter, Scope};
@@ -3034,7 +3034,7 @@ impl Reach for Sight<'_> {
         node: Id,
         form: &str,
         args: &skills::form_runner::Args,
-    ) -> Result<(), Refusal> {
+    ) -> Result<(), Told> {
         let at = self.tree.handle(node).and_then(|h| self.tree.node(h));
         at.and_then(|n| entry_in(self.kinds, self.tree, &n))
             .map_or(Ok(()), |entry| {
@@ -3652,6 +3652,8 @@ pub struct Acts {
     /// [`Acts::ended`] with nothing of them written ([`Acts::stopped_short`], #8276).
     approached: BTreeSet<Id>,
     short: BTreeSet<Id>,
+    /// The steps the refused runs of the last [`Acts::ended`] stated, by intent ([`Acts::next_step`], #9480).
+    next: BTreeMap<Id, Box<replica::intents::NextStep>>,
     /// The Soul's own walk (its driver) each body's run started beside (#4171): a point or a look while walking. Only
     /// a walk sent after the run leaves it (intents rule 10); the walk it started beside goes on with it.
     beside: BTreeMap<Id, Driver>,
@@ -4285,6 +4287,12 @@ const BESIDE_THE_KIND: [&str; 4] = ["stock", "areas", "ride", "vehicle"];
 /// bound against it (#6822: refused for its missing audience, it left the container with no amounts).
 pub(crate) fn loaded(kinds: &Json) -> replica::kinds::Kinds {
     loaded_and_left_out(kinds).0
+}
+
+/// Each entry of `kinds` this build leaves out of the kinds its acts read their fields from, by its name with the
+/// loader's refusal: what its start says of them, for `worldd entries unread` (#9512).
+pub fn left_out(kinds: &Json) -> Vec<(String, String)> {
+    loaded_and_left_out(kinds).1
 }
 
 /// [`loaded`], and each entry left out of it by its name with the loader's refusal, so the world says which it does
@@ -5857,6 +5865,7 @@ impl Acts {
             blocked: BTreeMap::new(),
             approached: BTreeSet::new(),
             short: BTreeSet::new(),
+            next: BTreeMap::new(),
             planning: RefCell::new(Planning::default()),
             makes: RefCell::new(Makes::default()),
             aims: BTreeMap::new(),
@@ -5875,6 +5884,16 @@ impl Acts {
             timed_defaults,
             no_reach: Arc::default(),
             places_out: PlacesOut::default(),
+        }
+    }
+
+    /// Reads the ties of the world as it stands, once ([`Acts::tie_from_state`]). The world asks it before anything
+    /// moves a body in its first tick (#9535): a body whose thing's own form takes it out in that tick (a duet's
+    /// `leave_primo`) is in no seat when the tick ends, so its tie would be missed then, and a link that leave does not
+    /// take down itself would stay.
+    pub fn read_ties(&mut self, tree: &Tree, b: &Bodies) {
+        if !std::mem::replace(&mut self.tied, true) {
+            self.tie_from_state(tree, b);
         }
     }
 
@@ -6095,10 +6114,7 @@ impl Acts {
             self.about.clear();
             return Untied::default();
         };
-        if !self.tied {
-            self.tied = true;
-            self.tie_from_state(tree, b);
-        }
+        self.read_ties(tree, b);
         let mut out = Untied::default();
         self.end_about(tree, &mut out);
         let mut left: Vec<(Id, Id, Id)> = Vec::new();
@@ -6786,9 +6802,11 @@ impl Acts {
         intent: Intent,
         tick: u64,
         now: Micros,
-    ) -> R<Asked> {
+    ) -> Result<Asked, Told> {
         let mut bodies = bodies;
         let mut first = None;
+        // #9480: the step the first refusal states, when it is one of the rules'.
+        let mut next = None;
         // #7417: the Soul a tie's links from the Soul end at (the body itself without joins), as the forms link it.
         let soul = match intent.actor {
             Actor::Soul(s) => s,
@@ -7631,6 +7649,7 @@ impl Acts {
                             *node,
                             (more, away_back(tree, bodies.as_deref(), *node, now)),
                         )
+                        .map_err(Told::from)
                     })
                     .and_then(|()| {
                         // #8375: a put or a take at a place of the thing's slot that no point a body works from there
@@ -7650,12 +7669,16 @@ impl Acts {
                                     &|t| held.get(&t).cloned().unwrap_or_default(),
                                     build,
                                 )
+                                .map_err(Told::from)
                             }
                             Err(_) => Ok(()),
                         }
                     })
                 {
-                    first.get_or_insert(e);
+                    if first.is_none() {
+                        next = e.next;
+                    }
+                    first.get_or_insert(e.refusal);
                     continue;
                 }
             }
@@ -7845,7 +7868,11 @@ impl Acts {
                 }
             }
         }
-        Err(first.unwrap_or_else(|| refusal("no_candidate", "")))
+        Err(Told {
+            refusal: first.unwrap_or_else(|| refusal("no_candidate", "")),
+            place: None,
+            next,
+        })
     }
 
     /// The Soul's leave: the run on `body` ends `left` at its next stable moment; or, when `intent` names the act
@@ -8270,7 +8297,7 @@ impl Acts {
                     &none,
                     t.due,
                 ) {
-                    Err(e) => Err(e),
+                    Err(e) => Err(e.words_only()),
                     Ok(()) => self.with(tree, bodies, (tick, t.due), |forms, w| {
                         let steps = skills::form_runner::bind(&entry, name)?;
                         let effects = skills::form_runner::bind_effects(&entry, name)?;
@@ -8441,6 +8468,7 @@ impl Acts {
     /// from the other by the one hiding rule (`tree`'s), its words say "somebody", as the wait's own words do.
     pub fn ended(&mut self, tree: &Tree) -> Vec<(Id, String, Option<String>)> {
         self.short.clear();
+        self.next.clear();
         let named = std::mem::take(&mut self.forms.way_named);
         std::mem::take(&mut self.forms.ended)
             .into_iter()
@@ -8463,6 +8491,9 @@ impl Acts {
                 if approach && e.how.as_str() == BLOCKED && !self.forms.known(id) {
                     self.short.insert(id);
                 }
+                if let Some(next) = e.next {
+                    self.next.insert(id, next);
+                }
                 Some((id, e.how.as_str().to_owned(), why))
             })
             .collect()
@@ -8480,6 +8511,11 @@ impl Acts {
     /// ended [`BLOCKED`] before any effect of it, so another thing may be tried for it (#8276).
     pub fn stopped_short(&self, intent: Id) -> bool {
         self.short.contains(&intent)
+    }
+
+    /// The step `intent`'s run, one of those the last [`Acts::ended`] gave, was refused with beside its words (#9480).
+    pub fn next_step(&mut self, intent: Id) -> Option<Box<replica::intents::NextStep>> {
+        self.next.remove(&intent)
     }
 
     /// A timer's run whose entries the world refused to write at `at` (#3991): the [`TIMER_REFUSED`] entry naming why,

@@ -441,7 +441,8 @@ impl Served {
                 Err(_) => break,
             }
         }
-        panic!("no line {prefix:?}");
+        let ended = world_child::ended(self.child.id());
+        panic!("no line {prefix:?}; the process {ended}; it printed the lines above");
     }
 
     fn kill(mut self) {
