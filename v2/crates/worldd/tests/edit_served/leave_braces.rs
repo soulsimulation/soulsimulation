@@ -189,10 +189,11 @@ fn braced_first(tag: &str, plan: (&str, &str), restart: bool) {
         until(&up.b.w, "a part is in hand", 60, || {
             let live = served_copy(&up.b.w).0;
             let t = live.tree();
-            let carried = |h: &grips::Holds| {
-                h.phase == grips::CARRY && t.node(t.handle(h.load).unwrap()).unwrap().slot().is_none()
-            };
-            holds(t).iter().any(|(_, h)| carried(h))
+            // A part being carried is its crew's, a standing one the site's.
+            let whose = |part: Id| t.node(t.handle(part).unwrap()).unwrap().parent();
+            holds(t)
+                .iter()
+                .any(|(crew, h)| h.phase == grips::CARRY && whose(h.load) == Some(*crew))
         });
         assert_eq!(up.told(one.crew, since), [BRACING]);
         let tick = world_tick(&up.b.w);
@@ -305,9 +306,8 @@ fn i9983_a_frame_on_its_way_down_comes_down_although_enough_have_joined() {
     let (one, free) = (up.held[0], up.free());
     up.free_ones("activity:leave", &free);
     up.asks_to_leave(one.body);
-    let turning = |t: &replica::tree::Tree| {
-        holds_on(t, one.crew).is_none_or(|h| h.phase != grips::HELD)
-    };
+    let turning =
+        |t: &replica::tree::Tree| holds_on(t, one.crew).is_none_or(|h| h.phase != grips::HELD);
     until(&up.b.w, "the frame turns down", 60, || {
         turning(served_copy(&up.b.w).0.tree())
     });
