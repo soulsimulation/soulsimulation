@@ -606,6 +606,17 @@ pub fn cut_round(ring: &[[i64; 2]; 4], p: [i64; 2], radius: i64) -> bool {
 }
 
 fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
+    prepare_on(s, radius, t, None)
+}
+
+/// [`prepare`], for a cut of the squares `only` alone (#8366): what hangs over the open ground is worked out on no
+/// other square. `None`: on every square.
+fn prepare_on(
+    s: &Scene,
+    radius: i64,
+    t: Turn,
+    only: Option<&BTreeSet<(i32, i32)>>,
+) -> Result<Grown, String> {
     let q = quat(t.yaw_mdeg)?;
     let d = radius + CUT_ROOM;
     let g = |p: [i64; 2]| on_grid(&q, &t, p);
@@ -792,7 +803,7 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
         ));
     }
     Ok(Grown {
-        headroom: Headroom::prepare(s, &boxes)?,
+        headroom: Headroom::prepare(s, &boxes, only)?,
         levels,
         boxes,
         never,

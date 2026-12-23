@@ -595,6 +595,9 @@ fn class_differences(t: Class<'_>, w: Class<'_>, routes: usize) -> Vec<String> {
     if a.ends != b.ends {
         out.push("ends".into());
     }
+    if a.steps != b.steps {
+        out.push("loose steps".into());
+    }
     if a.open.doors != b.open.doors {
         out.push("the open ground's doors".into());
     }
@@ -2788,6 +2791,17 @@ fn eden_land_hill_and_pond_rebuild_times() {
         .expect("run v2/tools/import-eden/export/export.ts first");
     let mut eden = town_of(&text);
     eden.prepare_classes(CLASSES).unwrap();
+    // #8366: what the basis keeps of the buildings' loose steps, in memory.
+    for size in std::iter::once(Size::Standard).chain(CLASSES) {
+        let steps = &class_of(&mut eden, size).basis.steps;
+        let boxes: usize = steps.values().map(Vec::len).sum();
+        let bytes = steps.len() * std::mem::size_of::<(Id, Vec<[i64; 4]>)>()
+            + boxes * std::mem::size_of::<[i64; 4]>();
+        println!(
+            "{size:?}: {boxes} loose steps of {} buildings kept, {bytes} bytes",
+            steps.len()
+        );
+    }
     let (mut hill, mut pond, mut undo) = (Vec::new(), Vec::new(), Vec::new());
     // #8713: the town equals a whole build at every spot, the ones with buildings near too, after the edit and
     // after its undo. Every spot is tried before any is judged, so one run names each that differs.
@@ -2984,6 +2998,143 @@ fn a_land_edit_and_its_undo_cut_only_the_tiles_they_change_and_equal_the_whole()
             "{what} undone: the town equals the whole: {d:?}"
         );
     }
+}
+
+/// #8366: many edits in a row, drawn at random, on low platforms close beside each other over a terrain: one is placed,
+/// moved, or removed, or a hill or a pond is made among them, and most are undone. Their open edges step onto a
+/// neighbour's floor when it comes near and stop when it goes, at every distance a wide body's step reaches and across
+/// the squares' lines. An edit reads only the buildings a step may join, so after each edit and each undo the town
+/// must equal the one built whole, in every class: its joins, what the next edit reads, and 40 routes.
+/// `RANDOM_EDITS` and `RANDOM_SEED` make a longer run of it.
+#[test]
+fn random_edits_of_platforms_and_land_and_their_undos_equal_the_whole() {
+    type Spec = (Vec3, (i64, i64), i64);
+    let number = |name: &str, or: u64| {
+        let v = std::env::var(name).ok();
+        v.map_or(or, |v| v.parse().expect("a number"))
+    };
+    let edits = number("RANDOM_EDITS", 12);
+    let mut seed = number("RANDOM_SEED", 0x8366);
+    let mut draw = move |n: i64| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((seed >> 33) as i64).rem_euclid(n)
+    };
+    let w = testworld::generate(1, 0).expect("the test world");
+    let text = with_terrain(&w.text, &|x, z| 15 * ((x + 2 * z).rem_euclid(5) - 2));
+    let mut t = town_of(&text);
+    t.prepare_classes(CLASSES).unwrap();
+    let (x0, z0) = clear_row(&t);
+    let kind = building_kinds(&t).0;
+    let joined = |t: &Town| -> Vec<(Size, Id)> {
+        let standard = t.basis.joined.iter().map(|id| (Size::Standard, *id));
+        let others = t.classes.iter();
+        standard
+            .chain(others.flat_map(|(s, g)| g.basis.joined.iter().map(|id| (*s, *id))))
+            .collect()
+    };
+    let node = |t: &Town, k: usize| new_id(t, 200 + 10 * k as u64);
+    let place =
+        |t: &Town, k: usize, s: Spec| platform(t, &kind, s.0, s.1, s.2, 200 + 10 * k as u64);
+    let take = |t: &Town, k: usize| {
+        let node = node(t, k);
+        part_on(t, node, vec![Change::Remove { node }])
+    };
+    let shift = |t: &Town, k: usize, at: Vec3| {
+        let node = node(t, k);
+        let from = Frame {
+            node: t.ground,
+            slot: None,
+        };
+        let pose = on_ground(t, at);
+        part_on(t, node, vec![Change::Reparent { node, from, pose }])
+    };
+    let mut there: [Option<Spec>; 6] = [None; 6];
+    let (mut begun, mut stopped, mut local, mut whole_builds) = (0, 0, 0, 0);
+    for n in 0..edits {
+        let k = draw(there.len() as i64) as usize;
+        let mut at = || {
+            let (x, z) = (draw(200) * 100, draw(120) * 100);
+            Vec3::new((x0 * 1000 + x) * 1000, 0, (z0 * 1000 + z) * 1000)
+        };
+        let (a, b) = (at(), at());
+        let spec = (
+            a,
+            (1000 + draw(26) * 100, 1000 + draw(26) * 100),
+            150 + draw(4) * 100,
+        );
+        let was = there[k];
+        let (_, rows) = tile_rows(&t);
+        // The edit, and what undoes it once it is made.
+        type Undo<'a> = Box<dyn Fn(&Town) -> Part + 'a>;
+        let (what, p, undo): (&str, Part, Undo<'_>) = match (draw(4), was) {
+            (0, _) => {
+                let water = (draw(2) == 0).then_some(-200);
+                let h = if water.is_some() { -900 } else { 1_500 };
+                let m = |v: i64| v.div_euclid(M);
+                let r = 3 + draw(4);
+                let (p, _) = landform(&t, 1000 + n, (m(b.x), m(b.z)), r, h, water);
+                (
+                    if water.is_some() { "pond" } else { "hill" },
+                    p,
+                    Box::new(move |t| unlandform(t, new_id(t, 1000 + n), rows.clone())),
+                )
+            }
+            (_, None) => {
+                there[k] = Some(spec);
+                ("placed", place(&t, k, spec), Box::new(|t| take(t, k)))
+            }
+            (1, Some(s)) => {
+                there[k] = None;
+                ("removed", take(&t, k), Box::new(move |t| place(t, k, s)))
+            }
+            (_, Some(s)) => {
+                there[k] = Some((a, s.1, s.2));
+                (
+                    "moved",
+                    shift(&t, k, a),
+                    Box::new(move |t| shift(t, k, s.0)),
+                )
+            }
+        };
+        // A landform is always undone, so the ground stays as the platforms were placed on.
+        let undone = matches!(what, "pond" | "hill") || draw(3) == 0;
+        for back in [false, true] {
+            if back && !undone {
+                continue;
+            }
+            let before = joined(&t);
+            let p = if back { undo(&t) } else { p.clone() };
+            let (whole, why, _) = apply(&mut t, &p);
+            if whole {
+                whole_builds += 1;
+                println!("edit {n} ({what}, undone {back}) built whole: {why:?}");
+            } else {
+                local += 1;
+            }
+            let after = joined(&t);
+            begun += usize::from(after.iter().any(|j| !before.contains(j)));
+            stopped += usize::from(before.iter().any(|j| !after.contains(j)));
+            let mut w = whole_of(&t);
+            let d = differences(&mut t, &mut w, 40);
+            assert!(
+                d.is_empty(),
+                "edit {n} ({what} platform {k}, undone {back}) equals the whole: {d:?}; platforms {there:?}"
+            );
+        }
+        if undone {
+            there[k] = was;
+        }
+    }
+    println!(
+        "{local} edits and undos cut alone, {whole_builds} built whole; steps began to join in {begun}, stopped in {stopped}"
+    );
+    assert!(local > whole_builds, "most are cut alone");
+    assert!(
+        begun > 0 && stopped > 0,
+        "steps begin ({begun}) and stop ({stopped}) joining a neighbour"
+    );
 }
 
 /// #8713: a pond dug in a terrain tile a building stands in, squares away from the building, leaves the town a whole
