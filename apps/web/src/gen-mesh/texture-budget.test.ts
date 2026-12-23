@@ -288,7 +288,10 @@ test('metadata: a compile timeout leaves unready links untouched while other rea
   await tasks.flush(); await tasks.flush(); await work; assert.deepEqual(calls, ['ready']);
 });
 
-test('metadata: real MessageChannel tasks let a queued cancellation stop work between programs', async () => {
+test('metadata: on a quiet page real MessageChannel tasks let a queued cancellation stop work between programs', async t => {
+  // The clock stands still, so no task waits: one that waited over BUSY_MS on a slow machine would go on with the next
+  // program in the same task, before the queued cancellation (#8116, tested above; #9548).
+  t.mock.method(performance, 'now', () => 0);
   const abort = new AbortController(), calls: string[] = [];
   const a = { program: {}, isReady: () => true, getUniforms: () => { calls.push('first'); queueMicrotask(() => abort.abort()); } };
   const b = { program: {}, isReady: () => true, getUniforms: () => calls.push('second') };
