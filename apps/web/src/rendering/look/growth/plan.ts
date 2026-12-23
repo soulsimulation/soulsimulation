@@ -149,7 +149,7 @@ const backAlong = (path: readonly V3[], far: number): V3 => { const c = new THRE
 /** The line each stem follows: the published one, wandering a little. One that ends close under a crown goes on to its middle;
  *  a straight one is a branch, and starts inside the stem it stands nearest to. */
 function layLines(mine: readonly { s: Shape; rule: GrowthRule | null }[], d: Dice) {
-  const out = new Map<Shape, { path: V3[]; /** how thick the stem is that it grows out of, there (0: none) */ joint: number; wood?: Rgb; /** the crown it ends in */ over?: Shape }>(), trunks: { curve: THREE.CatmullRomCurve3; r: number; rule: GrowthRule; taper: number; colour: Rgb }[] = [], of = (as: GrowthRule['as']) => mine.filter((m) => m.rule?.as === as).map((m) => m.s), pads = of('crown'), buds = of('bud');
+  const out = new Map<Shape, { path: V3[]; /** how thick the stem is that it grows out of, there (0: none) */ joint: number; wood?: Rgb; /** the crown it ends in */ over?: Shape }>(), trunks: { curve: THREE.CatmullRomCurve3; /** its points, 60 steps along it */ walk: THREE.Vector3[]; r: number; rule: GrowthRule; taper: number; colour: Rgb }[] = [], of = (as: GrowthRule['as']) => mine.filter((m) => m.rule?.as === as).map((m) => m.s), pads = of('crown'), buds = of('bud');
   /** The bud a stem ends at. */ const budAt = (p: V3) => buds.find((b) => Math.hypot(b.at[0] - p[0], b.at[1] - p[1], b.at[2] - p[2]) < (b.r ?? 0) * 3);
   /** The end goes on into the bud's collar. */ const into = (b: Shape): V3 => [b.at[0], b.at[1] - ((b.h ?? 0) / 2 + (b.r ?? 0)) * (b.scale?.[1] ?? 1) * 0.8, b.at[2]];
   /** Points that crowd together (a line may even turn back on itself) made one; corners cut twice: no kink in the curve through them. */
@@ -167,12 +167,12 @@ function layLines(mine: readonly { s: Shape; rule: GrowthRule | null }[], d: Dic
     if (over) { const from = line[last - 1]; line[last] = [mixed(over.at[0], end[0], 0.06), over.at[1] - (over.r ?? 1) * (over.scale?.[1] ?? 1) * 0.72, mixed(over.at[2], end[2], 0.06)]; if (last > 2) line[last - 1] = blendAt(from, blendAt(line[last - 2], line[last], 0.62), 0.7); }   // no elbow: it sweeps up into the crown
     // a root that comes out of the foot of a trunk and runs along the ground begins well inside it
     if (end[1] < r && line[0][1] > 1.5 * r) { const [a, b] = line, f = (5 * r) / (Math.hypot(b[0] - a[0], b[2] - a[2]) || 1); line.unshift([a[0] + (a[0] - b[0]) * f, a[1] + 2.5 * r, a[2] + (a[2] - b[2]) * f]); }
-    const path = eased(line, r); out.set(s, { path, joint: 0, over: over ?? undefined }); trunks.push({ curve: new THREE.CatmullRomCurve3(path.map((p) => new THREE.Vector3(...p))), r, rule, taper: rule.taper ?? STEM.taper, colour: rgb(s.color ?? '#ffffff') });
+    const path = eased(line, r); out.set(s, { path, joint: 0, over: over ?? undefined }); const curve = new THREE.CatmullRomCurve3(path.map((p) => new THREE.Vector3(...p))); trunks.push({ curve, walk: Array.from({ length: 61 }, (_, n) => curve.getPointAt(n / 60)), r, rule, taper: rule.taper ?? STEM.taper, colour: rgb(s.color ?? '#ffffff') });
   });
   mine.forEach(({ s, rule }, i) => {
     if (!rule || !s.from || !s.to || (rule.as !== 'stem')) return;
-    const c = d.fork(`branch${i}`), start = new THREE.Vector3(...s.from), end = new THREE.Vector3(...s.to), best = new THREE.Vector3(), along = new THREE.Vector3(), p = new THREE.Vector3(); let least = Infinity, joint = 0, wood: Rgb | undefined;
-    for (const t of trunks) for (let n = 0; n <= 60; n++) { const e = t.curve.getPointAt(n / 60, p).distanceTo(start); if (e < least && p.y < end.y - 0.1) { least = e; best.copy(p); joint = thickAt(t.r, t.taper, n / 60); wood = t.colour; t.curve.getTangentAt(n / 60, along); } }
+    const c = d.fork(`branch${i}`), start = new THREE.Vector3(...s.from), end = new THREE.Vector3(...s.to), best = new THREE.Vector3(), along = new THREE.Vector3(); let least = Infinity, joint = 0, wood: Rgb | undefined;
+    for (const t of trunks) for (let n = 0; n <= 60; n++) { const p = t.walk[n], e = p.distanceTo(start); if (e < least && p.y < end.y - 0.1) { least = e; best.copy(p); joint = thickAt(t.r, t.taper, n / 60); wood = t.colour; t.curve.getTangentAt(n / 60, along); } }
     if (least < start.distanceTo(end) * 1.5) start.copy(best); else joint = 0; const bud = budAt(s.to); if (bud) end.set(...into(bud));
     // it leaves the stem along it, parts from it slowly, and hangs a little on its way out
     const far = start.distanceTo(end), knee = start.clone().lerp(end, 0.55), line = [start, knee, end]; knee.y -= far * c.between(0.04, 0.12);
@@ -182,7 +182,7 @@ function layLines(mine: readonly { s: Shape; rule: GrowthRule | null }[], d: Dic
   /** A branch to a place under a crown, out of the stem that reaches it best from below. */
   const feed = (to: V3, radius: number, c: Dice) => {
     const end = new THREE.Vector3(...to), p = new THREE.Vector3(), start = new THREE.Vector3(); let least = Infinity, from: (typeof trunks)[number] | null = null, at = 0;
-    for (const t of trunks) for (let n = 10; n <= 46; n++) { const far = t.curve.getPointAt(n / 60, p).distanceTo(end), cost = far * (1 + 3 * Math.max(0, 0.6 - (end.y - p.y) / far)) + radius * 0.4 * c.between(0, 1); if (cost < least && p.y < end.y - radius * 0.25 && p.y > end.y * 0.3 /* not from a root */) { least = cost; from = t; at = n / 60; start.copy(p); } }
+    for (const t of trunks) for (let n = 10; n <= 46; n++) { const p = t.walk[n], far = p.distanceTo(end), cost = far * (1 + 3 * Math.max(0, 0.6 - (end.y - p.y) / far)) + radius * 0.4 * c.between(0, 1); if (cost < least && p.y < end.y - radius * 0.25 && p.y > end.y * 0.3 /* not from a root */) { least = cost; from = t; at = n / 60; start.copy(p); } }
     if (!from) return null;
     const joint = thickAt(from.r, from.taper, at), far = start.distanceTo(end), along = from.curve.getTangentAt(at, p), out = start.clone().addScaledVector(along, Math.min(far * 0.3, joint * 2.4)), knee = out.clone().lerp(end, 0.5); out.lerp(knee, 0.14); knee.y -= far * 0.04; start.addScaledVector(along, -joint * 2);
     return { path: [start, out, knee, end].map((q): V3 => [q.x, q.y, q.z]), r: Math.min(joint * 0.8, Math.max(radius * 0.035, joint * 0.45)), joint, wood: from.colour, rule: from.rule };
