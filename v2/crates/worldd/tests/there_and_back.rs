@@ -376,6 +376,27 @@ impl Place {
         ok
     }
 
+    /// Whether the world that serves now says it is `build`, by the hash of the program it runs.
+    fn answers(&mut self, stage: &str, build: &str) {
+        let last = || {
+            let log = std::fs::read_to_string(self.base.join("unit/log")).unwrap_or_default();
+            let said = log.lines().rev().find_map(|l| l.strip_prefix("build: "));
+            said.unwrap_or("nothing").trim().to_owned()
+        };
+        // It says so just after it listens.
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut said = last();
+        while said != build && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(200));
+            said = last();
+        }
+        self.ask(
+            &format!("{stage}: the build that answers is {build}"),
+            said == build,
+            said,
+        );
+    }
+
     /// Forward to the new build, as a release moves a world: its entries staged, then `deploy`.
     fn forward(&mut self) -> bool {
         self.switched(|p| {
@@ -1020,10 +1041,13 @@ fn a_world_goes_to_the_new_build_back_and_forward_again() {
         Some(Value::Uint(n)) => n,
         _ => 0,
     };
+    let (old, new) = (p.old.clone(), p.new.clone());
+    p.answers("0 old", &old);
     p.walk_and_talk("0 old", 11, TALK);
     let before = p.seen();
     let ok = p.forward();
     p.ask("1 new: it starts", ok, "deploy");
+    p.answers("1 new", &new);
     p.compare("1 new", &before, &[]);
 
     // A load held by a crew, a load left in the air, a leave that waits; two games under way; two chests.
@@ -1086,6 +1110,7 @@ fn a_world_goes_to_the_new_build_back_and_forward_again() {
     let before = p.seen();
     let ok = p.back();
     p.ask("2 old: it starts", ok, "deploy rollback");
+    p.answers("2 old", &old);
     let hands = [p.nodes["crate_a"], crew_a, p.nodes["crate_c"], crew_c];
     p.compare("2 old", &before, &hands);
     p.walk_and_talk("2 old", 11, TALK);
@@ -1137,6 +1162,7 @@ fn a_world_goes_to_the_new_build_back_and_forward_again() {
     let before = p.seen();
     let ok = p.forward();
     p.ask("3 new: it starts", ok, "deploy");
+    p.answers("3 new", &new);
     let hands = [p.nodes["crate_a"], crew_a];
     p.compare("3 new", &before, &hands);
     p.walk_and_talk("3 new", 11, TALK);
@@ -1162,7 +1188,6 @@ fn a_world_goes_to_the_new_build_back_and_forward_again() {
     p.healthy("3 new", Some(1));
 
     // Beside the switches, the new build only started again: with a Soul under the load left in the air, and without.
-    let new = p.new.clone();
     for stage in ["4 new again", "5 new again, nobody under the load in the air"] {
         if stage.starts_with('5') {
             let got = p.walk(4, [B[0] - 3000, B[1]]);
@@ -1185,26 +1210,29 @@ fn a_world_goes_to_the_new_build_back_and_forward_again() {
 fn a_chest_keeps_its_entry_on_the_old_build() {
     let library = library("b");
     let mut p = Place::new("b", &library, &chests_and_bowls(), 2, &[]);
+    let (old, new) = (p.old.clone(), p.new.clone());
+    p.answers("0 old", &old);
     p.walk_and_talk("0 old", 1, TALK);
     let ok = p.forward();
     p.ask("1 new: it starts", ok, "deploy");
+    p.answers("1 new", &new);
     p.fill("1 new", 0, 1, 1, true);
     p.fill("1 new", 0, 2, 2, false);
     p.play_chests("1 new", 0, 1, 1, 2);
     let before = p.seen();
-    let old = p.old.clone();
     p.switched(|p| {
         p.pin(&old);
         true
     });
+    p.answers("2 old, entry kept", &old);
     p.compare("2 old, entry kept", &before, &[]);
     p.play_chests("2 old, entry kept", 0, 1, 2, 1);
     let before = p.seen();
-    let new = p.new.clone();
     p.switched(|p| {
         p.pin(&new);
         true
     });
+    p.answers("3 new", &new);
     p.compare("3 new", &before, &[]);
     p.play_chests("3 new", 0, 1, 1, 2);
     p.done();

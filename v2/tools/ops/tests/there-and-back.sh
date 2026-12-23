@@ -12,6 +12,9 @@ new=$(cd "$1" && pwd) old=$(cd "$2" && pwd) out=$3
 said="new $(git -C "$new" rev-parse HEAD), earlier $(git -C "$old" rev-parse HEAD)"
 trap 's=$?; [ "$s" -eq 0 ] || echo "there-and-back: NOT well: $said"' EXIT
 mkdir -p "$out"
+# Each build in its own checkout's own target folder: two versions in one can mix their parts.
+unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR
+[ "$new" != "$old" ] || { echo "the two builds need a checkout each" >&2; exit 2; }
 if [ ! -x "$old/v2/target/release/worldd" ]; then (cd "$old/v2" && cargo build --release --locked -p worldd); fi
 cd "$new/v2"
 cargo build --release --locked -p worldd --bin worldd
@@ -19,6 +22,7 @@ cargo build --release --locked -p supervisor --bin supervisor
 cargo build --release --locked -p ops --bin deploy
 # kept apart: the tests' own build may write target/release again
 mkdir -p "$out/bin" && cp target/release/worldd target/release/supervisor target/release/deploy "$out/bin/"
+shasum -a 256 "$old/v2/target/release/worldd" "$out/bin/worldd"
 cargo test --release --locked -p worldd --test there_and_back --no-run
 export THERE_OLD="$old/v2/target/release/worldd" THERE_NEW="$out/bin/worldd" THERE_BIN="$out/bin" THERE_OUT="$out"
 export THERE_OLD_KINDS="$old/content/kinds" THERE_NEW_KINDS="$new/content/kinds"
