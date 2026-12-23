@@ -323,7 +323,7 @@ fn diag_walker() {
             let _ = asks_nothing(&mut g, 50);
             let r = g.now();
             let (a, b) = (at(&r, member(0)), at(&r, member(1)));
-            let motion = r.tree().node(r.tree().handle(member(0)).unwrap()).unwrap().motion().map(|m| format!("{m:?}").chars().take(500).collect::<String>());
+            let motion = r.tree().node(r.tree().handle(member(0)).unwrap()).unwrap().moved().map(|m| format!("{:?} {:?}", m.at, m.linear));
             let answer = sits();
             println!(
                 "DIAG {what} t{} walker {},{} other {},{} seat {:?} own {:?} answer {answer:?} push {:?} motion {motion:?}",
