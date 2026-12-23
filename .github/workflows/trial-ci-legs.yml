@@ -1,5 +1,5 @@
-# A trial, on its own branch only: how long worldd's test legs take on a hosted runner with optimised test builds and
-# with more test threads, against today's settings, on one commit. Each test's own time and the CPU used are printed.
+# A trial, on its own branch only: worldd's test legs five times on one commit, as #9511 runs them (new) and as main does
+# (before), to compare which tests fail. Each test's own time and the CPU used are printed.
 name: trial-ci-legs
 on:
   push:
@@ -7,20 +7,16 @@ on:
 permissions:
   contents: read
 jobs:
-  leg:
-    name: ${{ matrix.leg }} ${{ matrix.v }}
+  new:
+    name: ${{ matrix.leg }} new${{ matrix.n }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      max-parallel: 10
       matrix:
-        # before: ci.sh and Cargo.toml as main has them, on the commit of run 51242568699
-        include:
-          - { leg: worldd-slow, v: before }
-          - { leg: worldd-long, v: before }
-          - { leg: worldd-edit-0, v: before }
-          - { leg: worldd-edit-1, v: before }
-          - { leg: worldd, v: before }
+        n: [1, 2, 3, 4, 5]
+        leg: [worldd-slow, worldd-long, worldd-edit-0, worldd-edit-1, worldd]
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
@@ -50,7 +46,7 @@ jobs:
           echo "WORLDD_SMALL_DISKS=$disks" >> "$GITHUB_ENV"
       - name: The leg
         env:
-          V: ${{ matrix.v }}
+          V: new
           GH_TOKEN: ${{ github.token }}
           LEG: ${{ matrix.leg }}
         run: |
@@ -62,7 +58,72 @@ jobs:
           chmod +x "$RUNNER_TEMP/timed"
           case "$LEG" in worldd*) export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=$RUNNER_TEMP/timed;; esac
           case "$V" in *o1*) export CARGO_PROFILE_DEV_OPT_LEVEL=1;; esac
-          if [ "$V" = before ]; then git checkout c7d5c929ed -- v2/tools/ci.sh v2/Cargo.toml; fi
+          if [ "$V" = before ]; then
+            git checkout c7d5c929ed -- v2/tools/ci.sh v2/Cargo.toml
+            # every file runs also after one failed, as in the new way, so that the failures compare
+            sed -i 's/cargo test -p worldd --locked "\${args\[@\]}"/cargo test -p worldd --locked --no-fail-fast "${args[@]}"/; s/--locked --lib --bins "/--locked --no-fail-fast --lib --bins "/' v2/tools/ci.sh
+            grep -c no-fail-fast v2/tools/ci.sh
+          fi
+          bash v2/tools/ci.sh "$LEG"
+      - if: always()
+        run: df -h /; du -sh v2/target || true
+  before:
+    name: ${{ matrix.leg }} before${{ matrix.n }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        n: [2, 3, 4, 5]
+        leg: [worldd-slow, worldd-long, worldd-edit-0, worldd-edit-1, worldd]
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - name: Small file systems for the full-disk tests
+        if: matrix.leg == 'worldd'
+        run: |
+          disks=$RUNNER_TEMP/small-disks
+          for t in o10_a_full_disk_never_freezes_a_world o10_b_a_low_disk_is_said_before_it_is_full w5634_a_full_disk_ends_the_world_whatever_stderr_is; do
+            mkdir -p "$disks/$t"
+            sudo mount -t tmpfs -o "size=64m,mode=700,uid=$(id -u),gid=$(id -g)" tmpfs "$disks/$t"
+          done
+          echo "WORLDD_SMALL_DISKS=$disks" >> "$GITHUB_ENV"
+      - name: The leg
+        env:
+          V: before
+          GH_TOKEN: ${{ github.token }}
+          LEG: ${{ matrix.leg }}
+        run: |
+          nproc; df -h /; du -sh v2/target || true
+          cat > "$RUNNER_TEMP/timed" <<'SH'
+          #!/usr/bin/env bash
+          RUSTC_BOOTSTRAP=1 exec /usr/bin/time -f "cpu: %e s wall, %U s user, %S s sys, %P, %M KB: $1" "$@" -Z unstable-options --report-time
+          SH
+          chmod +x "$RUNNER_TEMP/timed"
+          case "$LEG" in worldd*) export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=$RUNNER_TEMP/timed;; esac
+          case "$V" in *o1*) export CARGO_PROFILE_DEV_OPT_LEVEL=1;; esac
+          if [ "$V" = before ]; then
+            git checkout c7d5c929ed -- v2/tools/ci.sh v2/Cargo.toml
+            # every file runs also after one failed, as in the new way, so that the failures compare
+            sed -i 's/cargo test -p worldd --locked "\${args\[@\]}"/cargo test -p worldd --locked --no-fail-fast "${args[@]}"/; s/--locked --lib --bins "/--locked --no-fail-fast --lib --bins "/' v2/tools/ci.sh
+            grep -c no-fail-fast v2/tools/ci.sh
+          fi
           bash v2/tools/ci.sh "$LEG"
       - if: always()
         run: df -h /; du -sh v2/target || true
