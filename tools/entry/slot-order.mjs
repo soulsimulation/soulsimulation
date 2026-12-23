@@ -21,7 +21,8 @@ export function orderFindings(kind, now, was = LIST.slots[kind] ?? []) {
   const out = [], listed = new Set(was), kept = was.filter(s => now.includes(s));
   const add = (slot, reason, fix) => out.push({rule: 'slot-order', form: null, field: slot, path: `slots.${slot}`, reason, fix});
   const held = 'so every world that has this entry would keep its old one for good';
-  const end = names => `write ${q(names)} after "${was.at(-1)}", at the end of the slots`;
+  // The way out of a list that is ahead of the releases: a place on main that no world outside a test has yet.
+  const unless = slot => `. Only if no release has "${slot}" (this file at the newest v* tag does not name it): correct the kind's line in tools/entry/cases/slot-order.json by hand and say so in the pull request, for only its reviewer checks that edit`;
   const renamed = new Set();
   was.forEach((slot, i) => {
     if (now.includes(slot)) return;
@@ -29,21 +30,29 @@ export function orderFindings(kind, now, was = LIST.slots[kind] ?? []) {
     if (next) renamed.add(next);
     add(slot, next ? `slot "${slot}" (number ${i + 1}) is renamed "${next}": a world has things and bodies in "${slot}", ${held}`
       : `slot "${slot}" (number ${i + 1}) is removed: a world may have a thing or a body in it, ${held}`,
-    next ? `keep the name "${slot}"; what people read is the entry's text` : `put "${slot}" back as number ${i + 1}`);
+    (next ? `keep the name "${slot}"; what people read is the entry's text` : `put "${slot}" back as number ${i + 1}`) + unless(slot));
   });
   const last = now.findLastIndex(s => listed.has(s));
   now.slice(0, last + 1).forEach((slot, i) => {
     if (listed.has(slot) || renamed.has(slot)) return;
     const after = now.slice(i + 1).find(s => listed.has(s));
-    add(slot, `new slot "${slot}" is written before "${after}", which worlds have as number ${was.indexOf(after) + 1} and would now be number ${now.indexOf(after) + 1}, ${held}`, end([slot]));
+    add(slot, `new slot "${slot}" is written before "${after}", which worlds have as number ${was.indexOf(after) + 1} and would now be number ${now.indexOf(after) + 1}, ${held}`,
+      `write "${slot}" after "${was.at(-1)}", at the end of the slots; in an entry with a "from" line, run tools/entry/activity.mjs on that short file again, which puts it there${unless(after)}`);
   });
   const order = now.filter(s => listed.has(s));
   const moved = kept.filter((s, i) => order[i] !== s);
-  if (moved.length) add(moved[0], `slots ${q(moved)} changed places among themselves, and worlds have them by number, ${held}`, `keep the listed order: ${q(kept)}`);
+  if (moved.length) add(moved[0], `slots ${q(moved)} changed places among themselves, and worlds have them by number, ${held}`, `keep the listed order: ${q(kept)}${unless(moved[0])}`);
   return out;
 }
 
-/** The known exceptions: a release that did renumber a kind's slots, and what worlds made before it still have. */
+/** `slots` (a table, by name) in the order worlds know a kind's by: the listed ones first, then the new ones as they
+ *  come. As they are for a kind that is not listed, and where a listed one is gone: the check names that where it is. */
+export function inListedOrder(kind, slots, was = LIST.slots[kind] ?? []) {
+  if (was.some(s => !Object.hasOwn(slots, s))) return slots;
+  return {...Object.fromEntries(was.map(s => [s, slots[s]])), ...slots};
+}
+
+/** The kinds a release did renumber, with every slot kept, and what worlds made before it still have. */
 export function renumberedBefore(kind, now) {
   return LIST.renumbered.filter(r => r.kind === kind).map(r => {
     const slot = r.was.find((s, i) => now[i] !== s);

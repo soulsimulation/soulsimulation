@@ -1530,11 +1530,22 @@ that already has the entry keeps its old version for good (`entries.slot-renumbe
 `tools/entry/cases/slot-order.json` lists each kind's slots in order: those of release 0.197, and each added since. The
 check gate holds an entry to it (`slot-order`). A slot added at the end passes. Then run `node tools/entry/slot-order.mjs`,
 which adds it to the list (a new kind's slots too), and commit the list with the entry; a test fails until it is there.
-The order of slots that no release has shipped yet may be corrected in the list by hand.
+An entry written from a short file gets this order from `tools/entry/activity.mjs`: the listed slots first, then the new
+ones, whatever role they are for.
 
-The band is the one exception. 0.197 put two places before `at_the_stand`, which went from number 1 to 3, so worlds that
-had the band before keep their old one. `renumbered` in the list says so, and the gate warns of it (`slot-renumbered`).
-Its order stays as it is: worlds made since have the new one.
+A slot that no release has shipped (the entry's file at the newest `v*` tag does not name it) may still be moved, renamed
+or removed: correct the kind's line in the list by hand. No test can check that edit, so say it in the pull request.
+
+A shipped slot that is removed or renamed is held in the same way (`entries.slot-removed`): worlds that have the kind
+keep their old entry and get none of its later changes. So leave the slot in, or give the changed thing a kind of its
+own. If the removal is meant all the same, correct the line by hand and say in the pull request that those worlds stay
+behind.
+
+The band is the one kind a release has renumbered with every slot kept. 0.197 put two places before `at_the_stand`,
+which went from number 1 to 3, so worlds that had the band before keep their old one. `renumbered` in the list says so,
+and the gate warns of it (`slot-renumbered`). Its order stays as it is: worlds made since have the new one. Removals are
+older: 0.155 to 0.168 removed or renamed slots of 16 kinds (the dance floor, the sailboat, eleven group activities,
+...), before this rule; the list begins after them.
 
 ## Moving parts
 

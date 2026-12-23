@@ -1,5 +1,5 @@
 {
-  "_": "Each kind's slots in the order worlds have them by number (#9497), begun from release 0.197. The check gate refuses an entry that moves, renames or drops one, or writes a new one before one of these. After adding a slot at the end of an entry, run node tools/entry/slot-order.mjs. `renumbered` names the releases that broke this, and only those.",
+  "_": "Each kind's slots in the order worlds have them by number (#9497), begun from release 0.197. The check gate refuses an entry that moves, renames or drops one, or writes a new one before one of these. After adding a slot at the end of an entry, run node tools/entry/slot-order.mjs. `renumbered` names each kind a release gave new numbers with every slot kept. Releases 0.155 to 0.168 also removed or renamed slots of 16 kinds; those are not listed.",
   "renumbered": [
     {"kind":"eden:band","release":"0.197","was":["at_the_stand"],"issue":9497}
   ],

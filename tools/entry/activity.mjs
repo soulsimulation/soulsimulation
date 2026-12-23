@@ -26,6 +26,7 @@ import {basename, dirname, join, relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {isMain} from '../lib/is-main.mjs';
 import {canonical, loadDir, parseEntry, validateEntry} from './format.mjs';
+import {inListedOrder} from './slot-order.mjs';
 
 /** The members of an activity's roles that are not roles: its now line and how long a proposal lasts (#6481). */
 const NOT_ROLES = ['now', 'lasts_s'];
@@ -163,7 +164,8 @@ export function expand(s, {from} = {}) {
   // Two or more roles with places of their own (the activity's, or standing places near it) share the entry's slots.
   const shares = roles.filter(([, r]) => (r.places.slots ?? r.join?.slots) !== undefined).length > 1;
   // #8139: the places a role is walked to as it joins, when it may leave them and stay a member. Its places are not the
-  // role's (`places`: near the activity), so a client that reads only those takes the first free of the thing's: these come first.
+  // role's (`places`: near the activity), so a client that reads only those takes the first free of the thing's: these come first,
+  // in a kind worlds do not have yet. A kind they have keeps its listed order, whatever role a new place is for (#9497).
   const first = {};
   roles.forEach(([name, r], i) => {
     links[name] = {n: i + 1, from: 'body', most: r.most, audience: {rule: 'everyone'}};
@@ -242,7 +244,7 @@ export function expand(s, {from} = {}) {
     ...(s.state !== undefined && {state: s.state}),
     links: {...links, ...s.links},
     points: {...points, ...s.points},
-    slots: {...first, ...slots, ...s.slots},
+    slots: inListedOrder(s.kind, {...first, ...slots, ...s.slots}),
     geometry: s.geometry,
     roles: entryRoles,
     forms: {...forms, ...s.forms},
