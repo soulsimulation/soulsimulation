@@ -14,18 +14,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # the change as it is, repeated; f3: three files at a time; o1: every crate optimised
+        # before: ci.sh and Cargo.toml as main has them, on the commit of run 51242568699
         include:
-          - { leg: worldd-slow, v: a }
-          - { leg: worldd-slow, v: b }
-          - { leg: worldd-slow, v: c }
-          - { leg: worldd-slow, v: f3 }
-          - { leg: worldd-slow, v: o1 }
-          - { leg: worldd-long, v: a }
-          - { leg: worldd-long, v: b }
-          - { leg: worldd-edit-0, v: a }
-          - { leg: worldd-edit-1, v: a }
-          - { leg: worldd, v: a }
+          - { leg: worldd-slow, v: before }
+          - { leg: worldd-long, v: before }
+          - { leg: worldd-edit-0, v: before }
+          - { leg: worldd-edit-1, v: before }
+          - { leg: worldd, v: before }
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
@@ -67,7 +62,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/timed"
           case "$LEG" in worldd*) export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=$RUNNER_TEMP/timed;; esac
           case "$V" in *o1*) export CARGO_PROFILE_DEV_OPT_LEVEL=1;; esac
-          if [ "$V" = f3 ]; then sed -i "s/WORLDD_FILES=4/WORLDD_FILES=3/" v2/tools/ci.sh; fi
+          if [ "$V" = before ]; then git checkout c7d5c929ed -- v2/tools/ci.sh v2/Cargo.toml; fi
           bash v2/tools/ci.sh "$LEG"
       - if: always()
         run: df -h /; du -sh v2/target || true
