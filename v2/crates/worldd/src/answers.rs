@@ -2689,6 +2689,12 @@ impl Heavens {
     }
 }
 
+/// What an undo or a redo left as it is, and how its receipt says so (#9771, [`Answer::ReceiptLeft`]): the weather its
+/// edit had set has ended by itself, and the world's own holds now.
+const WEATHER_STAYS: &str = "souls:weather";
+const WEATHER_STAYS_WORDS: &str =
+    "the weather this edit set has ended since, so the weather of now stays";
+
 /// Whether `part` sets one of the creator's weather fields or E6's next weather change (`sim::edit::weather::FIELDS`,
 /// `sky::F_WEATHER_NEXT`): an undo or redo of a creator's weather, after which E6 takes the weather back.
 fn sets_weather(part: &Part) -> bool {
@@ -6119,6 +6125,7 @@ impl Clock {
                 continue;
             }
             let mut update = None;
+            let mut weather_stays = false;
             let done = checked.and_then(|k| {
                 let crate::undo::Checked {
                     redo,
@@ -6194,9 +6201,12 @@ impl Clock {
                     } else {
                         history.undo(replica, &world, actor, now, &mut rule)
                     };
-                    r.map(|r| sim::edit::Committed {
-                        part: r.part,
-                        names: BTreeMap::new(),
+                    r.map(|r| {
+                        weather_stays = r.weather_stays;
+                        sim::edit::Committed {
+                            part: r.part,
+                            names: BTreeMap::new(),
+                        }
                     })
                 };
                 match (&mut self.bodies, maps) {
@@ -6237,12 +6247,22 @@ impl Clock {
                     if weather {
                         self.weather_back(now);
                     }
-                    self.end(id, |_| Answer::Receipt {
-                        actor,
-                        sequence,
-                        intent: id,
-                        entries,
-                        names: BTreeMap::new(),
+                    self.end(id, |_| match weather_stays {
+                        true => Answer::ReceiptLeft {
+                            actor,
+                            sequence,
+                            intent: id,
+                            entries,
+                            left: vec![Name::new(WEATHER_STAYS).expect("a constant name")],
+                            words: WEATHER_STAYS_WORDS.to_owned(),
+                        },
+                        false => Answer::Receipt {
+                            actor,
+                            sequence,
+                            intent: id,
+                            entries,
+                            names: BTreeMap::new(),
+                        },
                     });
                 }
                 Err(r) => self.end(id, |c| c.edit_refusal(actor, sequence, &r)),
@@ -11570,6 +11590,11 @@ impl Clock {
             if seated == Some(true) {
                 continue;
             }
+            // #9344: who stands on its walk's line, read before the walk is let go.
+            let by = self
+                .bodies
+                .as_ref()
+                .and_then(|b| b.way_closed(self.replica.tree(), body));
             let cut = self.bodies.as_mut().and_then(|b| b.time_out(id));
             // A form's run whose act timed out is left: it ends at its next stable moment (F3). An act still waiting
             // on its body's run (#4187) is left alone, and never starts.
@@ -11585,7 +11610,10 @@ impl Clock {
                     self.note(id, MOVE_ENDED, Some(TIMED_OUT), now);
                     let why = Refusal {
                         name: TIMED_OUT,
-                        detail: TIMED_OUT_NEXT.to_owned(),
+                        detail: by.map_or_else(
+                            || TIMED_OUT_NEXT.to_owned(),
+                            |by| format!("its walk had not arrived by the act's deadline: {by}"),
+                        ),
                     };
                     self.end(id, |c| c.refused(actor, sequence, &why));
                     continue;
@@ -18230,6 +18258,155 @@ mod tests {
             weather(stormy),
             "both redone: the storm and the claim are back"
         );
+    }
+
+    /// #9771: a creator claims an area, then sets a storm with Lightning that ends by itself, and the sky's timer writes
+    /// the world's own weather on the world node, where the claim is too. The undo of the storm's edit goes through, takes
+    /// the strike back, leaves the weather of now and says so in its receipt (8 and 11); the claim before it is undone
+    /// too, with a plain receipt. Before, the first undo was refused `undo.conflict`, and the claim was out of reach.
+    #[test]
+    fn i9771_a_storm_that_ended_is_undone_with_the_claim_before_it_and_its_weather_stays() {
+        use replica::edit::claims::F_CLAIMS;
+        use replica::edit::wire::{Asked, VERB, parameters, parameters_of};
+        use replica::edit::{Op, Ref};
+        use replica::sky::{self, int};
+        let store = Held::new(Vec::new());
+        let w = toggles::World::build(1, 0, 0);
+        let mut live = w.replica.frozen();
+        let root = w.replica.tree().node(w.replica.tree().root()).unwrap().id();
+        let creator = Id::new(Scope([0xc0; 16]), 1).unwrap();
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.lockstep = true;
+        cfg.measures = false;
+        cfg.edits = Some(edit::World {
+            creator,
+            kinds: toggles::kinds(),
+        });
+        let cal = sky::Calendar {
+            day_s: 86_400,
+            origin: 0,
+            offsets: vec![(0, 0)],
+        };
+        cfg.sky = Some(sim::daylight::Config::today(cal, 3695));
+        // One-second ticks: the storm ends at 20 s, and the undos are asked from 30 s on.
+        cfg.tick = Duration::from_secs(1);
+        let world = start(w.replica, toggles::rules(), store.clone(), cfg).unwrap();
+        let set = |field, to| Op::Set {
+            node: Ref::Node(root),
+            field,
+            to,
+        };
+        let part_of = |n: &str| Value::Text(Name::new(n).unwrap());
+        let square = [int(-10_000), int(-10_000), int(10_000), int(10_000)];
+        let claim = [part_of("c:a"), part_of("part:a")]
+            .into_iter()
+            .chain(square);
+        let claim = Value::Array(vec![Value::Array(claim.collect())]);
+        let storm = vec![
+            set(sky::F_WEATHER, part_of("souls:storm")),
+            set(sky::F_CLOUD, int(100)),
+            set(sky::F_RAIN, int(90)),
+            set(sky::F_WIND, int(80)),
+            set(sky::F_WEATHER_UNTIL, int(20_000_000)),
+            set(
+                sky::F_STRIKE,
+                Value::Array(vec![int(1_000), int(2_000), int(0)]),
+            ),
+        ];
+        let mut sequence = 0;
+        let mut run = |parameters, planned: u64, tick: i64| {
+            sequence += 1;
+            let i = Intent {
+                actor: Actor::Creator(creator),
+                verb: Name::new(VERB).unwrap(),
+                target: None,
+                parameters,
+                sequence,
+                basis: Version {
+                    lineage: LINEAGE,
+                    zone: Id::new(LINEAGE, 0).unwrap(),
+                    epoch: 1,
+                    sequence: planned,
+                }
+                .to_value(),
+                expiry: i64::MAX,
+                resources: Vec::new(),
+                fallbacks: Vec::new(),
+                replaces: None,
+                body: None,
+                reflex: false,
+            };
+            let rx = send(&world, &i);
+            let (done, ran) = channel();
+            world.events.send(Event::RunTo { tick, done }).unwrap();
+            ran.recv().unwrap();
+            let Value::Map(m) = decode(&answer(&rx)).unwrap().value else {
+                panic!("a frame")
+            };
+            let (Some(Value::Array(v)), Some(Value::Map(a))) = (m.get(&1), m.get(&2)) else {
+                panic!("a version and an answer")
+            };
+            let Some(Value::Uint(version)) = v.get(3) else {
+                panic!("a sequence")
+            };
+            (a.clone(), *version)
+        };
+        let claims = vec![set(F_CLAIMS, claim)];
+        // The sky's first start wrote the world node after version 0: planned before it, the batch is stale.
+        let (a, now) = run(parameters(&claims), 0, 2);
+        assert_eq!(a.get(&3), Some(&Value::Uint(2)), "stale");
+        let (a, now) = run(parameters(&claims), now, 4);
+        assert_eq!(a.get(&3), Some(&Value::Uint(1)), "the claim: {a:?}");
+        // The answer comes at once; the run goes on past the storm's end.
+        let (a, now) = run(parameters(&storm), now, 30);
+        assert_eq!(a.get(&3), Some(&Value::Uint(1)), "the storm: {a:?}");
+        let (a, now) = run(parameters_of(&Asked::Undo), now, 32);
+        assert_eq!(a.get(&3), Some(&Value::Uint(1)), "the storm's undo: {a:?}");
+        assert_eq!(
+            (a.get(&8), a.get(&11)),
+            (
+                Some(&Value::Bytes(WEATHER_STAYS_WORDS.into())),
+                Some(&Value::Array(vec![part_of(WEATHER_STAYS)]))
+            ),
+            "its receipt says that the weather stays"
+        );
+        let (a, _) = run(parameters_of(&Asked::Undo), now, 34);
+        assert_eq!(a.get(&3), Some(&Value::Uint(1)), "the claim's undo: {a:?}");
+        assert_eq!((a.get(&8), a.get(&11)), (None, None), "a plain receipt");
+        world.stop();
+        // The world node before the storm's undo and at the end.
+        let mut before = BTreeMap::new();
+        for bytes in recover(&store.bytes()).unwrap().records {
+            if recorder::is_input(&bytes) {
+                continue;
+            }
+            let part = replica::effects::Part::read(&bytes).unwrap();
+            if part.effects.iter().any(|e| {
+                (e.events.iter().flatten()).any(|ev| ev.name.as_str() == sim::edit::undo::EV_UNDONE)
+            }) && before.is_empty()
+            {
+                let tree = live.tree();
+                before = tree.node(tree.root()).unwrap().fields().clone();
+            }
+            live.apply(&part).unwrap();
+        }
+        let tree = live.tree();
+        let end = tree.node(tree.root()).unwrap().fields();
+        assert_ne!(
+            before.get(&sky::F_WEATHER_NEXT),
+            Some(&int(20_000_000)),
+            "the timer had written the world's own weather"
+        );
+        for k in sky::F_WEATHER..=sky::F_WEATHER_NEXT {
+            assert_eq!(
+                end.get(&k),
+                before.get(&k),
+                "field {k} of the weather stays"
+            );
+        }
+        let none = Some(Value::Array(Vec::new()));
+        assert_eq!(end.get(&sky::F_STRIKE).cloned(), none, "no strike");
+        assert_eq!(end.get(&F_CLAIMS).cloned(), none, "no claim");
     }
 
     /// S10c: the clock thread's queue to the edit checker dropped (the clock ended, for any reason, `run_due`'s error

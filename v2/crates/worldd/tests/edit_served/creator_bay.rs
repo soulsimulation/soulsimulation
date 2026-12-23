@@ -6,6 +6,7 @@
 //! building, and the world writes the row's facts (`F_WAITS`, `F_BRACED`) right after each creator's edit.
 use super::deck::{body_on, refused_as};
 use super::*;
+use replica::effects::{Body, TimerRec};
 use std::collections::BTreeSet;
 
 /// N2's test world with an empty deck bay of the camp's kinds (`content/kinds/construction/deck_bay.json`) at its
@@ -1182,7 +1183,20 @@ async fn the_rows_facts_are_written_after_each_creators_edit_and_agree_with_real
         held,
         "the facts after a restart"
     );
-    assert_eq!(logged(&w).len(), before, "the start writes nothing");
+    // The world runs on the wall clock: over a full hour the sky may write a change of its own, a record of two effects
+    // that sets one of its three timers again.
+    let sky = [
+        replica::sky::T_LIGHT,
+        replica::sky::T_DAY,
+        replica::sky::T_WEATHER,
+    ];
+    let of_the_sky =
+        |t: &TimerRec| matches!(t, TimerRec::Set { name, .. } if sky.contains(&name.as_str()));
+    let mut written = logged(&w).split_off(before);
+    written.retain(|p| {
+        !matches!(&p.effects[..], [_, e] if matches!(&e.body, Body::Timers(t) if t.iter().any(of_the_sky)))
+    });
+    assert!(written.is_empty(), "the start writes nothing: {written:?}");
 }
 
 /// E209 review: the world's facts after a creator's edit never make that edit's undo a conflict, and an undo or a redo

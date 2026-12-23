@@ -880,8 +880,8 @@ impl Building {
     /// [`Building::read_sized`], with the room check on (`room`) or off, whatever [`WHOLE_BODY`] says.
     ///
     /// **The room check (#8412).** A stair, ramp, ladder or step whose two ends stand clear is crossed only if a
-    /// whole body has room all along its line: one on whose line a body of `radius` mm, with the clearance its
-    /// floors are cut with, meets a solid that does not carry the line ([`swept::in_the_way`]) is `link-no-room`,
+    /// whole body has room all along its line: one on whose line a body of `radius` mm, without the clearance its
+    /// floors are cut with, meets a solid that does not carry the line ([`swept::no_room`]) is `link-no-room`,
     /// its line emptied as any link's that cannot be crossed. The line is the one the mover follows, and the solids
     /// are the ones the building's floors are cut with (everything the building holds but its doors and what is
     /// carried, in the building's frame: [`Scene::solids`]), so the route that leaves the link out and the move
@@ -1408,10 +1408,9 @@ impl Building {
         let mut room = None;
         if reading != Reading::Ends {
             let solids = solids.unwrap_or_default();
-            let reach = (radius + MARGIN) * 1000;
             let mut near = Vec::new();
             let others = match open.and_then(|o| o.about) {
-                Some(a) => about::around(a, th, &place, &links, &loose, reach, &mut near)?,
+                Some(a) => about::around(a, th, &place, &links, &loose, radius * 1000, &mut near)?,
                 None => BTreeMap::new(),
             };
             let wide = |kind: Kind, width: i64| kind == Kind::Ladder || !too_narrow(width, radius);
@@ -1422,7 +1421,7 @@ impl Building {
                 let Some(st) = &l.stair else {
                     return true;
                 };
-                l.kept = swept::worst(&st.line, &solids, reach);
+                l.kept = swept::no_room(&st.line, &solids, radius);
                 if l.kept.is_some() && open.as_ref().is_some_and(|o| o.ground == l.end.floor) {
                     feet.push(l.end);
                 }
@@ -1433,8 +1432,8 @@ impl Building {
             let judged = |l: &&Link| about::walked(l.kind) && l.blocked.is_none();
             for l in links.iter().filter(judged) {
                 let by = others.get(&l.id);
-                let by = by.and_then(|(line, about)| swept::worst(line, about, reach));
-                if let Some(depth) = swept::worst(&l.line, &solids, reach).max(by) {
+                let by = by.and_then(|(line, about)| swept::no_room(line, about, radius));
+                if let Some(depth) = swept::no_room(&l.line, &solids, radius).max(by) {
                     refused.insert(l.id, depth);
                 }
             }
