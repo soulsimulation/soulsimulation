@@ -1049,8 +1049,8 @@ impl Cx<'_> {
                 | Bound::Link { .. }
         );
         // (`kinds` holds the run's thing only when it was there as the run started)
-        let left = self.kinds.contains_key(&self.node)
-            && self.view.tree.handle(self.node).is_none();
+        let left =
+            self.kinds.contains_key(&self.node) && self.view.tree.handle(self.node).is_none();
         if self.view.removed(self.node) || (on_it && left) {
             return self.gone(self.node);
         }
