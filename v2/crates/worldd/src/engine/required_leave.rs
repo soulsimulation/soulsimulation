@@ -442,7 +442,7 @@ impl Engine {
         self.departures
             .returning
             .retain(|a, r| carries.get(a).is_some_and(|k| k.board == r.part));
-        let Some((id, crew, body)) = self.departures.waiting.iter().find_map(|(&id, w)| {
+        let (id, crew, body) = self.departures.waiting.iter().find_map(|(&id, w)| {
             let a = w.crew;
             if member_parent(t, a) != Some(parent)
                 || !self.kept_leaves.contains(&id)
@@ -463,9 +463,7 @@ impl Engine {
                 }
                 self.required_leave(t, a, &ask).then_some((id, a, ask.body))
             })
-        }) else {
-            return None;
-        };
+        })?;
         let c = &b.runner.controller;
         if self.kept.contains_key(&crew) {
             return None;
@@ -508,7 +506,8 @@ impl Engine {
             .returning
             .get(&crew)
             .is_some_and(|r| !r.over && !self.back_there(t, c, crew, r));
-        let mut tried = (resting && !on_its_way).then(|| self.start_departure(t, b, crew, now, busy));
+        let mut tried =
+            (resting && !on_its_way).then(|| self.start_departure(t, b, crew, now, busy));
         let mut walk = None;
         if resting && (on_its_way || matches!(tried, Some(Err(_)))) {
             let why = match self.walk_back(t, b, crew, now, busy) {
@@ -548,7 +547,12 @@ impl Engine {
     }
 
     /// `crew`'s front and back as its holds order them, and where each stands on the floor it carries on.
-    fn ends_now(&self, t: &Tree, c: &Controller, crew: Id) -> Option<((Member, Vec3), (Member, Vec3))> {
+    fn ends_now(
+        &self,
+        t: &Tree,
+        c: &Controller,
+        crew: Id,
+    ) -> Option<((Member, Vec3), (Member, Vec3))> {
         let k = self.carries.get(&crew)?;
         let d = self.bound_crew(t, k)?;
         let order = by_holders(t, crew, &d.crew);
@@ -590,16 +594,23 @@ impl Engine {
         };
         let (a, to) = [Vec3::new(1 << 20, 0, 0), Vec3::new(0, 0, 1 << 20)]
             .into_iter()
-            .find_map(|axis| Some((on_plan(held_turn, axis)?, on_plan(origin.orientation, axis)?)))?;
+            .find_map(|axis| {
+                Some((
+                    on_plan(held_turn, axis)?,
+                    on_plan(origin.orientation, axis)?,
+                ))
+            })?;
         let there = |at: Vec3| {
             let off = turned_as(at.minus(held_at).ok()?, a, to)?;
-            Some(Vec3::new(origin.position.x + off.x, at.y, origin.position.z + off.z))
+            Some(Vec3::new(
+                origin.position.x + off.x,
+                at.y,
+                origin.position.z + off.z,
+            ))
         };
         let (front_there, back_there) = (there(front)?, there(back)?);
         let way = apart(front, front_there);
-        if way <= skills::route::AT_SPOT
-            || way > (apart(front, back) + BACK_MORE).min(BACK_MOST)
-        {
+        if way <= skills::route::AT_SPOT || way > (apart(front, back) + BACK_MORE).min(BACK_MOST) {
             return None;
         }
         // Every holder's standing place there, and its straight way to it.
@@ -613,7 +624,15 @@ impl Engine {
         // The whole of it at rest there: the set-down itself, planned on a copy, and that it lies where it lay.
         let mut trial = k.planning_copy();
         trial
-            .set_down(t, now, ground, front_there, back_there, Some((f.intent, f.soul)), f.intent)
+            .set_down(
+                t,
+                now,
+                ground,
+                front_there,
+                back_there,
+                Some((f.intent, f.soul)),
+                f.intent,
+            )
             .ok()?;
         let rest = trial.hoist?.rest;
         if rest.0 != ground || apart(rest.1, origin.position) > sim::activity::carry::ORIGIN_NEAR {
@@ -691,8 +710,16 @@ impl Engine {
         // Where it would rest there, judged off the clock before the first step and again before each walk on.
         let plan = self.carries[&crew].planning_copy();
         let verdict = self.judge_landing(t, &plan, now, |p, tree| {
-            p.set_down(tree, now, ground, to, back_to, Some((f.intent, f.soul)), f.intent)
-                .map(|_| ())
+            p.set_down(
+                tree,
+                now,
+                ground,
+                to,
+                back_to,
+                Some((f.intent, f.soul)),
+                f.intent,
+            )
+            .map(|_| ())
         });
         match verdict.and_then(may_begin) {
             Ok(true) => {}
@@ -700,7 +727,10 @@ impl Engine {
             Err(_) => return give_up(self),
         }
         let params = BTreeMap::from([(CREW_WALK, crew.to_value())]);
-        if self.bound(t, f.body, "carry:walk", Some(ground), &params).is_some() {
+        if self
+            .bound(t, f.body, "carry:walk", Some(ground), &params)
+            .is_some()
+        {
             return Back::Looking;
         }
         let errand = Errand {
@@ -719,7 +749,14 @@ impl Engine {
             Next::Turn(h) => {
                 let v = [h[0], 0, h[1]].map(replica::sky::int).to_vec();
                 let turn = at_member(&f, crew, Verb::Turn, BTreeMap::from([(3, Value::Array(v))]));
-                let turned = self.act(t, &mut b.runner.controller, &mut b.slots, &b.town, &turn, now);
+                let turned = self.act(
+                    t,
+                    &mut b.runner.controller,
+                    &mut b.slots,
+                    &b.town,
+                    &turn,
+                    now,
+                );
                 return match turned {
                     Ok(()) => Back::Turning,
                     Err(_) => give_up(self),
