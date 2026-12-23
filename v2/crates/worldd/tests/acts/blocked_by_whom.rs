@@ -214,6 +214,70 @@ fn i9248_a_walk_blocked_by_souls_names_them_and_the_same_walk_arrives_once_they_
     assert_eq!(parent(&r, w1()), (Some(sofa()), Some(1)), "in its seat");
 }
 
+/// #9344: the same refusal in three worlds. Where those in the gap are not shown to the one who asks (their audience is
+/// their own), it names nobody and no distance. In a private house it names them, to a guest and to its owner alike: a
+/// mark says who may use a thing, not who is seen.
+#[test]
+fn i9344_a_walk_blocked_by_souls_not_shown_to_it_says_somebody() {
+    for (says, house, shown) in [
+        ("apart", None, false),
+        ("a third's house", Some(id(62)), true),
+        ("the asker's house", Some(w1()), true),
+    ] {
+        let mut changes = built();
+        let is = |c: &Change, id: Id| matches!(c, Change::Create { node, .. } if *node == id);
+        for (_, change) in &mut changes {
+            if let Change::Create { node, fields, .. } = change
+                && let Some(owner) = house
+                && (*node == ground() || *node == sofa())
+            {
+                fields.extend(marks(owner, if *node == ground() { 2 } else { 1 }));
+            }
+        }
+        changes.retain(|(_, c)| shown || !is(c, w2()));
+        for (b, p) in askers().into_iter().chain(in_gap()) {
+            let gap = in_gap().iter().any(|(g, _)| *g == b);
+            if b == w1() || b == w2() && shown {
+                continue;
+            }
+            let mut made = create(b, WALKER, ground(), p);
+            if let Change::Create { audience, .. } = &mut made.1
+                && gap
+                && !shown
+            {
+                *audience = Audience::Of(b);
+            }
+            changes.push(made);
+        }
+        let run = lockstep_on(world_of(zone_place(), changes), pen);
+        let act = intent_bytes(w1(), 1, "test:sit_first", Some(sofa()), BTreeMap::new());
+        let rx = arrive(&run, 1, act);
+        run_to(&run, 2_400);
+        let (_, how, words) = ended(&rx);
+        run.stop();
+        println!("#9344 {says}: {how:?}: {words}");
+        assert_eq!(
+            how,
+            Err(worldd::acts::BLOCKED.to_owned()),
+            "{says}: {words}"
+        );
+        if shown {
+            let first = replica::world_model::show(in_gap()[0].0);
+            assert!(
+                words.starts_with(&first) && words.contains(" m away"),
+                "{words}"
+            );
+            assert!(words.contains("next: ask "), "{says}: {words}");
+            continue;
+        }
+        let whole = [
+            "somebody is in the way; next: wait a few seconds, then send this again",
+            "somebody and somebody are in the way; next: wait a few seconds, then send this again",
+        ];
+        assert!(whole.contains(&words.as_str()), "{words}");
+    }
+}
+
 #[test]
 fn i9248_three_walks_blocked_at_one_gap_leave_nobody_inside_anothers_room() {
     assert!(pen().is_ok(), "they stand");

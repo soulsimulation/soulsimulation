@@ -112,7 +112,7 @@ export function holdFrames(out, at, fps = 60, preset = 'slow') {
   return r;
 }
 
-/** Records one take. `onPlay()` is called as the recording starts (a staged scene's beats run from then). → the sidecar */
+/** Records one take. `onPlay(page)` is called as the recording starts (a staged scene's beats run from then). → the sidecar */
 /** `remote`: a staged world on a real site (https), as rack-bay/staged.mjs films one; never a live public world. */
 export async function capture({ url, out, seconds = 10, size = '1080x1350', fps = 60, mbps = 30, hour = null, settle = 6, music = false, headed = false, shot = null, follow = null, speed = 1, step = false, onReady = null, onPlay = null, until = null, preset = 'slow', remote = false, meta = {}, cameraLog = false, log = () => {} }) {
   if (![1, 2, 4, 8].includes(speed) || (speed > 1 && (!shot || shot.live))) throw Error('--speed: 1, 2, 4 or 8, for a range of history');
@@ -181,7 +181,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
       const startAt = await onReady?.();
       if (startAt) await sleep(Math.max(0, startAt - Date.now()));
       gpu = await page.evaluate(() => { const c = document.createElement('canvas').getContext('webgl2'), x = c?.getExtension('WEBGL_debug_renderer_info'); return x ? c.getParameter(x.UNMASKED_RENDERER_WEBGL) : null; });
-      playedAt = Date.now(); onPlay?.();
+      playedAt = Date.now(); onPlay?.(page);
       // `until`: a promise that ends the take early, once what it films is done (a trial's play), `seconds` at most
       until?.then(() => page.evaluate(() => window.__lvStop?.()).catch(() => {}));
       const cdp = probe ? await page.context().newCDPSession(page) : null;

@@ -193,6 +193,9 @@ jobs:
       VERSION: ${{ inputs.version }}
       DATE: ${{ needs.preflight.outputs.date }}
     steps:
+      # the log prints each step's settings, so a world named in the inputs is masked before any step has it as one
+      - name: The canary's name stays out of the log
+        run: jq -r '.inputs.canary // empty' "$GITHUB_EVENT_PATH" | grep -vx '@eden' | sed 's/^/::add-mask::/' || true
       - name: Inputs
         env:
           SIM_DEPLOY_HOST: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
@@ -372,7 +375,7 @@ jobs:
           { echo '```'; cat "$RUNNER_TEMP/move.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           # #7527: a world left as it is (not serving before the move, or #7717 restarting in a loop) is said loudly, at
           # the top of the summary too
-          grep -oE 'move: [^ ]* left as it is: (not serving before the move|restarting in a loop \([^)]*\))' "$RUNNER_TEMP/move.txt" | while read -r line; do
+          grep -oE 'move: [^ ]* left as it is: (not serving before the move|restarting in a loop \([^)]*\))( \([0-9]+ worlds\))?' "$RUNNER_TEMP/move.txt" | while read -r line; do
             echo "::warning::$line"; echo "**$line**" >> "$GITHUB_STEP_SUMMARY"
           done || true
           exit $status
