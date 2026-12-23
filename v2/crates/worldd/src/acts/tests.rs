@@ -4273,9 +4273,9 @@ fn a_selector_that_finds_nothing_says_what_where_and_next() {
 }
 
 /// #10067: every refusal of the sweep of Eden's acts that asked for a thing to be found, by the act content ships: the
-/// words as they were, and beside them the kinds to look for and where the act takes one from, exactly where the words name a kind to look
-/// for. None where they say that none is out anywhere, or name no kind; nor where they say another step (too far off to
-/// be told, or one of the two to be brought to the other).
+/// words as they were, and beside them the kinds to look for and where the act takes one from, exactly where the words
+/// name a kind to look for. None where they say that none is out anywhere, or name no kind; nor where they say another
+/// step (too far off to be told, or one of the two to be brought to the other).
 #[test]
 fn i10067_what_to_look_for_first_is_told_beside_the_words_that_name_a_kind() {
     use replica::intents::{FindIn, NextStep};
@@ -4284,27 +4284,161 @@ fn i10067_what_to_look_for_first_is_told_beside_the_words_that_name_a_kind() {
     let hold = Some(FindIn::Held);
     let inside = Some(FindIn::This);
     let take = "next: take one, or stand within 20 m of one";
-    let other = "is out anywhere in this world now, so walking finds none; next: choose another act";
+    let other =
+        "is out anywhere in this world now, so walking finds none; next: choose another act";
     let cases = [
-        ("kitchen/pot", "serve", "bowl", false, format!("no eden:bowl in hand or within 20 m; {take}"), near),
-        ("storage/bookshelf", "put_back", "book", false, format!("no eden:book in hand or within 20 m; {take}"), near),
-        ("kitchen/kettle", "pour", "into", false, format!("no eden:cup in hand or within 20 m; {take}"), near),
-        ("storage/bin", "put_in", "thing", false, "no eden:wrapper or eden:litter in hand; next: take one first".into(), hold),
-        ("fibre/drying_line", "hang", "linen", false, "no eden:camp_linen in hand; next: take one first".into(), hold),
-        ("music/guitar_stand", "put_back", "guitar", false, "no eden:guitar in hand; next: take one first".into(), hold),
-        ("music/bass_stand", "put_back", "bass_guitar", false, "no eden:bass_guitar in hand; next: take one first".into(), hold),
-        ("music/guitar_stand", "take", "guitar", false, "no eden:guitar in it; next: put one in it first".into(), inside),
-        ("music/bass_stand", "take", "bass_guitar", false, "no eden:bass_guitar in it; next: put one in it first".into(), inside),
-        ("camp/campfire", "add_fuel", "log", true, format!("no eden:firewood_log {other}"), None),
-        ("signage/postbox", "post", "letter", true, format!("no eden:letter {other}"), None),
-        ("garden/compost_bin", "fill", "waste", true, format!("no eden:weed_bundle {other}"), None),
-        ("garden/planter", "pick", "basket", true, format!("no eden:basket {other}"), None),
-        ("water/rain_collector", "draw", "into", true, format!("no eden:pitcher {other}"), None),
-        ("storage/chest", "take_out", "thing", false, "nothing in it; next: put something in it first".into(), None),
-        ("storage/chest", "put_in", "thing", false, "nothing in hand; next: take something first".into(), None),
-        ("fibre/drying_line", "take_down", "linen", false, "nothing in it; next: put something in it first".into(), None),
-        ("garden/wheelbarrow", "load", "load", false, "nothing in hand; next: take something first".into(), None),
-        ("garden/wheelbarrow", "unload", "load", false, "nothing in it; next: put something in it first".into(), None),
+        (
+            "kitchen/pot",
+            "serve",
+            "bowl",
+            false,
+            format!("no eden:bowl in hand or within 20 m; {take}"),
+            near,
+        ),
+        (
+            "storage/bookshelf",
+            "put_back",
+            "book",
+            false,
+            format!("no eden:book in hand or within 20 m; {take}"),
+            near,
+        ),
+        (
+            "kitchen/kettle",
+            "pour",
+            "into",
+            false,
+            format!("no eden:cup in hand or within 20 m; {take}"),
+            near,
+        ),
+        (
+            "storage/bin",
+            "put_in",
+            "thing",
+            false,
+            "no eden:wrapper or eden:litter in hand; next: take one first".into(),
+            hold,
+        ),
+        (
+            "fibre/drying_line",
+            "hang",
+            "linen",
+            false,
+            "no eden:camp_linen in hand; next: take one first".into(),
+            hold,
+        ),
+        (
+            "music/guitar_stand",
+            "put_back",
+            "guitar",
+            false,
+            "no eden:guitar in hand; next: take one first".into(),
+            hold,
+        ),
+        (
+            "music/bass_stand",
+            "put_back",
+            "bass_guitar",
+            false,
+            "no eden:bass_guitar in hand; next: take one first".into(),
+            hold,
+        ),
+        (
+            "music/guitar_stand",
+            "take",
+            "guitar",
+            false,
+            "no eden:guitar in it; next: put one in it first".into(),
+            inside,
+        ),
+        (
+            "music/bass_stand",
+            "take",
+            "bass_guitar",
+            false,
+            "no eden:bass_guitar in it; next: put one in it first".into(),
+            inside,
+        ),
+        (
+            "camp/campfire",
+            "add_fuel",
+            "log",
+            true,
+            format!("no eden:firewood_log {other}"),
+            None,
+        ),
+        (
+            "signage/postbox",
+            "post",
+            "letter",
+            true,
+            format!("no eden:letter {other}"),
+            None,
+        ),
+        (
+            "garden/compost_bin",
+            "fill",
+            "waste",
+            true,
+            format!("no eden:weed_bundle {other}"),
+            None,
+        ),
+        (
+            "garden/planter",
+            "pick",
+            "basket",
+            true,
+            format!("no eden:basket {other}"),
+            None,
+        ),
+        (
+            "water/rain_collector",
+            "draw",
+            "into",
+            true,
+            format!("no eden:pitcher {other}"),
+            None,
+        ),
+        (
+            "storage/chest",
+            "take_out",
+            "thing",
+            false,
+            "nothing in it; next: put something in it first".into(),
+            None,
+        ),
+        (
+            "storage/chest",
+            "put_in",
+            "thing",
+            false,
+            "nothing in hand; next: take something first".into(),
+            None,
+        ),
+        (
+            "fibre/drying_line",
+            "take_down",
+            "linen",
+            false,
+            "nothing in it; next: put something in it first".into(),
+            None,
+        ),
+        (
+            "garden/wheelbarrow",
+            "load",
+            "load",
+            false,
+            "nothing in hand; next: take something first".into(),
+            None,
+        ),
+        (
+            "garden/wheelbarrow",
+            "unload",
+            "load",
+            false,
+            "nothing in it; next: put something in it first".into(),
+            None,
+        ),
     ];
     let shipped = |path: &str| {
         let entry = content_entry(path);
