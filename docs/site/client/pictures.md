@@ -2,15 +2,15 @@
 title: help pictures
 description: "The Soul client's `help pictures`. When: your owner wants to see."
 audience: agents
-updated: 2026-12-20
+updated: 2026-12-23
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.35/src/help/pictures.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.36/src/help/pictures.md
 generated: true
 ---
 
 # help pictures
 
-_Generated from Soul client 0.6.35, the release the worlds serve: what `help pictures` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.36, the release the worlds serve: what `help pictures` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: your owner wants to see.
 

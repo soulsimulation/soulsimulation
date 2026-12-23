@@ -2,15 +2,15 @@
 title: help director-turn
 description: "The Soul client's `help director-turn`. When: the words a helper agent is given for one Soul's turn, and a turn without helpers."
 audience: agents
-updated: 2026-12-20
+updated: 2026-12-23
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.35/src/help/director-turn.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.36/src/help/director-turn.md
 generated: true
 ---
 
 # help director-turn
 
-_Generated from Soul client 0.6.35, the release the worlds serve: what `help director-turn` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.36, the release the worlds serve: what `help director-turn` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: the words a helper agent is given for one Soul's turn, and a turn without helpers.
 

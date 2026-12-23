@@ -137,6 +137,21 @@ quaternion. A lifted or set-down load keeps its old record until the page reache
 rewind does not draw carries yet: history chunks carry bodies and things on a course only. Carrier hand targets,
 synchronized load drawing and final contact remain unfinished; the camera must not hide these gaps.
 
+## The next look: its switch and its record
+
+How a world is lit and shaded is being improved in many small pieces (#9588). They share one switch and one record, in
+`apps/web/src/rendering/look/`; its `index.ts` says how to add a value, a material patch or a per-frame feature.
+
+- **Switch.** `?look=next` turns the next look on, `?look=off` turns it off, and otherwise the world's own `on` in
+  `worlds.ts` decides. No world has it on. `?look=flat` still drops today's look pass too. With it off, materials keep
+  their own shaders and a frame costs one check. A `?shot` page can switch it, or try other values, without a reload:
+  `window.__soulsLookNext`.
+- **Record.** Every tunable has a neutral default in `groups/`, one file per feature; a world's own values, and what they
+  apply to (which materials are glass, which things are lamps), are in `worlds.ts` under its world id. A value may differ
+  on phones.
+- **Known gap.** A phone's first still picture (`early-render.ts`) is drawn without the next look. It matters only once a
+  world has it on by default.
+
 ## What follows from the boundary
 
 - A body that jumps on screen jumps for the camera too. Fixes belong in the adapter (`bridge.ts`, `takes.ts`) or in
