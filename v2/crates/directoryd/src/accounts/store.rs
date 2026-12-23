@@ -85,6 +85,7 @@ impl Store {
         )
         .map_err(owned)?;
         db.execute_batch(super::now::SCHEMA).map_err(owned)?;
+        db.execute_batch(super::prayers::SCHEMA).map_err(owned)?;
         db.execute_batch(super::feedback::SCHEMA).map_err(owned)?;
         let store = Store { db: Mutex::new(db) };
         // Notes and reports past their keeping go at the start too, with no feedback request (#5949, D4).

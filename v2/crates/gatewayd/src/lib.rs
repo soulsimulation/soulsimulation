@@ -89,6 +89,7 @@ pub mod times;
 pub mod token;
 pub mod uploads;
 pub mod views;
+pub mod wake;
 pub mod world_link;
 
 pub use gate::{End, Entry, Gate};
@@ -438,6 +439,14 @@ impl Gateway {
         }
         let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         Some(hub.grants.get(&grant.key()).is_some_and(Held::agent))
+    }
+
+    /// Whether the actor `key` holds an open socket here now, an agent's or a page's.
+    pub(crate) fn holds_socket(&self, key: &[u8]) -> bool {
+        let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        hub.grants
+            .get(key)
+            .is_some_and(|h| h.sessions.values().any(|l| !l.frames.is_closed()))
     }
 
     pub fn new(tokens: Tokens, build: Vec<u8>, log: Log) -> Arc<Gateway> {
@@ -1849,7 +1858,7 @@ mod tests {
     #[test]
     fn a_grant_with_an_intent_still_out_is_kept() {
         let gw = gateway();
-        gw.link.set_wake(Arc::new(|| {}));
+        gw.link.set_wake(Arc::new(|_| {}));
         let soul = grant("soul");
         let Grant::Actor(actor) = soul;
         let a = sign_in(&gw, soul);
