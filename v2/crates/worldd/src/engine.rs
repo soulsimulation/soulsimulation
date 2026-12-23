@@ -8839,6 +8839,62 @@ impl Engine {
         now: Micros,
     ) {
         let versions = &town.versions;
+        // Trial only: how the kept loads stand, at the first ticks and then every 5 s.
+        {
+            use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+            static N: AtomicU64 = AtomicU64::new(0);
+            let n = N.fetch_add(1, Relaxed);
+            if (n < 6 || n % 100 == 0 || (n < 200 && n % 20 == 0))
+                && !(self.riding.is_empty() && self.kept.is_empty() && self.carries.is_empty())
+            {
+                let probes: Vec<_> = self
+                    .probes
+                    .iter()
+                    .flat_map(|(a, p)| p.iter().map(move |x| (a, x)))
+                    .map(|(a, x)| {
+                        let said = x.answer.as_ref().map(|(t, r)| {
+                            (
+                                now - *t,
+                                r.as_ref().err().map(|v| {
+                                    v.iter().map(|u| (u.name, u.soul)).collect::<Vec<_>>()
+                                }),
+                            )
+                        });
+                        (
+                            show(*a),
+                            x.fit.is_some(),
+                            x.pending.is_some(),
+                            x.rest.1,
+                            said,
+                        )
+                    })
+                    .collect();
+                eprintln!(
+                    "TRIAL tick {n} now {now}: riding {:?}; owed {:?}; settling {:?}; kept {:?}; judged {:?}; refused {:?}; unjudged {:?}; slow {:?}; landings {:?}; carries {:?}; said {:?}; left {}; judges {}; probes {probes:?}",
+                    self.riding,
+                    self.owed,
+                    self.settling,
+                    self.kept,
+                    self.kept_judged,
+                    self.refused,
+                    self.unjudged,
+                    self.slow.keys().collect::<Vec<_>>(),
+                    self.carry_landings.keys().collect::<Vec<_>>(),
+                    self.carries
+                        .iter()
+                        .map(|(a, k)| (
+                            show(*a),
+                            k.lowering(),
+                            k.hoist.is_some(),
+                            k.track.last().map(|t| t.1)
+                        ))
+                        .collect::<Vec<_>>(),
+                    self.waiting_said,
+                    self.left.len(),
+                    self.judges
+                );
+            }
+        }
         // #9440: read whole once, at the start's first tick, before anybody is here to wait for it: a carry's readings
         // from then on read only what has changed.
         if !std::mem::replace(&mut self.ground_read, true)
