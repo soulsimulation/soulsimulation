@@ -208,7 +208,8 @@ gives the same as its wait. After 10 s a raise turns back (`souls:lower` why `so
 held where it leans (`souls:raise-held` why `souls:lower-blocked`, naming the body) until its crew asks `part lower`
 again, refused `raise.lower-blocked` while the body is still there, or `part raise`, which stands it up again
 (`souls:raise` why `souls:raise-asked`). A member's leave asked while it waits is kept, its crew's
-`souls:member-waiting` saying `raise.arc-blocked` and the body, and is answered once the part lies.
+`souls:member-waiting` saying `raise.arc-blocked`, or `raise.lower-blocked` when it is stopped held, and the body, and is
+answered once the part lies.
 A raise whose ticks fail in a row is given up: `souls:carry-track`
 `souls:raise-given-up` why `souls:raise-ticks-failed`, then `souls:carry-grips` `souls:released`, the part where its
 last sample had it. Another slot named is refused `raise.not-at-slot`, a holder out of reach
@@ -493,7 +494,7 @@ or more seats, a big wheel or a carousel) the seats turn one step at a time betw
 The old page draws a cabin at each seat that moves, unless the ride's def has cars of its own (a big wheel's gondolas). A rider
 boards only at its seat's own stop, gets off at any stop within reach, and is carried on between them (a rise there is
 refused `boarding-frame-away`; a form that sits is refused before any walk while no cabin waits at its stop, saying
-when the next is back). What a Soul that leaves the world held on such a seat stays on the seat, rides on with it, and
+when the next with a free place is back, or that no place in them is free). What a Soul that leaves the world held on such a seat stays on the seat, rides on with it, and
 is put down by the world beside the stand point of the next stop riders get off at, clear of it and of every other
 thing, once the seat stands there ([#8926](https://github.com/soulsimulation/soulsimulation/issues/8926)). A trip ends when the seats next come to a stop: the fields its `start` form `set` (a bool or a
 whole number, such as `under_way`) go back to their defaults, so a ride set off once is boarded again. A kind is a
@@ -689,7 +690,10 @@ members' commands. A place's optional `approach_mdeg` selects the lay before a r
 build's activity node carries the reason in field 162. The event `souls:member-waiting` reports the reason
 when it changes, and every member of the activity is told it wherever it stands
 ([#9545](https://github.com/soulsimulation/soulsimulation/issues/9545)). An empty record means it is not waiting.
-A crew whose member asked to leave and must wait is told the same way, on the crew's own activity.
+A crew whose member asked to leave and must wait is told the same way, on the crew's own activity: once for each reason,
+and again when someone else has been in the way for three seconds, so a crowd that walks through is not said
+([#9563](https://github.com/soulsimulation/soulsimulation/issues/9563)). An empty reason ends the wait of the leaves in
+field 9 and of no other.
 
 After seven seconds on the same unanswered search, `member.checking-room` says the crew is checking where
 it can stand to fit the part. This progress notice carries only fields 2 and 3. It names no obstacle and starts
@@ -700,7 +704,7 @@ A crew already reporting a refusal keeps that reason while it checks again.
 |---|---|
 | 2 | the name of the notice or refusal, such as `site.occupied` or `part.way-blocked` |
 | 3 | the reason in words, with ids when a blocker can be named |
-| 4 | what the refusal was tested against: 0 what is at rest, 1 a body. Absent when the refusal states neither |
+| 4 | what the refusal was tested against: 0 what is at rest, 1 a body. Absent when the refusal states neither; it is never read out of the words |
 | 5 | the body in the way, with 4 = 1. On the event, the name `souls:somebody` when a member may not see it; the node then has no 5 |
 | 6 | the thing in the way, with 4 = 0, where it is one thing |
 | 7 | 1 when that thing can be carried away, with 4 = 0. Absent otherwise |
@@ -997,7 +1001,9 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   for an id not in the world. Letting go is never asked of one who has a part in it: a member's leave, set-down or
   turn, a decline by one who was asked, steering by one aboard, a cancel, and a holder's lower or unseat of the part
   its crew holds. Anyone else who asks one of these of such a thing is answered `thing-missing`, as for an id that
-  never was; and an offer that ended with its withdrawn kind is `kind-withdrawn` only to a body it asked (#8969).
+  never was; and a leave (a form that hands the actor's body out, or one only for who holds a link, `who: {"link"}`,
+  that takes that link down; and that links the actor to nothing) is done also when its thing leaves the world while it
+  runs, without what it would change on that thing (#9728); and an offer that ended with its withdrawn kind is `kind-withdrawn` only to a body it asked (#8969).
   Anywhere a point, slot or value is expected, `{"arg": <name>}` uses an argument. Two more types are a **choice from
   the form's own closed list**, `of`: `field` (two or more of this kind's state fields, of one type) and `value` (two
   or more values). A `set` or a `state` need may name a field argument as its `field`, and a value argument as its

@@ -23,6 +23,7 @@ import {FluteAudio} from './flute-audio.ts';
 // was if it is heard again, a source that follows the listener (the sea) is heard wherever the camera is, and a voice's
 // event clock never fires a backlog of notes when it comes back.
 import {audioSettings,setAudioSettings,subscribeAudioSettings} from '../audio-settings.ts';
+import { musicHeard } from '../further-back.ts';
 import { kettleHeat, type WorldModel } from '@souls/world-compiler';
 import { accompanistOf, crackle, drumHits, PIANO_FADE, PIECE_COUNT, pianoEndAt, pianoNotes, pianoReadyAt, pieceNotes, recordNotes, sungNotes, type Accompanist } from '../../../../mars/viewer/app/engine-view/piano-score.ts';
 import { RADIO_STATIONS, stationEvents, TUNE, type RadioEvent } from './radio-stations.ts';
@@ -611,7 +612,7 @@ const musicOn = () => settings.music;
 // after the last near tick (hysteresis) and the music ramps the change over ~1 s (music.ts), so it breathes instead of
 // stepping.
 const DUCK_HOLD_MS = 2500; let duckHeldUntil = 0;
-const musicDuck = () => { const now = performance.now(); if (fluteAudio.near || pianoNear || tuneNear || jukeboxNear || danceNear || drumsNear || radioNear || voiceNear) duckHeldUntil = now + DUCK_HOLD_MS; return now < duckHeldUntil ? 0.2 : 1; };
+const musicDuck = () => { const now = performance.now(); if (fluteAudio.near || pianoNear || tuneNear || jukeboxNear || danceNear || drumsNear || radioNear || voiceNear) duckHeldUntil = now + DUCK_HOLD_MS; musicHeard.now = now < duckHeldUntil && audible(); return now < duckHeldUntil ? 0.2 : 1; };  // #9657: and the picture's clock keeps its tempo
 const musicSync = () => syncMusic({ on: musicOn(), station: settings.station, audible: audible(), volume: settings.volume * musicDuck(), unlocked: !!ctx && ctx.state === 'running' });
 function unlock() {
   // #1389: a tap also wakes a context the browser suspended or interrupted (iOS after the page was in the background);

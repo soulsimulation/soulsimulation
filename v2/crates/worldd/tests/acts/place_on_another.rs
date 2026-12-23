@@ -76,6 +76,24 @@ fn made_up() -> [(&'static str, Json); 6] {
         r#""steps": []"#,
         r#""steps": [{ "step": "wait", "us": 3000000 }]"#,
     );
+    // #9680: 3 s, then a field of the tray set, as a book is read.
+    let mark = r#"{ "who": "anyone", "starts": "act", "needs": [], "steps": [{ "step": "wait", "us": 3000000 }],
+      "effects": [{ "change": "set", "field": "marked", "to": true, "event": "marked" }] }"#;
+    // #9728: a helper's link to the tray, and two leaves of 1 s: one also marks the tray, one also takes a tag the
+    // helper holds out of the world.
+    let leave = |also: &str| {
+        format!(
+            r#"{{ "who": {{ "link": "helper" }}, "starts": "act", "needs": [],
+          "steps": [{{ "step": "wait", "us": 1000000 }}],
+          "effects": [{also}, {{ "change": "unlink", "link": "helper", "from": "actor", "event": "stopped_helping" }}] }}"#
+        )
+    };
+    let help = r#"{ "who": "anyone", "starts": "act", "needs": [], "steps": [],
+      "effects": [{ "change": "link", "link": "helper", "from": "actor", "event": "helping" }] }"#;
+    let stop_helping =
+        leave(r#"{ "change": "set", "field": "marked", "to": true, "event": "marked" }"#);
+    let bow_out =
+        leave(r#"{ "change": "remove", "what": { "held": "test:tag" }, "event": "tag_gone" }"#);
     let front = r#""points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
       "geometry": { "bounds_mm": [1000, 900, 400] }"#;
     let rail = format!(
@@ -85,11 +103,14 @@ fn made_up() -> [(&'static str, Json); 6] {
     );
     let tray = format!(
         r#"{{ "format": "souls-entry/1", "kind": "test:tray", "owner": "thing", {front},
+      "state": {{ "marked": {{ "n": 28, "type": "bool", "default": false, "audience": {{ "rule": "everyone" }} }} }},
+      "links": {{ "helper": {{ "n": 1, "from": "body", "most": 4, "audience": {{ "rule": "everyone" }} }} }},
       "slots": {{ "cups": {{ "admits": "thing", "kinds": ["test:cup"], "most": 1, "at_mm": [300, 800, 0],
           "stand": "front" }},
         "tags": {{ "admits": "thing", "kinds": ["test:tag"], "most": 1, "at_mm": [-300, 800, 0],
           "stand": "front" }} }}, "forms": {{ "stow": {stow}, "tuck": {tuck}, "shut_away": {shut_away}, "discard": {discard},
-        "wear_out": {wear_out} }} }}"#
+        "wear_out": {wear_out}, "mark": {mark}, "help": {help}, "stop_helping": {stop_helping},
+        "bow_out": {bow_out} }} }}"#
     );
     [
         (
@@ -101,13 +122,17 @@ fn made_up() -> [(&'static str, Json); 6] {
       "slots": { "hook_1": { "admits": "thing", "most": 1, "at_mm": [-300, 1200, 0], "stand": "front" },
         "hook_2": { "admits": "thing", "most": 1, "at_mm": [300, 1200, 0], "stand": "front" },
         "nook": { "admits": "body", "most": 1, "at_mm": [1500, 0, 0], "stand": "by" } },
+      "state": { "marked": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } } },
       "geometry": { "bounds_mm": [1000, 1400, 100] },
       "forms": { "lean": { "who": "anyone", "starts": "act",
         "takes": { "place": { "type": "slot",
           "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 } } },
         "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
         "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
-        "effects": [{ "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "leaned" }] } } }"#,
+        "effects": [{ "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "leaned" }] },
+        "lean_off": { "who": "anyone", "starts": "act", "needs": [], "steps": [{ "step": "rise" }],
+        "effects": [{ "change": "set", "field": "marked", "to": true, "event": "marked" },
+          { "change": "reparent", "what": "actor", "into": "here", "event": "stood_off" }] } } }"#,
             )
             .unwrap(),
         ),
@@ -3538,56 +3563,74 @@ fn i9680_an_act_that_uses_up_its_thing_is_done_with_walk_boxes_or_none() {
     }
 }
 
-/// #9680: a tray the creator removes while a Soul is still wearing it out was not worn out: the act is refused
-/// `thing-missing` in the words a missing thing gets, never done, and its run's end says so at the body.
+/// [`removed_at`] of tray 160.
+fn tray_removed(w: &Laid, creator: Id, at: i64) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    removed_at(w, creator, id(160), at)
+}
+
+/// The creator's edit, planned on `w` as it is now, that takes `node` out of the world: at tick `at`.
+fn removed_at(w: &Laid, creator: Id, node: Id, at: i64) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let remove = Intent {
+        actor: Actor::Creator(creator),
+        verb: name(replica::edit::wire::VERB),
+        target: None,
+        parameters: replica::edit::wire::parameters(&[replica::edit::Op::Remove {
+            node: replica::edit::Ref::Node(node),
+        }]),
+        sequence: 1,
+        basis: Version {
+            lineage: LINEAGE,
+            zone: Id::new(LINEAGE, 0).unwrap(),
+            epoch: 1,
+            sequence: w.now().version(),
+        }
+        .to_value(),
+        expiry: i64::MAX,
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: None,
+        body: None,
+        reflex: false,
+    };
+    sent_at(w, at, encode(&remove.to_value()).unwrap())
+}
+
+/// `bytes` sent to `w` for tick `tick`: where its answers come.
+fn sent_at(w: &Laid, tick: i64, bytes: Vec<u8>) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let (reply, rx) = std::sync::mpsc::channel();
+    let event = answers::Event::ArrivalAt { tick, bytes, reply };
+    w.run.world.events.send(event).unwrap();
+    rx
+}
+
+/// `w` run to tick `tick`.
+fn ran_to(w: &Laid, tick: i64) {
+    let (done, ran) = std::sync::mpsc::channel();
+    let to = answers::Event::RunTo { tick, done };
+    w.run.world.events.send(to).unwrap();
+    ran.recv().unwrap();
+}
+
+/// #9680: a tray the creator removes while a Soul is still wearing it out, or is about to mark it, was not worn out or
+/// marked: the act is refused `thing-missing` in the words a missing thing gets, never done, and its run's end says so
+/// at the body.
 #[test]
 fn i9680_a_thing_the_creator_removes_in_between_is_told_as_missing_not_as_done() {
     let creator = id(99);
     let mut told = Vec::new();
-    for boxed in [false, true] {
+    for (boxed, verb) in [
+        (false, "test:wear_out"),
+        (true, "test:wear_out"),
+        (false, "test:mark"),
+    ] {
         let store = Mem::with(Vec::new());
         let made = worn_tray(boxed);
         let w = Laid::edited(made, store, town, with_these(), Some(creator));
-        let send = |tick, bytes| {
-            let (reply, rx) = std::sync::mpsc::channel();
-            let event = answers::Event::ArrivalAt { tick, bytes, reply };
-            w.run.world.events.send(event).unwrap();
-            rx
-        };
-        let run_to = |tick| {
-            let (done, ran) = std::sync::mpsc::channel();
-            let to = answers::Event::RunTo { tick, done };
-            w.run.world.events.send(to).unwrap();
-            ran.recv().unwrap();
-        };
-        let worn = intent_bytes(w1(), 1, "test:wear_out", Some(id(160)), none());
-        let worn = send(1, worn);
-        run_to(10);
-        // Planned on the world as it is now: the act's start is the tray's newest entry.
-        let remove = Intent {
-            actor: Actor::Creator(creator),
-            verb: name(replica::edit::wire::VERB),
-            target: None,
-            parameters: replica::edit::wire::parameters(&[replica::edit::Op::Remove {
-                node: replica::edit::Ref::Node(id(160)),
-            }]),
-            sequence: 1,
-            basis: Version {
-                lineage: LINEAGE,
-                zone: Id::new(LINEAGE, 0).unwrap(),
-                epoch: 1,
-                sequence: w.now().version(),
-            }
-            .to_value(),
-            expiry: i64::MAX,
-            resources: Vec::new(),
-            fallbacks: Vec::new(),
-            replaces: None,
-            body: None,
-            reflex: false,
-        };
-        let removed = send(11, encode(&remove.to_value()).unwrap());
-        run_to(200);
+        let worn = intent_bytes(w1(), 1, verb, Some(id(160)), none());
+        let worn = sent_at(&w, 1, worn);
+        ran_to(&w, 10);
+        let removed = tray_removed(&w, creator, 11);
+        ran_to(&w, 200);
         let [worn, removed] = [worn, removed].map(|rx| {
             let f = rx.try_iter().find(|f| answers::progress_of(f).is_none());
             let f = f.expect("a final answer");
@@ -3596,21 +3639,164 @@ fn i9680_a_thing_the_creator_removes_in_between_is_told_as_missing_not_as_done()
         let there = w.now().tree().handle(id(160)).is_some();
         let log = runs(&w.run);
         w.run.stop();
+        let what = format!("{verb}, boxed {boxed}");
         println!(
-            "#9680 removed by the creator, boxed {boxed}: {worn:?}; {removed:?}; there {there}; {log:?}"
+            "#9680 removed by the creator, {what}: {worn:?}; {removed:?}; there {there}; {log:?}"
         );
-        told.push((boxed, worn, removed, there, log));
+        told.push((what, worn, removed, there, log));
     }
-    for (boxed, worn, removed, there, log) in told {
-        assert_eq!(removed, Ok(()), "boxed {boxed}: the creator's edit");
-        assert!(!there, "boxed {boxed}: the tray is gone");
-        let (name, words) = worn.expect_err("it was not worn out");
-        assert_eq!(name, "thing-missing", "boxed {boxed}: {words}");
+    for (what, worn, removed, there, log) in told {
+        assert_eq!(removed, Ok(()), "{what}: the creator's edit");
+        assert!(!there, "{what}: the tray is gone");
+        let (name, words) = worn.expect_err("nothing was done to it");
+        assert_eq!(name, "thing-missing", "{what}: {words}");
         assert!(
             words.contains(&replica::world_model::show(id(160))) && words.contains("; next: "),
-            "boxed {boxed}: {words}"
+            "{what}: {words}"
         );
         let ends = vec![(w1(), "souls:thing-missing".to_owned())];
-        assert_eq!(log, (1, ends, 0), "boxed {boxed}: its end at the body");
+        assert_eq!(log, (1, ends, 0), "{what}: its end at the body");
+    }
+}
+
+/// #9680: the world stops while an act runs on a tray the creator has removed. The restart ends the run `restart`, once,
+/// at the body: the next restart finds it ended. Before, that end was written on the gone tray and refused each time.
+#[test]
+fn i9680_a_run_whose_thing_is_gone_is_ended_once_by_a_restart() {
+    let creator = id(99);
+    let store = Mem::with(Vec::new());
+    let served = |store| Laid::edited(worn_tray(false), store, town, with_these(), Some(creator));
+    let w = served(store);
+    let worn = intent_bytes(w1(), 1, "test:wear_out", Some(id(160)), none());
+    let _worn = sent_at(&w, 1, worn);
+    ran_to(&w, 10);
+    let _removed = tray_removed(&w, creator, 11);
+    ran_to(&w, 14);
+    let there = w.now().tree().handle(id(160)).is_some();
+    let mut told = vec![runs(&w.run)];
+    let mut store = w.run.store.clone();
+    w.run.stop();
+    for to in [30, 50] {
+        let w = served(store);
+        ran_to(&w, to);
+        told.push(runs(&w.run));
+        store = w.run.store.clone();
+        w.run.stop();
+    }
+    println!("#9680 stopped with its thing gone, then two restarts: there {there}; {told:?}");
+    assert!(!there, "the tray is gone while the act runs");
+    assert_eq!((told[0].0, told[0].1.len()), (1, 0), "the run is open");
+    let ended = (1, vec![(w1(), "souls:restart".to_owned())], 0);
+    assert_eq!(told[1], ended, "ended at the body");
+    assert_eq!(told[2], ended, "and not again");
+}
+
+/// The one final answer that came to `rx`: done, or its refusal's name and words.
+fn last_word(rx: &std::sync::mpsc::Receiver<Vec<u8>>) -> Result<(), (String, String)> {
+    let f = rx.try_iter().find(|f| answers::progress_of(f).is_none());
+    let f = f.expect("a final answer");
+    answer_in(&f).1.map(|_| ()).map_err(|e| (e, detail_in(&f)))
+}
+
+/// #9728: a leave is accepted also when a creator removes the thing in the middle of it. One who helps at a tray leaves
+/// by a form that marks the tray too, and one who took a tag from it leaves by a form that takes the tag away: each is
+/// told done and its run ends at the body. The tray's mark falls away with the tray; the tag goes. Before, both were
+/// refused by the world with the tray's bare id.
+#[test]
+fn i9728_a_leave_goes_through_when_its_thing_is_removed_meanwhile() {
+    let creator = id(99);
+    let mut told = Vec::new();
+    for (verb, tag) in [("test:stop_helping", false), ("test:bow_out", true)] {
+        let mut made = worn_tray(false);
+        if tag {
+            let (on, tray) = create(id(160), TRAY, ground(), spot(-100_000, 1_400_000));
+            made = laid_out(
+                false,
+                &[],
+                vec![(on, tray), inside(id(161), TAG, id(160), 2)],
+            );
+        }
+        let store = Mem::with(Vec::new());
+        let mut w = Laid::edited(made, store, town, with_these(), Some(creator));
+        if tag {
+            w.one(1, 200, w1(), "test:take", id(161), none())
+                .expect("the tag is taken from the tray");
+            assert_eq!(parent(&w.now(), id(161)).0, Some(w1()), "in the hand");
+        }
+        w.one(201, 220, w1(), "test:help", id(160), none())
+            .expect("helps at the tray");
+        let before = runs(&w.run).1.len();
+        w.sent += 1;
+        let leave = intent_bytes(w1(), w.sent, verb, Some(id(160)), none());
+        let leave = sent_at(&w, 221, leave);
+        ran_to(&w, 230);
+        let removed = tray_removed(&w, creator, 231);
+        ran_to(&w, 300);
+        let [leave, removed] = [leave, removed].map(|rx| last_word(&rx));
+        let there = |n: u64| w.now().tree().handle(id(n)).is_some();
+        let (tray, tag_there) = (there(160), there(161));
+        let (_, ends, open) = runs(&w.run);
+        w.run.stop();
+        println!(
+            "#9728 {verb} as the tray goes: {leave:?}; the edit {removed:?}; ends {:?}; open {open}; tag there {tag_there}",
+            &ends[before..]
+        );
+        let ends = ends[before..].to_vec();
+        told.push((verb, leave, removed, tray, tag_there, ends, open));
+    }
+    for (verb, leave, removed, tray, tag_there, ends, open) in told {
+        assert_eq!(removed, Ok(()), "{verb}: the creator's edit");
+        assert!(!tray && !tag_there, "{verb}: the tray and the tag are gone");
+        assert_eq!(leave, Ok(()), "{verb}: a leave is accepted");
+        let at_body = vec![(w1(), "souls:done".to_owned())];
+        assert_eq!((ends, open), (at_body, 0), "{verb}: its end at the body");
+    }
+}
+
+/// #9728: the same for one who stands off its place beside the hooks, by a form that marks the hooks too, whenever in
+/// it a creator removes them. While the body still has its place the removal is refused `edit.in-use` and nothing moves;
+/// once it has given it back and still steps off, the hooks go. (Asked for the very tick the leave marks them, the
+/// removal is `edit.stale`.) Either way the leave is done and the body stands on the ground. Before, a leave whose
+/// hooks went was refused.
+#[test]
+fn i9728_one_who_rises_is_let_out_whenever_its_place_is_removed() {
+    let creator = id(99);
+    let mut told = Vec::new();
+    for after in (0..=27).step_by(3) {
+        let store = Mem::with(Vec::new());
+        let made = laid_out(false, &[], Vec::new());
+        let mut w = Laid::edited(made, store, town, with_these(), Some(creator));
+        w.one(1, 400, w2(), "test:lean", pegs(), none())
+            .expect("the place beside the hooks");
+        w.sent += 1;
+        let off = intent_bytes(w2(), w.sent, "test:lean_off", Some(pegs()), none());
+        let off = sent_at(&w, 401, off);
+        ran_to(&w, 401 + after);
+        let placed = parent(&w.now(), w2()).0 == Some(pegs());
+        let removed = removed_at(&w, creator, pegs(), 402 + after);
+        ran_to(&w, 700);
+        let [off, removed] = [off, removed].map(|rx| last_word(&rx));
+        let there = w.now().tree().handle(pegs()).is_some();
+        let on = parent(&w.now(), w2());
+        let ends = runs(&w.run).1;
+        w.run.stop();
+        println!(
+            "#9728 the hooks removed {after} ticks into the leave (in its place {placed}): {off:?}; the edit {removed:?}; there {there}; {:?}",
+            ends.last()
+        );
+        told.push((after, off, removed, there, on));
+    }
+    let got_in = told.iter().any(|t| !t.3);
+    assert!(got_in, "a removal gets in while it steps off");
+    for (after, off, removed, there, on) in told {
+        assert_eq!(off, Ok(()), "{after}: the leave");
+        assert_eq!(on, (Some(ground()), None), "{after}: out on the ground");
+        assert_eq!(removed.is_err(), there, "{after}: refused, or gone");
+        if let Err((name, _)) = removed {
+            assert!(
+                ["edit.in-use", "edit.stale"].contains(&name.as_str()),
+                "{after}: {name}"
+            );
+        }
     }
 }
