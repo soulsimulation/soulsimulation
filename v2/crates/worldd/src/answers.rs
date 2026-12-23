@@ -1953,7 +1953,7 @@ struct Open {
 
 /// How long an accepted leave of the world waits at most, in world time, for the load the Soul holds alone to come down
 /// (#9493). Coming down and its judgment take a second or two; past this it leaves as it did before.
-const LEAVE_WAITS_MOST: Micros = 30 * MICROS_PER_SECOND;
+const LEAVE_WAITS_MOST: Micros = 30 * replica::time::MICROS_PER_SECOND;
 
 /// A Soul's accepted leave of the world, waiting for the load it holds alone to come down (#9493), until `until` at
 /// most: that end is on its row among the open acts, so a restart, or a second ask, never moves it.
