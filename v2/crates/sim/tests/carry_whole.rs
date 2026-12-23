@@ -916,6 +916,11 @@ fn i9440_a_box_before_a_porch_is_seen_at_every_distance() {
     }
     held(&im.tree, w.ground, "half a metre free");
     let free = low_box(&im.tree, w.ground, 150 * M, 0);
+    // #9812: a reading of before the box, asked about the porch alone.
+    let (read, porch) = (
+        Reading::of(&im.tree, w.ground).unwrap(),
+        [149 * M, -M, 151 * M, M / 2],
+    );
     let (mut taken, mut unmet) = (0, 0);
     for gap in (0..1_500_000).step_by(50_000) {
         let z = M + gap + 250_000;
@@ -925,6 +930,8 @@ fn i9440_a_box_before_a_porch_is_seen_at_every_distance() {
             taken += 1;
             // How far a box of this size may reach from its middle, whatever way it is turned: under 1.08 m.
             unmet += usize::from(z - 1_080_000 > M);
+            let still = read.still(&im.tree, w.ground, w.ground, porch, 0);
+            assert!(!still, "the porch has lost its tread, {gap} um");
         }
         w.commit(&mut im.tree, Change::Remove { node });
         held(&im.tree, w.ground, &format!("no box {gap} um before it"));
