@@ -56,7 +56,8 @@ try {
   await sleep(15_000); await shot('1-set');
   say('STEP 3: four Souls');
   const names = ['Ada', 'Bo', 'Cy', 'Di'];
-  for (const [i, n] of names.entries()) { const r = await eden(['pair', world, '--name', n, ...(i ? ['--another'] : []), ...(n === 'Di' ? ['--look', TALL] : []), '--wait'], { show: i ? 500 : 1800 }); if (r.code) throw Error(`${n} did not come`); }
+  for (const [i, n] of names.entries()) { const r = await eden(['pair', world, '--name', n, '--another', ...(n === 'Di' ? ['--look', TALL] : []), '--wait'], { show: i ? 500 : 1800 }); if (r.code) throw Error(`${n} did not come`); }
+  say('THE BLOCK PASTED TWICE'); await eden(['pair', world, '--name', 'Ada', '--another', '--wait'], { show: 700 }); await eden(['pair', world, '--name', 'Di', '--another', '--wait'], { show: 700 }); await eden(['status', '--soul', 'Bo'], { show: 300 });
   const bodies = async w => { for (const b of ((await nodes()).nodes ?? []).filter(x => /body/.test(x.kind))) say(`${w}: the creator's list says of a body: ${JSON.stringify(b).slice(0, 420)}`); };
   await sleep(4000); await bodies('before the look line');
   say('STEP 3b: the look and the height, one line each');
