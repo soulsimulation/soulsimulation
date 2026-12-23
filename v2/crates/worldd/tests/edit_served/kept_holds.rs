@@ -350,6 +350,13 @@ fn two_crews(tag: &str, shade: bool) {
     }
     let holder = s.holds[0].1.members[0].1;
     wrong.extend(sent_onto(&mut y, 6, holder, tag));
+    if shade {
+        let kind = pinned_activity(&y.w, "mars:carry_activity");
+        let ground = y.w.ground;
+        y.act(3, "activity:propose", ground, BTreeMap::from([(1, kind)]), "TRIAL with claims, another act");
+        walks_off(&mut y, crews[1], 3, "TRIAL with claims");
+        println!("TRIAL with claims, the hold after: {:?}", hold(&y.w, crews[1]));
+    }
     none_wrong(wrong, tag);
 }
 
