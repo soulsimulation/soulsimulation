@@ -8,6 +8,9 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 jobs:
   page-memory:
+    strategy:
+      fail-fast: false
+      matrix: { how: [small-snapshots, small-none, large-none] }
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     # The pinned `soul` client's download, as smoke's (#7312).
@@ -77,8 +80,10 @@ jobs:
         env:
           BRAIN_MODE: fake
         run: |
+          case "${{ matrix.how }}" in small-snapshots) HOW="--view 320x180 --snapshots 5,30,60";; small-none) HOW="--view 320x180";; *) HOW="";; esac
           node tools/bench/memory-flat/run.mjs --out "$RUNNER_TEMP/memory-flat" --minutes 62 --warm 5 --restart 0 \
-            --souls 20 --clients 0 --hosted 0 --page yes --snapshots 5,30,60 --slope-mb-h 300,world=25 --end-pct Infinity || true
+            --souls 20 --clients 0 --hosted 0 --page yes $HOW --slope-mb-h 300,world=25 --end-pct Infinity || true
+          grep '"page: its process"' "$RUNNER_TEMP/memory-flat/samples.jsonl" | awk 'NR%8==1' | cut -c1-200
       - name: What grew in the page
         if: always()
         run: |
@@ -93,7 +98,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: page-memory
+          name: page-${{ matrix.how }}
           path: |
             ${{ runner.temp }}/memory-flat/samples.jsonl
             ${{ runner.temp }}/memory-flat/run.log

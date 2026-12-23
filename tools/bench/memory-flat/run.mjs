@@ -3,7 +3,7 @@
 // proportional set size is read from /proc. Fake minds, loopback only, everything under --out.
 //
 //   node tools/bench/memory-flat/run.mjs --out <folder> [--minutes 120] [--warm 20] [--restart 60] [--souls 20]
-//        [--clients 2] [--hosted 2] [--readers 5] [--page yes|no] [--template worlds/templates/eden-2026.json]
+//        [--clients 2] [--hosted 2] [--readers 5] [--page yes|no] [--view 1280x720] [--template worlds/templates/eden-2026.json]
 //        [--soul <a soul checkout>] [--bin <folder>] [--slope-mb-h 5[,world=5]] [--end-pct 10] [--snapshots yes|<minute>,<minute>...]
 //        [--leak <MB a minute>]    a stand-in process that leaks so much beside the rest: the run must then fail, naming it
 //
@@ -41,6 +41,7 @@ const out = resolve(opt('out')), minutes = num('minutes', 120), warm = num('warm
 const souls = num('souls', 20), clients = num('clients', 2), hosted = num('hosted', 2), readers = num('readers', 5);
 const page = yes('page', 'yes'), snapshotsAt = opt('snapshots', 'no') === 'no' ? [] : opt('snapshots') === 'yes' ? [warm / 2, minutes] : opt('snapshots').split(',').map(Number), template = opt('template', 'worlds/templates/eden-2026.json');
 const soulRepo = opt('soul') ? resolve(opt('soul')) : null, bin = resolve(opt('bin', process.env.V2_BIN ?? join(REPO_ROOT, 'v2/target/release')));
+const [viewW, viewH] = opt('view', '1280x720').split('x').map(Number);
 const bar = barOf(opt('slope-mb-h', 5)), leak = num('leak', 0);
 const pkg = process.env.SOULS_REPLICA_PKG ?? join(REPO_ROOT, 'v2/target/wasm-load/pkg');
 if (process.platform !== 'linux') { console.error('run.mjs: Linux only (/proc/<pid>/smaps_rollup)'); process.exit(2); }
@@ -236,7 +237,7 @@ try {
     const pw = resolvePlaywright(), gpu = launchArgs();
     if (!pw) throw new Error('no playwright');
     browser = await pw.chromium.launch({ headless: true, args: [...gpu.args, '--enable-precise-memory-info'] });
-    tab = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    tab = await browser.newPage({ viewport: { width: viewW, height: viewH } });
     await tab.addInitScript(() => {
       const live = (window.__memflat = { frames: 0, renderer: null });
       const tick = () => { live.frames++; requestAnimationFrame(tick); };
@@ -292,6 +293,8 @@ try {
       const file = join(out, 'node', `page-${why}.heapsnapshot`), chunk = ({ chunk: c }) => appendFileSync(file, c);
       cdp.on('HeapProfiler.addHeapSnapshotChunk', chunk);
       await cdp.send('HeapProfiler.takeHeapSnapshot', { reportProgress: false }).catch((e) => say(`page snapshot: ${e.message}`)).finally(() => cdp.off('HeapProfiler.addHeapSnapshotChunk', chunk));
+      // A snapshot leaves its table of objects in the page's process (about 200 MB for 3 million) until this.
+      await cdp.send('HeapProfiler.disable').catch((e) => say(`page snapshot: ${e.message}`));
     }
     say(`heap snapshots: ${why}`);
   };
