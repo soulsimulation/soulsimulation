@@ -225,3 +225,32 @@ fn i9369_a_load_taken_up_again_is_owed_no_map_where_it_lay() {
     c.walk(2, Vec3::new(at.x + 2 * M, 0, at.z));
     c.walk(2, inside);
 }
+
+/// Reproduction for #9360: what a stranger shut in by the released load sees, before and after a restart.
+#[test]
+fn i9360_repro() {
+    for order in [[0, 1], [1, 0]] {
+        for walk_first in [true, false] {
+            let (mut c, _, at, inside) = pen("i9360");
+            both_retire(&mut c, order);
+            std::thread::sleep(Duration::from_secs(4));
+            let lies = axes_of(&c.w, c.nodes["crate"]);
+            let stood = c.at(2);
+            if walk_first {
+                let first = logged(&c.w).len();
+                let got = c.aim(2, Vec3::new(at.x, 0, at.z));
+                let came = nearest(&c, first, [300_000, M], lies);
+                eprintln!("R9360 order={order:?} walk out kind={} nearest={came} um", got.kind);
+                std::thread::sleep(Duration::from_secs(4));
+                let first = logged(&c.w).len();
+                let got = c.aim(2, inside);
+                let came = nearest(&c, first, [300_000, M], lies);
+                eprintln!("R9360 order={order:?} walk back kind={} nearest={came} um {}", got.kind, got.why);
+            } else {
+                restart_stranger(&mut c);
+                let now = c.at(2);
+                eprintln!("R9360 order={order:?} restart moved the stranger {} um, load {}", distance(stood, now), axes_of(&c.w, c.nodes["crate"]) == lies);
+            }
+        }
+    }
+}
