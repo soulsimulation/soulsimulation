@@ -37,6 +37,15 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: v2
         run: cargo test -p worldd --locked --test landing_stranger -- i9369 --nocapture 2>&1 | grep -v Compiling | tail -150
+      - name: The same tick, the check taken out
+        if: ${{ !cancelled() }}
+        working-directory: v2
+        run: |
+          cp crates/worldd/src/answers/owed_map.rs /tmp/owed_map.rs
+          sed -i 's/let owed = there && self/let owed = self/' crates/worldd/src/answers/owed_map.rs
+          git diff --stat -- crates
+          cargo test -p worldd --locked --test landing_stranger -- i9369_a_load_taken_up_in_the_tick --nocapture 2>&1 | grep -v Compiling | tail -40 || true
+          cp /tmp/owed_map.rs crates/worldd/src/answers/owed_map.rs
       - name: Every landing test
         if: ${{ !cancelled() }}
         working-directory: v2
