@@ -12485,8 +12485,10 @@ impl Engine {
 
     /// A lone holder `holder` of crew `activity` lays its seated `part` down beside its bay ([`Engine::lay_place`]), at
     /// rest as its kind's entry lays it (C3's set-down, C4's load); written through the walkers' maps as a seating is,
-    /// and refused by B18 when another part hangs by it. Then its holder may leave. The shares kept for holders who went
-    /// ([`sim::structure::F_KEPT`]) end in the same commit: they were of the hold that ends here (#9776).
+    /// and refused by B18 when another part hangs by it. Then its holder may leave. The hold ends in the same commit, as
+    /// at a carry's set-down and at a lowering's end: the hands on the part let go of it ([`grips::RELEASED`]) and are
+    /// free for whatever its Soul does next, and the shares kept for holders who went ([`sim::structure::F_KEPT`]) are
+    /// kept no more (#9776). Refused at its commit, the hold is as it was.
     #[allow(clippy::too_many_arguments)]
     fn lay_down(
         &mut self,
@@ -12537,6 +12539,8 @@ impl Engine {
         if kept_of(tree, activity) > 0 {
             self.mark(tree, now, activity, audience, 0)?;
         }
+        let word = (now, Actor::Soul(by.1), Cause::Intent(by.0));
+        regrip(&mut self.activities, tree, activity, grips::RELEASED, None, word)?;
         let effects: Vec<Effect> = carry
             .log
             .parts

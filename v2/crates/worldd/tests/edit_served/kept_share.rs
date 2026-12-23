@@ -4,6 +4,9 @@
 //! timber shade's two bents (not a rack) and on a rack bay's two frames, each needing two holders here.
 use super::*;
 
+#[path = "laid_alone.rs"]
+mod laid_alone;
+
 /// Soul 1 has gone for good and walked off, Soul 2 holds the first part with the share kept for it. Soul 3 comes to
 /// help; Soul 4 stands aside.
 struct Kept {
@@ -22,6 +25,11 @@ struct Kept {
 
 impl Kept {
     fn new(tag: &str, shade: bool) -> Kept {
+        Kept::with(tag, shade, |_, _| ())
+    }
+
+    /// [`Kept::new`] in a world whose facts and entries' folder `more` adds to.
+    fn with(tag: &str, shade: bool, more: impl Fn(&mut json::Value, &Path)) -> Kept {
         let d = scratch(tag);
         let (facts, slots) = match shade {
             true => crate::shade::shade_world(&d, true),
@@ -62,9 +70,10 @@ impl Kept {
                     .iter()
                     .any(|p| id.starts_with(p))
         });
-        let facts = facts.to_json();
         // Each part needs two to hold it.
         let entries = d.join("entries");
+        more(&mut facts, &entries);
+        let facts = facts.to_json();
         let path = entries.join(entry);
         let mut kind = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let mut state = kind.get("state").unwrap().clone();
