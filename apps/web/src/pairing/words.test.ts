@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { alreadyLine, answeredLine, askedAgo, deviceName, isChatApp, isFault, pairWords, refusedLine } from './words.ts';
+import { alreadyLine, answeredLine, askedAgo, deviceName, isChatApp, isFault, pairWords, refusedLine, SOULS_MOST, stillWaiting } from './words.ts';
 
 test('#9850: a fault of the directory\'s says to try again, never to ask for a new code', () => {
   for (const fault of ['keys-unavailable', 'store', 'store-unreachable', 'tokens-file']) {
@@ -15,6 +15,21 @@ test('#9850: a fault of the directory\'s says to try again, never to ask for a n
   assert.deepEqual(named.filter((n) => !isFault(n)), []);
   assert.equal(isFault('unknown-code'), false);
   assert.match(refusedLine('unknown-code'), /Ask the agent for a new code/);
+});
+
+test('#9902: a full account is told the limit and what makes room, and never to ask for a new code', () => {
+  const said = refusedLine('too-many');
+  assert.equal(said, "Not approved yet: you have 20 Souls, the most one account can have. Retire one to make room, then approve this again. "
+    + "A Soul is retired from its card on its world's page or, if its world is archived, under My Souls on the home page.");
+  assert.equal(stillWaiting('too-many'), true);
+  const directory = readFileSync(new URL('../../../../v2/crates/directoryd/src/pairing/mod.rs', import.meta.url), 'utf8');
+  assert.equal(Number(/pub const SOUL_CAP: usize = (\d+);/.exec(directory)![1]), SOULS_MOST);
+  // These settled the request: a new code, or a new Soul, is what helps
+  for (const refused of ['soul-retired', 'not-yours', 'unknown-soul']) {
+    assert.doesNotMatch(refusedLine(refused), new RegExp(refused));
+    assert.match(refusedLine(refused), /^Not approved: .*(new code|new Soul)\.$/);
+    assert.equal(stillWaiting(refused), false);
+  }
 });
 
 test('#7750: a chat app is named as an app without exposing its redirect as a device', () => {

@@ -1006,7 +1006,14 @@ echo "$$" > "$o/$n/lineage"; echo "$(cat "$s/boot") lineage $$" > "$o/$n/templat
   writeFileSync(join(pkg, 'replica.js'), 'export function initSync() {}\n');   // #6198: mcp.tar carries the daemon's library
   const bundled = run(['bundle', out, sha, '0.143.0', bins, page, client, pkg]);
   assert.equal(bundled.status, 0, bundled.stdout + bundled.stderr);
-  assert.deepEqual(readdirSync(join(out, 'templates')).sort(), ['empty', 'pond-village'], 'no facts of Eden (#9562)');
+  // #9562: Eden's facts too, exported from the repository, every def's settings in them (without, the page draws each wood
+  // with trees the world does not have). A release without them comes first here, and one with small ones after it.
+  assert.deepEqual(readdirSync(join(out, 'templates')).sort(), ['eden-2026', 'empty', 'pond-village']);
+  const eden = JSON.parse(readFileSync(join(out, 'templates/eden-2026/facts.json'), 'utf8'));
+  const woods = eden.things.filter((x) => x.entry === 'eden:woodland');
+  assert.ok(woods.length > 100 && woods.every((x) => JSON.parse(x.params).density > 0), `${woods.length} woods, each with its settings`);
+  assert.ok(eden.things.filter((x) => x.params !== undefined).length > 4000);
+  rmSync(join(out, 'templates/eden-2026'), { recursive: true });
   const env = { RELEASE_DATA: data, WORLDS_ROOT: join(data, 'worlds'), RELEASE_ETC: etc, RELEASE_LIB: lib, RELEASE_SERVICES: 'directory',
     RELEASE_HEALTH_S: '1', RELEASE_DIRECTORY_URL: 'http://directory.test', RELEASE_UNITS: units, PATH: `${shim}:${process.env.PATH}` };
   assert.equal(run(['stage', out], env).status, 0);
@@ -1200,7 +1207,7 @@ esac`);
   assert.equal(readFileSync(join(tpl, 'pond-village/entry.json'), 'utf8'), '[0, 0]');
   assert.deepEqual(kinds(join(tpl, 'pond-village/entries')), kinds(join(repo, 'content/kinds')));
 
-  // #9562: this release carries no facts of Eden, so its template is made again from the catalogue's own, as before: a new
+  // #9562: a release that carries no facts of Eden: its template is made again from the catalogue's own, as before: a new
   // Eden starts with the same bytes. What it replaced is kept whole, as its release made it.
   const own = join(tpl, '.aside/eden-2026.own'), facts = (d) => readFileSync(join(d, 'facts.json'), 'utf8');
   const parts = (d) => Object.fromEntries(readdirSync(d, { recursive: true }).map(String).sort().filter((f) => /^(entries|facts|entry|moves|bodies)/.test(f) && statSync(join(d, f)).isFile()).map((f) => [f, readFileSync(join(d, f), 'utf8')]));

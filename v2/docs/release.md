@@ -207,11 +207,13 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    the catalogue whether or not one was there, so the New world dialog offers it (`Empty plain`, first). A kind added
    to the library reaches every empty world made after the next release in its template, and one made before it by
    the release's move (a fork gets added kinds, above).
-   `eden-2026` and `mars-camp` are made again from the catalogue's own facts, entries, entry point, moves and bodies: a new
-   world of them starts as before. `bundle` can also export a template's facts from an old-format genesis (#9562:
-   `EXPORTED` in `release.sh`, empty now); `placement` then takes those and the release's kinds, keeps the catalogue's
-   entry point, moves and bodies, and prints, in a check too, what a new world starts with before and after. The first
-   `eden-2026`, as the release before #9562 made it, is kept for good in `templates/.aside/eden-2026.own`;
+   `mars-camp` is made again from the catalogue's own facts, entries, entry point, moves and bodies: a new world of it
+   starts as before. `eden-2026` takes its facts from the repository (#9562): `bundle` exports them from its old-format
+   genesis (`EXPORTED` in `release.sh`; 12.7 MB, never committed), `placement` adds the release's kinds, keeps the
+   catalogue's entry point, moves and bodies, and prints, in a check too, what a new world starts with before and after. A
+   release cut without the `EXPORTED` line makes it again from the catalogue's facts, by then the repository's; with
+   `.aside/eden-2026.own` copied back over `templates/eden-2026` first, it makes the old one again, on its own build. The
+   first `eden-2026`, as the release before #9562 made it, is kept for good in `templates/.aside/eden-2026.own`;
    `.aside/eden-2026` holds only the last release's.
    `rollback-v2.yml` leaves the templates alone, as below. **Going back to a release from before #9562** (its own
    `release.sh`, 0.197 or older): first let this release's placement finish (`release.sh placement <sha> run` until it

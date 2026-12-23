@@ -136,8 +136,8 @@
 #                                  ops/ (the previous: .worldd.prev, .ops.prev), the pin (.placement.json.prev) and each
 #                                  template (templates/.aside/<name>), and starts them again; if a rename fails or the
 #                                  directory is then unhealthy, all of it goes back. A failure before the renames
-#                                  changes nothing: the previous templates stay. An exported template (EXPORTED, #9562;
-#                                  none now) takes its facts and kinds from the release and its entry point, moves and
+#                                  changes nothing: the previous templates stay. An exported template (EXPORTED,
+#                                  #9562) takes its facts and kinds from the release and its entry point, moves and
 #                                  body catalogue from the catalogue's. The first copy of each of FIRST_KEPT stays for
 #                                  good, as its release made it, under templates/.aside/<name>.own. No world's folder is
 #                                  written. Before the renames `ops support-ship` puts each world's support in the bucket
@@ -166,9 +166,8 @@ export WORLDS_ROOT
 # production checkout, so each release refreshes this copy).
 ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar watch.tar mcp.tar proxy.tar)
 # The repository's templates kept as a genesis, not as facts (#9562), each `<name> <genesis> <map>`: `bundle` exports
-# their facts, so the generated 12 MB are never committed. None now: every template the repository holds no facts of is
-# made again from the catalogue's own facts.
-EXPORTED=()
+# their facts, so the generated 12 MB are never committed.
+EXPORTED=('eden-2026 worlds/templates/eden-2026.json content/worlds/eden/map.json')
 # Templates whose first copy, as the release before #9562 made it, `placement` keeps for good: .aside/<name>.own.
 FIRST_KEPT=(eden-2026)
 # Unit files a release does not lay (install.sh does); units.tar carries them so the move can say which are older here.
