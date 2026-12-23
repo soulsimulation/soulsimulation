@@ -21,6 +21,17 @@ test('edits are placed through the served client, read back, and taken away; its
   assert.deepEqual(w.things, []); assert.deepEqual(w.words.at(-1), ['god', 'quit']);
 });
 
+test('barrels a stopped run left are taken away by the next one, and nothing else is; they count as neither placed nor lost', async (t) => {
+  const f = folder(); t.after(f.done);
+  await loop(f, 3, { runId: 'old1', keep: true });   // left standing on the first spots
+  const w = f.world(); w.things.push({ id: 'bb-90', name: 'a bench', at: '0,0' }, { id: 'bb-91', name: 'z1-by hand', at: '1,0' });
+  writeFileSync(join(f.dir, 'world.json'), JSON.stringify(w));
+  const c = await loop(f);
+  assert.deepEqual(c.swept, { found: 3, refused: [] });
+  assert.deepEqual([c.placed.length, c.failures.length, c.lost, c.duplicates, c.inWorld, c.cleanup.left], [4, 0, [], [], 4, 0]);
+  assert.deepEqual(f.world().things.map((x) => x.name), ['a bench', 'z1-by hand']);
+});
+
 test('every edit refused, as in 0.194 to 0.197: not measured, with the refusal by name', async (t) => {
   const f = folder({ refuse: 'true' }); t.after(f.done);
   const c = await loop(f, 2);

@@ -49,6 +49,8 @@ export const godIn = (dir) => (words, timeout = 240_000) => new Promise((yes) =>
     (err, stdout, stderr) => yes({ code: err ? (err.code ?? 1) : 0, ms: Date.now() - s, answer: answerOf(stdout), out: `${stdout}${stderr}`.trim() }));
 });
 
+/** Any run of the probe, for `placedIn`. */
+const ANY_RUN = '[0-9a-z]+';
 /** The things of an export (`souls-world/1`) this run placed: [{id, name}], one a thing. */
 export function placedIn(world, runId) {
   const of = new RegExp(`^z1-${runId}-\\d+$`);
@@ -61,18 +63,27 @@ export function placedIn(world, runId) {
 /** Places an edit about every `every` ms until `stopped()`, then reads the world back and takes its own barrels away.
  *  A call that fails is tried again up to 3 times, as an agent would: the world is read first, and an edit that did land
  *  is not sent twice. `file`: where the client writes the world. `at()`: the probe's clock.
- *  → {calls, placed: [{name, id, from, at, ms, attempt}], failures, retries, lost, duplicates, unclean, notSeated?, readError?, cleanup?} */
+ *  → {calls, placed: [{name, id, from, at, ms, attempt}], failures, retries, lost, duplicates, unclean, notSeated?, swept?, readError?, cleanup?} */
 export async function editLoop({ dir, runId, stopped, at, file, every = 1000, keep = false, god = godIn(dir), sleep = pause, settleMs = SETTLE_MS }) {
   const c = { dir, calls: 0, placed: [], failures: [], retries: 0, slowestMs: 0, unclean: 0, lost: [], duplicates: [] };
   const missing = seatMissing(dir);
   if (missing) { c.notSeated = missing; return c; }
-  const read = async () => {
+  const read = async (of = runId) => {
     const r = await god(['export', file]);
     if (r.answer?.ok !== true) throw Object.assign(new Error(codeOf(r)), { out: r.out.slice(-300) });
-    return placedIn(JSON.parse(readFileSync(file, 'utf8')), runId);
+    return placedIn(JSON.parse(readFileSync(file, 'utf8')), of);
+  };
+  const remove = async (things) => {
+    const refused = [];
+    // half an edit's 256 operations: what a kind brings with it counts too
+    for (let i = 0; i < things.length; i += 128) {
+      const r = await god(['batch', JSON.stringify(things.slice(i, i + 128).map((x) => ({ op: 'remove', node: x.id })))]);
+      if (r.answer?.ok !== true) refused.push(codeOf(r));
+    }
+    return refused;
   };
   let round = [];   // placed and not yet read back
-  // what is in the world now, held against what was answered as placed; then this run's own barrels, and nothing else, go
+  // what is in the world now, held against what was answered as placed; then this run's own barrels go
   const settle = async () => {
     let there = null, lost = [];
     for (const until = Date.now() + settleMs; ;) {
@@ -88,16 +99,14 @@ export async function editLoop({ dir, runId, stopped, at, file, every = 1000, ke
     c.duplicates.push(...[...count].filter(([n, k]) => k > 1 && !c.duplicates.includes(n)).map(([n]) => n));
     c.inWorld = (c.inWorld ?? 0) + there.length;
     if (keep || !there.length) return;
-    c.cleanup ??= { edits: 0, refused: [] };
-    // half an edit's 256 operations: what a kind brings with it counts too
-    for (let i = 0; i < there.length; i += 128) {
-      const r = await god(['batch', JSON.stringify(there.slice(i, i + 128).map((x) => ({ op: 'remove', node: x.id })))]); c.cleanup.edits++;
-      if (r.answer?.ok !== true) c.cleanup.refused.push(codeOf(r));
-    }
+    c.cleanup ??= { refused: [] };
+    c.cleanup.refused.push(...await remove(there));
     try { c.cleanup.left = (await read()).length; delete c.cleanup.error; } catch (e) { c.cleanup.error = e.message; }
   };
   const landed = (p) => { c.placed.push(p); round.push(p); };
   try {
+    // a run that was stopped, or lost the world, left its barrels on these spots: they go first (by the probe's own names)
+    try { const old = await read(ANY_RUN); if (old.length) c.swept = { found: old.length, refused: await remove(old) }; } catch (e) { c.swept = { error: e.message }; }
     let ground = null, lastStart = 0, spot = 0;
     for (let n = 1; !stopped(); n++) {
       const name = `z1-${runId}-${n}`;
