@@ -20,7 +20,7 @@ export const STEP_UP_MM = 440;
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'../..');
 let io=null;
-async function reader(){
+export async function reader(){
  if(io)return io;
  const req=createRequire(resolve(root,'package.json'));
  const {NodeIO}=req('@gltf-transform/core');
