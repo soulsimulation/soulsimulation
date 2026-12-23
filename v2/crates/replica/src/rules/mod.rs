@@ -1266,7 +1266,8 @@ impl<'a> Rules<'a> {
             );
         }
         // A field or value argument is one of the form's own choices, so a form never writes a field it does not name;
-        // a slot argument that lists its choices (`of`: a role's own places, #7036) is one of them too.
+        // a slot or part argument that lists its choices (`of`: a role's own places, #7036; a meal's bowls) is one of
+        // them too.
         let args = self.args();
         for name in sorted(form.get("takes")) {
             let Some(t) = has(form.get("takes"), name) else {
@@ -1276,7 +1277,7 @@ impl<'a> Rules<'a> {
             let Some(given) = has(args, name) else {
                 continue;
             };
-            let listed = ty == Some("slot") && t.get("of").is_some();
+            let listed = matches!(ty, Some("slot" | "part")) && t.get("of").is_some();
             if !matches!(ty, Some("field" | "value")) && !listed {
                 continue;
             }

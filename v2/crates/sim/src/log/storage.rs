@@ -235,6 +235,18 @@ impl FileStore {
     }
 }
 
+/// Lets the lock go by name, not only by closing the file. The lock is the open file's, not this process's, and a
+/// child that another thread is starting holds a copy of every descriptor until it runs its own program: for that
+/// moment the closed log would still be locked, and the next open refused `log-locked` with no writer alive.
+///
+/// Unlocking frees the lock for every copy of the open file, so no copy may write: `file` is private and never cloned
+/// or handed out, and a reader opens the path itself. Every write and sync borrows this store, so none is under way.
+impl Drop for FileStore {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
 impl Storage for FileStore {
     fn append(&mut self, bytes: &[u8]) -> R<()> {
         if self.failed {
@@ -314,5 +326,75 @@ impl Storage for FileStore {
                 Err((e, fatal))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("log-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A child being started holds a copy of the log's descriptor until it runs its own program; `try_clone` makes the
+    /// same copy. A dropped store lets its lock go while the copy is still open.
+    #[test]
+    fn a_dropped_log_is_unlocked_while_a_starting_child_still_holds_a_copy() {
+        let dir = scratch("unlock");
+        let path = dir.join("log");
+        let store = FileStore::open(&path).unwrap();
+        let copy = store.file.try_clone().unwrap();
+        assert_eq!(FileStore::open(&path).unwrap_err().name, "log-locked");
+        drop(store);
+        let again = FileStore::open(&path).expect("no writer holds it");
+        // The old copy's end does not touch the new writer's lock.
+        drop(copy);
+        assert_eq!(FileStore::open(&path).unwrap_err().name, "log-locked");
+        drop(again);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One writer at a time: a second is refused for as long as the first lives, however often it asks, after a failed
+    /// sync too and on whichever thread the first is. It gets the log once the first is gone, by a panic too, and
+    /// finds every byte the first wrote.
+    #[test]
+    fn a_second_writer_is_refused_until_the_first_is_dropped() {
+        let dir = scratch("writers");
+        let path = dir.join("log");
+        let refused = || {
+            for _ in 0..3 {
+                assert_eq!(FileStore::open(&path).unwrap_err().name, "log-locked");
+            }
+        };
+        let mut first = FileStore::open(&path).unwrap();
+        refused();
+        first.append(b"one").unwrap();
+        first.sync().unwrap();
+        refused();
+        first.failed = true;
+        assert_eq!(first.append(b"no").unwrap_err().name, "log-failed");
+        refused();
+        let (up, seen) = std::sync::mpsc::channel();
+        let (go, told) = std::sync::mpsc::channel::<()>();
+        let writer = std::thread::spawn(move || {
+            let mut store = first;
+            store.file.write_all(b"two").unwrap();
+            up.send(()).unwrap();
+            told.recv().unwrap();
+            panic!("the writer's thread ends in a panic");
+        });
+        seen.recv().unwrap();
+        refused();
+        go.send(()).unwrap();
+        assert!(writer.join().is_err());
+        let mut second = FileStore::open(&path).expect("the first is gone");
+        assert_eq!(second.read().unwrap(), b"onetwo");
+        refused();
+        drop(second);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

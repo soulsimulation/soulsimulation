@@ -90,7 +90,7 @@
     "meet": {
       "who": "anyone",
       "starts": "act",
-      "takes": { "position": { "type": "part" } },
+      "takes": { "position": { "type": "part", "of": ["stand", "serving_side", "diner_side"] } },
       "needs": [],
       "steps": [{ "step": "walk_to", "point": { "arg": "position" } }],
       "effects": []
