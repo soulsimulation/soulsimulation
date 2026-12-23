@@ -283,6 +283,11 @@ try {
   const snapshot = (why) => {
     const mine = new Set(tree(processes(), process.pid));
     for (const p of processes()) if (mine.has(p.pid) && existsSync(join(out, 'node', `${p.pid}.jsonl`)) && services([p]).size) { try { process.kill(p.pid, 'SIGUSR2'); } catch { /* gone */ } }
+    if (cdp) {
+      const file = join(out, 'node', `page-${why}.heapsnapshot`), chunk = ({ chunk: c }) => appendFileSync(file, c);
+      cdp.on('HeapProfiler.addHeapSnapshotChunk', chunk);
+      cdp.send('HeapProfiler.takeHeapSnapshot', { reportProgress: false }).catch((e) => say(`page snapshot: ${e.message}`)).finally(() => cdp.off('HeapProfiler.addHeapSnapshotChunk', chunk));
+    }
     say(`heap snapshots: ${why}`);
   };
   let restarted = restartAt <= 0, early = !snapshots;
