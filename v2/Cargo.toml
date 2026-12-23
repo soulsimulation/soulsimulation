@@ -51,6 +51,16 @@ i_triangle = "=0.51.0"
 [profile.dev]
 panic = "unwind"
 
+# What the engine's tests spend their time computing, optimised a little (#9490): the crates.io packages, replica and sim.
+# Checks stay as they were (debug assertions, integer overflow). worldd and the rest stay unoptimised: they are rebuilt on
+# most changes, and optimising them too took minutes more to build than their tests won back.
+[profile.dev.package."*"]
+opt-level = 1
+[profile.dev.package.replica]
+opt-level = 1
+[profile.dev.package.sim]
+opt-level = 1
+
 [profile.release]
 panic = "unwind"
 # Integer overflow panics in release builds too (the WASM build included), as it does in the tests.
