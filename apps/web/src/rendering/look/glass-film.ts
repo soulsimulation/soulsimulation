@@ -18,6 +18,9 @@ export const glassFilm = {
   power: 3,
   /** Strength of what the surface mirrors: lights, and the environment where there is one. 1 is physical. */
   shine: 1,
+  /** How much of the surroundings is mirrored looking straight in, against the rim (0 to 1). Below 1 a stack of bodies stays
+   *  clear under a bright sky; 1 is physical. */
+  mirrorCentre: 1,
   /** How much of the light the material gives off by itself is seen at noon, 0 to 1; at night all of it. A weak glow in
    *  full sun only veils what is behind. */
   glowByDay: 1,
@@ -42,8 +45,8 @@ type Worn = THREE.Material & { envMap: THREE.Texture | null };
 const wearing = { glass: new Set<Worn>(), orbs: new Set<Worn>() };
 const mirrored = { glass: null as THREE.Texture | null, orbs: null as THREE.Texture | null };
 /** x: strength of the mirrored surroundings, 1 as the lighting has them (the glints of lights are not touched); y: `colours`;
- *  z: how much of the material's own light is seen now. */
-const mirrors = { glass: { value: new THREE.Vector3(1, 0, 1) }, orbs: { value: new THREE.Vector3(1, 0, 1) } };
+ *  z: how much of the material's own light is seen now; w: `mirrorCentre`. */
+const mirrors = { glass: { value: new THREE.Vector4(1, 0, 1, 1) }, orbs: { value: new THREE.Vector4(1, 0, 1, 1) } };
 /** What these bodies mirror instead of the scene's environment, for three's own envMap slot; null, as it is until someone
  *  calls this, leaves the materials as they are and adds no sampler. */
 export function setFilmReflection(group: 'glass' | 'orbs', map: THREE.Texture | null, strength = 1) {
@@ -60,9 +63,10 @@ const own = new WeakMap<Worn, THREE.Texture | null>();
  * stays unmultiplied until three's own last chunk, so the tone curve, fog and later patches see an ordinary colour. */
 const BODY = /* glsl */`{
 	float filmCos = clamp( abs( dot( normal, geometryViewDir ) ), 0.0, 1.0 );
-	float filmAlpha = clamp( diffuseColor.a * mix( uGlassFilm.x, uGlassFilm.y, pow( 1.0 - filmCos, uGlassFilm.z ) ), 0.0, 1.0 );
+	float filmRim = pow( 1.0 - filmCos, uGlassFilm.z );
+	float filmAlpha = clamp( diffuseColor.a * mix( uGlassFilm.x, uGlassFilm.y, filmRim ), 0.0, 1.0 );
 	vec3 filmThrough = max( outgoingLight - reflectedLight.directSpecular - reflectedLight.indirectSpecular - totalEmissiveRadiance, vec3( 0.0 ) ) * filmAlpha;
-	vec3 filmMirror = reflectedLight.directSpecular + reflectedLight.indirectSpecular * uGlassMirror.x;
+	vec3 filmMirror = reflectedLight.directSpecular + reflectedLight.indirectSpecular * uGlassMirror.x * mix( uGlassMirror.w, 1.0, filmRim );
 	if ( uGlassMirror.y > 0.0 ) { // a soap film: thicker at the foot, and the path through it longer at the rim
 		float filmThick = 2.1 - 0.9 * dot( normal, viewMatrix[ 1 ].xyz ) + 0.2 * sin( 5.0 * dot( normal, viewMatrix[ 0 ].xyz ) );
 		vec3 filmHue = 0.5 + 0.5 * cos( 6.2831853 * ( filmThick * ( 0.55 + 0.9 * filmCos ) + vec3( 0.0, 0.33, 0.67 ) ) );
@@ -101,7 +105,7 @@ export function registerGlassFilm(group: 'glass' | 'orbs', order: number, values
     // a body named as both is an orb
     applies: (material, object, record) => isFilm(group, material, object, record),
     patch: (shader) => shader.fragmentShader.includes('#include <lights_fragment_begin>')
-      && insertShaderText(shader, 'fragmentShader', '#include <common>', 'uniform vec4 uGlassFilm; // centre, rim, power, shine\nuniform vec4 uGlassGlow; // filmLight\nuniform vec3 uGlassMirror;')
+      && insertShaderText(shader, 'fragmentShader', '#include <common>', 'uniform vec4 uGlassFilm; // centre, rim, power, shine\nuniform vec4 uGlassGlow; // filmLight\nuniform vec4 uGlassMirror;')
       && insertShaderText(shader, 'fragmentShader', '#include <opaque_fragment>', BODY),
     enter: (material, object, { record }) => {
       const { premultipliedAlpha, side, shadowSide } = material, from = values(record).bothSidesFrom;
@@ -119,6 +123,6 @@ export function registerGlassFilm(group: 'glass' | 'orbs', order: number, values
     const v = values(record), m = mirrors[group].value;
     m.z = v.glowByDay + (1 - v.glowByDay) * Math.min(1, Math.max(0, night || 0));
     if (!changed) return;
-    film.value.set(v.centre, v.rim, v.power, v.shine); m.y = v.colours;
+    film.value.set(v.centre, v.rim, v.power, v.shine); m.y = v.colours; m.w = v.mirrorCentre;
   } });
 }
