@@ -33,4 +33,4 @@ jobs:
           cargo test -p worldd --locked --test acts ask_first -- --nocapture --test-threads 4 2>&1 | tee arm.log || true
           sed -n '/^failures:$/,$p' arm.log
           for t in full_workbench role_already_held two_handed_thing; do grep -E "^    .*$t" arm.log; done
-          if grep -E "^    .*taken_during_the_walk" arm.log; then exit 1; fi
+          if grep -E "^    .*kept_for_the_one_walking" arm.log; then exit 1; fi
