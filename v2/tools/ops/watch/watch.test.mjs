@@ -528,7 +528,7 @@ test("#9769 a world that slept through the machine's silent store is not told of
 test("#9769 the public issue says only that a world's saved copies need a look; the owner's channel says what is wrong", async (t) => {
   const a = machine(), own = [], open = [], say = (list, more) => Object.assign(async (text) => (list.push(text), true), more);
   for (let i = 1; i <= 5; i++) a.set(W(i), WELL);
-  writeFileSync(a.routes, JSON.stringify({ worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` }, 'quiet-garden': { stream: `/s/w/${W(2)}/views/x/` } } }));
+  writeFileSync(a.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { stream: `/s/w/${W(1)}/views/x/`, gateway: 'http://gateway.example' }, 'quiet-garden': { stream: `/s/w/${W(2)}/views/x/`, gateway: 'http://gateway.example' } } }));
   const A = await instance('a', a);
   t.after(() => { A.server.close(); A.server.closeAllConnections(); });
   let clock = Date.parse('2026-12-08T09:00:00Z'), states = [{}, {}];
