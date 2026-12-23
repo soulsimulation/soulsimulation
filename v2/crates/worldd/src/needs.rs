@@ -2777,7 +2777,7 @@ mod tests {
             "the field told is as it was"
         );
         assert_eq!(
-            changes_said("count", c).unwrap(),
+            changes_said("count", c).unwrap().0,
             "; its count becomes 41 in 2 s, by the world's fill, which is not as needed; the world's sprout in 60 s \
              will be refused: its water must be at least 50 then"
         );
