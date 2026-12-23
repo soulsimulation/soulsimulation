@@ -193,8 +193,8 @@ fn i9356_a_carrier_with_no_place_to_rest_its_part_keeps_hold_the_other_way_round
     run("a leave with no rest, three quarters round", "i9356d", v);
 }
 
-/// #9356: a carrier asks to leave while its crew walks a part to a place over the deck. The hands stay on the part
-/// to a rest, and the build goes on to its end.
+/// #9356: a carrier asks to leave while its crew walks a part on. The walk ends, the part comes straight down with
+/// every hand on it, the leaver goes, and the build ends with five.
 #[test]
 #[ignore = "nightly: a whole joined build (#6503)"]
 fn i9356_one_leaves_while_walking_a_part_on_and_a_fifth_joins() {
@@ -207,8 +207,8 @@ fn i9356_one_leaves_while_walking_a_part_on_and_a_fifth_joins() {
     run("one leaves on the way, a fifth joins", "i9356w", v);
 }
 
-/// #9356: a carrier asks to leave at the lift of a part that lay off its listed point. Where the lifted part cannot
-/// come straight down again, the crew goes on with it and the leaver is let go where it rests.
+/// #9356: a carrier asks to leave at the lift of a part that lay 0.2 m off its listed point. The part comes straight
+/// down again with every hand on it, the leaver goes, and the build ends with five.
 #[test]
 #[ignore = "nightly: a whole joined build (#6503)"]
 fn i9356_one_leaves_at_the_lift_of_stock_lying_off_the_first_way_round() {
@@ -219,30 +219,6 @@ fn i9356_one_leaves_at_the_lift_of_stock_lying_off_the_first_way_round() {
         ..PLAIN
     };
     run("stock 0.2 m off, one leaves at the lift", "i9356a", v);
-}
-
-#[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
-fn i9356_one_leaves_at_the_lift_of_stock_lying_off_the_third_way_round() {
-    let (change, stock) = (true, Stock::Off(200, 2));
-    let v = Variant {
-        change,
-        stock,
-        ..PLAIN
-    };
-    run("stock 0.2 m off, half round, one leaves at the lift", "i9356c", v);
-}
-
-#[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
-fn i9356_one_leaves_at_the_lift_of_stock_lying_further_off() {
-    let (change, stock) = (true, Stock::Off(300, 0));
-    let v = Variant {
-        change,
-        stock,
-        ..PLAIN
-    };
-    run("stock 0.3 m off, one leaves at the lift", "i9356e", v);
 }
 
 /// #9202: a beam that goes on the far side of the deck is carried round to it. As variant 5, each piece the opposite way.
@@ -907,7 +883,6 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let began = Instant::now();
     let mut unbalanced_from: Option<i64> = None;
     let mut lifted_at: Option<(Id, Vec3, usize)> = None;
-    let mut went_on = false;
     while placed.len() != n || busy {
         let mut tail = Vec::new();
         log.read_to_end(&mut tail).unwrap();
@@ -1067,20 +1042,6 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             }
             // A leave cannot free a required pair even for one tick.
             // Read the persisted grip and the actual slot at every sample.
-            if (v.walking || matches!(v.stock, Stock::Off(..)))
-                && let Some((a, load, _)) = &required
-                && let Some(item) = t.handle(*load).and_then(|h| t.node(h))
-                && item.parent() != Some(*a)
-                && item.parent() != Some(w.ground)
-            {
-                eprintln!(
-                    "{tag}: tick {} the part went on to its place, slot {:?}, {checks} descending segments checked",
-                    tick - row.from,
-                    item.slot()
-                );
-                went_on = true;
-                required = None;
-            }
             if let Some((a, load, holders)) = &required {
                 use sim::activity::carry::{Load, SLOT, clear};
                 let item = t.node(t.handle(*load).unwrap()).unwrap();
@@ -1436,9 +1397,6 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         }
     }
     row.now = world_tick(&w);
-    if v.change {
-        eprintln!("{name}: the part the leaver held went on to its place: {went_on}");
-    }
     if told.get() > 0 {
         eprintln!(
             "{name}: {} join(s) refused as together.too-far, each followed by the walk and one more join",

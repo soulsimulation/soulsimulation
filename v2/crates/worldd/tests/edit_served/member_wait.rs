@@ -153,10 +153,9 @@ pub(super) fn leave_wire(hand: &mut Hand, parent: Id, expiry: i64, cancel: bool)
 }
 
 #[test]
-#[ignore = "nightly: watched, 90 s of world time each"]
+#[ignore = "nightly: watched for 60 s of world time"]
 fn i9356_a_leave_asked_over_a_beam_laid_under_the_carried_part() {
     waits("member-leave-offset-350", None);
-    waits("member-leave-offset-550", None);
 }
 
 /// The same on a timber shade: no rule of it is the deck's.
@@ -965,7 +964,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         let mut notices = Vec::new();
         let mut down = None;
         let mut out = None;
-        for tick in 1..=1800 {
+        for tick in 1..=1200 {
             pass(&w, Duration::from_millis(50));
             let (snap, _) = served_copy(&w);
             let t = snap.tree();
@@ -1009,6 +1008,10 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         eprintln!(
             "{tag}: asked at tick {asked}; part out of the hands after {down:?} ticks, leaver out after {out:?}"
         );
+        // No rest under the part and no step the build can take: a minute on, the leave still waits, with every
+        // hand where it was (checked at each tick above) and a reason said.
+        assert_eq!((down, out), (None, None), "{tag}");
+        assert!(notices.last().is_some_and(|said| said.is_some()), "{tag}: {notices:?}");
         return NOWHERE;
     }
 

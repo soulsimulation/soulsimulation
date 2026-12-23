@@ -19,9 +19,6 @@ struct Waiting {
     notice: Micros,
     asked: Option<Micros>,
     obstruction_said: bool,
-    /// The part could not come straight down where the crew last stood still: the build goes on with the steps it
-    /// already has, and the rest is tried again wherever the crew next stands.
-    go_on: bool,
 }
 
 impl Waiting {
@@ -60,7 +57,7 @@ impl Descent {
 fn blocked() -> Refusal {
     refusal(
         "member.leave-held",
-        "the crew still needs its carriers: the part cannot come straight down here. The crew goes on if it can, and lets go where the part can rest",
+        "the crew still needs its carriers. Clear the ground below and leave room for the part to come down",
     )
 }
 
@@ -137,7 +134,6 @@ impl Engine {
             notice: 0,
             asked,
             obstruction_said: false,
-            go_on: false,
         });
     }
 
@@ -372,7 +368,7 @@ impl Engine {
         parent: Id,
         now: Micros,
         busy: &impl Fn(Id, Id) -> bool,
-    ) -> bool {
+    ) {
         let Some((id, crew, body)) = self.departures.waiting.iter().find_map(|(&id, w)| {
             let a = w.crew;
             if member_parent(t, a) != Some(parent)
@@ -395,11 +391,11 @@ impl Engine {
                 self.required_leave(t, a, &ask).then_some((id, a, ask.body))
             })
         }) else {
-            return false;
+            return;
         };
         let c = &b.runner.controller;
         if self.kept.contains_key(&crew) {
-            return false;
+            return;
         }
         let since = *self
             .departures
@@ -426,7 +422,7 @@ impl Engine {
             }
         }
         if blocked_now {
-            return false;
+            return;
         }
         let why = if self.lift_held_for(crew, now).is_some() {
             Some(refusal(
@@ -440,55 +436,26 @@ impl Engine {
                 || self.leave_said.contains_key(&id)
                 || self.build_waits.contains_key(&parent)
             {
-                return false;
+                return;
             }
             Some(refusal(
                 CHECKING_ROOM,
                 "The crew is checking that everyone can walk out after the part comes down.",
             ))
-        } else if self.working(c, crew, now) {
-            // A step in flight runs to its end, as on any tick.
-            return false;
-        } else if self.departures.waiting[&id].retry > now {
-            // Between two tries of the rest: the crew's ordinary next step, if it has one. The leaver keeps its
-            // membership, its join and its hands through it, and nothing is asked that the build would not ask.
-            return self.departures.waiting[&id].go_on
-                && goal_of(t, crew).is_some()
-                && self.only_required_leaves(t, parent);
+        } else if self.working(c, crew, now) || self.departures.waiting[&id].retry > now {
+            return;
         } else {
-            let tried = self.start_departure(t, b, crew, now, busy);
-            let w = self.departures.waiting.get_mut(&id).unwrap();
-            w.go_on = matches!(tried, Err((_, true)));
-            match tried {
+            match self.start_departure(t, b, crew, now, busy) {
                 Ok(()) => None,
-                Err((r, _)) => {
-                    w.retry = now.saturating_add(1_000_000);
+                Err(r) => {
+                    self.departures.waiting.get_mut(&id).unwrap().retry =
+                        now.saturating_add(1_000_000);
                     Some(refusal(r.name, blocked().detail))
                 }
             }
         };
         self.say_leave_wait(t, crew, id, why.as_ref(), now);
         self.collect(None);
-        false
-    }
-
-    /// Whether every leave that waits in build `parent` or a crew of it is a carrier's kept here: the build goes on
-    /// under no other pending leave.
-    fn only_required_leaves(&self, t: &Tree, parent: Id) -> bool {
-        let known = |id: &Id| self.departures.waiting.contains_key(id);
-        let ok = |a: Id| {
-            self.held.get(&a).is_none_or(|acts| {
-                acts.iter()
-                    .filter(|act| act.verb == Verb::Leave)
-                    .all(|act| known(&act.id))
-            }) && parked_leaves(t, a).is_ok_and(|rows| rows.iter().all(|r| known(&r.id)))
-        };
-        ok(parent)
-            && self
-                .activities
-                .ids()
-                .into_iter()
-                .all(|a| member_parent(t, a) != Some(parent) || ok(a))
     }
 
     fn start_departure(
@@ -498,14 +465,10 @@ impl Engine {
         a: Id,
         now: Micros,
         busy: &impl Fn(Id, Id) -> bool,
-    ) -> Result<(), (Refusal, bool)> {
-        // The second says the part itself has no rest here, by the checks of the set-down; false is a crew not
-        // ready to be asked yet (a carrier still moving or busy), which is tried again where it stands.
-        let wait = |r: Refusal| (r, false);
-        let no_rest = |r: Refusal| (r, true);
+    ) -> R<()> {
         let c = &b.runner.controller;
         let k = &self.carries[&a];
-        let mut d = self.bound_crew(t, k).ok_or_else(|| wait(blocked()))?;
+        let mut d = self.bound_crew(t, k).ok_or_else(blocked)?;
         if !self.judges
             || k.sides.len() + 2 != d.crew.len()
             || k.sides.iter().zip(&d.crew[2..]).any(|(s, m)| s.0 != m.body)
@@ -517,13 +480,13 @@ impl Engine {
                     || c.body(m.body).is_none_or(|v| v.linear != Vec3::ZERO)
             })
         {
-            return Err(wait(blocked()));
+            return Err(blocked());
         }
         let order = by_holders(t, a, &d.crew);
         let m = &order[0];
         let ground = k.ground;
-        let front = stands_on(t, c, ground, m.body).map_err(wait)?;
-        let back = stands_on(t, c, ground, order[1].body).map_err(wait)?;
+        let front = stands_on(t, c, ground, m.body)?;
+        let back = stands_on(t, c, ground, order[1].body)?;
         let mut trial = k.planning_copy();
         trial.set_down(
             t,
@@ -533,18 +496,15 @@ impl Engine {
             back,
             Some((m.intent, m.soul)),
             m.intent,
-        )
-        .map_err(no_rest)?;
+        )?;
         let feet = d
             .assignment
             .holds
             .iter()
             .map(|g| Ok((g.body, stands_on(t, c, ground, g.body)?)))
-            .collect::<R<Vec<_>>>()
-            .map_err(wait)?;
+            .collect::<R<Vec<_>>>()?;
         d.stands = holders_stand(c, feet.iter());
-        self.check_rest(t, &trial, &d, c, &b.slots, 0)
-            .map_err(no_rest)?;
+        self.check_rest(t, &trial, &d, c, &b.slots, 0)?;
         // The ordinary set-down reuses this verdict. While a checker
         // works, retry only the leave, never a detached second order.
         let plan = k.planning_copy();
@@ -559,12 +519,10 @@ impl Engine {
                 m.intent,
             )
             .map(|_| ())
-        })
-        .map_err(no_rest)?
-        {
+        })? {
             Judged::Clear => (),
             Judged::Pending => return Ok(()),
-            Judged::Refused(_) => return Err(no_rest(blocked())),
+            Judged::Refused(_) => return Err(blocked()),
         }
         let action = at_member(m, a, Verb::SetDown, BTreeMap::new());
         let result = self.act(
@@ -584,7 +542,7 @@ impl Engine {
             d.transfer = transfer;
             self.departures.lowering.insert(a, d);
         }
-        result.map_err(no_rest)
+        result
     }
 }
 
@@ -760,7 +718,6 @@ fn i9356_a_late_bystander_during_a_slow_check_is_explained_once_per_request() {
                 notice: 0,
                 asked: Some(start),
                 obstruction_said: false,
-                go_on: false,
             },
         );
     }
