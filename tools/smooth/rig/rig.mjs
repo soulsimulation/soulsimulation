@@ -15,7 +15,7 @@ import { parseArgs } from 'node:util';
 import { report } from './report.mjs';
 
 const { values: o, positionals } = parseArgs({ allowPositionals: true, options: { out: { type: 'string' }, name: { type: 'string', default: 'page' }, query: { type: 'string', multiple: true, default: [''] }, seconds: { type: 'string', default: '240' }, souls: { type: 'string', default: '6' },
-  report: { type: 'boolean', default: false }, hit: { type: 'string', default: '30' }, miss: { type: 'string', default: '190' }, trips: { type: 'string', default: 'fixed' }, 'browser-cpus': { type: 'string' }, control: { type: 'string', default: '' }, 'allow-software': { type: 'boolean', default: false }, view: { type: 'string', default: 'eye=0,16,36&at=0,0,0' } } });
+  report: { type: 'boolean', default: false }, hit: { type: 'string', default: '30' }, miss: { type: 'string', default: '190' }, trips: { type: 'string', default: 'fixed' }, 'browser-cpus': { type: 'string' }, control: { type: 'string', multiple: true, default: [] }, 'allow-software': { type: 'boolean', default: false }, view: { type: 'string', default: 'eye=0,16,36&at=0,0,0' } } });
 if (o.report) { console.log(report(positionals.map((f) => JSON.parse(readFileSync(f, 'utf8'))))); process.exit(0); }
 const ROOT = process.cwd(), OUT = resolve(o.out), HIT = Number(o.hit), MISS = Number(o.miss), sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 const log = (s) => console.error(`[rig ${new Date().toISOString().slice(11, 19)}] ${s}`), of = (p) => import(pathToFileURL(join(ROOT, p)).href);
@@ -106,7 +106,7 @@ function edge(base, asks) {
       kept = await f.catch(() => null);
       a.up = kept?.at ?? null;
     }
-    if (/network/.test(o.control) && /\/\d+$/.test(path) && kept?.status === 200 && Number(/(\d+)$/.exec(path)[1]) % 16 === 5) { a.held = true; await sleep(700); }
+    if (holding === 'network' && /\/\d+$/.test(path) && kept?.status === 200 && Number(/(\d+)$/.exec(path)[1]) % 16 === 5) { a.held = true; await sleep(700); }
     if (!kept) { res.writeHead(502, { 'access-control-allow-origin': '*', 'cache-control': 'no-store' }); res.end(); return; }
     const h = {}; for (const x of ['content-type', 'cache-control', 'etag', 'content-encoding', 'vary', 'content-range', 'accept-ranges']) if (kept.headers[x]) h[x] = kept.headers[x];
     a.status = kept.status; a.sent = Date.now();
@@ -145,7 +145,8 @@ const INIT = `(() => {
   const P = window.__rig = { on: false, frames: [], parts: [], samples: [], long: [], bodies: [], pointers: [] }, wall = () => performance.timeOrigin + performance.now();
   try { new PerformanceObserver((l) => { if (P.on) for (const e of l.getEntries()) P.long.push([performance.timeOrigin + e.startTime, e.duration]); }).observe({ type: 'longtask' }); } catch {}
   const W = window.Worker;
-  window.Worker = class extends W { constructor(...a) { super(...a); this.addEventListener('message', (e) => { const m = e.data; if (m?.t === 'pointer') { if (P.on) P.pointers.push([wall(), m.p.newestTo, m.p.quietUntil, m.p.asks?.asked ?? 0, m.p.asks?.early ?? 0]); return; } if (m?.t !== 'part') return;
+  window.Worker = class extends W { constructor(...a) { super(...a); let kept = null, passing = false; this.addEventListener('message', (e) => { const m = e.data; if (passing) return;
+    if (P.hold === 'page' && P.on && (kept || (m?.t === 'part' && m.p.number % 16 === 5))) { e.stopImmediatePropagation(); if (kept) kept.push(m); else { kept = [m]; setTimeout(() => { const l = kept; kept = null; passing = true; for (const d of l) this.dispatchEvent(new MessageEvent('message', { data: d })); passing = false; }, 700); } } if (m?.t === 'pointer') { if (P.on) P.pointers.push([wall(), m.p.newestTo, m.p.quietUntil, m.p.asks?.asked ?? 0, m.p.asks?.early ?? 0]); return; } if (m?.t !== 'part') return;
     const p = m.p, at = wall(); P.parts.push([at, p.number, p.from, p.to]); for (const s of p.samples) P.samples.push([at, s[0], s[1], s[2], s[3], s[4], s[5], s[6]]); }); } };
   // how far the machine's clock is ahead of the page's own (the page's drifts from it by some ms over an hour)
   P.clock = () => { let d = Infinity; for (let i = 0; i < 4000; i++) d = Math.min(d, -(Date.now() - wall())); return [wall(), -d - 0.5]; };
@@ -162,6 +163,7 @@ const INIT = `(() => {
 
 const { chromium } = resolvePlaywright({ serverRoot: ROOT }) ?? {};
 browsersPath();
+let holding = '';   // the control of the run now going: what is held on purpose, every 16th part (8 s)
 let page = null, walk = null, server = null, watcher = null, servers = [];
 const end = async () => { walk?.stop(); watcher?.disconnect?.(); await page?.stop().catch(() => {}); await server?.close().catch(() => {}); servers.forEach((s) => s.close()); page = walk = server = watcher = null; };
 for (const s of ['SIGINT', 'SIGTERM']) process.once(s, async () => { await end(); process.exit(143); });
@@ -188,7 +190,7 @@ try {
   await p0.close(); log(`renderer ${renderer}`);
   if (!o['allow-software'] && /none|swiftshader|llvmpipe|software/i.test(renderer)) throw new Error('a software renderer: void');
   for (const [i, query] of o.query.entries()) {
-    seed = 8085;
+    seed = 8085; holding = o.control[i] ?? '';
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, locale: 'en-US', ignoreHTTPSErrors: true });
     await ctx.addInitScript(INIT);
     const pg = await ctx.newPage(), errors = [], net = [];
@@ -204,7 +206,10 @@ try {
     const c0 = await pg.evaluate(() => { window.__rig.on = true; return window.__rig.clock(); });
     // control: this run's own engine process is held for 700 ms every 8 s
     const holds = []; let hold = null;
-    if (/world/.test(o.control)) { const pid = execFileSync('ps', ['-axo', 'pid=,pgid=,comm='], { encoding: 'utf8' }).split('\n').map((l) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter((m) => m && Number(m[2]) === page.world.pid && /worldd$/.test(m[3])).map((m) => Number(m[1])); if (pid.length !== 1) throw new Error(`the run's engine: ${pid.length} found`);
+    await pg.evaluate((h) => { window.__rig.hold = h; }, holding);
+    if (holding === 'decoding') pg.on('request', (r) => { const n = /\/g\/[0-9a-f]{64}\/(\d+)$/.exec(r.url()); if (!n || Number(n[1]) % 16 !== 5) return; holds.push(Date.now()); for (const w of pg.workers()) void w.evaluate(() => { const t = performance.now(); while (performance.now() - t < 900); }).catch(() => {}); });
+    if (holding === 'drawing') hold = setInterval(() => { holds.push(Date.now()); void pg.evaluate(() => { const t = performance.now(); while (performance.now() - t < 200); }).catch(() => {}); }, 8000);
+    if (holding === 'world') { const pid = execFileSync('ps', ['-axo', 'pid=,pgid=,comm='], { encoding: 'utf8' }).split('\n').map((l) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter((m) => m && Number(m[2]) === page.world.pid && /worldd$/.test(m[3])).map((m) => Number(m[1])); if (pid.length !== 1) throw new Error(`the run's engine: ${pid.length} found`);
       hold = setInterval(() => { holds.push(Date.now()); process.kill(pid[0], 'SIGSTOP'); setTimeout(() => process.kill(pid[0], 'SIGCONT'), 700); }, 8000); }
     await sleep(Number(o.seconds) * 1000);
     const d = await pg.evaluate(() => { const P = window.__rig, v = window.__soulsV2; P.on = false; return { c1: P.clock(), frames: P.frames, parts: P.parts, samples: P.samples, long: P.long, bodies: P.bodies, pointers: P.pointers, view: { error: v.error, lateParts: v.lateParts, lateSamples: v.lateSamples, direct: v.directAsks, early: v.earlyAsks, fallbacks: v.askFallbacks, looks: v.originLooks, lateTurns: v.lateTurns, unplaced: v.unplaced }, hidden: document.hidden, camera: document.querySelector('canvas[data-camera-mode]')?.dataset.cameraMode ?? null }; });
@@ -212,7 +217,7 @@ try {
     load.push(loadavg()[0]);
     await pg.screenshot({ path: join(OUT, `${o.name}-${i + 1}.png`) }).catch(() => {});
     await ctx.close();
-    const run = { arm: `${o.name}${query ? ` ?${query}` : ''}`, n: i + 1, began, renderer, load, souls: Number(o.souls), trips: LIVE ? 'live' : `${HIT} / ${MISS} ms`, seconds: Number(o.seconds), errors, net, asks: asks.slice(from.asks), lookups: looks.slice(from.looks), files: files.slice(from.files), gens: gens.slice(from.gens), walks: { ...walk.counts }, control: o.control, holds, c0, ...d };
+    const run = { arm: `${o.name}${query ? ` ?${query}` : ''}`, n: i + 1, began, renderer, load, souls: Number(o.souls), trips: LIVE ? 'live' : `${HIT} / ${MISS} ms`, seconds: Number(o.seconds), errors, net, asks: asks.slice(from.asks), lookups: looks.slice(from.looks), files: files.slice(from.files), gens: gens.slice(from.gens), walks: { ...walk.counts }, control: holding, holds, c0, ...d };
     const file = join(OUT, `${o.name}-${i + 1}.json`); writeFileSync(file, JSON.stringify(run));
     log(`run ${run.arm} #${i + 1}: ${d.frames.length} frames, ${d.parts.length} parts, ${d.samples.length} samples, ${files.length} files seen, load ${load.map((x) => x.toFixed(1))}, errors ${errors.length}, ${d.view.error ?? 'no stream error'} -> ${file}`);
     console.log(report([run])); console.log();

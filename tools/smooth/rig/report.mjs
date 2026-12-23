@@ -74,7 +74,7 @@ export function analyse(run) {
         if (s && s.v > 0.4) {
           walked += dt;
           if (step > Math.max(0.12, 4 * s.v * dt)) jumps.push({ t: now.t, body, step, dt });
-          if (step < 0.2 * s.v * dt) { open ??= { t: was.t, body, us: now.us, pinned: 0, frames: 0, late: 0 }; open.frames++; if (pinned(f)) open.pinned++;
+          if (step < 0.2 * s.v * dt) { open ??= { t: was.t, body, us: now.us, pinned: 0, frames: 0, late: 0, gap: 0 }; open.frames++; open.gap = Math.max(open.gap, now.t - was.t); if (pinned(f)) open.pinned++;
             const madeAt = had.get(Math.ceil((now.us / TICK_US + 1e-6) / CHUNK) * CHUNK); if (madeAt !== undefined && s.b.got > madeAt + 1) open.late++; }
           else close(was.t);
         } else close(was.t);
@@ -83,7 +83,7 @@ export function analyse(run) {
     }
     close(F.at(-1)[T]);
   }
-  for (const s of stalls) s.why = s.pinned >= s.frames / 2 ? 'playhead' : s.late >= s.frames / 2 ? 'late sample' : 'unknown';
+  for (const s of stalls) s.why = s.pinned >= s.frames / 2 ? 'playhead' : s.late >= s.frames / 2 ? 'late sample' : s.gap > LONG ? 'long frame' : 'unknown';
   const steps = F.slice(1).map((f, i) => f[T] - F[i][T]), long = [];
   F.slice(1).forEach((f, i) => { const ms = f[T] - F[i][T]; if (ms > LONG && f[TICK] > F[i][TICK]) long.push({ t: F[i][T], ms, part: parts.some((p) => p.at >= F[i][T] - 5 && p.at <= f[T]) }); });
   const per10 = (n) => n / secs * 10, count = (l, k) => l.reduce((o, x) => ({ ...o, [k(x)]: (o[k(x)] ?? 0) + 1 }), {});
