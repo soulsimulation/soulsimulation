@@ -118,6 +118,33 @@ enum More {
     Bed,
     /// #8122: nothing, and the table is a ballot too ([`Game::ballot`]).
     Ballot,
+    /// #9214: one thing of content's with places of its own ([`Game::with_one`]).
+    One(One),
+}
+
+/// #9214: an entry of content's, read as written but for the words swapped, and its places by slot: each at its point
+/// in the thing's frame, with the stand point it is taken from, all in mm.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct One {
+    pub(super) entry: &'static str,
+    pub(super) kind: &'static str,
+    pub(super) swaps: &'static [(&'static str, &'static str)],
+    /// The slot, its point and its stand point (x and z).
+    pub(super) places: &'static [(u64, [i64; 3], [i64; 2])],
+}
+
+impl One {
+    /// The entry as the test world reads it, as `test:circle`.
+    fn read(&self) -> Json {
+        let named = self
+            .entry
+            .replace(&format!("\"{}\"", self.kind), "\"test:circle\"");
+        let read = self.swaps.iter().fold(named, |e, (was, is)| {
+            assert!(e.contains(was), "{} says {was}", self.kind);
+            e.replace(was, is)
+        });
+        parse(&read).unwrap()
+    }
 }
 
 /// #9214: content's band (`content/kinds/music/band.json`, read as written, as `test:circle`), its players' two
@@ -309,6 +336,10 @@ fn opened(
             *e = parse(&BAND.replace("\"eden:band\"", "\"test:circle\"")).unwrap();
         } else if kind == CIRCLE && more == More::Bed {
             *e = parse(&BED.replace("\"eden:bed\"", "\"test:circle\"")).unwrap();
+        } else if kind == CIRCLE
+            && let More::One(one) = more
+        {
+            *e = one.read();
         }
     }
     // The table's `create` names the hand by its full name; all else in an entry names a kind plainly.
@@ -424,6 +455,25 @@ fn opened(
                         stand: [side * 675_000, 0],
                     },
                     point: Vec3::new(at.x + side * 360_000, 500_000, at.z - 100_000),
+                    facing: Quat::IDENTITY,
+                    floor: ground,
+                    more: Vec::new(),
+                    turns: Vec::new(),
+                    yaw: 0,
+                })?;
+            }
+        }
+        if let More::One(one) = more {
+            let at = band_at();
+            for &(slot, [x, y, z], stand) in one.places {
+                b.add_place(sim::slots::PlaceAt {
+                    thing: band(),
+                    place: replica::moves::Place {
+                        slot,
+                        height: y * 1_000,
+                        stand: [(stand[0] - x) * 1_000, (stand[1] - z) * 1_000],
+                    },
+                    point: Vec3::new(at.x + x * 1_000, y * 1_000, at.z + z * 1_000),
                     facing: Quat::IDENTITY,
                     floor: ground,
                     more: Vec::new(),
@@ -549,6 +599,11 @@ impl Game {
         Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Bed)
     }
 
+    /// #9214: [`Game::from`] with `one` where the band would be ([`band`]).
+    pub(super) fn with_one(one: One, starts: Vec<Vec3>) -> Game {
+        Game::built(false, BTreeMap::new(), starts, Shut::Open, More::One(one))
+    }
+
     /// #9143: [`Game::from`] with the conference's question stand 5 m east of the table ([`question_stand`]).
     pub(super) fn with_stand(starts: Vec<Vec3>) -> Game {
         Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Stand)
@@ -616,7 +671,9 @@ impl Game {
         match more {
             More::Nothing | More::Shipped | More::Ballot => {}
             More::Table => built.push(create(second_table(), WHEEL, on, second_at())),
-            More::Band | More::Bed => built.push(create(band(), CIRCLE, on, band_at())),
+            More::Band | More::Bed | More::One(_) => {
+                built.push(create(band(), CIRCLE, on, band_at()));
+            }
             More::Stand => built.push(match shut {
                 Shut::StandIn(_) => create(question_stand(), PLANTER, locker(), Vec3::ZERO),
                 _ => create(question_stand(), PLANTER, on, stand_at()),
@@ -883,13 +940,25 @@ impl Game {
         verb: &str,
         ticks: i64,
     ) -> impl Fn() -> Vec<Result<(), String>> + use<> {
+        self.sent_to(k, verb, Some(wheel()), BTreeMap::new(), ticks)
+    }
+
+    /// [`Game::sent`], at `target` with `args`.
+    pub(super) fn sent_to(
+        &mut self,
+        k: usize,
+        verb: &str,
+        target: Option<Id>,
+        args: BTreeMap<u64, Value>,
+        ticks: i64,
+    ) -> impl Fn() -> Vec<Result<(), String>> + use<> {
         let (tx, rx) = std::sync::mpsc::channel();
         self.seq[k] += 1;
         self.world
             .events
             .send(answers::Event::ArrivalAt {
                 tick: self.t + 1,
-                bytes: intent_bytes(member(k), self.seq[k], verb, Some(wheel()), BTreeMap::new()),
+                bytes: intent_bytes(member(k), self.seq[k], verb, target, args),
                 reply: tx,
             })
             .unwrap();
