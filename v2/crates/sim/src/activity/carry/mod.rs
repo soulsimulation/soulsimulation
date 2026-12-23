@@ -384,6 +384,8 @@ pub struct LiftClock {
     missing_origin: bool,
     /// Its landing was refused for somebody in its way, and is asked again (#9665).
     pub held_off: bool,
+    /// A lift undone: it goes back along its own track to where the load lay (#9665).
+    pub undoes_lift: bool,
 }
 
 /// A lift's or a set-down's track (#5067): the carry's node goes from `from` at `t0` to `to` at `t1` (the open ground's
@@ -426,6 +428,7 @@ impl Hoist {
         let paused = now.checked_sub(last)?.saturating_sub(HOIST_TICK).max(0);
         self.t1 = self.t1.checked_add(paused)?;
         self.clock = LiftClock {
+            undoes_lift: true,
             ground: Some(ground),
             last: Some(last.checked_add(paused)?),
             paused,
@@ -3288,6 +3291,7 @@ impl Carry {
                 let t1 = at + hoist_time(h.at.0.y - to.0.y);
                 self.hoist = Some(Hoist {
                     clock: LiftClock {
+                        undoes_lift: true,
                         ground: Some(h.to.0.y - self.load.carried),
                         ..LiftClock::default()
                     },
