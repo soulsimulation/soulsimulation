@@ -192,3 +192,22 @@ fn i9559_a_leave_of_a_crew_one_is_not_in_says_so() {
     assert_eq!(got.kind, 1, "the last leaves, and the crew is over: {got:?}");
     not_in_it(&mut c, 0);
 }
+
+/// #9586: both holders' leaves wait for a body under the load. Once it has stepped aside both go through, and the load
+/// comes down: it is never left up with nobody holding it.
+#[test]
+fn i9586_a_load_both_holders_wait_to_leave_comes_down_once_the_place_is_clear() {
+    let mut c = Case::under_load("both-leave-in-the-air");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let (a, b) = (c.at(0), c.at(1));
+    let center = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+    c.walk(2, center);
+    for hand in [0, 1] {
+        c.hands[hand].send("activity:leave", crew, BTreeMap::new());
+    }
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!(members_of(&c.w, crew).len(), 2, "both leaves wait");
+    c.walk(2, Vec3::new(center.x + 3 * M, 0, center.z));
+    comes_down(&c, "crate", 20);
+}
