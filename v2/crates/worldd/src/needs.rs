@@ -2529,6 +2529,7 @@ mod tests {
                 state: &state,
                 kinds: [&none, &none, &none],
                 holder: None,
+                hidden: &Hidden::new(),
             };
             words(None, "bad_input", &verdict, &asked)
         };
