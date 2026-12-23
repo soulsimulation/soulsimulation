@@ -1,0 +1,37 @@
+name: trial-9477-sits-1
+on:
+  push:
+    branches: [trial/9477-sits-1]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cargo test -p worldd --test moves --test acts --test tick --test join --test seat_tracks --test seat_turns --test class_seats --no-fail-fast 2>&1 | grep -v "^test .*ok$" | tail -260; a=${PIPESTATUS[0]}
+          cargo test -p worldd --test moves --test acts i9477 -- --nocapture --test-threads=1 2>&1 | grep -v "^\s*Compiling" | tail -330; b=${PIPESTATUS[0]}
+          cargo test -p sim --lib -- slots forms 2>&1 | grep -v "^test .*ok$" | tail -30; c=${PIPESTATUS[0]}
+          echo "EXITS seats=$a i9477=$b sim=$c"
+          test "$a$b$c" = 000
