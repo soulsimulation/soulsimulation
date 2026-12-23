@@ -7966,9 +7966,7 @@ impl Acts {
                                     Some(Json::Arr(l)) => l.iter().filter_map(Json::str).collect(),
                                     Some(k) => k.str().into_iter().collect(),
                                 };
-                                // Read once at most, and only for a refusal that has a thing to ask it of.
-                                let closed = std::cell::LazyCell::new(|| self.closed());
-                                let told = |id: Id| closed.tells_of(tree, id, Some(body));
+                                let told = |id: Id| self.closed.tells_of(tree, id, Some(body));
                                 let nowhere = near.get().is_some_and(|h| !h.has_out(&ids, &told));
                                 let off = off_this_floor(
                                     (tree, &self.kinds, bodies.as_deref()),
