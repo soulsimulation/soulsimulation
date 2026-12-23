@@ -1758,15 +1758,15 @@ fn unkey(k: &str) -> Option<Id> {
     Id::new(replica::ids::Scope(s), counter.parse().ok()?)
 }
 
-/// The values a refusal's detail holds of a field: what the field is (`found`), what it has or has room for, the
-/// amount as cut down to them, and what the world will make of it.
-const VALUES: [&str; 6] = ["found", "has", "room", "amount", "after_moves", "changes"];
+/// What a refusal's detail keeps of a field kept from its asker: which field or fields, of which node, what is wanted
+/// of them, and what was wrong with an argument. Nothing else of the detail is told: every other key may hold a value.
+const TOLD: [&str; 6] = ["field", "fields", "node", "wanted", "what", "arg"];
 
 /// Verdict `verdict` as its asker is told it: when a field its detail names is kept from the asker (`kept`, of the
 /// node the detail names, of the far end `far` of the link the need reads through, else of the thing itself; a node
-/// that cannot be read is kept), the detail holds none of [`VALUES`] and says `kept`; so the words say what is wanted
-/// and by which act, never the value. A form of the world that will be refused on the way (`stops`) is told without
-/// the value of its own field in the same way. Any other verdict is as it was.
+/// that cannot be read is kept), the detail holds only its [`TOLD`] keys and says `kept`; so the words say what is wanted
+/// and by which act, never the value. A form of the world that will be refused on the way (`stops`) is of the node
+/// the need reads, and is told without the value of its own field in the same way. Any other verdict is as it was.
 fn kept_out(
     verdict: &Value,
     far: Option<Option<Id>>,
@@ -1790,13 +1790,13 @@ fn kept_out(
     let stops_kept = stops
         .and_then(|s| s.get("field"))
         .and_then(Value::str)
-        .is_some_and(|f| kept(None, f));
+        .is_some_and(|f| at.is_none_or(|at| kept(at, f)));
     let Value::Obj(o) = &mut out else { return out };
     let Some((_, Value::Obj(d))) = o.iter_mut().find(|(k, _)| k == "detail") else {
         return out;
     };
     if hold {
-        d.retain(|(k, _)| !VALUES.contains(&k.as_str()));
+        d.retain(|(k, _)| TOLD.contains(&k.as_str()));
         d.push(("kept".into(), Value::Bool(true)));
     } else if stops_kept
         && let Some((_, Value::Obj(c))) = d.iter_mut().find(|(k, _)| k == "changes")
@@ -1850,12 +1850,6 @@ fn words(
                 Some("any") => format!("at least one of its {names} must {want}"),
                 _ => format!("its {names} together must {want}"),
             }
-        }
-        "field_differs" if is_kept && matches!(get("already"), Some(Value::Bool(true))) => {
-            format!(
-                "{} is already as this act leaves it; nothing needs doing",
-                whose_field()
-            )
         }
         "field_differs" if is_kept => {
             format!("{} must {}", whose_field(), wanted(get("wanted")))
@@ -2684,7 +2678,7 @@ mod tests {
             (
                 r#"{"need": "state", "field": "count", "is": 41}"#,
                 r#"{"reason": "field_differs", "detail": {"field": "count", "found": 41, "wanted": {"is": 41}, "already": true}}"#.to_owned(),
-                "its count is already as this act leaves it; nothing needs doing",
+                "its count must be 41",
             ),
             (
                 r#"{"need": "state", "field": "count", "at_most": 3, "link": "home"}"#,
@@ -2734,8 +2728,9 @@ mod tests {
                 "{}",
                 cut.to_json()
             );
-            for v in VALUES {
-                assert!(cut.get("detail").unwrap().get(v).is_none(), "{v}");
+            let left = cut.get("detail").and_then(Value::obj).unwrap();
+            for (k, _) in left {
+                assert!(k == "kept" || TOLD.contains(&k.as_str()), "{k}");
             }
             let w = say(Some(&need), reason, &cut, &p("{}"), &input);
             assert!(w.starts_with(kept_words), "{w}");
@@ -2761,6 +2756,12 @@ mod tests {
         ] {
             assert!(cut.get("detail").unwrap().get("found").is_none());
         }
+        // Only what is listed is told: a key not known here is not.
+        let later = p(
+            r#"{"reason": "field_differs", "detail": {"field": "count", "wanted": {"at_least": 3}, "later": 41}}"#,
+        );
+        let cut = kept_out(&later, None, &|_, _| true);
+        assert!(!cut.to_json().contains("41"), "{}", cut.to_json());
         // What the world will make of the field, and a form of the world that will be refused on the way.
         let changes = r#""changes": {"in_s": 2, "to": 41, "form": "fill", "stops": {"form": "sprout", "in_s": 60, "field": "water", "found": 41, "wanted": {"at_least": 50}}}"#;
         let verdict = p(&format!(
@@ -2776,6 +2777,12 @@ mod tests {
             Some(&Value::Int(41)),
             "the field told is as it was"
         );
+        // The form's field is asked of the node the need reads: the far end of its link.
+        at.borrow_mut().clear();
+        kept_out(&verdict, Some(Some(far)), &note);
+        assert_eq!(*at.borrow(), vec![Some(far), Some(far)]);
+        let cut = kept_out(&verdict, Some(None), &|_, _| false);
+        assert!(!cut.to_json().contains("41"), "no far end: kept");
         assert_eq!(
             changes_said("count", c).unwrap().0,
             "; its count becomes 41 in 2 s, by the world's fill, which is not as needed; the world's sprout in 60 s \
