@@ -2883,9 +2883,7 @@ impl Map {
                 }
                 // From the start's own piece back to it, only after leaving it: its line inside the piece is the
                 // direct route, which [`Map::route`] weighs against this search.
-                if q == to.piece
-                    && !(same && sc.seen[u as usize].3 == q)
-                    && !skip.skips(q, u, goal)
+                if q == to.piece && !(same && sc.seen[u as usize].3 == q) && !skip.skips(q, u, goal)
                 {
                     let mid = self.portals[u as usize].mid();
                     let d = self.run(sc, q, mid, goal_xz);
