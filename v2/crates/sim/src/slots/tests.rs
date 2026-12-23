@@ -3068,7 +3068,7 @@ fn i9480_the_wait_for_a_cabin_is_for_the_next_with_a_free_place() {
     println!("#9480 at {t}: {riders:?} full, back at {full}; {them:?} at {first}; then {second}");
     assert!(full < first && first < second);
     for (taken, at) in [(Vec::new(), first), (them, second)] {
-        let ask = |now| slots.boardable_seat_unless(wheel, now, &|s| taken.contains(&s));
+        let ask = |now| slots.boardable_seat_unless(wheel, now, None, &|s| taken.contains(&s));
         let r = ask(t).expect_err("none at the platform");
         let s = (at - t + S - 1) / S;
         let said = format!("stop at {at} us, in {s} s; next: wait {s} s, then ask again");
@@ -3087,12 +3087,20 @@ fn i9480_the_wait_for_a_cabin_is_for_the_next_with_a_free_place() {
         assert!(ask(t + s * S).is_ok(), "asked again then");
     }
     let r = slots
-        .boardable_seat_unless(wheel, t, &|_| true)
+        .boardable_seat_unless(wheel, t, None, &|_| true)
         .expect_err("none at the platform");
     assert_eq!(r.refusal.name, "boarding-frame-away");
     assert_eq!(r.next, None, "{r}");
     let said = "no place in them is free; next: wait until one is free, or ask for another place";
     assert!(r.refusal.detail.ends_with(said), "{r}");
+    // A rider's own place is free to it: with every other taken, the wait is for its own gondola.
+    let (rider, own) = (w.bodies[0], riders[0]);
+    let r = slots
+        .boardable_seat_unless(wheel, t, Some(rider), &|s| s != own)
+        .expect_err("none at the platform");
+    let s = u64::try_from((back(own, t) - t + S - 1) / S).expect("ahead");
+    let wait = replica::intents::NextStep::Wait { s };
+    assert_eq!(r.next.as_deref(), Some(&wait), "{r}");
 }
 
 /// P4e R2: a rise never lands on a standing body. Body 0 seated, another body comes to stand on the chair's stand
@@ -5371,7 +5379,9 @@ fn i7265_a_place_of_the_thing_beyond_a_step_over_is_refused_and_the_body_stays_s
     );
     let e = out[0].1.as_ref().expect_err("refused");
     assert_eq!(e.name, "out-of-reach");
-    assert!(e.detail.contains("step over"), "says why: {e}");
+    // #9480: how far in metres, and the next step.
+    let words = "slot 2: 3.1 m from the place it sits in, and a step over reaches 3 m; next: rise, walk there, then ask again";
+    assert!(e.detail.ends_with(words), "says why: {e}");
     assert_eq!(w.slots.holder_in(w.chair, 1), Some(b), "still seated");
     assert!(w.due.is_empty() && w.moves.is_empty(), "nothing started");
 }
