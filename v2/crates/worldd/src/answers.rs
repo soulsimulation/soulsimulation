@@ -3568,7 +3568,11 @@ impl Clock {
         if reason.as_str() != "resource-held" || !words.contains(&by_seat) {
             return None;
         }
-        let body = self.life.as_ref()?.life.body_of(*soul)?;
+        // A world with no lives keeps a Soul's body under the Soul's own id ([`body_of`]).
+        let body = match &self.life {
+            Some(l) => l.life.body_of(*soul)?,
+            None => *soul,
+        };
         let slots = &self.bodies.as_ref()?.slots;
         let thing = slots.held_by(body)?;
         let how = match slots.stance(body) {
