@@ -5,7 +5,7 @@ import { appendFileSync, mkdirSync, openSync, readFileSync, readdirSync } from '
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 const a = Object.fromEntries(process.argv.slice(2).join(' ').split('--').filter(Boolean).map((x) => { const [k, ...v] = x.trim().split(' '); return [k, v.join(' ')]; }));
-const out = resolve(a.out), src = resolve(a.client), bin = resolve(a.bin), pkg = resolve(a.pkg), R = process.cwd();
+const out = resolve(a.out), src = a.client === 'pinned' ? (await (await import(join(process.cwd(), 'tools/lib/pinned-client.mjs'))).pinnedClient()).src : resolve(a.client), bin = resolve(a.bin), pkg = resolve(a.pkg), R = process.cwd();
 mkdirSync(out, { recursive: true });
 process.env.SOUL_CLIENT_SRC = src; process.env.HOME = join(out, 'home'); mkdirSync(process.env.HOME, { recursive: true });
 process.env.V2_BIN = bin; process.env.SOULS_HOME = join(out, 'souls');
