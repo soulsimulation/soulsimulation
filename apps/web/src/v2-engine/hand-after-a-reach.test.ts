@@ -35,7 +35,7 @@ async function template(name: string) {
 
 /** A take or a put by a standing body: the hand (1 left, 2 right), how far ahead and to the right the thing is (mm), and what cuts the reach
  *  short, µs after the world's moment: a walk, another move, sitting down, or the next reach. */
-type Reach = { mode: 'take' | 'put'; hand: 1 | 2; ahead?: number; aside?: number; walk?: number; move?: [name: string, after: number, lasts: number];
+type Reach = { mode: 'take' | 'put'; hand: 1 | 2; ahead?: number; aside?: number; walk?: number; move?: [name: string, after: number, lasts: number]; /** How high the first thing's grip lies, mm; 800 if not said. */ high?: number;
   /** It sits all along (with a second thing, facing them); it begins to sit down this long after; this long after it takes (or puts) a second thing, with the other hand, so far ahead and aside. */
   seated?: true; sitsDown?: number; then?: { after: number; ahead: number; aside: number; mode?: 'put' };
   /** #9685: and this long after the first moment the hand that took the first thing lays it down, so far ahead and aside. */
@@ -63,7 +63,7 @@ function takesOf(r: Reach) {
   b.receive({ t: 'snapshot', s: { nodes: [node('w.0', null, 'souls:place@1', [0, 0, 0], { family }), ...(r.rides === undefined ? [] : [node('r.1', 'w.0', 'fixture:ride@1', [0, 0, 0], { course: new Uint8Array([1]) })]),
     node('k.1', null, 'souls:kind@1', [0, 0, 0], { defines: CUP, entry: enc({ owner: 'thing', points: { grip: { role: 'grip', at_mm: [0, 40, 0] } } }) }),
     ...(r.thing ? [node('k.3', null, 'souls:kind@1', [0, 0, 0], { defines: r.thing.kind, entry: enc({ owner: 'thing', points: { grip: { role: 'grip', at_mm: r.thing.grip } } }) })] : []),
-    node('k.2', null, 'souls:kind@1', [0, 0, 0], { defines: TABLE, entry: enc({ owner: 'thing', slots: r.seated || r.sitsDown !== undefined ? { seat: { admits: 'body', posture: 'sit', at_mm: [0, 460, 0], yaw_mdeg: r.seated && r.then ? 90_000 : 0 } } : {} }) }), node('t.1', floor, TABLE, [0, 0, 0], { slots: [[1, 0, 460, 0, r.seated && r.then ? 90_000 : 0, 1], [2, r.ahead ?? 450, 760, r.aside ?? 0, 0, 1], [3, r.then?.ahead ?? 450, 760, r.then?.aside ?? 0, 0, 1], ...(r.lays ? [[4, r.lays.ahead, 760, r.lays.aside, 0, 1]] : [])] }), ...(r.then ? [second] : []),
+    node('k.2', null, 'souls:kind@1', [0, 0, 0], { defines: TABLE, entry: enc({ owner: 'thing', slots: r.seated || r.sitsDown !== undefined ? { seat: { admits: 'body', posture: 'sit', at_mm: [0, 460, 0], yaw_mdeg: r.seated && r.then ? 90_000 : 0 } } : {} }) }), node('t.1', floor, TABLE, [0, 0, 0], { slots: [[1, 0, 460, 0, r.seated && r.then ? 90_000 : 0, 1], [2, r.ahead ?? 450, (r.high ?? 800) - 40, r.aside ?? 0, 0, 1], [3, r.then?.ahead ?? 450, (r.high ?? 800) - 40, r.then?.aside ?? 0, 0, 1], ...(r.lays ? [[4, r.lays.ahead, (r.high ?? 800) - 40, r.lays.aside, 0, 1]] : [])] }), ...(r.then ? [second] : []),
     r.seated ? sits : node('b.7', floor, BODY, r.walksIn === undefined ? [0, 0, 0] : [Math.round(Math.cos(way) * walked(AT - 2_500_000)), 0, Math.round(Math.sin(way) * walked(AT - 2_500_000))], { ...worn, soul: 'fixture-soul', ...walker }), r.mode === 'put' ? { ...cup, parent: 'b.7', slot: r.hand } : cup], removed: [] } } as never);
   const moves = r.move ? [{ body: 'b.7', name: r.move[0], start: AT + r.move[1], ends: [AT + r.move[1] + r.move[2] / 2, AT + r.move[1] + r.move[2]], target: null as string | null, run: 'm' }] : [];
   if (r.sitsDown !== undefined) moves.push({ body: 'b.7', name: 'souls:sit', start: sat - 500_000, ends: [sat, sat + 300_000], target: 't.1', run: 's' });
@@ -531,6 +531,35 @@ test('#9685: a body that takes or lays down two things, at once or one soon afte
       }); }
     }
   } finally { setHumanGround(null); for (const [what, m] of Object.entries(most)) t.diagnostic(`${what}: the first thing ${m[0].toFixed(0)} mm from its hand, the second ${m[1].toFixed(0)} mm; a hand ${m[2].toFixed(0)} mm in a frame, the chest ${m[3].toFixed(1)} degrees, the head ${m[4].toFixed(1)}`); }
+});
+/** #9788: a thing low down (mm up, ahead, aside) and how near the hand comes to it, m: on the ground right beside the feet the arm, the squat and the bend together leave the rest. */
+const LOW: [high: number, ahead: number, aside: number, near: number][] = [500, 200, 40].flatMap((high) => ([[420, -160], [50, -430], [600, -200]] as const).map(([ahead, aside]) => [high, ahead, aside, high === 40 && ahead !== 420 ? .15 : .05] as [number, number, number, number]));
+test('#9788: a body goes down for a thing that lies low: its hand is there at the world\'s moment, its feet stay, its hips are pulled down no faster than looks possible, and it is up again', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) {
+      const tpl = await template(name);
+      for (const [high, ahead, aside, near] of LOW) for (const how of ['takes', 'lays down', 'walks up and takes', 'takes and walks off'] as const) await t.test(`${name} ${how}, ${high} mm up, ${ahead} ahead, ${aside} aside`, (c) => {
+        const hand = how === 'lays down' ? 2 : 1, flip = hand === 1 ? 1 : -1, thing = new THREE.Vector3(ahead / 1000, high / 1000, aside * flip / 1000), walks = how === 'walks up and takes';
+        const r: Reach = { mode: how === 'lays down' ? 'put' : 'take', hand, high, ahead, aside: aside * flip, ...(walks ? { walksIn: 0 } : {}), ...(how === 'takes and walks off' ? { walk: 200_000 } : {}) };
+        const hips: number[] = [], ms: number[] = [], feet: THREE.Vector3[][] = []; let off = Infinity;
+        const f = play(tpl, r, 5, (x) => {
+          const v = [...(x.body as unknown as { views: Map<string, { spine: { body: THREE.Object3D }; legs: { foot: THREE.Object3D }[] }> }).views.values()][0], at = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3());
+          hips.push(at(v.spine.body).y); ms.push(x.ms); feet.push(v.legs.map((l) => at(l.foot)));
+          if (Math.abs(x.ms) < 1) off = x.palm[hand === 1 ? 'left' : 'right'].clone().add(x.root.position).distanceTo(thing);
+        });
+        let hard = 0, far = 0, when = 0, slid = 0;
+        for (let i = 2; i < hips.length; i++) if (ms[i] > -750 && ms[i] < 1_300) hard = Math.max(hard, Math.abs(hips[i] - 2 * hips[i - 1] + hips[i - 2]) * 3600);
+        for (let k = 1; k < f.length; k++) for (const s of ['left', 'right'] as const) { const d = f[k].palm[s].distanceTo(f[k - 1].palm[s]); if (d > far) [far, when] = [d, f[k].ms]; }
+        for (let i = 0; i < feet.length; i++) if (ms[i] <= (how === 'takes and walks off' ? 190 : 2_400)) for (const k of [0, 1]) slid = Math.max(slid, feet[i][k].distanceTo(feet[0][k]));
+        const low = Math.min(...hips), said = `hand ${(off * 1000).toFixed(0)} mm off, hips ${(hips[0] - low).toFixed(2)} m down at ${hard.toFixed(0)} m/s2, a hand ${(far * 1000).toFixed(0)} mm in a frame at ${when.toFixed(0)} ms, feet ${(slid * 1000).toFixed(0)} mm`;
+        c.diagnostic(said);
+        assert.ok(off < (walks ? .16 : near), said); assert.ok(far <= ONE_FRAME, said);
+        if (!walks) { assert.ok(slid < .01, said); assert.ok(hard <= 18, said); }
+        if (how === 'takes' || how === 'lays down') assert.ok(Math.abs(hips.at(-1)! - hips[0]) < .02, 'up again');
+      });
+    }
+  } finally { setHumanGround(null); }
 });
 test('#9685: the record of a hand of its own is only in the chunks of a body that reaches with both', () => {
   const says = (r: Reach) => takesOf(r).flatMap(({ take }) => take.changes).filter((c) => c[2] === 'reaches').map((c) => c[3]);

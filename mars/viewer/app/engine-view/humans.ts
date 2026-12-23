@@ -54,7 +54,7 @@ import { disposeSkeletons } from '../../lib/three-resources.ts';
 import { seatHeight } from './fixtures.ts';
 import {blendWaterFoot} from './water-foot-blend.ts';
 import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armsOf, clamp01, contact, curlHand, legTo, legsOf, palm, place, restHand, setWorldQuat, smooth, spineOf, swing, turn, type Arm, type Leg, type Spine } from './rig.ts';
-import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, kneelDrop, reachDown, reachTurn, shoulderAt, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
+import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, downTime, kneelDrop, reachDown, reachTurn, shoulderAt, SQUAT_HIP, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
 import { groundFootLift } from './ground-foot-fit.ts';
 import { flightOf, gaitAt, stairFootTarget, type Flight, type Gait } from './stair-gait.ts';
 import {measureStairRigContact,stairContactEnvelope,stairBearingRotation,type StairRigContact} from './stair-rig-contact.ts';
@@ -317,6 +317,8 @@ type View = {
   takenAt?: { left?: { at: [number, number, number]; age: number }; right?: { at: [number, number, number]; age: number } };
   /** #9685: by hand, where to and for how long (s) it has reached, where one reach begins before another is over; absent: one reach (`handAt`). */
   reaches?: SampledHuman['takenAt'];
+  lows?: SampledHuman['lows'];
+  lowDepths?: Map<string, number>;
   /** #8127: the activity this body does on the world's beat as a member of one (v2 takes.ts `onBeat`); absent: its own phase. */
   onBeat?: string;
   prevAct?: string;
@@ -500,6 +502,9 @@ export type SampledHuman = {
   takenAt?: { left?: { at: [number, number, number]; age: number }; right?: { at: [number, number, number]; age: number } };
   /** #9685: by hand, where to and for how long (s) it has reached, where one reach begins before another is over; absent: one reach (`handAt`). */
   reaches?: SampledHuman['takenAt'];
+  /** #9788: what this body goes down for: the hand, where its thing is from the body at the world's moment (m ahead, to its right, up),
+   *  how long ago that was, how long it has to go down, how much of that it stands, and how long after the moment it leaves, once it does (s). */
+  lows?: readonly { hand: 'left' | 'right'; f: number; lat: number; up: number; t: number; has: number; stood: number; off?: number }[];
   /** #8127: the activity this body does on the world's beat as a member of one (v2 takes.ts `onBeat`); absent: its own phase. */
   onBeat?: string;
   /** #5624: the newest one-off gesture as the take records it (v2 takes.ts `gestureSpan`, world µs), from its start until
@@ -1159,7 +1164,7 @@ export class HumanViews {
       v.activity = act;
       if(v.handActuator&&!f.handActuator)v.lastHandActuator=v.handActuator;else if(f.handActuator)v.lastHandActuator=undefined;
       v.handActuator=f.handActuator;v.handActuatorTime=f.handActuatorTime;v.watering=f.watering;v.wateringTime=f.wateringTime;v.letGo=f.letGo;v.letGoTime=f.letGoTime;v.cup=f.cup;v.cupTime=f.cupTime;v.transfer=f.transfer;v.transferTime=f.transferTime;
-      v.itemPose=f.itemPose; v.formPress=formPresses(f.formPress); v.pointAim=pointAimOf(f.pointAim); v.pointAimTime=f.pointAimTime; v.gestureHand=f.gestureHand; v.handAt=f.handAt; v.otherAt=f.otherAt; v.takenAt=f.takenAt; v.reaches=f.reaches; v.onBeat=f.onBeat; v.gestureSpan=f.gestureSpan; v.gestureSpanTime=f.gestureSpanTime;
+      v.itemPose=f.itemPose; v.formPress=formPresses(f.formPress); v.pointAim=pointAimOf(f.pointAim); v.pointAimTime=f.pointAimTime; v.gestureHand=f.gestureHand; v.handAt=f.handAt; v.otherAt=f.otherAt; v.takenAt=f.takenAt; v.reaches=f.reaches; v.lows=f.lows; v.onBeat=f.onBeat; v.gestureSpan=f.gestureSpan; v.gestureSpanTime=f.gestureSpanTime;
       v.sleepPose = f.sleepPose;
       v.shore = f.shore;
       v.shoreTime = f.shoreTime;
@@ -1644,14 +1649,16 @@ export class HumanViews {
     // the other's changes nothing at once; and each takes from the other as much of the chest's turn to its side as it is out
     // itself, which the other's bend makes up for.
     const gone = (hand: 'left' | 'right') => { const l = v.prevReach?.find((l) => l.moved && l.hand === hand); return l ? smooth(l.age / HELD_ARM_EASE) : 1; };
-    const leans = !(freeBody && !posed && !gait && !fp && !gripping && !hasHands && proneW === 0 && v.dims && v.spine && !act?.lying) ? [] : [
+    const leansFree = freeBody && !posed && !gait && !fp && !gripping && !hasHands && proneW === 0 && v.dims && v.spine && !act?.lying;
+    const leans = !leansFree ? [] : [
       ...(sitW === 0 && !SEATED.has(v.base) && act0?.reach ? SIDES.flatMap((hand) => { const r = reaching[hand]; return r?.at ? [{ at: r.at, hand, from: [h.position.x, h.position.z] as const, yaw, k: r.k * gone(hand) }] : []; }) : []),
       ...(v.prevReach ?? []).filter((l) => l.age < REACH_LEAN_OUT).map((l) => ({ ...l, k: l.moved ? (reaching[l.hand]?.k ?? 0) * (1 - gone(l.hand)) : reachOut(tSec, h.name, l.ran ?? 9) * (1 - smooth(l.age / REACH_LEAN_OUT)) })),
-    ].filter((l) => l.k > 0).map((l, _, all) => { const turns = 1 - Math.min(1, all.reduce((k, o) => o.hand === l.hand ? k : k + o.k, 0)); const to = reachLean(v, l, turns, sitW > 0); return { ...l, turns, bend: to.bend * l.k, drop: to.drop * l.k }; });
+    ].filter((l) => l.k > 0).map((l, _, all) => { const turns = 1 - Math.min(1, all.reduce((k, o) => o.hand === l.hand ? k : k + o.k, 0)); return { ...l, turns, bend: reachLean(v, l, turns, 1 - sitW) * l.k }; });
+    const down = leansFree ? hipsDown(v) * (1 - sitW) : 0;
     const lean = Math.min(REACH_LEAN_MAX, Math.max(...SIDES.map((hand) => bendOf(leans, hand)))), leanTurn = leans.reduce((sum, l) => sum + (l.hand === 'left' ? 1 : -1) * l.turns * reachTurn(l.bend), 0);
     // (a walk draws no activity's frame: the reach's own small lean straightens here too)
     const leanLeft = v.activity !== 'reach' && !own && leans.length ? REACH_LEAN * Math.max(...leans.map((l) => l.k)) : 0;
-    if (!(lean > 0 || leanLeft > 0 || v.formPress || footFit || freeFootFit || runFallback || waterFrom || water || expression || Math.abs(gaze) > 1e-5 || sitW > 0 || warmW > 0 || gripping || hasHands || posed || gait || fp || proneW > 0 || act || lib.cur || lib.prev || lib.talk || wantProp || canonicalHeld || handGame || floorTransition || freeStandingContacts)) return;
+    if (!(lean > 0 || down > 0 || leanLeft > 0 || v.formPress || footFit || freeFootFit || runFallback || waterFrom || water || expression || Math.abs(gaze) > 1e-5 || sitW > 0 || warmW > 0 || gripping || hasHands || posed || gait || fp || proneW > 0 || act || lib.cur || lib.prev || lib.talk || wantProp || canonicalHeld || handGame || floorTransition || freeStandingContacts)) return;
     for (const s of v.saved) { s.p.copy(s.o.position); s.q.copy(s.o.quaternion); }
     v.layered = true;
     _fwd.set(Math.cos(yaw), 0, Math.sin(yaw)); // engine yaw 0 faces +x; holder.rotation.y = -yaw
@@ -1699,7 +1706,7 @@ export class HumanViews {
       if (footFit && !seatClip) fitGroundFeet(v, h);
       else if (freeFootFit && !seatClip) { const support = uprightLegs(v, h) * (fitHeld ? 1 : fitOut); if (support > 0) fitGroundFeet(v, h, support); }
       if (sitW <= 0 && pz.bend > 1e-4 && v.spine) bendTorso(v.spine, pz.bend);
-      if (lean > 0) leanOver(v, lean, leanTurn, leans, sitW > 0);
+      if (lean > 0 || down > 0) leanOver(v, lean, leanTurn, down, leans, sitW > 0);
       if (leanLeft > 0) bendTorso(v.spine!, leanLeft);
     }
     if (keep) {
@@ -3358,28 +3365,49 @@ function postureLegs(v: View, pz: Posture, knees?: readonly (THREE.Vector3 | nul
   });
 }
 
-/** #8856: how much farther than the reach's own small lean this body, where it stands in a reach, bends for it, rad. */
-function reachLean(v: View, { at, hand, from, yaw }: Pick<ReachLeft, 'at' | 'hand' | 'from' | 'yaw'>, turns: number, sits: boolean): { bend: number; drop: number } {
-  const c = Math.cos(yaw), s = Math.sin(yaw), x = at[0] - from[0], z = at[2] - from[1], lat = z * c - x * s;
-  const t: Target = { f: x * c + z * s, lat: hand === 'left' ? Math.min(lat, -0.01) : Math.max(lat, 0.01), up: at[1] - v.rig.holder.position.y };
-  const to = reachDown(v.dims!, t, REACH_LEAN, REACH_LEAN_MAX, turns, sits ? 0 : undefined);
-  return { bend: to.bend - REACH_LEAN, drop: to.drop };
+/** #9788: how low this body may go for `l`, m below standing: a full squat, the bent shoulder no nearer than most of an arm above the thing
+ *  (one far off is leaned for), and no more than the hips come down in the time they have at 18 m/s2 (6 d / t2 at either end of the
+ *  ease); the bend makes up for the rest. */
+const lowest = (v: View, l: { up: number; stood: number }) => { const d = v.dims!; return Math.max(0, Math.min(d.hipH - SQUAT_HIP, 3 * l.stood ** 2, shoulderAt(d, { ...NEUTRAL, bend: REACH_LEAN_MAX }).up - l.up - 0.6 * d.armLen)); };
+const lowTarget = (l: { hand: 'left' | 'right'; f: number; lat: number; up: number }): Target => ({ f: l.f, lat: l.hand === 'left' ? Math.min(l.lat, -0.01) : Math.max(l.lat, 0.01), up: l.up });
+/** #9788: how far the hips are down for the low things this body takes or lays down, m. They have a clock of their own, by the world's
+ *  moment and how far down it is: down when the world has the hand there (a quarter of it already on the last steps of a walk), for as
+ *  long as the arm stays out, and up again; a body that leaves comes up as it goes. One hand's own add up to the lower at most, and of the two hands the lower one says it. */
+function hipsDown(v: View): number {
+  if (!v.lows?.length) { v.lowDepths = undefined; return 0; }
+  return Math.max(...SIDES.map((hand) => {
+    let sum = 0, most = 0;
+    for (const l of v.lows!) if (l.hand === hand) {
+      const known = v.lowDepths ??= new Map(), key = `${l.f} ${l.lat} ${l.up} ${l.stood}`;
+      let d = known.get(key); if (d === undefined) known.set(key, d = reachDown(v.dims!, lowTarget(l), REACH_LEAN, REACH_LEAN_MAX, 1, lowest(v, l)).drop);
+      const off = l.off ?? Infinity, stays = Math.min(0.3, off), gone = (has: number) => smooth(1 + Math.min(l.t, off, 0) / Math.min(has, Math.max(0.4, downTime(d))));
+      sum += d * (0.25 * gone(l.has) + 0.75 * gone(l.stood)) * (1 - smooth(Math.max(0, l.t - stays) / Math.max(0.5, 1.2 * downTime(d))));
+      most = Math.max(most, d);
+    }
+    return Math.min(sum, most);
+  }));
+}
+
+/** #8856: how much farther than the reach's own small lean this body, where it stands in a reach, bends for it, rad: with its hips as far
+ *  down as they go for it (#9788), as much of that as it stands (`stands`). */
+function reachLean(v: View, { at, hand, from, yaw }: Pick<ReachLeft, 'at' | 'hand' | 'from' | 'yaw'>, turns: number, stands: number): number {
+  const c = Math.cos(yaw), s = Math.sin(yaw), x = at[0] - from[0], z = at[2] - from[1], up = at[1] - v.rig.holder.position.y, low = v.lows?.find((l) => l.hand === hand && Math.abs(l.up - up) < 0.02);
+  return reachDown(v.dims!, lowTarget({ hand, f: x * c + z * s, lat: z * c - x * s, up }), REACH_LEAN, REACH_LEAN_MAX, turns, low ? lowest(v, low) * stands : 0).bend - REACH_LEAN;
 }
 
 /** #8856: the body bent at the hips by `bend`: the hips go back to balance it and down only as far as the legs need to
- *  stay on the feet, which stay where they are; the chest turns the reaching
+ *  stay on the feet, which stay where they are, or (#9788) by `down`; the chest turns the reaching
  *  shoulder forward by `aside` (to the right); the arm that does not reach hangs. `sits`: the seat has the hips' height. */
-function leanOver(v: View, bend: number, aside: number, leans: readonly { hand: 'left' | 'right'; bend: number; drop: number }[], sits: boolean) {
-  const low = sits ? 0 : Math.max(...SIDES.map((hand) => leans.reduce((sum, l) => l.hand === hand ? sum + l.drop : sum, 0)));
+function leanOver(v: View, bend: number, aside: number, down: number, leans: readonly { hand: 'left' | 'right'; bend: number }[], sits: boolean) {
   const d = v.dims!, back = shoulderAt(d, { ...NEUTRAL, bend }).back;
   // each knee keeps the way it points (from the middle of hip and ankle): turned to a way of its own it snapped 8 cm aside
   // in the first and the last frame of every lean
   const knees = v.legs.map((l) => { const way = l.lower.getWorldPosition(V()).addScaledVector(l.upper.getWorldPosition(_hip), -0.5).addScaledVector(l.foot.getWorldPosition(_tmp), -0.5); return way.lengthSq() > 1e-8 ? way : null; });
-  postureLegs(v, { ...NEUTRAL, bend, drop: sits ? 0 : Math.max(low, (d.hipH - d.ankleH - Math.sqrt(Math.max(0, (0.998 * d.legLen) ** 2 - back * back))) * smooth(bend / 0.2)) }, knees);
+  postureLegs(v, { ...NEUTRAL, bend, drop: sits ? 0 : Math.max(down, (d.hipH - d.ankleH - Math.sqrt(Math.max(0, (0.998 * d.legLen) ** 2 - back * back))) * smooth(bend / 0.2)) }, knees);
   bendTorso(v.spine!, bend);
   turn(v.spine!.torso, V().copy(UP).multiplyScalar(Math.cos(bend)).addScaledVector(_fwd, Math.sin(bend)), -aside);
   v.rig.holder.updateMatrixWorld(true);
-  const most = Math.max(...SIDES.map((hand) => bendOf(leans, hand))), reaches = (hand: 'left' | 'right') => bendOf(leans, hand) / most;
+  const most = Math.max(...SIDES.map((hand) => bendOf(leans, hand))), reaches = (hand: 'left' | 'right') => most > 0 ? bendOf(leans, hand) / most : 1;
   v.arms.forEach((_, i) => { const k = reaches(armSide(v, i)); if (k < 1) dangle(v, bend, v.arms.map((_, j) => i === j ? 0 : 1), 0, 1 - k); });
   v.rig.holder.updateMatrixWorld(true);
 }

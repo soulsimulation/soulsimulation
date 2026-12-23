@@ -131,10 +131,10 @@ export const reachTurn = (more: number) => { const k = Math.max(0, Math.min(1, m
 /** #8856: how far a body on its feet bends at the hips for one hand to reach `t`, rad: the least bend, from `least` on,
  *  that brings the thing within the arm's reach, or, where none up to `most` does, the one that brings the shoulder
  *  nearest to it. The knees stay as they are: a person leans over a table, they do not squat at it. `turns`: how much of its turn
- *  the chest has for this hand, 0 with the other hand out as far (#9685). */
-/** #9788: the same for a thing no bend brings near enough: the hips go down too, both feet where they stand, by the least that does
- *  (at most to `lowest` below standing). */
-export function reachDown(d: Dims, t: Target, least: number, most: number, turns: number, lowest = Math.max(0, d.hipH - SQUAT_HIP)): { bend: number; drop: number } {
+ *  the chest has for this hand, 0 with the other hand out as far (#9685).
+ *  #9788: for a thing no bend brings near enough the hips go down too, both feet where they stand, by the least that does, at most
+ *  `lowest`. */
+export function reachDown(d: Dims, t: Target, least: number, most: number, turns: number, lowest: number): { bend: number; drop: number } {
   const from = bendFor(d, t, least, most, turns);
   if (from.short <= 0 || !(lowest > 0)) return { bend: from.bend, drop: 0 };
   const down = (drop: number) => bendFor(d, { ...t, up: t.up + drop }, least, most, turns);
@@ -193,6 +193,10 @@ export function solvePosture(d: Dims, ts: Target[], style: Style, reach = PLAN_R
   }
   return best;
 }
+
+/** The shortest time a body's hips take to go down (or come up) by `depth` m, s: eased at both ends, they are never
+ *  pulled down faster than they would fall. */
+export const downTime = (depth: number) => Math.max(0.3, Math.sqrt(6 * Math.max(0, depth) / 9.81));
 
 /** Move `cur` toward `goal` at most `rate` × full range per call (drop in m, bend in rad, kneel 0–1). */
 export function approach(cur: Posture, goal: Posture, k: number): Posture {
