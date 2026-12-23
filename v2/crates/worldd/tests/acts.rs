@@ -797,13 +797,18 @@ fn world_of(g: Id, changes: Vec<(Id, Change)>) -> Replica {
         .into_iter()
         .enumerate()
         .map(|(k, (node, change))| {
+            // An entry's audience is that of what it creates: a thing kept from most is written in an entry of its own.
+            let audience = match &change {
+                Change::Create { audience, .. } => *audience,
+                _ => Audience::Everyone,
+            };
             Effect {
                 envelope: Envelope {
                     sequence: k as u64,
                     at: 0,
                     cause: Cause::World,
                     actor: Actor::World,
-                    audience: Audience::Everyone,
+                    audience,
                     node,
                 },
                 body: Body::Changes(vec![ChangeRec {
