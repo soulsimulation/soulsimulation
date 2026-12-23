@@ -4,7 +4,7 @@
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use sim::log::compact::{Cut, cut_path, prepare, read_cut};
+use sim::log::compact::{Cut, begin_at, cut_path, prepare, read_cut};
 use sim::log::{At, FileStore, Log, look};
 
 const BIG: usize = 64 << 10;
@@ -164,4 +164,66 @@ fn i3837_a_cut_that_does_not_check_is_refused_by_name_never_read_from_byte_0() {
     std::fs::write(cut_path(&path), bytes).unwrap();
     let err = Log::open(FileStore::open(&path).unwrap(), 1).err().unwrap();
     assert_eq!(err.name, "log-cut-bad");
+}
+
+/// #9916: a log that lost records a checkpoint holds is begun anew at the checkpoint's record. The old one is kept whole
+/// with its cut, whatever moment the first try was stopped at, and what is written from then on is read back, from the
+/// checkpoint's place too.
+#[test]
+fn i9916_a_log_begun_at_a_checkpoints_record_keeps_the_old_one_and_takes_what_comes_after() {
+    // The checkpoint of record 40 is read on from its own record, or from one before it.
+    for (tag, record) in [("at", 40), ("before", 38)] {
+        let path = fresh(&format!("i9916-{tag}"));
+        let (log, at) = written(&path, 10, 25);
+        let cut = Cut { at, note: 7 };
+        drop(prepare(&path, cut, log.durable_at()).unwrap());
+        drop(log);
+        let old = std::fs::read(&path).unwrap();
+        let place = At {
+            record,
+            offset: old.len() as u64 + 5_000,
+            crc: 77,
+        };
+        let kept = path.with_file_name("log.lost-1");
+        let begun = || {
+            let held = FileStore::open(&path).unwrap();
+            let aside = begin_at(&path, 40, Some(place), 1).unwrap();
+            drop(held);
+            assert_eq!(aside.as_deref(), Some(kept.as_path()));
+            assert_eq!(std::fs::read(&kept).unwrap(), old, "whole");
+            assert_eq!(read_cut(&kept).unwrap(), Some(cut), "with its cut");
+            assert!(!path.with_file_name("log.lost-2").exists());
+            let now = read_cut(&path).unwrap().expect("a cut").at;
+            assert_eq!(now.record, 40);
+            assert_eq!(now == place, record == 40);
+            assert!(now.offset > old.len() as u64);
+        };
+        begun();
+        // Stopped after the old log had its second name, then after the new cut was written: the old log still there.
+        for new_cut in [false, true] {
+            std::fs::remove_file(&path).unwrap();
+            std::fs::hard_link(&kept, &path).unwrap();
+            if !new_cut {
+                std::fs::copy(cut_path(&kept), cut_path(&path)).unwrap();
+            }
+            begun();
+        }
+        for n in [0, 3] {
+            let store = FileStore::open(&path).unwrap();
+            let (mut log, found) = Log::open_at(store, 1, Some(place)).unwrap();
+            assert_eq!((found.first, found.records.len()), (40, n));
+            for i in n as u64..3 {
+                assert_eq!(log.append(payload(i)).unwrap(), 40 + i);
+            }
+            log.wait_durable(43).unwrap();
+        }
+        let after: Vec<_> = (0..3).map(payload).collect();
+        assert_eq!(reopened(&path), (40, after));
+    }
+    // One that held nothing is not kept.
+    let path = fresh("i9916-empty");
+    drop(FileStore::open(&path).unwrap());
+    assert_eq!(begin_at(&path, 40, None, 1).unwrap(), None);
+    assert!(!path.with_file_name("log.lost-1").exists());
+    assert_eq!(reopened(&path), (40, vec![]));
 }
