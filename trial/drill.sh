@@ -1,0 +1,81 @@
+# drill.sh <checkout> <its target folder> <runbook> <name>: root, a machine with systemd. A throwaway world, made-up words.
+set -euo pipefail
+src=$1 bin=$2/debug book=$3 name=$4 here=$(cd "$(dirname "$0")" && pwd)
+made=$RUNNER_TEMP/made-$name data=/var/lib/souls lib=/usr/local/lib/souls
+W=$(cat "$made/instance") at=$data/worlds/worlds/$W commit=$(git -c safe.directory='*' -C "$src" rev-parse HEAD) bad=0
+test_bin() { DRILL=$1 "$TRIAL_BIN" --ignored --exact "$2" --nocapture --test-threads 1; }
+id souls > /dev/null 2>&1 || useradd --system souls
+systemctl stop "worldd@$W" 2> /dev/null || true
+rm -rf "$data" "$lib" /etc/souls
+mkdir -p "$data/worlds/worlds" "$data/releases/$commit/bin" "$lib" /etc/souls /etc/systemd/system/worldd@.service.d
+chown souls:souls "$data" "$data/worlds" "$data/worlds/worlds"
+cp "$bin/ops" "$data/releases/$commit/bin/ops"
+cp "$bin/worldd" "$bin/supervisor" "$lib/"
+install -m 640 -g souls "$made/recovery.key" /etc/souls/recovery.key
+printf '%s\n' "WORLDD_STORE=folder:$data/bucket/store" "SOULS_BACKUP_URL=folder:$data/bucket/backup" "SOULS_BACKUP_KEY_FILE=/etc/souls/recovery.key" > /etc/souls/secrets.env
+chmod 600 /etc/souls/secrets.env
+# The release's own unit, but for what starts it: worldd itself in the launcher's place, so no directory is needed.
+sed -E "s|^ExecStart=.*|ExecStart=$lib/worldd serve --dir $data/worlds/worlds/%i --machine machine-a|; /^ExecStartPost=|^ExecStopPost=/d; s|^\[Service\]|[Service]\nRuntimeDirectory=tw\nRuntimeDirectoryPreserve=yes\nEnvironment=WORLDD_SOCKET=/run/tw/s|" "$src/v2/tools/ops/units/worldd@.service" > /etc/systemd/system/worldd@.service
+cp "$src/v2/tools/ops/units/worldd-install.conf" /etc/systemd/system/worldd@.service.d/10-install.conf
+systemctl daemon-reload
+
+fresh() {
+  systemctl stop "worldd@$W" 2> /dev/null || true
+  systemctl reset-failed "worldd@$W" 2> /dev/null || true
+  rm -rf "$at" "$data/bucket"
+  mkdir "$data/bucket"
+  cp -a "$made/world" "$at"
+  cp -a "$made/store" "$made/backup" "$data/bucket/"
+  chown -R souls:souls "$at" "$data/bucket"
+}
+since() { journalctl -u "worldd@$W" -o cat --after-cursor "$cursor"; }
+start() { cursor=$(journalctl -n 1 --show-cursor -o cat | sed -n 's/^-- cursor: //p'); systemctl start --no-block "worldd@$W"; }
+refused() {
+  start
+  for _ in $(seq 60); do line=$(since | grep -m1 'text-corrupt' || true); [ -z "$line" ] || break; sleep 1; done
+  [ -n "$line" ] || { echo "NO REFUSAL"; since | tail -5; return 1; }
+  sleep 4
+  echo "journal: $line"
+  echo "unit: $(systemctl show -p ActiveState,SubState,NRestarts,ExecMainStatus "worldd@$W" | tr '\n' ' ')"
+  file=$(sed -E 's/.*text-corrupt: (text|removed): the record at byte ([0-9]+) .*/\1/' <<< "$line") byte=$(sed -E 's/.*the record at byte ([0-9]+) .*/\1/' <<< "$line")
+}
+up() {
+  for _ in $(seq 90); do [ "$(systemctl show -p SubState --value "worldd@$W")" != running ] || break; sleep 1; done
+  [ "$(systemctl show -p SubState --value "worldd@$W")" = running ] || { echo "NOT UP"; journalctl -u "worldd@$W" -o cat -n 15; return 1; }
+  echo "up: $(journalctl -u "worldd@$W" -o cat -n 400 | grep 'started at tick' | tail -1)"
+}
+words() { # what every reference in its log reads as, from a copy of the stopped world
+  systemctl stop "worldd@$W"
+  rm -rf "$RUNNER_TEMP/look"; cp -a "$at" "$RUNNER_TEMP/look"
+  test_bin "$RUNNER_TEMP/look" read | sed -n 's/^.*reads \([0-9]* .*\)$/\1/p' | tee "$RUNNER_TEMP/now.txt"
+}
+same() { if [ "$(cut -d' ' -f2- "$RUNNER_TEMP/now.txt")" = "$1" ]; then echo "AS EXPECTED: $2"; else echo "NOT AS EXPECTED: $2"; bad=1; fi; }
+steps() {
+  python3 "$here/steps.py" "$book" "$W" "$file" "$byte" "$commit" "$@" > "$RUNNER_TEMP/steps.sh"
+  (cd "$src" && bash "$RUNNER_TEMP/steps.sh") 2>&1 | sed 's/^/  | /'
+  echo "file: $(stat -c '%U:%G %a %s' "$at/log.text/$file") bytes; the mend's folder: $(stat -c '%U %a' $data/words-mend.* | tail -1)"
+}
+all=$'1 the bread is warm\n(removed)\n3 the well is deep\n(removed)\n5 the lamp is lit\n6 rain is coming\n7 the gate is open\n8 good night'
+echo "########## $name: the world as it was"
+fresh; start; up; words; same "$all" "undamaged"
+echo "########## $name A: a byte of the 3rd sentence, which the backup holds"
+fresh; python3 "$here/damage.py" "$at/log.text/text" "3 the well" byte
+refused && steps && up && words && same "$all" "nothing lost" || bad=1
+echo "########## $name B: the length of the 3rd sentence points past the end"
+fresh; python3 "$here/damage.py" "$at/log.text/text" "3 the well" length
+if [ "$name" = v0.197 ]; then start; up && words || bad=1; echo "(0.197 starts and says nothing: $(since | grep -c text-corrupt || true) lines)"
+else refused && steps && up && words && same "$all" "nothing lost" || bad=1; fi
+echo "########## $name C: a byte of the first erasure in the list"
+fresh; python3 "$here/damage.py" "$at/log.text/removed" 0 byte
+refused && steps && up && words && same "$all" "nothing lost, erased words stay erased" || bad=1
+echo "########## $name D: a byte of the 6th sentence, said after the last copy"
+fresh; python3 "$here/damage.py" "$at/log.text/text" "6 rain" byte
+refused && steps && up && words && same $'1 the bread is warm\n(removed)\n3 the well is deep\n(removed)\n5 the lamp is lit\n(text-unknown)\n(text-unknown)\n(text-unknown)' "lost: the words since the copy" || bad=1
+echo "-- and one more sentence is said"
+start; up; DRILL_SOCKET=/run/tw/s DRILL_WORDS="9 a later sentence" test_bin "$at" speak | grep -a answer; sleep 3; words
+echo "########## $name E: as A, and no copy that reads (size=0)"
+fresh; python3 "$here/damage.py" "$at/log.text/text" "3 the well" byte
+refused && steps size=0 && up && words && same $'1 the bread is warm\n(removed)\n(text-unknown)\n(text-unknown)\n(text-unknown)\n(text-unknown)\n(text-unknown)\n(text-unknown)' "lost: the words from the damaged one on" || bad=1
+systemctl stop "worldd@$W"
+echo "########## $name: $([ "$bad" = 0 ] && echo "all as expected" || echo "SOMETHING IS NOT AS EXPECTED")"
+exit "$bad"

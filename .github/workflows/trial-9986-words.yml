@@ -1,0 +1,52 @@
+name: trial-9986-words
+on:
+  push:
+    branches: [trial/9986-words-runbook]
+permissions:
+  contents: read
+concurrency:
+  group: trial-9986-words
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  steps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: Build, and a throwaway world with made-up words, by each of the two
+        run: |
+          git worktree add -q --detach "$RUNNER_TEMP/src-v0.197" v0.197
+          ln -s "$GITHUB_WORKSPACE" "$RUNNER_TEMP/src-main"
+          for n in main v0.197; do
+            src=$RUNNER_TEMP/src-$n
+            python3 trial/gen.py "$src"
+            ( cd "$src/v2"
+              channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+              rustup toolchain install "$channel" --profile minimal --no-self-update > /dev/null 2>&1
+              export CARGO_TARGET_DIR=$RUNNER_TEMP/target-$n
+              cargo build --locked -q -p worldd -p ops -p supervisor
+              cargo test --locked -q -p ops --test trial_words --no-run
+              bin=$(ls -t "$CARGO_TARGET_DIR"/debug/deps/trial_words-* | grep -v '\.d$' | head -1)
+              echo "$bin" > "$RUNNER_TEMP/bin-$n"
+              cd tools/ops
+              echo "== $n"
+              DRILL=$RUNNER_TEMP/made-$n "$bin" --ignored --exact make --nocapture --test-threads 1 | grep -a 'said \|test result' )
+          done
+          df -h / | tail -1
+      - name: The runbook's steps, on today's programs
+        run: sudo RUNNER_TEMP="$RUNNER_TEMP" TRIAL_BIN="$(cat "$RUNNER_TEMP/bin-main")" bash trial/drill.sh "$RUNNER_TEMP/src-main" "$RUNNER_TEMP/target-main" "$GITHUB_WORKSPACE/v2/docs/runbook/world-restarting.md" main
+      - name: The runbook's steps, on 0.197's
+        if: always()
+        run: sudo RUNNER_TEMP="$RUNNER_TEMP" TRIAL_BIN="$(cat "$RUNNER_TEMP/bin-v0.197")" bash trial/drill.sh "$RUNNER_TEMP/src-v0.197" "$RUNNER_TEMP/target-v0.197" "$GITHUB_WORKSPACE/v2/docs/runbook/world-restarting.md" v0.197
+      - name: The journal, when something is not as expected
+        if: failure()
+        run: sudo journalctl -u 'worldd@*' -o cat -n 120 | cut -c1-300
