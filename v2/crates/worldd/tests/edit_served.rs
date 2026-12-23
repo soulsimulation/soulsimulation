@@ -325,11 +325,25 @@ fn seed(d: &Path, text: &str, souls: u64, at: (i64, i64)) -> Seeded {
 /// TRIAL: a world 0.196 serves is stopped, moved to the test's entries and served by this build; its Souls connect again.
 fn trial_move(w: &Seeded, s: &mut Served, hands: &mut [Hand], clocked: bool) {
     let old = w.dir.with_file_name("old-serve");
-    if !old.exists() {
+    let again = std::env::var_os("TRIAL_RESTART").is_some();
+    if !old.exists() && !again {
         return;
     }
     let _ = s.child.kill();
     let _ = s.child.wait();
+    if again {
+        println!("CONTROL: the same build and entries, started again");
+        let socket = w.dir.with_file_name("moved");
+        *s = serve_with(w, &socket, None);
+        s.line("listening ", 120);
+        for h in hands {
+            let mut new = Hand::new(&socket, w, h.soul);
+            new.sequence = h.sequence;
+            new.crew = h.crew.take();
+            *h = new;
+        }
+        return;
+    }
     let (code, said) = entries_cmd("stage", &w.dir, &w.dir.with_file_name("entries"));
     println!("MOVED FROM 0.196: {said}");
     assert_eq!(code, 0);

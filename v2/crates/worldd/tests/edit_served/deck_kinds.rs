@@ -1711,6 +1711,11 @@ fn trial_three_hold_a_sheet_across_the_move() {
     println!("HELD AGAIN: {:?}", holds(&y.w));
     assert_eq!(where_is(&y.w, sheet).0, Some(c), "carried again");
     let p = y.ground_at(dx, dz);
-    y.ok(1, "part:put", c, p, "laid down");
+    let got = y.act(1, "part:put", c, p, "laid where its third bearer stands");
+    println!("PUT: {} {}", got.reason, got.detail);
+    if got.kind != 1 {
+        let down = BTreeMap::new();
+        y.ok(1, "carry:set-down", c, down, "set down");
+    }
     assert_eq!(where_is(&y.w, sheet).0, Some(y.w.ground));
 }

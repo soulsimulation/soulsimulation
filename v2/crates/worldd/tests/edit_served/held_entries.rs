@@ -184,3 +184,21 @@ async fn i7412_a_field_that_is_gone_holds_an_entry_only_where_something_has_it()
     assert!(log_records(&w).starts_with(&past));
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// TRIAL: a world seeded by 0.196's program with the texts the live worlds hold (`OLD_KINDS`, 19 of them older): what
+/// this build's plan says, and that this build serves it once moved.
+#[test]
+fn trial_live_texts() {
+    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let d = scratch("live-texts");
+    let facts = testworld::generate(1, 0).expect("the test world").text;
+    let w = seed_entries(&d, &facts, 1, (-40, 30), Some(&content));
+    let (code, said) = entries_cmd("stage", &w.dir, &content);
+    println!("LIVE TEXTS: exit {code}\n{said}");
+    assert_eq!(code, 0);
+    supervisor::deploy::swap_entries(&w.dir, true).unwrap();
+    std::fs::remove_file(d.join("old-serve")).unwrap();
+    let s = serve_with(&w, &d.join("moved"), None);
+    s.line("listening ", 120);
+    println!("LIVE TEXTS: moved, and served");
+}

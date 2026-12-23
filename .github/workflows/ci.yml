@@ -26,6 +26,12 @@ jobs:
         with: { persist-credentials: false, path: new, fetch-depth: 2 }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, path: old, ref: 6531b5143a70629cc0921ed7b6c6529d1c134469 }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: t141, ref: v0.141.0, sparse-checkout: content/kinds }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: t154, ref: v0.154.0, sparse-checkout: content/kinds }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: t194, ref: v0.194, sparse-checkout: content/kinds }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: 24 }
       - name: The programs of 0.196 (kit 2.47, built at the same commit)
@@ -78,6 +84,9 @@ jobs:
           export OLD_KINDS=$GITHUB_WORKSPACE/old/content/kinds
           code=0
           SERVED_ECHO=1 OLD_LATER=1 cargo test -p worldd --locked --test edit_served -- --nocapture trial_three || code=1
+          env -u OLD_WORLDD TRIAL_RESTART=1 cargo test -p worldd --locked --test edit_served -- --nocapture trial_three || code=1
+          python3 ../trial/live-texts.py "$GITHUB_WORKSPACE"
+          OLD_LATER=1 cargo test -p worldd --locked --test edit_served -- --nocapture trial_live_texts || code=1
           exit $code
       - name: The programs of main
         if: matrix.part == 'eden'
