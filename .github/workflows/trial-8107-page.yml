@@ -85,9 +85,11 @@ jobs:
           cd "$RUNNER_TEMP/memory-flat"; df -h . | tail -1; ls -la node | grep page
           grep '"page: JS heap' samples.jsonl | awk 'NR%5==1' | cut -c1-420
           M="$GITHUB_WORKSPACE/tools/bench/memory-flat"
-          for p in "5 30" "30 60" "5 60"; do set -- $p; echo "== allocators, minute $1 to $2"; node "$M/page-memory.mjs" node/page-minute-$1.memory.json node/page-minute-$2.memory.json; done
-          for p in "5 30" "30 60" "5 60"; do set -- $p; echo "== heap, minute $1 to $2"; node --max-old-space-size=13000 "$M/heap.mjs" node/page-minute-$2.heapsnapshot 45 --since node/page-minute-$1.heapsnapshot | cut -c1-330; done
-          gzip -k node/page-*.heapsnapshot || true
+          set +e
+          for f in node/page-*.heapsnapshot; do gzip -k -1 "$f" & done; wait; ls -la node | grep page
+          for p in "5 30" "30 60"; do set -- $p; echo "== allocators, minute $1 to $2"; node "$M/page-memory.mjs" node/page-minute-$1.memory.json node/page-minute-$2.memory.json; done
+          for p in "5 30" "30 60"; do set -- $p; echo "== heap, minute $1 to $2"; node --max-old-space-size=13000 "$M/heap.mjs" node/page-minute-$2.heapsnapshot 45 --since node/page-minute-$1.heapsnapshot | cut -c1-330; done
+          true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
