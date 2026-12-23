@@ -29,8 +29,9 @@ const NOTICE: &str = "test:timed_notice";
 /// #7911: a post held by a keeper, whose letting go is refused while it is shut (`entry_end.rs`).
 const HELD_POST: &str = "test:held_post";
 const QUESTION: &str = "eden:conference_question";
+const CHEST: &str = "eden:chest";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 15] = [
+const KINDS: [&str; 16] = [
     HALL_LECTURE,
     LECTURE,
     BENCH,
@@ -46,6 +47,7 @@ const KINDS: [&str; 15] = [
     NOTICE,
     HELD_POST,
     QUESTION,
+    CHEST,
 ];
 
 /// #6774: the hall's audience floor (40 standing places in rows of eight facing its stage) 12 m west and 6 m south of
@@ -238,6 +240,7 @@ fn pinned(kind: &str) -> String {
         NOTICE => 0x4d,
         HELD_POST => 0x4e,
         QUESTION => 0x4f,
+        CHEST => 0x50,
         _ => 0x42,
     };
     full(kind, n)
@@ -269,6 +272,7 @@ fn entry(kind: &str) -> Json {
         QUESTION => {
             include_str!("../../../../../content/kinds/conference/conference_question.json")
         }
+        CHEST => include_str!("../../../../../content/kinds/storage/chest.json"),
         _ => include_str!("../../../../../content/kinds/seating/bench.json"),
     })
     .unwrap()
@@ -436,6 +440,12 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
             about_link::stand(),
             QUESTION,
             about_link::stand_at(),
+            BTreeMap::new(),
+        ),
+        (
+            chest_keeper::chest(),
+            CHEST,
+            chest_keeper::chest_at(),
             BTreeMap::new(),
         ),
     ]
@@ -3171,6 +3181,10 @@ mod entry_end;
 /// #9221: a link held only while its body is about the thing.
 #[path = "about_link.rs"]
 mod about_link;
+
+/// #9526: a locked chest's keeper, and who sees inside.
+#[path = "chest_keeper.rs"]
+mod chest_keeper;
 
 /// #7943: a near role's member off its seat.
 #[path = "near_member.rs"]
