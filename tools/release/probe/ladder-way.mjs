@@ -8,6 +8,8 @@ import { pathToFileURL } from 'node:url';
 const opt = (k) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : null; };
 const checkout = resolve(opt('checkout')), dir = resolve(opt('dir'));
 const from = (p) => import(pathToFileURL(join(checkout, p)).href);
+// the creator's client reads the library the released programs came with (seat.mjs REPLICA_PKG)
+process.env.SOULS_REPLICA_PKG ??= process.env.V2_REPLICA_PKG;
 const { startWorld, stopWorld } = await from('tools/playtest/arena/new-engine/world.mjs');
 const { front, pairSeat } = await from('tools/client-eval/every-act.mjs');
 const { served } = await from('v2/client/pin.mjs');
@@ -19,7 +21,7 @@ const web = join(dir, 'web');
 mkdirSync(web, { recursive: true });
 writeFileSync(join(web, 'index.html'), '<!doctype html><title>no page</title>');
 
-const short = (x) => JSON.stringify(x).slice(0, 700);
+const short = (x) => String(JSON.stringify(x)).slice(0, 700);
 /** The act's end: its receipt read every 2 s, with the Soul's place, until the world ends it or `ms` is over. */
 async function follow(seat, sent, ms) {
   const t0 = Date.now();
@@ -53,12 +55,17 @@ async function plans(world) {
   const only = opt('only')?.split(',') ?? null;
   const god = await pairCreator({ world, worldDir: world.dir, dir });
   try {
-    for (let i = 0; i < 240 && !((await god('describe')).nodes ?? []).length; i++) await wait(500);
+    let d = null;
+    for (let i = 0; i < 240 && !((d = await god('describe')).nodes ?? []).length; i++) await wait(500);
+    if (!(d?.nodes ?? []).length) throw Error(`the creator has no copy of the world: ${short(d)}`);
+    let applied = 0;
     for (const p of plansIn(resolve(opt('plans')))) {
       if (only && !only.includes(p.area)) continue;
       const a = await applyPlan(god, p.file);
+      applied += a.ok ? 1 : 0;
       say(`  plan ${p.folder}: ${a.ok ? 'applied' : 'NOT ALL APPLIED'}`, short(a.counts ?? a.code ?? null));
     }
+    if (!applied) throw Error('no plan was applied');
     nodes = (await god('describe')).nodes ?? [];
     const barn = nodes.find((n) => n.name === 'eden-barn-1' || /barn/i.test(n.name ?? ''));
     say('  barn-ladder is', short(nodes.find((n) => n.name === 'barn-ladder') ?? 'not named so'), 'the barn', short(barn));
