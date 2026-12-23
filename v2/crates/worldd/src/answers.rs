@@ -2082,8 +2082,8 @@ struct Clock {
     /// Whether the open `souls:follow` orders beside a leader (0.135 R1) were checked against the holds after the
     /// world opened: one whose hold a restart ended is cancelled.
     besides_checked: bool,
-    /// Acts whose deadline passed while their sit, lie or rise was going, or a crew's load on its way down (#9477):
-    /// each ends `act.timed-out` when its move ends, so no move outlives its act.
+    /// Acts whose deadline passed while their sit, lie or rise was going: each ends `act.timed-out` when its move
+    /// ends, so no move outlives its act.
     overdue: BTreeSet<Id>,
     /// How far from its target the walk being ended stood, mm, for its end's field 7 ([`Clock::note_away`]).
     away_next: Option<u64>,
@@ -2888,16 +2888,6 @@ fn edit_lowering(r: Refusal) -> Refused {
         op: None,
         name: r.name,
         detail: r.detail,
-    }
-}
-
-/// The answer of a set-down whose load came to rest after its act's deadline (#9477).
-fn down_late() -> Refusal {
-    Refusal {
-        name: TIMED_OUT,
-        detail: "the load was on its way down at the act's deadline, and it is down now; next: look where it lies before \
-                 you lift it again"
-            .into(),
     }
 }
 
@@ -3800,7 +3790,6 @@ impl Clock {
             return;
         };
         self.walks.remove(&id);
-        self.overdue.remove(&id);
         self.chosen.remove(&id);
         self.listed.remove(&id);
         self.in_flight.remove(&(o.key.clone(), o.sequence));
@@ -4271,7 +4260,7 @@ impl Clock {
                 true => acts::STILL_SEATED,
                 false => STOPPED,
             };
-            // #9477: a load on its way down comes down, as a sit runs to its end, and the act ends with it.
+            // #9477: a load on its way down comes down, and its act is answered as done when it rests.
             let down = self.engine.as_ref().is_some_and(|e| e.coming_down(open));
             let cut = match down {
                 true => Some(Cut::Finishing),
@@ -5686,16 +5675,12 @@ impl Clock {
                         self.say_kept(said);
                     }
                     if let Some((id, actor, sequence)) = open {
-                        let late = self.overdue.contains(&id);
-                        self.end(id, |k| match late {
-                            true => k.refused(actor, sequence, &down_late()),
-                            false => Answer::Receipt {
-                                actor,
-                                sequence,
-                                intent: id,
-                                entries: k.receipts.entries(id).to_vec(),
-                                names: BTreeMap::new(),
-                            },
+                        self.end(id, |k| Answer::Receipt {
+                            actor,
+                            sequence,
+                            intent: id,
+                            entries: k.receipts.entries(id).to_vec(),
+                            names: BTreeMap::new(),
                         });
                     }
                 }
@@ -9352,9 +9337,7 @@ impl Clock {
             };
             let (actor, sequence) = (o.actor, o.sequence);
             let entries = self.receipts.entries(id).to_vec();
-            if self.overdue.contains(&id) {
-                self.end(id, |c| c.refused(actor, sequence, &down_late()));
-            } else if entries.is_empty() {
+            if entries.is_empty() {
                 self.end(id, |c| c.refusal(actor, sequence, "act.not-written"));
             } else {
                 self.end(id, |_| Answer::Receipt {
@@ -11067,13 +11050,12 @@ impl Clock {
                 self.end(id, |c| c.refusal(actor, sequence, "carry-way-late"));
                 continue;
             }
-            // #9477: done in the tick before: it is answered so in this one.
-            if self.engine_done.contains(&id) {
-                continue;
-            }
-            // #9477: a load on its way down comes down, and the act ends with it.
-            if self.engine.as_ref().is_some_and(|e| e.coming_down(id)) {
-                self.overdue.insert(id);
+            // #9477: an act's answer and what the world does are one decision. A crew's load already on its way down
+            // comes down, so its set-down is answered as done when it rests, never as ended before; and one that was
+            // done in the tick before is answered so in this one.
+            if self.engine_done.contains(&id)
+                || self.engine.as_ref().is_some_and(|e| e.coming_down(id))
+            {
                 continue;
             }
             let cut = self.bodies.as_mut().and_then(|b| b.time_out(id));

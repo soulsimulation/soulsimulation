@@ -1105,8 +1105,7 @@ fn i9477_a_take_ended_while_its_map_is_prepared_takes_nothing() {
 }
 
 /// #9477: a crew's set-down ended before its load starts down leaves it in their hands. One ended while the load is on
-/// its way down is answered when it rests, as a sit under way is: by a deadline as timed out, by a cancel as done.
-/// Whatever it is answered, the load is then where it stays.
+/// its way down is answered when it rests, and then as done. Whatever it is answered, the load is then where it stays.
 #[test]
 fn i9477_a_set_down_is_not_answered_as_ended_while_its_load_still_comes_down() {
     let mut late = 0;
@@ -1146,27 +1145,35 @@ fn i9477_a_set_down_is_not_answered_as_ended_while_its_load_still_comes_down() {
             answer.is_ok() || !then.0 || then.1,
             "{how:?}: ended in their hands, and they hold it"
         );
-        late += u32::from(answer.is_err() && !after.0);
+        assert_eq!(answer.is_ok(), !after.0, "{how:?}: done, and it is down");
+        late +=
+            u32::from(matches!(how, Ended::Due(n) if answer.is_ok() && c.tick - 100 > asked + n));
         c.live.stop();
     }
-    assert!(late > 0, "one was ended on its way down");
+    assert!(late > 0, "the time of one ran out on its way down");
 }
 
 /// #9477, on the clock: a lift's check is held back past the act's deadline. The answer is `act.timed-out`; a second
 /// lift asked while that check is still out is the one that lifts; with none asked, the plank never moves and both
-/// carriers walk away.
+/// carriers walk away. Nor does a restart undo it: opened again from its log, the world gives the same act sent again the
+/// same answer; and opened from the log of a world killed while the check was out, before any answer, it lifts nothing
+/// either.
 #[test]
 fn i9477_a_lifts_check_back_after_its_deadline_lifts_nothing() {
     for again in [false, true] {
         let store = Mem::with(Vec::new());
         let (prepared, ready) = std::sync::mpsc::channel();
         let (resume, released) = std::sync::mpsc::channel();
-        let mut cfg = Config::new(LINEAGE, 1);
-        cfg.bodies = Some(Box::new(|_: &crate::bodies::Placed| bodies()));
-        cfg.engine = Some((
-            tree_rules(),
-            vec![activity(CARRY, ["test:front", "test:back"])],
-        ));
+        let config = || {
+            let mut cfg = Config::new(LINEAGE, 1);
+            cfg.bodies = Some(Box::new(|_: &crate::bodies::Placed| bodies()));
+            cfg.engine = Some((
+                tree_rules(),
+                vec![activity(CARRY, ["test:front", "test:back"])],
+            ));
+            cfg
+        };
+        let mut cfg = config();
         let first = std::sync::atomic::AtomicBool::new(true);
         cfg.test_part_checked(move |r, _| {
             if r.step == crate::assembly::Step::GenericLift {
@@ -1179,38 +1186,30 @@ fn i9477_a_lifts_check_back_after_its_deadline_lifts_nothing() {
                 }
             }
         });
-        let entry = parse(
+        let rules = || {
+            let entry = parse(
             r#"{"format":"souls-entry/1","kind":"test:plank","owner":"thing","geometry":{"bounds_mm":[2000,50,300]},
               "points":{"end_a":{"role":"grip","at_mm":[-1000,25,0]},"end_b":{"role":"grip","at_mm":[1000,25,0]}}}"#,
         )
         .unwrap();
-        let rules = Rules {
-            kinds: Json::Obj(vec![(PLANK.into(), entry)]).into(),
-            moves: Json::Obj(Vec::new()),
-        };
-        let live = answers::start(world(), rules, store.clone(), cfg).unwrap();
-        let door = live.door();
-        let ask = |who, seq, verb: &str, to, args, open: Option<i64>| {
-            let bytes = intent_bytes(who, seq, verb, Some(to), args);
-            let mut i = Intent::read(&bytes).unwrap();
-            if let Some(open) = open {
-                i.expiry = answers::now() + open;
+            Rules {
+                kinds: Json::Obj(vec![(PLANK.into(), entry)]).into(),
+                moves: Json::Obj(Vec::new()),
             }
+        };
+        let live = answers::start(world(), rules(), store.clone(), cfg).unwrap();
+        let door = live.door();
+        let send = |door: &answers::Door, bytes: Vec<u8>| {
             let (reply, rx) = std::sync::mpsc::channel();
-            assert!(door.arrive(encode(&i.to_value()).unwrap(), reply));
+            assert!(door.arrive(bytes, reply));
             rx
+        };
+        let ask = |who, seq, verb: &str, to, args| {
+            send(&door, intent_bytes(who, seq, verb, Some(to), args))
         };
         let word = |n: &str| p(&[(1, Value::Text(name(n)))]);
         let g = ground();
-        terminal(&ask(
-            w1(),
-            1,
-            "activity:propose",
-            g,
-            word(&fullname(CARRY)),
-            None,
-        ))
-        .unwrap();
+        terminal(&ask(w1(), 1, "activity:propose", g, word(&fullname(CARRY)))).unwrap();
         let copy = replay(&store);
         let t = copy.tree();
         let crew = t
@@ -1221,35 +1220,24 @@ fn i9477_a_lifts_check_back_after_its_deadline_lifts_nothing() {
             .find(|n| n.kind().as_str() == fullname(CARRY))
             .unwrap()
             .id();
-        terminal(&ask(
-            w1(),
-            2,
-            "activity:join",
-            crew,
-            word("test:front"),
-            None,
-        ))
-        .unwrap();
-        terminal(&ask(
-            w2(),
-            1,
-            "activity:join",
-            crew,
-            word("test:back"),
-            None,
-        ))
-        .unwrap();
-        terminal(&ask(w1(), 3, "activity:start", crew, BTreeMap::new(), None)).unwrap();
+        terminal(&ask(w1(), 2, "activity:join", crew, word("test:front"))).unwrap();
+        terminal(&ask(w2(), 1, "activity:join", crew, word("test:back"))).unwrap();
+        terminal(&ask(w1(), 3, "activity:start", crew, BTreeMap::new())).unwrap();
         let load = || p(&[(1, plank().to_value())]);
         // Its deadline is two seconds on; its check is let go only once it is answered.
-        let lift = ask(w1(), 4, "carry:lift", crew, load(), Some(2_000_000));
+        let mut asked =
+            Intent::read(&intent_bytes(w1(), 4, "carry:lift", Some(crew), load())).unwrap();
+        asked.expiry = answers::now() + 2_000_000;
+        let asked = encode(&asked.to_value()).unwrap();
+        let lift = send(&door, asked.clone());
         let by = ready
             .recv_timeout(Duration::from_secs(10))
             .expect("the lift is prepared")
             .expect("by its act");
+        let killed = store.0.lock().unwrap().bytes.clone();
         assert_eq!(terminal(&lift).unwrap_err(), answers::TIMED_OUT);
         println!("#9477 again {again}: the lift {by:?} answered as timed out, its check still out");
-        let second = again.then(|| ask(w2(), 2, "carry:lift", crew, load(), None));
+        let second = again.then(|| ask(w2(), 2, "carry:lift", crew, load()));
         // It is taken in before the first check is back.
         std::thread::sleep(Duration::from_millis(500));
         resume.send(()).unwrap();
@@ -1265,17 +1253,9 @@ fn i9477_a_lifts_check_back_after_its_deadline_lifts_nothing() {
                 "the ended lift lifted"
             );
             for (who, seq, at) in [(w1(), 5, at1()), (w2(), 2, at2())] {
-                terminal(&ask(
-                    who,
-                    seq,
-                    "activity:leave",
-                    crew,
-                    BTreeMap::new(),
-                    None,
-                ))
-                .expect("leaves");
+                terminal(&ask(who, seq, "activity:leave", crew, BTreeMap::new())).expect("leaves");
                 let to = point(Vec3::new(at.x, 0, at.z + 2_000_000));
-                terminal(&ask(who, seq + 1, "eden:walk", g, to, None)).expect("walks away");
+                terminal(&ask(who, seq + 1, "eden:walk", g, to)).expect("walks away");
             }
         }
         live.stop();
@@ -1308,5 +1288,27 @@ fn i9477_a_lifts_check_back_after_its_deadline_lifts_nothing() {
             "the ended lift lifted: {up:?}"
         );
         assert_eq!(!up.is_empty(), again, "{up:?}");
+        if again {
+            continue;
+        }
+        let ended = store.0.lock().unwrap().bytes.clone();
+        for (what, bytes) in [("stopped", ended), ("killed before the answer", killed)] {
+            let store = Mem::with(bytes);
+            let live = answers::start(world(), rules(), store.clone(), config()).unwrap();
+            let said = terminal(&send(&live.door(), asked.clone()));
+            std::thread::sleep(Duration::from_millis(1_000));
+            live.stop();
+            let now = replay(&store);
+            let t = now.tree();
+            let on = t.node(t.handle(plank()).unwrap()).unwrap().parent();
+            println!(
+                "#9477 {what}, opened again: the same act sent again {said:?}; the plank is on {on:?}"
+            );
+            let said = said.expect_err("not done");
+            if what == "stopped" {
+                assert_eq!(said, answers::TIMED_OUT, "the same answer");
+            }
+            assert_eq!(on, Some(g), "{what}: it lies where it lay");
+        }
     }
 }
