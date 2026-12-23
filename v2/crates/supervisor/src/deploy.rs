@@ -1455,6 +1455,10 @@ pub fn rehearse(
 pub struct Schemas {
     pub reads: BTreeSet<String>,
     pub writes: BTreeSet<String>,
+    /// #9486: the public stream's baseline formats the build reads and the one it writes (`stream-reads 1 2 3`,
+    /// `stream-writes 3`); empty for a build from before it said.
+    pub stream_reads: BTreeSet<u64>,
+    pub stream_writes: BTreeSet<u64>,
 }
 
 pub fn schemas(build: &Path) -> Result<Schemas, String> {
@@ -1467,6 +1471,16 @@ pub fn schemas(build: &Path) -> Result<Schemas, String> {
         match line.split_once(' ') {
             Some(("reads", h)) => s.reads.insert(h.trim().to_owned()),
             Some(("writes", h)) => s.writes.insert(h.trim().to_owned()),
+            Some(("stream-reads", f)) => {
+                s.stream_reads
+                    .extend(f.split_whitespace().filter_map(|n| n.parse::<u64>().ok()));
+                true
+            }
+            Some(("stream-writes", f)) => {
+                s.stream_writes
+                    .extend(f.split_whitespace().filter_map(|n| n.parse::<u64>().ok()));
+                true
+            }
             _ => false,
         };
     }
@@ -1719,6 +1733,29 @@ fn place_back(state: &Path) -> std::io::Result<()> {
         std::fs::remove_dir_all(&before)?;
     }
     std::fs::rename(&back, &before)
+}
+
+/// #9486: what a rollback from `new` to `old` does to the world's public view, said and never refused: the public
+/// stream is derived from the log, so a switch back that viewers pay for is still the switch back. `None` when `old`
+/// reads every format `new` writes. A world whose public stream began on `new` in a format `old` does not read has no
+/// viewers while it runs `old` (`health.json`, `stream.state` `degraded`): nothing there mends it but a build that reads it.
+pub fn public_view_after_rollback(old: &Schemas, new: &Schemas) -> Option<String> {
+    if new.stream_writes.is_empty() {
+        return None;
+    }
+    if old.stream_reads.is_empty() {
+        return Some(format!(
+            "public view: the old build does not say which public stream formats it reads (the new one writes {:?}); if it cannot read a world's stream, that world has no viewers until it runs a build that does: look at `stream.state` in its `health.json`",
+            new.stream_writes
+        ));
+    }
+    let unread: Vec<&u64> = new.stream_writes.difference(&old.stream_reads).collect();
+    (!unread.is_empty()).then(|| {
+        format!(
+            "public view: down for a world whose stream the new build began (format {unread:?}; the old build reads {:?}), until that world runs a build that reads it; its Souls and its log are not touched",
+            old.stream_reads
+        )
+    })
 }
 
 /// How a world's process is restarted.
@@ -2100,10 +2137,18 @@ impl Deploy<'_> {
     ) -> Result<(), String> {
         let check = schemas(&self.path(old))
             .and_then(|o| Ok((o, schemas(&self.path(new))?)))
-            .and_then(|(o, n)| rollback_check(&o, &n, new_wrote));
-        if let Err(why) = check {
-            note(format!("rollback refused: {why}"));
-            return Err(why);
+            .and_then(|(o, n)| rollback_check(&o, &n, new_wrote).map(|()| (o, n)));
+        match check {
+            Err(why) => {
+                note(format!("rollback refused: {why}"));
+                return Err(why);
+            }
+            // #9486: said, never refused.
+            Ok((o, n)) => {
+                if let Some(say) = public_view_after_rollback(&o, &n) {
+                    note(say);
+                }
+            }
         }
         // Asked before the pin moves: a set to swap in once it has, or none.
         let what = match back.and_then(|b| self.entries_back(old, new, &b, note)) {
@@ -2229,7 +2274,36 @@ mod tests {
         Schemas {
             reads: reads.iter().map(|x| x.to_string()).collect(),
             writes: writes.iter().map(|x| x.to_string()).collect(),
+            ..Schemas::default()
         }
+    }
+
+    /// #9486: a switch back to a build that does not read the public stream format the new one writes is said, and
+    /// the check itself still passes.
+    #[test]
+    fn a_rollback_that_leaves_the_public_view_down_says_so_and_is_not_refused() {
+        let build = |reads: &[u64], writes: &[u64]| Schemas {
+            reads: BTreeSet::from(["h".to_owned()]),
+            writes: BTreeSet::from(["h".to_owned()]),
+            stream_reads: reads.iter().copied().collect(),
+            stream_writes: writes.iter().copied().collect(),
+        };
+        let (old, new) = (build(&[1, 2, 3], &[3]), build(&[1, 2, 3, 4], &[4]));
+        assert_eq!(rollback_check(&old, &new, true), Ok(()));
+        let say = public_view_after_rollback(&old, &new).expect("said");
+        assert!(
+            say.contains("down")
+                && say.contains("[4]")
+                && say.contains("until that world runs a build that reads it"),
+            "{say}"
+        );
+        assert_eq!(public_view_after_rollback(&new, &old), None);
+        assert_eq!(public_view_after_rollback(&old, &old), None);
+        // A build from before it named them: said as unknown, and nothing when neither names any.
+        let silent = build(&[], &[]);
+        let say = public_view_after_rollback(&silent, &new).expect("said");
+        assert!(say.contains("does not say"), "{say}");
+        assert_eq!(public_view_after_rollback(&silent, &silent), None);
     }
 
     #[test]
