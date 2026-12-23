@@ -294,6 +294,7 @@ impl Case {
 
 include!("landing_stranger/positions.rs");
 include!("landing_stranger/released_map.rs");
+include!("landing_stranger/owed_landing.rs");
 
 fn distance(a: Vec3, b: Vec3) -> i64 {
     (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
