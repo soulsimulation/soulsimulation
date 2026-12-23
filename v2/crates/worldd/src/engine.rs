@@ -72,7 +72,6 @@ mod fit_return;
 mod fit_room;
 mod holder_there;
 mod holding_stance;
-mod let_down;
 mod lift_room;
 mod lowering;
 pub(crate) mod tilt;
@@ -8921,7 +8920,6 @@ impl Engine {
         }
         let mut tree = None;
         self.count_in_the_air(live, &mut tree, now);
-        self.let_down(live, c, now);
         self.start_member_moves(live, c, now, &mut tree);
         while let Some(t) = self.due.fire(now) {
             let tr = tree.get_or_insert_with(|| live.frozen());
@@ -13650,10 +13648,6 @@ impl Engine {
         }
         if r.step == crate::assembly::Step::GenericLift {
             self.lift_written(r, written, now);
-            return;
-        }
-        if r.step == crate::assembly::Step::LetDown {
-            self.let_down_written(r, written);
             return;
         }
         let Some((intent, soul)) = r.by else {

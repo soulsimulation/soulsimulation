@@ -194,8 +194,6 @@ pub enum Step {
     Laid,
     /// A retiring last holder's structure set down, its kept hold's node removed (0.135 A2, after review nine).
     Retired,
-    /// A load that hung in the air with nobody at it brought down (#9493): `activity` is the load itself.
-    LetDown,
 }
 
 impl Step {
@@ -6408,7 +6406,6 @@ impl Assembly {
             (Step::Taken, true)
             | (Step::Laid, _)
             | (Step::Retired, _)
-            | (Step::LetDown, _)
             | (Step::GenericLift, _)
             | (Step::GenericLanding, _)
             | (Step::Probe, _)

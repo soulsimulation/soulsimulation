@@ -5725,17 +5725,6 @@ impl Clock {
                 }
                 checked = Err(full.into());
             }
-            // #9493: a load let down with nobody at it: anything may have come under it or to its place since.
-            if r.step == crate::assembly::Step::LetDown
-                && let (Some(e), Some(b)) = (&self.engine, &self.bodies)
-                && let Err(changed) =
-                    e.still_lets_down(self.replica.tree(), &b.runner.controller, &r, now)
-            {
-                if let Ok(Some(pm)) = &mut checked {
-                    kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
-                }
-                checked = Err(changed.into());
-            }
             // #8725: a body may have taken a place of what a crew lifts or takes since its check: refused by that name,
             // also where the guard above saw it, so the refusal says the way out.
             let crew: Vec<Id> = members
