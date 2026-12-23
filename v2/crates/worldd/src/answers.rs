@@ -135,6 +135,7 @@
 // worldd's real clock (`Real`): the one place the process reads time.
 #![allow(clippy::disallowed_methods)]
 
+mod check_times;
 mod owed_map;
 mod support_facts;
 
@@ -2468,7 +2469,8 @@ enum CheckJob {
     /// were held: the walkers' maps prepared from them.
     Held(Box<(Id, Vec<Effect>, u64)>),
     /// A crew's take or seating (0.135 A2), with the replica's version when it was written.
-    Part(Box<(crate::assembly::Ready, u64)>),
+    /// With when it was sent (#9568).
+    Part(Box<(crate::assembly::Ready, u64, check_times::Times)>),
     /// #9369: the walkers' map of a load already let go where it lies.
     Owed(Box<owed_map::Ask>),
     Wear(Box<WearRequest>),
@@ -2732,6 +2734,7 @@ type SetDownChecked = (crate::setdown::Checked, Option<buildsafe::PreparedMaps>)
 type PartChecked = (
     crate::assembly::Ready,
     Result<Option<PartMaps>, crate::setdown::PartRefusal>,
+    Option<check_times::Times>,
 );
 /// A fallback landing can be written without a new walker map (#7128).
 /// The ordinary map stamp cannot order it against a ground put in the same
@@ -5271,7 +5274,7 @@ impl Clock {
             match geometry {
                 Ok(effects) => r.effects.extend(effects),
                 Err(reason) => {
-                    self.seated.push((r, Err(reason.into())));
+                    self.seated.push((r, Err(reason.into()), None));
                     continue;
                 }
             }
@@ -5306,7 +5309,11 @@ impl Clock {
     /// A crew's part to the edit checker's thread, to have the walkers' maps prepared from it; refused by name, with
     /// nothing written, when there is no checker.
     fn part_job(&mut self, r: crate::assembly::Ready) {
-        let job = CheckJob::Part(Box::new((r, self.replica.version())));
+        let job = CheckJob::Part(Box::new((
+            r,
+            self.replica.version(),
+            check_times::Times::asked(),
+        )));
         let unsent = match &self.edits {
             Some(tx) => match tx.send(job) {
                 Ok(()) => {
@@ -5322,7 +5329,7 @@ impl Clock {
                 name: "edit.map-unchecked",
                 detail: "no checker for the walkers' maps".into(),
             };
-            self.seated.push((j.0, Err(refused.into())));
+            self.seated.push((j.0, Err(refused.into()), None));
         }
     }
 
@@ -5412,7 +5419,7 @@ impl Clock {
     /// rebuilt with it; then its intent is answered and the engine told, or refused by name, nothing written.
     fn crews_parts(&mut self, now: Micros) {
         let mut kept = Vec::new();
-        for (mut r, mut checked) in std::mem::take(&mut self.seated) {
+        for (mut r, mut checked, times) in std::mem::take(&mut self.seated) {
             // A cancelled fit's callback belongs to that request alone. Even retry and
             // part_written would act on a replacement fit by the same crew.
             if r.step == crate::assembly::Step::ExplicitPut
@@ -5474,6 +5481,16 @@ impl Clock {
                         None
                     }
                 };
+                self.say_checked(
+                    &r,
+                    times.as_ref(),
+                    match &answer {
+                        Some(Ok(())) => "clear",
+                        Some(Err(_)) => "body-in-the-way",
+                        None => "unjudged",
+                    },
+                    now,
+                );
                 if let Some(e) = self.engine.as_mut() {
                     e.probe_answered(&r, answer, proof, now);
                 }
@@ -5500,6 +5517,7 @@ impl Clock {
                 if let Ok(Some(pm)) = &mut checked {
                     kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
                 }
+                self.say_checked(&r, times.as_ref(), "changed-or-occupied", now);
                 continue;
             }
             // #7128: a lift written after the tick it was prepared for starts now.
@@ -5672,6 +5690,12 @@ impl Clock {
                     self.turns.0.insert(t.crew, t);
                 }
             }
+            self.say_checked(
+                &r,
+                times.as_ref(),
+                done.as_ref().map_or_else(|e| e.name, |_| "written"),
+                now,
+            );
             if r.step == crate::assembly::Step::Together {
                 self.together_written(members, done, town, now);
                 continue;
@@ -14592,7 +14616,8 @@ fn edit_checker(
                     }
                     // A crew's take or seating (0.135 A2): the walkers' maps from its part, as a set-down's.
                     CheckJob::Part(job) => {
-                        let (r, planned) = *job;
+                        let (r, planned, mut times) = *job;
+                        times.begun();
                         let (snapshot, late) = match walkers.fresh(need, fresh_wait) {
                             Ok(s) => (s, false),
                             Err(s) => (s, true),
@@ -14733,7 +14758,11 @@ fn edit_checker(
                         if let Some(hook) = &part_checked {
                             hook(&r, part_maps_prepared(&checked));
                         }
-                        if events.send(Event::Part(Box::new((r, checked)))).is_err() {
+                        times.ended();
+                        if events
+                            .send(Event::Part(Box::new((r, checked, Some(times)))))
+                            .is_err()
+                        {
                             break;
                         }
                         continue;

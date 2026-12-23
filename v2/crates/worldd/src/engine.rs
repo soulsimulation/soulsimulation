@@ -12687,6 +12687,28 @@ impl Engine {
         self.activities.offered_at(offer)
     }
 
+    /// #9568: for the log, the load that `r`'s check is of, and the act that waits for it: the one it was prepared
+    /// for, else the crew's set-down on its way down, else the first act held on the crew.
+    pub(crate) fn check_is_for(&self, r: &crate::assembly::Ready) -> (Option<Id>, Option<Id>) {
+        use crate::assembly::Step;
+        let crew = &r.activity;
+        let load = match r.step {
+            Step::Probe => self
+                .probes
+                .get(crew)
+                .and_then(|ps| ps.iter().find(|p| p.pending.is_some()))
+                .map(|p| p.board),
+            Step::GenericLift => self.carry_commits.get(crew).map(|(c, _)| c.board),
+            Step::GenericLanding => self.carry_landings.get(crew).map(|(c, _)| c.board),
+            _ => None,
+        };
+        let act = r
+            .answer_intent()
+            .or_else(|| self.answering.get(crew).copied())
+            .or_else(|| self.held.get(crew)?.first().map(|a| a.id));
+        (load, act)
+    }
+
     /// #8920: the load a prepared lift or take moves into its crew's slot, for the hiding rule asked again just before
     /// its commit. `None` for every other step: a landing, a seating, a part laid down, and a raise's or a lowering's
     /// own commits let go of a load or keep holding it.
