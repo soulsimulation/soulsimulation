@@ -1497,15 +1497,17 @@ under the rule they break; the rest are checked on top (`tools/entry/check.mjs`,
 | `card` | no card, or a card whose purpose text is over 80 characters | no (a card that is given must name a text entry) |
 | `no-labels` | a mood word in the card | no |
 | `refs` | a kind that is not loaded, or kinds in a circle | no |
+| `slot-order` | a new slot written before one worlds already have, or a listed slot removed, renamed or moved (#9497). A new slot goes at the end (below, "The order of slots") | no |
 | `drawn` | a part of `looks.shape` whose `role` is not in the shape language's closed list of roles (`KIT_ROLES`), so the page refuses the whole shape and the thing is not drawn | no |
 | `reach` | a place of a slot a form puts a thing at or takes one from that no stand point, slot `stand` or seat of the kind brings within 950 mm of the shoulder (700 to 1450 mm above the feet, the standard 1.75 m build), or that is above the standing reach; or put or take forms in a kind that names no stand point or seat. It is the world's own rule (`v2/crates/sim/src/slots/hand_places.rs`, `place-out-of-reach` at run time), mirrored in `tools/entry/reach.mjs` | no |
 
-An entry that passes may also have `warnings`, of the same shape: true of a correct entry, worth a look, never a
-refusal (`WARNINGS`). There is one. **`seat-holds-thing`** (#9210): an act that gives the body a place on the thing and
-also changes the thing (an amount moved, a thing made or taken away, a timer, a link passed on) holds the whole thing
-from the walk to it until it ends, so of four Souls who set off for one card table together three were refused. An act
-that only takes the place holds that place alone. The way out: let the act only seat the Soul, and make the change in an
-act of its own, offered to whoever sits there (the card table's `sit_in`, then `draw_a_hand`).
+An entry that passes may also have `warnings`, of the same shape: true of a correct entry, worth a look, never a refusal
+(`WARNINGS`). **`slot-renumbered`** names a kind whose slots a release did renumber (the band, below).
+**`seat-holds-thing`** (#9210): an act that gives the body a place on the thing and also changes the thing (an amount
+moved, a thing made or taken away, a timer, a link passed on) holds the whole thing from the walk to it until it ends,
+so of four Souls who set off for one card table together three were refused. An act that only takes the place holds that
+place alone. The way out: let the act only seat the Soul, and make the change in an act of its own, offered to whoever
+sits there (the card table's `sit_in`, then `draw_a_hand`).
 
 While a body is still on its way to a place it only takes, an act by another at the same thing goes ahead unless it
 could make that walk end wrong (#9214): it moves, takes or removes the thing, takes or fills that place, or writes a
@@ -1518,6 +1520,21 @@ meanwhile. A leave is never refused so.
 A state field that no form of the kind sets to some declared value is taken as set from outside, so a need on it is not
 a dead end (the kettle's water is filled by something else). A field or value argument stands for each of its choices,
 so a `set` through one reaches each field it lists, with each value it lists.
+
+### The order of slots
+
+A slot's number is its place in the entry (1, 2, ...), and the world records a body or a thing in it under that number.
+So **write a new slot at the end**. Written before an existing one, it gives the old ones new numbers, and every world
+that already has the entry keeps its old version for good (`entries.slot-renumbered`, #9497).
+
+`tools/entry/cases/slot-order.json` lists each kind's slots in order: those of release 0.197, and each added since. The
+check gate holds an entry to it (`slot-order`). A slot added at the end passes. Then run `node tools/entry/slot-order.mjs`,
+which adds it to the list (a new kind's slots too), and commit the list with the entry; a test fails until it is there.
+The order of slots that no release has shipped yet may be corrected in the list by hand.
+
+The band is the one exception. 0.197 put two places before `at_the_stand`, which went from number 1 to 3, so worlds that
+had the band before keep their old one. `renumbered` in the list says so, and the gate warns of it (`slot-renumbered`).
+Its order stays as it is: worlds made since have the new one.
 
 ## Moving parts
 
