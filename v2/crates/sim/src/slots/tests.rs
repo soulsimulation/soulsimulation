@@ -3566,22 +3566,38 @@ fn i8746_a_sit_out_of_reach_names_the_body_in_its_way_or_the_seats_stand_point()
     );
     assert!(r.detail.ends_with(&stand), "{r}");
 
+    // With a body in the way both are said: where the asker is, it is too far whoever stands there.
     let still = add(&mut w, 0, 1_500_000);
     let r = w.sit(&[far], &sit)[0].1.clone().expect_err("refused");
     assert_eq!(r.name, "out-of-reach", "{r}");
     let who = replica::world_model::show(w.bodies[still]);
-    let next =
-        format!("; {who} is in the way; next: ask again once it has moved, or ask it to move");
-    assert!(r.detail.ends_with(&next), "{r}");
+    let next = format!("; {who} is in the way; next: ask it to move, or wait until it has, then ");
+    let (_, then) = r.detail.split_once(&next).expect("who, and what next");
+    let point: Vec<i64> = then
+        .strip_prefix("stand at (")
+        .and_then(|t| t.strip_suffix(") mm and ask again"))
+        .expect("where to stand")
+        .split(", ")
+        .map(|n| n.parse().expect("a number"))
+        .collect();
     assert_eq!(w.slots.holder(w.chair), None);
 
-    // At the point it names, in a world of its own, a body sits.
-    let mut w = cleared();
-    let there = add(&mut w, end.x, end.z);
-    w.sit(&[there], &sit)[0]
+    // Those words followed: the other moves off, the asker stands at the point they name, and sits.
+    assert!(w.c.remove(w.bodies.remove(still)));
+    let r = w.sit(&[far], &sit)[0].1.clone().expect_err("still far");
+    assert_eq!(r.name, "out-of-reach", "{r}");
+    let asker = w.bodies[far];
+    assert!(w.c.remove(asker));
+    let at = Vec3::new(point[0] * 1000 - 40_000_000, 0, point[1] * 1000);
+    let placed = w.floors[&fixture(1)]
+        .place(asker, frame, at, Quat::IDENTITY)
+        .expect("placed");
+    w.c.add(family(), placed).expect("added");
+    w.sit(&[far], &sit)[0]
         .1
         .clone()
         .expect("sat from the stand point it named");
+    assert_eq!(w.slots.holder(w.chair), Some(asker));
 }
 
 /// Main's decision (28 Nov) on the review of #5409: only a body nearer the seat than the sitter is in its way, and

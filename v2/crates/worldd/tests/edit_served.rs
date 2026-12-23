@@ -4147,6 +4147,8 @@ mod closed_public;
 mod creator_timed;
 #[path = "edit_served/ground_palette.rs"]
 mod ground_palette;
+#[path = "edit_served/held_entries.rs"]
+mod held_entries;
 #[path = "edit_served/held_words.rs"]
 mod held_words;
 
@@ -4224,6 +4226,8 @@ mod reopened;
 mod restart_overlap;
 #[path = "edit_served/step_out.rs"]
 mod step_out;
+#[path = "edit_served/take_entry.rs"]
+mod take_entry;
 #[path = "edit_served/two_bays.rs"]
 mod two_bays;
 

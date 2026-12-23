@@ -162,6 +162,7 @@ pub fn exit_name(result: &str, code: &str, status: &str) -> Option<String> {
         ("exited", Some(EXIT_BUILD_MISMATCH)) => "build.mismatch",
         ("exited", Some(86)) => "tick-stalled",
         ("exited", Some(87)) => "disk-failed",
+        ("exited", Some(88)) => "clock-panicked",
         _ => result,
     };
     Some(format!("{named} ({code} {status})"))
@@ -354,6 +355,10 @@ mod tests {
             ended("exit-code", "exited", "86"),
             Event::Exit("tick-stalled (exited 86)".into())
         );
+        assert_eq!(
+            ended("exit-code", "exited", "88"),
+            Event::Exit("clock-panicked (exited 88)".into())
+        );
         let root = std::env::temp_dir().join(format!("supervisor-asleep-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         record(&root, "w", 0, Event::Start).unwrap();
@@ -445,6 +450,7 @@ mod tests {
             ended("success", "killed", "TERM"),
             ended("signal", "dumped", "SEGV"),
             ended("exit-code", "exited", "86"),
+            ended("exit-code", "exited", "88"),
             ended("exit-code", "exited", "77"),
             ended("timeout", "killed", "KILL"),
             ended("watchdog", "dumped", "ABRT"),

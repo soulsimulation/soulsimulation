@@ -1464,6 +1464,171 @@ fn a_holders_leave_waits_past_61_seconds_then_lays_down_once_the_sweep_is_clear(
     assert_eq!(finals(), vec![1], "one receipt");
 }
 
+/// #7773: Soul 2 alone holds a frame in a bay, Soul 1 stands where the frame would lie, and the world is started again
+/// with Soul 2's claims not taken back: Soul 2 is bound to the frame. Its way out (`own_leave`: its own leave, else its
+/// own lay-down) says what it waits for while there is no room, and frees it once there is.
+fn bound_holder_gets_free(tag: &str, own_leave: bool) {
+    let d = scratch(tag);
+    let (facts, slots) = bay_world(&d, true);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let w = seed_entries(
+        &d,
+        &facts,
+        2,
+        ((x - 4_000) / 1000, (z - 5_000) / 1000),
+        Some(&d.join("entries")),
+    );
+    let socket = d.join("s");
+    let mut server = serve_clocked(&w, &socket);
+    server.line("listening ", 120);
+    let im = import_eden::load(&facts).unwrap();
+    let (bay, frame) = (im.nodes["bay"], im.nodes["frame-1"]);
+    let mut hands: Vec<_> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let at = |x, z: i64| Bay::at(x, z - 1_448);
+    walk_all(
+        &mut hands,
+        w.ground,
+        &[(0, at(1_060, 0)), (1, at(-1_060, 0))],
+        "beside the frame",
+    );
+    let crew = crew_of_all(&w, &mut hands, 0, &[1]);
+    let take = hands[0].act("part:take", crew, part_of(frame));
+    assert_eq!(take.kind, 1, "take: {take:?}");
+    let into = BTreeMap::from([(1, bay.to_value()), (2, Value::Uint(slots["upright_a"]))]);
+    let put = hands[0].act("part:put", crew, into);
+    assert_eq!(put.kind, 1, "put: {put:?}");
+    let gone = hands[0].act("activity:leave", crew, BTreeMap::new());
+    assert_eq!(gone.kind, 1, "one holder is enough: {gone:?}");
+    walk_all(&mut hands, w.ground, &[(0, at(0, -1_200))], "in the sweep");
+    let (stands, holder) = (body_of(&w, w.souls[0]), body_of(&w, w.souls[1]));
+
+    // Killed, its holder's role one its kind does not have (another build's log), and served again.
+    let tick = world_tick(&w);
+    server.child.kill().unwrap();
+    server.child.wait().unwrap();
+    let members = {
+        let (copy, _) = served_copy(&w);
+        let t = copy.tree();
+        let n = t.node(t.handle(crew).unwrap()).unwrap();
+        let Value::Array(mut ms) = n.fields()[&replica::activity::F_MEMBERS].clone() else {
+            panic!("members")
+        };
+        let [Value::Array(m)] = ms.as_mut_slice() else {
+            panic!("one member")
+        };
+        m[0] = Value::Text(Name::new("test:gone").unwrap());
+        Value::Array(ms)
+    };
+    plant(&w, &[crew], replica::activity::F_MEMBERS, members);
+    let from = logged(&w).len();
+    CLOCKS.lock().unwrap().remove(&w.dir);
+    let again = super::deck_kinds::member_part::restart_on_time(&w, tick);
+    again.line("listening ", 120);
+    let socket = w.dir.with_file_name("r");
+    for h in &mut hands {
+        let mut new = Hand::new(&socket, &w, h.soul);
+        new.sequence = h.sequence;
+        *h = new;
+    }
+    pass(&w, Duration::from_secs(2));
+    let away = at(-4_000, -1_000);
+    let walk = |h: &mut Hand| {
+        h.walk_to(w.ground, away);
+        socket_end(&mut h.s)
+    };
+    let got = walk(&mut hands[1]);
+    refused_as(&got, "in-a-crew", "the holder is bound");
+
+    // No room: what its way out waits for, and what ends the wait.
+    let why = if own_leave {
+        hands[1].send("activity:leave", crew, BTreeMap::new());
+        pass(&w, Duration::from_secs(3));
+        let said: Vec<_> = logged(&w)[from..]
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| {
+                ev.name.as_str() == "souls:member-waiting" && ev.fields[&1] == crew.to_value()
+            })
+            .map(|ev| match (&ev.fields[&2], &ev.fields[&3]) {
+                (Value::Bytes(n), Value::Bytes(d)) => (
+                    String::from_utf8(n.clone()).unwrap(),
+                    String::from_utf8(d.clone()).unwrap(),
+                ),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        let [(name, detail)] = said.as_slice() else {
+            panic!("said once why its leave waits: {said:?}")
+        };
+        assert_eq!(name, "laydown.no-room");
+        detail.clone()
+    } else {
+        let got = hands[1].act("part:unseat", crew, part_of(frame));
+        refused_as(&got, "laydown.no-room", "laid down with a body in the way");
+        got.detail
+    };
+    println!("K7773 {tag}: waits: {why}");
+    assert!(why.contains(&show(stands)), "who is in the way: {why}");
+    assert!(why.contains("next: "), "what ends it: {why}");
+    assert_eq!(where_is(&w, frame).0, Some(bay), "still held in its place");
+    assert_eq!(tree_members(&w, crew), Some(1), "by its one holder");
+
+    // Room: the frame is laid down and its holder is free.
+    walk_all(
+        &mut hands,
+        w.ground,
+        &[(0, at(0, -5_000))],
+        "outside the sweep",
+    );
+    let got = if own_leave {
+        socket_end(&mut hands[1].s)
+    } else {
+        hands[1].act("part:unseat", crew, part_of(frame))
+    };
+    println!("K7773 {tag}: with room: {got:?}");
+    assert_eq!(got.kind, 1, "its way out goes through: {got:?}");
+    assert_eq!(where_is(&w, frame).0, Some(w.ground), "frame laid down");
+    pass(&w, Duration::from_secs(1));
+    let left: Vec<_> = logged(&w)[from..]
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .filter(|e| {
+            e.envelope.node == crew
+                && e.events
+                    .iter()
+                    .flatten()
+                    .any(|v| v.name.as_str() == "souls:activity-left")
+        })
+        .map(|e| e.envelope.actor)
+        .collect();
+    let got = walk(&mut hands[1]);
+    println!("K7773 {tag}: let go by {left:?}; then it walks: {got:?}");
+    assert_eq!(got.kind, 1, "no longer bound: {got:?}");
+    let now = body_at(&w, holder);
+    assert!(
+        (now.x - away.x).abs() < 300_000 && (now.z - away.z).abs() < 300_000,
+        "it went where it asked: {now:?}"
+    );
+    // Its own leave is its Soul's act; after its own lay-down the world lets it go.
+    let by = if own_leave {
+        Actor::Soul(w.souls[1])
+    } else {
+        Actor::World
+    };
+    assert_eq!(left, [by], "let go once, by whom");
+}
+
+#[test]
+fn i7773_a_bound_holder_walks_once_its_own_lay_down_is_done() {
+    bound_holder_gets_free("k7773-ld", false);
+}
+
+#[test]
+fn i7773_a_bound_holders_leave_says_why_it_waits_and_ends_once_there_is_room() {
+    bound_holder_gets_free("k7773-lv", true);
+}
+
 // --- Take-down by joined members (#5453). -----------------------------------------------------------------------------
 
 /// Keep the shipped carry's assembly mode and add a direction to this test's copy for #5453.

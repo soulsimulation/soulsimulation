@@ -119,7 +119,14 @@ prove interrupted pending operations or crash replay.
    to <id>, reach 20000 mm`; an aimed move at a thing it does not see adds `, not in sight`, or past 60 m `, sight 60000
    mm`). An aimed move at a thing seen beyond its reach, within 60 m, is made from afar (#5063): its act's end
    (`souls:act-ended`, which the receipt names) carries its words in field 8, `look: from afar, 31200 mm to <id>, reach
-   20000 mm`. A client acts on the reason; the detail is for reading. The world decides by every link and every member there is,
+   20000 mm`. The end of a done act also says which act it was and at what thing (#8122: field 12, `namespace:form` as
+   bytes, and 13, the thing's id), to every reader of that entry. So it says it only at a
+   thing all of whose acts are everyone's: every field and link the forms of its kind read, need or write has the
+   audience `everyone`, and every kind they name is known. One kept act silences its kind, so a missing name does not
+   tell which act it was. Nor is an act named whose thing, or a thing it was given, is a closed container or in one or
+   is marked private, as it began or as it ended: at a kind whose acts are named, that silence tells that such a thing
+   was given. A reader is then told that an act ended and not which. A client acts on the
+   reason; the detail is for reading. The world decides by every link and every member there is,
    and says only what the asker's copy has (#9226): an id, in 8 or in 6, of a node a closed container keeps from the
    asking Soul is not told; 8 says `something you cannot see` for it (`role-taken`: `eden:one by something you cannot
    see`), and the refusal stands. In a refusal that says something is not there (`…-missing`, `…-gone`,

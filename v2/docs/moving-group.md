@@ -63,7 +63,12 @@ with one of them steering. Those six tasks build on this page and define no grou
 9. **A group crossing a node's edge is one paired transfer** for its node (T1), never one per member: riders go with
    their parent; walkers cross as themselves.
 10. **A group survives a restart as nodes and links.** Its skills are handed their intents again (K13); no skill state
-    is stored.
+    is stored. Each member of a crew takes its claims again on its own (#7773). One whose claims do not come back
+    is taken out by the world once the crew's load is down (`souls:activity-ended`, why `souls:claims-not-restored`);
+    where the part it holds stands only by it, it holds on and is named (`souls:hold-kept`, the same why).
+    Until it is let go, its walk and any act that is not the crew's are refused `in-a-crew`: one who joins the crew
+    relieves it, or it lays the part down (`part:unseat`) and the world lets it go. Its own `activity:leave` is
+    taken too, and waits while there is no room to lay the part down.
 
 ## The fixtures, and the six tasks
 
@@ -122,7 +127,11 @@ offered at a floor is opened there. The carry works in the frame of the floor it
 steps, the boxes it meets read from that floor's own surface, its set-down onto that floor); its node's samples are
 written in the open ground's frame. A member's step onto another node (a doorway, a stair's top step) is not taken:
 the crew stands, nothing is set down, and the front's walk is refused `souls:crew-held-up` naming the member and both
-nodes, with the next step. A lift is made with every member on one floor (`carry-floors-apart` otherwise) and never
+nodes, with the next step. A walk asked to a point of another floor is not started at all
+(`carry-goal-on-another-floor`, naming that floor; `Engine::goal_off_floor`): the crew stands as it stood, told that
+its load can be set down or carried to a point of its own floor. Only the goal's floor is read then; the hold at the
+step remains for a walk that meets one once it runs. A lift is made with every member on one floor
+(`carry-floors-apart` otherwise) and never
 on a floor that keeps a course or stands on a node that does (`carry-floor-moves`). The floor of a lift is kept on the
 crew's node, so a restart sets a load held on a floor down on that floor. Carrying a load from one floor onto another
 is not done yet, nor is a crew taking a part out of its place on a floor (`crew-on-floor`).
@@ -149,7 +158,17 @@ names who stands there and the next step (ask them to stand clear, or carry it e
 A member's leave that would break the carry off is judged the same way (#7250), and waits rather than being refused:
 where the load would come straight down, a body outside the crew keeps the leave pending and the crew holding; the
 leave is asked again each tick and goes through once the place is clear. A side carrier the carry goes on without does
-not wait. The break-offs the world starts itself are judged the same way (#7259): carriers apart, a blocked step, a
+not wait. A carrier a joined build's load needs keeps its hands on it while its leave waits, whatever keeps the load from
+coming straight down (#9356): it is told every 10 s that it waits, and a request that runs out is refused
+`intent.expired` in words that say it is still in the crew and still holds its part; a new request waits again.
+Where the load cannot come down where the crew stands, the crew first carries it back to where it lay before it was
+taken up, when that is within 4.5 m of where its front stands (one number for every load) and on the floor it carries
+on. Before the first step the world checks that place: the whole load at rest there, each holder's standing place and
+straight way to it, and the landing as any set-down's is judged; the way is searched off the clock, and meanwhile the
+leave is said to wait while the world looks (`member.leave-looking`). The walk is the crew's ordinary carry with every
+check of one (`member.leave-carried-back`); the ordinary set-down then puts the load down there and the leave is done.
+No other place is searched: with none, or once the way or the place is no longer as checked, the crew holds as before.
+The break-offs the world starts itself are judged the same way (#7259): carriers apart, a blocked step, a
 part brought back to carriers who are apart, and a carry found riding after a restart. While a body outside the crew
 stands where the load would come down, the carry is kept, its load held where its last sample had it (or where it was
 found); it never steps while kept, is judged again each tick, and breaks off as it would have once the place is clear.
