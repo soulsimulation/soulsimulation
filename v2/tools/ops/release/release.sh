@@ -141,7 +141,8 @@
 #                                  under templates/.aside/<name>.own. No world's folder is written. Before the renames
 #                                  `ops support-ship` puts each world's support in the bucket and its --check asks that
 #                                  every world has one: if not, or it cannot ask, nothing is renamed, `warn:
-#                                  release.placement-waits` names the worlds, it exits 0 and a rerun does it. A world with
+#                                  release.placement-waits` says how many worlds ($ETC/support-check.txt names
+#                                  them: the log is public), it exits 0 and a rerun does it. A world with
 #                                  none to ship is named by the operator in $ETC/support-missing. A run killed between
 #                                  the renames is put back by the next one, which then does them again
 #   news <sha> <version> <link> <date>   one release entry in $DATA/news.jsonl, keyed by its link; refuses
@@ -465,8 +466,9 @@ directory_env() {
 # Each world's support (what its start reads beside its log, #9580) in the bucket before the template it was made from is
 # replaced (#9562): with it a restore needs no template. A world ships its own when it starts on a build that does; one a
 # release does not start (asleep, held, stopped, left as it is), or whose build is older, ships none, so the release does.
-# support_ops <rel> [--check]: `ops support-ship` with the store settings a world's own shipping has. Its output may name
-# a store's address and a run's log is public: the callers print world names and exit codes only.
+# support_ops <rel> [--check]: `ops support-ship` with the store settings a world's own shipping has. A run's log is
+# public and its output names worlds and may name a store: the callers print counts, its fixed reasons and exit codes,
+# and what it said of each world goes to $ETC/support-check.txt.
 # --in-release: it runs inside a move, which by hand it refuses to, and also replaces a copy older than the folder of a
 # world that does not run (a sleeper this release gave new entries). --check exits 0 when every world has one that fits,
 # 1 with a line `missing <instance>: <why>` for each that has not, 3 when it could not ask (`unread <instance>: <why>`
@@ -518,32 +520,45 @@ support_ship() {
 # names it in $ETC/support-missing (one instance a line, # a comment), and only the worlds named there may be missing.
 WAITS=
 supported() {
-  local out s=0 w why unread named=() missing=() left=() known=()
+  local out s=0 why note=$ETC/support-check.txt named missing left known stale
   if why=$(no_support "$1"); then echo "support: not asked: $why"; return 0; fi
   out=$(support_ops "$1" --check 2> /dev/null) || s=$?
-  if [ "$s" = 1 ]; then
-    while IFS= read -r w; do missing+=("$w"); done < <(sed -n 's/^missing \([0-9A-Za-z._-]\{1,\}\): .*/\1/p' <<< "$out" | sort -u)
-  fi
-  if [ "$s" != 0 ] && [ ${#missing[@]} = 0 ]; then
-    unread=$(sed -n 's/^unread \([0-9A-Za-z._-]\{1,\}\): .*/\1/p' <<< "$out" | sort -u | paste -sd ' ' -)
-    WAITS="the bucket could not be asked which worlds have their support (ops support-ship --check exited $s${unread:+; not read: $unread})"
+  # one world a line, by name and why; for the operator, on the machine only
+  missing=$(sed -n 's/^missing \([0-9A-Za-z._-]\{1,\}\): /\1 /p' <<< "$out" | sort -u)
+  named=$(sed 's/#.*//; s/[[:space:]]//g; /^$/d' "$ETC/support-missing" 2> /dev/null | sort -u) || true
+  left=$(awk 'NR == FNR { named[$1] = 1; next } NF && !($1 in named)' <(echo "$named") <(echo "$missing"))
+  known=$(awk 'NR == FNR { named[$1] = 1; next } NF && ($1 in named)' <(echo "$named") <(echo "$missing"))
+  stale=$(awk 'NR == FNR { missing[$1] = 1; next } NF && !($1 in missing)' <(echo "$missing") <(echo "$named"))
+  rm -f "$note"
+  (
+    umask 077
+    { grep -E '^(missing|unread) ' <<< "$out" || true
+      if [ "$s" = 0 ] || [ "$s" = 1 ]; then sed -n 's/..*/not missing any more, take it out of support-missing: &/p' <<< "$stale"; fi
+    } > "$note.new"
+    if [ -s "$note.new" ]; then mv -f "$note.new" "$note"; else rm -f "$note.new"; fi
+  ) || true
+  if [ "$s" != 0 ] && { [ "$s" != 1 ] || [ -z "$missing" ]; }; then
+    s="exited $s"
+    ! grep -q '^unread ' <<< "$out" || s+="; $(grep -c '^unread ' <<< "$out") not read, named in support-check.txt"
+    WAITS="the bucket could not be asked which worlds have their support (ops support-ship --check $s)"
     return 1
   fi
-  if [ -f "$ETC/support-missing" ]; then
-    while IFS= read -r w; do named+=("$w"); done < <(sed 's/#.*//; s/[[:space:]]//g; /^$/d' "$ETC/support-missing" | sort -u)
-  fi
-  for w in ${missing[@]+"${missing[@]}"}; do
-    case " ${named[*]-} " in *" $w "*) known+=("$w") ;; *) left+=("$w") ;; esac
-  done
-  for w in ${named[@]+"${named[@]}"}; do
-    case " ${missing[*]-} " in *" $w "*) ;; *) echo "warn: release.support-missing: $w is named in $ETC/support-missing and is not missing: take it out" ;; esac
-  done
-  if [ ${#left[@]} -gt 0 ]; then
-    WAITS="no support that fits in the bucket for ${left[*]} (one that has none to ship: name it in $ETC/support-missing)"
+  [ -z "$stale" ] || echo "warn: release.support-missing: $(wc -l <<< "$stale" | tr -d ' ') named in support-missing not missing any more: take them out (support-check.txt names them)"
+  if [ -n "$left" ]; then
+    WAITS="no support in the bucket for $(reasons "$left"), named in support-check.txt (one with nothing to ship: name it in support-missing)"
     return 1
   fi
-  if [ ${#known[@]} -gt 0 ]; then echo "warn: release.support-missing: going on without the support of ${known[*]}, named in $ETC/support-missing"
+  if [ -n "$known" ]; then echo "warn: release.support-missing: going on without $(reasons "$known"), each named in support-missing"
   else echo "support: every world has a support in the bucket that fits it"; fi
+}
+# reasons <`<instance> <why>` lines>: how many worlds and why, never which: `3 worlds (2 not in the bucket, 1 there but
+# does not fit)`. A why that is not one of the command's fixed ones is `other`.
+reasons() {
+  awk '{ n++; w = $0; sub(/^[^ ]* /, "", w)
+      if (w != "not in the bucket" && w != "there but does not fit" && w != "nothing left to ship") w = "other"
+      if (!(w in c)) order[++k] = w; c[w]++ }
+    END { for (i = 1; i <= k; i++) { if (i > 1) t = t ", "; t = t c[order[i]] " " order[i] }
+      s = "s"; if (n == 1) s = ""; printf "%d world%s (%s)", n, s, t }' <<< "$1"
 }
 
 # The body catalogue (souls/bodies/1) a release's page carries (bodies.ts) is the one every world admits: a Soul's
@@ -1625,7 +1640,7 @@ halted() {
     return 1
   fi
   unswap
-  [ ! -e "$RENAMING" ] || refuse "release.placement-halted: a run was stopped between its renames and not all of them could be put back; $RENAMING names them"
+  [ ! -e "$RENAMING" ] || refuse "release.placement-halted: a run was stopped between its renames and not all of them could be put back; .placement.renaming in the library names them"
   echo "placement: a run was stopped between its renames: put back what was there before them (${names# }); they are done again below"
   if grep -qw directory <<< " $SERVICES "; then systemctl restart souls-directory.service || true; fi
 }
@@ -1787,7 +1802,7 @@ placement() {
       continue
     fi
     echo "${sha:0:12} first placed the repository's $t (#9562)" > "$next/$t.exported"
-    if [ -d "$tpl/$t" ]; then cp -Rp "$tpl/$t" "$next/$t.own" || refuse "release.template-own: $tpl/$t could not be copied to keep; nothing renamed"; fi
+    if [ -d "$tpl/$t" ]; then cp -Rp "$tpl/$t" "$next/$t.own" || refuse "release.template-own: it could not be copied to keep; nothing renamed"; fi
     keep+=("$t")
   done
   now=$(for t in $names; do echo "$t $(hash "$next/$t/out/$t/template")"; done)
@@ -1868,7 +1883,7 @@ placement() {
   for t in $names; do put "$next/$t/out/$t" "$tpl/$t" "$tpl/.aside/$t"; done
   resume
   echo "placement: renamed into place: ${plan[*]:-nothing}"
-  for t in ${keep[@]+"${keep[@]}"}; do [ ! -d "$tpl/.aside/$t.own" ] || echo "placement: $t: the one it first replaced is kept for good in $tpl/.aside/$t.own"; done
+  for t in ${keep[@]+"${keep[@]}"}; do [ ! -d "$tpl/.aside/$t.own" ] || echo "placement: $t: the one it first replaced is kept for good in .aside/$t.own"; done
   if [ "$now" = "$was" ]; then
     echo "placement: the catalogue the directory reads is unchanged: not restarted"
   elif [ -z "$dir" ]; then
