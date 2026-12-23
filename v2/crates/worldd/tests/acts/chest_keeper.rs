@@ -1,6 +1,6 @@
-//! #9526: a chest never stays locked for good. Only the Soul that locked it, its keeper, unlocks it, however far it
-//! walks and also after a restart; once that Soul's client is away too long the chest has no keeper, and anybody may.
-//! Who sees inside is a link of its own, which ends when its body walks off.
+//! #9526: only the Soul that locked a chest, its keeper, unlocks it, however far it walks, after a restart, and however
+//! long its client is away: an owner who shuts a laptop for the night finds the chest locked. (A keeper that was removed
+//! keeps nothing: `join.rs`.) Who sees inside is a link of its own, which ends when its body walks off.
 //!
 //! `cargo test -p worldd --test acts chest_keeper -- --nocapture`.
 use super::*;
@@ -38,7 +38,7 @@ fn at_chest(r: &Replica, link: &str) -> Vec<Id> {
 }
 
 #[test]
-fn i9526_a_chest_whose_keeper_is_gone_is_unlocked_by_anybody() {
+fn i9526_a_chest_stays_its_keepers_while_its_client_is_away() {
     const GONE: replica::time::Micros = 1_000_000;
     const TICKS: i64 = 20; // GONE at 50 ms a tick
     let tag = "chest-keeper";
@@ -67,19 +67,19 @@ fn i9526_a_chest_whose_keeper_is_gone_is_unlocked_by_anybody() {
     let (_, t, _) = run_to(&world, t + 4 * TICKS, None);
     assert_eq!(at_chest(&now(&store), ":keeper"), vec![w1()], "kept");
 
-    // Its client is away too long: the chest has no keeper, stays locked, and the other Soul unlocks and opens it.
+    // Its client is away far longer than the world waits for anybody else: the lock is still its own.
     tell(&world, vec![(w1(), false)], false);
-    let (_, t, _) = run_to(&world, t + 2 * TICKS, None);
-    assert!(at_chest(&now(&store), ":keeper").is_empty(), "let go");
-    let why = near_member::told_at(&store, chest(), "souls:activity-ended");
-    assert_eq!(why, vec![Some(Value::Text(name("souls:away")))], "told why");
-    let (shut, t) = act(&world, t, w2(), 3, "open");
-    let shut = shut.expect_err("still locked");
-    assert!(shut.starts_with("field_differs"), "{shut}");
-    let (free, t) = act(&world, t, w2(), 4, "unlock_unkept");
-    free.expect("anybody unlocks it");
+    let (_, t, _) = run_to(&world, t + 10 * TICKS, None);
+    assert_eq!(at_chest(&now(&store), ":keeper"), vec![w1()], "kept");
+    let (other, t) = act(&world, t, w2(), 3, "unlock_unkept");
+    let other = other.expect_err("its keeper is only away");
+    assert!(other.starts_with("already_linked"), "{other}");
+    tell(&world, vec![(w1(), true)], false);
+    let (free, t) = act(&world, t, w1(), 3, "unlock");
+    free.expect("its keeper is back and unlocks it");
+    assert!(at_chest(&now(&store), ":keeper").is_empty(), "given up");
     let (open, t) = act(&world, t, w2(), 5, "open");
-    open.expect("and opens it");
+    open.expect("and anybody opens it");
     assert_eq!(at_chest(&now(&store), ":looker"), vec![w2()]);
 
     // Whoever looked in and walks off sees inside no more; the lid stays open.

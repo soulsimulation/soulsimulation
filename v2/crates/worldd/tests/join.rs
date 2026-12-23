@@ -50,6 +50,8 @@ thread_local! {
     /// Whether the world built on this test's thread has the rack's `round` with Ada from the start, in an audience of
     /// its own (#8297): the rack's leave passes it on in an entry for everyone, which the world refuses.
     static ROUND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether the world built on this test's thread has a chest (#9526).
+    static CHEST_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Whether `frame` is an act's progress answer (C20, W11 #4087), which the answer helpers read past. An act has at
@@ -78,11 +80,12 @@ const PLACE: &str = "souls:place";
 const VESSEL: &str = "test:vessel";
 const RACK: &str = "test:rack";
 const PAIR: &str = "test:pair";
+const CHEST: &str = "eden:chest";
 /// K10's body kind, as a birth writes it.
 const BODY: &str = "souls:body";
 
 fn kinds() -> Vec<(&'static str, String)> {
-    [PLACE, VESSEL, RACK, PAIR, BODY]
+    [PLACE, VESSEL, RACK, PAIR, BODY, CHEST]
         .iter()
         .enumerate()
         .map(|(i, k)| (*k, full(k, i as u8 + 1)))
@@ -160,6 +163,9 @@ fn rack() -> Id {
 fn chair() -> Id {
     id(5)
 }
+fn chest() -> Id {
+    id(6)
+}
 
 /// The world's entry on the open ground, west of the square, µm: the first birth stands 1 m east of it (K10's ring).
 fn entry() -> Vec3 {
@@ -215,6 +221,7 @@ fn tree_rules() -> TreeRules {
             (fullname(VESSEL), k("thing", &[], &[], Some(1))),
             (fullname(RACK), k("thing", &[], &[1], None)),
             (fullname(PAIR), k("activity", &[], &[], None)),
+            (fullname(CHEST), k("thing", &[], &[1], None)),
         ]),
         souls: BTreeSet::new(),
         audiences: BTreeMap::new(),
@@ -283,7 +290,12 @@ fn entries() -> Json {
         "stray": { "who": "anyone", "steps": [{ "step": "walk_to", "point": "off" }] } } }"#,
     )
     .unwrap();
-    Json::Obj(vec![(VESSEL.into(), vessel), (RACK.into(), rack)])
+    let chest = parse(include_str!("../../../../content/kinds/storage/chest.json")).unwrap();
+    Json::Obj(vec![
+        (VESSEL.into(), vessel),
+        (RACK.into(), rack),
+        (CHEST.into(), chest),
+    ])
 }
 
 fn create(sequence: u64, node: Id, kind: &str, parent: Id, at: Vec3) -> Value {
@@ -333,6 +345,10 @@ fn world() -> Replica {
         create(0, vessel(), VESSEL, g, Vec3::new(s.x + 300_000, 0, s.z)),
         create(1, rack(), RACK, g, Vec3::new(s.x, 0, s.z + 400_000)),
     ];
+    if CHEST_HERE.with(std::cell::Cell::get) {
+        let at = Vec3::new(s.x + 3_000_000, 0, s.z + 3_000_000);
+        effects.push(create(2, chest(), CHEST, g, at));
+    }
     if ROUND.with(std::cell::Cell::get) {
         let audience = Audience::Of(id(90));
         let round = Effect {
@@ -984,6 +1000,49 @@ fn w11b_a1_an_owners_retire_ends_the_body_by_k10_and_it_never_comes_back() {
     // The same file again changes nothing.
     let again = tell(&run, &format!("retired {}\n", grant(ada())));
     assert!(again.recv_timeout(Duration::from_millis(500)).is_err());
+    run.stop();
+}
+
+/// #9526: a chest never stays locked for good. Its lock is its keeper's alone; once the keeper's owner removes that Soul,
+/// also while the world was down, the chest has no keeper and anybody unlocks it. (A keeper whose client is only away
+/// keeps it: `acts::attend::chest_keeper`.)
+#[test]
+fn i9526_a_chest_whose_keeper_was_removed_is_unlocked_by_anybody() {
+    CHEST_HERE.with(|c| c.set(true));
+    let store = Mem::with(Vec::new());
+    let (run, mut a, mut b) = serve_on("i9526-1", store.clone(), None);
+    a.act(JOIN, None, p(&[(1, words("Ada"))]))
+        .expect("Ada joins");
+    b.act(JOIN, None, p(&[(1, words("Bo"))])).expect("Bo joins");
+    a.act("eden:lock", Some(chest()), BTreeMap::new())
+        .expect("Ada locks it");
+    let keeper = |run: &Run| run.replay().tree().links_at(chest()).len();
+    assert_eq!(keeper(&run), 1, "its keeper");
+    for (act, why) in [
+        ("eden:unlock", "not_linked"),
+        ("eden:unlock_unkept", "already_linked"),
+    ] {
+        let no = b.act(act, Some(chest()), BTreeMap::new());
+        assert_eq!(no, Err(why.to_owned()), "{act}");
+    }
+    run.stop();
+
+    let (run, _, mut b) = serve_on("i9526-2", store, None);
+    b.2 = 100;
+    assert_eq!(keeper(&run), 1, "a restart leaves its keeper");
+    let rx = tell(&run, &format!("retired {}\n", grant(ada())));
+    let receipt = told(&rx);
+    assert!(receipt.starts_with("receipt"), "{receipt}");
+    assert_eq!(keeper(&run), 0, "a removed Soul keeps nothing");
+    assert_eq!(
+        b.act("eden:open", Some(chest()), BTreeMap::new()),
+        Err("field_differs".to_owned()),
+        "it is still locked"
+    );
+    b.act("eden:unlock_unkept", Some(chest()), BTreeMap::new())
+        .expect("anybody unlocks it");
+    b.act("eden:open", Some(chest()), BTreeMap::new())
+        .expect("and opens it");
     run.stop();
 }
 

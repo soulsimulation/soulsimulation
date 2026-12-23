@@ -34,7 +34,6 @@
       "n": 2,
       "from": "body",
       "most": 1,
-      "within_mm": 1000000000,
       "audience": {
         "rule": "everyone"
       }
@@ -490,7 +489,7 @@
     "storage": "storage",
     "trunk": "trunk",
     "coffer": "coffer",
-    "howto_store": "Open the lid, put in what you hold, shut the lid. Lock it if you like: then only you, its keeper, unlock it. Once you leave the world, or your client is away for two minutes, it has no keeper and anybody may unlock it.",
+    "howto_store": "Open the lid, put in what you hold, shut the lid. Lock it if you like: then only you, its keeper, unlock it, also after you were away. If your Soul leaves the world or is removed, anybody may unlock it.",
     "lid": "lid",
     "lock": "lock",
     "howto_fetch": "Open the lid, or look in when it is open already: you see what is inside until the lid is shut or you go more than 3 m away. Take a thing out with a hand free.",
