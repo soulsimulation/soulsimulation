@@ -33,5 +33,5 @@ jobs:
         shell: bash
         run: |
           cd v2
-          ${{ matrix.run }} 2>&1 | grep -aE 'test result|FAILED|panicked|error|assert|left:|right:|^[a-z ]*proves' | cut -c1-900 | tail -60
+          ${{ matrix.run }} 2>&1 | grep -aE 'test result|FAILED|applied|Refusal|panicked|error|assert|left:|right:|^[a-z ]*proves' | cut -c1-900 | tail -60
           exit ${PIPESTATUS[0]}

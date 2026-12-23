@@ -862,7 +862,7 @@ mod tests {
                 support: at.support,
             };
             let more = (0..copies).map(|n| Change::Create {
-                node: id(100 + n),
+                node: Id::new(root.scope(), 9_500_000 + n).unwrap(),
                 kind: like.kind().clone(),
                 pose,
                 audience: like.audience(),
