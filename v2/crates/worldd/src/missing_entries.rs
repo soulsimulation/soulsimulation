@@ -127,6 +127,17 @@ pub fn say(dir: &Path, read: Option<&String>, unknown: &[String]) {
 mod tests {
     use super::*;
 
+    #[test]
+    #[allow(clippy::disallowed_methods)]
+    fn trial_time() {
+        let at = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+        for k in 0..6 {
+            let t = std::time::Instant::now();
+            let d = digest(&at);
+            println!("DIGEST {k} {} us {}", t.elapsed().as_micros(), d.is_some());
+        }
+    }
+
     /// Entries taken (`worldd entries take`) and lost before the world was started on them: the set it last served is the
     /// one it had, and comes back. Lost after that start: the older set beside them is not what it served, and stays.
     #[test]

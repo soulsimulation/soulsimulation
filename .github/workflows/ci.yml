@@ -27,3 +27,6 @@ jobs:
       - name: The two worlds
         if: always()
         run: cd v2 && cargo test -p worldd --locked --test edit_served take_entry -- --nocapture
+      - name: The digest over the whole library, optimised
+        if: always() && matrix.os == 'ubuntu-latest'
+        run: cd v2 && sync && echo 3 | sudo tee /proc/sys/vm/drop_caches && CARGO_PROFILE_RELEASE_LTO=off cargo test -p worldd --release --locked --bins --no-run && echo 3 | sudo tee /proc/sys/vm/drop_caches && CARGO_PROFILE_RELEASE_LTO=off cargo test -p worldd --release --locked --bins trial_time -- --nocapture
