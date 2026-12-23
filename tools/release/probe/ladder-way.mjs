@@ -1,0 +1,107 @@
+// Trial only (#8061), never for main: a Soul on a fresh Eden is told to climb the barn's ladder; where it is each
+// few seconds and how its climb ends. Run inside a checkout of the release it tries:
+//   node ladder-way.mjs --checkout <dir> --dir <fresh> [--again-bin <dir> --again-pkg <dir>]
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const opt = (k) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : null; };
+const checkout = resolve(opt('checkout')), dir = resolve(opt('dir'));
+const from = (p) => import(pathToFileURL(join(checkout, p)).href);
+const { startWorld, stopWorld } = await from('tools/playtest/arena/new-engine/world.mjs');
+const { front, pairSeat } = await from('tools/client-eval/every-act.mjs');
+const { served } = await from('v2/client/pin.mjs');
+const LOOK = { height: 1.9, hair: 'bob', hair1: 'auburn', facialHair: 'beard', glasses: 'round', top: 'jacket' };
+const say = (...x) => console.log(...x.map((v) => (typeof v === 'string' ? v : JSON.stringify(v))));
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+mkdirSync(dir, { recursive: true });
+const web = join(dir, 'web');
+mkdirSync(web, { recursive: true });
+writeFileSync(join(web, 'index.html'), '<!doctype html><title>no page</title>');
+
+const short = (x) => JSON.stringify(x).slice(0, 700);
+/** The act's end: its receipt read every 2 s, with the Soul's place, until the world ends it or `ms` is over. */
+async function follow(seat, sent, ms) {
+  const t0 = Date.now();
+  let said = '';
+  for (;;) {
+    const r = await seat.cli('receipt', String(sent.sequence));
+    const answers = r?.receipt?.answers ?? r?.answers ?? [];
+    const line = short(answers.map((a) => [a.answer, a.reason, a.detail, a.at]));
+    if (line !== said) { say(`  ${((Date.now() - t0) / 1000).toFixed(1)} s receipt`, line); said = line; }
+    const end = answers.find((a) => a.answer === 'refused') ?? answers.find((a) => a.answer === 'receipt');
+    if (end || Date.now() - t0 > ms) { say('  whole receipt', JSON.stringify(r).slice(0, 2500)); return end ?? null; }
+    await wait(2000);
+  }
+}
+async function where(seat, what) {
+  const l = await seat.cli('look');
+  say(`  ${what}:`, short({ room: l.room, at: l.at_m ?? l.position ?? l.me?.at, doing: l.doing, in: l.in, ok: l.ok }));
+  return l;
+}
+
+const clientDir = join(dir, 'client');
+await served({ out: clientDir });
+const env = { V2_WEB: web };
+async function trial(label, extra, cases) {
+  const world = await startWorld({ template: 'worlds/templates/eden-2026.json', dir: join(dir, 'world'), env: { ...env, ...extra } });
+  say(`== ${label}: world up in ${Math.round(world.bootMs / 1000)} s`);
+  const door = await front(clientDir, world.base);
+  const site = `${door.url}/w/${world.world}/`;
+  const out = [];
+  try {
+    for (const [name, c] of cases) {
+      say(`-- ${label} / ${c.what}`);
+      let seat = null;
+      try {
+        seat = await pairSeat({ client: join(clientDir, 'soul.mjs'), site, directory: world.directory, dir: join(dir, label), name });
+        const s = await seat.cli('status');
+        say('  status', short(s));
+        await where(seat, 'arrived');
+        if (c.look) {
+          const f = join(dir, `${name}.json`);
+          writeFileSync(f, JSON.stringify(LOOK));
+          say('  look set', short(await seat.cli('look', 'set', f)));
+          await wait(3000);
+        }
+        for (const act of c.first ?? []) {
+          const a = await seat.cli('act', act.do);
+          say(`  ${act.do}`, short(a));
+          if (act.ends && a.ok === true) say('  ended', short(await follow(seat, a, 240_000)));
+          else await wait(act.ms ?? 3500);
+        }
+        await where(seat, 'before the climb');
+        const t0 = Date.now();
+        let a = await seat.cli('act', 'climb:barn-ladder');
+        say('  climb:barn-ladder', JSON.stringify(a).slice(0, 1500));
+        const end = a.ok === true ? await follow(seat, a, 400_000) : a;
+        const l = await where(seat, 'after');
+        const on = (end?.answer === 'receipt') ? 'climbed' : end?.reason ?? end?.code ?? 'no end';
+        out.push({ label, case: c.what, on, s: Math.round((Date.now() - t0) / 1000), doing: l.doing });
+        // off the ladder and out of the barn, so the next Soul finds both free
+        await seat.cli('act', 'rise', '--wait');
+        await seat.cli('act', 'walk:windmill', '--wait');
+      } catch (e) { say('  FAILED', String(e?.stack ?? e).slice(0, 600)); out.push({ label, case: c.what, on: `probe: ${String(e?.message ?? e).slice(0, 120)}` }); }
+      await seat?.cli('quit').catch(() => null);
+    }
+  } finally { door.close(); await stopWorld(world); }
+  const log = join(dir, 'world/logs/worldd.log');
+  if (existsSync(log)) say('worldd says:', readFileSync(log, 'utf8').split('\n').filter((x) => /no-way|refus|warn|error|sealed|no-place|slot|ladder/i.test(x)).slice(0, 40).join('\n'));
+  return out;
+}
+
+const far = [{ do: 'walk:fountain', ms: 3500 }];
+const near = [{ do: 'walk:barn-craft-table', ends: true }];
+const rows = await trial('fresh', {}, [
+  ['Lookout', { what: 'the look: 1.9 m tall, 3.5 s toward the fountain', look: true, first: far }],
+  ['Nearby', { what: 'the look, from beside the barn\'s craft table', look: true, first: near }],
+  ['Plain', { what: 'a plain body, 3.5 s toward the fountain', first: far }],
+  ['Plainnear', { what: 'a plain body, from beside the barn\'s craft table', first: near }],
+]);
+const again = opt('again-bin');
+if (again) rows.push(...await trial('again', { V2_BIN: resolve(again), V2_REPLICA_PKG: resolve(opt('again-pkg')) }, [
+  ['Oldworld', { what: 'the same world started by the newer engine, the look', look: true, first: far }],
+  ['Oldnear', { what: 'the same world started by the newer engine, near', look: true, first: near }],
+]));
+say('ROWS');
+for (const r of rows) say(r);
