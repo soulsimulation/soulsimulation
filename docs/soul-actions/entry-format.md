@@ -1544,7 +1544,9 @@ while the listeners walk to their seats. What an act needs of the thing's fields
 again as its walk ends, and once more as its effects land if another has changed it since (a walker who sat down, a
 member who left); if it no longer holds, the act ends with the need's own reason and nothing of it done. So a bed is not
 made over a Soul who lay down in it meanwhile. A `slot_free` need of a place the act does not take itself is asked again
-the same way: a chair is not pushed in under a Soul who sat down on it meanwhile. A leave is never refused so.
+the same way: a chair is not pushed in under a Soul who sat down on it meanwhile. A leave is never refused so. Two
+shapes are not asked again as their effects land: a form with `stages`, and one whose first step is `rise`, which counts
+as a leave also when it goes on to change the thing.
 
 A state field that no form of the kind sets to some declared value is taken as set from outside, so a need on it is not
 a dead end (the kettle's water is filled by something else). A field or value argument stands for each of its choices,

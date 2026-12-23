@@ -1048,9 +1048,9 @@ fn others_in<G: Geometry, R: Reach>(
     node: Id,
     body: Id,
 ) -> BTreeMap<u64, Vec<Id>> {
-    let seats = w.places.as_ref().map(|p| &*p.slots);
+    let slots = w.places.as_ref().map(|p| &*p.slots);
     let in_it = |slot: u64| {
-        let mut all = seats.map_or_else(Vec::new, |s| s.holders_in(node, slot));
+        let mut all = slots.map_or_else(Vec::new, |s| s.holders_in(node, slot));
         let things = view.holders(node, slot).into_iter();
         all.extend(things.filter(|n| w.controller.body(*n).is_none()));
         all.retain(|n| *n != body);
