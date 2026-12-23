@@ -628,12 +628,13 @@ async fn i8366_land_edits_on_eden_send_to_answer() {
     let (x0, z0) = clear_row(&text);
     let d = scratch("i8366-land");
     let w = seed(&d, &text, 4, (x0, z0));
-    let (copy, _) = served_copy(&w);
     let (c, creator) = creator(0xc0);
     static_creator(&w, c);
     let socket = d.join("s");
     let s = serve_with(&w, &socket, None);
     s.line("listening ", 300);
+    // The world as served, before any edit.
+    let (copy, _) = served_copy(&w);
     let (url, tokens) = gateway(&socket, &[creator]).await;
     let mut ws = sign_in(&url, &tokens[0]).await;
     let mut souls = connect_socket(&socket);
