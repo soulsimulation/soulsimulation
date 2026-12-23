@@ -1,6 +1,7 @@
 //! #9940: what an act's effects would be refused for as they land, and the walk does not change, is told as the act is
 //! asked, before anybody walks: a role already full, a workbench at its most, a two-handed thing with one hand free.
-//! Before, the Soul walked there, did its work and heard it at the end. What changed on the way is still told there.
+//! Before, the Soul walked there, did its work and heard it at the end. What a landing refuses is asked in `sim`'s
+//! `amounts_tests`.
 //!
 //! `cargo test -p worldd --test acts ask_first -- --nocapture`.
 use super::*;
@@ -142,31 +143,28 @@ fn i9940_a_role_already_held_is_told_before_the_walk() {
     r.world.stop();
 }
 
-/// The post is free as both set out, and one of them has it when the other gets there: the start refuses neither.
+/// The post is free as the first sets out: the start refuses nothing, and the last place is its own until it is there
+/// (#9214), so the one who asks meanwhile, though nearer, is told so at once.
 #[test]
-fn i9940_a_role_taken_during_the_walk_is_told_where_it_lands() {
+fn i9940_a_role_free_at_the_start_is_kept_for_the_one_walking_to_it() {
     let near_the_other = Vec3::new(at2().x, 0, at2().z - 1_500_000);
     let mut r = Round::new(vec![(it(), POST, near_the_other, BTreeMap::new(), None)]);
     let keep = |who| intent_bytes(who, 1, "eden:keep", Some(it()), BTreeMap::new());
     let far = r.send(keep(w1()));
-    let near = r.send(keep(w2()));
-    let mut ends = [None, None];
+    r.tick();
+    let near = at_once(r.asked(w2(), 1, it(), "keep"), "thing-reserved");
+    println!("  the near one: {near}");
+    let mut end = None;
     for _ in 0..60 * SECOND {
         r.tick();
-        for (rx, end) in [&far, &near].into_iter().zip(&mut ends) {
-            if let Some(f) = rx.try_iter().find(|f| answers::progress_of(f).is_none()) {
-                *end = Some((answer_in(&f).1.map(|_| ()), detail(&f), r.now));
-            }
+        let mut said = far.try_iter();
+        if let Some(f) = said.find(|f| answers::progress_of(f).is_none()) {
+            end = Some(answer_in(&f).1.map(|_| ()));
+            break;
         }
     }
-    println!("  far {:?}; near {:?}", ends[0], ends[1]);
-    let [Some((far, _, told)), Some((near, ..))] = ends else {
-        panic!("both answered")
-    };
-    near.expect("the near one keeps it");
-    far.expect_err("taken meanwhile");
-    assert!(told > AT_ONCE, "the far one was let set out");
-    assert_eq!(r.keepers(), [w2()]);
+    end.expect("answered").expect("the first keeps it");
+    assert_eq!(r.keepers(), [w1()]);
     r.world.stop();
 }
 

@@ -7,6 +7,9 @@
 //! no room for an amount, too few free hands, a place that never takes the thing. Of any other (a thing out of reach
 //! from here, in use or held by another now, a place taken) nothing is told, nor of what comes after it, which it may
 //! change: the landing asks everything again, on the world as it is then.
+//!
+//! One thing the walk does change is refused all the same: a card player who walks off gives its cards back, which frees
+//! the hand they were in. It is told to put down what it holds, which works too.
 
 use super::*;
 use form_runner::Effect as Bound;
