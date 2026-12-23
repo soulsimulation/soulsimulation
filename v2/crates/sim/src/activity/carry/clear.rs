@@ -203,22 +203,39 @@ pub fn step_meets(
     began: &mut Vec<(Id, i64)>,
 ) -> R<Option<(Id, i64)>> {
     began.retain(|(b, _)| holders.iter().any(|h| h[0].body == *b));
-    let n = reads(load, node[0], node[1])?.max(2);
+    let mut reads_of_way = None;
     for [was, next] in holders {
-        let from = match began.iter().find(|(b, _)| *b == was.body) {
-            Some((_, deep)) => *deep,
+        let known = began.iter().find(|(b, _)| *b == was.body).map(|b| b.1);
+        // Nothing moved: nothing is read (a crew that stands, most ticks of most carries).
+        if known.is_some() && node[0] == node[1] && was.feet == next.feet {
+            continue;
+        }
+        let from = match known {
+            Some(deep) => deep,
             None => {
                 let deep = depth(load, node[0], was)?;
                 began.push((was.body, deep));
                 deep
             }
         };
-        // One already deeper than it began (set so by something that is no step of its crew) may still stand or come
-        // away: it is held to where it is.
-        let from = (from + READ).max(depth(load, node[0], was)?);
+        // The load and the holder moved as one (the same way, no turn, but for a µm or two of rounding): it is no
+        // deeper on the way than at the step's end, which is read alone.
+        let moved = |a: Vec3, b: Vec3| [b.x - a.x, b.y - a.y, b.z - a.z];
+        let as_one = node[0].1 == node[1].1
+            && (moved(node[0].0, node[1].0).into_iter())
+                .zip(moved(was.feet, next.feet))
+                .all(|(u, v)| (u - v).abs() <= 2);
+        let n = match (as_one, reads_of_way) {
+            (true, _) => 1,
+            (false, Some(n)) => n,
+            (false, None) => *reads_of_way.insert(reads(load, node[0], node[1])?.max(2)),
+        };
         let part = |a: i64, b: i64, k: i64| {
             a + i64::try_from(i128::from(b - a) * i128::from(k) / i128::from(n)).unwrap_or(0)
         };
+        // One already deeper than it began (set so by something that is no step of its crew) may still stand or come
+        // away: it is held to where it is, read only when a read is past what it began at.
+        let mut here = None;
         for k in 1..=n {
             let stands = Stands {
                 feet: Vec3::new(
@@ -229,8 +246,14 @@ pub fn step_meets(
                 ..*next
             };
             let deep = depth(load, between(node[0], node[1], (0, n), k)?, &stands)?;
-            if deep > from {
-                return Ok(Some((was.body, deep)));
+            if deep > from + READ {
+                let here = match here {
+                    Some(d) => d,
+                    None => *here.insert(depth(load, node[0], was)?),
+                };
+                if deep > here {
+                    return Ok(Some((was.body, deep)));
+                }
             }
         }
     }

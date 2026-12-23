@@ -95,6 +95,10 @@ pub const WALLED: &str = "souls:step-walled";
 /// so with the leader's walk on top a follower still keeps up within its fastest.
 pub const SWING: i64 = FAST;
 
+/// How far a step of a carrier round its leader may cut across the turn, µm (#9423): the load they hold between them
+/// comes half that nearer each.
+pub const ACROSS: i64 = 1_000;
+
 /// A follower that fell back to a route says so with an event of this name.
 pub const FELL_BACK: &str = "souls:follow-fell-back";
 
@@ -650,9 +654,28 @@ impl Follow {
                     / i128::from(MICROS_PER_SECOND),
             )
             .unwrap_or(i64::MAX);
+            // No step cuts more than [`ACROSS`] across the turn: a chord of the circle it goes round.
+            let far = |v: [i64; 2]| apart(Vec3::ZERO, Vec3::new(v[0], 0, v[1]));
+            let round = i64::try_from(
+                (8 * i128::from(far(from).min(far(offset))) * i128::from(ACROSS)).isqrt(),
+            )
+            .unwrap_or(i64::MAX);
+            let most = most.min(round.max(THERE));
             let to = match gap <= most {
                 true => offset,
-                false => swung(from, offset, most, gap),
+                false => {
+                    // [`swung`] turns evenly along a chord of the whole swing, so a step of a wide one can come
+                    // out longer than asked: cut to what was.
+                    let to = swung(from, offset, most, gap);
+                    let chord = far([to[0] - from[0], to[1] - from[1]]);
+                    match chord > most {
+                        true => {
+                            let k = i128::from(most) * i128::from(most) / i128::from(chord);
+                            swung(from, offset, i64::try_from(k).unwrap_or(most), gap)
+                        }
+                        false => to,
+                    }
+                }
             };
             let per = |d: i64| {
                 i64::try_from(i128::from(d) * i128::from(MICROS_PER_SECOND) / i128::from(tick))

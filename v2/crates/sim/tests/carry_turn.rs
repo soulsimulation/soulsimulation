@@ -645,33 +645,33 @@ fn what_a_step_together_costs() {
         together = together.min(timed(Some(Rule::Together)));
     }
     let (load, half) = (plank(), plank().half_length + BEYOND);
-    let stands = |x: i64| Stands {
+    let stands = |p: Vec3| Stands {
         body: common::id(1),
-        feet: Vec3::new(x, 0, 0),
+        feet: p,
         radius: 280_000,
         height: 1_750_000,
     };
-    let node = |d: i64| {
-        Carry::pose_at(
-            Vec3::new(-half + d, 0, d),
-            Vec3::new(half + d, 0, 0),
-            load.carried,
-        )
-        .unwrap()
-    };
-    let holders = [
-        [stands(-half), stands(-half + 70_000)],
-        [stands(half), stands(half + 70_000)],
-    ];
-    let began = std::time::Instant::now();
-    let mut kept = Vec::new();
-    for _ in 0..10_000 {
-        std::hint::black_box(
-            clear::step_meets(&load, [node(0), node(70_000)], &holders, &mut kept).unwrap(),
-        );
-    }
-    println!(
-        "COST a tick of the walk: no joint {alone} us, together with the check {together} us; the check alone {} ns a step",
+    // One step of the check: the crew standing, walking straight, and turning as it walks.
+    let step = |front: [i64; 2], back: [i64; 2]| {
+        let feet = [
+            [Vec3::new(-half, 0, 0), Vec3::new(-half + front[0], 0, front[1])],
+            [Vec3::new(half, 0, 0), Vec3::new(half + back[0], 0, back[1])],
+        ];
+        let node = [0, 1].map(|k| Carry::pose_at(feet[0][k], feet[1][k], load.carried).unwrap());
+        let holders = feet.map(|f| f.map(stands));
+        let mut kept = Vec::new();
+        clear::step_meets(&load, node, &holders, &mut kept).unwrap();
+        let began = std::time::Instant::now();
+        for _ in 0..10_000 {
+            let met = clear::step_meets(&load, node, &holders, &mut kept).unwrap();
+            assert_eq!(std::hint::black_box(met), None);
+        }
         began.elapsed().as_nanos() / 10_000
+    };
+    println!(
+        "COST a tick of the walk: no joint {alone} us, together with the check {together} us; the check, a step: standing {} ns, straight {} ns, turning {} ns",
+        step([0, 0], [0, 0]),
+        step([70_000, 0], [70_000, 0]),
+        step([68_000, 16_000], [69_000, -87_000]),
     );
 }
