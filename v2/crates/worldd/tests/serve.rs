@@ -4674,17 +4674,14 @@ fn a_fork_with_kinds_its_creator_defined_is_rehearsed_and_goes_back() {
         }
     };
     let socket = d.join("s");
-    // A checkpoint after every record, so that one holds the definitions, as in a world that has run for a while.
-    let live = serve_with(
-        &dir,
-        &socket,
-        &["--checkpoint-every".as_ref(), "1".as_ref()],
-    );
+    let live = serve(&dir, &socket);
     live.line("listening");
     let mut s = connect(&socket);
     edit(&mut s, &[define(1, &lantern), define(2, &stool)]);
     edit(&mut s, &[place(&lantern, 10)]);
     let one = vec![full(&lantern)];
+    // A world writes a checkpoint every so many bytes of log: the next one holds both definitions, as in a world that
+    // has run for a while.
     let end = Instant::now() + Duration::from_secs(30);
     while of_its_creator(&dir).1 < 2 {
         assert!(Instant::now() < end, "a checkpoint with both definitions");
@@ -4716,6 +4713,18 @@ fn a_fork_with_kinds_its_creator_defined_is_rehearsed_and_goes_back() {
         assert_eq!(left, Ok(BTreeMap::new()), "{}", to.display());
     }
     assert!(files(&dir) == before, "the world's folder is only read");
+    // The control: the same folder with one of the creator's kinds pinned in its header is no support of its world, and
+    // a start says so by name.
+    let bad = d.join("bad");
+    let copied = Command::new("cp").arg("-R").arg(&dir).arg(&bad).status();
+    assert!(copied.expect("cp runs").success());
+    let header = std::fs::read(bad.join("header")).unwrap();
+    let mut header = replica::effects::Header::read(&header).expect("the header");
+    header.kinds.push(Name::new(&full(&lantern)).unwrap());
+    header.kinds.sort();
+    std::fs::write(bad.join("header"), header.stored()).unwrap();
+    let refused = "worldd serve: served-fork-support-mismatch: ";
+    println!("{}", serve(&bad, &d.join("bs")).line(refused));
     let again = serve(&dir, &socket);
     again.line("listening");
     edit(&mut connect(&socket), &[place(&stool, 14)]);
