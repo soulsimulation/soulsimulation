@@ -1,24 +1,34 @@
 //! `ops support-ship [--check]` (#9580): puts what a restore needs of a world beside its log, and what may lie only on
 //! this machine, into the backup bucket: its support, its `facts.json` and its `world.json`, sealed and named as the
 //! world's own shipper names them ([`backup::object_key`]), so `ops world-restore` finds them there. For worlds that do
-//! not start by themselves (archived, asleep) or were never started by a build that ships its support. Runbook:
+//! not start by themselves (archived, asleep) or were never started by a build that ships its support. It ships no log,
+//! but by hand it asks whether the world's store holds one, for without it nothing of the world comes back. Runbook:
 //! `v2/docs/runbook/restore-stores.md` ("Every world's support in the bucket").
 //!
 //! ```text
 //! ops support-ship [--check] [--in-release] [--most-mb <n>] [--world <instance>]...
 //! ```
 //!
-//! - **`--check`** writes nothing. One line a world on stdout: `fits <instance>: ...`, `missing <instance>: <why>` or
-//!   `unread <instance>: <why>`. A `missing` line's why begins with one of [`ABSENT`], [`UNFIT`] or [`NOTHING`]: the
-//!   last is a world whose folder is gone or broken and of which the bucket holds no whole copy either, so nothing is
-//!   left to ship. Without `--check` the same lines follow what was written.
-//! - **Exit:** 0 every world fits, 1 some are missing, 2 wrong use, 3 it could not ask (a setting, the bucket or the
-//!   world list; one world that could not be read is enough), or it refused (below).
+//! - **`--check`** writes nothing. One line a world on stdout, by the first that is so:
+//!   - `missing <instance>: <why>`: its three copies are not all in the bucket and the folder's. The why begins with one of
+//!     [`ABSENT`], [`UNFIT`] (another one, or one that does not open), [`NOTHING`] (the folder is gone or broken and the
+//!     bucket holds no whole copy either, so nothing is left to ship) or [`UNJUDGED`] (a fault of this world's own).
+//!   - `log-missing <instance>: <why>`: the three are there and its log is not, or not to the folder's end ([`log_of`]).
+//!   - `fits <instance>: (...)`: the three and the log are there, so the world comes back without this machine.
+//!   - `unread <instance>: <why>`: the bucket or the world's store gave no answer about it.
+//!
+//!   Without `--check` the same lines follow what was written.
+//! - **`--in-release` does not look at the logs,** for a release only asks whether a template may go, and it is timed. Its
+//!   word for a world whose three copies are there is `support-fits`, never `fits`.
+//! - **Exit:** 0 every world fits, 1 some are missing or lack their log, 2 wrong use, 3 it could not ask (a setting, the
+//!   bucket or the world list; one `unread` world is enough), or it refused (below).
 //! - **It writes only where nothing lies** (create-only, then read back and compared), so it never replaces a world's
 //!   own copy and a second run beside it changes nothing. Only with `--in-release` is a copy that differs from the
-//!   folder replaced, for a release changes the entries of a world it does not start: only where the world does not run
-//!   and its row names no other machine, its folder is whole, and the bucket's copy has first been put aside (`aside/support-ship/<its hash>/<its key>`) and
-//!   read back. Nothing is ever deleted, and no world is stopped, started or locked.
+//!   folder, or does not open, replaced, for a release changes the entries of a world it does not start: only where the
+//!   world does not run and its row names no other machine, its folder is whole and has every file of the bucket's copy
+//!   that `boot` does not name ([`lost`]), and the bucket's copy has first been put aside
+//!   (`aside/support-ship/<its hash>/<its key>`) and read back. A `replaced` line says where. Nothing is ever deleted,
+//!   and no world is stopped, started or locked.
 //! - **By hand it refuses while a release runs:** a `release.sh` that moves, places or rolls back ([`STEPS`]), or a
 //!   world with entries a release has staged (`entries.next`, `entries.swapping`). `--in-release` is the release's own call.
 //! - It says how many files and bytes would go before it writes any, and refuses when that is over `--most-mb`
@@ -27,7 +37,8 @@
 //! **How a copy is compared:** SHA-256 of the store's whole copy as the world's shipper packs it ([`backup::pack`]: every
 //! file's path and bytes), the folder's against the bucket's, opened. A copy older than the folder therefore never
 //! fits. One exception: a running world ships a change by itself within its interval ([`Entry::ship_s`]), so a file that
-//! differs and is younger than two intervals does not count.
+//! differs and is younger than two intervals does not count. One that is gone from the world's own folder has no date to
+//! go by, and counts at once.
 //!
 //! **Whether a folder is whole** ([`whole`]): `boot` names the facts, the entries and the rest by hash. A fork's must hold
 //! to the letter, as at its start ([`worldd::boot::fork_fits`]). A seeded world's `boot` is not written again when a
@@ -36,8 +47,8 @@
 //! folder whose restore was cut off ([`backup::finished`]) is never whole.
 //!
 //! The settings are the world's own: `$WORLDS_ROOT` (default `/var/lib/souls/worlds`), `$SOULS_BACKUP_URL`,
-//! `$SOULS_BACKUP_KEY_FILE` and, for the world list, the directory's store (`DIRECTORY_STORE_*`, else the folder
-//! `$WORLDS_ROOT/directory`).
+//! `$SOULS_BACKUP_KEY_FILE` and, for the world list and the logs, the directory's store (`DIRECTORY_STORE_*`, else the
+//! folder `$WORLDS_ROOT/directory`; for the logs `WORLDD_STORE` before it, as a world reads it).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
@@ -48,17 +59,32 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use archive::{R, refuse};
 use backup::{Bucket, Entry, Files, Key, object_key, pack, unpack, world_stores};
+use directoryd::directory::folder::Folder;
 use directoryd::directory::s3::S3;
-use directoryd::directory::store::{Store, When};
+use directoryd::directory::store::{Object, Store, When};
+use replica::directory::WorldRecord;
 use replica::encode::{Value, decode, to_hex};
 use replica::ids::sha256;
 use replica::rules::json::{self, Value as Json};
+use sim::log::{HEADER_LEN, compact, recover, recover_from};
 use supervisor::World;
+use supervisor::bucket::Generation;
+use worldd::shipping;
 
 /// A `missing` line's first words, fixed: a release's own check reads them.
 pub const ABSENT: &str = "not in the bucket";
 pub const UNFIT: &str = "there but does not fit";
 pub const NOTHING: &str = "nothing left to ship";
+pub const UNJUDGED: &str = "could not be judged";
+
+/// A `log-missing` line's first words, fixed too.
+pub const LOG_ABSENT: &str = "not in the store";
+pub const LOG_UNREADABLE: &str = "there but does not read";
+pub const LOG_SHORT: &str = "there but ends early";
+
+/// How long a running world has to ship the records its log had when it was looked at: twice what it takes at most
+/// ([`shipping::LOSS_BAR_US`]).
+const LOG_WAIT: Duration = Duration::from_secs(20);
 
 /// The most that is sent without `--most-mb`, in MB (10^6 bytes).
 pub const MOST_MB: u64 = 1_000;
@@ -173,12 +199,25 @@ enum State {
     /// The folder is gone or broken, and the bucket's copy is whole.
     Kept,
     Absent,
-    /// The bucket's copy is another one: its ETag, its sealed bytes' hash and its own.
+    /// The bucket's copy is another one, or one that does not open (`shut`): its ETag, and the hash it is put aside
+    /// under, of what it holds or of its sealed bytes.
     Unfit {
         etag: String,
         hash: [u8; 32],
+        shut: bool,
+        /// Files it holds that the folder lacks and `boot` does not name: the folder may be the poorer one.
+        lost: Vec<String>,
     },
     Nothing(String),
+}
+
+/// What is there of a world's log.
+enum Log {
+    /// `--in-release`: not looked at.
+    Unasked,
+    /// To this record, which is all the folder has, last written then; or why the folder's could not be compared.
+    To(u64, Result<Option<SystemTime>, String>),
+    Missing(String),
 }
 
 /// One world looked at.
@@ -190,6 +229,7 @@ struct Look {
     states: Vec<(&'static str, State, u64, usize)>,
     /// The hashes of the folder's copies, for the write.
     hashes: BTreeMap<&'static str, [u8; 32]>,
+    log: Log,
 }
 
 struct Machine {
@@ -197,6 +237,9 @@ struct Machine {
     bucket: Bucket,
     key: Key,
     read: AtomicU64,
+    /// How many copies the key opened, and how many it did not.
+    opened: AtomicUsize,
+    shut: AtomicUsize,
 }
 
 fn ship(args: &Args) -> R<i32> {
@@ -220,16 +263,37 @@ fn ship(args: &Args) -> R<i32> {
         bucket: bucket?.for_world(),
         key: key?,
         read: AtomicU64::new(0),
+        opened: AtomicUsize::new(0),
+        shut: AtomicUsize::new(0),
         root,
     };
-    let places = places(&machine.root, &args.only)?;
+    let (places, passed) = places(&machine.root, &args.only)?;
     let t0 = now();
-    let looks = each(&places, |p| look(&machine, p));
+    let logs = match args.in_release {
+        true => None,
+        false => Some(log_store(&machine.root)?),
+    };
+    let looks = each(&places, |p| look(&machine, p, logs.as_ref()));
+
+    // A key that opens nothing is more likely the wrong one than every copy damaged: then none is judged, and none is
+    // replaced by one sealed with it.
+    let count = |n: &AtomicUsize| n.load(Ordering::Relaxed);
+    if count(&machine.shut) > 0 && count(&machine.opened) == 0 {
+        return refuse(
+            "backup-key",
+            format!(
+                "it opens none of the {} copies looked at: another passphrase's?",
+                count(&machine.shut)
+            ),
+        );
+    }
 
     // What would go, said before anything does.
     let goes = |l: &Look, s: &State| match s {
         State::Absent => true,
-        State::Unfit { .. } => args.in_release && l.life.still() && !l.elsewhere,
+        State::Unfit { lost, .. } => {
+            args.in_release && l.life.still() && !l.elsewhere && lost.is_empty()
+        }
         _ => false,
     };
     let (mut copies, mut files, mut bytes) = (0, 0, 0);
@@ -270,36 +334,63 @@ fn ship(args: &Args) -> R<i32> {
             })
             .collect()
     };
-    let (mut fit, mut missing, mut unread) = (0, 0, 0);
+    let (mut fit, mut missing, mut logless, mut unread) = (0, 0, 0, 0);
     for (p, l) in places.iter().zip(&looks) {
+        let name = &p.name;
         match l {
-            Err(e) => {
+            // The question failed, for this world or for all.
+            Err(e) if no_answer(e) => {
                 unread += 1;
-                say(&format!("unread {}: {}: {}", p.name, e.name, e.detail));
+                say(&format!("unread {name}: {}: {}", e.name, e.detail));
             }
-            Ok(l) => match lacks(l) {
-                Some(why) => {
+            Err(e) => {
+                missing += 1;
+                say(&format!("missing {name}: {UNJUDGED}: {}: {}", e.name, e.detail));
+            }
+            Ok(l) => match (lacks(l), &l.log) {
+                (Some(why), _) => {
                     missing += 1;
-                    say(&format!("missing {}: {why} ({})", p.name, about(l)));
+                    say(&format!("missing {name}: {why} ({})", about(l)));
                 }
-                None => {
+                (None, Log::Missing(why)) => {
+                    logless += 1;
+                    say(&format!("log-missing {name}: {why} ({})", about(l)));
+                }
+                (None, Log::Unasked) => {
                     fit += 1;
-                    say(&format!("fits {}: ({})", p.name, about(l)));
+                    say(&format!("support-fits {name}: ({})", about(l)));
+                }
+                (None, Log::To(..)) => {
+                    fit += 1;
+                    say(&format!("fits {name}: ({})", about(l)));
                 }
             },
         }
     }
+    let logs = match args.in_release {
+        true => "their logs not looked at".to_owned(),
+        false => format!("{logless} without their log"),
+    };
     say(&format!(
-        "support-ship: {} worlds: {fit} fit, {missing} missing, {unread} unread; {} bytes read from the bucket in {} ms",
+        "support-ship: {} worlds: {fit} fit, {missing} missing, {logs}, {unread} unread{}; {} bytes read in {} ms",
         places.len(),
+        match passed {
+            0 => String::new(),
+            n => format!("; on another machine by the world list, not looked at: {n}"),
+        },
         machine.read.load(Ordering::Relaxed),
         ms_since(t0)
     ));
-    Ok(match (unread, missing) {
+    Ok(match (unread, missing + logless) {
         (0, 0) => 0,
         (0, _) => 1,
         _ => 3,
     })
+}
+
+/// Whether a refusal is the bucket's or the store's, which gave no answer, and not a fault of the one world.
+fn no_answer(e: &replica::effects::Refusal) -> bool {
+    matches!(e.name, "store-unreachable" | "store-error")
 }
 
 fn say(line: &str) {
@@ -410,13 +501,28 @@ fn folders(root: &Path) -> R<Vec<(String, PathBuf)>> {
     Ok(out)
 }
 
-/// Every world of this machine: its folders, and the rows of the world list whose folder is gone. A row placed on
-/// another machine is that machine's to look at.
-fn places(root: &Path, only: &BTreeSet<String>) -> R<Vec<Place>> {
-    let list = match S3::from_env() {
-        Some(s) => s?.get("world-list")?,
-        None => supervisor::folder::Folder::new(root.join("directory")).get("world-list")?,
+/// The directory's store: the bucket its settings name, else its folder on this machine.
+fn directory_store(root: &Path) -> R<Bucket> {
+    Ok(match S3::from_env() {
+        Some(s) => Bucket::S3(s?),
+        None => Bucket::Folder(Folder::new(root.join("directory"))),
+    })
+}
+
+/// The store the worlds ship their logs to, as a world finds it.
+fn log_store(root: &Path) -> R<Bucket> {
+    let own = std::env::var("WORLDD_STORE").ok();
+    let store = match own.filter(|v| !v.trim().is_empty()) {
+        Some(spec) => Bucket::from_spec(&spec)?,
+        None => directory_store(root)?,
     };
+    Ok(store.for_world())
+}
+
+/// Every world of this machine: its folders, and the rows of the world list whose folder is gone. A row placed on
+/// another machine is that machine's to look at: how many were passed over so.
+fn places(root: &Path, only: &BTreeSet<String>) -> R<(Vec<Place>, usize)> {
+    let list = directory_store(root)?.get("world-list")?;
     let rows = match &list {
         None => Json::Arr(Vec::new()),
         Some(o) => std::str::from_utf8(&o.bytes)
@@ -450,10 +556,15 @@ fn places(root: &Path, only: &BTreeSet<String>) -> R<Vec<Place>> {
         let row = by_name.remove(&name);
         out.push(place(&name, dir, row)?);
     }
+    let mut passed = 0;
     for (name, r) in by_name {
-        if r.get("machine").and_then(Json::str).is_none() {
+        if r.get("machine").and_then(Json::str).is_some() {
+            passed += 1;
+        } else if World::parse(&name).is_ok() {
             let dir = root.join("worlds").join(&name);
             out.push(place(&name, dir, Some(r))?);
+        } else {
+            eprintln!("support-ship: a row of the world list names no world: {name}");
         }
     }
     if let Some(w) = only.iter().find(|w| !out.iter().any(|p| p.name == **w)) {
@@ -463,7 +574,7 @@ fn places(root: &Path, only: &BTreeSet<String>) -> R<Vec<Place>> {
         );
     }
     out.retain(|p| only.is_empty() || only.contains(&p.name));
-    Ok(out)
+    Ok((out, passed))
 }
 
 /// How the world stands: running when its socket answers, whatever else is said of it.
@@ -535,7 +646,10 @@ fn folder(p: &Place) -> R<(BTreeMap<&'static str, Files>, Result<Whole, String>)
         Ok(out)
     };
     for _ in 0..10 {
-        let before = read()?;
+        let before = match read() {
+            Err(e) if e.name == "io" => return Ok((BTreeMap::new(), Err(e.detail))),
+            r => r?,
+        };
         let whole = whole(&p.dir, &p.name);
         if read()? == before {
             return Ok((before, whole));
@@ -564,6 +678,9 @@ fn whole(dir: &Path, name: &str) -> Result<Whole, String> {
         return Err("world.json: not this world's".into());
     }
     let fork = meta.get("fork") == Some(&Json::Bool(true));
+    if !dir.join("boot").exists() {
+        return Err("no boot in it: damaged, or a world from before worlds kept one, which gets it at its next start".into());
+    }
     let boot = read("boot")?;
     let (facts, kinds, named) = manifest(&boot).ok_or("boot does not read")?;
     if facts != sha256(&read("facts.json")?) {
@@ -645,26 +762,212 @@ fn manifest(boot: &[u8]) -> Option<([u8; 32], Vec<replica::encode::Name>, Vec<(S
     ))
 }
 
-/// The bucket's object under `k`: its ETag and its opened files. A call that finds the bucket out of reach is made
-/// again, twice.
-fn held(m: &Machine, k: &str) -> R<Option<(String, Files)>> {
-    let mut tries = 0;
-    let o = loop {
-        match m.bucket.get(k) {
-            Err(e) if e.name == "store-unreachable" && tries < 2 => {
-                tries += 1;
-                std::thread::sleep(Duration::from_secs(tries));
+/// A store whose reads are asked again, twice, when it gives no answer.
+struct Asked<S>(S);
+
+impl<S: Store> Asked<S> {
+    fn again<T>(ask: impl Fn() -> R<T>) -> R<T> {
+        let mut tries = 0;
+        loop {
+            match ask() {
+                Err(e) if e.name == "store-unreachable" && tries < 2 => {
+                    tries += 1;
+                    std::thread::sleep(Duration::from_secs(tries));
+                }
+                o => return o,
             }
-            o => break o?,
         }
-    };
-    let Some(o) = o else { return Ok(None) };
-    m.read.fetch_add(o.bytes.len() as u64, Ordering::Relaxed);
-    Ok(Some((o.etag, unpack(&m.key.open(k, &o.bytes)?)?)))
+    }
 }
 
-fn look(m: &Machine, p: &Place) -> R<Look> {
+impl<S: Store> Store for Asked<S> {
+    fn get(&self, key: &str) -> R<Option<Object>> {
+        Self::again(|| self.0.get(key))
+    }
+    fn head(&self, key: &str) -> R<Option<(u64, String)>> {
+        Self::again(|| self.0.head(key))
+    }
+    fn put(&self, key: &str, _: &[u8], _: When) -> R<String> {
+        refuse("store-error", format!("{key}: only read here"))
+    }
+}
+
+/// The bucket's object under `k`: its ETag, its files, or its sealed bytes when they do not open (damaged, or sealed
+/// under another passphrase).
+struct Held {
+    etag: String,
+    files: Result<Files, Vec<u8>>,
+}
+
+impl Held {
+    /// What it is put aside under ([`aside`]).
+    fn hash(&self) -> [u8; 32] {
+        match &self.files {
+            Ok(f) => sha256(&pack(f)),
+            Err(sealed) => sha256(sealed),
+        }
+    }
+}
+
+fn held(m: &Machine, k: &str) -> R<Option<Held>> {
+    let Some(o) = Asked(&m.bucket).get(k)? else {
+        return Ok(None);
+    };
+    m.read.fetch_add(o.bytes.len() as u64, Ordering::Relaxed);
+    let opened = m.key.open(k, &o.bytes).and_then(|plain| unpack(&plain));
+    let count = if opened.is_ok() { &m.opened } else { &m.shut };
+    count.fetch_add(1, Ordering::Relaxed);
+    Ok(Some(Held {
+        etag: o.etag,
+        files: opened.map_err(|_| o.bytes),
+    }))
+}
+
+/// What the store `logs` holds of the world's log: the first piece from its newest checkpoint on, and every one after
+/// it, as [`shipping::fetch`] walks them, though without the checkpoint's bytes. The folder's log is read first, so a
+/// world that does not run must have shipped all of it, and a running one gets [`LOG_WAIT`] for what it had then.
+fn log_of(m: &Machine, p: &Place, life: Life, logs: &Bucket) -> R<Log> {
+    let mut mine = folder_log(&p.dir);
+    for _ in 0..3 {
+        // A running world compacts its log: its cut and its bytes may be read from both sides of that.
+        if mine.is_ok() || life != Life::Running {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        mine = folder_log(&p.dir);
+    }
+    let label = match supervisor::generation(&p.dir) {
+        Ok(Some(g)) => Some(g),
+        // As a restore finds it: the label the world's stores last shipped.
+        Ok(None) if p.dir.exists() => None,
+        Ok(None) => shipped_label(m, p)?,
+        Err(e) => return Ok(Log::Missing(format!("{LOG_UNREADABLE}: its generation: {e}"))),
+    };
+    let store = Asked(Generation::new(logs, p.world, label.as_deref()));
+    let unread = |e: replica::effects::Refusal| match no_answer(&e) {
+        true => Err(e),
+        false => Ok(Log::Missing(format!(
+            "{LOG_UNREADABLE}: {}: {}",
+            e.name, e.detail
+        ))),
+    };
+    let (record, from) = match resumes(&store, p) {
+        Ok(Some(r)) => r,
+        Ok(None) => return Ok(Log::Missing(format!("{LOG_ABSENT}: it holds no record of it"))),
+        Err(e) => return unread(e),
+    };
+    let mut header = std::fs::read(p.dir.join("header")).ok();
+    let mut at = from;
+    let end = now() + LOG_WAIT;
+    loop {
+        loop {
+            match shipping::piece_at(&store, &record, at) {
+                Ok(Some((_, piece, bytes))) => {
+                    m.read.fetch_add(bytes as u64, Ordering::Relaxed);
+                    // As the restore asks it: every piece names the one header.
+                    if *header.get_or_insert_with(|| piece.header.clone()) != piece.header {
+                        return Ok(Log::Missing(format!(
+                            "{LOG_UNREADABLE}: the piece at record {at} has another header"
+                        )));
+                    }
+                    at += piece.records.len() as u64;
+                }
+                Ok(None) => break,
+                Err(e) => return unread(e),
+            }
+        }
+        let behind = matches!(&mine, Ok(Some((have, _))) if at < *have);
+        if behind && life == Life::Running && now() < end {
+            std::thread::sleep(Duration::from_secs(2));
+            continue;
+        }
+        return Ok(match mine {
+            _ if at == from => Log::Missing(format!("{LOG_ABSENT}: no piece of it")),
+            Ok(Some((have, _))) if behind => Log::Missing(format!(
+                "{LOG_SHORT}: at record {at} of the folder's {have}"
+            )),
+            Ok(Some((_, written))) => Log::To(at, Ok(written)),
+            Ok(None) => Log::To(at, Err("the folder has none to compare".into())),
+            Err(e) => Log::To(at, Err(format!("the folder's own does not read: {}", e.name))),
+        });
+    }
+}
+
+/// Where a restore reads the world's pieces from: its record in the directory, and the record its newest checkpoint's
+/// log resumes in, that checkpoint being there; `None` when the store has no record of the world.
+fn resumes(store: &impl Store, p: &Place) -> R<Option<(WorldRecord, u64)>> {
+    let (lineage, zone) = (&p.world.lineage, p.world.zone);
+    let Some(o) = store.get(&WorldRecord::key(lineage, zone))? else {
+        return Ok(None);
+    };
+    let record = WorldRecord::read(&o.bytes)?;
+    let Some(o) = store.get(&shipping::pointer_key(lineage, zone))? else {
+        return Ok(Some((record, 0)));
+    };
+    let pointer = shipping::Pointer::read(&o.bytes)?;
+    if shipping::fenced(&pointer, &record.takeovers).is_some() {
+        return Ok(Some((record, 0)));
+    }
+    if store.head(&pointer.checkpoint)?.is_none() {
+        return refuse("checkpoint-missing", pointer.checkpoint);
+    }
+    Ok(Some((record, pointer.from)))
+}
+
+/// The label of the world's store generation, as its stores last shipped it.
+fn shipped_label(m: &Machine, p: &Place) -> R<Option<String>> {
+    let all = world_stores(&to_hex(&p.world.lineage))?;
+    let Some(e) = all.iter().find(|e| e.name == "generation") else {
+        return Ok(None);
+    };
+    let files = held(m, &object_key(e))?.and_then(|h| h.files.ok());
+    let text = files.and_then(|f| String::from_utf8(f.into_iter().next()?.1).ok());
+    Ok(text
+        .map(|t| t.trim().to_owned())
+        .filter(|t| !t.is_empty()))
+}
+
+/// The end of the folder's own log (how many records it has had) and when it was last written; `None` with no log.
+#[allow(clippy::type_complexity)]
+fn folder_log(dir: &Path) -> R<Option<(u64, Option<SystemTime>)>> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let path = dir.join("log");
+    let io = |e: std::io::Error| replica::effects::Refusal {
+        name: "io",
+        detail: format!("{}: {e}", path.display()),
+    };
+    if !path.exists() {
+        return Ok(None);
+    }
+    let cut = compact::read_cut(&path)?;
+    let mut f = std::fs::File::open(&path).map_err(io)?;
+    let written = f.metadata().and_then(|m| m.modified()).ok();
+    let mut bytes = Vec::new();
+    let read = match cut {
+        None => {
+            f.read_to_end(&mut bytes).map_err(io)?;
+            recover(&bytes)?
+        }
+        Some(cut) => {
+            let mut header = [0; HEADER_LEN];
+            f.read_exact(&mut header).map_err(io)?;
+            f.seek(SeekFrom::Start(cut.at.offset)).map_err(io)?;
+            f.read_to_end(&mut bytes).map_err(io)?;
+            match recover_from(&header, &bytes, cut.at)? {
+                Some(r) => r,
+                None => return refuse("log-cut-bad", format!("{}: its cut", path.display())),
+            }
+        }
+    };
+    Ok(Some((read.first + read.records.len() as u64, written)))
+}
+
+fn look(m: &Machine, p: &Place, logs: Option<&Bucket>) -> R<Look> {
     let life = life(&m.root, p);
+    let log = match logs {
+        Some(logs) => log_of(m, p, life, logs)?,
+        None => Log::Unasked,
+    };
     let mut there = BTreeMap::new();
     for (name, e) in stores(p)? {
         if let Some(o) = held(m, &object_key(&e))? {
@@ -682,11 +985,9 @@ fn look(m: &Machine, p: &Place) -> R<Look> {
     let whole = match whole {
         Ok(w) => w,
         Err(why) => {
-            let gone = !p.dir.exists();
-            let broken = if gone {
-                "its folder is gone".to_owned()
-            } else {
-                format!("its folder: {why}")
+            let broken = match p.dir.exists() {
+                false => "its folder is gone".to_owned(),
+                true => format!("its folder: {why}"),
             };
             let kept = kept(p, &there);
             let states = STORES.map(|(name, _)| {
@@ -705,6 +1006,7 @@ fn look(m: &Machine, p: &Place) -> R<Look> {
                 }),
                 states: states.into(),
                 hashes: BTreeMap::new(),
+                log,
             });
         }
     };
@@ -720,13 +1022,10 @@ fn look(m: &Machine, p: &Place) -> R<Look> {
         let hash = sha256(&plain);
         let state = match there.get(name) {
             None => State::Absent,
-            Some(((_, f), _)) if f == files => State::Same,
-            Some(((_, f), ship_s)) if life == Life::Running && young(p, files, f, *ship_s) => {
-                State::Young
-            }
-            Some(((etag, f), _)) => State::Unfit {
-                etag: etag.clone(),
-                hash: sha256(&pack(f)),
+            Some((h, ship_s)) => match &h.files {
+                Ok(f) if f == files => State::Same,
+                Ok(f) if life == Life::Running && young(p, files, f, *ship_s) => State::Young,
+                _ => unfit(h, files),
             },
         };
         states.push((name, state, plain.len() as u64, files.len()));
@@ -739,11 +1038,34 @@ fn look(m: &Machine, p: &Place) -> R<Look> {
         note: whole.note,
         states,
         hashes,
+        log,
     })
 }
 
+/// The bucket's copy as one that is not the folder's.
+fn unfit(h: &Held, mine: &Files) -> State {
+    State::Unfit {
+        etag: h.etag.clone(),
+        hash: h.hash(),
+        shut: h.files.is_err(),
+        lost: h.files.as_ref().map_or(Vec::new(), |f| lost(f, mine)),
+    }
+}
+
+/// The files of the bucket's copy that the folder lacks, but for its entries: `boot` names those, so a whole folder has
+/// all it should, and a release may take one away. Of the rest nothing says whether they were taken away or lost.
+fn lost(there: &Files, mine: &Files) -> Vec<String> {
+    let has = |n: &str| mine.iter().any(|(f, _)| f == n);
+    let names = there.iter().map(|(n, _)| n);
+    names
+        .filter(|n| !n.starts_with("entries/") && !has(n))
+        .cloned()
+        .collect()
+}
+
 /// Whether every file in which `a` (the folder's) and `b` (the bucket's) differ was written less than two shipping
-/// intervals ago: for one that is gone from the folder, the folder it was in.
+/// intervals ago: for one that is gone from the folder, the folder it was in. The world's own folder tells nothing, for
+/// a running world writes in it all the time.
 fn young(p: &Place, a: &Files, b: &Files, ship_s: u64) -> bool {
     let find = |fs: &Files, n: &str| fs.iter().find(|(f, _)| f == n).map(|(_, b)| b.clone());
     let names: BTreeSet<&String> = a.iter().chain(b).map(|(n, _)| n).collect();
@@ -755,31 +1077,40 @@ fn young(p: &Place, a: &Files, b: &Files, ship_s: u64) -> bool {
             while !at.exists() && at != p.dir {
                 at.pop();
             }
-            let age = std::fs::metadata(&at)
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|t| unix_ms() - t.as_millis() as i64);
+            if at == p.dir {
+                return false;
+            }
+            let written = std::fs::metadata(&at).and_then(|m| m.modified()).ok();
+            let age = written.and_then(age_ms);
             age.is_some_and(|ms| ms < 2_000 * ship_s as i64)
         })
+}
+
+/// How long ago `t` was, in milliseconds.
+fn age_ms(t: SystemTime) -> Option<i64> {
+    let at = t.duration_since(UNIX_EPOCH).ok()?;
+    Some(unix_ms() - at.as_millis() as i64)
 }
 
 /// Whether the bucket's copies alone are whole, laid out in a folder of their own; else what they lack.
 fn kept(
     p: &Place,
-    there: &BTreeMap<&'static str, ((String, Files), u64)>,
+    there: &BTreeMap<&'static str, (Held, u64)>,
 ) -> Result<Whole, String> {
+    let mut all = Vec::new();
     for (name, file) in STORES {
-        if !there.contains_key(name) {
-            return Err(format!("no {file}"));
+        match there.get(name).map(|(h, _)| &h.files) {
+            None => return Err(format!("no {file}")),
+            Some(Err(_)) => return Err(format!("its {file} does not open")),
+            Some(Ok(f)) => all.push((file, f)),
         }
     }
     let d = std::env::temp_dir().join(format!("support-ship-{}-{}", std::process::id(), p.name));
     let _ = std::fs::remove_dir_all(&d);
     let lay = || -> std::io::Result<()> {
-        for (name, file) in STORES {
-            for (f, bytes) in there.get(name).map_or(&[][..], |((_, f), _)| f) {
-                let to = d.join(if f.is_empty() { file } else { f });
+        for (file, files) in &all {
+            for (f, bytes) in *files {
+                let to = d.join(if f.is_empty() { *file } else { f.as_str() });
                 std::fs::create_dir_all(to.parent().unwrap_or(&d))?;
                 std::fs::write(to, bytes)?;
             }
@@ -817,12 +1148,15 @@ fn write(m: &Machine, p: &Place, l: &mut Look, goes: &impl Fn(&Look, &State) -> 
             return refuse("folder-changed", format!("since the look: {name}"));
         }
         let k = object_key(e);
+        let mut old = None;
         let when = match state {
-            State::Unfit { etag, hash } => {
+            State::Unfit {
+                etag, hash, shut, ..
+            } => {
                 if !life(&m.root, p).still() {
                     continue;
                 }
-                aside(m, &k, etag, hash)?;
+                old = Some((aside(m, &k, etag, hash, *shut)?, *shut));
                 When::Is(etag)
             }
             _ => When::Absent,
@@ -833,27 +1167,29 @@ fn write(m: &Machine, p: &Place, l: &mut Look, goes: &impl Fn(&Look, &State) -> 
             _ => {}
         }
         let state = match held(m, &k)? {
-            Some((_, f)) if f == *files => State::Same,
-            Some((etag, f)) => State::Unfit {
-                etag,
-                hash: sha256(&pack(&f)),
-            },
+            Some(h) if h.files.as_ref().is_ok_and(|f| f == files) => State::Same,
+            Some(h) => unfit(&h, files),
             None => State::Absent,
         };
         if matches!(state, State::Same) {
-            say(&format!(
-                "shipped {}: {name}, {} bytes",
-                p.name,
-                plain.len()
-            ));
+            let bytes = plain.len();
+            say(&match old {
+                None => format!("shipped {}: {name}, {bytes} bytes", p.name),
+                Some((at, shut)) => format!(
+                    "replaced {}: {name}, {bytes} bytes; the copy that lay there{} is kept at {at}",
+                    p.name,
+                    if shut { ", which does not open," } else { "" }
+                ),
+            });
         }
         l.states[i].1 = state;
     }
     Ok(())
 }
 
-/// The bucket's copy under `k` kept under its own hash, and read back, before it is replaced.
-fn aside(m: &Machine, k: &str, etag: &str, hash: &[u8; 32]) -> R<()> {
+/// The bucket's copy under `k` kept under its own hash, and read back, before it is replaced: where. It is kept as it
+/// lay, sealed for `k`, so put back there it is the copy again. One that does not open (`shut`) goes by its sealed bytes.
+fn aside(m: &Machine, k: &str, etag: &str, hash: &[u8; 32], shut: bool) -> R<String> {
     let to = format!("aside/support-ship/{}/{k}", to_hex(hash));
     let Some(old) = m.bucket.get(k)?.filter(|o| o.etag == etag) else {
         return refuse("bucket-changed", format!("{k} since the look"));
@@ -863,9 +1199,12 @@ fn aside(m: &Machine, k: &str, etag: &str, hash: &[u8; 32]) -> R<()> {
         _ => {}
     }
     // Sealed again since, the same copy may lie there under other bytes: it is what it holds that counts.
-    let there = m.bucket.get(&to)?.map(|o| m.key.open(k, &o.bytes));
+    let there = m.bucket.get(&to)?.map(|o| match shut {
+        true => Ok(o.bytes),
+        false => m.key.open(k, &o.bytes),
+    });
     match there.transpose()? {
-        Some(plain) if sha256(&plain) == *hash => Ok(()),
+        Some(b) if sha256(&b) == *hash => Ok(to),
         _ => refuse("aside-copy-differs", format!("{to} is not the copy of {k}")),
     }
 }
@@ -887,17 +1226,31 @@ fn lacks(l: &Look) -> Option<String> {
         return Some(format!("{NOTHING}: {why}"));
     }
     let unfit = of(|s| matches!(s, State::Unfit { .. }));
+    let shut = of(|s| matches!(s, State::Unfit { shut: true, .. }));
     let absent = of(|s| matches!(s, State::Absent));
-    match (unfit.is_empty(), absent.is_empty()) {
-        (true, true) => None,
-        (true, false) => Some(format!("{ABSENT}: {}", absent.join(", "))),
-        (false, true) => Some(format!("{UNFIT}: {}", unfit.join(", "))),
-        (false, false) => Some(format!(
-            "{UNFIT}: {}; {ABSENT}: {}",
-            unfit.join(", "),
-            absent.join(", ")
-        )),
+    let mut out = Vec::new();
+    if !unfit.is_empty() {
+        out.push(format!("{UNFIT}: {}", unfit.join(", ")));
     }
+    if !shut.is_empty() {
+        out.push(format!("does not open: {}", shut.join(", ")));
+    }
+    let lost = l.states.iter().find_map(|(name, s, ..)| match s {
+        State::Unfit { lost, .. } if !lost.is_empty() => Some((name, lost)),
+        _ => None,
+    });
+    if let Some((name, lost)) = lost {
+        let more = lost.len().saturating_sub(3);
+        out.push(format!(
+            "not replaced, for the bucket's {name} has {}{} and the folder has not",
+            lost[..lost.len() - more].join(", "),
+            if more > 0 { format!(" and {more} more") } else { String::new() }
+        ));
+    }
+    if !absent.is_empty() {
+        out.push(format!("{ABSENT}: {}", absent.join(", ")));
+    }
+    (!out.is_empty()).then(|| out.join("; "))
 }
 
 fn about(l: &Look) -> String {
@@ -907,6 +1260,17 @@ fn about(l: &Look) -> String {
     }
     if !l.note.is_empty() {
         out.push_str(&format!("; {}", l.note));
+    }
+    match &l.log {
+        Log::To(at, Ok(written)) => {
+            out.push_str(&format!("; its log to record {at}, all the folder has"));
+            if let Some(ms) = written.and_then(age_ms) {
+                out.push_str(&format!(", last written {} min ago", ms / 60_000));
+            }
+        }
+        Log::To(at, Err(why)) => out.push_str(&format!("; its log to record {at}; {why}")),
+        Log::Missing(why) if lacks(l).is_some() => out.push_str(&format!("; its log: {why}")),
+        _ => {}
     }
     out
 }
