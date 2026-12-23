@@ -2425,6 +2425,8 @@ fn i9359_an_interrupted_lift_from_a_served_checkpoint() {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
+    let ms = std::env::var("I9359_MS").map_or(0, |v| v.parse().unwrap());
+    std::thread::sleep(Duration::from_millis(ms));
     c.process.take();
     let saved = answers::restore(&path).unwrap().unwrap();
     assert!(saved.rejected.is_empty());
