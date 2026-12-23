@@ -75,13 +75,15 @@ function machine(d) {
     },
     lived: (w, how) => writeFileSync(join(root, 'health', `${w}.log`), `${Date.now() - 60_000} start\n${Date.now() - 50_000} ready\n${Date.now() - 40_000} ${how}\n`),
     /** What a release says of these worlds before it replaces a template (#9562): release.sh's own functions, with this
-     * command, the worlds in `gone` named by the operator. The script is run without its last line, `main "$@"`. */
+     * command, the worlds in `gone` named by the operator. The script is run without its last line, which calls `main`. */
     release(does, gone = []) {
       const etc = join(d, 'etc'), rel = join(d, 'rel'), script = join(d, 'release-functions.sh');
       if (!existsSync(rel)) { for (const p of [etc, join(rel, 'bin')]) mkdirSync(p, { recursive: true }); symlinkSync(join(BIN, 'ops'), join(rel, 'bin/ops')); }
       writeFileSync(join(etc, 'secrets.env'), `SOULS_BACKUP_URL=folder:${backup}\nSOULS_BACKUP_KEY_FILE=${key}\n`);
       writeFileSync(join(etc, 'support-missing'), gone.map((w) => `${w}\n`).join(''));
-      writeFileSync(script, `${readFileSync(join(V2, 'tools/ops/release/release.sh'), 'utf8').replace(/^main "\$@"$/m, '')}\n${does} "$1" || echo "$WAITS"\n`);
+      const whole = readFileSync(join(V2, 'tools/ops/release/release.sh'), 'utf8'), functions = whole.replace(/^if .*; else main "\$@"; fi$/m, '');
+      assert.notEqual(functions, whole, 'the script\'s last line, which runs it, is where this looks for it');
+      writeFileSync(script, `${functions}\n${does} "$1" || echo "$WAITS"\n`);
       const r = sh('bash', [script, rel], { env: { ...env, RELEASE_DATA: d, RELEASE_ETC: etc } });
       console.log(`release.sh ${does}: exit ${r.status}\n${r.stdout}${r.stderr}`);
       return r.stdout.trim();
