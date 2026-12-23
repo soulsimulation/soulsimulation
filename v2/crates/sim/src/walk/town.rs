@@ -4440,9 +4440,7 @@ impl MapRef<'_> {
             (MapRef::Own(m), None) => m.route(tree, from, to, has),
             (MapRef::Own(m), Some(t)) => m.route_under(tree, from, to, has, t),
             (MapRef::Shared(m, sc), None) => m.route_in(sc, tree, from, to, has),
-            (MapRef::Shared(m, sc), Some(t)) => {
-                m.route_by(sc, tree, from, None, to, has, true, t)
-            }
+            (MapRef::Shared(m, sc), Some(t)) => m.route_by(sc, tree, from, None, to, has, true, t),
         }
     }
 
@@ -4617,7 +4615,7 @@ impl Ground for Grounds<'_> {
         }
         // A place up a ladder is a place (racks T6: a frame's standing place): the walk there is the body's, which
         // still needs the climb.
-        let r = self.map.route(self.tree, from, to, HANDS | CLIMB).ok()?;
+        let r = (self.map.route(self.tree, from, to, HANDS | CLIMB, None)).ok()?;
         // As a body could walk it, not by the coarse search's middles of the squares' edges (#5012's short walk).
         Some(self.map.walked(&r, from, to) as i64 * 1000)
     }
@@ -5810,9 +5808,8 @@ impl<'a> View<'a> {
                 .route_on_node(&mut scratch, self.tree, from, side, goal, has)
                 .or_else(|_| map.route_from(&mut scratch, self.tree, from, side, goal, has)),
             Some(t) => {
-                let mut by = |cross| {
-                    map.route_by(&mut scratch, self.tree, from, side, goal, has, cross, t)
-                };
+                let mut by =
+                    |cross| map.route_by(&mut scratch, self.tree, from, side, goal, has, cross, t);
                 by(false).or_else(|_| by(true))
             }
         };

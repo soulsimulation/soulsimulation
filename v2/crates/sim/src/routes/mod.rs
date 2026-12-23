@@ -3137,10 +3137,7 @@ impl Map {
         {
             return Ok(d);
         }
-        if R::ASKS
-            && !found
-            && (shut || self.search(sc, tree, from, to, has, cross, &Fits).0)
-        {
+        if R::ASKS && !found && (shut || self.search(sc, tree, from, to, has, cross, &Fits).0) {
             return Err(Refusal {
                 name: "no-route",
                 detail: "what hangs over the way is too low for this body".to_owned(),
