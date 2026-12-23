@@ -487,7 +487,7 @@ bodies_worlds() {
 # One world's `worldd entries <plan|stage>`, by this release's worldd on this release's kinds; its status (3: refused).
 # A stage writes <world>/entries.next only; the world's deploy swaps it in (or a stage that finds nothing removes it).
 entries_world() {
-  local act=$1 rel=$2 w=$3 f=$WORLDS_ROOT/worlds/$3 bin out s=0
+  local act=$1 rel=$2 w=$3 f=$WORLDS_ROOT/worlds/$3 bin out s=0 within
   bin=$WORLDS_ROOT/builds/$(artifact "$rel/manifest.json" worldd)/worldd
   if [ ! -d "$f/entries" ] || [ ! -d "$rel/reseed/kinds" ]; then
     [ "$act" != stage ] || [ -e "$f/entries.swapping" ] || rm -rf "$f/entries.next"
@@ -495,7 +495,8 @@ entries_world() {
     return 0
   fi
   # it reads the whole world from its disk (9 s for Eden's): one that does not come back is stopped, having staged nothing
-  out=$(timeout -k 5 "$ENTRIES_WITHIN_S" "$bin" entries "$act" --dir "$f" --kinds "$rel/reseed/kinds" 2>&1) || s=$?
+  if command -v timeout > /dev/null; then within=(timeout -k 5 "$ENTRIES_WITHIN_S"); else within=(env); fi
+  out=$("${within[@]}" "$bin" entries "$act" --dir "$f" --kinds "$rel/reseed/kinds" 2>&1) || s=$?
   # the build's own lines (its rides, punts, stand points and header) are the world's start's to print, not this
   grep -E '^(entries|kept|refused|worldd entries)' <<< "$out" || true
   case $s in
