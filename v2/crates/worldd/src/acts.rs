@@ -8602,7 +8602,7 @@ impl Acts {
                 let next = e.next.filter(|_| held.is_none());
                 let why = match (why, held) {
                     (Some(w), Some(by)) => {
-                        let far = w.split("; next: ").next().unwrap_or_default();
+                        let far = w.split("; ").next().unwrap_or_default();
                         Some(format!("{far}; {by}"))
                     }
                     (why, held) => why.or(held),
