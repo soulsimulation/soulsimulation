@@ -215,6 +215,12 @@ impl<'a> Seen<'a> {
     }
 }
 
+/// Whether the audience of `id` itself lets `soul` see it, as the tree and the entries written since leave it: the part of
+/// [`Closed::sight`] that the world's own pick asks of what holds a thing, having its own word for closed containers.
+pub(crate) fn given((tree, out): (&Tree, &[Effect]), id: Id, soul: Id) -> bool {
+    Seen(&Closed::default(), tree, out).given(id, soul)
+}
+
 /// What a Soul may see of a thing ([`Closed::sight`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum InView {
