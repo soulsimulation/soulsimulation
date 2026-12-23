@@ -128,11 +128,21 @@ fn meal_set_at(store: &Mem, n: u64, to: u64) -> Option<Micros> {
 #[test]
 fn a_cook_serves_four_and_two_diners_eat_and_pass_the_bread_hand_to_hand_and_the_meal_ends() {
     for diners in [4, 2] {
-        lunch_with(diners);
+        lunch_with(diners, false);
     }
 }
 
-fn lunch_with(diners: usize) {
+/// A meal begun in a world that holds the entry as it was, its `dine` naming any place of the table, goes on when the
+/// world starts again with the entry whose `dine` lists the six bowls: every diner keeps its place and eats, the bread
+/// is passed, the meal ends when it was to, and only a place that is no bowl is refused, with the bowls named.
+#[test]
+fn a_meal_begun_before_the_bowls_were_listed_goes_on_after_the_world_takes_the_list() {
+    lunch_with(4, true);
+}
+
+/// [`a_cook_serves_four_and_two_diners_eat_and_pass_the_bread_hand_to_hand_and_the_meal_ends`]'s lunch; `listed_later`:
+/// the world begins with the entry that lists no bowls, and starts again with the shipped one once the meal is served.
+fn lunch_with(diners: usize, listed_later: bool) {
     const MEAL: &str = include_str!("../../../../../content/kinds/food/shared_meal.json");
     let label = format!("{diners} diners");
     let member = |k: usize| id(700 + k as u64);
@@ -148,6 +158,25 @@ fn lunch_with(diners: usize) {
     };
     let n = diners + 1;
     let meal = parse(&MEAL.replace("\"eden:shared_meal\"", "\"test:circle\"")).unwrap();
+    let unlisted = {
+        fn of<'a>(v: &'a mut Json, k: &str) -> &'a mut Json {
+            let Json::Obj(o) = v else {
+                panic!("{k} is in an object")
+            };
+            &mut o.iter_mut().find(|(n, _)| n == k).expect(k).1
+        }
+        let mut e = meal.clone();
+        let bowl = ["forms", "dine", "takes", "bowl"]
+            .iter()
+            .fold(&mut e, |v, k| of(v, k));
+        let Json::Obj(bowl) = bowl else {
+            panic!("an argument")
+        };
+        let was = bowl.len();
+        bowl.retain(|(k, _)| k != "of");
+        assert_eq!(bowl.len(), was - 1, "the shipped entry lists the bowls");
+        e
+    };
     let places_of = meal.clone();
     // The walker's `dine` is a long wait, as the body's `dine` runs until it is stopped.
     let walker = parse(
@@ -173,9 +202,7 @@ fn lunch_with(diners: usize) {
             .unwrap_or_else(|| panic!("the table has a place {n}"))
     };
     for (kind, entry) in &mut rules {
-        if kind == CIRCLE {
-            *entry = meal.clone();
-        } else if kind == WALKER {
+        if kind == WALKER {
             *entry = walker.clone();
         }
     }
@@ -189,45 +216,66 @@ fn lunch_with(diners: usize) {
     }
     let initial = world_of(zone_place(), built);
     let store = Mem::with(Vec::new());
-    let mut cfg = Config::new(LINEAGE, 1);
-    cfg.lockstep = true;
-    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
-        let (town, ground) = town();
-        let frame = Frame {
-            node: ground,
-            slot: None,
-        };
-        let mut placed = Vec::new();
-        for k in 0..n {
-            placed.push(town.surfaces[&ground].place(member(k), frame, at(k), Quat::IDENTITY)?);
+    let start = |table: &Json, store: Mem| {
+        let mut rules = rules.clone();
+        for (kind, entry) in &mut rules {
+            if kind == CIRCLE {
+                *entry = table.clone();
+            }
         }
-        let mut b = Bodies::new(town, 50_000)?;
-        for p in placed {
-            b.add_body(humanoid(), p)?;
-        }
-        // The cook's place at the pot and the diners' places, as a served world registers the entry's slots.
-        for place in table_places(&places_of, circle(), table_at, ground) {
-            b.add_place(place)?;
-        }
-        Ok(b)
-    }));
-    cfg.engine = Some((tree_rules(), Vec::new()));
-    let world = answers::start(
-        initial.frozen(),
-        Rules {
-            kinds: Json::Obj(rules).into(),
-            moves: Json::Obj(Vec::new()),
-        },
+        let places_of = places_of.clone();
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.lockstep = true;
+        cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+            let (town, ground) = town();
+            let frame = Frame {
+                node: ground,
+                slot: None,
+            };
+            let mut placed = Vec::new();
+            for k in 0..n {
+                placed.push(town.surfaces[&ground].place(
+                    member(k),
+                    frame,
+                    at(k),
+                    Quat::IDENTITY,
+                )?);
+            }
+            let mut b = Bodies::new(town, 50_000)?;
+            for p in placed {
+                b.add_body(humanoid(), p)?;
+            }
+            // The cook's place at the pot and the diners' places, as a served world registers the entry's slots.
+            for place in table_places(&places_of, circle(), table_at, ground) {
+                b.add_place(place)?;
+            }
+            Ok(b)
+        }));
+        cfg.engine = Some((tree_rules(), Vec::new()));
+        answers::start(
+            initial.frozen(),
+            Rules {
+                kinds: Json::Obj(rules).into(),
+                moves: Json::Obj(Vec::new()),
+            },
+            store,
+            cfg,
+        )
+        .expect("the world starts")
+    };
+    let world = std::cell::RefCell::new(Some(start(
+        if listed_later { &unlisted } else { &meal },
         store.clone(),
-        cfg,
-    )
-    .expect("the world starts");
+    )));
     // Each intent arrives at `tick`; the world runs to `to`; the final answers, in arrival order of their Souls.
     let all = |sent: Vec<Vec<u8>>, tick: i64, to: i64| {
         let (tx, rx) = std::sync::mpsc::channel();
         let k = sent.len();
         for bytes in sent {
             world
+                .borrow()
+                .as_ref()
+                .unwrap()
                 .events
                 .send(answers::Event::ArrivalAt {
                     tick,
@@ -236,7 +284,7 @@ fn lunch_with(diners: usize) {
                 })
                 .unwrap();
         }
-        let _ = ran(&world, to);
+        let _ = ran(world.borrow().as_ref().unwrap(), to);
         let out: Vec<_> = rx
             .try_iter()
             .filter(|f| answers::progress_of(f).is_none())
@@ -298,6 +346,59 @@ fn lunch_with(diners: usize) {
     ok(all(vec![serve], t + 1, t + 3 * SECOND), "served");
     t += 3 * SECOND;
     let served = meal_set_at(&store, 28, 1).expect("served");
+    // Each diner's second and later acts, by its sequence.
+    let mut seq = 3;
+    if listed_later {
+        let seats = |r: &Replica| (1..n).map(|k| parent(r, member(k))).collect::<Vec<_>>();
+        let sat = seats(&replay(&initial, &store));
+        world.take().unwrap().stop();
+        world.replace(Some(start(&meal, store.clone())));
+        let now = run_to(world.borrow().as_ref().unwrap(), 0, None).1;
+        println!("{label}: started again at tick {now}, the bowls listed");
+        t = t.max(now);
+        assert_eq!(
+            seats(&replay(&initial, &store)),
+            sat,
+            "{label}: each keeps its place"
+        );
+        let at_the_pot = intent_bytes(
+            member(1),
+            seq,
+            "test:dine",
+            Some(circle()),
+            BTreeMap::from([(
+                1,
+                Value::Array(vec![Value::Array(vec![
+                    Value::Bytes(b"bowl".to_vec()),
+                    Value::Bytes(b"pot".to_vec()),
+                ])]),
+            )]),
+        );
+        assert_eq!(
+            all(vec![at_the_pot], t + 1, t + 20),
+            [Err("bad_input".to_owned())],
+            "{label}: the pot is no bowl"
+        );
+        t += 20;
+        seq += 1;
+        let links_now: Vec<Id> = (1..n)
+            .map(|k| {
+                link_of(&replay(&initial, &store), circle(), "diner", member(k))
+                    .expect("still a diner")
+            })
+            .collect();
+        assert_eq!(links_now, links, "{label}: the same diners");
+        let _ = ran(world.borrow().as_ref().unwrap(), t + 2 * SECOND);
+        t += 2 * SECOND;
+        let (runs, _) = part_runs(&store, &links);
+        for k in 1..n {
+            assert!(
+                runs.iter()
+                    .any(|r| r.body == member(k) && r.ended.is_none()),
+                "{label}: diner {k} eats after the world started again"
+            );
+        }
+    }
     // The cook lays the serve's roll out at the head of the west bench (its hand to the pot, as it serves); one roll a
     // serve, so a second is refused.
     let lay = intent_bytes(
@@ -353,7 +454,6 @@ fn lunch_with(diners: usize) {
         .collect();
     bench.sort();
     assert!(!bench.is_empty(), "{label}: a diner on the west bench");
-    let mut seq = 3;
     let mut passed = 0;
     for (k, (place, diner)) in bench.iter().enumerate() {
         let (near, far) = (
@@ -413,7 +513,7 @@ fn lunch_with(diners: usize) {
     }
     let rests = parent(&replay(&initial, &store), roll);
     // Run past the meal's two minutes.
-    let _ = ran(&world, t + 125 * SECOND);
+    let _ = ran(world.borrow().as_ref().unwrap(), t + 125 * SECOND);
     let finished = meal_set_at(&store, 28, 0).expect("the meal finished");
     assert_eq!(
         finished - served,
@@ -484,5 +584,5 @@ fn lunch_with(diners: usize) {
         "#8131 {label}: served at {served}, bread passed {passed} times, finished at {finished}; {} part runs",
         runs.len()
     );
-    world.stop();
+    world.take().unwrap().stop();
 }

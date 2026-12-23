@@ -4,7 +4,8 @@
 //! world's own live state: the tree's fields, links and slots, the bodies' seats and hands. An unmet need is refused
 //! by its reason's name (`not_linked`, `slot_taken`, ...), with words from the need in the detail ([`words`], #8188),
 //! before any effect, walk or reservation. What the form needs of the thing's own fields and links is decided once more
-//! as the body's walk to its place ends ([`still`], #9214). A resend of an intent already accepted is not checked again: its run, or its receipt, stands.
+//! as the body's walk to its place ends ([`still`], #9214), and once more as its effects land, when another has changed it
+//! since ([`landing`]). A resend of an intent already accepted is not checked again: its run, or its receipt, stands.
 //!
 //! This module only states the world as R2's input (`{kinds, act, state, asker}`, the asker the world, who sees
 //! everything); it decides nothing itself. What it states:
@@ -42,7 +43,7 @@ use replica::rules::json::Value;
 use replica::rules::{REASONS, decide_parts};
 use replica::time::Micros;
 use replica::tree::Tree;
-use sim::forms::amounts::{in_slot_now, kind_now};
+use sim::forms::amounts::{ends_now, field_now, in_slot_now, kind_now};
 use skills::form_runner::{Arg, Args, Step};
 
 use crate::bodies::Bodies;
@@ -130,6 +131,8 @@ struct State<'a> {
     /// What this tick's acts already wrote, not in the tree yet (#9210): what the actor's hands hold is read after it, so
     /// a Soul that asks twice in one tick is answered the second time by what the first gave it, or took from it.
     out: &'a [Effect],
+    /// The things' own fields and links are read after `out` too: asked as an act's effects land ([`landing`]).
+    written: bool,
     now: Micros,
     nodes: BTreeMap<String, Value>,
     /// The records of the kinds the world defines that the act reads (a creator's, #7636), by plain name: R2 reads
@@ -197,23 +200,20 @@ impl State<'_> {
                     Some(Value::Int(n)) => u64::try_from(*n).ok(),
                     _ => None,
                 };
-                if let Some(v) = num
-                    .and_then(|n| stored.get(&n))
-                    .and_then(|v| field(def, v, self.now))
-                {
+                let v = num.and_then(|n| match self.written {
+                    true => field_now(self.tree, self.out, id, n).map(std::borrow::Cow::Owned),
+                    false => stored.get(&n).map(std::borrow::Cow::Borrowed),
+                });
+                if let Some(v) = v.and_then(|v| field(def, &v, self.now)) {
                     fields.push((name.clone(), v));
                 }
             }
             let mut links = Vec::new();
             for (name, _) in entry.get("links").and_then(Value::obj).unwrap_or(&[]) {
                 let ty = replica::audience::link_type(&kind, name);
-                let ends: Vec<Value> = self
-                    .tree
-                    .links_at(id)
-                    .iter()
-                    .filter(|e| self.tree.ty(e).as_str() == ty)
-                    .map(|e| self.end(e.other))
-                    .collect();
+                let out = if self.written { self.out } else { &[] };
+                let ends = ends_now(self.tree, out, id, &ty);
+                let ends: Vec<Value> = ends.into_iter().map(|other| self.end(other)).collect();
                 links.push((name.clone(), Value::Arr(ends)));
             }
             let children: Vec<(Option<u64>, Id)> = self
@@ -432,6 +432,38 @@ pub fn still(
     args: &Args,
     now: Micros,
 ) -> Result<(), Refusal> {
+    let e = of_the_thing(entry, form);
+    check(tree, bodies, kinds, out, body, node, &e, form, args, now)
+        .map_err(|r| changed(r, "while you were on your way"))
+}
+
+/// Whether what form `form` needs of the thing's own fields and links still holds as its effects land (#9214): as
+/// [`still`], on the thing as this tick's entries `out` leave it, those of an act that landed just before counted. No
+/// body's hands or seat are read: none of these needs asks for them.
+pub fn landing(
+    tree: &Tree,
+    kinds: &Value,
+    out: &[Effect],
+    body: Id,
+    node: Id,
+    (entry, form, args): (&Value, &str, &Args),
+    now: Micros,
+) -> Result<(), Refusal> {
+    let e = of_the_thing(entry, form);
+    decide(
+        (tree, None, kinds, out, true),
+        body,
+        node,
+        &e,
+        form,
+        args,
+        now,
+    )
+    .map_err(|r| changed(r, "before you were done"))
+}
+
+/// `entry` with only the needs of `form` that read the thing's own fields and links ([`OF_THE_THING`]).
+fn of_the_thing(entry: &Value, form: &str) -> Value {
     let mut e = entry.clone();
     if let Value::Obj(o) = &mut e
         && let Some((_, Value::Obj(fs))) = o.iter_mut().find(|(k, _)| k == "forms")
@@ -443,16 +475,19 @@ pub fn still(
             need.is_some_and(|n| OF_THE_THING.contains(&n))
         });
     }
-    check(tree, bodies, kinds, out, body, node, &e, form, args, now).map_err(|r| Refusal {
+    e
+}
+
+/// Refusal `r` of a need that held when the act was asked: it says so, and what to do next.
+fn changed(r: Refusal, when: &str) -> Refusal {
+    let next = match r.detail.contains("; next: ") {
+        true => "",
+        false => "; next: look at it again and ask for what it offers now",
+    };
+    Refusal {
         name: r.name,
-        detail: match r.detail.contains("; next: ") {
-            true => format!("it changed while you were on your way: {}", r.detail),
-            false => format!(
-                "it changed while you were on your way: {}; next: look at it again and ask for what it offers now",
-                r.detail
-            ),
-        },
-    })
+        detail: format!("it changed {when}: {}{next}", r.detail),
+    }
 }
 
 /// Whether `body` meets every need of form `form` of `entry` (the thing `node`'s kind, with the act's complete
@@ -473,12 +508,62 @@ pub fn check(
     args: &Args,
     now: Micros,
 ) -> Result<(), Refusal> {
+    let world = (tree, bodies, kinds, out, false);
+    decide(world, body, node, entry, form, args, now)
+}
+
+/// Whether a `part` or a `slot` argument form `f` takes lists its choices (`of`), so R2 is asked though the form needs
+/// nothing.
+fn lists_places(f: &Value) -> bool {
+    f.get("takes")
+        .and_then(Value::obj)
+        .unwrap_or(&[])
+        .iter()
+        .any(|(_, t)| {
+            matches!(t.get("type").and_then(Value::str), Some("part" | "slot"))
+                && t.get("of").is_some()
+        })
+}
+
+/// Whether `args` gives a `part` argument of form `form` a name its own list (`of`) does not have: refused by R2 with
+/// what the list has ([`check`]), before the name is looked for among the thing's places.
+pub(crate) fn place_not_listed(entry: &Value, form: &str, args: &Args) -> bool {
+    args.iter().any(|(key, a)| {
+        let take = entry
+            .get("forms")
+            .and_then(|f| f.get(form))
+            .and_then(|f| f.get("takes"))
+            .and_then(|t| t.get(key))
+            .filter(|t| t.get("type").and_then(Value::str) == Some("part"));
+        let of = take.and_then(|t| t.get("of")).and_then(Value::arr);
+        match (of, a) {
+            (Some(of), Arg::Name(n)) => !of.iter().any(|x| x.str() == Some(n.as_str())),
+            _ => false,
+        }
+    })
+}
+
+/// The world an act's needs are decided on: its tree, its bodies, the kinds' entries, what this tick wrote, and whether
+/// the things' fields and links are read after that too.
+type On<'a> = (&'a Tree, Option<&'a Bodies>, &'a Value, &'a [Effect], bool);
+
+/// [`check`], on `world`.
+fn decide(
+    (tree, bodies, kinds, out, written): On<'_>,
+    body: Id,
+    node: Id,
+    entry: &Value,
+    form: &str,
+    args: &Args,
+    now: Micros,
+) -> Result<(), Refusal> {
     let Some(f) = entry.get("forms").and_then(|fs| fs.get(form)) else {
         return Ok(());
     };
     if f.get("needs")
         .and_then(Value::arr)
         .is_none_or(<[Value]>::is_empty)
+        && !lists_places(f)
     {
         return Ok(());
     }
@@ -494,6 +579,7 @@ pub fn check(
         body,
         soul,
         out,
+        written,
         now,
         nodes: BTreeMap::new(),
         defined: BTreeMap::new(),
@@ -1413,10 +1499,30 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
         "bad_input" if text("what") == "argument_missing" => {
             format!("it needs its {} argument", text("arg"))
         }
-        "bad_input" => format!(
-            "the form's need cannot be decided here: {}",
-            text("what").replace('_', " ")
-        ),
+        // An argument's own list names what fits (a `field`, a `value`, a listed slot or part).
+        "bad_input" => {
+            let what = text("what");
+            let of: Vec<&str> = asked
+                .act
+                .get("form")
+                .and_then(Value::str)
+                .filter(|_| what == "not_a_choice")
+                .and_then(|f| asked.entry.get("forms")?.get(f))
+                .and_then(|f| f.get("takes")?.get(&text("arg"))?.get("of")?.arr())
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(Value::str)
+                .collect();
+            if of.is_empty() {
+                format!(
+                    "the form's need cannot be decided here: {}",
+                    what.replace('_', " ")
+                )
+            } else {
+                way = Some("ask again with one of these".to_owned());
+                format!("its {} is one of {}", text("arg"), of.join(", "))
+            }
+        }
         // A state need read through a link with nothing at its far end: the thing is in no such place.
         "not_linked" if of_need("need") == Some("state") => format!(
             "it has no {link} to read its {} from",
@@ -2230,6 +2336,7 @@ mod tests {
                 include_str!("../../../../content/kinds/music/guitar.json"),
                 include_str!("../../../../content/kinds/puzzles/abacus.json"),
                 include_str!("../../../../content/kinds/rest/piano.json"),
+                include_str!("../../../../content/kinds/containers/field_gate.json"),
                 include_str!("../../../../content/kinds/seating/bench.json"),
                 include_str!("../../../../content/kinds/seating/sofa.json"),
                 include_str!("../../../../content/kinds/storage/provision_rack.json"),
@@ -2282,6 +2389,51 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// #9454: a listed place, of a `part` or a `slot`, is asked about in a form that needs nothing; and where the entry
+    /// has no list to say, none is said.
+    #[test]
+    fn i9454_a_listed_place_is_asked_about_without_needs_and_an_empty_list_is_not_said() {
+        let p = |s: &str| replica::rules::json::parse(s).unwrap();
+        for (take, asks) in [
+            (r#"{"type": "part", "of": ["latch"]}"#, true),
+            (r#"{"type": "slot", "of": ["left"]}"#, true),
+            (r#"{"type": "part"}"#, false),
+            (r#"{"type": "slot"}"#, false),
+            (r#"{"type": "value", "of": ["a"]}"#, false),
+        ] {
+            let form = p(&format!(r#"{{"takes": {{"side": {take}}}}}"#));
+            assert_eq!(lists_places(&form), asks, "{take}");
+        }
+        let verdict = p(
+            r#"{"reason": "bad_input", "detail": {"what": "not_a_choice", "arg": "side"}, "fix": null}"#,
+        );
+        let none = p("{}");
+        let (act, state) = (p(r#"{"this": "g1", "form": "open"}"#), p("{}"));
+        let said = |of: &str| {
+            let entry = p(&format!(
+                r#"{{"forms": {{"open": {{"takes": {{"side": {{"type": "part"{of}}}}}}}}}}}"#
+            ));
+            let asked = Asked {
+                entry: &entry,
+                act: &act,
+                state: &state,
+                kinds: [&none, &none, &none],
+                holder: None,
+            };
+            words(None, "bad_input", &verdict, &asked)
+        };
+        assert_eq!(
+            said(r#", "of": ["latch", "hinge"]"#),
+            "its side is one of latch, hinge; next: ask again with one of these"
+        );
+        for of in ["", r#", "of": []"#] {
+            assert_eq!(
+                said(of),
+                "the form's need cannot be decided here: not a choice"
+            );
+        }
     }
 
     /// #8721: one act is named as the only one that moves a count when the entry says so, never on less.

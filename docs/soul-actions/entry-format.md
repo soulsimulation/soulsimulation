@@ -956,7 +956,9 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   `to`, `is` or `not`: every choice is checked against every field it may meet, and the rules refuse an act whose
   choice is not in the list (`bad_input`, `not_a_choice`), so a form never writes a field it does not name. A `slot`
   argument may list its choices too, one or more slots of this thing (`of`, #7036: a role's own places): another
-  slot is refused the same way, and one left out is chosen among them. A field
+  slot is refused the same way, and one left out is chosen among them. A `part` argument may list its own too, one or
+  more points, slots or placed areas of this thing (`of`: a shared meal's six bowls): another place is refused the
+  same way, and one left out is `arg-missing`, as with no list. A field
   argument used as a place (`walk_to`, a move's `at`) needs a point, slot or placed area of the same name for each
   choice. A pruning shrub's one `prune` takes `{"shoot": {"type": "field", "of": ["left_low", ..., "right_high"]}}`
   and sets `{"field": {"arg": "shoot"}, "to": false}`; a sand garden's `brush` takes a `cell` (field) and a `pattern`
@@ -1497,8 +1499,10 @@ act of its own, offered to whoever sits there (the card table's `sit_in`, then `
 While a body is still on its way to a place it only takes, an act by another at the same thing goes ahead unless it
 could make that walk end wrong (#9214): it moves, takes or removes the thing, takes or fills that place, or writes a
 field or a link that the walker's act needs or writes. So a leader calls a tune while the listeners walk to their seats.
-What an act needs of the thing's fields and links is decided when it is asked and again as its walk ends; if it no
-longer holds, the act ends with the need's own reason and nothing of it done.
+What an act needs of the thing's fields and links is decided when it is asked, again as its walk ends, and once more as
+its effects land if another has changed it since (a walker who sat down, a member who left); if it no longer holds, the
+act ends with the need's own reason and nothing of it done. So a bed is not made over a Soul who lay down in it
+meanwhile. A leave is never refused so.
 
 A state field that no form of the kind sets to some declared value is taken as set from outside, so a need on it is not
 a dead end (the kettle's water is filled by something else). A field or value argument stands for each of its choices,
