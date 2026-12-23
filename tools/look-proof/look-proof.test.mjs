@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { median, p95, pagesOf, parseArgs, parseValues, SETS, shotUrl, summary, timed, usual, VIEWS } from './plan.mjs';
+import { buildFile, servedHead, splicePage, typeOf } from './serve.mjs';
+import { STALE_MS, tryLock } from './lock.mjs';
+import { difference } from './compare.mjs';
+
+const temp = (t) => { const d = mkdtempSync(join(tmpdir(), 'look-proof-')); t.after(() => rmSync(d, { recursive: true, force: true })); return d; };
+
+test('every set names views that exist', () => { for (const [views, hours] of Object.values(SETS)) { assert.ok(hours.length); for (const v of views) assert.ok(VIEWS[v], v); } });
+
+test('a run opens one page per world and hour, each view once', () => {
+  const o = parseArgs(['--set', 'day,guard', '--view=wide', '--tier', 'phone']), pages = pagesOf(o);
+  assert.deepEqual(pages.map((p) => [p.world, p.hour, p.views.map((v) => v.name)]), [['dome', '12:00', ['wide', 'rib', 'inside', 'floor']], ['eden', '12:00', ['eden-out', 'eden-room']]]);
+  assert.equal(pagesOf(parseArgs(['--set', 'day', '--hour', '12:00,22:30'])).length, 2);
+  assert.ok(timed(o, pages[0], 'wide')); assert.ok(!timed(o, pages[0], 'rib'));
+  assert.deepEqual(pagesOf(parseArgs(['--eye', '1,2,3', '--at', '0,0,0', '--world', 'eden']))[0].views[0].eye, [1, 2, 3]);
+});
+
+test('the address is a shot page at the hour, with the switch said out loud', () => {
+  const o = parseArgs(['--view', 'dusk', '--hour', '16:40', '--query', 'post=0']), u = new URL(shotUrl(pagesOf(o)[0], o, 'next'));
+  assert.equal(u.hash, '#watch');
+  assert.deepEqual(Object.fromEntries(u.searchParams), { shot: '1', hour: '16:40', weather: 'clear', quality: 'full', dpr: '1', appcdn: '0', eye: '-150,28,120', at: '0,14,0', look: 'next', post: '0' });
+});
+
+test('a wrong word is refused by name', () => {
+  for (const [args, say] of [[['--view', 'moon'], /moon/], [['--set', 'x'], /x/], [['--hour', '25:00'], /25:00/], [['--tier', 'tv'], /tier/], [['--oops', '1'], /oops/], [['--eye', '1,2,3'], /--at/], [['--dist-before', 'a'], /--dist/], [['--values', '{'], /JSON/], [['--view'], /value/], [['--world', 'http://127.0.0.1/w/a'], /world/]]) assert.throws(() => parseArgs(args), say, args.join(' '));
+  assert.throws(() => parseArgs(['--values', 'A={"a":1}', '--values', 'A={"a":2}']), /one label/);
+});
+
+test('values carry a label or get a letter', () => {
+  assert.deepEqual(parseValues('soft={"glass":{"rim":0.4}}'), { label: 'soft', patch: { glass: { rim: 0.4 } } });
+  assert.deepEqual(parseValues('{"a":"x=y"}', 1), { label: 'B', patch: { a: 'x=y' } });
+});
+
+test('times: the median of the repeats, and of the pairs', () => {
+  assert.equal(median([3, 1, 2]), 2); assert.equal(median([1, 2, 3, 4]), 2.5); assert.equal(median([]), null); assert.equal(p95(Array.from({ length: 100 }, (_, i) => i + 1)), 95);
+  assert.equal(usual(Array.from({ length: 13 }, (_, i) => (i % 2 ? 12 : 10))), 11); assert.equal(usual([]), null);
+  const r = (v) => ({ interval: [v, v, v], cpu: [v], gpu: [] }), s = summary([r(8), r(10), r(20)], [r(9), r(12), r(20.5)]);
+  assert.deepEqual(s.interval, { before: 10, beforeP95: 10, after: 12, afterP95: 12, delta: 1, spread: [0.5, 2] });
+  assert.equal(s.gpu, null);                       // no GPU clock: said, not made up
+  assert.equal(summary([r(8)], []).interval.after, null);
+});
+
+test('the build gets the served page its world facts and title, and nothing else', () => {
+  const live = '<!doctype html><html><head><script>window.__simWorldClock="x";</script><script>window.__simConfig={"a":"$&"}</script>\n<meta charset="utf-8"><script>other()</script><title>Dome · Souls</title></head>';
+  assert.equal(servedHead(live), '<script>window.__simWorldClock="x";</script><script>window.__simConfig={"a":"$&"}</script>');
+  assert.equal(splicePage('<html><head><meta><title>Souls</title></head><body>new</body>', live), `<html><head>${servedHead(live)}<meta><title>Dome · Souls</title></head><body>new</body>`);
+  assert.throws(() => splicePage('<head></head>', '<head><title>Home</title></head>'), /world config/);
+});
+
+test('only files inside the build are served from it', (t) => {
+  const d = temp(t); mkdirSync(join(d, 'dist/assets'), { recursive: true }); writeFileSync(join(d, 'dist/assets/a.js'), ''); writeFileSync(join(d, 'secret'), '');
+  assert.equal(buildFile(join(d, 'dist'), '/assets/a.js'), join(d, 'dist/assets/a.js'));
+  for (const p of ['/assets', '/assets/b.js', '/../secret', '/%2e%2e/secret', '/%zz', '/a%00']) assert.equal(buildFile(join(d, 'dist'), p), null, p);
+  assert.match(typeOf('a.js'), /javascript/); assert.equal(typeOf('a.unknown'), 'application/octet-stream');
+});
+
+test('the lock lets one run in, comes back on release and goes stale', (t) => {
+  const lock = join(temp(t), 'browser.lock'), release = tryLock(lock);
+  assert.ok(release); assert.equal(tryLock(lock), null);
+  release(); release(); assert.ok(!existsSync(lock));
+  mkdirSync(lock); const old = new Date(Date.now() - STALE_MS - 1000); utimesSync(lock, old, old);
+  const next = tryLock(lock); assert.ok(next, 'a stale lock is taken over'); assert.equal(tryLock(lock), null); next();
+});
+
+test('two frames: how many pixels differ, and whether the picture moved', () => {
+  const w = 40, h = 40, img = (f) => { const data = new Uint8Array(w * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) data.fill(f(x, y), (y * w + x) * 4, (y * w + x) * 4 + 4); return { width: w, height: h, data }; };
+  const f = (x, y) => (x * x * 7 + y * y * 13) % 251, a = img(f);
+  assert.deepEqual(difference(a, img(f)), { size: true, any: 0, clear: 0, max: 0, share: 0, shift: [0, 0] });
+  assert.deepEqual(difference(a, img((x, y) => f(x - 1, y))).shift, [1, 0]);
+  assert.equal(difference(a, { width: 1, height: 1, data: [] }).size, false);
+});
