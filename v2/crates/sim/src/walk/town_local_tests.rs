@@ -3001,10 +3001,12 @@ fn a_land_edit_and_its_undo_cut_only_the_tiles_they_change_and_equal_the_whole()
 }
 
 /// #8366: many edits in a row, drawn at random, on low platforms close beside each other over a terrain: one is placed,
-/// moved, or removed, or a hill or a pond is made among them, and most are undone. Their open edges step onto a
-/// neighbour's floor when it comes near and stop when it goes, at every distance a wide body's step reaches and across
-/// the squares' lines. An edit reads only the buildings a step may join, so after each edit and each undo the town
-/// must equal the one built whole, in every class: its joins, what the next edit reads, and 40 routes.
+/// moved, or removed, a crate is set on one's floor or taken off it, or a hill or a pond is made among them, and many
+/// are undone. Their open edges step onto a neighbour's floor when it comes near and stop when it goes, at every
+/// distance a wide body's step reaches and across the squares' lines. A crate where a neighbour's step lands stops that
+/// step, and no square of the open ground tells: the neighbour is found by its loose steps alone. An edit reads only
+/// the buildings a step may join, so after each edit and each undo the town must equal the one built whole, in every
+/// class: its joins, what the next edit reads, and 40 routes.
 /// `RANDOM_EDITS` and `RANDOM_SEED` make a longer run of it.
 #[test]
 fn random_edits_of_platforms_and_land_and_their_undos_equal_the_whole() {
@@ -3050,31 +3052,68 @@ fn random_edits_of_platforms_and_land_and_their_undos_equal_the_whole() {
         let pose = on_ground(t, at);
         part_on(t, node, vec![Change::Reparent { node, from, pose }])
     };
+    let crates = |t: &Town, k: usize| new_id(t, 400 + k as u64);
+    let floor = |t: &Town, k: usize| new_id(t, 201 + 10 * k as u64);
+    let crate_kind = box_kind(&t);
+    // A crate on platform `k`'s floor: its middle (mm, on the floor) and its half size.
+    let load = |t: &Town, k: usize, (x, z, h): (i64, i64, i64)| {
+        let change = Change::Create {
+            node: crates(t, k),
+            kind: crate_kind.clone(),
+            pose: Pose {
+                position: Vec3::new(x * 1000, 0, z * 1000),
+                ..under(floor(t, k))
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(
+                F_SOLIDS,
+                Value::Array(vec![row(&[0, 0, h, h, 0, 0, 2000, 1, 0])]),
+            )]),
+        };
+        part_on(t, floor(t, k), vec![change])
+    };
+    let unload = |t: &Town, k: usize| {
+        let node = crates(t, k);
+        part_on(t, node, vec![Change::Remove { node }])
+    };
     let mut there: [Option<Spec>; 6] = [None; 6];
+    let mut loaded: [Option<(i64, i64, i64)>; 6] = [None; 6];
+    // Edits of a floor alone after which steps join otherwise.
+    let mut by_crate = 0;
     let (mut begun, mut stopped, mut local, mut whole_builds) = (0, 0, 0, 0);
     for n in 0..edits {
         let k = draw(there.len() as i64) as usize;
-        let mut at = || {
-            let (x, z) = (draw(200) * 100, draw(120) * 100);
-            Vec3::new((x0 * 1000 + x) * 1000, 0, (z0 * 1000 + z) * 1000)
+        let half = (1000 + draw(26) * 100, 1000 + draw(26) * 100);
+        // Anywhere in the row, or beside another platform: up to 2.8 m from its edge, as far as a giant's step.
+        let other = there[draw(there.len() as i64) as usize].filter(|_| draw(4) > 0);
+        let a = match other {
+            Some((at, h, _)) => {
+                let (gap, along) = (draw(29) * 100, (draw(31) - 15) * 100);
+                let sign = if draw(2) == 0 { 1 } else { -1 };
+                let (dx, dz) = if draw(2) == 0 {
+                    (sign * (h.0 + gap + half.0), along)
+                } else {
+                    (along, sign * (h.1 + gap + half.1))
+                };
+                let (x, z) = (at.x / 1000 + dx - x0 * 1000, at.z / 1000 + dz - z0 * 1000);
+                (x.clamp(0, 22_000), z.clamp(0, 12_000))
+            }
+            None => (draw(200) * 100, draw(120) * 100),
         };
-        let (a, b) = (at(), at());
-        let spec = (
-            a,
-            (1000 + draw(26) * 100, 1000 + draw(26) * 100),
-            150 + draw(4) * 100,
-        );
+        let a = Vec3::new((x0 * 1000 + a.0) * 1000, 0, (z0 * 1000 + a.1) * 1000);
+        let b = (x0 + draw(20), z0 + draw(12));
+        let spec = (a, half, 150 + draw(3) * 100);
         let was = there[k];
+        let had = loaded[k];
         let (_, rows) = tile_rows(&t);
         // The edit, and what undoes it once it is made.
         type Undo<'a> = Box<dyn Fn(&Town) -> Part + 'a>;
-        let (what, p, undo): (&str, Part, Undo<'_>) = match (draw(4), was) {
+        let (what, p, undo): (&str, Part, Undo<'_>) = match (draw(8), was) {
             (0, _) => {
                 let water = (draw(2) == 0).then_some(-200);
                 let h = if water.is_some() { -900 } else { 1_500 };
-                let m = |v: i64| v.div_euclid(M);
                 let r = 3 + draw(4);
-                let (p, _) = landform(&t, 1000 + n, (m(b.x), m(b.z)), r, h, water);
+                let (p, _) = landform(&t, 1000 + n, b, r, h, water);
                 (
                     if water.is_some() { "pond" } else { "hill" },
                     p,
@@ -3085,8 +3124,28 @@ fn random_edits_of_platforms_and_land_and_their_undos_equal_the_whole() {
                 there[k] = Some(spec);
                 ("placed", place(&t, k, spec), Box::new(|t| take(t, k)))
             }
-            (1, Some(s)) => {
-                there[k] = None;
+            (1..=4, Some(s)) => match had {
+                Some(c) => {
+                    loaded[k] = None;
+                    ("unloaded", unload(&t, k), Box::new(move |t| load(t, k, c)))
+                }
+                None => {
+                    // By one of its four edges, where a neighbour's step may land.
+                    let (h, sign) = (150 + draw(4) * 100, if draw(2) == 0 { 1 } else { -1 });
+                    let edge = |half: i64, by: i64| sign * (half - h - by).max(0);
+                    let c = if draw(2) == 0 {
+                        let x = edge(s.1.0, draw(6) * 100);
+                        (x, (draw(21) - 10) * (s.1.1 - h).max(0) / 10, h)
+                    } else {
+                        let z = edge(s.1.1, draw(6) * 100);
+                        ((draw(21) - 10) * (s.1.0 - h).max(0) / 10, z, h)
+                    };
+                    loaded[k] = Some(c);
+                    ("loaded", load(&t, k, c), Box::new(|t| unload(t, k)))
+                }
+            },
+            (5, Some(s)) => {
+                (there[k], loaded[k]) = (None, None);
                 ("removed", take(&t, k), Box::new(move |t| place(t, k, s)))
             }
             (_, Some(s)) => {
@@ -3114,21 +3173,24 @@ fn random_edits_of_platforms_and_land_and_their_undos_equal_the_whole() {
                 local += 1;
             }
             let after = joined(&t);
+            by_crate += usize::from(what.ends_with("loaded") && before != after);
             begun += usize::from(after.iter().any(|j| !before.contains(j)));
             stopped += usize::from(before.iter().any(|j| !after.contains(j)));
             let mut w = whole_of(&t);
             let d = differences(&mut t, &mut w, 40);
             assert!(
                 d.is_empty(),
-                "edit {n} ({what} platform {k}, undone {back}) equals the whole: {d:?}; platforms {there:?}"
+                "edit {n} ({what} platform {k}, undone {back}) equals the whole: {d:?}; platforms {there:?}, crates {loaded:?}"
             );
         }
         if undone {
             there[k] = was;
+            // A platform placed again after its removal comes without its crate.
+            loaded[k] = had.filter(|_| what != "removed");
         }
     }
     println!(
-        "{local} edits and undos cut alone, {whole_builds} built whole; steps began to join in {begun}, stopped in {stopped}"
+        "{local} edits and undos cut alone, {whole_builds} built whole; steps began to join in {begun}, stopped in {stopped}, {by_crate} of them for a crate"
     );
     assert!(local > whole_builds, "most are cut alone");
     assert!(
