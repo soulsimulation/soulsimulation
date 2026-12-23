@@ -261,8 +261,8 @@ test('K36b: a pin-only change runs the pick-up check and the pinned client\'s wa
   // 0.159: and ops-tools, which starts the pinned release's chat-app connector as the release's move does; #7969: and
   // the client leg, whose walk drives the pinned release (and the kit it carries) against this world
   // #8840: and soul-tools, whose test holds docs/site/client to the client the pin names
-  assert.deepEqual(names(['v2/client/release.json']).sort(), ['ops-tools', 'pickup', 'soul-tools', 'v2-client']);
-  assert.deepEqual(names(['v2/client/release.json', 'changes/k36b.md']).sort(), ['ops-tools', 'pickup', 'soul-tools', 'v2-client']);
+  assert.deepEqual(names(['v2/client/release.json']).sort(), ['ops-tools', 'pickup', 'soul-tools', 'v2-client', 'v2-optimised']);
+  assert.deepEqual(names(['v2/client/release.json', 'changes/k36b.md']).sort(), ['ops-tools', 'pickup', 'soul-tools', 'v2-client', 'v2-optimised']);
   assert.ok(V2_PATHS.client.test('v2/client/release.json') && !V2_PATHS.rust.test('v2/client/release.json'));
   for (const f of ['v2/client/pin.mjs', 'v2/client/pin.test.mjs', 'v2/client/test/compat/upgrade-compat.test.mjs', 'v2/client/test/compat/pinned/pinned.test.mjs', 'v2/client/served/switch.mjs']) assert.ok(names([f]).includes('pickup'), f);
   for (const f of ['v2/client/served/served.test.mjs', 'v2/crates/replica/src/intents.rs', 'pnpm-lock.yaml']) assert.ok(!names([f]).includes('pickup'), f);
@@ -288,7 +288,7 @@ test('#8771: every file of tools/floaters is checked by the floaters job, which 
   assert.match(leg, /node --test tools\/floaters\/floaters\.test\.mjs/);
 });
 
-const V2_NAMES = ['v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-long', 'v2-worldd-slow', 'v2-worldd-edit-0', 'v2-worldd-edit-1', 'v2-wasm', 'v2-client'];
+const V2_NAMES = ['v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-long', 'v2-worldd-slow', 'v2-worldd-edit-0', 'v2-worldd-edit-1', 'v2-wasm', 'v2-client', 'v2-optimised'];
 test('a v2/-only change runs the v2 legs alone, scope none; v2 runs on nothing else (K15, #2637)', () => {
   // the lockfile also selects the decoder tests (#5744), which build the replica package it pins
   for (const [files, also] of [[['v2/x.rs'], []], [['v2/crates/seed/src/lib.rs', 'v2/docs/TRUNK.md', 'v2/Cargo.lock'], ['decoder']]]) {
@@ -317,20 +317,20 @@ test('#9266: the two halves of worldd\'s edit_served hold every test once, and n
 // The affected-paths split (21 Nov): each v2 leg runs on its own inputs (V2_PATHS), in pull_request and merge_group runs
 // alike; a changelog fragment beside code no longer reads as an unmapped path that runs every job.
 const plan = (files, event = 'merge_group') => run('--files', files.join(','), '--event', event);
-test('affected paths: a client-only change runs the client and rust legs, not sim, worldd or WASM', () => {
+test('affected paths: a client-only change runs the client, optimised and rust legs, not sim, worldd or WASM', () => {
   for (const event of ['merge_group', 'pull_request']) {
     const p = run('--files', 'v2/client/served/calendar.test.mjs,changes/x.md', '--event', event, '--labels', '["merge:ready"]');
-    assert.deepEqual([p.scope, p.matrix, p.smoke], ['none', ['v2-rust', 'v2-client'], 'true'], event);
+    assert.deepEqual([p.scope, p.matrix, p.smoke], ['none', ['v2-rust', 'v2-client', 'v2-optimised'], 'true'], event);
   }
   // #7364: the pinned client's source module also runs WASM, whose tools/facts reads the pinned client's history
-  assert.deepEqual(names(['v2/client/test/compat/pinned/source.mjs']), ['v2-rust', 'v2-wasm', 'v2-client', 'pickup']);
+  assert.deepEqual(names(['v2/client/test/compat/pinned/source.mjs']), ['v2-rust', 'v2-wasm', 'v2-client', 'v2-optimised', 'pickup']);
 });
-test('affected paths: a page-only change runs the client and rust legs; the page\'s hatch adds sim', () => {
-  assert.deepEqual(plan(['v2/web/src/draw/main.ts', 'changes/x.md']).matrix, ['v2-rust', 'v2-client']);
-  assert.deepEqual(names(['v2/web/src/hatch/hatch.browser.mjs']), ['v2-rust', 'v2-sim', 'v2-client']);
-  assert.deepEqual(names(['v2/web/package-lock.json']), ['v2-rust', 'v2-client']);
-  // #7672: the entries runner builds and its tests run on the rust leg; the kinds leg runs the rest of tools/entry.
-  for (const f of ['tools/entry/v2/src/main.rs', 'tools/entry/v2.mjs', 'tools/entry/v2-runner.test.mjs']) assert.ok(V2_PATHS.rust.test(f) && names([f]).includes('v2-rust') && names([f]).includes('kinds'), f);
+test('affected paths: a page-only change runs the client, optimised and rust legs; the page\'s hatch adds sim', () => {
+  assert.deepEqual(plan(['v2/web/src/draw/main.ts', 'changes/x.md']).matrix, ['v2-rust', 'v2-client', 'v2-optimised']);
+  assert.deepEqual(names(['v2/web/src/hatch/hatch.browser.mjs']), ['v2-rust', 'v2-sim', 'v2-client', 'v2-optimised']);
+  assert.deepEqual(names(['v2/web/package-lock.json']), ['v2-rust', 'v2-client', 'v2-optimised']);
+  // #7672: the entries runner builds and its tests run on the optimised leg; the kinds leg runs the rest of tools/entry.
+  for (const f of ['tools/entry/v2/src/main.rs', 'tools/entry/v2.mjs', 'tools/entry/v2-runner.test.mjs']) assert.ok(V2_PATHS.optimised.test(f) && names([f]).includes('v2-optimised') && names([f]).includes('kinds'), f);
 });
 test('affected paths: a Rust, workspace or v2 tools change runs every v2 leg and nothing else', () => {
   for (const f of ['v2/crates/sim/src/lib.rs', 'v2/Cargo.lock', 'v2/Cargo.toml', 'v2/clippy.toml', 'v2/rust-toolchain.toml', 'v2/tools/ci.sh', 'v2/tools/ops/stores.json', 'v2/newdir/x.rs'])
@@ -346,23 +346,24 @@ test('affected paths: content the v2 world loads runs every v2 leg; other conten
   // content/worlds stays unmapped for today's gate (today's server loads it), so every job runs
   assert.deepEqual(names(['content/worlds/eden/map.json']), FULL);
 });
-test('#7058: Eden\'s template and its showcase plans run the client leg, which applies every plan to current Eden', () => {
+test('#7058: Eden\'s template and its showcase plans run the optimised leg, which applies every plan to current Eden, and the client leg', () => {
   for (const f of ['worlds/templates/eden-2026.json', 'worlds/patches/eden-2026-showcase-music-band-20261207/batch.json', 'v2/tools/import-eden/showcase/plans.test.mjs'])
-    assert.ok(V2_PATHS.client.test(f) && names([f]).includes('v2-client'), f);
-  assert.ok(!V2_PATHS.client.test('worlds/patches/mars-about-20261205/batch.json'));
+    for (const leg of ['client', 'optimised']) assert.ok(V2_PATHS[leg].test(f) && names([f]).includes(`v2-${leg}`), `${leg}: ${f}`);
+  for (const leg of ['client', 'optimised']) assert.ok(!V2_PATHS[leg].test('worlds/patches/mars-about-20261205/batch.json'));
 });
 test('#6399: a change to the gateway, the replica, the world, the directory or the kinds runs the pinned client\'s walk', () => {
   for (const f of ['v2/crates/gatewayd/src/lib.rs', 'v2/crates/replica/src/intents.rs', 'v2/crates/worldd/src/main.rs', 'v2/crates/directoryd/src/main.rs', 'content/kinds/doors/door.json'])
     assert.ok(names([f]).includes('v2-client'), f);
   const ci = readFileSync(fileURLToPath(new URL('../../v2/tools/ci.sh', import.meta.url)), 'utf8');
-  assert.match(/^client_steps\(\) \{[\s\S]*?^\}/m.exec(ci)?.[0] ?? '', /node --test client\/test\/compat\/pinned\/walk\.test\.mjs/);
+  assert.match(/^client_steps\(\) \{[\s\S]*?^\}/m.exec(ci)?.[0] ?? '', /^step client-pinned-walk pinned_walk$/m);
+  assert.match(/^pinned_walk\(\) \{[\s\S]*?^\}/m.exec(ci)?.[0] ?? '', /client\/test\/compat\/pinned\/walk\.test\.mjs/);
   // the pick-up job builds no engine: it runs the compatibility tests that need none
   const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
   assert.doesNotMatch(/^\s+pickup\)\n[\s\S]*?;;/m.exec(workflow)?.[0] ?? '', /pinned\/\*|walk\.test/);
 });
-test('affected paths: a Soul Actions case runs the rust and sim legs, which check it on the Rust rules (#6364)', () => {
+test('affected paths: a Soul Actions case runs the rust and sim legs, which check it on the Rust rules (#6364), and the optimised leg, whose entries runner reads it', () => {
   for (const f of ['packages/form-rules/cases/kettle.json', 'packages/form-rules/cases/who/vehicles.json'])
-    assert.deepEqual(names([f]).filter(n => n.startsWith('v2')), ['v2-rust', 'v2-sim'], f);
+    assert.deepEqual(names([f]).filter(n => n.startsWith('v2')), ['v2-rust', 'v2-sim', 'v2-optimised'], f);
   assert.equal(V2_PATHS.rust.test('packages/form-rules/src/rules.ts'), false);
 });
 test('affected paths: v2 docs run no leg (#7364: the pinned client carries its own MCP page)', () => {
