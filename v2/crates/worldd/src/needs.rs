@@ -2711,7 +2711,10 @@ mod tests {
                 0,
             )
             .expect_err("the place was taken in this tick");
-            println!("#8761 link written this tick for {audience:?}: {}: {}", r.name, r.detail);
+            println!(
+                "#8761 link written this tick for {audience:?}: {}: {}",
+                r.name, r.detail
+            );
             assert_eq!(r.name, "already_linked");
             r.detail
         };
