@@ -1,13 +1,12 @@
 // One native pose history for loads and contacts. No clock, inferred travel heading, movement or scene ownership.
 import type {NodeRec,PartRec,SnapshotRec,SampleRec} from './source/source.ts';
+import {same} from './source/same-record.ts';
 import type {CarryChange,CarryGrips,CrewMember,Q4,V3} from './source/carry-record.ts';
 export type NativePose={p:V3;q:Q4}; // world metres, unit quaternion [w,x,y,z]
 type Timed<T>={at:number;value:T};
 /** A removed frame's last record, and its samples from `start` (the last it had before the part that removed it). */
 type Kept={from:number;until:number;start:number;frame:string;record:Timed<NodeRec|null>;samples:SampleRec[]};
 function putSample(list:SampleRec[],sample:SampleRec){let i=list.findIndex(s=>s[3]>=sample[3]);if(i<0)i=list.length;if(list[i]?.[3]===sample[3])list[i]=sample;else list.splice(i,0,sample);}
-// Public kind fields may contain exact i64 big integers; JSON serialization is not node equality.
-const same=(a:unknown,b:unknown):boolean=>{if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;if(a instanceof Uint8Array||b instanceof Uint8Array)return a instanceof Uint8Array&&b instanceof Uint8Array&&a.length===b.length&&a.every((v,i)=>v===b[i]);const x=a as Record<string,unknown>,y=b as Record<string,unknown>,keys=Object.keys(x);return keys.length===Object.keys(y).length&&keys.every(k=>Object.hasOwn(y,k)&&same(x[k],y[k]));};
 const Q=2**30;
 const norm=(q:Q4):Q4=>{const n=Math.hypot(...q);if(!Number.isFinite(n)||n<.5)throw Error('carry-pose: invalid quaternion');return q.map(x=>x/n)as Q4;};
 export const rotate=(q:Q4,p:V3):V3=>{const[w,x,y,z]=q,[a,b,c]=p,tx=2*(y*c-z*b),ty=2*(z*a-x*c),tz=2*(x*b-y*a);return[a+w*tx+y*tz-z*ty,b+w*ty+z*tx-x*tz,c+w*tz+x*ty-y*tx];};

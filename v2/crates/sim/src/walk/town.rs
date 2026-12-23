@@ -4943,7 +4943,8 @@ impl Town {
             && node_of(body) == node
             && let Some(surface) = self.surfaces_for(size).and_then(|s| s.get(&node))
         {
-            surface.check_headroom(body, goal)?;
+            // Over the goal itself: the way there need not be the straight line (#9691).
+            surface.check_headroom_at(body, goal)?;
         }
         let (has, wet) = if size == Size::Standard {
             (self.water.has(body.id), self.water.here(&self.map, body))
@@ -5767,7 +5768,8 @@ impl<'a> View<'a> {
             && node_of(body) == node
             && let Some(surface) = self.surface_of(body)
         {
-            surface.check_headroom(body, goal)?;
+            // Over the goal itself: the way there need not be the straight line (#9691).
+            surface.check_headroom_at(body, goal)?;
         }
         let mut scratch = self.scratch.borrow_mut();
         plan_on(

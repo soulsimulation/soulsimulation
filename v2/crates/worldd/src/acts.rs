@@ -6548,9 +6548,10 @@ impl Acts {
     /// N2 (0.133): the forms read back from the log at a restart at `now` (`Forms::recover`): every run the log shows
     /// started and not ended is ended `restart` now, its ending entry (which frees what it reserved) written with the
     /// first tick. Its intent is not answered here: the gateway sends it again and it starts afresh from where the
-    /// body stands. `log` is the restart's replayed entries of the Souls' acts, in order.
-    pub fn recover(&mut self, log: &[Effect], now: Micros) {
-        let mut forms = Forms::recover(log, now);
+    /// body stands. `log` is the restart's replayed entries of the Souls' acts, in order, and `tree` the world as the
+    /// whole log leaves it.
+    pub fn recover(&mut self, tree: &Tree, log: &[Effect], now: Micros) {
+        let mut forms = Forms::recover(log, now, &|id| tree.handle(id).is_none());
         forms.kinds(&loaded(&self.kinds));
         forms.zone(self.zone.clone());
         forms.stocks(Arc::clone(&self.stocks));
@@ -7131,14 +7132,14 @@ impl Acts {
                 continue;
             }
             if let Some(key) = none_free {
-                // N14: none free only because every free slot's cabin is away: say so, and when the next is back.
+                // N14: none free only because every free slot's cabin is away: say so, and when the next with a free place is
+                // back.
                 let away = bodies.as_deref().and_then(|b| {
+                    let taken = |s| self.forms.seat_taken(&b.slots, *node, s, body);
                     let free = b
                         .slots
-                        .free_unless(&b.runner.controller, body, *node, &|s| {
-                            self.forms.seat_taken(&b.slots, *node, s, body)
-                        });
-                    free.and_then(|_| b.slots.boardable_seat(*node, now).err())
+                        .free_unless(&b.runner.controller, body, *node, &taken);
+                    free.and_then(|_| b.slots.boardable_seat_unless(*node, now, &taken).err())
                 });
                 // #8794: or because nobody can stand at those nobody holds.
                 let why = away.or_else(|| {
@@ -7736,9 +7737,10 @@ impl Acts {
                 .iter()
                 .any(|s| matches!(s.get("step").and_then(Json::str), Some("sit" | "lie")));
             if sits
-                && let Some(Err(e)) = bodies
-                    .as_deref()
-                    .map(|b| b.slots.boardable_seat(*node, now))
+                && let Some(Err(e)) = bodies.as_deref().map(|b| {
+                    let taken = |s| self.forms.seat_taken(&b.slots, *node, s, body);
+                    b.slots.boardable_seat_unless(*node, now, &taken)
+                })
             {
                 if first.is_none() {
                     next = e.next;
