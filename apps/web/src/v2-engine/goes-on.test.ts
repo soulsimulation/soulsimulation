@@ -9,6 +9,7 @@ import { LiveClock } from '../live-clock.ts';
 import { stepLive } from '../live-target.ts';
 import { chunkAt, recordingTick, validChunks } from '../WorldGeometry.ts';
 import { V2Bridge } from './bridge.ts';
+import { setCarryHeading } from './carry-heading.ts';
 import { coursePlaces, type CourseAt } from './course-samples.ts';
 import { GO_ON_US, stands, STILL_US } from './still-time.ts';
 import { STREAM_NOTICE, STREAM_SILENCE_MS, StreamLife, streamNotice } from './stream-health.ts';
@@ -18,12 +19,12 @@ const Q = 2 ** 30, S = 1_000_000, T0 = 1_000 * S, V = 1.4;
 const world = { id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: null };
 const walker = { id: 'b.1', kind: 'souls:body@1', parent: 'w.0', slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: T0, soul: 'soul-abc-1', name: 'Ada' };
 type M = Parameters<V2Bridge['receive']>[0];
-type Frame = { now: number; tick: number; est: number; newest: number | null; x: number | null; z: number | null };
+type Frame = { now: number; tick: number; est: number; newest: number | null; x: number | null; z: number | null; yaw: number | null };
 
 /** A world whose walker walks until `stops` and again from `wakes` (world s from T0), and its page. A part ends each half
  *  second and is there `trip` ms later; from `first` ms after it stops come the pointer's words, `every` ms, each `old` ms
  *  old. */
-function page(o: { stops: number; wakes?: number; seconds: number; trip?: number; every?: number; old?: number | ((at: number) => number); first?: number; until?: number; more?: { at: number; m: M }[]; joins?: number; nodes?: object[]; late?: (end: number) => number; calls?: { at: number; run: (b: V2Bridge) => void }[]; places?: (from: number, to: number) => Record<string, number[]>; back?: boolean }) {
+function page(o: { stops: number; wakes?: number; seconds: number; trip?: number; every?: number; old?: number | ((at: number) => number); first?: number; until?: number; more?: { at: number; m: M }[]; joins?: number; nodes?: object[]; late?: (end: number) => number; calls?: { at: number; run: (b: V2Bridge) => void }[]; places?: (from: number, to: number) => Record<string, number[]>; back?: FurtherBack | false; spot?: number }) {
   const trip = o.trip ?? 200, every = o.every ?? 1000, old = (at: number) => (typeof o.old === 'function' ? o.old(at) : o.old ?? 500), wakes = o.wakes ?? Infinity, out: { at: number; m: M }[] = [], T = (s: number) => T0 + Math.round(s * S);
   const pos = (s: number) => Math.round((s <= o.stops ? s : s <= wakes ? o.stops : o.stops + s - wakes) * V * S);
   const wrote = (end: number) => end - 0.5 < o.stops || end > wakes, first = o.joins ?? 0;
@@ -33,7 +34,7 @@ function page(o: { stops: number; wakes?: number; seconds: number; trip?: number
   let partTo = first ? null : 0, moved = -Infinity, n = 0, coursed = first;
   for (let end = 0.5; end <= o.seconds; end += 0.5) if (wrote(end) && end > first) {
     const s = steps.filter((x, i) => x >= end - 0.5 && x < end && x !== steps[i - 1]);
-    out.push({ at: end * 1000 + trip + (o.late?.(end) ?? 0), m: { t: 'part', p: { number: n++, from: T(end - 0.5), to: T(end), nodes: [], removed: [], samples: s.map((x) => ['b.1', 'w.0', null, T(x), pos(x), 0, 0]), ...(o.places ? { courses: o.places(T(end - 0.5), T(end)) } : {}) } } as unknown as M });
+    out.push({ at: end * 1000 + trip + (o.late?.(end) ?? 0), m: { t: 'part', p: { number: n++, from: T(end - 0.5), to: T(end), nodes: [], removed: [], samples: s.map((x) => ['b.1', 'w.0', x >= (o.spot ?? Infinity) && x < o.spot! + 0.2 ? 'spot' : null, T(x), pos(x), 0, 0]), ...(o.places ? { courses: o.places(T(end - 0.5), T(end)) } : {}) } } as unknown as M });
   }
   const parts = out.filter((x) => x.m.t === 'part').map((x) => (x.m as unknown as { p: { to: number; samples: [string, string, null, number][] } }).p);
   for (let at = Math.max(o.stops, first) * 1000 + (o.first ?? 830); at < Math.min(o.until ?? Infinity, wakes, o.seconds) * 1000; at += every) {
@@ -46,8 +47,15 @@ function page(o: { stops: number; wakes?: number; seconds: number; trip?: number
   }
   out.push(...(o.more ?? []));
   out.sort((a, b) => a.at - b.at);
+  // a part says the rides' places as far as they were posted ahead of the still world (source/worker.ts)
+  let ahead = -Infinity;
+  for (const { m } of out) {
+    const p = (m as unknown as { p?: { from: number; to: number; quietUntil?: number; stands?: boolean; courses?: object } }).p;
+    if (m.t === 'pointer' && p!.courses) ahead = Math.max(ahead, p!.stands ? p!.quietUntil! + GO_ON_US : p!.quietUntil!);
+    if (m.t === 'part' && p!.courses) { ahead = Math.max(p!.to, Math.min(ahead, p!.to + GO_ON_US)); p!.courses = o.places!(p!.from, ahead); }
+  }
   const bridge = new V2Bridge({ rulesVersion: 'test/1' }), clock = new LiveClock(), life = new StreamLife(), frames: Frame[] = [], notices: { at: number; says: string | null }[] = [], words: number[] = [];
-  if (o.back !== false) bridge.view.back = new FurtherBack();
+  if (o.back !== false) bridge.view.back = o.back ?? new FurtherBack();
   const real = performance.now;
   let now = 0, next = 0, looked = 0, last = 0, errorAt: number | null = null;
   performance.now = () => now;
@@ -65,7 +73,7 @@ function page(o: { stops: number; wakes?: number; seconds: number; trip?: number
       const at = stepLive(clock, (now - last) / 1000, t, chunks, 1 / DT, now), pick = chunkAt(chunks, at.tick);
       last = now;
       const drawn = pick && sampleTake(pick.chunk.take, (recordingTick(pick.chunk, at.tick) - pick.chunk.fromTick) * DT).entities;
-      frames.push({ now, tick: at.tick, est: t.serverTick + (now - t.receivedAt) / 50, newest: at.newest, x: Object.entries(drawn ?? {}).find(([id]) => id.startsWith('v2_b_1'))?.[1].p[0] ?? null, z: drawn?.['alpine-cable-car#cabin-1']?.p[2] ?? null });
+      frames.push({ now, tick: at.tick, est: t.serverTick + (now - t.receivedAt) / 50, newest: at.newest, x: Object.entries(drawn ?? {}).find(([id]) => id.startsWith('v2_b_1'))?.[1].p[0] ?? null, z: drawn?.['alpine-cable-car#cabin-1']?.p[2] ?? null, yaw: Object.entries(drawn ?? {}).find(([id]) => id.startsWith('v2_b_1'))?.[1].yaw ?? null });
     }
   } finally { performance.now = real; }
   /** World s from T0 a frame draws; whether it stands at the end of what the page has. */
@@ -106,6 +114,78 @@ test('#9657 the first part of the waking world makes the chunk that plays again:
     const heard = 16_500 + 200 + by, seen = F.find((f) => f.now >= heard && f.x! > r.pos(16) + 0.01)!;
     const passed = r.sec(F.find((f) => f.now >= heard)!) - 16.05;
     assert.ok(seen.now - heard <= Math.max(40, -passed * 1000 / 0.88 + 40), `${by} ms late: heard at ${heard}, seen at ${seen.now}, the picture ${passed.toFixed(2)} s past the first step`);
+  }
+});
+
+test('#9792 a first step that comes when the picture is past it is taken from where the walker stands, a little faster, until she is level', () => {
+  let late = 0;
+  // also a page that has not yet gone further back
+  class Near extends FurtherBack { override aim(): void {} }
+  for (const near of [false, true]) for (const by of [300, 450, 600, 1000, 1400]) for (const wakes of [15.05, 16.05, 16.2, 16.45]) {
+    const r = page({ stops: 11.9, wakes, seconds: 26, ...(near ? { back: new Near() } : {}), late: (end) => (end > wakes && end < wakes + 2 ? Math.max(0, by - (end - Math.floor(wakes * 2 + 1) / 2) * 1000) : 0) }), what = `${by} ms late, awake at ${wakes} s${near ? ', no further back' : ''}`;
+    const F = r.frames.filter((f) => f.now > 5000), behind = F.map((f) => r.pos(r.sec(f)) - f.x!), most = Math.max(...behind);
+    const steps = F.map((f, i) => (i ? f.x! - F[i - 1]!.x! : 0));
+    // 3 m/s: 5 cm in a frame at 60 a second (the frames here are 20 ms)
+    assert.ok(Math.max(...steps) <= 0.06, `${what}: ${(Math.max(...steps) * 100).toFixed(1)} cm in one frame of 20 ms`);
+    assert.ok(Math.min(...steps) > -1e-3, `${what}: she never goes back`);
+    assert.ok(Math.min(...behind) > -0.03, `${what}: nor is she ahead of the world`);
+    if (most < 0.05) continue;
+    late++;
+    // for a second she is late: that second stood, then level within 2 s
+    const from = F[behind.findIndex((d) => d > 0.05)]!, level = F.filter((_, i) => behind[i]! > 0.03).at(-1)!;
+    assert.ok(r.sec(level) - r.sec(from) < (most / V) * 3 + 0.2, `${what}: ${most.toFixed(2)} m behind, level after ${(r.sec(level) - r.sec(from)).toFixed(2)} s`);
+  }
+  assert.ok(late >= 10, `${late} of 40 were late`);
+});
+
+test('#9792 a place she comes to while she is late is told only then: she is in it when the world says, and nothing jumps on the way', () => {
+  class Near extends FurtherBack { override aim(): void {} }
+  const lateBy = (end: number, wakes: number, by: number) => (end > wakes && end < wakes + 2 ? Math.max(0, by - (end - Math.floor(wakes * 2 + 1) / 2) * 1000) : 0);
+  let late = 0, told = 0;
+  for (const by of [1000, 1200, 1400]) for (const wakes of [15.05, 15.2, 16.05]) for (const on of [0.6, 0.8, 1, 1.2, 1.4]) {
+    const spot = Math.ceil((wakes + on) * 5 - 1e-6) / 5, r = page({ stops: 11.9, wakes, seconds: 26, spot, back: new Near(), late: (end) => lateBy(end, wakes, by) }), what = `${by} ms late, awake at ${wakes} s, there at ${spot.toFixed(1)} s`;
+    const F = r.frames.filter((f) => f.now > 5000), behind = (f: Frame) => r.pos(r.sec(f)) - f.x!;
+    if (Math.max(...F.map(behind)) > 0.05) late++;
+    // told when the picture is past it already, she is there at once; that is as before
+    const there = F.find((f) => r.sec(f) >= spot)!, end = Math.floor(spot * 2 + 1 + 1e-6) / 2, heard = end * 1000 + 200 + lateBy(end, wakes, by);
+    if (there.now <= heard) continue;
+    told++;
+    assert.ok(Math.abs(there.x! - r.pos(spot)) < 1e-3, `${what}: ${((r.pos(spot) - there.x!) * 100).toFixed(1)} cm off when she is there`);
+    // from one frame to the next she goes at one pace, until she is level or there
+    // (the last 0.2 s before a place are the page's own way into it, takes.ts)
+    const way = F.filter((f) => r.sec(f) < spot - 0.2 && r.sec(f) > wakes), pace = way.map((f, i) => (i ? (f.x! - way[i - 1]!.x!) / (f.tick - way[i - 1]!.tick) / DT : 0));
+    for (const [i, v] of pace.entries()) if (i > 1 && pace[i - 1]! > 1) assert.ok(v < 1.1 * pace[i - 1]! || v < 1.1 * (pace[i + 1] ?? 0), `${what}: ${v.toFixed(1)} m/s for one frame, ${pace[i - 1]!.toFixed(1)} before it`);
+  }
+  assert.ok(late >= 10 && told >= 10, `${late} of 45 were late, ${told} told in time`);
+});
+
+test('#9792 a walker whose parts only come late is where the world has her in every frame: the picture waited', () => {
+  for (const by of [700, 1400, 2200]) {
+    const r = page({ stops: 40, seconds: 26, late: (end) => (end > 15 && end < 17 ? Math.max(0, by - (end - 15.5) * 1000) : 0) }), F = r.frames.filter((f) => f.now > 5000);
+    assert.ok(by < 1400 || F.some(r.held), `${by} ms late: the picture stood`);
+    for (const f of F) assert.ok(Math.abs(f.x! - r.pos(r.sec(f))) < 0.02, `${by} ms late: at ${r.sec(f).toFixed(2)} s she is drawn at ${f.x!.toFixed(2)} m, and was at ${r.pos(r.sec(f)).toFixed(2)}`);
+  }
+});
+
+test('#9657 the world read anew while it stands is drawn at once: the chunks drawn ahead are made again from it', () => {
+  // at each tenth of the half second a chunk is; the new state has her elsewhere, and she leaves where she stood
+  for (let k = 0; k < 5; k++) {
+    const at = 15_000 + k * 100, r = page({ stops: 11.9, seconds: 20, more: [{ at, m: { t: 'snapshot', s: { nodes: [world, { ...walker, pos: [30 * S, 0, 0] }], removed: [] } } as unknown as M }] });
+    const seen = r.frames.find((f) => f.now > 14_000 && Math.abs(f.x! - r.pos(20)) > 0.5)!;
+    assert.ok(seen.now >= at && seen.now - at <= 40, `read at ${at}, seen ${seen.now - at} ms later`);
+    assert.equal(r.frames.filter((f) => f.now > 5000 && r.held(f)).length, 0, 'and the picture never stands');
+  }
+});
+
+test('#9657 a ride never steps back, however late what wakes the world comes', () => {
+  // every part from the waking on is late: until they come the picture has the ride's places ahead from the pointer alone
+  for (const by of [0, 1200, 1700, 2000, 2300, 2600]) for (const wakes of [15.3, 16.05, 17.3]) {
+    const r = page({ stops: 11.9, wakes, seconds: 30, late: (end) => (end > wakes ? by : 0), nodes: [cableCar], places: (from, to) => coursePlaces(seatAt, [cableCar] as never, from, to) });
+    const F = r.frames.filter((f) => f.now > 5000), steps = F.map((f, i) => (i ? f.z! - F[i - 1]!.z! : 0)), what = `${by} ms late, awake at ${wakes} s`;
+    assert.ok(Math.min(...steps) > -1e-3, `${what}: ${(-Math.min(...steps)).toFixed(2)} s of its way back`);
+    // (1 m a second, frames of 20 ms.) Later than that the picture comes to where the ride has no places yet: it stands,
+    // and catches up when the next part is there
+    if (by <= 2000) assert.ok(Math.max(...steps) < 0.05, `${what}: ${Math.max(...steps).toFixed(2)} s of its way in one frame`);
   }
 });
 
@@ -195,4 +275,41 @@ test('#9657 a ride goes on along its course while the world stands, past the wor
   const F = r.frames.filter((f) => f.now > 5000);
   for (const f of F) assert.ok(Math.abs(f.z! - r.sec(f)) < 0.02, `at ${r.sec(f).toFixed(2)} s the cabin is at ${f.z!.toFixed(2)} m`);
   assert.ok(F.some((f) => f.tick * TICK_US > T0 + 12.5 * S));
+});
+
+test('#9799 a standing body that a still world turns to its hold is seen turning, and faces it by the hold', () => {
+  const apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))), deg = (r: number) => r * 180 / Math.PI;
+  // `fresh`: the world's last word before the hold reaches almost up to it and comes just before the part with the hold, so what the
+  // page has drawn up to 0.3 s before that word stands as said, without the turn. Else the word is a second old or so, and all that
+  // is made again; then only the playhead sets a limit, where the part comes `late` (ms).
+  for (const fresh of [true, false]) for (const late of [0, 600]) for (const wide of [90, 179, -179]) for (let phase = 1; phase <= 10; phase++) {
+    const wakes = +(16 + phase * 0.05).toFixed(2), hold = T0 + Math.round(wakes * S), to = wide * Math.PI / 180, heard = (Math.floor(wakes * 2) / 2 + 0.5) * 1000 + 200 + late;
+    const word = { t: 'pointer', p: { newest: null, newestTo: null, period: 500_000, anchorWorld: hold - 20_000, anchorWallMs: 0, quietUntil: hold - 20_000, stands: true } } as unknown as M;
+    try {
+      const r = page({ stops: 11.9, wakes, seconds: 19, late: (end) => (end > wakes ? late : 0), more: fresh ? [{ at: heard - 40, m: word }] : [], calls: [{ at: 0, run: (b) => setCarryHeading((_, t) => ((b.view.newestTo ?? 0) >= hold && t >= hold ? to : null)) }] });
+      const F = r.frames.filter((f) => f.now > 14_000 && f.yaw !== null), left = wakes - r.sec(F.filter((f) => f.now < heard).at(-1)!);
+      const what = `${fresh ? 'fresh' : 'old'} word, held at ${wakes} s, ${wide} degrees, heard with ${(left * 1000).toFixed(0)} ms left to draw`;
+      assert.ok(left >= 0.4, `${what}: too late to turn in time`);
+      // 22.5 degrees a tick at the most, as the page turns every body; half round 30, for it may have 350 ms for it and no more
+      F.forEach((f, i) => i && assert.ok(deg(apart(f.yaw!, F[i - 1]!.yaw!)) <= (Math.abs(wide) > 135 ? 30 : 22.6) * (f.tick - F[i - 1]!.tick) + 0.1, `${what}: ${deg(apart(f.yaw!, F[i - 1]!.yaw!)).toFixed(0)} degrees in one frame, ${((r.sec(f) - wakes) * 1000).toFixed(0)} ms from the hold`));
+      for (const f of F) if (r.sec(f) >= wakes) assert.ok(apart(f.yaw!, to) < 0.002, `${what}: ${((r.sec(f) - wakes) * 1000).toFixed(0)} ms after it`);
+    } finally { setCarryHeading(null); }
+  }
+});
+
+test('#9799 a page of a still world that read the state anew, which holds the load already, begins the turn to it once', () => {
+  const apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))), deg = (r: number) => r * 180 / Math.PI;
+  // the state is there when the part with the hold should have been, and that part comes `late` ms after it
+  for (const late of [600, 900]) for (const wide of [90, 179, -179]) for (let phase = 1; phase <= 10; phase++) {
+    const wakes = +(16 + phase * 0.05).toFixed(2), hold = T0 + Math.round(wakes * S), to = wide * Math.PI / 180, read = (Math.floor(wakes * 2) / 2 + 0.5) * 1000 + 200;
+    const state = { t: 'snapshot', s: { nodes: [world, { ...walker, pos: [Math.round(11.9 * V * S), 0, 0], at: T0 + 11.9 * S }], removed: [] } } as unknown as M;
+    let knows = false;
+    try {
+      const r = page({ stops: 11.9, wakes, seconds: 19, late: (end) => (end > wakes ? late : 0), more: [{ at: read, m: state }], calls: [{ at: 0, run: () => setCarryHeading((_, t) => (knows && t >= hold ? to : null)) }, { at: read - 20, run: () => { knows = true; } }] });
+      const F = r.frames.filter((f) => f.now > 14_000 && f.yaw !== null), what = `the part ${late} ms after the state, held at ${wakes} s, ${wide} degrees`;
+      assert.ok(wakes - r.sec(F.filter((f) => f.now < read).at(-1)!) > 0.7, `${what}: known in time to turn at the page's own pace`);
+      F.forEach((f, i) => i && assert.ok(deg(apart(f.yaw!, F[i - 1]!.yaw!)) <= 22.6 * (f.tick - F[i - 1]!.tick) + 0.1, `${what}: ${deg(apart(f.yaw!, F[i - 1]!.yaw!)).toFixed(0)} degrees in one frame, ${((r.sec(f) - wakes) * 1000).toFixed(0)} ms from the hold`));
+      for (const f of F) if (r.sec(f) >= wakes) assert.ok(apart(f.yaw!, to) < 0.002, `${what}: ${((r.sec(f) - wakes) * 1000).toFixed(0)} ms after it`);
+    } finally { setCarryHeading(null); }
+  }
 });
