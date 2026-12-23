@@ -152,7 +152,7 @@ export function stem(g: Growth, { path, radius, colour, widths, laid, collar = 0
   if (footed && !widths) line.unshift(bury(0, 1, 1));
   if (ends) line.push(bury(line.length - 1, line.length - 2, 1));
   const curve = new THREE.CatmullRomCurve3(line), long = curve.getLength(), ribTurn = d() * TURN, twist = k.twist * d.between(0.5, 1.5) * (d() < 0.5 ? -1 : 1), knotAt = d() * TURN, toeTurn = d() * TURN, lumpAt = d() * TURN, lumps = d.between(0.75, 1.3), lobes = d.fork('toes'), toes = max(2, k.toes + round(lobes.between(-1, 1)));
-  const rows = max(5, round((laid ? Math.min(26, (long / radius) * 0.6 + 6) : Math.min(60, (long / radius) * 1.1 + (footed ? 14 : 8))) * fine)), around = cuts(laid ? 12 : footed && radius > 0.1 ? 40 : 24, fine, radius > 0.2 ? 12 : 6);
+  const rows = max(5, round((laid ? Math.min(32, (long / radius) * 0.9 + 8) : Math.min(76, (long / radius) * 1.2 + (footed ? 14 : 8))) * fine)), around = cuts(laid ? 16 : footed && radius > 0.1 ? 40 : 24, fine, radius > 0.2 ? 12 : 6);
   const cells = clamp(4 * round(TURN * radius * 4), 8, 252);   // about 16 a metre
   let row = -1, r = radius, run = 0, h = 0, cap = 1, wide = 1;
   over.set(1, 0, 0.0001);
@@ -200,13 +200,13 @@ export function leaf(g: Growth, s: LeafShape, fine: number) {
   const da = cos(s.azimuth), db = sin(s.azimuth);
   rise[0] = s.rise; out[0] = up[0] = 0;
   for (let i = 1; i <= STEPS; i++) { const u = i / STEPS; rise[i] = s.rise - s.droop * pow(u, 1.5); const a = (rise[i] + rise[i - 1]) / 2; out[i] = out[i - 1] + (s.length / STEPS) * cos(a); up[i] = up[i - 1] + (s.length / STEPS) * sin(a); }
-  g.grid(cuts(18, fine, 5), cuts(18, fine, 6), true, SKIN.leaf, s.phase, (row, turn, p) => {
+  g.grid(cuts(s.length > 1.1 ? 30 : 22, fine, 6), cuts(s.length > 1.1 ? 20 : 16, fine, 6), true, SKIN.leaf, s.phase, (row, turn, p) => {
     const u = row, f = min(STEPS - 1e-4, u * STEPS), k = f | 0, t = f - k, angle = mix(rise[k], rise[k + 1], t), o = mix(out[k], out[k + 1], t), h = mix(up[k], up[k + 1], t);
     const c = cos(turn * TURN), lid = sin(turn * TURN), across = Math.sign(c) * pow(abs(c), 0.8), edge = abs(across), hand = across < 0 ? -1 : 1;
     // the outline: a stalk, broadest before the middle, a long point; the two sides are not the same
-    const blade = smooth(0.05, 0.2, u), body = pow(sin(PI * pow(clamp((u - 0.04) / 0.96), 0.72)), 0.7) * (1 + 0.07 * sin(u * 9 + s.swing * 2 + hand) + 0.045 * sin(u * 23 + s.swing + hand * 2));
+    const blade = smooth(0.05, 0.2, u), body = pow(sin(PI * pow(clamp((u - 0.04) / 0.96), 0.72)), 0.7) * (1 + 0.075 * sin(u * 8 + s.swing * 2 + hand) + 0.035 * sin(u * 15 + s.swing + hand * 2));
     let wide = max(s.width * 0.055 * (1 - u), s.width * body * blade);
-    for (const [at, side, deep] of s.splits) if (side === hand) wide *= 1 - deep * exp(-(((u - at) / 0.03) ** 2)) * smooth(0.25, 0.8, edge);
+    for (const [at, side, deep] of s.splits) if (side === hand) wide *= 1 - deep * exp(-(((u - at) / 0.055) ** 2)) * smooth(0.25, 0.8, edge);
     const x = across * wide, rib = exp(-((across / 0.1) ** 2)), wavy = s.wave * s.width * pow(edge, 2.4) * blade * sin(s.waves * TURN * u + s.swing + hand * 1.3) * (1 - 0.6 * pow(u, 4));
     const thick = s.thick * mix(0.28, 1, 1 - edge) * mix(1, 0.4, u) * mix(2.2, 1, blade);
     let y = s.fold * wide * pow(edge, 1.3) * (1 - 0.7 * u) + wavy + thick * 0.5 * lid; if (lid < 0) y -= s.thick * 1.5 * rib * (1 - 0.8 * u) * -lid;   // the rib stands out below
@@ -233,8 +233,8 @@ export type CrownLook = {
   edge: string; under: string; heart: string; dry: string;
   thin: number;
 };
-export const CROWN: CrownLook = { leaves: [8, 11], width: 0.36, thick: 0.02, low: 0.0, high: 0.66, droop: 1.2, fold: 0.26, wave: 0.2, split: 0.16, mixed: 0.6, old: 0.14, edge: '#7c5a34', under: '#b9c48f', heart: '#c3cc86', dry: '#8a6b3f', thin: 0.95 };
-const OLIVE: Rgb = rgb('#8c9a4a'), DEEP: Rgb = rgb('#4c7452');
+export const CROWN: CrownLook = { leaves: [8, 11], width: 0.36, thick: 0.02, low: 0.0, high: 0.66, droop: 1.2, fold: 0.26, wave: 0.2, split: 0.11, mixed: 0.6, old: 0.14, edge: '#7c5a34', under: '#b9c48f', heart: '#c3cc86', dry: '#8a6b3f', thin: 0.95 };
+const OLIVE: Rgb = rgb('#7d8c50'), DEEP: Rgb = rgb('#4c7452');
 
 /** Leaves over leaves round the end of a stem, in the room of a published cap: long and hanging below, young and upright at
  *  the heart. The light comes through between and through them. */
@@ -249,11 +249,11 @@ export function crown(g: Growth, { at, radius, half, colour, out: away }: { at: 
   for (let i = 0; i < n; i++) {
     const c = d.fork(i), t = i / max(1, n - 1), azimuth = turn + i * GOLDEN + c.between(-0.25, 0.25), aged = t < 0.45 && c() < k.old, long = radius * mix(1.12, 0.5, pow(t, 1.4)) * c.between(0.8, 1.08);
     const own = blend(blend(colour, OLIVE, k.mixed * c() * 0.7), DEEP, k.mixed * 0.7 * c() * mix(0.4, 1, shade)), young = blend(own, heart, 0.55 * t), splits: [number, number, number][] = [];
-    for (let j = 0; j < 4; j++) { const where = c.between(0.3, 0.85), side = c() < 0.5 ? -1 : 1, deep = c.between(0.35, 0.85); if (c() < k.split * (aged ? 2 : 1)) splits.push([where, side, deep]); }
+    for (let j = 0; j < 4; j++) { const where = c.between(0.3, 0.85), side = c() < 0.5 ? -1 : 1, deep = c.between(0.2, 0.55); if (c() < k.split * (aged ? 2 : 1)) splits.push([where, side, deep]); }
     leaf(g, {
       from: [at[0] + cos(azimuth) * radius * 0.04, at[1] + half * mix(-0.35, 0.3, t), at[2] + sin(azimuth) * radius * 0.04], azimuth,
       rise: mix(k.low, k.high, pow(t, 1.25)) + 0.35 + c.between(-0.16, 0.16) - lean * cos(azimuth - to) - (aged ? 0.3 : 0), droop: k.droop * mix(1, 0.7, t) * c.between(0.75, 1.35) + (aged ? 0.3 : 0),
-      length: long, width: long * k.width * c.between(0.84, 1.16), thick: max(0.006, long * k.thick), fold: k.fold * c.between(0.4, 1.5) * (aged ? 1.8 : 1), wave: k.wave * c.between(0.5, 1.5), waves: c.between(2.2, 4.2), swing: c() * TURN, roll: c.between(-0.45, 0.45), splits,
+      length: long, width: long * k.width * c.between(0.84, 1.16), thick: max(0.006, long * k.thick), fold: k.fold * c.between(0.4, 1.5) * (aged ? 1.8 : 1), wave: k.wave * c.between(0.5, 1.5), waves: c.between(1.4, 2.8), swing: c() * TURN, roll: c.between(-0.45, 0.45), splits,
       colour: aged ? blend(own, dry, 0.65) : young, heart: blend(heart, own, 0.3), under: blend(under, own, 0.45), edge, dry: aged ? 1 : c.between(0, 0.55), open: mix(0.72, 1, t), thin: k.thin, phase: c(),
     }, fine);
   }

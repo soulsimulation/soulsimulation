@@ -115,7 +115,7 @@ diffuseColor.a = opacity;
 		plantRough = 0.72 + 0.2 * ( strand - 0.5 );
 	}
 	// what light comes out as: the leaf's own colour, deeper, for it has gone all the way through
-	plantGlow = uPlant.x * pow( max( diffuseColor.rgb, vec3( 0.0 ) ), vec3( 0.8 ) ) * vec3( 0.78, 1.0, 0.55 ) * ( 1.0 - 0.45 * plantVein );
+	plantGlow = uPlant.x * pow( max( diffuseColor.rgb, vec3( 0.0 ) ), vec3( 0.8 ) ) * vec3( 0.7, 0.92, 0.55 ) * ( 1.0 - 0.45 * plantVein );
 	float lying = smoothstep( 0.2, 0.9, dot( normalize( vNormal ), normalize( vPlantUp ) ) ) * ( gl_FrontFacing ? 1.0 : 0.0 );
 	float dust = uPlant.w * smoothstep( uPlantDustHigh, 0.0, vGrain.z ) * mix( 0.35, 0.9, lying ) * smoothstep( 0.25, 0.7, plantNoise( at * 16.0 ) * 0.6 + 0.4 * blot + 0.35 * smoothstep( uPlantDustHigh * 0.4, 0.0, vGrain.z ) );
 	diffuseColor.rgb = mix( diffuseColor.rgb, uPlantDust, 0.75 * dust ); plantRough = mix( plantRough, 0.95, dust ); plantThin *= 1.0 - 0.7 * dust;
