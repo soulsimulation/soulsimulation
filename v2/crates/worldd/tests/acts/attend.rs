@@ -707,25 +707,28 @@ fn hall_bodies(
             turns: Vec::new(),
             yaw: 0,
         })?;
-        // The piano's `treble` (slot 2), 190 mm along its bench, where the entry puts it (#8122).
-        let ((treble, treble_stand), at) = (slot_of(PIANO, "treble"), piano_at());
-        b.add_place(sim::slots::PlaceAt {
-            thing: piano(),
-            place: replica::moves::Place::from_value(
-                &decode(&replica::effects::fixture_bytes(&format!(
-                    "{{1: 2, 2: {}, 3: {treble_stand}}}",
-                    treble.y / 1_000
-                ))?)
-                .unwrap()
-                .value,
-            )?,
-            point: Vec3::new(at.x + treble.x, treble.y, at.z + treble.z),
-            facing: Quat::IDENTITY,
-            floor: ground,
-            more: Vec::new(),
-            turns: Vec::new(),
-            yaw: 0,
-        })?;
+        // The piano's `treble` (slot 2) and `bass` (slot 3), 190 mm along its bench either way, where the entry puts
+        // them (#8122, #9535).
+        let at = piano_at();
+        for (n, (part, stand)) in [(2, slot_of(PIANO, "treble")), (3, slot_of(PIANO, "bass"))] {
+            b.add_place(sim::slots::PlaceAt {
+                thing: piano(),
+                place: replica::moves::Place::from_value(
+                    &decode(&replica::effects::fixture_bytes(&format!(
+                        "{{1: {n}, 2: {}, 3: {stand}}}",
+                        part.y / 1_000
+                    ))?)
+                    .unwrap()
+                    .value,
+                )?,
+                point: Vec3::new(at.x + part.x, part.y, at.z + part.z),
+                facing: Quat::IDENTITY,
+                floor: ground,
+                more: Vec::new(),
+                turns: Vec::new(),
+                yaw: 0,
+            })?;
+        }
         // The pool table's `break_end` (slot 1) and `side` (slot 2), where the entry puts them, each stood off its
         // slot as the entry has it, and the piste's `circle`, six places a body's clearance apart along its width.
         let (p, c) = (pool_at(), circle_at());
@@ -2713,6 +2716,84 @@ fn i6608_a_played_thing_falls_silent_when_its_player_rises_and_the_next_soul_pla
     assert_eq!(linked(&r, piano(), "player"), 1, "one player, one link");
     assert_eq!(music(&r), "eden:calm");
     world.stop();
+}
+
+/// #9535: two Souls play one piano, a part each. Whoever leaves first, and whichever way (by its part's own leave, by its
+/// body's own rise), the piano plays on under the other; it falls silent when that one leaves too.
+#[test]
+fn i9535_a_piano_for_two_is_silent_only_when_nobody_plays_on() {
+    // Each Soul with the leave of the part it takes; how the first and then the last one go.
+    let (treble, bass) = ((w1(), "eden:leave_primo"), (w2(), "eden:leave_secondo"));
+    let mut wrong = Vec::new();
+    for (name, first, own, last, last_own, again) in [
+        ("the treble leaves", treble, true, bass, true, false),
+        ("the bass leaves", bass, true, treble, true, false),
+        ("the treble gets up", treble, false, bass, true, false),
+        (
+            "the treble leaves, the bass gets up",
+            treble,
+            true,
+            bass,
+            false,
+            false,
+        ),
+        (
+            "a restart, then the treble leaves",
+            treble,
+            true,
+            bass,
+            true,
+            true,
+        ),
+    ] {
+        let hall = |store| {
+            let tag = format!("piano-two-{}", name.replace([' ', ','], "-"));
+            hall_world(&tag, true, store, worldd::away::GONE_AFTER, None, true)
+        };
+        let (mut world, mut store, initial, _) = hall(Mem::default());
+        tell(&world, vec![(w1(), true), (w2(), true)], true);
+        let send = |who, n, verb: &str, on| intent_bytes(who, n, verb, on, BTreeMap::new());
+        let mut t = 0;
+        for (who, part) in [(w1(), "eden:play_primo"), (w2(), "eden:play_secondo")] {
+            let (done, at, _) = run_to(
+                &world,
+                t + 600,
+                Some((t + 1, send(who, 1, part, Some(piano())))),
+            );
+            assert!(matches!(done, Some(Ok(_))), "{name}: {part}: {done:?}");
+            t = at;
+        }
+        if again {
+            world.stop();
+            (world, store, ..) = hall(store);
+            tell(&world, vec![(w1(), true), (w2(), true)], true);
+            let (_, now, seated) = run_to(&world, 0, None);
+            assert_eq!(seated.len(), 2, "{name}: both seated again");
+            t = now;
+        }
+        let go = |(who, leave): (Id, &str), own: bool, t: i64| {
+            let act = match own {
+                true => send(who, 2, leave, Some(piano())),
+                false => send(who, 2, "eden:rise", None),
+            };
+            let (done, at, _) = run_to(&world, t + 600, Some((t + 1, act)));
+            assert!(matches!(done, Some(Ok(_))), "{name}: gone: {done:?}");
+            let r = replay(&initial, &store);
+            let (players, parts) = (linked(&r, piano(), "player"), ["primo", "secondo"]);
+            let held: usize = parts.iter().map(|p| linked(&r, piano(), p)).sum();
+            assert_eq!(held, players, "{name}: a part is held by its player only");
+            (at, players, music(&r))
+        };
+        let (at, one, on) = go(first, own, t);
+        let (_, none, off) = go(last, last_own, at);
+        println!("#9535 {name}: {one} player, music {on}; then {none} players, music {off}");
+        assert_eq!((one, none), (1, 0), "{name}");
+        if (on.as_str(), off.as_str()) != ("eden:happy", "eden:silent") {
+            wrong.push(format!("{name}: {on}, then {off}"));
+        }
+        world.stop();
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// The name and the words the act in `bytes`, sent at tick `at`, is refused with by tick `until`.
