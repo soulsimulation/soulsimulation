@@ -3,6 +3,7 @@
 //! basket picked into from a planter, and the planter's own soil, which takes four portions of compost, and its weeds.
 //! Before, nothing emptied any of them, and the act was refused for the rest of the thing's life.
 //! And what runs out is filled again (#9884): the blank notices of a notice board and a pin board, and a camp soup pot.
+//! And a ripe planter is picked by hand when there is no basket (#9893).
 //!
 //! `cargo test -p worldd --test acts amounts_empty -- --nocapture`.
 use super::*;
@@ -38,6 +39,9 @@ fn entry_of(kind: &str) -> Json {
             include_str!("../../../../../content/kinds/together/harvest_together.json")
         }
         "eden:basket" => include_str!("../../../../../content/kinds/garden/basket.json"),
+        "eden:harvest_basket" => {
+            include_str!("../../../../../content/kinds/garden/harvest_basket.json")
+        }
         "eden:tomato" => include_str!("../../../../../content/kinds/garden/tomato.json"),
         "eden:compost_bin" => include_str!("../../../../../content/kinds/garden/compost_bin.json"),
         "eden:weed_bundle" => include_str!("../../../../../content/kinds/garden/weed_bundle.json"),
@@ -231,7 +235,11 @@ impl Round {
         for kind in kinds_of(&things) {
             let entry = entry_of(kind);
             let slots = match kind {
-                "eden:ash_hearth" | "eden:planter" | "eden:school_desk" | "eden:camp_soup_pot" => 1,
+                "eden:harvest_basket"
+                | "eden:ash_hearth"
+                | "eden:planter"
+                | "eden:school_desk"
+                | "eden:camp_soup_pot" => 1,
                 _ => 0,
             };
             rules.kinds.insert(
@@ -500,6 +508,74 @@ fn a_full_basket_gives_up_a_tomato_and_is_picked_into_again() {
     assert_eq!(r.ends(), ["pick: no_room", "take_out: yes", "pick: yes"]);
     assert_eq!(r.field(basket, 28), Some(Value::Uint(6)));
     assert_eq!(r.held().len(), 1, "the tomato in the hand");
+    r.world.stop();
+}
+
+#[test]
+fn ripe_tomatoes_are_picked_by_hand_and_eaten() {
+    println!("a planter with two ripe tomatoes, a harvest basket beside it");
+    let mut two = planter("fruiting", 0);
+    two.3.insert(31, Value::Uint(2));
+    let mut r = Round::new(vec![
+        two,
+        (
+            beside(),
+            "eden:harvest_basket",
+            beside_at(),
+            count(28, 0),
+            None,
+        ),
+    ]);
+    r.act(it(), "pick", &[], 10);
+    assert!(r.why.contains("pick_one"), "it says by hand: {}", r.why);
+    r.act(it(), "pick_last", &[], 10);
+    let way = r.way();
+    r.act(it(), &way, &[], 10);
+    let held = r.held();
+    let [tomato] = held[..] else {
+        panic!("a tomato in the hand: {held:?}")
+    };
+    r.act(tomato, "eat", &[], 10).act(it(), "pick_one", &[], 10);
+    assert!(r.why.contains("pick_last"), "it says the last: {}", r.why);
+    r.act(it(), "pick_last", &[], 10);
+    assert_eq!(
+        r.ends(),
+        [
+            "pick: field_differs",
+            "pick_last: field_differs",
+            "pick_one: yes",
+            "eat: yes",
+            "pick_one: field_differs",
+            "pick_last: yes"
+        ]
+    );
+    assert_eq!(r.field(tomato, 28), Some(Value::Uint(0)), "eaten");
+    assert_eq!(r.held().len(), 2, "the second one in the other hand");
+    assert_eq!(r.field(it(), 31), Some(Value::Uint(0)));
+    assert_eq!(
+        r.field(it(), 29),
+        Some(Value::Text(name("eden:flowering"))),
+        "it flowers again"
+    );
+    r.world.stop();
+}
+
+#[test]
+fn a_planter_is_picked_into_a_harvest_basket() {
+    println!("a fruiting planter, an empty harvest basket beside it");
+    let mut r = Round::new(vec![
+        planter("fruiting", 0),
+        (
+            beside(),
+            "eden:harvest_basket",
+            beside_at(),
+            count(28, 0),
+            None,
+        ),
+    ]);
+    r.act(it(), "pick", &[], 10);
+    assert_eq!(r.ends(), ["pick: yes"]);
+    assert_eq!(r.field(beside(), 28), Some(Value::Uint(3)));
     r.world.stop();
 }
 
