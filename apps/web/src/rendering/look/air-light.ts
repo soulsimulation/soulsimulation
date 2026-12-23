@@ -2,7 +2,7 @@
  *
  *  Both are read along the view: the sun through the page's own shadow maps, the lamps from the light volume (#9599), so a
  *  thousand of them cost what one does. A ray takes few steps; its neighbours in a block of 4 by 4 take theirs in between,
- *  and the blur over exactly such a block puts the 16 together: smooth, and without noise that could crawl.
+ *  and the blur after it puts the 16 together evenly: smooth, and without noise that could crawl.
  *
  *  A ray is followed only where there is something to read: from where it enters the shadow map's box (the volume's) to
  *  where it leaves it or meets a surface. The light fades out towards the sides of that box, so its edge draws no line. */
@@ -121,20 +121,30 @@ void main() {
 	}
 	gl_FragColor = sum;
 }`;
-/** The mean of a 4 by 4 block, from texels about as far away (past an edge lies another length of air), then its light. A
- *  ray with some shade in it counts for less than its share: a beam is seen by the shade beside it. */
-export const BLUR_FRAG = /* glsl */`
-${AIR_LIGHT_GLSL}
-uniform sampler2D tAir; uniform vec2 uAirSize; uniform vec3 uVolumeLight, uAirTint; uniform float uAirBeams, uAirGlow, uAirOpen, uAirCrisp, uAirShaft;
+/** Seven texels in a line with weights that fall off evenly, across and then down: every one of the 16 places counts for the
+ *  same, and none sits to one side, so the pattern they were laid out in is gone also where the light changes. Only from
+ *  texels about as far away: past an edge lies another length of air. */
+const SOFT_GLSL = /* glsl */`
+uniform sampler2D tAir; uniform vec2 uAirSize;
 float airAway( vec2 uv ) { return min( - lookView( uv ).z, 600.0 ); }
-void main() {
+vec4 airSoft( vec2 along ) {
 	float away = airAway( vUv ), weight = 0.0; vec4 sum = vec4( 0.0 );
-	for ( int j = - 2; j <= 1; j ++ ) for ( int i = - 2; i <= 1; i ++ ) {
-		vec2 uv = ( clamp( floor( vUv * uAirSize ) + vec2( i, j ), vec2( 0.0 ), uAirSize - 1.0 ) + 0.5 ) / uAirSize;
-		float w = 1.001 - smoothstep( 0.1, 0.35, abs( airAway( uv ) - away ) / away );
+	for ( int i = - 3; i <= 3; i ++ ) {
+		vec2 uv = clamp( vUv + along * float( i ) / uAirSize, 0.5 / uAirSize, 1.0 - 0.5 / uAirSize );
+		float w = ( 4.0 - abs( float( i ) ) ) * ( 1.001 - smoothstep( 0.1, 0.35, abs( airAway( uv ) - away ) / away ) );
 		sum += texture2D( tAir, uv ) * w; weight += w;
 	}
-	sum /= weight;
+	return sum / weight;
+}`;
+export const ACROSS_FRAG = /* glsl */`${SOFT_GLSL}
+void main() { gl_FragColor = airSoft( vec2( 1.0, 0.0 ) ); }`;
+/** Down, then the light itself. A ray with some shade in it counts for less than its share: a beam is seen by the shade
+ *  beside it. */
+export const BLUR_FRAG = /* glsl */`
+${AIR_LIGHT_GLSL}${SOFT_GLSL}
+uniform vec3 uVolumeLight, uAirTint; uniform float uAirBeams, uAirGlow, uAirOpen, uAirCrisp, uAirShaft;
+void main() {
+	vec4 sum = airSoft( vec2( 0.0, 1.0 ) );
 	vec3 light = uVolumeLight * ( uAirGlow * sum.b );
 	if ( sum.r > 1e-3 ) {
 		vec3 dir = normalize( mat3( uLookToWorld ) * lookView( vUv ) );

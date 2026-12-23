@@ -3,7 +3,7 @@
 // its contrast while the hill behind it loses some. The page's weather (fog, mist, dust storms, fog banks) stays as it is;
 // this is the clear air it leaves out.
 import * as THREE from 'three';
-import { airLight, BLUR_FRAG, MARCH_FRAG, readAirLight, volumeUniforms } from '../air-light.ts';
+import { airLight, ACROSS_FRAG, BLUR_FRAG, MARCH_FRAG, readAirLight, volumeUniforms } from '../air-light.ts';
 import { AirDust } from '../air-dust.ts';
 import { insertShaderText } from '../material-hooks.ts';
 import { registerLookFrame, registerLookPass, registerLookPatch } from '../registry.ts';
@@ -49,7 +49,7 @@ export const air = {
   hazeMost: 0.28,
   /** What the pass costs: samples along a ray, and rows of its map (never more than half the picture's). */
   steps: 12,
-  rows: 540,
+  rows: 432,
 };
 
 let still: MediaQueryList | null = null;
@@ -63,23 +63,26 @@ registerLookPass({
     const none = { uVolume: { value: null }, uVolumeMin: { value: new THREE.Vector3() }, uVolumeSize: { value: new THREE.Vector3(1, 1, 1) }, uVolumeLight: { value: new THREE.Color(0, 0, 0) } };
     const lamps = volumeUniforms(), strength = { uAirBeams: { value: 0 }, uAirGlow: { value: 0 } };
     march = passMaterial(MARCH_FRAG, { ...uniforms, ...airLight, ...none, ...lamps, uAirClose: { value: 0 }, ...strength, uAirThrough: { value: 50 }, uAirShelter: { value: 0 }, uAirClear: { value: 0 } });
+    across = passMaterial(ACROSS_FRAG, { ...uniforms, tAir: { value: null }, uAirSize: { value: new THREE.Vector2() } });
     blur = passMaterial(BLUR_FRAG, { ...uniforms, ...airLight, ...strength, uVolumeLight: lamps?.uVolumeLight ?? none.uVolumeLight, tAir: { value: null }, uAirSize: { value: new THREE.Vector2() }, uAirOpen: { value: 0 }, uAirCrisp: { value: 1 }, uAirShaft: { value: 1 }, uAirTint: { value: new THREE.Color() } });
-    return () => { march?.dispose(); blur?.dispose(); march = blur = null; };
+    return () => { march?.dispose(); across?.dispose(); blur?.dispose(); march = across = blur = null; };
   },
   draw: ({ record: { air: k, subjects: { box } }, light, height, map, fill }) => {
-    if (!march || !blur) return null;
+    if (!march || !across || !blur) return null;
     const lamps = march.uniforms.uVolumeLight.value as THREE.Color, sun = readAirLight(light, k, box) && k.beams > 0, glow = k.glow > 0 && lamps.r > 0 && !!march.uniforms.uVolume.value;
     if (!sun && !glow) return null;
     if (march.defines.STEPS !== k.steps) { march.defines.STEPS = k.steps; march.needsUpdate = true; }
     march.uniforms.uAirBeams.value = sun ? k.beams / 100 : 0; march.uniforms.uAirGlow.value = glow ? k.glow / 100 : 0; march.uniforms.uAirClose.value = k.glowFrom; march.uniforms.uAirShelter.value = k.shelter; march.uniforms.uAirThrough.value = k.through; march.uniforms.uAirClear.value = k.clear; blur.uniforms.uAirShaft.value = k.shaft; (blur.uniforms.uAirTint.value as THREE.Color).set(k.tint); blur.uniforms.uAirOpen.value = k.open; blur.uniforms.uAirCrisp.value = k.crisp;
-    const scale = Math.min(0.5, k.rows / height), rough = map('air-rough', scale), to = map('air', scale);
+    const scale = Math.min(0.5, k.rows / height), rough = map('air-rough', scale), half = map('air-half', scale), to = map('air', scale);
     fill(march, rough);
-    blur.uniforms.tAir.value = rough.texture; (blur.uniforms.uAirSize.value as THREE.Vector2).set(rough.width, rough.height);
+    across.uniforms.tAir.value = rough.texture; blur.uniforms.tAir.value = half.texture;
+    for (const m of [across, blur]) (m.uniforms.uAirSize.value as THREE.Vector2).set(rough.width, rough.height);
+    fill(across, half);
     fill(blur, to);
     return to.texture;
   },
 });
-let march: THREE.ShaderMaterial | null = null, blur: THREE.ShaderMaterial | null = null;
+let march: THREE.ShaderMaterial | null = null, across: THREE.ShaderMaterial | null = null, blur: THREE.ShaderMaterial | null = null;
 
 let dust: AirDust | null = null;
 registerLookFrame({
