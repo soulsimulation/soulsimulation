@@ -33,6 +33,7 @@ import tunesDoc from '../../../../content/tunes/tunes.json' with { type: 'json' 
 import { ambienceAt, condition, danceAudible, danceHits, endsGain, entryPlayers, tableOf, tunesNow, distanceTo, emittersOf, exposureAt, falloff, isDanceTrack, Movement, notesToSound, QueuedNotes, treeIndex, treesOf, type DanceHit, type Emitter, type Published, type Sounder, type Resident, type SoundKind, type Source, type TreeIndex } from './sound-plan.ts';
 import { nightOf } from './motion.ts';
 import { linkEnds } from './link-ends.ts';
+import { Strikes } from './struck.ts';
 import { sharedCoverProbe, type CoverProbe } from '../world-env.ts';
 import { arrivalOver } from '../arrival-marks.ts';
 import { audible, audioFocus } from '../audio-focus.ts';
@@ -155,6 +156,17 @@ function playTunes(host: Host, x: number, y: number, z: number) {
   }
   for (const o of tuneQueued.settle(audioNow, playing)) o.disconnect();
   for (const [k, t] of tuneDone) if (t < now - 2e6) tuneDone.delete(k);
+}
+// #10095: a sound tied to an event (a wind chime rung) is heard once, when the world time shown reaches it, at its thing.
+const strikes = new Strikes();
+function playStruck(host: Host, x: number, y: number, z: number) {
+  if (typeof host.worldSeconds !== 'number') return;
+  const due = strikes.due(linkEnds()?.struck?.() ?? [], host.worldSeconds * 1e6);
+  if (!ctx || !master || settings.muted || !audible()) return;
+  for (const s of due) for (const h of s.sounds) {
+    const g = falloff(Math.hypot(s.place[0] - x, s.place[1] - y, s.place[2] - z), h.reach_mm / 1000, h.volume_permille / 1000);
+    if (g > 0.001) oneShot(ctx, h.sound as SoundKind, g);
+  }
 }
 // Entry 20: a jukebox a Soul switched on by hand plays a song from the same score clock as the piano (seeded by the
 // jukebox), with a soft beat, heard where it stands. Jukeboxes are picked out of the emitter scan (`objects`, rebuilt on
@@ -646,6 +658,7 @@ function step(host: Host) {
   // by an old activity's name (piano, drums, flute, a singer's accompanist) hear only the others
   const published = entryPlayers(linkEnds()), scored: Host = published.size ? { ...host, residents: () => (host.residents?.() ?? []).filter((r) => !r.body || !published.has(r.body)) } : host;
   if(ctx&&master&&typeof host.worldSeconds==='number')fluteAudio.update(ctx,master,host.worldSeconds,audioNow,scored.residents?.()??[],[x,y,z],settings.muted);
+  playStruck(host, x, y, z);
   playDanceFloors(host, x, y, z);   // S04: muted, the music switch and automation are its own gate
   if (!settings.muted) { playPianos(scored, x, y, z); playTunes(host, x, y, z); playJukeboxes(host, x, y, z); playDrums(scored, x, y, z); playRadios(host, x, y, z); playSingers(scored, x, y, z); } else { pianoNear = tuneNear = jukeboxNear = drumsNear = radioNear = voiceNear = false; for (const [id, r] of radios) dropRadio(id, r); if (singers.size && ctx) for (const [id, s] of singers) { s.voice.stop(ctx.currentTime); singers.delete(id); } }
   const heard: Heard[] = [], playlist = musicPlaying();
