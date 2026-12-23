@@ -1215,7 +1215,9 @@ test('#10050 notes that cannot be read: told once, the copy from the run before 
   };
   const trouble = 'Souls alert: a world or machine is in trouble', lost = 'Souls watcher: its notes from the last run could not be read';
   assert.deepEqual(await go(), [[trouble], 1], 'no file: a first run, and nothing said of notes');
+  const first = readFileSync(file, 'utf8');
   assert.deepEqual(await go(), [[], 1]);
+  assert.equal(readFileSync(`${file}.before`, 'utf8'), first, 'the copy is the file as it was, its sealed part still sealed');
   for (const cut of [readFileSync(file, 'utf8').slice(0, 200), '', 'null', '{}']) {
     writeFileSync(file, cut);
     assert.deepEqual(await go(), [[lost], 1], `${cut.slice(0, 5)}: only that is told, not the trouble again`);
@@ -1254,6 +1256,13 @@ test('#10050 the message says from when the copy is, is kept until delivered, an
   await go(state, T + 50 * MIN, true);
   assert.deepEqual(sent, []);
   A.server.close();
+});
+
+test('#10050 the scheduled run carries the state and its copy, and still finds a state saved without one', () => {
+  const steps = readFileSync(new URL('../../../../.github/workflows/watch.yml', import.meta.url), 'utf8').split(/\n      - /);
+  const paths = (name) => steps.find((s) => s.startsWith(`name: ${name}\n`)).match(/state\.json[.a-z]*/g);
+  for (const name of ['Restore the state', 'Save the state']) assert.deepEqual(paths(name), ['state.json', 'state.json.before'], name);
+  assert.deepEqual(paths('Restore a state saved without its copy'), ['state.json']);
 });
 
 test('#10050 a list of machines that is cut, empty or missing ends every mode that needs it with an error, and nothing of it is printed', async () => {

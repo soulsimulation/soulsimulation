@@ -406,8 +406,8 @@ that many times only. A watcher that never runs again sends nothing at all: only
 once, when its state file was cut, empty or not its own. The file is kept beside it as `<state>.damaged`. Where the copy
 from the run before (`<state>.before`) is there, it goes on from that, and what it told in the run after the copy may come a
 second time. With no copy it begins anew: trouble that stands is told again, and nobody is told that trouble from before is
-over, so ask for the facts (`gh workflow run watch.yml -f mode=facts`). The scheduled workflow keeps the state file alone
-between its runs, so there it is always the second. A missing file is a first run and says nothing. A list of machines
+over, so ask for the facts (`gh workflow run watch.yml -f mode=facts`). The scheduled workflow carries the state and its
+copy between its runs; the damaged file itself goes with the runner. A missing file is a first run and says nothing. A list of machines
 that cannot be read, or has none in it, is an error in every mode (exit 2): the run is red and sends nothing, and the
 machine's own timer tells that no run succeeded.
 

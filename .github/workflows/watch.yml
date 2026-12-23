@@ -14,6 +14,7 @@
 # The log and the summary are public. A scheduled run prints counts only (looks answered, checks down, messages sent),
 # never a message, the token or the webhook. The state carries between runs in the Actions cache (`watch-state-*`):
 # world ids, check names and counters, nothing secret; what it knows of saved copies is sealed with the look's token.
+# Beside it goes the state of the run before (`state.json.before`, the same kind of file), used when it is damaged (#10050).
 #
 # Dispatch from main:
 #   gh workflow run watch.yml --ref main                                    a run as the schedule makes it
@@ -123,7 +124,18 @@ jobs:
         with:
           node-version: 22
       - name: Restore the state
+        id: state
         if: steps.cfg.outputs.ok == 'true' && env.MODE == 'watch'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/state.json
+            ${{ runner.temp }}/state.json.before
+          key: watch-state-${{ github.run_id }}
+          restore-keys: watch-state-
+      # A cache is found only by the paths it was saved with: the last state saved without the copy (#10050) is asked for alone.
+      - name: Restore a state saved without its copy
+        if: steps.cfg.outputs.ok == 'true' && env.MODE == 'watch' && steps.state.outputs.cache-matched-key == ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/state.json
@@ -137,7 +149,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SINK: ${{ steps.cfg.outputs.sink }}
         run: |
-          if [ -s "$RUNNER_TEMP/state.json" ]; then echo "state: restored"; else echo "state: none (a first run: it tells what is in trouble now and learns the counters)"; fi
+          if [ -e "$RUNNER_TEMP/state.json" ]; then echo "state: restored"; else echo "state: none (a first run: it tells what is in trouble now and learns the counters)"; fi
           node v2/tools/ops/watch/watch.mjs --instances "$INSTANCES" --state "$RUNNER_TEMP/state.json" --sink "$SINK" --world-list "$WORLD_LIST"
       # #8113: once 58 min have passed since the last ask (the state keeps its time), one run in mode `door`. Bounded and
       # apart: it never fails or slows this run, and an ask that fails is made again by the next run.
@@ -159,7 +171,9 @@ jobs:
         if: steps.watch.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/state.json
+          path: |
+            ${{ runner.temp }}/state.json
+            ${{ runner.temp }}/state.json.before
           key: watch-state-${{ github.run_id }}
       - name: Record the success
         if: steps.watch.outcome == 'success'

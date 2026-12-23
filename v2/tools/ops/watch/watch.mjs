@@ -69,8 +69,8 @@
 // there were since the last one and how long the watcher was silent.
 //
 // The state (#10050, readState()): a missing file is a first run. One that cannot be read is kept as `<state>.damaged`, the
-// copy from the run before (`<state>.before`) is used, and it is told once (lostLine()). The scheduled workflow keeps the one
-// file between its runs and no copy. A list of instances that cannot be read, or is empty, ends every mode that needs it with 2.
+// copy from the run before (`<state>.before`) is used, and it is told once (lostLine()). The scheduled workflow carries
+// both files between its runs. A list of instances that cannot be read, or is empty, ends every mode that needs it with 2.
 //
 //   node watch.mjs --instances <instances.json> --state <state.json> --sink <sink> [--every 60] [--memory-pct 85]
 //     [--disk-pct 10] [--new-world-gb 1] [--reserve-gb 2] [--daily-hour 7] [--world-list <url>]
