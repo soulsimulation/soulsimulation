@@ -364,7 +364,11 @@ fn i9586_a_load_both_holders_wait_to_leave_comes_down_after_a_restart_too() {
         c.hands[hand].send_bytes(asked[hand].clone());
     }
     // A restarted world may find the load a place beside the body first, there where it is sent: then it need not go.
-    let _ = c.aim(2, aside);
+    let went = c.aim(2, aside);
+    assert!(
+        went.kind == 1 || went.why.contains("goal-unreachable"),
+        "it goes, or the load lies there: {went:?}"
+    );
     comes_down(&c, "crate", 20);
     both_left(&mut c);
     left_and_down(&c, crew, "crate");
