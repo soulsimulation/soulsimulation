@@ -3,7 +3,7 @@
  "about": "eden:basket: what was picked into it (up to six) is taken out one at a time, as a tomato in the free hand.",
  "cases": [
   {
-   "name": "take_out_from_the_basket_in_the_other_hand",
+   "name": "take_out_while_it_is_in_a_hand",
    "act": {
     "this": "bk1",
     "form": "take_out"
@@ -41,7 +41,16 @@
     ]
    },
    "expect": {
-    "verdict": "yes"
+    "verdict": "no",
+    "reason": "in_hand",
+    "need": 1,
+    "detail": {
+     "node": "b1",
+     "hand": "left"
+    },
+    "fix": {
+     "step": "put"
+    }
    }
   },
   {
@@ -107,7 +116,7 @@
      },
      "b1": {
       "hands": {
-       "left": "bk1",
+       "left": "t2",
        "right": "t1"
       },
       "effector_mm": [
@@ -117,6 +126,9 @@
       ]
      },
      "t1": {
+      "kind": "eden:tomato"
+     },
+     "t2": {
       "kind": "eden:tomato"
      }
     }
@@ -129,7 +141,49 @@
    "expect": {
     "verdict": "no",
     "reason": "no_free_hand",
-    "need": 1
+    "need": 2
+   }
+  },
+  {
+   "name": "take_out_of_a_basket_that_stands",
+   "act": {
+    "this": "bk1",
+    "form": "take_out"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "bk1": {
+      "kind": "eden:basket",
+      "fields": {
+       "fruit": 6
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
    }
   }
  ]
