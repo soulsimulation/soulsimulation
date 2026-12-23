@@ -1,4 +1,4 @@
-# Trial, never to be merged: which merge made the world hold and gain more memory (#8107)
+# Trial, never to be merged: which sites climb at 0.197 and now, and what the Souls' rewritten records are (#9795)
 name: ci
 on: { workflow_dispatch: { inputs: { pr: { required: false, default: '' } } } }
 permissions: { contents: read }
@@ -7,12 +7,12 @@ env:
 jobs:
   memory-flat:
     runs-on: ubuntu-24.04
-    timeout-minutes: 210
+    timeout-minutes: 140
     strategy:
       fail-fast: false
       matrix:
-        sha: ['8a1eec3196']
-        minutes: [60, 130]
+        sha: ['5273d9e3da', '8a1eec3196']
+        minutes: [60]
     # The pinned `soul` client's download, as smoke's (#7312).
     env:
       GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
@@ -23,9 +23,10 @@ jobs:
         run: |
           here=$(git rev-parse HEAD)
           git checkout -q ${{ matrix.sha }}
-          git checkout -q "$here" -- tools/bench/memory-flat .github/scripts/trial-sites.py
+          git checkout -q "$here" -- tools/bench/memory-flat .github/scripts/trial-sites.py .github/scripts/trial-count.py
           # #9654 alone on the older one: without it the archiver stops within minutes
           git merge-base --is-ancestor 5d272c6aa2 HEAD || { git diff 5d272c6aa2^ 5d272c6aa2 -- v2 > /tmp/9654.diff && git apply --3way /tmp/9654.diff; }
+          python3 .github/scripts/trial-count.py v2/crates/worldd/src/closed.rs
           git status --short | head
           git log -1 --format='%h %s'
       # Same dest, store path and key as the qualify legs, so this job reads main's pnpm store entry (restore only).
@@ -89,9 +90,11 @@ jobs:
           BRAIN_MODE: fake
         run: |
           mkdir -p "$RUNNER_TEMP/prof"
+          export TRIAL_COUNTS="$RUNNER_TEMP/counts.jsonl"
           export _RJEM_MALLOC_CONF="prof:true,lg_prof_sample:15,lg_prof_interval:33,prof_prefix:$RUNNER_TEMP/prof/w"
           node tools/bench/memory-flat/run.mjs --out "$RUNNER_TEMP/memory-flat" --minutes ${{ matrix.minutes }} --warm 10 --restart 0 \
             --souls 10 --clients 2 --hosted 0 --page no --slope-mb-h '100,Soul client=300,world=25' --end-pct Infinity || true
+          cut -c1-2500 "$TRIAL_COUNTS" || true
           cd "$RUNNER_TEMP/prof"; pid=$(ls | cut -d. -f2 | sort | uniq -c | sort -rn | awk 'NR==1{print $2}')
           last=$(ls -tr w.$pid.* | tail -1); from=$(( $(stat -c %Y "$last") - (${{ matrix.minutes }} - 11) * 60 )); mkdir -p ../kept
           for f in $(ls -tr w.$pid.*); do [ "$(stat -c %Y "$f")" -ge "$from" ] && echo "$f"; done > ../after; n=$(wc -l < ../after); echo "$n dumps after the warm-up"
@@ -101,12 +104,13 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: sites-${{ matrix.minutes }}
+          name: sites-${{ matrix.sha }}
           path: |
             ${{ runner.temp }}/memory-flat/samples.jsonl
             ${{ runner.temp }}/memory-flat/clients.jsonl
             ${{ runner.temp }}/memory-flat/run.log
             ${{ runner.temp }}/kept.tar.xz
+            ${{ runner.temp }}/counts.jsonl
           if-no-files-found: warn
           retention-days: 14
 
