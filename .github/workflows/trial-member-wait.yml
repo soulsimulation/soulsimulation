@@ -10,9 +10,9 @@ defaults:
 env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 jobs:
-  lints:
+  near:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 70
     steps:
       - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,6 +29,16 @@ jobs:
       - working-directory: v2
         run: |
           rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
-          cargo fmt -p worldd -- --check || red=1
-          cargo clippy -p worldd --locked --test edit_served -- -D warnings || red=1
-          exit ${red:-0}
+          cargo test -p worldd --locked --test edit_served --no-run 2>&1 | tail -20
+          bin=$PWD/$(ls -t target/debug/deps/edit_served-* | grep -v '\.d$' | head -1)
+          cd crates/worldd
+          mkdir -p /tmp/out
+          for t in a_put_stopped_by_a_thing_at_rest_says_the_thing_and_no_body a_wait_does_not_outlive_its_last_member i9331_a_search_speaks_once_and_a_restart_retracts_its_notice i9363_restart_does_not_reissue_the_step_from_an_old_refusal i9202_the_count_and_its_wait_do_not_survive_a_restart; do
+            for n in 4 10; do
+              pids=()
+              for c in $(seq $n); do "$bin" --exact member_wait::$t --nocapture > /tmp/out/$t-$n-$c.log 2>&1 & pids+=($!); done
+              for p in "${pids[@]}"; do wait $p || true; done
+              echo "RESULT $t, $n at a time: passed $(grep -al 'test result: ok. 1 passed' /tmp/out/$t-$n-*.log | wc -l)"
+              grep -ah -A4 panicked /tmp/out/$t-$n-*.log | cut -c1-500 || true
+            done
+          done
