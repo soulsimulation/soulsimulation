@@ -3806,7 +3806,11 @@ mod tests {
                     continue;
                 }
                 let picks = words.ends_with(&format!("; next: pick_up {holds}"));
-                assert_eq!(find.is_some(), picks && step.is_none(), "{kind} {form}: {words}");
+                assert_eq!(
+                    find.is_some(),
+                    picks && step.is_none(),
+                    "{kind} {form}: {words}"
+                );
                 if let Some(k) = find {
                     assert_eq!(k, holds, "{kind} {form}");
                     told.push(format!("{kind} {form}: {words}"));
@@ -3821,7 +3825,8 @@ mod tests {
             }
         }
         told.iter().for_each(|l| println!("#10067 {l}"));
-        let can = "eden:planter water: you hold no eden:watering_can; next: pick_up eden:watering_can";
+        let can =
+            "eden:planter water: you hold no eden:watering_can; next: pick_up eden:watering_can";
         assert!(told.iter().any(|l| l == can), "{told:#?}");
         let mut w = stage(&kinds, "eden:card_table");
         w.ready("play_card");

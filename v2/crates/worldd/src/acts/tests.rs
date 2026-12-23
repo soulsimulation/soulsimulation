@@ -4442,18 +4442,31 @@ fn i10067_what_to_look_for_first_is_told_beside_the_words_that_name_a_kind() {
     ];
     let shipped = |path: &str| {
         let entry = content_entry(path);
-        (entry.get("kind").and_then(Json::str).unwrap().to_owned(), entry)
+        (
+            entry.get("kind").and_then(Json::str).unwrap().to_owned(),
+            entry,
+        )
     };
     // The entries of the things looked for: whether one can be taken is in the words.
     let kinds = Json::Obj(
-        ["kitchen/bowl", "storage/book", "kitchen/cup", "kitchen/sink", "water/pitcher"]
-            .map(shipped)
-            .into(),
+        [
+            "kitchen/bowl",
+            "storage/book",
+            "kitchen/cup",
+            "kitchen/sink",
+            "water/pitcher",
+        ]
+        .map(shipped)
+        .into(),
     );
     let select = |path: &str, form: &str, arg: &str| {
         let entry = content_entry(path);
-        let take = entry.get("forms").and_then(|f| f.get(form)?.get("takes")?.get(arg));
-        take.and_then(|t| t.get("select")).expect("a selector").clone()
+        let take = entry
+            .get("forms")
+            .and_then(|f| f.get(form)?.get("takes")?.get(arg));
+        take.and_then(|t| t.get("select"))
+            .expect("a selector")
+            .clone()
     };
     let listed = |s: &Json| -> Vec<replica::encode::Name> {
         let ids: Vec<&str> = match s.get("kind") {
@@ -4469,29 +4482,53 @@ fn i10067_what_to_look_for_first_is_told_beside_the_words_that_name_a_kind() {
         let (said, step) = sought(arg, &s, &kinds, (false, nowhere), None, None);
         println!("#10067 {path} {form}: {said} {step:?}");
         assert_eq!(said, format!("{arg}: {words}"), "{path} {form}");
-        let want = set.map(|set| Box::new(NextStep::Find { kinds: listed(&s), set }));
+        let want = set.map(|set| {
+            Box::new(NextStep::Find {
+                kinds: listed(&s),
+                set,
+            })
+        });
         assert_eq!(step, want, "{path} {form}");
         // Asked from too far off, nothing is told of what was sought.
         let (said, step) = sought(arg, &s, &kinds, (true, nowhere), None, None);
-        assert!(said.ends_with("; next: walk to it, then ask again"), "{said}");
+        assert!(
+            said.ends_with("; next: walk to it, then ask again"),
+            "{said}"
+        );
         assert_eq!(step, None, "{path} {form} from afar");
     }
     // Water to fill from: taps and basins, none of which is taken.
     let s = select("kitchen/kettle", "fill", "from");
     let (said, step) = sought("from", &s, &kinds, (false, false), None, None);
-    assert!(said.ends_with(" within 20 m; next: stand within 20 m of one"), "{said}");
+    assert!(
+        said.ends_with(" within 20 m; next: stand within 20 m of one"),
+        "{said}"
+    );
     let (kinds_sought, set) = (listed(&s), FindIn::Here);
     assert!(kinds_sought.contains(&name("eden:sink")));
-    assert_eq!(step, Some(Box::new(NextStep::Find { kinds: kinds_sought, set })));
+    assert_eq!(
+        step,
+        Some(Box::new(NextStep::Find {
+            kinds: kinds_sought,
+            set
+        }))
+    );
     // Of the kinds a pour may go into, those that hold water, as the act asks of the thing.
     let s = select("water/pitcher", "pour", "into");
     let (said, step) = sought("into", &s, &kinds, (false, false), None, None);
     println!("#10067 pour: {said} {step:?}");
-    let Some(NextStep::Find { kinds: holds, set: FindIn::Here }) = step.as_deref() else {
+    let Some(NextStep::Find {
+        kinds: holds,
+        set: FindIn::Here,
+    }) = step.as_deref()
+    else {
         panic!("{step:?}");
     };
     assert!(holds.contains(&name("eden:cup")) && holds.contains(&name("eden:pitcher")));
-    assert!(!holds.contains(&name("eden:kettle")), "its entry is not here to say it holds any");
+    assert!(
+        !holds.contains(&name("eden:kettle")),
+        "its entry is not here to say it holds any"
+    );
     // A place on a thing is another matter: a full board is of the kind too.
     let s = select("collage/collage_paper", "mount", "patch");
     let (said, step) = sought("patch", &s, &kinds, (false, false), None, None);
