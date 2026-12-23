@@ -5348,6 +5348,8 @@ fn serve(args: &[String]) -> R<()> {
     #[cfg(debug_assertions)]
     test_part_barrier(&mut cfg);
     #[cfg(debug_assertions)]
+    test_landing_held(&mut cfg);
+    #[cfg(debug_assertions)]
     test_seat_delay(&mut cfg);
     #[cfg(feature = "log-stall")]
     let store = crate::log_stall::Stalling::new(store);
@@ -5788,6 +5790,22 @@ fn test_seat_delay(cfg: &mut Config) {
     cfg.test_part_checked(move |ready, _| {
         if ready.step == worldd::assembly::Step::Seated {
             std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
+    });
+}
+
+/// #9493: a debug build's held landing judgment: while the file `$WORLDD_TEST_LANDING_HELD` is there, no judgment of
+/// where a load may land comes back, so a test decides when the world knows it. Unset, nothing is installed; a release
+/// build has no such code.
+#[cfg(debug_assertions)]
+fn test_landing_held(cfg: &mut Config) {
+    use worldd::assembly::Step;
+    let Some(held) = std::env::var_os("WORLDD_TEST_LANDING_HELD").map(PathBuf::from) else {
+        return;
+    };
+    cfg.test_part_checked(move |ready, _| {
+        while matches!(ready.step, Step::Probe | Step::GenericLanding) && held.exists() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
     });
 }
