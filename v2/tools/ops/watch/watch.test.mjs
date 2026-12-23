@@ -1263,6 +1263,23 @@ test('#10050 the scheduled run carries the state and its copy, and still finds a
   const paths = (name) => steps.find((s) => s.startsWith(`name: ${name}\n`)).match(/state\.json[.a-z]*/g);
   for (const name of ['Restore the state', 'Save the state']) assert.deepEqual(paths(name), ['state.json', 'state.json.before'], name);
   assert.deepEqual(paths('Restore a state saved without its copy'), ['state.json']);
+  assert.deepEqual(paths('Read the state back'), ['state.json', 'state.json.before']);
+});
+
+test('#10050 the older states are deleted only when the new one was read back', () => {
+  const step = readFileSync(new URL('../../../../.github/workflows/watch.yml', import.meta.url), 'utf8').split(/\n      - /).find((s) => s.startsWith('name: Delete the older states\n'));
+  assert.match(step, /BACK: \$\{\{ steps\.back\.outputs\.cache-hit \}\}/);
+  const script = step.split('run: |\n')[1].replace(/^ {10}/gm, ''), dir = mkdtempSync(join(tmpdir(), 'o15-older-')), calls = join(dir, 'calls');
+  // A stand-in `gh`: lists three states and writes down each delete.
+  writeFileSync(join(dir, 'gh'), '#!/bin/sh\nif [ "$2" = list ]; then printf "watch-state-1\\nwatch-state-2\\nwatch-state-3\\n"; else echo "$3" >> "$CALLS"; fi\n', { mode: 0o755 });
+  const go = (BACK) => {
+    writeFileSync(calls, '');
+    const r = spawnSync('bash', ['-e', '-c', script], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, CALLS: calls, KEEP: 'watch-state-3', BACK } });
+    assert.equal(r.status, 0, r.stderr);
+    return [readFileSync(calls, 'utf8').split('\n').filter(Boolean), r.stdout.includes('::warning::')];
+  };
+  assert.deepEqual(go('true'), [['watch-state-1', 'watch-state-2'], false]);
+  for (const missed of ['', 'false']) assert.deepEqual(go(missed), [[], true]);
 });
 
 test('#10050 a list of machines that is cut, empty or missing ends every mode that needs it with an error, and nothing of it is printed', async () => {

@@ -641,7 +641,7 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
       parts: Object.fromEntries(body.worlds.map((w) => [w.world, w.parts ?? prev?.parts?.[w.world] ?? null])), day_parts: lateParts(prev?.parts, body, prev?.day_parts),
       day_down: [...new Set([...(prev?.day_down ?? []), ...downNow])] };
   }
-  let msgs = state.lost ? [lostLine(state.lost)] : [];
+  let msgs = state.notes_lost ? [lostLine(state.notes_lost)] : [];
   if (quiet.gaps.length) msgs.push(`Souls watcher: it was silent, so trouble in that time was not told as it came\n${quiet.gaps.map(silentLine).join('\n')}`);
   if (killed.length) msgs.push(`Souls alert: the kernel ended a world for memory\n${killed.join('\n')}`);
   if (unplanned.length) msgs.push(`Souls alert: a world restarted and nobody planned it\n${unplanned.join('\n')}`);
@@ -664,7 +664,7 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
   }
   const last = { at: t, seen, sent: msgs, delivered, daily: posted, silent_ms: quiet.gaps.reduce((n, g) => n + g.to - g.from, 0) };
   // `door`: when the hourly check (door.mjs, #8113) was last asked for, carried for door.mjs `due`
-  return { checks: delivered ? checks : (state.checks ?? {}), kills: kept, ...(daily ? { daily } : {}), runs, ...(delivered ? {} : { silent: quiet.gaps, ...(state.lost ? { lost: state.lost } : {}) }), last,
+  return { checks: delivered ? checks : (state.checks ?? {}), kills: kept, ...(daily ? { daily } : {}), runs, ...(delivered ? {} : { silent: quiet.gaps, ...(state.notes_lost ? { notes_lost: state.notes_lost } : {}) }), last,
     ...(state.door ? { door: state.door } : {}), ...(Object.keys(degraded).length ? { degraded } : {}), ...(Object.keys(behind).length ? { behind } : {}), ...(Object.keys(buckets).length ? { buckets } : {}) };
 }
 
@@ -1004,7 +1004,7 @@ function stateFile(file) {
 }
 
 /** The state the last run left (#10050), and what writeState() needs of it: `text`, the whole file's, and `damaged`. In a
- *  damaged file's place stands the copy from the run before, with `lost`, which is told and kept until that is delivered.
+ *  damaged file's place stands the copy from the run before, with `notes_lost`, which is told and kept until that is delivered.
  *  Nothing is changed here: a run that is cut off finds the same again. */
 export function readState(file) {
   const now = stateFile(file);
@@ -1012,10 +1012,10 @@ export function readState(file) {
   if (!now.damaged) return now;
   const written = Math.round(statSync(file).mtimeMs);
   const whole = stateFile(`${file}.before`);
-  if (!whole || whole.damaged) return { state: { lost: { from: null } }, text: null, damaged: true };
+  if (!whole || whole.damaged) return { state: { notes_lost: { from: null } }, text: null, damaged: true };
   const { last } = whole.state;
   // The damaged file was written by a later run: the watcher was not silent since the copy's.
-  return { state: { ...whole.state, last: { ...last, at: Math.max(last.at, Math.min(written, Date.now())) }, lost: { from: last.at } }, text: whole.text, damaged: true };
+  return { state: { ...whole.state, last: { ...last, at: Math.max(last.at, Math.min(written, Date.now())) }, notes_lost: { from: last.at } }, text: whole.text, damaged: true };
 }
 
 /** On the disk before it gets its name, so a stop of the machine leaves the old file or the new one. */

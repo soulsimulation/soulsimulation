@@ -178,13 +178,30 @@ jobs:
       - name: Record the success
         if: steps.watch.outcome == 'success'
         run: node v2/tools/ops/watch/beat.mjs record --instances "$INSTANCES"
+      # Saving ends well even when it saved nothing, so the older states go only once this one has been read back (#10050).
+      - name: Read the state back
+        id: back
+        if: steps.watch.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/state.json
+            ${{ runner.temp }}/state.json.before
+          key: watch-state-${{ github.run_id }}
       - name: Delete the older states
         if: steps.watch.outcome == 'success'
         env:
+          BACK: ${{ steps.back.outputs.cache-hit }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           KEEP: watch-state-${{ github.run_id }}
         run: |
+          if [ "$BACK" != true ]; then
+            echo "::warning::this run's state was not saved: the older ones stay, and the next run goes on from the newest of them"
+            exit 0
+          fi
           gh cache list --key watch-state- --limit 100 --json key --jq '.[].key' | while read -r key; do
             [ "$key" = "$KEEP" ] || gh cache delete "$key"
           done
