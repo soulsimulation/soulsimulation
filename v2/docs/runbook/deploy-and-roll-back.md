@@ -73,8 +73,10 @@ it. Before the pin moves, the build being left (it reads both sets) runs `worldd
    a key the world's entry has: an old build passes over a key it has no reader for without a word. Every other
    entry stays the release's.
 3. The world's state must fit the earlier entry, by the rules an upgrade holds a change by, the other way round, and
-   by the same names (`entries.state-removed`, `entries.slot-removed`, `entries.role-removed`, ...). The old build is
-   then asked once more on the scratch copy with the mix.
+   by the same names (`entries.state-removed`, `entries.slot-removed`, `entries.role-removed`, ...). A kind the old
+   build reads as it is keeps the release's entry too while the world uses what only that entry has: a link of a type
+   the earlier entry lacks (`entries.link-removed`), or a thing in a slot that only the release's forms take things
+   out of (`entries.slot-unopened`). The old build is then asked once more on the scratch copy with the mix.
 4. After the pin and before the restart the mix takes the name `entries.before` and is swapped in, in one step
    (`entries.swapping`, as a deploy's swap): `entries/` is the release's set or the mix, whole, at every moment. The
    release's set is kept as `entries.next`. A sleeper gets its pin and its entries and stays asleep.
@@ -86,9 +88,9 @@ restarted. Only the set with that digest is ever swapped in by it, so a note tha
 and restarts it. With another `--from`, or with no such note, it is refused `rollback.wrong-from` as before.
 
 The timeline says `entries: <world>: put back <kind> <release's>..<earlier> (from ...)` for each kind put back and
-`kept: entries.<name>: <world>: <kind>: <why>` for each that is held. **A kind held keeps the release's entry, and the
-old build goes on leaving it out**: nothing of that kind can be used until the world is on a build that reads it, or
-its entry is put right by hand with the world stopped (from the old release's `content/kinds`: after a put-back the
+`kept: entries.<name>: <world>: <kind>: <why>` for each that is held. **A kind held keeps the release's entry, and an
+old build that leaves it out goes on doing so**: nothing of that kind can be used until the world is on a build that
+reads it, or its entry is put right by hand with the world stopped (from the old release's `content/kinds`: after a put-back the
 world's own set from before the release is gone, replaced by the mix). `entries.no-earlier` is a kind with no earlier entry anywhere
 (one the release added), with the number of its things. A slot or role that only the release's entry has holds the
 kind whether or not anything is in it.
