@@ -1564,8 +1564,11 @@ impl Engine {
         todo: &mut Vec<Place>,
         joins: &mut BTreeMap<(Id, Id), Id>,
         busy: impl Fn(Id, Id) -> bool,
+        acts: impl Fn(Id) -> bool,
         walking: &BTreeSet<(Id, Id)>,
     ) {
+        // An act of its Soul's own ends a step clear, a held dance too: the step's walk would end the act.
+        self.step_clears.retain(|&id, _| !acts(id));
         self.step_clear_places(live, queued, b, now, todo, joins);
         let candidates: Vec<_> = self
             .activities

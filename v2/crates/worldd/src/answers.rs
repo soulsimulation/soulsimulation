@@ -8941,6 +8941,10 @@ impl Clock {
                         || self.forming.iter().any(|(_, act, ..)| act.body == body)
                         || (moving.contains(&body) && !place_walks.contains(&(a, body)))
                 },
+                |body| {
+                    self.forms.forms.running(body)
+                        || self.forming.iter().any(|(_, act, ..)| act.body == body)
+                },
                 &place_walks,
             );
             let (mut taken, walked) = b.take_places_facing(&todo, &joins, |crew, body, join| {
