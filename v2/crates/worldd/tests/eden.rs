@@ -9765,6 +9765,101 @@ fn synced_ids(dir: &Path, soul: Option<Id>) -> std::collections::BTreeSet<Id> {
         .collect()
 }
 
+/// #9525, a count only: every place of a body on Eden's things as a start registers it ([`worldd::places::register`]):
+/// whether the point its walk ends at ([`sim::slots::PlaceAt::walk_end`]) is ground a body stands on, and whether a
+/// walk from the world's entry reaches it ([`sim::walk::town::View::sealed`], and [`Reached`]).
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file (see the module doc)"]
+fn i9525_count_the_places_whose_walk_ends_where_no_walk_reaches() {
+    use replica::kinds::sizes::Size;
+    use replica::pose::Vec3;
+    use replica::world_model::{plain, show};
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(facts_path()).expect("the Eden facts file");
+    let im = import_eden::load(&text).expect("Eden loads");
+    let mut found = Vec::new();
+    entries(Path::new(&format!("{root}/content/kinds")), &mut found);
+    let _ = import_eden::clear_stand_points(&im, &mut found);
+    let named: BTreeMap<Id, String> = im.nodes.iter().map(|(k, v)| (*v, k.clone())).collect();
+    let tree = import_eden::load(&text).expect("Eden loads").tree;
+    let ground = im.nodes["ground"];
+    let reached = Reached::of(&tree, ground, Size::Standard);
+    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+    let next = im.tree.to_state().next;
+    let mut town = sim::walk::town::Town::new(
+        im.tree,
+        ground,
+        sim::links::Doors::new(header, im.rules, next),
+    )
+    .expect("the town");
+    town.set_entry(Vec3::ZERO);
+    let t0 = std::time::Instant::now();
+    let (places, ..) = worldd::places::register(&mut town, &found);
+    let took = t0.elapsed();
+    let wardrobe = im.nodes["e_3ef3bd87"];
+    let view = town.view();
+    let (mut ok, mut no_ground, mut sealed, mut off_main) = (0usize, 0usize, 0usize, 0usize);
+    let mut bad: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for p in &places {
+        let Ok(end) = p.walk_end() else {
+            continue;
+        };
+        let n = tree.node(tree.handle(p.thing).unwrap()).unwrap();
+        let kind = plain(n.kind().as_str()).to_owned();
+        let stands = view.stand_near(p.floor, end, 1, None).is_some();
+        let (is_sealed, main) = (view.sealed(p.floor, end), reached.at(p.floor, end));
+        if p.thing == wardrobe {
+            let front = Vec3::new(p.point.x - 100_000, end.y, p.point.z + 941_000);
+            println!(
+                "I9525P | wardrobe slot {} point {:?} end {end:?} stands {stands} sealed {is_sealed} main {main} | \
+                 front {front:?} stands {} sealed {} main {}",
+                p.place.slot,
+                p.point,
+                view.stand_near(p.floor, front, 1, None).is_some(),
+                view.sealed(p.floor, front),
+                reached.at(p.floor, front)
+            );
+        }
+        let why = match (stands, is_sealed, main) {
+            (false, ..) => {
+                no_ground += 1;
+                "no-ground"
+            }
+            (true, true, _) => {
+                sealed += 1;
+                "sealed"
+            }
+            (true, false, false) => {
+                off_main += 1;
+                "off-main"
+            }
+            _ => {
+                ok += 1;
+                continue;
+            }
+        };
+        bad.entry(format!("{kind} slot {} {why}", p.place.slot))
+            .or_default()
+            .push(format!(
+                "{} {}",
+                named.get(&p.thing).map_or("", |s| s.as_str()),
+                show(p.thing)
+            ));
+    }
+    println!(
+        "I9525P | places {} | end on ground a walk from the entry reaches {ok} | no ground at the end {no_ground} | \
+         sealed {sealed} | not sealed but off the main part {off_main} | register took {took:?}",
+        places.len()
+    );
+    for (k, v) in &bad {
+        println!(
+            "I9525P | {k}: {} e.g. {}",
+            v.len(),
+            v.iter().take(4).cloned().collect::<Vec<_>>().join("; ")
+        );
+    }
+}
+
 /// #9525, a count only: for every point a form walks to on Eden's things (the entries as `worldd seed` imports them,
 /// turned as the world turns them), whether a standard body can stand on the point and is joined to the open ground
 /// there ([`Reached`]), where the walk's end is picked for any walker ([`sim::walk::town::View::walk_end`]) and
