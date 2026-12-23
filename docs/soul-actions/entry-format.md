@@ -208,7 +208,8 @@ gives the same as its wait. After 10 s a raise turns back (`souls:lower` why `so
 held where it leans (`souls:raise-held` why `souls:lower-blocked`, naming the body) until its crew asks `part lower`
 again, refused `raise.lower-blocked` while the body is still there, or `part raise`, which stands it up again
 (`souls:raise` why `souls:raise-asked`). A member's leave asked while it waits is kept, its crew's
-`souls:member-waiting` saying `raise.arc-blocked` and the body, and is answered once the part lies.
+`souls:member-waiting` saying `raise.arc-blocked`, or `raise.lower-blocked` when it is stopped held, and the body, and is
+answered once the part lies.
 A raise whose ticks fail in a row is given up: `souls:carry-track`
 `souls:raise-given-up` why `souls:raise-ticks-failed`, then `souls:carry-grips` `souls:released`, the part where its
 last sample had it. Another slot named is refused `raise.not-at-slot`, a holder out of reach
@@ -661,7 +662,10 @@ members' commands. A place's optional `approach_mdeg` selects the lay before a r
 build's activity node carries the reason in field 162. The event `souls:member-waiting` reports the reason
 when it changes, and every member of the activity is told it wherever it stands
 ([#9545](https://github.com/soulsimulation/soulsimulation/issues/9545)). An empty record means it is not waiting.
-A crew whose member asked to leave and must wait is told the same way, on the crew's own activity.
+A crew whose member asked to leave and must wait is told the same way, on the crew's own activity: once for each reason,
+and again when someone else has been in the way for three seconds, so a crowd that walks through is not said
+([#9563](https://github.com/soulsimulation/soulsimulation/issues/9563)). An empty reason ends the wait of the leaves in
+field 9 and of no other.
 
 After seven seconds on the same unanswered search, `member.checking-room` says the crew is checking where
 it can stand to fit the part. This progress notice carries only fields 2 and 3. It names no obstacle and starts
@@ -672,7 +676,7 @@ A crew already reporting a refusal keeps that reason while it checks again.
 |---|---|
 | 2 | the name of the notice or refusal, such as `site.occupied` or `part.way-blocked` |
 | 3 | the reason in words, with ids when a blocker can be named |
-| 4 | what the refusal was tested against: 0 what is at rest, 1 a body. Absent when the refusal states neither |
+| 4 | what the refusal was tested against: 0 what is at rest, 1 a body. Absent when the refusal states neither; it is never read out of the words |
 | 5 | the body in the way, with 4 = 1. On the event, the name `souls:somebody` when a member may not see it; the node then has no 5 |
 | 6 | the thing in the way, with 4 = 0, where it is one thing |
 | 7 | 1 when that thing can be carried away, with 4 = 0. Absent otherwise |

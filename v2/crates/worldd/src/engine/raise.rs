@@ -497,19 +497,22 @@ fn in_the_way(c: &Controller, ra: &Raising) -> Option<Id> {
     })
 }
 
-/// #9144: the refusal of a lowering asked of a part stopped held that `body` still stands under.
-fn lower_blocked(ra: &Raising, activity: Id, body: Id) -> Refusal {
-    refusal(
-        LOWER_BLOCKED_REFUSAL,
+/// #9144: the refusal of a lowering asked of a part stopped held that `body` still stands under, `body` stated as what
+/// is in the way (#9563), or the closed container (of `closed`) it is in.
+fn lower_blocked(
+    tree: &Tree,
+    closed: &std::collections::BTreeSet<String>,
+    (ra, activity): (&Raising, Id),
+    body: Id,
+) -> Stated {
+    crate::assembly::in_the_way(LOWER_BLOCKED_REFUSAL, tree, closed, body, |who| {
         format!(
-            "{} is held where it is: laid down, it would come down on {}; next: {} moves clear, then part lower {} {}",
+            "{} is held where it is: laid down, it would come down on {who}; next: {who} moves clear, then part lower {} {}",
             show(ra.part),
-            show(body),
-            show(body),
             show(activity),
             show(ra.part)
-        ),
-    )
+        )
+    })
 }
 
 impl Raising {
@@ -1445,11 +1448,8 @@ impl Engine {
                 ));
             }
             if let Some(body) = in_the_way(c, ra) {
-                return Err(lower_blocked(
-                    ra,
-                    activity,
-                    super::shown_as(tree, Some(&self.closed), body),
-                ));
+                let said = lower_blocked(tree, &self.closed, (ra, activity), body);
+                return Err(self.stated(activity, said));
             }
         }
         // #8500: nor is a lowering begun that a body stops at once (one seated under it, or its footer): it would only
@@ -1462,11 +1462,8 @@ impl Engine {
             lifters.retain(|b| *b != ra.footer);
             let met = body_in_arc(tree, c, ra.ground, &geo.spec, samples, &places, &lifters)?;
             if let Some(body) = met {
-                return Err(lower_blocked(
-                    ra,
-                    activity,
-                    super::shown_as(tree, Some(&self.closed), body),
-                ));
+                let said = lower_blocked(tree, &self.closed, (ra, activity), body);
+                return Err(self.stated(activity, said));
             }
         }
         if up {
