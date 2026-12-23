@@ -889,8 +889,9 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                 d / 1000
             );
             eprintln!("{name}: told {:?}: walks over and joins again", got.detail);
-            let to = |a: i64, b: i64| a + (b - a) * 5_000 / (d / 1000);
-            hand.walk_to(w.ground, v3(to(first.x, own.x), 0, to(first.z, own.z)));
+            // The place the refusal names is one its body can walk to; a point on the line to the opener need not be.
+            let [sx, sy, sz] = got.stand.as_ref().expect("a place to stand").at;
+            hand.walk_to(w.ground, v3(sx, sy, sz));
             let got = socket_end(&mut hand.s);
             assert_eq!(got.kind, 1, "walked over: {got:?}");
             continue;
