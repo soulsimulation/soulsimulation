@@ -940,7 +940,7 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   right by name where the form's use of the thing says what it has to be: a form that only moves an amount into it or out
   of it takes any that declares that field, and one that only puts it into a place, or takes it out of this thing into
   the hand, leaves its kind to the place's own list. A form that does anything else with it (`remove`: a log on a fire),
-  or nothing, takes the kinds it lists and things that borrow the entry of one. `here` is judged where the act takes the actor, so a thing a step
+  or nothing, takes the kinds it lists and things that borrow the entry of one (a creator sets the thing's field 27 to that kind; the refusal says so). `here` is judged where the act takes the actor, so a thing a step
   walks to is near however far off it is when asked. A thing shown to the actor alone may be named, though the world
   never picks one. An argument only the steps name (a point to turn to) is not limited so. The world asks this; the rules
   (`@souls/form-rules`) do not yet.

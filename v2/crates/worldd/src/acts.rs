@@ -5449,7 +5449,7 @@ pub(crate) fn named_right(
                 format!("{it} is in {by}'s hand; next: ask {by} to give it"),
             ));
         }
-        return Err(refusal(NONE_SELECTED, not_one(key, id, select, why)));
+        return Err(refusal(NONE_SELECTED, not_one(key, &n, select, why, tree)));
     }
     Ok(())
 }
@@ -5494,9 +5494,16 @@ fn walks_to_thing(f: &Json, key: &str) -> bool {
         .any(|s| is(s, "point") || is(s, "at") || is(s, "toward"))
 }
 
-/// Why `thing`, which argument `key` names, is not one its selector may pick, and the next step ([`named_right`]).
-fn not_one(key: &str, thing: Id, select: &Json, why: NotOne) -> String {
-    let it = replica::world_model::show(thing);
+/// Why `thing`, which argument `key` names, is not one its selector may pick, and the next step ([`named_right`]). Of a
+/// kind a creator defines it says too how such a thing is made to count as one of a listed kind.
+fn not_one(
+    key: &str,
+    thing: &replica::tree::NodeRef<'_>,
+    select: &Json,
+    why: NotOne,
+    tree: &Tree,
+) -> String {
+    let it = replica::world_model::show(thing.id());
     let within = HERE_REACH_MM / 1000;
     let ids: Vec<&str> = match select.get("kind") {
         None => Vec::new(),
@@ -5507,7 +5514,18 @@ fn not_one(key: &str, thing: Id, select: &Json, why: NotOne) -> String {
     match (why, select.get("in").and_then(Json::str)) {
         (NotOne::Kind, _) => {
             let kinds = ids.join(" or ");
-            format!("{key}: {it} is no {kinds}; next: name one that is, or none, and one is chosen")
+            let own = replica::kinds::defined::defined_named(tree, thing.kind().as_str()).is_some();
+            let borrow = match ids.first().filter(|_| own) {
+                Some(k) => format!(
+                    "; or let its creator set field {} of {it} to {k}: it then goes by that kind's entry, and counts as \
+                     one",
+                    import_eden::F_ENTRY
+                ),
+                None => String::new(),
+            };
+            format!(
+                "{key}: {it} is no {kinds}; next: name one that is, or none, and one is chosen{borrow}"
+            )
         }
         (NotOne::Field, _) => {
             format!(
