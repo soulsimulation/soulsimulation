@@ -17192,7 +17192,7 @@ mod resting_tests {
         assert_ne!(boxes(&e), before, "the changed entry is read");
         // No kind joins parts any more: what held them rests on its own boxes.
         let joined = e.resting.structure(&other).has_parts();
-        let none = changed(&|_, v| v.get("joins").is_none().then(|| v.clone()));
+        let none = changed(&|_, v| (!v.to_json().contains("\"connector\"")).then(|| v.clone()));
         e.update_loads(&none, Stated::read(&none));
         alike(&e, &tree, "no joined parts");
         assert!(joined && !e.resting.structure(&none).has_parts());
