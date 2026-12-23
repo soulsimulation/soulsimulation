@@ -40,6 +40,8 @@ export const filmLight = {
   /** Light from the middle of the body, not its skin: rgb is added there, linear; a is the share (0 to 1) of the light the
    *  material gives off by itself that moves there too. */
   glass: { value: new THREE.Vector4(0, 0, 0, 0) }, orbs: { value: new THREE.Vector4(0, 0, 0, 0) },
+  /** How tightly that light keeps to the middle: it falls from there to the rim as the cosine of the viewing angle to this power. */
+  tight: { value: 5 },
 };
 type Worn = THREE.Material & { envMap: THREE.Texture | null };
 const wearing = { glass: new Set<Worn>(), orbs: new Set<Worn>() };
@@ -72,7 +74,7 @@ const BODY = /* glsl */`{
 		vec3 filmHue = 0.5 + 0.5 * cos( 6.2831853 * ( filmThick * ( 0.55 + 0.9 * filmCos ) + vec3( 0.0, 0.33, 0.67 ) ) );
 		filmMirror *= mix( vec3( 1.0 ), 0.35 + 1.5 * filmHue, uGlassMirror.y );
 	}
-	float filmMiddle = 0.18 + 0.82 * pow( filmCos, 1.6 );
+	float filmMiddle = pow( filmCos, uGlassTight );
 	vec3 filmGlow = totalEmissiveRadiance * diffuseColor.a * uGlassMirror.z * mix( 1.0, filmMiddle, uGlassGlow.a ) + uGlassGlow.rgb * filmMiddle * min( diffuseColor.a * 20.0, 1.0 );
 	// a hole in the map, or a body faded out, mirrors nothing; what it gives off stays as strong as without the film
 	vec3 filmAdd = filmMirror * uGlassFilm.w * min( diffuseColor.a * 20.0, 1.0 ) + filmGlow;
@@ -101,11 +103,11 @@ export const isFilm = (group: 'glass' | 'orbs', material: THREE.Material, object
 export function registerGlassFilm(group: 'glass' | 'orbs', order: number, values: (record: LookRecord) => GlassFilm) {
   const film = { value: new THREE.Vector4(1, 1, 3, 1) };
   registerLookPatch({
-    id: `film-${group}`, order, uniforms: { uGlassFilm: film, uGlassGlow: filmLight[group], uGlassMirror: mirrors[group] },
+    id: `film-${group}`, order, uniforms: { uGlassFilm: film, uGlassGlow: filmLight[group], uGlassTight: filmLight.tight, uGlassMirror: mirrors[group] },
     // a body named as both is an orb
     applies: (material, object, record) => isFilm(group, material, object, record),
     patch: (shader) => shader.fragmentShader.includes('#include <lights_fragment_begin>')
-      && insertShaderText(shader, 'fragmentShader', '#include <common>', 'uniform vec4 uGlassFilm; // centre, rim, power, shine\nuniform vec4 uGlassGlow; // filmLight\nuniform vec4 uGlassMirror;')
+      && insertShaderText(shader, 'fragmentShader', '#include <common>', 'uniform vec4 uGlassFilm; // centre, rim, power, shine\nuniform vec4 uGlassGlow; // filmLight\nuniform vec4 uGlassMirror;\nuniform float uGlassTight;')
       && insertShaderText(shader, 'fragmentShader', '#include <opaque_fragment>', BODY),
     enter: (material, object, { record }) => {
       const { premultipliedAlpha, side, shadowSide } = material, from = values(record).bothSidesFrom;

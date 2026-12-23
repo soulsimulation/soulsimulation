@@ -42,7 +42,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     reflections: {},
 
     // glow after dusk, #9598
-    night: {},
+    night: { glow: 0.4, middle: 1, tight: 6 },
 
     // light volume, #9599 and #9600
     volume: { strength: 10, shell: ['eden-ceramic', 'eden-glass'] },
