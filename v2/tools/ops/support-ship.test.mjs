@@ -7,6 +7,7 @@
 //   running   an imported (seeded) world, served now, with nothing in the bucket.
 //   damaged   a fork with one entry cut short: never shipped as good.
 //   gone      a world in the list whose folder is gone and of which the bucket holds nothing.
+// Only the first has shipped its log, so by hand only it ever `fits`; the rest is judged as a release asks it.
 // The first is then lost and restored from the bucket alone, with no template: the same bytes, and it starts.
 // The second case is forty worlds: a run killed halfway and run again, two runs at once, and how long `--check` takes.
 //
@@ -15,7 +16,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -26,8 +27,8 @@ const SUPPORT = ['world.json', 'facts.json', 'facts.courses', 'header.kinds', 'w
 
 const sh = (program, args, opt = {}) => spawnSync(program, args, { encoding: 'utf8', timeout: 600_000, maxBuffer: 1 << 28, ...opt });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-/** Every file under `root`, the folder store's own locks left out. */
-const files = (root) => (existsSync(root) ? readdirSync(root, { recursive: true }).map(String).filter((f) => !f.startsWith('.') && statSync(join(root, f), { throwIfNoEntry: false })?.isFile()).sort() : []);
+/** Every file under `root`, the folder store's own locks and the half-written file a killed put leaves (`.new`) left out. */
+const files = (root) => (existsSync(root) ? readdirSync(root, { recursive: true }).map(String).filter((f) => !f.startsWith('.') && !f.endsWith('.new') && statSync(join(root, f), { throwIfNoEntry: false })?.isFile()).sort() : []);
 const hash = (p) => createHash('sha256').update(readFileSync(p)).digest('hex');
 /** Every file under `root` with its hash: what a bucket holds. */
 const held = (root) => Object.fromEntries(files(root).map((f) => [f, hash(join(root, f))]));
@@ -60,6 +61,8 @@ function machine(d) {
   return {
     /** The world's row with `more` in it. */
     row(w, more) { Object.assign(rows.find((r) => w.startsWith(r.lineage)), more); list(); },
+    /** A row of a world that has no folder here. */
+    far(row) { rows.push(row); list(); },
     root, backup, env, fences,
     dir: (w) => join(root, 'worlds', w),
     /** The world made in `from` placed as its instance, with its row in the list. */
@@ -74,7 +77,7 @@ function machine(d) {
     ship(args = [], more = {}) {
       const r = sh(join(BIN, 'ops'), ['support-ship', ...args], { env: { ...env, ...more } });
       console.log(`ops support-ship ${args.join(' ')}: exit ${r.status}\n${r.stdout}${r.stderr}`);
-      return { ...r, of: (w) => r.stdout.split('\n').filter((l) => l.includes(` ${w}: `)).filter((l) => !l.startsWith('shipped ')).join('\n') };
+      return { ...r, of: (w) => r.stdout.split('\n').filter((l) => l.includes(` ${w}: `)).filter((l) => !/^(shipped|replaced) /.test(l)).join('\n') };
     },
   };
 }
@@ -84,7 +87,7 @@ function forked(template, to, scope) {
   return to;
 }
 
-/** `worldd serve` of a world, ready; its `stop` kills it as a lost machine does. */
+/** `worldd serve` of a world, ready; its `stop` kills it as a lost machine does, its `sleep` ends it as its machine does. */
 async function served(dir, socket, args, env, until = /listening/) {
   const child = spawn(join(BIN, 'worldd'), ['serve', '--dir', dir, '--socket', socket, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let said = '', gone = null;
@@ -93,9 +96,10 @@ async function served(dir, socket, args, env, until = /listening/) {
   child.on('exit', (code, signal) => (gone = `${code ?? signal}`));
   const end = Date.now() + 120_000;
   while (gone === null && !until.test(said) && Date.now() < end) await sleep(100);
-  const stop = async () => { child.kill('SIGKILL'); while (gone === null) await sleep(20); };
+  const endBy = async (signal) => { child.kill(signal); while (gone === null) await sleep(20); };
+  const stop = () => endBy('SIGKILL');
   if (gone !== null || !until.test(said)) { await stop(); assert.fail(`the world did not start:\n${said}`); }
-  return { stop, said: () => said };
+  return { stop, sleep: () => endBy('SIGTERM'), said: () => said };
 }
 
 const made = (backup, w, name) => files(backup).filter((f) => f.startsWith(`store/worlds/${w.split('-')[0]}/`) && f.endsWith(`/${name}`));
@@ -127,28 +131,34 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     const store = join(m.root, 'directory');
     const once = await served(m.dir(asleep), join(d, 'run/a'), ['--store', `folder:${store}`, '--machine', 'm-a'], { ...m.env, SOULS_BACKUP_SHIP_S: '1' });
     for (let i = 0; i < 300 && !['facts', 'world-json', 'support'].every((n) => made(m.backup, asleep, n).length); i++) await sleep(100);
-    // Until what it ships of its log has stopped changing.
-    for (let last = '', still = 0; still < 5; await sleep(1_000)) {
+    // Until its log is in the store as well: a record waits up to 10 s for its piece, and a stop ships no last one.
+    for (let last = '', still = 0; still < 12; await sleep(1_000)) {
       const now = files(store).join('\n');
-      still = now === last ? still + 1 : 0;
+      still = now === last && /(^|\n)part\//.test(now) ? still + 1 : 0;
       last = now;
     }
-    await once.stop();
+    await once.sleep();
     for (const f of made(m.backup, asleep, 'support')) rmSync(join(m.backup, f));
     m.lived(asleep, 'asleep');
     const own = support(m.dir(asleep));
 
     // The imported world runs, without a bucket: nothing of it is there.
-    const run = await served(m.dir(seed), join(d, 'run', `${seed}.sock`), [], { PATH: process.env.PATH, HOME: d, TMPDIR: d });
+    const bare = { PATH: process.env.PATH, HOME: d, TMPDIR: d };
+    const run = await served(m.dir(seed), join(d, 'run', `${seed}.sock`), [], bare);
     running.push(run);
+    // Rows that are not this machine's to judge: a world of another machine, and one whose row names no world.
+    m.far({ name: 'far', lineage: '5e'.repeat(16), zone: `${'cd'.repeat(16)}:0`, machine: 'm2', creator: CREATOR });
+    m.far({ name: 'odd', lineage: 'none', zone: 'none', creator: CREATOR });
 
     // --check: says what each world lacks, and writes nothing.
     const at0 = bucket();
     const before = m.ship(['--check']);
     assert.equal(before.status, 1);
-    assert.match(before.of(asleep), /^missing \S+: not in the bucket: support \(made from pond-village; asleep\)$/);
-    assert.match(before.of(archived), /^missing \S+: not in the bucket: support, facts\.json, world\.json \(made from pond-village; archived\)$/);
-    assert.match(before.of(seed), /^missing \S+: not in the bucket: support, facts\.json, world\.json \(seeded; running\)$/);
+    assert.match(before.of(asleep), /^missing \S+: not in the bucket: support \(made from pond-village; asleep; its log to record \d+, all the folder has, last written \d+ min ago\)$/);
+    assert.match(before.of(archived), /^missing \S+: not in the bucket: support, facts\.json, world\.json \(made from pond-village; archived; its log: not in the store: it holds no record of it\)$/);
+    assert.match(before.of(seed), /^missing \S+: not in the bucket: support, facts\.json, world\.json \(seeded; running; its log: not in the store: it holds no record of it\)$/);
+    assert.match(before.stdout, /^support-ship: 5 worlds: 0 fit, 5 missing, 0 without their log, 0 unread; on another machine by the world list, not looked at: 1; /m);
+    assert.match(before.stderr, /^support-ship: a row of the world list names no world: none-none$/m);
     assert.match(before.of(damaged), /^missing \S+: nothing left to ship: its folder: entries\/\S+: .+; the bucket: no support /);
     assert.match(before.of(gone), /^missing \S+: nothing left to ship: its folder is gone; the bucket: no support /);
     const [, copies, , bytes] = before.stdout.match(/^support-ship: (\d+) copies \((\d+) files, (\d+) bytes\) would go to the bucket$/m) ?? [];
@@ -186,10 +196,12 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     assert.equal(m.ship(['--chek']).status, 2, 'wrong use');
     assert.deepEqual(bucket(), at0, 'nothing was written');
 
-    // Shipped: each world that has something to ship fits; what lay there is as it was; the damaged one is not there.
+    // Shipped: what each world has to ship is there, and what lay there is as it was; the damaged one is not there. Only
+    // the world whose log is in the store as well comes back without this machine, and only it fits.
     const first = m.ship();
-    assert.equal(first.status, 1, 'two worlds have nothing left to ship');
-    for (const w of [asleep, archived, seed]) assert.match(first.of(w), /^fits /);
+    assert.equal(first.status, 1, 'two worlds have nothing left to ship, and two shipped no log');
+    assert.match(first.of(asleep), /^fits /);
+    for (const w of [archived, seed]) assert.match(first.of(w), /^log-missing \S+: not in the store: it holds no record of it \(/);
     for (const w of [damaged, gone]) {
       assert.match(first.of(w), /^missing \S+: nothing left to ship/);
       for (const n of ['support', 'facts', 'world-json']) assert.deepEqual(made(m.backup, w, n), [], 'nothing of it is in the bucket');
@@ -199,20 +211,68 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     assert.equal(Object.keys(at1).length, Object.keys(at0).length + 7);
     // Again: nothing goes, nothing changes. One world alone: 0.
     assert.match(m.ship().stdout, /^support-ship: 0 copies \(0 files, 0 bytes\) go to the bucket$/m);
-    assert.equal(m.ship(['--check', '--world', asleep, '--world', seed]).status, 0);
+    assert.equal(m.ship(['--check', '--world', asleep]).status, 0);
+    assert.equal(m.ship(['--check', '--world', asleep, '--world', seed]).status, 1);
+    const asked = m.ship(['--in-release', '--check', '--world', asleep, '--world', seed]);
+    assert.equal(asked.status, 0, 'a release asks for no log');
+    for (const w of [asleep, seed]) assert.match(asked.of(w), /^support-fits /);
     writeFileSync(mark, '');
-    assert.match(m.ship(['--in-release', '--world', archived]).of(archived), /^fits .*its folder: a restore into it was cut off; the bucket's copy is whole\)$/);
+    assert.match(m.ship(['--in-release', '--world', archived]).of(archived), /^support-fits .*its folder: a restore into it was cut off; the bucket's copy is whole\)$/);
     rmSync(mark);
     assert.deepEqual(bucket(), at1);
 
-    // A copy that cannot be read is no answer about that world: 3, whatever the others say.
-    const [facts] = made(m.backup, archived, 'facts'), good = readFileSync(join(m.backup, facts));
-    writeFileSync(join(m.backup, facts), good.subarray(0, good.length - 1));
-    const bad = m.ship(['--check']);
-    assert.equal(bad.status, 3);
-    assert.match(bad.of(archived), /^unread \S+: backup-sealed: /);
-    assert.match(bad.of(asleep), /^fits /);
+    // The log: cut short, gone, or behind the folder's.
+    const alone = () => m.ship(['--check', '--world', asleep]), logs = files(store).filter((f) => f.startsWith('part/'));
+    const pieces = logs.map((f) => [join(store, f), readFileSync(join(store, f))]);
+    assert.ok(pieces.length > 0);
+    const [last, whole] = pieces.at(-1);
+    writeFileSync(last, whole.subarray(0, whole.length - 1));
+    assert.match(alone().of(asleep), /^log-missing \S+: there but does not read: piece-bad: /);
+    for (const [f] of pieces) rmSync(f);
+    const without = alone();
+    assert.equal(without.status, 1);
+    assert.match(without.of(asleep), /^log-missing \S+: not in the store: no piece of it \(/);
+    for (const [f, b] of pieces) writeFileSync(f, b);
+    const twin = join(d, 'twin'), LOG = ['log', 'log.cut'].filter((f) => existsSync(join(m.dir(asleep), f)));
+    cpSync(m.dir(asleep), twin, { recursive: true });
+    const on = await served(twin, join(d, 'run/twin'), [], bare);
+    await sleep(3_000);
+    await on.sleep();
+    for (const f of LOG) cpSync(join(m.dir(asleep), f), join(d, `own-${f}`));
+    for (const f of LOG) cpSync(join(twin, f), join(m.dir(asleep), f));
+    assert.match(alone().of(asleep), /^log-missing \S+: there but ends early: at record \d+ of the folder's \d+ \(/);
+    for (const f of LOG) cpSync(join(d, `own-${f}`), join(m.dir(asleep), f));
+    assert.equal(alone().status, 0);
+    assert.deepEqual(bucket(), at1);
+
+    // A copy that does not open: by hand it is said and left; a release keeps it aside and ships the folder's.
+    const [facts] = made(m.backup, archived, 'facts'), good = readFileSync(join(m.backup, facts)), bad = good.subarray(0, good.length - 1);
+    writeFileSync(join(m.backup, facts), bad);
+    const shut = m.ship();
+    assert.match(shut.of(archived), /^missing \S+: there but does not fit: facts\.json; does not open: facts\.json \(/);
+    assert.match(shut.of(asleep), /^fits /);
+    assert.deepEqual(readFileSync(join(m.backup, facts)), bad, 'by hand it is not replaced');
+    const mended = m.ship(['--in-release']);
+    assert.match(mended.of(archived), /^support-fits /);
+    const badAt = `aside/support-ship/${createHash('sha256').update(bad).digest('hex')}/${facts}`;
+    assert.ok(mended.stdout.split('\n').some((l) => l.startsWith(`replaced ${archived}: facts, `) && l.endsWith(`; the copy that lay there, which does not open, is kept at ${badAt}`)));
+    assert.deepEqual(readFileSync(join(m.backup, badAt)), bad);
+    // Another passphrase opens nothing: no world is judged by it, and nothing is sealed with it.
+    const other = join(d, 'other-key');
+    writeFileSync(other, 'another test passphrase\n');
+    const at1b = bucket(), locked = m.ship(['--in-release'], { SOULS_BACKUP_KEY_FILE: other });
+    assert.equal(locked.status, 3);
+    assert.match(locked.stderr, /could not ask: backup-key: it opens none of the \d+ copies looked at/);
+    assert.deepEqual(bucket(), at1b);
+    rmSync(join(m.backup, 'aside'), { recursive: true });
     writeFileSync(join(m.backup, facts), good);
+
+    // A folder that lost a file `boot` does not name is whole by all that can be asked, and poorer than the bucket's copy.
+    const names = join(m.dir(archived), 'world.kinds'), kept = readFileSync(names);
+    rmSync(names);
+    assert.match(m.ship(['--in-release']).of(archived), /^missing \S+: there but does not fit: support; not replaced, for the bucket's support has world\.kinds and the folder has not \(/);
+    writeFileSync(names, kept);
+    assert.deepEqual(bucket(), at1);
 
     // A release changes the entries of the world that sleeps, and does not start it: the bucket's copy is older.
     const added = JSON.parse(readFileSync(join(kinds, 'signage/lit_sign.json'), 'utf8'));
@@ -225,9 +285,10 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     assert.deepEqual(bucket(), at1);
     const [copy] = made(m.backup, asleep, 'support');
     const inRelease = m.ship(['--in-release']);
-    assert.match(inRelease.of(asleep), /^fits /);
+    assert.match(inRelease.of(asleep), /^support-fits /);
     const at2 = bucket(), aside = files(m.backup).filter((f) => f.startsWith('aside/'));
     assert.equal(aside.length, 1);
+    assert.ok(inRelease.stdout.split('\n').some((l) => l.startsWith(`replaced ${asleep}: support, `) && l.endsWith(`; the copy that lay there is kept at ${aside[0]}`)));
     assert.match(aside[0], new RegExp(`^aside/support-ship/[0-9a-f]{64}/${copy}$`));
     assert.equal(at2[aside[0]], at1[copy], 'the older copy is kept, as it was');
     assert.notEqual(at2[copy], at1[copy]);
@@ -247,32 +308,42 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     cpSync(m.dir(asleep), moved, { recursive: true });
     await (await served(moved, join(d, 'run/m'), ['--store', `folder:${store}`, '--machine', 'm-b'], { PATH: process.env.PATH, HOME: d, TMPDIR: d }, /shipping: epoch 2 /)).stop();
     writeFileSync(extra, JSON.stringify({ ...added, kind: 'eden:another' }));
-    assert.match(m.ship(['--in-release', '--world', asleep]).of(asleep), /^fits .*its folder: another holds this world's claim \(epoch 2, machine m-b\).*; the bucket's copy is whole\)$/);
+    assert.match(m.ship(['--in-release', '--world', asleep]).of(asleep), /^support-fits .*its folder: another holds this world's claim \(epoch 2, machine m-b\).*; the bucket's copy is whole\)$/);
     assert.deepEqual(bucket(), at2, 'nothing was written');
     rmSync(extra);
 
     // A running world: a change of the last minutes is its own to ship; an older one is a gap, and never replaced here.
     const entry = join(m.dir(seed), 'entries', readdirSync(join(m.dir(seed), 'entries'))[0]), was = readFileSync(entry);
     writeFileSync(entry, `${was}\n`);
-    assert.match(m.ship(['--check']).of(seed), /^fits .*a change of the last minutes is the world's own to ship; 1 of \d+ entries changed since it was seeded/);
+    assert.match(m.ship(['--in-release', '--check']).of(seed), /^support-fits .*a change of the last minutes is the world's own to ship; 1 of \d+ entries changed since it was seeded/);
     const long = new Date(Date.now() - 3_600_000);
     utimesSync(entry, long, long);
     assert.match(m.ship(['--in-release']).of(seed), /^missing \S+: there but does not fit: support \(seeded; running/);
     writeFileSync(entry, was);
+    // Gone from its own folder, whose date a running world renews all the time: that is a gap at once.
+    const lost = join(m.dir(seed), 'header.kinds'), had = readFileSync(lost);
+    rmSync(lost);
+    assert.match(m.ship(['--in-release', '--check']).of(seed), /^missing \S+: there but does not fit: support; not replaced, .* has header\.kinds /);
+    writeFileSync(lost, had);
     assert.deepEqual(bucket(), at2, 'nothing was written');
 
     // The machine is lost. The world that slept comes back from the bucket alone; there is no template of its release.
     for (const r of running.splice(0)) await r.stop();
     rmSync(m.dir(asleep), { recursive: true });
-    assert.match(m.ship(['--check']).of(asleep), /^fits \S+: \(made from pond-village; asleep; its folder is gone; the bucket's copy is whole\)$/);
-    const to = join(d, 'back'), r = sh(join(BIN, 'ops'), ['world-restore', asleep, '--to', to, '--store', `folder:${store}`], { env: m.env });
+    assert.match(m.ship(['--check']).of(asleep), /^fits \S+: \(made from pond-village; asleep; its folder is gone; the bucket's copy is whole; its log to record \d+; the folder has none to compare\)$/);
+    const back = (into) => sh(join(BIN, 'ops'), ['world-restore', asleep, '--to', into, '--store', `folder:${store}`], { env: m.env });
+    const to = join(d, 'back'), r = back(to);
     console.log(`ops world-restore, no --from: exit ${r.status}\n${r.stdout}${r.stderr}`);
     ok(r, 'the restore');
     assert.match(r.stdout, /^support: the world's own, from its stores/m);
     assert.deepEqual(support(to), changed, 'its facts and support, byte for byte as the folder was');
     assert.deepEqual(Object.keys(changed).filter((f) => own[f] !== changed[f]), [`entries/${name}`]);
-    const up = await served(to, join(d, 'run/back'), [], { PATH: process.env.PATH, HOME: d, TMPDIR: d });
+    const up = await served(to, join(d, 'run/back'), [], bare);
     await up.stop();
+    // The copy put aside, copied back over the key it is sealed for, is the older support again.
+    copyFileSync(join(m.backup, aside[0]), join(m.backup, copy));
+    ok(back(join(d, 'older')), 'the restore from the copy put aside');
+    assert.deepEqual(support(join(d, 'older')), own);
   } finally {
     for (const r of running) await r.stop();
     rmSync(d, { recursive: true, force: true });
@@ -303,7 +374,7 @@ test('forty worlds: a run killed halfway is run again, two at once do no harm, a
 
     // Two at once.
     const two = await Promise.all([0, 1].map(() => new Promise((done) => {
-      const c = spawn(join(BIN, 'ops'), ['support-ship'], { env: m.env, stdio: ['ignore', 'pipe', 'inherit'] });
+      const c = spawn(join(BIN, 'ops'), ['support-ship', '--in-release'], { env: m.env, stdio: ['ignore', 'pipe', 'inherit'] });
       let out = '';
       c.stdout.on('data', (b) => (out += b));
       c.on('close', (code) => done({ code, out }));
@@ -313,9 +384,13 @@ test('forty worlds: a run killed halfway is run again, two at once do no harm, a
     assert.equal(Object.keys(full).filter((f) => /\/(support|facts|world-json)$/.test(f)).length, 120);
     for (const [f, h] of Object.entries(half)) assert.equal(full[f], h, `${f} was there and is untouched`);
 
-    const check = m.ship(['--check']);
+    const check = m.ship(['--in-release', '--check']);
     assert.equal(check.status, 0);
-    assert.match(check.stdout, /^support-ship: 40 worlds: 40 fit, 0 missing, 0 unread; \d+ bytes read from the bucket in \d+ ms$/m);
+    assert.match(check.stdout, /^support-ship: 40 worlds: 40 fit, 0 missing, their logs not looked at, 0 unread; \d+ bytes read in \d+ ms$/m);
+    // None of them ever ran, so none has a log in the store: by hand that is no backup.
+    const byHand = m.ship(['--check']);
+    assert.equal(byHand.status, 1);
+    assert.match(byHand.stdout, /^support-ship: 40 worlds: 0 fit, 0 missing, 40 without their log, 0 unread; /m);
   } finally {
     rmSync(d, { recursive: true, force: true });
   }

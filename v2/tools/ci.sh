@@ -638,6 +638,8 @@ step two-machines bash -c 'node --test tools/ops/tests/two-machines-ports.test.m
 step directory-remote bash -c 'cargo build -p gatewayd -p worldd -p directoryd -p testworld --locked --quiet && bash tools/ops/tests/directory-remote.sh target/debug target/wasm-load/pkg'
 # Forsake world (#5006) against the real directory, its machine's host agent and the gateway (#6591).
 step forsake bash -c 'cargo build -p gatewayd -p worldd -p directoryd --bins --locked --quiet && node --test tools/ops/tests/forsake.test.mjs'
+# The operator's archive there and back on a real world that has stopped answering (#8083).
+step operator-archive bash -c 'cargo build -p gatewayd -p worldd -p directoryd -p supervisor -p templates --bins --locked --quiet && node --test tools/ops/tests/operator-archive.test.mjs'
 # The world's side of the served client (R17, #2818; K43): a machine's switch between served sets, and the pinned
 # client on served worlds: a calendar item (E7), a climb onto a deck bay, a walk on open ground, and speech.
 step client-served bash -c 'cargo build -p directoryd -p gatewayd -p worldd --locked --quiet &&
