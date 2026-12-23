@@ -63,3 +63,12 @@ void test('a stem that ends close under a crown goes on into it; a root that run
   assert.ok(top([[0.5, 0, 0], [0.6, 2, 0], [0.7, 4, 0], [0.8, 4.5, 0]]) > 4.7);
   assert.ok(top([[0.1, 0.6, 0], [0.4, 0.3, 0], [0.7, 0.1, 0], [1, 0.05, 0]]) < 1);
 });
+void test('a stem with roots is closed: no gap where its last column meets its first', () => {
+  const only: GrownKind = { ...kind, rules: [{ from: { kind: 'sweep' }, as: 'stem' }] }, sweep = shapesOf(args)!.filter((s) => s.kind === 'sweep');
+  for (let v = 0; v < 3; v++) for (const fine of [0.8, 0.34, 0.13]) {
+    const [group] = plan(sweep, only, v), g = whole(grow(group, fine, UNIT)), p = g.attributes.position, i = g.index!, open = new Map<string, number>(), key = (n: number) => [p.getX(n), p.getY(n), p.getZ(n)].map((x) => Math.round(x * 32767)).join();
+    for (let t = 0; t < i.count; t += 3) for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) { const [x, y] = [key(i.getX(t + a)), key(i.getX(t + b))]; if (x === y) continue; open.set(`${x}|${y}`, (open.get(`${x}|${y}`) ?? 0) + 1); open.set(`${y}|${x}`, (open.get(`${y}|${x}`) ?? 0) - 1); }
+    // its lower end lies open under the ground
+    const above = [...open].filter(([k, n]) => n !== 0 && Number(k.split('|')[0].split(',')[1]) > 0); assert.deepEqual(above, [], `variant ${v}, fineness ${fine}`);
+  }
+});
