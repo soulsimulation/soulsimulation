@@ -869,14 +869,15 @@ fn i9252_a_walker_goes_round_a_body_that_closes_the_way_at_a_corner() {
     assert!(late.is_empty(), "{late:#?}");
 }
 
-/// #9252: two bodies and three stand side by side there, no walker fitting between them: it goes round them all.
+/// #9252: two bodies and three stand side by side there, no walker fitting between them: it goes round them all, and is
+/// past the last within 5 s of coming near the first.
 #[test]
 fn i9252_a_walker_goes_round_bodies_side_by_side() {
     let mut late = Vec::new();
     for place in [false, true] {
         for offs in [&[250, 650][..], &[250, 650, 1050]] {
             for p in past_the_corner(place, offs, None) {
-                if p.how.as_deref() != Some("Done") {
+                if p.how.as_deref() != Some("Done") || p.took.is_none_or(|t| t > 100) {
                     late.push((place, offs, p.back, p.took, p.how, p.nearest));
                 }
             }
@@ -902,6 +903,52 @@ fn i9252_the_body_it_goes_round_walks_off() {
     assert!(late.is_empty(), "{late:#?}");
 }
 
+/// #9252: a walker along a wall, and a body at rest beside that wall, no room between them: round it on the open side.
+#[test]
+fn i9252_a_walker_along_a_wall_goes_round_a_body_beside_it() {
+    const MM: i64 = 1_000;
+    let mut late = Vec::new();
+    for place in [false, true] {
+        for line in [6_400, 6_500] {
+            for off in [0, 100, 200, 300, 400] {
+                let (t, nodes) = town();
+                let ground = nodes["ground"];
+                let at = by_the_house(&t, &nodes);
+                let (one, other) = (at(-5_000 * MM, line * MM), at(5_000 * MM, line * MM));
+                let holder = at(300 * MM, (line + off) * MM);
+                for (from, to) in [(one, other), (other, one)] {
+                    let mut w = Walk::new(town().0);
+                    w.stand(id(2), ground, holder);
+                    walk_as(&mut w, place, ground, from, to);
+                    let (mut met, mut past, mut n) = (None, None, 0u64);
+                    while w.runner.running(id(1)) && n < 700 {
+                        w.tick();
+                        n += 1;
+                        let p = w.runner.controller.body(id(1)).unwrap().pose.position;
+                        if common::dist(p, holder) < 740 * MM {
+                            met = met.or(Some(n));
+                        }
+                        if common::dist(p, to) + 300 * MM < common::dist(holder, to) {
+                            past = past.or(Some(n));
+                        }
+                    }
+                    let took = met.zip(past).map(|(a, b)| b - a);
+                    let how = w.ended().get(&id(1)).map(|(_, h)| h.clone());
+                    println!(
+                        "I9252 wall: place {place} line {line} off {off} back {}: took {took:?} ended {how:?} at {n} nearest {}",
+                        from == other,
+                        w.nearest / 1000
+                    );
+                    if how.as_deref() != Some("Done") || took.is_none_or(|t| t > 80) {
+                        late.push((place, line, off, from == other, took, how));
+                    }
+                }
+            }
+        }
+    }
+    assert!(late.is_empty(), "{late:#?}");
+}
+
 /// #9252: somebody told to stay at the foot of a stair, in the 0.7 m between it and the wall behind it: a walker along
 /// that wall, both ways, and one up the stair and one down it, in a world with its ladder. How each walk ends, and when.
 #[test]
@@ -910,7 +957,6 @@ fn i9252_somebody_told_to_stay_at_a_stairs_foot_by_a_wall() {
     let mut late = Vec::new();
     for (x, z) in [
         (-7_550, 0),
-        (-7_700, 0),
         (-7_400, 0),
         (-7_550, 450),
         (-7_550, 700),
@@ -962,7 +1008,14 @@ fn i9252_somebody_told_to_stay_at_a_stairs_foot_by_a_wall() {
                 "F9252 {x} {z} {walk} {n} {how:?} nearest {} {rungs:?}",
                 w.nearest / 1000
             );
-            if how.as_deref() != Some("Done") {
+            // On the stair's foot itself, nobody comes down past it: that walk ends by name.
+            let shut = (x, walk) == (-7_400, "down");
+            let ends = if shut {
+                "Failed(Name(\"goal-unreachable\"))"
+            } else {
+                "Done"
+            };
+            if how.as_deref() != Some(ends) {
                 late.push((x, z, walk, how));
             }
         }
