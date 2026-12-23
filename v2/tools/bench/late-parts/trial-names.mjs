@@ -1,5 +1,6 @@
-// Trial only (#8092): one world's public stream written by 0.197, carried on by this build (its own rule, then a change of
-// rule and back), then opened and carried on by 0.197's own program; the page's own reader follows all of it.
+// Trial only (#9226): a member of an activity is inside something closed, and the activity's record in the open names it.
+// A public stream whose generations go by the rule of names is carried on by this build and by 0.197's own program; the
+// page's own reader follows all of it. Which files name the hidden one is read from the files themselves.
 import { execFileSync, spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, normalize } from 'node:path';
@@ -15,7 +16,7 @@ const until = async (p, name, re) => { for (let i = 0; i < 1800; i++) { const m 
 const stop = async (p, sig = 'SIGTERM') => { if (p.over) return; p.kill(sig); await Promise.race([p.gone, sleep(20_000)]); if (!p.over) p.kill('SIGKILL'); await p.gone; };
 
 cpSync(kinds, join(out, 'entries'), { recursive: true });
-execFileSync(join(old, 'worldd'), ['seed', '--facts', facts, '--dir', world, '--souls', '10', '--at', '0,0', '--entries', join(out, 'entries')], { stdio: ['ignore', 'ignore', 'inherit'] });
+execFileSync(join(old, 'worldd'), ['seed', '--facts', facts, '--dir', world, '--souls', '8', '--at', '0,0', '--entries', join(out, 'entries')], { stdio: ['ignore', 'ignore', 'inherit'] });
 
 // the stream's files, as an origin gives them; what each viewer reads is kept
 const reads = new Map(), HOST = 'stream.example.invalid';   // viewer -> generation -> what it read of it
@@ -56,33 +57,101 @@ const looker = start('seeds', process.execPath, [join(root, 'v2/tools/bench/late
 const seeds = () => { try { return new Map(readFileSync(join(out, 'seeds.txt'), 'utf8').trim().split('\n').map((l) => { const x = JSON.parse(l); return [x.id, x]; })); } catch { return new Map(); } };
 
 let page = null;
-const stages = [['0.197', old, {}], ['this build', now, {}], ['this build, SOULS_STREAM_UNNAMES=1', now, { SOULS_STREAM_UNNAMES: '1' }], ['0.197 again', old, {}], ['this build again', now, {}], ['0.197, after a kill', old, {}]];
-if (process.env.CARRY_ALL === 'old') for (const s of stages) { s[0] = `0.197 alone, start ${stages.indexOf(s) + 1}`; s[1] = old; s[2] = {}; }
+const { decode, encode } = await import(pathToFileURL(join(root, 'apps/web/node_modules/cborg/cborg.js')).href), { unpack } = await import(pathToFileURL(join(root, 'apps/web/src/v2-engine/source/sound-record.ts')).href);
+const wire = await import(pathToFileURL(join(pkg, 'replica.js')).href); wire.initSync({ module: readFileSync(join(pkg, 'replica_bg.wasm')) });
+const map = (b) => decode(b, { useMaps: true }), hex = (b) => Buffer.from(b).toString('hex'), text = ([a, c]) => `${hex(a)}-${c}`, same = (a, b) => Array.isArray(a) && text(a) === text(b);
+const tokens = readFileSync(join(world, 'souls.tokens'), 'utf8').trim().split('\n'), scope = Buffer.from(JSON.parse(readFileSync(join(world, 'world.json'), 'utf8')).souls_scope, 'hex');
+writeFileSync(join(out, 'others.tokens'), `${tokens.slice(2).join('\n')}\n`);
+const streamDir = () => join(world, JSON.parse(readFileSync(join(world, 'views/world.json'), 'utf8')).stream);
+/** A generation's whole state after its parts up to `last`: its nodes. */
+const header = () => readFileSync(join(streamDir(), '../../../headers', JSON.parse(wire.readPointer(readFileSync(join(streamDir(), 'pointer')))).header));
+function nodesOf(id, last = Infinity) {
+  const at = join(streamDir(), 'g', id), p = wire.StreamPlayer.fromBaseline(header(), readFileSync(join(at, 'baseline')));
+  for (let n = 0; n <= last && existsSync(join(at, String(n))); n++) p.play(readFileSync(join(at, String(n))));
+  const v = map(p.snapshot()); p.free(); return v;
+}
+const newest = async () => { for (let i = 0; i < 120; i++) { try { const v = nodesOf(generations().at(-1).id); if (v.length > 100) return v; } catch {} await sleep(500); } throw new Error('no whole state of the world'); };
+/** A Soul's own socket: one ask at a time, answered with its words. */
+function soulOf(token) {
+  const counter = BigInt(/^soul-[0-9a-f]+-(\d+)\./.exec(token)[1]); let ws, seq = 0n, waits = null, signed;
+  return {
+    counter,
+    join: (address) => new Promise((ok, no) => {
+      let step = 'hello'; signed = false; ws = new WebSocket(`ws://${address}/v2/ws`); ws.binaryType = 'arraybuffer';
+      ws.onopen = () => ws.send(wire.wireHello()); ws.onerror = () => {}; ws.onclose = () => { if (!signed) no(new Error('not signed in')); };
+      ws.onmessage = (m) => {
+        if (step === 'hello') { ws.send(wire.wireSignIn(token, new Uint8Array(), undefined)); step = 'outcome'; return; }
+        if (typeof m.data === 'string' || !m.data.byteLength) return;
+        const f = wire.wireFrame(new Uint8Array(m.data)).split(' ');
+        if (f[0] === 'outcome' && step === 'outcome') { step = 'on'; signed = true; return ok(); }
+        if (f[0] === 'answer' && waits && f[1] === String(seq) && ['1', '2', '4'].includes(f[3])) { const w = waits; waits = null; w(f.slice(3)); }
+      };
+    }),
+    leave: () => ws.close(),
+    ask: (verb, target, params) => Promise.race([new Promise((ok) => { waits = ok; ws.send(wire.wireIntent(scope, counter, verb, ++seq, new Uint8Array(), BigInt(Number.MAX_SAFE_INTEGER), target, undefined, undefined, params ? JSON.stringify(params) : undefined)); }), sleep(150_000).then(() => ['no answer'])]),
+  };
+}
+const hider = soulOf(tokens[0]), other = soulOf(tokens[1]);
+const plain = (n) => String(n.get(2)).split('@')[0], bodyOf = (nodes, s) => nodes.find((n) => (n.get(9) ?? []).some((l) => String(l[1]).startsWith('souls:body-of') && same(l[2], [scope, Number(s.counter)])));
+let hidden = null, activity = null, hidAt = null;
+/** The hider becomes a member of a round of applause next to a wardrobe, and hides in the wardrobe; the other joins. */
+async function hide() {
+  const nodes = await newest(), body = bodyOf(nodes, hider); if (!body) throw new Error('the hider has no body in the open');
+  const place = new Map(JSON.parse(readFileSync(facts, 'utf8')).things.map((t) => [t.id, t.world]));
+  const boxes = nodes.filter((n) => plain(n) === 'eden:wardrobe').map((n) => ({ n, at: place.get(Buffer.from(n.get(6)?.get(1) ?? []).toString('utf8')) })).filter((b) => b.at).sort((a, b) => Math.hypot(a.at[0], a.at[2]) + 5 * Math.abs(a.at[1]) - Math.hypot(b.at[0], b.at[2]) - 5 * Math.abs(b.at[1]));
+  const names = new Set(); (function all(v) { if (typeof v === 'string') names.add(v); else if (v instanceof Map) for (const [k, x] of v) { all(k); all(x); } else if (Array.isArray(v)) v.forEach(all); })(map(header()));
+  const kind = [...names].find((n) => n.startsWith('eden:round_of_applause_activity@')) ?? 'eden:round_of_applause_activity';
+  const said = async (s, ...ask) => { const a = await s.ask(...ask); console.log(`  ${s === hider ? 'the hider' : 'the other'} ${ask[0]} ${String(ask[1]).slice(-8)}: ${a.join(' ').slice(0, 260)}`); return a[0] === '1'; };
+  const ground = nodes.find((n) => n.get(6)?.get?.(25)?.[0]?.[2] instanceof Uint8Array);
+  console.log(`${boxes.length} wardrobes; the nearest ${boxes.slice(0, 3).map((b) => b.at.slice(0, 3).join(',')).join(' ')}`);
+  for (const box of boxes.slice(0, 6)) {
+    const w = text(box.n.get(1));
+    if (!await said(hider, 'world:walk', w) || !await said(hider, 'eden:open', w)) continue;
+    await said(other, 'world:walk', w);
+    const parent = bodyOf(await newest(), hider)?.get(3);
+    if (!await said(hider, 'activity:propose', text(ground.get(1)), { 1: kind }) && !(parent && await said(hider, 'activity:propose', text(parent), { 1: kind }))) continue;
+    await sleep(2500);
+    const it = (await newest()).filter((n) => String(n.get(2)).startsWith('eden:round_of_applause_activity')).at(-1); if (!it) { console.log('  no activity in the open'); continue; }
+    if (!await said(hider, 'activity:join', text(it.get(1)), { 1: 'eden:one' })) continue;
+    if (!await said(hider, 'eden:hide_in', w)) continue;
+    await said(other, 'activity:join', text(it.get(1)), { 1: 'eden:other' });
+    await sleep(2500);
+    [hidden, activity, hidAt] = [body.get(1), it.get(1), Date.now()];
+    return console.log(`the hider's body ${bodyOf(await newest(), hider) ? 'is STILL in the public state' : 'is out of the public state'}`);
+  }
+  throw new Error('nobody hid');
+}
+const RULE = { SOULS_STREAM_UNNAMES: '1' }, stages = [['this build, by the rule', now, RULE], ['this build again, by the rule', now, RULE], ['0.197', old, {}], ['this build a third time, by the rule', now, RULE], ['0.197, after a kill', old, {}]], carried = [];
 const by = new Map(), begins = [];
 for (const [k, [name, bin, env]] of stages.entries()) {
   const had = k ? new Set(generations().map((g) => g.id)) : new Set(), sock = join(out, `w${k}.sock`), said = page?.parts.length ?? 0;
-  const w = start(`world${k}`, join(bin, 'worldd'), ['serve', '--dir', world, '--socket', sock], { SOULS_STREAM_GENERATION_PARTS: '10', SOULS_STREAM_PRUNE_GRACE_S: '86400', ...env });
+  const w = start(`world${k}`, join(bin, 'worldd'), ['serve', '--dir', world, '--socket', sock], { SOULS_STREAM_GENERATION_PARTS: '30', SOULS_STREAM_PRUNE_GRACE_S: '86400', ...env });
   await until(w, `world${k}`, /listening /);
   const g = start(`gateway${k}`, join(bin, 'gatewayd'), ['--listen', 'localhost:0', '--world', sock, '--tokens', join(world, 'tokens'), '--build', `1220${'0'.repeat(64)}`, '--entries', join(world, 'entries')]);
   const [, address] = await until(g, `gateway${k}`, /listening (\S+)/);
   begins.push([page?.parts.length ?? 0, name]);
   if (!page) page = await viewer('page');
+  const last = k ? generations().at(-1) : null;
+  await hider.join(address); await other.join(address);
+  if (!k) await hide();
   const what = [['walk', 'eden:walk'], ['say', 'eden:say'], ['walk', 'eden:walk'], ['sit-ground', 'eden:sit-ground'], ['gesture', 'eden:wave']], acts = [];
-  for (let i = 0; i * 3 < 45; i++) for (let a = 0; a < 10; a++) { const [kind, verb] = what[(i + a) % what.length]; acts.push(`${Math.round((i * 3 + a * 0.3) * 1000)} ${a} ${kind} ${verb}`); }
+  for (let i = 0; i * 3 < 45; i++) for (let a = 0; a < 6; a++) { const [kind, verb] = what[(i + a) % what.length]; acts.push(`${Math.round((i * 3 + a * 0.3) * 1000)} ${a} ${kind} ${verb}`); }
   writeFileSync(join(out, `schedule${k}.txt`), `# mixed\n${acts.join('\n')}\n`); mkdirSync(join(out, `driver${k}`));
-  const d = start(`driver${k}`, join(old, 'driver'), ['--schedule', join(out, `schedule${k}.txt`), '--dir', join(out, `driver${k}`), '--remote', `ws://${address}`, '--tokens', join(world, 'souls.tokens'), '--speech']);
+  const d = start(`driver${k}`, join(old, 'driver'), ['--schedule', join(out, `schedule${k}.txt`), '--dir', join(out, `driver${k}`), '--remote', `ws://${address}`, '--tokens', join(out, 'others.tokens'), '--speech']);
   await Promise.race([d.gone, sleep(50_000)]);
   await stop(d);
   const before = polls.length, guest = await viewer(`guest${k}`); await sleep(12_000);
   for (const t of polls.splice(before)) clearInterval(t);
   const h = JSON.parse(readFileSync(join(world, 'health.json'), 'utf8')), peak = /VmHWM:\s+(\d+) kB/.exec(readFileSync(`/proc/${w.pid}/status`, 'utf8'))?.[1];
+  hider.leave(); other.leave();
   await stop(g);
   await stop(w, k === stages.length - 2 ? 'SIGKILL' : 'SIGTERM');
   const begun = generations().filter((x) => !had.has(x.id));
   for (const x of begun) by.set(x.id, name);
   console.log(`\n${name}: ${begun.length} generations begun, rules ${begun.map((x) => seeds().get(x.id)?.rule ?? '?').join(' ')}; the page played ${page.parts.length - said} parts; most memory ${(peak / 1024).toFixed(0)} MB; stream ${JSON.stringify(h.stream).slice(0, 120)}`);
   check(h.stream?.state === 'serving', 'its stream serves');
-  check(begun.length >= 3, 'at least three generations begun');
+  check(begun.length >= 2, 'at least two generations begun');
+  if (last) { const more = generations().find((x) => x.id === last.id).parts - last.parts; carried.push({ id: last.id, by: name, from: last.parts, more }); check(more > 0, `it carried on the generation it found, ${last.id.slice(0, 6)} (${more} parts after its ${last.parts})`); }
   const wrong = log(`world${k}`).split('\n').filter((l) => /panick|degraded|the public stream stopped|set aside|recovered after/.test(l));
   check(!wrong.length, `nothing wrong said${wrong.length ? `: ${wrong.slice(0, 3).join(' | ').slice(0, 600)}` : ''}`);
   check(guest.whole >= 1 && guest.parts.length + guest.whole > 0 && !guest.said.length, `a page that opens then draws the whole and says nothing wrong (${guest.whole} whole, ${guest.parts.length} parts)${guest.said.length ? `: ${guest.said.slice(0, 3).join(' | ')}` : ''}`);
@@ -99,6 +168,17 @@ if (process.env.CARRY_ALL !== 'old') {
   check(turns.some((x) => x.by.startsWith('this build')), 'this build made a change of rule');
   check(turns.some((x) => x.by.startsWith('0.197')), '0.197 made the change back');
 }
+// which files name the hidden one: read from the files, from the generations begun after it hid
+const pat = Buffer.from(encode(hidden)), names = (b) => { if (b.includes(pat)) return true; const m = map(b); for (const v of m instanceof Map ? m.values() : []) if (v instanceof Uint8Array) { if (Buffer.from(v).includes(pat)) return true; try { if (Buffer.from(unpack(v)).includes(pat)) return true; } catch {} } return false; };
+for (const x of all.filter((g) => g.at > hidAt)) {
+  const at = join(streamDir(), 'g', x.id), base = names(readFileSync(join(at, 'baseline'))), parts = Array.from({ length: x.parts }, (_, n) => n).filter((n) => names(readFileSync(join(at, String(n))))), state = nodesOf(x.id), it = state.find((n) => same(n.get(1), activity)), rows = it?.get(6)?.get(4), c = carried.find((y) => y.id === x.id);
+  x.names = base; console.log(`  ${x.id.slice(0, 6)}, rule ${x.rule}, begun by ${x.by}${c ? `, carried on by ${c.by} from part ${c.from}` : ''}: ${x.parts} parts; the baseline ${base ? 'names' : 'does not name'} it, ${parts.length} parts name it; members told ${Array.isArray(rows) ? rows.length : it ? 'none' : 'no activity'}; the body ${state.some((n) => same(n.get(1), hidden)) ? 'IN' : 'not in'} the state`);
+  check(!state.some((n) => same(n.get(1), hidden)), 'the body is not in its state');
+  if (x.rule === 2) check(!base && !parts.length, 'by the rule of names: no file of it names the hidden one');
+}
+check(all.some((x) => x.rule === 1 && x.names), "by the rule before it, a generation's baseline does name it: the field in the open is there");
+check(carried.some((c) => c.by.startsWith('0.197') && all.find((x) => x.id === c.id).rule === 2), "0.197's own program carried on a generation begun by the rule of names");
+check(carried.some((c) => c.by.startsWith('this build') && all.find((x) => x.id === c.id).rule === 1), 'and this build one begun by the rule before it');
 const apart = all.filter((x, i) => i && x.from !== all[i - 1].id);
 check(apart.every((x) => x.from === null && turns.includes(x)), `each generation hands over from the one before it, but for ${apart.length} at a change of rule`);
 // the page: every part of every generation read and played; a whole picture at its start and where nothing is handed over

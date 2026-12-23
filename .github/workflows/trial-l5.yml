@@ -13,7 +13,7 @@ env:
   CARGO_INCREMENTAL: '0'
   CARGO_TARGET_DIR: /tmp/target
 jobs:
-  carried-both-ways:
+  names-carried:
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -30,9 +30,7 @@ jobs:
           mv /tmp/programs/* /tmp/; chmod +x /tmp/old/* /tmp/new/*
           sha256sum /tmp/old/worldd /tmp/new/worldd | cut -c1-16
           pnpm install --frozen-lockfile > /tmp/install.log 2>&1
-      - name: The same six starts by 0.197 alone
-        env: { CARRY_ALL: old }
-        run: node v2/tools/bench/late-parts/trial-carry.mjs /tmp/facts.json /tmp/alone /tmp/old /tmp/new /tmp/pkg content/kinds
-      - name: Written by 0.197, carried on by this build, then by 0.197 again, and read throughout
-        if: always()
-        run: node v2/tools/bench/late-parts/trial-carry.mjs /tmp/facts.json /tmp/carry /tmp/old /tmp/new /tmp/pkg content/kinds
+      - name: A stream that goes by the rule of names, carried on by this build and by 0.197's program
+        run: node v2/tools/bench/late-parts/trial-names.mjs /tmp/facts.json /tmp/names /tmp/old /tmp/new /tmp/pkg content/kinds
+      - if: failure()
+        run: tail -n 30 /tmp/names/*.log | cut -c1-400
