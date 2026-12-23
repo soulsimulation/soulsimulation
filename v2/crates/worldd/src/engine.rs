@@ -8529,13 +8529,8 @@ impl Engine {
                         {
                             self.broke.insert(a, why);
                             let rest = k.track.last().map_or(Vec3::ZERO, |s| s.1);
-                            let next = format!(
-                                "set down at {},{} m if clear; next: part take {} {}",
-                                metres(rest.x),
-                                metres(rest.z),
-                                show(a),
-                                show(k.board)
-                            );
+                            let next =
+                                apart_next(rest, " if clear", a, k.board, self.asm.is_some());
                             self.broke_said
                                 .insert(a, format!("{}; {next}", off_words(&o, t)));
                             self.kept_more.insert(a, off_fields(&o, t));
@@ -8554,13 +8549,7 @@ impl Engine {
                         Ok(()) => {
                             if let Some((o, t)) = off {
                                 let rest = carry.track.last().map_or(Vec3::ZERO, |s| s.1);
-                                let next = format!(
-                                    "set down at {},{} m; next: part take {} {}",
-                                    metres(rest.x),
-                                    metres(rest.z),
-                                    show(a),
-                                    show(carry.board)
-                                );
+                                let next = apart_next(rest, "", a, carry.board, self.asm.is_some());
                                 self.broke_said
                                     .insert(a, format!("{}; {next}", off_words(&o, t)));
                             }
@@ -8804,7 +8793,8 @@ impl Engine {
                         let rest = k.track.last().map_or(Vec3::ZERO, |s| s.1);
                         // The refusal's detail is at its length already: its words are the break-off's own; a refused
                         // landing is said on the crew (`souls:set-down-waiting`, `edit.would-cut-off`).
-                        let words = blocked_words(k, thing, &said, rest, &aside);
+                        let words =
+                            blocked_words(k, thing, &said, rest, &aside, self.asm.is_some());
                         self.broke_said.insert(a, words);
                         let more = thing
                             .map_or_else(BTreeMap::new, |t| BTreeMap::from([(6, t.to_value())]));
@@ -8826,8 +8816,10 @@ impl Engine {
                     // A crew's part set down is no longer its own (0.135 A2).
                     Ok(()) => {
                         let rest = carry.track.last().map_or(Vec3::ZERO, |s| s.1);
-                        self.broke_said
-                            .insert(a, blocked_words(&carry, thing, &said, rest, &aside));
+                        self.broke_said.insert(
+                            a,
+                            blocked_words(&carry, thing, &said, rest, &aside, self.asm.is_some()),
+                        );
                         if carry.lowering() {
                             self.carries.insert(a, carry);
                         }
@@ -15174,18 +15166,23 @@ fn points(p: &[[i64; 2]]) -> String {
 /// The words of a carry stopped by fixed geometry (#5533): what it met, where it was set down, the crew's next (take
 /// it again, then carry it to a point whose way is clear, [`blocked_by`]) and last where the load stopped and the
 /// heights compared.
+///
+/// #9505: the take is named only where the world would take it (`joins`: its kinds join parts, so it has an assembly).
+/// Where it would refuse every `part take`, the words say what was met, where the load is and the points aside that
+/// are clear, and name no step.
 fn blocked_words(
     carry: &Carry,
     thing: Option<Id>,
     said: &str,
     rest: Vec3,
     aside: &[[i64; 2]],
+    joins: bool,
 ) -> String {
     let what = thing.map_or_else(
         || "the load met fixed geometry".to_owned(),
         |t| format!("the load met {}", show(t)),
     );
-    let again = format!("part take {} {}", show(carry.activity), show(carry.board));
+    let again = take_again(carry.activity, carry.board, joins);
     let then = match aside {
         [] => " (no point a metre or two aside is clear of it: take it, then carry it another way)"
             .to_owned(),
@@ -15198,8 +15195,13 @@ fn blocked_words(
     // #8885: what was compared (the load's heights and the box's, now said too) comes last. An answer's detail holds
     // 240 bytes, and the set-down and the next, which a carrier acts on, are never the part cut. #8961: what was
     // compared is said whole or not at all, never cut inside a number (a height cut short reads as another height).
+    let next = match (again, aside) {
+        (Some(again), _) => format!("; next: {again}{then}"),
+        (None, []) => String::new(),
+        (None, _) => format!("; clear aside: {}", points(aside)),
+    };
     let head = format!(
-        "{what}; set down at {},{} m; next: {again}{then}",
+        "{what}; set down at {},{} m{next}",
         metres(rest.x),
         metres(rest.z)
     );
@@ -15207,6 +15209,23 @@ fn blocked_words(
         return head;
     }
     format!("{head}; {said}")
+}
+
+/// Where a carry broken off with a carrier off its place came down, and the crew's next: take it again. #9505: the
+/// take is named only where the world would take it (`joins`, as [`blocked_words`]).
+fn apart_next(rest: Vec3, clear: &str, crew: Id, part: Id, joins: bool) -> String {
+    let down = format!("set down at {},{} m{clear}", metres(rest.x), metres(rest.z));
+    match take_again(crew, part, joins) {
+        Some(again) => format!("{down}; next: {again}"),
+        None => down,
+    }
+}
+
+/// The step that takes a part set down again, for its crew, or none where the world would refuse it (#9505): a world
+/// whose kinds join no parts (`joins` false: it has no assembly) refuses every `part take` (`seating-off`). The one
+/// place that decides it: the words are made from this value.
+fn take_again(crew: Id, part: Id, joins: bool) -> Option<String> {
+    joins.then(|| format!("part take {} {}", show(crew), show(part)))
 }
 
 /// µm as metres, to the mm: `-6.951`.
@@ -15979,7 +15998,7 @@ mod joint_tests {
         let aside = [[-11_222_333, 24_555_666], [-13_444_555, 22_666_777]];
         let said = "the load between (-12950, 23300) and (-11750, 23620) mm, from 150 to 1835 mm above the floor, \
                     meets the box at (-12000, 23000) mm, from 1700 to 1900 mm above the floor";
-        let words = blocked_words(&carry, thing, said, rest, &aside);
+        let words = blocked_words(&carry, thing, said, rest, &aside, true);
         let sent = replica::intents::answer_detail(&words).unwrap();
         assert_eq!(sent, words, "nothing of it is cut");
         let next = format!(
@@ -15991,9 +16010,24 @@ mod joint_tests {
         assert!(words.len() + 2 + said.len() > replica::intents::DETAIL_MOST);
         assert!(!sent.contains("from 150"), "{sent}");
         // Short words still fit whole after the next.
-        let short = blocked_words(&carry, thing, "it met a box", rest, &aside);
+        let short = blocked_words(&carry, thing, "it met a box", rest, &aside, true);
         assert!(short.ends_with("; it met a box"), "{short}");
         assert!(short.len() <= replica::intents::DETAIL_MOST);
+        // #9505: a world whose kinds join no parts refuses every `part take`, so none is named: what was met, where
+        // the load is and the points aside stay.
+        let plain = blocked_words(&carry, thing, "", rest, &aside, false);
+        assert!(
+            !plain.contains("part take") && !plain.contains("next:"),
+            "{plain}"
+        );
+        assert!(
+            plain.ends_with(
+                "; set down at -12.345,23.456 m; clear aside: -11.222,24.555 or -13.444,22.666"
+            ),
+            "{plain}"
+        );
+        let none = blocked_words(&carry, thing, "", rest, &[], false);
+        assert!(none.ends_with("; set down at -12.345,23.456 m"), "{none}");
     }
 
     /// #8725: a crew's lift of a thing a body uses a place of is refused by the same rule as one body's take, naming the
