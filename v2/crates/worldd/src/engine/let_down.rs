@@ -336,7 +336,24 @@ impl Engine {
     }
 
     /// #9493: looks for a place for one of the loads that hang, or takes the first one found with nobody in the way.
+    #[allow(clippy::disallowed_methods, clippy::disallowed_types)]
     pub(super) fn let_down(&mut self, live: &Tree, c: &Controller, now: Micros) {
+        if self.in_air.loads.is_empty() {
+            return;
+        }
+        let t = std::time::Instant::now();
+        let was = self.in_air.down.next;
+        self.let_down_timed(live, c, now);
+        let took = t.elapsed().as_micros();
+        if took > 200 || self.in_air.down.next != was {
+            eprintln!(
+                "TRIAL look {took} us, searched {}",
+                self.in_air.down.next != was
+            );
+        }
+    }
+
+    pub(super) fn let_down_timed(&mut self, live: &Tree, c: &Controller, now: Micros) {
         if self.in_air.down.going.is_some() {
             return;
         }
