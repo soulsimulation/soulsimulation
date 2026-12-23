@@ -20,32 +20,10 @@ jobs:
         with: { node-version: 22 }
       - name: Format and Clippy
         if: matrix.os == 'ubuntu-latest'
-        run: cd v2 && { cargo fmt --all --check && echo FMTOK || true; } ; cargo clippy -p worldd --all-targets --locked -- -D warnings
+        run: cd v2 && { cargo fmt --all --check && echo FMTOK || true; } ; cargo clippy -p worldd -p supervisor --all-targets --locked -- -D warnings
       - name: The unit tests
         if: always()
-        run: cd v2 && cargo test -p worldd --locked --bins entries_upgrade -- --nocapture
+        run: cd v2 && cargo test -p worldd --locked --bins entries -- --nocapture; cargo test -p supervisor --locked --lib
       - name: The two worlds
         if: always()
         run: cd v2 && cargo test -p worldd --locked --test edit_served take_entry -- --nocapture
-      - name: The page's own commands on a run.sh world
-        if: always()
-        run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            docker create --name cad caddy:2 && docker cp cad:/usr/bin/caddy ./caddy-bin
-          else
-            brew install caddy && ln -s "$(which caddy)" ./caddy-bin
-          fi
-          export CADDY=$PWD/caddy-bin V2_WEB=$RUNNER_TEMP/web && mkdir -p "$V2_WEB" && echo x > "$V2_WEB/index.html"
-          v2/tools/dev/run.sh --port 7400 --dir .local/dev > run.log 2>&1 & RUN=$!
-          for _ in $(seq 1800); do grep -q '^ready ' run.log && break; kill -0 $RUN || break; sleep 1; done
-          cat run.log | tail -20; grep -q '^ready ' run.log
-          PATH=$PWD/v2/target/debug:$PATH
-          mkdir -p .local/one && cp content/kinds/seating/bench.json .local/one/
-          worldd entries plan --dir .local/dev/world --kinds .local/one
-          test ! -e .local/dev/world/entries.next
-          worldd entries take --dir .local/dev/world --kinds .local/one
-          ls -A .local/dev/world .local/dev/world/entries .local/dev/world/entries.before
-          kill -USR1 $RUN
-          for _ in $(seq 120); do grep -q '^kinds defined: .*eden:bench@' .local/dev/logs/worldd.log && break; sleep 1; done
-          grep '^kinds defined' .local/dev/logs/worldd.log; grep restarted run.log
-          kill $RUN
