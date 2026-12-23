@@ -2695,9 +2695,8 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let blocked =
         blocked.unwrap_or_else(|| panic!("{tag}: the put was never refused for its way: {said:?}"));
     eprintln!("{tag}: after the lift: {seen:?}");
-    // Until #8719 lands, the wait's event is not one an activity's members are told wherever they stand: a member
-    // reads the reason from the build's node. This line goes with that change.
-    assert!(!replica::activity::TO_MEMBERS.contains(&"souls:member-waiting"));
+    // Its members are told it wherever they stand (#9545), as well as reading the reason from the build's node.
+    assert!(replica::activity::to_members("souls:member-waiting"));
     match blocker {
         Blocker::Thing => {
             assert!(left && !fitted);

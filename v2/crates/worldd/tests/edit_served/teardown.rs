@@ -1471,8 +1471,9 @@ fn a_holders_leave_waits_past_61_seconds_then_lays_down_once_the_sweep_is_clear(
 
 /// #7773: Soul 2 alone holds a frame in a bay, Soul 1 stands where the frame would lie, and the world is started again
 /// with Soul 2's claims not taken back: Soul 2 is bound to the frame. Its way out (`own_leave`: its own leave, else its
-/// own lay-down) says what it waits for while there is no room, and frees it once there is.
-fn bound_holder_gets_free(tag: &str, own_leave: bool) {
+/// own lay-down) says what it waits for while there is no room, and frees it once there is. `kept` (#9545, with its own
+/// leave): Soul 1's body is one Soul 2 may not see, so what the crew is told says somebody, and its id nowhere.
+fn bound_holder_gets_free(tag: &str, own_leave: bool, kept: bool) {
     let d = scratch(tag);
     let (facts, slots) = bay_world(&d, true);
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
@@ -1525,6 +1526,12 @@ fn bound_holder_gets_free(tag: &str, own_leave: bool) {
         Value::Array(ms)
     };
     plant(&w, &[crew], replica::activity::F_MEMBERS, members);
+    if kept {
+        plant(&w, &[stands], replica::who_may::F_ACCESS, Value::Uint(2));
+        let (copy, _) = served_copy(&w);
+        let private = replica::who_may::private_to(copy.tree(), stands, w.souls[1]);
+        assert!(private.is_some(), "SETUP: kept from the holder");
+    }
     let from = logged(&w).len();
     CLOCKS.lock().unwrap().remove(&w.dir);
     let again = super::deck_kinds::member_part::restart_on_time(&w, tick);
@@ -1555,26 +1562,32 @@ fn bound_holder_gets_free(tag: &str, own_leave: bool) {
             .filter(|ev| {
                 ev.name.as_str() == "souls:member-waiting" && ev.fields[&1] == crew.to_value()
             })
-            .map(|ev| match (&ev.fields[&2], &ev.fields[&3]) {
-                (Value::Bytes(n), Value::Bytes(d)) => (
-                    String::from_utf8(n.clone()).unwrap(),
-                    String::from_utf8(d.clone()).unwrap(),
-                ),
-                other => panic!("{other:?}"),
-            })
+            .cloned()
             .collect();
-        let [(name, detail)] = said.as_slice() else {
+        let [ev] = said.as_slice() else {
             panic!("said once why its leave waits: {said:?}")
         };
-        assert_eq!(name, "laydown.no-room");
-        detail.clone()
+        assert_eq!(ev.fields[&2], Value::Bytes(b"laydown.no-room".to_vec()));
+        // #9545: who is in the way, and whose leave waits.
+        println!("K9545 {tag}: {:?}", ev.fields);
+        let somebody = Value::Text(Name::new("souls:somebody").unwrap());
+        let in_way = if kept { somebody } else { stands.to_value() };
+        assert_eq!(ev.fields[&4], Value::Uint(1), "a body is in the way");
+        assert_eq!(ev.fields[&5], in_way, "named only to those who may see it");
+        assert_eq!(ev.fields[&9], Value::Array(vec![holder.to_value()]));
+        let Value::Bytes(words) = &ev.fields[&3] else {
+            panic!("its words: {ev:?}")
+        };
+        String::from_utf8(words.clone()).unwrap()
     } else {
         let got = hands[1].act("part:unseat", crew, part_of(frame));
         refused_as(&got, "laydown.no-room", "laid down with a body in the way");
         got.detail
     };
     println!("K7773 {tag}: waits: {why}");
-    assert!(why.contains(&show(stands)), "who is in the way: {why}");
+    let who = if kept { "somebody".to_owned() } else { show(stands) };
+    assert!(why.contains(&who), "who is in the way: {why}");
+    assert_eq!(why.contains(&show(stands)), !kept, "its id: {why}");
     assert!(why.contains("next: "), "what ends it: {why}");
     assert_eq!(where_is(&w, frame).0, Some(bay), "still held in its place");
     assert_eq!(tree_members(&w, crew), Some(1), "by its one holder");
@@ -1626,12 +1639,17 @@ fn bound_holder_gets_free(tag: &str, own_leave: bool) {
 
 #[test]
 fn i7773_a_bound_holder_walks_once_its_own_lay_down_is_done() {
-    bound_holder_gets_free("k7773-ld", false);
+    bound_holder_gets_free("k7773-ld", false, false);
 }
 
 #[test]
 fn i7773_a_bound_holders_leave_says_why_it_waits_and_ends_once_there_is_room() {
-    bound_holder_gets_free("k7773-lv", true);
+    bound_holder_gets_free("k7773-lv", true, false);
+}
+
+#[test]
+fn i9545_a_leave_that_waits_for_one_its_member_may_not_see_says_somebody() {
+    bound_holder_gets_free("k9545-lv", true, true);
 }
 
 // --- Take-down by joined members (#5453). -----------------------------------------------------------------------------

@@ -659,7 +659,9 @@ members' commands. A place's optional `approach_mdeg` selects the lay before a r
 
 **What a member reads while a build waits** ([#8717](https://github.com/soulsimulation/soulsimulation/issues/8717)). The
 build's activity node carries the reason in field 162. The event `souls:member-waiting` reports the reason
-when it changes. An empty record means it is not waiting.
+when it changes, and every member of the activity is told it wherever it stands
+([#9545](https://github.com/soulsimulation/soulsimulation/issues/9545)). An empty record means it is not waiting.
+A crew whose member asked to leave and must wait is told the same way, on the crew's own activity.
 
 After seven seconds on the same unanswered search, `member.checking-room` says the crew is checking where
 it can stand to fit the part. This progress notice carries only fields 2 and 3. It names no obstacle and starts
@@ -671,12 +673,14 @@ A crew already reporting a refusal keeps that reason while it checks again.
 | 2 | the name of the notice or refusal, such as `site.occupied` or `part.way-blocked` |
 | 3 | the reason in words, with ids when a blocker can be named |
 | 4 | what the refusal was tested against: 0 what is at rest, 1 a body. Absent when the refusal states neither |
-| 5 | the body in the way, with 4 = 1 |
+| 5 | the body in the way, with 4 = 1. On the event, the name `souls:somebody` when a member may not see it; the node then has no 5 |
 | 6 | the thing in the way, with 4 = 0, where it is one thing |
 | 7 | 1 when that thing can be carried away, with 4 = 0. Absent otherwise |
 | 8 | the planned place number for an interrupted delivery, on the event and on the node when kept |
+| 9 | on the event of a crew, the bodies whose leaves wait for this reason, or waited for it when the reason is empty. Absent when there are none |
 
-A body inside a closed container is never named: the outermost such container is, as the thing in the way.
+A body inside a closed container is never named: the outermost such container is, as the thing in the way. What a
+member may not see is in neither the fields nor the words, which say "somebody" or "something" there.
 
 The world waits 10 s for a thing that cannot be carried away and 60 s for anything else, counted from the first refusal
 for that cause, and at most 60 s over all causes. Both start again when the crew brings the part nearer. A put that is
