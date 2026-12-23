@@ -119,7 +119,8 @@ fn serve_options(
     envs: &[(&str, &str)],
     options: &[&str],
 ) -> Served {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_worldd"));
+    let old = envs.iter().find(|(k, _)| *k == "SERVED_PROGRAM").map(|e| e.1);
+    let mut command = Command::new(old.unwrap_or(env!("CARGO_BIN_EXE_worldd")));
     command.envs(envs.iter().copied());
     command
         .env("BRAIN_MODE", "fake")

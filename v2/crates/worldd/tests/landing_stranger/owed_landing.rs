@@ -290,3 +290,45 @@ fn i9493_a_load_with_no_clear_ground_comes_down_once_there_is_some() {
         comes_down(&c, "crate", 10);
     }
 }
+
+/// Trial only: the same with the real program of an older release, `OLD_PROGRAM`.
+#[test]
+#[ignore = "needs an older program"]
+fn i9493_switch_back() {
+    let old = std::env::var("OLD_PROGRAM").unwrap();
+    let (mut c, _) = one_retired("owed-switch-back", 0);
+    c.hands[1].send_to("life:leave", None, BTreeMap::new());
+    let got = socket_answer(&mut c.hands[1].s);
+    assert_eq!(got.kind, 3, "accepted: {got:?}");
+    std::thread::sleep(Duration::from_millis(200));
+    let sent = c.hands[1].last.clone();
+    c.process.take();
+    let leave = *handed(&c.w).0.last().unwrap();
+    let older = [("SERVED_PROGRAM", old.as_str())];
+    restart_with(&mut c, &older);
+    c.hands[1].send_bytes(sent);
+    let got = socket_end(&mut c.hands[1].s);
+    assert_eq!(got.kind, 1, "{got:?}");
+    std::thread::sleep(Duration::from_secs(4));
+    println!("SWITCH gone {} load {:?}", !has_body(&c, 1), where_is(&c.w, c.nodes["crate"]));
+    let is = |c: &Case| served_copy(&c.w).0.tree().to_state();
+    c.process.take();
+    let (ids, hash) = handed(&c.w);
+    println!("SWITCH the leave is recorded {} times", ids.iter().filter(|i| **i == leave).count());
+    for (name, envs) in [("old", &older[..]), ("new", &[]), ("old", &older[..]), ("new", &[])] {
+        let was = is(&c);
+        let sequence = c.hands[2].sequence;
+        let process = serve_env(&c.w, &c.socket, None, envs);
+        process.line("listening ", 120);
+        c.process = Some(process);
+        c.hands[2] = Hand { sequence, ..Hand::new(&c.socket, &c.w, c.w.souls[2]) };
+        std::thread::sleep(Duration::from_millis(1300));
+        c.process.take();
+        println!("SWITCH start of {name}: same tree {}, same effects {}", is(&c) == was, handed(&c.w).1 == hash);
+    }
+    restart_stranger(&mut c);
+    c.walk(2, p(-6 * M, 8 * M));
+    let (ids, _) = handed(&c.w);
+    let given: std::collections::BTreeSet<Id> = ids.iter().copied().collect();
+    println!("SWITCH numbers {} of {} inputs", given.len(), ids.len());
+}
