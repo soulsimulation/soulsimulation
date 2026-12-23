@@ -8,15 +8,16 @@
 //! - **The ladder on a frame's outer face** is offered. The check does not hold it against its own frame's boxes: a
 //!   frame holds no floor to stand on, and a thing's own boxes are read with its floors. It would meet them: the frame
 //!   goes on up beside the deck, and the step across leads through it ([`THROUGH`]).
-//! - **A ladder inside a bay** leads up through the sheet over it, and is refused where another way leads to the deck.
-//!   A large body, for which the step from sheet to sheet is too narrow, has no other and keeps it (#9126).
+//! - **A ladder inside a bay** leads up through the sheet over it, and is refused. No deck is reached by it alone. A
+//!   large body has no ground to stand on at its foot, under the deck: a crossing that joins nothing stays marked as
+//!   kept (#9126), and nobody can take it.
 //!
 //! The case that is no rack is the ladder up to a loft beside a wall.
 
 mod common;
 
 use common::yard::{
-    Thing, Way, anew, change, crossings, edit, loft, moved, part_of, reached, read, right,
+    Thing, Way, anew, change, crossings, edit, loft, moved, part_of, reached, read, read_in, right,
     standing, told, ways, yard,
 };
 use import_eden::F_SOLIDS;
@@ -26,7 +27,6 @@ use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json::{Value as Json, parse};
 use sim::ground::scene::{solids_for_entry, solids_under};
-use sim::ground::sizes::too_narrow;
 use sim::links::last_way::kept_ways;
 use sim::links::{Building, Kind, Link, swept};
 use sim::walk::town::Town;
@@ -313,17 +313,23 @@ fn the_step_onto_the_deck_leads_through_the_ladders_own_frame() {
 }
 
 #[test]
-fn a_rows_outer_ladders_are_offered_and_those_up_through_its_sheets_are_not() {
+fn a_rows_ladders_up_through_its_sheets_are_refused_or_for_a_large_body_have_no_foot_to_stand_at() {
     let mut site = Site::built(ROW.1);
     assert!(site.decks_reached());
+    let ground = site.town.ground;
+    let stands = |site: &Site, size: Size, at: Vec3| {
+        let (map, _) = read_in(&site.town.tree, ground, size, true);
+        map.spot(ground, at).is_some()
+    };
     for size in FITS {
-        // For a large body the step from sheet to sheet is too narrow, so each inner ladder is its sheet's last way.
-        let steps = site.ways(size);
-        let mut steps = steps.iter().filter(|(_, l, _)| l.kind == Kind::Step);
-        assert!(
-            steps.all(|(_, l, _)| too_narrow(l.width, size.radius_mm()) == (size == Size::Large))
-        );
+        // At the foot of the inner ladders, under the deck, a large body has no ground: they join nothing for it, and
+        // are kept though nobody can take them (#9126).
         let no = if size == Size::Large {
+            for (of, l, line) in site.ways(size) {
+                if of == "frame_2" && l.kind == Kind::Ladder {
+                    assert!(!stands(&site, size, line[0]), "no ground at its foot");
+                }
+            }
             "kept"
         } else {
             "link-no-room"
@@ -356,6 +362,7 @@ fn a_rows_outer_ladders_are_offered_and_those_up_through_its_sheets_are_not() {
     let mut through = Vec::new();
     for (_, l, line) in inner {
         assert_eq!(told(l), "open");
+        assert!(stands(&site, Size::Standard, line[0]), "ground at its foot");
         let sheets = site.meets("frame_2", line, 280);
         through.extend(
             sheets
