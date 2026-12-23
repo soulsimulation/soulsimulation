@@ -4345,6 +4345,8 @@ mod member_unloaded;
 mod member_variants;
 #[path = "edit_served/member_wait.rs"]
 mod member_wait;
+#[path = "edit_served/panel_stage.rs"]
+mod panel_stage;
 #[path = "edit_served/put_off_surface.rs"]
 mod put_off_surface;
 #[path = "edit_served/reopened.rs"]
