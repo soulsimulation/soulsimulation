@@ -40,5 +40,7 @@ jobs:
           /tmp/tools/bin/wasm-bindgen --target web --out-dir /tmp/pkg /tmp/target/wasm32-unknown-unknown/release/replica.wasm
           cd ..; wait $p
           node v2/tools/import-eden/export/export.ts --out /tmp/facts.json | tail -2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: programs, retention-days: 2, path: "/tmp/old\n/tmp/new\n/tmp/pkg\n/tmp/facts.json" }
       - name: Written by 0.197, carried on by this build, then by 0.197 again, and read throughout
         run: node v2/tools/bench/late-parts/trial-carry.mjs /tmp/facts.json /tmp/carry /tmp/old /tmp/new /tmp/pkg content/kinds

@@ -1,13 +1,11 @@
 // Trial only (#8092): one world's public stream written by 0.197, carried on by this build (its own rule, then a change of
 // rule and back), then opened and carried on by 0.197's own program; the page's own reader follows all of it.
 import { execFileSync, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { hookOnce } from '../../../../tools/playtest/observer/new-engine/stream.mjs';
 const [facts, out, old, now, pkg, kinds] = process.argv.slice(2), root = process.cwd(), world = join(out, 'world'), sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
-const { decode } = await import(pathToFileURL(join(root, 'apps/web/node_modules/cborg/cborg.js')).href);
 let bad = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) bad++; };
 mkdirSync(out, { recursive: true });
@@ -38,11 +36,11 @@ const every = globalThis.setInterval, polls = [];
 globalThis.setInterval = (...a) => { const t = every(...a); polls.push(t); return t; };
 let n = 0;
 async function viewer(name) {
-  const stream = `https://${HOST}/${name}/views/${JSON.parse(readFileSync(join(world, 'views/world.json'), 'utf8')).stream}`;
-  const v = { parts: [], whole: 0, said: [], generation: null };
+  const stream = `https://${HOST}/${name}/${JSON.parse(readFileSync(join(world, 'views/world.json'), 'utf8')).stream}`;
+  const v = { parts: [], whole: 0, wholeAt: new Set(), said: [], generation: null };
   const self = { onmessage: null, postMessage: (m) => {
     if (m.t === 'part') v.parts.push({ number: m.p.number, from: m.p.from, to: m.p.to, words: (m.p.said ?? []).length });
-    else if (m.t === 'snapshot') v.whole++;
+    else if (m.t === 'snapshot') { v.whole++; v.wholeAt.add(v.parts.length); }
     else if (m.t === 'pointer') v.generation = m.p.generation;
     else if (['error', 'out-of-step', 'format'].includes(m.t)) v.said.push(`${m.t}: ${m.message ?? m.format ?? `waits ${m.waits}`}`.slice(0, 300));
   } };
@@ -53,11 +51,9 @@ async function viewer(name) {
 }
 
 // every generation's folder, in the order they were begun, and what its recovery seed says of its rule
-const generations = () => { const g = join(world, 'views', JSON.parse(readFileSync(join(world, 'views/world.json'), 'utf8')).stream, 'g'); return readdirSync(g).filter((x) => existsSync(join(g, x, 'baseline'))).map((id) => ({ id, at: statSync(join(g, id, 'baseline')).mtimeMs, parts: readdirSync(join(g, id)).filter((f) => /^\d+$/.test(f)).length })).sort((a, b) => a.at - b.at); };
-const seeds = new Map(), looked = new Set();
-const walk = (d) => { let es; try { es = readdirSync(d, { withFileTypes: true }); } catch { return []; } return es.flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)])); };
-const look = () => { for (const top of ['stream-backup', '.stream-recovery-store']) for (const f of walk(join(world, top))) { try { const name = f.split('/').at(-1); if (looked.has(name) || f.endsWith('.tmp') || statSync(f).size < 5e6) continue; const m = decode(readFileSync(f), { useMaps: true }); looked.add(name); if (!(m instanceof Map) || !m.has(10)) continue; seeds.set(createHash('sha256').update(m.get(4)).digest('hex'), { rule: m.get(17) ?? 0, keeps: m.get(18) ?? 0, from: m.get(14)?.length ? Buffer.from(m.get(14)[0]).toString('hex').slice(-64) : null }); } catch { /* moved or half written: looked at again */ } } };
-const looking = every(look, 1500);
+const generations = () => { const g = join(world, JSON.parse(readFileSync(join(world, 'views/world.json'), 'utf8')).stream, 'g'); return readdirSync(g).filter((x) => existsSync(join(g, x, 'baseline'))).map((id) => ({ id, at: statSync(join(g, id, 'baseline')).mtimeMs, parts: readdirSync(join(g, id)).filter((f) => /^\d+$/.test(f)).length })).sort((a, b) => a.at - b.at); };
+const looker = start('seeds', process.execPath, [join(root, 'v2/tools/bench/late-parts/trial-seeds.mjs'), world, join(out, 'seeds.txt')]);
+const seeds = () => { try { return new Map(readFileSync(join(out, 'seeds.txt'), 'utf8').trim().split('\n').map((l) => { const x = JSON.parse(l); return [x.id, x]; })); } catch { return new Map(); } };
 
 let page = null;
 const stages = [['0.197', old, {}], ['this build', now, {}], ['this build, SOULS_STREAM_UNNAMES=1', now, { SOULS_STREAM_UNNAMES: '1' }], ['0.197 again', old, {}], ['this build again', now, {}], ['0.197, after a kill', old, {}]];
@@ -78,13 +74,11 @@ for (const [k, [name, bin, env]] of stages.entries()) {
   const before = polls.length, guest = await viewer(`guest${k}`); await sleep(12_000);
   for (const t of polls.splice(before)) clearInterval(t);
   const h = JSON.parse(readFileSync(join(world, 'health.json'), 'utf8')), peak = /VmHWM:\s+(\d+) kB/.exec(readFileSync(`/proc/${w.pid}/status`, 'utf8'))?.[1];
-  look();
   await stop(g);
   await stop(w, k === stages.length - 2 ? 'SIGKILL' : 'SIGTERM');
-  look();
   const begun = generations().filter((x) => !had.has(x.id));
   for (const x of begun) by.set(x.id, name);
-  console.log(`\n${name}: ${begun.length} generations begun, rules ${begun.map((x) => seeds.get(x.id)?.rule ?? '?').join(' ')}; the page played ${page.parts.length - said} parts; most memory ${(peak / 1024).toFixed(0)} MB; stream ${JSON.stringify(h.stream).slice(0, 120)}`);
+  console.log(`\n${name}: ${begun.length} generations begun, rules ${begun.map((x) => seeds().get(x.id)?.rule ?? '?').join(' ')}; the page played ${page.parts.length - said} parts; most memory ${(peak / 1024).toFixed(0)} MB; stream ${JSON.stringify(h.stream).slice(0, 120)}`);
   check(h.stream?.state === 'serving', 'its stream serves');
   check(begun.length >= 3, 'at least three generations begun');
   const wrong = log(`world${k}`).split('\n').filter((l) => /panick|degraded|the public stream stopped|set aside|recovered after/.test(l));
@@ -92,8 +86,9 @@ for (const [k, [name, bin, env]] of stages.entries()) {
   check(guest.whole >= 1 && guest.parts.length + guest.whole > 0 && !guest.said.length, `a page that opens then draws the whole and says nothing wrong (${guest.whole} whole, ${guest.parts.length} parts)${guest.said.length ? `: ${guest.said.slice(0, 3).join(' | ')}` : ''}`);
 }
 await sleep(5000);
-clearInterval(looking);
-const all = generations().map((x) => ({ ...x, ...(seeds.get(x.id) ?? {}), by: by.get(x.id) }));
+for (let i = 0; i < 60 && generations().some((x) => !seeds().has(x.id)); i++) await sleep(1000);
+await stop(looker);
+const known = seeds(), all = generations().map((x) => ({ ...x, ...(known.get(x.id) ?? {}), by: by.get(x.id) }));
 console.log('\ngenerations in order: ' + all.map((x) => `${x.id.slice(0, 6)}(${x.by}; rule ${x.rule ?? '?'}; ${x.parts} parts; from ${x.from === undefined ? '?' : x.from === null ? 'none' : x.from.slice(0, 6)})`).join(' '));
 check(all.every((x) => x.rule !== undefined), "every generation's recovery seed was read");
 const turns = all.filter((x, i) => i && x.rule !== all[i - 1].rule);
@@ -104,7 +99,7 @@ const apart = all.filter((x, i) => i && x.from !== all[i - 1].id);
 check(apart.every((x) => x.from === null && turns.includes(x)), `each generation hands over from the one before it, but for ${apart.length} at a change of rule`);
 // the page: every part of every generation read and played; a whole picture at its start and where nothing is handed over
 const mine = reads.get('page'), whole = all.filter((x) => mine.get(x.id)?.has('baseline')), lacks = all.flatMap((x, i) => { const has = [...(mine.get(x.id) ?? [])].filter((f) => f !== 'baseline').length; return has === x.parts || apart.includes(all[i + 1]) ? [] : [`${x.id.slice(0, 6)}: ${has} of ${x.parts}`]; });
-const back = page.parts.filter((p, i) => i && p.from < page.parts[i - 1].to), gaps = page.parts.filter((p, i) => i && p.number !== 0 && p.number !== page.parts[i - 1].number + 1);
+const back = page.parts.filter((p, i) => i && p.from < page.parts[i - 1].to), gaps = page.parts.filter((p, i) => i && p.number !== 0 && p.number !== page.parts[i - 1].number + 1 && !page.wholeAt.has(i));
 console.log(`\nthe page: ${page.parts.length} parts drawn of ${all.reduce((a, x) => a + x.parts, 0)} in ${all.length} generations; whole pictures ${page.whole}; baselines read ${whole.length}; said ${JSON.stringify(page.said.slice(0, 8))}`);
 check(!lacks.length, `it read every part of every generation${lacks.length ? `: ${lacks.slice(0, 9)}` : ''}`);
 check(!back.length && !gaps.length, `none drawn twice, out of order or back in time${gaps.length ? `; after a gap ${gaps.length}: ${gaps.slice(0, 5).map((p) => p.number)}` : ''}`);
