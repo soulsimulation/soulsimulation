@@ -14,12 +14,15 @@ case $F in /*) ;; *) F=$here/$F ;; esac
 sha256sum "$here/target/debug/worldd" "$out/target-main/debug/worldd"
 pids=(); for _ in $(seq "$busy"); do (while :; do :; done) & pids+=($!); done
 trap 'kill "${pids[@]}" 2>/dev/null' EXIT
-one() { # side, dir, binary, round
-  local log=$out/$1-$4.log t=$SECONDS r=ok
-  (cd "$2/crates/worldd" && SERVED_ECHO=1 timeout 120 "$3" i9359_an_interrupted --nocapture --test-threads 1) > "$log" 2>&1 || r=FAIL
-  echo "$4 $1 $r $((SECONDS - t)) s load $(cut -d' ' -f1 /proc/loadavg) $(grep -m1 'panicked at' "$log" | cut -c1-140) $(grep -m1 'DIAG source' "$log" | cut -c1-260)"
+one() { # side, dir, binary, round, test, OLD_READ
+  local log=$out/$1-$5${6:+-old}-$4.log t=$SECONDS r=ok
+  (cd "$2/crates/worldd" && OLD_READ=${6:-} SERVED_ECHO=1 timeout 120 "$3" "$5" --nocapture --test-threads 1) > "$log" 2>&1 || r=FAIL
+  echo "$4 $1 ${5:0:14}${6:+ old} $r $((SECONDS - t)) s load $(cut -d' ' -f1 /proc/loadavg) $(grep -m1 'panicked at' "$log" | cut -c1-140) $(grep -m1 'DIAG source' "$log" | cut -c1-260)"
 }
+A=i9359_an_interrupted B=i9369_a_load_taken_up_again
 for i in $(seq "$rounds"); do
-  if ((i % 2)); then one fix "$here" "$F" "$i"; one main "$main/v2" "$M" "$i"
-  else one main "$main/v2" "$M" "$i"; one fix "$here" "$F" "$i"; fi
+  if ((i % 2)); then one fix "$here" "$F" "$i" $A; one main "$main/v2" "$M" "$i" $A
+  else one main "$main/v2" "$M" "$i" $A; one fix "$here" "$F" "$i" $A; fi
+  # main's own reading of this one (at once), then this branch's (waits), on main's code; and this branch.
+  one main "$main/v2" "$M" "$i" $B 1; one main "$main/v2" "$M" "$i" $B; one fix "$here" "$F" "$i" $B
 done

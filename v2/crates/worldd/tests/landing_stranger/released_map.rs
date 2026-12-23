@@ -225,6 +225,9 @@ fn i9369_a_load_taken_up_again_is_owed_no_map_where_it_lay() {
     here(&c, &mut socket, true);
     here(&c, &mut socket, false);
     c.process.as_ref().unwrap().line("worldd: carry.map-owed", 20);
+    if std::env::var("OLD_READ").is_ok_and(|v| !v.is_empty()) {
+        assert!(members_of(&c.w, first).is_empty());
+    }
     all_let_go(&c, first);
     here(&c, &mut socket, true);
     let invited = vec![body_of(&c.w, c.w.souls[1]).to_value()];
