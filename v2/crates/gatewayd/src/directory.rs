@@ -108,13 +108,8 @@ mod tests {
         );
         assert_eq!(answer(Ends(open(), true), 1000).await, None);
         // Over the most it is cut there.
-        let long = vec![
-            "HTTP/1.1 200 OK\r\ncontent-length: 90\r\n\r\n",
-            "0123456789",
-        ];
-        assert_eq!(
-            answer(Ends(long, true), 45).await,
-            Some((200, "01234".into()))
-        );
+        let head = "HTTP/1.1 200 OK\r\ncontent-length: 90\r\n\r\n";
+        let got = answer(Ends(vec![head, "0123456789"], true), head.len() + 5).await;
+        assert_eq!(got, Some((200, "01234".into())));
     }
 }
