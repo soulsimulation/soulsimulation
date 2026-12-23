@@ -137,7 +137,8 @@ Check: `node --test tools/ops/support-ship.test.mjs`, from `v2/` after the build
 ## The programs ship their own stores (O20b, #3523)
 
 `worldd serve` keeps its words in `<world folder>/log.text/` and ships them, keyed by the world's lineage as O12's
-restore reads them. directoryd ships the stores it was started with (`--store`, `--pairing`, `--gateway-tokens`, at
+restore reads them. How the directory's copies stand is in `backup.json` beside its account store, for the watcher
+([alerts.md](alerts.md), #9853). directoryd ships the stores it was started with (`--store`, `--pairing`, `--gateway-tokens`, at
 whatever paths they are given) and hands over the account store's copy itself. Each runs the shipper on a thread of
 its own, once a second, never on the tick. The list, the seal and the shipper live in `directoryd::backup`; the
 restore stays in `v2/tools/ops/backup/`.
