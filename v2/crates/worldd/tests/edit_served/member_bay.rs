@@ -20,6 +20,117 @@ fn a1_v1_thirteen_places_with_east_final_sheet_preparation_after_four_joins() {
     );
 }
 
+#[test]
+fn probe_third_leaves_before_the_first_lift() {
+    let h = "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f";
+    run_build("probe-2", "construction/deck_single", h, 13, 24, false);
+}
+
+#[test]
+fn probe_nobody_leaves_until_the_frames_stand() {
+    let h = "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f";
+    run_build("probe-9", "construction/deck_single", h, 13, 24, false);
+}
+
+fn said(w: &Seeded, from: &mut usize, tag: &str) {
+    let all = logged(w);
+    for p in &all[*from..] {
+        for e in &p.effects {
+            for v in e.events.iter().flatten() {
+                let n = v.name.as_str();
+                if !matches!(
+                    n,
+                    "souls:member-waiting" | "souls:carry-track" | "souls:activity-left" | "souls:activity-joined"
+                ) {
+                    continue;
+                }
+                let words: Vec<String> = v
+                    .fields
+                    .iter()
+                    .map(|(k, x)| match x {
+                        Value::Bytes(b) if read_id(x).is_none() => format!("{k}={}", String::from_utf8_lossy(b)),
+                        Value::Text(t) => format!("{k}={}", t.as_str()),
+                        _ => read_id(x).map_or(format!("{k}=.."), |i| format!("{k}={}", show(i))),
+                    })
+                    .collect();
+                println!("PROBE {tag} {:.2} {n} on {} {}", e.envelope.at as f64 / 1e6 % 1e4, show(e.envelope.node), words.join(" "));
+            }
+        }
+    }
+    *from = all.len();
+}
+
+fn probe(tag: &str, w: &Seeded, site: Id, parent: Id, slots: &[(String, J)], hands: &mut [Hand; 4], opener: &mut Hand) {
+    let who: Vec<(Id, Id)> = hands.iter().map(|h| (h.soul, body_of(w, h.soul))).collect();
+    for (i, (s, b)) in who.iter().enumerate() {
+        println!("PROBE {tag} member {i} soul {} body {}", show(*s), show(*b));
+    }
+    let mut from = 0;
+    let state = |what: &str| {
+        let (copy, _) = served_copy(w);
+        let t = copy.tree();
+        for (k, (label, _)) in slots.iter().enumerate() {
+            if let Some(id) = in_slot(t, site, k as u64 + 1) {
+                let n = t.node(t.handle(id).unwrap()).unwrap();
+                let held: Vec<String> = t
+                    .children(t.handle(id).unwrap())
+                    .unwrap_or(&[])
+                    .iter()
+                    .filter_map(|h| t.node(*h))
+                    .map(|c| {
+                        let on = worldd::engine::holds_on(t, c.id());
+                        format!("{} {:?}", show(c.id()), on.map(|o| (o.phase, o.holds.iter().map(|g| show(g.body)).collect::<Vec<_>>())))
+                    })
+                    .collect();
+                println!("PROBE {tag} {what}: {label} {} {:?} held {held:?}", show(id), n.place().map(|p| p.orientation));
+            }
+        }
+        for (i, (_, b)) in who.iter().enumerate() {
+            println!("PROBE {tag} {what}: member {i} at {:?}", body_at(w, *b));
+        }
+        let wait = t.node(t.handle(parent).unwrap()).map(|n| n.fields().get(&sim::activity::F_MEMBER_WAIT).cloned());
+        println!("PROBE {tag} {what}: build waits {wait:?}");
+    };
+    if tag == "probe-2" {
+        let got = hands[2].act("activity:leave", parent, BTreeMap::new());
+        println!("PROBE {tag} the third leaves: {} {}", got.kind, got.reason);
+        pass(w, Duration::from_secs(75));
+    } else {
+        // Both frames stand and nothing else is hooked: then the two who hold nothing leave.
+        let f = world_tick(w);
+        loop {
+            let (copy, _) = served_copy(w);
+            let t = copy.tree();
+            let up = (1..=slots.len() as u64).filter(|k| in_slot(t, site, *k).is_some()).count();
+            if up >= 2 || world_since(w, f) > Duration::from_secs(90) {
+                break;
+            }
+            pass(w, Duration::from_millis(250));
+        }
+        said(w, &mut from, tag);
+        state("two up");
+        for i in [2, 3] {
+            hands[i].send("activity:leave", parent, BTreeMap::new());
+        }
+        pass(w, Duration::from_secs(40));
+    }
+    said(w, &mut from, tag);
+    state("before");
+    hands[0].send("activity:leave", parent, BTreeMap::new());
+    pass(w, Duration::from_secs(20));
+    said(w, &mut from, tag);
+    state("the first asked to leave 20 s ago");
+    hands[1].send("activity:leave", parent, BTreeMap::new());
+    pass(w, Duration::from_secs(20));
+    said(w, &mut from, tag);
+    state("the second asked to leave 20 s ago");
+    let got = opener.act("activity:join", parent, BTreeMap::new());
+    println!("PROBE {tag} a fifth joins: {} {}", got.kind, got.reason);
+    pass(w, Duration::from_secs(60));
+    said(w, &mut from, tag);
+    state("60 s after the fifth joined");
+}
+
 /// The first lifter keeps the seated frame steady while two other workers
 /// take their next assignment close to the lifter's old pickup.
 #[test]
@@ -419,6 +530,10 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
         .unwrap()
         .members;
     assert_eq!(ms.len(), 4);
+    if tag.starts_with("probe") {
+        probe(tag, &w, site, parent, slots, &mut hands, &mut opener);
+        return;
+    }
     assert_eq!(
         ms.iter().map(|m| m.intent).collect::<BTreeSet<_>>().len(),
         4
