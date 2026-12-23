@@ -4066,7 +4066,8 @@ impl Slots {
             return refuse(
                 "place-unknown",
                 format!(
-                    "the place of {} you are in is not known any more; next: rise from it, then ask again",
+                    "the place of {} you are in is not known to the world any more, so you cannot be moved from it to another; \
+                     asking again does not help",
                     show(r.thing)
                 ),
             );
