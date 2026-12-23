@@ -556,6 +556,25 @@ fn spoil(w: &Seeded, s: &mut Stopped, crew: Id) {
     }
 }
 
+/// The ticks from the first part logged after `from` to the one a member left `crew` in.
+fn ticks_to_leave(w: &Seeded, from: usize, crew: Id) -> Option<u64> {
+    let log = logged(w);
+    let tick = |p: &replica::effects::Part| match p.rest.get(&answers::TICK) {
+        Some(Value::Uint(t)) => Some(*t),
+        _ => None,
+    };
+    let left = log[from..].iter().find(|p| {
+        p.effects.iter().any(|e| {
+            e.envelope.node == crew
+                && e.events
+                    .iter()
+                    .flatten()
+                    .any(|v| v.name.as_str() == "souls:activity-left")
+        })
+    })?;
+    Some(tick(left)? - log[from..].iter().find_map(tick)?)
+}
+
 /// One of two holds cannot take its first holder's claims back: that one is let go by the world with the reason, or,
 /// where the part stands only by it, holds on and is named with the same reason; every other holder stays, the part is
 /// never left standing held by nobody, and the other hold is as it was.
@@ -588,6 +607,12 @@ fn unclaimed(tag: &str, shade: bool) {
             || !unclaimed_word(&word, "souls:activity-ended")
         {
             wrong.push(format!("one is not let go by name: {by:?} {word:?}"));
+        }
+        // The part has another holder, so the one without its claims is bound to it for these ticks only.
+        let ticks = ticks_to_leave(&y.w, s.from, crews[1]).expect("a leave after the restart");
+        println!("K7773 {tag}: let go {ticks} ticks after the first one logged since the restart");
+        if ticks > 2 {
+            wrong.push(format!("bound {ticks} ticks beside another holder"));
         }
     }
     if after.linked != stay {

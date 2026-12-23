@@ -11303,6 +11303,13 @@ impl Engine {
                     named(tree, &in_way),
                     if in_way.len() == 1 { "s" } else { "" }
                 )
+            } else if own_only && self.activities.unclaimed_in(holder).is_some() {
+                // #7773: this holder is bound to the part ([`Engine::bound_unclaimed`]): it cannot step aside.
+                format!(
+                    "{}: its holder stands where it would lie and is bound to it; next: ask another Soul to join this \
+                     crew, and the world lets the holder go",
+                    show(part)
+                )
             } else if own_only {
                 format!(
                     "{}: its holder stands where it would lie; next: step aside, then lay it down again",
@@ -12694,6 +12701,12 @@ impl Engine {
         // Written or refused for good: its retries of stale maps are over.
         self.retried.remove(&r.activity);
         self.seat_since.remove(&r.activity);
+        // #7773: the part a member was kept for lies on the ground, so the world asks again to let that member go. Not
+        // under its own kept leave, which goes through now and is answered as its Soul's.
+        if r.step == crate::assembly::Step::Laid && written && !self.leave_waits.contains_key(&intent)
+        {
+            self.withdraw_kept.retain(|(a, _), _| *a != r.activity);
+        }
         // #5067: a raise's or a lowering's own commits.
         if self.raising.contains_key(&r.activity)
             && matches!(
