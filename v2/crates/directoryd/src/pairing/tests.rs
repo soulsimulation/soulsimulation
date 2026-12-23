@@ -2296,7 +2296,11 @@ fn i10094_a_world_handed_over_ends_its_old_creators_token_there_and_in_no_other_
         let a = Id::new(Scope([1; 16]), 0).unwrap();
         let garden: Answer = Arc::new(RwLock::new(owned_by(Some(a), 0)));
         let file = two_worlds(&mut p, garden.clone(), None);
-        let grant = p.authority(Some("garden")).unwrap().unwrap().creator_grant();
+        let grant = p
+            .authority(Some("garden"))
+            .unwrap()
+            .unwrap()
+            .creator_grant();
         p.register(&grant, "acct_owner").unwrap();
         let paired = order.map(|world| {
             let secret = creator_approved(&p, &grant, world, T0);
@@ -2310,7 +2314,14 @@ fn i10094_a_world_handed_over_ends_its_old_creators_token_there_and_in_no_other_
         for (world, secret, token) in paired {
             let again = p.poll(&secret, T0 + 20);
             if world == "forest" {
-                assert_eq!(again, Poll::Token { token, grant: grant.clone() }, "{order:?}");
+                assert_eq!(
+                    again,
+                    Poll::Token {
+                        token,
+                        grant: grant.clone()
+                    },
+                    "{order:?}"
+                );
             } else {
                 assert_eq!(again, Poll::Refused("delivered".into(), None), "{order:?}");
                 let text = std::fs::read_to_string(&file).unwrap();
