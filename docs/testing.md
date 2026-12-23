@@ -326,7 +326,9 @@ green full run; after a red one, one more full run goes ahead if main has moved 
 full run also builds a bay five times and the shade once through real clients (job `client-builds`,
 `tools/playtest/rack-bay/nightly.mjs`, #9120): four released Soul clients with fake minds on a local world each send
 `look`, one `join`, wait, and one `leave`. A run fails on an empty place, a missing joint, a client error or more than
-six minutes, and writes a row with its time, client errors and refusals by code to the run's summary. The daily run on
+six minutes, and writes a row with its time, client errors and refusals by code to the run's summary. It also runs one local
+world with ten Souls for thirty minutes and fails when a process's memory keeps climbing, naming it (job `memory-flat`,
+`tools/bench/memory-flat/run.mjs`, #8111). The daily run on
 main, red or green, keeps one comment on the "Nightly battery" issue up to date: every bay build of the night, those of
 the engine alone and those of the real clients, in one table, and for how many nights in a row all of them passed
 (#6503). A build set aside as a known gap makes a night not clean. GitHub starts the scheduled run hours late (between 14:44 and 18:29 UTC, 22 to
