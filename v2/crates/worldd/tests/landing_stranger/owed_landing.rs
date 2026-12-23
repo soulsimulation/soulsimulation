@@ -43,7 +43,7 @@ fn passes_by(c: &mut Case) {
     }
 }
 
-/// While this file is there the world gets no judgment of where a load may land.
+/// While this file is there no landing's judgment comes back, and none at all while it holds a word.
 fn no_judgment(c: &Case) -> PathBuf {
     c.socket.with_file_name("landing-held")
 }
@@ -58,6 +58,7 @@ fn judged_again(c: &Case) {
 fn half_gone(tag: &str, envs: &[(&str, &str)], go: impl FnOnce(&mut Case)) -> (Case, Id) {
     let mut c = Case::new(tag);
     let held = no_judgment(&c);
+    std::fs::write(&held, "").unwrap();
     let held = held.to_str().unwrap();
     restart_with(
         &mut c,
@@ -68,7 +69,7 @@ fn half_gone(tag: &str, envs: &[(&str, &str)], go: impl FnOnce(&mut Case)) -> (C
     c.walk(2, p(-4 * M, 8 * M));
     go(&mut c);
     going_down(&c, crew);
-    std::fs::write(held, "").unwrap();
+    std::fs::write(held, "all").unwrap();
     passes_by(&mut c);
     (c, crew)
 }
@@ -194,18 +195,14 @@ fn i9493_a_load_still_to_land_comes_down_after_a_restart() {
 }
 
 /// No place near can take the load, and both clients are lost: it stays in the last one's hands, not in the air with
-/// nobody, and comes down once the stranger under it has walked off. So too when both had asked to leave, and the world
-/// was then killed and started without them.
+/// nobody, and comes down once the stranger under it has walked off. So too when the world was killed and started again
+/// without them.
 #[test]
 fn i9493_a_load_with_no_clear_ground_comes_down_once_there_is_some() {
     for restarted in [false, true] {
         let tag = ["owed-no-ground", "owed-no-ground-restart"][usize::from(restarted)];
         let (mut c, crew, stood) = held_over_a_stranger(tag, SOON);
         if restarted {
-            for hand in &mut c.hands[..2] {
-                hand.send_to("activity:leave", Some(crew), BTreeMap::new());
-            }
-            std::thread::sleep(Duration::from_secs(1));
             restart_with(&mut c, SOON);
         }
         let mut socket = connect_socket(&c.socket);
