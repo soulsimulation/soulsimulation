@@ -14,12 +14,14 @@ import { sha256Hex } from '@souls/world-compiler';
 import { publicLinks, publicSoul, wayRows, type MoveRec, type RunEndRec, type NodeRec, type PartRec, type Pointer, type SaidRec, type SnapshotRec } from './source.ts';
 import { happenedInPart } from './sound-record.ts';
 import { readChanged } from './changed.ts';
+import { same } from './same-record.ts';
 import { skyFields } from './sky-record.ts';
 import { defaultFamilyOf } from './family-record.ts';
 import { BEHIND_US, CUT_US } from './clock.ts';
 import { LateWords, readWords } from './late-words.ts';
 import { fieldsOf } from './kinds-state.ts';
 import { courseLeaves, coursePlaces, type CoursePlaces } from '../course-samples.ts';
+import { GO_ON_US, stands } from '../still-time.ts';
 import { unreadFormat } from '../stream-format.ts';
 import {nativeId as key,carryFields,carryChangesInPart} from './carry-record.ts';
 import { moveRec } from './move-record.ts';
@@ -436,6 +438,10 @@ async function run(stream: URL) {
   };
   const onCourse = () => [...coursed].filter(id => drawn.has(id)).map(id => known.get(id)!);
   const observe = (nodes: NodeRec[], removed: string[], samples: PartRec['samples'], rest?: Omit<PartRec, 'nodes' | 'removed' | 'samples'>) => {
+    // #9761: the world names the open ground as changed whenever a body is put on it or moves between things on it, though
+    // nothing in it is other than it was. The page has it then: its megabytes of tiles are not handed over again. (A whole
+    // copy holds everything; a ground that is not drawn comes back below, with its frame.)
+    if (rest) nodes = nodes.filter(n => !(n.tiles && same(known.get(n.id), n)));
     for (const id of removed) { unhang(known.get(id)); known.delete(id); coursed.delete(id); named.delete(id); lacking.delete(id); }
     for (const node of nodes) {
       unhang(known.get(node.id));
@@ -466,7 +472,7 @@ async function run(stream: URL) {
     // Only over the time the page keeps (COURSE_KEEP_US): the places it is given for that time are the same as before.
     const keepFrom = (ptr.newestTo ?? rest?.to ?? 0) - COURSE_KEEP_US, kept = !!rest && rest.to >= keepFrom && !!replica.courseAt;
     const courses = kept ? coursePlaces(replica.courseAt, onCourse(), Math.max(rest.from, keepFrom), rest.to) : {};
-    if (rest) coursedTo = Math.max(coursedTo, rest.to);
+    if (rest) coursedTo = rest.to; // #9657: places posted ahead of a still world are the part's to say again
     // First-day round 4: when each still thing on a course moves on (a balloon at its stop takes off). A part that spans
     // the kept time's start also says it as of that start, as the parts before it, which are given none, would have.
     const leaves = kept ? { ...(rest.from < keepFrom ? courseLeaves(replica.courseAt, onCourse(), keepFrom) : {}), ...courseLeaves(replica.courseAt, onCourse(), rest.to) } : {};
@@ -600,6 +606,8 @@ async function run(stream: URL) {
   };
   /** Up to when the part last played goes (world µs). */
   let playedTo: number | null = null;
+  /** #9657: and the last sample of a body on the move in the parts played: a standing one has none. */
+  let movedTo = -Infinity;
   // `asked`: the part's bytes, got by a direct ask (#8089)
   const playOne = async (p: StreamPointer, asked?: Uint8Array): Promise<boolean> => {
     const n = Number(player.next());
@@ -620,7 +628,8 @@ async function run(stream: URL) {
       nodeRec,
       many,
     );
-    const samples = JSON.parse(player.samples());
+    const samples = JSON.parse(player.samples()) as PartRec['samples'];
+    for (const s of samples) movedTo = Math.max(movedTo, s[3]);
     let happened: PartRec['happened'] = [];
     try { happened = happenedInPart(bytes); } catch { /* sound observes only a successfully played part */ }
     const events = decode(player.events(), { useMaps: true }) as Map<number, unknown>[];
@@ -674,12 +683,14 @@ async function run(stream: URL) {
     const sleep = ptr as StreamPointer & { asleep?: true; stillUntil?: number | null };
     const to = sleep.asleep ? Math.max(quiet ?? -Infinity, sleep.stillUntil == null ? now : Math.min(now, sleep.stillUntil)) : quiet;
     let courses: CoursePlaces = {}, leaves: Record<string, number> = {};
-    if (to !== null && to > coursedTo && Number.isFinite(coursedTo) && replica.courseAt) {
-      courses = coursePlaces(replica.courseAt, onCourse(), Math.max(coursedTo, to - COURSE_KEEP_US), to);
+    // #9657: and as far ahead of it as the page draws on while the world stands
+    const standing = to !== null && stands(to, playedTo, movedTo), ahead = standing ? to! + GO_ON_US : to;
+    if (to !== null && ahead! > coursedTo && Number.isFinite(coursedTo) && replica.courseAt) {
+      courses = coursePlaces(replica.courseAt, onCourse(), Math.max(coursedTo, to - COURSE_KEEP_US), ahead!);
       leaves = courseLeaves(replica.courseAt, onCourse(), to);
-      coursedTo = to;
+      coursedTo = ahead!;
     }
-    post({ t: 'pointer', p: { ...ptr, quietUntil: quiet, ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}), ...(ask?.asked ? { asks: { asked: ask.asked, early: ask.early, fallbacks: ask.fallbacks, looks: ask.looks, lateTurns: ask.lateTurns } } : {}) } });
+    post({ t: 'pointer', p: { ...ptr, quietUntil: quiet, ...(standing ? { stands: true } : {}), ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}), ...(ask?.asked ? { asks: { asked: ask.asked, early: ask.early, fallbacks: ask.fallbacks, looks: ask.looks, lateTurns: ask.lateTurns } } : {}) } });
   };
   // #6354: the first install is tried until it holds, as the first pointer is read: a refused or unanswered header or
   // baseline at page start (a 503, a dropped connection, a release swapping the stream) is said and tried again, the
@@ -755,8 +766,13 @@ async function run(stream: URL) {
     dueTimer = ms === null ? null : setTimeout(() => { dueTimer = null; dueRead = performance.now(); void poll(); }, ms);
     (dueTimer as unknown as { unref?: () => void } | null)?.unref?.();
   };
+  // #9657: while a due part is not there the pointer is read too, no more often than a still world's: it says whether the
+  // world is still (every 100 ms, worldd view_out PUBLIC_QUIET_EVERY_US). It was left unread while the part was asked for
+  // again, up to 1.5 s, and the picture stood still at the end of what the page held. Read where the stream is read from,
+  // never past its cache: a world that goes still is met by all its viewers at once.
+  const overdue = () => !!ask?.missing() && askAt() !== null && performance.now() - pointerRead >= POLL_MS;
   // #8808: by a clock that is never put back
-  const tick = () => (performance.now() - dueRead < POLL_MS || (ask?.going && askAt() !== null && performance.now() - pointerRead < POINTER_MS + 2 * POLL_MS) ? undefined : poll());
+  const tick = () => (performance.now() - dueRead < POLL_MS || (!overdue() && ask?.going && askAt() !== null && performance.now() - pointerRead < POINTER_MS + 2 * POLL_MS) ? undefined : poll());
   // #8089: one ask for the next part by its number, under the lock (the player plays one part at a time).
   // What holds the lock plans the next ask as it lets go. A part that comes is played as any other, and what the page
   // knows as the newest moves on with it.
@@ -797,7 +813,7 @@ async function run(stream: URL) {
       if (slow >= SLOW) { slow = 0; askAfter = performance.now() + SLOW_MS[Math.min(spells++, SLOW_MS.length - 1)]!; ask!.stop(); }
       askDue();
     }
-    if (done && performance.now() - pointerRead >= POINTER_MS) void poll();
+    if ((done && performance.now() - pointerRead >= POINTER_MS) || overdue()) void poll();
   };
   /** `given` (#8096): a pointer the origin has just given, in place of a read of the edge's. */
   const poll = async (given?: StreamPointer) => {

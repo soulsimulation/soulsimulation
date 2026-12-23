@@ -6,8 +6,9 @@
 //! - **Who sees in.** The rule's audience, resolved at the container now: `owner` the Souls at the far end of its
 //!   `souls:owns` links, `{linked, link: L}` those of its `<namespace>:L` links (a body end counted as its Soul by
 //!   `souls:body-of`), `creator` the world's creator. Also the Soul that put the thing in (the hider), and the world's
-//!   creator always. A thing deeper inside (a ring in a bag in the stump) goes with the child of the container that
-//!   holds it.
+//!   creator always. A thing deeper inside (a ring in a bag in the stump) goes by the same rule. Who put it in is
+//!   asked of the thing itself: a bag somebody put in shows them the ring that was in it then, not one another Soul
+//!   puts in the bag later, and a ring put in a bag that was there shows its Soul the ring, not the bag.
 //! - **A link to a thing inside** (#9213) is left out of the record of the thing in the open that lists it, for the same
 //!   askers: that thing's own record would name the hidden one. It is listed again once the thing is taken out.
 //! - **A field that names a thing inside** (#9226: an activity's members, a crew's load) is given to the same askers
@@ -18,8 +19,9 @@
 //!   by the kind's own form) is its child, so it is kept from everyone else as a thing is. Its own Soul always sees
 //!   it and what it holds, and is sent its entries: the hand-off into the place is the world's entry, not the Soul's.
 //! - **Who put it in** is read from the log as the sync copy applies it: a Soul's entry that moves a node so that it
-//!   lands in a closed container. Only this process's run is known: after a restart the hider sees it again once it
-//!   takes it out, and until then it is withheld from the hider too (closed, never open, on a doubt).
+//!   lands in a closed container, at any depth, with all the node holds then. Only this process's run is known: after
+//!   a restart the hider sees it again once it takes it out, and until then it is withheld from the hider too (closed,
+//!   never open, on a doubt).
 //! - **The rule never reads a kind's words or a clock,** only the entries' `closed` sections, the tree and the log.
 //! - **What is said inside** (#8937): a line a hidden body says reaches, of those who would hear it, the Souls every
 //!   closed container above it shows its contents to by its rule, and nobody else. The view tier holds no tree, so it
@@ -372,6 +374,12 @@ impl Closed {
         None
     }
 
+    /// Each closed container `id` is in, the nearest first.
+    fn containers_above(&self, tree: &Tree, id: Id) -> Vec<Id> {
+        let next = |at: Id| self.container_of(tree, at).map(|(c, _)| c);
+        std::iter::successors(next(id), |c| next(*c)).collect()
+    }
+
     /// Whether `id` is in a closed container: what [`Withhold::withheld`] answers an asker who is nobody, the public.
     pub fn hides(&self, tree: &Tree, id: Id) -> bool {
         !self.kinds.is_empty() && self.container_of(tree, id).is_some()
@@ -658,8 +666,9 @@ pub(crate) struct Redaction {
 #[derive(Default)]
 pub(crate) struct Withhold {
     closed: Closed,
-    /// A thing directly in a closed container, and the Soul whose entry put it there.
-    put_by: BTreeMap<Id, Id>,
+    /// A thing in closed containers, at any depth: by each container above it, the Soul whose entry put it in there,
+    /// itself or in what held it.
+    put_by: BTreeMap<Id, BTreeMap<Id, Id>>,
     /// The closed containers of the tree at a version, and the nodes of a kind that keeps a field to some.
     containers: Option<(u64, Vec<Id>, Vec<Id>)>,
     /// The nodes whose fields name another, read from the tree when first asked for and followed from then (#9226).
@@ -685,7 +694,10 @@ impl Withhold {
         learn_tree(&mut self.closed.kept, None, tree);
     }
 
-    /// After `part` applied to `tree`: each node a Soul's entry moved into a closed container is that Soul's.
+    /// After `part` applied to `tree`: each node a Soul's entry moved into a closed container is that Soul's, with all
+    /// it holds. What another entry of the part moved goes by that entry. One the creator moves about inside is no
+    /// Soul's any more, as one another Soul moves is that Soul's; what it holds stays whose it was. The world's moves
+    /// change nothing.
     pub(crate) fn applied(&mut self, tree: &Tree, part: &Part) {
         learn_part(&mut self.closed.kept, part);
         if self.closed.is_empty() {
@@ -694,52 +706,100 @@ impl Withhold {
         if let Some(named) = &mut self.named {
             named.applied(tree, part);
         }
+        // Each node moved or made, and whose entry did it. (`went`: a node has another holder only by a transfer, as a
+        // `Reparent` keeps it.)
+        let mut moved: BTreeMap<Id, Actor> = BTreeMap::new();
+        let mut went = false;
         for e in &part.effects {
-            let Actor::Soul(soul) = e.envelope.actor else {
-                continue;
+            let actor = e.envelope.actor;
+            match &e.body {
+                Body::Transfer(t) => {
+                    went = true;
+                    if let TransferRec::Leave { node, .. } = t {
+                        moved.insert(*node, actor);
+                    }
+                }
+                Body::Changes(cs) => {
+                    for c in cs {
+                        match &c.change {
+                            Change::Reparent { node, .. } | Change::Create { node, .. } => {
+                                moved.insert(*node, actor);
+                            }
+                            Change::Remove { .. } => went = true,
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let closed = &self.closed;
+        if went {
+            // A thing no longer in a closed container is forgotten there.
+            self.put_by.retain(|n, by| {
+                let above = closed.containers_above(tree, *n);
+                by.retain(|c, _| above.contains(c));
+                !by.is_empty()
+            });
+        }
+        for (&node, actor) in &moved {
+            let soul = match *actor {
+                Actor::Soul(soul) => soul,
+                Actor::Creator(_) => {
+                    self.put_by.remove(&node);
+                    continue;
+                }
+                Actor::World => continue,
             };
-            let moved: Vec<Id> = match &e.body {
-                Body::Transfer(TransferRec::Leave { node, .. }) => vec![*node],
-                Body::Changes(cs) => cs
-                    .iter()
-                    .filter_map(|c| match &c.change {
-                        Change::Reparent { node, .. } | Change::Create { node, .. } => Some(*node),
-                        _ => None,
-                    })
-                    .collect(),
-                _ => continue,
-            };
-            for node in moved {
-                if let Some((_, child)) = self.closed.container_of(tree, node) {
-                    self.put_by.insert(child, soul);
+            for c in closed.containers_above(tree, node) {
+                let by = self.put_by.entry(node).or_default();
+                if by.insert(c, soul).is_some() {
+                    // It was in there already: what it holds was too, or came by an entry of its own.
+                    continue;
+                }
+                let mut todo: Vec<Handle> = tree.handle(node).into_iter().collect();
+                while let Some(h) = todo.pop() {
+                    for &k in tree.children(h).unwrap_or_default() {
+                        let Some(kid) = tree.node(k).map(|n| n.id()) else {
+                            continue;
+                        };
+                        if !moved.contains_key(&kid) {
+                            let by = self.put_by.entry(kid).or_default();
+                            by.entry(c).or_insert(soul);
+                            todo.push(k);
+                        }
+                    }
                 }
             }
         }
-        // A thing no longer in a closed container is forgotten.
-        let closed = &self.closed;
-        self.put_by
-            .retain(|n, _| closed.container_of(tree, *n).is_some_and(|(_, c)| c == *n));
     }
 
-    /// Whether `asker` (the gateway's actor key) may not see node `id`.
+    /// Whether `asker` (the gateway's actor key) may not see node `id`. Each closed container above it is asked, from
+    /// the nearest up, by its rule and by who put `id` in it: one that keeps it from `asker` is enough.
     pub(crate) fn withheld(&self, tree: &Tree, asker: Option<Actor>, id: Id) -> bool {
-        let Some((container, child)) = self.closed.container_of(tree, id) else {
-            return false;
-        };
         let soul = match asker {
             Some(Actor::Creator(_) | Actor::World) => return false,
             Some(Actor::Soul(s)) => s,
-            None => return true,
+            None => return self.closed.hides(tree, id),
         };
-        // The hider, and a body in the container's own place (a Soul hiding inside it, #7375) with what it holds: never
-        // withheld from that body's own Soul, whoever's entry handed it in.
-        if self.put_by.get(&child) == Some(&soul) || soul_of(tree, child) == soul {
-            return false;
+        let put = self.put_by.get(&id);
+        let mut at = id;
+        while let Some((container, child)) = self.closed.container_of(tree, at) {
+            // A body in the container's own place (a Soul hiding inside it, #7375) with what it holds: never withheld
+            // from that body's own Soul, whoever's entry handed it in, wherever the container is.
+            if soul_of(tree, child) == soul {
+                return false;
+            }
+            // The hider: of what it put in this container, itself or in what held it, not of what that stands on.
+            let hider = put.and_then(|by| by.get(&container)) == Some(&soul);
+            let rule = self.closed.rule(tree, container);
+            let seen = Seen(&self.closed, tree);
+            if !hider && !rule.is_some_and(|r| in_audience(&seen, container, r, soul)) {
+                return true;
+            }
+            at = container;
         }
-        let Some(rule) = self.closed.rule(tree, container) else {
-            return true;
-        };
-        !in_audience(&Seen(&self.closed, tree), container, rule, soul)
+        false
     }
 
     /// Whether the record's node (its field 1) is withheld from `asker`: closed, never open, on a doubt, so a record
@@ -869,24 +929,35 @@ impl Withhold {
         records: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>,
     ) -> Redaction {
         let mut out = Redaction::default();
-        // The hashes to leave out, and the nodes whose records change: each container holding some, and its
-        // ancestors that share its audience (whose hashes cover it), by depth.
+        // The hashes to leave out, and the nodes whose records change: each container, or thing in one, holding some,
+        // and its ancestors that share its audience (whose hashes cover it), by depth.
         let mut gone: BTreeSet<Vec<u8>> = BTreeSet::new();
         let mut changed: BTreeMap<Id, u32> = BTreeMap::new();
         // #9213: the things in the containers the asker is not told of, each with all it holds.
         let mut hidden: Vec<Handle> = Vec::new();
-        let (containers, keepers) = self.containers(tree, version);
-        for c in containers {
-            let Some(ch) = tree.handle(c) else { continue };
-            let Some(cn) = tree.node(ch) else { continue };
+        let (mut holding, keepers) = self.containers(tree, version);
+        // And each thing in one that the asker put there: another can have put something on it since.
+        if let Some(Actor::Soul(soul)) = asker {
+            let put = self
+                .put_by
+                .iter()
+                .filter(|(_, by)| by.values().any(|s| *s == soul));
+            holding.extend(
+                put.map(|(n, _)| *n)
+                    .filter(|n| !self.withheld(tree, asker, *n)),
+            );
+        }
+        for p in holding {
+            let Some(ph) = tree.handle(p) else { continue };
+            let Some(pn) = tree.node(ph) else { continue };
             let mut any = false;
-            for &k in tree.children(ch).unwrap_or_default() {
+            for &k in tree.children(ph).unwrap_or_default() {
                 let Some(kn) = tree.node(k) else { continue };
                 if !self.withheld(tree, asker, kn.id()) {
                     continue;
                 }
                 hidden.push(k);
-                if kn.audience() == cn.audience() {
+                if kn.audience() == pn.audience() {
                     if let Some(h) = kn.sealed() {
                         gone.insert(h.to_bytes());
                     }
@@ -894,7 +965,7 @@ impl Withhold {
                 }
             }
             if any {
-                rewrites(tree, c, &mut changed);
+                rewrites(tree, p, &mut changed);
             }
         }
         let (within, untied) = untied(tree, hidden);

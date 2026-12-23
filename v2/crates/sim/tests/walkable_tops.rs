@@ -1206,8 +1206,20 @@ fn headroom_follows_support_and_stature_in_both_directions() {
                 let step = surface.step(&mut probe, input, 1_000_000, 0);
                 assert_eq!(step.unwrap_err().name, "no-route");
                 assert_eq!(probe, body);
-                let path = walk(&mut runner, &mut town, body, SPEED, g, to);
+                // A goal under it is refused. One past it is not, whatever hangs over the straight line (#9691): the
+                // body sets out, and is held before it.
+                let path = walk(&mut runner, &mut town, body, SPEED, g, Vec3::ZERO);
                 assert_eq!(path.unwrap_err().name, "no-route");
+                walk(&mut runner, &mut town, body, SPEED, g, to).unwrap();
+                for _ in 0..250 {
+                    if runner.runs.is_empty() {
+                        break;
+                    }
+                    runner.tick(&mut town).unwrap();
+                    let p = runner.controller.body(who).unwrap().pose.position;
+                    assert!(p.x.abs() > 1_200_000 || p.z.abs() > 1_200_000, "{p:?}");
+                }
+                assert!(arrived(&runner, who).is_none());
                 continue;
             }
             walk(&mut runner, &mut town, body, SPEED, g, to).unwrap();
@@ -1485,6 +1497,26 @@ fn headroom_over_the_look_ahead_leaves_the_way_round_open() {
     ];
     for height in [1750, 1900] {
         let w = went(&things, height, [-3000, 0], [3000, 3000]);
+        assert!(w.arrived, "{height} mm: {:?} {}", w.ended, w.skill);
+    }
+}
+
+/// #9691: something 1.88 m up hangs over the straight line to a goal, not over the goal and not over the way there, which
+/// goes round a wall. A body 1.9 m tall gets there, as one of 1.75 m does. Before, it was refused before it set out.
+#[test]
+fn headroom_over_the_straight_line_alone_refuses_no_walk() {
+    let things = [
+        boxes("wall", [0, 0], [100, 5000], 2400, "[0,0,100,5000,0,0,2400]"),
+        boxes(
+            "low",
+            [-1000, 0],
+            [200, 200],
+            1980,
+            "[0,0,200,200,0,1880,1980]",
+        ),
+    ];
+    for height in [1750, 1900] {
+        let w = went(&things, height, [-3000, 0], [3000, 0]);
         assert!(w.arrived, "{height} mm: {:?} {}", w.ended, w.skill);
     }
 }

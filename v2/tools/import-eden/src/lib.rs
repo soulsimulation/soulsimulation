@@ -31,6 +31,7 @@
 // The repeat rule's map ban (K12, v2/clippy.toml) is `sim`'s; this importer's map is a lookup.
 #![allow(clippy::disallowed_types)]
 
+pub mod given;
 pub mod json;
 pub mod placed;
 
@@ -1327,6 +1328,14 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
     if s(&f, "format")? != "souls/import-eden/1" {
         return Err("not a souls/import-eden/1 file".into());
     }
+    // #9623: a world given by its nodes, whose kinds may be ones neither the facts nor an entry names.
+    let mut given = given::Given::of(&f)?;
+    let holds = given.as_ref().map(|g| g.holds()).transpose()?;
+    let holds = holds.unwrap_or_default();
+    let mut kind_rows = need(&f, "kinds")?.arr().to_vec();
+    if let Some(g) = &given {
+        kind_rows.extend(g.rows(&kind_rows)?);
+    }
     let (kept, residents, gone) = without_bodies(need(&f, "things")?.arr())?;
     let things = &kept[..];
 
@@ -1375,8 +1384,9 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
         rules.kinds.insert(fname.clone(), k);
         full.insert(plain_name, fname);
     }
-    for k in need(&f, "kinds")?.arr() {
+    for k in &kind_rows {
         let r = s(k, "ref")?;
+        let plain_name = kind_name(s(k, "name")?);
         // The facts' slots (each admits a thing), and a joining kind's own slots from its entry over them; a kind the
         // facts give no slots takes its entry's (#7657).
         let mut by_n: BTreeMap<i64, Vec<String>> = slots_of
@@ -1393,6 +1403,12 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
                 }
             }
         }
+        if let Some(used) = holds.slots.get(&plain_name).filter(|_| by_n.is_empty()) {
+            by_n = used
+                .iter()
+                .map(|n| (*n, vec!["thing".to_owned()]))
+                .collect();
+        }
         let slots: String = by_n
             .iter()
             .map(|(n, admits)| {
@@ -1402,7 +1418,10 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
             .collect::<Vec<_>>()
             .join(", ");
         let mut children = vec!["thing".to_owned()];
-        if has_floors.contains(r) || with_ways.contains_key(plain(s(k, "name")?)) {
+        if has_floors.contains(r)
+            || with_ways.contains_key(plain(s(k, "name")?))
+            || holds.floors.contains(&plain_name)
+        {
             children.push(FLOOR.to_owned());
         }
         children.extend(own.map(|j| j.children.clone()).unwrap_or_default());
@@ -1446,6 +1465,12 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
     };
     let root = b.node("world")?;
     let ground = b.add("ground", root, None, &full[GROUND], [0; 4], terrain(&f)?)?;
+    if let Some(g) = &mut given {
+        g.mint(root, ground, || b.id())?;
+        let own = g.ground_fields()?;
+        b.specs[0].fields.extend(own);
+        b.texts.extend(given::names(&f)?);
+    }
 
     // Doorway links, minted first so a door can name its doorway when it is created.
     let mut doorway_ids: BTreeMap<(String, String), Id> = BTreeMap::new();
@@ -2130,6 +2155,13 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
             })
             .collect();
         effects.push(entry(effects.len() as u64, root, sets));
+    }
+    if let Some(g) = &given {
+        let parts: Vec<&str> = full.values().map(String::as_str).collect();
+        let pinned: Vec<&str> = rules.kinds.keys().map(String::as_str).collect();
+        for (of, change) in g.changes(&pinned, &parts)? {
+            effects.push(entry(effects.len() as u64, of, vec![change]));
+        }
     }
     let part_bytes = encode(&Value::Map(BTreeMap::from([
         (1, Value::Bytes(header.hash().to_bytes())),
