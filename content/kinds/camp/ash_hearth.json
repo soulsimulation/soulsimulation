@@ -8,7 +8,8 @@
   },
   "points": {
     "grate": { "role": "contact", "at_mm": [-150, 700, 0] },
-    "stand": { "role": "stand", "at_mm": [0, 0, 900], "yaw_mdeg": 180000 }
+    "stand": { "role": "stand", "at_mm": [0, 0, 900], "yaw_mdeg": 180000 },
+    "bucket_stand": { "role": "stand", "at_mm": [350, 0, 900], "yaw_mdeg": 180000 }
   },
   "slots": {
     "bucket": { "admits": "thing", "kinds": ["eden:ash_bucket"], "most": 1, "at_mm": [350, 630, 0], "fits_mm": [400, 450, 400] }
@@ -72,7 +73,7 @@
         { "need": "held_by_actor", "thing": { "arg": "bucket" } },
         { "need": "slot_free", "slot": "bucket", "says": "bucket_there" }
       ],
-      "steps": [{ "step": "walk_to", "point": "stand" }, { "step": "put", "slot": "bucket" }],
+      "steps": [{ "step": "walk_to", "point": "bucket_stand" }, { "step": "put", "slot": "bucket" }],
       "effects": [{ "change": "reparent", "what": { "arg": "bucket" }, "into": "bucket", "event": "bucket_set" }]
     }
   },
