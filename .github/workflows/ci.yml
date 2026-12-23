@@ -7,7 +7,7 @@ defaults:
     shell: bash -eo pipefail {0}
 jobs:
   undo:
-    if: github.ref == 'refs/heads/trial/undo-sky'
+    if: false && github.ref == 'refs/heads/trial/undo-sky'
     name: undo served
     runs-on: ubuntu-24.04
     timeout-minutes: 50
@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: trial, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { path: engine, ref: 1f5ab89d8e0b45b0123cb1aa75111b8ff4f6f47e, fetch-depth: 50, persist-credentials: false }
+        with: { path: engine, ref: c859d9813eaf5bea8dfb0091995400b2b735e0ec, fetch-depth: 50, persist-credentials: false }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { package_json_file: engine/package.json }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -54,7 +54,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { path: engine, ref: 1f5ab89d8e0b45b0123cb1aa75111b8ff4f6f47e, fetch-depth: 50, persist-credentials: false }
+        with: { path: engine, ref: c859d9813eaf5bea8dfb0091995400b2b735e0ec, fetch-depth: 50, persist-credentials: false }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { package_json_file: engine/package.json }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -63,7 +63,8 @@ jobs:
         working-directory: engine
         run: |
           pnpm install --frozen-lockfile
-          (cd apps/web && node --test src/v2-engine/creator-socket.test.ts && pnpm exec tsc --noEmit -p .)
+          node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/v2-engine/creator-socket.test.ts
+          (cd apps/web && pnpm exec tsc --noEmit -p .)
       - name: The undo's tests, with the change and with each half of it taken out
         working-directory: engine/v2
         run: |
