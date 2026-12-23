@@ -19,7 +19,8 @@ use replica::effects::Refusal;
 use replica::ids::Id;
 use replica::pose::Vec3;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap};
 
 /// How far beside what hangs too low a way round it goes: past the distance a walker turns a corner early
 /// ([`super::town::AT_CORNER`]). What hangs there is already grown by the body's radius.
@@ -73,6 +74,10 @@ impl<'a> Tall<'a> {
 
     /// The shortest way from `a` to `b`, not straight, by points beside what hangs too low about it and by `corners`.
     fn by(&self, a: Xz, b: Xz, corners: &[Xz]) -> Option<Vec<Xz>> {
+        let under = |p| !self.surface.room_over(&self.body, p, p);
+        if under(a) || under(b) {
+            return None;
+        }
         let about = [
             a[0].min(b[0]) - ABOUT,
             a[1].min(b[1]) - ABOUT,
@@ -85,45 +90,43 @@ impl<'a> Tall<'a> {
             at.extend([[x, z], [u, z], [u, v], [x, v]]);
         }
         at.extend(corners);
-        // Never a point under it.
-        let mut k = 0;
-        at.retain(|&p| {
-            k += 1;
-            k <= 2 || self.surface.room_over(&self.body, p, p)
-        });
-        // Each point is taken in the order of its way so far and the straight rest.
+        at.retain(|&p| !under(p));
+        // The least first, by its way so far, the leg and the straight rest. A leg is walked only when it is the least
+        // left, so most never are.
         let n = at.len();
-        let (mut least, mut from, mut done) = (vec![i64::MAX; n], vec![0; n], vec![false; n]);
-        least[0] = 0;
-        while let Some(u) = (0..n)
-            .filter(|&k| !done[k] && least[k] < i64::MAX)
-            .min_by_key(|&k| (least[k] + length(at[k], b), k))
-        {
+        let (mut far, mut from, mut done) = (vec![0; n], vec![0; n], vec![false; n]);
+        let mut legs = BinaryHeap::new();
+        let mut u = 0;
+        loop {
             done[u] = true;
-            if u == 1 {
-                let (mut way, mut k) = (Vec::new(), from[1]);
-                while k != 0 {
-                    way.push(at[k]);
-                    k = from[k];
-                }
-                way.reverse();
-                return Some(way);
-            }
-            for w in 1..n {
+            for w in (1..n).filter(|&w| !done[w]) {
                 // Not the straight line, which is refused already.
-                if done[w] || (u, w) == (0, 1) {
-                    continue;
+                if (u, w) != (0, 1) {
+                    let c = far[u] + length(at[u], at[w]);
+                    legs.push(Reverse((c + length(at[w], b), c, w, u)));
                 }
-                let c = least[u] + length(at[u], at[w]);
-                if c < least[w]
-                    && self.surface.room_over(&self.body, at[u], at[w])
-                    && walks(self.surface, &self.body, at[u], at[w])
+            }
+            let (c, w, v) = loop {
+                let Reverse((_, c, w, v)) = legs.pop()?;
+                if !done[w]
+                    && self.surface.room_over(&self.body, at[v], at[w])
+                    && walks(self.surface, &self.body, at[v], at[w])
                 {
-                    (least[w], from[w]) = (c, u);
+                    break (c, w, v);
                 }
+            };
+            (far[w], from[w], u) = (c, v, w);
+            if w == 1 {
+                break;
             }
         }
-        None
+        let (mut way, mut k) = (Vec::new(), from[1]);
+        while k != 0 {
+            way.push(at[k]);
+            k = from[k];
+        }
+        way.reverse();
+        Some(way)
     }
 }
 
