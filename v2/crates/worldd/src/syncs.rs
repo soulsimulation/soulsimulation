@@ -94,6 +94,7 @@ pub(crate) fn start(
     thread::Builder::new().name("sync".into()).spawn(move || {
         let mut unsealed = false;
         let mut withhold = Withhold::new(closed);
+        withhold.seed(copy.tree());
         // Parts not yet applied (#1960), and when the copy was last sealed (none: not since start).
         let mut held: Vec<Arc<Part>> = Vec::new();
         let mut sealed_at: Option<Instant> = None;
