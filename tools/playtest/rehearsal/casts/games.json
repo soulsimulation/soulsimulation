@@ -84,7 +84,7 @@
     {
       "soul": "Tove",
       "lines": [{"say": "Tove: there's a games night tonight, with a round of cards; go and play if you like"}],
-      "stand_in": [{"arrive_s": -30, "to": "cards", "do": ["join", "{cards}"]}, {"at_s": 5, "do": ["act", "draw_a_hand:{cards}", "--wait"], "again": ["not_linked"]}, {"at_s": 40, "until_s": 520, "think_s": 5, "again": ["stopped-locally"], "turns": [["act", "play_card:{cards}", "--wait"], ["act", "take_the_pile:{cards}", "--wait"], ["act", "play_card:{cards}", "--wait"], ["act", "take_the_pile:{cards}", "--wait"], ["act", "play_card:{cards}", "--wait"], ["act", "take_the_pile:{cards}", "--wait"], ["act", "play_card:{cards}", "--wait"], ["act", "take_the_pile:{cards}", "--wait"], ["act", "play_card:{cards}", "--wait"], ["act", "take_the_pile:{cards}", "--wait"]]}]
+      "stand_in": [{"arrive_s": -30, "to": "cards", "do": ["join", "{cards}"]}, {"at_s": 5, "do": ["act", "draw_a_hand:{cards}", "--wait"], "again": ["not_linked"]}, {"at_s": 40, "until_s": 520, "think_s": 5, "again": ["stopped-locally"], "turns": [["act", "play_fourth_card:{cards}", "--wait"], ["act", "take_the_pile:{cards}", "--wait"], ["act", "play_fourth_card:{cards}", "--wait"], ["act", "take_the_pile:{cards}", "--wait"], ["act", "play_fourth_card:{cards}", "--wait"], ["act", "take_the_pile:{cards}", "--wait"], ["act", "play_fourth_card:{cards}", "--wait"], ["act", "take_the_pile:{cards}", "--wait"], ["act", "play_fourth_card:{cards}", "--wait"], ["act", "take_the_pile:{cards}", "--wait"]]}]
     }
   ],
   "scripted": [],
