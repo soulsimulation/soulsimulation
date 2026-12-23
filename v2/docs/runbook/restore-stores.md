@@ -91,7 +91,7 @@ v2/target/release/ops support-ship   # puts what is missing into the bucket, rea
   | `missing <world>: there but does not fit` | the bucket has another copy, or one that does not open | a running world ships its own within minutes; else see the next points |
   | `missing <world>: nothing left to ship` | the folder is gone or broken, and the bucket holds no whole copy | the line says what is wrong with the folder; a world from before `boot` gets one at its next start |
   | `missing <world>: could not be judged` | a fault of this one world | the line names it |
-  | `log-missing <world>: <why>` | the three are there, but the store holds no record of the world, a log that does not read, or one that ends before the folder's | start the world with its store and let it ship (`archive`, `shipping` in its `health.json`) |
+  | `log-missing <world>: <why>` | the three are there, but the store holds no record of the world, a log that does not read, or one that ends before the folder's (a world that is stopped ships no last piece: up to its last ten seconds are in the folder alone) | start the world with its store and let it ship (`shipping` in its `health.json`) |
   | `fits <world>` | the three and the log are there, to the end of the folder's: it comes back without this machine | |
   | `unread <world>: <why>` | the bucket or the store gave no answer | run it again |
 

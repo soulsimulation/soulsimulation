@@ -345,7 +345,10 @@ fn ship(args: &Args) -> R<i32> {
             }
             Err(e) => {
                 missing += 1;
-                say(&format!("missing {name}: {UNJUDGED}: {}: {}", e.name, e.detail));
+                say(&format!(
+                    "missing {name}: {UNJUDGED}: {}: {}",
+                    e.name, e.detail
+                ));
             }
             Ok(l) => match (lacks(l), &l.log) {
                 (Some(why), _) => {
@@ -841,7 +844,11 @@ fn log_of(m: &Machine, p: &Place, life: Life, logs: &Bucket) -> R<Log> {
         // As a restore finds it: the label the world's stores last shipped.
         Ok(None) if p.dir.exists() => None,
         Ok(None) => shipped_label(m, p)?,
-        Err(e) => return Ok(Log::Missing(format!("{LOG_UNREADABLE}: its generation: {e}"))),
+        Err(e) => {
+            return Ok(Log::Missing(format!(
+                "{LOG_UNREADABLE}: its generation: {e}"
+            )));
+        }
     };
     let store = Asked(Generation::new(logs, p.world, label.as_deref()));
     let unread = |e: replica::effects::Refusal| match no_answer(&e) {
@@ -853,7 +860,11 @@ fn log_of(m: &Machine, p: &Place, life: Life, logs: &Bucket) -> R<Log> {
     };
     let (record, from) = match resumes(&store, p) {
         Ok(Some(r)) => r,
-        Ok(None) => return Ok(Log::Missing(format!("{LOG_ABSENT}: it holds no record of it"))),
+        Ok(None) => {
+            return Ok(Log::Missing(format!(
+                "{LOG_ABSENT}: it holds no record of it"
+            )));
+        }
         Err(e) => return unread(e),
     };
     let mut header = std::fs::read(p.dir.join("header")).ok();
@@ -888,7 +899,10 @@ fn log_of(m: &Machine, p: &Place, life: Life, logs: &Bucket) -> R<Log> {
             )),
             Ok(Some((_, written))) => Log::To(at, Ok(written)),
             Ok(None) => Log::To(at, Err("the folder has none to compare".into())),
-            Err(e) => Log::To(at, Err(format!("the folder's own does not read: {}", e.name))),
+            Err(e) => Log::To(
+                at,
+                Err(format!("the folder's own does not read: {}", e.name)),
+            ),
         });
     }
 }
@@ -922,9 +936,7 @@ fn shipped_label(m: &Machine, p: &Place) -> R<Option<String>> {
     };
     let files = held(m, &object_key(e))?.and_then(|h| h.files.ok());
     let text = files.and_then(|f| String::from_utf8(f.into_iter().next()?.1).ok());
-    Ok(text
-        .map(|t| t.trim().to_owned())
-        .filter(|t| !t.is_empty()))
+    Ok(text.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()))
 }
 
 /// The end of the folder's own log (how many records it has had) and when it was last written; `None` with no log.
@@ -1093,10 +1105,7 @@ fn age_ms(t: SystemTime) -> Option<i64> {
 }
 
 /// Whether the bucket's copies alone are whole, laid out in a folder of their own; else what they lack.
-fn kept(
-    p: &Place,
-    there: &BTreeMap<&'static str, (Held, u64)>,
-) -> Result<Whole, String> {
+fn kept(p: &Place, there: &BTreeMap<&'static str, (Held, u64)>) -> Result<Whole, String> {
     let mut all = Vec::new();
     for (name, file) in STORES {
         match there.get(name).map(|(h, _)| &h.files) {
@@ -1244,7 +1253,11 @@ fn lacks(l: &Look) -> Option<String> {
         out.push(format!(
             "not replaced, for the bucket's {name} has {}{} and the folder has not",
             lost[..lost.len() - more].join(", "),
-            if more > 0 { format!(" and {more} more") } else { String::new() }
+            if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            }
         ));
     }
     if !absent.is_empty() {

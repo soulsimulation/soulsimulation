@@ -131,6 +131,12 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     const store = join(m.root, 'directory');
     const once = await served(m.dir(asleep), join(d, 'run/a'), ['--store', `folder:${store}`, '--machine', 'm-a'], { ...m.env, SOULS_BACKUP_SHIP_S: '1' });
     for (let i = 0; i < 300 && !['facts', 'world-json', 'support'].every((n) => made(m.backup, asleep, n).length); i++) await sleep(100);
+    // Until its log is in the store as well: a record waits up to 10 s for its piece, and a stop ships no last one.
+    for (let last = '', still = 0; still < 12; await sleep(1_000)) {
+      const now = files(store).join('\n');
+      still = now === last && /(^|\n)part\//.test(now) ? still + 1 : 0;
+      last = now;
+    }
     await once.sleep();
     for (const f of made(m.backup, asleep, 'support')) rmSync(join(m.backup, f));
     m.lived(asleep, 'asleep');
