@@ -2473,6 +2473,7 @@ fn others_living_counts_other_peoples_souls_by_every_name_of_the_world_and_unpai
             ("soul-ff-0", "acct_cid", None, None),
             ("soul-op-0", "operator:test-souls", Some("garden"), None),
             ("creator-gg-0", "acct_cid", Some("garden"), None),
+            ("soul-hh-0", "", Some("meadow"), None),
         ] {
             db.execute(
                 "INSERT INTO paired_souls_v1(grant_text, account) VALUES (?1, ?2)",
@@ -2508,14 +2509,19 @@ fn others_living_counts_other_peoples_souls_by_every_name_of_the_world_and_unpai
     .to_vec();
     // Cid's, Dee's under the alias and under the instance, and Eve's import. Not: Bea's own Soul, a retired one,
     // another world's, one with no world, the operator's test Soul, a creator grant.
-    assert_eq!(p.others_living(&keys, "acct_bea", &imported), Ok(4));
+    assert_eq!(p.others_living(&keys, Some("acct_bea"), &imported), Ok(4));
     assert_eq!(
-        p.others_living(&keys[..1], "acct_bea", &[]),
+        p.others_living(&keys[..1], Some("acct_bea"), &[]),
         Ok(1),
         "the name alone misses the Souls paired under the world's alias and instance"
     );
-    assert_eq!(p.others_living(&["forest".into()], "acct_cid", &[]), Ok(0));
-    assert_eq!(p.others_living(&["meadow".into()], "acct_bea", &[]), Ok(0));
+    assert_eq!(p.others_living(&["forest".into()], Some("acct_cid"), &[]), Ok(0));
+    assert_eq!(p.others_living(&["desert".into()], Some("acct_bea"), &[]), Ok(0));
+    // #9704: a creator with no account here owns none of them. Bea's two count too, and in the meadow a Soul that has
+    // no account either, paired or brought over.
+    assert_eq!(p.others_living(&keys, None, &imported), Ok(6));
+    let nobodys = [("soul-i4-0".to_owned(), String::new())];
+    assert_eq!(p.others_living(&["meadow".into()], None, &nobodys), Ok(2));
 
     // The import tables as X11 left them in the account store: the Souls brought over for any of the world's names.
     let accounts = tokens.with_file_name("accounts.sqlite");

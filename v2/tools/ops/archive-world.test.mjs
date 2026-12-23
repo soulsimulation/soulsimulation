@@ -454,8 +454,8 @@ test('#9704 a measure that runs out of time leaves the mark for the next command
   }finally{await f.done();}
 });
 
-test('#9704 the parts measured are all that a restore from the backup copies',async()=>{
-  const source=await readFile(new URL('./src/world_restore.rs',import.meta.url),'utf8');
-  const list=name=>[...new RegExp(`const ${name}[^=]*= \\[([^\\]]*)\\]`).exec(source)[1].replace(/\/\/.*/g,'').matchAll(/"([^"]+)"/g)].map(m=>m[1]);
-  for(const name of [...list('SUPPORT'),...list('SUPPORT_DIRS')])assert.ok(PARTS.includes(name),name);
+test('#9704 the parts measured are all that a backup, a rehearsal and a restore copy',async()=>{
+  const [restore,backup]=await Promise.all(['./src/world_restore.rs','../../crates/directoryd/src/backup.rs'].map(f=>readFile(new URL(f,import.meta.url),'utf8')));
+  const list=(source,name)=>[...new RegExp(`const ${name}[^=]*= \\[([^\\]]*)\\]`).exec(source)[1].replace(/\/\/.*/g,'').matchAll(/"([^"]+)"/g)].map(m=>m[1]);
+  for(const name of [...list(restore,'SUPPORT'),...list(restore,'SUPPORT_DIRS'),...list(backup,'SUPPORT')])assert.ok(PARTS.includes(name),name);
 });

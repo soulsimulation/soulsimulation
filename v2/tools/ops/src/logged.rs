@@ -1,12 +1,12 @@
 //! `deploy logged <world>` (#9704): what a stopped world's log holds, as the log's own reader finds it, so that an
 //! archive can say later whether it is still the same one. Prints one line of JSON: `from`, the byte reading starts at
-//! (the log's cut, or the end of its header when it was never compacted); `end`, where its last whole record ends; `whole`; and `sha256`, of the
-//! header and the bytes `from..end`. What follows the last whole record is a torn end, which the next start cuts off:
+//! (the log's cut, or the end of its header when it was never compacted); `end`, where its last whole record ends;
+//! `whole`; and `sha256`, of the header and the bytes `from..end`. What follows the last whole record is a torn end, which the next start cuts off:
 //! neither hashed nor counted. A log its reader refuses (`log-corrupt`, a header or a cut that does not check) has no
 //! such end: `whole` is false, `why` is the reader's name for it, and `end` is the file's length.
 //!
 //! The log is read a piece at a time, so a long one takes no more memory than a short one: this runs inside the
-//! archive's oneshot, whose memory is bounded.
+//! archive's oneshot, whose memory is bounded (`sim::log::look` holds the whole log).
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};

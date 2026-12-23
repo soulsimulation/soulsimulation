@@ -105,6 +105,19 @@ const options = {
 options.ask = { ...asks,
   rehearse: async (_, id, build) => { const { code, text } = await tool(join(config.library, 'deploy'), [id, build, '--rehearse-only', '--records', '0'], 300_000, supervised()); return code === 0 ? null : text; },
   unhold: async (_, id) => { sh('supervisor', ['unhold', id], supervised()); } };
+/** The world's log given back to the disk up to a checkpoint, as a long life does to it, and the world served again. */
+async function compacted() {
+  for (const unit of [`souls-gateway@${instance}`, `worldd@${instance}`]) await systemctl('/usr/bin/systemctl', ['stop', unit]);
+  for (let k = 0; k < 6 && !existsSync(join(folder, 'log.cut')); k++) {
+    const p = start(join(BIN, 'worldd'), ['serve', '--dir', folder, '--checkpoint-every', '1', '--compact-after', '1'], { ...supervised(), WORLDD_BUILD: config.build });
+    await waitFor('the world listens', () => /listening/.test(p.said));
+    for (const until = Date.now() + 10_000; Date.now() < until && !/log: compacted/.test(p.said);) await sleep(200);
+    p.kill('SIGTERM'); await p.ended;
+  }
+  assert.ok(existsSync(join(folder, 'log.cut')), `its log was compacted: ${procs.at(-1).said.slice(-1500)}`);
+  for (const unit of [`worldd@${instance}`, `souls-gateway@${instance}`]) await systemctl('/usr/bin/systemctl', ['start', unit]);
+  await ready(config, folder, port);
+}
 const said = [];
 const archive = async (...args) => {
   said.length = 0;
@@ -242,10 +255,11 @@ test('archived again, it is restored on another build only while its data is wha
   /** A build of these bytes, pinned as root pins one. */
   const pin = (bytes) => { const hash = `1220${sha(bytes)}`, at = join(config.worldsRoot, 'builds', hash); mkdirSync(at, { recursive: true }); writeFileSync(join(at, 'worldd'), bytes); chmodSync(join(at, 'worldd'), 0o755); sh('supervisor', ['pin', instance, hash], supervised()); return hash; };
   const pinned = () => sh('deploy', ['pinned', instance], supervised()).trim();
+  await compacted();
   assert.equal((await archive('--confirm', WORLD, '--souls', count)).archived, true);
   const { data } = receipt(), log = join(folder, 'log'), length = statSync(log).size;
-  assert.deepEqual([data.log.end, data.log.whole], [length, true]);
-  assert.ok(['world.json', 'facts.json', 'boot', 'entries', 'header', 'checkpoints'].every((p) => data.parts[p]?.sha256), JSON.stringify(data.parts));
+  assert.deepEqual([data.log.end, data.log.whole, data.log.from > 32], [length, true, true], JSON.stringify(data.log));
+  assert.ok(['world.json', 'facts.json', 'boot', 'entries', 'header', 'log.cut', 'checkpoints'].every((p) => data.parts[p]?.sha256), JSON.stringify(data.parts));
 
   // The same program with a few bytes more is another build, which reads all the old one wrote.
   const worldd = readFileSync(join(BIN, 'worldd')), now = pin(Buffer.concat([worldd, Buffer.from('\n#9704\n')])), was = hashes(files());
@@ -270,4 +284,19 @@ test('archived again, it is restored on another build only while its data is wha
   assert.ok(readFileSync(log).subarray(0, length).equals(middle) && statSync(log).size > length, 'its log goes on from the same bytes');
   const kept = receipt();
   assert.deepEqual([kept.build, kept.try, kept.accepted], [old, undefined, undefined], 'what it was archived with stays in its receipt');
+
+  // Archived once more, and tried on a build that reads all of it and dies once it serves the world itself: it stays
+  // archived, and with the pin put back it is restored plainly, on the records the other build wrote.
+  assert.equal((await archive('--confirm', WORLD, '--souls', count)).archived, true);
+  const good = join(config.worldsRoot, 'builds', now, 'worldd'), before = receipt().data;
+  const dies = pin(Buffer.from(`#!/bin/sh\n[ "$1" = serve ] && [ "$3" = '${folder}' ] || exec '${good}' "$@"\n'${good}' "$@" & p=$!\nsleep 5; kill -9 $p; exit 1\n`));
+  const failed = await restore('--build', dies);
+  assert.deepEqual([failed.restored, failed.was, failed.now], [undefined, now, dies], JSON.stringify(failed));
+  assert.equal(await listed(), false);
+  const after = receipt();
+  assert.deepEqual([after.build, after.wrote, after.try], [now, [dies], undefined], failed.refused);
+  assert.ok(after.data.log.end > before.log.end, 'the measure is of what lies there now');
+  sh('supervisor', ['pin', instance, now], supervised());
+  assert.deepEqual(await restore(), { restored: true, world: WORLD });
+  assert.ok(await listed()); assert.equal(pinned(), now);
 });

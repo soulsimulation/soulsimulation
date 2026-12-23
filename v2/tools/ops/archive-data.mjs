@@ -7,8 +7,8 @@ import { createReadStream } from 'node:fs';
 import { lstat, readdir, readlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
-/** Every part of a world's folder `worldd serve` starts from, the log aside: `SUPPORT` and `SUPPORT_DIRS` of
- *  `src/world_restore.rs` (its test holds the two together), the header, the words, the log's cut and the checkpoints.
+/** Every part of a world's folder `worldd serve` starts from, the log aside: what `src/world_restore.rs` and
+ *  `directoryd::backup` list as `SUPPORT` (a test holds them together), the header, the words, the log's cut and the checkpoints.
  *  Not `tokens` and `tokens.souls`, which the directory writes while a world is archived, nor what a start makes again
  *  (`views`, `history`, `health.json`), nor `uploads`, whose files are named by their own hash. */
 export const PARTS = ['world.json', 'facts.json', 'facts.courses', 'header.kinds', 'world.kinds', 'boot', 'bodies.json', 'births.json', 'entry.json', 'moves.json', 'stock.json',
