@@ -99,6 +99,14 @@ void test('frame features start with the look, hear of a changed record and are 
   } finally { off(); }
 });
 
+void test('the sun and the fill take the record\'s numbers by day; the night\'s fill stays the page\'s own', () => {
+  const { look } = view('?look=next', { w: { light: { sun: 1.5, hemi: 0.7 } } }), got: number[][] = [];
+  const light = { setLookScale: (...k: number[]) => got.push(k.map((x) => Math.round(x * 100) / 100)) };
+  for (const daylight of [1, 0.5, 0, null]) look.frame({ light, daylight } as unknown as LookFrameContext);
+  look.set(false);
+  assert.deepEqual(got, [[1.5, 0.7, 1], [1.5, 0.85, 1], [1.5, 1, 1], [1.5, 0.7, 1], [1, 1, 1]]);
+});
+
 void test('a patched material stays in its merged batch through the switch', async () => {
   const off = comment('batch', 1);
   try {
