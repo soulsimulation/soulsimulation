@@ -172,15 +172,12 @@ pub fn wire_frame(frame: &[u8]) -> Result<String, JsError> {
             .join(","),
         _ => "-".to_owned(),
     };
-    // A refusal's detail (8), its own words, last: everything after the seventh space, when it has one. So are the words
-    // of an undo's receipt that left something as it is ([`crate::intents::Answer::ReceiptLeft`], #9771). An act's
+    // A refusal's detail (8), its own words, last: everything after the seventh space, when it has one. An act's
     // progress answer (accepted, with the µs it has left until its deadline in 5: worldd's `answers::progress`) says
     // that there as `left_us=<µs>`: the longest the world gives the act (a dance for a minute, an hour's held one).
     // A walk's also says how long it is expected to take (6: its route at its gait, #6621), as ` expected_us=<µs>`.
     let detail = match (a.get(&8), a.get(&5)) {
-        (Some(Value::Bytes(b)), _) if kind == "2" || kind == "1" => {
-            format!(" {}", String::from_utf8_lossy(b))
-        }
+        (Some(Value::Bytes(b)), _) if kind == "2" => format!(" {}", String::from_utf8_lossy(b)),
         (_, Some(Value::Uint(left))) if kind == "3" => match a.get(&6) {
             Some(Value::Uint(expected)) => format!(" left_us={left} expected_us={expected}"),
             _ => format!(" left_us={left}"),
