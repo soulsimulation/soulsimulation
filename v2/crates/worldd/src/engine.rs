@@ -974,6 +974,8 @@ pub struct Engine {
     riding: Vec<(Id, Id)>,
     /// #9464: the crews whose load a restart still has to set down for the first time: held, one judged a tick.
     owed: BTreeSet<Id>,
+    /// #9464: the crew whose owed load was taken last: the next waits until it lies.
+    settling: Option<Id>,
     /// #9464: the crew whose kept load was judged again last, so the next in turn is judged at the next tick.
     kept_last: Option<Id>,
     /// #9464: the crews whose load this build leaves held ([`crate::stalled`]).
@@ -3851,6 +3853,7 @@ impl Engine {
             fed_takes: BTreeMap::new(),
             riding: Vec::new(),
             owed: BTreeSet::new(),
+            settling: None,
             kept_last: None,
             left: BTreeMap::new(),
             note: None,
@@ -8115,6 +8118,7 @@ impl Engine {
     /// The second half of [`Engine::resume_rider`] (#9464): sets the load of `activity`, held since the restart, down.
     fn rider_down(&mut self, tr: &mut Tree, c: &Controller, activity: Id, now: Micros) {
         self.owed.remove(&activity);
+        self.settling = Some(activity);
         let (Some(carry), Some((why, here))) =
             (self.carries.remove(&activity), self.kept.remove(&activity))
         else {
@@ -8257,7 +8261,16 @@ impl Engine {
                 .and_then(|k| k.1)
                 .map_or(i64::MIN, |h| h.0.0.y)
         };
-        let mut owed: Vec<Id> = self.owed.iter().copied().collect();
+        // The next owed one is taken once the last lies, so what a slow one cost is on the log before the next is
+        // begun; a load that waits for someone under it holds up no other.
+        let settling = self.settling.is_some_and(|a| {
+            self.goes_down(a) && !self.carries.get(&a).is_some_and(Carry::descent_waiting)
+        });
+        let mut owed: Vec<Id> = if settling {
+            Vec::new()
+        } else {
+            self.owed.iter().copied().collect()
+        };
         owed.sort_by_key(|a| (height(a), *a));
         for a in owed {
             match self.held_below(a) {

@@ -6,6 +6,7 @@
 //! it takes that long more. The watchdog's limit (15 s) is the real one. The loads are plain crates.
 #![allow(clippy::disallowed_methods)]
 #![cfg(debug_assertions)]
+#![allow(dead_code)]
 
 include!("landing_stranger/support.rs");
 
