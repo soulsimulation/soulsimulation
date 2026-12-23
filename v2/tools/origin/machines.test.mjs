@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import { createAgents } from './agents.mjs';
-import { createOrigin, IMMUTABLE, POINTER } from './origin.mjs';
+import { createOrigin, IMMUTABLE, POINTER, POINTER_HEADER } from './origin.mjs';
 import { dialOf, gatewayOf, readMachines, readWorldRoutes } from './world-routes.mjs';
 import { connectorWorlds } from '../ops/proxy/mcp-worlds.mjs';
 
@@ -224,13 +224,15 @@ test('the origin passes the stream and history of a world on another machine to 
   assert.deepEqual([head.status, head.body, head.headers['content-length']], [200, '', '17']);
   const missing = await ask(port, '/w/far/views/g1/8');
   assert.deepEqual([missing.status, missing.headers['cache-control']], [404, 'no-store'], 'the other machine\'s miss, kept by no one');
+  const unwritten = await ask(port, `/w/far/views/g1/g/${'ab'.repeat(32)}/8`);
+  assert.deepEqual([unwritten.status, unwritten.body, unwritten.headers['cache-control'], unwritten.headers[POINTER_HEADER]], [404, 'pointer of far', 'no-store', btoa('pointer of far')], '#9657: with the pointer that its "not there" for a part carries');
   // a made-up host or forwarding header changes nothing
   const forged = await ask(port, '/w/far/views/g1/pointer', { headers: { host: 'evil.example', 'x-forwarded-host': 'evil.example', forwarded: 'host=evil.example' } });
   assert.equal(forged.body, 'pointer of far');
   // a world here is read from this machine's disk and counted as before
   const near = await ask(port, '/w/near/views/g1/pointer');
   assert.deepEqual([near.status, near.body], [200, 'pointer of near']);
-  assert.equal(front.stats.passed, 8); assert.equal(front.stats.passFailed, 0); assert.equal(front.stats.pointer, 1);
+  assert.equal(front.stats.passed, 9); assert.equal(front.stats.passFailed, 0); assert.equal(front.stats.pointer, 1);
 
   // A path reaches machine 2 only under the routed prefix, as machine 2 will read it. Each of these would, sent on as
   // written, have been resolved there to a file outside the prefix.

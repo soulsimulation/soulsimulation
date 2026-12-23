@@ -296,10 +296,11 @@ async fn an_unreachable_or_refusing_endpoint_is_a_plain_result_and_words_wait() 
         attempts += 1;
     }
     assert_eq!(attempts, bell::ATTEMPTS, "bounded retries");
-    // Nothing listens: the same bounded attempts, then a plain reason.
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let dead = format!("http://{}/bell", closed.local_addr().unwrap());
-    drop(closed);
+    // Nothing listens: the same bounded attempts, then a plain reason. The port stays taken by a socket that never
+    // listens: let go, it could be the endpoint of a test running beside this one (#9548).
+    let silent = tokio::net::TcpSocket::new_v4().unwrap();
+    silent.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let dead = format!("http://{}/bell", silent.local_addr().unwrap());
     register(&runtime, &gw, grant, &dead);
     keep(&runtime, grant, "w3");
     runtime.ring(&gw, grant);

@@ -44,7 +44,9 @@ test('each act a cast sends is a form its thing has, and each argument one that 
       if (words[0] !== 'act' || !m) continue;
       const form = formsOf(c.things[m[2]].kind)[m[1]], said = `${n}: ${words.join(' ')}`;
       assert.ok(form, `${said}: no such form`);
-      for (const [, k, v] of words.slice(2).map((w) => /^([a-z_]+)=(.*)$/.exec(w)).filter(Boolean)) {
+      for (const w of words.slice(2).filter((x) => !x.startsWith('--'))) {
+        const [, k, v] = /^([a-z_]+)=(.*)$/.exec(w) ?? [];
+        assert.ok(k, `${said}: "${w}" is no <name>=<value> on one line`);
         assert.ok(form.takes?.[k], `${said}: takes no ${k}`);
         if (Array.isArray(form.takes[k].of)) assert.ok(form.takes[k].of.includes(v), `${said}: ${k} is one of ${form.takes[k].of.join(', ')}`);
       }
@@ -221,6 +223,9 @@ test('a cast\'s thing is the one of its kind nearest to where the cast says', ()
   const nodes = [{ id: 'a-1', kind: 'eden:card_table@x', at: [0, 0, 0] }, { id: 'a-2', kind: 'eden:card_table@x', at: [107, 0, 7] }];
   assert.deepEqual(thingsIn(nodes, { cards: { kind: 'eden:card_table', near: [106, 7] } }), { cards: 'a-2' });
   assert.throws(() => thingsIn(nodes, { band: { kind: 'eden:band' } }), /no eden:band/);
+  // in a room, a thing's place counts from the room: the town's own drums 91 m off were picked for the band's (#9697)
+  const rooms = [{ id: 'far', kind: 'eden:drum_kit', at: [92, 0, -31] }, { id: 'hall', at: [101, 0, 60] }, { id: 'near', parent: 'hall', kind: 'eden:drum_kit', at: [1.5, 0, 0.9] }];
+  assert.deepEqual(thingsIn(rooms, { drums: { kind: 'eden:drum_kit', near: [102, 60] } }), { drums: 'near' });
 });
 
 test('a step with arrive_s sets out as long before it as the walk there is expected to take', () => {

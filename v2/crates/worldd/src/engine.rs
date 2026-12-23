@@ -960,6 +960,11 @@ pub struct Engine {
     /// #5378: (crew, Soul) pairs whose gone member still holds the crew's part up alone, already said
     /// (`souls:hold-kept`): since when its client has been away, and the crew's members then.
     kept_named: BTreeMap<(Id, Id), (Micros, usize)>,
+    /// #9552: (crew, Soul) pairs of gone members who are out of a crew that keeps their share of its hold, said to be
+    /// missing (`souls:hold-kept`), with the body of each and the part held; and those of them whose clients are back,
+    /// not said yet. In memory only: after a restart in between nobody is told that one is back.
+    missing: BTreeMap<(Id, Id), (Id, Id)>,
+    back: BTreeMap<(Id, Id), (Id, Id)>,
     /// #9493: the Souls whose clients are lost and whose bodies hold on alone to a load no place near takes, by crew and
     /// Soul: since when each has been away, and its crew's members then.
     held_on: BTreeMap<(Id, Id), (Micros, usize)>,
@@ -3939,6 +3944,8 @@ impl Engine {
             raise_specs: BTreeMap::new(),
             raising: BTreeMap::new(),
             kept_named: BTreeMap::new(),
+            missing: BTreeMap::new(),
+            back: BTreeMap::new(),
             held_on: BTreeMap::new(),
             withdraw_kept: BTreeMap::new(),
             taking: BTreeMap::new(),
@@ -8856,6 +8863,7 @@ impl Engine {
         self.landed.clear();
         self.retain_departures();
         self.settle_departures(live, c);
+        self.say_back(live, now);
         if !self.steered.is_empty() {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
             self.out.extend(home);
@@ -10566,6 +10574,49 @@ impl Engine {
             .retain(|(_, soul), (since, _)| away(*soul) == Some(*since));
         self.kept_named
             .retain(|(_, soul), (since, _)| away(*soul) == Some(*since));
+        let missing = std::mem::take(&mut self.missing).into_iter();
+        let (missing, back): (_, BTreeMap<_, _>) =
+            missing.partition(|((_, soul), _)| away(*soul).is_some());
+        self.missing = missing;
+        self.back.extend(back);
+    }
+
+    /// Tells the members that hold a crew's part that one said to be missing from the crew is back (#9552,
+    /// [`replica::activity::MEMBER_BACK`]), once. Nothing when its share is kept no more, when the part has left the
+    /// place it was held in or that crew ([`Engine::holds_in_place`]), or when its body has left the world meanwhile.
+    fn say_back(&mut self, live: &Tree, now: Micros) {
+        if self.back.is_empty() {
+            return;
+        }
+        let back = std::mem::take(&mut self.back);
+        let said = self.member_tree(live).and_then(|mut tree| {
+            for ((activity, soul), (body, part)) in back {
+                if kept_of(&tree, activity) == 0
+                    || !self.holds_in_place(&tree, activity, part)
+                    || tree.handle(body).is_none()
+                {
+                    continue;
+                }
+                let who = self.told_of(&tree, activity, body).then_some(soul);
+                let why = (replica::activity::MEMBER_BACK, Some(who));
+                let world = (now, Actor::World, Cause::World);
+                self.say_hold_kept(&mut tree, activity, part, why, None, world)?;
+            }
+            Ok(())
+        });
+        if let Err(r) = said {
+            eprintln!("worldd: that one missing is back was not said: {r}");
+        }
+        self.collect(None);
+    }
+
+    /// Whether crew `activity` holds `part` where it stands in its assembly: the part in it, the crew's node under it.
+    fn holds_in_place(&self, tree: &Tree, activity: Id, part: Id) -> bool {
+        let node = |id: Id| tree.handle(id).and_then(|h| tree.node(h));
+        let over = node(part).and_then(|n| n.parent()).and_then(node);
+        let assembly = self.asm.as_ref().zip(over);
+        node(activity).and_then(|n| n.parent()) == Some(part)
+            && assembly.is_some_and(|(asm, n)| asm.is_bay(n.kind().as_str()))
     }
 
     /// [`Engine::gone`] for one Soul, on `tree`: whether it is done with (it left, or stays holding a part alone).
@@ -10767,6 +10818,10 @@ impl Engine {
             );
         }
         if let (true, Some(part)) = (kept, part) {
+            // Out of the crew: to be said when it is back ([`Engine::say_back`]).
+            if matches!(why, WorldLeave::Gone(_)) && !self.member(activity, m.body) {
+                self.missing.insert((activity, soul), (m.body, part));
+            }
             let why = match why {
                 WorldLeave::Withdrawn(why @ sim::activity::CLAIMS_NOT_RESTORED) => why,
                 _ => replica::activity::MEMBER_GONE,
@@ -10782,6 +10837,7 @@ impl Engine {
         if self.activities.members(activity).is_none() {
             self.raising.remove(&activity);
             self.kept_named.retain(|(a, _), _| *a != activity);
+            self.missing.retain(|(a, _), _| *a != activity);
             if let Some(s) = self.asm.as_mut() {
                 s.ended(activity);
             }
@@ -10836,8 +10892,8 @@ impl Engine {
             Some(holder) => self.lay_down(tree, c, by, activity, holder, part, now),
             None => Err(refusal("crew.size", show(activity))),
         };
-        // In the same commit as the lay-down: the world's word of it, its reason the retire (acted by the retiring
-        // Soul), and the kept share given back, so the crew counts only who holds it (#5313 review).
+        // In the same commit as the lay-down, which ends the kept share: the world's word of it, its reason the retire
+        // (acted by the retiring Soul, #5313 review).
         if laid.is_ok() {
             // Written on the same tree as the lay-down's own entries (`Engine::lay_down`), after them.
             let n = self.activities.stream.len();
@@ -10850,8 +10906,6 @@ impl Engine {
                 (now, Actor::Soul(by.1), Cause::Intent(by.0)),
             )?;
             let mut more: Vec<Effect> = self.activities.stream.drain(n..).collect();
-            self.mark(tree, now, activity, audience, kept)?;
-            more.extend(self.activities.stream.drain(n..));
             for e in &mut more {
                 e.envelope.cause = Cause::Intent(by.0);
                 e.envelope.actor = Actor::Soul(by.1);
@@ -11120,7 +11174,8 @@ impl Engine {
     }
 
     /// Sets crew `activity`'s kept holders ([`sim::structure::F_KEPT`]) to `holding` on `tree`, its entry added to the
-    /// activities' entries.
+    /// activities' entries. With the first share kept of a hold, those said to be missing before are missing no more:
+    /// they went from an earlier hold (#9776).
     fn mark(
         &mut self,
         tree: &mut Tree,
@@ -11130,6 +11185,10 @@ impl Engine {
         holding: u64,
     ) -> R<()> {
         use replica::effects::{Body, Change, ChangeRec, Rest};
+        if holding > 0 && kept_of(tree, activity) == 0 {
+            self.missing.retain(|(a, _), _| *a != activity);
+            self.back.retain(|(a, _), _| *a != activity);
+        }
         let mut log =
             sim::slots::hands::Log::new(self.header.clone(), self.rules.clone(), tree.next());
         let set = Change::Set {
@@ -12426,7 +12485,8 @@ impl Engine {
 
     /// A lone holder `holder` of crew `activity` lays its seated `part` down beside its bay ([`Engine::lay_place`]), at
     /// rest as its kind's entry lays it (C3's set-down, C4's load); written through the walkers' maps as a seating is,
-    /// and refused by B18 when another part hangs by it. Then its holder may leave.
+    /// and refused by B18 when another part hangs by it. Then its holder may leave. The shares kept for holders who went
+    /// ([`sim::structure::F_KEPT`]) end in the same commit: they were of the hold that ends here (#9776).
     #[allow(clippy::too_many_arguments)]
     fn lay_down(
         &mut self,
@@ -12473,11 +12533,16 @@ impl Engine {
             .mint()
             .map_err(|e| refusal("id-counter-exhausted", e.to_string()))?;
         carry.set_down_here(tree, now, ground, None, transfer)?;
+        let n = self.activities.stream.len();
+        if kept_of(tree, activity) > 0 {
+            self.mark(tree, now, activity, audience, 0)?;
+        }
         let effects: Vec<Effect> = carry
             .log
             .parts
             .drain(..)
             .flatten()
+            .chain(self.activities.stream.drain(n..))
             .map(|mut e| {
                 e.envelope.cause = Cause::Intent(by.0);
                 e.envelope.actor = Actor::Soul(by.1);

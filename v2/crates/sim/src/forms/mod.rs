@@ -423,7 +423,8 @@ struct FormRun {
     rounding: bool,
     /// The thing its round holds (the move's target: its step's `on`, or the run's thing), never what blocks it.
     round_held: Option<Id>,
-    /// The kinds of its thing and of the things its effects name, as it started ([`amounts::kinds_named`], #8632).
+    /// The kinds of its thing and of the things its effects name, as it started ([`amounts::kinds_named`], #8632). One
+    /// the world did not hold then is left out: a thing in here and not in the tree is gone since (#9680).
     kinds: BTreeMap<Id, Name>,
 }
 
@@ -684,6 +685,8 @@ struct Noted {
     asked: Option<(String, form_runner::Args)>,
     /// What those needs read of the thing, as it was when they were last decided.
     seen: touch::Seen,
+    /// It is a leave ([`amounts::lets_go`], #9728).
+    leave: bool,
 }
 
 /// A body whose walk brought it to the place its act takes (#9214): the host decides whether what the act needs of the
@@ -1332,8 +1335,15 @@ impl Forms {
     /// The keys of a log, read back after a restart at `now`: every entry, in order, as [`Forms::logged`] reads it. No
     /// run is remade; a resent intent whose effects are here gets its first receipt. Every run the log shows started
     /// and not ended is ended `restart` now, in the order it started: its ending entry, which frees its thing, is in
-    /// [`Forms::out`], and its end in [`Forms::ended`].
-    pub fn recover<'a>(log: impl IntoIterator<Item = &'a Effect>, now: Micros) -> Forms {
+    /// [`Forms::out`], and its end in [`Forms::ended`]. `gone` says whether the world, as the log leaves it, has a thing
+    /// no more: a run on such a thing is ended at its body, with no link to take down (#9680), as [`Forms::finish`]
+    /// ends it. Else the world refuses the ending, and each restart writes it again. With its body gone too, nothing is
+    /// written.
+    pub fn recover<'a>(
+        log: impl IntoIterator<Item = &'a Effect>,
+        now: Micros,
+        gone: &dyn Fn(Id) -> bool,
+    ) -> Forms {
         let mut f = Forms::new();
         let mut open: BTreeMap<RunId, Open> = BTreeMap::new();
         for e in log {
@@ -1383,8 +1393,14 @@ impl Forms {
                 }
             }
         }
-        for o in open.into_values() {
-            f.write_end(&o, now, name("restart"));
+        for mut o in open.into_values() {
+            if gone(o.node) {
+                (o.node, o.link) = (o.body, None);
+            }
+            // Its body gone too, no node is left to write the ending at: the world would refuse it at each restart.
+            if !gone(o.node) {
+                f.write_end(&o, now, name("restart"));
+            }
             f.ended.push(Ended {
                 run: o.run,
                 body: o.body,
@@ -2942,9 +2958,9 @@ impl Forms {
 
     /// Keeps what act `intent`'s entry says of it, before [`Forms::start`]: whether its form needs a thing in the
     /// actor's hand (#5608: a `hand` need that `holds` a kind, or `held_by_actor`; its run's moves use what that hand
-    /// holds and are given no empty hand), and what it needs and changes of its thing (#9214, [`touch`]), from its steps
-    /// and effects as `bound` (none for a long form), and what its needs read of the thing on `tree`, which they were
-    /// decided on. The run takes it as it opens; a start that does not open drops it.
+    /// holds and are given no empty hand), and what it needs and changes of its thing (#9214, [`touch`]) and whether it
+    /// is a leave (#9728), from its steps and effects as `bound` (none for a long form), and what its needs read of the
+    /// thing on `tree`, which they were decided on. The run takes it as it opens; a start that does not open drops it.
     pub fn note(
         &mut self,
         tree: &Tree,
@@ -2973,6 +2989,7 @@ impl Forms {
             .is_some_and(touch::Touch::needs_state)
             .then(|| (act.form.to_owned(), act.args.clone()));
         let seen = touch.as_ref().map(|t| t.seen(&judged(tree), act.node));
+        let leave = bound.is_some_and(|(s, e)| amounts::lets_go(act.entry, act.form, s, e));
         self.noted.insert(
             intent,
             Noted {
@@ -2980,6 +2997,7 @@ impl Forms {
                 touch,
                 asked,
                 seen: seen.unwrap_or_default(),
+                leave,
             },
         );
     }
@@ -3344,6 +3362,8 @@ impl Forms {
                         detail: format!("no place planned for {}", kind.as_str()),
                     }),
                 },
+                // #9728: a leave stands when the thing left is gone, without what it would change on that thing.
+                _ if fr.noted.leave && cx.falls_away(e) => Ok(Vec::new()),
                 _ => cx.entries(mint, e),
             };
             let entries = match worked {
