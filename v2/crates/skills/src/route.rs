@@ -1021,9 +1021,7 @@ impl Skill for Route {
                     None,
                 );
                 // As the ground carries it: a step it turns along an edge keeps the guard's room too (#8383).
-                let step = surface_step(host, p, step, self.tick, &near, |_| {
-                    2 * self.room + SLACK
-                });
+                let step = surface_step(host, p, step, self.tick, &near, |_| 2 * self.room + SLACK);
                 walk(host, step);
                 return Progress::Going;
             }
