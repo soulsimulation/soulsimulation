@@ -1,6 +1,6 @@
 {
  "format": "souls-effect-cases/1",
- "about": "eden:piano's duet (#7377) by the rules alone: one Soul takes the treble and another the bass, both players of the one piano; while they play, nobody plays it alone; each leaves by its own part and stands up beside it.",
+ "about": "eden:piano's duet (#7377) by the rules alone: one Soul takes the treble and another the bass, both players of the one piano; while they play, nobody plays it alone; each leaves by its own part and stands up beside it. The world adds that it is then no player, and that the music stops with the last player, as for a player who just gets up (#9535).",
  "cases": [
   {
    "name": "piano_a_duet_from_start_to_end",
@@ -203,24 +203,10 @@
       "verdict": "yes",
       "changes": [
        {
-        "change": "set",
-        "node": "p1",
-        "field": "music",
-        "n": 28,
-        "to": "silent"
-       },
-       {
         "change": "unlink",
         "node": "p1",
         "link": "primo",
         "n": 2,
-        "end": "b1"
-       },
-       {
-        "change": "unlink",
-        "node": "p1",
-        "link": "player",
-        "n": 1,
         "end": "b1"
        },
        {
@@ -233,31 +219,17 @@
       ],
       "events": [
        {
-        "event": "eden:stopped_playing",
+        "event": "eden:left_the_treble",
         "node": "p1",
         "changes": [
          0
         ]
        },
        {
-        "event": "eden:left_the_treble",
-        "node": "p1",
-        "changes": [
-         1
-        ]
-       },
-       {
-        "event": "eden:stepped_away",
-        "node": "p1",
-        "changes": [
-         2
-        ]
-       },
-       {
         "event": "eden:rose",
         "node": "p1",
         "changes": [
-         3
+         1
         ]
        }
       ],
@@ -275,24 +247,10 @@
       "verdict": "yes",
       "changes": [
        {
-        "change": "set",
-        "node": "p1",
-        "field": "music",
-        "n": 28,
-        "to": "silent"
-       },
-       {
         "change": "unlink",
         "node": "p1",
         "link": "secondo",
         "n": 3,
-        "end": "b2"
-       },
-       {
-        "change": "unlink",
-        "node": "p1",
-        "link": "player",
-        "n": 1,
         "end": "b2"
        },
        {
@@ -305,31 +263,17 @@
       ],
       "events": [
        {
-        "event": "eden:stopped_playing",
+        "event": "eden:left_the_bass",
         "node": "p1",
         "changes": [
          0
         ]
        },
        {
-        "event": "eden:left_the_bass",
-        "node": "p1",
-        "changes": [
-         1
-        ]
-       },
-       {
-        "event": "eden:stepped_away",
-        "node": "p1",
-        "changes": [
-         2
-        ]
-       },
-       {
         "event": "eden:rose",
         "node": "p1",
         "changes": [
-         3
+         1
         ]
        }
       ],
