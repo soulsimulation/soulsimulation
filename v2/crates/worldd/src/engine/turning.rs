@@ -2859,10 +2859,17 @@ pub(crate) mod support_tests {
         // Its turn came, and its landing is judged off the clock, or found no room.
         e.owed.clear();
         refused(walk(&e, &tree), "once it can rest there");
-        // #9719: no place near takes it: only its crew can bring it to one, so the walk is taken.
+        // #9719: as long as places between the rings are still to be looked at, too. Once none near takes it, only its
+        // crew can bring it to one, and the walk is taken.
+        e.between.insert(key, super::super::SHIFTS - 1);
+        assert!(e.looks_on(key));
+        refused(walk(&e, &tree), "once it can rest there");
+        e.between.insert(key, super::super::SHIFTS);
+        assert!(!e.looks_on(key));
         e.no_ground.insert(key);
         assert_eq!(walk(&e, &tree), None);
         e.no_ground.clear();
+        e.between.clear();
         use crate::stalled::Tried;
         for (tried, next) in [
             (Tried::No, "carry:set-down tries"),
