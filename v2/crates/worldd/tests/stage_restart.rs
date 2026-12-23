@@ -1342,6 +1342,7 @@ fn put_off(
     stand: [i64; 2],
 ) -> (Option<usize>, Id, i64) {
     const S: i64 = 1_000_000;
+    worldd::trial_wait("TRIAL_SLOW_LOOK_MS");
     let from = answers::now();
     let (put, at) = loop {
         let put = last_put(&up.dir, up.bowl);

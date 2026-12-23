@@ -7479,7 +7479,7 @@ impl Clock {
         }
         // #9166: where a seat stands is judged by the clock, as the leave that left the thing on it is (#9016): a tick a
         // restarted world still owes starts where the ride has been, and would put the thing down at a stop it has left.
-        let clock = self.opened(now);
+        let clock = if crate::trial("TRIAL_OWED_CLOCK") > 0 { now } else { self.opened(now) };
         let riding = self.aboard.clone().unwrap_or_default();
         let mut done = Vec::new();
         let mut waits = Vec::new();

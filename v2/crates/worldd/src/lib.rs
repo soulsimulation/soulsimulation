@@ -49,3 +49,13 @@ pub mod unstick;
 pub mod view_out;
 pub mod views;
 pub mod words;
+
+/// Trial only: the number the environment gives `name`, 0 when none.
+pub fn trial(name: &str) -> u64 {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+/// Trial only: waits that many ms.
+#[allow(clippy::disallowed_methods)]
+pub fn trial_wait(name: &str) {
+    std::thread::sleep(std::time::Duration::from_millis(trial(name)));
+}

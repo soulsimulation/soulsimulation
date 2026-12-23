@@ -261,6 +261,7 @@ pub mod io {
         if here == 0 {
             return f.sync_all();
         }
+        crate::trial_wait("TRIAL_SLOW_SYNC_MS");
         COUNTS[1].fetch_add(1, Relaxed);
         if here == 1 && STAGED.get() == 0 {
             COUNTS[2].fetch_add(1, Relaxed);
@@ -296,6 +297,7 @@ pub mod io {
             // The part last, so a reading never has more parts than their syncs and waits.
             COUNTS[4].fetch_add(COUNTS[1].load(Relaxed).saturating_sub(at[0]), Relaxed);
             COUNTS[5].fetch_add(COUNTS[2].load(Relaxed).saturating_sub(at[1]), Relaxed);
+            COUNTS[5].fetch_add(crate::trial("TRIAL_MORE_WAITS"), Relaxed);
             COUNTS[3].fetch_add(1, Relaxed);
         }
     }
