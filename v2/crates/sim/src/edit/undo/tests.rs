@@ -520,17 +520,26 @@ fn a4_a_batch_that_added_a_claim_list_is_undone_to_the_empty_list() {
     );
 }
 
-/// #9804: every field the engine keeps on the world's own node, and a node's words, set there for the first time: the
-/// edit is undone, the root reads as before, the edit before it is undone too, and both are redone. Before, the first
-/// `time HH:MM` of a world, its first palette or its first title ended undo for good. Not so for the calendar's and the
-/// clock's settings and what the sky's timers write, which a world with a sky holds from its start: there the undo is
-/// refused in plain words. Nor for the two fields only the world writes, which no edit sets.
+/// #9804: every field the engine keeps on the world's own node, a node's words and the world's words for its kinds, set
+/// there for the first time: the edit is undone, the root is as before by the undo's own measure ([`settled`], which
+/// leaves out a field at its unset value; that its readers take that value as none is not asked here), the edit before it
+/// is undone too, and both are redone. Before, the first `time HH:MM` of a world, its first palette or its first title
+/// ended undo for good. Not so for the calendar's and the clock's settings and what the sky's timers write, which a world
+/// with a sky holds from its start: there the undo is refused in plain words. Nor for the two fields only the world
+/// writes, which no edit sets.
 #[test]
 fn i9804_every_field_of_the_world_is_undone_after_it_is_set_for_the_first_time() {
-    use replica::edit::claims::{F_CLAIMS, F_DISTRICTS, F_ZONES};
+    use replica::edit::claims::{F_CLAIMS, F_DISTRICTS, F_KIND_WORDS, F_ZONES};
     use replica::fields::{On, WORDS, reserved, world_only};
     use replica::who_may::{F_ACCESS, F_OWNER};
-    let others = [F_DISTRICTS, F_CLAIMS, F_ZONES, F_OWNER, F_ACCESS];
+    let others = [
+        F_DISTRICTS,
+        F_CLAIMS,
+        F_ZONES,
+        F_OWNER,
+        F_ACCESS,
+        F_KIND_WORDS,
+    ];
     let words = WORDS.into_iter().filter(|n| *n != 108);
     let fields: BTreeSet<u64> = (reserved().iter().filter(|f| f.on == On::World))
         .map(|f| f.n)
