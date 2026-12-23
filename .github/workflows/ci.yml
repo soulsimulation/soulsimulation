@@ -28,6 +28,6 @@ jobs:
           cd v2
           rc=0
           cargo test --locked -p replica --test bodies -- --nocapture 2>&1 | tail -30 || rc=1
-          cargo test --locked -p worldd --lib 2>&1 | tail -15 || rc=1
-          cargo test --locked -p worldd --test acts -- seat_held held_select place_on_another --nocapture 2>&1 | grep -E "^#|test |test result|panicked|assert|left|right" | head -120 || rc=1
+          cargo test --locked -p worldd --lib 2>&1 | grep -E "test result|FAILED|failed|panicked|^error|-->" | head -40 || rc=1
+          cargo test --locked -p worldd --test acts -- seat_held held_select place_on_another --nocapture 2>&1 | grep -E "^#|^test |test result|panicked|assert|left|right|^error|-->" | head -150 || rc=1
           exit "$rc"
