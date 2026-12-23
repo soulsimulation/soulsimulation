@@ -400,7 +400,23 @@ impl Clock {
         backs.sort_by_key(|b| b.load);
         for mut back in backs {
             let load = back.load;
-            let owed = self.owed.loads.get(&load).map(|o| o.lies) == Some(back.lies);
+            // This tick's edits and crews' parts are written by now: the load must lie where its map was cut for in
+            // the world as it is, not only as the last tick left it.
+            let there = lies(self.replica.tree(), load) == Some(back.lies);
+            #[cfg(debug_assertions)]
+            if std::env::var_os("WORLDD_TEST_OWED_HELD").is_some() {
+                let first = self.owed.out.is_none();
+                self.owed.out = there.then_some(back.n);
+                if there {
+                    if first {
+                        eprintln!("worldd: test-owed: the map of {} is held", show(load));
+                    }
+                    self.owed_back.push(back);
+                    continue;
+                }
+                eprintln!("worldd: test-owed: {} is let go of", show(load));
+            }
+            let owed = there && self.owed.loads.get(&load).map(|o| o.lies) == Some(back.lies);
             let done = owed.then(|| self.owed_map(load, &mut back.map));
             // Whatever was not installed is dropped off the clock.
             if let Ok(pm) = &mut back.map {

@@ -277,3 +277,36 @@ fn i9369_a_map_that_waits_is_not_prepared_again_until_something_changes() {
     c.walk(2, Vec3::new(at.x, 0, at.z));
     mapped(&c);
 }
+
+/// The answer is held back until the very tick a crew takes the load up again (`WORLDD_TEST_OWED_HELD`).
+#[test]
+fn i9369_a_load_taken_up_in_the_tick_its_map_comes_back_gets_none_where_it_lay() {
+    let mut c = Case::new("map-owed-tick");
+    let held = [
+        ("WORLDD_GONE_AFTER_MS", "1500"),
+        ("WORLDD_TEST_OWED_HELD", "1"),
+    ];
+    restart_with(&mut c, &held);
+    c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    c.walk(2, p(M, 8 * M));
+    let mut socket = connect_socket(&c.socket);
+    here(&c, &mut socket, true);
+    here(&c, &mut socket, false);
+    c.process.as_ref().unwrap().line("worldd: test-owed: the map of", 30);
+    let lay = axes_of(&c.w, c.nodes["crate"]);
+    here(&c, &mut socket, true);
+    let invited = vec![body_of(&c.w, c.w.souls[1]).to_value()];
+    c.lift_between("crate", invited, false);
+    c.settle();
+    c.carry(Vec3::new(3 * M, 0, 0));
+    let process = c.process.as_ref().unwrap();
+    let lines: Vec<String> = process.lines.try_iter().collect();
+    let said = |what: &str| lines.iter().any(|l| l.contains(what));
+    assert!(said("is let go of"), "the answer came in the lift's tick: {lines:?}");
+    assert!(!said("carry.map-installed"), "a map of where it lay");
+    let first = logged(&c.w).len();
+    c.walk(2, Vec3::new(lay.0.x + 1_500_000, 0, lay.0.z));
+    let came = nearest(&c, first, [0, 0], lay);
+    assert!(came < 50_000, "went round where nothing lies: {came} um");
+}
