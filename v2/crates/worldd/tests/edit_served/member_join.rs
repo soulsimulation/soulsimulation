@@ -25,7 +25,7 @@ fn i9184_a_timber_shade_is_joined_from_beside_it() {
 /// How far from the opener or the site a join of this build is taken, µm: twice the 4 m its roles state.
 const MOST: i64 = 8_000_000;
 
-fn staged(tag: &str, file: &str, hash: &str) -> (Seeded, Served, Id, PathBuf) {
+pub(super) fn staged(tag: &str, file: &str, hash: &str) -> (Seeded, Served, Id, PathBuf) {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let kinds = root.join("content/kinds");
