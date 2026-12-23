@@ -1208,7 +1208,7 @@ mod tests {
         }
 
         /// `node` is moved to `y` mm up in what has it, with no leave.
-        fn slide(&mut self, node: Id, y: i64) -> Change {
+        fn slide(&self, node: Id, y: i64) -> Change {
             let n = &self.shown.world().nodes[&node];
             let pose = up(n.parent.unwrap(), y);
             Change::Reparent {
