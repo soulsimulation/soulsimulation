@@ -50,15 +50,15 @@ test('this run\'s processes only, each by its service', () => {
 });
 
 test('A2: the bar catches a real process whose list grows and passes one whose list is bounded', { skip: process.platform !== 'linux' && 'reads /proc' }, async () => {
-  // 1 MB a second, kept or the last eight kept: seconds stand for minutes, so the growth is 60 MB an "hour"
-  const stand = (keep) => spawn(process.execPath, ['-e', `const l=[];setInterval(()=>{l.push(Buffer.alloc(1048576,1));if(l.length>${keep})l.shift()},1000);process.stdout.write('up')`], { stdio: ['ignore', 'pipe', 'ignore'] });
+  // 1 MB each quarter second, kept or the last eight kept: a quarter second stands for a minute, so 60 MB an "hour"
+  const stand = (keep) => spawn(process.execPath, ['-e', `const l=[];setInterval(()=>{l.push(Buffer.alloc(1048576,1));if(l.length>${keep})l.shift()},250);process.stdout.write('up')`], { stdio: ['ignore', 'pipe', 'ignore'] });
   const leaks = stand(1e9), holds = stand(8), samples = [];
   try {
     await Promise.all([leaks, holds].map((p) => new Promise((ok) => p.stdout.once('data', ok))));
     const t0 = Date.now();
-    for (let m = 0; m < 40; m = (Date.now() - t0) / 1000) {
+    for (let m = 0; m < 40; m = (Date.now() - t0) / 250) {
       for (const [name, p] of [['leaks', leaks], ['holds', holds]]) samples.push({ m, name, mb: sizeOf(p.pid).mb });
-      await new Promise((ok) => setTimeout(ok, 250));
+      await new Promise((ok) => setTimeout(ok, 60));
     }
   } finally { leaks.kill(); holds.kill(); }
   const [a, b] = rows(samples, { from: 15, bucket: 5, slopeMbH: 20, endPct: 25 });

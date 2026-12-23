@@ -302,7 +302,9 @@ try {
   const text = table(rs, { from: warm, to: minutes });
   writeFileSync(join(out, 'table.md'), `${text}\n`); console.log(text);
   const bad = failed(rs);
-  if (bad.length) console.error(`memory: over the bar or not measured: ${bad.map((r) => `${r.name} (${r.verdict})`).join('; ')}`);
+  // The nightly report names a red run by these lines (.github/scripts/nightly-report.mjs `failedTests`).
+  bad.forEach((r, k) => console.log(`not ok ${k + 1} - memory of ${r.name}: ${r.verdict}`));
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Memory over ${minutes} minutes, ${souls} Souls\n\n${text}\n`);
   exit = bad.length ? 1 : 0;
 } catch (e) { say(`failed: ${e.stack ?? e}`); exit = 2; } finally { await end(); }
 process.exit(exit);

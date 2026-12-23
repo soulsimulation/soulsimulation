@@ -69,7 +69,7 @@ if (isMain(import.meta.url)) {
   const a = process.argv.slice(2), opt = (k, d) => { const i = a.indexOf(`--${k}`); return i < 0 ? d : Number(a[i + 1]); };
   const dir = a[0], from = opt('from', WARM_MIN), to = opt('to', Infinity);
   const expected = existsSync(join(dir, 'expected.json')) ? JSON.parse(readFileSync(join(dir, 'expected.json'), 'utf8')) : [];
-  const rs = rows(readSamples(dir), { expected, from, to, slopeMbH: opt('slope-mb-h', SLOPE_MB_H), endPct: opt('end-pct', END_PCT) });
+  const rs = rows(readSamples(dir).filter((s) => s.name), { expected, from, to, slopeMbH: opt('slope-mb-h', SLOPE_MB_H), endPct: opt('end-pct', END_PCT) });
   console.log(a.includes('--json') ? JSON.stringify(rs, null, 1) : table(rs, { from, to }));
   process.exitCode = failed(rs).length ? 1 : 0;
 }
