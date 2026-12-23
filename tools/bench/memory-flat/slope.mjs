@@ -96,6 +96,21 @@ export function wholeRow(samples, opts = {}) {
   return xs.length ? [{ ...row(`${xs[0].name}, with its archive's open object`, xs, { ...opts, key: 'whole' }), verdict: 'not judged' }] : [];
 }
 
+/** A run's judgement: each process's row, the world's with its open object, and its archive's faults. Only whole buckets
+ *  count, up to minute `minutes`: the reading a run takes after its end was a median by itself at the far end of the
+ *  line, and one reading in ten of the world stands 100 MB over its neighbours (#9795). */
+export function judge(samples, { warm, minutes = Infinity, expected, ...opts }) {
+  const named = samples.filter((s) => s.name), span = { ...opts, from: warm, to: minutes };
+  return { rs: rows(named, { expected, ...span }), whole: wholeRow(named, span), archive: archiveFaults(named) };
+}
+
+/** The world's health.json if the process `pid` wrote it, else null: after a restart the old process's file, `current`
+ *  and all, is there until the new one writes its own. `seen` keeps when each process was first seen. */
+export function ownHealth(h, pid, now, seen) {
+  if (!seen.has(pid)) seen.set(pid, now);
+  return h?.at_unix_ms >= seen.get(pid) ? h : null;
+}
+
 export const failed = (rs) => rs.filter((r) => r.verdict !== 'flat');
 
 const f = (x, d = 1) => (x == null ? '-' : x.toFixed(d));
@@ -108,10 +123,10 @@ export const readSamples = (dir) => readFileSync(join(dir, 'samples.jsonl'), 'ut
 
 if (isMain(import.meta.url)) {
   const a = process.argv.slice(2), word = (k, d) => { const i = a.indexOf(`--${k}`); return i < 0 ? d : a[i + 1]; }, opt = (k, d) => Number(word(k, d));
-  const dir = a[0], from = opt('from', WARM_MIN), to = opt('to', Infinity);
+  const dir = a[0], from = opt('from', WARM_MIN), start = join(dir, 'start.json');
+  const to = opt('to', existsSync(start) ? JSON.parse(readFileSync(start, 'utf8')).minutes : Infinity);
   const expected = existsSync(join(dir, 'expected.json')) ? JSON.parse(readFileSync(join(dir, 'expected.json'), 'utf8')) : [];
-  const samples = readSamples(dir).filter((s) => s.name), span = { from, to, slopeMbH: barOf(word('slope-mb-h', SLOPE_MB_H)), endPct: opt('end-pct', END_PCT) };
-  const rs = rows(samples, { expected, ...span }), all = [...rs, ...wholeRow(samples, span)];
+  const { rs, whole } = judge(readSamples(dir), { expected, warm: from, minutes: to, slopeMbH: barOf(word('slope-mb-h', SLOPE_MB_H)), endPct: opt('end-pct', END_PCT) }), all = [...rs, ...whole];
   console.log(a.includes('--json') ? JSON.stringify(all, null, 1) : table(all, { from, to }));
   process.exitCode = failed(rs).length ? 1 : 0;
 }

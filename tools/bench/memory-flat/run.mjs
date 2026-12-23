@@ -34,7 +34,7 @@ import { fileURLToPath } from 'node:url';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { dumpMemory } from './page-memory.mjs';
 import { ours, processes, services, sum, tree } from './procs.mjs';
-import { archiveFaults, barOf, failed, readSamples, rows, table, wholeRow, worldSize } from './slope.mjs';
+import { barOf, failed, judge, ownHealth, readSamples, table, worldSize } from './slope.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i < 0 ? d : argv[i + 1]; };
@@ -265,7 +265,7 @@ try {
 
   // The samples.
   const write = (o) => appendFileSync(join(out, 'samples.jsonl'), `${JSON.stringify(o)}\n`);
-  const expected = new Set();
+  const expected = new Set(), seen = new Map();
   let frames = 0, framesAt = Date.now();
   const pageSample = async () => {
     await cdp.send('HeapProfiler.collectGarbage');
@@ -280,7 +280,7 @@ try {
       const s = sum(pids); if (!s) continue;
       expected.add(name);
       if (name === 'world (worldd)') {
-        let h = null; try { h = JSON.parse(readFileSync(health, 'utf8')); } catch { /* being written, or down */ }
+        let h = null; try { h = ownHealth(JSON.parse(readFileSync(health, 'utf8')), pids[0], Date.now(), seen); } catch { /* being written, or down */ }
         write({ m, name, ...worldSize(h), held: h?.memory ? h.memory.held_bytes / 1048576 : null, pss: s.mb, files: s.files, threads: s.threads, n: s.n, pid: pids[0], souls: h?.souls ?? null, activities: h?.activities ?? null });
       } else write({ m, name, ...s, pids });
     }
@@ -315,10 +315,10 @@ try {
   say(`counts ${JSON.stringify(counts)}`); say(`last errors ${JSON.stringify(lastError)}`);
   if (existsSync(join(world.dir, 'logs/worldd.log'))) say(`world log: ${readFileSync(join(world.dir, 'logs/worldd.log'), 'utf8').split('\n').filter((l) => /panic|stopped for a restart/.test(l)).slice(-5).join(' | ')}`);
   writeFileSync(join(out, 'expected.json'), JSON.stringify([...expected]));
-  const span = { from: warm, slopeMbH: bar, endPct: num('end-pct', 10) }, samples = readSamples(out).filter((s) => s.name), rs = rows(samples, { expected: [...expected], ...span });
-  const text = table([...rs, ...wholeRow(samples, span)], { from: warm, to: minutes });
+  const { rs, whole, archive } = judge(readSamples(out), { expected: [...expected], warm, minutes, slopeMbH: bar, endPct: num('end-pct', 10) });
+  const text = table([...rs, ...whole], { from: warm, to: minutes });
   writeFileSync(join(out, 'table.md'), `${text}\n`); console.log(text);
-  const bad = failed(rs), archive = archiveFaults(samples);
+  const bad = failed(rs);
   // The nightly report names a red run by these lines (.github/scripts/nightly-report.mjs `failedTests`).
   bad.forEach((r, k) => console.log(`not ok ${k + 1} - memory of ${r.name}: ${r.verdict}`));
   archive.forEach((why, k) => console.log(`not ok ${bad.length + k + 1} - the world's history archive: ${why}`));

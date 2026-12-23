@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { archiveFaults, barOf, failed, fit, medians, row, rows, table, wholeRow, worldSize, OPEN_MOST_MB } from './slope.mjs';
+import { archiveFaults, barOf, failed, fit, judge, medians, ownHealth, row, rows, table, wholeRow, worldSize, OPEN_MOST_MB } from './slope.mjs';
 import { sizes } from './page-memory.mjs';
 import { nameOf, ours, services, sizeOf, sum } from './procs.mjs';
 
@@ -73,6 +73,23 @@ test('an open object past the packer\'s own limit is refused, however current it
   assert.deepEqual(archiveFaults(world((m) => m * 4)), ['its open object held 119.0 MB at minute 29.75, over its 64, and first at minute 16.25']);
   const target = readFileSync(new URL('../../../v2/tools/archive/src/lib.rs', import.meta.url), 'utf8').match(/pub const TARGET: usize = (\d+) << 20;/);
   assert.equal(Number(target?.[1]), OPEN_MOST_MB, 'the limit is the packer\'s target');
+});
+
+test('a reading after the run\'s last minute decides nothing (#9795)', () => {
+  const run = (grows, last) => [...every(30, (m) => 680 + grows * m).map((s) => ({ ...s, name: 'origin' })), { m: 30.1, name: 'origin', mb: last }];
+  const verdict = (xs) => judge(xs, { warm: 10, minutes: 30, slopeMbH: 25, endPct: Infinity }).rs[0].verdict;
+  assert.equal(verdict(run(0, 800)), 'flat');
+  assert.equal(verdict(run(0.6, 650)), 'over (slope)');
+});
+
+test('a world\'s health is read only when that process wrote it: not the one before its restart (#9795)', () => {
+  const seen = new Map(), at = (t) => ({ at_unix_ms: t });
+  assert.equal(ownHealth(at(90), 1, 100, seen), null, 'written before it was seen');
+  assert.deepEqual(ownHealth(at(110), 1, 115, seen), at(110));
+  assert.equal(ownHealth(at(190), 2, 200, seen), null, 'the old process\'s');
+  assert.equal(ownHealth(at(190), 2, 215, seen), null);
+  assert.deepEqual(ownHealth(at(214), 2, 230, seen), at(214));
+  assert.equal(ownHealth(null, 2, 245, seen), null);
 });
 
 test('medians fall in their buckets and a line needs three points', () => {
