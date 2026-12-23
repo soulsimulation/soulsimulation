@@ -10,11 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: sim-as-ci, engine: mine, cmd: 'cargo test -p sim --locked' }
-          - { name: small-mine, engine: mine, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight --nocapture' }
-          - { name: small-beside, engine: beside, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight --nocapture' }
-          - { name: small-see, engine: see, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight --nocapture' }
-          - { name: small-foot, engine: foot, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight --nocapture' }
+          - { name: sim-as-ci, engine: mine, cmd: 'rustup target add wasm32-unknown-unknown && cargo test -p sim --locked --no-fail-fast' }
+          - { name: sim-main, engine: main, cmd: 'rustup target add wasm32-unknown-unknown && cargo test -p sim --locked --no-fail-fast' }
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -37,8 +34,9 @@ jobs:
             see) sed -i 's/(p.may_see(fills)$/(false/' $O ;;
             foot) sed -i 's/in b.loose.iter().filter(|s| s.end.floor == ground)/in b.loose.iter().filter(|_| false)/' $T ;;
           esac
+          [ "$ENGINE" != main ] || git checkout -q a6566d607c -- crates
           git diff | grep '^[-+]' || true
-          [ "$ENGINE" = mine ] || ! git diff --quiet
+          [ "$ENGINE" = mine ] || ! git diff --quiet HEAD
           code=0; date
           if [ "$EDEN" = yes ]; then
             (cd .. && corepack enable && pnpm install --frozen-lockfile --prefer-offline >/dev/null && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -1)
@@ -55,7 +53,7 @@ jobs:
               grep -aE 'rebuilt in|p50|differs|^test |panicked' /tmp/r.txt | cut -c1-220 | head -70 || true
             done; done
           else
-            env ${{ matrix.cmd }} > ../out.txt 2>&1 || code=$?
-            grep -aE -A1 'panicked at|^test result|cut alone|built whole|^error|a crate set|posts of 5' ../out.txt | cut -c1-500 | head -60 || true
+            bash -c '${{ matrix.cmd }}' > ../out.txt 2>&1 || code=$?
+            grep -aE -A1 'panicked at|^test .*FAILED|FAILED|^error|Running' ../out.txt | cut -c1-500 | head -150 || true
           fi
           date; exit $code
