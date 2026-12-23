@@ -11,6 +11,7 @@ export const SERVICES = [
   ['origin', /\/v2\/tools\/origin\/origin\.mjs /],
   ['agents\' relay', /\/v2\/tools\/origin\/agents\.mjs /],
   ['host agent', /\/memory-flat\/host\.mjs /],
+  ['the deliberate leak', /\/memory-flat\/leak\.mjs /],
   ['watcher\'s look', /\/ops\/watch\/look\.mjs /],
   ['MCP endpoint', /\/mcp\/server\.mjs /],
   ['MCP endpoint: its Souls\' sessions', /daemon\.mjs --home \S*\/mcp-sessions\//],

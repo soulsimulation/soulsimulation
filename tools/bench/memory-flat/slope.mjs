@@ -1,7 +1,7 @@
 // The memory table of #8107 from a run's samples: one row a process, its median after the warm-up, its median at the
 // end, the slope between and the verdict. Pure: samples in, rows out.
 //
-//   node tools/bench/memory-flat/slope.mjs <run folder> [--from <minute>] [--to <minute>] [--slope-mb-h <n>] [--end-pct <n>] [--json]
+//   node tools/bench/memory-flat/slope.mjs <run folder> [--from <minute>] [--to <minute>] [--slope-mb-h <n>[,<name>=<n>...]] [--end-pct <n>] [--json]
 //
 // A sample is {m, name, mb, n, ...}: `m` minutes since the load began, `mb` the gauge (the world's own bytes in use;
 // proportional set size for the others, summed over a service's processes), `n` how many processes it was summed over.
@@ -39,12 +39,19 @@ export function medians(samples, { from = WARM_MIN, to = Infinity, bucket = BUCK
   return [...by].sort((a, b) => a[0] - b[0]).map(([k, xs]) => ({ m: from + (k + 0.5) * bucket, v: median(xs) }));
 }
 
+/** A slope bar from its words: `5` for every process, or `300,world=25`: 25 for those whose name begins so. */
+export function barOf(words) {
+  const [all, ...own] = String(words).split(','), by = own.map((x) => x.split('=')).map(([k, v]) => [k, Number(v)]);
+  if (![Number(all), ...by.map(([, v]) => v)].every((v) => v > 0)) throw new Error(`a slope bar is a number, or a number and name=number pairs: ${words}`);
+  return (name) => by.find(([k]) => name.startsWith(k))?.[1] ?? Number(all);
+}
+
 /** One process's row. A process with too few medians for a line has no verdict but `not measured`: never a pass. */
 export function row(name, samples, { slopeMbH = SLOPE_MB_H, endPct = END_PCT, ...span } = {}) {
   const ms = medians(samples, span), line = fit(ms.map((p) => ({ x: p.m / 60, y: p.v })));
   if (!line) return { name, first: ms[0]?.v ?? null, last: ms.at(-1)?.v ?? null, slope: null, noise: null, pct: null, verdict: 'not measured' };
   const first = ms[0].v, last = ms.at(-1).v, pct = first ? ((last - first) / first) * 100 : 0;
-  const over = [line.slope > slopeMbH && 'slope', pct > endPct && 'end'].filter(Boolean);
+  const over = [line.slope > (typeof slopeMbH === 'function' ? slopeMbH(name) : slopeMbH) && 'slope', pct > endPct && 'end'].filter(Boolean);
   return { name, first, last, slope: line.slope, noise: line.noise, pct, verdict: over.length ? `over (${over.join(', ')})` : 'flat' };
 }
 
@@ -66,10 +73,10 @@ export function table(rs, { from = WARM_MIN, to = null } = {}) {
 export const readSamples = (dir) => readFileSync(join(dir, 'samples.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
 
 if (isMain(import.meta.url)) {
-  const a = process.argv.slice(2), opt = (k, d) => { const i = a.indexOf(`--${k}`); return i < 0 ? d : Number(a[i + 1]); };
+  const a = process.argv.slice(2), word = (k, d) => { const i = a.indexOf(`--${k}`); return i < 0 ? d : a[i + 1]; }, opt = (k, d) => Number(word(k, d));
   const dir = a[0], from = opt('from', WARM_MIN), to = opt('to', Infinity);
   const expected = existsSync(join(dir, 'expected.json')) ? JSON.parse(readFileSync(join(dir, 'expected.json'), 'utf8')) : [];
-  const rs = rows(readSamples(dir).filter((s) => s.name), { expected, from, to, slopeMbH: opt('slope-mb-h', SLOPE_MB_H), endPct: opt('end-pct', END_PCT) });
+  const rs = rows(readSamples(dir).filter((s) => s.name), { expected, from, to, slopeMbH: barOf(word('slope-mb-h', SLOPE_MB_H)), endPct: opt('end-pct', END_PCT) });
   console.log(a.includes('--json') ? JSON.stringify(rs, null, 1) : table(rs, { from, to }));
   process.exitCode = failed(rs).length ? 1 : 0;
 }
