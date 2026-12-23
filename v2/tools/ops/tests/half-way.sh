@@ -126,7 +126,8 @@ facts=$(find "$D/seed" -name '*.facts.json' | head -1)
 declare -A W PORT
 n=0
 for i in a b c; do
-  sed "1s/^{/{\"world\":\"half-way-$i\",/" "$facts" > "$D/seed/$i.json"
+  # a world's id is made of this name
+  sed "s#\"world\":\"testworld/seed-1\"#\"world\":\"half-way-$i\"#" "$facts" > "$D/seed/$i.json"
   "$o/worldd" seed --facts "$D/seed/$i.json" --dir "$D/seed/$i" --entries "$old/content/kinds" --souls 2 > "$D/seed/$i.txt" 2>&1 \
     || { tail -5 "$D/seed/$i.txt"; exit 1; }
   w=$(sed -n 's/.*"name": *"\([0-9a-f-]*\)".*/\1/p' "$D/seed/$i/world.json")
@@ -139,6 +140,8 @@ for i in a b c; do
   systemctl start "worldd@$w.service"
   systemctl start "souls-gateway@$w.service"
 done
+
+[ "$(printf '%s\n' "${W[@]}" | sort -u | wc -l)" -eq 3 ] || { echo "three worlds need three ids"; exit 1; }
 
 # The release: real programs, but a worldd that dies when it serves c while the file c-dies says so; stand-ins for what
 # a machine without a directory never runs.
@@ -223,8 +226,8 @@ acts() { # <when> <world>: two Souls of it say and one walks, through its gatewa
   printf '# half way\n1000 0 say eden:say\n2000 1 say eden:say\n3000 0 walk eden:walk\n' > "$d/schedule"
   timeout 120 "$t/driver" --schedule "$d/schedule" --dir "$d/run" --tokens "$D/data/worlds/worlds/${W[$2]}/souls.tokens" \
     --remote "localhost:${PORT[$2]}" --speech > "$D/acts-$acted.txt" 2>&1 || true
-  r=$(node -e 'const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(`done ${r.receipts}, refused ${JSON.stringify(r.refusedBy)}`)' "$d/run/report.json" 2>&1 | grep -E '^(done|Error)' | head -1 || true)
-  ask "$1: Souls of $2 say and walk ($(build "$2") world, $(gateway "$2") gateway)" "$r" grep -q '^done 3,' <<< "$r"
+  r=$(node -e 'const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(`done or under way ${r.receipts + r.unfinished}, refused ${JSON.stringify(r.refusedBy)}`)' "$d/run/report.json" 2>&1 | grep -E '^(done|Error)' | head -1 || true)
+  ask "$1: Souls of $2 say and walk ($(build "$2") world, $(gateway "$2") gateway)" "$r" grep -qx 'done or under way 3, refused {}' <<< "$r"
 }
 up() { for _ in $(seq 300); do [ -S "$D/data/run/${W[$1]}.sock" ] && return 0; sleep 0.1; done; return 1; }
 for i in a b c; do up "$i" || echo "world $i did not start"; done

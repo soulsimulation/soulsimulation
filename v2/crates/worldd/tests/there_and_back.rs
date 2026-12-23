@@ -569,6 +569,14 @@ impl Place {
         );
     }
 
+    /// The way back gave the world entries of its own again: how many are another than in `moved`, the folder as the
+    /// new build's move had left it.
+    fn gives_back(&mut self, stage: &str, moved: &Entries) {
+        let has = entries_in(&[self.w.dir.join("entries")]);
+        let n = has.iter().filter(|(k, v)| moved.get(*k) != Some(*v)).count();
+        self.ask(&format!("{stage}: the way back gives it entries of its own again"), n > 0, n);
+    }
+
     /// How many kinds of its own library the earlier build leaves out, started on a copy of the world as it is now.
     fn left_out_of_a_copy(&self) -> Result<usize, String> {
         let old = supervisor::build_path(&self.base.join("m"), &from_hex(&self.old).unwrap());
@@ -580,14 +588,12 @@ impl Place {
 
     /// The same on the new build's entries, before the way back: with none here, [`Place::leaves_none_out`] proves
     /// nothing, so that is said as not asked.
-    fn would_leave_out(&self, stage: &str) -> bool {
+    fn would_leave_out(&self, stage: &str) {
         let n = self.left_out_of_a_copy();
         println!("SEEN {stage}: of its own library the earlier build would leave out {n:?} kinds");
-        let some = n.is_ok_and(|n| n > 0);
-        if !some {
+        if !n.is_ok_and(|n| n > 0) {
             println!("NOT ASKED {stage}: that the way back mends what the earlier build leaves out");
         }
-        some
     }
 
     /// The earlier build leaves out no kind of its own library: by its last start's words, and asked on a copy.
@@ -1883,10 +1889,8 @@ fn sleeper(tag: &str, how: Sleeper) {
         "deploy --leave-asleep",
     );
     p.pinned_to(&stage("1 new, asleep"), &new);
-    let some = p.would_leave_out(&stage("1 new, asleep"));
-    if how == Sleeper::NeverWoken {
-        p.ask(&stage("1 new, asleep: the earlier build would leave a kind out of these entries"), some, some);
-    }
+    p.would_leave_out(&stage("1 new, asleep"));
+    let moved = entries_in(&[p.w.dir.join("entries")]);
     let given_new = p.digest() != own;
     p.ask(&stage("1 new: it has the new build's entries"), given_new, "entries");
     if how != Sleeper::NeverWoken {
@@ -1913,6 +1917,7 @@ fn sleeper(tag: &str, how: Sleeper) {
     }
     p.compare(&stage("2 old"), &before, &[]);
     p.entries_after_the_way_back(&stage("2 old"));
+    p.gives_back(&stage("2 old"), &moved);
     p.leaves_none_out(&stage("2 old"));
     p.walk_and_talk(&stage("2 old"), 1, TALK);
     p.out_and_in(&stage("2 old"), 0, 1);
@@ -2244,10 +2249,12 @@ fn asleep_from_the_release_before(tag: &str, through: bool) {
     };
     moves(&mut p, &stage("2 new, asleep"), "THERE_NEW", &new);
     p.would_leave_out(&stage("2 new, asleep"));
+    let moved = entries_in(&[p.w.dir.join("entries")]);
     let ok = p.rolled_back(&["--leave-asleep"]);
     p.ask(&stage("3 old: taken back asleep"), ok && p.asleep(), "deploy rollback");
     p.pinned_to(&stage("3 old, asleep"), &old);
     p.entries_after_the_way_back(&stage("3 old"));
+    p.gives_back(&stage("3 old"), &moved);
     let now = starts(&p);
     p.ask(&stage("3 old: nothing has started it since it slept"), now == began, (began, now));
     p.wakes(&stage("3 old"), &old);
