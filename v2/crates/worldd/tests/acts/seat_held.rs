@@ -32,7 +32,7 @@ fn i7192_a_jump_while_flopped_on_the_sofa_is_refused_with_what_holds_the_body() 
     let detail = a.detail();
     println!("#7192 jump: {jump:?} {detail:?}");
     // #8122: the refusal's own next step, taken, makes the act possible.
-    let rise = a.act("souls:rise", None, BTreeMap::new());
+    let rise = a.act("test:rise", None, BTreeMap::new());
     let again = a.act("test:jump", Some(w1()), BTreeMap::new());
     println!(
         "#8122 rise: {rise:?}, jump again: {again:?} {:?}",
