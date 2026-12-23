@@ -91,6 +91,7 @@ mod route;
 pub mod steps;
 mod turning;
 mod wait_told;
+pub(crate) use wait_told::told_of;
 
 type R<T> = Result<T, Refusal>;
 
@@ -8232,6 +8233,7 @@ impl Engine {
         for mut e in effects {
             if let Some((intent, soul)) = by
                 && !steps::own_leave_row(&e)
+                && !said_to_one(&e)
             {
                 e.envelope.cause = Cause::Intent(intent);
                 e.envelope.actor = Actor::Soul(soul);
@@ -10444,7 +10446,7 @@ impl Engine {
             .stream
             .drain(..)
             .map(|mut e| {
-                if steps::own_leave_row(&e) {
+                if steps::own_leave_row(&e) || said_to_one(&e) {
                     return e;
                 }
                 e.envelope.cause = Cause::Intent(intent);
@@ -10713,10 +10715,18 @@ impl Engine {
                     self.drop_grip(tree, activity, m.body, now, world);
                 }
                 self.activities.next = tree.next();
+                // #9552: told of as any body is, the last one too: no mate is left, but the public and the history read it.
+                let named = self.told_of(tree, activity, m.body);
+                let who = (m.body, soul, named);
                 match why {
-                    WorldLeave::Gone(since) => self
-                        .activities
-                        .member_gone(tree, activity, audience, m.body, soul, since, world),
+                    WorldLeave::Gone(since) => self.activities.member_gone(
+                        tree,
+                        (activity, part),
+                        audience,
+                        who,
+                        since,
+                        world,
+                    ),
                     WorldLeave::Withdrawn(_) => Ok(()),
                 }
             }
@@ -10750,14 +10760,14 @@ impl Engine {
             );
         }
         if let (true, Some(part)) = (kept, part) {
-            self.activities.next = tree.next();
-            let missing = match why {
+            let why = match why {
                 WorldLeave::Withdrawn(why @ sim::activity::CLAIMS_NOT_RESTORED) => why,
                 _ => replica::activity::MEMBER_GONE,
             };
+            // #9552: a Soul is told of as its body is.
+            let missing = self.told_of(tree, activity, m.body).then_some(soul);
             if let Err(r) =
-                self.activities
-                    .hold_kept_missing(tree, activity, part, (soul, missing), world)
+                self.say_hold_kept(tree, activity, part, (why, Some(missing)), None, world)
             {
                 eprintln!("worldd: a kept hold was not named: {r}");
             }
@@ -10848,7 +10858,7 @@ impl Engine {
                 "worldd: {} not laid down at its holder's retire: {r}; held on by the rest",
                 show(part)
             );
-            self.kept_word(tree, activity, part, now, by)?;
+            self.kept_word(tree, activity, part, None, now, by)?;
         }
         Ok(())
     }
@@ -10899,29 +10909,57 @@ impl Engine {
                 effects,
                 holders: Vec::new(),
             }),
-            _ => self.kept_word(tree, activity, part, now, by)?,
+            _ => self.kept_word(tree, activity, part, Some(body), now, by)?,
         }
         Ok(())
     }
 
     /// The world's word that kept hold `activity` on `part` stays (`souls:hold-kept`,
-    /// `souls:holder-left-structure-kept`), for `by` at `now`.
+    /// `souls:holder-left-structure-kept`), caused by `by`'s intent at `now` and acted by the world: whose act it was is
+    /// not told to the one it is said to (#9552). `leaving`: a holder on its way out, still a member.
     fn kept_word(
         &mut self,
         tree: &mut Tree,
         activity: Id,
         part: Id,
+        leaving: Option<Id>,
         now: Micros,
         by: (Id, Id),
     ) -> R<()> {
-        self.activities.next = tree.next();
-        self.activities.hold_kept(
-            tree,
-            activity,
-            part,
-            "souls:holder-left-structure-kept",
-            (now, Actor::Soul(by.1), Cause::Intent(by.0)),
-        )
+        let why = ("souls:holder-left-structure-kept", None);
+        let by = (now, Actor::World, Cause::Intent(by.0));
+        self.say_hold_kept(tree, activity, part, why, leaving, by)
+    }
+
+    /// Says that crew `activity`'s hold on `part` is kept as it stands, and `why` (with the Soul missing, None for one
+    /// a member may not see): to each member whose hands are on the part, but one `leaving`, in an entry of its own
+    /// (#9552); with none left, once and to nobody, for the log.
+    fn say_hold_kept(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        part: Id,
+        why: (&'static str, Option<Option<Id>>),
+        leaving: Option<Id>,
+        by: (Micros, Actor, Cause),
+    ) -> R<()> {
+        let mut to: Vec<Option<Id>> = holds_on(tree, activity)
+            .filter(|h| h.load == part && h.phase != grips::RELEASED)
+            .into_iter()
+            .flat_map(|h| h.holds)
+            .map(|k| k.body)
+            .filter(|b| Some(*b) != leaving && self.member(activity, *b))
+            .map(Some)
+            .collect();
+        if to.is_empty() {
+            to.push(None);
+        }
+        for holder in to {
+            self.activities.next = tree.next();
+            self.activities
+                .hold_kept(tree, activity, part, why, holder, by)?;
+        }
+        Ok(())
     }
 
     /// How a retiring last holder's structure is set down (0.135 A2): each part joined to `part` in the bay (it would
@@ -11752,12 +11790,21 @@ impl Engine {
                 hands,
             });
         }
-        let holders: Vec<Id> = h.holds.iter().map(|k| k.body).collect();
         for (body, ground, at, full, by_way) in stand_at {
-            // One kept from a member is "somebody", never named; who is in the crew the members know.
-            let known =
-                |id: Id| self.member(activity, id) || self.visible_beside(tree, activity, id);
-            let by_way = by_way.map(|id| known(id).then_some(id));
+            // Its own word (#9552): acted by itself and, at a walk's end, caused by its own join, so whose act or walk
+            // it came of is not in it.
+            let own = self.activities.members(activity).unwrap_or_default();
+            let own = own.iter().find(|m| m.body == body);
+            let by = match own.map(|m| (Actor::Soul(m.soul), Cause::Intent(m.intent))) {
+                Some((actor, join)) if actor != by.1 => {
+                    (by.0, actor, if all { by.2 } else { join })
+                }
+                _ => by,
+            };
+            // One a member may not see is "somebody", never named (#9552).
+            let named = |id: Id| self.told_of(tree, activity, id).then_some(id);
+            let holders: Vec<Option<Id>> = h.holds.iter().map(|k| named(k.body)).collect();
+            let by_way = by_way.map(named);
             self.activities.next = tree.next();
             self.activities.hold_out_of_reach(
                 tree,
@@ -13661,7 +13708,8 @@ impl Engine {
                 .and_then(|h| tree.node(h))
                 .and_then(|n| n.parent());
             if let Some(part) = part {
-                match self.kept_word(&mut tree, r.activity, part, now, (intent, soul)) {
+                let by = (intent, soul);
+                match self.kept_word(&mut tree, r.activity, part, None, now, by) {
                     Ok(()) => self.collect(Some((intent, soul))),
                     Err(e) => eprintln!("worldd: a kept hold was not named: {e}"),
                 }
@@ -13678,7 +13726,8 @@ impl Engine {
                     .and_then(|h| tree.node(h))
                     .and_then(|n| n.parent())
             {
-                match self.kept_word(&mut tree, r.activity, part, now, (intent, soul)) {
+                let by = (intent, soul);
+                match self.kept_word(&mut tree, r.activity, part, None, now, by) {
                     Ok(()) => self.collect(Some((intent, soul))),
                     Err(e) => eprintln!("worldd: a kept hold was not named: {e}"),
                 }
@@ -15491,6 +15540,13 @@ fn in_the_way(
                 .min_by_key(|o| plan_len([o.1[0] - at.x, o.1[1] - at.z]))
                 .map(|o| o.0)
         })
+}
+
+/// Whether `e` says a word to one member alone (#9552): its actor is that member or the world, never another.
+fn said_to_one(e: &Effect) -> bool {
+    let to_one = replica::activity::to_one;
+    let mut said = e.events.iter().flatten();
+    said.any(|v| to_one(v.name.as_str(), &v.fields).is_some())
 }
 
 /// `id`, or the outermost container of a kind in `closed` it is in (#8998, the hiding rule: a body in a closed container
