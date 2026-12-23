@@ -249,19 +249,25 @@ impl Room {
 
     /// The world's creator lets `thing` borrow the entry of kind `of`.
     async fn borrows(&mut self, thing: &str, of: &str) {
+        let of = Value::Text(Name::new(of).unwrap());
+        self.set(thing, import_eden::F_ENTRY, of).await;
+    }
+
+    /// The world's creator sets `field` of `thing`.
+    pub(super) async fn set(&mut self, thing: &str, field: u64, to: Value) {
         let node = Ref::Node(self.made[thing]);
         let (ws, god, sequence, version) = &mut self.god;
         loop {
             *sequence += 1;
             let op = Op::Set {
                 node,
-                field: import_eden::F_ENTRY,
-                to: Value::Text(Name::new(of).unwrap()),
+                field,
+                to: to.clone(),
             };
             let (got, _) = send(ws, edit_intent(&self.w, *god, *sequence, *version, op)).await;
             *version = (*version).max(got.version);
             if got.reason != "edit.stale" {
-                assert_eq!(got.kind, 1, "{thing} borrows {of}: {got:?}");
+                assert_eq!(got.kind, 1, "{thing}: field {field} is {to:?}: {got:?}");
                 return;
             }
         }
@@ -270,6 +276,27 @@ impl Room {
     pub(super) fn done(&mut self, who: usize, verb: &str, on: &str, named: &[(&str, &str)]) {
         let got = self.act(who, verb, on, named);
         assert_eq!(got.kind, 1, "{verb} {named:?}: {got:?}");
+    }
+
+    /// Soul `who` sets `thing` down on the top of `on`, where the world puts it.
+    pub(super) fn set_on(&mut self, who: usize, thing: &str, on: &str) {
+        let word = Value::Text(Name::new("place:on").unwrap());
+        let to = BTreeMap::from([(1, word), (2, self.made[on].to_value())]);
+        let got = self.hands[who].act("hands:set-down", self.made[thing], to);
+        assert_eq!(got.kind, 1, "{thing} set on {on}: {got:?}");
+    }
+
+    /// Where `thing` stands in what holds it, µm.
+    pub(super) fn at(&self, thing: &str) -> Vec3 {
+        let copy = served_copy(&self.w).0;
+        let tree = copy.tree();
+        let node = tree.node(tree.handle(self.made[thing]).unwrap()).unwrap();
+        node.place().expect("in the world").position
+    }
+
+    /// How a refusal names `thing`.
+    pub(super) fn said(&self, thing: &str) -> String {
+        replica::world_model::show(self.made[thing])
     }
 
     fn on(&self, who: usize, on: &str) -> Id {

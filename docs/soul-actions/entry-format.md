@@ -980,6 +980,12 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   can be taken out. A creator's own placing, in an edit, is not asked. A place open upwards states 1200 mm of height,
   whatever its rim's: what stands in it may stick out. The world asks this; the rules (`@souls/form-rules`) do not, so a
   test over every shipped case does (`tools/entry/room.test.mjs`).
+  A put, or a thing made into a place, is refused `place-blocked` when something loose on the same thing lies where it
+  would go, with what lies there and the next step (take it away, then ask again) (#9806). What stands in a slot is not
+  loose, and what the Soul could not take away itself bars nothing: a thing no hand carries, one that needs more hands
+  than its body has, one private to someone else. A set-down with no spot named goes to the middle of a top, so a slot there is
+  barred by the first cup set down: put a slot beside the middle where the top is also a place to set things on. The
+  world asks this; the rules (`@souls/form-rules`) do not.
   A thing no hand carries (`motion.how` other than `one_hand` and `two_hands`) comes into a hand only by a form that
   needs `moves` by `push` for it; any other form is refused `moves_by`.
   A `slot` argument the act leaves out whose selector is `free_slots` `in` `this` and that no body takes (a rack's
@@ -988,7 +994,8 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   must be held or within reach, else `out-of-reach` by its name, before any walk (#7196). Within reach is measured from
   the slot's stand point. A walk may end 300 mm from its point: where the thing would be out of reach from there, the
   walk ends on the point, or as much nearer the thing as the put needs, never more than those 300 mm (#8799). A slot whose kinds do not
-  take the thing the form puts there is passed over; when none of them takes it, `child-not-admitted` (#8745).
+  take the thing the form puts there is passed over; when none of them takes it, `child-not-admitted` (#8745). So is
+  one where something loose lies in the way; when no other is free, `place-blocked` (#9806).
   One whose selector is `free_slots` `in` `here` or `parent` and that no body takes (a board's patch a held sheet is
   mounted in) is bound after the things too: of the things its selector ranks, none private to someone else, carried
   by a body or inside a closed container the Soul may not see in, the first with a free place whose kinds take the
