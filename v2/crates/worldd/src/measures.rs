@@ -474,6 +474,7 @@ impl Measures {
             ",\"takes\":{{\"beyond_arm\":{}}}",
             TAKES_BEYOND_ARM.load(Ordering::Relaxed)
         );
+        OWED_MAPS.json(&mut o);
         STREAM.json("stream", &mut o);
         let _ = write!(o, ",\"stream_queue\":{{{}}}", STREAM_QUEUE.fields());
         let shown = STREAM_SHOWN_WALL_MS.load(Ordering::Relaxed);
@@ -958,6 +959,67 @@ pub static FROZEN_KEPT: AtomicU64 = AtomicU64::new(0);
 /// found no place to stand that reaches it (`takes.beyond_arm` in `health.json`, #8860). A count since the process
 /// started, with nothing about the thing or the body; not in the log or the state.
 pub static TAKES_BEYOND_ARM: AtomicU64 = AtomicU64::new(0);
+
+/// The loads let go with no walkers' map and the thread that prepares theirs (`owed_maps` in `health.json`, #9369):
+/// one map at a time (`limit`), so a load past it waits for its turn, and no edit or set-down waits for any.
+pub struct OwedMaps {
+    /// The loads owed a map after the last tick, and whether one is asked for and not back.
+    loads: AtomicU64,
+    out: AtomicU64,
+    asked: AtomicU64,
+    installed: AtomicU64,
+    /// The longest preparation, on its own thread.
+    longest_us: AtomicU64,
+}
+
+/// The most owed maps prepared at once.
+pub const OWED_MAPS_LIMIT: u64 = 1;
+
+/// This process's owed maps.
+pub static OWED_MAPS: OwedMaps = OwedMaps {
+    loads: AtomicU64::new(0),
+    out: AtomicU64::new(0),
+    asked: AtomicU64::new(0),
+    installed: AtomicU64::new(0),
+    longest_us: AtomicU64::new(0),
+};
+
+impl OwedMaps {
+    /// Clock thread, after a tick.
+    pub fn owed(&self, loads: usize, out: bool) {
+        self.loads.store(loads as u64, Ordering::Relaxed);
+        self.out.store(u64::from(out), Ordering::Relaxed);
+    }
+
+    /// Clock thread: a map asked for.
+    pub fn asked(&self) {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Clock thread: a map installed.
+    pub fn installed(&self) {
+        self.installed.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The preparing thread: a map prepared or refused.
+    pub fn took(&self, us: u64) {
+        self.longest_us.fetch_max(us, Ordering::Relaxed);
+    }
+
+    /// `,"owed_maps":{"limit":1,"loads":n,"out":n,"asked":n,"installed":n,"longest_us":n}`
+    pub fn json(&self, o: &mut String) {
+        let n = |a: &AtomicU64| a.load(Ordering::Relaxed);
+        let _ = write!(
+            o,
+            ",\"owed_maps\":{{\"limit\":{OWED_MAPS_LIMIT},\"loads\":{},\"out\":{},\"asked\":{},\"installed\":{},\"longest_us\":{}}}",
+            n(&self.loads),
+            n(&self.out),
+            n(&self.asked),
+            n(&self.installed),
+            n(&self.longest_us)
+        );
+    }
+}
 
 /// This process's sunk bodies.
 pub static SUNK: Sunk = Sunk {

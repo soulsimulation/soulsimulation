@@ -134,6 +134,7 @@
 // worldd's real clock (`Real`): the one place the process reads time.
 #![allow(clippy::disallowed_methods)]
 
+mod owed_map;
 mod support_facts;
 
 use crate::acts::{self, Acts};
@@ -431,6 +432,8 @@ pub enum Event {
     Held(Box<(Id, R<Option<buildsafe::PreparedMaps>>)>),
     /// A crew's take or seating with the walkers' maps prepared from its part (0.135 A2), or its refusal.
     Part(Box<PartChecked>),
+    /// #9369: the walkers' map of a load let go without one, or why there is none yet.
+    Owed(Box<owed_map::Back>),
     /// A lift's way that turns its load, searched off the clock by the way thread (0.135 R2), or its refusal.
     Way(Box<(engine::WayAsk, engine::Way)>),
     /// A crew's way with its part, searched there too (#6034), or its refusal.
@@ -2114,6 +2117,9 @@ struct Clock {
     held: BTreeMap<Id, Held>,
     /// Those maps back since the last tick, committed (or refused) at the next ([`Clock::helds`]).
     held_back: Vec<(Id, R<Option<buildsafe::PreparedMaps>>)>,
+    /// #9369: the loads let go without the walkers' map, and their maps back since the last tick.
+    owed: owed_map::Owing,
+    owed_back: Vec<owed_map::Back>,
     /// Crews' takes and seatings with their maps, committed (or refused) at the next tick (0.135 A2).
     seated: Vec<PartChecked>,
     ground_writes: GroundWrites,
@@ -2448,6 +2454,8 @@ enum CheckJob {
     Held(Box<(Id, Vec<Effect>, u64)>),
     /// A crew's take or seating (0.135 A2), with the replica's version when it was written.
     Part(Box<(crate::assembly::Ready, u64)>),
+    /// #9369: the walkers' map of a load already let go where it lies.
+    Owed(Box<owed_map::Ask>),
     Wear(Box<WearRequest>),
     /// B12b: the same checked edit back, an affected body having walked out of its prepared triangle; placed again
     /// on its kept surfaces as the bodies stand now, nothing else prepared again.
@@ -3540,12 +3548,58 @@ impl Clock {
             self.names_only_given(answer, given),
             "a refusal that says something is not there names a thing nobody asked for: {answer:?}, asked for {given:?}"
         );
+        let seated = self.seated_said(answer);
+        let answer = seated.as_ref().unwrap_or(answer);
         let unsaid = self.unsaid(answer, given);
         let answer = unsaid.as_ref().unwrap_or(answer);
         encode(&Value::Map(
             [(1, self.version()), (2, answer.to_value())].into(),
         ))
         .unwrap_or_default()
+    }
+
+    /// #8122: a Soul's act refused because its own seat holds its legs (`resource-held` by the seat's claim, as the
+    /// body's claims word it: [`replica::bodies::by_own`]) says what the Soul can act on: the thing it sits, lies or
+    /// stands in, and the rise that frees it. The claims know no thing; the seats do, and every answer is written here.
+    /// None for any other refusal, and for a body no seat holds.
+    fn seated_said(&self, answer: &Answer) -> Option<Answer> {
+        let Answer::Refused {
+            actor: Actor::Soul(soul),
+            reason,
+            detail: Some(words),
+            ..
+        } = answer
+        else {
+            return None;
+        };
+        let by_seat = replica::bodies::by_own(&sim::slots::seated_shape().name);
+        // The claims' words end the hold's name with "; ": the seat's whole name, not one that only begins with it.
+        if reason.as_str() != "resource-held" || !words.contains(&format!("{by_seat}; ")) {
+            return None;
+        }
+        // A world with no lives keeps a Soul's body under the Soul's own id ([`body_of`]).
+        let body = match &self.life {
+            Some(l) => l.life.body_of(*soul)?,
+            None => *soul,
+        };
+        let slots = &self.bodies.as_ref()?.slots;
+        let thing = slots.held_by(body)?;
+        let how = match slots.stance(body) {
+            Some(sim::controller::Stance::Lie) => "lying",
+            Some(sim::controller::Stance::Stand) => "standing",
+            _ => "sitting",
+        };
+        let mut out = answer.clone();
+        if let Answer::Refused { detail, .. } = &mut out {
+            *detail = said(
+                reason.as_str(),
+                &format!(
+                    "you are {how} in {}, which holds your legs; next: rise, then ask again",
+                    replica::world_model::show(thing)
+                ),
+            );
+        }
+        Some(out)
     }
 
     /// Whether a Soul's refusal that says something is not there names only ids that Soul gave, or its own (#9226). With
@@ -5618,10 +5672,11 @@ impl Clock {
                     if let Some(check) = ground_check {
                         self.ground_writes.written(check, self.replica.version());
                     }
-                    // A lift or landing written without prepared maps (its holder's place left in its footprint)
-                    // goes to the walkers whole, as an ordinary part does.
+                    // A lift written without prepared maps (its holder's place left in its footprint) goes to the
+                    // checker's town whole. A landing so written is owed its map, and told with it ([`owed_map`]).
                     let town = town.or_else(|| {
-                        let generic = !crew_holders(&r).is_empty();
+                        let generic = !crew_holders(&r).is_empty()
+                            && r.step != crate::assembly::Step::GenericLanding;
                         generic.then(|| Arc::clone(&part))
                     });
                     if let (Some(w), Some(town)) = (&self.walkers, town) {
@@ -11154,6 +11209,7 @@ impl Clock {
         self.left_put(now);
         self.helds(now);
         self.crews_parts(now);
+        self.owed_maps(now);
         // #8385: the places of things this tick's commits moved, before a form or a move of this tick reads them.
         self.places_follow();
         self.start_forms(now);
@@ -11307,6 +11363,7 @@ impl Clock {
         // #8385: and of things the tick's later commits moved (a form's, a landing set down on the clock).
         self.places_follow();
         self.places_followed = 0;
+        self.owe_maps(now);
         // 6. The frozen copy, for the checkers and readers.
         let parts = std::mem::take(&mut self.parts);
         if !parts.is_empty() {
@@ -13137,6 +13194,8 @@ pub fn start<S: Storage + 'static>(
         made: Vec::new(),
         held: BTreeMap::new(),
         held_back: Vec::new(),
+        owed: owed_map::Owing::default(),
+        owed_back: Vec::new(),
         seated: Vec::new(),
         ground_writes: GroundWrites::default(),
         together: BTreeMap::new(),
@@ -13428,6 +13487,9 @@ pub fn start<S: Storage + 'static>(
                         c.edit_job_back();
                         c.made.push(*k);
                     }
+                    Event::Owed(k) => {
+                        c.owed_back(*k);
+                    }
                     Event::Part(k) => {
                         c.edit_job_back();
                         c.seated.push(*k);
@@ -13474,6 +13536,7 @@ pub fn start<S: Storage + 'static>(
                         );
                         c.outstanding = c.outstanding.saturating_sub(c.edits_out);
                         c.edits_out = 0;
+                        c.owed_gone();
                         c.forms.places_back(true);
                     }
                     Event::PlaceClassesFailed(why) => {
@@ -14348,6 +14411,13 @@ fn edit_checker(
                                         }
                                         Err(e) => return Err(refused(e)),
                                     };
+                                    // A served test's landing written as one whose holder is inside its footprint.
+                                    #[cfg(debug_assertions)]
+                                    let maps = maps.filter(|_| {
+                                        r.step != crate::assembly::Step::GenericLanding
+                                            || std::env::var_os("WORLDD_TEST_UNMAPPED_LANDING")
+                                                .is_none()
+                                    });
                                     if maps.is_none()
                                         && r.step == crate::assembly::Step::GenericLanding
                                     {
@@ -14379,6 +14449,36 @@ fn edit_checker(
                             hook(&r, part_maps_prepared(&checked));
                         }
                         if events.send(Event::Part(Box::new((r, checked)))).is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                    CheckJob::Owed(ask) => {
+                        // The snapshot first: the town then has every commit its map holds, and one more only makes
+                        // the answer stale. Nothing is waited for here ([`owed_map::ask`]).
+                        let snapshot = walkers.current();
+                        town.add(walkers.take());
+                        let needed = walkers.edited();
+                        let copy = publisher.wait_for(needed, Duration::ZERO);
+                        let ground = buildsafe::open_ground(&copy);
+                        let own = if copy.version() < needed {
+                            Err(owed_map::NoMap::stale(
+                                "the world at the last edit is not published yet",
+                            ))
+                        } else {
+                            match town.on(&copy, ground, false) {
+                                Some(t) if owed_map::unseen(t, &ask) => {
+                                    walkers.seed_again();
+                                    Err(owed_map::NoMap::stale(
+                                        "the checker's town is read from the walkers' again",
+                                    ))
+                                }
+                                Some(t) => Ok(t.duplicate()),
+                                None => Err(owed_map::NoMap::stale("no ground to add the load to")),
+                            }
+                        };
+                        let souls = buildsafe::souls(&copy, &kinds);
+                        if !owed_map::ask(*ask, own, souls, snapshot, &events) {
                             break;
                         }
                         continue;

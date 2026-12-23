@@ -80,6 +80,18 @@ test('#9210: a dancer\'s moves on its own place are no change to the floor, and 
   assert.deepEqual([of('together/dance_floor'), of('games/card_table'), of('seating/bench')], [[], [], []]);
 });
 
+test('a part that lists no places is worth a look where the thing has places of more than one sort, and passes', () => {
+  const gate = change => { const e = JSON.parse(readFileSync(`${root}content/kinds/containers/field_gate.json`, 'utf8')); change(e.forms.open.takes.side); return C.checkText(JSON.stringify(e)); };
+  const bare = gate(side => { delete side.of; });
+  assert.deepEqual(bare.findings, []);
+  assert.deepEqual(bare.warnings.map(w => [w.rule, w.path]), [['part-any-place', 'forms.open.takes.side']]);
+  assert.match(bare.warnings[0].reason, /stand points, grip points/);
+  assert.deepEqual(gate(() => {}).warnings, []);
+  // rooms alone: any of them fits, so nothing is said
+  assert.deepEqual(C.checkText(readFileSync(`${root}content/kinds/places/house.json`, 'utf8')).warnings, []);
+  for (const of of [[], ['front', 'front'], ['cellar'], 'front']) assert.ok(gate(side => { side.of = of; }).findings.some(x => x.path === 'forms.open.takes.side.of'), JSON.stringify(of));
+});
+
 test('card: a card with a purpose text over 80 characters is refused, with the field and the fix', () => {
   const long = JSON.parse(FIX.card()); long.card = {text: 'card'}; long.text.card = 'A kettle: fill it, switch it on, and it boils water for tea, which you can then pour into a cup.';
   const f = C.checkText(JSON.stringify(long)).findings;

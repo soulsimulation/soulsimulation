@@ -540,6 +540,71 @@ fn a3_6940_a_walk_to_where_a_holder_stands_takes_another_place() {
     );
 }
 
+/// #7773, the read of cut 2f: [`a3_6940_a_walk_to_where_a_holder_stands_takes_another_place`] with a holder whose claim
+/// does not run, as a crew restored after a restart without its claims: the world's contacts say it holds
+/// ([`sim::host::Runner::holders`]), so it keeps the same room.
+#[test]
+fn i7773_a_walk_to_where_a_holder_with_no_claim_stands_takes_another_place() {
+    let (town, ground) = town();
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let held_at = Vec3::new(at1().x + 3_000_000, 0, at1().z);
+    let p1 = town.surfaces[&ground]
+        .place(w1(), frame, at1(), Quat::IDENTITY)
+        .expect("on the ground");
+    let ph = town.surfaces[&ground]
+        .place(still(), frame, held_at, Quat::IDENTITY)
+        .expect("on the ground");
+    let mut b = Bodies::new(town, 50_000).expect("the bodies");
+    b.add_body(humanoid(), p1).expect("a body");
+    b.add_body(humanoid(), ph).expect("a body");
+    b.runner.crews(BTreeSet::from([still()]));
+    b.runner.holders(BTreeSet::from([still()]));
+    assert!(
+        b.runner
+            .controller
+            .claims(still())
+            .is_some_and(|k| k.running().is_empty()),
+        "no claim of the holder's runs"
+    );
+    let (mut ended, mut entries) = (Vec::new(), Vec::new());
+    send(&mut b, w1(), id(6940), held_at);
+    let mut moved = 0;
+    for _ in 0..400 {
+        tick(&mut b, &mut ended, &mut entries);
+        moved = moved.max(gap_of(place(&b, still()), held_at));
+        if ended.iter().any(|(i, _)| *i == id(6940)) {
+            break;
+        }
+    }
+    let end = place(&b, w1());
+    let aside = entries
+        .iter()
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|v| v.name.as_str() == "souls:step-aside")
+        .count();
+    println!(
+        "i7773: the walk ended {ended:?} at {} us, {} um from the holder; the holder moved {moved} um; step asides \
+         {aside}",
+        b.runner.now,
+        gap_of(end, held_at)
+    );
+    assert_eq!(moved, 0, "the holder never moves");
+    assert_eq!(aside, 0, "nobody is stepped aside");
+    assert_eq!(
+        ended,
+        vec![(id(6940), Ok(()))],
+        "the walk ends done, at another place"
+    );
+    assert!(
+        gap_of(end, held_at) >= APART,
+        "it stands clear of the holder: {} um",
+        gap_of(end, held_at)
+    );
+}
+
 /// #6940's co-member scene, not a rack: the ringed walker's walk is stalled behind the still body in the gap, its only
 /// way ([`stalled`]). The two are members of one started activity, both in its crew, and the still body then takes a
 /// hold with one hand. With `shares`, the two hold each other ([`sim::host::Runner::holding_each_other`]). The world
@@ -863,4 +928,87 @@ fn i9409_a_step_held_off_for_a_moment_or_not_the_ladders_goes_on() {
             assert_eq!(steps_named(&entries, who), 0, "nothing more is written");
         }
     }
+}
+
+/// Material across the way of two bodies at once.
+struct Across([Material; 2]);
+
+impl sim::controller::Joint for Across {
+    fn crews(&mut self, _: replica::time::Micros) -> Vec<(Id, Vec<Id>)> {
+        Vec::new()
+    }
+    fn has_obstacles(&self) -> bool {
+        true
+    }
+    fn passes(&self, c: &sim::controller::Controller, step: [sim::mover::Body; 2]) -> bool {
+        self.0.iter().all(|m| m.passes(c, step))
+    }
+    fn admit(
+        &mut self,
+        _: Id,
+        _: replica::time::Micros,
+        _: &sim::controller::Controller,
+        _: &dyn Fn(Id) -> Option<[sim::mover::Body; 2]>,
+    ) -> bool {
+        true
+    }
+}
+
+/// #9409, after the step ends: the stepped body gets no order, the material stays across the gap for 40 s, and it bars
+/// the walker too, so the walker waits until its order ends. The body is free again, so the ladder could pick it round
+/// after round for the same walker; it asks once a climb, so the step is written once and its stop once, and the
+/// walker's order ends by the ladder's ordinary name.
+#[test]
+fn i9409_a_body_held_off_is_not_stepped_aside_again_and_again_for_one_walker() {
+    let mut b = ringed_south(Vec3::new(at1().x - 10_000_000, 0, at1().z - 3_000_000));
+    let (mut ended, mut entries) = (Vec::new(), Vec::new());
+    send(&mut b, w1(), id(6188), out());
+    let who = still();
+    let never = |who, from, to, past| Material {
+        who,
+        from,
+        to,
+        past,
+        open: i64::MAX,
+        now: 0,
+    };
+    let mut across = Across([
+        never(who, gap(), gap(), 0),
+        never(w1(), at1(), out(), 200_000),
+    ]);
+    let (mut begun, mut over) = (Vec::new(), None);
+    let mut was = false;
+    for _ in 0..800 {
+        let now = b.runner.now + b.runner.tick;
+        ended.extend(b.step_jointly(now, &mut across));
+        entries.extend(std::mem::take(&mut b.wind_log));
+        let carried = b.runner.controller.carried(who);
+        if carried && !was {
+            begun.push(b.runner.now);
+            let from = place(&b, who);
+            let line = b.runner.controller.track_line(who);
+            let to = *line.and_then(<[Vec3]>::last).expect("the ladder's step");
+            across.0[0] = never(who, from, to, gap_of(from, to) / 4);
+        }
+        was = carried;
+        if over.is_none() && !ended.is_empty() {
+            over = Some(b.runner.now);
+        }
+    }
+    println!(
+        "#9409 again: steps begun {begun:?}, {} written; the walk over at {over:?}: {ended:?}; the body at {:?}",
+        steps_named(&entries, who),
+        place(&b, who)
+    );
+    assert_eq!(begun.len(), 1, "asked once a climb");
+    assert_eq!(
+        steps_named(&entries, who),
+        2,
+        "the step, and where it stopped"
+    );
+    assert!(!b.runner.controller.carried(who), "free again");
+    assert!(
+        matches!(&ended[..], [(i, Err(e))] if *i == id(6188) && e.contains("goal-unreachable")),
+        "ended once, by the ordinary name: {ended:?}"
+    );
 }

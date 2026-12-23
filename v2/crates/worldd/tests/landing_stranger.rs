@@ -293,6 +293,7 @@ impl Case {
 }
 
 include!("landing_stranger/positions.rs");
+include!("landing_stranger/released_map.rs");
 
 fn distance(a: Vec3, b: Vec3) -> i64 {
     (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
@@ -954,6 +955,14 @@ fn pen_at(tag: &str, east: i64) -> (Case, Id, Vec3, Vec3) {
 
 /// [`pen_at`] with more boxes `more` (name, where, half sizes, height).
 fn pen_with(tag: &str, east: i64, more: &[(&str, Vec3, [i64; 2], i64)]) -> (Case, Id, Vec3, Vec3) {
+    let (mut c, at, inside) = pen_walls(tag, more);
+    let crew = c.crew("crate", at, &crate_entry());
+    c.carry(Vec3::new(east, 0, 0));
+    (c, crew, at, inside)
+}
+
+/// The pen with Soul 2 inside, before the crew takes its crate up at the first point.
+fn pen_walls(tag: &str, more: &[(&str, Vec3, [i64; 2], i64)]) -> (Case, Vec3, Vec3) {
     let at = p(0, 8 * M);
     let x = at.x + 4 * M;
     let walls = [
@@ -979,9 +988,7 @@ fn pen_with(tag: &str, east: i64, more: &[(&str, Vec3, [i64; 2], i64)]) -> (Case
     });
     let inside = Vec3::new(x + 1_500_000, 0, at.z);
     c.walk(2, inside);
-    let crew = c.crew("crate", at, &crate_entry());
-    c.carry(Vec3::new(east, 0, 0));
-    (c, crew, at, inside)
+    (c, at, inside)
 }
 
 /// The crate's outline on the plan, held between carriers at `a` and `b` (it lies along the line between them, 600 ×
