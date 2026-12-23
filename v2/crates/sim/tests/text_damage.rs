@@ -461,6 +461,25 @@ fn an_end_that_is_missing_comes_back() {
     }
 }
 
+/// A damaged last entry of the removal list comes back from the copy as well.
+#[test]
+fn a_damaged_last_entry_of_the_list_comes_back() {
+    let w = World::new("last-entry");
+    let (ids, _) = three(&w);
+    let store = w.open();
+    take(&store, ids[0], Grade::Hidden);
+    take(&store, ids[2], Grade::Hidden);
+    drop(store);
+    let last = w.copied();
+    let mut list = w.file("removed");
+    *list.last_mut().expect("an entry") ^= 1;
+    w.put("removed", &list);
+    let store = w.open();
+    assert_eq!(store.regain(&last).unwrap(), 1);
+    assert_eq!(all(&store, ids), ["removed", "two", "removed"]);
+    assert_eq!(store.regain(&last).unwrap(), 0);
+}
+
 /// The words' file has lost all it had, and the removal list still names one of them: its number stays taken.
 #[test]
 fn a_number_that_only_the_removal_list_has_stays_taken() {

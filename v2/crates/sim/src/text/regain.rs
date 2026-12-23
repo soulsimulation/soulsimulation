@@ -49,9 +49,8 @@ impl Store {
             // While an entry of the list is lost, it may have hidden any of these too (`damage`, rule 3).
             let filler = ix.history.iter().chain(&back).find(|e| e.fills()).copied();
             if let Some(filler) = filler {
-                let known = |r: &Id| {
-                    ix.removed.contains_key(r) || back.iter().any(|e| e.reference == *r)
-                };
+                let known =
+                    |r: &Id| ix.removed.contains_key(r) || back.iter().any(|e| e.reference == *r);
                 let held = words.iter().filter(|w| !known(&w.1)).map(|w| Removal {
                     reference: w.1,
                     ..filler
@@ -111,9 +110,9 @@ impl Store {
             .iter()
             .filter(|(_, b)| !read_removal(b).is_some_and(|e| e.fills()));
         let sound: BTreeSet<usize> = sound.map(|(at, _)| *at).collect();
-        let lacking = saved.iter().filter(|(at, b)| {
-            !here.contains(b) && (*at >= now_end || sound.contains(at))
-        });
+        let lacking = saved
+            .iter()
+            .filter(|(at, b)| !here.contains(b) && (*at >= now_end || sound.contains(at)));
         let lacking = lacking.filter_map(|(at, b)| Some((*at, read_removal(b)?)));
         // An entry that only fills a place counts while that place is not there again.
         let counts = |(at, e): &(usize, Removal)| match e.fills() {

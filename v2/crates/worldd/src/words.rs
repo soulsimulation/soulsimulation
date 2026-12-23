@@ -98,7 +98,9 @@ pub fn mend(text: &Arc<Store>) -> directoryd::backup::Mend {
             if back > 0 {
                 return Err(Refusal {
                     name: "text-short",
-                    detail: format!("{back} record(s) were missing at the end of its file and are back from the copy saved last"),
+                    detail: format!(
+                        "{back} record(s) were missing at the end of its file and are back from the copy saved last"
+                    ),
                 });
             }
         }
@@ -509,6 +511,8 @@ mod damage_tests {
         let last = copied();
         std::fs::write(dir.join("text"), &short[0].1).expect("written");
         let text = open();
+        // As a start does (`answers::start`).
+        text.number_from(1_000);
         let three = say(&text, "three");
         let entry = directoryd::backup::Entry {
             name: "text".into(),
