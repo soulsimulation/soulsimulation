@@ -297,6 +297,13 @@ impl Drop for Served {
     }
 }
 
+/// TRIAL: the program that seeds and serves.
+static PROGRAM: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+fn program() -> PathBuf {
+    let set = PROGRAM.lock().unwrap().clone();
+    set.unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_worldd")))
+}
+
 /// What a seeded world gives the test.
 struct Seeded {
     dir: PathBuf,
@@ -337,7 +344,7 @@ fn seed_entries(
         .map(|n| n.kind().clone())
         .expect("a thing with solids on the open ground");
     let dir = d.join("w");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_worldd"));
+    let mut command = Command::new(program());
     command
         .args(["seed", "--facts"])
         .arg(&facts)
@@ -461,7 +468,7 @@ fn serve_env(w: &Seeded, socket: &Path, bucket: Option<&Path>, envs: &[(&str, &s
 
 /// [`serve_env`], with the store as `worldd serve` is told it.
 fn serve_store(w: &Seeded, socket: &Path, store: Option<&str>, envs: &[(&str, &str)]) -> Served {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_worldd"));
+    let mut command = Command::new(program());
     command.envs(envs.iter().copied());
     command
         .args(["serve", "--dir"])
@@ -4320,6 +4327,8 @@ mod restart_overlap;
 mod step_out;
 #[path = "edit_served/take_entry.rs"]
 mod take_entry;
+#[path = "edit_served/trial_9512.rs"]
+mod trial_9512;
 #[path = "edit_served/two_bays.rs"]
 mod two_bays;
 
@@ -4751,11 +4760,14 @@ async fn a_move_far_off_the_ground_is_answered_and_so_is_the_next_edit() {
 fn yard_world(d: &Path) -> (String, BTreeMap<String, u64>) {
     yard_world_raised(d, 0)
 }
+static YARD_KINDS: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
 /// [`yard_world`] on ground raised `raise_mm` everywhere: the open ground's terrain is flat tiles at that height
 /// (as import-eden reads Eden's; at 0, the yard's own), and every thing at the world's root stands on it.
 fn yard_world_raised(d: &Path, raise_mm: i64) -> (String, BTreeMap<String, u64>) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let root = YARD_KINDS.lock().unwrap().clone();
+    let root = root
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds"));
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
     let mut texts = Vec::new();
