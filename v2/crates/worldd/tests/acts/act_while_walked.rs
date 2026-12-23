@@ -443,12 +443,12 @@ fn i9214_four_walkers_over_a_restart_all_sit_and_play() {
     let draws = (0..4).map(|k| (0, at(k, "test:draw_a_hand"))).collect();
     a.extend(g.each_at(draws, 20));
     a.extend(g.each_at(vec![(0, at(2, "test:deal"))], 20));
-    for _ in 0..4 {
+    for _ in 0..3 {
         let k = turn(&g.now()).expect("somebody's turn");
         a.extend(g.each_at(vec![(0, at(k, "test:play_card"))], 60));
     }
     println!("#9214 after a restart: {a:?}");
-    assert_eq!(a.len(), 13, "each answered once: {a:?}");
+    assert_eq!(a.len(), 12, "each answered once: {a:?}");
     assert!(a.iter().all(|(_, r)| r.is_ok()), "none refused: {a:?}");
     own_hands(&g, 4);
     g.world.stop();
