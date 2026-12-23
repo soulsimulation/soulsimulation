@@ -64,7 +64,9 @@ fn main() {
             println!("reads {h}\nwrites {h}");
             // #9486: the public stream's baseline formats, which a rollback says aloud and never refuses on.
             use replica::stream::public::{FORMAT, PACKED_FORMAT, PLAIN_FORMAT};
-            println!("stream-reads {PLAIN_FORMAT} {PACKED_FORMAT} {FORMAT}\nstream-writes {FORMAT}");
+            println!(
+                "stream-reads {PLAIN_FORMAT} {PACKED_FORMAT} {FORMAT}\nstream-writes {FORMAT}"
+            );
         }
         _ => std::process::exit(watchdog::run(&args)),
     }

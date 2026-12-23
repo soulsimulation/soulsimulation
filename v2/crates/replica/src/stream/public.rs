@@ -3554,7 +3554,10 @@ mod w16_snapshot_tests {
         assert_eq!(e.name, UNREAD_FORMAT);
         assert_eq!(
             e.detail,
-            format!("baseline format {}: this build reads 1 to {FORMAT}", FORMAT + 1)
+            format!(
+                "baseline format {}: this build reads 1 to {FORMAT}",
+                FORMAT + 1
+            )
         );
         // A baseline of a format it reads, with another header's hash, is still the old refusal.
         let mut other = read_map(&good, "public baseline").unwrap();
@@ -3562,7 +3565,10 @@ mod w16_snapshot_tests {
         let e = PublicPlayer::start(header.stored(), &encoded(&Value::Map(other)).unwrap())
             .err()
             .expect("another header's baseline is refused");
-        assert_eq!((e.name, e.detail.as_str()), ("public-stream-record", "baseline identity"));
+        assert_eq!(
+            (e.name, e.detail.as_str()),
+            ("public-stream-record", "baseline identity")
+        );
     }
 
     #[test]

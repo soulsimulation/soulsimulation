@@ -89,6 +89,15 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   the fault named; no restart is needed. A degraded world does not sleep, and the records it makes meanwhile wait
   for the stream as below. A stream that ends after serving (a local fault, such as the disk) says
   `"state":"stopped"` with its fault; a restart starts it again.
+- **A public stream this build cannot read** (#9486). A world that ran on a later build and was switched back may
+  hold a public stream in a format the older build does not read (`public-stream-format: baseline format <n>: this
+  build reads 1 to <m>`). No later try would read it, and the stream is derived from the log, so the world begins it
+  anew, once: the pointer goes, the spool is kept beside itself as `stream-backup.unread`, the store's head is
+  removed, and the stream is made again from the world's own source in a new generation. The journal says `worldd:
+  the public stream begins anew: …`, and `health.json` keeps `"stream_anew":{"why":…}` until the next start. The old
+  generations' files and the store's old objects are left where they are. Viewers wait for the new pointer as at any
+  start; a long log takes as long as a first start of the stream does. A build from before #9486 does not do this:
+  it stays degraded as above until the world is moved forward again.
 - **A public stream behind the world.** The stream writes each half second of the world as a part on its own thread:
   the part's files (its recovery objects, the chain's head, the part and its words, the pointer) are written, synced
   together with one wait on the disk, then named, each after the files it names (until late November 2026, four waits
