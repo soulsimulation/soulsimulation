@@ -139,6 +139,8 @@ mod check_times;
 mod owed_map;
 mod support_facts;
 
+use check_times::say_checked;
+
 use crate::acts::{self, Acts};
 use crate::bodies::{self, Ask, Asked, Bodies, Cut, HeldFrom, Placed};
 use crate::buildsafe;
@@ -5420,6 +5422,11 @@ impl Clock {
     fn crews_parts(&mut self, now: Micros) {
         let mut kept = Vec::new();
         for (mut r, mut checked, times) in std::mem::take(&mut self.seated) {
+            // #9568: read before anything below ends what it names.
+            let of = self
+                .engine
+                .as_ref()
+                .map_or((None, None), |e| e.check_is_for(&r));
             // A cancelled fit's callback belongs to that request alone. Even retry and
             // part_written would act on a replacement fit by the same crew.
             if r.step == crate::assembly::Step::ExplicitPut
@@ -5481,8 +5488,9 @@ impl Clock {
                         None
                     }
                 };
-                self.say_checked(
+                say_checked(
                     &r,
+                    of,
                     times.as_ref(),
                     match &answer {
                         Some(Ok(())) => "clear",
@@ -5517,7 +5525,7 @@ impl Clock {
                 if let Ok(Some(pm)) = &mut checked {
                     kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
                 }
-                self.say_checked(&r, times.as_ref(), "changed-or-occupied", now);
+                say_checked(&r, of, times.as_ref(), "changed-or-occupied", now);
                 continue;
             }
             // #7128: a lift written after the tick it was prepared for starts now.
@@ -5690,8 +5698,9 @@ impl Clock {
                     self.turns.0.insert(t.crew, t);
                 }
             }
-            self.say_checked(
+            say_checked(
                 &r,
+                of,
                 times.as_ref(),
                 done.as_ref().map_or_else(|e| e.name, |_| "written"),
                 now,

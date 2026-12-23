@@ -65,23 +65,16 @@ fn line(
     )
 }
 
-impl Clock {
-    /// Says how long check `r` took and what came of it, `answer` being `clear`, `written` or a refusal's name.
-    pub(super) fn say_checked(
-        &self,
-        r: &crate::assembly::Ready,
-        times: Option<&Times>,
-        answer: &str,
-        now: Micros,
-    ) {
-        let (Some(step), Some(spans)) = (step(r.step), times.and_then(|t| t.spans(Instant::now())))
-        else {
-            return;
-        };
-        let of = self
-            .engine
-            .as_ref()
-            .map_or((None, None), |e| e.check_is_for(r));
+/// Says how long check `r` took, `of` which load and for which act, and what came of it: `answer` is `clear`, `written`
+/// or a refusal's name.
+pub(super) fn say_checked(
+    r: &crate::assembly::Ready,
+    of: (Option<Id>, Option<Id>),
+    times: Option<&Times>,
+    answer: &str,
+    now: Micros,
+) {
+    if let (Some(step), Some(spans)) = (step(r.step), times.and_then(|t| t.spans(Instant::now()))) {
         eprintln!("{}", line(step, of, spans, now, answer));
     }
 }
