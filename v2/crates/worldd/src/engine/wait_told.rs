@@ -53,7 +53,7 @@ pub(super) struct LeaveSaid {
     refused: Option<(&'static str, Way)>,
     /// What it waits for instead, not said yet, and since when.
     since: Option<((&'static str, Way), Micros)>,
-    /// The step of another leave it was told with went through: its next refusal is said, whatever it is.
+    /// Another leave of its crew waits no more: its next refusal is said, whatever it is ([`Engine::one_is_over`]).
     again: bool,
 }
 
@@ -205,8 +205,8 @@ impl Engine {
     }
 
     /// Whose leaves crew `crew` is now told wait as leave `intent` does, refused `name` over `tested`: its own, those
-    /// nothing was said of yet, and those told the same as it whose own step was refused for nothing else. None while
-    /// what was said stands ([`LeaveSaid::due`]).
+    /// nothing was said of yet, those told the same as it whose own step was refused for nothing else, and every one it
+    /// is tried for ([`Engine::tried_for`]). None while what was said stands ([`LeaveSaid::due`]).
     pub(super) fn leaves_to_tell(
         &mut self,
         tree: &Tree,
@@ -217,6 +217,7 @@ impl Engine {
         let way = self.way_told(tree, crew, tested);
         let why = (name, way);
         let mut leavers = self.leavers(tree, crew);
+        let tried = self.tried_for(tree, crew, intent);
         let asked_since = leavers.keys().any(|id| !self.leave_said.contains_key(id));
         let mut was = None;
         if let Some(own) = self.leave_said.get_mut(&intent) {
@@ -227,7 +228,7 @@ impl Engine {
             was = Some(own.why());
         }
         leavers.retain(|id, _| match self.leave_said.get(id) {
-            Some(its) if *id != intent => {
+            Some(its) if !tried.contains(id) => {
                 let so_far = its.refused.is_none_or(|r| r == why);
                 its.crew == crew && (its.why() == why || Some(its.why()) == was && so_far)
             }
@@ -239,46 +240,75 @@ impl Engine {
                 name,
                 way,
                 told: BTreeSet::new(),
-                refused: (id == intent).then_some(why),
+                refused: None,
                 since: None,
                 again: false,
             });
             (own.crew, own.name, own.way) = (crew, name, way);
             (own.since, own.again) = (None, false);
             own.told.insert(name);
+            if tried.contains(&id) {
+                own.refused = Some(why);
+            }
         }
         Some(leavers.into_values().collect())
     }
 
-    /// Leave `intent` of crew `crew` waits no more, its own step gone through: whose wait that ends, its own body's
-    /// alone. None when nothing was said of it. What the others were told with it stands until their own step is tried.
+    /// Leave `intent` of crew `crew` waits no more, its step gone through: whose wait that ends, its own body's and
+    /// those of the leaves it was tried for ([`Engine::tried_for`]). None when nothing was said of it. What the others
+    /// were told with it stands until their own step is tried.
     pub(super) fn leave_goes_on(
         &mut self,
         tree: &Tree,
         crew: Id,
         intent: Id,
     ) -> Option<BTreeSet<Id>> {
-        self.leave_said.remove(&intent)?;
+        self.leave_said.get(&intent)?;
+        let tried = self.tried_for(tree, crew, intent);
+        let mut over = self.leavers(tree, crew);
+        over.retain(|id, _| tried.contains(id) && self.leave_said.contains_key(id));
+        self.leave_said.retain(|id, _| !tried.contains(id));
+        self.one_is_over(crew);
+        Some(over.into_values().collect())
+    }
+
+    /// It is said that a leave of crew `crew` waits no more. A client that keeps one wait for a crew drops it then, so
+    /// the next refusal of each other leave of the crew is said, though it was told that before.
+    fn one_is_over(&mut self, crew: Id) {
         for its in self.leave_said.values_mut().filter(|s| s.crew == crew) {
             its.again = true;
         }
-        Some(
-            self.leavers(tree, crew)
-                .remove(&intent)
-                .into_iter()
-                .collect(),
-        )
     }
 
-    /// Whose leaves of crew `crew` wait, by intent: the rows kept on it, and on the build it works for.
-    pub(super) fn leavers(&self, tree: &Tree, crew: Id) -> BTreeMap<Id, Id> {
+    /// The leaves of crew `crew`'s members that wait: the rows kept on it, and on the build it works for.
+    fn leaves_kept(&self, tree: &Tree, crew: Id) -> impl Iterator<Item = Act> {
         [Some(crew), steps::member_parent(tree, crew)]
             .into_iter()
             .flatten()
             .flat_map(|on| steps::leaves_kept_on(tree, on))
-            .filter(|a| self.member(crew, a.body))
+            .filter(move |a| self.member(crew, a.body))
+    }
+
+    /// Whose leaves of crew `crew` wait, by intent.
+    pub(super) fn leavers(&self, tree: &Tree, crew: Id) -> BTreeMap<Id, Id> {
+        self.leaves_kept(tree, crew)
             .map(|a| (a.id, a.body))
             .collect()
+    }
+
+    /// The leaves that leave `intent` of crew `crew` is tried for. Of those that wait on the load the crew carries for
+    /// a joined build one is tried for all ([`Engine::rest_before_leave`]); any other is tried for itself alone.
+    fn tried_for(&self, tree: &Tree, crew: Id, intent: Id) -> BTreeSet<Id> {
+        let of_all: BTreeSet<Id> = self
+            .leaves_kept(tree, crew)
+            .filter(|a| self.required_leave(tree, crew, a))
+            .map(|a| a.id)
+            .collect();
+        if of_all.contains(&intent) {
+            of_all
+        } else {
+            BTreeSet::from([intent])
+        }
     }
 
     /// Says wait `told` on `activity` (`souls:member-waiting`), with whose leaves wait, `leaving`.
@@ -323,7 +353,7 @@ impl Engine {
     }
 
     /// Kept leave `intent` has ended: its crew is told that what was said of it is over, when its member is still
-    /// there to be told. Another leave its word was said of too waits on.
+    /// there to be told. Another leave its word was said of too waits on, and is told so ([`Engine::one_is_over`]).
     pub(super) fn leave_wait_ended(
         &mut self,
         tree: &mut Tree,
@@ -341,6 +371,7 @@ impl Engine {
         if let Err(r) = self.say_wait(tree, said.crew, now, &Told::over(), &of, (false, None)) {
             eprintln!("worldd: that a leave waits no more was not said: {r}");
         }
+        self.one_is_over(said.crew);
     }
 }
 

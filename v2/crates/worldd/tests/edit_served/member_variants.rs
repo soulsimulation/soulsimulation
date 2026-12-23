@@ -1702,8 +1702,27 @@ fn no_rest(
         crossing("before the leaves");
         let start = world_tick(w);
         let limit = (start + LIFE) * TICK_US;
-        for hand in hands.iter_mut().take(4) {
-            leave_wire(hand, parent, limit, false);
+        // #9563: where the way back is held up, the carrier whose leave is tried for both asks last, while the other
+        // was told that the part is carried back.
+        let late = (meets == Meets::Beside).then(|| holders[0]);
+        for (k, hand) in hands.iter_mut().enumerate().take(4) {
+            if Some(k) != late {
+                leave_wire(hand, parent, limit, false);
+            }
+        }
+        if let Some(k) = late {
+            while said() != "member.leave-carried-back" {
+                assert!(world_tick(w) < start + 200, "{name}: says {:?}", said());
+                pass(w, Duration::from_millis(50));
+            }
+            leave_wire(&mut hands[k], parent, limit, false);
+            pass(w, Duration::from_millis(100));
+            let both = [holders[0], holders[1]].map(|k| bodies[k]);
+            let mut rows = parked();
+            rows.retain(|r| both.contains(&r.body));
+            rows.sort_by_key(|r| r.intent);
+            let asked: Vec<Id> = rows.iter().map(|r| r.body).collect();
+            assert_eq!(asked, both, "{name}: SETUP: the late one is the one tried");
         }
         let mut told = BTreeSet::new();
         let mut gone: BTreeMap<usize, i64> = BTreeMap::new();
@@ -1883,7 +1902,16 @@ fn no_rest(
                 assert!(told.contains("edit.would-bury"), "{name}: {told:?}");
                 assert!(went, "{name}: the leaves ended before the Soul went");
             }
-            Meets::Beside => assert!(told.contains("member.leave-way-held"), "{name}: {told:?}"),
+            Meets::Beside => {
+                assert!(told.contains("member.leave-way-held"), "{name}: {told:?}");
+                let both: BTreeSet<Id> = holders.iter().map(|k| bodies[*k]).collect();
+                let held_up = leaves_told(w, child, "member.leave-way-held");
+                eprintln!("{name}: K9563 whose way back is held up: {held_up:?}");
+                assert!(
+                    !held_up.is_empty() && held_up.iter().all(|who| *who == both),
+                    "{name}: one is tried for both, and both are told: {held_up:?}"
+                );
+            }
             _ => {}
         }
         return;
@@ -2126,6 +2154,26 @@ fn no_rest(
         "{name}: carried back and put down {took} s after the leaves were asked; the part rests {off} µm from where \
          it lay; its carriers walked {walked:?} mm; the build said {told:?}"
     );
+}
+
+/// #9563: whose leaves each `souls:member-waiting` of crew `crew` for `why` was said of, in order.
+fn leaves_told(w: &Seeded, crew: Id, why: &str) -> Vec<BTreeSet<Id>> {
+    let ids = |v: &Value| match v {
+        Value::Array(who) => who
+            .iter()
+            .map(|v| replica::effects::read_id(v).unwrap())
+            .collect(),
+        other => panic!("whose leaves wait: {other:?}"),
+    };
+    logged_all(w)
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.name.as_str() == "souls:member-waiting")
+        .filter(|ev| ev.fields[&1] == crew.to_value())
+        .filter(|ev| ev.fields[&2] == Value::Bytes(why.as_bytes().to_vec()))
+        .map(|ev| ids(&ev.fields[&9]))
+        .collect()
 }
 
 /// #9319: follow one load through the crew slot, from the lift to the release. A real
