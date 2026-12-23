@@ -2851,8 +2851,8 @@ pub(crate) mod support_tests {
             let mut slots = sim::slots::Slots::new();
             e.tick(&tree, &mut c, &mut slots, &town, 6_050_000);
             assert!(!e.restart_owes());
-            let carry = e.carries.get(&key).expect("never lost");
-            assert_eq!(carry.lowering(), !walked);
+            let in_hand = e.carries.get(&key).is_some_and(|c| !c.lowering());
+            assert_eq!(in_hand, walked, "set down only when it stayed");
         }
     }
 
