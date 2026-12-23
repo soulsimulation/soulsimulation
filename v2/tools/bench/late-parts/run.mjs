@@ -12,7 +12,7 @@
 // engine's own STREAM_TRACE), disk.log (shim.c), samples.jsonl (health.json, the machine's load and pressure, each world
 // thread's time waiting for a processor, every 5 s) and split.json; split.mjs prints the table.
 import { execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,13 +27,15 @@ const souls = Number(opt('souls', 10)), every = Number(opt('every', 10)), cpus =
 const worldIn = resolve(opt('world-in', out)), world = join(worldIn, 'world'), sock = join(worldIn, 'w.sock');
 mkdirSync(out, { recursive: true }); mkdirSync(worldIn, { recursive: true });
 if (existsSync(world)) { console.error('run.mjs: the folder holds a world already'); process.exit(2); }
+// What the world's threads write for this bench goes to memory: a log on the busy disk would hold up the very threads it times.
+const mem = mkdtempSync('/dev/shm/late-parts-');
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms)), say = (m) => console.log(`${new Date().toISOString()} ${m}`);
 
 const shim = join(out, 'shim.so');
 execFileSync('cc', ['-O2', '-shared', '-fPIC', '-o', shim, join(HERE, 'shim.c'), '-ldl'], { stdio: 'inherit' });
 const children = [];
 function start(name, cmd, args, { env = {}, pinned = true, stdin = 'ignore' } = {}) {
-  const fd = openSync(join(out, `${name}.log`), 'a');
+  const fd = openSync(join(mem, `${name}.log`), 'a');
   const [c, a] = pinned && cpus ? ['taskset', ['-c', cpus, cmd, ...args]] : [cmd, args];
   const p = spawn(c, a, { stdio: [stdin, fd, fd], env: { ...process.env, ...env } });
   closeSync(fd); children.push(p); p.name = name;
@@ -42,19 +44,19 @@ function start(name, cmd, args, { env = {}, pinned = true, stdin = 'ignore' } = 
 }
 async function until(name, re) {
   for (let i = 0; i < 1200; i++) {
-    const m = re.exec(readFileSync(join(out, `${name}.log`), 'utf8'));
+    const m = re.exec(readFileSync(join(mem, `${name}.log`), 'utf8'));
     if (m) return m;
     if (children.find((p) => p.name === name)?.exitCode != null) break;
     await sleep(100);
   }
-  throw new Error(`${name} never said ${re}: ${readFileSync(join(out, `${name}.log`), 'utf8').slice(-500)}`);
+  throw new Error(`${name} never said ${re}: ${readFileSync(join(mem, `${name}.log`), 'utf8').slice(-500)}`);
 }
 let ending = false;
 async function end() {
   if (ending) return; ending = true;
   for (const p of children.reverse()) { if (p.exitCode == null && p.signalCode == null) { p.kill('SIGTERM'); await Promise.race([new Promise((ok) => p.on('exit', ok)), sleep(15_000)]); } }
 }
-for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => end().finally(() => process.exit(143)));
+for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => end().finally(() => { rmSync(mem, { recursive: true, force: true }); process.exit(143); }));
 
 /** Every world thread's processor time and time waiting for one, by name, ns. */
 function threads(pid) {
@@ -74,7 +76,7 @@ try {
   cpSync(join(ROOT, 'content/kinds'), entries, { recursive: true });
   execFileSync(join(bin, 'worldd'), ['seed', '--facts', resolve(opt('facts')), '--dir', world, '--souls', String(souls), '--at', '0,0', '--entries', entries], { stdio: ['ignore', 'ignore', 'inherit'] });
   const commits = opt('commits', null);
-  const w = start('world', join(bin, 'worldd'), ['serve', '--dir', world, '--socket', sock], { env: { STREAM_TRACE: '1', LD_PRELOAD: shim, LATE_LOG: join(out, 'disk.log'), ...(commits ? { LATE_COMMITS: resolve(commits) } : {}) } });
+  const w = start('world', join(bin, 'worldd'), ['serve', '--dir', world, '--socket', sock], { env: { STREAM_TRACE: '1', LD_PRELOAD: shim, LATE_LOG: join(mem, 'disk.log'), ...(commits ? { LATE_COMMITS: resolve(commits) } : {}) } });
   await until('world', /listening /);
   start('gateway', join(bin, 'gatewayd'), ['--listen', '127.0.0.1:0', '--world', sock, '--tokens', join(world, 'tokens'), '--build', `1220${'0'.repeat(64)}`, '--entries', join(world, 'entries')]);
   const [, address] = await until('gateway', /listening (\S+)/);
@@ -99,8 +101,9 @@ try {
   }
   try { copyFileSync(join(world, 'health.json'), join(out, 'health.json')); } catch { /* none */ }
   await end();
+  for (const f of readdirSync(mem)) copyFileSync(join(mem, f), join(out, f));
   const s = split({ world: readFileSync(join(out, 'world.log'), 'utf8'), disk: readFileSync(join(out, 'disk.log'), 'utf8'), samples: readFileSync(join(out, 'samples.jsonl'), 'utf8'), from, to });
   writeFileSync(join(out, 'split.json'), JSON.stringify({ arm: { load, souls, every, seconds, cpus, commits: !!commits }, ...s }));
   console.log(table(s));
   rmSync(world, { recursive: true, force: true });
-} catch (e) { say(String(e?.stack ?? e)); await end(); process.exitCode = 1; }
+} catch (e) { say(String(e?.stack ?? e)); await end(); process.exitCode = 1; } finally { rmSync(mem, { recursive: true, force: true }); }
