@@ -50,7 +50,7 @@ export function analyse(run) {
       const [h, x] = Object.entries(z.ex).sort((u, v) => v[1] - u[1])[0];
       if (x >= ms / 2) { z.hop = h; z.why = h === 'asking' ? (row.p.number === 0 ? 'first part of a generation' : row.p.early ? `asked ${row.p.early}x too early` : 'asked late') : h === 'network' ? `${row.p.how}` : h === 'decoding' && row.p.word > x / 2 ? 'its words file' : h === 'world' && row.p.number === 0 ? 'first part of a generation' : ''; }
       else z.why = `largest excess ${h} ${Math.round(x)} ms`;
-      if (row.p.number === 0 || row.p.number >= 239) z.turn = true;
+      if (row.p.number <= 3 || row.p.number >= 239) z.turn = true;
     } else z.why = row ? 'the part\'s file or answer was not seen' : 'no part';
     freezes.push(z);
   }
@@ -103,7 +103,12 @@ export function report(runs) {
   row('freezes; length p50 / p95 / max, ms', (r, a) => `${a.counted.length}; ${[0.5, 0.95, 1].map((f) => r0(q(a.counted.map((z) => z.ms), f))).join(' / ')}`);
   row('frozen time, ms a minute', (r, a) => r0(a.counted.reduce((s, z) => s + z.ms, 0) / a.secs * 60));
   for (const h of [...HOPS, 'unknown']) row(`- ${h}`, (r, a) => { const z = a.counted.filter((x) => x.hop === h); return z.length ? `${z.length} (${r0(z.reduce((s, x) => s + x.ms, 0))} ms): ${said(a.count.call(null, z, (x) => x.why || '-'))}` : '0'; });
-  row('of them at a change of generation; changes in the run', (r, a) => `${a.counted.filter((z) => z.turn).length}; ${r.gens.length}`);
+  const some = (a, l) => `${l.length} (${r0(l.reduce((s, z) => s + z.ms, 0))} ms; longest ${r0(q(l.map((z) => z.ms), 1))})`;
+  row('**freezes at a change of generation** (its parts 239 to 3); changes in the run', (r, a) => `${some(a, a.counted.filter((z) => z.turn))}; ${r.gens.length}`);
+  row('**ordinary freezes**; per 10 s', (r, a) => { const l = a.counted.filter((z) => !z.turn); return `${some(a, l)}; ${a.per10(l.length).toFixed(2)}`; });
+  const gaps = (a, turn) => a.parts.slice(1).flatMap((p, i) => (turn === (p.number === 0) ? [p.at - a.parts[i].at] : []));
+  row('gap before a part, ms: a generation\'s first, each; any other, p50 / p95 / max', (r, a) => `${gaps(a, true).map(r0).join(', ') || '-'}; ${[0.5, 0.95, 1].map((f) => r0(q(gaps(a, false), f))).join(' / ')}`);
+  row('a generation\'s first part: its file, ms after it was due, each', (r, a) => a.parts.filter((p) => p.number === 0 && p.file !== null).map((p) => r0(p.file - p.due)).join(', ') || '-');
   row('a part\'s way, median / p95 ms: ' + HOPS.join(', '), (r, a) => HOPS.map((h) => `${r0(a.med[h])} / ${r0(q(a.rows.filter((x) => x.hop).map((x) => x.hop[h]), 0.95))}`).join(', '));
   row('walker hitches per 10 s walked; walked, s', (r, a) => `${(a.stalls.length / a.walked * 10).toFixed(2)}; ${a.walked.toFixed(0)}`);
   row('- by cause; length p50 / max', (r, a) => `${said(a.count(a.stalls, (s) => s.why))}; ${r0(q(a.stalls.map((s) => s.ms), 0.5))} / ${r0(q(a.stalls.map((s) => s.ms), 1))}`);
