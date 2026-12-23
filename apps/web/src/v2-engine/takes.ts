@@ -586,7 +586,7 @@ export type Frame = { rulesVersion: string; datetime: string | null; renderScene
 type Low = readonly ['left' | 'right', ahead: number, aside: number, up: number, at: number, has: number, stood: number, off?: number];
 /** How long before the moment a body may begin to go down, and when after it it is up again at the latest, µs; and the height (mm)
  *  above which nothing asks for it. */
-const LOW_BEFORE = 700_000, LOW_AFTER = 1_300_000, LOW_UP = 900;
+const LOW_BEFORE = 700_000, LOW_AFTER = 1_300_000, LOW_UP = 700;
 /** The reaches of a chunk (world µs) for low things. A body begins at most LOW_BEFORE ahead, and never in a part the page had drawn
  *  before it knew (`Frame.drawnTo`); of one that walks up to it only the time it stands counts as such, the arm's own at least. */
 function lowsOf(b: Body, from: number, to: number, drawnTo: Frame['drawnTo']): Low[] {

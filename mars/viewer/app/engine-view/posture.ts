@@ -142,8 +142,9 @@ export function reachDown(d: Dims, t: Target, least: number, most: number, turns
   for (let i = 0; i < 12; i++) { const mid = (lo + hi) / 2; if (down(mid).short <= 0) hi = mid; else lo = mid; }
   return { bend: down(hi).bend, drop: hi };
 }
-/** #9788: and with its hips down by `drop`: what is still short then a deeper bend makes up for (one that squats bends over its knees). */
-export const reachBend = (d: Dims, t: Target, least: number, turns: number, drop: number) => bendFor(d, { ...t, up: t.up + drop }, least, 70 * DEG, turns).bend;
+/** #9788: and with its hips down by `drop`: what is still short then a bend beyond `most` makes up for, the more the lower it is (one that
+ *  squats bends over its knees), up to 20 degrees more from 0.3 m on. */
+export const reachBend = (d: Dims, t: Target, least: number, most: number, turns: number, drop: number) => bendFor(d, { ...t, up: t.up + drop }, least, most + 20 * DEG * Math.min(1, drop / 0.3), turns).bend;
 function bendFor(d: Dims, t: Target, least: number, most: number, turns: number): { bend: number; short: number } {
   const side = t.lat >= 0 ? 1 : -1;
   const far = (bend: number) => {

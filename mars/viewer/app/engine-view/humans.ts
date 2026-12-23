@@ -3396,9 +3396,9 @@ function hipsDown(v: View): number {
 /** #8856: how much farther than the reach's own small lean this body, where it stands in a reach, bends for it, rad: with its hips as far
  *  down as they go for it (#9788), as much of that as it stands (`stands`). */
 function reachLean(v: View, { at, hand, from, yaw }: Pick<ReachLeft, 'at' | 'hand' | 'from' | 'yaw'>, turns: number, stands: number): number {
-  const c = Math.cos(yaw), s = Math.sin(yaw), x = at[0] - from[0], z = at[2] - from[1], up = at[1] - v.rig.holder.position.y, low = v.lows?.find((l) => l.hand === hand && Math.abs(l.up - up) < 0.02);
+  const c = Math.cos(yaw), s = Math.sin(yaw), x = at[0] - from[0], z = at[2] - from[1], up = at[1] - v.rig.holder.position.y, low = v.lows?.find((l) => l.hand === hand && Math.abs(l.up - up) < 0.02), drop = low ? depthFor(v, low) * stands : 0;
   const t = lowTarget({ hand, f: x * c + z * s, lat: z * c - x * s, up });
-  return (low ? reachBend(v.dims!, t, REACH_LEAN, turns, depthFor(v, low) * stands) : reachDown(v.dims!, t, REACH_LEAN, REACH_LEAN_MAX, turns, 0).bend) - REACH_LEAN;
+  return reachBend(v.dims!, t, REACH_LEAN, REACH_LEAN_MAX, turns, drop) - REACH_LEAN;
 }
 
 /** #8856: the body bent at the hips by `bend`: the hips go back to balance it and down only as far as the legs need to
