@@ -773,6 +773,12 @@ impl<S: Store> Packer<S> {
         Ok(rows)
     }
 
+    /// The records of the open object, kept in memory until it closes, and their bytes (#9795): under the target after
+    /// every push, and none right after a close.
+    pub fn open_records(&self) -> (u64, u64) {
+        (self.open.len() as u64, self.open_bytes as u64)
+    }
+
     /// Closes the open object, if any (at shutdown, or a test's end).
     pub fn flush(&mut self) -> R<()> {
         if self.open.is_empty() {

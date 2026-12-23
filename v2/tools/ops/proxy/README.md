@@ -123,10 +123,14 @@ Placement (W3b) and cutover (O19c) must both import `updateWorldRoute` from `rou
 await updateWorldRoute(file, world, { gateway, stream, history, canonical });
 ```
 
-It obtains an exclusive per-file directory lock, reads the latest file, patches only the named world's supplied
-fields, validates the complete result, fsyncs and atomically renames it. Concurrent updates preserve unrelated
-worlds and fields. A busy/stale lock refuses by name after five seconds; never delete another live writer's lock.
-The origin never writes. A newly public world's placement publishes `canonical: true`; Eden's preview publishes
+It takes an exclusive per-file lock, reads the latest file, patches only the named world's supplied fields, validates
+the complete result, fsyncs and atomically renames it; the table as it was stays beside it (`<file>.before`).
+Concurrent updates preserve unrelated worlds and fields. The lock (`<file>.lock`, a symbolic link whose target is its
+owner's words) is taken over only from a writer that surely died: the machine started again since, or no such process.
+Any other lock refuses by name after five seconds; never delete another live writer's lock
+([the routes table](../../../docs/runbook/alerts.md#the-routes-table)). With a `.before` and no table, nothing is begun
+anew (`world-routes-missing`). The origin never writes; it and the launcher go on with the last table they read while the
+file cannot be read, and a bad row costs its own world only. A newly public world's placement publishes `canonical: true`; Eden's preview publishes
 `false`. A failed metadata validation leaves the prior file intact.
 
 **Cutover handoff to O19c:** update only Eden's activation using this writer, then synchronously run the same

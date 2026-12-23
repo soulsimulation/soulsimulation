@@ -53,6 +53,42 @@ fn opened<'a>(
     a
 }
 
+/// #9795: what the packer keeps in memory is bounded, told by a count and not by megabytes: over two days' parts its
+/// open object is under the target after every one, holds exactly the records no closed object has, and is let go each
+/// time it closes. `worldd` says the same count in `health.json`, which the nightly memory run reads.
+#[test]
+fn i9795_the_open_object_is_let_go_each_time_it_closes() {
+    let queue = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
+    let q = queue.clone();
+    let mut w = script::world(
+        3,
+        10,
+        Some(Box::new(move |b: &[u8]| q.borrow_mut().push(b.to_vec()))),
+    );
+    for t in (0..720u64).chain(86_400..86_430) {
+        script::tick(&mut w, t * 20, 5, 7 * 20);
+    }
+    let root = w.tree.node(w.tree.root()).expect("root").id();
+    let kind = w.tree.node(w.tree.root()).expect("root").kind().clone();
+    let store = Memory::default();
+    let mut a = opened(&store, &w.header, root, &kind);
+    let (mut held, mut let_go) = (0, 0);
+    for (n, p) in queue.borrow_mut().drain(..).enumerate() {
+        let (n, len) = (n as u64, p.len() as u64);
+        a.push(n, p).expect("archives");
+        let (records, bytes) = a.packer.open_records();
+        assert!(bytes < 20_000, "part {n}: {bytes} bytes held");
+        assert_eq!(records, n + 1 - a.durable_cursor(), "part {n}");
+        if bytes != held + len {
+            let_go += 1;
+        }
+        held = bytes;
+    }
+    assert!(let_go > 2, "{let_go} objects closed");
+    a.flush().expect("flushes");
+    assert_eq!(a.packer.open_records(), (0, 0), "nothing held at the end");
+}
+
 /// #6761: a placed world whose log the compactor cut past its first closed object. Its archive, reopened and fed from
 /// the cut's first part (one its closed objects already hold), first brings its public history there from them: the
 /// store ends byte for byte as that of a world archived in one run. Without that, the bundler would meet the cut's
