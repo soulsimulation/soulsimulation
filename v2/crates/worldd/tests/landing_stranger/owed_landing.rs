@@ -369,10 +369,10 @@ fn i9586_a_load_both_holders_wait_to_leave_comes_down_after_a_restart_too() {
     left_and_down(&c, crew, "crate");
 }
 
-/// #9586: at the mouth of a pen no place takes the load, and the judgments come slowly: each is held back for most of a
-/// second, so the five of one pass over the places never lie within the second an answer is kept. The pass still comes
-/// to its end, and so does the last holder's leave: answered as before, the load left where it was held, never across
-/// the mouth. Before, with the last holder kept while a rest is still to be judged, that leave never ended.
+/// #9586, a control (it held before too): at the mouth of a pen no place takes the load, and each judgment is held back
+/// for most of a second. The last holder's leave still ends: answered as before, the load left where it was held, never
+/// across the mouth. Here the walls rule out the places beside before any is put to the guard, so one answer ends the
+/// pass; a pass of several slow answers is the unit case `i9586_a_pass_over_the_places_ends_however_slowly_its_answers_come`.
 #[test]
 fn i9586_the_last_leave_at_a_pen_mouth_ends_though_the_judgments_are_slow() {
     use std::sync::atomic::{AtomicBool, Ordering};

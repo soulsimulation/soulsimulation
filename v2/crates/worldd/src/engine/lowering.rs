@@ -849,6 +849,30 @@ mod tests {
         assert!(e.landing_refused(key));
     }
 
+    /// #9586: a pass over a kept load's places comes to its end though each answer comes later than answers are kept:
+    /// a place refused in the pass is not asked again in it. Before, the pass began anew with the place straight down
+    /// each time, and "no place takes it" was never known.
+    #[test]
+    fn i9586_a_pass_over_the_places_ends_however_slowly_its_answers_come() {
+        let (mut e, mut tree, c, act) = fixture(None, 400_000);
+        e = e.with_judges(true);
+        let key = act.target.unwrap();
+        let (mut now, mut asked) = (6_000_000, 0);
+        while !e.no_ground.contains(&key) {
+            assert!(asked < 8, "the pass never ends: {asked} places asked");
+            let carry = e.carries.remove(&key).unwrap();
+            let world = (now, replica::effects::Actor::World, replica::effects::Cause::World);
+            let kept = e.gone_down(&c, &mut tree, carry, None, "souls:partner-left", world, true);
+            assert!(kept.is_none(), "no place takes it");
+            if let Some(sent) = e.assembled().0.pop() {
+                asked += 1;
+                now += 2 * PROBE_KEPT;
+                e.probe_answered(&sent, Some(Err(Vec::new())), None, now);
+            }
+        }
+        assert!(asked >= 2, "more than one place was asked: {asked}");
+    }
+
     /// One leaving the world with a load that is left held waits for nothing: nobody judges it unasked.
     #[test]
     fn i9493_a_load_left_held_owes_one_who_leaves_the_world_no_landing() {
