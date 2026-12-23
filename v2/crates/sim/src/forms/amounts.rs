@@ -547,6 +547,14 @@ pub(crate) struct Cx<'a> {
     pub rules: &'a replica::tree::Rules,
 }
 
+/// Whether a form of `effects` only lets go (#9728): it takes down a link of the actor's own, or hands its body out, and
+/// links it to nothing. Such a form is accepted also when the thing it leaves is gone.
+pub(crate) fn lets_go(effects: &[Bound]) -> bool {
+    let out = |e: &Bound| matches!(e, Bound::Unlink { all: false, .. } | Bound::Here);
+    let joins = |e: &Bound| matches!(e, Bound::Link { .. });
+    effects.iter().any(out) && !effects.iter().any(joins)
+}
+
 /// The things effect `e` of a run on `this` names: each must be in the world when the effect is worked out.
 fn things(e: &Bound, this: Id) -> Vec<Id> {
     let of = |o: &Of| match o {
@@ -730,6 +738,35 @@ impl Cx<'_> {
             .kind(thing)
             .or_else(|| self.kinds.get(&thing).cloned());
         Err(gone(thing, kind.as_ref().map(Name::as_str)))
+    }
+
+    /// Whether the run's own thing has gone out of the world since the run started (#9680): by an entry of this tick, or
+    /// before it.
+    fn left(&self) -> bool {
+        // (`kinds` holds the run's thing only when it was there as the run started)
+        let before = || {
+            self.kinds.contains_key(&self.node) && self.view.tree.handle(self.node).is_none()
+        };
+        self.view.removed(self.node) || before()
+    }
+
+    /// Whether effect `e` writes on the run's own thing, or takes from it or puts into it.
+    fn on_it(&self, e: &Bound) -> bool {
+        matches!(
+            e,
+            Bound::Set { .. }
+                | Bound::Add { .. }
+                | Bound::Timed { .. }
+                | Bound::Timer { .. }
+                | Bound::Link { .. }
+                | Bound::TransferHeld { .. }
+        ) || things(e, self.node).contains(&self.node)
+    }
+
+    /// Whether effect `e` of a leave falls away (#9728): the thing left is gone, and `e` would only change that thing
+    /// (the music it plays, the phase of its game). The rest of the leave stands.
+    pub fn falls_away(&self, e: &Bound) -> bool {
+        self.on_it(e) && self.left()
     }
 
     /// The amount fields of `node`: those of the entry its map row borrows ([`F_ENTRY`]; W14, #4090), as its needs and
@@ -1033,26 +1070,23 @@ impl Cx<'_> {
     /// The entries effect `e` writes, in order, as one part: refused by name when it cannot be done. A thing it names
     /// that is gone (removed, or under a thing removed, this tick or before) is refused `thing-missing`. So is an effect
     /// that writes on the run's own thing once that is gone (#9680): its entry would name a node the world has no more.
-    /// An unlink or a `here` there is not asked yet: such a leave is still refused by the world with the bare id.
+    /// What only lets go is done there (#9728): the links went with the thing, and the body is in no place of it. An
+    /// unlink or a `here` then writes its entry of no change at the body, so a leave is accepted; what else a leave
+    /// writes on the thing falls away ([`Cx::falls_away`]).
     pub fn entries(&self, m: &mut Minter, e: &Bound) -> R<Vec<Entry>> {
         let named = things(e, self.node);
         let missing = |t: &Id| self.view.at(*t).is_none() || self.view.removed(*t);
         if let Some(t) = named.iter().find(|t| missing(t)) {
             return self.gone(*t);
         }
-        let on_it = matches!(
-            e,
-            Bound::Set { .. }
-                | Bound::Add { .. }
-                | Bound::Timed { .. }
-                | Bound::Timer { .. }
-                | Bound::Link { .. }
-        );
-        // (`kinds` holds the run's thing only when it was there as the run started)
-        let left =
-            self.kinds.contains_key(&self.node) && self.view.tree.handle(self.node).is_none();
-        if self.view.removed(self.node) || (on_it && left) {
-            return self.gone(self.node);
+        if self.left() {
+            if matches!(e, Bound::Unlink { .. } | Bound::Here) {
+                let nothing = Body::Changes(Vec::new());
+                return Ok(vec![(self.body, Audience::Everyone, nothing)]);
+            }
+            if self.on_it(e) {
+                return self.gone(self.node);
+            }
         }
         match e {
             Bound::Set { field, to } => Ok(vec![(

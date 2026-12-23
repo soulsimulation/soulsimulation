@@ -1335,7 +1335,8 @@ impl Forms {
     /// and not ended is ended `restart` now, in the order it started: its ending entry, which frees its thing, is in
     /// [`Forms::out`], and its end in [`Forms::ended`]. `gone` says whether the world, as the log leaves it, has a thing
     /// no more: a run on such a thing is ended at its body, with no link to take down (#9680), as [`Forms::finish`]
-    /// ends it. Else the world refuses the ending, and each restart writes it again.
+    /// ends it. Else the world refuses the ending, and each restart writes it again. With its body gone too, nothing is
+    /// written.
     pub fn recover<'a>(
         log: impl IntoIterator<Item = &'a Effect>,
         now: Micros,
@@ -1394,7 +1395,10 @@ impl Forms {
             if gone(o.node) {
                 (o.node, o.link) = (o.body, None);
             }
-            f.write_end(&o, now, name("restart"));
+            // Its body gone too, no node is left to write the ending at: the world would refuse it at each restart.
+            if !gone(o.node) {
+                f.write_end(&o, now, name("restart"));
+            }
             f.ended.push(Ended {
                 run: o.run,
                 body: o.body,
@@ -3354,6 +3358,8 @@ impl Forms {
                         detail: format!("no place planned for {}", kind.as_str()),
                     }),
                 },
+                // #9728: a leave stands when the thing left is gone, without what it would change on that thing.
+                _ if amounts::lets_go(&fr.effects) && cx.falls_away(e) => Ok(Vec::new()),
                 _ => cx.entries(mint, e),
             };
             let entries = match worked {
