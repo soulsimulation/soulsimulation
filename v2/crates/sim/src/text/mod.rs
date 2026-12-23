@@ -26,9 +26,11 @@
 //!    checksum is written again (an upload's file is deleted). A power cut between leaves a record that does not
 //!    check: on opening, a record whose reference is erased is accepted whatever its checksum, and the overwrite is
 //!    finished. The log of effects holds only references, so no byte of it changes (T8 rule 9).
-//! 7. **Opening reads both files forward.** A record that does not check and runs to the end of the file is a torn
-//!    tail: cut back and synced (bytes after the last sync, never a returned reference). One that does not check with
-//!    bytes after it is `text-corrupt`, refused and never trimmed.
+//! 7. **Opening reads both files forward.** A record that does not check and runs to the end of the file, or past it,
+//!    is a torn tail only when no whole record follows: cut back and synced (bytes after the last sync, never a
+//!    returned reference). Any other is damage, its length itself damaged too: `text-corrupt`, refused and never
+//!    trimmed. Words that would put the head of another record into their own are not taken (`text-holds-a-record`), so
+//!    one that follows is the store's own.
 //!
 //! 8. **A person's words are found by their author** ([`Store::written_by`], W7 #2826): each record keeps its author,
 //!    so the references one person's Souls wrote are listed from the store alone, with how each is removed now.
@@ -36,6 +38,8 @@
 //! Not here: a fork opening its parent's store (T8 rule 10, K6), checking and naming uploads (G6), who may remove
 //! whose words and purging the stream's text files (W7, `worldd::removal`), the view tier (R3), copies off the machine
 //! (O20).
+
+mod saved;
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -51,6 +55,8 @@ use replica::views::Redactions;
 use replica::world_model::Audience;
 
 use crate::log::{FileStore, Mem, Storage, crc32c};
+
+pub use saved::{Files, LOST, Mended, mended};
 
 type R<T> = Result<T, Refusal>;
 
@@ -193,9 +199,50 @@ struct Raw<'a> {
     body: &'a [u8],
 }
 
+/// The store's two files, by name.
+const TEXT: &str = "text";
+const REMOVED: &str = "removed";
+
+/// The length of the body of the record of the file `name` that starts at byte `at`, if what stands there can be the
+/// head of one: a length and a kind that the store writes there, and ids. It takes no checksum, so asked at every byte
+/// it is one pass, and whether the body ends within `b` is not asked.
+fn headed(b: &[u8], name: &str, at: usize) -> Option<usize> {
+    let len = u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?) as usize;
+    let body = b.get(at + FRAME..)?;
+    let can_be = match name {
+        REMOVED => len == REMOVAL && read_removal(body.get(..REMOVAL)?).is_some(),
+        _ => (META..=META + MAX_TEXT).contains(&len) && read_meta(body).is_some(),
+    };
+    can_be.then_some(len)
+}
+
+/// Whether a whole record of the file `name` starts at byte `at`: its head can be one, and it checks.
+fn whole(b: &[u8], name: &str, at: usize) -> bool {
+    let Some(record) = headed(b, name, at).and_then(|len| b.get(at..at + FRAME + len)) else {
+        return false;
+    };
+    let crc = u32::from_le_bytes([record[4], record[5], record[6], record[7]]);
+    crc32c(crc32c(0, &record[..4]), &record[FRAME..]) == crc
+}
+
+/// The record at byte `at` runs to the end of the file or past it, and does not check: a torn tail (`Some(at)`), or
+/// damage when a whole record follows it anywhere (its length may be what is damaged), refused and never cut away.
+fn torn(b: &[u8], name: &str, at: usize) -> R<Option<usize>> {
+    match (at + 1..b.len()).find(|&next| whole(b, name, next)) {
+        None => Ok(Some(at)),
+        Some(next) => refuse(
+            "text-corrupt",
+            format!(
+                "{name}: the record at byte {at} is damaged, and a whole one follows at byte {next}"
+            ),
+        ),
+    }
+}
+
 /// Reads records forward (rule 7). A record that does not check is kept when `accept` takes its body (an erasure cut
-/// short); otherwise, running to the end of the file, it is a torn tail (`Some(at)`: cut back to `at`), and with
-/// bytes after it, `text-corrupt`.
+/// short) and no whole record starts within it (then its length is what is damaged); otherwise, running to the end of
+/// the file with no whole record after it, it is a torn tail (`Some(at)`: cut back to `at`), and with bytes after it,
+/// `text-corrupt`.
 fn scan<'a>(
     b: &'a [u8],
     name: &str,
@@ -210,11 +257,13 @@ fn scan<'a>(
         let len = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize;
         let crc = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
         let Some(body) = b.get(at + FRAME..at + FRAME + len) else {
-            return Ok((out, Some(at)));
+            return Ok((out, torn(b, name, at)?));
         };
-        if crc32c(crc32c(0, &head[..4]), body) != crc && !accept(body) {
-            if at + FRAME + len == b.len() {
-                return Ok((out, Some(at)));
+        let end = at + FRAME + len;
+        let cut_short = || accept(body) && !(at + 1..end).any(|next| whole(b, name, next));
+        if crc32c(crc32c(0, &head[..4]), body) != crc && !cut_short() {
+            if end == b.len() {
+                return Ok((out, torn(b, name, at)?));
             }
             return refuse(
                 "text-corrupt",
@@ -222,7 +271,7 @@ fn scan<'a>(
             );
         }
         out.push(Raw { at, body });
-        at += FRAME + len;
+        at = end;
     }
     Ok((out, None))
 }
@@ -456,7 +505,7 @@ impl Store {
     fn open(mut text: Disk, mut list: Disk, place: Place, mut minter: Minter) -> R<Store> {
         // The redaction list first: erasures cut short are known by it (rule 6).
         let bytes = list.read()?;
-        let (raws, torn) = scan(&bytes, "removed", |_| false)?;
+        let (raws, torn) = scan(&bytes, REMOVED, |_| false)?;
         let (mut removed, mut history) = (BTreeMap::new(), Vec::new());
         for r in &raws {
             let Some(e) = read_removal(r.body) else {
@@ -481,7 +530,7 @@ impl Store {
         };
 
         let bytes = text.read()?;
-        let (raws, torn) = scan(&bytes, "text", erased)?;
+        let (raws, torn) = scan(&bytes, TEXT, erased)?;
         let mut entries = BTreeMap::new();
         let mut finish = Vec::new();
         for (i, r) in raws.iter().enumerate() {
@@ -583,6 +632,15 @@ impl Store {
         }
         let mut body = meta(kind, reference, audience, author);
         body.extend_from_slice(payload);
+        let mut record = Vec::with_capacity(FRAME + body.len());
+        frame(&mut record, &body);
+        // From its second byte on: a head may begin in the record's own ids. Every head there ends in the words, in an
+        // id whose last byte is 0, so no text without a 0 byte is refused. An upload's record holds no byte of anyone's
+        // choice, and its size could read as the end of such an id.
+        let head = |at| headed(&record, TEXT, at).is_some();
+        if kind == KIND_TEXT && (1..record.len()).any(head) {
+            return refuse("text-holds-a-record", "words with a record's head in them");
+        }
         let n = {
             let mut ix = lock(&self.index);
             let mut q = lock(&self.shared.q);
@@ -590,8 +648,8 @@ impl Store {
                 return refuse("text-failed", f.to_string());
             }
             let at = q.end;
-            frame(&mut q.buf, &body);
-            q.end += (FRAME + body.len()) as u64;
+            q.buf.extend_from_slice(&record);
+            q.end += record.len() as u64;
             q.queued += 1;
             let n = q.queued;
             let len = body.len() as u32;

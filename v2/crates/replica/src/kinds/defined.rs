@@ -108,6 +108,9 @@ pub struct Defined {
     pub bytes: Vec<u8>,
     pub kind: Kind,
     pub entry: Json,
+    /// Its state fields by number, as a boot kind's definition holds them (`KindDef::state`); a timed field or a
+    /// schedule is none of them, there as here.
+    pub state: BTreeMap<u64, super::Field>,
     /// What the kind is as ground cover, when its record says (`ground`, section 25, #8371), checked as a boot kind's
     /// is ([`crate::world_model::cover_of`]).
     pub cover: Option<crate::world_model::Cover>,
@@ -738,10 +741,14 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     );
     let source = entry_to_kind(&meaning.to_json()).or_else(invalid)?;
     let mut loaded = Kinds::default();
-    loaded.load(&[(name, &source)]);
+    let names = loaded.load(&[(name, &source)]);
     if let Some(e) = loaded.refused().first() {
         return invalid(format!("{e:?}"));
     }
+    let state = (names.first())
+        .and_then(|n| loaded.get(n.as_str()))
+        .map(|def| def.state.clone())
+        .unwrap_or_default();
     // Its rules as the loader gives a boot kind's (`Kinds::admits`): T3's kinds-file reader does not read the loader's
     // slot rows, so a record with slots read through it was refused.
     let mut kind = loaded
@@ -767,6 +774,7 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
         bytes,
         kind,
         entry,
+        state,
         cover,
     })
 }

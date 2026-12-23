@@ -83,6 +83,7 @@ use replica::world_model::plain;
 
 use supervisor::deploy::{
     Canary, ENTRIES_BEFORE, ENTRIES_NEXT, Probe, Rehearsal, rehearse, settle_entries,
+    with_last_said,
 };
 
 use crate::held_entries::{Kept, Things, open, reads};
@@ -867,17 +868,8 @@ fn rehearsed(dir: &Path, room: &Path, within: Option<u64>, probe: &mut Probe) ->
         every: std::time::Duration::from_millis(500),
     };
     let scratch = room.join("w");
-    rehearse(&build, dir, &scratch, 200, &canary, probe).map_err(|why| {
-        let said = std::fs::read_to_string(scratch.join("worldd.err")).unwrap_or_default();
-        let last: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
-        match last.len() {
-            0 => why,
-            n => format!(
-                "{why} (the copy said: {})",
-                last[n.saturating_sub(3)..].join(" / ")
-            ),
-        }
-    })
+    rehearse(&build, dir, &scratch, 200, &canary, probe)
+        .map_err(|why| with_last_said(why, &scratch))
 }
 
 /// `worldd entries take`: stage, rehearse, put in place (the module's notes).
