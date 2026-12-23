@@ -43,9 +43,13 @@ jobs:
         run: |
           node --test tools/playtest/rehearsal/rehearsal.test.mjs 2>&1 | tail -30
           cp tools/playtest/rehearsal/rehearse.mjs "$RUNNER_TEMP/as-is.mjs"
-          sed -i "s/run.signal.addEventListener('abort', () =>/run.onStop(() =>/; s/c.close(); }, { once: true });/c.close(); });/" tools/playtest/rehearsal/rehearse.mjs
-          git diff --stat; grep -n "run.onStop(() =>" tools/playtest/rehearsal/rehearse.mjs
-          node --test --test-name-pattern="no client is left running" tools/playtest/rehearsal/rehearsal.test.mjs 2>&1 | head -40 || true
+          try() { git diff --stat; node --test --test-name-pattern="$1" tools/playtest/rehearsal/rehearsal.test.mjs 2>&1 | head -30 || true; cp "$RUNNER_TEMP/as-is.mjs" tools/playtest/rehearsal/rehearse.mjs; }
+          echo "== old order: timers and chats end after the clients"
+          sed -i "s/run.signal.addEventListener('abort', () => {/run.onStop(() => {/; s/run.starting(endChats(chats, made)); }, { once: true });/run.starting(endChats(chats, made)); });/" tools/playtest/rehearsal/rehearse.mjs
+          try "no client is left running"
+          echo "== the head before: a chat is told to end and not waited for, nothing it left is stopped"
+          sed -i "s/run.starting(endChats(chats, made)); }/for (const c of chats) c.close(); }/; s/await emptied(made, log); //" tools/playtest/rehearsal/rehearse.mjs
+          try "a chat that leaves its listener"
           cp "$RUNNER_TEMP/as-is.mjs" tools/playtest/rehearsal/rehearse.mjs; git diff --stat
       - name: An evening to its end, then one ended by Ctrl-C
         run: |
