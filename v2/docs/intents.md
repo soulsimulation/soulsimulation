@@ -260,7 +260,9 @@ holder it stays in the crew holding it. Either way the world says `souls:hold-ke
 souls:member-gone, 4: the Soul missing, 5: the body it is said to}`, to each member that still holds the part, in an
 entry of its own and to nobody else (#9552). Field 4 is `souls:somebody` for a Soul whose body a member may not see.
 When the client of one who left so is back, those who hold the part are told once more, with `souls:member-back` in
-field 3: it is out of the crew and holds nothing, its share is kept still, and it may join again.
+field 3: it is out of the crew and holds nothing, its share is kept still, and it may join again. That is said only while
+the part stands where it stood then, held by that crew. Who is missing is kept in memory: after a restart of the world in
+between nobody is told.
 An activity whose last member goes ends, so none outlives two minutes with nobody connected.
 
 A body its form seated on another thing's seat and linked from it (a lecture's listener on a bench, #5759) is not a
