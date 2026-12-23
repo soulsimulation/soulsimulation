@@ -1846,6 +1846,28 @@ impl Skill for Route {
                 _ => self.blocked = 0,
             }
         }
+        if std::env::var("L2T").is_ok() {
+            let mm = |q: Vec3| (q.x / 1000, q.z / 1000);
+            eprintln!(
+                "T {} p{:?} aim{:?} det{:?} round{:?} rounded{:?} retry{:?} blocked {} exit{:?} near{:?}",
+                host.now() / 50_000,
+                mm(p),
+                mm(aim),
+                self.detour.map(|(s, _, k)| (mm(s), k)),
+                self.round
+                    .map(|r| (r.at.id.counter(), r.side, r.points, r.turned)),
+                self.rounded
+                    .iter()
+                    .map(|(i, _)| i.counter())
+                    .collect::<Vec<_>>(),
+                self.retry.map(|b| b.id.counter()),
+                self.blocked,
+                self.exit.map(mm),
+                near.iter()
+                    .map(|n| (n.id.counter(), dist(n) / 1000))
+                    .collect::<Vec<_>>(),
+            );
+        }
         self.last = Some((p, step, turn));
         walk(host, step);
         Progress::Going
@@ -2052,7 +2074,17 @@ impl Route {
             self.round = Some(r);
             return left.checked_sub(1).map(|left| (s, left));
         }
-        if clear_by(p, aim, &[r.at], |_| r.space) {
+        let b2 = std::env::var("L2V").as_deref() == Ok("2");
+        let clear = if b2 {
+            let gone: Vec<Near> = (near.iter())
+                .filter(|n| n.id == r.at.id || self.rounded.iter().any(|(id, _)| *id == n.id))
+                .copied()
+                .collect();
+            clear_by(p, aim, &[r.at], |_| r.space) && clear_by(p, aim, &gone, spacing)
+        } else {
+            clear_by(p, aim, &[r.at], |_| r.space)
+        };
+        if clear {
             return None;
         }
         if r.points == 0 {
@@ -2065,6 +2097,35 @@ impl Route {
                 count(4);
                 self.round = Some(r);
                 return Some((s, DETOUR_TICKS));
+            }
+            // Shut by the room of another body at rest beside it: on round that one, the same way.
+            if b2 {
+                let next = near
+                    .iter()
+                    .filter(|n| {
+                        let (dx, dz) = (
+                            n.position.x - r.at.position.x,
+                            n.position.z - r.at.position.z,
+                        );
+                        n.id != r.at.id
+                            && n.velocity == Vec3::ZERO
+                            && len([dx, dz]) < r.space + spacing(n)
+                    })
+                    .find_map(|n| {
+                        let r = Round {
+                            at: *n,
+                            space: spacing(n),
+                            ..r
+                        };
+                        self.point_round(host, p, &r, near, spacing).map(|s| (s, r))
+                    });
+                if let Some((s, r)) = next {
+                    if !self.rounded.iter().any(|(id, _)| *id == r.at.id) {
+                        self.rounded.push((r.at.id, r.at.position));
+                    }
+                    self.round = Some(r);
+                    return Some((s, DETOUR_TICKS));
+                }
             }
             if r.turned {
                 break;

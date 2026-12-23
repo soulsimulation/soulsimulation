@@ -808,6 +808,7 @@ fn past_the_corner(place: bool, offs: &[i64], leaves: Option<u64>) -> [Past; 2] 
     [(one, other), (other, one)].map(|(from, to)| {
         let mut w = Walk::new(town().0);
         for (k, off) in offs.iter().enumerate() {
+            println!("BODY {} {} {}", k + 2, out(*off).x / 1000, out(*off).z / 1000);
             w.stand(id(2 + k as u64), ground, out(*off));
         }
         walk_as(&mut w, place, ground, from, to);
@@ -934,6 +935,18 @@ fn i9252_somebody_told_to_stay_at_a_stairs_foot_by_a_wall() {
                 "up" => (f0, a, f1, above),
                 _ => (f1, above, f0, b),
             };
+            if let Err(e) = t.surfaces[&f0].place(
+                id(2),
+                Frame {
+                    node: f0,
+                    slot: None,
+                },
+                Vec3::new(x * MM, 0, z * MM),
+                Quat::IDENTITY,
+            ) {
+                println!("F9252 {x} {z} REFUSED {}: {}", e.name, e.detail);
+                continue;
+            }
             let mut w = Walk::new(t);
             w.stand(id(2), f0, Vec3::new(x * MM, 0, z * MM));
             w.runner.stay(id(2));

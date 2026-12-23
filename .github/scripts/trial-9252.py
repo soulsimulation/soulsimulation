@@ -1,5 +1,6 @@
 # TRIAL, never merged (#9252): the walks among still bodies, main's beside the change's.
-import re
+import re, sys
+A, B = (sys.argv + ["", "0", "1"])[1:3] if len(sys.argv) > 2 else ("0", "1")
 def read(v, s, p, l):
     out = {}
     for line in open(f"out/w-{v}-{s}-{p}-{l}.txt", errors="replace"):
@@ -11,7 +12,7 @@ for l in (0, 1):
     for p in (0, 1):
         a, b = {}, {}
         for s in range(4):
-            a.update(read(0, s, p, l)); b.update(read(1, s, p, l))
+            a.update(read(A, s, p, l)); b.update(read(B, s, p, l))
         for case in ("corner", "goal", "strip"):
             ks = [k for k in a if k[1] == case]
             def home(d): return sum(d[k][0].startswith("Done") and not d[k][1] for k in ks)
