@@ -785,8 +785,54 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
         t.state_hashes_whole().unwrap(),
         replay.tree().state_hashes_whole().unwrap()
     );
+    let low = lowered_over_their_places(&w);
+    assert_eq!(low, if n == 13 { 2 } else { 0 });
     pass(&w, Duration::from_secs(10));
     stood_back(&w, site, &ms.iter().map(|m| m.body).collect::<Vec<_>>());
+}
+
+/// #6499: each part set in from half a metre off or farther to a place lower than it was held is walked in at the height
+/// it was held at and lowered over its place, so nobody walks bent over it. How many there were.
+fn lowered_over_their_places(w: &Seeded) -> usize {
+    let mut ways = BTreeMap::<Id, Vec<Vec3>>::new();
+    let mut low = 0;
+    for e in logged(w).iter().flat_map(|p| &p.effects) {
+        if let Body::Changes(changes) = &e.body {
+            for c in changes {
+                if let Change::Motion(h) = &c.change
+                    && let Some(way) = ways.get_mut(&h.node)
+                {
+                    way.push(h.pose.position);
+                }
+            }
+        }
+        for v in e.events.iter().flatten() {
+            if v.name.as_str() != "souls:carry-track" {
+                continue;
+            }
+            let crew = read_id(&v.fields[&1]).unwrap();
+            match &v.fields[&3] {
+                Value::Text(t) if t.as_str() == "souls:fit" => {
+                    ways.insert(crew, Vec::new());
+                }
+                Value::Text(t) if t.as_str() == "souls:fitted" => {
+                    let way = ways.remove(&crew).unwrap();
+                    let (held, end) = (way[0], way[way.len() - 1]);
+                    if end.y + 100_000 > held.y || flat(held, end) < 500_000 {
+                        continue;
+                    }
+                    low += 1;
+                    let mut far = way.iter().filter(|p| flat(**p, end) >= 500_000);
+                    assert!(
+                        far.all(|p| p.y >= held.y - 50_000),
+                        "walked in low: {way:?}"
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+    low
 }
 
 /// #6499: `bodies`, who built `site`, stand clear of it and of each other, turned to it: the middles of any two at least

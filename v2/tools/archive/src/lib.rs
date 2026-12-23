@@ -24,7 +24,7 @@
 //! The store is W8's: an S3-compatible bucket (R2) over HTTP, or its in-memory stand-in. Never production's bucket
 //! from a test. Not here: ten-second shipping (O3), serving a restored world (O12), seeking (V4), removal (W7).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
 
@@ -38,6 +38,7 @@ use replica::history::events::{ClosedKinds, HOUR, Indexer, KeptFields, PUBLIC, Y
 use replica::history::shown::Shown;
 use replica::history::{Bundle, DAY, DayIndex, WINDOW_LEAST, day_of, public_snapshot};
 use replica::ids::{Id, sha256};
+use replica::kinds::defined::defines;
 use replica::stream::public::{Projection, project, touched};
 use replica::tree::Tree;
 use replica::views::{Key, Level, Redactions, View};
@@ -456,14 +457,17 @@ impl Base {
                 "original fork boundary or contiguous source",
             );
         }
+        // Every kind is one the header pins, or one the world defines itself: as each reader of a world asks (#9805).
         let check_pins = |tree: &Tree| -> R<()> {
             let state = tree.to_state();
-            if state
+            let unpinned: BTreeSet<&Name> = state
                 .nodes
                 .values()
                 .chain(state.in_flight.values().flat_map(|f| f.nodes.values()))
-                .any(|n| !h.kinds.contains(&n.kind))
-            {
+                .map(|n| &n.kind)
+                .filter(|k| !h.kinds.contains(k))
+                .collect();
+            if unpinned.iter().any(|k| !defines(tree, k)) {
                 return refuse(
                     "archive-base-mismatch",
                     "checkpoint definition pin absent from exact header",
@@ -757,6 +761,12 @@ impl<S: Store> Packer<S> {
             rows.extend(m.rows.into_iter().rev());
         }
         Ok(rows)
+    }
+
+    /// The records of the open object, kept in memory until it closes, and their bytes (#9795): under the target after
+    /// every push, and none right after a close.
+    pub fn open_records(&self) -> (u64, u64) {
+        (self.open.len() as u64, self.open_bytes as u64)
     }
 
     /// Closes the open object, if any (at shutdown, or a test's end).
