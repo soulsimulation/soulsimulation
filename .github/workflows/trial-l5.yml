@@ -30,7 +30,7 @@ jobs:
           mv /tmp/programs/* /tmp/; chmod +x /tmp/old/* /tmp/new/*
           sha256sum /tmp/old/worldd /tmp/new/worldd | cut -c1-16
           pnpm install --frozen-lockfile > /tmp/install.log 2>&1
-      - name: What makes a cut whole, with 50 and 200 walking Souls
-        run: |
-          node v2/tools/bench/late-parts/trial-ground.mjs /tmp/facts.json /tmp/g50 /tmp/new /tmp/pkg content/kinds 50 120
-          node v2/tools/bench/late-parts/trial-ground.mjs /tmp/facts.json /tmp/g200 /tmp/new /tmp/pkg content/kinds 200 120
+      - name: What makes a cut whole, with Souls that walk, speak, sit, gesture, hide and take part
+        run: node v2/tools/bench/late-parts/trial-names.mjs /tmp/facts.json /tmp/names /tmp/old /tmp/new /tmp/pkg content/kinds
+      - if: failure()
+        run: tail -n 30 /tmp/names/*.log | cut -c1-400
