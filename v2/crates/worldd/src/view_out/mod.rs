@@ -2196,9 +2196,10 @@ fn id_of(header: &Header) -> String {
 /// Writes `bytes` under `path` once (rule 4): whole and synced under `<name>.tmp`, then linked to its name, which fails
 /// if the name exists. A writer killed mid-write leaves only its `.tmp`, which the next write of that name replaces; a
 /// file under a final name is always whole. A name already written must hold the same bytes.
-/// A write the public writer runs beside its own on a scoped thread, or here, in turn, when the OS makes no thread:
-/// a refused thread costs only the overlap, as the writes were before, never the stream (`Scope::spawn` would
-/// panic the writer's thread outside its refusals, and its health would still say serving).
+/// A write, or a step of a new generation ([`PublicWriter::make`]), the public writer runs beside its own on a scoped
+/// thread, or here, in turn, when the OS makes no thread: a refused thread costs only the overlap, as the writes were
+/// before, never the stream (`Scope::spawn` would panic the writer's thread outside its refusals, and its health would
+/// still say serving).
 enum Beside<'scope, T> {
     Thread(std::thread::ScopedJoinHandle<'scope, R<T>>),
     Here(R<T>),
@@ -2212,8 +2213,12 @@ fn beside<'scope, T: Send + 'scope>(
     if tests::NO_THREADS.get() {
         return Beside::Here(write());
     }
+    #[cfg(test)]
+    let panics = tests::panics_now();
     let kind = self::io::kind();
     match std::thread::Builder::new().spawn_scoped(s, move || {
+        #[cfg(test)]
+        assert!(!panics, "a step a test makes panic");
         self::io::set_kind(kind);
         write()
     }) {
@@ -4055,19 +4060,26 @@ impl<S: ObjectStore> PublicWriter<S> {
         let (published, format) = (self.player.state(), self.baseline_id().1);
         let tree = self.canonical.tree();
         let (text, names) = (self.text.as_deref(), self.names.as_deref());
+        #[cfg(test)]
+        tests::PANICS.set(tests::MAKE_PANICS.take());
         std::thread::scope(|s| {
             let words = beside(s, move || words_of(text, names, state));
             let checked = beside(s, move || validate_projection(header, state));
             let digest = beside(s, move || digest_in(format, published));
             let tree = beside(s, move || sealed(tree));
             let baseline = baseline_bytes(header, state, cursor);
-            let words = words.join("a generation's words panicked")?;
-            checked.join("a generation's check panicked")?;
+            // Each is waited for before any refusal is told: the scope panics for a panic nobody took.
+            let words = words.join("a generation's words panicked");
+            let checked = checked.join("a generation's check panicked");
+            let digest = digest.join("a generation's digest panicked");
+            let tree = tree.join("a generation's seed panicked");
+            let words = words?;
+            checked?;
             Ok(Made {
                 baseline: baseline?,
                 words,
-                digest: digest.join("a generation's digest panicked")?,
-                tree: tree.join("a generation's seed panicked")?,
+                digest: digest?,
+                tree: tree?,
             })
         })
     }
