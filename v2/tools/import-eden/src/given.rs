@@ -6,7 +6,8 @@
 //! stand through each other; an edit may not add one).
 //!
 //! - **Ids** are this world's own, minted in the file's order; a field that names a node or a link names the new one.
-//!   One that names anything else is refused ([`Given::value`]): what writes the facts leaves such a field out.
+//!   One that names anything else is refused ([`Given::value`]): what writes the facts leaves such a field out. A
+//!   refusal names a kind and a field, never an id or a value of the file: its reader may paste it anywhere.
 //! - **Kinds.** The file names a kind by the revision of the build that wrote it. This build's kind of the same name is
 //!   meant ([`Given::kind`]); a kind neither the facts nor an entry has gets a row of its own ([`Given::rows`]), so its
 //!   things are what their fields say. A `souls:` kind this build does not know is refused.
@@ -20,7 +21,7 @@ use replica::encode::{Value, to_hex};
 use replica::ids::{Id, sha256};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::world_model::{Audience, End, plain};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// The world node's fields a file carries over: its sky's palette and where new Souls arrive.
 const CARRIED: [u64; 2] = [89, 92];
@@ -33,9 +34,15 @@ pub(crate) struct Given<'a> {
     ground: &'a str,
 }
 
-/// Whether the facts give the world by its nodes.
-pub fn given(facts: &replica::rules::json::Value) -> bool {
-    facts.get("nodes").is_some()
+/// Whether the facts give the world by its nodes. Every start of every world asks: the text is searched, and read only
+/// when it holds the word at all.
+pub fn given(facts: &str) -> R<bool> {
+    if !facts.contains("\"nodes\"") {
+        return Ok(false);
+    }
+    let facts =
+        replica::rules::json::parse(facts).map_err(|e| format!("the facts: {e:?}"))?;
+    Ok(facts.get("nodes").is_some())
 }
 
 /// The plain kinds that hold a floor, and the slots each plain kind's things are used by, as the file has them.
@@ -147,12 +154,12 @@ impl<'a> Given<'a> {
         let made: Vec<&Json> = self.made().collect();
         for n in made {
             if self.ids.insert(s(n, "id")?, id()?).is_some() {
-                return Err(format!("the given nodes hold {} twice", s(n, "id")?));
+                return Err(format!("the file has two things of one id, the second a {}", kind_of(n)?));
             }
         }
         for l in self.links() {
             if self.ids.insert(s(l, "id")?, id()?).is_some() {
-                return Err(format!("the given nodes hold {} twice", s(l, "id")?));
+                return Err("the file has two links, or a link and a thing, of one id".into());
             }
         }
         Ok(())
@@ -169,7 +176,7 @@ impl<'a> Given<'a> {
         self.ids
             .get(of)
             .copied()
-            .ok_or_else(|| format!("{of} is no node or link of the file"))
+            .ok_or_else(|| "it names something that is not in the file".to_owned())
     }
 
     /// A value as the export writes it (`plainValue` in the client's `genesis.mjs`).
@@ -177,15 +184,17 @@ impl<'a> Given<'a> {
         let one = |k: &str| v.get(k).and_then(Json::str);
         Ok(match v {
             Json::Int(n) => i(*n),
-            Json::Str(t) => Value::Text(name(t)?),
+            Json::Str(t) => Value::Text(name(t).map_err(|_| "a name of no known form")?),
             Json::Arr(a) => Value::Array(a.iter().map(|x| self.value(x)).collect::<R<_>>()?),
             Json::Obj(_) => match (one("hex"), one("id"), one("int"), v.get("map")) {
-                (Some(h), ..) => Value::Bytes(hex(h)?),
+                (Some(h), ..) => {
+                    Value::Bytes(hex(h).map_err(|_| "bytes that are not hex digits")?)
+                }
                 (_, Some(id), ..) => self.id(id)?.to_value(),
                 (_, _, Some(n), _) => match (n.parse::<u64>(), n.parse::<i64>()) {
                     (Ok(u), _) => Value::Uint(u),
                     (_, Ok(n)) => i(n),
-                    _ => return Err(format!("'{n}' is not a whole number")),
+                    _ => return Err("a number that is not a whole one of 64 bits".into()),
                 },
                 (.., Some(m)) => Value::Map(
                     (m.arr().iter())
@@ -205,7 +214,7 @@ impl<'a> Given<'a> {
         let Some(Json::Obj(fields)) = n.get("fields") else {
             return Ok(BTreeMap::new());
         };
-        let of = |k: &str| format!("{} {} field {k}", kind_of(n).unwrap_or("?"), id_text(n));
+        let of = |k: &str| format!("a {}, field {k:.12}", kind_of(n).unwrap_or("?"));
         fields
             .iter()
             .map(|(k, v)| {
@@ -235,7 +244,10 @@ impl<'a> Given<'a> {
         own.or_else(thing)
             .or(some.first())
             .copied()
-            .ok_or_else(|| format!("this build has no kind {full}, which the file uses"))
+            .ok_or_else(|| {
+                let kind = plain(full);
+                format!("this build has no kind {kind}, which the file uses")
+            })
     }
 
     /// The changes that make these nodes, each with the node it is told of, in the order they can be made: what holds
@@ -246,40 +258,40 @@ impl<'a> Given<'a> {
             pinned.entry(plain(k)).or_default().push(k);
         }
         let mut out = Vec::new();
+        // A thing waits for what it is in, then for what it stands on.
         let mut there = BTreeSet::from([self.root, self.ground]);
-        let mut left: Vec<&Json> = self.made().collect();
-        while !left.is_empty() {
-            let mut later = Vec::new();
-            for n in left.iter().copied() {
-                let parent = s(n, "parent")?;
-                let on = (n.get("pose"))
-                    .and_then(|p| p.get("support")?.get("node")?.str())
-                    .unwrap_or(parent);
-                if !there.contains(parent) || !there.contains(on) {
-                    later.push(n);
-                    continue;
-                }
-                let id = s(n, "id")?;
-                let create = Change::Create {
-                    node: self.id(id)?,
-                    kind: name(Self::kind(n, &pinned, parts)?)?,
-                    pose: self
-                        .pose(n)
-                        .map_err(|e| format!("{} {id}: {e}", s(n, "kind").unwrap_or("?")))?,
-                    audience: Audience::Everyone,
-                    fields: self.fields_of(n)?,
-                };
-                out.push((self.id(parent)?, create));
-                there.insert(id);
+        let mut waiting: BTreeMap<&str, Vec<&Json>> = BTreeMap::new();
+        let mut ready: VecDeque<&Json> = self.made().collect();
+        let mut left = ready.len();
+        while let Some(n) = ready.pop_front() {
+            let parent = s(n, "parent")?;
+            let on = (n.get("pose"))
+                .and_then(|p| p.get("support")?.get("node")?.str())
+                .unwrap_or(parent);
+            if let Some(first) = [parent, on].into_iter().find(|x| !there.contains(x)) {
+                waiting.entry(first).or_default().push(n);
+                continue;
             }
-            if later.len() == left.len() {
-                return Err(format!(
-                    "{} given nodes stand on or in something that is not in the file, the first {}",
-                    later.len(),
-                    id_text(later[0])
-                ));
-            }
-            left = later;
+            let id = s(n, "id")?;
+            let create = Change::Create {
+                node: self.id(id)?,
+                kind: name(Self::kind(n, &pinned, parts)?)?,
+                pose: self
+                    .pose(n)
+                    .map_err(|e| format!("where a {} stands: {e}", kind_of(n).unwrap_or("?")))?,
+                audience: Audience::Everyone,
+                fields: self.fields_of(n)?,
+            };
+            out.push((self.id(parent)?, create));
+            there.insert(id);
+            left -= 1;
+            ready.extend(waiting.remove(id).unwrap_or_default());
+        }
+        if let Some(first) = waiting.values().flatten().next() {
+            return Err(format!(
+                "{left} of the file's things stand on or in something that is not in it, one of them a {}",
+                kind_of(first)?
+            ));
         }
         for l in self.links() {
             let ends = match need(l, "ends")?.arr() {
@@ -372,10 +384,6 @@ impl<'a> Given<'a> {
     }
 }
 
-fn id_text(n: &Json) -> &str {
-    s(n, "id").unwrap_or("?")
-}
-
 /// The words the nodes name, by their SHA-256; one that is not the hash of its words is refused.
 pub(crate) fn names(f: &Json) -> R<BTreeMap<[u8; 32], String>> {
     let Some(Json::Obj(names)) = f.get("names") else {
@@ -388,7 +396,7 @@ pub(crate) fn names(f: &Json) -> R<BTreeMap<[u8; 32], String>> {
             let hash = sha256(text.as_bytes());
             match to_hex(&hash) == *h {
                 true => Ok((hash, text.to_owned())),
-                false => Err(format!("the words of {h} are others")),
+                false => Err("some of its words are not the ones their hash names".to_owned()),
             }
         })
         .collect()

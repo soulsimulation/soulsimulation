@@ -12,6 +12,7 @@ import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { freePorts } from '../../../tools/playtest/arena/new-engine/world.mjs';
 import { running } from './copy.mjs';
+import { kept } from './export-file.mjs';
 
 const PLANTED = 'folder:/planted-by-the-smoke';
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -48,8 +49,9 @@ async function exported(c, file) {
   assert.ok(did.ok, JSON.stringify(did));
   return JSON.parse(readFileSync(file, 'utf8'));
 }
-/** A world's things, however their ids and kinds are named: how many of each kind, and where each stands. */
-const things = (w) => w.nodes.map((n) => `${n.kind.split('@')[0]} ${n.pose?.slot ?? ''} ${n.pose?.at} ${n.pose?.orientation} ${Object.keys(n.fields).length} ${n.links?.length ?? 0}`).sort();
+/** The things of a world a copy takes, however their ids and kinds are named: how many of each kind, and where each
+ *  stands. */
+const things = (w) => kept(w).nodes.map((n) => `${n.kind.split('@')[0]} ${n.pose?.slot ?? ''} ${n.pose?.at} ${n.pose?.orientation} ${Object.keys(n.fields).length} ${n.links?.length ?? 0}`).sort();
 const alive = (id) => { try { process.kill(id, 0); return true; } catch { return false; } };
 async function nothingLeft(c, how) {
   for (const end = Date.now() + 20_000; existsSync(c.dir) || c.ids.some(alive);) { assert.ok(Date.now() < end, `${how}: left ${c.ids.filter(alive)} ${existsSync(c.dir) ? c.dir : ''}`); await sleep(100); }
@@ -94,7 +96,7 @@ const again = soul(c, 'act', 'bank-bench', '--wait');
 assert.equal(again.phase, 'done', JSON.stringify(again).slice(0, 500));
 const second = await exported(c, join(files, 'again.souls.json'));
 assert.deepEqual(things(second), things(first), 'the copy holds what the file holds, each where it stood');
-assert.deepEqual(second.names, first.names);
+assert.deepEqual(kept(second).names, kept(first).names);
 console.log(`a Soul walked to ${again.resolved?.name} in a copy of an export: ${/^from .*/m.exec(c.out)?.[0]}`);
 rmSync(files, { recursive: true });
 c.ids = running(c.dir);

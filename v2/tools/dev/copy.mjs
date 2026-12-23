@@ -14,11 +14,11 @@
 // the system has given to something else since is left alone. The folder is one `mktemp` made (`souls-copy.XXXXXX`)
 // that run.sh marked as its own (`copy`); any other is refused.
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from '../../../tools/lib/is-main.mjs';
+import { readExport } from './export-file.mjs';
 
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const read = (f) => { try { return readFileSync(f, 'utf8'); } catch { return ''; } };
@@ -62,72 +62,6 @@ async function watch(dir, owner) {
   }
 }
 
-const FORMAT = 'souls-world/1';
-const plain = (kind) => String(kind).split('@')[0];
-
-/** What of an export goes into the copy: `nodes` and `names` as the world's facts give them (`v2/tools/import-eden/src/
- *  given.rs`), `entries` the kinds its creator made, and `left`, what stays behind. Nothing else the file may hold goes:
- *  its world's address, a Soul's body and what it held, a field naming one of those. Words a creator gave (a title, a
- *  calendar entry's) are named by their record in the file and by their hash in a world's facts, as its own names are.
- *  Throws in one sentence what is no export. */
-export function kept(file) {
-  if (file?.format !== FORMAT) throw new Error(`it is not a world's export (${FORMAT}), as its creator's \`god export\` writes it${typeof file?.format === 'string' ? `: it says ${file.format.slice(0, 40)}` : ''}`);
-  const all = file.nodes;
-  if (!Array.isArray(all) || all.some((n) => typeof n?.id !== 'string' || typeof n.kind !== 'string') || all.filter((n) => n.parent === null).length !== 1) throw new Error('its nodes cannot be read: the file is cut off or was changed by hand');
-  const left = { bodies: 0, fields: {} }, entries = {}, gone = new Set();
-  for (const n of all) {
-    if ((n.links ?? []).some((l) => plain(l.type) === 'souls:body-of')) { left.bodies++; gone.add(n.id); }
-    if (plain(n.kind) !== 'souls:kind') continue;
-    // a creator's own kind: an entry of the copy's, its newest record last
-    gone.add(n.id);
-    // (one that names another of its creator's by its revision names it plainly here: it is made again, as an entry)
-    try { const e = JSON.parse(Buffer.from(n.fields[2].hex, 'hex').toString('utf8').replace(/@1220[0-9a-f]{64}/g, '')); entries[plain(e.kind)] = e; } catch { throw new Error(`the kind its creator made at ${n.id} cannot be read`); }
-  }
-  for (let more = true; more;) { more = false; for (const n of all) if (!gone.has(n.id) && gone.has(n.parent)) { gone.add(n.id); more = true; } }
-  const nodes = all.filter((n) => !gone.has(n.id)), here = new Set(nodes.map((n) => n.id));
-  const links = nodes.flatMap((n) => (n.links ?? []).filter((l) => l.ends.every((e) => here.has(e))));
-  for (const l of links) here.add(l.id);
-  const names = Object.fromEntries(Object.entries(file.names ?? {}).filter(([, t]) => typeof t === 'string'));
-  const told = (v) => {
-    const words = Array.isArray(v?.map) && v.map.length === 1 && v.map[0][0] === 21 ? file.words?.[v.map[0][1]?.id] : undefined;
-    if (typeof words !== 'string') return v;
-    const hex = createHash('sha256').update(words).digest('hex');
-    names[hex] = words;
-    return { hex };
-  };
-  const known = (v) => Array.isArray(v) ? v.every(known) : v && typeof v === 'object' ? (v.id === undefined || here.has(v.id)) && known((v.map ?? []).map(([, x]) => x)) : true;
-  const fieldsOf = (n) => Object.fromEntries(Object.entries(n.fields ?? {}).map(([k, v]) => [k, told(v)]).filter(([k, v]) => {
-    if (known(v)) return true;
-    const what = `${plain(n.kind)} ${k}`;
-    left.fields[what] = (left.fields[what] ?? 0) + 1;
-    return false;
-  }));
-  return {
-    nodes: nodes.map(({ id, kind, parent, pose, links: owned, ...n }) => ({ id, kind, parent, fields: fieldsOf({ kind, ...n }), ...(pose ? { pose } : {}), ...(owned ? { links: owned.filter((l) => here.has(l.id)) } : {}) })),
-    names, entries, left,
-  };
-}
-
-/** Reads `from` once and writes what the copy is seeded with into its folder: `facts.json`, an empty world's with the
- *  file's nodes, and `kinds/`, the kinds its creator made. → the copy's name (the world's, else the file's) and what
- *  stayed behind. */
-function readExport(dir, from) {
-  dir = own(dir);
-  let file, world;
-  try { file = JSON.parse(readFileSync(from, 'utf8')); } catch (e) { throw new Error(`${basename(from)}: ${e instanceof SyntaxError ? 'it is not JSON: the file is cut off or is something else' : e.code ?? e.message}`); }
-  try { world = kept(file); } catch (e) { throw new Error(`${basename(from)}: ${e.message}`); }
-  const { nodes, names, entries, left } = world;
-  const empty = JSON.parse(readFileSync(join(import.meta.dirname, '../../../worlds/templates/empty/facts.json'), 'utf8'));
-  writeFileSync(join(dir, 'facts.json'), JSON.stringify({ ...empty, nodes, names }));
-  mkdirSync(join(dir, 'kinds'));
-  for (const [k, e] of Object.entries(entries)) writeFileSync(join(dir, 'kinds', `${k.replace(/[^a-z0-9_-]+/gi, '.')}.json`), JSON.stringify(e));
-  const slug = (t) => t.toLowerCase().replace(/(\.souls)?\.json$/, '').replace(/[^a-z0-9]+/g, '-').replace(/-copy-[0-9a-f]{8}$/, '').replace(/^-+|-+$/g, '');
-  const name = slug(typeof file.world === 'string' ? file.world : '') || slug(basename(from)) || 'world';
-  const fields = Object.entries(left.fields).map(([k, n]) => `${n} of ${k}`);
-  writeFileSync(join(dir, 'left'), `${nodes.length} nodes${left.bodies ? `; left out ${left.bodies} Souls` : ''}${fields.length ? `; left out what fields name outside the file: ${fields.join(', ')}` : ''}\n`);
-  return name.slice(0, 30).replace(/-+$/, '');
-}
-
 /** One test Soul paired with the copy as a person's is, approved by the local test sign-in; `<folder>/soul` drives it. */
 async function soul(dir, base, world) {
   dir = own(dir);
@@ -161,7 +95,7 @@ if (isMain(import.meta.url)) {
     if (what === 'clean') await clean(dir);
     else if (what === 'guard') spawn(process.execPath, [fileURLToPath(import.meta.url), 'watch', own(dir), rest[0]], { detached: true, stdio: ['ignore', 'ignore', 'inherit'] }).unref();
     else if (what === 'watch') await watch(own(dir), rest[0]);
-    else if (what === 'read') console.log(readExport(dir, rest[0]));
+    else if (what === 'read') console.log(readExport(own(dir), rest[0]));
     else if (what === 'soul') await soul(dir, ...rest);
     else throw new Error('usage: copy.mjs clean|guard|read|soul <folder> ...');
   } catch (e) { console.error(`copy: ${e.message}`); process.exitCode = 1; }

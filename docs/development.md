@@ -148,10 +148,13 @@ v2/tools/dev/run.sh --copy mine.souls.json --at 12,-4   # Souls arrive at x 12, 
 ```
 
 Its things stand where the file has them, each by this checkout's entry for its kind; one with no entry here is the
-shape the file gives. The file is read once and never written, and no served world is asked anything. Souls, what they
-held, accounts and past days are not in it. One more line, `from`, says how many things came and what was left out. A
-file that is no world's export, or one this engine cannot read, ends the command with a sentence that says why:
-`v2/tools/dev/copy.mjs` refuses the first, the engine the second.
+shape the file gives. The file is read once and never written, and no served world is asked anything.
+
+What only some may read in the world is not in the copy: Souls and what they held, accounts, past days, what lies in a
+closed container (a chest, a wardrobe), fields an entry keeps to some (a hand of cards), and what Souls were doing
+together at that moment (a talk, a carry). One more line, `from`, says how many things came and counts what was left
+out. A file that is no world's export, or one this engine cannot read, ends the command with a sentence that says why.
+`v2/tools/dev/export-file.mjs` refuses the first and holds the whole rule; the engine refuses the second.
 
 - **What it costs.** Measured on a Linux x64 machine with 6 build jobs, an empty compiler cache and the toolchain
   already installed: 4 minutes to the first copy, 2.5 minutes after a one-line change in `sim`, 6 seconds with nothing

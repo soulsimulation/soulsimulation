@@ -119,11 +119,11 @@ fn what_this_build_cannot_read_is_said() {
                 r#""7": {"id": "cd-1"}"#,
                 &here("ab-1"),
             ),
-            "t:mug ab-2 field 7: cd-1 is no node",
+            "a t:mug, field 7: it names something that is not in the file",
         ),
         (
             node("ab-2", "t:mug", "ab-1", "", &here("ab-8")),
-            "in something that is not in the file, the first ab-2",
+            "in something that is not in it, one of them a t:mug",
         ),
         (
             node(
@@ -137,10 +137,10 @@ fn what_this_build_cannot_read_is_said() {
         ),
     ] {
         let e = import_eden::load(&facts(&more)).err().expect("refused");
-        assert!(e.contains(said), "{e}");
+        assert!(e.contains(said) && !e.contains("ab-") && !e.contains("cd-1"), "{e}");
     }
     let e = import_eden::load(&facts("").replace("a mug", "another"))
         .err()
         .expect("refused");
-    assert!(e.contains("are others"), "{e}");
+    assert!(e.contains("not the ones their hash names"), "{e}");
 }
