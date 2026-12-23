@@ -49,8 +49,8 @@
 #                                  Just before each world's deploy, `entries stage` for that world: its deploy rehearses
 #                                  the new build on them and swaps them in between the pin and the restart, so only the
 #                                  new build reads them (supervisor deploy.rs); a failed deploy leaves none staged.
-#                                  A world other than the canary whose rehearsal fails keeps its build and the other
-#                                  worlds move; the move then refuses before the gateway, and a rerun deploys only it.
+#                                  A world other than the canary whose rehearsal fails, or whose log's records cannot be
+#                                  counted, keeps its build and the other worlds move; the move then refuses before the gateway, and a rerun deploys only it.
 #                                  A world whose socket does not answer before the move (#7527) is left as it is, named
 #                                  `left as it is: not serving before the move`, and news announces the release without it
 #                                  So is one whose directory row is archiving or archived with no fence (#7677: an
@@ -1037,10 +1037,17 @@ move() {
       # never left for a later deploy to take; but one killed as it swapped them (its note stands, #9483) may have put
       # the world's own there: the next stage, or deploy, gives them their name
       [ -e "$WORLDS_ROOT/worlds/$w/entries.swapping" ] || rm -rf "$WORLDS_ROOT/worlds/$w/entries.next"
-      # A world other than the canary whose rehearsal failed was never pinned or restarted: it keeps its build and
-      # serves, and the other worlds move. Any other failure, and the canary's, stops the move here.
-      if [ "$w" != "$canary" ] && grep -q '^NotDeployed { why: "rehearsal\.' <(tail -n 1 "$rel/deploy.out"); then
-        echo "move: $w keeps its build: its rehearsal failed; the other worlds move"
+      # A world other than the canary whose rehearsal failed, or whose log's records could not be counted (#9726), was
+      # never pinned or restarted: it keeps its build and serves, and the other worlds move. Any other failure, and the
+      # canary's, stops the move here.
+      local why
+      case $(tail -n 1 "$rel/deploy.out") in
+        'NotDeployed { why: "rehearsal.'*) why="its rehearsal failed" ;;
+        'NotDeployed { why: "deploy.records-uncounted: '*) why="its log's records could not be counted" ;;
+        *) why= ;;
+      esac
+      if [ "$w" != "$canary" ] && [ -n "$why" ]; then
+        echo "move: $w keeps its build: $why; the other worlds move"
         kept+=("$w")
         continue
       fi
@@ -1048,7 +1055,7 @@ move() {
     fi
   done
   # Every world moved before the gateway, the page and the services do: a rerun moves those that kept their build.
-  [ ${#kept[@]} -eq 0 ] || refuse "release.deploy-failed: ${kept[*]} kept their build (rehearsal failed); every other world moved"
+  [ ${#kept[@]} -eq 0 ] || refuse "release.deploy-failed: ${kept[*]} kept their build (refused before their pin, each named above); every other world moved"
   slept=$(for w in "${order[@]}"; do [ "$(cat "$rel/moved/$w" 2> /dev/null)" != asleep ] || echo "$w"; done)
   [ -z "$slept" ] || echo "move: $(wc -l <<< "$slept" | tr -d ' ') moved asleep (pinned, not started; each takes the build at its next wake): $(echo $slept)"
   # The owner's messages (R13): the key and the flags, when missing, before the gateways and the directory restart on

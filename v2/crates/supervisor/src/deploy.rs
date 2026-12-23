@@ -13,8 +13,9 @@
 //!    `every`, for `window`. The first miss is a fault, by name: `canary.not-serving`, `canary.unanswered`,
 //!    `canary.refused` (with the world's reason).
 //! 3. **Roll back** ([`roll_back`]): code rolls back, data never. If the new build wrote any record, or it cannot be
-//!    told, the old build must read every schema the new one writes (T6; asked of the two builds, not of the log), or
-//!    the rollback is refused `rollback.schema-unread` and the world keeps running what it runs. Otherwise the pin goes
+//!    told, the old build must read every schema the new one writes (T6; asked of the two builds, not of the log)
+//!    and every format it keeps a world in, or the rollback is refused (`rollback.schema-unread`,
+//!    `rollback.kept-unread`) and the world keeps running what it runs. Otherwise the pin goes
 //!    back and the world is restarted.
 //!
 //! A release's library entries for the world, when it staged them (`<state>/entries.next`, `worldd entries stage`),
@@ -23,7 +24,7 @@
 //! it puts back the kinds the old build cannot read ([`Deploy::roll_back_with`], #9512).
 //!
 //! A build's folder is `builds/<hash>/`; it is started as the launcher starts it, `worldd serve --dir <state>` (C1,
-//! #3365), and `worldd schemas` prints `reads <hash>` and `writes <hash>` lines. The served log is `<state>/log`; the
+//! #3365), and `worldd schemas` prints `reads <hash>` and `writes <hash>` lines and the formats beside them ([`Schemas`]). The served log is `<state>/log`; the
 //! world's socket is the placed world's `<root>/../run/<world>.sock` (`place-world.sh`), else `<state>/gateway.sock`.
 //! A rehearsal runs with `WORLDD_REHEARSAL=1` in its environment and serves `<scratch>/gateway.sock` (O18b, #3498).
 //! Its environment is otherwise cleared to a few process basics ([`REHEARSAL_ENV`]), so whatever build it runs never
@@ -1224,19 +1225,59 @@ impl Drop for Killed {
     }
 }
 
-/// Copies what a start reads from the world's folder `state` but its log and checkpoints into `scratch`, with the
-/// entries under `entries` in place of the world's own.
+/// What a start reads from the world's folder `state` but its log and checkpoints, by name, with the entries under
+/// `entries` in place of the world's own.
+fn support(state: &Path, entries: &Path) -> Vec<(&'static str, PathBuf)> {
+    let from = |name| match name {
+        "entries" => entries.to_path_buf(),
+        _ => state.join(name),
+    };
+    let all = FOLDER.into_iter().chain(SUPPORT).map(|n| (n, from(n)));
+    all.filter(|(_, from)| from.exists()).collect()
+}
+
+/// Copies [`support`] into `scratch`.
 fn copy_support(state: &Path, scratch: &Path, entries: &Path) -> Result<(), String> {
-    for name in FOLDER.into_iter().chain(SUPPORT) {
-        let from = match name {
-            "entries" => entries.to_path_buf(),
-            _ => state.join(name),
-        };
-        if from.exists() {
-            copy_tree(&from, &scratch.join(name)).map_err(|e| format!("scratch: {name}: {e}"))?;
-        }
+    for (name, from) in support(state, entries) {
+        copy_tree(&from, &scratch.join(name)).map_err(|e| format!("scratch: {name}: {e}"))?;
     }
     Ok(())
+}
+
+/// The room a rehearsal leaves on the disk beside its copy: the mark under which a world says `disk.low` (`worldd`'s
+/// `DISK_LOW_BYTES`), since the worlds served beside it, and the build on the copy, write there meanwhile.
+pub const ROOM_LEFT: u64 = 1 << 30;
+
+/// Refuses `no-room`, before anything is copied, when the disk under `scratch` does not hold a copy of the world's
+/// folder `state` and [`ROOM_LEFT`]: a copy that filled it would leave no world there room to write. The log counts by
+/// what it holds on the disk (nothing in a compacted one's hole), which its copy never passes. A disk whose room
+/// cannot be read refuses nothing.
+fn room_for(state: &Path, scratch: &Path, entries: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt as _;
+    fn bytes(p: &Path) -> u64 {
+        match std::fs::metadata(p) {
+            Ok(m) if m.is_dir() => {
+                let inside = std::fs::read_dir(p).into_iter().flatten().flatten();
+                inside.map(|e| bytes(&e.path())).sum()
+            }
+            Ok(m) => m.len(),
+            Err(_) => 0,
+        }
+    }
+    let log = std::fs::metadata(log_path(state)).map_or(0, |m| m.len().min(m.blocks() * 512));
+    let support = support(state, entries).into_iter().map(|(_, p)| p);
+    let kept = checkpoints(state).into_iter().map(|(_, p)| p);
+    let copy: u64 = log + support.chain(kept).map(|p| bytes(&p)).sum::<u64>();
+    let Ok(s) = rustix::fs::statvfs(scratch) else {
+        return Ok(());
+    };
+    let free = s.f_bavail.saturating_mul(s.f_frsize);
+    if free >= copy.saturating_add(ROOM_LEFT) {
+        return Ok(());
+    }
+    Err(format!(
+        "no-room: {copy} bytes to copy and {ROOM_LEFT} to leave free, {free} free on the disk: nothing was copied"
+    ))
 }
 
 /// A world's log as it was found, and the records of it that a scratch copy holds: from the first the log still has up
@@ -1260,10 +1301,12 @@ fn copy_log(state: &Path, scratch: &Path, window: usize) -> Result<Copied, Strin
     let mut kept = Vec::new();
     for (n, from) in checkpoints(state) {
         let at = dir.join(from.file_name().unwrap_or_default());
-        std::fs::create_dir_all(&dir)
-            .and_then(|()| std::fs::copy(&from, &at))
-            .map_err(|e| bad(&format!("{}: {e}", from.display())))?;
-        kept.push((n, at));
+        match std::fs::create_dir_all(&dir).and_then(|()| std::fs::copy(&from, &at)) {
+            Ok(_) => kept.push((n, at)),
+            // The world took a newer one since they were listed, and keeps two.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(bad(&format!("{}: {e}", from.display()))),
+        }
     }
     let found = look(&served).map_err(|e| match e.name {
         "log-io" => format!("no-log: {e}"),
@@ -1280,8 +1323,9 @@ fn copy_log(state: &Path, scratch: &Path, window: usize) -> Result<Copied, Strin
     let mut to = end.saturating_sub(window as u64).max(end.min(from + 1));
     // A fork's first record follows its checkpoint (K6), and `serve` starts a fork from its checkpoint or refuses it
     // (`served-fork-checkpoint-missing`); a compacted log follows one too (`log-compacted-past-checkpoint`). Only the
-    // last two are kept, so a copy whose window begins before the oldest reaches that one.
-    if let Some(&(oldest, _)) = kept.first()
+    // last two are kept, so a copy whose window begins before the oldest reaches that one: the oldest the log still
+    // reaches from its cut, since one from before the cut starts nothing.
+    if let Some(&(oldest, _)) = kept.iter().find(|(n, _)| *n >= from)
         && (is_fork(state) || from > 0)
     {
         to = to.max(oldest.min(end));
@@ -1349,6 +1393,7 @@ pub fn rehearse(
     let staged = Some(state.join(ENTRIES_NEXT)).filter(|next| next.is_dir());
     let entries = staged.unwrap_or_else(|| state.join("entries"));
     let named = |e: String| format!("rehearsal.{e}");
+    room_for(state, scratch, &entries).map_err(named)?;
     copy_support(state, scratch, &entries).map_err(named)?;
     let served = &log_path(state);
     let copied = copy_log(state, scratch, window).map_err(named)?;
@@ -1496,7 +1541,15 @@ pub struct Schemas {
     /// `stream-writes 3`); empty for a build from before it said.
     pub stream_reads: BTreeSet<u64>,
     pub stream_writes: BTreeSet<u64>,
+    /// #9726: the formats of what a world's folder keeps beside its records' schema, `<part> <format>` each
+    /// (`kept-reads checkpoint 1`, `kept-writes checkpoint 1`); [`FIRST_KEPT`] for a build from before it said.
+    pub kept_reads: BTreeSet<String>,
+    pub kept_writes: BTreeSet<String>,
 }
+
+/// What a build that names no format of what it keeps (0.197 and before) reads and writes: the first of each.
+/// `carry` is a checkpoint's seed, `cut` the file beside a compacted log.
+pub const FIRST_KEPT: [&str; 4] = ["carry 1", "checkpoint 1", "cut 1", "log 1"];
 
 pub fn schemas(build: &Path) -> Result<Schemas, String> {
     let out = Command::new(build)
@@ -1518,8 +1571,15 @@ pub fn schemas(build: &Path) -> Result<Schemas, String> {
                     .extend(f.split_whitespace().filter_map(|n| n.parse::<u64>().ok()));
                 true
             }
+            Some(("kept-reads", f)) => s.kept_reads.insert(f.trim().to_owned()),
+            Some(("kept-writes", f)) => s.kept_writes.insert(f.trim().to_owned()),
             _ => false,
         };
+    }
+    for kept in [&mut s.kept_reads, &mut s.kept_writes] {
+        if kept.is_empty() {
+            kept.extend(FIRST_KEPT.map(String::from));
+        }
     }
     if !out.status.success() || s.reads.is_empty() {
         return Err(format!(
@@ -1531,12 +1591,20 @@ pub fn schemas(build: &Path) -> Result<Schemas, String> {
 }
 
 /// Whether the world may go back to `old` after `new` ran: always when `new` wrote nothing, else only when `old`
-/// reads every schema `new` writes.
+/// reads every schema `new` writes and every format it keeps a world in (a checkpoint the old build refuses leaves the
+/// world with none, its pin already back).
 pub fn rollback_check(old: &Schemas, new: &Schemas, new_wrote: bool) -> Result<(), String> {
     let unread: Vec<&String> = new.writes.difference(&old.reads).collect();
     if new_wrote && !unread.is_empty() {
         return Err(format!(
             "rollback.schema-unread: the new build wrote records in schema {unread:?}, which the old build does not read"
+        ));
+    }
+    let unread: Vec<&String> = new.kept_writes.difference(&old.kept_reads).collect();
+    if new_wrote && !unread.is_empty() {
+        return Err(format!(
+            "rollback.kept-unread: the new build keeps the world in {unread:?} (what, and its format), which the old \
+             build does not read"
         ));
     }
     Ok(())
@@ -1922,18 +1990,27 @@ impl Deploy<'_> {
     }
 
     /// The rehearsal alone (`deploy --rehearse-only`): `new` on a scratch copy of the world, as [`Deploy::run`]
-    /// begins. It reads neither the store nor the pin, restarts nothing and writes only under `rehearsals/`.
+    /// begins. It reads neither the store nor the pin, restarts nothing and writes only under `rehearsals/`. The copy
+    /// of a build that passed is removed, and one that was never whole; a refused build's stays for whoever looks into
+    /// it, until that build is rehearsed again.
     pub fn rehearse(&self, new: &[u8], probe: &mut Probe) -> Result<Rehearsal, String> {
         // Short, so its socket's path fits (104 bytes on macOS): one rehearsal of a build at a time on a machine.
         let scratch = self.root.join("rehearsals").join(&to_hex(new)[..16]);
-        rehearse(
+        let r = rehearse(
             &self.path(new),
             &state_path(self.root, &self.world),
             &scratch,
             self.window,
             &self.canary,
             probe,
-        )
+        );
+        if r.as_ref()
+            .err()
+            .is_none_or(|why| why.starts_with("rehearsal.scratch"))
+        {
+            let _ = std::fs::remove_dir_all(&scratch);
+        }
+        r
     }
 
     /// Rehearses `new`, pins it, restarts the world and watches it; rolls back to the build it replaced on a fault. A
@@ -2046,7 +2123,11 @@ impl Deploy<'_> {
         let now = records(&state);
         let wrote = now != Ok(before);
         note(match now {
-            Ok(n) if n >= before => format!("the new build wrote {} records", n - before),
+            // The old build's last ones among them: it wrote until it was stopped.
+            Ok(n) if n >= before => format!(
+                "the log gained {} records since the deploy counted it",
+                n - before
+            ),
             Ok(n) => format!("the log holds {n} records, {before} before: taken as written to"),
             Err(e) => format!("the log's records cannot be counted, taken as written to: {e}"),
         });
@@ -2376,6 +2457,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #9726: a copy of a compacted log reaches the oldest checkpoint its log still reaches from the cut, not one from
+    /// before it: with a window that begins before the later one the copy held only the older, and a good world was
+    /// refused (`log-compacted-past-checkpoint`). A checkpoint removed since they were listed is passed over.
+    #[test]
+    fn i9726_a_copy_reaches_a_checkpoint_after_its_logs_cut() {
+        let dir = std::env::temp_dir().join(format!("cut-ckpt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (state, scratch) = (dir.join("state"), dir.join("copy"));
+        compacted_log(&state, 12, 30);
+        let named = |n: u64| format!("checkpoints/ckpt-{n:020}");
+        std::fs::create_dir_all(state.join("checkpoints")).unwrap();
+        for n in [5, 16] {
+            std::fs::write(state.join(named(n)), n.to_string()).unwrap();
+        }
+        // One listed and gone: a name that leads nowhere.
+        std::os::unix::fs::symlink(dir.join("gone"), state.join(named(20))).unwrap();
+        for (window, to) in [(20, 16), (14, 16), (13, 17), (0, 30)] {
+            let _ = std::fs::remove_dir_all(&scratch);
+            std::fs::create_dir_all(&scratch).unwrap();
+            let c = copy_log(&state, &scratch, window).expect("copied");
+            assert_eq!((c.from, c.to), (12, to), "the last {window}");
+            assert!(scratch.join(named(16)).exists(), "the last {window}");
+            assert_eq!(records(&scratch), Ok(to), "the last {window}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// #9726: after a fault the new build is taken to have written nothing only where the log holds exactly what it held
     /// before the pin. A log it had compacted in the watch counted 0 records, so the world went back to a build that
     /// does not read what was written, unasked. The check compares what the two builds say they read and write, never
@@ -2475,11 +2583,11 @@ mod tests {
             drop(Log::open(FileStore::open(&log_path(state)).unwrap(), 1).unwrap());
         };
         for (held, wrote, old, back, said) in [
-            (whole, compacted, &reads_one, false, "wrote 5 records"),
-            (whole, compacted, &reads_both, true, "wrote 5 records"),
-            (compacted, more, &reads_one, false, "wrote 4 records"),
-            (compacted, more, &reads_both, true, "wrote 4 records"),
-            (compacted, nothing, &reads_one, true, "wrote 0 records"),
+            (whole, compacted, &reads_one, false, "gained 5 records"),
+            (whole, compacted, &reads_both, true, "gained 5 records"),
+            (compacted, more, &reads_one, false, "gained 4 records"),
+            (compacted, more, &reads_both, true, "gained 4 records"),
+            (compacted, nothing, &reads_one, true, "gained 0 records"),
             (whole, damaged, &reads_one, false, "cannot be counted"),
             (whole, damaged, &reads_both, true, "cannot be counted"),
             (whole, fewer, &reads_one, false, "holds 0 records, 3 before"),
@@ -2535,6 +2643,7 @@ mod tests {
             writes: BTreeSet::from(["h".to_owned()]),
             stream_reads: reads.iter().copied().collect(),
             stream_writes: writes.iter().copied().collect(),
+            ..Schemas::default()
         };
         let (old, new) = (build(&[1, 2, 3], &[3]), build(&[1, 2, 3, 4], &[4]));
         assert_eq!(rollback_check(&old, &new, true), Ok(()));
@@ -2562,6 +2671,46 @@ mod tests {
         // Nothing written by the new build: nothing the old one must read.
         assert_eq!(rollback_check(&old, &new, false), Ok(()));
         assert_eq!(rollback_check(&new, &old, true), Ok(()));
+    }
+
+    /// #9726: a world goes back only to a build that reads the formats the new one keeps it in: its checkpoint's, its
+    /// seed's, its log's and its cut's. A build that names none reads the first of each.
+    #[test]
+    fn a_rollback_to_a_build_that_cannot_read_what_the_new_one_keeps_is_refused_by_name() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("kept-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let build = |name: &str, kept: &str| {
+            let path = dir.join(name);
+            let text = format!("#!/bin/sh\nprintf 'reads s\\nwrites s\\n{kept}'\n");
+            std::fs::write(&path, text).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            super::schemas(&path).unwrap()
+        };
+        let silent = build("silent", "");
+        let every: Vec<String> = FIRST_KEPT
+            .iter()
+            .map(|k| format!("kept-reads {k}\\nkept-writes {k}\\n"))
+            .collect();
+        let first = build("first", &every.concat());
+        assert_eq!(silent, first);
+        let second = build(
+            "second",
+            &format!(
+                "{}kept-reads checkpoint 2\\nkept-writes checkpoint 2\\n",
+                every.concat()
+            ),
+        );
+        for old in [&silent, &first] {
+            let e = rollback_check(old, &second, true).unwrap_err();
+            assert!(
+                e.starts_with("rollback.kept-unread") && e.contains("checkpoint 2"),
+                "{e}"
+            );
+            assert_eq!(rollback_check(old, &second, false), Ok(()));
+            assert_eq!(rollback_check(&second, old, true), Ok(()));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -3117,8 +3266,10 @@ mod tests {
         std::fs::write(
             &build,
             format!(
-                "#!/bin/sh\nexport {CHILD}=\"$5\" SOULS_REHEARSAL_DELAY_MS=0\n\
-                 exec {quoted} --exact {NAME} --nocapture\n"
+                "#!/bin/sh\ncat \"$3/entries/a.json\" > '{}'\n\
+                 export {CHILD}=\"$5\" SOULS_REHEARSAL_DELAY_MS=0\n\
+                 exec {quoted} --exact {NAME} --nocapture\n",
+                root.join("rehearsals/read").display()
             ),
         )
         .unwrap();
@@ -3150,10 +3301,11 @@ mod tests {
         assert!(r.served_kept, "{r:?}");
         assert!(r.scratch.starts_with(root.join("rehearsals")), "{r:?}");
         assert_eq!(
-            std::fs::read_to_string(r.scratch.join("entries/a.json")).unwrap(),
+            std::fs::read_to_string(root.join("rehearsals/read")).unwrap(),
             "new",
             "rehearsed on the release's entries"
         );
+        assert!(!r.scratch.exists(), "a passed rehearsal's copy is removed");
         let mut after = BTreeMap::new();
         files(&root, &mut after);
         after.retain(|p, _| !p.starts_with(root.join("rehearsals")));
@@ -3163,6 +3315,18 @@ mod tests {
             old,
             "the pin never moved"
         );
+        // A world its disk has no room to copy (8 TiB, a hole here) is refused by name, before anything is copied.
+        let big = std::fs::File::create(state.join("library")).unwrap();
+        big.set_len(8 << 40).unwrap();
+        let why = d.rehearse(&new, &mut Probe::Ask(0)).unwrap_err();
+        assert!(why.starts_with("rehearsal.no-room: "), "{why}");
+        assert_eq!(std::fs::read_dir(&r.scratch).unwrap().count(), 0, "{why}");
+        std::fs::remove_file(state.join("library")).unwrap();
+        // A refused build's copy stays.
+        std::fs::write(&build, "#!/bin/sh\nexit 1\n").unwrap();
+        let why = d.rehearse(&new, &mut Probe::Ask(0)).unwrap_err();
+        assert!(why.starts_with("rehearsal.no-start"), "{why}");
+        assert!(r.scratch.join("entries/a.json").exists(), "{why}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
