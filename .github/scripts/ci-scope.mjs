@@ -29,6 +29,7 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REQUIRED_STEPS, scopeFor } from '../../tools/test-harness/release-gate.mjs';
+import { SHARE } from '../../tools/kit/pack.mjs';
 import { TOOL_DIRS } from './tool-tests.mjs';
 import { TEST_LEGS, legDurations, legTestFiles } from './test-legs.mjs';
 
@@ -85,9 +86,19 @@ export const V2_PATHS = {
 };
 /** What the pick-up job reads: the pin, the pick-up, K43's switch and the served addresses it uses, and the
  * compatibility tests against released clients (docs/design/soul-repository.md, section 6). */
+/** The modules the world kit carries, from the kit's own list (tools/kit/pack.mjs SHARE): the kit's test, which
+ * ops-tools runs, checks that each module one of them imports is carried too. A folder's modules are matched by name, so
+ * one that is added or deleted counts. */
+const quoted = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const KIT_MODULES = SHARE.flatMap(path => {
+  if (path.endsWith('.mjs')) return [quoted(path)];
+  if (path.endsWith('/**')) return [String.raw`${quoted(path.slice(0, -2))}.*(?<!\.test)\.mjs`];
+  return posix.extname(path) ? [] : [String.raw`${quoted(path)}/[^/]*(?<!\.test)\.mjs`];
+}).join('|');
 /** What the ops-tools job tests (#6362): the release tools, the runner setup, v2's release and proxy tools, the world
- * kit's pack, and the release and kit workflows; the connector's install, its unit and the client pin (0.159). */
-export const OPS_PATHS = /^(?:tools\/release\/|tools\/ci\/|tools\/kit\/|v2\/tools\/ops\/(?:release|proxy|tests)\/|v2\/tools\/ops\/(?:install\.sh|units\/souls-mcp\.service)$|v2\/client\/release\.json$|\.github\/workflows\/(?:release(?:-v2)?|kit)\.yml$)/;
+ * kit's pack and the modules it carries, and the release and kit workflows; the connector's install, its unit and the
+ * client pin (0.159). */
+export const OPS_PATHS = new RegExp(String.raw`^(?:tools/(?:release|ci|kit)/|v2/tools/ops/(?:release|proxy|tests)/|v2/tools/ops/(?:install\.sh|units/souls-mcp\.service)$|v2/client/release\.json$|\.github/workflows/(?:release(?:-v2)?|kit)\.yml$|(?:${KIT_MODULES})$)`);
 export const PICKUP_PATHS = /^v2\/client\/(?:release\.json$|pin(?:\.test)?\.mjs$|test\/compat\/|served\/(?:switch|serve)\.mjs$)/;
 
 export const JOBS = [
