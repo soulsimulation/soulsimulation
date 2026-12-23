@@ -51,6 +51,11 @@ const MORE: &str = r#"[
 
 /// The test world with [`MORE`] and `extra` plain boxes in a far field.
 fn town(extra: usize) -> Import {
+    town_with(extra, "")
+}
+
+/// [`town`] with the things of `site` too, each with a comma after it.
+fn town_with(extra: usize, site: &str) -> Import {
     let text = testworld::generate(1, 200).expect("the test world").text;
     let more = MORE.trim().trim_start_matches('[').trim_end_matches(']');
     let field: String = (0..extra)
@@ -69,7 +74,7 @@ fn town(extra: usize) -> Import {
         let at = text.find(key).expect("the list") + key.len();
         format!("{}{what}{}", &text[..at], &text[at..])
     };
-    let text = put(text, "\"things\":[", &format!("{more}{field},"));
+    let text = put(text, "\"things\":[", &format!("{site}{more}{field},"));
     let text = put(text, "\"kinds\":[", kinds);
     import_eden::load(&text).expect("the test world loads")
 }
@@ -686,4 +691,53 @@ fn a_reading_with_nothing_changed_reads_no_geometry() {
     let (few, many) = (count(0), count(2_000));
     println!("nodes read: {few}, with 2,000 more things {many}");
     assert!(many - few <= 2_000 * 2, "{few} to {many}");
+}
+
+/// A site of `n` platforms, 5 m apart in a row, all in one child of the ground: each has treads, and all but the first
+/// stand further from the first than its treads reach.
+fn site(n: usize) -> Import {
+    let row: String = (0..n)
+        .map(|k| {
+            let (x, wx) = (5_000 * k, 130_000 + 5_000 * k);
+            format!(
+                r#"{{"id": "x_s{k}", "def": "x-deck@1", "ref": "x-deck@1", "parent": "x_site", "pose": [{x}, 0, 0, 0],
+                "world": [{wx}, 0, 0, 0], "scale_ppm": 1000000, "name": "x-s{k}",
+                "floors": [{{"level": 1, "y": 400, "polygon": [[-1500, -1000], [1500, -1000], [1500, 1000], [-1500, 1000]]}}]}},"#
+            )
+        })
+        .collect();
+    let of = r#"{"id": "x_site", "def": "x-deck@1", "ref": "x-deck@1", "parent": null, "pose": [130000, 0, 0, 0],
+        "world": [130000, 0, 0, 0], "scale_ppm": 1000000, "name": "x-site"},"#;
+    town_with(0, &format!("{of}{row}"))
+}
+
+/// A box put down by one platform of a site has that platform's treads read again, and not every other platform's: what
+/// it takes does not grow with the site, but for looking at its nodes.
+#[test]
+fn i9440_a_box_by_one_floor_has_only_that_floor_read_again() {
+    let read = |n: usize| {
+        let mut im = site(n);
+        let mut w = world(&im);
+        held(&im.tree, w.ground, "a site");
+        let before = Fixed::of(&im.tree, w.ground).unwrap().quads.len();
+        let node = w.mint.mint().unwrap();
+        let put = Change::Create {
+            node,
+            kind: w.kind.clone(),
+            pose: w.pose(130 * M, 1_300_000, 0),
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(F_SOLIDS, a_box([0, 0], 200, 700))]),
+        };
+        w.commit(&mut im.tree, put);
+        im.tree.reset_reads();
+        let after = Fixed::of(&im.tree, w.ground).unwrap().quads.len();
+        let reads = im.tree.reads().0;
+        assert_eq!(after, before + 1);
+        held(&im.tree, w.ground, "a box by its first floor");
+        reads
+    };
+    let (few, many) = (read(10), read(60));
+    println!("nodes read after one box: {few} with 10 floors, {many} with 60");
+    // Each platform more is two nodes more, its own and its floor's, and each is looked at a few times.
+    assert!(many - few <= 50 * 2 * 4, "{few} to {many}");
 }
