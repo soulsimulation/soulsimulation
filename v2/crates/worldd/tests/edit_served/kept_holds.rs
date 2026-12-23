@@ -130,14 +130,14 @@ fn unclaimed_word(said: &[(String, Vec<String>)], name: &str) -> bool {
 }
 
 /// A world stopped with `crews` holding, and what was true then.
-struct Stopped {
+pub(super) struct Stopped {
     tick: i64,
     from: usize,
     holds: Vec<(Id, Hold)>,
     feet: BTreeMap<Id, Vec3>,
 }
 
-fn stop(y: &mut Yard, crews: &[Id]) -> Stopped {
+pub(super) fn stop(y: &mut Yard, crews: &[Id]) -> Stopped {
     let tick = world_tick(&y.w);
     y._s.child.kill().unwrap();
     y._s.child.wait().unwrap();
@@ -164,7 +164,7 @@ fn stop(y: &mut Yard, crews: &[Id]) -> Stopped {
 }
 
 /// The stopped world served again, every Soul connected again. What it said as it started of activities.
-fn start(y: &mut Yard, s: &Stopped) -> Vec<String> {
+pub(super) fn start(y: &mut Yard, s: &Stopped) -> Vec<String> {
     CLOCKS.lock().unwrap().remove(&y.w.dir);
     y._s = super::super::member_part::restart_on_time(&y.w, s.tick);
     let mut said = Vec::new();
