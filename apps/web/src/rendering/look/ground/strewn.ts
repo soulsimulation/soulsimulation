@@ -120,7 +120,7 @@ export class Strewn {
     for (const mesh of rocks) {
       if (mesh.material === this.stone) continue;
       const g = mesh.geometry, count = (mesh as THREE.InstancedMesh).isInstancedMesh ? (mesh as THREE.InstancedMesh).count : 1, was = (g.index ? g.index.count : g.attributes.position.count) / 3;
-      let now = this.shapes.get(g); if (!now && fresh++) continue; if (!now) this.shapes.set(g, now = restone(g, palette, Math.max(was, Math.min(6000, 150000 / Math.max(1, count)))));
+      let now = this.shapes.get(g); if (!now && fresh++) continue; if (!now) this.shapes.set(g, now = restone(g, palette, (mesh as THREE.InstancedMesh).isInstancedMesh ? Math.min(2000, 60000 / Math.max(1, count)) : Math.max(was, 4000))); // near copies of a pool have a finer one
       this.wear(mesh, now, this.stone); this.eye.value.w = 0; // until its near copies are told apart
       if ((mesh as THREE.InstancedMesh).isInstancedMesh && !this.fines.has(now)) this.fines.set(now, restone(g, palette, Math.max(was, FINE)));
     }
