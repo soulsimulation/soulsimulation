@@ -808,6 +808,47 @@ fn seeded(d: &Path) -> (PathBuf, Id, Id, Id) {
     (dir, body, root, ground)
 }
 
+/// #8398: a start writes its files at the same time, and one it cannot write still stops it, named with its reason: with
+/// several, always the first in the start's own order. A folder standing where a file's temporary copy goes refuses
+/// that write alone. With nothing in the way the same world then starts.
+#[test]
+fn i8398_a_file_a_start_cannot_write_stops_it_by_name() {
+    let d = scratch("i8398");
+    let (dir, ..) = seeded(&d);
+    let socket = d.join("s");
+    let files = [
+        "kind-bindings.json",
+        "world.kinds",
+        "activities.json",
+        "no-reach.json",
+        "slides.json",
+        "place-classes.json",
+    ];
+    // Each file alone, then each with every one after it.
+    for (k, first) in files.iter().enumerate() {
+        for blocked in [&files[k..=k], &files[k..]] {
+            for f in blocked {
+                std::fs::create_dir(dir.join(format!("{f}.tmp"))).expect("in the way");
+            }
+            let w = serve(&dir, &socket);
+            let said = w.line("worldd serve: ");
+            assert!(
+                said.contains(first) && said.contains("directory"),
+                "{blocked:?}: {said}"
+            );
+            assert!(
+                first_line(&w.lines, &w.early, "listening", Duration::from_secs(60)).is_none(),
+                "{blocked:?}: it listened"
+            );
+            for f in blocked {
+                std::fs::remove_dir(dir.join(format!("{f}.tmp"))).expect("out of the way");
+            }
+        }
+    }
+    serve(&dir, &socket).line("listening");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// Follow the actual public pointer and validate its immutable files with the supported native reader.
 fn served_stream(dir: &Path) -> (u64, BTreeMap<PathBuf, Vec<u8>>) {
     use replica::effects::Header;

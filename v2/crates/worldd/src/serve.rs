@@ -5986,6 +5986,44 @@ fn replay_stream(tier: &Tier, found: &sim::log::Recovered, base_record: u64) {
 mod tests {
     use super::*;
 
+    /// #8398: the files a start writes are written at the same time (one waits here for another to begin), and when
+    /// several fail the refusal is the first in the list's order, whichever failed first, once every one has ended.
+    #[test]
+    fn i8398_writes_run_at_once_and_the_refusal_named_is_the_lists_first() {
+        let (tell, told) = channel::<()>();
+        at_once(vec![
+            Box::new(move || {
+                told.recv_timeout(std::time::Duration::from_secs(30))
+                    .map_err(|e| format!("the second never began beside the first: {e}"))
+            }),
+            Box::new(move || tell.send(()).map_err(|e| e.to_string())),
+        ])
+        .expect("both ran at once");
+
+        let ended = std::sync::atomic::AtomicUsize::new(0);
+        let end = |r: R<()>| {
+            ended.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            r
+        };
+        let (tell, told) = channel::<()>();
+        let e = at_once(vec![
+            Box::new(|| end(Ok(()))),
+            Box::new(move || {
+                // Fails only once the third has failed.
+                let _ = told.recv_timeout(std::time::Duration::from_secs(30));
+                end(Err("the second".into()))
+            }),
+            Box::new(move || {
+                let r = end(Err("the third".into()));
+                let _ = tell.send(());
+                r
+            }),
+        ])
+        .expect_err("two failed");
+        assert_eq!(e, "the second");
+        assert_eq!(ended.into_inner(), 3, "every write ended first");
+    }
+
     /// #4092: every body slot the entries declare is registered or counted under one reason. A one-seat tier naming
     /// the two-seat bench entry offers its slot 1, not 2; a toilet whose def has no slots offers none of its entry's; a
     /// pew with both slots offers both. Each kind is named unlike its entry (`core:toilet` would be `eden:toilet`'s own).
