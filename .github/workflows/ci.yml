@@ -20,6 +20,6 @@ jobs:
         run: |
           set -uo pipefail
           cargo test -p worldd --locked --no-run --test stage_restart 2>&1 | tail -3
-          for v in "A=1" "PLANT=1"; do for i in 1 2 3; do
-            env $v cargo test -p worldd --locked --test stage_restart -- --exact i8926_two_things_left_on_one_seat_are_put_down_apart --nocapture >/tmp/o.log 2>&1; echo "RESULT $v try $i: exit $?"
-            grep -A3 '^#8926\|panicked at' /tmp/o.log | cut -c1-400; done; done
+          for v in "PLANT=1"; do for i in 1 2 3; do
+            env $v cargo test -p worldd --locked --test stage_restart -- --exact i8926_two_things_left_on_one_seat_are_put_down_apart --nocapture >/tmp/o.log 2>&1 && e=0 || e=$?; echo "RESULT $v try $i: exit $e"
+            grep -A3 '^#8926\|panicked at' /tmp/o.log | cut -c1-400 || true; done; done
