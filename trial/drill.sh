@@ -81,11 +81,12 @@ rm -rf "$data"/words-mend.*
 no() { if (cd "$here/.." && bash v2/tools/ops/world-words.sh "$@") 2>&1 | sed 's/^/  | /'; then echo "NOT REFUSED: $*"; bad=1; fi; }
 start; up; no "$W"                                      # it runs
 systemctl stop "worldd@$W"; no "$W"                     # its last start was good
-fresh; python3 "$here/damage.py" "$at/log.text/removed" 0 byte; refused; sum=$(sha256sum < "$at/log.text/removed"); no "$W" --no-copy
-fresh; python3 "$here/damage.py" "$at/log.text/removed" 1 byte; refused; no "$W" "${ops[@]}" # an erasure the copy lacks
-[ "$sum" != "$(sha256sum < "$at/log.text/removed")" ] && [ -z "$(ls -d $data/words-mend.* 2> /dev/null)" ] && echo "AS EXPECTED: no folder is left" || { echo "NOT AS EXPECTED: a folder is left"; bad=1; }
+fresh; python3 "$here/damage.py" "$at/log.text/removed" 0 byte; refused || bad=1; sum=$(sha256sum < "$at/log.text/removed"); no "$W" --no-copy
+[ "$sum" = "$(sha256sum < "$at/log.text/removed")" ] && echo "AS EXPECTED: the list is untouched" || bad=1
+fresh; python3 "$here/damage.py" "$at/log.text/removed" 1 byte; refused || bad=1; sum=$(sha256sum < "$at/log.text/removed"); no "$W" "${ops[@]}" # an entry the copy lacks
+[ "$sum" = "$(sha256sum < "$at/log.text/removed")" ] && [ -z "$(ls -d $data/words-mend.* 2> /dev/null)" ] && echo "AS EXPECTED: the list is untouched and no folder is left" || { echo "NOT AS EXPECTED: a folder is left"; bad=1; }
 echo "########## $name G: the copy in the bucket does not read"
-fresh; python3 "$here/damage.py" "$at/log.text/text" "3 the well" byte; refused; sum=$(sha256sum < "$at/log.text/text")
+fresh; python3 "$here/damage.py" "$at/log.text/text" "3 the well" byte; refused || bad=1; sum=$(sha256sum < "$at/log.text/text")
 k=$(find "$data/bucket/backup" -name text -type f | head -1); echo "the words' copy: ${k#$data/}"; mv "$k" "$k.away"; head -c 40 "$k.away" > "$k"; no "$W" "${ops[@]}"
 [ "$sum" = "$(sha256sum < "$at/log.text/text")" ] && echo "AS EXPECTED: the file is untouched" || bad=1
 systemctl stop "worldd@$W"

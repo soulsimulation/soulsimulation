@@ -49,11 +49,11 @@ fn told(dir: &Path) -> Vec<(Id, String)> {
     out
 }
 
-fn erase(dir: &Path, words: &str) {
+fn erase(dir: &Path, words: &str, grades: &[Grade]) {
     let (soul, _, _) = ids(dir);
     let r = told(dir).into_iter().find(|(_, w)| w == words).expect("said").0;
     let t = words_of(dir);
-    t.remove(r, born_body(&dir.join("log"), soul), 0, Grade::Erased).expect("erased");
+    for g in grades { t.remove(r, born_body(&dir.join("log"), soul), 0, *g).expect("removed"); }
     t.close();
 }
 
@@ -90,13 +90,13 @@ fn make() {
     }
     std::thread::sleep(Duration::from_secs(5));
     w.kill();
-    erase(&world, "2 taken back, before the copy");
+    erase(&world, "2 taken back, before the copy", &[Grade::Erased]);
     let mut w = Served::start(&worldd, &world, &socket, &args, &backup);
     w.line("listening");
     std::thread::sleep(Duration::from_secs(12));
     w.kill();
     // From here on nothing is copied: what follows is newer than the backup.
-    erase(&world, "4 taken back, after the copy");
+    erase(&world, "4 taken back, after the copy", &[Grade::Hidden, Grade::Erased]);
     let mut w = Served::start(&worldd, &world, &socket, &args, &[]);
     w.line("listening");
     let mut s = connect(&socket);

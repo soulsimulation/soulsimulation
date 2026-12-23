@@ -358,7 +358,8 @@ and including 0.197, a start that finds one of the two damaged ends, exit 1. The
 (`restart-loop`), and no try can succeed: the file stays as it is. The last line of each try in
 `journalctl -u worldd@<world>` names the file and the byte: `worldd serve: the text store: text-corrupt: text: the
 record at byte 8421 does not check`; `removed:` in the place of `text:` for the list. A later release starts such a
-world and mends its files by itself ([restore-stores.md](restore-stores.md), #9986).
+world and mends its files by itself ([restore-stores.md](restore-stores.md), #9986). Where a record's length is what is
+damaged, 0.197 says nothing: it starts without the words from there on (#9956), and this section does not help.
 
 As root on its machine, from a checkout of `main` in which `cargo build --release -p ops` has run:
 
@@ -373,6 +374,7 @@ reads the world's whole log on the way, so an old world takes minutes and, meanw
 
 - **What is lost:** nothing, when the damaged byte lies within the copy. Past its end, the words from the damaged one
   on: they were said after the last copy, which is at most 270 s old while `backup` in `health.json` says `current`.
+  The next words said take the places of the lost ones, so an old event in the history can show a newer sentence.
   What was erased or hidden stays so.
 - **A second damaged place** is named by the next start: run it again.
 - **When it says that the copy does not read either,** nothing has changed and the world stays stopped. For `text:` run
