@@ -401,7 +401,7 @@ fn standing(copy: &Replica, entries: &Json, body: Id, pose: Option<Pose>, at: Mi
                 p.frame,
                 p.position,
                 &|thing, slot| point_of(&tree, entries, thing, slot),
-                at,
+                at - crate::trial("TRIAL_SEAT_BEFORE_MS") * 1000,
             )?,
             support: Support::Surface {
                 surface: p.frame.node,
