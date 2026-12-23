@@ -197,13 +197,12 @@ ok "with the new files a killed world comes back, and the daemon that still runs
 
 # --- undo: first one whose word to systemd fails, once; the next tells it, though the units are back already
 pids > "$T/pids.2"
-printf '#!/bin/sh\nif [ "$*" = daemon-reload ] && mkdir %s 2> /dev/null; then exit 1; fi\nexec %s "$@"\n' "$T/failed" "$(command -v systemctl)" > "$T/bin/systemctl"
+# (told by its calls: systemd itself asks for a reload only when a unit's file is newer, and undo puts back older ones)
+printf '#!/bin/sh\nif [ "$*" = daemon-reload ]; then echo told >> %s; [ "$(wc -l < %s)" -gt 1 ] || exit 1; fi\nexec %s "$@"\n' "$T/told" "$T/told" "$(command -v systemctl)" > "$T/bin/systemctl"
 ! PATH="$T/bin:$PATH" step undo || fail "an undo that systemd was not told of ended well"
-[ -d "$T/failed" ] || fail "the undo did not tell systemd"
 grep -q 'then launcher undo again' "$T/out" || fail "the failed undo does not say what to do"
-[ "$(systemctl show -p NeedDaemonReload --value "worldd@$awake")" = yes ] || fail "the failed undo left no unit that systemd has not read"
-step undo || fail "undo refused"
-[ "$(systemctl show -p NeedDaemonReload --value "worldd@$awake")" = no ] || fail "after the second undo systemd still has the step's units"
+PATH="$T/bin:$PATH" step undo || fail "undo refused"
+[ "$(wc -l < "$T/told")" = 2 ] || fail "the second undo did not tell systemd of the units"
 cat "$T/out"
 same "undo" "$T/files.0" "$T/pids.2"
 [ ! -e "$ETC/launcher-before" ] || fail "undo leaves its folder"
