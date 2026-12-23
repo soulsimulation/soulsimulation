@@ -7559,7 +7559,9 @@ fn i9104_a_held_back_public_pointer_says_why_once() {
 /// 1, which that build reads as `hides`. A stream that goes by the later rule (field 17 = 2) keeps it until its next
 /// generation, which begins by the earlier one, with no hand-off.
 fn a_new_generation_begins_by_the_rule_the_release_before_recovers() {
-    UNNAMES_NEW.set(false);
+    // What is shipped: the constant itself, and it is off.
+    UNNAMES_NEW.set(super::UNNAMES_NEW);
+    assert!(!unnames_new(), "what is shipped");
     let h = header();
     let d = scratch("unnames-off");
     let views = d.join("views");
