@@ -176,17 +176,17 @@ export function swing(bone: THREE.Object3D, from: THREE.Vector3, to: THREE.Vecto
   applyWorld(bone, _qs);
 }
 
-/** Pre-multiply a world-space rotation onto `bone`. */
-export function applyWorld(bone: THREE.Object3D, q: THREE.Quaternion) {
+/** Pre-multiply a world-space rotation onto `bone`. Without `below`, what hangs on it is brought along by a later call. */
+export function applyWorld(bone: THREE.Object3D, q: THREE.Quaternion, below = true) {
   bone.getWorldQuaternion(_qw);
   bone.parent!.getWorldQuaternion(_qp);
   bone.quaternion.copy(_qp.invert().multiply(_qa.copy(q).multiply(_qw)));
-  bone.updateMatrixWorld(true);
+  if (below) bone.updateMatrixWorld(true);
 }
 
-/** Rotate `bone` by `angle` about a world axis. */
-export function turn(bone: THREE.Object3D, axis: THREE.Vector3, angle: number) {
-  applyWorld(bone, _qs.setFromAxisAngle(axis, angle));
+/** Rotate `bone` by `angle` about a world axis (`below`: applyWorld). */
+export function turn(bone: THREE.Object3D, axis: THREE.Vector3, angle: number, below = true) {
+  applyWorld(bone, _qs.setFromAxisAngle(axis, angle), below);
 }
 
 /** Set `bone`'s world rotation (its parent stays). */

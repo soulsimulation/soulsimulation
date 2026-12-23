@@ -82,25 +82,36 @@ const POT: &str = r#"{ "format": "souls-entry/1", "kind": "garden:pot", "owner":
     "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } } }"#;
 
 /// Where a thing is: what holds it, in which place, and how much water it has.
-type Where = (Option<Id>, Option<u64>, Option<Value>);
+pub(super) type Where = (Option<Id>, Option<u64>, Option<Value>);
 
-struct Room {
+pub(super) struct Room {
     w: Seeded,
     _s: Served,
     hands: [Hand; 2],
-    made: BTreeMap<&'static str, Id>,
+    pub(super) made: BTreeMap<&'static str, Id>,
     /// The world's creator: its socket, itself, its last edit's sequence and the version it planned on.
     god: (Ws, Actor, u64, u64),
 }
 
 /// What is asked for a thing: its name, its kind, and where it is: on the ground (x and z, m) or in another's place.
-enum At {
+pub(super) enum At {
     Ground(i64, i64),
     In(&'static str, usize),
 }
 
 /// A served world with two Souls at (-30, 30) and (-28, 30) and `things`, each placed by the world's creator.
 async fn room(tag: &str, things: &[(&'static str, &str, At)]) -> Room {
+    let bowl = JUG.replace("test:jug", "test:bowl");
+    let kinds = [("stand", STAND), ("jug", JUG), ("bowl", bowl.as_str())];
+    room_of(tag, &kinds, things).await
+}
+
+/// [`room`], with `kinds` of its own (each a name for its file, and its entry) beside the shipped ones.
+pub(super) async fn room_of(
+    tag: &str,
+    kinds: &[(&str, &str)],
+    things: &[(&'static str, &str, At)],
+) -> Room {
     let d = scratch(tag);
     let facts = testworld::generate(1, 0).unwrap().text;
     let shipped = entries(&d);
@@ -116,10 +127,9 @@ async fn room(tag: &str, things: &[(&'static str, &str, At)]) -> Room {
         let to = shipped.join(Path::new(file).file_name().unwrap());
         std::fs::copy(root.join(file), to).unwrap();
     }
-    std::fs::write(shipped.join("stand.json"), STAND).unwrap();
-    std::fs::write(shipped.join("jug.json"), JUG).unwrap();
-    let bowl = JUG.replace("test:jug", "test:bowl");
-    std::fs::write(shipped.join("bowl.json"), bowl).unwrap();
+    for (name, entry) in kinds {
+        std::fs::write(shipped.join(format!("{name}.json")), entry).unwrap();
+    }
     let w = seed_entries(&d, &facts, 2, (-40, 30), Some(&shipped));
     let bucket = d.join("bucket");
     let (c, god) = creator(0xc9);
@@ -228,7 +238,7 @@ impl Room {
         }
     }
 
-    fn act(&mut self, who: usize, verb: &str, on: &str, named: &[(&str, &str)]) -> Got {
+    pub(super) fn act(&mut self, who: usize, verb: &str, on: &str, named: &[(&str, &str)]) -> Got {
         let (args, on) = (self.args(named), self.on(who, on));
         let got = self.hands[who].act(verb, on, args);
         println!(
@@ -258,7 +268,7 @@ impl Room {
         }
     }
 
-    fn done(&mut self, who: usize, verb: &str, on: &str, named: &[(&str, &str)]) {
+    pub(super) fn done(&mut self, who: usize, verb: &str, on: &str, named: &[(&str, &str)]) {
         let got = self.act(who, verb, on, named);
         assert_eq!(got.kind, 1, "{verb} {named:?}: {got:?}");
     }
@@ -270,14 +280,14 @@ impl Room {
         }
     }
 
-    fn walk(&mut self, who: usize, x: i64, z: i64) {
+    pub(super) fn walk(&mut self, who: usize, x: i64, z: i64) {
         self.hands[who].walk_to(self.w.ground, v3(x * M, 0, z * M));
         let got = socket_end(&mut self.hands[who].s);
         assert_eq!(got.kind, 1, "walks: {got:?}");
     }
 
     /// Each thing's [`Where`].
-    fn places(&self) -> BTreeMap<&'static str, Where> {
+    pub(super) fn places(&self) -> BTreeMap<&'static str, Where> {
         let copy = served_copy(&self.w).0;
         let tree = copy.tree();
         self.made
@@ -293,7 +303,14 @@ impl Room {
     }
 
     /// Refused as `name`, its words holding `says`, with nothing moved and nothing poured.
-    fn refused(&mut self, verb: &str, on: &str, named: &[(&str, &str)], name: &str, says: &str) {
+    pub(super) fn refused(
+        &mut self,
+        verb: &str,
+        on: &str,
+        named: &[(&str, &str)],
+        name: &str,
+        says: &str,
+    ) {
         let before = self.places();
         let got = self.act(0, verb, on, named);
         assert_eq!((got.kind, got.reason.as_str()), (2, name), "{got:?}");
@@ -301,7 +318,7 @@ impl Room {
         assert_eq!(self.places(), before, "{verb} {named:?}: nothing moved");
     }
 
-    fn holds(&self, who: usize, thing: &str) {
+    pub(super) fn holds(&self, who: usize, thing: &str) {
         let me = body_of(&self.w, self.w.souls[who]);
         assert_eq!(self.places()[thing].0, Some(me), "{thing} in its hand");
     }

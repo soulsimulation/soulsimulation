@@ -103,7 +103,7 @@ export async function bindServedAppearance({binding:file,worlds,out,log=()=>{}})
       row.appearance=a;changed++;log(`appearance: ${slug} bound to ${a.sha256.slice(0,12)}… (${count} kinds drawn from their entries${kept})`);
     }catch(e){log(`appearance: ${slug} keeps its binding: ${e.code??e.message}`);}
   }
-  if(changed){const st=statSync(file),tmp=`${file}.appearance.new`;writeFileSync(tmp,JSON.stringify(binding,null,2)+'\n',{mode:st.mode&0o777});if(process.getuid?.()===0)chownSync(tmp,st.uid,st.gid);renameSync(tmp,file);}
+  if(changed){const st=statSync(file),tmp=`${file}.appearance.new`;writeFileSync(tmp,JSON.stringify(binding,null,2)+'\n',{mode:st.mode&0o777,flush:true});if(process.getuid?.()===0)chownSync(tmp,st.uid,st.gid);renameSync(tmp,file);}
   return {changed};
 }
 if(isMain(import.meta.url)){
