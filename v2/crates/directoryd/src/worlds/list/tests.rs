@@ -2313,7 +2313,12 @@ fn i9694_a_click_while_new_worlds_are_paused_keeps_nothing_and_makes_one_world_a
         stand_in.stopped.lock().unwrap().insert("m1".into());
     }
     stand_in.stopped.lock().unwrap().clear();
-    assert!(hosts.wait_up("m1", std::time::Duration::from_secs(30)));
+    // the machine is marked down: the click asked again is refused at once and has it probed; then it is up
+    let again = w
+        .create(&ask("k1", "one", "Ada"), person(1), 0, t)
+        .unwrap_err();
+    assert_eq!(again.name, "machine-unreachable");
+    assert!(hosts.wait_up("m1", std::time::Duration::from_secs(60)));
     for _ in 0..2 {
         let started = w
             .create(&ask("k1", "one", "Ada"), person(1), 0, t)
