@@ -8,6 +8,7 @@
 
 use std::io;
 use std::process::{Child, Command};
+use std::sync::mpsc::Receiver;
 
 pub trait SpawnWorld {
     /// `spawn`, and the child ends with this process (Linux).
@@ -96,4 +97,58 @@ pub fn socket_dir(tag: &str) -> std::path::PathBuf {
         views.display()
     );
     d
+}
+
+/// The first of a served world's `lines` that starts with `prefix`, within `secs`. With none, the test fails with how
+/// the process `pid` ended, or that it still runs, and the last lines it printed: a world that refuses its start says
+/// why and ends, and the test's failure is then all there is to read (#9548).
+// A real process on the real clock.
+#[allow(dead_code, clippy::disallowed_methods)]
+pub fn line(lines: &Receiver<String>, pid: u32, prefix: &str, secs: u64) -> String {
+    const LAST: usize = 40;
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    let mut said: Vec<String> = Vec::new();
+    while let Some(left) = end.checked_duration_since(std::time::Instant::now()) {
+        match lines.recv_timeout(left) {
+            Ok(l) if l.starts_with(prefix) => return l,
+            Ok(l) => said.push(l),
+            Err(_) => break,
+        }
+    }
+    let last = said[said.len().saturating_sub(LAST)..].join("\n");
+    let ended = ended(pid);
+    panic!("no line {prefix:?}; the process {ended}; its last lines:\n{last}")
+}
+
+/// How the child `pid` ended, read without reaping it (its `Drop` still waits for it): an exit code or a signal, or
+/// that it is still running. Its pipes close as it exits, so the end is looked for a little while.
+// A real process on the real clock.
+#[allow(dead_code, clippy::disallowed_methods)]
+pub fn ended(pid: u32) -> String {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        // SAFETY: `info` is a zeroed siginfo_t that waitid fills; WNOWAIT leaves the child to be reaped by its owner.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let r = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pid as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            )
+        };
+        // SAFETY: si_pid and si_status are set by waitid for a child that changed state.
+        let (who, status) = unsafe { (info.si_pid(), info.si_status()) };
+        if r == 0 && who != 0 {
+            return match info.si_code {
+                libc::CLD_EXITED => format!("exited with code {status}"),
+                libc::CLD_KILLED | libc::CLD_DUMPED => format!("was ended by signal {status}"),
+                c => format!("ended ({c}, {status})"),
+            };
+        }
+        if r != 0 || std::time::Instant::now() > until {
+            return "is still running".to_owned();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
