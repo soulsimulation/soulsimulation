@@ -10,7 +10,9 @@
 #   sleep-and-wake.sh kill     A3: as burst, the daemon killed (SIGKILL) mid-sleep
 #   sleep-and-wake.sh intent   A4, the world's half: 10 asleep with nothing due, each asked to wake, until it serves
 #   sleep-and-wake.sh stopped  #6377 A3 + A4: 3 asleep; one stopped by world-stop.sh is not started by an intent,
-#                              world-start.sh starts it; an intent still wakes a sleeper; each sleep is written `asleep`
+#                              world-start.sh starts it; an intent still wakes a sleeper; each sleep is written `asleep`;
+#                              #9931: one stopped with the daemon away is refused, one stopped as it comes back stays
+#                              stopped over the daemon's next restart
 #   sleep-and-wake.sh arm      A3 reboot, first half: 100 asleep, due 180 s on; then reboot the machine
 #   sleep-and-wake.sh check    A3 reboot, second half: waits for the due times and reports
 #
@@ -150,6 +152,22 @@ case "${1:-}" in
       printf '| stopped %d | intent to the stopped world: %s; starts %d, processes %d, alarm lines %d | control woken %d | world-start serves %d |\n' \
         "$rep" "${answer##*: }" $((after - starts)) "$procs" "$listed" "$woke" "$started"
       [ "${answer##*: }" = no\ not-asleep ] && [ $((after - starts)) = 0 ] && [ "$procs" = 0 ] && [ "$listed" = 0 ] && [ "$woke" = 1 ] && [ "$started" = 1 ] || exit 1
+      # #9931: world 2, still asleep, stopped with the daemon away: refused, nothing changed. Then stopped again, the
+      # daemon back 2 s into it; killed after, so the next one has only the record; then asked for.
+      late=$(name 2) starts=$(grep -c ' start' "$O1_ROOT/health/$(name 2).log") refused=0
+      systemctl stop souls-alarms.service
+      SOULS_STOP_WAIT_S=2 WORLDS_ROOT=$O1_ROOT bash "$OPS/world-stop.sh" "$late" 2> "$STATE/refused" || refused=$?
+      { sleep 2; systemctl start souls-alarms.service; } & back=$!
+      WORLDS_ROOT=$O1_ROOT bash "$OPS/world-stop.sh" "$late" > /dev/null
+      wait "$back"
+      systemctl kill --kill-whom=main -s KILL souls-alarms.service
+      sleep 2
+      if answer=$(WORLDS_ROOT=$O1_ROOT "$SUP" wake "$late" 2>&1); then answer=ok; fi
+      sleep 5
+      after=$(( $(grep -c ' start' "$O1_ROOT/health/$late.log") - starts ))
+      printf '| stopped %d, daemon away | exit %d, %s | stopped as it came back, asked for after its restart: %s; starts %d |\n' \
+        "$rep" "$refused" "$(cut -d: -f1 "$STATE/refused" | head -1)" "${answer##*: }" "$after"
+      [ "$refused" = 1 ] && grep -q '^stop.daemon-away: ' "$STATE/refused" && [ "${answer##*: }" = no\ not-asleep ] && [ "$after" = 0 ] || exit 1
     done
     ;;
   arm)

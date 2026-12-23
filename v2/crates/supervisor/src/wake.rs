@@ -314,6 +314,8 @@ pub struct Daemon<S: Store> {
     /// that tells the machine's look of them (`v2/tools/ops/watch/look.mjs`), if any.
     lost: BTreeMap<String, i64>,
     lost_file: Option<PathBuf>,
+    /// A file named for each archived world: its unit starts nothing then, and that is no trouble.
+    fences: PathBuf,
 }
 
 impl<S: Store> Daemon<S> {
@@ -328,13 +330,15 @@ impl<S: Store> Daemon<S> {
             wakes: VecDeque::new(),
             lost: BTreeMap::new(),
             lost_file: None,
+            fences: PathBuf::new(),
         }
     }
 
     /// Tells the worlds asked for that did not come up in `file`, `{"<world>": <ms since its first lost start>}`: a new
-    /// daemon knows of none.
-    pub fn telling(mut self, file: PathBuf) -> Daemon<S> {
+    /// daemon knows of none. A world with a fence in `fences` is archived, and never told.
+    pub fn telling(mut self, file: PathBuf, fences: PathBuf) -> Daemon<S> {
         self.lost_file = Some(file);
+        self.fences = fences;
         self.tell_lost();
         self
     }
@@ -423,18 +427,21 @@ impl<S: Store> Daemon<S> {
         self.starting.retain(|(_, at)| now - at < BATCH_WAIT_US);
         // An alarm start with no `awake` for the longest start is planned again (#5487); #7823: so is a world an
         // intent's start never brought up (its wake lost), named, so no `fired` entry outlives the wake it records.
-        let known = self.lost.len();
+        let mut changed = false;
         self.fired.retain(|world, (at, by)| {
             let lost = now - *at >= WAKE_MAX_US;
-            if lost {
-                self.lost.entry(world.clone()).or_insert(*at);
+            if lost && self.fences.join(world).exists() {
+                changed |= self.lost.remove(world).is_some();
+            } else if lost && !self.lost.contains_key(world) {
+                self.lost.insert(world.clone(), *at);
+                changed = true;
             }
             if lost && *by == By::Intent {
                 eprintln!("alarms: {world}: wake-lost: no awake {WAKE_MAX_US} us after an intent's start; its alarm is planned again");
             }
             !lost
         });
-        if self.lost.len() > known {
+        if changed {
             self.tell_lost();
         }
         let mut next: Option<i64> = None;
@@ -572,25 +579,29 @@ impl<S: Store> Daemon<S> {
             }
             Msg::Stopped(world, answer) => {
                 // In memory at once, so no wake after this answer starts it. Written now too: an operator's stop is
-                // rare, and a daemon restarted before an idle second would read the line back. A failed write is
-                // tried again at each idle second.
+                // rare, and a daemon restarted before an idle second would read the line back. So a stop that is not
+                // written is not `ok` (#9931): `world-stop.sh` asks again. The write is tried again at each idle second.
                 self.record.forget(&world);
                 self.fired.remove(&world);
                 self.starting.retain(|(w, _)| *w != world);
                 self.armed.remove(&world);
                 self.held.remove(&world);
                 self.found(&world);
-                self.flush();
-                let _ = answer.send("ok".into());
+                let written = self.flush();
+                let said = if written { "ok" } else { "no not-written" };
+                let _ = answer.send(said.into());
             }
         }
     }
 
-    /// Writes the record if a line was removed since its last write; a failure is tried again at the next.
-    fn flush(&mut self) {
-        if let Err(e) = self.record.flush() {
+    /// Writes the record if a line was removed since its last write; a failure is tried again at the next. Whether
+    /// nothing is left to write.
+    fn flush(&mut self) -> bool {
+        let written = self.record.flush();
+        if let Err(e) = &written {
             eprintln!("alarms: record not written, tried again: {e}");
         }
+        written.is_ok()
     }
 
     /// Runs until the socket's sender is gone: fires what is due, then waits for a message or the next wake time.
@@ -601,7 +612,9 @@ impl<S: Store> Daemon<S> {
             let wait = next.map_or(RECHECK_US, |n| (n - t).clamp(0, RECHECK_US));
             match rx.recv_timeout(Duration::from_micros(wait as u64)) {
                 Ok(msg) => self.handle(msg, now(), waker),
-                Err(RecvTimeoutError::Timeout) => self.flush(),
+                Err(RecvTimeoutError::Timeout) => {
+                    self.flush();
+                }
                 Err(RecvTimeoutError::Disconnected) => {
                     self.flush();
                     return;
@@ -925,7 +938,9 @@ mod tests {
             std::env::temp_dir().join(format!("supervisor-not-up-{}.json", std::process::id()));
         let told = || std::fs::read_to_string(&file).expect("written");
         let store = Memory::default();
-        let mut d = daemon(&store).telling(file.clone());
+        let fences = file.with_extension("fences");
+        std::fs::create_dir_all(&fences).expect("made");
+        let mut d = daemon(&store).telling(file.clone(), fences.clone());
         let mut w = Woken::default();
         assert_eq!(told(), "{}\n");
         d.record.set("a", None).expect("set");
@@ -950,7 +965,18 @@ mod tests {
         d.handle(Msg::Stopped("b".into(), tx), 201_000_000, &mut w);
         assert_eq!(rx.recv().expect("answered"), "ok");
         assert_eq!(told(), "{}\n");
+        // Archived: its unit starts nothing, on purpose. Not told, and no more told if it was.
+        d.record.set("c", None).expect("set");
+        for (at, want) in [(300_000_000, "{\"c\":300000}\n"), (400_000_000, "{}\n")] {
+            let (tx, rx) = mpsc::channel();
+            d.handle(Msg::Wake("c".into(), tx), at, &mut w);
+            assert_eq!(rx.recv().expect("answered"), "ok");
+            d.fire(at + WAKE_MAX_US, &mut w);
+            assert_eq!(told(), want);
+            std::fs::write(fences.join("c"), "").expect("fenced");
+        }
         let _ = std::fs::remove_file(&file);
+        let _ = std::fs::remove_dir_all(&fences);
     }
 
     /// `agents <world> <n>` at `now`.
@@ -1224,6 +1250,32 @@ mod tests {
         drop(tx);
         d.run(&rx, &mut w, || 0);
         assert!(daemon(&store).record.alarms.is_empty());
+    }
+
+    /// #9931: an operator's stop is final. The daemon was away when the world was stopped, is back with its line, hears
+    /// the stop, ends, and is back again: an act then starts nothing. A stop that is not in the record is not `ok`.
+    #[test]
+    fn a_stop_that_was_heard_outlives_the_daemon() {
+        let store = Memory::default();
+        let mut w = Woken::default();
+        assert_eq!(ask(&mut daemon(&store), &mut w, alarm("a")), "ok");
+        let mut back = daemon(&store);
+        assert!(
+            back.record.alarms.contains_key("a"),
+            "its line outlived it"
+        );
+        store.set_reachable(false);
+        assert_eq!(ask(&mut back, &mut w, stopped("a")), "no not-written");
+        assert_eq!(ask(&mut back, &mut w, wake("a")), "no not-asleep");
+        store.set_reachable(true);
+        assert_eq!(
+            ask(&mut back, &mut w, stopped("a")),
+            "ok",
+            "asked again, and written"
+        );
+        drop(back);
+        assert_eq!(ask(&mut daemon(&store), &mut w, wake("a")), "no not-asleep");
+        assert!(w.0.is_empty(), "nothing was started");
     }
 
     /// #6377 A5: a crowd waking costs one write of the record, at the daemon's next idle second.
