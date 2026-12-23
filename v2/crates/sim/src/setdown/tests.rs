@@ -2543,6 +2543,7 @@ fn i8898_a_turned_box_meets_what_its_outline_meets() {
         y1: 3_000_000,
         base: 0,
         ring: super::corners(&wall, half).ok(),
+        sized: false,
     };
     let square = super::Foot { ring: None, ..foot };
     // A thing 0.3 m across at a point of the plan, its bounds.

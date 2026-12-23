@@ -81,6 +81,8 @@ use crate::slots::hands::Entry;
 use crate::spots::Ground;
 
 type R<T> = Result<T, Refusal>;
+/// The least and the most x and z a footprint reaches, µm.
+type Bounds = ([i64; 2], [i64; 2]);
 
 fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
     Err(Refusal {
@@ -1942,7 +1944,7 @@ fn on_top(w: &mut World, a: &Ask, held: &Held) -> R<Choice> {
             .collect();
         // Where the thing would stand at `off` from the top's middle, with its bounds on the plan: none where a
         // footprint of `clear` is not wholly on the top, or lies in one of the anchor's own boxes.
-        let at = |clear: [i64; 2], off: [i64; 2]| -> R<Option<(Vec3, [i64; 2], [i64; 2])>> {
+        let at = |clear: [i64; 2], off: [i64; 2]| -> R<Option<(Vec3, Bounds)>> {
             let (tu, tv) = if m % 180_000 == 0 {
                 (clear[0] * 1000, clear[1] * 1000)
             } else {
@@ -2021,7 +2023,7 @@ fn on_top(w: &mut World, a: &Ask, held: &Held) -> R<Choice> {
                     return Ok(None);
                 }
             }
-            Ok(Some((p, lo, hi)))
+            Ok(Some((p, (lo, hi))))
         };
         // The footprint asked to lie wholly on the top: the thing's; for one known by its entry's size alone, none where
         // that has no room even with nothing standing there, so it goes on as one of no size does.
@@ -2039,7 +2041,7 @@ fn on_top(w: &mut World, a: &Ask, held: &Held) -> R<Choice> {
             }
         }
         for &(ring, k, off) in &spots {
-            let Some((p, lo, hi)) = at(clear, off)? else {
+            let Some((p, (lo, hi))) = at(clear, off)? else {
                 continue;
             };
             if near.iter().any(|f| f.meets(lo, hi)) {

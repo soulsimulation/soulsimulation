@@ -4254,6 +4254,8 @@ mod deck_kinds;
 #[path = "edit_served/k18d.rs"]
 mod k18d;
 
+#[path = "edit_served/second_cup.rs"]
+mod second_cup;
 #[path = "edit_served/shade.rs"]
 mod shade;
 

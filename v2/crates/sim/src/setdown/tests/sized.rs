@@ -3,7 +3,9 @@
 use super::*;
 use replica::tree::{F_BORROWS, Sizes};
 
-const SPOT: Vec3 = Vec3::new(-39_000_000, 0, 30_000_000);
+fn spot() -> Vec3 {
+    Vec3::new(-39_000_000, 0, 30_000_000)
+}
 
 /// Things as their entries state them: width, height and depth, mm, whether a hand carries it, and what it is lain on.
 const THINGS: [(&str, [i64; 3], &str); 9] = [
@@ -92,7 +94,7 @@ fn clear(a: Vec3, b: Vec3) -> bool {
 #[test]
 fn a_second_cup_stands_beside_the_first() {
     let mut e = world();
-    let (holder, table) = tiered(&mut e, SPOT, &[LOW_TOP], 760);
+    let (holder, table) = tiered(&mut e, spot(), &[LOW_TOP], 760);
     let middle = e.pos(table);
     let cups: Vec<Vec3> = (0..5).map(|_| on(&mut e, holder, "cup", table)).collect();
     assert_eq!(apart(cups[0], middle), [0, 0], "the first in the middle");
@@ -106,7 +108,7 @@ fn a_second_cup_stands_beside_the_first() {
     // With no sizes known they all go where the first went.
     e.town.doors.rules.sizes.clear();
     let (holder, table) = {
-        let far = SPOT.plus(Vec3::new(0, 0, 8_000_000)).unwrap();
+        let far = spot().plus(Vec3::new(0, 0, 8_000_000)).unwrap();
         tiered(&mut e, far, &[LOW_TOP], 760)
     };
     let two = [0; 2].map(|_| on(&mut e, holder, "cup", table));
@@ -119,7 +121,7 @@ fn a_second_cup_stands_beside_the_first() {
 fn flat_things_and_things_to_lie_on_keep_nothing_off() {
     for under in ["saucer", "tray", "book"] {
         let mut e = world();
-        let (holder, table) = tiered(&mut e, SPOT, &[LOW_TOP], 760);
+        let (holder, table) = tiered(&mut e, spot(), &[LOW_TOP], 760);
         let first = on(&mut e, holder, under, table);
         let second = if under == "book" { "book" } else { "cup" };
         assert_eq!(
@@ -131,9 +133,13 @@ fn flat_things_and_things_to_lie_on_keep_nothing_off() {
     for under in ["rug", "cushion", "mat"] {
         let place = |lies: bool| {
             let mut e = world();
-            let holder = e.on_ground(SPOT);
+            let holder = e.on_ground(spot());
             if lies {
-                lying(&mut e, under, SPOT.plus(Vec3::new(500_000, 0, 0)).unwrap());
+                lying(
+                    &mut e,
+                    under,
+                    spot().plus(Vec3::new(500_000, 0, 0)).unwrap(),
+                );
             }
             let got = puts(&mut e, holder, "cup", Word::Here, None);
             got.unwrap_or_else(|r| panic!("{under}: {}: {}", r.name, r.detail))
@@ -147,9 +153,9 @@ fn flat_things_and_things_to_lie_on_keep_nothing_off() {
 #[test]
 fn a_cup_goes_on_a_crate_and_not_into_one() {
     let mut e = world();
-    let (holder, crate_) = tiered(&mut e, SPOT, &[[0, 0, 285, 235, 0, 0, 570]], 570);
+    let (holder, crate_) = tiered(&mut e, spot(), &[[0, 0, 285, 235, 0, 0, 570]], 570);
     assert_eq!(on(&mut e, holder, "cup", crate_).y, 570_000);
-    let by = SPOT.plus(Vec3::new(700_000, 0, 0)).unwrap();
+    let by = spot().plus(Vec3::new(700_000, 0, 0)).unwrap();
     let loose = lying(&mut e, "crate", by);
     let (_, cup) = puts(&mut e, holder, "cup", Word::NextTo, Some(loose))
         .unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
@@ -163,7 +169,7 @@ fn a_cup_goes_on_a_crate_and_not_into_one() {
 fn a_full_top_refuses_and_says_where_there_is_room() {
     let mut e = world();
     let small = [0, 0, 230, 100, 0, 0, 700];
-    let (holder, stand) = tiered(&mut e, SPOT, &[small], 700);
+    let (holder, stand) = tiered(&mut e, spot(), &[small], 700);
     let mut cups = 0;
     let full = loop {
         match puts(&mut e, holder, "cup", Word::On, Some(stand)) {
@@ -181,7 +187,7 @@ fn a_full_top_refuses_and_says_where_there_is_room() {
         full.detail
     );
     // The cup refused is still in the hand: another table comes near.
-    let near = SPOT.plus(Vec3::new(0, 0, 2_000_000)).unwrap();
+    let near = spot().plus(Vec3::new(0, 0, 2_000_000)).unwrap();
     let (other, table) = tiered(&mut e, near, &[LOW_TOP], 760);
     let r = puts(&mut e, other, "cup", Word::On, Some(stand)).expect_err("full");
     let next = format!(
@@ -190,7 +196,7 @@ fn a_full_top_refuses_and_says_where_there_is_room() {
     );
     assert!(r.detail.ends_with(&next), "{}", r.detail);
     let mut e = world();
-    let (holder, stand) = tiered(&mut e, SPOT, &[small], 700);
+    let (holder, stand) = tiered(&mut e, spot(), &[small], 700);
     let tub = on(&mut e, holder, "tub", stand);
     assert_eq!(apart(tub, e.pos(stand)), [0, 0], "a tub on a small stand");
     let r = puts(&mut e, holder, "cup", Word::On, Some(stand)).expect_err("under the tub");
@@ -203,13 +209,13 @@ fn a_full_top_refuses_and_says_where_there_is_room() {
 fn what_is_left_behind_comes_down_amid_cups() {
     for step in [0, 150_000] {
         let mut e = world();
-        let holder = e.on_ground(SPOT.plus(Vec3::new(9_000_000, 0, 0)).unwrap());
-        let first = lying(&mut e, "tub", SPOT);
+        let holder = e.on_ground(spot().plus(Vec3::new(9_000_000, 0, 0)).unwrap());
+        let first = lying(&mut e, "tub", spot());
         if step > 0 {
             // Tubs over all of the 3 m a place is looked for in.
             for n in -5..=5 {
                 for k in -5..=5 {
-                    let at = Vec3::new(SPOT.x + n * 700_000, 0, SPOT.z + k * 650_000);
+                    let at = Vec3::new(spot().x + n * 700_000, 0, spot().z + k * 650_000);
                     lying(&mut e, "tub", at);
                 }
             }
@@ -217,7 +223,7 @@ fn what_is_left_behind_comes_down_amid_cups() {
         let cup = lying(
             &mut e,
             "cup",
-            SPOT.plus(Vec3::new(9_000_000, 0, 1_000_000)).unwrap(),
+            spot().plus(Vec3::new(9_000_000, 0, 1_000_000)).unwrap(),
         );
         e.take(holder, cup);
         let hd = e.header();
@@ -234,7 +240,7 @@ fn what_is_left_behind_comes_down_amid_cups() {
                 header: &hd,
                 mint,
             };
-            plan_left(&mut w, cup, g, SPOT, &[])
+            super::super::plan_left(&mut w, cup, g, spot(), &[])
         });
         let at = sd
             .unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail))
