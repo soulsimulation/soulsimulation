@@ -467,6 +467,9 @@ fn own_town(c: &Case, when: &str) -> Vec<String> {
 #[test]
 fn i9369_trial_an_edit_beside_a_load_owed_its_map() {
     for (lift, first, undo) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
         (true, true, true),
         (false, true, false),
     ] {
@@ -503,7 +506,7 @@ fn i9369_trial_an_edit_beside_a_load_owed_its_map() {
         ];
         restart_with(&mut c, &envs);
         let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
-        c.carry(Vec3::new(4 * M, 0, 0));
+        c.carry(Vec3::new(M, 0, 0));
         let mut socket = connect_socket(&c.socket);
         here(&c, &mut socket, true);
         here(&c, &mut socket, false);
@@ -519,7 +522,7 @@ fn i9369_trial_an_edit_beside_a_load_owed_its_map() {
         }
         let mut e = Editor::new(&c);
         if first {
-            let got = e.place(&c.w, Vec3::new(at.x + 1_500_000, 0, at.z), &[[0, 0, 100, 100]]);
+            let got = e.place(&c.w, Vec3::new(at.x + 800_000, 0, at.z), &[[0, 0, 100, 100]]);
             eprintln!("BESIDE {got:?}");
             own_town(&c, "a post beside it");
             if undo {
