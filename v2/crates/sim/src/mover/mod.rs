@@ -162,6 +162,50 @@ pub struct Surface {
     cut: Arc<Cut>,
 }
 
+type WalkTriangle = ((i64, i64), [[i128; 2]; 3]);
+
+/// A bounded record of the ground tested by [`Surface::holds`]. The weak handle permits
+/// a fast identity check without keeping the old terrain, pieces or cells alive.
+#[derive(Default)]
+pub struct WalkPatch {
+    cut: std::sync::Weak<Cut>,
+    area: Option<[i64; 4]>,
+    triangles: Vec<WalkTriangle>,
+}
+
+impl WalkPatch {
+    /// Extend the closed rectangle (µm, xz low then high) only if every earlier read
+    /// still agrees. A different triangulation can force a new search. The cell matters
+    /// at a boundary. Heights and links play no part in [`Surface::holds`].
+    pub fn observe(&mut self, now: &Surface, mut area: [i64; 4]) -> bool {
+        if let Some(old) = self.area {
+            if self.cut.as_ptr() != Arc::as_ptr(&now.cut) {
+                let Some(current) = now.walk_triangles(old) else {
+                    return false;
+                };
+                if self.triangles != current {
+                    return false;
+                }
+                self.cut = Arc::downgrade(&now.cut);
+            }
+            for i in 0..2 {
+                area[i] = area[i].min(old[i]);
+                area[i + 2] = area[i + 2].max(old[i + 2]);
+            }
+            if old == area {
+                return true;
+            }
+        }
+        let Some(current) = now.walk_triangles(area) else {
+            return false;
+        };
+        self.triangles = current;
+        self.cut = Arc::downgrade(&now.cut);
+        self.area = Some(area);
+        true
+    }
+}
+
 /// A surface's pieces as cut, with what the mover finds in them. Each piece and each cell's list is shared on its own,
 /// so a copy of the cut is a list of handles: a cut again writes only the pieces and cells it changes.
 #[derive(Clone)]
@@ -395,6 +439,12 @@ impl Surface {
         Arc::make_mut(&mut self.cut).headroom = Arc::clone(h);
     }
 
+    /// What lies loose underfoot on the squares that meet `bb`, farther than `off` from what stands (µm):
+    /// [`crate::ground::Headroom::lying`].
+    pub(crate) fn lying(&self, bb: [i64; 4], off: i64) -> Vec<[crate::ground::scene::Xz; 4]> {
+        self.cut.headroom.lying(bb, off)
+    }
+
     pub(crate) fn check_headroom(&self, body: &Body, end: Vec3) -> R<()> {
         let start = body.pose.position;
         if !self.cut.headroom.permits(
@@ -518,6 +568,36 @@ impl Surface {
         (0..3).all(|k| orient(v[k], v[(k + 1) % 3], p) >= 0)
     }
 
+    fn walk_triangles(&self, area: [i64; 4]) -> Option<Vec<WalkTriangle>> {
+        let lo = |i: usize| cell(area[i].into());
+        let hi = |i: usize| cell(area[i + 2].into());
+        if (0..2).any(|i| hi(i) - lo(i) > 8) {
+            return None;
+        }
+        let mut list = Vec::new();
+        for x in lo(0)..=hi(0) {
+            for z in lo(1)..=hi(1) {
+                let at = (x, z);
+                for &k in self.cut.cells.get(&at).into_iter().flat_map(|ks| ks.iter()) {
+                    for (v, ..) in &self.cut.pieces[k as usize].tris {
+                        if (0..2).all(|i| {
+                            v.iter().any(|p| p[i] >= i128::from(area[i]))
+                                && v.iter().any(|p| p[i] <= i128::from(area[i + 2]))
+                        }) {
+                            if list.len() == 1024 {
+                                return None;
+                            }
+                            list.push((at, *v));
+                        }
+                    }
+                }
+            }
+        }
+        list.sort_unstable();
+        list.dedup();
+        Some(list)
+    }
+
     /// Whether `p` (µm, x and z) lies in a triangle of more than no area, its edges included, found through the
     /// cells: when it does, `crate::ground::exits::piece_of` finds a piece holding it too (the same triangles, the same
     /// test), without reading every triangle of the surface.
@@ -584,10 +664,10 @@ impl Surface {
             .get(q as usize)
             .and_then(|l| l.tris.get(t as usize))
         else {
-            return refuse("edit.body-stale", "prepared triangle missing");
+            return refuse("edit.body-stale", crate::controller::GROUND_CHANGED);
         };
         if orient(v[0], v[1], v[2]) <= 0 {
-            return refuse("edit.body-stale", "prepared triangle orientation");
+            return refuse("edit.body-stale", crate::controller::GROUND_CHANGED);
         }
         let piece = q.checked_add(piece_offset).ok_or_else(|| Refusal {
             name: "out-of-range",

@@ -20,19 +20,109 @@ pub(super) struct Path {
     length: i64,
 }
 
+impl Path {
+    /// A family node without a controller row stands at its recorded
+    /// position. Reserve the same length as for a seated body in a slot.
+    pub(super) fn recorded(
+        at: Vec3,
+        build: replica::kinds::sizes::Build,
+        slotted: bool,
+    ) -> Option<Self> {
+        let height = build.height_mm.checked_mul(1000)?;
+        Some(Self {
+            feet: [at; 2],
+            size: build.size,
+            height,
+            length: if slotted { height } else { 0 },
+        })
+    }
+}
+
+/// #9097: each place a body in the controller is held in (its thing and slot), with that place's point in its thing's
+/// frame now, as [`sim::setdown::body_on`] reads it: the point its thing lists, else its entry's (`points`); for a seat
+/// that runs round its thing, where its run has it. None when that is not known (nothing gives it, or its thing is away
+/// on its own course). Read once per tick, not once per body per crew.
+pub(super) type PlacesAt = std::collections::BTreeMap<(Id, u64), Option<Vec3>>;
+
+/// The point a place's entry gives (a thing, its slot), as [`sim::setdown::SlotPoints`] gives it, for as long as `'a`.
+pub(super) type EntryPoints<'a> = dyn Fn(&Tree, Id, u64) -> Option<sim::setdown::Given> + 'a;
+
+/// [`PlacesAt`] for the bodies `c` holds, at world time `now`.
+pub(super) fn places_at(
+    tree: &Tree,
+    c: &Controller,
+    points: Option<&EntryPoints<'_>>,
+    now: i64,
+) -> PlacesAt {
+    places_of(tree, c, c.ids(), points, now)
+}
+
+/// [`places_at`] for the bodies `ids` alone.
+pub(super) fn places_of(
+    tree: &Tree,
+    c: &Controller,
+    ids: impl Iterator<Item = Id>,
+    points: Option<&EntryPoints<'_>>,
+    now: i64,
+) -> PlacesAt {
+    let mut out = PlacesAt::new();
+    for id in ids {
+        let Some(frame) = c.body(id).map(|b| b.pose.frame) else {
+            continue;
+        };
+        let Some(slot) = frame.slot else { continue };
+        out.entry((frame.node, slot))
+            .or_insert_with(|| place_now(tree, frame, points, now));
+    }
+    out
+}
+
+/// Where the place `frame` names is in its thing's frame at world time `now`, as [`PlacesAt`] has it: read for one body
+/// alone by a check that is asked now and then (who is under a load, in a turn's way, #9224), not once a tick.
+pub(super) fn place_now(
+    tree: &Tree,
+    frame: replica::pose::Frame,
+    points: Option<&EntryPoints<'_>>,
+    now: i64,
+) -> Option<Vec3> {
+    let given = |thing: Id, slot: u64| points.and_then(|f| f(tree, thing, slot));
+    if sim::setdown::carried_away(tree, frame, now) {
+        return None;
+    }
+    sim::setdown::body_on(tree, frame, Vec3::ZERO, &given, now).ok()
+}
+
+/// What tells where a body in a place is (#9224): the points the things' entries give, and the world's time.
+#[derive(Clone, Copy)]
+pub(super) struct PlacesNow<'a> {
+    pub points: &'a EntryPoints<'a>,
+    pub now: i64,
+}
+
+/// #9097: whether body `id` is held in a place whose point `places_at` has as not known (its thing away on its own
+/// course, a place nothing gives a point for). Such a body is left out of every room check, never in everyone's way.
+pub(super) fn place_unknown(c: &Controller, places_at: &PlacesAt, id: Id) -> bool {
+    c.body(id).is_some_and(|b| {
+        b.pose
+            .frame
+            .slot
+            .and_then(|slot| places_at.get(&(b.pose.frame.node, slot)))
+            .is_some_and(Option::is_none)
+    })
+}
+
 /// A body's root already includes its support offset. Use the actual slot and frame, including
-/// for a seated worker or one on an adjoining floor whose local coordinates are unrelated.
-fn point(tree: &Tree, ground: Id, m: Body) -> Option<Vec3> {
+/// for a seated worker or one on an adjoining floor whose local coordinates are unrelated. A body in a place is where
+/// `places_at` has that place (#9097), else at the point its thing lists.
+fn point(tree: &Tree, ground: Id, m: Body, places_at: Option<&PlacesAt>) -> Option<Vec3> {
     let frame = m.pose.frame;
     let mut p = m.pose.position;
     if let Some(slot) = frame.slot {
-        p = p
-            .plus(sim::ground::scene::slot_point(
-                tree,
-                tree.handle(frame.node)?,
-                slot,
-            )?)
-            .ok()?;
+        let at = match places_at.and_then(|s| s.get(&(frame.node, slot))) {
+            Some(known) => (*known)?,
+            None => sim::ground::scene::slot_point(tree, tree.handle(frame.node)?, slot)?,
+        };
+        p = p.plus(at).ok()?;
     }
     if frame.node == ground {
         Some(p)
@@ -74,6 +164,9 @@ pub(super) fn apart(a: Path, b: Path) -> bool {
     !near_chord(p, q, Vec3::ZERO, room)
 }
 
+// Micrometres allowed for rounding transformed coordinates.
+pub(super) const SWEEP_ROUNDING: i64 = 4;
+
 pub(super) struct Sweep {
     centres: [Vec3; 2],
     still: Option<[Vec3; 3]>,
@@ -112,9 +205,16 @@ impl Sweep {
         if over == h.at {
             return Some(down);
         }
-        let mut across = at([h.at, over])?;
+        let via = carry.remaining_corner();
+        let mut across = at([via.unwrap_or(h.at), over])?;
         across.reserve(0)?;
         across.descent = Some(Box::new(down));
+        if let Some(corner) = via {
+            let mut first = at([h.at, corner])?;
+            first.reserve(0)?;
+            first.descent = Some(Box::new(across));
+            return Some(first);
+        }
         Some(across)
     }
 
@@ -182,7 +282,7 @@ impl Sweep {
                 continue;
             }
             let extent = |s: [Vec3; 3]| s.into_iter().map(|v| dot(u, v).abs()).sum::<i128>();
-            let pad = (dot(u, u).isqrt() + 1) * (swing + 4);
+            let pad = (dot(u, u).isqrt() + 1) * (swing + i128::from(SWEEP_ROUNDING));
             axes.push((u, extent(first).max(extent(last)) + pad));
         }
         Some(Self {
@@ -213,6 +313,43 @@ impl Sweep {
         dot(r, d) >= sides.iter().map(|v| dot(*v, d).abs()).sum::<i128>()
     }
 
+    /// #8774: a body that already overlaps a load held still and level may take a step that brings it no nearer the
+    /// load's outline on the plan: any step while it is under the load, and one away from it or along it from beside its
+    /// edge. One clear of the load as the step begins stays clear ([`Sweep::clear`]).
+    fn leaves(&self, p: Path) -> bool {
+        let (Some(sides), None) = (self.still, &self.descent) else {
+            return false;
+        };
+        let (Ok(d), Ok(r)) = (p.feet[1].minus(p.feet[0]), p.feet[0].minus(self.centres[0])) else {
+            return false;
+        };
+        let flat = |v: Vec3| (i128::from(v.x).pow(2) + i128::from(v.z).pow(2)).isqrt();
+        let level = |v: &&Vec3| i128::from(v.y).abs() * 1000 <= flat(**v);
+        if sides.iter().filter(level).count() != 2 {
+            return false;
+        }
+        let stands = Path {
+            feet: [p.feet[0]; 2],
+            ..p
+        };
+        if self.clear(stands) {
+            return false;
+        }
+        // The way out from the nearest point of the outline, one part along each side: none while it is under the load.
+        let away: i128 = sides
+            .iter()
+            .filter(level)
+            .map(|v| {
+                let v = Vec3::new(v.x, 0, v.z);
+                let half = flat(v).max(1);
+                let off = dot(r, v);
+                let past = (off.abs() / half - half).max(0);
+                past * off.signum() * dot(d, v) / half
+            })
+            .sum();
+        away >= 0
+    }
+
     /// Check a crossing against both the material and each carrier at rest.
     /// Moving crews subsequently check their joint sweeps against the admitted steps.
     pub(super) fn passes(
@@ -234,12 +371,13 @@ impl Sweep {
                 Some([*c.body(id)?; 2])
             }
         };
-        let Some(walker) = body_path(tree, ground, c, &path, me) else {
+        let Some(walker) = body_path(tree, ground, c, &path, me, None) else {
             return false;
         };
-        (self.clear(walker) || self.opens(walker))
+        (self.clear(walker) || self.opens(walker) || self.leaves(walker))
             && crew.all(|id| {
-                body_path(tree, ground, c, &path, id).is_some_and(|other| apart(walker, other))
+                body_path(tree, ground, c, &path, id, None)
+                    .is_some_and(|other| apart(walker, other))
             })
     }
 
@@ -279,7 +417,7 @@ pub(super) fn avoids(
         loads.iter().all(|(&other, (ground, load))| {
             key == other
                 || load.as_ref().is_some_and(|sweep| {
-                    body_path(tree, *ground, controller, path, id)
+                    body_path(tree, *ground, controller, path, id, None)
                         .is_some_and(|body| sweep.clear(body))
                 })
         })
@@ -292,6 +430,7 @@ pub(super) fn body_path(
     controller: &Controller,
     path: &dyn Fn(Id) -> Option<[Body; 2]>,
     id: Id,
+    places_at: Option<&PlacesAt>,
 ) -> Option<Path> {
     let [from, to] = path(id)?;
     let build = controller.build(id)?;
@@ -300,21 +439,82 @@ pub(super) fn body_path(
         || to.pose.frame.slot.is_some()
         || controller.input(id)?.stance == sim::controller::Stance::Lie;
     Some(Path {
-        feet: [point(tree, ground, from)?, point(tree, ground, to)?],
+        feet: [
+            point(tree, ground, from, places_at)?,
+            point(tree, ground, to, places_at)?,
+        ],
         size: build.size,
         height,
         length: if long { height } else { 0 },
     })
 }
 
-/// Advisory clearance for a joined worker and a translating crew on one ground.
-pub(super) fn walk_clearance(
+/// A world-directed offset has no moving crew to admit it. Check every
+/// occupied body against each remaining leg, including the vertical one.
+pub(super) fn offset_free(
     tree: &Tree,
     c: &Controller,
     carry: &Carry,
-    samples: [Sample; 2],
-    crew: &[(Id, Vec3)],
-    travel: Vec3,
+    places: &PlacesAt,
+    original: Option<&super::contact::Contacts>,
+) -> bool {
+    let Some(h) = carry.hoist else { return false };
+    let Some(node) = tree.handle(carry.board).and_then(|x| tree.node(x)) else {
+        return false;
+    };
+    let Some(slot) = node
+        .place()
+        .filter(|_| node.parent() == Some(carry.activity))
+    else {
+        return false;
+    };
+    let mut leg = Vec::with_capacity(3);
+    let mut from = h.at;
+    let over = (Vec3::new(h.to.0.x, h.at.0.y, h.to.0.z), h.at.1);
+    for to in carry.remaining_corner().into_iter().chain([over, h.to]) {
+        if from == to && to != h.to {
+            continue;
+        }
+        let Some(s) = Sweep::new(&carry.load, (slot.position, slot.orientation), [from, to]) else {
+            return false;
+        };
+        leg.push(s);
+        from = to;
+    }
+    c.ids().all(|id| {
+        body_path(
+            tree,
+            carry.ground,
+            c,
+            &|k| Some([*c.body(k)?; 2]),
+            id,
+            Some(places),
+        )
+        .is_some_and(|path| {
+            leg.iter().all(|s| s.clear(path))
+                || (leg.len() == 2
+                    && leg[1].clear(path)
+                    && original.is_some_and(|pair| pair.opens(tree, c, carry, id)))
+        })
+    })
+}
+
+/// A piece of a crew's walk: each member's feet at its start and its end, and its load's samples there.
+pub(super) type Piece = (Vec<(Id, [Vec3; 2])>, [Sample; 2]);
+
+/// A piece with the room its load takes on it, read once however many workers and places are asked for.
+pub(super) type Swept = (Piece, Option<Sweep>);
+
+pub(super) fn swept(tree: &Tree, carry: &Carry, piece: Piece) -> Swept {
+    let material = Sweep::held(tree, carry, piece.1);
+    (piece, material)
+}
+
+/// Advisory clearance for a joined worker and a crew that walks one straight piece on one ground.
+pub(super) fn walk_clearance(
+    c: &Controller,
+    carry: &Carry,
+    ((crew, _), material): &Swept,
     (walker, feet): (Id, [Vec3; 2]),
 ) -> Option<bool> {
     let body = |id, feet| {
@@ -333,10 +533,9 @@ pub(super) fn walk_clearance(
         })
     };
     let walking = body(walker, feet)?;
-    let material = Sweep::held(tree, carry, samples)?;
-    for &(id, at) in crew {
-        let target = at.plus(travel).ok()?;
-        if !apart(body(id, [at, target])?, walking) {
+    let material = material.as_ref()?;
+    for &(id, way) in crew {
+        if !apart(body(id, way)?, walking) {
             return Some(false);
         }
     }
@@ -453,7 +652,10 @@ fn side_contacts(
     Some(true)
 }
 
-pub(super) fn clear(
+/// Whether `carry`'s crew and its load may take this step, else the body they would meet (#9219): none named when it is
+/// not a body that stops them, or its place cannot be read.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn met(
     tree: &Tree,
     controller: &Controller,
     path: &dyn Fn(Id) -> Option<[Body; 2]>,
@@ -461,24 +663,27 @@ pub(super) fn clear(
     ends: [Id; 2],
     sample: Option<&[Sample; 2]>,
     entries: Entries<'_>,
-) -> bool {
-    let body = |id| body_path(tree, carry.ground, controller, path, id);
+    places_at: &PlacesAt,
+) -> Result<(), Option<Id>> {
+    let body = |id| body_path(tree, carry.ground, controller, path, id, Some(places_at));
     let mut crew = Vec::new();
     for id in ends.into_iter().chain(carry.sides.iter().map(|s| s.0)) {
-        let Some(p) = body(id) else { return false };
+        let Some(p) = body(id) else {
+            return Err(None);
+        };
         crew.push((id, p));
     }
     let load = match sample {
         Some(s) => {
             let Some(sweep) = Sweep::held(tree, carry, *s) else {
-                return false;
+                return Err(None);
             };
             // Judge reach from the supporting surface in the crew frame.
             // Collision tests use the actual root, including any hover.
             let stance = |id| {
                 let at = |mut m: Body| {
                     m.pose.position = super::feet(&m)?;
-                    point(tree, carry.ground, m)
+                    point(tree, carry.ground, m, Some(places_at))
                 };
                 let [a, b] = path(id)?;
                 Some((
@@ -487,7 +692,7 @@ pub(super) fn clear(
                 ))
             };
             if side_contacts(tree, stance, carry, entries, &crew, &sweep, *s) != Some(true) {
-                return false;
+                return Err(None);
             }
             Some(sweep)
         }
@@ -497,14 +702,39 @@ pub(super) fn clear(
         if crew.iter().any(|(who, _)| *who == id) {
             continue;
         }
-        let Some(other) = body(id) else { return false };
+        // #9097: one whose place is not known (its thing away on its own course, a place nothing gives a point for) is
+        // left out, as the follower guard and a put leave it out: one such body never holds every crew in the world.
+        let Some(other) = body(id) else {
+            if place_unknown(controller, places_at, id) {
+                continue;
+            }
+            return Err(None);
+        };
         if crew.iter().any(|(_, p)| !apart(*p, other))
             || load.as_ref().is_some_and(|s| !s.clear(other))
         {
-            return false;
+            return Err(Some(id));
         }
     }
-    true
+    Ok(())
+}
+
+/// [`met`], whichever body it is.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn clear(
+    tree: &Tree,
+    controller: &Controller,
+    path: &dyn Fn(Id) -> Option<[Body; 2]>,
+    carry: &Carry,
+    ends: [Id; 2],
+    sample: Option<&[Sample; 2]>,
+    entries: Entries<'_>,
+    places_at: &PlacesAt,
+) -> bool {
+    met(
+        tree, controller, path, carry, ends, sample, entries, places_at,
+    )
+    .is_ok()
 }
 
 /// For a plain walk that would bring the long side through a standing body, take the crew
@@ -514,15 +744,29 @@ pub(super) struct Pass {
     pub walk: Id,
     other: Id,
     at: Vec3,
+    /// The carry's ground: the frame its corners are in.
+    ground: Id,
     corners: Vec<Vec3>,
     until: i64,
 }
 
 impl Pass {
-    pub fn new(c: &Controller, carry: &Carry, led: super::Led, back: Id, now: i64) -> Option<Self> {
+    /// #9122: every body is read in the carry's ground's frame, whatever node it stands on ([`super::point_in`]): a
+    /// bystander just inside a doorway is passed round as one on the carry's own ground is.
+    pub fn new(
+        tree: &Tree,
+        c: &Controller,
+        carry: &Carry,
+        led: super::Led,
+        back: Id,
+        now: i64,
+    ) -> Option<Self> {
         let goal = led.goal?;
-        let f = c.body(led.front)?.pose.position;
-        let k = c.body(back)?.pose.position;
+        // The ground's move to the root is built once for every body read here.
+        let on = super::Onto::of(carry.ground);
+        let placed = |m: &sim::mover::Body| super::point_in(tree, &on, m, m.pose.position);
+        let f = placed(c.body(led.front)?)?;
+        let k = placed(c.body(back)?)?;
         let mid = Vec3::new((f.x + k.x) / 2, f.y, (f.z + k.z) / 2);
         let delta = goal.minus(f).ok()?;
         let [go, cross] = Carry::place_of(f, k, mid.plus(delta).ok()?);
@@ -535,10 +779,11 @@ impl Pass {
                 continue;
             }
             let m = c.body(other)?;
-            let p = m.pose.position;
+            let Some(p) = placed(m) else {
+                continue;
+            };
             let build = c.build(other)?;
-            if m.pose.frame.node != carry.ground
-                || m.pose.frame.slot.is_some()
+            if m.pose.frame.slot.is_some()
                 || m.linear != Vec3::ZERO
                 || i128::from(p.y) >= i128::from(f.y) + i128::from(band[1])
                 || i128::from(p.y) + i128::from(build.height_mm) * 1000
@@ -582,7 +827,9 @@ impl Pass {
             return Some(Self {
                 walk: led.walk,
                 other,
-                at: p,
+                // As it is written: [`Pass::velocity`] asks only whether it has moved.
+                at: m.pose.position,
+                ground: carry.ground,
                 corners: vec![corner(side + n)?, corner(side - n)?],
                 until: now.saturating_add(8_000_000),
             });
@@ -597,7 +844,12 @@ impl Pass {
         {
             self.corners.clear();
         }
-        let f = c.body(who)?.pose.position;
+        // The corners and the velocity are in the carry's ground's frame: a leader on another node walks straight.
+        let who = c.body(who)?;
+        if who.pose.frame.node != self.ground {
+            return None;
+        }
+        let f = who.pose.position;
         let pace = super::apart(input, Vec3::ZERO);
         while let Some(p) = self.corners.last() {
             if super::apart(f, *p) > 100_000 {
@@ -726,6 +978,62 @@ mod tests {
         assert!(sweep.clear(path(away, away)));
     }
 
+    /// #8774: a body under a board held still may step off any way; from beside its edge, away or along; one clear of it
+    /// may not come under it, and none of this holds for a load that moves or leans.
+    #[test]
+    fn i8774_a_body_under_a_held_load_may_leave_and_one_beside_it_may_not_enter() {
+        // 2.4 m along x, 1.2 m along z, 40 mm thick, held 1 m up; a standard body keeps its radius from it.
+        let load = Load {
+            half: Vec3::new(1_200_000, 20_000, 600_000),
+            middle: Vec3::ZERO,
+            ..Load::board()
+        };
+        let origin = (Vec3::ZERO, Quat::IDENTITY);
+        let r = Size::Standard.radius_mm() * 1000;
+        for yaw in [0, 30_000] {
+            let turn = Quat::from_yaw_mdeg(yaw).unwrap();
+            let held = (Vec3::new(0, 1_000_000, 0), turn);
+            let still = Sweep::new(&load, origin, [held; 2]).unwrap();
+            let step = |x, z, dx, dz| {
+                let at = |x, z| turn.rotate(Vec3::new(x, 0, z)).unwrap();
+                path(at(x, z), at(x + dx, z + dz))
+            };
+            for (dx, dz) in [
+                (70_000, 0),
+                (-70_000, 0),
+                (0, 70_000),
+                (0, -70_000),
+                (50_000, -50_000),
+            ] {
+                let p = step(300_000, 200_000, dx, dz);
+                assert!(!still.clear(p) && still.leaves(p), "{yaw}: {dx}, {dz}");
+            }
+            let beside = 600_000 + r / 2;
+            for (dx, dz, may) in [
+                (0, 70_000, true),
+                (50_000, 50_000, true),
+                (0, -70_000, false),
+                (50_000, -50_000, false),
+            ] {
+                let p = step(0, beside, dx, dz);
+                assert_eq!(still.leaves(p), may, "{yaw}: beside, {dx}, {dz}");
+            }
+            // Clear of it, a step under it is refused, and one that stays clear needs no leave.
+            let near = 600_000 + r + 20_000;
+            let p = step(0, near, 0, -70_000);
+            assert!(!still.clear(p) && !still.opens(p) && !still.leaves(p));
+            assert!(still.clear(step(0, near, 70_000, 0)));
+            // The load moves, or leans.
+            let on = (held.0.plus(Vec3::new(50_000, 0, 0)).unwrap(), turn);
+            let moving = Sweep::new(&load, origin, [held, on]).unwrap();
+            assert!(!moving.leaves(step(300_000, 200_000, 0, 70_000)));
+        }
+        let lean = Quat::new(1_050_277_989, 223_243_478, 0, 0).unwrap();
+        let leaning = (Vec3::new(0, 1_000_000, 0), lean);
+        let sweep = Sweep::new(&load, origin, [leaning; 2]).unwrap();
+        assert!(!sweep.leaves(path(Vec3::ZERO, Vec3::new(0, 0, 70_000))));
+    }
+
     #[test]
     fn a_body_at_full_length_needs_room_for_both_carrier_and_load() {
         let upright = path(Vec3::ZERO, Vec3::ZERO);
@@ -751,5 +1059,33 @@ mod tests {
         };
         assert!(!apart(tall, across(3_000_000)));
         assert!(!sweep.clear(tall));
+    }
+
+    /// #9097 (R2): one joint serves every tick of the controller the bodies catch up in. A Soul seated between two of
+    /// them, in a place its thing lists no point for, is read at the next: it does not hold the crew as one whose place
+    /// was never asked about. Read once a joint, it held the crew for the rest of the step.
+    #[test]
+    fn i9097_a_body_seated_between_two_ticks_of_one_joint_holds_no_crew() {
+        use super::super::turning::support_tests::{fixture, humanoid, town};
+        use replica::kinds::sizes::Build;
+        use replica::pose::Support;
+        use sim::controller::Joint;
+        let (mut e, tree, mut c, act) = fixture(None, 400_000);
+        let key = act.target.unwrap();
+        let town = town(&e, &tree, &act);
+        let mut seated = *c.body(act.body).unwrap();
+        let mut joint = e.joint(&tree, &town.versions);
+        let mut admitted = |c: &Controller, at| {
+            let crews = joint.crews(at);
+            assert!(crews.iter().any(|(k, _)| *k == key), "its crew is asked");
+            joint.admit(key, at, c, &|id| Some([*c.body(id)?; 2]))
+        };
+        assert!(admitted(&c, 6_050_000), "nobody seated");
+        seated.id = Id::new(replica::ids::Scope([0x97; 16]), 1).unwrap();
+        seated.pose.frame.slot = Some(1);
+        seated.pose.support = Support::Slot;
+        seated.pose.position = Vec3::ZERO;
+        c.add_built(humanoid(), seated, Build::STANDARD).unwrap();
+        assert!(admitted(&c, 6_100_000), "one seated since the last tick");
     }
 }

@@ -62,6 +62,7 @@
 //! locked door (the door's `locked` field is not read yet), the durable log (K4).
 
 pub mod boarding;
+pub mod climb;
 pub mod swept;
 pub mod turns;
 
@@ -90,7 +91,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// A door's field: 1 open, 0 shut (N1's `F_OPEN`).
 pub const F_OPEN: u64 = 6;
-/// A floor's stairs, ramps and ladders (N1's `F_STAIRS`): `[[link, kind, to, width, y0, y1, [[x, z] …]] …]` mm.
+/// A floor's stairs, ramps and ladders (N1's `F_STAIRS`): `[[link, kind, to, width, y0, y1, [[x, z] …], holds?] …]` mm;
+/// `holds` a ladder's rungs `[[x, y, z] …]`, foot to top, when its entry gives them (#5563).
 pub const F_STAIRS: u64 = 21;
 /// A floor's level (N1's `F_LEVEL`).
 pub const F_LEVEL: u64 = 5;
@@ -218,6 +220,8 @@ pub struct Link {
     pub door: Option<Id>,
     /// Why it cannot be crossed, if it cannot.
     pub blocked: Option<&'static str>,
+    /// A ladder's rungs, foot to top, µm, in the building's frame ([`climb`]); empty for every other link.
+    pub holds: Vec<Vec3>,
 }
 
 /// The links of one building, with the patch of each of its floors, all in the building's frame.
@@ -256,6 +260,8 @@ pub struct LooseStair {
     pub line: Vec<Vec3>,
     pub top: Vec3,
     pub half: i64,
+    /// The rungs its entry gives (a ladder's), µm; none given, they are read off the joined line.
+    pub holds: Vec<Vec3>,
 }
 
 /// Steps between two things' floors (#3227): where an outline step of one building's floor ([`Building::loose`])
@@ -366,6 +372,7 @@ pub fn steps_from(bs: &[&Building], i: usize) -> Vec<Link> {
                     line: vec![s.end.middle(), there],
                     door: None,
                     blocked: None,
+                    holds: Vec::new(),
                 });
             }
         }
@@ -443,6 +450,7 @@ fn stair_join(bs: &[&Building], i: usize, s: &Loose, st: &LooseStair) -> Option<
         owner: st.from,
         width: s.width,
         ends: [Some(s.end), Some(far)],
+        holds: rungs_of(st.kind, st.holds.clone(), &line, st.top.y),
         line,
         door: None,
         blocked: None,
@@ -707,6 +715,18 @@ fn up_rungs(mut line: Vec<Vec3>, rungs: Option<(Vec3, i64)>) -> Vec<Vec3> {
         }
     }
     line
+}
+
+/// A link's rungs, foot to top: a ladder's as its entry gives them (`given`), else as a ladder's are with none given, up
+/// to its top at `top`; no other link has any, nor has a ladder that cannot be crossed.
+fn rungs_of(kind: Kind, given: Vec<Vec3>, line: &[Vec3], top: i64) -> Vec<Vec3> {
+    if kind != Kind::Ladder || line.is_empty() {
+        Vec::new()
+    } else if given.is_empty() {
+        climb::rungs(line, top)
+    } else {
+        given
+    }
 }
 
 /// How far (µm) two ends of a link may miss each other along it and still be crossed straight: half a cut's cell.
@@ -1089,6 +1109,7 @@ impl Building {
                         .or_else(|| to_ground.and_then(|o| o.doors.get(&id)))
                         .copied(),
                     blocked,
+                    holds: Vec::new(),
                 });
             }
         }
@@ -1165,6 +1186,21 @@ impl Building {
                     })
                 });
                 let half = (width / 2 - (radius + MARGIN) * 1000).max(0);
+                // A ladder's rungs where its entry says; else worked out once its line is known ([`climb::rungs`]).
+                let given = r
+                    .get(7)
+                    .filter(|_| kind == Kind::Ladder)
+                    .map(row)
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|p| match row(p) {
+                        [x, y, z] => {
+                            let mm = |v| int(v).map(|v| v * 1000).ok_or("a hold");
+                            Ok(Vec3::new(mm(x)?, mm(y)?, mm(z)?))
+                        }
+                        _ => Err("a hold is [x, y, z]"),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
                 let end = |f: Id, at: Vec3, d: [i64; 2]| End {
                     floor: f,
                     a: Vec3::new(
@@ -1248,7 +1284,7 @@ impl Building {
                         }
                         ([Some(a), Some(end(nodes[1], b, db))], None)
                     }
-                    // A ladder up to a standing place that is not there now (no beam braces it, or a deck lies over
+                    // A ladder up to a standing place that is not there now (nothing lies under it, or a deck lies over
                     // it: `scene::braced`) leads nowhere: it lands on nothing else (racks T6).
                     (Some(_), None)
                         if tree
@@ -1277,6 +1313,7 @@ impl Building {
                                 line: up_rungs(std::mem::take(&mut line), rungs),
                                 top,
                                 half,
+                                holds: given.clone(),
                             }),
                         });
                         ([None, None], Some("link-end-off-ground"))
@@ -1286,6 +1323,7 @@ impl Building {
                         ([None, None], Some("link-end-off-ground"))
                     }
                 };
+                let line = up_rungs(line, rungs);
                 links.push(Link {
                     id,
                     kind,
@@ -1293,7 +1331,8 @@ impl Building {
                     owner,
                     width,
                     ends,
-                    line: up_rungs(line, rungs),
+                    holds: rungs_of(kind, given, &line, y1),
+                    line,
                     door: None,
                     blocked,
                 });
@@ -1407,6 +1446,7 @@ impl Building {
                 line,
                 door: open.doors.get(&id).copied(),
                 blocked,
+                holds: Vec::new(),
             });
         }
         Ok(Building {

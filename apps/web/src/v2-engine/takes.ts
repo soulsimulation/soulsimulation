@@ -9,14 +9,13 @@
 
 import { heldAt, heldEntriesAt, instrumentOf, postureOf, type Held, type Seat } from './take-bodies.ts';
 import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
-import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, juggleAt, pointAimAt, gestureNow, pressAt, touchAt, type Gesture, type SeatMove } from './take-gestures.ts';
+import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, juggleAt, pointAimAt, gestureNow, pressAt, touchAt, otherTouchAt, takenAt, reachesCut, REACH, type Gesture, type SeatMove } from './take-gestures.ts';
 import { juggleBallsOut } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
 import { markOf, type Talk } from './take-speech.ts';
-import { holdLineAt, onLineAt, type HoldClimb } from './take-holds.ts';
+import { holdLineAt, ladderClimbs, onLineAt, type HoldClimb } from './take-holds.ts';
 
-/** Seconds a tick, as the old engine's takes. */
-export const DT = 0.05;
-export const TICK_US = DT * 1_000_000;
+import { DT, TICK_US } from './tick.ts';
+export { DT, TICK_US };
 /** Ticks a chunk: one second, as the old server streams them. */
 export const TICKS = 20;
 /** The take's quanta (mars/viewer/engine/take/types.ts): mm, mrad, cm/s. */
@@ -69,6 +68,8 @@ export type Body = {
   said?: Talk[];
   /** Its look as the old page records a body (BODY-v1, take-bodies.ts legacyBodyOf); absent: the default person. */
   look?: Record<string, unknown>;
+  /** #9194: its size class, as its body's catalogue row gives it; absent: standard. */
+  size?: string;
 };
 
 /** K4 (0.135): a thing the take carries beside the bodies, so the camera can follow it and the page can frame a ride with
@@ -163,6 +164,9 @@ export function ladderAt(ladders: readonly Ladder[], p: readonly number[]): { li
  *  the foot, not past the face). */
 type Climb = { ladder: Ladder; from: number; to: number; off: number; facing: number; on: string };
 
+/** A climb as its heading is drawn: from when to when the body is on the ladder, and the way it faces. */
+type Turned = Pick<Climb, 'from' | 'off' | 'facing'>;
+
 /** How high (mm) off the ladder's bottom a body is before it is drawn on the rungs: at its foot it stands. */
 const OFF_FOOT = 20;
 
@@ -171,8 +175,9 @@ const onLadder = (l: Ladder, o: { up: number; across: number }) => o.up > OFF_FO
 
 /** E205: the climbs in a body's samples. A run of samples on one ladder's line is a climb only when one of them is on
  *  its rungs (at the foot, clear of its bottom and its top): a body that walks past a foot, or stands on the floor at
- *  the face, is not climbing. The climb's top is the highest it rose at the foot; it is left at the face. */
-function climbsOf(s: readonly WorldSample[], ladders: readonly Ladder[]): Climb[] {
+ *  the face, is not climbing. The climb's top is the highest it rose at the foot; it is left at the face.
+ *  #5563: only the fallback for a stream whose world gives no line of holds: where it does (`held`), nothing is inferred. */
+function climbsOf(s: readonly WorldSample[], ladders: readonly Ladder[], held: readonly { from: number; off: number }[] = []): Climb[] {
   const out: Climb[] = [];
   if (!ladders.length) return out;
   let run: { l: Ladder; from: number; to: number; off: number; rungs: boolean; top: number } | null = null;
@@ -186,7 +191,7 @@ function climbsOf(s: readonly WorldSample[], ladders: readonly Ladder[]): Climb[
     run = null;
   };
   for (const x of s) {
-    if (x.seat) { close(); continue; }
+    if (x.seat || held.some((h) => h.from <= x.at && x.at <= h.off)) { close(); continue; }
     const l: Ladder | undefined = run && onLine(run.l, x.p) ? run.l : ladders.find((c) => onLine(c, x.p));
     if (!l) { close(); continue; }
     if (run && run.l !== l) close();
@@ -216,8 +221,8 @@ function climbAt(climbs: readonly Climb[], s: readonly WorldSample[], t: number)
 /** The heading a climb draws at t, or null: from the run's start the body turns to face the ladder (at TURN_RATE, as a
  *  standing body turns to the world's facing), and once off it turns from there to `ordinary`, its heading as drawn
  *  without the climb, so neither stepping onto the rungs nor off them turns it in one picture. */
-function climbHeading(climbs: readonly Climb[], s: readonly WorldSample[], t: number, heading: number, ordinary: number): number | null {
-  let c: Climb | undefined;
+function climbHeading(climbs: readonly Turned[], s: readonly WorldSample[], t: number, heading: number, ordinary: number): number | null {
+  let c: Turned | undefined;
   for (const x of climbs) if (x.from <= t) c = x;
   if (!c) return null;
   if (t <= c.off) {
@@ -457,19 +462,23 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
   const events: ReturnType<typeof markOf>[] = [];
   const endUs = (fromTick + ticks) * TICK_US;
   const byNode = new Map(bodies.flatMap((b) => (b.node ? [[b.node, b] as const] : [])));
-  for (const b of bodies) {
+  for (const body of bodies) {
+    const gestures = reachesCut(body.gestures, body.seatMoves), b = gestures === body.gestures ? body : { ...body, gestures: gestures as Body['gestures'] };
     if (!b.samples.length || b.samples[0].at > endUs || (b.until !== undefined && fromTick * TICK_US >= b.until)) continue;
     const track: number[][] = [];
     const handoffAt = facingHandoffs(b.samples, b.heading, b.turns, b.standing, b.seatMoves);
     let baseActivity: string | null | undefined;
     let activity = '', speedQ: number | null = -1, heading = b.heading, p: [number, number, number] = b.samples[0].p;
-    let pressKey: string | undefined, pointKey: string | undefined, touchKey: string | undefined, seatMoveKey: string | undefined, spanKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined;
+    let pressKey: string | undefined, pointKey: string | undefined, touchKey: string | undefined, otherKey: string | undefined, takenKey: string | undefined, seatMoveKey: string | undefined, spanKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined;
     let juggleKey: string | undefined, onBeat: string | null | undefined, instrument: string | null | undefined;
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
     let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, seatIn: string | null | undefined, inSlot: number | undefined;
     // E205: its climbs, drawn on the rungs (frame-gait.ts) while its place is on a ladder's line
-    const climbs = climbsOf(b.samples, ladders);
+    // #5563: where the world gives the ladder's rungs and what is on them, they are drawn as every line of holds is; the
+    // body turns to the ladder and back the same way in both.
+    const held = ladderClimbs(b.holdClimbs), climbs = climbsOf(b.samples, ladders, held);
+    const turned: Turned[] = [...climbs, ...held.flatMap((h) => h.facing === null ? [] : [{ from: h.from, off: h.off, facing: h.facing }])].sort((a, c) => a.from - c.from);
     let on: string | null | undefined, way = 1, holdKey: string | undefined;
     for (let k = 0; k <= ticks; k++) {
       const t = (fromTick + k) * TICK_US;
@@ -505,6 +514,11 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // #8301: where the world says the moving hand touches (a diner's bowl), world metres, for the page to put it there
       const touch = touchAt(b.gestures, t), nextTouch = JSON.stringify(touch);
       if (k < ticks && nextTouch !== (touchKey ?? 'null')) { changes.push([k, b.entity, 'handAt', touch]); touchKey = nextTouch; }
+      // #8653: and, while a hand reaches for a thing, where the body's other move has its hand
+      const otherTouch = otherTouchAt(b.gestures, t), nextOther = JSON.stringify(otherTouch);
+      if (k < ticks && nextOther !== (otherKey ?? 'null')) { changes.push([k, b.entity, 'otherAt', otherTouch]); otherKey = nextOther; }
+      const taken = takenAt(b.gestures, t), nextTaken = JSON.stringify(taken);
+      if (k < ticks && nextTaken !== (takenKey ?? 'null')) { changes.push([k, b.entity, 'takenAt', taken]); takenKey = nextTaken; }
       // #6028: a one-hand gesture is drawn on the arm its record names; a take whose records name none never names it.
       const hand = gestureHandAt(b.gestures, t);
       if (k < ticks && hand !== (gestureHand ?? null)) { changes.push([k, b.entity, 'gestureHand', hand]); gestureHand = hand; }
@@ -526,9 +540,9 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       const held = holdState(b, byNode, t), nextHold = held ? JSON.stringify(held) : null;
       if (k < ticks && nextHold !== (hold ?? null)) { changes.push([k, b.entity, 'handHold', held]); hold = nextHold; }
       // E205: on a ladder and just off it, the drawing turns to face it and back (climbHeading)
-      const climbed = climbs.length && !seatHere ? climbHeading(climbs, b.samples, t, b.heading, drawn) : null;
+      const climbed = turned.length && !seatHere ? climbHeading(turned, b.samples, t, b.heading, drawn) : null;
       track.push([k, Math.round(p[0]), Math.round(p[1]), Math.round(p[2]), Math.round((climbed ?? drawn) * ANG_Q)]);
-      if (k === 0) { changes.push([0, b.entity, 'present', true], [0, b.entity, 'level', 0]); if (b.look) changes.push([0, b.entity, 'body', b.look]); }
+      if (k === 0) { changes.push([0, b.entity, 'present', true], [0, b.entity, 'level', 0]); if (b.look) changes.push([0, b.entity, 'body', b.look]); if (b.size) changes.push([0, b.entity, 'bodySize', b.size]); }
       // #5064: a juggle is one record on the body from its start until its hands are down (juggle.ts draws the balls
       // and the hands from it and the clock); while its balls are in the air the set is not also drawn in the hand.
       const juggle = walking ? null : juggleAt(b.gestures, t), nextJuggle = juggle ? JSON.stringify(juggle) : null;
@@ -680,7 +694,9 @@ const ON_BEAT_TAIL = 1_000_000;
  *  activity (bridge.ts marks it), until ON_BEAT_TAIL after its end; else null. Pure. */
 export function onBeatAt(gestures: readonly BeatGesture[] | undefined, t: number): string | null {
   let g: BeatGesture | undefined;
-  for (const x of gestures ?? []) if (x.start <= t && x.activity) g = x;
+  // #8653: a reach (the page's own, around a take or a put) is no move of the world's: the other hand goes on with its own,
+  // on the beat as before. Named for the reach, that hand's motion was drawn at another moment of its turn, and jumped
+  for (const x of gestures ?? []) if (x.start <= t && x.activity && x.activity !== REACH) g = x;
   return g?.onBeat && t < g.end + ON_BEAT_TAIL ? g.activity : null;
 }
 

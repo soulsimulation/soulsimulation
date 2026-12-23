@@ -7,6 +7,7 @@ the eleven trunk contracts in [TRUNK.md](../../v2/docs/TRUNK.md), among them the
 RNG), and every change applies or is refused with a named reason. This page holds the two contracts written here
 rather than under `v2/docs`: taking part, which binds it ([AGENTS.md](../../AGENTS.md#engine-invariants)), and
 replay.
+What a Soul can stand on and climb, and what holds an assembly up, is one model too: [support and access](support-and-access.md).
 
 ## Taking part in an activity
 
@@ -38,17 +39,13 @@ A recording is a world's log: a checkpoint, the input records after it and the e
 it is to run the same build in lockstep from that checkpoint, giving each recorded input at the tick the recording
 gives it.
 
-**Promised.** Two lockstep runs of one build, given the same inputs at the same ticks, write the same effect
-records. A replay of a free-running world's recording writes the same effect records as the world did, up to the
-first tick at which the world's clock went on without a result it had asked another thread for (a check of an act,
-an edit, an undo, a set-down or a look change; maps prepared for a part; a way for a lift). A free-running clock
-never waits for such a result. A lockstep clock waits for every one.
-
-**Two known exceptions to the first promise,** each a fault to fix and not part of this contract; this paragraph
-goes when both are fixed. A lockstep clock does not wait for the place classes judged again after an edit, so two
-runs may take that answer at different ticks (#8788). And acts' rule checks come back from a pool of checker
-threads in the order they finish, and a tick commits them in that order, so two acts taken at one tick may commit
-in either order; this one is from reading the source and has not been shown by a run.
+**Promised.** Two lockstep runs of one build, given the same inputs at the same ticks, write the same effect records.
+A replay of a free-running world's recording writes the same effect records as the world did, up to the first tick at
+which the world's clock went on without a result it had asked another thread for (a check of an act, an edit, an undo,
+a set-down or a look change; maps prepared for a part; a way for a lift), or to the first check (of an act, or by the
+edit checker) that read a copy other than the one a lockstep run pins: for a first check, the copy of the tick before
+its own; for a re-check or an edit checker's job, its tick's own copy — if that is sooner. A free-running clock never
+waits for such a result, nor pins the copy a check reads. A lockstep clock waits for every one, and pins every copy.
 
 **Recorded.** Everything handed to the clock from outside the world, with the tick that took it: intents, births,
 presence, the mapping to real time; and the two readings of the machine the clock itself makes: which planner

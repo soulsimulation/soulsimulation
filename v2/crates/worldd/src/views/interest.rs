@@ -14,6 +14,7 @@
 //! Not here: what a level sends of the set, and the budget (`subscription.rs`); speech and its reach (B11, E13).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use replica::effects::{Body, Change, Effect, TransferRec};
 use replica::ids::Id;
@@ -22,6 +23,8 @@ use replica::tree::Tree;
 use replica::world_model::plain;
 use sim::ground::scene::{FLOOR, GROUND};
 use sim::index::Index;
+
+use super::placed::PlacesAt;
 
 /// A body enters the set closer than [`ENTER`] and leaves it at [`LEAVE`] or farther: the rule speech shares (B11).
 pub use sim::speech::{ENTER, LEAVE};
@@ -47,6 +50,9 @@ pub struct Places {
     /// The world's surface nodes, by kind as the log has them: the open ground and every floor (#6851: the nodes a
     /// seated body is carried up to, as the engine's `View::on_floor` carries a point to the first node with a surface).
     floors: BTreeSet<Id>,
+    /// Where each place a body is held in is in its thing's axes, as the world last told it (#9150): the log names the
+    /// place, never where it is.
+    placed: Arc<PlacesAt>,
 }
 
 impl Places {
@@ -73,12 +79,18 @@ impl Places {
     /// A thing that stands on a frame inside a floor (a bench on a room, which is placed in its floor with no support
     /// of its own) is carried on up to the first of the world's surface nodes above it, the open ground or a floor
     /// (#6851, as `sim::walk::town::View::on_floor`), so a seated body and a standing one in the same room are measured
-    /// on one node; with no surface node above it, the thing's own place. By the poses as the log has them now; the
-    /// thing's own place stands for its slot's point, which the log does not hold. `None` when a thing's pose is not
-    /// known.
+    /// on one node; with no surface node above it, the thing's own place. By the poses as the log has them now, from
+    /// its slot's point as the world told it ([`Places::placed`], #9150: the log does not hold it); a body in a place
+    /// nothing gives a point for is where its thing is. `None` when a thing's pose is not known.
     pub fn on_floor(&self, id: Id) -> Option<(Id, [i64; 2])> {
         let mut p = self.poses.get(&id)?;
         let mut at = p.position;
+        if p.support == Support::Slot
+            && let Some(slot) = p.frame.slot
+            && let Some(Some(point)) = self.placed.get(&(p.frame.node, slot))
+        {
+            at = at.plus(*point).ok()?;
+        }
         let mut first = None;
         for _ in 0..16 {
             if p.support != Support::Slot {
@@ -95,6 +107,11 @@ impl Places {
             p = up;
         }
         first
+    }
+
+    /// Where the places bodies are held in are now, in their things' axes (#9150).
+    pub fn placed(&mut self, at: Arc<PlacesAt>) {
+        self.placed = at;
     }
 
     /// The bodies resting in a slot now, in id order.

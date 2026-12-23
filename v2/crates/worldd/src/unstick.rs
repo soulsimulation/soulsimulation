@@ -194,6 +194,95 @@ pub fn entry(r: &Record) -> Effect {
     }
 }
 
+/// #8853: the world's entry for a body standing still in the way of a sit that waits for it: the event a stalled walk
+/// writes for a still body (`souls:make-way`), on the one who waits: 1 the one who waits, 2 its intent, 3 the still
+/// body, 4 the thing whose place is waited for, 5 when the wait ends at the latest, world time µs, and (#8941) 6 the
+/// place the waiter's line runs to, as a refusal's place to stand is written (`replica::intents::Stand`, without `again`):
+/// `{1: the floor, 2: [x, y, z] µm in its frame}`, so the body in the way steps off that line, not off a line to the
+/// thing's middle. 4 is written only when `thing` (the caller's hiding rule lets anyone read it: [`thing_shown`]), and
+/// 6 only when `place` ([`place_shown`]) and it is known.
+pub fn in_way(w: &sim::forms::InWay, thing: bool, place: bool) -> Effect {
+    let mut e = entry(&Record {
+        at: w.at,
+        who: w.waiter,
+        order: w.intent,
+        rung: Rung::MakeWay { to: w.by },
+    });
+    if let Some(ev) = e.events.as_mut().and_then(|v| v.first_mut()) {
+        if thing {
+            ev.fields.insert(4, w.thing.to_value());
+        }
+        ev.fields
+            .insert(5, Value::Uint(u64::try_from(w.until).unwrap_or(0)));
+        if let Some((on, p)) = w.to.filter(|_| place) {
+            let stand = replica::intents::Stand {
+                on,
+                at: [p.x, p.y, p.z],
+                again: false,
+                carried: false,
+            };
+            ev.fields.insert(6, stand.to_value());
+        }
+    }
+    e
+}
+
+/// #8853: what the one who waits is told in its receipt: the thing, who stands in its way (`None`: one it may not
+/// see, or who may not see it, so "somebody", no id), and the bound.
+pub fn way_waits(thing: Id, by: Option<Id>) -> String {
+    format!(
+        "{}: {} stands in the way{}; your sit waits, at most {} s, and starts by itself once the way is clear",
+        replica::world_model::show(thing),
+        by.map_or_else(|| "somebody".to_owned(), replica::world_model::show),
+        if by.is_some() { " and is told so" } else { "" },
+        sim::forms::WAY_WAIT / 1_000_000
+    )
+}
+
+/// #8941: whether a waiting sit's make-way (and a queue head's, #8995) may name its thing (field 4), which is public
+/// and logged: not when the thing is a closed container or in one ([`crate::closed::Closed::holds`]), as for field 6
+/// ([`place_shown`]).
+pub(crate) fn thing_shown(
+    closed: &crate::closed::Closed,
+    tree: &replica::tree::Tree,
+    thing: Id,
+) -> bool {
+    !closed.holds(tree, thing)
+}
+
+/// #8941: whether a waiting sit's make-way (and a queue head's, #8995) may carry the place its line runs to (field 6),
+/// which is public and logged: it is known, and neither its floor nor the thing is a closed container or in one ([`crate::closed::Closed::holds`]: a floor that
+/// is itself one counts, and so does a thing whose own places are inside it, which a sit from an open floor reaches).
+pub(crate) fn place_shown(
+    closed: &crate::closed::Closed,
+    tree: &replica::tree::Tree,
+    thing: Id,
+    to: Option<(Id, Vec3)>,
+) -> bool {
+    to.is_some_and(|(floor, _)| !closed.holds(tree, floor) && !closed.holds(tree, thing))
+}
+
+/// #8941: `words` with the body `by` they name said as "somebody": for one kept from the reader by the closed kinds'
+/// rule, as the wait's own words say it ([`way_waits`]). Only the whole id is replaced: `2b:12` in `2b:123`, or in a
+/// longer word, is another id, and stays.
+pub fn unnamed(words: &str, by: Id) -> String {
+    let name = replica::world_model::show(by);
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+    let mut out = String::with_capacity(words.len());
+    let mut from = 0;
+    for (k, _) in words.match_indices(&name) {
+        let end = k + name.len();
+        if word(words[..k].chars().next_back()) || word(words[end..].chars().next()) {
+            continue;
+        }
+        out.push_str(&words[from..k]);
+        out.push_str("somebody");
+        from = end;
+    }
+    out.push_str(&words[from..]);
+    out
+}
+
 /// The world's entry for a still body stepped aside at `at` for walker `walker` (a form's walk, whose order the ladder
 /// does not keep): the same entry as the ladder's step aside, with the walker as its own order.
 pub fn stepped_aside(at: Micros, walker: Id, body: Id, node: Id, from: Vec3, to: Vec3) -> Effect {
@@ -271,6 +360,74 @@ pub fn restarted(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #8941: the words a body is kept out of name it as "somebody" by its whole id only: body `2b:12` is unnamed, and
+    /// thing `2b:123`, which starts with it, keeps its own name, wherever either stands in the words.
+    #[test]
+    fn i8941_unnamed_replaces_the_whole_id_only() {
+        let at = |n: u64| Id::new(replica::ids::Scope([0x2b; 16]), n).unwrap();
+        let body = at(12);
+        assert_eq!(replica::world_model::show(body), "2b:12");
+        assert_eq!(
+            unnamed("2b:123: 2b:12 stands in the way of 2b:123", body),
+            "2b:123: somebody stands in the way of 2b:123"
+        );
+        assert_eq!(
+            unnamed("2b:12: 2b:1234 and 2b:12", body),
+            "somebody: 2b:1234 and somebody"
+        );
+        assert_eq!(unnamed("a2b:12 x2b:12y", body), "a2b:12 x2b:12y");
+        assert_eq!(unnamed("nothing of it", body), "nothing of it");
+    }
+
+    /// #8941: a waiting sit's `souls:make-way` carries the place its line runs to as field 6 (a place to stand's value,
+    /// no `again`), and is the entry of before, fields 1 to 5 only, when the place is not known or may not be told.
+    #[test]
+    fn i8941_a_make_way_names_the_place_its_line_runs_to_unless_it_may_not() {
+        let id = |n| Id::new(replica::ids::Scope([0x2b; 16]), n).expect("an id");
+        let w = sim::forms::InWay {
+            waiter: id(1),
+            intent: id(2),
+            by: id(3),
+            thing: id(4),
+            until: 70_000_000,
+            first: true,
+            tell: true,
+            at: 10_000_000,
+            to: Some((id(5), Vec3::new(-350_000, 465_000, 600_000))),
+        };
+        let fields = |e: &Effect| e.events.as_ref().expect("an event")[0].fields.clone();
+        let told = fields(&in_way(&w, true, true));
+        assert_eq!(
+            told.get(&6).and_then(replica::intents::Stand::from_value),
+            Some(replica::intents::Stand {
+                on: id(5),
+                at: [-350_000, 465_000, 600_000],
+                again: false,
+                carried: false
+            })
+        );
+        let bare: Vec<u64> = (1..=5).collect();
+        for e in [
+            in_way(&w, true, false),
+            in_way(
+                &sim::forms::InWay {
+                    to: None,
+                    ..w.clone()
+                },
+                true,
+                true,
+            ),
+        ] {
+            let f = fields(&e);
+            assert_eq!(
+                f.keys().copied().collect::<Vec<_>>(),
+                bare,
+                "fields 1 to 5 only: {f:?}"
+            );
+            assert_eq!(f.get(&3), told.get(&3));
+        }
+    }
 
     /// #2803: each rung climbed is written once, and the ladder keeps none of them afterwards, however long the
     /// world runs.

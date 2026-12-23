@@ -305,6 +305,7 @@ fn g1b_an_edit_reads_to_its_batch_and_other_answers_keep_their_bytes() {
         changed: Vec::new(),
         op: None,
         detail: None,
+        stand: None,
     };
     assert_eq!(keys(&receipt), [1, 2, 3, 4, 5]);
     assert_eq!(keys(&refused), [1, 2, 3, 4, 5]);
@@ -543,8 +544,56 @@ fn a_creators_bulk_edit_is_read_over_the_frame_limit_and_nothing_else_is() {
     );
 }
 
+/// #9085: words over the cap keep their next step whole. The part before `; next: ` is cut at a word and marked; only
+/// a step over the cap alone is cut, at a word, with the mark.
 #[test]
-fn a_refusals_detail_is_printable_one_line_and_at_most_240_bytes_cut_at_a_character() {
+fn i9085_a_cut_answer_keeps_its_next_step_whole() {
+    use replica::intents::{CUT_MARK, DETAIL_MOST, answer_detail};
+    // Under the cap: as said.
+    let short = "too far: 12500 mm; next: walk to (1, 2) mm";
+    assert_eq!(answer_detail(short).as_deref(), Some(short));
+    // Over, with a step: the why cut at a word and marked, the step whole.
+    let step = "; next: stand at (-1250000, 3000) mm and ask again";
+    let why = "the kind's own words, ".repeat(20);
+    let said = answer_detail(&format!("{why}{step}")).unwrap();
+    assert!(said.len() <= DETAIL_MOST, "{said}");
+    assert!(said.ends_with(&format!("{CUT_MARK}{step}")), "{said}");
+    let before = said.strip_suffix(&format!("{CUT_MARK}{step}")).unwrap();
+    assert!(
+        why.starts_with(before) && why[before.len()..].starts_with([' ', ',']),
+        "cut at a word: {before:?}"
+    );
+    // The step alone over: the words before it left out, the step cut at a word and marked.
+    let long_step = format!("; next: {}", "walk around the yard ".repeat(15));
+    let said = answer_detail(&format!("why{long_step}")).unwrap();
+    assert!(said.len() <= DETAIL_MOST, "{said}");
+    assert!(
+        said.starts_with("next: walk around") && said.ends_with(&format!("yard{CUT_MARK}")),
+        "{said}"
+    );
+    // A step with no room for the mark before it, `next: <step>` exactly 240 bytes: said alone, whole (R97).
+    let fits = format!("next: {}", "a".repeat(DETAIL_MOST - "next: ".len()));
+    assert_eq!(fits.len(), DETAIL_MOST);
+    assert_eq!(
+        answer_detail(&format!("why; {fits}")).as_deref(),
+        Some(fits.as_str())
+    );
+    // A multi-byte character where the words before a step are cut: left out whole, the step kept.
+    let step = "; next: walk";
+    let room = DETAIL_MOST - step.len() - CUT_MARK.len();
+    let said = answer_detail(&format!("{}µm more{step}", "a".repeat(room - 1))).unwrap();
+    assert!(said.len() <= DETAIL_MOST, "{said}");
+    assert_eq!(said, format!("{}{CUT_MARK}{step}", "a".repeat(room - 1)));
+    // No step: cut at a word, marked.
+    let said = answer_detail(&"one two three ".repeat(30)).unwrap();
+    assert!(
+        said.len() <= DETAIL_MOST && said.ends_with(&format!("three{CUT_MARK}")),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_refusals_detail_is_printable_one_line_and_at_most_240_bytes_cut_with_a_mark() {
     use replica::intents::{Answer, DETAIL_MOST, answer_detail};
     assert_eq!(answer_detail(""), None);
     assert_eq!(answer_detail(" \n\t "), None, "nothing printable left");
@@ -553,10 +602,9 @@ fn a_refusals_detail_is_printable_one_line_and_at_most_240_bytes_cut_at_a_charac
         Some("too far: walk up first"),
         "control characters are spaces"
     );
-    // 239 ASCII bytes and a two-byte µ: the µ would end at byte 241, so it is left out whole.
+    // 239 ASCII bytes and a two-byte µ, one word: cut at a character, the mark (3 bytes) in the last 3 of the 240.
     let cut = answer_detail(&format!("{}µm", "a".repeat(DETAIL_MOST - 1))).unwrap();
-    assert_eq!(cut.len(), DETAIL_MOST - 1);
-    assert!(cut.chars().all(|c| c == 'a'));
+    assert_eq!(cut, format!("{}…", "a".repeat(DETAIL_MOST - 3)));
     // 238 bytes and a µ fit exactly.
     let fits = answer_detail(&format!("{}µ", "a".repeat(DETAIL_MOST - 2))).unwrap();
     assert_eq!(fits.len(), DETAIL_MOST);
@@ -569,6 +617,7 @@ fn a_refusals_detail_is_printable_one_line_and_at_most_240_bytes_cut_at_a_charac
         changed: Vec::new(),
         op: None,
         detail,
+        stand: None,
     })
     .to_value()
     {
@@ -580,4 +629,161 @@ fn a_refusals_detail_is_printable_one_line_and_at_most_240_bytes_cut_at_a_charac
         Some(&Value::Bytes(b"2 m apart".to_vec()))
     );
     assert!(!fields(None).contains_key(&8));
+}
+
+/// #8833: a refusal's place to stand is the answer's field 9, read back as it was written, with its height and with
+/// a point on the far side of an axis; left out, the refusal has the bytes it had before the field was known (the
+/// hex below is main's, from before it), so a client that never heard of the field sees nothing new. Words cut at 240
+/// bytes leave the field whole, and words and fact come from the one value.
+#[test]
+fn i8833_a_refusals_place_to_stand_is_field_9_and_without_one_the_bytes_are_as_before() {
+    use replica::effects::Actor;
+    use replica::ids::{Id, Scope};
+    use replica::intents::{Answer, DETAIL_MOST, Stand, answer_detail, stand_words};
+    let node = Id::new(Scope([0x5a; 16]), 7).unwrap();
+    let refused_by = |reason: &str, detail: Option<String>, stand| Answer::Refused {
+        actor: Actor::Soul(Id::new(Scope([0x11; 16]), 3).unwrap()),
+        sequence: 9,
+        reason: replica::encode::Name::new(reason).unwrap(),
+        now: Value::Uint(4),
+        changed: Vec::new(),
+        op: None,
+        detail,
+        stand,
+    };
+    let refused = |detail, stand| refused_by("out-of-reach", detail, stand);
+    let words = answer_detail("12500 mm to where it would be put down, reach 1500 mm");
+    let bare = encode(&refused(words.clone(), None).to_value()).unwrap();
+    // The frames `{1: version, 2: answer}` of fixtures/intents/stand.txt: the first is the refusal as main framed it
+    // before the field, the second the same with a place. The kit reads both (ci.sh `stand-frames`). The third and
+    // fourth are a rider's (#8988): a real `setdown.frame`, its words and its fact as the world gave them to a Soul in
+    // a big wheel's gondola under way (worldd's `setdown` test `i8827_a_rider_sets_a_thing_down_only_at_the_stops_
+    // where_one_gets_off`), the fact once with key 4 alone (carried there) and once, as it was, with keys 3 and 4.
+    let frame = |reason: &str, words: &Option<String>, stand| {
+        let answer = refused_by(reason, words.clone(), stand).to_value();
+        let f = Value::Map([(1, Value::Uint(4)), (2, answer)].into());
+        to_hex(&encode(&f).unwrap())
+    };
+    let told = Stand {
+        on: node,
+        at: [1_250_000, 0, -14_000_000],
+        again: true,
+        carried: false,
+    };
+    let wheel = Id::new(Scope([0x7d; 16]), 22).unwrap();
+    let rider_words = answer_detail(
+        "7d:22 is under way with you on it; next: get off at its next stop, by (-41000, 36400) mm, then ask again",
+    );
+    let carried = |again| Stand {
+        on: wheel,
+        at: [-2_000_000, 0, 2_400_000],
+        again,
+        carried: true,
+    };
+    let stands = [None, Some(told), Some(carried(false)), Some(carried(true))];
+    let frames: String = stands
+        .iter()
+        .enumerate()
+        .map(|(i, s)| match i {
+            0 | 1 => frame("out-of-reach", &words, *s),
+            _ => frame("setdown.frame", &rider_words, *s),
+        } + "\n")
+        .collect();
+    println!("#8833 frames:\n{frames}");
+    let fixture = include_str!("../fixtures/intents/stand.txt");
+    assert_eq!(frames, fixture);
+    // Read back from the fixture's own bytes: each line's field 9, its keys, and the words beside it.
+    let lines: Vec<&str> = fixture.lines().collect();
+    assert_eq!(lines.len(), stands.len());
+    for (line, want) in lines.iter().zip(stands) {
+        let bytes = replica::encode::from_hex(line).unwrap();
+        let Value::Map(f) = decode(&bytes).unwrap().value else {
+            panic!("a frame")
+        };
+        let Some(Value::Map(a)) = f.get(&2) else {
+            panic!("an answer")
+        };
+        assert_eq!(a.get(&9).and_then(Stand::from_value), want, "{line}");
+        let Some(Value::Map(nine)) = a.get(&9) else {
+            assert!(want.is_none());
+            continue;
+        };
+        let keys: Vec<u64> = nine.keys().copied().collect();
+        let want = want.unwrap();
+        let mut expect = vec![1, 2];
+        expect.extend(want.again.then_some(3));
+        expect.extend(want.carried.then_some(4));
+        assert_eq!(keys, expect, "{line}");
+        if want.carried {
+            let (Some(Value::Text(name)), Some(Value::Bytes(said))) = (a.get(&4), a.get(&8)) else {
+                panic!("a refusal's name and words: {a:?}")
+            };
+            assert_eq!(name.as_str(), "setdown.frame");
+            assert!(String::from_utf8_lossy(said).contains("get off at its next stop"));
+        }
+    }
+    for (at, again, carried) in [
+        ([1_250_000, 0, -14_000_000], true, false),
+        ([-3, 1_600_000, 0], false, false),
+        ([-1, -1, -1], false, false),
+        // A rider's: its seat carries it there, so it is no walk target (4), and it asks again (3).
+        ([0, 0, -4_700_000], true, true),
+    ] {
+        let stand = Stand {
+            on: node,
+            at,
+            again,
+            carried,
+        };
+        let Value::Map(m) = refused(words.clone(), Some(stand)).to_value() else {
+            panic!("a map")
+        };
+        assert_eq!(Stand::from_value(&m[&9]), Some(stand), "read back");
+        let Value::Map(nine) = &m[&9] else {
+            panic!("a map")
+        };
+        assert_eq!(nine.contains_key(&3), again, "3 only to ask again");
+        assert_eq!(nine.contains_key(&4), carried, "4 only when carried there");
+        assert_eq!(nine.len(), 2 + usize::from(again) + usize::from(carried));
+        // The same answer but for field 9.
+        let mut rest = m.clone();
+        rest.remove(&9);
+        assert_eq!(encode(&Value::Map(rest)).unwrap(), bare);
+    }
+    assert_eq!(Stand::from_value(&Value::Uint(1)), None);
+    // The words: the plan alone on the open ground; the height and the node on any other.
+    let stand = Stand {
+        on: node,
+        at: [1_250_999, 1_600_000, -14_000_000],
+        again: true,
+        carried: false,
+    };
+    assert_eq!(stand.clause(true), "stand at (1250, -14000) mm");
+    assert_eq!(stand.clause(true), stand_words(stand.at, None));
+    assert_eq!(
+        stand.clause(false),
+        format!(
+            "stand at (1250, 1600, -14000) mm on {}",
+            replica::world_model::show(node)
+        )
+    );
+    // Words past 240 bytes are cut before their next step, which is kept whole (#9085); the fact is whole too.
+    let long = format!(
+        "{}; next: {}",
+        "a ".repeat(DETAIL_MOST / 2),
+        stand.clause(true)
+    );
+    let Value::Map(m) = refused(answer_detail(&long), Some(stand)).to_value() else {
+        panic!("a map")
+    };
+    let Some(Value::Bytes(said)) = m.get(&8) else {
+        panic!("its words")
+    };
+    let said = String::from_utf8_lossy(said);
+    assert!(said.len() <= DETAIL_MOST, "{said}");
+    assert!(
+        said.ends_with(&format!("…; next: {}", stand.clause(true))),
+        "{said}"
+    );
+    assert_eq!(Stand::from_value(&m[&9]), Some(stand));
 }

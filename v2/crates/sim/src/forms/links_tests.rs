@@ -546,6 +546,7 @@ impl Bench {
             floor: id(1),
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         };
         let stand = at(Vec3::new(0, place.height, 0)).stand().expect("a stand");
         let mut slots = crate::slots::Slots::new();
@@ -872,6 +873,7 @@ fn i6485_an_away_member_holding_the_turn_passes_it_on_and_the_last_ends_the_roun
             soul(50 + k),
             id(1 + k),
             &leave,
+            &Default::default(),
             &[],
             &mut b.forms.out,
             &mut m,
@@ -936,6 +938,7 @@ fn i7028_an_away_holders_pass_that_cannot_be_written_takes_the_turn_down_and_nam
         soul(51),
         id(2),
         &leave,
+        &Default::default(),
         &[],
         &mut b.forms.out,
         &mut spent,

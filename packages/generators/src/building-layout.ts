@@ -7,6 +7,10 @@ import { reachableFromOutside } from './reachability.ts';
 import type { Vec2 } from './types.ts';
 import { FLOOR0, SLAB, floorY, ngon, type PExt, type Plan, type Rect, type Side } from './building-plan.ts';
 
+/** How far a way on or off a spiral flight keeps from a rail, metres: a standard body's 0.28 m and its 0.06 m clearance,
+ *  and a little over for the rounding of a turned building. */
+const TURN_CLEAR = 0.4;
+
 export type LWall = {
   id: string; floor: number; axis: 'x' | 'z' | 'r';
   /** Endpoints on the centreline (exterior runs extended over the corners). */
@@ -28,13 +32,13 @@ export type LStair = {
   id: string; kind: 'straight' | 'spiral'; from: number; to: number; room: string; width: number; risers: number; y0: number; y1: number;
   /** Straight: footprint rect, rise axis and direction. Spiral: centre, mid radius, start angle and sweep. */
   rect?: Rect; axis?: 'x' | 'z'; dir?: 1 | -1;
-  c?: Vec2; r?: number; a0?: number; sweep?: number;
+  c?: Vec2; r?: number; a0?: number; sweep?: number; /** The next flight starts past this one's end (PSpiral.gap). */ gap?: true;
   /** Walk line: approach on `from`, arrival on `to`. */
   path: Vec2[];
   /** Region removed from floor `to` (the stairwell). */
   hole: Vec2[];
 };
-export type LRail = { a: Vec2; b: Vec2; y0: number; y1: number };
+export type LRail = { a: Vec2; b: Vec2; y0: number; y1: number; /** The rail's solid, metres thick; none: 0.06. */ thick?: number };
 export type LRoom = { id: string; name: string; kind: string; floor: number; y: number; poly: Vec2[]; centre: Vec2; height: number };
 export type LLevel = { floor: number; y: number; polys: { room: string; poly: Vec2[] }[] };
 export type Layout = {
@@ -116,6 +120,8 @@ function rectWalls(p: Plan, floor: number, rooms: { id: string; rect: Rect }[]):
 }
 
 const len2 = (a: Vec2, b: Vec2) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+/** How far `q` is from the segment a-b. */
+const fromSegment = (q: Vec2, a: Vec2, b: Vec2) => { const ex = b[0] - a[0], ez = b[1] - a[1], t = Math.max(0, Math.min(1, ((q[0] - a[0]) * ex + (q[1] - a[1]) * ez) / (ex * ex + ez * ez || 1))); return len2(q, [a[0] + ex * t, a[1] + ez * t]); };
 const lerp2 = (a: Vec2, b: Vec2, s: number): Vec2 => { const L = len2(a, b) || 1; return [a[0] + ((b[0] - a[0]) * s) / L, a[1] + ((b[1] - a[1]) * s) / L]; };
 
 export function realize(p: Plan): Layout {
@@ -208,7 +214,14 @@ export function realize(p: Plan): Layout {
     const axis = s.axis, dir = s.dir;
     const mid = axis === 'x' ? (z0 + z1) / 2 : (x0 + x1) / 2, lo = axis === 'x' ? x0 : z0, hi = axis === 'x' ? x1 : z1;
     const bottom = dir === 1 ? lo : hi, top = dir === 1 ? hi : lo;
-    const pt = (a: number, off = 0): Vec2 => (axis === 'x' ? [a, mid + off] : [mid + off, a]);
+    // #8883 with make.args.stairClear a stairwell's rail is a 0.04 m solid, not 0.06 m (a 0.95 m flight between two rails
+    // keeps 0.91 m: a medium body's 0.9 m), and the line runs in the middle of the flight's clear width: a rail stands half
+    // its thickness into the band on each side not against a wall (as placed below), so the line moves off a lone rail by
+    // half that.
+    const clear = p.stairClear ?? 0, railT = clear ? 0.04 : 0.06;
+    const railed = (sgn: 1 | -1) => { const e = mid + (sgn * s.width) / 2, a: Vec2 = axis === 'x' ? [lo, e] : [e, lo], b: Vec2 = axis === 'x' ? [hi, e] : [e, hi]; return !onWall(L, s.to, a, b); };
+    const centre = clear ? ((railT / 2) * (Number(railed(-1)) - Number(railed(1)))) / 2 : 0;
+    const pt = (a: number, off = centre): Vec2 => (axis === 'x' ? [a, mid + off] : [mid + off, a]);
     // room bounds along the flight: is there floor beyond each end, or do we step off sideways?
     const rr = rect(s.room, s.from), ir = rr ? innerRect(rr, p) : null;
     const rlo = ir ? (axis === 'x' ? ir[0] : ir[1]) : lo - 1, rhi = ir ? (axis === 'x' ? ir[2] : ir[3]) : hi + 1;
@@ -229,7 +242,14 @@ export function realize(p: Plan): Layout {
     const corridorMid = (s.width / 2 + 0.03 + wallOff) / 2;
     const sideTop = upIr && corridorMid > s.width / 2 + 0.3 && corridorMid < s.width / 2 + 0.9 ? corridorMid * s.away : side;
     const arrive = roomTop >= 0.8 ? pt(top + dir * beyond) : pt(top - dir * Math.max(0.3, 0.55 - roomTop), sideTop);
-    const path = [approach, pt(bottom), pt(top), arrive];
+    // with make.args.stairTurn a sideways end turns on the flight itself, its line that far short of the wall beyond: at the
+    // flight's very end the line lay on the wall's face, half the body in the wall (#8772). A revision without it keeps that line
+    // #8883 with make.args.stairClear both turns keep that far from the wall beyond, and a sideways foot steps on at least
+    // 0.15 m up the flight: the line rises from its first point, so nearer the foot a body's head would meet the rail across
+    // the stairwell's end above; and a sideways top turns at least 0.15 m short of the flight's end, so the line leaves the
+    // flight's solid in one unbroken stretch from the climb (broken at the end, its last part rises too little to be carried)
+    const turn = (room: number, least = 0) => (room < 0.8 ? Math.max(clear ? least : 0, (clear || (p.stairTurn ?? room)) - room) : 0);
+    const path = [approach, pt(bottom + dir * turn(room0, 0.15)), pt(top - dir * turn(roomTop, 0.15)), arrive];
     const sideways = roomTop < 0.8;
     L.stairs.push({ id: s.id, kind: 'straight', from: s.from, to: s.to, room: s.room, width: s.width, risers: s.risers, y0, y1, rect: s.rect, axis, dir, path, hole: rectPolyOf([x0 - 0.02, z0 - 0.02, x1 + 0.02, z1 + 0.02]) });
     // rails round the stairwell on the upper floor, except the arrival end and edges against a wall
@@ -245,7 +265,7 @@ export function realize(p: Plan): Layout {
         const offRoomSide = axis === 'x' ? (a[1] - mid) * s.away > 0 : (a[0] - mid) * s.away > 0;
         if (offRoomSide) { const k = axis === 'x' ? 0 : 1; const cut = top - dir * 1.0; if (dir === 1) { b = [...b] as Vec2; b[k] = cut; } else { a = [...a] as Vec2; a[k] = cut; } }
       }
-      if (len2(a, b) > 0.1) L.rails.push({ a, b, y0: y1, y1: y1 + 1.0 });
+      if (len2(a, b) > 0.1) L.rails.push({ a, b, y0: y1, y1: y1 + 1.0, ...(clear ? { thick: railT } : {}) });
     }
   }
   for (const s of p.spirals) {
@@ -254,7 +274,7 @@ export function realize(p: Plan): Layout {
     const at = (a: number, r: number): Vec2 => [s.c[0] + r * Math.sin(a), s.c[1] + r * Math.cos(a)];
     const path: Vec2[] = [at(s.a0, s.r - s.width / 2 - 0.35), ...Array.from({ length: n + 1 }, (_, i) => at(s.a0 + (s.sweep * i) / n, s.r)), at(s.a0 + s.sweep, s.r - s.width / 2 - 0.35)];
     const rIn = s.r - s.width / 2 - 0.02;
-    L.stairs.push({ id: s.id, kind: 'spiral', from: s.from, to: s.to, room: p.rooms.find((r) => r.floor === s.from)?.id ?? '', width: s.width, risers: s.risers, y0, y1, c: s.c, r: s.r, a0: s.a0, sweep: s.sweep, path, hole: annulus(s.c, rIn, s.r + s.width / 2 + 0.05, 24) });
+    L.stairs.push({ id: s.id, kind: 'spiral', from: s.from, to: s.to, room: p.rooms.find((r) => r.floor === s.from)?.id ?? '', width: s.width, risers: s.risers, y0, y1, c: s.c, r: s.r, a0: s.a0, sweep: s.sweep, ...(s.gap ? { gap: s.gap } : {}), path, hole: annulus(s.c, rIn, s.r + s.width / 2 + 0.05, 24) });
     // the inner disc of the upper floor gets a rail round its edge, open where the helix arrives. Each flight turns
     // 320°, so the arrival moves round the hexagon by -40° a floor and for the flight into floor 3 it falls between two
     // edges, further than 0.45 rad from both midpoints: no edge was left open and the landing sat inside six rails.
@@ -263,6 +283,14 @@ export function realize(p: Plan): Layout {
     const off = disc.map((a, i) => { const b = disc[(i + 1) % disc.length]; return Math.abs(angDiff(Math.atan2((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), arrive)); });
     const open = new Set(off.flatMap((d, i) => (d < 0.45 ? [i] : [])));
     if (!open.size) off.map((d, i) => [d, i]).sort((x, y) => x[0] - y[0]).slice(0, 2).forEach(([, i]) => open.add(i));
+    // With a gap between the flights (make.args.stairGap) a body leaves one and enters the next at two places: open every
+    // edge either way passes within a body's room of, and no other.
+    if (s.gap) {
+      const next = p.spirals.find((x) => x.from === s.to && x.to < p.floors), inn = s.r - s.width / 2 - 0.35;
+      const ways = [arrive, ...(next ? [next.a0] : [])].flatMap((a) => Array.from({ length: 21 }, (_, k) => at(a, inn + ((s.r - inn) * k) / 20)));
+      open.clear();
+      disc.forEach((a, i) => { const b = disc[(i + 1) % disc.length]; if (ways.some((q) => fromSegment(q, a, b) < TURN_CLEAR)) open.add(i); });
+    }
     disc.forEach((a, i) => { if (!open.has(i)) L.rails.push({ a, b: disc[(i + 1) % disc.length], y0: y1, y1: y1 + 1.0 }); });
   }
 

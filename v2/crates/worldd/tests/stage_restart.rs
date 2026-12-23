@@ -8,6 +8,7 @@
 //! back into its spot and left its mark among the near at the steps (#6995), so every rise from the stage found its
 //! landing taken; and the stage's own boxes were read with the bodies held in its spots, which its rows give no point
 //! for, so it had none and no step off its deck was a way out (#6821). The step down was refused `off-surface`.
+//! A second test (#8827) sets a thing down from such a spot.
 //! Needs no Eden facts: `cargo test -p worldd --test stage_restart`.
 
 use std::collections::BTreeMap;
@@ -17,10 +18,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use replica::effects::{Actor, Part};
+use replica::effects::{Actor, Body, Change, Part, TransferRec};
 use replica::encode::{Name, Value, decode, encode};
 use replica::ids::{Id, Scope, Version};
 use replica::intents::{Intent, Target};
+use replica::pose::{Quat, Vec3};
 use replica::rules::json::{self, Value as Json};
 use sim::controller::Stance;
 use worldd::answers::{self, JOIN};
@@ -31,6 +33,50 @@ use world_child::SpawnWorld;
 /// Where the stage stands on the test world's open ground, mm, and where Souls are born, m (`slot_exits`' own).
 const AT: [i64; 2] = [0, -6_000];
 const BORN: &str = "-4,14";
+/// Where a piste lies, mm: bare ground with nothing in its middle, its places 4 m and more from there.
+const PISTE: [i64; 2] = [-9_000, 14_000];
+/// Where the piste's entry has its place `side_a_3`, mm, from the piste.
+const SIDE: [i64; 2] = [-800, -4_200];
+/// How far a spot `next_to` a bowl is from the bowl's middle, mm: half a bowl and the words' own gap.
+const BESIDE: i64 = 680;
+/// Where a second stage stands, mm, turned a quarter round.
+const TURNED: [i64; 2] = [12_000, 8_000];
+/// Where the balloon is moored, mm.
+const BALLOON: [i64; 2] = [2_000, 19_000];
+/// Where the carousel, the big wheel and the cable car stand, mm: the cable car's valley station 5 m west of its
+/// origin and 59.8 m north, by the Souls' birth; its mountain station 5 m east and 59.5 m south.
+const CAROUSEL: [i64; 2] = [14_000, 22_000];
+const WHEEL: [i64; 2] = [8_000, -16_000];
+const CABLE: [i64; 2] = [-22_000, -44_000];
+/// The things of this world: each one's name, its kind, where it stands, mm, and its turn, mdeg. Two bowls mark a spot
+/// each, the one where the piste's place is and the one at the piste's own origin, for a Soul north of it.
+/// A last bowl lies south of the cable car's mountain station, so the open ground reaches the station (the ground is
+/// cut over the box of what stands on it).
+const THINGS: [(&str, &str, [i64; 2], i64); 13] = [
+    ("stage", "stage", AT, 0),
+    ("stage_turned", "stage", TURNED, 90_000),
+    ("bowl", "bowl", [-2_500, 13_000], 0),
+    ("bowl_2", "bowl", [-2_500, 12_000], 0),
+    ("bowl_3", "bowl", [-2_500, 11_000], 0),
+    ("piste", "petanque_piste", PISTE, 0),
+    (
+        "by_side",
+        "bowl",
+        [PISTE[0] + SIDE[0], PISTE[1] + SIDE[1] - BESIDE],
+        0,
+    ),
+    ("by_middle", "bowl", [PISTE[0], PISTE[1] - BESIDE], 0),
+    ("balloon", "balloon", BALLOON, 0),
+    ("carousel", "carousel", CAROUSEL, 0),
+    ("big_wheel", "big_wheel", WHEEL, 0),
+    ("cable_car", "cable_car", CABLE, 0),
+    (
+        "bowl_far",
+        "bowl",
+        [CABLE[0] + 5_000, CABLE[1] - 59_500 - 6_000],
+        0,
+    ),
+];
 /// How many Souls step up.
 const UP: u64 = 3;
 /// The stage's deck as a box, mm: half its width and depth, and its height (Eden's festival stage's, as its facts
@@ -44,7 +90,7 @@ fn name(s: &str) -> Name {
 }
 
 /// The world's end of the gateway's socket, as one Soul.
-struct Client(UnixStream, Id, u64, Scope);
+struct Client(UnixStream, Id, u64, Scope, i64);
 
 impl Client {
     fn act(
@@ -53,6 +99,16 @@ impl Client {
         target: Option<Id>,
         parameters: BTreeMap<u64, Value>,
     ) -> Result<Vec<u64>, String> {
+        self.act_said(verb, target, parameters).map_err(|(n, _)| n)
+    }
+
+    /// [`Client::act`], a refusal with its words.
+    fn act_said(
+        &mut self,
+        verb: &str,
+        target: Option<Id>,
+        parameters: BTreeMap<u64, Value>,
+    ) -> Result<Vec<u64>, (String, String)> {
         self.2 += 1;
         let i = Intent {
             actor: Actor::Soul(self.1),
@@ -67,7 +123,7 @@ impl Client {
                 sequence: 0,
             }
             .to_value(),
-            expiry: answers::now() + 120_000_000,
+            expiry: answers::now() + self.4 + 120_000_000,
             resources: Vec::new(),
             fallbacks: Vec::new(),
             replaces: None,
@@ -101,10 +157,27 @@ impl Client {
                 .iter()
                 .map(|v| if let Value::Uint(n) = v { *n } else { 0 })
                 .collect()),
-            (Some(Value::Uint(2)), _, Some(Value::Text(t))) => Err(t.as_str().to_owned()),
+            (Some(Value::Uint(2)), _, Some(Value::Text(t))) => {
+                let said = match a.get(&8) {
+                    Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+                    _ => String::new(),
+                };
+                // #8833: its place to stand, the fact beside the words (field 9), when it carries one.
+                let stand = a.get(&9).map(|v| {
+                    replica::intents::Stand::from_value(v)
+                        .unwrap_or_else(|| panic!("field 9 is a place to stand: {v:?}"))
+                });
+                STAND.with(|s| s.set(stand));
+                Err((t.as_str().to_owned(), said))
+            }
             other => panic!("an answer: {other:?}"),
         }
     }
+}
+
+thread_local! {
+    /// #8833: the place to stand the last refusal carried, if it carried one.
+    static STAND: std::cell::Cell<Option<replica::intents::Stand>> = const { std::cell::Cell::new(None) };
 }
 
 struct Served(Child);
@@ -116,21 +189,34 @@ impl Drop for Served {
     }
 }
 
+/// How far the clock of the world in `dir` is stepped, µs: what the file `step` beside it says, else not at all.
+fn step(dir: &Path) -> i64 {
+    let said = std::fs::read_to_string(dir.with_file_name("step"));
+    said.map_or(0, |s| s.parse().expect("a step"))
+}
+
 /// Soul `n` on the world's socket in `dir`, its last sequence `seq`.
 fn connect(dir: &Path, n: u64, seq: u64, lineage: Scope) -> Client {
     let s = UnixStream::connect(dir.join("gateway.sock")).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(90))).unwrap();
-    Client(s, Id::new(Scope([0xc1; 16]), n).unwrap(), seq, lineage)
+    let soul = Id::new(Scope([0xc1; 16]), n).unwrap();
+    Client(s, soul, seq, lineage, step(dir))
 }
 
-/// N2's test world with the stage at [`AT`], as facts; the stage's and the body's entries copied, as shipped, to
-/// `entries`.
-fn facts(entries: &Path) -> String {
+/// N2's test world with the stage at [`AT`], as facts, without the things named in `skip`; the stage's and the body's
+/// entries copied, as shipped, to `entries`.
+fn facts_without(entries: &Path, skip: &[&str]) -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     std::fs::create_dir_all(entries).unwrap();
     for (from, to) in [
         ("body/humanoid.json", "humanoid.json"),
         ("floors/stage.json", "stage.json"),
+        ("kitchen/bowl.json", "bowl.json"),
+        ("play/petanque_piste.json", "petanque_piste.json"),
+        ("rides/balloon.json", "balloon.json"),
+        ("rides/carousel.json", "carousel.json"),
+        ("rides/big_wheel.json", "big_wheel.json"),
+        ("rides/cable_car.json", "cable_car.json"),
     ] {
         std::fs::copy(root.join(from), entries.join(to)).expect("a shipped entry");
     }
@@ -138,22 +224,31 @@ fn facts(entries: &Path) -> String {
     let Json::Obj(top) = &mut f else {
         panic!("facts")
     };
-    let [x, z] = AT;
     for (key, value) in top.iter_mut() {
         match (key.as_str(), value) {
-            ("kinds", Json::Arr(a)) => a.push(
-                json::parse(&format!(
-                    r#"{{"ref":"core-stage@1","hash":"{:064x}","name":"core:stage","form":"point","layer":"solid","door":false,"mesh":false,"slots":1}}"#,
-                    0x6995_0000
-                ))
-                .unwrap(),
-            ),
-            ("things", Json::Arr(a)) => a.push(
-                json::parse(&format!(
-                    r#"{{"id":"stage","def":"core-stage@1","ref":"core-stage@1","parent":null,"pose":[{x},0,{z},0],"world":[{x},0,{z},0],"scale_ppm":1000000,"name":"stage","solids":[[0,0,{DECK_X},{DECK_Z},0,0,{DECK_Y},0,0]]}}"#
-                ))
-                .unwrap(),
-            ),
+            ("kinds", Json::Arr(a)) => {
+                a.extend(["stage", "bowl", "petanque_piste", "balloon", "carousel", "big_wheel", "cable_car"].iter().zip(0..).map(|(k, n)| {
+                    json::parse(&format!(
+                        r#"{{"ref":"core-{k}@1","hash":"{:064x}","name":"core:{k}","form":"point","layer":"solid","door":false,"mesh":false,"slots":1}}"#,
+                        0x6995_0000 + n
+                    ))
+                    .unwrap()
+                }))
+            }
+            ("things", Json::Arr(a)) => {
+                let deck = format!("[[0,0,{DECK_X},{DECK_Z},0,0,{DECK_Y},0,0]]");
+                a.extend(THINGS.iter().filter(|t| !skip.contains(&t.0)).map(|(id, k, [x, z], yaw)| {
+                    let solids = match *k {
+                        "stage" => deck.as_str(),
+                        "bowl" => "[[0,0,80,80,0,0,60,0,0]]",
+                        _ => "[]",
+                    };
+                    json::parse(&format!(
+                        r#"{{"id":"{id}","def":"core-{k}@1","ref":"core-{k}@1","parent":null,"pose":[{x},0,{z},{yaw}],"world":[{x},0,{z},{yaw}],"scale_ppm":1000000,"name":"{id}","solids":{solids}}}"#
+                    ))
+                    .unwrap()
+                }));
+            }
             _ => {}
         }
     }
@@ -165,6 +260,7 @@ fn serve(dir: &Path) -> Served {
     let mut child = Command::new(env!("CARGO_BIN_EXE_worldd"))
         .args(["serve", "--dir"])
         .arg(dir)
+        .env("WORLDD_TEST_CLOCK_STEP", dir.with_file_name("step"))
         .stdout(Stdio::piped())
         .spawn_world()
         .unwrap();
@@ -202,21 +298,24 @@ fn last_rows(dir: &Path) -> BTreeMap<Id, (Id, Option<u64>, i64, Option<Stance>)>
     out
 }
 
-fn scratch() -> PathBuf {
-    let d = std::env::temp_dir().join(format!("stage-restart-{}", std::process::id()));
+fn scratch(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("stage-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
 }
 
-#[test]
-fn souls_on_a_stage_step_down_after_a_restart() {
-    let d = scratch();
-    let text = facts(&d.join("entries"));
+/// The test world seeded in `d`: its folder, its lineage and its things by name.
+fn seeded(d: &Path) -> (PathBuf, Scope, BTreeMap<String, Id>) {
+    seeded_without(d, &[])
+}
+
+/// [`seeded`] without the things named in `skip`.
+fn seeded_without(d: &Path, skip: &[&str]) -> (PathBuf, Scope, BTreeMap<String, Id>) {
+    let text = facts_without(&d.join("entries"), skip);
     let path = d.join("facts.json");
     std::fs::write(&path, &text).unwrap();
     let im = import_eden::load(&text).expect("the facts load");
-    let (stage, lineage) = (im.nodes["stage"], im.nodes["world"].scope());
     let dir = d.join("w");
     let seeded = Command::new(env!("CARGO_BIN_EXE_worldd"))
         .args(["seed", "--facts"])
@@ -233,6 +332,1203 @@ fn souls_on_a_stage_step_down_after_a_restart() {
         "{}",
         String::from_utf8_lossy(&seeded.stderr)
     );
+    let names = THINGS
+        .iter()
+        .map(|t| t.0)
+        .filter(|t| !skip.contains(t))
+        .chain(["ground"]);
+    let things = names.map(|k| (k.to_owned(), im.nodes[k])).collect();
+    (dir, im.nodes["world"].scope(), things)
+}
+
+/// Where the log in `dir` last put `node`: what it is in or on, and its place there.
+fn last_put(dir: &Path, node: Id) -> Option<(Id, Vec3)> {
+    let bytes = std::fs::read(dir.join("log")).unwrap();
+    let mut out = None;
+    for r in sim::log::recover(&bytes).unwrap().records {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        for e in Part::read(&r).unwrap().effects {
+            match e.body {
+                Body::Changes(cs) => {
+                    for c in cs {
+                        match c.change {
+                            Change::Reparent { node: n, pose, .. } if n == node => {
+                                out = Some((pose.frame.node, pose.position));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Body::Transfer(TransferRec::Leave { node: n, pose, .. }) if n == node => {
+                    out = Some((pose.frame.node, pose.position));
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// `bowl` as the one thing a pick-up names.
+fn item(bowl: Id) -> BTreeMap<u64, Value> {
+    let thing = Value::Array(vec![Value::Bytes(b"thing".to_vec()), bowl.to_value()]);
+    BTreeMap::from([(1, Value::Array(vec![thing]))])
+}
+
+/// A set-down's `here`.
+fn here() -> BTreeMap<u64, Value> {
+    BTreeMap::from([(1, Value::Text(name("place:here")))])
+}
+
+/// Soul `n` born in the world in `dir`, with its body.
+fn born(dir: &Path, n: u64, lineage: Scope) -> (Client, Id) {
+    let had: Vec<Id> = last_rows(dir).into_keys().collect();
+    let mut s = connect(dir, n, 0, lineage);
+    s.act(JOIN, None, BTreeMap::new()).expect("born");
+    let rows = last_rows(dir);
+    let body = rows.keys().find(|b| !had.contains(b)).expect("its body");
+    (s, *body)
+}
+
+/// #8827: a Soul standing in a spot of a stage puts down what it holds right in front of where it stands. The stage
+/// lists no point for its spots, so the Soul's place is its entry's: the spot is 3.6 m from the stage's own origin,
+/// further than a body reaches. So on a stage turned a quarter round. Before, every set-down there was refused
+/// `setdown.frame`.
+#[test]
+fn i8827_a_soul_in_a_place_its_thing_lists_no_point_for_sets_a_thing_down() {
+    let d = scratch("i8827");
+    let (dir, lineage, things) = seeded(&d);
+    let served = serve(&dir);
+    let entry = std::fs::read_to_string(d.join("entries/stage.json")).unwrap();
+    let entry = json::parse(&entry).unwrap();
+    for (n, stage, at, yaw, bowl) in [
+        (1, "stage", AT, 0, "bowl"),
+        (2, "stage_turned", TURNED, 90_000, "bowl_2"),
+    ] {
+        let (stage, bowl) = (things[stage], things[bowl]);
+        let (mut soul, body) = born(&dir, n, lineage);
+        soul.act("eden:pick_up", Some(body), item(bowl))
+            .expect("the bowl in hand");
+        soul.act("eden:step_up", Some(stage), BTreeMap::new())
+            .expect("up on the stage");
+        let (node, slot, ..) = last_rows(&dir)[&body];
+        assert_eq!(node, stage);
+        let slot = usize::try_from(slot.expect("in a spot")).unwrap();
+        let down = soul.act("hands:set-down", Some(bowl), here());
+        println!("#8827 turned {yaw}, in spot {slot}: {down:?}");
+        down.expect("put down from the spot");
+        let (on, p) = last_put(&dir, bowl).expect("it was put somewhere");
+        assert_eq!(on, things["ground"], "on the ground in front");
+        // How far the bowl is from each spot, mm, nearest first.
+        let turn = Quat::from_yaw_mdeg(yaw).unwrap();
+        let mut off: Vec<(i64, usize)> = (1..)
+            .zip(entry.get("slots").and_then(Json::obj).expect("its spots"))
+            .map(|(k, (_, spot))| {
+                let Some([Json::Int(x), _, Json::Int(z)]) = spot.get("at_mm").and_then(Json::arr)
+                else {
+                    panic!("the spot's point")
+                };
+                let spot = Vec3::new(*x as i64 * 1000, 0, *z as i64 * 1000);
+                let s = turn.rotate(spot).unwrap();
+                let [dx, dz] = [
+                    p.x / 1000 - at[0] - s.x / 1000,
+                    p.z / 1000 - at[1] - s.z / 1000,
+                ];
+                ((dx * dx + dz * dz).isqrt(), k)
+            })
+            .collect();
+        off.sort_unstable();
+        println!("#8827 at {p:?}, from the spots {:?}", &off[..3]);
+        assert_eq!(off[0].1, slot, "in front of the Soul and of nobody else");
+        assert!(off[0].0 < 1_200, "{} mm from the Soul", off[0].0);
+        assert!(off[1].0 > 1_300, "a next spot would be told apart: {off:?}");
+    }
+    // What one holds as it leaves is put at the same point, on the stage (#8813).
+    let (stage, bowl) = (things["stage_turned"], things["bowl_3"]);
+    let (mut soul, body) = born(&dir, 3, lineage);
+    soul.act("eden:pick_up", Some(body), item(bowl))
+        .expect("the bowl in hand");
+    soul.act("eden:step_up", Some(stage), BTreeMap::new())
+        .expect("up on the stage");
+    let slot = last_rows(&dir)[&body].1.expect("in a spot");
+    soul.act(answers::LEAVE, None, BTreeMap::new())
+        .expect("it leaves");
+    let spots = entry.get("slots").and_then(Json::obj).expect("its spots");
+    let spot = spots[usize::try_from(slot).unwrap() - 1].1.get("at_mm");
+    let Some([Json::Int(x), _, Json::Int(z)]) = spot.and_then(Json::arr) else {
+        panic!("the spot's point")
+    };
+    let (on, p) = last_put(&dir, bowl).expect("it was put somewhere");
+    println!("#8827 left from spot {slot} at ({x}, {z}) mm: {p:?}");
+    assert_eq!(on, stage);
+    let off = [p.x / 1000 - *x as i64, p.z / 1000 - *z as i64];
+    assert!(off.iter().all(|o| o.abs() < 50), "in its spot: {off:?}");
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// What the log in `dir` last set field `f` of `node` to.
+fn last_set(dir: &Path, node: Id, f: u64) -> Option<Value> {
+    let bytes = std::fs::read(dir.join("log")).unwrap();
+    let mut out = None;
+    for r in sim::log::recover(&bytes).unwrap().records {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        for e in Part::read(&r).unwrap().effects {
+            let Body::Changes(cs) = e.body else { continue };
+            for c in cs {
+                match c.change {
+                    Change::Set {
+                        node: n, field, to, ..
+                    } if (n, field) == (node, f) => out = Some(to),
+                    Change::Create {
+                        node: n, fields, ..
+                    } if n == node => out = fields.get(&f).cloned(),
+                    _ => {}
+                }
+            }
+        }
+    }
+    out
+}
+
+/// #8827: a Soul is never taken to be where what it rides was placed. Aloft in a balloon, and while a carousel turns,
+/// a set-down is refused and the thing stays in the hand. While the balloon waits at its stop, where it was placed, and
+/// when the carousel stands at its next stop, 4 m from where the rider got on, a thing is put down by the rider.
+#[test]
+fn i8827_a_rider_under_way_sets_nothing_down_where_the_ride_was_placed() {
+    use replica::schedule::course::Course;
+    use replica::schedule::{F_COURSE, F_SEAT_COURSES};
+    const S: i64 = 1_000_000;
+    let d = scratch("i8827-rides");
+    let (dir, _, things) = seeded(&d);
+    let (balloon, carousel) = (things["balloon"], things["carousel"]);
+    // The rides' courses as a world writes them. Then a new world of the same facts, its clock stepped from its first
+    // tick to just after the balloon has come to its stop and a minute before the carousel next turns (a restarted one
+    // would first catch up every tick it missed).
+    let served = serve(&dir);
+    let from = answers::now();
+    let seats = loop {
+        if let Some(Value::Map(seats)) = last_set(&dir, carousel, F_SEAT_COURSES) {
+            break seats;
+        }
+        assert!(answers::now() - from < 30 * S, "written");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    drop(served);
+    let table = |v: &Value| Course::read(v).expect("a course").load().expect("it loads");
+    let flight = table(&last_set(&dir, balloon, F_COURSE).expect("the balloon's course"));
+    let turn = table(&seats[&1]);
+    let left = |t: &sim::courses::Table, at: i64| {
+        let stop = t.stopped(at).ok().flatten();
+        stop.map_or(0, |s| s.left / S)
+    };
+    let step = (0..200_000)
+        .map(|s| s * S)
+        .find(|s| {
+            let at = answers::now() + s;
+            (53..59).contains(&left(&flight, at)) && (62..80).contains(&left(&turn, at))
+        })
+        .expect("a moment when both wait");
+    let _ = std::fs::remove_dir_all(&d);
+    let d = scratch("i8827-rides-stepped");
+    let (dir, lineage, things) = seeded(&d);
+    std::fs::write(dir.with_file_name("step"), step.to_string()).unwrap();
+    let now = || answers::now() + step;
+    let tell = |what: &str| {
+        let (b, c) = (left(&flight, now()), left(&turn, now()));
+        println!("#8827 {what}: the balloon stays {b} s, the carousel {c} s");
+    };
+    tell("stepped");
+
+    let served = serve(&dir);
+    // Born in turn, then aboard side by side: the balloon waits a minute at its stop.
+    let riders = [
+        (1, "balloon", "bowl"),
+        (2, "carousel", "bowl_2"),
+        (3, "balloon", "bowl_3"),
+    ]
+    .map(|(n, ride, bowl)| (born(&dir, n, lineage), ride, things[ride], things[bowl]));
+    tell("born");
+    let aboard = riders.map(|((mut soul, body), name, ride, bowl)| {
+        std::thread::spawn(move || {
+            soul.act("eden:pick_up", Some(body), item(bowl))
+                .expect("a bowl in hand");
+            println!("#8827 {name}: bowl in hand at {}", answers::now() + step);
+            soul.act("eden:board", Some(ride), BTreeMap::new())
+                .unwrap_or_else(|r| panic!("aboard the {name}: {r}"));
+            (soul, body, ride, bowl)
+        })
+    });
+    let aboard = aboard.map(|t| t.join());
+    tell("boarding done");
+    let [mut aloft, mut turning, mut moored] = aboard.map(|t| t.expect("aboard"));
+    let put = |(soul, body, ride, bowl): &mut (Client, Id, Id, Id)| {
+        assert_eq!(last_rows(&dir)[body].0, *ride, "aboard");
+        let held = last_put(&dir, *bowl);
+        let down = soul.act("hands:set-down", Some(*bowl), here());
+        let now = last_put(&dir, *bowl);
+        assert_eq!(down.is_err(), now == held, "in the hand only when refused");
+        down.map(|_| now.expect("it was put somewhere").1)
+    };
+    let off = |p: Vec3, [x, z]: [i64; 2]| {
+        let [dx, dz] = [p.x / 1000 - x, p.z / 1000 - z];
+        (dx * dx + dz * dz).isqrt()
+    };
+    let p = put(&mut moored).expect("put down beside the balloon at its stop");
+    println!("#8827 at the stop: {} mm from the balloon", off(p, BALLOON));
+    assert!(off(p, BALLOON) < 2_200, "by the rider: {p:?}");
+
+    // Waits until `when` is so of the world's clock.
+    let until = |when: &dyn Fn(i64) -> bool| {
+        let from = answers::now();
+        while !when(now()) {
+            assert!(answers::now() - from < 120 * S, "it comes");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let seat = last_rows(&dir)[&turning.1].1.expect("in a seat");
+    let turn = table(&seats[&seat]);
+    let speed = |t: &sim::courses::Table, at: i64| t.at(at).expect("on its course").1;
+    until(&|at| speed(&turn, at) != Vec3::ZERO);
+    let down = put(&mut turning);
+    println!("#8827 as the carousel turns: {down:?}");
+    assert_eq!(down, Err("setdown.frame".to_owned()));
+    until(&|at| speed(&turn, at) == Vec3::ZERO);
+    let down = put(&mut turning).expect("put down when it stands");
+    let at = turn.at(now()).expect("at its stop").0;
+    let by = [0, 1].map(|k| things_at("carousel")[k] + [at.x, at.z][k] / 1000);
+    println!(
+        "#8827 at its next stop: {} mm from the rider",
+        off(down, by)
+    );
+    assert!(off(down, by) < 1_600, "by the rider: {down:?}, {by:?}");
+
+    until(&|at| flight.at(at).expect("on its course").0.y > 10_000_000);
+    let down = put(&mut aloft);
+    println!("#8827 aloft: {down:?}");
+    assert_eq!(down, Err("setdown.frame".to_owned()));
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Where the thing of that name stands, mm.
+fn things_at(name: &str) -> [i64; 2] {
+    let t = THINGS.iter().find(|t| t.0 == name);
+    t.expect("a thing of this world").2
+}
+
+/// The stand point of slot `slot` (from 1) of the shipped entry `kind`, mm in the thing's own axes.
+fn stand_of(kind: &str, slot: u64) -> [i64; 3] {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/rides");
+    let text = std::fs::read_to_string(root.join(format!("{kind}.json"))).expect("shipped");
+    let e = json::parse(&text).unwrap();
+    let slots = e.get("slots").and_then(Json::obj).expect("its slots");
+    let (_, s) = &slots[usize::try_from(slot).unwrap() - 1];
+    let name = s.get("stand").and_then(Json::str).expect("its stand point");
+    let at = e
+        .get("points")
+        .and_then(|p| p.get(name))
+        .and_then(|p| p.get("at_mm"));
+    let Some([Json::Int(x), Json::Int(y), Json::Int(z)]) = at.and_then(Json::arr) else {
+        panic!("{kind}'s {name}")
+    };
+    [*x as i64, *y as i64, *z as i64]
+}
+
+/// #8849: a Soul on a seat that runs about its thing is where its run has it, and is told the stop it gets off at next.
+/// Two Souls ride, a bowl in hand each: the carousel and the cable car. While the carousel turns, a set-down is refused
+/// with the stop the seat comes to next. The same while the cable car runs to its mountain station: its next stop is
+/// there, 119 m from where its rider got on.
+///
+/// #8926: the Soul that leaves then has its bowl left on its seat, riding on with it, and put down by the world once
+/// the seat stands at that stop: on the floor beside the stop's stand point, clear of it, so a third Soul boards the
+/// carousel past it and a fourth picks it up. On main the bowl was written at once at the stop's stand point itself,
+/// for the cable car 119 m ahead of its cabin and half a minute before it came. The stand points are the shipped entries' numbers. (The big wheel's gondola aloft, and a
+/// rider after a restart in the middle of a run: #8906.)
+#[test]
+fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there() {
+    use replica::schedule::F_SEAT_COURSES;
+    use replica::schedule::course::Course;
+    use sim::courses::Table;
+    const S: i64 = 1_000_000;
+    const RIDES: [&str; 2] = ["carousel", "cable_car"];
+    let d = scratch("i8849");
+    let (dir, _, things) = seeded(&d);
+    // The rides' seats' runs as a world writes them; then a new world of the same facts, its clock stepped.
+    let served = serve(&dir);
+    let from = answers::now();
+    let runs: BTreeMap<&str, BTreeMap<u64, Table>> = loop {
+        let got: BTreeMap<&str, BTreeMap<u64, Table>> = RIDES
+            .iter()
+            .filter_map(|r| match last_set(&dir, things[*r], F_SEAT_COURSES) {
+                Some(Value::Map(m)) => Some((
+                    *r,
+                    m.iter()
+                        .map(|(k, v)| {
+                            (
+                                *k,
+                                Course::read(v).expect("a run").load().expect("it loads"),
+                            )
+                        })
+                        .collect(),
+                )),
+                _ => None,
+            })
+            .collect();
+        if got.len() == RIDES.len() {
+            break got;
+        }
+        let have: Vec<_> = got.keys().collect();
+        assert!(
+            answers::now() - from < 30 * S,
+            "every ride's runs written: {have:?}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    let first = |r: &str| &runs[r][&1];
+    let left = |t: &Table, at: i64| {
+        t.stopped(at)
+            .ok()
+            .flatten()
+            .map(|s| (s.station, s.left / S))
+    };
+    let speed = |t: &Table, at: i64| t.at(at).expect("on its run").1;
+    // A moment when every ride stands for a minute and more (the cable car at its valley station, and longer than the
+    // carousel), so that all board.
+    let step = (0..400_000)
+        .map(|s| s * S)
+        .find(|s| {
+            let at = answers::now() + s;
+            let Some((_, c)) = left(first("carousel"), at) else {
+                return false;
+            };
+            (70..100).contains(&c)
+                && left(first("cable_car"), at)
+                    .is_some_and(|(k, w)| k == 0 && (c + 20..c + 60).contains(&w))
+        })
+        .expect("a moment when all three stand");
+    let d = scratch("i8849-stepped");
+    let (dir, lineage, things) = seeded(&d);
+    std::fs::write(dir.with_file_name("step"), step.to_string()).unwrap();
+    let step_now = || {
+        std::fs::read_to_string(dir.with_file_name("step"))
+            .unwrap()
+            .parse::<i64>()
+            .unwrap()
+    };
+    let now = || answers::now() + step_now();
+    let served = serve(&dir);
+    let riders = [(1, "carousel", "bowl"), (2, "cable_car", "bowl_2")]
+        .map(|(n, ride, bowl)| (born(&dir, n, lineage), ride, things[ride], things[bowl]));
+    let aboard = riders.map(|((mut soul, body), name, ride, bowl)| {
+        std::thread::spawn(move || {
+            soul.act("eden:pick_up", Some(body), item(bowl))
+                .expect("a bowl in hand");
+            soul.act("eden:board", Some(ride), BTreeMap::new())
+                .unwrap_or_else(|r| panic!("aboard the {name}: {r}"));
+            (soul, body, name, ride, bowl)
+        })
+    });
+    let [mut carousel, mut cable] = aboard.map(|t| t.join().expect("aboard"));
+    let until = |what: &str, when: &dyn Fn(i64) -> bool| {
+        let from = answers::now();
+        while !when(now()) {
+            assert!(answers::now() - from < 200 * S, "{what} comes");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    // Its seat, the run of it, and where its rider gets off next in the world, mm, from the shipped entry.
+    let seat = |(_, body, name, ride, _): &(Client, Id, &str, Id, Id)| {
+        let (on, slot, ..) = last_rows(&dir)[body];
+        assert_eq!(on, *ride, "aboard the {name}");
+        slot.expect("in a seat")
+    };
+    // A set-down is refused with the stop it gets off at next; a leave puts the bowl at that stop's stand point. What is
+    // not so is listed, ride by ride, and the test fails at its end on the whole list.
+    let check = |rider: &mut (Client, Id, &str, Id, Id), stand: [i64; 3], at: [i64; 2]| {
+        let (soul, _, name, ride, bowl) = rider;
+        let mut faults = Vec::new();
+        let held = last_put(&dir, *bowl);
+        let down = soul.act_said("hands:set-down", Some(*bowl), here());
+        println!("#8849 {name} at {}: {down:?}", now());
+        let words = format!(
+            "get off at its next stop, by ({}, {}) mm",
+            at[0] + stand[0],
+            at[1] + stand[2]
+        );
+        match down {
+            Err((refusal, said)) if refusal == "setdown.frame" && said.contains(&words) => {}
+            other => faults.push(format!(
+                "{name}: set down {other:?}, not refused with {words}"
+            )),
+        }
+        // #8833: and as a fact, in a frame that moves: the ride itself and the stop's stand point in the ride's own
+        // axes, to ask again from, and marked as no walk target: its seat carries it there.
+        let fact = STAND.with(std::cell::Cell::get);
+        println!("#8833 {name}: field 9 {fact:?}");
+        let there = [stand[0] * 1000, stand[1] * 1000, stand[2] * 1000];
+        match fact {
+            Some(s) if s.on == *ride && s.at == there && s.again && s.carried => {}
+            other => faults.push(format!(
+                "{name}: field 9 {other:?}, not {there:?} on its ride, carried there"
+            )),
+        }
+        if last_put(&dir, *bowl) != held {
+            faults.push(format!("{name}: the bowl left the hand"));
+        }
+        soul.act(answers::LEAVE, None, BTreeMap::new())
+            .expect("a leave is never refused");
+        // #8926: the bowl stays on the seat, in the ride, where the seat's run has it: not yet at the stop.
+        let put = last_put(&dir, *bowl);
+        println!("#8926 {name}: left, its bowl at {put:?}");
+        let want = Vec3::new(stand[0] * 1000, stand[1] * 1000, stand[2] * 1000);
+        match put {
+            Some((on, p)) if on == *ride && p != want => {}
+            other => faults.push(format!(
+                "{name}: bowl at {other:?}, not on its seat in its ride"
+            )),
+        }
+        faults
+    };
+    // #8926: the bowl left on a seat gets off with it: written again only once the seat stands at the stop its riders
+    // get off at (`station`), and then on the floor beside that stop's stand point, not on it (0.25 m to 2 m away), so
+    // a rider stood there is not on it.
+    let landed = |name: &str, ride: Id, bowl: Id, run: &Table, station: usize, stand: [i64; 2]| {
+        let mut faults = Vec::new();
+        let rode = last_put(&dir, bowl);
+        let from = answers::now();
+        let (put, at) = loop {
+            let put = last_put(&dir, bowl);
+            if put != rode {
+                break (put, now());
+            }
+            if answers::now() - from > 150 * S {
+                return vec![format!(
+                    "{name}: the bowl left on its seat was never put down"
+                )];
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let stood = run.stopped(at).ok().flatten().map(|s| s.station);
+        println!("#8926 {name}: its bowl put down at {put:?}, its seat stopped at {stood:?}");
+        if stood != Some(station) {
+            faults.push(format!(
+                "{name}: put down while its seat was at {stood:?}, not standing at stop {station}"
+            ));
+        }
+        match put {
+            Some((on, p)) if on != ride => {
+                let (dx, dz) = (p.x / 1000 - stand[0], p.z / 1000 - stand[1]);
+                let far = ((dx * dx + dz * dz) as f64).sqrt() as i64;
+                if !(250..=2_000).contains(&far) {
+                    faults.push(format!(
+                        "{name}: bowl {far} mm from the stand point, not beside it"
+                    ));
+                }
+            }
+            other => faults.push(format!("{name}: bowl at {other:?}, not on the floor")),
+        }
+        faults
+    };
+    let mut faults = Vec::new();
+
+    // The carousel, as it turns: its rider gets off next at its seat's own gate.
+    let slot = seat(&carousel);
+    let turns = &runs["carousel"][&slot];
+    // Asked within 20 ms of the start of its 2.4 s turn; that it was still turning when both were answered is checked.
+    until("the carousel's turn", &|at| speed(turns, at) != Vec3::ZERO);
+    let gate = stand_of("carousel", slot);
+    faults.extend(check(&mut carousel, gate, CAROUSEL));
+    assert_ne!(
+        speed(turns, now()),
+        Vec3::ZERO,
+        "both answered while it turned"
+    );
+    let stop = turns.next(now(), None, 1)[0].station;
+    faults.extend(landed(
+        "carousel",
+        things["carousel"],
+        things["bowl"],
+        turns,
+        stop,
+        [CAROUSEL[0] + gate[0], CAROUSEL[1] + gate[2]],
+    ));
+
+    // The cable car, on its way to the mountain station: its rider gets off next there, not where it got on. (After a
+    // restart in the middle of the run a set-down is taken from where the rider got on, on main too: #8906.)
+    let slot = seat(&cable);
+    let run = &runs["cable_car"][&slot];
+    let up = |at: i64| speed(run, at) != Vec3::ZERO && run.next(at, None, 1)[0].station == 1;
+    until("the cable car's run up", &up);
+    let [x, y, z] = stand_of("cable_car", slot);
+    let mountain = [5_000, 0, -59_500];
+    assert_eq!(
+        [x, y, z],
+        [-5_000, 0, 59_800],
+        "it got on at the valley station"
+    );
+    faults.extend(check(&mut cable, mountain, CABLE));
+    assert!(up(now()), "both answered on its way up");
+    faults.extend(landed(
+        "cable_car",
+        things["cable_car"],
+        things["bowl_2"],
+        run,
+        1,
+        [CABLE[0] + mountain[0], CABLE[1] + mountain[2]],
+    ));
+
+    // A third Soul boards the carousel while it stands, past what was left at its gate; a fourth picks that bowl up
+    // there (a Soul in a seat is held by it and takes nothing).
+    let (mut third, _) = born(&dir, 3, lineage);
+    until("the carousel's stop", &|at| {
+        speed(turns, at) == Vec3::ZERO && left(turns, at).is_some_and(|(_, l)| l >= 60)
+    });
+    let aboard = third.act("eden:board", Some(things["carousel"]), BTreeMap::new());
+    println!("#8849 a third Soul boards past the bowl: {aboard:?}");
+    if let Err(r) = aboard {
+        faults.push(format!("a third Soul cannot board the carousel: {r}"));
+    }
+    let (mut fourth, body) = born(&dir, 4, lineage);
+    let took = fourth.act("eden:pick_up", Some(body), item(things["bowl"]));
+    println!("#8849 and picks it up: {took:?}");
+    match (took, last_put(&dir, things["bowl"])) {
+        (Ok(_), Some((on, _))) if on == body => {}
+        (took, put) => faults.push(format!(
+            "the bowl at the gate not picked up: {took:?}, {put:?}"
+        )),
+    }
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// #8926: two things left on one seat are put down apart. A Soul rides the carousel with a bowl in each hand and
+/// leaves as it turns: both bowls ride on, and once the seat stands at its gate both are put down beside the gate's
+/// stand point, their footprints (their nodes' own boxes) clear of each other. Before, every put of one pass was chosen
+/// from the same unchanged world and written together at the end, so both were put on the one spot.
+#[test]
+fn i8926_two_things_left_on_one_seat_are_put_down_apart() {
+    use replica::schedule::F_SEAT_COURSES;
+    use replica::schedule::course::Course;
+    use sim::courses::Table;
+    const S: i64 = 1_000_000;
+    // The carousel's seats' runs as a world writes them; then a new world of the same facts, its clock stepped.
+    let d = scratch("i8926-two");
+    let (dir, _, things) = seeded(&d);
+    let served = serve(&dir);
+    let from = answers::now();
+    let runs: BTreeMap<u64, Table> = loop {
+        if let Some(Value::Map(m)) = last_set(&dir, things["carousel"], F_SEAT_COURSES) {
+            break m
+                .iter()
+                .map(|(k, v)| {
+                    (
+                        *k,
+                        Course::read(v).expect("a run").load().expect("it loads"),
+                    )
+                })
+                .collect();
+        }
+        assert!(
+            answers::now() - from < 30 * S,
+            "the carousel's runs written"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    // A moment when the carousel stands for a minute and more, so that its rider boards.
+    let step = (0..400_000)
+        .map(|s| s * S)
+        .find(|s| {
+            runs[&1]
+                .stopped(answers::now() + s)
+                .ok()
+                .flatten()
+                .is_some_and(|st| (70..100).contains(&(st.left / S)))
+        })
+        .expect("a moment when it stands");
+    let d = scratch("i8926-two-stepped");
+    let (dir, lineage, things) = seeded(&d);
+    std::fs::write(dir.with_file_name("step"), step.to_string()).unwrap();
+    let now = || answers::now() + step;
+    let served = serve(&dir);
+    let ((mut soul, body), ride) = (born(&dir, 1, lineage), things["carousel"]);
+    let bowls = [things["bowl"], things["bowl_2"]];
+    for b in bowls {
+        soul.act("eden:pick_up", Some(body), item(b))
+            .expect("a bowl in hand");
+    }
+    soul.act("eden:board", Some(ride), BTreeMap::new())
+        .expect("aboard the carousel");
+    let (on, slot, ..) = last_rows(&dir)[&body];
+    assert_eq!(on, ride, "aboard the carousel");
+    let turns = &runs[&slot.expect("in a seat")];
+    let until = |what: &str, when: &dyn Fn(i64) -> bool| {
+        let from = answers::now();
+        while !when(now()) {
+            assert!(answers::now() - from < 200 * S, "{what} comes");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    until("the carousel's turn", &|at| {
+        turns.at(at).expect("on its run").1 != Vec3::ZERO
+    });
+    soul.act(answers::LEAVE, None, BTreeMap::new())
+        .expect("a leave is never refused");
+    let rode = bowls.map(|b| last_put(&dir, b));
+    println!("#8926 two bowls left on one seat: {rode:?}");
+    for r in rode {
+        assert!(r.is_some_and(|(on, _)| on == ride), "{r:?}: on its seat");
+    }
+    // Both put down off the ride.
+    until("both bowls put down", &|_| {
+        bowls
+            .iter()
+            .all(|b| last_put(&dir, *b).is_some_and(|(on, _)| on != ride))
+    });
+    let [a, b] = bowls.map(|b| last_put(&dir, b).expect("put down"));
+    println!("#8926 two bowls put down at {a:?} and {b:?}");
+    // Each bowl's footprint as the set-down reads it: its node's own boxes (field 12), across x and across z, µm.
+    let across = |bowl: Id| {
+        let boxes = match last_set(&dir, bowl, replica::kinds::solid::F_SOLIDS) {
+            Some(v) => BTreeMap::from([(replica::kinds::solid::F_SOLIDS, v)]),
+            None => BTreeMap::new(),
+        };
+        let rings =
+            replica::kinds::solid::now(&boxes, Vec3::ZERO, Quat::IDENTITY).expect("its boxes");
+        let span = |k: usize| {
+            let v = rings.iter().flat_map(|r| r.ring.iter().map(move |p| p[k]));
+            v.clone().max().unwrap_or(0) - v.min().unwrap_or(0)
+        };
+        [span(0), span(1)]
+    };
+    let [wa, wb] = bowls.map(across);
+    let (dx, dz) = ((a.1.x - b.1.x).abs(), (a.1.z - b.1.z).abs());
+    println!("#8926 apart by ({dx}, {dz}) µm; the bowls' footprints {wa:?} and {wb:?} µm across");
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    assert_eq!(a.0, b.0, "on one floor");
+    assert!(wa[0] > 0 && wa[1] > 0, "a bowl has a footprint: {wa:?}");
+    assert!(
+        dx >= (wa[0] + wb[0]) / 2 || dz >= (wa[1] + wb[1]) / 2,
+        "the two bowls' footprints meet: ({dx}, {dz}) µm apart, {wa:?} and {wb:?} across"
+    );
+}
+
+/// #8906: a rider is where its ride has it after the world restarts in the middle of the ride, as before it. Two Souls
+/// ride, a bowl in hand each: the cable car and the big wheel. The world is stopped and served again on the same folder
+/// while the cable car runs up to its mountain station: its rider's set-down is refused with that stop, as with no
+/// restart (#8849). It is stopped and served again while the wheel stands with the rider's gondola aloft, where nobody
+/// gets off: the set-down is refused with the stop the gondola comes down to. On main a set-down taken while the
+/// restarted world ran the ticks it owed was judged at that owed tick's start, where the ride was at the last record:
+/// the cable car's rider was taken to be at the valley station it had left, and the wheel's set-down was accepted, the
+/// bowl on the ground under the wheel.
+#[test]
+fn i8906_a_rider_is_where_its_ride_has_it_after_a_restart_mid_ride() {
+    use replica::schedule::F_SEAT_COURSES;
+    use replica::schedule::course::Course;
+    use sim::courses::Table;
+    const S: i64 = 1_000_000;
+    const RIDES: [&str; 2] = ["big_wheel", "cable_car"];
+    let d = scratch("i8906");
+    let (dir, _, things) = seeded(&d);
+    // The rides' runs as a world writes them; then a new world of the same facts, its clock stepped.
+    let served = serve(&dir);
+    let from = answers::now();
+    let runs: BTreeMap<&str, BTreeMap<u64, (Course, Table)>> = loop {
+        let got: BTreeMap<&str, BTreeMap<u64, (Course, Table)>> = RIDES
+            .iter()
+            .filter_map(|r| match last_set(&dir, things[*r], F_SEAT_COURSES) {
+                Some(Value::Map(m)) => Some((
+                    *r,
+                    m.iter()
+                        .map(|(k, v)| {
+                            let c = Course::read(v).expect("a run");
+                            let t = c.load().expect("it loads");
+                            (*k, (c, t))
+                        })
+                        .collect(),
+                )),
+                _ => None,
+            })
+            .collect();
+        if got.len() == RIDES.len() {
+            break got;
+        }
+        assert!(answers::now() - from < 30 * S, "every ride's runs written");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    let left = |t: &Table, at: i64| {
+        t.stopped(at)
+            .ok()
+            .flatten()
+            .map(|s| (s.station, s.left / S))
+    };
+    let speed = |t: &Table, at: i64| t.at(at).expect("on its run").1;
+    // A moment when the cable car stands at its valley station for half a minute more and the wheel stands a little
+    // longer (it then turns a step, stands three minutes, and so on: the rider's gondola is aloft a step or two on).
+    let step = (0..400_000)
+        .map(|s| s * S)
+        .find(|s| {
+            let at = answers::now() + s;
+            left(&runs["cable_car"][&1].1, at).is_some_and(|(k, w)| k == 0 && (30..60).contains(&w))
+                && left(&runs["big_wheel"][&1].1, at).is_some_and(|(_, w)| (80..110).contains(&w))
+        })
+        .expect("a moment when both stand");
+    let d = scratch("i8906-stepped");
+    let (dir, lineage, things) = seeded(&d);
+    std::fs::write(dir.with_file_name("step"), step.to_string()).unwrap();
+    let now = || answers::now() + step;
+    let served = serve(&dir);
+    let riders = [(1, "big_wheel", "bowl"), (2, "cable_car", "bowl_2")]
+        .map(|(n, ride, bowl)| (born(&dir, n, lineage), ride, things[ride], things[bowl]));
+    let aboard = riders.map(|((mut soul, body), name, ride, bowl)| {
+        std::thread::spawn(move || {
+            soul.act("eden:pick_up", Some(body), item(bowl))
+                .expect("a bowl in hand");
+            soul.act("eden:board", Some(ride), BTreeMap::new())
+                .unwrap_or_else(|r| panic!("aboard the {name}: {r}"));
+            (soul, body, name, ride, bowl)
+        })
+    });
+    let [wheel, cable] = aboard.map(|t| t.join().expect("aboard"));
+    let until = |what: &str, when: &dyn Fn(i64) -> bool| {
+        let from = answers::now();
+        while !when(now()) {
+            assert!(answers::now() - from < 420 * S, "{what} comes");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    // Where the log last has a rider: the thing and the slot it is in.
+    let seat = |body: Id| {
+        let (on, slot, ..) = last_rows(&dir)[&body];
+        (on, slot)
+    };
+    // A set-down after a restart, as #8849's check has it with none: refused with the stop the rider gets off at next
+    // (`stand`, mm in the axes of its ride, which stands at `at`), told as a fact too (#8833), the bowl still in the
+    // hand.
+    let check =
+        |soul: &mut Client, name: &str, ride: Id, bowl: Id, stand: [i64; 3], at: [i64; 2]| {
+            let by = [at[0] + stand[0], at[1] + stand[2]];
+            let mut faults = Vec::new();
+            let held = last_put(&dir, bowl);
+            let down = soul.act_said("hands:set-down", Some(bowl), here());
+            println!("#8906 {name} after the restart, at {}: {down:?}", now());
+            let words = format!("get off at its next stop, by ({}, {}) mm", by[0], by[1]);
+            match down {
+                Err((refusal, said)) if refusal == "setdown.frame" && said.contains(&words) => {}
+                other => faults.push(format!(
+                    "{name}: set down {other:?}, not refused with {words}"
+                )),
+            }
+            let fact = STAND.with(std::cell::Cell::get);
+            println!("#8906 {name}: field 9 {fact:?}");
+            let there = [stand[0] * 1000, stand[1] * 1000, stand[2] * 1000];
+            match fact {
+                Some(s) if s.on == ride && s.at == there && s.again && s.carried => {}
+                other => faults.push(format!(
+                    "{name}: field 9 {other:?}, not {there:?} on its ride, carried there"
+                )),
+            }
+            let put = last_put(&dir, bowl);
+            if put != held {
+                faults.push(format!("{name}: the bowl left the hand, to {put:?}"));
+            }
+            faults
+        };
+    let mut faults = Vec::new();
+
+    // The cable car, on its way up: stopped and served again, its rider gets off next at the mountain station.
+    let (cable_soul, cable_body, _, cable_car, bowl_2) = cable;
+    let (wheel_soul, wheel_body, _, big_wheel, bowl) = wheel;
+    let (on, slot) = seat(cable_body);
+    assert_eq!(on, cable_car, "aboard the cable car");
+    let run = &runs["cable_car"][&slot.expect("in a cabin")].1;
+    let up = |at: i64| speed(run, at) != Vec3::ZERO && run.next(at, None, 1)[0].station == 1;
+    until("the cable car's run up", &up);
+    let wheel_seat = seat(wheel_body);
+    assert_eq!(wheel_seat.0, big_wheel, "aboard the wheel");
+    drop(served);
+    let served = serve(&dir);
+    let mut cable_soul = connect(&dir, 2, cable_soul.2, lineage);
+    let wheel_soul = connect(&dir, 1, wheel_soul.2, lineage);
+    println!(
+        "#8906 after the first restart: the cable car's rider in {:?}, the wheel's in {:?}",
+        seat(cable_body),
+        seat(wheel_body)
+    );
+    let mountain = [5_000, 0, -59_500];
+    faults.extend(check(
+        &mut cable_soul,
+        "cable_car",
+        cable_car,
+        bowl_2,
+        mountain,
+        CABLE,
+    ));
+    assert!(up(now()), "answered while it still ran up");
+    if seat(wheel_body) != wheel_seat {
+        faults.push(format!(
+            "big_wheel: its rider in {:?} after the restart, not in {wheel_seat:?}",
+            seat(wheel_body)
+        ));
+    }
+
+    // The wheel, standing with the rider's gondola aloft: stopped and served again, its rider gets off next where the
+    // gondola comes down, by its own stand point.
+    let slot = wheel_seat.1.expect("in a gondola");
+    let (course, turns) = &runs["big_wheel"][&slot];
+    let aloft = |at: i64, room: i64| {
+        turns
+            .stopped(at)
+            .ok()
+            .flatten()
+            .is_some_and(|s| s.left >= room * S && course.stations[s.station].at.y > 3_000_000)
+    };
+    until("the wheel's stop with the gondola aloft", &|at| {
+        aloft(at, 60)
+    });
+    drop(served);
+    let served = serve(&dir);
+    let mut wheel_soul = connect(&dir, 1, wheel_soul.2, lineage);
+    println!(
+        "#8906 after the second restart: the wheel's rider in {:?}",
+        seat(wheel_body)
+    );
+    if seat(wheel_body) != wheel_seat {
+        faults.push(format!(
+            "big_wheel: its rider in {:?} after the second restart, not in {wheel_seat:?}",
+            seat(wheel_body)
+        ));
+    }
+    faults.extend(check(
+        &mut wheel_soul,
+        "big_wheel",
+        big_wheel,
+        bowl,
+        stand_of("big_wheel", slot),
+        WHEEL,
+    ));
+    assert!(aloft(now(), 0), "answered while it stood aloft");
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// #9010: a bowl left on the cable car on its way up, in a world seeded without the things in `skip`: its folders, the
+/// world serving it, the seat's run, the cable car, the bowl and the clock's step.
+struct LeftUp {
+    d: PathBuf,
+    dir: PathBuf,
+    served: Option<Served>,
+    run: sim::courses::Table,
+    ride: Id,
+    bowl: Id,
+    step: i64,
+}
+
+/// Whether the seat with this run is on its way to the station up the mountain at `at`.
+fn runs_up(run: &sim::courses::Table, at: i64) -> bool {
+    run.at(at).expect("on its run").1 != Vec3::ZERO && run.next(at, None, 1)[0].station == 1
+}
+
+/// A Soul boards the cable car at its valley station with a bowl in hand, a minute and more before it leaves there.
+fn aboard_with_a_bowl(tag: &str, skip: &[&str]) -> (LeftUp, Client) {
+    use replica::schedule::F_SEAT_COURSES;
+    use replica::schedule::course::Course;
+    const S: i64 = 1_000_000;
+    // The cable car's seats' runs as a world writes them; then a new world of the same facts, its clock stepped.
+    let d = scratch(tag);
+    let (dir, _, things) = seeded_without(&d, skip);
+    let served = serve(&dir);
+    let from = answers::now();
+    let mut runs: BTreeMap<u64, sim::courses::Table> = loop {
+        if let Some(Value::Map(m)) = last_set(&dir, things["cable_car"], F_SEAT_COURSES) {
+            break m
+                .iter()
+                .map(|(k, v)| {
+                    (
+                        *k,
+                        Course::read(v).expect("a run").load().expect("it loads"),
+                    )
+                })
+                .collect();
+        }
+        assert!(
+            answers::now() - from < 30 * S,
+            "the cable car's runs written"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    // A moment when the cable car stands at its valley station for a minute and more, so that its rider boards.
+    let step = (0..400_000)
+        .map(|s| s * S)
+        .find(|s| {
+            runs[&1]
+                .stopped(answers::now() + s)
+                .ok()
+                .flatten()
+                .is_some_and(|st| st.station == 0 && (60..120).contains(&(st.left / S)))
+        })
+        .expect("a moment when it stands at its valley station");
+    let d = scratch(&format!("{tag}-stepped"));
+    let (dir, lineage, things) = seeded_without(&d, skip);
+    std::fs::write(dir.with_file_name("step"), step.to_string()).unwrap();
+    let served = serve(&dir);
+    let (ride, bowl) = (things["cable_car"], things["bowl_2"]);
+    let (mut soul, body) = born(&dir, 1, lineage);
+    soul.act("eden:pick_up", Some(body), item(bowl))
+        .expect("a bowl in hand");
+    soul.act("eden:board", Some(ride), BTreeMap::new())
+        .expect("aboard the cable car");
+    let (on, slot, ..) = last_rows(&dir)[&body];
+    assert_eq!(on, ride, "aboard the cable car");
+    let slot = slot.expect("in a seat");
+    let run = runs.remove(&slot).expect("its seat's run");
+    let up = LeftUp {
+        d,
+        dir,
+        served: Some(served),
+        run,
+        ride,
+        bowl,
+        step,
+    };
+    (up, soul)
+}
+
+/// A Soul boards the cable car at its valley station with a bowl in hand and leaves it on the way up to the mountain
+/// station: the bowl stays on its seat, in the cable car (#8926).
+fn left_on_the_way_up(tag: &str, skip: &[&str]) -> LeftUp {
+    const S: i64 = 1_000_000;
+    let (up, mut soul) = aboard_with_a_bowl(tag, skip);
+    let from = answers::now();
+    while !runs_up(&up.run, answers::now() + up.step) {
+        assert!(
+            answers::now() - from < 200 * S,
+            "the cable car's run up comes"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    soul.act(answers::LEAVE, None, BTreeMap::new())
+        .expect("a leave is never refused");
+    let put = last_put(&up.dir, up.bowl);
+    println!("#9010 {tag}: left on the way up, its bowl at {put:?}");
+    assert!(
+        put.is_some_and(|(on, _)| on == up.ride),
+        "{put:?}: on its seat"
+    );
+    up
+}
+
+/// The bowl left on the cable car next written, within `within` s: the stop its seat stood at then (by `run`), what
+/// the bowl is on, and how far it lies from the stand point `stand`, mm in the world.
+fn put_off(
+    up: &LeftUp,
+    run: &sim::courses::Table,
+    within: i64,
+    stand: [i64; 2],
+) -> (Option<usize>, Id, i64) {
+    const S: i64 = 1_000_000;
+    let rode = last_put(&up.dir, up.bowl);
+    let from = answers::now();
+    let (put, at) = loop {
+        let put = last_put(&up.dir, up.bowl);
+        if put != rode {
+            break (put, answers::now() + up.step);
+        }
+        assert!(
+            answers::now() - from < within * S,
+            "the bowl left on the cable car is put down"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let stood = run.stopped(at).ok().flatten().map(|s| s.station);
+    let (on, p) = put.expect("put");
+    let (dx, dz) = (p.x / 1000 - stand[0], p.z / 1000 - stand[1]);
+    let far = ((dx * dx + dz * dz) as f64).sqrt() as i64;
+    println!(
+        "#9010 put down at {put:?}, {far} mm from the stand point, its seat stopped at {stood:?}"
+    );
+    (stood, on, far)
+}
+
+/// #9010 (#8926): a thing still riding when the world restarts is found again from the tree and put down where its
+/// seat's riders get off. A bowl is left on the cable car on its way up; the world stops while it rides and starts
+/// again from its folder; the bowl is put down beside the mountain station's stand point once the seat stands there.
+#[test]
+fn i9010_a_thing_riding_when_the_world_restarts_is_put_down_at_the_stop_after() {
+    let mut up = left_on_the_way_up("i9010-restart", &[]);
+    // The world stops while the bowl rides, and starts again.
+    up.served = None;
+    up.served = Some(serve(&up.dir));
+    let mountain = [CABLE[0] + 5_000, CABLE[1] - 59_500];
+    let (stood, on, far) = put_off(&up, &up.run, 300, mountain);
+    let LeftUp {
+        d, served, ride, ..
+    } = up;
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    assert_ne!(on, ride, "off the ride");
+    assert_eq!(
+        stood,
+        Some(1),
+        "put down while its seat stood at the mountain station"
+    );
+    assert!(
+        (250..=2_000).contains(&far),
+        "beside the stand point, not on it: {far} mm"
+    );
+}
+
+/// #9166, #9207: a thing left on a ride while a restarted world still runs the ticks it owes is put down by the clock, not by
+/// one of those ticks. The world stops while the cable car stands at its valley station with a rider and starts again
+/// when it is on its way up; the rider leaves at once, in a tick that starts back at the valley. The bowl stays on its
+/// seat (#9016) through every owed tick, and is put down beside the mountain station's stand point once the seat stands
+/// there. Before, the next owed tick put it down at the valley station, which the cable car had left.
+#[test]
+fn i9207_a_thing_left_in_a_catch_up_is_not_put_down_at_the_stop_the_ride_has_left() {
+    const S: i64 = 1_000_000;
+    let (mut up, mut soul) = aboard_with_a_bowl("i9207", &[]);
+    up.served = None;
+    let at = answers::now() + up.step;
+    let stands = up.run.stopped(at).unwrap().expect("at a station");
+    assert_eq!(stands.station, 0, "it stopped at the valley station");
+    // Started again 3 s into the run up: the world owes every tick from the valley on.
+    up.step += stands.left + 3 * S;
+    std::fs::write(up.dir.with_file_name("step"), up.step.to_string()).unwrap();
+    up.served = Some(serve(&up.dir));
+    soul = connect(&up.dir, 1, soul.2, soul.3);
+    soul.act(answers::LEAVE, None, BTreeMap::new())
+        .expect("a leave is never refused");
+    let now = answers::now() + up.step;
+    assert!(runs_up(&up.run, now), "answered while it runs up");
+    println!("#9207 left with {} s owed", stands.left / S + 3);
+    // The first the bowl is written after the leave is by the station up the mountain, however many ticks are owed.
+    let left = std::iter::once(last_put(&up.dir, up.bowl))
+        .chain(std::iter::from_fn(|| {
+            std::thread::sleep(Duration::from_millis(20));
+            runs_up(&up.run, answers::now() + up.step).then(|| last_put(&up.dir, up.bowl))
+        }))
+        .find(|put| put.is_none_or(|(on, _)| on != up.ride));
+    let far = left
+        .is_none()
+        .then(|| put_off(&up, &up.run, 300, [CABLE[0] + 5_000, CABLE[1] - 59_500]));
+    let LeftUp { d, served, .. } = up;
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    assert_eq!(left, None, "put down while the cable car ran up");
+    let (stood, _, far) = far.expect("put down");
+    assert_eq!(stood, Some(1), "at the mountain station");
+    assert!(
+        (250..=2_000).contains(&far),
+        "{far} mm from the stand point"
+    );
+}
+
+/// #9010 (#8926): a thing left on a ride whose next stop has no room for it rides on, and is put down at the stop
+/// after: never at the stop with no room, never off its seat between stops. Without the bowl that marks it, the open
+/// ground does not reach the cable car's mountain station (it is cut over the box of what stands on it), so nothing can
+/// be put down there. A bowl left on the way up rides up and back down, and is put down beside the valley station's
+/// stand point.
+#[test]
+fn i9010_a_thing_whose_next_stop_has_no_room_rides_on_to_the_stop_after() {
+    let up = left_on_the_way_up("i9010-no-room", &["bowl_far"]);
+    let valley = [CABLE[0] - 5_000, CABLE[1] + 59_800];
+    let (stood, on, far) = put_off(&up, &up.run, 600, valley);
+    let LeftUp {
+        d, served, ride, ..
+    } = up;
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    assert_ne!(on, ride, "off the ride");
+    assert_eq!(
+        stood,
+        Some(0),
+        "put down while its seat stood at the valley station, not at the mountain station"
+    );
+    assert!(
+        (250..=2_000).contains(&far),
+        "beside the stand point, not on it: {far} mm"
+    );
+}
+
+/// #8827: a thing put down is kept clear of where a Soul in a place is, and of nowhere else, whether or not its thing
+/// lists a point for the place. Ada stands in a place of the piste, 4.3 m from the piste's origin. Bo asks to put a bowl
+/// right where she stands: it is put beside her. He asks to put one on the bare ground at the piste's origin, where
+/// nobody is: it is put right there. Before, she was taken to be at that origin, so each went the other way.
+#[test]
+fn i8827_a_thing_is_kept_clear_of_a_soul_in_a_place_not_of_its_things_origin() {
+    let d = scratch("i8827-clear");
+    let (dir, lineage, things) = seeded(&d);
+    let served = serve(&dir);
+    let mut ada = connect(&dir, 1, 0, lineage);
+    ada.act(JOIN, None, BTreeMap::new()).expect("Ada is born");
+    let first = *last_rows(&dir).keys().next().expect("Ada's body");
+    ada.act("eden:join_side_a", Some(things["piste"]), BTreeMap::new())
+        .expect("Ada takes a place");
+    let (node, slot, ..) = last_rows(&dir)[&first];
+    assert_eq!((node, slot), (things["piste"], Some(3)), "side_a_3's");
+    let mut bo = connect(&dir, 2, 0, lineage);
+    bo.act(JOIN, None, BTreeMap::new()).expect("Bo is born");
+    let body = *last_rows(&dir).keys().find(|b| **b != first).expect("Bo's");
+    // Bo puts `bowl` `next_to` `mark`, from 800 mm north of the spot `at` (mm): how far from it the bowl lies, mm.
+    let mut put = |bowl: &str, mark: &str, at: [i64; 2]| -> f64 {
+        let int = |v: i64| {
+            u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
+        };
+        let thing = Value::Array(vec![
+            Value::Bytes(b"thing".to_vec()),
+            things[bowl].to_value(),
+        ]);
+        let item = BTreeMap::from([(1, Value::Array(vec![thing]))]);
+        bo.act("eden:pick_up", Some(body), item)
+            .expect("a bowl in hand");
+        let to = Value::Array(vec![int(at[0] * 1000), int(0), int((at[1] + 800) * 1000)]);
+        let ground = things["ground"];
+        bo.act("eden:walk", Some(ground), BTreeMap::from([(1, to)]))
+            .expect("Bo walks there");
+        let word = BTreeMap::from([
+            (1, Value::Text(name("place:next_to"))),
+            (2, things[mark].to_value()),
+        ]);
+        let down = bo.act("hands:set-down", Some(things[bowl]), word);
+        println!("#8827 {bowl} next_to {mark}: {down:?}");
+        down.expect("put down");
+        let (on, p) = last_put(&dir, things[bowl]).expect("it was put somewhere");
+        assert_ne!(on, body, "out of the hand");
+        let [dx, dz] = [p.x / 1000 - at[0], p.z / 1000 - at[1]];
+        let off = ((dx * dx + dz * dz) as f64).sqrt();
+        println!("#8827 {bowl} is {off:.0} mm from {at:?}, on {on:?}");
+        off
+    };
+    let from_ada = put("bowl", "by_side", [PISTE[0] + SIDE[0], PISTE[1] + SIDE[1]]);
+    let from_origin = put("bowl_2", "by_middle", PISTE);
+    // A standing body's radius and half a bowl, mm: nothing is put nearer to somebody than this.
+    let clear = 280.0 + 80.0;
+    assert!(from_ada >= clear, "beside Ada, not at her feet: {from_ada}");
+    assert!(from_origin < clear, "where nobody is: {from_origin}");
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn souls_on_a_stage_step_down_after_a_restart() {
+    let d = scratch("restart");
+    let (dir, lineage, things) = seeded(&d);
+    let stage = things["stage"];
     let served = serve(&dir);
     let mut souls: Vec<Client> = (1..=UP).map(|n| connect(&dir, n, 0, lineage)).collect();
     for s in &mut souls {
@@ -289,4 +1585,174 @@ fn souls_on_a_stage_step_down_after_a_restart() {
     );
     drop(served);
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #9016: a rise, a board and a leave asked after a restart in the middle of a ride are judged where the clock has the
+/// ride, as a set-down is (#8906). The world is stopped and served again while the cable car runs up to its mountain
+/// station: a Soul on the ground asks to board it and is told its cabins are away; its rider leaves the world, and the
+/// bowl it held stays on its seat in the cable car, as a thing left on the way up does (#8926). The world is stopped
+/// and served again while the wheel stands with its rider's gondola aloft: the rider asks to rise and is told it stands
+/// aloft, still in its seat. Before, each was judged at the start of a tick the restarted world still owed, where the
+/// ride was at its last record: by the valley station (the bowl put down beside it) and the wheel's platform.
+#[test]
+fn i9016_a_rise_a_board_and_a_leave_are_judged_where_the_clock_has_the_ride_after_a_restart() {
+    use replica::schedule::F_SEAT_COURSES;
+    use replica::schedule::course::Course;
+    use sim::courses::Table;
+    const S: i64 = 1_000_000;
+    const RIDES: [&str; 2] = ["big_wheel", "cable_car"];
+    let d = scratch("i9016");
+    let (dir, _, things) = seeded(&d);
+    // The rides' runs as a world writes them; then a new world of the same facts, its clock stepped.
+    let served = serve(&dir);
+    let from = answers::now();
+    let runs: BTreeMap<&str, BTreeMap<u64, (Course, Table)>> = loop {
+        let got: BTreeMap<&str, BTreeMap<u64, (Course, Table)>> = RIDES
+            .iter()
+            .filter_map(|r| match last_set(&dir, things[*r], F_SEAT_COURSES) {
+                Some(Value::Map(m)) => Some((
+                    *r,
+                    m.iter()
+                        .map(|(k, v)| {
+                            let c = Course::read(v).expect("a run");
+                            let t = c.load().expect("it loads");
+                            (*k, (c, t))
+                        })
+                        .collect(),
+                )),
+                _ => None,
+            })
+            .collect();
+        if got.len() == RIDES.len() {
+            break got;
+        }
+        assert!(answers::now() - from < 30 * S, "every ride's runs written");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    let left = |t: &Table, at: i64| {
+        t.stopped(at)
+            .ok()
+            .flatten()
+            .map(|s| (s.station, s.left / S))
+    };
+    let speed = |t: &Table, at: i64| t.at(at).expect("on its run").1;
+    // A moment when the cable car stands at its valley station for half a minute more and the wheel stands a little
+    // longer, as #8906's test has it.
+    let step = (0..400_000)
+        .map(|s| s * S)
+        .find(|s| {
+            let at = answers::now() + s;
+            left(&runs["cable_car"][&1].1, at).is_some_and(|(k, w)| k == 0 && (30..60).contains(&w))
+                && left(&runs["big_wheel"][&1].1, at).is_some_and(|(_, w)| (80..110).contains(&w))
+        })
+        .expect("a moment when both stand");
+    let d = scratch("i9016-stepped");
+    let (dir, lineage, things) = seeded(&d);
+    std::fs::write(dir.with_file_name("step"), step.to_string()).unwrap();
+    let now = || answers::now() + step;
+    let served = serve(&dir);
+    let riders = [(1, "big_wheel", "bowl"), (2, "cable_car", "bowl_2")]
+        .map(|(n, ride, bowl)| (born(&dir, n, lineage), ride, things[ride], things[bowl]));
+    let aboard = riders.map(|((mut soul, body), name, ride, bowl)| {
+        std::thread::spawn(move || {
+            soul.act("eden:pick_up", Some(body), item(bowl))
+                .expect("a bowl in hand");
+            soul.act("eden:board", Some(ride), BTreeMap::new())
+                .unwrap_or_else(|r| panic!("aboard the {name}: {r}"));
+            (soul, body, name, ride, bowl)
+        })
+    });
+    let [wheel, cable] = aboard.map(|t| t.join().expect("aboard"));
+    // A third Soul, on the ground, who asks to board the cable car after the first restart.
+    let (third, _) = born(&dir, 3, lineage);
+    let until = |what: &str, when: &dyn Fn(i64) -> bool| {
+        let from = answers::now();
+        while !when(now()) {
+            assert!(answers::now() - from < 420 * S, "{what} comes");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let seat = |body: Id| {
+        let (on, slot, ..) = last_rows(&dir)[&body];
+        (on, slot)
+    };
+    let mut faults = Vec::new();
+
+    // The cable car, on its way up: stopped and served again.
+    let (cable_soul, cable_body, _, cable_car, bowl_2) = cable;
+    let (wheel_soul, wheel_body, _, big_wheel, _) = wheel;
+    let (on, slot) = seat(cable_body);
+    assert_eq!(on, cable_car, "aboard the cable car");
+    let run = &runs["cable_car"][&slot.expect("in a cabin")].1;
+    let up = |at: i64| speed(run, at) != Vec3::ZERO && run.next(at, None, 1)[0].station == 1;
+    until("the cable car's run up", &up);
+    let wheel_seat = seat(wheel_body);
+    assert_eq!(wheel_seat.0, big_wheel, "aboard the wheel");
+    drop(served);
+    let served = serve(&dir);
+    let mut third = connect(&dir, 3, third.2, lineage);
+    let mut cable_soul = connect(&dir, 2, cable_soul.2, lineage);
+    let wheel_soul = connect(&dir, 1, wheel_soul.2, lineage);
+    let board = third.act("eden:board", Some(cable_car), BTreeMap::new());
+    println!(
+        "#9016 a board of the cable car after the restart, at {}: {board:?}",
+        now()
+    );
+    match &board {
+        Err(r) if r == "boarding-frame-away" => {}
+        other => faults.push(format!("cable_car: a board {other:?}, not refused as away")),
+    }
+    let held = last_put(&dir, bowl_2);
+    cable_soul
+        .act(answers::LEAVE, None, BTreeMap::new())
+        .expect("a leave is never refused");
+    let put = last_put(&dir, bowl_2);
+    println!(
+        "#9016 cable_car: left at {}, its bowl from {held:?} to {put:?}",
+        now()
+    );
+    if put.is_none_or(|(on, _)| on != cable_car) {
+        faults.push(format!(
+            "cable_car: the bowl at {put:?}, not on its seat in the cable car"
+        ));
+    }
+    assert!(up(now()), "answered while it still ran up");
+
+    // The wheel, standing with the rider's gondola aloft: stopped and served again, its rider asks to rise.
+    let slot = wheel_seat.1.expect("in a gondola");
+    let (course, turns) = &runs["big_wheel"][&slot];
+    let aloft = |at: i64, room: i64| {
+        turns
+            .stopped(at)
+            .ok()
+            .flatten()
+            .is_some_and(|s| s.left >= room * S && course.stations[s.station].at.y > 3_000_000)
+    };
+    until("the wheel's stop with the gondola aloft", &|at| {
+        aloft(at, 60)
+    });
+    drop(served);
+    let served = serve(&dir);
+    let mut wheel_soul = connect(&dir, 1, wheel_soul.2, lineage);
+    let rise = wheel_soul.act("eden:rise", None, BTreeMap::new());
+    println!(
+        "#9016 big_wheel: a rise after the restart, at {}: {rise:?}",
+        now()
+    );
+    match &rise {
+        Err(r) if r == "boarding-frame-away" => {}
+        other => faults.push(format!("big_wheel: a rise {other:?}, not refused as aloft")),
+    }
+    if seat(wheel_body) != wheel_seat {
+        faults.push(format!(
+            "big_wheel: its rider in {:?} after the rise, not in {wheel_seat:?}",
+            seat(wheel_body)
+        ));
+    }
+    assert!(aloft(now(), 0), "answered while it stood aloft");
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
 }

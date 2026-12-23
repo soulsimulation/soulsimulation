@@ -21,13 +21,16 @@
 //!   being the way the leader last walked, the side being the one the follower stood on when the leader first moved.
 //!   The place is a target the follower walks to, never a constraint; a follower farther than [`LET_GO`] from it, or
 //!   whose leader it cannot see (another frame: through a door, onto a deck), for [`LET_GO_TICKS`] ends, by name
-//!   ([`LOST_PLACE`]): it could not keep its place, so it lets go. When the leader turns back (its heading more than
+//!   ([`LOST_PLACE`]): it could not keep its place, so it lets go (a standing order's follower is walked after its
+//!   leader through the door by the world first, #9121). When the leader turns back (its heading more than
 //!   90° from the last), the side is taken again from where the follower stands, and a way to the place that would
 //!   pass within [`KEEP_APART`] of the leader goes round it: the follower never walks through the leader.
 //!
 //!   Or a place **at** a fixed offset from the leader on the plan (carrying together, moving-group rule 3): the
 //!   follower's place in a group that moves as its leader walks, such as a carry's crew whose front walks. The place is
-//!   a target, as beside, and a place not kept ends the same way ([`LOST_PLACE`]). With a **turn** (a leader's goal
+//!   a target, as beside, and a place not kept ends the same way ([`LOST_PLACE`]). A place it cannot reach while its
+//!   leader stands (a body stands on it or in the way, and nothing moves a body aside) ends by name after a walk's
+//!   stall watch ([`NO_WAY`], #8776). With a **turn** (a leader's goal
 //!   and the offset there), the group turns as the leader goes: the offset swings from the first to the second, about
 //!   the leader, by the share of the way to its goal the leader has walked since the follow began, and keeps its
 //!   length ([`Follow::turning`]), at most [`SWING`] a second, so a large turn on a short walk is a pivot that goes on
@@ -440,6 +443,10 @@ pub struct Follow {
     swing: Option<([i64; 2], Micros)>,
     /// With `at`: the place at the last step, and when, for its pace.
     place: Option<(Vec3, Micros)>,
+    /// With `at` (#8776): how far the body was from its place at its last step, when, and the speed it asked for; and
+    /// the ticks in a row it has come less than a quarter of that way nearer its place while its leader stood.
+    asked: Option<(i64, Micros, i64)>,
+    short: u32,
 }
 
 impl Follow {
@@ -464,6 +471,8 @@ impl Follow {
             first: None,
             swing: None,
             place: None,
+            asked: None,
+            short: 0,
         }
     }
 
@@ -564,6 +573,22 @@ impl Follow {
         if self.lost(host, gap > LET_GO) {
             return Progress::Failed(name(LOST_PLACE));
         }
+        // #8776: its leader standing (slower than [`THERE`] a second), a follower that comes less than a quarter of the
+        // way it asks for nearer its place for [`STALL_END`] ticks (3 s, a walk's stall watch) cannot arrive: something
+        // stands in its way or on its place, and nothing moves it aside. Stepping aside round a body counts no more than
+        // standing. It stops where it stands and ends by name ([`NO_WAY`]), as a walk does, never creeping on.
+        if let Some((was, at, speed)) = self.asked
+            && speed > 0
+            && now > at
+        {
+            let asked = i128::from(speed) * i128::from(now - at) / i128::from(MICROS_PER_SECOND);
+            let short = pace < THERE && gap > THERE && i128::from(was - gap) * 4 < asked;
+            self.short = if short { self.short + 1 } else { 0 };
+        }
+        if self.short >= STALL_END {
+            go(host, Vec3::ZERO);
+            return Progress::Failed(name(NO_WAY));
+        }
         if let FollowArrival::Exact { tick } = self.arrival {
             if tick <= 0 {
                 go(host, Vec3::ZERO);
@@ -593,6 +618,7 @@ impl Follow {
                         (square <= i128::from(FAST).pow(2)).then_some(Vec3::new(x, 0, z))
                     });
                 if let Some(v) = velocity {
+                    self.asked = Some((gap, now, apart(Vec3::ZERO, v)));
                     go(host, v);
                     return Progress::Going;
                 }
@@ -607,6 +633,7 @@ impl Follow {
         } else {
             (pace + gap * 2 / 3).clamp(0, pace.clamp(FAST, FASTEST))
         };
+        self.asked = Some((gap, now, speed));
         go(host, along(place.x - me.x, place.z - me.z, speed));
         Progress::Going
     }

@@ -3,7 +3,8 @@
 //! evaluator ([`replica::rules::decide_parts`], the function the client's check and a page run in WASM) over the
 //! world's own live state: the tree's fields, links and slots, the bodies' seats and hands. An unmet need is refused
 //! by its reason's name (`not_linked`, `slot_taken`, ...), with words from the need in the detail ([`words`], #8188),
-//! before any effect, walk or reservation. A resend of an intent already accepted is not checked again: its run, or its receipt, stands.
+//! before any effect, walk or reservation. What the form needs of the thing's own fields and links is decided once more
+//! as the body's walk to its place ends ([`still`], #9214). A resend of an intent already accepted is not checked again: its run, or its receipt, stands.
 //!
 //! This module only states the world as R2's input (`{kinds, act, state, asker}`, the asker the world, who sees
 //! everything); it decides nothing itself. What it states:
@@ -33,7 +34,7 @@
 
 use std::collections::BTreeMap;
 
-use replica::effects::Refusal;
+use replica::effects::{Effect, Refusal};
 use replica::encode::Value as Cbor;
 use replica::ids::Id;
 use replica::pose::Vec3;
@@ -41,6 +42,7 @@ use replica::rules::json::Value;
 use replica::rules::{REASONS, decide_parts};
 use replica::time::Micros;
 use replica::tree::Tree;
+use sim::forms::amounts::{in_slot_now, kind_now};
 use skills::form_runner::{Arg, Args, Step};
 
 use crate::bodies::Bodies;
@@ -125,6 +127,9 @@ struct State<'a> {
     /// The actor's body and its Soul.
     body: Id,
     soul: Option<Id>,
+    /// What this tick's acts already wrote, not in the tree yet (#9210): what the actor's hands hold is read after it, so
+    /// a Soul that asks twice in one tick is answered the second time by what the first gave it, or took from it.
+    out: &'a [Effect],
     now: Micros,
     nodes: BTreeMap<String, Value>,
     /// The records of the kinds the world defines that the act reads (a creator's, #7636), by plain name: R2 reads
@@ -154,6 +159,10 @@ impl State<'_> {
         }
         if let Some(out) = self.record(id) {
             self.nodes.insert(k, Value::Obj(out));
+        } else if let Some(kind) = kind_now(self.tree, self.out, id) {
+            let kind = plain(kind.as_str()).to_owned();
+            self.nodes
+                .insert(k, Value::object([("kind", Value::s(&kind))]));
         }
         if let Some(n) = self.tree.handle(id).and_then(|h| self.tree.node(h)) {
             let kind = plain(import_eden::entry_name(n.kind().as_str(), n.fields())).to_owned();
@@ -277,47 +286,29 @@ impl State<'_> {
         Some(out)
     }
 
-    /// The actor's body: its family's hands, each its occupant (a child of the hand's slot) or null; a two-handed
-    /// thing held fills a second hand. Returns what the hands hold.
+    /// The actor's body: its family's hands, each its occupant (a child of the hand's slot) or null. A hand that is not
+    /// free by [`sim::slots::hands::free_of`] holds what takes it: a two-handed thing held fills a second hand, and a
+    /// crew's load or a part held up the hands its grip takes (#8867), so a need of a free hand is decided as a take
+    /// is. Returns what the hands hold, a load not among them: it is the crew's, never the actor's to put or use.
     fn actor(&mut self) -> Vec<Id> {
-        let hands: Vec<u64> = self
+        let all: Vec<sim::slots::hands::Hand> = self
             .bodies
             .and_then(|b| b.runner.controller.claims(self.body))
-            .map(|c| {
-                sim::slots::hands::hands(c.family())
-                    .iter()
-                    .map(|h| h.slot)
-                    .collect()
-            })
+            .map(|c| sim::slots::hands::hands(c.family()))
             .unwrap_or_default();
-        let mut held: Vec<Option<Id>> = hands
-            .iter()
-            .map(|s| sim::slots::hands::in_slot(self.tree, self.body, *s))
-            .collect();
-        let two = |s: &Self, t: Id| {
-            let kind = s.tree.handle(t).and_then(|h| s.tree.node(h));
-            kind.and_then(|n| s.entry(n.kind().as_str()).cloned())
-                .and_then(|e| {
-                    e.get("motion")
-                        .and_then(|m| m.get("how"))
-                        .and_then(Value::str)
-                        .map(|h| h == "two_hands")
-                })
-                .unwrap_or(false)
-        };
+        let in_slot = |slot: u64| in_slot_now(self.tree, self.out, self.body, slot);
+        let held: Vec<Option<Id>> = all.iter().map(|h| in_slot(h.slot)).collect();
         let things: Vec<Id> = held.iter().flatten().copied().collect();
-        for t in &things {
-            if two(self, *t)
-                && let Some(free) = held.iter_mut().find(|h| h.is_none())
-            {
-                *free = Some(*t);
-            }
-        }
-        let hands = hands
-            .iter()
-            .zip(&held)
-            .map(|(s, h)| (s.to_string(), h.map_or(Value::Null, |t| Value::Str(key(t)))))
-            .collect();
+        let two = |s: &Self, t: Id| two_handed(s.tree, s.out, s.kinds, t);
+        let on = sim::slots::hands::on_load(self.tree, self.body);
+        let free = sim::slots::hands::free_of(
+            &all,
+            in_slot,
+            |t| if two(self, t) { 2 } else { 1 },
+            on.map_or(0, |on| on.hands),
+        );
+        let two_handed: Vec<Id> = things.iter().filter(|t| two(self, **t)).copied().collect();
+        let hands = hands_read(&all, &held, &free, &two_handed);
         // A body that is a node of the tree is read as one (a form done on the body itself reads its kind).
         let mut out = self
             .record(self.body)
@@ -347,6 +338,55 @@ impl State<'_> {
     }
 }
 
+/// What a hand that is on a crew's load, or on a part held up, reads as to R2 (#8867): full, holding nothing of its own.
+/// Not the load's id: the load is its crew's, so `who: holder` and a choice among things in hand never take it for the
+/// actor's.
+fn load_in_hand() -> Value {
+    Value::Bool(true)
+}
+
+/// Whether thing `t` of `tree` is held in two hands, by the `motion` of the entry (of `kinds`, by plain name) it goes by,
+/// as its record is read (#8935): the one it borrows (field 27), else its own kind's. One `out` made is asked by its kind.
+fn two_handed(tree: &Tree, out: &[Effect], kinds: &Value, t: Id) -> bool {
+    let Some(own) = kind_now(tree, out, t) else {
+        return false;
+    };
+    let entry = |kind: &str| kinds.get(plain(kind));
+    let borrowed = tree.handle(t).and_then(|h| tree.node(h));
+    borrowed
+        .and_then(|n| entry(import_eden::entry_name(own.as_str(), n.fields())))
+        .or_else(|| entry(own.as_str()))
+        .and_then(|e| e.get("motion"))
+        .and_then(|m| m.get("how"))
+        .and_then(Value::str)
+        == Some("two_hands")
+}
+
+/// The actor's hands as R2 reads them (#8867), each by its slot: what the hand's slot holds (`held`), else, for a hand
+/// that is not `free`, the two-handed thing held in another hand that takes it too (of `two_handed`, in order), else
+/// [`load_in_hand`]; a free hand null.
+fn hands_read(
+    all: &[sim::slots::hands::Hand],
+    held: &[Option<Id>],
+    free: &[sim::slots::hands::Hand],
+    two_handed: &[Id],
+) -> Vec<(String, Value)> {
+    let mut second = two_handed.iter();
+    all.iter()
+        .zip(held)
+        .map(|(h, t)| {
+            let v = match t {
+                Some(t) => Value::Str(key(*t)),
+                None if free.iter().any(|f| f.slot == h.slot) => Value::Null,
+                None => second
+                    .next()
+                    .map_or_else(load_in_hand, |t| Value::Str(key(*t))),
+            };
+            (h.slot.to_string(), v)
+        })
+        .collect()
+}
+
 /// The form with the needs the world leaves to the move taken out, and the index each kept need had.
 fn decided_needs(entry: &Value, form: &str) -> Option<(Value, Vec<usize>)> {
     let f = entry.get("forms")?.get(form)?;
@@ -371,15 +411,61 @@ fn decided_needs(entry: &Value, form: &str) -> Option<(Value, Vec<usize>)> {
     Some((e, kept))
 }
 
+/// The needs that read the thing's own fields and links, asked again as a walk to it ends ([`still`], #9214). The rest
+/// are the body's own (its hands), which a walk does not change, or the place's, which the sit itself asks.
+const OF_THE_THING: [&str; 8] = [
+    "state", "linked", "unlinked", "enough", "room", "sum", "any", "most_per",
+];
+
+/// Whether what form `form` needs of the thing's own fields and links still holds as `body` gets there (#9214): as
+/// [`check`], on the thing as it is now, the refusal's words saying it changed during the walk.
+#[allow(clippy::too_many_arguments)]
+pub fn still(
+    tree: &Tree,
+    bodies: Option<&Bodies>,
+    kinds: &Value,
+    out: &[Effect],
+    body: Id,
+    node: Id,
+    entry: &Value,
+    form: &str,
+    args: &Args,
+    now: Micros,
+) -> Result<(), Refusal> {
+    let mut e = entry.clone();
+    if let Value::Obj(o) = &mut e
+        && let Some((_, Value::Obj(fs))) = o.iter_mut().find(|(k, _)| k == "forms")
+        && let Some((_, Value::Obj(f))) = fs.iter_mut().find(|(k, _)| k == form)
+        && let Some((_, Value::Arr(needs))) = f.iter_mut().find(|(k, _)| k == "needs")
+    {
+        needs.retain(|n| {
+            let need = n.get("need").and_then(Value::str);
+            need.is_some_and(|n| OF_THE_THING.contains(&n))
+        });
+    }
+    check(tree, bodies, kinds, out, body, node, &e, form, args, now).map_err(|r| Refusal {
+        name: r.name,
+        detail: match r.detail.contains("; next: ") {
+            true => format!("it changed while you were on your way: {}", r.detail),
+            false => format!(
+                "it changed while you were on your way: {}; next: look at it again and ask for what it offers now",
+                r.detail
+            ),
+        },
+    })
+}
+
 /// Whether `body` meets every need of form `form` of `entry` (the thing `node`'s kind, with the act's complete
 /// arguments `args`) as the world stands: `Ok`, or the first unmet need refused by its reason's name, with words from
 /// the need in the detail ([`words`]). A need R2 cannot decide on the world's input is not
-/// refused here (`unknown`). See the module doc.
+/// refused here (`unknown`). `out` is what this tick's acts wrote so far, not in the tree yet: what it puts in the
+/// actor's hands counts as held. See the module doc.
 #[allow(clippy::too_many_arguments)]
 pub fn check(
     tree: &Tree,
     bodies: Option<&Bodies>,
     kinds: &Value,
+    out: &[Effect],
     body: Id,
     node: Id,
     entry: &Value,
@@ -407,6 +493,7 @@ pub fn check(
         kinds,
         body,
         soul,
+        out,
         now,
         nodes: BTreeMap::new(),
         defined: BTreeMap::new(),
@@ -612,7 +699,7 @@ pub fn check(
     // (`souls:timer-refused`) names no step, and keeps the change as data.
     let changes = verdict.get("detail").and_then(|d| d.get("changes"));
     let by_world = f.get("who").and_then(Value::str) == Some("world");
-    let words = match words.split_once("; next: ") {
+    let words = match words.rsplit_once("; next: ") {
         Some((said, _)) if by_world => said.to_owned(),
         _ => words,
     };
@@ -661,7 +748,25 @@ pub fn check(
             ),
         });
     }
+    if let Some(r) = left_by_the_crew(name, body, sim::slots::hands::on_load(tree, body)) {
+        return Err(r);
+    }
     Err(Refusal { name, detail })
+}
+
+/// #8867: a hand on a crew's load, or on a part held up (`on`), is freed by leaving the crew, never by a put: a need of
+/// a free hand, or of every hand empty (#8935), refused while it is so is said with the crew's way out
+/// ([`sim::slots::hands::hands_on_load`]) in place of R2's `put`. Any other refusal, or a body on no load: `None`.
+fn left_by_the_crew(
+    name: &'static str,
+    body: Id,
+    on: Option<sim::slots::hands::OnLoad>,
+) -> Option<Refusal> {
+    if !matches!(name, "no_free_hand" | "hand_not_empty") {
+        return None;
+    }
+    let detail = sim::slots::hands::hands_on_load(body, on?).detail;
+    Some(Refusal { name, detail })
 }
 
 /// An id as R2's input keys it (`key`: its whole scope, then its counter) in its short form, `aa:3`, as every other
@@ -1138,7 +1243,8 @@ impl Asked<'_> {
 /// #8721: where a need on this thing's own whole-number field is short of its `at_least` or over its `at_most` and R2
 /// names no fix: the one form of `entry` that moves the field that way, with the link its `who` names, the field and
 /// whether it must rise. None where a second form may move it too (a field an argument names counts), where the one
-/// does not surely move this thing's own (a transfer, another thing's, a rate), or where the field changes by itself.
+/// does not surely move this thing's own (another thing's, a rate), or where the field changes by itself. A transfer
+/// raises the field it lands in and lowers the one it comes out of (#8854).
 fn sole_mover<'a>(
     entry: &'a Value,
     need: Option<&Value>,
@@ -1172,12 +1278,30 @@ fn sole_mover<'a>(
         _ => None,
     };
     let effects = |f: &'a Value| f.get("effects").and_then(Value::arr).unwrap_or(&[]);
-    let may = |e: &Value| {
-        ["field", "into_field"].iter().any(|k| {
-            e.get(k)
-                .is_some_and(|v| v.str() == Some(field) || v.get("arg").is_some())
-        }) && way(e) != Some(false)
+    // Whether an effect moves this thing's own field that way: surely, surely not, or not said (none).
+    let moves = |e: &Value| -> Option<bool> {
+        let change = e.get("change").and_then(Value::str);
+        let mut named = e.get("field");
+        let mut own = change == Some("set")
+            && ["of", "node", "on", "rate"]
+                .iter()
+                .all(|k| e.get(k).is_none());
+        let mut that_way = way(e);
+        if change == Some("transfer") {
+            let end = if up { "into" } else { "from" };
+            if up {
+                named = e.get("into_field").or(named);
+            }
+            own = e.get(end).and_then(Value::str) == Some("this");
+            that_way = Some(true);
+        }
+        let named = named?;
+        if named.str().is_some_and(|n| n != field) || that_way == Some(false) {
+            return Some(false);
+        }
+        (own && named.str().is_some() && that_way == Some(true)).then_some(true)
     };
+    let may = |e: &Value| e.get("field").is_some() && moves(e) != Some(false);
     let mut movers = entry
         .get("forms")?
         .obj()?
@@ -1186,14 +1310,7 @@ fn sole_mover<'a>(
     let (Some((name, f)), None) = (movers.next(), movers.next()) else {
         return None;
     };
-    let surely = effects(f).iter().any(|e| {
-        e.get("change").and_then(Value::str) == Some("set")
-            && e.get("field").and_then(Value::str) == Some(field)
-            && ["of", "node", "on", "rate"]
-                .iter()
-                .all(|k| e.get(k).is_none())
-            && way(e) == Some(true)
-    });
+    let surely = effects(f).iter().any(|e| moves(e) == Some(true));
     (surely && f.get("starts")?.str()? == "act").then_some((
         name.as_str(),
         f.get("who")?.get("link")?.str()?,
@@ -1340,6 +1457,8 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
             }
         }
         "not_holding_kind" => format!("you hold no {}", text("kind")),
+        // #8880: the actor's own hands, read by kind; never which thing, nor whose table it came from.
+        "holding_kind" => format!("you hold a {} already", text("kind")),
         "in_hand" => format!("it is in the hand of {}", text("node")),
         // How many it takes and how many the body has free: one hand may be free where two are needed.
         "no_free_hand" => {
@@ -1451,7 +1570,7 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
 /// The words of a refusal with the world's own change after them ([`changes_said`]): one `next:`, last, the fix's step
 /// and then the wait, "next: hush, or wait 2 s, then ask again".
 fn with_wait(words: &str, when: &str) -> String {
-    match (words.split_once("; next: "), when.split_once("; next: ")) {
+    match (words.rsplit_once("; next: "), when.rsplit_once("; next: ")) {
         (Some((said, step)), Some((change, wait))) => {
             format!("{said}{change}; next: {step}, or {wait}")
         }
@@ -1530,7 +1649,10 @@ fn by_hand_here(steps: &[Step]) -> bool {
 /// Whether `body` may do form `form` of `entry` on `node` (with the act's complete arguments `args`) from where it
 /// stands (see the module doc, #4086): `Ok` for a form that walks or moves before its hand step, or has none, and for
 /// a thing within the body's reach (`more`, µm, how much further than a standard body it reaches, #6521); else `out_of_reach`, with the walk to the thing that would work. A body or a thing
-/// whose place the world cannot read is not refused here (unknown is not no).
+/// whose place the world cannot read is not refused here (unknown is not no). The body is measured at `body_at` and
+/// the thing at `node_at` when given (a rider and a target in a seat that runs, where their seats are now, #8971,
+/// #8990), else where the tree has them. `back`: when the thing is on a thing under way on its own course, when that
+/// next rests at a stop (none: never long enough to board), with the act's world time (#9075).
 #[allow(clippy::too_many_arguments)]
 pub fn hand_reach(
     tree: &Tree,
@@ -1538,19 +1660,56 @@ pub fn hand_reach(
     form: &str,
     args: &Args,
     body: Id,
-    body_at: Option<Vec3>,
+    (body_at, node_at): (Option<Vec3>, Option<Vec3>),
     node: Id,
-    more: i64,
+    (more, back): (i64, Option<(Option<i64>, i64)>),
 ) -> Result<(), Refusal> {
     let Ok(steps) = skills::form_runner::bind_with(entry, form, args) else {
         return Ok(());
     };
+    let at = (body_at, node_at);
     if !by_hand_here(&steps)
-        || crate::acts::world_at(tree, body).or(body_at).is_none()
-        || crate::acts::world_at(tree, node).is_none()
-        || crate::acts::within_reach(tree, entry, body, body_at, node, more)
+        || crate::acts::body_measured(tree, body, body_at).is_none()
+        || node_at
+            .or_else(|| crate::acts::world_at(tree, node))
+            .is_none()
+        || crate::acts::within_reach(tree, entry, body, at, node, more)
     {
         return Ok(());
+    }
+    // #8971: a body a moving thing carries walks nowhere: it is told how far, and a rider's next step.
+    let frame = tree.handle(body).and_then(|h| tree.node(h)).and_then(|n| {
+        Some(replica::pose::Frame {
+            node: n.parent()?,
+            slot: Some(n.slot()?),
+        })
+    });
+    if frame.is_some_and(|f| sim::reach::rides(tree, f)) {
+        let gap = crate::acts::reach_gap_of(tree, entry, body, at, node, more);
+        return Err(Refusal {
+            name: "out_of_reach",
+            detail: skills::form_runner::out_of_ride(node, gap),
+        });
+    }
+    // #9075: a thing on a thing under way on its own course (a punt out on its loop) is waited for until that thing
+    // rests at a stop; one that never rests that long is said so; one at rest anywhere is walked to.
+    if let Some((rest, now)) = back {
+        let show = replica::world_model::show(node);
+        let detail = match rest {
+            Some(t) => format!(
+                "the form's hand step is done where the body stands, and {show} is beyond its reach, on a thing under \
+                 way: at rest at a stop at {t} us, in {} s; next: wait for it, then ask again",
+                (t.saturating_sub(now) + 999_999) / 1_000_000
+            ),
+            None => format!(
+                "the form's hand step is done where the body stands, and {show} is beyond its reach, on a thing under \
+                 way that never rests at a stop long enough to board; next: choose a thing not on it"
+            ),
+        };
+        return Err(Refusal {
+            name: "out_of_reach",
+            detail,
+        });
     }
     Err(Refusal {
         name: "out_of_reach",
@@ -1569,6 +1728,150 @@ pub fn hand_reach(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #8867: a hand on a crew's load reads as full but holds nothing of the actor's own. A form of the load that only
+    /// its holder may start (`who: holder`) is not the actor's, and a need of a free hand is not met; a thing the actor
+    /// does hold, in hand or as a two-handed thing's second hand, is still read as its own.
+    #[test]
+    fn i8867_a_hand_on_a_load_holds_nothing_of_the_actors() {
+        let scope = replica::ids::Scope([0x86; 16]);
+        let id = |n| Id::new(scope, n).unwrap();
+        let (actor, load, crate_) = (id(1), id(2), id(3));
+        use sim::slots::hands::Hand;
+        let hand = |slot| Hand {
+            resource: replica::encode::Name::new(&format!("test:hand-{slot}")).unwrap(),
+            slot,
+        };
+        let all = [hand(1), hand(2)];
+        let p = |s: &str| replica::rules::json::parse(s).unwrap();
+        let kinds = p(r#"{"test:plank": {"kind": "test:plank", "forms": {
+            "spin": {"who": "holder", "starts": "act", "needs": [{"need": "hand", "free": true}], "steps": []}}}}"#);
+        // Both hands on the load; one on the load and one free; a two-handed thing held, no load.
+        // What the hands' slots hold, the hands free, the two-handed things held, and how the hands read.
+        type Row<'a> = (&'a [Option<Id>], &'a [Hand], &'a [Id], [Value; 2]);
+        let rows: [Row; 3] = [
+            (&[None, None], &[], &[], [load_in_hand(), load_in_hand()]),
+            (
+                &[None, None],
+                &[hand(1)],
+                &[],
+                [Value::Null, load_in_hand()],
+            ),
+            (
+                &[Some(crate_), None],
+                &[],
+                &[crate_],
+                [Value::Str(key(crate_)), Value::Str(key(crate_))],
+            ),
+        ];
+        for (held, free, two, want) in rows {
+            let hands = hands_read(&all, held, free, two);
+            let read: Vec<Value> = hands.iter().map(|(_, v)| v.clone()).collect();
+            assert_eq!(read, want, "{held:?} {free:?}");
+            assert!(
+                !read.contains(&Value::Str(key(load))),
+                "the load is never the actor's: {read:?}"
+            );
+            let state = Value::object([
+                ("actor", Value::Str(key(actor))),
+                (
+                    "nodes",
+                    Value::Obj(vec![
+                        (
+                            key(actor),
+                            Value::object([
+                                ("kind", Value::s("souls:body")),
+                                ("hands", Value::Obj(hands)),
+                            ]),
+                        ),
+                        (key(load), Value::object([("kind", Value::s("test:plank"))])),
+                    ]),
+                ),
+            ]);
+            let act = Value::object([("this", Value::Str(key(load))), ("form", Value::s("spin"))]);
+            let may = replica::who_may::who_may_parts(
+                Some(&kinds),
+                Some(&act),
+                Some(&state),
+                Some(&Value::s("world")),
+            );
+            println!(
+                "#8867 {read:?}: who may spin the load: {:?}",
+                may.get("verdict")
+            );
+            assert_eq!(
+                may.get("verdict").and_then(Value::str),
+                Some("no"),
+                "a hand on the load is not its holder's: {read:?}"
+            );
+        }
+    }
+
+    /// #8935: a thing that borrows a two-handed entry (field 27) is two-handed in the actor's hands, as its record
+    /// reads it, though its own kind's entry says nothing; one of its own two-handed kind is too, and one that borrows
+    /// a one-handed entry is not, whatever its own kind's entry says.
+    #[test]
+    fn i8935_a_borrowed_entry_says_the_hands() {
+        let kinds = replica::world_model::parse_kinds(
+            r#"
+{1: "test:ground", 2: "place", 11: ["thing"]}
+{1: "test:crate", 2: "thing"}
+{1: "test:box", 2: "thing"}
+{1: "test:mug", 2: "thing"}
+"#,
+        )
+        .expect("the kinds");
+        let world = r#"{1: [], 2: {}, 3: [
+            {1: 1, 2: "test:ground"},
+            {1: 2, 2: "test:box", 3: 1, 6: {27: "test:crate"}},
+            {1: 3, 2: "test:crate", 3: 1},
+            {1: 4, 2: "test:crate", 3: 1, 6: {27: "test:mug"}},
+            {1: 5, 2: "test:box", 3: 1}
+        ], 4: []}"#;
+        let draft = replica::world_model::parse_world(&kinds, world).expect("the world");
+        let (tree, _) = Tree::load(&draft).expect("loads");
+        let entries = replica::rules::json::parse(
+            r#"{"test:crate": {"kind": "test:crate", "motion": {"how": "two_hands"}},
+                "test:box": {"kind": "test:box"},
+                "test:mug": {"kind": "test:mug", "motion": {"how": "one_hand"}}}"#,
+        )
+        .expect("the entries");
+        let id = |n| Id::new(replica::ids::FIXTURE_SCOPE_A, n).unwrap();
+        for (n, what, want) in [
+            (2, "a box borrowing the crate's entry", true),
+            (3, "a crate", true),
+            (4, "a crate borrowing the mug's entry", false),
+            (5, "a box", false),
+        ] {
+            assert_eq!(two_handed(&tree, &[], &entries, id(n)), want, "{what}");
+        }
+    }
+
+    /// #8935: a need of every hand empty refused while a hand is on a crew's load names the way out, leaving the
+    /// crew, as a need of a free hand does (#8867), never a put; a body on no load, or another refusal, keeps R2's.
+    #[test]
+    fn i8935_hands_on_a_load_are_freed_by_leaving_the_crew() {
+        let id = |n| Id::new(replica::ids::Scope([0x89; 16]), n).unwrap();
+        let on = sim::slots::hands::OnLoad {
+            activity: id(1),
+            load: id(2),
+            hands: 1,
+        };
+        for name in ["no_free_hand", "hand_not_empty"] {
+            let said = left_by_the_crew(name, id(3), Some(on)).map(|r| r.detail);
+            println!("#8935 {name}: {said:?}");
+            let said = said.unwrap_or_else(|| panic!("{name}: the crew's way out"));
+            assert!(
+                said.contains("activity:leave") && !said.contains("put"),
+                "{name}: {said}"
+            );
+            assert!(
+                left_by_the_crew(name, id(3), None).is_none(),
+                "{name}, no load"
+            );
+        }
+        assert!(left_by_the_crew("not_held", id(3), Some(on)).is_none());
+    }
 
     /// #7616: a state need read through a link names the link by the entry's kind, so a thing of another namespace
     /// that borrows the entry finds the links the entry's forms made.
@@ -1652,6 +1955,36 @@ mod tests {
               "fix": {"form": "stop"}}"#);
         let w = say(Some(&need), "field_differs", &verdict, &p("{}"), &p("{}"));
         assert_eq!(w, "its music is happy; it must be silent; next: stop");
+        // #9085: the kind author's own words come first and may be long; cut to an answer's 240 bytes, the step stays.
+        let guitar = p(&format!(
+            r#"{{"text": {{"loud": "{}"}}}}"#,
+            "The guitar is still ringing from the last song, and a sad one cannot start over it. "
+                .repeat(4)
+        ));
+        let verdict = p(r#"{"verdict": "no", "reason": "field_differs", "need": 2,
+              "detail": {"field": "music", "found": "happy", "wanted": {"is": "silent"}},
+              "fix": {"form": "stop"}, "says": "loud"}"#);
+        let w = say(Some(&need), "field_differs", &verdict, &guitar, &p("{}"));
+        assert!(
+            w.len() > replica::intents::DETAIL_MOST && w.ends_with("; next: stop"),
+            "{w}"
+        );
+        let said = replica::intents::answer_detail(&w).unwrap();
+        assert!(said.len() <= replica::intents::DETAIL_MOST, "{said}");
+        assert!(
+            said.starts_with("its music is happy; it must be silent: The guitar"),
+            "{said}"
+        );
+        assert!(said.ends_with("…; next: stop"), "{said}");
+        // An author's own words that hold "; next: " leave the step, the last, as the step (as `answer_detail` reads it).
+        assert_eq!(
+            with_wait(
+                "it is wet: Wait; next: dry it; next: stop",
+                "; its rain becomes 0 in 2 s, when its trip ends; next: wait 2 s, then ask again"
+            ),
+            "it is wet: Wait; next: dry it; its rain becomes 0 in 2 s, when its trip ends; next: stop, or wait 2 s, \
+             then ask again"
+        );
         // A bass guitar not in hand (`held_by_actor`, an empty detail), and a yes-or-no field.
         let verdict = p(
             r#"{"verdict": "no", "reason": "not_held", "need": 0, "detail": {},
@@ -1964,6 +2297,16 @@ mod tests {
         );
         let out = r#"{"change": "transfer", "field": "n", "from": "this", "into": {"arg": "to"}}"#;
         assert_eq!(of("int", out, ""), None, "an amount that leaves it");
+        // #8854: between two fields of this thing, the one it lands in rises and the one it comes out of does not.
+        let lands = r#"{"change": "transfer", "field": "m", "from": "this", "into": "this", "into_field": "n"}"#;
+        assert_eq!(of("int", lands, ""), one, "an amount that lands in it");
+        let leaves = r#"{"change": "transfer", "field": "n", "from": "this", "into": "this", "into_field": "m"}"#;
+        assert_eq!(
+            of("int", lands, &other(leaves)),
+            one,
+            "one that comes out of it raises nothing"
+        );
+        assert_eq!(of("int", step, &other(lands)), None, "a second mover");
         let theirs = r#"{"change": "set", "of": {"arg": "to"}, "field": "n", "by": 1}"#;
         assert_eq!(of("int", theirs, ""), None, "another thing's");
     }

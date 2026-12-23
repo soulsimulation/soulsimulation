@@ -825,6 +825,79 @@ fn trace(out: &str, fixed: &Fixed, path: &[Xz], carry: &Carry, walkers: &[(Xz, X
 }
 
 /// 0.135 C2: a load read from its kind's entry, and its checks before the lift.
+/// A carry of nothing on no tree, for what a carry computes without writing: B9's board, ids of its own.
+fn retake_carry() -> Carry {
+    let mut mint = replica::ids::Minter::new(replica::ids::Scope([0x58; 16]));
+    let root = mint.mint().unwrap();
+    Carry::new(
+        mint.mint().unwrap(),
+        mint.mint().unwrap(),
+        mint.mint().unwrap(),
+        Audience::Everyone,
+        header(root),
+        Rules::default(),
+    )
+}
+
+/// A board at rest on the test world's open ground, 60 m off its things, and a carry on that world open to lift it:
+/// the world, the carry, where the board lies and an id for the lift's transfer.
+fn to_lift() -> (Tree, Carry, (Vec3, Quat), Id) {
+    to_lift_at(0)
+}
+
+fn to_lift_at(height: i64) -> (Tree, Carry, (Vec3, Quat), Id) {
+    let w = testworld::generate(1, 40).expect("a world");
+    let mut mint = Minter::new(Scope([0x84; 16]));
+    let soul = mint.mint().expect("an id");
+    let (mut tree, rules, ground, root) = with_carry(&w.text, &[soul]);
+    let header = header(root);
+    let board = mint.mint().expect("an id");
+    let lay = (Vec3::new(-60_000_000, height, 60_000_000), Quat::IDENTITY);
+    let e = Effect {
+        envelope: Envelope {
+            sequence: tree.next(),
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node: ground,
+        },
+        body: EffectBody::Changes(vec![ChangeRec {
+            change: Change::Create {
+                node: board,
+                kind: n(BOARD),
+                pose: Pose {
+                    frame: Frame {
+                        node: ground,
+                        slot: None,
+                    },
+                    position: lay.0,
+                    orientation: lay.1,
+                    support: Support::Surface {
+                        surface: ground,
+                        height,
+                    },
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    tree.commit(&header, &part(&header, &[e]), &rules)
+        .expect("the board");
+    let kinds = vec![carry_kind()];
+    let mut acts = Activities::new(header.clone(), rules.clone(), tree.next(), kinds);
+    let a = ask(&mut mint, soul, 0);
+    let activity = acts
+        .propose(&mut tree, &mut mint, a, &n(ACTIVITY), ground)
+        .expect("proposed");
+    let carry = Carry::new(activity, board, ground, Audience::Everyone, header, rules);
+    (tree, carry, lay, mint.mint().expect("an id"))
+}
+
 mod from_entry {
     use replica::rules::json::parse;
 
@@ -873,6 +946,265 @@ mod from_entry {
         }
         let generator = Load::of(&entry("generator.json")).expect("the generator");
         assert_eq!(generator.reach(), [REACH; 2], "a load that blocks a walker");
+    }
+
+    /// A long part with two opposed side holds (#8446's): 2.6 m long, 0.9 m across, each hold 0.95 m along from its
+    /// middle on its own side, 431 mm off its long axis, hands 180 mm either side along it.
+    const SIDE_HELD: &str = r#"{
+        "geometry":{"bounds_mm":[2600,1980,900]},
+        "points":{
+            "low":{"role":"grip","at_mm":[-950,990,-431],"hand_offsets_mm":[[-180,0,0],[180,0,0]]},
+            "high":{"role":"grip","at_mm":[950,990,431],"hand_offsets_mm":[[-180,0,0],[180,0,0]]}
+        }
+    }"#;
+    /// Not a rack's part: a long table, 2.4 m by 0.9 m and 0.75 m high, held under its top at two opposite sides.
+    const TABLE: &str = r#"{
+        "geometry":{"bounds_mm":[2400,750,900]},
+        "points":{
+            "near":{"role":"grip","at_mm":[-700,700,-450],"hand_offsets_mm":[[-200,0,0],[200,0,0]]},
+            "far":{"role":"grip","at_mm":[700,700,450],"hand_offsets_mm":[[-200,0,0],[200,0,0]]}
+        }
+    }"#;
+
+    /// #8446: a crew of two beside a lying load with two opposed side holds is measured to those holds, from either
+    /// direction, and one too far is told to stand beside its own hold; the same on a table. Without the rule (main)
+    /// each was measured to the load's long axis, 915 mm off, and refused.
+    #[test]
+    fn e202_two_side_holds_are_reached_from_beside_them_from_either_direction() {
+        use super::super::grips;
+        for (text, hold, stand, across) in [
+            (SIDE_HELD, [950_000, 431_000], [950, 900], 915_000),
+            (TABLE, [700_000, 450_000], [700, 900], 900_000),
+        ] {
+            let entry = parse(text).unwrap();
+            let load = Load::of(&entry).unwrap();
+            let names = grips::grips_of(&entry).unwrap();
+            assert_eq!(
+                load.side_holds(&names).unwrap(),
+                Some([[-hold[0], -hold[1]], hold]),
+                "its two side holds, in its own order"
+            );
+            for sign in [1, -1] {
+                let l = match sign {
+                    1 => load,
+                    _ => load.reversed().unwrap(),
+                };
+                let (f, b) = (
+                    [sign * hold[0], sign * across],
+                    [-sign * hold[0], -sign * across],
+                );
+                let axis = [sign * 1_300_000, 0];
+                let check = |f: [i64; 2]| l.check_lift(2, f, b, [0, 0], Some(axis), &names);
+                check(f).expect("beside its hold, within reach of it");
+                assert_eq!(
+                    l.side_stations(&names, [0, 0], axis).unwrap(),
+                    Some([
+                        [-sign * stand[0] * 1000, -sign * stand[1] * 1000],
+                        [sign * stand[0] * 1000, sign * stand[1] * 1000]
+                    ]),
+                    "the back's place, then the front's"
+                );
+                // 700 mm is the reach: 269 mm off the hold's side is 700 mm from it; a millimetre more is beyond.
+                let edge = sign * (hold[1] + GRIP_REACH);
+                check([f[0], edge]).expect("at its reach");
+                let far = check([f[0], edge + sign * 1_000]).unwrap_err();
+                assert_eq!(far.name, "carry-grip-out-of-reach");
+                assert!(
+                    far.detail.contains(&format!(
+                        "next: stand at ({}, {}) mm",
+                        sign * stand[0],
+                        sign * stand[1]
+                    )),
+                    "{}",
+                    far.detail
+                );
+                // On the wrong side of it, across from its hold: out of reach, and told where.
+                let wrong = check([f[0], -f[1]]).unwrap_err();
+                assert_eq!(wrong.name, "carry-grip-out-of-reach");
+                // A crew of three is not a side lift: measured to the long axis, as before.
+                let three = l
+                    .check_lift(3, f, b, [0, 0], Some(axis), &names)
+                    .unwrap_err();
+                assert_eq!(three.name, "carry-grip-out-of-reach");
+                assert!(!three.detail.contains(&format!("{}) mm", sign * stand[1])));
+            }
+        }
+    }
+
+    /// #8446 rule 7: two side holds bear a load only when its middle lies inside its four hand points on the plan by
+    /// [`SIDE_SUPPORT`]. Both holds at one end, both on one side, or hands so narrow that their line passes beside
+    /// the middle: no side lift, and the crew is measured to the long axis as before.
+    #[test]
+    fn e202_side_holds_that_do_not_bear_the_load_are_not_a_side_lift() {
+        use super::super::{SIDE_SUPPORT, grips};
+        let with = |low: &str, high: &str| {
+            let entry = parse(&format!(
+                r#"{{"geometry":{{"bounds_mm":[2600,1980,900]}},"points":{{
+                    "low":{{"role":"grip",{low}}},"high":{{"role":"grip",{high}}}}}}}"#
+            ))
+            .unwrap();
+            let load = Load::of(&entry).unwrap();
+            let names = grips::grips_of(&entry).unwrap();
+            (load, names)
+        };
+        let wide = r#""hand_offsets_mm":[[-180,0,0],[180,0,0]]"#;
+        let held = |low: &str, high: &str| {
+            let (load, names) = with(low, high);
+            load.side_holds(&names).unwrap().is_some()
+        };
+        let at = |x: i64, z: i64, hands: &str| format!(r#""at_mm":[{x},990,{z}],{hands}"#);
+        assert!(held(&at(-950, -431, wide), &at(950, 431, wide)));
+        // Both at one end: the middle is outside the four hands.
+        assert!(!held(&at(500, -431, wide), &at(950, 431, wide)));
+        // Both on one side.
+        assert!(!held(&at(-950, 431, wide), &at(950, 431, wide)));
+        // No authored hands.
+        assert!(!held(r#""at_mm":[-950,990,-431]"#, &at(950, 431, wide)));
+        // Hands 20 mm either side: the middle is 8 mm inside the four hands' outline, under the margin.
+        let narrow = r#""hand_offsets_mm":[[-20,0,0],[20,0,0]]"#;
+        assert_eq!(SIDE_SUPPORT, 50_000);
+        assert!(!held(&at(-950, -431, narrow), &at(950, 431, narrow)));
+        // Refused as before: measured to the long axis, told to stand off its end.
+        let (load, names) = with(&at(500, -431, wide), &at(950, 431, wide));
+        let r = load
+            .check_lift(
+                2,
+                [950_000, 915_000],
+                [500_000, -915_000],
+                [0, 0],
+                Some([1_300_000, 0]),
+                &names,
+            )
+            .unwrap_err();
+        assert_eq!(r.name, "carry-grip-out-of-reach");
+    }
+
+    /// #8446 rule 6: the whole rise of a side-held load, straight up from where it lies, against fixed things: a box
+    /// over it that it would rise into stops it, wherever between its lying and its held height the box is; one above
+    /// its top as it is held, one beside it, the ground it lies on and a box it already lies in do not.
+    #[test]
+    fn a_rise_straight_up_is_stopped_by_what_is_over_the_load_and_by_nothing_else() {
+        use super::super::{Carry, rise_way};
+        use replica::pose::{Quat, Vec3};
+        let load = Load::of(&parse(TABLE).unwrap()).unwrap();
+        // It lies at (10, 20) m turned 30 degrees; its node there, and straight up at carrying height.
+        let lay = (
+            Vec3::new(10 * M, 0, 20 * M),
+            Quat::from_yaw_mdeg(30_000).unwrap(),
+        );
+        let from = load.lying(lay).unwrap();
+        let hands = Carry::pose_at(
+            Vec3::new(11 * M, 0, 21 * M),
+            Vec3::new(9 * M, 0, 19 * M),
+            load.carried,
+        )
+        .unwrap();
+        let up = Carry::straight_up(from, hands);
+        assert_eq!((up.0.x, up.0.z, up.1), (from.0.x, from.0.z, from.1));
+        let top = up.0.y + load.above + load.half.y;
+        assert!(top > 750_000, "it rises: its top at {top}");
+        let square = |x: i64, z: i64, h: i64| {
+            [
+                [x - h, z - h],
+                [x + h, z - h],
+                [x + h, z + h],
+                [x - h, z + h],
+            ]
+        };
+        let rise = |q, band: [i64; 2]| {
+            rise_way(
+                &Fixed::with_heights(vec![q], vec![band]),
+                &load,
+                from,
+                up,
+                0,
+            )
+            .map_err(|r| r.name)
+        };
+        let over = square(10 * M, 20 * M, 100_000);
+        assert_eq!(
+            rise(over, [top - 1_000, top + 100_000]),
+            Err("carry-load-blocked")
+        );
+        assert_eq!(rise(over, [760_000, 800_000]), Err("carry-load-blocked"));
+        assert_eq!(
+            rise(over, [top, top + 100_000]),
+            Ok(()),
+            "above its top as held"
+        );
+        assert_eq!(rise(over, [-100_000, 0]), Ok(()), "what it lies on");
+        assert_eq!(rise(over, [0, 300_000]), Ok(()), "a box it already lies in");
+        assert_eq!(
+            rise(square(13 * M, 20 * M, 100_000), [0, 3 * M]),
+            Ok(()),
+            "beside it"
+        );
+        // A box is judged by its heights, never excused by its outline: an identical thing lying exactly on the load
+        // (and a shelf of its very outline above it) stops it, though a box of that outline stands where it lies.
+        let (own, rest) = super::super::outline_at(&load, from, 0).unwrap();
+        let tall = rest[1] - rest[0];
+        assert!(top > rest[1] + 100_000);
+        for over in [
+            [rest[1], rest[1] + tall],
+            [rest[1] + 100_000, rest[1] + 150_000],
+        ] {
+            let both = Fixed::with_heights(vec![own, own], vec![rest, over]);
+            let r = rise_way(&both, &load, from, up, 0).expect_err("a thing of its own outline");
+            assert_eq!(r.name, "carry-load-blocked", "{over:?}");
+            // Its next step is one this crew can take: such a kind is always measured to its side holds.
+            assert!(
+                r.detail.ends_with("next: clear what is over it"),
+                "{}",
+                r.detail
+            );
+        }
+        assert_eq!(
+            rise(own, rest),
+            Ok(()),
+            "what stands only at its own heights"
+        );
+        // A box it stands in that reaches above its top at rest is in its way too.
+        assert_eq!(rise(over, [0, 800_000]), Err("carry-load-blocked"));
+        // Read from its carriers' floor: the same box 3 m up, a floor 3 m up.
+        let lift = |v: (Vec3, Quat)| (Vec3::new(v.0.x, v.0.y + 3 * M, v.0.z), v.1);
+        let upstairs = Fixed::with_heights(vec![over], vec![[760_000, 800_000]]);
+        assert_eq!(
+            rise_way(&upstairs, &load, lift(from), lift(up), 3 * M).map_err(|r| r.name),
+            Err("carry-load-blocked")
+        );
+    }
+
+    /// #8446 rule 2: a load lifted by its side holds is held across its carriers' line because the lift chose so, not
+    /// by the angle it is held at: a take 45 degrees off that line is not, and a side lift along it is. The choice is
+    /// in a set-down's planning copy too, and a later lift or take of the same carry makes it again.
+    #[test]
+    fn a_node_held_across_its_carriers_line_is_known_from_a_takes() {
+        use super::super::Carry;
+        use replica::pose::{Quat, Vec3};
+        let mut carry = super::retake_carry();
+        assert!(!carry.held_across());
+        let hands = Carry::pose_at(Vec3::new(M, 0, M), Vec3::new(-M, 0, -M), 1_050_000).unwrap();
+        let lying = (Vec3::new(100_000, 0, 0), Quat::IDENTITY);
+        let rest = (carry.ground, lying.0, lying.1);
+        carry.take_up(0, lying, hands, 2 * M, rest, false).unwrap();
+        assert!(
+            carry.held.is_some() && !carry.held_across(),
+            "a take 45 degrees off their line"
+        );
+        // The same board, lying along x, lifted by carriers 45 degrees off it and by carriers in line with it.
+        for (dz, kept) in [(M, true), (0, true), (M, false)] {
+            let (mut tree, mut carry, lay, transfer) = super::to_lift();
+            let at = lay.0;
+            let front = Vec3::new(at.x + M, at.y, at.z + dz);
+            let back = Vec3::new(at.x - M, at.y, at.z - dz);
+            carry
+                .lift_as(&mut tree, 0, front, back, lay, transfer, kept)
+                .unwrap();
+            assert_eq!(carry.held_across(), kept, "carriers {dz} um aside");
+            assert_eq!(carry.planning_copy().held_across(), kept);
+            carry.take_up(0, lying, hands, 2 * M, rest, false).unwrap();
+            assert!(!carry.held_across(), "taken again");
+        }
     }
 
     /// E202 (#5424): every load in `content/kinds` has its end grips at most 0.36 m in from its ends, so an end carrier
@@ -2916,6 +3248,98 @@ mod held_outline {
     }
 
     #[test]
+    fn cell_bounds_preserve_the_first_hit_and_its_height() {
+        let rect = |x| [[x, -30], [x, -10], [x + 20, -10], [x + 20, -30]];
+        let diamond = [[-30, -20], [-20, -30], [-10, -20], [-20, -10]];
+        let line = [[-30, -30], [-25, -25], [-20, -20], [-15, -15]];
+        let cases = [
+            rect(-90),
+            rect(-50),
+            rect(-49),
+            rect(-30),
+            diamond,
+            line,
+            [[-20, -20]; 4],
+        ];
+        assert!(
+            Fixed::new(vec![])
+                .hit_span(&diamond, [-7, 10], &[])
+                .is_none()
+        );
+        for q in cases {
+            for a in cases {
+                for b in cases {
+                    // All lie in one negative cell. Compare with a full scan in original order.
+                    let mut fixed = Fixed::with_heights(vec![a, b], vec![[-6, 4], [3, 10]]);
+                    for first in [a, b] {
+                        fixed.quads[0] = first;
+                        for band in [[-8, -6], [-7, 3], [0, 7], [4, 10]] {
+                            for but in [&[][..], &[a][..]] {
+                                let all = fixed.quads.iter().zip(&fixed.heights);
+                                let full = all
+                                    .filter(|(f, h)| {
+                                        h[0] < band[1]
+                                            && h[1] > band[0]
+                                            && super::super::overlap(&q, f)
+                                            && !but.contains(f)
+                                    })
+                                    .map(|(f, h)| (f, *h))
+                                    .next();
+                                assert_eq!(fixed.hit_span(&q, band, but), full);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let fixed = Fixed::new(vec![rect(-50)]);
+        assert!(fixed.hit(&rect(-30)).is_none());
+        assert_eq!(fixed.hit(&rect(-31)), Some(&rect(-50)));
+    }
+
+    #[test]
+    fn a_sweep_checks_the_original_outline_at_every_step() {
+        // node_way compares every sample with outline_at in unit tests. Cross both
+        // axes, changing height, and meet a thin obstacle only midway through.
+        let tilt = Quat::new(0, 1 << 30, 0, 0).unwrap();
+        let yaw = Quat::from_yaw_mdeg(-37_000).unwrap();
+        let a = Vec3::new(-3_111_111, 1_200_000, 2_222_222);
+        let b = Vec3::new(3_111_111, 1_300_000, -2_222_222);
+        let floor = 300_000;
+        for load in [
+            load(),
+            Load {
+                turn: yaw,
+                ..Load::board()
+            },
+        ] {
+            for (q, end) in [
+                (yaw, yaw),
+                (Quat::IDENTITY, Quat::IDENTITY),
+                (tilt, tilt),
+                (yaw, Quat::IDENTITY),
+            ] {
+                let from = (a, q);
+                let to = (b, end);
+                let clear = Fixed::new(vec![]);
+                assert!(node_way(&clear, &load, floor, from, to).is_ok());
+                let block = Fixed::new(vec![[
+                    [-50_000, -50_000],
+                    [50_000, -50_000],
+                    [50_000, 50_000],
+                    [-50_000, 50_000],
+                ]]);
+                assert!(node_way(&block, &load, floor, from, from).is_ok());
+                assert!(node_way(&block, &load, floor, to, to).is_ok());
+                assert_eq!(
+                    node_way(&block, &load, floor, from, to).unwrap_err().name,
+                    "part.way-blocked"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn tilted_crew_or_material_keeps_the_conservative_outline() {
         let tilt = Quat::new(0, 1 << 30, 0, 0).unwrap();
         let p = Vec3::new(8_000_000, 2_000_000, -13_000_000);
@@ -3709,6 +4133,115 @@ mod on_its_own_floor {
 
     const BLOCKED: &str = "carry-load-blocked";
 
+    #[test]
+    fn i9355_half_angles_stay_within_the_original_visit_count() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let board = held(&im, HIGH, false, [0, UP, 0]);
+        let fixed = Fixed::new(Vec::new());
+        let mut count = 0;
+        let places = board
+            .around_body(
+                None,
+                &fixed,
+                |_| BTreeSet::new(),
+                |_, _, _| {
+                    count += 1;
+                    false
+                },
+                4,
+                &|_| true,
+                &mut |_, _, _, _| None,
+            )
+            .unwrap();
+        assert!(places.is_empty());
+        assert_eq!(count, 16 * 20);
+    }
+
+    #[test]
+    fn i9355_the_bend_reserves_only_its_remaining_legs_and_stops_at_a_changed_site() {
+        use super::super::{HOIST_TICK, hoist_time, leg_distance};
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let mut board = held(&im, HIGH, false, [0, UP, 0]);
+        board.aside = Some([400_000, 0]);
+        board.bend = Some([300_000, 80_000]);
+        let ground = board.ground;
+        board
+            .release(&im.tree, 0, ground, None, "souls:partner-left")
+            .unwrap();
+        let h = board.hoist.unwrap();
+        let first = hoist_time(leg_distance(300_000, 80_000));
+        let end = h.t1;
+        assert_eq!(
+            end,
+            first + hoist_time(leg_distance(100_000, 80_000) + 1_050_000)
+        );
+        let post = |x, z| {
+            Fixed::with_heights(
+                vec![[[x, z], [x + 5000, z], [x + 5000, z + 5000], [x, z + 5000]]],
+                vec![[0, 2 * M]],
+            )
+        };
+        let corner = post(300_000, 1_070_000);
+        let chord = post(180_000, -999_000);
+        assert_eq!(
+            board.descent_at(&corner, HOIST_TICK).unwrap_err().name,
+            BLOCKED
+        );
+        assert_eq!(board.descent_at(&chord, HOIST_TICK).unwrap(), 0);
+        let mut last = h.from;
+        let mut pause = 0;
+        for i in 1..=end / HOIST_TICK {
+            let now = i * HOIST_TICK + pause;
+            if i * HOIST_TICK == first + HOIST_TICK {
+                assert!(board.remaining_corner().is_none());
+                let block = board.descent_at(&post(488_000, 1_010_000), now);
+                assert_eq!(block.as_ref().unwrap_err().name, BLOCKED);
+                pause = M;
+                assert!(!board.adjust_descent(now + pause - HOIST_TICK, block));
+                assert_eq!(board.hoist.unwrap().at, last);
+                assert_eq!(board.hoist.unwrap().t1, end + pause);
+            }
+            let now = i * HOIST_TICK + pause;
+            let check = board.descent_at(&chord, now);
+            assert!(board.adjust_descent(now, check));
+            let next = board.descent_sample(board.hoist.unwrap(), now).unwrap();
+            let d = next.0.minus(last.0).unwrap();
+            assert!(
+                i128::from(d.x).pow(2) + i128::from(d.y).pow(2) + i128::from(d.z).pow(2)
+                    <= i128::from(HOIST_TICK + 2).pow(2)
+            );
+            assert_eq!(next.1, h.from.1);
+            let track = board.hoist.as_mut().unwrap();
+            track.at = next;
+            track.clock.last = Some(now);
+            if i * HOIST_TICK == first {
+                assert_eq!([next.0.x, next.0.z], [300_000, 80_000]);
+            }
+            if next.0.y < last.0.y && next.0.y > UP + 700_000 {
+                let shelf = Fixed::with_heights(
+                    vec![[
+                        [200_000, -2 * M],
+                        [600_000, -2 * M],
+                        [600_000, 2 * M],
+                        [200_000, 2 * M],
+                    ]],
+                    vec![[0, 100_000]],
+                );
+                let mut dropped = board.planning_copy();
+                assert_eq!(dropped.descent_at(&shelf, now).unwrap(), 100_000);
+                assert!(dropped.adjust_descent(now, Ok(100_000)));
+                assert_eq!(dropped.descent_at(&chord, now).unwrap(), -100_000);
+                assert!(dropped.adjust_descent(now, Ok(-100_000)));
+                let track = dropped.hoist.unwrap();
+                assert_eq!(track.from, next);
+                assert_eq!(track.to, h.to);
+                assert!(dropped.bend.is_none());
+            }
+            last = next;
+        }
+        assert_eq!(last, h.to);
+    }
+
     /// A load carried into a wall is refused on the wall's own storey, and passes where a wall stands on the other:
     /// alike for a carry whose ground is the storey it is on, and for one begun on the other storey, whose ground's
     /// reading the engine keeps giving it. On main the upper storey answered the opposite, both ways.
@@ -3855,6 +4388,531 @@ mod on_its_own_floor {
         );
     }
 
+    /// The deck beam is 2743 mm along its local z axis. At a quarter
+    /// turn its material reaches the left support by 250 µm. The loose
+    /// box would miss by 250 µm. The upper floor is not at world zero.
+    #[test]
+    fn i9377_a_rotated_beam_needs_both_outlines_on_the_upper_floor() {
+        use super::super::Load;
+        use crate::ground::scene::solids_for_entry;
+        use replica::rules::json::parse;
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let mut b = held(&im, HIGH, true, [0, UP, 0]);
+        b.track.clear();
+        let text = include_str!("../../structure/fixtures/test_deck_beam.json");
+        let entry = parse(text).unwrap();
+        b.load = Load::of(&entry).unwrap();
+        let row = solids_for_entry(&entry).unwrap().unwrap();
+        let q = Quat::IDENTITY;
+        let at = Vec3::new(0, UP + M + b.load.rest, 0);
+        let here = Some(((at, q), Some(UP)));
+        let leg = |x| [[x - 50000, -M], [x, -M], [x, M], [x - 50000, M]];
+        let fixed = Fixed::on_floor(
+            [leg(-1_371_250), leg(150_000)]
+                .into_iter()
+                .map(|ring| (ring, [0, M])),
+            UP,
+        );
+        assert!(b.release_borne(&fixed, here));
+        b.released = Some(Box::new(
+            b.match_released_box("beam", &entry, &row, q).unwrap(),
+        ));
+        assert!(!b.release_borne(&fixed, here));
+        let shifted = Some(((Vec3::new(-1000, at.y, 0), q), Some(UP)));
+        assert!(b.release_borne(&fixed, shifted));
+        let options = |blocked: bool| {
+            b.clear_aside(
+                here,
+                &fixed,
+                |_| std::collections::BTreeSet::new(),
+                |_, band| !blocked && band[0] == UP + M,
+            )
+            .unwrap()
+        };
+        assert!(options(false).unwrap()[0] < 0);
+        assert_eq!(options(true), None);
+        assert!(b.planning_copy().check_box_current(&im.tree).is_err());
+    }
+
+    #[test]
+    fn i9377_only_an_actual_derived_row_gets_the_extra_check() {
+        use super::super::Load;
+        use crate::ground::scene::solids_for_entry;
+        use replica::encode::Value;
+        use replica::rules::json::parse;
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let mut b = held(&im, HIGH, true, [0, UP, 0]);
+        let text = include_str!("../../structure/fixtures/test_two_by_four.json");
+        let entry = parse(text).unwrap();
+        b.load = Load::of(&entry).unwrap();
+        let row = solids_for_entry(&entry).unwrap().unwrap();
+        let q = Quat::from_yaw_mdeg(37_000).unwrap();
+        assert!(b.match_released_box("part", &entry, &row, q).is_some());
+        let Value::Array(rows) = &row else {
+            unreachable!()
+        };
+        for actual in [
+            Value::Array(vec![]),
+            Value::Array([rows.clone(), rows.clone()].concat()),
+        ] {
+            assert!(b.match_released_box("part", &entry, &actual, q).is_none());
+        }
+        for boxes in ["[]", "[[0,0,914,19,0,0,89]]"] {
+            let declared = parse(&text.replace(
+                "\"bounds_mm\":",
+                &format!("\"solids_mm\":{boxes},\"bounds_mm\":"),
+            ))
+            .unwrap();
+            assert!(b.match_released_box("part", &declared, &row, q).is_none());
+        }
+        let tip = Quat::new(1 << 29, 1 << 29, 1 << 29, 1 << 29).unwrap();
+        assert!(b.match_released_box("part", &entry, &row, tip).is_none());
+        b.load.half.z = 500;
+        assert!(b.match_released_box("part", &entry, &row, q).is_none());
+    }
+
+    #[test]
+    fn i9352_an_even_load_can_prove_its_own_material() {
+        use super::super::Load;
+        use crate::ground::scene::solids_for_entry;
+        use replica::rules::json::parse;
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let mut b = held(&im, HIGH, true, [0, UP, 0]);
+        let text = include_str!("../../structure/fixtures/test_plywood.json");
+        let entry = parse(&text.replace("1829", "1828").replace("1219", "1218")).unwrap();
+        b.load = Load::of(&entry).unwrap();
+        assert_eq!((b.load.half.x, b.load.half.z), (914_000, 609_000));
+        let row = solids_for_entry(&entry).unwrap().unwrap();
+        let q = Quat::from_yaw_mdeg(37_000).unwrap();
+        assert!(b.match_released_box("part", &entry, &row, q).is_some());
+        b.check_released_box(&im.tree, &entry, q);
+        assert!(b.released.is_none());
+    }
+
+    #[test]
+    fn i9352_a_level_return_needs_continuous_bearing_in_its_own_frame() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let ground = im.nodes[HIGH];
+        let mut board = held(&im, HIGH, true, [3 * M, UP, 3 * M]);
+        let transfer = Id::new(im.nodes["world"].scope(), 999_903).unwrap();
+        let (f, b) = crew(true, 3 * M, UP, 3 * M);
+        board
+            .set_down(&im.tree, 2, ground, f, b, None, transfer)
+            .unwrap();
+        let h = board.hoist.as_mut().unwrap();
+        h.at = h.to;
+        h.to.0.x += 4 * M;
+        let fixed = Fixed::of(&im.tree, ground).unwrap();
+        assert!(super::super::node_bears(&fixed, &board.load, UP, h.at).unwrap());
+        let patch = |x, y| [[x, 2 * M], [y, 2 * M], [y, 4 * M], [x, 4 * M]];
+        let add = |x| fixed.with(&[patch(x, 8 * M)], &[[0, 300_000]]);
+        let gap = add(6 * M);
+        assert!(super::super::node_bears(&gap, &board.load, UP, h.to).unwrap());
+        assert!(!board.bears_while_sliding(&gap).unwrap());
+        let bridge = add(2 * M);
+        assert!(board.bears_while_sliding(&bridge).unwrap());
+        for floor in [LOW, HIGH] {
+            let boxes = Fixed::of(&im.tree, im.nodes[floor]).unwrap();
+            let y = UP - boxes.level().unwrap();
+            assert!(
+                board
+                    .bears_while_sliding(&boxes.with(&[patch(2 * M, 8 * M)], &[[y, y + 300_000]]))
+                    .unwrap()
+            );
+        }
+        board.load.turn =
+            replica::pose::Quat::new(929_887_697, 309_962_566, 309_962_566, 309_962_566).unwrap();
+        assert!(!board.bears_while_sliding(&bridge).unwrap());
+    }
+
+    /// A changed support on an upper storey changes only the remaining
+    /// drop. The carriers keep the same track and transfer, and no part
+    /// of a world second spent blocked is later taken as travel.
+    #[test]
+    fn i9351_a_changed_support_on_an_upper_floor() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let ground = im.nodes[HIGH];
+        let fixed = Fixed::of(&im.tree, ground).unwrap();
+        let mut board = held(&im, HIGH, true, [3 * M, UP, 3 * M]);
+        let transfer = Id::new(im.nodes["world"].scope(), 999_901).unwrap();
+        let (f, b) = crew(true, 3 * M, UP, 3 * M);
+        board
+            .set_down(&im.tree, 2, ground, f, b, None, transfer)
+            .unwrap();
+        let first = board.hoist.unwrap();
+        assert_eq!(first.rest.1.y, UP + 300_000);
+        assert_eq!(board.descent_change(&fixed).unwrap(), 0);
+        let offset = [
+            [3 * M + 400_000, 2 * M],
+            [3 * M + 500_000, 2 * M],
+            [3 * M + 500_000, 4 * M],
+            [3 * M + 400_000, 4 * M],
+        ];
+        let edge = Fixed::with_heights(vec![offset], vec![[0, 300_000]]);
+        let wait = board.descent_change(&edge);
+        assert_eq!(wait.as_ref().unwrap_err().name, super::super::UNBALANCED);
+        assert!(!board.adjust_descent(2 + M, wait));
+        let held = board.hoist.unwrap();
+        assert_eq!(held.at, first.at);
+        assert_eq!(held.t1 - first.t1, M);
+        let clear = Fixed::new(Vec::new());
+        let shift = board.descent_change(&clear).unwrap();
+        assert_eq!(shift, -300_000);
+        assert!(board.adjust_descent(2 + M, Ok(shift)));
+        let next = board.hoist.unwrap();
+        assert_eq!(next.at, first.at);
+        assert_eq!(next.transfer, first.transfer);
+        assert_eq!(next.rest.1.y, UP);
+        assert_eq!(
+            next.t1 - 2 - M,
+            super::super::hoist_time(next.at.0.y - next.to.0.y)
+        );
+        assert_eq!(board.descent_change(&clear).unwrap(), 0);
+        assert_eq!(board.descent_change(&fixed).unwrap(), 300_000);
+    }
+
+    /// The map answer can arrive long after the planned last tick.
+    /// An extension begins at the last visible pose and no earlier.
+    #[test]
+    fn i9351_a_late_answer_cannot_drop_the_last_sample() {
+        use super::super::{HOIST_TICK, across_then_down};
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let ground = im.nodes[HIGH];
+        let mut board = held(&im, HIGH, true, [3 * M, UP, 3 * M]);
+        let transfer = Id::new(im.nodes["world"].scope(), 999_902).unwrap();
+        let (f, b) = crew(true, 3 * M, UP, 3 * M);
+        board
+            .set_down(&im.tree, 2, ground, f, b, None, transfer)
+            .unwrap();
+        let h = board.hoist.as_mut().unwrap();
+        let end = h.t1;
+        let was = across_then_down(h.from, h.to, (h.t0, h.t1), end - HOIST_TICK).unwrap();
+        h.at = was;
+        h.clock.last = Some(end - HOIST_TICK);
+        let shift = board.descent_change(&Fixed::new(Vec::new())).unwrap();
+        let now = end + 10 * M;
+        assert!(board.adjust_descent(now, Ok(shift)));
+        let h = board.hoist.unwrap();
+        let times = (h.t0 + h.clock.paused, h.t1);
+        assert_eq!(times.0, now);
+        assert_eq!(across_then_down(h.from, h.to, times, now).unwrap(), was);
+        let next = across_then_down(h.from, h.to, times, now + HOIST_TICK).unwrap();
+        assert!((1..=50_000).contains(&(was.0.y - next.0.y)));
+        assert_eq!(h.rest.1.y, UP);
+        assert_eq!(h.transfer, Some(transfer));
+    }
+
+    /// A lift cut short reverses from an intermediate height. On
+    /// another storey an old support is a height above that floor,
+    /// never a height above the origin of the building.
+    #[test]
+    fn i9351_an_interrupted_lift_reverses_to_its_own_storey() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let ground = im.nodes[HIGH];
+        let fixed = Fixed::of(&im.tree, ground).unwrap();
+        let mut board = held(&im, HIGH, true, [3 * M, UP, 3 * M]);
+        let (_, p, q) = board.track.pop().unwrap();
+        let under = Vec3::new(3 * M, UP + 300_000, 3 * M);
+        let rest = board.load.resting(under, q).unwrap();
+        let from = board.load.lying(rest).unwrap();
+        board.back = true;
+        board
+            .take_up(0, from, (p, q), 2 * M, (ground, rest.0, rest.1), true)
+            .unwrap();
+        board.hoist.as_mut().unwrap().at.0.y = UP + 600_000;
+        board
+            .release(&im.tree, 300_000, ground, None, "souls:partner-left")
+            .unwrap();
+        assert_eq!(board.descent_change(&fixed).unwrap(), 0);
+        let shift = board.descent_change(&Fixed::new(vec![])).unwrap();
+        assert_eq!(shift, -300_000);
+        let at = board.hoist.unwrap().at;
+        assert!(board.adjust_descent(350_000, Ok(shift)));
+        let h = board.hoist.unwrap();
+        assert_eq!(h.from, at);
+        assert_eq!(h.rest.0, ground);
+        assert_eq!(board.low(h.to).unwrap(), UP);
+        assert_eq!(
+            board.load.resting(Vec3::new(3 * M, UP, 3 * M), q).unwrap(),
+            (h.rest.1, h.rest.2)
+        );
+        board.hoist.as_mut().unwrap().rest.0 = im.nodes[LOW];
+        assert!(board.descent_change(&fixed).is_err());
+    }
+
+    #[test]
+    fn i9351_a_vertical_axis_at_the_last_return_sample_still_has_a_footprint() {
+        use super::super::{HOIST_TICK, between};
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        for (ground, floor, top) in [(LOW, 0, 0), (HIGH, UP, 300_000)] {
+            let mut carry = held(&im, ground, true, [0, floor, 0]);
+            carry.track.clear();
+            carry.back = true;
+            let unit = 536_870_912;
+            carry.load.turn = Quat::new(unit, -unit, -unit, -unit).unwrap();
+            carry.load.half = Vec3::new(100_000, M, 30_000);
+            carry.load.above = 0;
+            carry.load.middle = Vec3::ZERO;
+            let lay = (Vec3::new(0, floor + top + M, 0), Quat::IDENTITY);
+            let start = carry.load.lying(lay).unwrap();
+            let end = (Vec3::new(0, floor + carry.load.carried, 0), Quat::IDENTITY);
+            carry
+                .take_up(0, start, end, 2 * M, (carry.ground, lay.0, lay.1), true)
+                .unwrap();
+            let stop = between(start, end, (0, 2), 1).unwrap();
+            let stop = carry.floored(floor + top, stop).unwrap();
+            carry.hoist.as_mut().unwrap().at = stop;
+            carry
+                .release(&im.tree, 300_000, carry.ground, None, "souls:partner-left")
+                .unwrap();
+            let h = carry.hoist.unwrap();
+            let pad = [[-M, -M], [M, -M], [M, M], [-M, M]];
+            let shelf = Fixed::on_floor(std::iter::once((pad, [floor, floor + top])), 0);
+            let last = carry.descent_sample(h, h.t1 - HOIST_TICK).unwrap();
+            assert_ne!(last.1, h.to.1);
+            carry.hoist.as_mut().unwrap().at = last;
+            carry.hoist.as_mut().unwrap().clock.last = Some(h.t1 - HOIST_TICK);
+            assert_eq!(carry.descent_change(&shelf).unwrap(), 0);
+            if top > 0 {
+                assert!(carry.descent_change(&Fixed::new(vec![])).is_err());
+            }
+            let wall = Fixed::on_floor(
+                [
+                    (pad, [floor, floor + top]),
+                    (pad, [floor + top, floor + top + M]),
+                ]
+                .into_iter(),
+                0,
+            );
+            let change = carry.descent_change(&wall);
+            assert_eq!(change.as_ref().unwrap_err().name, "carry-load-blocked");
+            assert!(!carry.adjust_descent(h.t1, change));
+            assert_eq!(carry.hoist.unwrap().at, last);
+            let retry = carry.descent_change(&shelf);
+            assert_eq!(retry.as_ref().unwrap(), &0);
+            assert!(carry.adjust_descent(h.t1 + HOIST_TICK, retry));
+            assert_eq!(
+                carry
+                    .descent_sample(carry.hoist.unwrap(), h.t1 + HOIST_TICK)
+                    .unwrap(),
+                start
+            );
+        }
+    }
+
+    #[test]
+    fn i9351_a_tilted_recovery_cannot_move_to_a_new_height() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let mut board = held(&im, HIGH, false, [0, UP, 0]);
+        board.track.clear();
+        let q = Quat::new(929_887_697, 309_962_566, 309_962_566, 309_962_566).unwrap();
+        let pose = (Vec3::new(0, UP + 2 * M, 0), q);
+        board
+            .release(
+                &im.tree,
+                0,
+                board.ground,
+                Some((pose, Some(UP))),
+                "souls:world-restarted",
+            )
+            .unwrap();
+        let h = board.hoist.unwrap();
+        let clear = Fixed::new(vec![]);
+        assert_eq!(board.descent_change(&clear).unwrap(), 0);
+        let support = [[-M, -M], [M, -M], [M, M], [-M, M]];
+        // Absolute bands in the building, read from the upper floor.
+        let shelf = Fixed::on_floor(std::iter::once((support, [UP, UP + 150_000])), 0);
+        let higher = Fixed::with_heights(vec![support], vec![[UP, UP + 150_000]]);
+        assert_eq!(board.descent_change(&higher).unwrap(), 0);
+        let change = board.descent_at(&shelf, 50_000);
+        assert_eq!(change.as_ref().unwrap_err().name, super::super::UNBALANCED);
+        assert!(!board.adjust_descent(50_000, change));
+        assert_eq!(board.hoist.unwrap().at, pose);
+        assert!(board.descent_waiting());
+        let (corners, band) = board.lowering_outline(pose, UP).unwrap();
+        let [x, z] = corners[2];
+        let post = [[x - 5000, z - 5000], [x, z - 5000], [x, z], [x - 5000, z]];
+        let block = Fixed::on_floor(
+            std::iter::once((post, [UP + band[1] - 5000, UP + band[1]])),
+            0,
+        );
+        assert!(board.descent_change(&block).is_err());
+        let restored = board.descent_at(&clear, 100_000);
+        assert!(board.adjust_descent(100_000, restored));
+        assert_eq!(board.hoist.unwrap().to, h.to);
+        assert_eq!(board.hoist.unwrap().rest, h.rest);
+
+        // An offset middle turns with the slot, including in the
+        // horizontal plane. A world-y correction would miss that.
+        board.load.above = 300_000;
+        let delta = q.rotate(Vec3::new(0, board.load.above, 0)).unwrap();
+        assert_ne!([delta.x, delta.z], [0, 0]);
+        let (shifted, moved) = board.lowering_outline(pose, UP).unwrap();
+        assert_eq!(shifted, corners.map(|[x, z]| [x + delta.x, z + delta.z]));
+        assert_eq!(moved, band.map(|y| y + delta.y));
+    }
+
+    /// Actual lift and reversal writes. A new obstruction cuts across
+    /// the turn but clears both endpoints. A removed support requires
+    /// the crew to finish turning, then continue vertically to the floor.
+    #[test]
+    fn i9351_a_turn_back_checks_the_actual_intermediate_heading() {
+        use super::super::{HOIST_TICK as TICK, node_way};
+        for (blocked, removed) in [(false, false), (true, false), (false, true), (true, true)] {
+            let height = if removed { 300_000 } else { 0 };
+            let (mut tree, mut board, lay, transfer) = super::to_lift_at(height);
+            let ground = board.ground;
+            let point = |x, z| Vec3::new(lay.0.x + x, 0, lay.0.z + z);
+            let (front, back) = (point(800_000, 600_000), point(-800_000, -600_000));
+            let clear = Fixed::new(vec![]);
+            let support = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+                .map(|[a, b]| [lay.0.x + a * M, lay.0.z + b * M]);
+            let shelf = Fixed::with_heights(vec![support], vec![[0, height]]);
+            let initial = if removed { &shelf } else { &clear };
+            let (start, end) = board
+                .lift_as(&mut tree, 0, front, back, lay, transfer, false)
+                .unwrap();
+            let stop = end - 3 * TICK;
+            for step in 1..=(stop - start) / TICK {
+                board
+                    .step(&mut tree, start + step * TICK, front, back, initial)
+                    .unwrap();
+            }
+            assert!(board.lifting());
+            board
+                .release(&tree, stop, ground, None, "souls:partner-left")
+                .unwrap();
+            let h = board.hoist.unwrap();
+            assert_eq!(board.descent_change(initial).unwrap(), 0);
+            assert_ne!(h.at.1, h.to.1);
+            let (_, turn) = board.descent_sample(h, (h.t0 + h.t1) / 2).unwrap();
+            let centre = lay
+                .0
+                .plus(turn.rotate(Vec3::new(920_000, 0, 0)).unwrap())
+                .unwrap();
+            let quad = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+                .map(|[a, b]| [centre.x + a * 10_000, centre.z + b * 10_000]);
+            let wall = Fixed::with_heights(vec![quad], vec![[0, 2 * M]]);
+            for pose in [h.at, h.to] {
+                node_way(&wall, &board.load, 0, pose, pose).unwrap();
+            }
+            let mut waits = 0;
+            let mut samples = 0;
+            let mut extensions = 0;
+            let mut wrote = 0;
+            for k in 1..=80 {
+                let now = stop + k * TICK;
+                let fixed = if blocked && waits < 5 { &wall } else { &clear };
+                let before = board.hoist.unwrap();
+                if now == before.t1 && !removed {
+                    // The last turn passes a low corner that clears
+                    // both endpoint poses and changes no support. A
+                    // stale prepared landing must fail the final read.
+                    let (_, mid) = super::super::between(before.at, before.to, (0, 2), 1).unwrap();
+                    let p = lay
+                        .0
+                        .plus(mid.rotate(Vec3::new(900_000, 0, 148_000)).unwrap())
+                        .unwrap();
+                    let rim = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+                        .map(|[a, b]| [p.x + a * 500, p.z + b * 500]);
+                    let lip = Fixed::with_heights(vec![rim], vec![[0, 40_000]]);
+                    for at in [before.at, before.to] {
+                        node_way(&lip, &board.load, 0, at, at).unwrap();
+                    }
+                    assert_eq!(
+                        board.descent_change(&lip).unwrap_err().name,
+                        "part.way-blocked"
+                    );
+                }
+                let change = board.descent_at(fixed, now);
+                if change.as_ref().is_ok_and(|d| *d != 0) {
+                    assert_eq!(before.t1, now);
+                    assert_eq!(change.as_ref().unwrap(), &-height);
+                    extensions += 1;
+                }
+                if !board.adjust_descent(now, change) {
+                    assert_eq!(before.at, board.hoist.unwrap().at);
+                    assert_eq!(
+                        tree.node(tree.handle(board.board).unwrap())
+                            .unwrap()
+                            .parent(),
+                        Some(board.activity)
+                    );
+                    waits += 1;
+                    continue;
+                }
+                let done = board
+                    .lower(&mut tree, now, || {
+                        wrote += 1;
+                        Ok(Id::new(ground.scope(), 999_901).unwrap())
+                    })
+                    .unwrap();
+                let part = tree.node(tree.handle(board.board).unwrap()).unwrap();
+                if done {
+                    assert_eq!(part.parent(), Some(ground));
+                    let place = part.place().unwrap();
+                    assert_eq!((place.position, place.orientation), (point(0, 0), lay.1));
+                    break;
+                }
+                let after = board.hoist.unwrap().at;
+                node_way(fixed, &board.load, 0, before.at, after).unwrap();
+                assert!((0..=50_000).contains(&(before.at.0.y - after.0.y)));
+                if after.0.y < height {
+                    assert_eq!(after.1, lay.1);
+                }
+                assert_eq!(part.parent(), Some(board.activity));
+                samples += 1;
+            }
+            assert_eq!(waits, if blocked { 5 } else { 0 });
+            assert_eq!(extensions, i32::from(removed));
+            assert_eq!(wrote, 1);
+            assert!(samples > 5 && board.hoist.is_none());
+        }
+    }
+
+    /// A low barrier can cut across the way beside when a lift is broken
+    /// off. Later on the very same lift the board passes above it.
+    #[test]
+    fn i9306_an_aside_crosses_at_the_actual_height_of_the_interrupted_lift() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let barrier = [
+            [280_000, -3 * M],
+            [300_000, -3 * M],
+            [300_000, 3 * M],
+            [280_000, 3 * M],
+        ];
+        let fixed = Fixed::with_heights(vec![barrier], vec![[0, 450_000]]);
+        let mut board = held(&im, HIGH, false, [0, UP, 0]);
+        let (_, p, q) = board.track.pop().unwrap();
+        let from = Vec3::new(0, UP, 0);
+        board.back = false;
+        board
+            .take_up(0, (from, q), (p, q), 2 * M, (board.ground, from, q), true)
+            .unwrap();
+        for (height, clear) in [(300_000, false), (600_000, true)] {
+            board.hoist.as_mut().unwrap().at.0.y = UP + height;
+            let over = board
+                .clear_aside(
+                    None,
+                    &fixed,
+                    |_| BTreeSet::new(),
+                    |q, band| {
+                        // The higher path also probes rests on the barrier.
+                        // Only a rest fully across on the floor is our goal.
+                        let x = q[0][0].midpoint(q[2][0]);
+                        if (280_000..300_000).contains(&x) {
+                            assert_eq!(band[0], UP + 450_000);
+                            return false;
+                        }
+                        assert_eq!(band[0], UP);
+                        q.iter().all(|p| p[0] > 300_000)
+                    },
+                )
+                .unwrap();
+            assert_eq!(over.is_some(), clear, "at {height}: {over:?}");
+        }
+    }
+
     /// The place beside a carry broken off upstairs: straight across where a wall stands downstairs, and nowhere
     /// across the wall upstairs; alike whichever storey is the carry's ground. Only places 0.6 m or more toward +x are
     /// let rest, so every one lies across the wall's plan.
@@ -3888,6 +4946,71 @@ mod on_its_own_floor {
                     "ground {ground}, z {z}: {found:?}"
                 );
             }
+        }
+    }
+
+    /// A shelf one micrometre above the recorded underside still counts.
+    /// Farther in, going down would increase penetration, unlike leaving
+    /// the floor-to-ceiling wall below (#8766).
+    #[test]
+    fn i9306_a_release_never_descends_through_a_shelf_it_already_touches() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let ground = im.nodes[HIGH];
+        let fixed = Fixed::of(&im.tree, ground).unwrap();
+        let transfer = Id::new(im.nodes["world"].scope(), 999_998).unwrap();
+        for (x, depth, can_rest) in [
+            (3 * M, 1, true),
+            (3 * M, 20_000, false),
+            (3 * M + 400_000, 1, false),
+        ] {
+            let h = 300_000 - depth;
+            let (f, b) = crew(true, x, UP, 3 * M);
+            let mut board = held(&im, HIGH, true, [x, UP, 3 * M]);
+            let (_, mut p, turn) = board.track.pop().unwrap();
+            p.y = UP + h;
+            let here = Some(((p, turn), Some(UP)));
+            assert_eq!(
+                board.release_borne(&fixed, here),
+                can_rest,
+                "x={x} depth={depth}"
+            );
+            if can_rest {
+                let mut recovered = board.planning_copy();
+                recovered
+                    .release(&im.tree, 2, ground, here, "souls:world-restarted")
+                    .unwrap();
+                assert_eq!(recovered.hoist.unwrap().rest.1.y, UP + 300_000);
+                assert_eq!(recovered.descent_change(&fixed).unwrap(), 0);
+            }
+            if !can_rest {
+                let aside = board
+                    .clear_aside(here, &fixed, |_| BTreeSet::new(), |_, _| true)
+                    .unwrap();
+                if depth == 1 {
+                    let mut recovered = board.planning_copy();
+                    recovered.aside = Some(aside.expect("can slide clear of the shelf"));
+                    recovered
+                        .release(&im.tree, 2, ground, here, "souls:world-restarted")
+                        .unwrap();
+                    assert_eq!(recovered.descent_change(&fixed).unwrap(), 0);
+                    let at = recovered.hoist.unwrap().rest.1;
+                    assert!(at.y == UP || at.y == UP + 300_000);
+                    if at.y == UP {
+                        assert!(
+                            (at.z - 3 * M).abs() >= 300_000 || (at.x - 3 * M).abs() >= 1_150_000
+                        );
+                    }
+                } else {
+                    assert!(aside.is_none());
+                }
+            }
+            board.load.carried = h;
+            let result = board.set_down(&im.tree, 2, ground, f, b, None, transfer);
+            assert_eq!(result.is_ok(), can_rest, "x={x} depth={depth}: {result:?}");
+            assert_eq!(
+                board.hoist.map(|h| h.rest.1.y),
+                can_rest.then_some(UP + 300_000)
+            );
         }
     }
 
@@ -3975,4 +5098,451 @@ mod on_its_own_floor {
         );
         assert!(floors > 0 && boxes > 0);
     }
+}
+
+/// #8784: a pose said in a floor's frame is said in its building's parent's frame by the floor's move there
+/// ([`super::onto`]: turned, then carried), and read back where it was ([`super::back_onto`]); a point on the floor's
+/// x axis lands along the turned axis, off the floor's origin.
+#[test]
+fn a_pose_on_a_turned_floor_is_said_in_its_parents_frame_and_read_back() {
+    let parent = Id::new(Scope([0x84; 16]), 1).expect("an id");
+    let x = Xform {
+        pos: Vec3::new(-60_000_000, 3_000_000, 12_000_000),
+        rot: Quat::from_yaw_mdeg(90_000).unwrap(),
+    };
+    let floor = Id::new(Scope([0x84; 16]), 2).expect("an id");
+    let p = Vec3::new(2_000_000, 0, 0);
+    let q = Quat::from_yaw_mdeg(30_000).unwrap();
+    let pose = Pose {
+        frame: Frame {
+            node: floor,
+            slot: None,
+        },
+        position: p,
+        orientation: q,
+        support: Support::Surface {
+            surface: floor,
+            height: 0,
+        },
+    };
+    let out = super::onto(&x, parent, pose).unwrap();
+    assert_eq!(out.frame.node, parent);
+    assert_eq!(
+        out.support,
+        Support::Surface {
+            surface: parent,
+            height: 0
+        }
+    );
+    let turned = x.rot.rotate(p).unwrap();
+    assert_eq!(out.position, x.pos.plus(turned).unwrap());
+    assert_eq!(out.position.y, 3_000_000, "at the floor's height");
+    assert!(
+        (out.position.x + 60_000_000).abs() <= 2
+            && ((out.position.z - 12_000_000).abs() - 2_000_000).abs() <= 2,
+        "2 m along the turned axis: {:?}",
+        out.position
+    );
+    let (back, bq) = super::back_onto(&x, out.position, out.orientation).unwrap();
+    let near = |a: i64, b: i64| (a - b).abs() <= 2;
+    assert!(
+        near(back.x, p.x) && near(back.y, p.y) && near(back.z, p.z),
+        "read back where it was: {back:?}"
+    );
+    let (a, b) = (bq.parts(), q.parts());
+    let dot: i128 = (0..4).map(|i| i128::from(a[i]) * i128::from(b[i])).sum();
+    let one: i128 = b.iter().map(|v| i128::from(*v).pow(2)).sum();
+    assert!(
+        dot.abs() * 1000 >= one * 999,
+        "turned back as it was: {bq:?} {q:?}"
+    );
+}
+
+/// #8784: a carry keeps the floor it works on on its crew's node, with whatever it writes first and however it began;
+/// one that works on the node's own ground says nothing where none is kept, and clears one another carry left, so a
+/// restart never sets a load down on a floor an earlier carry worked on.
+#[test]
+fn a_carry_keeps_its_floor_on_its_node_and_clears_one_another_carry_left() {
+    let (mut tree, mut carry, _, _) = to_lift();
+    let w = testworld::generate(1, 40).expect("a world");
+    let floor = import_eden::load(&w.text).expect("the world loads").nodes["building/floor-0"];
+    let activity = carry.activity;
+    let said = |t: &Tree| match t
+        .node(t.handle(activity).unwrap())
+        .unwrap()
+        .fields()
+        .get(&super::F_FLOOR)
+    {
+        Some(Value::Array(v)) => Some(v.clone()),
+        _ => None,
+    };
+    carry.keep_floor(&mut tree, 0).unwrap();
+    assert_eq!(said(&tree), None, "on its node's own ground, none kept");
+    let mut inside = Carry::new(
+        activity,
+        carry.board,
+        floor,
+        Audience::Everyone,
+        carry.log.header.clone(),
+        carry.log.rules.clone(),
+    );
+    inside.keep_floor(&mut tree, 1_000).unwrap();
+    assert_eq!(said(&tree), Some(vec![floor.to_value()]), "on a floor");
+    assert!(inside.floor_entry(&tree).is_none(), "said once");
+    carry.keep_floor(&mut tree, 2_000).unwrap();
+    assert_eq!(said(&tree), Some(Vec::new()), "the one left is cleared");
+}
+
+/// #5434: who is a crew's front, back and sides when a member apart from the crew (one who takes the load from
+/// another level) is among its members. Whenever it joined (first, between the ends, last), the crew is every other
+/// member in the order they joined: the one apart is never first, second or a side, and the crew's size leaves it
+/// out. With nobody apart there is nothing to leave out. The same reading for a crate handed up to a loft: two below
+/// and one above are a crew of two. Main has no such reading: a member is a carrier by its place in the list.
+#[test]
+fn a_member_apart_from_the_crew_is_never_its_front_back_or_side() {
+    use replica::activity::Member;
+    let mut mint = Minter::new(Scope([0x54; 16]));
+    let mut id = || mint.mint().expect("an id");
+    let mut member = |role: &str| Member {
+        role: n(role),
+        body: id(),
+        soul: id(),
+        link: id(),
+        intent: id(),
+    };
+    let (front, back, side, stay, other) = (
+        member("souls:carry-front"),
+        member("souls:carry-back"),
+        member("souls:carry-side"),
+        member("test:stay"),
+        member("test:stay"),
+    );
+    let apart = std::collections::BTreeSet::from([n("test:stay")]);
+    let crew = |joined: &[&Member]| {
+        let all: Vec<Member> = joined.iter().map(|m| (*m).clone()).collect();
+        crate::activity::crew_of(&all, &apart)
+            .unwrap_or(all)
+            .into_iter()
+            .map(|m| m.body)
+            .collect::<Vec<Id>>()
+    };
+    let want = vec![front.body, back.body, side.body];
+    for joined in [
+        vec![&stay, &front, &back, &side],
+        vec![&front, &stay, &back, &side],
+        vec![&front, &back, &stay, &side, &other],
+        vec![&front, &back, &side, &stay],
+        vec![&front, &back, &side],
+    ] {
+        assert_eq!(crew(&joined), want);
+    }
+    // Two below and one above: a crew of two, whatever the order.
+    assert_eq!(crew(&[&front, &stay, &back]), vec![front.body, back.body]);
+    assert_eq!(
+        crew(&[&stay]),
+        Vec::<Id>::new(),
+        "one apart alone carries nothing"
+    );
+    let all = vec![front.clone(), back.clone()];
+    assert!(
+        crate::activity::crew_of(&all, &apart).is_none(),
+        "nobody apart"
+    );
+}
+
+/// #9123: a carry handed over to another floor says all it keeps in the new floor's frame, and nothing of it moves in
+/// the world. A carry on the open ground with a sample, a place it was stopped at, a way and a set-down's place aside
+/// is moved onto a building's lowest floor (60 m off and turned): each point, carried back out to the open ground, is
+/// where it was; the turn is the building's; a step aside keeps its length; its span and its ground-free state are
+/// untouched; the floor is kept on its node at the next write. Handed back, it is as it began. Not with a step
+/// unwritten (`carry-on-track`), which changes nothing. Main has no handover: a carry keeps the frame of its lift.
+#[test]
+fn a_carry_handed_over_to_another_floor_keeps_every_place_in_the_world() {
+    const M: i64 = 1_000_000;
+    let (mut tree, mut carry, _, _) = to_lift();
+    let w = testworld::generate(1, 40).expect("a world");
+    let floor = import_eden::load(&w.text).expect("the world loads").nodes["building/floor-0"];
+    let ground = carry.ground;
+    let out = xform_to(
+        &tree,
+        tree.handle(floor).unwrap(),
+        tree.handle(ground).unwrap(),
+    )
+    .unwrap();
+    let near = |a: Vec3, b: Vec3| {
+        (a.x - b.x).abs() <= 20 && (a.y - b.y).abs() <= 20 && (a.z - b.z).abs() <= 20
+    };
+    let at = Vec3::new(-58 * M, 900_000, 61 * M);
+    carry.track = vec![(0, at, Quat::IDENTITY)];
+    carry.span = 2 * M;
+    carry.stopped = Some(((Vec3::new(-57 * M, 0, 61 * M), Quat::IDENTITY), 400_000));
+    carry.way = vec![([-58 * M, 62 * M], [-58 * M, 60 * M])];
+    carry.aside = Some([3 * M, 4 * M]);
+    carry.bend = Some([300_000, 400_000]);
+    let before = (carry.track.clone(), carry.stopped, carry.way.clone());
+
+    carry.staged = Some(super::Staged {
+        node: (at, Quat::IDENTITY),
+        sample: (at, Quat::IDENTITY),
+        lift: None,
+    });
+    let r = carry.move_onto(&tree, floor).unwrap_err();
+    assert_eq!(r.name, "carry-on-track");
+    assert_eq!(carry.ground, ground, "nothing changed");
+    carry.staged = None;
+
+    carry.move_onto(&tree, floor).expect("handed over");
+    assert_eq!(carry.ground, floor);
+    let (_, p, q) = carry.track[0];
+    assert!(
+        near(out.point(p).unwrap(), at),
+        "the sample is where it was: {p:?}"
+    );
+    assert_ne!(q, Quat::IDENTITY, "said in the turned floor's frame");
+    let ((sp, _), h) = carry.stopped.unwrap();
+    assert!(near(out.point(sp).unwrap(), Vec3::new(-57 * M, 0, 61 * M)));
+    assert_eq!(h, 400_000);
+    let (f, _) = carry.way[0];
+    let f = out.point(Vec3::new(f[0], p.y, f[1])).unwrap();
+    assert!(
+        (f.x + 58 * M).abs() <= 20 && (f.z - 62 * M).abs() <= 20,
+        "{f:?}"
+    );
+    let a = carry.aside.unwrap();
+    let len = (i128::from(a[0]).pow(2) + i128::from(a[1]).pow(2)).isqrt() as i64;
+    assert!(
+        (len - 5 * M).abs() <= 20,
+        "a step aside keeps its length: {len}"
+    );
+    assert_ne!(a, [3 * M, 4 * M], "turned with the floor");
+    let b = carry.bend.unwrap();
+    for i in 0..2 {
+        assert!((10 * b[i] - a[i]).abs() <= 20);
+    }
+    assert_eq!(carry.span, 2 * M);
+    carry.keep_floor(&mut tree, 1_000).unwrap();
+    let kept = tree
+        .node(tree.handle(carry.activity).unwrap())
+        .unwrap()
+        .fields()
+        .get(&super::F_FLOOR)
+        .cloned();
+    assert_eq!(kept, Some(Value::Array(vec![floor.to_value()])));
+
+    carry.move_onto(&tree, ground).expect("handed back");
+    let (_, p, q) = carry.track[0];
+    assert!(near(p, before.0[0].1), "{p:?} {q:?}");
+    let a = carry.aside.unwrap();
+    assert!(
+        (a[0] - 3 * M).abs() <= 20 && (a[1] - 4 * M).abs() <= 20,
+        "{a:?}"
+    );
+    assert_eq!(carry.way.len(), before.2.len());
+    assert!(carry.stopped.is_some() && before.1.is_some());
+}
+
+/// #9306: an unheld tabletop needs contact below its middle, or
+/// supports around it. A shelf under one long edge reaches both ends
+/// without bearing the table. Two corner contacts can do that too.
+#[test]
+fn i9306_a_table_balances_on_its_actual_contact_patches() {
+    use super::{Fixed, Quad, borne_at_top};
+    let rect = |x: i64, z: i64, w: i64, d: i64| {
+        [
+            [x - w, z - d],
+            [x + w, z - d],
+            [x + w, z + d],
+            [x - w, z + d],
+        ]
+    };
+    let mut table = rect(0, 0, 1_000_000, 500_000);
+    let level = 700_000;
+    let leg = |x, z| rect(x, z, 40_000, 40_000);
+    let fixed = |q: Vec<Quad>| Fixed::with_heights(q.clone(), vec![[0, level]; q.len()]);
+    let shelf = rect(0, 550_000, 1_200_000, 100_000);
+    let both = [leg(-700_000, 300_000), leg(700_000, -300_000)];
+    let across = |x| rect(x, 0, 25_000, 800_000);
+    for _ in 0..4 {
+        assert!(borne_at_top(&fixed(vec![]), 0, table));
+        assert!(borne_at_top(&fixed(vec![table]), level, table));
+        assert!(borne_at_top(&fixed(both.to_vec()), level, table));
+        assert!(borne_at_top(&fixed(vec![across(0)]), level, table));
+        assert!(borne_at_top(
+            &fixed(vec![across(-800_000), across(800_000)]),
+            level,
+            table
+        ));
+        assert!(!borne_at_top(&fixed(vec![shelf]), level, table));
+        assert!(!borne_at_top(
+            &fixed(vec![both[0], leg(700_000, -100_000)]),
+            level,
+            table
+        ));
+        assert!(!borne_at_top(&fixed(vec![across(26_000)]), level, table));
+        assert!(!borne_at_top(
+            &Fixed::with_heights(both.to_vec(), vec![[0, level], [0, level - 10_000]]),
+            level,
+            table
+        ));
+        table.rotate_left(1);
+    }
+}
+
+#[test]
+fn i9351_a_release_across_starts_here_and_finishes_at_the_actual_transfer() {
+    let from = (Vec3::new(0, 650_000, 0), Quat::IDENTITY);
+    let to = (Vec3::new(0, 102_000, 600_000), Quat::IDENTITY);
+    let sample = |end, t| super::across_then_down(from, to, (100, end), t).unwrap();
+    assert_eq!(sample(200, 100), from);
+    assert_eq!(sample(200, 120).0.y, from.0.y);
+    assert_eq!(sample(200, 180).0.z, to.0.z);
+    assert_eq!(sample(200, 200), to);
+    assert_eq!(sample(100, 100), to);
+}
+
+/// No ground clears at final retirement. Preserve the actual composition
+/// of the slot and the last motion sample even if the crew is tilted.
+#[test]
+fn i9357_unsupported_retirement_preserves_the_rotated_slot() {
+    let (mut tree, mut carry, lay, transfer) = to_lift_at(0);
+    let ground = carry.ground;
+    let p = Vec3::new(lay.0.x, 2_000_000, lay.0.z);
+    let q = Quat::new(929_887_697, 309_962_566, 309_962_566, 309_962_566).unwrap();
+    let at = Pose {
+        frame: Frame {
+            node: carry.activity,
+            slot: Some(super::SLOT),
+        },
+        position: Vec3::new(0, 240_000, 0),
+        orientation: Quat::from_yaw_mdeg(37_000).unwrap(),
+        support: Support::Slot,
+    };
+    let mut entries = vec![(
+        carry.activity,
+        carry.audience,
+        EffectBody::Changes(vec![ChangeRec {
+            change: super::sample(carry.activity, 1, ground, p, q),
+            rest: Rest::new(),
+        }]),
+    )];
+    entries.extend(crate::slots::hands::transfer_at(
+        &carry.log.header,
+        carry.board,
+        carry.audience,
+        at,
+        transfer,
+    ));
+    carry.write(&mut tree, 1, entries).unwrap();
+    carry.load = carry.load.held_at(at.position, at.orientation).unwrap();
+    assert_eq!(carry.load.above, 240_000);
+    let here = Some(((p, q), Some(0)));
+    carry
+        .release(&tree, 2, ground, here, "souls:world-restarted")
+        .unwrap()
+        .unwrap();
+    assert!(!carry.lower(&mut tree, 2 + TICK, || unreachable!()).unwrap());
+    let (c, q) = carry.hoist.unwrap().at;
+    let expected = c.plus(q.rotate(at.position).unwrap()).unwrap();
+    assert_ne!(expected, c.plus(at.position).unwrap());
+    let turn = q.then(at.orientation).unwrap();
+    let end = Id::new(transfer.scope(), 999_990).unwrap();
+    carry
+        .leave_lowering(&mut tree, 2 + 2 * TICK, ground, end)
+        .unwrap();
+    let node = tree.node(tree.handle(carry.board).unwrap()).unwrap();
+    assert_eq!(node.parent(), Some(ground));
+    assert!(node.slot().is_none());
+    let final_pose = node.place().unwrap();
+    assert_eq!(final_pose.position, expected);
+    assert_eq!(final_pose.orientation, turn);
+}
+
+#[test]
+fn i9351_only_a_separating_level_slide_can_leave_a_starting_overlap() {
+    use super::{Fixed, Quad, separating_slide};
+    let rect = |x, z, w, h| [[x, z], [x + w, z], [x + w, z + h], [x, z + h]];
+    let start = rect(0, 0, 20_000, 20_000);
+    let end = rect(80_000, 40_000, 20_000, 20_000);
+    let back = rect(-15_000, 2_000, 15_500, 12_000);
+    let band = [10_000, 20_000];
+    for reverse in [true, false] {
+        for rotate in [true, false] {
+            let turn = |mut q: Quad| {
+                if reverse {
+                    q.reverse();
+                }
+                if rotate {
+                    q.map(|[x, z]| [3 * x - 4 * z, 4 * x + 3 * z])
+                } else {
+                    q
+                }
+            };
+            let slides = |from, to, f: Vec<(Quad, [i64; 2])>| {
+                let fixed = Fixed::on_floor(f.into_iter().map(|(q, b)| (turn(q), b)), 0);
+                separating_slide(&fixed, turn(from), turn(to), band)
+            };
+            assert!(slides(start, end, vec![(back, band)]));
+            // The diagonal passes both small posts between the ends.
+            for post in [
+                rect(34_000, 10_000, 100, 100),
+                rect(34_000, 34_000, 100, 100),
+            ] {
+                assert!(slides(start, end, vec![(back, band), (post, [0, 10_000])]));
+                assert!(!slides(
+                    start,
+                    end,
+                    vec![(back, band), (post, [0, 10_000]), (post, [0, 10_001])]
+                ));
+            }
+            assert!(!slides(start, end, vec![(back, band), (end, band)]));
+            // Completely inside at the start, deeper first, then out.
+            assert!(!slides(
+                start,
+                end,
+                vec![(rect(18_000, 8_000, 500, 500), band)]
+            ));
+            let mut skew = end;
+            skew[1][0] += 1;
+            assert!(!slides(start, skew, vec![(back, band)]));
+        }
+    }
+}
+
+#[test]
+fn i9342_material_crossing_a_cell_edge_keeps_its_order_and_floor() {
+    let edge = -4_000_000;
+    let post = |x| [[x - 50, 0], [x, 0], [x, 100], [x - 50, 100]];
+    let below = post(edge + 10);
+    let on_edge = post(edge);
+    let outside = post(edge - 1);
+    let area = [edge, 0, edge + 100, 100];
+    let top = [0, 1000];
+    let floor = Fixed::on_floor(
+        [
+            (outside, top),
+            (below, [-1000, 0]),
+            (on_edge, top),
+            (on_edge, [2000, 3000]),
+        ]
+        .into_iter(),
+        3000,
+    );
+    let here = floor.in_cells(area).collect::<Vec<_>>();
+    assert_eq!(here, [(on_edge, top), (on_edge, [2000, 3000])]);
+    // At the storey below, a box beneath the upper floor matters too.
+    let lower = floor.seen_from(0);
+    assert_eq!(
+        lower.in_cells(area).collect::<Vec<_>>(),
+        [
+            (on_edge, [3000, 4000]),
+            (on_edge, [5000, 6000]),
+            (below, [2000, 3000])
+        ]
+    );
+    assert_ne!(
+        floor
+            .in_cells([edge - 1, 0, edge + 100, 100])
+            .collect::<Vec<_>>(),
+        here
+    );
 }

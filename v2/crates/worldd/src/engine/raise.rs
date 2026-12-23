@@ -4,6 +4,12 @@
 //! - **Who does what.** The Soul who asks is the lifter; the other member is the footer. The lifter stands beside the
 //!   part's top end (to raise) or beside its base (to lower), the footer beside the base on the other side; each must
 //!   reach its hold there or the act is refused `part.grip-out-of-reach`, naming it, before anything is written.
+//! - **A crew of more than two** (#9152): a part is raised by as many as its entry says (`state.raise_crew`), and by
+//!   no more than it has grips and places for ([`Spec::places`]). One foots it: of the others, the one standing
+//!   nearest the footer's place. The rest lift, the Soul who asks at its post's top, the next at the other post's top,
+//!   a third on the asker's post at the grip nearest the part's middle; each has its own hold and its own line beside
+//!   its post, and the world walks them all as the part turns. Every one of them is named in the part's holds on every
+//!   tick, and any one out of reach of its hold turns the raise back, as with two.
 //! - **The commit** is a take's (`Assembly::pivot`): the crew's node is set at the part's foot, turned as the part
 //!   is, and the part rides its slot, so nothing moves. The intent is answered then.
 //! - **The track.** The world walks the lifter beside the part at `raise::PACE`, over ground checked for its body
@@ -18,6 +24,19 @@
 //! - **Words.** `souls:carry-track` with `souls:raise` or `souls:lower` at the start (a raise turned back says
 //!   `souls:lower` with why), `souls:raised` or `souls:lowered` at the end; `souls:carry-grips` in the phase
 //!   `souls:raise` or `souls:lower`, then `souls:held` or `souls:released`.
+//! - **A body in its arc** (#8500): before each sample the space the part turns through is judged by the sweep every
+//!   held motion is judged by ([`carry_room::Sweep`]), against every body, its own crew's too. While one is in it the
+//!   part does not move and its lifter stands with it. It is said ([`RAISE_WAITS`] why [`ARC_BLOCKED`], naming the body),
+//!   and said again as it goes on. Still blocked after [`WAIT`] ticks, a raise turns back; a lowering stops held where
+//!   it is, as a part given up over a body does (below): its crew asks `part:lower` again, refused while somebody would
+//!   stop it at once, or `part:raise`, which stands it up again. A member's leave is kept meanwhile, never refused.
+//!   A body in a place whose point is not known (#9097) is in nobody's way.
+//! - **A raise given up** ([`RAISE_GIVEN_UP`], #9144): its ticks failed [`WAIT`] times in a row. It is said, and the
+//!   part is lowered from where it is, as a restart lowers it: by itself, toward where it lay, said `souls:lower` why
+//!   the raise was given up, then `souls:lowered` and let go. Where a body (not of its crew) stands on the ground it
+//!   would lie on, it is not lowered: it stops held where it leans ([`RAISE_HELD`] why [`LOWER_BLOCKED`], naming that
+//!   body), and its crew's next `part:lower` lays it down once the ground is clear, or is refused naming who is still
+//!   there. A lowering whose own ticks fail stops held the same way. Its holds are let go only once it lies.
 //! - **A restart part way.** A raise is not stored. A world started again finds a part riding its crew's slot unturned
 //!   at its foot, the node turned off the upright ([`Raise::resume`]), and lowers it from where it is on the same
 //!   track, by itself, until it lies; then it is put down and let go. It is never left leaning. A part at its foot
@@ -25,6 +44,7 @@
 //!   crew's node at carrying height, not at the foot) is set down standing, as a carry's is.
 
 use super::Refusal;
+use crate::assembly::Stated;
 use replica::effects::{Actor, Cause};
 use replica::encode::Value;
 use replica::ids::Id;
@@ -36,16 +56,50 @@ use sim::activity::carry::Carry;
 use sim::activity::carry::grips::{self, HAND_HALF, Hold, Holds};
 #[cfg(test)]
 use sim::activity::carry::raise::Spec;
-use sim::activity::carry::raise::{PACE, Raise};
+use sim::activity::carry::raise::{PACE, Place, Raise};
 use sim::controller::{Controller, Track};
 use sim::ground::scene::xform_to;
 use sim::slots::Slots;
 
 use super::{
-    Act, Engine, R, Verb, apart, class_radius, face_holds, param_id, param_point, refusal, regrip,
-    stands, way_is_ground,
+    Act, Engine, R, Verb, apart, carry_room, class_radius, face_holds, hands_free, param_id,
+    param_point, refusal, regrip, stands, way_is_ground,
 };
 use crate::assembly::{Carrier, Ready, Step, out_of_reach};
+
+/// #9142: where each of a crew that raises the lying part `part` starts, in `crew`'s order: the first lifts and asks,
+/// the second foots it, the others lift at the places [`Spec::places`] gives as many (#9152).
+pub(super) fn crew_places(
+    geo: &Raise,
+    grips: &[grips::Grip],
+    part: Id,
+    crew: &[(Id, replica::kinds::sizes::Size)],
+) -> R<Vec<Vec3>> {
+    let mut heights: Vec<i64> = grips.iter().map(|g| g.at.y).collect();
+    heights.sort();
+    let places = geo
+        .spec
+        .places(crew.len().saturating_sub(1), &heights)
+        .ok_or_else(|| {
+            refusal(
+                "raise.crew-no-places",
+                format!(
+                    "{} takes {} to raise, and has no places for as many",
+                    show(part),
+                    crew.len()
+                ),
+            )
+        })?;
+    let mut places = places.into_iter();
+    Ok(crew
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &(_, size))| match i {
+            1 => Some(geo.footer_for(size)),
+            _ => Some(geo.place_at(places.next()?, geo.spec.height, size)),
+        })
+        .collect())
+}
 
 /// Check both sides before asking either worker to walk or taking the part.
 pub(super) fn check_sides(crew: &[(Id, replica::kinds::sizes::Size)]) -> R<()> {
@@ -71,7 +125,28 @@ pub const LOWER: &str = "souls:lower";
 /// [`MAP_BUSY`] and may ask again.
 pub const RAISE_HELD: &str = "souls:raise-held";
 pub const MAP_BUSY: &str = "raise.map-busy";
+/// R107: a raise given up because its ticks failed in a row: said on the crew (`souls:carry-track` in this phase, why
+/// [`TICKS_FAILED`]) before its holds are let go, the part where its last sample had it.
+pub const RAISE_GIVEN_UP: &str = "souls:raise-given-up";
+const TICKS_FAILED: &str = "souls:raise-ticks-failed";
+/// #9144: why a part given up stops held where it leans: a body stands where it would lie (named in field 7), or its
+/// lowering's own ticks fail too.
+pub const LOWER_BLOCKED: &str = "souls:lower-blocked";
+/// #9144: a lowering asked of a part given up that a body still stands under; and a raise asked of one (it is only
+/// laid down).
+pub const LOWER_BLOCKED_REFUSAL: &str = "raise.lower-blocked";
+pub const GIVEN_UP_REFUSAL: &str = "raise.given-up";
 const BUSY_WORD: &str = "souls:map-busy";
+/// #8500: a part that waits on its way for a body in its arc (`souls:carry-track` in this phase, why [`ARC_BLOCKED`],
+/// the body in field 7). As it goes on, its own phase is said again, why [`ARC_CLEAR`].
+pub const RAISE_WAITS: &str = "souls:raise-waits";
+pub const ARC_BLOCKED: &str = "souls:arc-blocked";
+const ARC_CLEAR: &str = "souls:arc-clear";
+/// #8500: what a crew that asks again, and a build, are told while its part waits.
+pub const ARC_BLOCKED_REFUSAL: &str = "raise.arc-blocked";
+/// How many ticks a body is in the arc before it is said: one that only passes, or a carrier the world is walking to
+/// its place, is waited for without a word.
+const SAID_AFTER: u32 = 20;
 /// How near its end the lifter's walk has to come for the part to finish its turn, µm.
 const NEAR: i64 = 60_000;
 /// How many ticks a part may stay still on its way before it goes on without its lifter, for good.
@@ -250,11 +325,11 @@ fn settled_contacts(from: &Holds, half: Vec3, elapsed: Micros) -> Holds {
 /// Check the whole approach before installing either track. A carrier with
 /// no ground to step onto must reach the moving grips from where it stands.
 /// The slot can also turn, even when its foot does not move.
-fn slide_reaches<const N: usize>(
-    carriers: &[Carrier; N],
+fn slide_reaches(
+    carriers: &[Carrier],
     from: (Vec3, Quat),
     to: (Vec3, Quat),
-    steps: &[bool; N],
+    steps: &[bool],
 ) -> R<bool> {
     let ticks = crate::assembly::SET_IN_LEAST / sim::activity::carry::HOIST_TICK;
     for k in 0..=ticks {
@@ -314,31 +389,127 @@ pub struct Raising {
     slide: Option<((Vec3, Quat), (Vec3, Quat), Micros, Micros)>,
     /// Stopped held, its end not committed in the world's seat wait (FOR-FABLE 15): it waits for its crew to ask again.
     parked: bool,
+    /// #9144: given up (its ticks failed): it is only laid down from here, never raised.
+    given_up: bool,
+    /// #8500: the body in its arc, while it waits for it.
+    blocked: Option<Blocked>,
+    /// #9152: the lead lifter's place, and each further lifter of a crew of more than two, in the order of
+    /// [`Spec::places`].
+    lead: Place,
+    more: Vec<Lifter>,
+}
+
+/// #9152: a lifter beside the lead of a crew of more than two: its body, its place, and the grip it is said to hold
+/// (the entry's grip nearest where it starts: its name and its point).
+#[derive(Clone, Debug)]
+struct Lifter {
+    body: Id,
+    place: Place,
+    grip: (String, Vec3),
+}
+
+/// #8500: the body a part waits for, for how many ticks in a row it has waited, whether that body has been said.
+#[derive(Clone, Copy)]
+struct Blocked {
+    body: Id,
+    ticks: u32,
+    said: bool,
+    /// One of the crew, sent out of the arc.
+    sent: bool,
+}
+
+/// #8500: the first body a part of `spec`, riding its crew's node unturned at its foot, would meet as that node goes
+/// from `from` to `to` on `ground`, each body where it stands now: the sweep a carry's every step is judged by, of the
+/// box the raise turns (its own entry's, so it is the same after a restart, when the crew's carry has no load yet). A
+/// body in a place whose point is not known (`places_at`, #9097) is left out, as every room check leaves it out: one
+/// such body never stops every raise in the world. `but` is left out too.
+fn body_in_arc(
+    tree: &Tree,
+    c: &Controller,
+    ground: Id,
+    spec: &sim::activity::carry::raise::Spec,
+    [from, to]: [(Vec3, Quat); 2],
+    places_at: &carry_room::PlacesAt,
+    but: &[Id],
+) -> R<Option<Id>> {
+    let load = sim::activity::carry::Load {
+        half: Vec3::new(spec.half_width, spec.height / 2, spec.half_thick),
+        middle: Vec3::new(0, spec.height / 2, 0),
+        ..sim::activity::carry::Load::board()
+    };
+    let sweep = carry_room::Sweep::new(&load, (Vec3::ZERO, Quat::IDENTITY), [from, to])
+        .ok_or_else(|| refusal("carry-pose", "the part's turn cannot be read"))?;
+    let still = |b: Id| Some([*c.body(b)?; 2]);
+    Ok(c.ids().find(|&id| {
+        !but.contains(&id)
+            && !carry_room::place_unknown(c, places_at, id)
+            && !carry_room::body_path(tree, ground, c, &still, id, Some(places_at))
+                .is_some_and(|path| sweep.clear(path))
+    }))
 }
 
 /// A raise into a slot turned back after (or on) its slide (review of #5268): its geometry taken again from where the
 /// part has slid to, standing there, laid down toward where it lay, the lifter on its own side: so the lowering starts
 /// where the part is, with no step back across the slide.
 fn unslide(ra: &mut Raising, now: Micros) {
-    let Some((from, to, t0, t1)) = ra.slide.take() else {
-        return;
-    };
-    let Ok((p, q)) = sim::activity::carry::between(from, to, (t0, t1), now.min(t1)) else {
-        return;
-    };
+    if let Some(g) = unslid(ra, now) {
+        ra.geo = g;
+        ra.r = 0;
+    }
+    ra.slide = None;
+}
+
+/// The geometry [`unslide`] gives a raise at `now`; none when it has not slid.
+fn unslid(ra: &Raising, now: Micros) -> Option<Raise> {
+    let (from, to, t0, t1) = ra.slide?;
+    let (p, q) = sim::activity::carry::between(from, to, (t0, t1), now.min(t1)).ok()?;
     let base = ra.geo.lifter_at(0);
     let lifter = Vec3::new(
         base.x + p.x - ra.geo.foot.x,
         base.y,
         base.z + p.z - ra.geo.foot.z,
     );
-    match Raise::down(ra.geo.spec, p, q, Some(ra.geo.along), lifter) {
-        Ok(g) => {
-            ra.geo = g;
-            ra.r = 0;
-        }
-        Err(e) => eprintln!("worldd: a slid raise's way down was not found: {e}"),
-    }
+    Raise::down(ra.geo.spec, p, q, Some(ra.geo.along), lifter)
+        .inspect_err(|e| eprintln!("worldd: a slid raise's way down was not found: {e}"))
+        .ok()
+}
+
+/// #9144: a body, not of the crew, standing on the part's ground where the part would lie once lowered (within its
+/// lying outline on the plan, widened by the body's own radius): a part given up is not laid down onto it.
+fn in_the_way(c: &Controller, ra: &Raising) -> Option<Id> {
+    let (foot, lie) = ra.geo.node(ra.geo.spec.height).ok()?;
+    let along = lie.rotate(Vec3::new(0, M, 0)).ok()?;
+    let across = lie.rotate(Vec3::new(M, 0, 0)).ok()?;
+    let on = |v: Vec3, d: (i64, i64)| {
+        (i128::from(v.x) * i128::from(d.0) + i128::from(v.z) * i128::from(d.1)) / i128::from(M)
+    };
+    c.ids().filter(|b| !ra.bodies().contains(b)).find(|b| {
+        let Ok((g, at)) = stands(c, *b) else {
+            return false;
+        };
+        let d = (at.x - foot.x, at.z - foot.z);
+        let r = i128::from(class_radius(c, *b)) * 1000;
+        let (l, w) = (on(along, d), on(across, d));
+        g == ra.ground
+            && l >= -r
+            && l <= i128::from(ra.geo.spec.height) + r
+            && w.abs() <= i128::from(ra.geo.spec.half_width) + r
+    })
+}
+
+/// #9144: the refusal of a lowering asked of a part stopped held that `body` still stands under.
+fn lower_blocked(ra: &Raising, activity: Id, body: Id) -> Refusal {
+    refusal(
+        LOWER_BLOCKED_REFUSAL,
+        format!(
+            "{} is held where it is: laid down, it would come down on {}; next: {} moves clear, then part lower {} {}",
+            show(ra.part),
+            show(body),
+            show(body),
+            show(activity),
+            show(ra.part)
+        ),
+    )
 }
 
 impl Raising {
@@ -346,29 +517,174 @@ impl Raising {
         if self.up { 0 } else { self.geo.spec.height }
     }
 
-    /// The lifter and the footer where they stand, each with its hold now.
-    fn carriers(&self, lifter: Vec3, footer: Vec3) -> R<[Carrier; 2]> {
-        let h = self.geo.holds(self.r)?;
-        Ok([
-            Carrier {
-                hands: Some(contact_pair(h[0], self.geo.spec.height)),
-                body: self.lifter,
-                feet: lifter,
+    /// Its crew's bodies: the lead lifter, the footer, then each further lifter (#9152).
+    fn bodies(&self) -> Vec<Id> {
+        [self.lifter, self.footer]
+            .into_iter()
+            .chain(self.more.iter().map(|l| l.body))
+            .collect()
+    }
+
+    /// Where each of its crew holds the part now, in the part's own frame, in the order of [`Raising::bodies`]: the
+    /// lead's post where it holds it, the footer's near the foot, each further lifter's at its own place (#9152).
+    fn hold_points(&self) -> R<Vec<Vec3>> {
+        let own = self.geo.holds(self.r)?;
+        let mut all = vec![self.geo.hold_at(self.lead, self.r)?, own[1]];
+        for l in &self.more {
+            all.push(self.geo.hold_at(l.place, self.r)?);
+        }
+        Ok(all)
+    }
+
+    /// Its crew where they stand (`feet`, in the order of [`Raising::bodies`]), each with its hold now.
+    fn carriers(&self, feet: &[Vec3]) -> R<Vec<Carrier>> {
+        let height = self.geo.spec.height;
+        Ok(self
+            .bodies()
+            .into_iter()
+            .zip(self.hold_points()?)
+            .zip(feet)
+            .map(|((body, at), feet)| Carrier {
+                hands: Some(contact_pair(at, height)),
+                body,
+                feet: *feet,
                 reach: self.reach,
-                grip: h[0],
-            },
-            Carrier {
-                hands: Some(contact_pair(h[1], self.geo.spec.height)),
-                body: self.footer,
-                feet: footer,
-                reach: self.reach,
-                grip: h[1],
-            },
-        ])
+                grip: at,
+            })
+            .collect())
+    }
+
+    /// Where each of its crew stands on its ground, in the order of [`Raising::bodies`]; none when one of them stands
+    /// on another ground or nowhere.
+    fn feet(&self, c: &Controller) -> Option<Vec<Vec3>> {
+        self.bodies()
+            .into_iter()
+            .map(|b| {
+                stands(c, b)
+                    .ok()
+                    .filter(|(g, _)| *g == self.ground)
+                    .map(|(_, p)| p)
+            })
+            .collect()
+    }
+
+    /// Where each of its crew stands to hold the part as it is now, in the order of [`Raising::bodies`]: each
+    /// lifter beside its post where its place has it, the footer beside the base (#9152).
+    fn stations(&self, c: &Controller) -> Vec<Vec3> {
+        let class = |b: Id| super::body_class(c, b);
+        let mut all = vec![
+            self.geo.place_at(self.lead, self.r, class(self.lifter)),
+            self.geo.footer_for(class(self.footer)),
+        ];
+        for l in &self.more {
+            all.push(self.geo.place_at(l.place, self.r, class(l.body)));
+        }
+        all
+    }
+
+    /// Each of its crew reaches its hold from where it stands (`feet`), the crew's node at `node`; else refused
+    /// `part.grip-out-of-reach`, naming the first that does not, how far it is from its hold, and where it stands to
+    /// reach it (#9152: a crew of more than two reads its stations here).
+    fn reaches(&self, c: &Controller, feet: &[Vec3], node: (Vec3, Quat)) -> R<()> {
+        let stations = self.stations(c);
+        for (k, station) in self.carriers(feet)?.iter().zip(stations) {
+            if let Err(e) = out_of_reach(std::slice::from_ref(k), node) {
+                return Err(refusal(
+                    e.name,
+                    format!(
+                        "{}; next: {} stands at ({}, {}) mm beside {}, then the crew asks again",
+                        e.detail,
+                        show(k.body),
+                        station.x / 1000,
+                        station.z / 1000,
+                        show(self.part)
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Two of the crew on one side of the part stand in the order their places have them along it (#9152): each walks
+    /// its own line beside its post, and one behind another's place would have to walk through it. Else refused
+    /// `raise.crew-out-of-order`, naming the one to move and where it stands. `feet` in the order of
+    /// [`Raising::bodies`].
+    fn check_order(&self, c: &Controller, feet: &[Vec3]) -> R<()> {
+        let h = self.geo.spec.height;
+        // Each one's side and how far along the part its place is now: the footer's on the base line.
+        let mut places = vec![
+            (self.lead.lead_side, self.lead.along(self.r, h)),
+            (false, 0),
+        ];
+        places.extend(
+            self.more
+                .iter()
+                .map(|l| (l.place.lead_side, l.place.along(self.r, h))),
+        );
+        let bodies = self.bodies();
+        let stations = self.stations(c);
+        for i in 0..places.len() {
+            for j in 0..places.len() {
+                if i == j || places[i].0 != places[j].0 || places[i].1 <= places[j].1 {
+                    continue;
+                }
+                // `i`'s place is further along than `j`'s: so must it stand.
+                if self.geo.along_of(feet[i]) <= self.geo.along_of(feet[j]) {
+                    return Err(refusal(
+                        "raise.crew-out-of-order",
+                        format!(
+                            "{} stands behind {} beside {}, and its place is ahead of it; next: {} stands at ({}, \
+                             {}) mm, then the crew asks again",
+                            show(bodies[i]),
+                            show(bodies[j]),
+                            show(self.part),
+                            show(bodies[i]),
+                            stations[i].x / 1000,
+                            stations[i].z / 1000
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A lifter that ends a file's step from the base line reaches its post from there (#9152): how far out its class
+    /// stands and the step along, within a grip's reach; else refused `part.grip-out-of-reach`, naming it.
+    fn check_files(&self, c: &Controller) -> R<()> {
+        let places = std::iter::once((self.lifter, self.lead))
+            .chain(self.more.iter().map(|l| (l.body, l.place)));
+        for (body, place) in places {
+            let out = i128::from(Raise::side_for(super::body_class(c, body)));
+            let along = i128::from(place.standing);
+            if out * out + along * along > i128::from(sim::activity::carry::GRIP_REACH).pow(2) {
+                return Err(refusal(
+                    "part.grip-out-of-reach",
+                    format!(
+                        "{} cannot reach its post from its place behind another of the crew. Next, have another \
+                         worker take this place.",
+                        show(body)
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Raising {
+    /// Its carriers, each with the hands its hold of the part takes (#8800).
+    fn hands(&self) -> Vec<(Id, usize)> {
+        self.bodies().into_iter().map(|b| (b, 2)).collect()
     }
 }
 
 impl Engine {
+    /// The part crew `activity` raises or lowers, and the hands that takes of each carrier (#8800).
+    pub(super) fn raise_hands(&self, activity: Id) -> Option<(Id, Vec<(Id, usize)>)> {
+        self.raising.get(&activity).map(|ra| (ra.part, ra.hands()))
+    }
+
     /// The act `part:raise` (parameter 1 the part, lying on the crew's ground) or `part:lower` (the part the crew
     /// holds standing, or parameter 1; parameter 3 a direction on the plan to lay it toward, its own front when none),
     /// on `tree`. See the module's notes.
@@ -387,6 +703,10 @@ impl Engine {
             .ok_or_else(|| refusal("part-needs-a-crew", "a target node"))?;
         if self.raising.get(&activity).is_some_and(|ra| ra.parked) {
             return self.raise_again(tree, c, a, activity, up, now);
+        }
+        // #8500: it waits for a body: its crew is told which.
+        if let Some(s) = self.raise_waits_for(tree, activity) {
+            return Err(s.refusal);
         }
         if self.carries.contains_key(&activity) || self.raising.contains_key(&activity) {
             return Err(refusal("part.held", show(activity)));
@@ -457,33 +777,76 @@ impl Engine {
             .and_then(|g| g.iter().max_by_key(|g| g.at.y))
             .map_or(("foot".to_owned(), Vec3::ZERO), |g| (g.name.clone(), g.at));
         let n = members.len() as u64;
-        if n < spec.crew.max(2) {
+        // #9152: as many as its entry says raise it, and no more than it has grips and places for: one foots it, one
+        // lifts at each post's top, a third at a grip about its middle.
+        let grips_up: Vec<(String, Vec3)> = {
+            let mut g: Vec<(String, Vec3)> = self
+                .grips
+                .get(plain(node.kind().as_str()))
+                .map(|g| g.iter().map(|g| (g.name.clone(), g.at)).collect())
+                .unwrap_or_default();
+            g.sort_by_key(|g| g.1.y);
+            g
+        };
+        let heights: Vec<i64> = grips_up.iter().map(|g| g.1.y).collect();
+        let least = spec.crew.max(2);
+        let most = ((1 + spec.most_lifters(&heights)) as u64)
+            .min(heights.len() as u64)
+            .max(2);
+        if least > most {
             return Err(refusal(
-                "raise.crew-too-small",
-                format!("{n} at {}; it takes {}", show(part), spec.crew.max(2)),
-            ));
-        }
-        if n > 2 {
-            return Err(refusal(
-                "raise.crew-too-large",
+                "raise.crew-no-places",
                 format!(
-                    "{n} at {}; a footer and a lifter turn it, two in all",
+                    "{} takes {least} to raise or lay down, and has grips and places for {most} only",
                     show(part)
                 ),
             ));
         }
-        let lifter = a.body;
-        let footer = members
-            .iter()
-            .copied()
-            .find(|b| *b != lifter)
-            .ok_or_else(|| refusal("crew.size", show(activity)))?;
-        let ((ground, lf), (other, ff)) = (stands(c, lifter)?, stands(c, footer)?);
-        if other != ground {
+        if n < least {
             return Err(refusal(
-                "raise.crew-apart",
-                format!("{} and {} stand on two grounds", show(lifter), show(footer)),
+                "raise.crew-too-small",
+                format!(
+                    "{n} at {}; it takes {least}; next: {} more join this crew, then ask again",
+                    show(part),
+                    least - n
+                ),
             ));
+        }
+        if n > most {
+            return Err(refusal(
+                "raise.crew-too-large",
+                match most {
+                    2 => format!(
+                        "{n} at {}; a footer and a lifter turn it, two in all",
+                        show(part)
+                    ),
+                    _ => format!(
+                        "{n} at {}; at most {most} turn it: one foots it, the others lift at its grips; next: {} \
+                         of the crew leave, then ask again",
+                        show(part),
+                        n - most
+                    ),
+                },
+            ));
+        }
+        let Some(places) = spec.places(members.len() - 1, &heights) else {
+            return Err(refusal("raise.crew-too-large", show(part)));
+        };
+        let lifter = a.body;
+        let (ground, lf) = stands(c, lifter)?;
+        let mut others = Vec::new();
+        for b in members.iter().copied().filter(|b| *b != lifter) {
+            let (other, at) = stands(c, b)?;
+            if other != ground {
+                return Err(refusal(
+                    "raise.crew-apart",
+                    format!("{} and {} stand on two grounds", show(lifter), show(b)),
+                ));
+            }
+            others.push((b, at));
+        }
+        if others.is_empty() {
+            return Err(refusal("crew.size", show(activity)));
         }
         // On the crew's own ground: lying there to be raised, standing there (or in a slot of a bay on it) to be
         // lowered. A part lowered out of its slot is unseated by the take, refused by name when anything braces or rests
@@ -530,6 +893,38 @@ impl Engine {
                 ));
             }
         };
+        // #9152: who does what, by where each stands: the footer is the one nearest the footer's place; each further
+        // lifter's place goes to the one of the rest nearest where it starts. In a crew of two the other is the footer.
+        let r0 = if up { spec.height } else { 0 };
+        let nearest = |others: &mut Vec<(Id, Vec3)>, to: &dyn Fn(Id) -> Vec3| {
+            let k = (0..others.len())
+                .min_by_key(|k| (apart(others[*k].1, to(others[*k].0)), *k))
+                .expect("one of the crew is left");
+            others.remove(k)
+        };
+        let class = |b: Id| super::body_class(c, b);
+        let (footer, ff) = nearest(&mut others, &|b| geo.footer_for(class(b)));
+        let mut feet = vec![lf, ff];
+        let mut more = Vec::new();
+        for place in &places[1..] {
+            let (body, at) = nearest(&mut others, &|b| geo.place_at(*place, r0, class(b)));
+            // The grip it is said to hold: the entry's nearest where it starts along the part.
+            let grip = grips_up
+                .iter()
+                .min_by_key(|g| (g.1.y - place.lying).abs())
+                .cloned()
+                .unwrap_or(("foot".to_owned(), Vec3::ZERO));
+            feet.push(at);
+            more.push(Lifter {
+                body,
+                place: *place,
+                grip,
+            });
+        }
+        let crew: Vec<Id> = [lifter, footer]
+            .into_iter()
+            .chain(more.iter().map(|l| l.body))
+            .collect();
         let ra = Raising {
             geo,
             part,
@@ -537,9 +932,9 @@ impl Engine {
             lifter,
             footer,
             up,
-            r: if up { spec.height } else { 0 },
+            r: r0,
             by: (a.id, a.soul),
-            reach: slots.shared_reach(&[lifter, footer]),
+            reach: slots.shared_reach(&crew),
             carry: None,
             walking: false,
             settling: false,
@@ -552,25 +947,40 @@ impl Engine {
             into,
             slide: None,
             parked: false,
+            given_up: false,
+            blocked: None,
+            lead: places[0],
+            more,
         };
-        // Each reaches its hold from where it stands, or is named.
-        out_of_reach(&ra.carriers(lf, ff)?, ra.geo.node(ra.r)?)?;
-        check_sides(&[lifter, footer].map(|b| (b, super::body_class(c, b))))?;
-        // The lifter's walk beside the part, over ground its body stands on, all the way.
-        let end = ra
-            .geo
-            .lifter_for(ra.goal(), super::body_class(c, ra.lifter));
-        if c.carried(lifter) || !way_is_ground(c, town, ground, lifter, lf, end) {
-            return Err(refusal(
-                "raise.way-blocked",
-                format!(
-                    "{} has no ground to walk beside {} to ({}, {}) mm",
-                    show(lifter),
-                    show(part),
-                    end.x / 1000,
-                    end.z / 1000
-                ),
-            ));
+        // Each reaches its hold from where it stands, or is named, with where it stands to reach it.
+        ra.reaches(c, &feet, ra.geo.node(ra.r)?)?;
+        ra.check_order(c, &feet)?;
+        check_sides(&crew.iter().map(|b| (*b, class(*b))).collect::<Vec<_>>())?;
+        ra.check_files(c)?;
+        // #8800: both hands of each, to raise or to lower; a crew that holds the part already is asked for none, so
+        // what it holds standing can always be laid down.
+        hands_free(c, tree, &self.rules, part, ra.hands().into_iter())?;
+        // Each lifter's walk beside the part, over ground its body stands on, all the way.
+        let ends = std::iter::once((lifter, ra.lead, lf)).chain(
+            ra.more
+                .iter()
+                .zip(&feet[2..])
+                .map(|(l, at)| (l.body, l.place, *at)),
+        );
+        for (body, place, at) in ends {
+            let end = ra.geo.place_at(place, ra.goal(), class(body));
+            if c.carried(body) || !way_is_ground(c, town, ground, body, at, end) {
+                return Err(refusal(
+                    "raise.way-blocked",
+                    format!(
+                        "{} has no ground to walk beside {} to ({}, {}) mm",
+                        show(body),
+                        show(part),
+                        end.x / 1000,
+                        end.z / 1000
+                    ),
+                ));
+            }
         }
         let asm = self
             .asm
@@ -680,30 +1090,16 @@ impl Engine {
         if off > INTO_NEAR || cos < INTO_COS {
             return Err(refusal(
                 "raise.not-at-slot",
-                format!(
-                    "{}'s foot is {} mm from slot {k} of {} (at most {} mm), turned {} thousandths from its turn \
-                     (at least {INTO_COS}); next: lay it with its foot at the slot, {}",
-                    show(part),
-                    off / 1000,
-                    show(bay),
-                    INTO_NEAR / 1000,
-                    cos,
-                    match turn_mdeg {
-                        0 => "its face as the bay's frames face".to_owned(),
-                        t => format!(
-                            "its face as the slot faces: turned {t} millidegrees from the bay's frames"
-                        ),
-                    }
-                ),
+                not_at_slot(part, k, bay, off, cos, turn_mdeg),
             ));
         }
         Ok((bay, k, (at, turn)))
     }
 
     /// The holds of a part on its way, said in `phase`: the lifter's post where it holds it now, the footer's near the
-    /// foot, each with two hands a hand's width apart along the post.
+    /// foot, each further lifter's at its own place (#9152), each with two hands a hand's width apart along the post.
     fn raise_holds(&self, ra: &Raising, phase: &str) -> R<Holds> {
-        let own = ra.geo.holds(ra.r)?;
+        let own = ra.hold_points()?;
         let h = ra.geo.spec.height;
         let hold = |body: Id, name: &str, at: Vec3, p: Vec3| Hold {
             body,
@@ -716,10 +1112,18 @@ impl Engine {
             phase: phase.to_owned(),
             since: ra.since,
             until: None,
-            holds: vec![
+            holds: [
                 hold(ra.lifter, &ra.grip.0, ra.grip.1, own[0]),
                 hold(ra.footer, "foot", Vec3::ZERO, own[1]),
-            ],
+            ]
+            .into_iter()
+            .chain(
+                ra.more
+                    .iter()
+                    .zip(&own[2..])
+                    .map(|(l, at)| hold(l.body, &l.grip.0, l.grip.1, *at)),
+            )
+            .collect(),
         })
     }
 
@@ -837,6 +1241,7 @@ impl Engine {
         ground: Id,
         here: (Vec3, replica::pose::Quat),
         carry: Carry,
+        c: &Controller,
         now: Micros,
     ) -> Option<Carry> {
         // As a raise's take holds it: at its foot, unturned in the slot.
@@ -877,6 +1282,17 @@ impl Engine {
             .iter()
             .map(|m| m.body)
             .collect();
+        // #9152: who did what is in the holds the raise last said, its lifter first, its footer next, then each
+        // further lifter ([`Engine::raise_holds`]); a crew that said none is read in its join order.
+        let said = super::holds_on(tree, activity).filter(|h| {
+            h.load == load
+                && h.holds.len() == members.len()
+                && h.holds.iter().all(|x| members.contains(&x.body))
+        });
+        let members: Vec<Id> = match &said {
+            Some(h) => h.holds.iter().map(|x| x.body).collect(),
+            None => members,
+        };
         let mut ra = Raising {
             geo,
             part: load,
@@ -900,15 +1316,86 @@ impl Engine {
             into: None,
             slide: None,
             parked: false,
+            given_up: false,
+            blocked: None,
+            lead: Place::lead(&geo.spec),
+            more: Vec::new(),
         };
-        self.turned_back(tree, activity, &mut ra, "souls:world-restarted", now);
+        // #9152: a crew of more than two keeps each further lifter's place, in its join order, so its holds go on
+        // naming every one of them as the part is laid down.
+        let heights: Vec<i64> = {
+            let kind = tree
+                .handle(load)
+                .and_then(|h| tree.node(h))
+                .map(|n| plain(n.kind().as_str()).to_owned())
+                .unwrap_or_default();
+            let mut g: Vec<i64> = self
+                .grips
+                .get(&kind)
+                .map(|g| g.iter().map(|g| g.at.y).collect())
+                .unwrap_or_default();
+            g.sort();
+            g
+        };
+        if members.len() > 2
+            && let Some(places) = geo.spec.places(members.len() - 1, &heights)
+        {
+            ra.lead = places[0];
+            ra.more = members[2..]
+                .iter()
+                .zip(&places[1..])
+                .enumerate()
+                .map(|(k, (body, place))| Lifter {
+                    body: *body,
+                    place: *place,
+                    grip: said
+                        .as_ref()
+                        .and_then(|h| h.holds.get(k + 2))
+                        .map_or(("foot".to_owned(), Vec3::ZERO), |x| (x.grip.clone(), x.at)),
+                })
+                .collect();
+        }
+        // #9144: never laid down onto a body. One standing where it would lie (a part stopped held over it before
+        // the restart, or one that walked there since) keeps it held where it leans, its lowering its crew's to ask.
+        if let Some(body) = in_the_way(c, &ra) {
+            ra.given_up = true;
+            ra.parked = true;
+            self.held_over(tree, activity, &ra, body, now);
+        } else {
+            self.turned_back(tree, activity, &mut ra, "souls:world-restarted", now);
+        }
         self.raising.insert(activity, ra);
         None
     }
 
+    /// Says crew `activity`'s part stopped held where it leans because `body` stands where it would lie (#9144):
+    /// [`RAISE_HELD`] why [`LOWER_BLOCKED`], naming the body.
+    fn held_over(&mut self, tree: &mut Tree, activity: Id, ra: &Raising, body: Id, now: Micros) {
+        let body = self.named(tree, body);
+        eprintln!(
+            "worldd: {} was not laid down: {} stands where it would lie",
+            show(ra.part),
+            show(body)
+        );
+        let word = self.member_recovery_word(tree, activity, ra.lifter, now);
+        self.activities.next = tree.next();
+        if let Err(e) = self.activities.carry_track_naming(
+            tree,
+            activity,
+            ra.part,
+            RAISE_HELD,
+            (ra.since, now),
+            (Some(LOWER_BLOCKED), Some(body)),
+            word,
+        ) {
+            eprintln!("worldd: a part held over a body was not said: {e}");
+        }
+    }
+
     /// A raise stopped held (FOR-FABLE 15, [`MAP_BUSY`]) asked again by a member of its crew: `part:raise` seats it in
     /// its slot (or on the ground at its foot) as its end would have, answered when it is; `part:lower` lays it down
-    /// from where it stands, toward where it lay. Refused by name, and left stopped held, when another part
+    /// from where it stands, toward where it lay. One stopped held part way down by a body (#8500) is stood up again by
+    /// `part:raise`, from where it leans. Refused by name, and left stopped held, when another part
     /// (`part.held`) or another slot (`raise.not-at-slot`) is named, or a holder no longer reaches its hold
     /// (`part.grip-out-of-reach`). Every check is made before anything changes.
     fn raise_again(
@@ -933,12 +1420,55 @@ impl Engine {
         if a.params.contains_key(&1) && param_id(&a.params, 1, "raise-needs-a-part")? != ra.part {
             return Err(refusal("part.held", show(activity)));
         }
-        check_sides(&[ra.lifter, ra.footer].map(|b| (b, super::body_class(c, b))))?;
+        check_sides(
+            &ra.bodies()
+                .into_iter()
+                .map(|b| (b, super::body_class(c, b)))
+                .collect::<Vec<_>>(),
+        )?;
         // Where the part stands now: slid into its slot's place, or at its foot.
         let node = match (ra.into, ra.slide) {
             (Some(_), Some((_, to, _, _))) => to,
             _ => ra.geo.node(ra.r)?,
         };
+        // #9144: a part given up is only laid down, and only onto clear ground: said before its crew's reach is judged.
+        if ra.given_up {
+            if up {
+                return Err(refusal(
+                    GIVEN_UP_REFUSAL,
+                    format!(
+                        "{} stopped held on its way and is only laid down now; next: part lower {} {}",
+                        show(ra.part),
+                        show(activity),
+                        show(ra.part)
+                    ),
+                ));
+            }
+            if let Some(body) = in_the_way(c, ra) {
+                return Err(lower_blocked(
+                    ra,
+                    activity,
+                    super::shown_as(tree, Some(&self.closed), body),
+                ));
+            }
+        }
+        // #8500: nor is a lowering begun that a body stops at once (one seated under it, or its footer): it would only
+        // wait and stop held again, asked by a build for ever. A lifter in the arc is walked out first, as it begins.
+        if !up {
+            let (geo, r) = unslid(ra, now).map_or((ra.geo, ra.r), |g| (g, 0));
+            let samples = [geo.node(r)?, geo.node(geo.spec.toward(r, geo.spec.height))?];
+            let places = carry_room::places_at(tree, c, Some(&*self.slot_points()), now);
+            let mut lifters = ra.bodies();
+            lifters.retain(|b| *b != ra.footer);
+            let met = body_in_arc(tree, c, ra.ground, &geo.spec, samples, &places, &lifters)?;
+            if let Some(body) = met {
+                return Err(lower_blocked(
+                    ra,
+                    activity,
+                    super::shown_as(tree, Some(&self.closed), body),
+                ));
+            }
+        }
         if up {
             let named = match (a.params.get(&4), a.params.get(&5)) {
                 (Some(_), Some(Value::Uint(k))) => {
@@ -956,22 +1486,21 @@ impl Engine {
                 return Err(refusal(
                     "raise.not-at-slot",
                     format!(
-                        "{} stands held at the slot it was raised to; next: part raise {} {} (that slot), or part lower",
+                        "{} {}; next: part raise {} {} (that slot), or part lower",
                         show(ra.part),
+                        if ra.r == 0 {
+                            "stands held at the slot it was raised to"
+                        } else {
+                            "leans held on its way, and is stood up only where it came from"
+                        },
                         show(activity),
                         show(ra.part)
                     ),
                 ));
             }
-            let on = |b: Id| {
-                stands(c, b)
-                    .ok()
-                    .filter(|(g, _)| *g == ra.ground)
-                    .map(|(_, p)| p)
-            };
-            match (on(ra.lifter), on(ra.footer)) {
-                (Some(l), Some(f)) => out_of_reach(&ra.carriers(l, f)?, node)?,
-                _ => {
+            match ra.feet(c) {
+                Some(feet) => out_of_reach(&ra.carriers(&feet)?, node)?,
+                None => {
                     return Err(refusal(
                         "part.grip-out-of-reach",
                         format!("{}'s holders are not on its ground", show(ra.part)),
@@ -991,6 +1520,34 @@ impl Engine {
             unslide(&mut ra, now);
             self.turned_back(tree, activity, &mut ra, "souls:lower-asked", now);
             self.raising.insert(activity, ra);
+            // No commit goes out for it (its take was written when it was raised): answered here, with the
+            // lowering's first entries, or it would wait for an answer that never comes (#9144). A holder's kept
+            // leave asks this lowering under its own intent ([`Engine::holder_leave_step`]): that one is answered
+            // when the part lies and the leave goes through, not here. Nor is one a build asks under a member's join
+            // ([`Engine::member_part`]): a join is not answered by its steps.
+            let joined = self
+                .activities
+                .members(activity)
+                .is_some_and(|ms| ms.iter().any(|m| m.intent == a.id));
+            if !joined && !self.leave_waits.contains_key(&a.id) {
+                self.answered.push(a.id);
+            }
+            self.collect(Some((a.id, a.soul)));
+            return Ok(());
+        }
+        // #8500: stopped held part way: it goes up again from where it leans, answered here as a lowering is.
+        if ra.r != 0 {
+            ra.up = true;
+            ra.walking = false;
+            ra.still = 0;
+            ra.since = now;
+            self.say_arc(tree, activity, &ra, (RAISE, "souls:raise-asked", None), now);
+            let word = (now, Actor::Soul(a.soul), Cause::Intent(a.id));
+            if let Err(e) = regrip(&mut self.activities, tree, activity, RAISE, None, word) {
+                eprintln!("worldd: a raise's holds were not said as it went up again: {e}");
+            }
+            self.raising.insert(activity, ra);
+            self.answered.push(a.id);
             self.collect(Some((a.id, a.soul)));
             return Ok(());
         }
@@ -1043,6 +1600,189 @@ impl Engine {
     /// Whether crew `activity`'s part is on its way down: a raise turned back, or a lowering asked for.
     pub(super) fn raise_turned_back(&self, activity: Id) -> bool {
         self.raising.get(&activity).is_some_and(|ra| !ra.up)
+    }
+
+    /// The part of crew `activity` stopped held where it leans, if it is one: its raise given up (#9144), or stopped by a
+    /// body on its way down (#8500).
+    pub(super) fn raise_given_up_held(&self, activity: Id) -> Option<Id> {
+        self.raising
+            .get(&activity)
+            .filter(|ra| ra.parked && (ra.given_up || ra.r != 0))
+            .map(|ra| ra.part)
+    }
+
+    /// Why crew `activity`'s part waits on its way (#8500): a refusal naming the body in its arc (or the closed
+    /// container it is in), and that as what it was tested against, once it is said.
+    pub(super) fn raise_waits_for(&self, tree: &Tree, activity: Id) -> Option<Stated> {
+        let ra = self.raising.get(&activity)?;
+        let body = ra.blocked.filter(|b| b.said)?.body;
+        let words = |who: String| {
+            format!(
+                "{} waits on its way {}: {who} is where it turns through; next: {who} moves clear, and it goes on by itself",
+                show(ra.part),
+                if ra.up { "up" } else { "down" },
+            )
+        };
+        let name = ARC_BLOCKED_REFUSAL;
+        Some(crate::assembly::in_the_way(
+            name,
+            tree,
+            &self.closed,
+            body,
+            words,
+        ))
+    }
+
+    /// `body` as the world names it where it is in a part's way: itself, or the outermost closed container it is in
+    /// (#8998).
+    fn named(&self, tree: &Tree, body: Id) -> Id {
+        super::shown_as(tree, Some(&self.closed), body)
+    }
+
+    /// #8500: a raise turned back for `body` in its arc is not asked again at once by the build it is for: the place is
+    /// passed over ([`crate::assembly::Assembly::skip`], #8717) until that body has moved, or, for one of the build's
+    /// own members, for a minute, and the build says why. Nothing for a crew no build has.
+    fn pass_over(
+        &mut self,
+        tree: &Tree,
+        c: &Controller,
+        activity: Id,
+        ra: &Raising,
+        body: Id,
+        now: Micros,
+    ) {
+        let (Some((plan, slot, _)), Some(parent)) =
+            (ra.into, super::steps::member_parent(tree, activity))
+        else {
+            return;
+        };
+        let members = self.activities.members(parent).unwrap_or_default();
+        let joins = members.iter().map(|m| m.intent).collect();
+        let stood = match members.iter().any(|m| m.body == body) {
+            true => None,
+            false => c.body(body).map(|b| b.pose.position),
+        };
+        let Some(asm) = self.asm.as_mut() else {
+            return;
+        };
+        let reason =
+            crate::assembly::in_the_way(ARC_BLOCKED_REFUSAL, tree, &self.closed, body, |who| {
+                format!(
+                    "{} is laid down again: {who} stands where it turns through on its way up",
+                    show(ra.part)
+                )
+            });
+        asm.skip(tree, (plan, slot), reason, joins, stood, now);
+    }
+
+    /// Whether the part of crew `activity` waits for a body in its arc this tick (#8500, the module's notes), said once
+    /// a body has been in it for [`SAID_AFTER`] ticks. Its wait over, a raise is turned back and a lowering stopped held.
+    fn arc_waits(
+        &mut self,
+        tree: &mut Tree,
+        c: &mut Controller,
+        activity: Id,
+        ra: &mut Raising,
+        now: Micros,
+    ) -> R<bool> {
+        let found = match ra.r == ra.goal() {
+            false => {
+                let next = ra.geo.spec.toward(ra.r, ra.goal());
+                let samples = [ra.geo.node(ra.r)?, ra.geo.node(next)?];
+                let places = carry_room::places_at(tree, c, Some(&*self.slot_points()), now);
+                body_in_arc(tree, c, ra.ground, &ra.geo.spec, samples, &places, &[])?
+            }
+            true => None,
+        };
+        let Some(body) = found else {
+            if ra.blocked.take().is_some_and(|b| b.said) {
+                let phase = if ra.up { RAISE } else { LOWER };
+                self.say_arc(tree, activity, ra, (phase, ARC_CLEAR, None), now);
+            }
+            return Ok(false);
+        };
+        let was = ra.blocked;
+        let ticks = was.map_or(1, |b| b.ticks.saturating_add(1));
+        let mut said = was.is_some_and(|b| b.said && b.body == body);
+        if ticks >= SAID_AFTER && !said {
+            said = true;
+            let word = (RAISE_WAITS, ARC_BLOCKED, Some(body));
+            self.say_arc(tree, activity, ra, word, now);
+        }
+        let sent = was.is_some_and(|b| b.sent && b.body == body);
+        ra.blocked = Some(Blocked {
+            body,
+            ticks,
+            said,
+            sent,
+        });
+        // Its crew stands with it, or its lifter would walk out of reach of its hold. A carrier in the arc itself is
+        // walked on: the world's walk is what takes it to its place beside the part. A part nobody walks has none.
+        let crew = ra.bodies();
+        let over = ticks > WAIT;
+        if over || (ra.walking && !ra.driven && !crew.contains(&body)) {
+            for carrier in crew {
+                if !c.carried(carrier) {
+                    continue;
+                }
+                let (_, at) = stands(c, carrier)?;
+                let track = Track {
+                    link: None,
+                    line: vec![super::root_at(c, carrier, at)?],
+                    speed: PACE,
+                    to: ra.ground,
+                    arrive: None,
+                    hold: false,
+                };
+                c.carry_on(carrier, track)?;
+            }
+            ra.walking = ra.driven;
+        }
+        if over {
+            ra.blocked = None;
+            ra.still = 0;
+            if ra.up {
+                ra.up = false;
+                ra.walking = false;
+                self.turned_back(tree, activity, ra, ARC_BLOCKED, now);
+                self.pass_over(tree, c, activity, ra, body, now);
+            } else {
+                // One that went on by itself (a world started again, a lifter that stopped) has no lifter to stand it up.
+                ra.given_up |= ra.driven;
+                ra.parked = true;
+                self.held_over(tree, activity, ra, body, now);
+            }
+        }
+        Ok(true)
+    }
+
+    /// The world's word of a part that waits for a body in its arc, or goes on (#8500).
+    fn say_arc(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        ra: &Raising,
+        (phase, why, body): (&'static str, &'static str, Option<Id>),
+        now: Micros,
+    ) {
+        let body = body.map(|b| self.named(tree, b));
+        let until = match body {
+            Some(_) => now,
+            None => now + ra.geo.time(),
+        };
+        let word = self.member_recovery_word(tree, activity, ra.lifter, now);
+        self.activities.next = tree.next();
+        if let Err(e) = self.activities.carry_track_naming(
+            tree,
+            activity,
+            ra.part,
+            phase,
+            (ra.since, until),
+            (Some(why), body),
+            word,
+        ) {
+            eprintln!("worldd: a part's wait for a body was not said: {e}");
+        }
     }
 
     /// Whether crew `activity`'s raise stopped held (FOR-FABLE 15): it stands, and waits for its crew to ask again.
@@ -1115,6 +1855,93 @@ impl Engine {
     pub(super) fn raise_waits(&mut self, activity: Id) {
         if let Some(ra) = self.raising.get_mut(&activity) {
             ra.waited.clear();
+        }
+    }
+
+    /// Crew `activity`'s raise given up, its ticks failing (#9144, the module's notes): said [`RAISE_GIVEN_UP`]; then
+    /// lowered by itself from where it is, as a restart lowers it, unless a body stands where it would lie or it was
+    /// already on its way down: then it stops held where it is, its holds kept, said [`RAISE_HELD`] why
+    /// [`LOWER_BLOCKED`] (naming the body).
+    fn give_up(
+        &mut self,
+        tree: &mut Tree,
+        c: &mut Controller,
+        activity: Id,
+        ra: &mut Raising,
+        now: Micros,
+    ) {
+        // Its crew stops where it stands: the world's walk beside the part ends with the raise, so nobody is walked
+        // on past a part that no longer follows, out of reach of the hold it is said to keep.
+        for body in ra.bodies() {
+            if !c.carried(body) {
+                continue;
+            }
+            let stop = stands(c, body)
+                .and_then(|(_, at)| super::root_at(c, body, at))
+                .map(|at| Track {
+                    link: None,
+                    line: vec![at],
+                    speed: PACE,
+                    to: ra.ground,
+                    arrive: None,
+                    hold: false,
+                });
+            if let Err(e) = stop.and_then(|track| c.carry_on(body, track)) {
+                eprintln!(
+                    "worldd: {} was not stopped beside its given-up part: {e}",
+                    show(body)
+                );
+            }
+        }
+        let word = self.member_recovery_word(tree, activity, ra.lifter, now);
+        self.activities.next = tree.next();
+        if let Err(e) = self.activities.carry_track(
+            tree,
+            activity,
+            ra.part,
+            RAISE_GIVEN_UP,
+            (ra.since, now),
+            Some(TICKS_FAILED),
+            word,
+        ) {
+            eprintln!("worldd: a given-up raise was not said: {e}");
+        }
+        ra.failed = 0;
+        let in_way = in_the_way(c, ra);
+        if in_way.is_none() && !ra.given_up {
+            ra.given_up = true;
+            ra.up = false;
+            ra.settling = false;
+            // Nobody is walked: the part goes down by itself, as after a restart.
+            ra.walking = true;
+            ra.driven = true;
+            ra.still = 0;
+            unslide(ra, now);
+            self.turned_back(tree, activity, ra, TICKS_FAILED, now);
+            return;
+        }
+        // Held where it is: its crew's hands stay on it, and its next lowering is theirs to ask.
+        ra.given_up = true;
+        ra.parked = true;
+        ra.waited.clear();
+        if let Some(body) = in_way {
+            eprintln!(
+                "worldd: {} was not laid down: {} stands where it would lie",
+                show(ra.part),
+                show(body)
+            );
+        }
+        self.activities.next = tree.next();
+        if let Err(e) = self.activities.carry_track_naming(
+            tree,
+            activity,
+            ra.part,
+            RAISE_HELD,
+            (ra.since, now),
+            (Some(LOWER_BLOCKED), in_way),
+            word,
+        ) {
+            eprintln!("worldd: a given-up raise held was not said: {e}");
         }
     }
 
@@ -1312,29 +2139,16 @@ impl Engine {
                     Err(e) => {
                         eprintln!("worldd: a raise's tick was not written: {e}");
                         ra.failed += 1;
-                        // Given up after WAIT ticks in a row: its crew is let go and may leave; the part stays
-                        // where its last sample had it, and the failure stays in the log.
+                        // Given up after WAIT ticks in a row (#9144): said, and the part lowered from where it is
+                        // as a restart lowers it; never left leaning with nobody holding it. The failure stays in the log.
                         if ra.failed > WAIT {
                             eprintln!(
                                 "worldd: {}'s raise was given up: its ticks fail",
                                 show(activity)
                             );
-                            let word = self.member_recovery_word(tree, activity, ra.lifter, now);
-                            if let Err(e) = regrip(
-                                &mut self.activities,
-                                tree,
-                                activity,
-                                grips::RELEASED,
-                                None,
-                                word,
-                            ) {
-                                eprintln!("worldd: a given-up raise's holds were not let go: {e}");
-                            }
-                            if let Some(asm) = self.asm.as_mut() {
-                                asm.ended(activity);
-                            }
+                            self.give_up(tree, c, activity, &mut ra, now);
                         }
-                        ra.failed > WAIT
+                        false
                     }
                 },
                 // A take whose commit never came back: nothing was taken as far as the world knows; given up.
@@ -1376,6 +2190,13 @@ impl Engine {
         ra: &mut Raising,
         now: Micros,
     ) -> R<bool> {
+        #[cfg(debug_assertions)]
+        if ra.up && ra.r < test_fails_below() {
+            return Err(refusal(
+                "test-raise-tick-fails",
+                "WORLDD_TEST_RAISE_FAILS_BELOW_MM",
+            ));
+        }
         let ground = ra.ground;
         let on = |c: &Controller, b: Id| {
             stands(c, b)
@@ -1384,10 +2205,13 @@ impl Engine {
                 .map(|(_, p)| p)
         };
         let (lf, ff) = (on(c, ra.lifter), on(c, ra.footer));
+        // Every one of its crew where it stands (#9152), in the order of [`Raising::bodies`]; none when one is off its
+        // ground.
+        let feet = ra.feet(c);
         // A raise whose carrier no longer reaches its hold turns back: the part is laid down where it lay.
-        let reaches = match (lf, ff) {
-            (Some(l), Some(f)) => out_of_reach(&ra.carriers(l, f)?, ra.geo.node(ra.r)?).is_ok(),
-            _ => false,
+        let reaches = match &feet {
+            Some(feet) => out_of_reach(&ra.carriers(feet)?, ra.geo.node(ra.r)?).is_ok(),
+            None => false,
         };
         // On its slide into its slot (at most 0.15 m, its crew stepping with it) the raise's own geometry is not where the
         // part is: the reach is not judged against it.
@@ -1397,18 +2221,67 @@ impl Engine {
             ra.still = 0;
             self.turned_back(tree, activity, ra, "souls:carrier-out-of-reach", now);
         }
+        // #8500: nothing turns through a body. The part waits, and goes on from here once its arc is clear.
+        let waits = self.arc_waits(tree, c, activity, ra, now)?;
+        if ra.parked {
+            return Ok(false);
+        }
+        // One of its crew that stands in the arc before it is walked is sent out beside the part first, the rest where
+        // they are: a lifter straight out to its own line, the footer to its place beside the base.
+        if let Some(b) = ra.blocked.as_mut().filter(|b| !b.sent && !ra.walking)
+            && let Some(at) = on(c, b.body)
+        {
+            let class = super::body_class(c, b.body);
+            let place = match b.body == ra.lifter {
+                true => Some(ra.lead),
+                false => ra.more.iter().find(|l| l.body == b.body).map(|l| l.place),
+            };
+            let out = match place {
+                Some(p) => Some(ra.geo.place_at(p, ra.geo.r_at(p, at), class)),
+                None if b.body == ra.footer => Some(ra.geo.footer_for(class)),
+                None => None,
+            };
+            if let Some(out) = out
+                && way_is_ground(c, town, ra.ground, b.body, at, out)
+            {
+                // At its own feet's height: the place reads the part's foot's, which may still be off the ground.
+                let out = Vec3 { y: at.y, ..out };
+                let track = Track {
+                    link: None,
+                    line: vec![super::root_at(c, b.body, out)?],
+                    speed: PACE,
+                    to: ra.ground,
+                    arrive: None,
+                    hold: false,
+                };
+                c.carry_on(b.body, track)?;
+                b.sent = true;
+            }
+        }
         let end = ra
             .geo
-            .lifter_for(ra.goal(), super::body_class(c, ra.lifter));
-        // The world walks the lifter beside the part, from where it is, over ground it stands on.
+            .place_at(ra.lead, ra.goal(), super::body_class(c, ra.lifter));
+        // The world walks the lifter beside the part, from where it is, over ground it stands on. Every walk of the crew
+        // here is at the walker's own feet's height (level ground, as a rack stands on): the part's foot may still be
+        // held above the ground it is to stand on, and one walked up to it stands on nothing when the part is seated.
         if !ra.walking
+            && ra.blocked.is_none()
             && let Some(l) = lf
             && way_is_ground(c, town, ra.ground, ra.lifter, l, end)
         {
+            // #9152: each lifter walks as much slower than [`PACE`] as its way beside the part is shorter than the
+            // part is long, so every one of them is beside its own hold as the part turns at the pace it always did.
+            let height = i128::from(ra.geo.spec.height.max(1));
+            let pace = |place: Place| {
+                let own = i128::from((place.lying - place.standing).abs());
+                i64::try_from(i128::from(PACE) * own / height)
+                    .unwrap_or(PACE)
+                    .clamp(1, PACE)
+            };
             let track = Track {
                 link: None,
-                line: vec![super::root_at(c, ra.lifter, end)?],
-                speed: PACE,
+                line: vec![super::root_at(c, ra.lifter, Vec3 { y: l.y, ..end })?],
+                speed: pace(ra.lead),
                 to: ra.ground,
                 arrive: None,
                 hold: false,
@@ -1429,7 +2302,7 @@ impl Engine {
             {
                 let track = Track {
                     link: None,
-                    line: vec![super::root_at(c, ra.footer, place)?],
+                    line: vec![super::root_at(c, ra.footer, Vec3 { y: f.y, ..place })?],
                     speed: PACE,
                     to: ra.ground,
                     arrive: None,
@@ -1442,13 +2315,47 @@ impl Engine {
                     );
                 }
             }
+            // #9152: and each further lifter beside its own post to where its place ends. One with no ground
+            // straight there stays where it is, and the raise turns back when it no longer reaches.
+            for l in ra.more.clone() {
+                let to = ra
+                    .geo
+                    .place_at(l.place, ra.goal(), super::body_class(c, l.body));
+                let Some(at) = on(c, l.body) else {
+                    continue;
+                };
+                if apart(at, to) == 0 || !way_is_ground(c, town, ra.ground, l.body, at, to) {
+                    continue;
+                }
+                let speed = pace(l.place);
+                let track = Track {
+                    link: None,
+                    line: vec![super::root_at(c, l.body, Vec3 { y: at.y, ..to })?],
+                    speed,
+                    to: ra.ground,
+                    arrive: None,
+                    hold: false,
+                };
+                if let Err(e) = c.carry_on(l.body, track) {
+                    eprintln!(
+                        "worldd: {} was not walked beside its part: {e}",
+                        show(l.body)
+                    );
+                }
+            }
+        }
+        if waits {
+            if let Some(feet) = &feet {
+                face_holds(c, &ra.carriers(feet)?, ra.geo.node(ra.r)?);
+            }
+            return Ok(false);
         }
         // The part follows its lifter, only ever the way it is going, a step a tick at most. With no lifter on its
         // ground it goes on by itself: never left part way.
         ra.driven |= ra.still >= STILL;
         let want = match lf {
             Some(l) if apart(l, end) <= NEAR || ra.driven => ra.goal(),
-            Some(l) => ra.geo.r_of(l),
+            Some(l) => ra.geo.r_at(ra.lead, l),
             None => ra.goal(),
         };
         let want = if ra.up {
@@ -1487,8 +2394,8 @@ impl Engine {
             self.activities.carry_grips(tree, activity, &hands, word)?;
         }
         // Each carrier faces its hold.
-        if let (Some(l), Some(f)) = (lf, ff) {
-            face_holds(c, &ra.carriers(l, f)?, ra.geo.node(ra.r)?);
+        if let Some(feet) = &feet {
+            face_holds(c, &ra.carriers(feet)?, ra.geo.node(ra.r)?);
         }
         if ra.r != ra.goal() {
             return Ok(false);
@@ -1552,17 +2459,20 @@ impl Engine {
                 let speed = i64::try_from(far * 1_000_000 / i128::from((t1 - t0).max(1)))
                     .unwrap_or(PACE)
                     .max(1);
-                let (Some(l), Some(f)) = (lf, ff) else {
+                let Some(feet) = &feet else {
                     ra.up = false;
                     ra.walking = false;
                     self.turned_back(tree, activity, ra, "souls:carrier-out-of-reach", now);
                     return Ok(false);
                 };
-                let carriers = ra.carriers(l, f)?;
+                let carriers = ra.carriers(feet)?;
                 let goal = |at: Vec3| Vec3::new(at.x + dx, at.y, at.z + dz);
-                let steps = carriers.map(|h| {
-                    far > 0 && way_is_ground(c, town, ra.ground, h.body, h.feet, goal(h.feet))
-                });
+                let steps: Vec<bool> = carriers
+                    .iter()
+                    .map(|h| {
+                        far > 0 && way_is_ground(c, town, ra.ground, h.body, h.feet, goal(h.feet))
+                    })
+                    .collect();
                 if !slide_reaches(&carriers, from, to, &steps)?
                     || carriers
                         .iter()
@@ -1600,9 +2510,9 @@ impl Engine {
             } else {
                 to
             };
-            let reached = match (lf, ff) {
-                (Some(l), Some(f)) => out_of_reach(&ra.carriers(l, f)?, pose).is_ok(),
-                _ => false,
+            let reached = match &feet {
+                Some(feet) => out_of_reach(&ra.carriers(feet)?, pose).is_ok(),
+                None => false,
             };
             if !reached {
                 let last = ra
@@ -1683,6 +2593,369 @@ impl Engine {
             }
         }
         Ok(false)
+    }
+}
+
+/// #9144: a debug build's failing raise, as the seat delay and the part barrier are a debug build's (`serve.rs`): with
+/// `$WORLDD_TEST_RAISE_FAILS_BELOW_MM` set, every tick of a part on its way up fails, writing nothing, once its lifter is
+/// nearer its base than that many mm, so a test can drive a raise given up part way. Unset, no tick fails.
+#[cfg(debug_assertions)]
+fn test_fails_below() -> i64 {
+    static BELOW: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *BELOW.get_or_init(|| {
+        std::env::var("WORLDD_TEST_RAISE_FAILS_BELOW_MM")
+            .ok()
+            .and_then(|s| s.parse::<i64>().ok())
+            .map_or(i64::MIN, |mm| mm.saturating_mul(1000))
+    })
+}
+
+/// `raise.not-at-slot`'s words for a part whose foot is `off` µm from slot `k` of `bay` and turned `cos` thousandths
+/// from the slot's turn, `turn_mdeg` from the bay's frames: how far and how turned, then the step, which
+/// `replica::intents::answer_detail` keeps whole when the words are cut (#9085).
+fn not_at_slot(part: Id, k: u64, bay: Id, off: i64, cos: i128, turn_mdeg: i64) -> String {
+    format!(
+        "{}'s foot is {} mm from slot {k} of {} (at most {} mm), turned {cos} thousandths from its turn (at least \
+         {INTO_COS}); next: lay it with its foot at the slot, {}",
+        show(part),
+        off / 1000,
+        show(bay),
+        INTO_NEAR / 1000,
+        match turn_mdeg {
+            0 => "its face as the bay's frames face".to_owned(),
+            t =>
+                format!("its face as the slot faces: turned {t} millidegrees from the bay's frames"),
+        }
+    )
+}
+
+#[cfg(test)]
+mod not_at_slot_tests {
+    use super::*;
+    use replica::ids::Scope;
+
+    /// #8500: a plain post (no rack's part) tilts about its foot past bodies on open ground. Raised and lowered with its
+    /// two carriers at their places it meets nobody. A third body 1.5 m out along it is met before the post comes down to
+    /// its head, and is named; one 1 m off its side is not met; a carrier that stands in its line is named too.
+    #[test]
+    fn i8500_a_post_is_stopped_above_a_body_in_its_arc() {
+        use replica::bodies::{Class, Family, Resource};
+        use replica::encode::Name;
+        use replica::kinds::sizes::{Build, Size};
+        use replica::pose::{Frame, Pose, Support};
+        use sim::activity::carry::Load;
+
+        let generated = testworld::generate(1, 0).expect("the synthetic world");
+        let imported = import_eden::load(&generated.text).expect("the imported world");
+        let (tree, ground) = (&imported.tree, imported.nodes["ground"]);
+        let entry = replica::rules::json::parse(
+            r#"{"geometry":{"bounds_mm":[100,3000,100]},"points":{"foot":{"role":"contact","at_mm":[0,0,0]},
+                "low":{"role":"grip","at_mm":[0,600,0]},"high":{"role":"grip","at_mm":[0,2400,0]}}}"#,
+        )
+        .unwrap();
+        let (load, spec) = (Load::of(&entry).unwrap(), Spec::of(&entry).unwrap());
+        // The box judged is the one a carry of the same entry has.
+        assert_eq!(
+            (load.half, load.middle),
+            (
+                Vec3::new(spec.half_width, spec.height / 2, spec.half_thick),
+                Vec3::new(0, spec.height / 2, 0)
+            )
+        );
+        let square = vec![
+            [-20_000, 0, -20_000],
+            [20_000, 0, -20_000],
+            [20_000, 0, 20_000],
+            [-20_000, 0, 20_000],
+        ];
+        let floor = sim::mover::Surface::new(
+            ground,
+            vec![sim::ground::Piece {
+                outline: vec![square.clone()],
+                vertices: square,
+                triangles: vec![[0, 2, 1], [0, 3, 2]],
+                ground: sim::gaits::Ground::Dry,
+            }],
+        );
+        let id = |n| Id::new(replica::ids::Scope([0x85; 16]), n).unwrap();
+        // Standing at the origin, laid toward +z (its own front).
+        let geo = Raise::down(spec, Vec3::ZERO, Quat::IDENTITY, None, Vec3::new(M, 0, 0)).unwrap();
+        let bodies = |feet: &[Vec3]| {
+            let mut c = Controller::new();
+            for (k, at) in feet.iter().enumerate() {
+                let pose = Pose {
+                    frame: Frame {
+                        node: ground,
+                        slot: None,
+                    },
+                    position: *at,
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: ground,
+                        height: 0,
+                    },
+                };
+                let placed = floor
+                    .place_built(
+                        id(k as u64 + 1),
+                        pose.frame,
+                        *at,
+                        Quat::IDENTITY,
+                        Build::STANDARD,
+                    )
+                    .unwrap();
+                let leg = |s: &str| Resource {
+                    name: Name::new(s).unwrap(),
+                    class: Class::Locomotion,
+                    slot: None,
+                };
+                let family = Family {
+                    name: Name::new("souls:humanoid").unwrap(),
+                    resources: vec![leg("souls:leg-left"), leg("souls:leg-right")],
+                };
+                c.add_built(family, placed, Build::STANDARD).unwrap();
+            }
+            c
+        };
+        // The part's way from `r` to `goal`, a sample at a time: how far it comes, and who stops it.
+        let way = |feet: &[Vec3], mut r: i64, goal: i64| {
+            let c = bodies(feet);
+            let places = carry_room::PlacesAt::new();
+            while r != goal {
+                let next = spec.toward(r, goal);
+                let samples = [geo.node(r).unwrap(), geo.node(next).unwrap()];
+                if let Some(b) =
+                    body_in_arc(tree, &c, ground, &spec, samples, &places, &[]).unwrap()
+                {
+                    return (r, Some(b));
+                }
+                r = next;
+            }
+            (r, None)
+        };
+        let (h, crew) = (
+            spec.height,
+            [geo.lifter_at(0), geo.footer_for(Size::Standard)],
+        );
+        assert_eq!(way(&crew, 0, h), (h, None), "its carriers beside its foot");
+        assert_eq!(
+            way(&[geo.lifter_at(h), crew[1]], h, 0),
+            (0, None),
+            "and on its way up"
+        );
+        let aside = Vec3::new(M, 0, 1_500_000);
+        assert_eq!(
+            way(&[crew[0], crew[1], aside], 0, h),
+            (h, None),
+            "a body off its side"
+        );
+        let ahead = Vec3::new(0, 0, 1_500_000);
+        let (r, met) = way(&[crew[0], crew[1], ahead], 0, h);
+        assert_eq!(met, Some(id(3)), "the body it would come down on");
+        // The post's under side over the edge of that body nearest its foot, µm above the ground.
+        let near = ahead.z - Build::STANDARD.size.radius_mm() * 1000;
+        let [lean, rise] = spec.tilt(r).map(i128::from);
+        let over = (i128::from(near) * rise - i128::from(spec.half_thick * M)) / lean.max(1);
+        assert!(
+            r > 0 && over >= i128::from(Build::STANDARD.height_mm * 1000),
+            "it leans, stopped above that body's head: {over} µm at r {r}"
+        );
+        let (_, met) = way(&[Vec3::new(0, 0, 600_000), crew[1]], h, 0);
+        assert_eq!(met, Some(id(1)), "a carrier in its line");
+    }
+
+    /// #8500: a part held where it leans, somebody seated under it: a lowering asked again is refused at once, naming
+    /// that body, and nothing is said or moved, however often it is asked. Somebody in a place whose point is not known
+    /// (#9097) stops nothing: the lowering begins.
+    #[test]
+    fn i8500_a_lowering_over_a_seated_body_is_refused_before_it_begins() {
+        for known in [true, false] {
+            let (mut e, mut tree, mut c, mut a) = super::super::turning::support_tests::fixture(
+                Some(Vec3::new(8 * M, 0, 0)),
+                400_000,
+            );
+            let activity = a.target.unwrap();
+            let crew: Vec<Id> = e
+                .activities
+                .members(activity)
+                .unwrap()
+                .iter()
+                .map(|m| m.body)
+                .collect();
+            let third = c.ids().find(|b| !crew.contains(b)).unwrap();
+            let ground = c.body(third).unwrap().pose.frame.node;
+            let part = e.carries[&activity].board;
+            // A place its ground's entry gives a point for, 5 m off, 0.45 m up; and one nothing gives a point for.
+            let on = tree.node(tree.handle(ground).unwrap()).unwrap();
+            let kind = plain(on.kind().as_str()).to_owned();
+            let entry = format!(
+                r#"{{"{}":{{"points":{{"by":{{"at_mm":[5000,0,600]}}}},"slots":{{"by":{{"admits":"body",
+                    "at_mm":[5000,450,0],"stand":"by"}}}}}}}}"#,
+                kind
+            );
+            *e.seat_entries.write().unwrap() =
+                std::sync::Arc::new(replica::rules::json::parse(&entry).unwrap());
+            let node = ground;
+            let slot = if known {
+                (0..4)
+                    .find(|n| (e.slot_points())(&tree, ground, *n).is_some())
+                    .expect("its entry gives the point")
+            } else {
+                999
+            };
+            let legs = replica::bodies::SkillShape {
+                name: replica::encode::Name::new("souls:sit").unwrap(),
+                claims: vec![replica::bodies::Want::All(
+                    replica::bodies::Class::Locomotion,
+                )],
+                blocks: Vec::new(),
+                cancelled_by: Vec::new(),
+            };
+            let driver = c.claim(third, &legs).unwrap();
+            let frame = replica::pose::Frame {
+                node,
+                slot: Some(slot),
+            };
+            c.slot_in(third, driver, frame, 0).unwrap();
+            let places = carry_room::places_at(&tree, &c, Some(&*e.slot_points()), 0);
+            assert_eq!(places[&(node, slot)].is_some(), known);
+            // The part's foot 0.9 m short of that place, leaning low over it.
+            let foot = Vec3::new(5 * M, 0, -900_000);
+            let spec = Spec {
+                height: 2_438_000,
+                half_width: 500_000,
+                half_thick: 40_000,
+                crew: 2,
+                symmetric: false,
+            };
+            let geo = Raise::down(
+                spec,
+                foot,
+                Quat::IDENTITY,
+                None,
+                Vec3::new(foot.x + M, 0, foot.z),
+            )
+            .unwrap();
+            // As far down as it comes before it meets that body, were its place known.
+            let mut r = 0;
+            if known {
+                loop {
+                    let next = spec.toward(r, spec.height);
+                    let two = [geo.node(r).unwrap(), geo.node(next).unwrap()];
+                    let met = body_in_arc(&tree, &c, ground, &spec, two, &places, &[]).unwrap();
+                    if met == Some(third) {
+                        break;
+                    }
+                    assert_ne!(next, spec.height, "it never comes down on the seated body");
+                    r = next;
+                }
+            } else {
+                r = spec.height / 2;
+            }
+            let town = super::super::turning::support_tests::town(&e, &tree, &a);
+            let carry = e.carries.remove(&activity);
+            e.raising.insert(
+                activity,
+                Raising {
+                    geo,
+                    part,
+                    ground,
+                    lifter: crew[0],
+                    footer: crew[1],
+                    up: false,
+                    r,
+                    by: (a.id, a.soul),
+                    reach: 0,
+                    carry,
+                    walking: false,
+                    settling: false,
+                    still: 0,
+                    driven: false,
+                    waited: Out::default(),
+                    failed: 0,
+                    since: 0,
+                    grip: ("foot".to_owned(), Vec3::ZERO),
+                    into: None,
+                    slide: None,
+                    parked: true,
+                    given_up: false,
+                    blocked: None,
+                    lead: Place::lead(&spec),
+                    more: Vec::new(),
+                },
+            );
+            a.verb = Verb::Lower;
+            a.params.clear();
+            e.activities.stream.clear();
+            for _ in 0..3 {
+                let asked = e.raise_act(&mut tree, &c, &Slots::default(), &town, &a, 0);
+                if known {
+                    let no = asked.expect_err("somebody sits under it");
+                    assert_eq!(no.name, LOWER_BLOCKED_REFUSAL);
+                    assert!(no.detail.contains(&show(third)), "{}", no.detail);
+                    assert!(e.raise_parked(activity), "held as it was");
+                    assert!(e.activities.stream.is_empty(), "nothing said");
+                    continue;
+                }
+                asked.expect("nobody known to be in its way");
+                assert!(!e.raise_parked(activity), "it goes down");
+                break;
+            }
+            if !known {
+                continue;
+            }
+            // Somebody in a closed container is never named (#8998): the container is, here the one the seat is on.
+            e.closed.insert(kind);
+            let names = |words: &str| (words.contains(&show(ground)), words.contains(&show(third)));
+            let asked = e.raise_act(&mut tree, &c, &Slots::default(), &town, &a, 0);
+            assert_eq!(names(&asked.unwrap_err().detail), (true, false));
+            let mut ra = e.raising.remove(&activity).unwrap();
+            ra.parked = false;
+            ra.blocked = Some(Blocked {
+                body: third,
+                ticks: SAID_AFTER,
+                said: true,
+                sent: false,
+            });
+            let word = (RAISE_WAITS, ARC_BLOCKED, Some(third));
+            e.say_arc(&mut tree, activity, &ra, word, 0);
+            e.held_over(&mut tree, activity, &ra, third, 0);
+            e.raising.insert(activity, ra);
+            let waits = e.raise_waits_for(&tree, activity).unwrap();
+            assert_eq!(names(&waits.refusal.detail), (true, false));
+            let tested = sim::activity::Tested::AtRest {
+                thing: Some(ground),
+                loose: false,
+            };
+            assert_eq!(waits.tested, Some(tested));
+            let said: Vec<_> = (e.activities.stream.iter())
+                .flat_map(|e| e.events.iter().flatten())
+                .filter_map(|v| v.fields.get(&7).cloned())
+                .collect();
+            assert_eq!(said, [ground.to_value(), ground.to_value()]);
+        }
+    }
+
+    /// #9085: with six-digit ids, a negative turn and a five-digit distance, `raise.not-at-slot`'s words are over the
+    /// 240 bytes an answer carries; the answer keeps the step, with the turn to lay the part at, whole.
+    #[test]
+    fn i9085_a_long_not_at_slot_keeps_its_turn() {
+        let id = |n| Id::new(Scope([0xab; 16]), n).unwrap();
+        let words = not_at_slot(id(123_456), 2, id(654_321), 12_345_000, -999, -135_000);
+        assert!(words.len() > replica::intents::DETAIL_MOST, "{words}");
+        let said = replica::intents::answer_detail(&words).unwrap();
+        assert!(said.len() <= replica::intents::DETAIL_MOST, "{said}");
+        assert!(
+            said.ends_with(
+                "…; next: lay it with its foot at the slot, its face as the slot faces: turned -135000 \
+                 millidegrees from the bay's frames"
+            ),
+            "{said}"
+        );
+        assert!(
+            said.starts_with("ab:123456's foot is 12345 mm from slot 2 of ab:654321"),
+            "{said}"
+        );
     }
 }
 

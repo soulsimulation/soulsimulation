@@ -110,6 +110,11 @@ pub struct Who {
     /// Where it would rise from, for a body held in a place as the world's seats hold it (#8000): its place is judged
     /// by that rise. None for a body in no place, or one read off the tree, judged as before.
     pub rise: Option<Arc<Rise>>,
+    /// Where it sits or lies, for a body in a place (#9097): its thing's floor and the point there, µm, as
+    /// [`crate::setdown::body_on`] reads it with the thing's entry, however far its thing's origin is. None for a body in
+    /// no place, one whose place is not known (its thing away on its own course, a place nothing gives a point for),
+    /// or one read off the tree; one held by a seat is then judged where [`Self::rise`] has it.
+    pub held_at: Option<(Id, Vec3)>,
 }
 
 /// The ground on one side of the change: the route map, each ability mask's parts, each mask's part with the most
@@ -130,6 +135,8 @@ struct Sides {
     places: BTreeMap<Id, (Id, Vec3)>,
     /// Each slot (its thing and number) a box the change newly stands meets where a body sits or lies in it.
     filled: BTreeSet<(Id, u64)>,
+    /// #8844: what the slots a thing lists no point for are judged by ([`Unlisted`]).
+    unlisted: Unlisted,
     /// Where the rise of each held body judged ends after the change: found once, when the change is checked, and read
     /// again on its commit tick.
     rises: Rises,
@@ -238,7 +245,7 @@ impl Side {
             build: r.build,
             has,
         };
-        let to = find_rise(&on, r, &|_| false, None).ok()??.to();
+        let to = find_rise(&on, r, &|_| false, None, None).ok()??.to();
         Some(End {
             to,
             out: !on.sealed(to),
@@ -569,9 +576,10 @@ impl Sides {
     ) -> Sides {
         let b = Side::of(b, b_tops);
         let places = places(before, zone, ground, &b.map);
-        let (filled, near) = filled_near(before, after, part, ground, &places, true);
+        let (filled, near, unlisted) = filled_near(before, after, part, ground, &places, true);
         Sides {
             filled,
+            unlisted,
             near,
             places,
             before: b,
@@ -579,6 +587,27 @@ impl Sides {
             rises: Rises::default(),
         }
     }
+}
+
+/// #8844: what judges a body by where the world's seats hold it ([`Who::rise`]: its seat's point as the thing's entry
+/// gives it, the same entry [`crate::setdown::body_on`] reads), however far its thing's origin is from the change, and
+/// a slot its thing lists no point for (a stage's place, a bench's in a world seeded from facts): the boxes the change
+/// newly stands, in the open ground's frame, the things within [`REACH`] of them, each with the slots it lists a point
+/// for, and each floor's frame. One held by no seat in a slot listed with no point, on a thing near a box, is not known,
+/// and the change is refused.
+#[derive(Default)]
+struct Unlisted {
+    new: Vec<Solid>,
+    listed: BTreeMap<Id, BTreeSet<u64>>,
+    frames: BTreeMap<Id, Option<crate::ground::scene::Xform>>,
+}
+
+/// Whether a box of `new` meets a body sitting or lying at `p` (the open ground's frame, µm): within its radius of the
+/// point, from it up to [`SEATED`] above it.
+fn meets(new: &[Solid], p: Vec3) -> bool {
+    let r = Size::Standard.radius_mm() * 1000;
+    new.iter()
+        .any(|s| s.y1 > p.y && s.y0 < p.y + SEATED * 1000 && within(&s.ring, [p.x, p.z], r))
 }
 
 /// What makes two boxes the same box: their corners and height span.
@@ -635,10 +664,10 @@ fn filled_near(
     ground: Id,
     places: &BTreeMap<Id, (Id, Vec3)>,
     skip: bool,
-) -> (BTreeSet<(Id, u64)>, BTreeSet<Id>) {
+) -> (BTreeSet<(Id, u64)>, BTreeSet<Id>, Unlisted) {
     let (mut out, mut near) = (BTreeSet::new(), BTreeSet::new());
     let (Some(gb), Some(ga)) = (before.handle(ground), after.handle(ground)) else {
-        return (out, near);
+        return (out, near, Unlisted::default());
     };
     let mut new: Vec<Solid> = Vec::new();
     // Under a ground the change names only for its tiles, only what it names can have a box it did not (#8464, as
@@ -675,10 +704,10 @@ fn filled_near(
         new.extend(now.into_iter().filter(|s| !was.contains(&key(s))));
     }
     if new.is_empty() {
-        return (out, near);
+        return (out, near, Unlisted::default());
     }
     // Only things within reach of a new box are read for their slots.
-    let r = Size::Standard.radius_mm() * 1000;
+    let mut listed = BTreeMap::new();
     let far = REACH * 1000;
     let free = FREE_NEAR * 1000;
     let mut bb = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
@@ -731,16 +760,21 @@ fn filled_near(
         else {
             continue;
         };
+        let these: &mut BTreeSet<u64> = listed.entry(thing).or_default();
         for (slot, p) in slots {
-            if new
-                .iter()
-                .any(|s| s.y1 > p.y && s.y0 < p.y + SEATED * 1000 && within(&s.ring, [p.x, p.z], r))
-            {
+            these.insert(slot);
+            if meets(&new, p) {
                 out.insert((thing, slot));
             }
         }
     }
-    (out, near)
+    // `frames` holds every floor a thing stands on: each place's patch was read above, near the boxes or not.
+    let unlisted = Unlisted {
+        new,
+        listed,
+        frames,
+    };
+    (out, near, unlisted)
 }
 
 /// Whether `o` lies within `d` of the extent `e` (x and z: least x, least z, most x, most z).
@@ -894,6 +928,7 @@ impl Guard {
                 at,
                 thing,
                 slot: None,
+                place_unknown: false,
             })
         };
         if frame.slot.is_some() && self.touched.contains(&frame.node) {
@@ -927,6 +962,7 @@ impl Guard {
                         at: r.here.point,
                         thing: Some((frame.node, Use::In)),
                         slot: Some(slot),
+                        place_unknown: false,
                     });
                 }
             } else if let Some(&(patch, p)) = s.places.get(&frame.node)
@@ -942,12 +978,52 @@ impl Guard {
                         at: p,
                         thing: None,
                         slot: None,
+                        place_unknown: false,
                     });
                 }
             }
             // Else in use when a new box fills what it sits or lies in, where it sits or lies.
             if s.filled.contains(&(frame.node, slot)) {
                 return fail(IN_USE, Some((frame.node, Use::In)));
+            }
+            // #8844: where the world's seats hold it, however far its thing's origin: in use when a new box meets it
+            // there, named with that place (its floor and point there, its slot). Held by no seat, in a slot its thing
+            // lists no point for, on a thing near a new box: where it is is not known, and it is in use too, saying
+            // so; never passed over.
+            // #9097: where it is, by the place's entry, for a body held by a seat or by none.
+            let u = &s.unlisted;
+            let here = w.held_at.or_else(|| {
+                let h = &w.rise.as_ref()?.here;
+                (h.thing == frame.node).then_some((h.floor, h.point))
+            });
+            let on = here.and_then(|(floor, point)| {
+                let p = u.frames.get(&floor)?.as_ref()?.point(point).ok()?;
+                Some(((floor, point), p))
+            });
+            let in_use = |node, at, place_unknown| {
+                Some(Unsafe {
+                    name: IN_USE,
+                    soul: w.soul,
+                    node,
+                    at,
+                    thing: Some((frame.node, Use::In)),
+                    slot: Some(slot),
+                    place_unknown,
+                })
+            };
+            match on {
+                Some(((floor, point), p)) if meets(&u.new, p) => {
+                    return in_use(floor, point, false);
+                }
+                Some(_) => {}
+                None if u
+                    .listed
+                    .get(&frame.node)
+                    .is_some_and(|l| !l.contains(&slot)) =>
+                {
+                    return in_use(frame.node, at, true);
+                }
+                None => {}
             }
             return None;
         }

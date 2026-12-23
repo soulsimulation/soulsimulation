@@ -578,7 +578,9 @@ fn spans(y0: i64, y1: i64, floor: i64) -> bool {
 /// there ([`scene::low`]), higher than a stride clears ([`scene::STRIDE`]) and walked `round` (#5916: a bucket, a
 /// crate's lid, or any such low box no top carries), never into. A low box wide enough on the open ground is stood on
 /// ([`scene::box_tops`]); one no higher than a stride (a beam lying on the ground) is stepped over.
-fn blocks(y0: i64, y1: i64, round: bool, floor: i64) -> bool {
+/// A caller checking a proposed loose box uses `round = true`: no
+/// walkable top is supplied by a load just taken out of a crew.
+pub fn blocks(y0: i64, y1: i64, round: bool, floor: i64) -> bool {
     spans(y0, y1, floor)
         || (round && y0 < y1 && scene::low(y1 - floor) && y1 - floor > scene::STRIDE)
 }
@@ -1434,6 +1436,26 @@ pub fn terrain_only(part: &Part, ground: Id) -> bool {
     tiles
 }
 
+/// The things in `parent` that hold a standing place ([`scene::F_WHILE_JOINED`]). In a world that never held one its
+/// children are not read.
+fn standing_in(tree: &Tree, parent: Id) -> Vec<Id> {
+    if !tree.ever_held(scene::F_WHILE_JOINED) {
+        return Vec::new();
+    }
+    let things = tree.handle(parent).and_then(|h| tree.children(h));
+    let mut out = Vec::new();
+    for &c in things.unwrap_or(&[]) {
+        let held = tree.children(c).unwrap_or(&[]).iter().any(|&f| {
+            tree.node(f)
+                .is_some_and(|n| n.fields().contains_key(&scene::F_WHILE_JOINED))
+        });
+        if let Some(n) = tree.node(c).filter(|_| held) {
+            out.push(n.id());
+        }
+    }
+    out
+}
+
 fn changed_with(before: &Tree, part: &Part, ends: bool) -> Vec<Id> {
     let mut ids = Vec::new();
     for e in &part.effects {
@@ -1457,27 +1479,14 @@ fn changed_with(before: &Tree, part: &Part, ends: bool) -> Vec<Id> {
                 if before.handle(*node).is_some_and(solid) {
                     ids.push(*node);
                 }
-                // A standing place beside it, in the parent it leaves or the one it goes to, is there only while
-                // nothing lies over it (racks T6, `scene::braced`): its thing's ground is read again.
+                // A standing place beside it, in the parent it leaves or the one it goes to, is there only while a
+                // part lies under it and nothing over it (racks T6, `scene::braced`): its thing's ground is read again.
                 let from = before
                     .handle(*node)
                     .and_then(|h| before.node(h))
                     .and_then(|n| n.parent());
                 for p in [from, Some(pose.frame.node)].into_iter().flatten() {
-                    for &c in before
-                        .handle(p)
-                        .and_then(|h| before.children(h))
-                        .unwrap_or(&[])
-                    {
-                        let held = before.children(c).unwrap_or(&[]).iter().any(|&f| {
-                            before
-                                .node(f)
-                                .is_some_and(|n| n.fields().contains_key(&scene::F_WHILE_JOINED))
-                        });
-                        if let Some(n) = before.node(c).filter(|_| held) {
-                            ids.push(n.id());
-                        }
-                    }
+                    ids.extend(standing_in(before, p));
                 }
                 continue;
             }
@@ -1487,9 +1496,18 @@ fn changed_with(before: &Tree, part: &Part, ends: bool) -> Vec<Id> {
             match &c.change {
                 // A node made with no field a scene is read from (a chalk mark set down, E4 #2772) cuts no ground.
                 Change::Create { fields, .. } if !SHAPE.iter().any(|f| fields.contains_key(f)) => {}
-                Change::Create { node, .. }
-                | Change::Remove { node }
-                | Change::Reparent { node, .. } => ids.push(*node),
+                // As a transfer's, a standing place beside a part a creator places, removes or moves is read again.
+                Change::Create { node, pose, .. } | Change::Reparent { node, pose, .. } => {
+                    ids.push(*node);
+                    ids.extend(standing_in(before, pose.frame.node));
+                }
+                Change::Remove { node } => {
+                    ids.push(*node);
+                    let parent = before.handle(*node).and_then(|h| before.node(h));
+                    if let Some(p) = parent.and_then(|n| n.parent()) {
+                        ids.extend(standing_in(before, p));
+                    }
+                }
                 Change::Set { node, field, .. } | Change::Rows { node, field, .. }
                     if SHAPE.contains(field) =>
                 {
@@ -1587,6 +1605,7 @@ mod cut_round_tests {
                 y0: 0,
                 y1: 2_438_000,
                 loose: false,
+                lying: false,
             }],
             ..Scene::default()
         };

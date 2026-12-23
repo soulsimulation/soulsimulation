@@ -528,3 +528,146 @@ async fn a6585_a_pages_put_flood_makes_at_most_two_calls_at_once() {
     );
     println!("#6585 A3: {sent} puts, {taken} calls, at most {most} at once, {busy} answered busy");
 }
+
+/// #9081: a page's view token holds its own world's grants (the directory mints it for the world the page names), so
+/// its sign-in fits an intent's frame and the gateway holds every message to it, a sign-in too. A world's page with 41
+/// of the account's Souls (about 1.9 KB) is started and renewed on the open socket; a token naming 150 (about 6.6 KB,
+/// as one for every world of a large account did) is closed 1009 `message.too-big`, refused from its length.
+#[tokio::test]
+async fn i9081_a_worlds_view_sign_in_fits_the_frame_and_every_message_is_held_to_it() {
+    const KEY: [u8; 32] = [0x5a; 32];
+    let (gw, url) = start("view-sign-in", Tokens::default()).await;
+    let _ = gw.view_key.set(ViewKey::new(KEY));
+    let token = |n: u64| {
+        let grants: Vec<String> = (1..=n).map(|n| soul(n).to_text()).collect();
+        let body = format!("view.{}.{}", gatewayd::unix_now() + 60, grants.join("/"));
+        format!("{body}.{}", to_hex(&ViewKey::new(KEY).mac(body.as_bytes())))
+    };
+    let said = |m: Option<Result<Message, tokio_tungstenite::tungstenite::Error>>| match m
+        .and_then(Result::ok)
+        .and_then(|m| match m {
+            Message::Binary(b) => decode(&b).map(|d| d.value).ok(),
+            _ => None,
+        }) {
+        Some(Value::Map(m)) => match m.get(&4) {
+            Some(Value::Text(t)) => t.as_str().to_owned(),
+            _ => String::new(),
+        },
+        _ => String::new(),
+    };
+    let world = token(41);
+    let most = replica::intent_decode::LIMITS.frame_bytes as usize;
+    assert!(world.len() + 8 < most, "{} bytes", world.len());
+    let (mut page, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    page.send(hello()).await.unwrap();
+    assert!(matches!(page.next().await, Some(Ok(Message::Binary(_)))));
+    page.send(sign_in(&world)).await.unwrap();
+    assert_eq!(said(page.next().await), socket::VIEW_STARTED);
+    page.send(sign_in(&token(41))).await.unwrap();
+    // read past the gateway's word on each of the grants' agents
+    let mut renewed = String::new();
+    for _ in 0..200 {
+        renewed = said(
+            tokio::time::timeout(Duration::from_secs(5), page.next())
+                .await
+                .ok()
+                .flatten(),
+        );
+        if renewed == socket::VIEW_RENEWED {
+            break;
+        }
+    }
+    assert_eq!(renewed, socket::VIEW_RENEWED);
+    let whole = token(150);
+    assert!(whole.len() > 6000, "{} bytes", whole.len());
+    let (mut big, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    big.send(hello()).await.unwrap();
+    assert!(matches!(big.next().await, Some(Ok(Message::Binary(_)))));
+    let _ = big.send(sign_in(&whole)).await;
+    assert_eq!(
+        closed(&mut big).await,
+        Some((socket::TOO_BIG, socket::MESSAGE_TOO_BIG.to_owned()))
+    );
+}
+
+/// #9071 (its read), and #9081: nothing passes the intent frame. A 5 KB first message, a 5 KB agent sign-in, a view
+/// sign-in with another key beside the token, a 5 KB text on a view socket, and a 5 KB renewal whose token is refused
+/// are each closed 1009 by name, never read on.
+#[tokio::test]
+async fn i9071_every_message_over_the_frame_is_closed_by_name_a_view_sign_in_too() {
+    const KEY: [u8; 32] = [0x5a; 32];
+    let (gw, url) = start("view-sign-in-only", Tokens::default()).await;
+    let _ = gw.view_key.set(ViewKey::new(KEY));
+    let too_big = Some((socket::TOO_BIG, socket::MESSAGE_TOO_BIG.to_owned()));
+    let big = || vec![0xA5u8; 5000];
+    let fresh = async || {
+        let (mut ws, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        ws.send(hello()).await.unwrap();
+        assert!(matches!(ws.next().await, Some(Ok(Message::Binary(_)))));
+        ws
+    };
+    let map = |m: BTreeMap<u64, Value>| Message::Binary(encode(&Value::Map(m)).unwrap().into());
+    let bad_mac = |n: u64| {
+        let grants: Vec<String> = (1..=n).map(|i| soul(i).to_text()).collect();
+        format!(
+            "view.{}.{}.{}",
+            gatewayd::unix_now() + 60,
+            grants.join("/"),
+            "ab".repeat(32)
+        )
+    };
+    // A first message over the frame, before any sign-in.
+    let (mut ws, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    ws.send(Message::Binary(big().into())).await.unwrap();
+    assert_eq!(closed(&mut ws).await, too_big, "a first message");
+    // An agent's sign-in over the frame.
+    let mut ws = fresh().await;
+    ws.send(sign_in(&format!("soul-{}", "a".repeat(5000))))
+        .await
+        .unwrap();
+    assert_eq!(closed(&mut ws).await, too_big, "an agent's sign-in");
+    // A view sign-in with a bad MAC and a big key 30 beside it.
+    let mut ws = fresh().await;
+    ws.send(map(BTreeMap::from([
+        (1, Value::Text(Name::new("view.").unwrap())),
+        (30, Value::Bytes(big())),
+    ])))
+    .await
+    .unwrap();
+    assert_eq!(
+        closed(&mut ws).await,
+        too_big,
+        "a view sign-in with another key"
+    );
+    // On a page's open view socket: a text over the frame, and a renewal over it that is refused.
+    let body = format!("view.{}.{}", gatewayd::unix_now() + 60, soul(1).to_text());
+    let token = format!("{body}.{}", to_hex(&ViewKey::new(KEY).mac(body.as_bytes())));
+    let mut page = connect(&url, &token).await;
+    page.send(Message::Text("x".repeat(5000).into()))
+        .await
+        .unwrap();
+    assert_eq!(closed(&mut page).await, too_big, "a text over the frame");
+    let mut page = connect(&url, &token).await;
+    for _ in 0..3 {
+        if page.send(sign_in(&bad_mac(150))).await.is_err() {
+            break;
+        }
+    }
+    assert_eq!(
+        closed(&mut page).await,
+        too_big,
+        "a refused renewal over the frame"
+    );
+    let mut page = connect(&url, &token).await;
+    page.send(map(BTreeMap::from([
+        (1, Value::Text(Name::new(&token).unwrap())),
+        (30, Value::Bytes(big())),
+    ])))
+    .await
+    .unwrap();
+    assert_eq!(
+        closed(&mut page).await,
+        too_big,
+        "a renewal with another key"
+    );
+}

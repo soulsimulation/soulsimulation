@@ -284,7 +284,7 @@ fn plan_with(
         &names,
         0,
         &Defaults::default(),
-    );
+    )?;
     let bytes = encode(&Value::Map(BTreeMap::from([
         (1, Value::Bytes(copy.header().hash().to_bytes())),
         (
@@ -436,7 +436,34 @@ pub fn commit_guarded_classes(
     classes: &BTreeMap<Id, Size>,
     timed: &Defaults,
 ) -> Result<Committed, Refused> {
+    commit_guarded_classes_with(
+        live,
+        minter,
+        planned,
+        bodies,
+        at,
+        structure,
+        classes,
+        timed,
+        |_, _| Ok(()),
+    )
+}
+
+/// [`commit_guarded_classes`] with a final check of the actual effects after freshness, body and overlap checks.
+#[allow(clippy::too_many_arguments)]
+pub fn commit_guarded_classes_with(
+    live: &mut Replica,
+    minter: &mut Minter,
+    planned: &Planned,
+    bodies: &[Who],
+    at: Micros,
+    structure: &Structure,
+    classes: &BTreeMap<Id, Size>,
+    timed: &Defaults,
+    judge: impl FnOnce(&Replica, &[Effect]) -> Result<(), Refused>,
+) -> Result<Committed, Refused> {
     let (names, effects) = guarded(live, minter, planned, bodies, at, structure, classes, timed)?;
+    judge(live, &effects)?;
     let part = write_guarded(live, &effects, structure).map_err(|r| refused(r.name, r.detail))?;
     Ok(Committed { part, names })
 }
@@ -456,9 +483,39 @@ pub fn check_guarded_classes(
     classes: &BTreeMap<Id, Size>,
     timed: &Defaults,
 ) -> Result<(), Refused> {
+    check_guarded_classes_with(
+        live,
+        minter,
+        planned,
+        bodies,
+        at,
+        structure,
+        classes,
+        timed,
+        |_, _| Ok(()),
+    )
+}
+
+/// [`check_guarded_classes`] with a final check of the actual effects after freshness, body and overlap checks.
+#[allow(clippy::too_many_arguments)]
+pub fn check_guarded_classes_with(
+    live: &Replica,
+    minter: &mut Minter,
+    planned: &Planned,
+    bodies: &[Who],
+    at: Micros,
+    structure: &Structure,
+    classes: &BTreeMap<Id, Size>,
+    timed: &Defaults,
+    judge: impl FnOnce(&Replica, &[Effect]) -> Result<(), Refused>,
+) -> Result<(), Refused> {
     let (_, effects) = guarded(live, minter, planned, bodies, at, structure, classes, timed)?;
+    judge(live, &effects)?;
     crate::commit::check_guarded(live, &effects, structure).map_err(|r| refused(r.name, r.detail))
 }
+
+/// An edit that says it was planned on a version the world has not reached.
+pub const PLANNED_AHEAD: &str = "edit.planned-ahead";
 
 /// The guards [`commit_guarded_classes`] runs before it writes, and the effects it would write under the ids it
 /// mints.
@@ -474,6 +531,19 @@ fn guarded(
     timed: &Defaults,
 ) -> Result<(BTreeMap<u64, Id>, Vec<Effect>), Refused> {
     let checked = &planned.checked;
+    // #8380: the version an edit says it was planned on comes from its sender. One ahead of the world would pass
+    // every "changed since" guard below, whatever changed.
+    if checked.edit.planned > live.version() {
+        return Err(Refused {
+            op: None,
+            name: PLANNED_AHEAD,
+            detail: format!(
+                "the edit says it was planned on version {}, and the world is at {}",
+                checked.edit.planned,
+                live.version()
+            ),
+        });
+    }
     confirm(live, checked)?;
     if let Some(t) = &planned.terrain {
         t.judge(bodies)?;
@@ -531,7 +601,7 @@ fn guarded(
         });
     }
     let names = names(checked, minter)?;
-    let effects = effects(live.tree(), live.version(), checked, &names, at, timed);
+    let effects = effects(live.tree(), live.version(), checked, &names, at, timed)?;
     Ok((names, effects))
 }
 
@@ -544,7 +614,7 @@ fn effects(
     names: &BTreeMap<u64, Id>,
     at: Micros,
     timed: &Defaults,
-) -> Vec<Effect> {
+) -> Result<Vec<Effect>, Refused> {
     let edit = &checked.edit;
     let audiences: BTreeMap<u64, Audience> = edit
         .ops
@@ -850,8 +920,22 @@ fn effects(
                 // edit's part carries the tiles it changes and never the whole terrain again.
                 let n = id(*node);
                 let now = field(tree, &fields, n, *on);
-                let to =
-                    replica::edit::merged_rows(Some(&now), rows).unwrap_or_else(|| now.clone());
+                // #8380: the check merged these rows into the field as its copy held it. Rows that no longer go into
+                // the field as it is now are refused whole; the field as it was once stood in for them, and the
+                // operation then wrote nothing while the rest of its batch committed.
+                let to = replica::edit::rows_merged(Some(&now), rows).map_err(|why| Refused {
+                    op: Some(index),
+                    name: "edit.stale",
+                    detail: format!(
+                        "the rows no longer go into field {on} of {} as it is now ({why})",
+                        show(n)
+                    ),
+                })?;
+                // #8380: rows that leave the field as it is write nothing. They once wrote the whole field as a set
+                // (a terrain's 5.4 MB for a cells row of no amounts, or for a whole row the field already holds).
+                if to == now {
+                    continue;
+                }
                 let change = match replica::edit::changed_rows(&now, &to) {
                     Some(rows) => {
                         fields.insert((n, *on), to);
@@ -925,7 +1009,7 @@ fn effects(
             _ => groups.push((writer, seen_by, vec![change])),
         }
     }
-    groups
+    Ok(groups
         .into_iter()
         .zip(first..)
         .map(|((node, audience, changes), sequence)| Effect {
@@ -949,7 +1033,7 @@ fn effects(
             ),
             rest: Rest::new(),
         })
-        .collect()
+        .collect())
 }
 
 fn field(tree: &Tree, staged: &BTreeMap<(Id, u64), Value>, node: Id, key: u64) -> Value {
@@ -1034,7 +1118,8 @@ mod doorway_lowering_tests {
             &BTreeMap::from([(1, link)]),
             0,
             &Defaults::default(),
-        );
+        )
+        .unwrap();
         let bytes = encode(&Value::Map(BTreeMap::from([
             (1, Value::Bytes(header.hash().to_bytes())),
             (
@@ -1131,7 +1216,8 @@ mod doorway_lowering_tests {
             &BTreeMap::new(),
             0,
             &Defaults::default(),
-        );
+        )
+        .unwrap();
         let mut want = rows.clone();
         want[0] = Value::Array(first);
         want.push(added);
@@ -1211,7 +1297,8 @@ mod doorway_lowering_tests {
             &BTreeMap::from([(1, link)]),
             0,
             &Defaults::default(),
-        );
+        )
+        .unwrap();
         let bytes = encode(&Value::Map(BTreeMap::from([
             (1, Value::Bytes(header.hash().to_bytes())),
             (
@@ -1408,6 +1495,7 @@ mod on_top_tests {
             names.insert(n, Id::new(Scope([0xef; 16]), 1).unwrap());
         }
         effects(tree, 0, &checked, &names, 0, &Defaults::default())
+            .unwrap()
             .iter()
             .find_map(|e| match &e.body {
                 Body::Changes(cs) => cs.iter().find_map(|c| match &c.change {

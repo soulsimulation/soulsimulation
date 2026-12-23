@@ -118,6 +118,7 @@ fn seat(b: &mut Bodies, thing: Id, at: Vec3) {
         floor: ground(),
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })
     .expect("a seat");
 }

@@ -17,7 +17,7 @@ export type PStair = { id: string; from: number; to: number; room: string; rect:
   /** A flight narrowed to keep its corridor (bandWidth): the full-width band it replaces. Doors are placed round this one, so
    *  narrowing a flight never moves a door (furniture stored beside a door stays clear of it). */ band?: Rect };
 /** A helix along the inside of a round (or square) tower wall: centre, mid radius, start angle (rad, 0 = +z, ccw seen from above toward +x), sweep. */
-export type PSpiral = { id: string; from: number; to: number; c: Vec2; r: number; width: number; a0: number; sweep: number; risers: number };
+export type PSpiral = { id: string; from: number; to: number; c: Vec2; r: number; width: number; a0: number; sweep: number; risers: number; /** The next flight starts past this one's end (make.args.stairGap). */ gap?: true };
 export type Plan = {
   W: number; D: number; t: number; ti: number; fh: number; floors: number;
   rooms: PRoom[]; doors: PDoor[]; ext: PExt[]; stairs: PStair[]; spirals: PSpiral[];
@@ -33,6 +33,13 @@ export type Plan = {
   /** #2434: inside doorways are made at least this wide where their shared wall has room (a door-fitted revision's real
    *  door needs more than the 0.9 m drawn doorway). Absent: as before. */
   minDoorW?: number;
+  /** make.args.stairTurn: how far short of a wall a straight stair's line turns off sideways, metres; none: at the flight's end. */
+  stairTurn?: number;
+  /** make.args.stairClear (#8883): how far, metres, the centre of the widest body the house is made for keeps from walls
+   *  and rails on its stair. A straight stair's line runs in the middle of the flight's clear width (off a lone rail), each
+   *  sideways end turns that far short of the wall beyond, a sideways foot or top turns at least 0.15 m into the flight, and a
+   *  stairwell's rail is a 0.04 m solid. Absent: as before. */
+  stairClear?: number;
   warnings: string[];
 };
 
@@ -44,10 +51,22 @@ export const MAX_RISE = 0.2;       // riser height limit (m)
 export const TI = 0.12;            // interior wall thickness (m)
 
 export const floorY = (k: number, fh: number) => k * fh + FLOOR0;
+/** make.args.stairClear (#8883), metres, or 0 when a def has none (see Plan.stairClear). */
+export const stairClearOf = (args: Record<string, unknown>) => { const v = Number(args.stairClear); return Number.isFinite(v) && v > 0 ? Math.min(0.6, v) : 0; };
+/** make.args.stairFoot (#9188): the least floor, metres, a planned flight leaves between its foot and the wall behind it, or
+ *  0 when a def has none. A flight with 0.9 m or more and less than that is made that much shorter from its foot end, by a
+ *  slightly steeper going (never under 0.2 m), and its top stays where it was. */
+export const stairFootOf = (args: Record<string, unknown>) => { const v = Number(args.stairFoot); return Number.isFinite(v) && v > 0 ? Math.min(1.2, v) : 0; };
+/** The least depth (m, on wall centrelines) the rooms in front of an upstairs landing keep before its flights narrow. 2.2
+ *  unless a def sets make.args.frontRoom (#8883: a shallow house then keeps full-width flights and its corridor, and its
+ *  front rooms give the depth). Stored defs keep 2.2, so a building never changes shape. */
+export const frontRoomOf = (args: Record<string, unknown>) => { const v = Number(args.frontRoom); return Number.isFinite(v) ? Math.max(1.4, Math.min(2.2, v)) : 2.2; };
 /** Landing/hall width beyond the flights (m). 1.0 left 0.83 m clear beside a flight (walls and rails take the rest), which
  *  a 0.68 m walker (radius .28 + margin .06) loses at some yaws on the 0.1 m walk raster. A def opts into the 1.2 m
  *  layout with make.args.corridor (nav-connect/1, 2026-10-20): stored defs keep 1.0, so a building never changes shape. */
 export const corridorOf = (args: Record<string, unknown>) => { const v = Number(args.corridor); return Number.isFinite(v) ? Math.max(1.0, Math.min(2.0, v)) : 1.0; };
+/** make.args.stairGap: metres between a spiral flight's end and the start of the next, 0 when the revision has none. */
+export const stairGapOf = (args: Record<string, unknown>) => { const v = Number(args.stairGap); return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0; };
 /**
  * Flight width for a stair strip `avail` m deep (from the wall the bands start at) holding `bands` flights side by side and a
  * corridor of `corr` beside them (upper-walk/1, lane t4-upper 2026-10-21). A strip the plan had to clamp (a narrow
@@ -138,7 +157,7 @@ function upperFloors(c: Ctx, p: Plan, ids: Ids, stairLo: number, groundStairRoom
   const inner = Z0 + c.t / 2;
   const landingIds: string[] = [];
   const bands = c.floors > 2 ? 2 : 1, strip = bands * STAIR_W + corridorOf(c.args);
-  const zL = Math.min(Z1 - 2.2, inner + strip), width = bandWidth(zL - inner, bands, corridorOf(c.args));
+  const zL = Math.min(Z1 - frontRoomOf(c.args), inner + strip), width = bandWidth(zL - inner, bands, corridorOf(c.args));
   for (let k = 1; k < c.floors; k++) {
     const landing = ids.take('landing'); landingIds[k] = landing;
     p.rooms.push({ id: landing, name: k === 1 ? 'Landing' : `Landing ${k}`, floor: k, kind: 'landing', rect: [X0, Z0, X1, zL] });
@@ -254,8 +273,11 @@ function towerPlan(c: Ctx): Plan {
   const inner = R - c.t / 2, sw = Math.max(0.75, Math.min(0.9, inner * 0.36)), rm = inner - sw / 2;
   const a0 = 0.5;
   const sweep = (320 * Math.PI) / 180;
+  // make.args.stairGap (m, #8772): each flight ends this far short of where the next begins, so a body stepping off one
+  // keeps clear of the other's first step. A revision without it is made as it always was.
+  const gap = stairGapOf(c.args) / rm;
   const risers = Math.ceil(c.fh / MAX_RISE - 1e-9);
-  for (let k = 0; k < c.floors - 1; k++) p.spirals.push({ id: ids.take('stairs'), from: k, to: k + 1, c: [0, 0], r: rm, width: sw, a0: a0 + k * sweep, sweep, risers });
+  for (let k = 0; k < c.floors - 1; k++) p.spirals.push({ id: ids.take('stairs'), from: k, to: k + 1, c: [0, 0], r: rm, width: sw, a0: a0 + k * sweep, sweep: sweep - gap, risers, ...(gap > 0 ? { gap: true as const } : {}) });
   if (c.floors > 1 && inner - sw < 0.9) p.warnings.push('tower: narrow; little floor beside the stair');
   if (lantern && c.floors > 1) p.balcony = { floor: c.floors - 1, room: p.rooms[p.rooms.length - 1].id, width: 0, depth: 0.9, ring: true };
   if (p.balcony) p.ext.push({ floor: c.floors - 1, room: p.balcony.room, side: 's', kind: 'door', to: 'balcony' });
@@ -300,7 +322,7 @@ type JPlan = {
  * corner, [x0, z0, x1, z1] with 0 ≤ x ≤ w, 0 ≤ z ≤ d (+z = south). Omitting `doors` on a floor auto-connects
  * its rooms; an empty `doors` list means "no interior doors" (and the checks will say what is sealed).
  */
-export function explicitPlan(json: unknown, c0: { W: number; D: number; t: number; fh: number; floors: number; density: number; balcony: boolean; porch: number }): Plan {
+export function explicitPlan(json: unknown, c0: { W: number; D: number; t: number; fh: number; floors: number; density: number; balcony: boolean; porch: number }, stairFoot = 0): Plan {
   const j = (json ?? {}) as JPlan;
   const c: Ctx = { ...c0, style: 'plan', args: {} };
   const p = base(c);
@@ -360,10 +382,14 @@ export function explicitPlan(json: unknown, c0: { W: number; D: number; t: numbe
     // approach the bottom straight over >= 0.9 m (a 0.34 m body 0.35 m before the first tread clears the wall) and
     // arrive onto >= 1 m of landing when the wall has room; `at` places the flight in what is left
     const free = Math.max(0, hi - lo - run), mB = Math.min(0.9, free), mT = Math.min(1.0, free - mB);
-    const s0 = lo + mB + (free - mB - mT) * at, s1 = s0 + run;
+    const at0 = lo + mB + (free - mB - mT) * at, s1 = at0 + run;
+    // 0.9 m from the wall leaves 0.88 m clear of the lowest tread's solid: a revision that sets make.args.stairFoot asks for more
+    // (a room too short for 0.9 m keeps its flight: a body steps on there from the side)
+    const short = Math.max(0, lo + stairFoot - at0), fits = short > 0 && mB >= 0.9 && (run - short) / (risers - 1) >= 0.2;
+    const s0 = fits ? at0 + short : at0, tread = fits ? (run - short) / (risers - 1) : going;
     const b0 = wall === 'n' ? z0 + inset(z0, Z0) : wall === 's' ? z1 - inset(z1, Z1) - STAIR_W : wall === 'w' ? x0 + inset(x0, X0) : x1 - inset(x1, X1) - STAIR_W;
     const rect: Rect = along === 'x' ? [s0, b0, s1, b0 + STAIR_W] : [b0, s0, b0 + STAIR_W, s1];
-    p.stairs.push({ id: ids.take('stairs'), from, to, room: room.id, rect, axis: along, dir: 1, width: STAIR_W, risers, going, away: wall === 'n' || wall === 'w' ? 1 : -1 });
+    p.stairs.push({ id: ids.take('stairs'), from, to, room: room.id, rect, axis: along, dir: 1, width: STAIR_W, risers, going: tread, away: wall === 'n' || wall === 'w' ? 1 : -1 });
   }
   const landing = Number(j.landing);
   if (Number.isFinite(landing) && landing > 0) narrowLandings(p.stairs, Math.min(landing, 2));

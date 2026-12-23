@@ -47,7 +47,15 @@ removal end to end (W7) and who may act (F6) are not here.
    that Soul its body's entries too. The client holds such a record as
    withheld, a leaf it never reads and asks for again at every sync. The container's record, and each ancestor's up
    to its top, is served to that Soul without the withheld children's hashes, under hashes of its own, so its copy
-   neither counts nor can test them. The view tier's hub sends an entry that puts a thing into such a container, or
+   neither counts nor can test them. A thing in the open is served to it the same way, without each link it lists
+   to such a child or to anything under one (#9213), and a record from before the thing was hidden that lists one is
+   answered empty; the link is there again once the thing is out. A copy whose sync the hiding came in the middle of
+   is without that open thing until it next follows. **A field that names such a child** (#9226: an activity's
+   members, a crew's load, whom a walker gives way to) is served to it without the name, whatever the field's number,
+   by its shape alone (`replica::unnamed`): a list of ids or of rows loses the one that names it, a pair's place reads
+   `0`, as for a free one, and any other value that names it is left out whole. So are the values and events of an
+   entry sent to a Soul it is hidden from, and the public stream's; an event about it alone goes to its own Soul only.
+   The world's node keeps it: a member that hides stays a member. The view tier's hub sends an entry that puts a thing into such a container, or
    touches one in it, to its actor alone. The page's public stream (#3948) asks as nobody: what such a container
    holds is out of its state, baselines included, and out of its entries, by the same rule (`Closed::hides`, and the
    hub's `Inside` for entries), until it is taken out; a part where only hidden things changed is not written. A
@@ -57,7 +65,8 @@ removal end to end (W7) and who may act (F6) are not here.
 4. **How far a voice reaches is not who may read it** (E13). Speech is an event, `souls:said {1: reference, 2: reach
    in mm}`. Ordinary speech has the public audience and a short reach; a whisper has an audience of one, the
    listener. The speaker's own client keeps what it said. Reach is measured over the floor the bodies are on: a body
-   resting in a slot (a bench, a lectern, a ride's seat) counts where its thing is now (#5788). Who hears a `say` is
+   resting in a slot (a bench, a lectern, a ride's seat) counts where that place on its thing is now, and where the
+   thing itself is when nothing gives the place a point (#5788, #9150). Who hears a `say` is
    the speaker's activity, not distance (#5880): a member of an activity with another member is heard by its
    activities' members within 30 m (`CIRCLE_REACH_MM`) and by nobody else, however near (a member links to the
    activity, or holds one of its kind's role links on its thing, as a lecture's speaker and listeners do); one in
@@ -66,8 +75,16 @@ removal end to end (W7) and who may act (F6) are not here.
    A line said aloud to a named Soul records that Soul's body (field 5 of the event) and reaches it too when it is
    within the say's 5 m, member or not, and no other outsider (#8719); a shout to a named Soul keeps the shout's own
    reach, 12 m. The speaker's own copy says whether that Soul heard: the line reached it, in reach; not that its agent
-   has read it. Of a Soul hidden in a closed container, which still hears, that copy says nothing. A line said to what is
-   no body there is refused `say.to-not-a-body`, whatever it is.
+   has read it. Of a Soul hidden in a closed container that only its name reached, which still hears, that copy says
+   "not heard" and counts nothing: the answer it gives of one far off, kept out or not there. A hidden Soul the line
+   reaches anyway, as a member of the speaker's circle, is counted and reads "heard", as a visible member does. For a
+   speaker in the open or hidden, naming a Soul never tells whether it hides (#8962). A line said to what is no body there is refused `say.to-not-a-body`, whatever
+   it is.
+   A line said from inside a closed container (a Soul hiding in a wardrobe) is heard, of those who would hear it,
+   only by the Souls that every closed container above the speaker shows its contents to, by the container's own
+   `closed` audience rule as the log stands at that line: one who opened it hears, until it is shut or the speaker
+   steps out, and nobody else does, however near (#8937). The speaker's own copy counts those who heard. The public
+   stream and the saved bundles never carry such a line (rule 3).
 5. **Account ids stay out of the log.** An actor is a Soul, a creator's principal id or the world (T6 rule 6).
    Re-checking links at a node when its audience changes (T2 rule 11) is the commit's (K3); it never rewrites a
    record.

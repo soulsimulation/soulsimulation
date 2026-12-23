@@ -81,7 +81,9 @@ The check (`Scene::check`) refuses, group by group: `group-no-leave-rule`, `grou
 **Walking hand in hand (0.135 R1)** is `pair-side-by-side` for a hold of two: the first member to walk leads, and the
 other walks to its place, the width of the kind's two stands to the side it stood on, square to the way the leader
 last walked, by its own `souls:follow` order with a place beside (`skills::close::Follow::beside`). The place is a
-target: a walker more than 1.5 m from it for 2 s lets go (`souls:follow-lost-place`). Its leave rule is the hold's:
+target: a walker more than 1.5 m from it for 2 s lets go (`souls:follow-lost-place`). When the leader goes through a
+doorway or up a stair onto another floor, the world walks the other after it by a planned walk, as it walks a follower
+along a trail (#7183), and the place is kept again on that floor (#9121). Its leave rule is the hold's:
 either member's leave, the other's own walk or act, or a restart (moves are not stored) ends it for both.
 
 **Carrying together** is `carried-load` with every carrier a walker: when a lifted carry's front walks, it leads,
@@ -115,6 +117,29 @@ rule is the carry's: a side's leave with the load's crew left closes up, its ord
 (`souls:partner-left`, `souls:carriers-apart`, `souls:carry-blocked`) stops the front's walk with that reason and
 cancels the walkers' orders, so the whole group stops with one reason. A restart sets the load down (C3) and cancels the
 orders.
+**On a building's floor (#8784).** A crew's node is a child of the open ground and never changes parent; a carry
+offered at a floor is opened there. The carry works in the frame of the floor its carriers stand on (its sweep, its
+steps, the boxes it meets read from that floor's own surface, its set-down onto that floor); its node's samples are
+written in the open ground's frame. A member's step onto another node (a doorway, a stair's top step) is not taken:
+the crew stands, nothing is set down, and the front's walk is refused `souls:crew-held-up` naming the member and both
+nodes, with the next step. A lift is made with every member on one floor (`carry-floors-apart` otherwise) and never
+on a floor that keeps a course or stands on a node that does (`carry-floor-moves`). The floor of a lift is kept on the
+crew's node, so a restart sets a load held on a floor down on that floor. Carrying a load from one floor onto another
+is not done yet, nor is a crew taking a part out of its place on a floor (`crew-on-floor`).
+
+**One frame (#9122).** A carry reads every body in its own frame (the floor it was lifted on): each member where its
+step would stand it, whatever node it stands on, and the bodies round it, those on its floor and those on another
+node within 1.5 m of its carriers' level (just inside a doorway), each carried into that frame. Positions written on
+two nodes are never compared as they are written.
+
+**Handover (#9123).** At the tick every one of a carry's carriers (its ends and its sides) stands on another floor
+than the one it works on, the carry is handed over to that floor: its track, the place it was last stopped at, its way
+and the outlines it began in are said in the new floor's frame in one transform, so nothing moves in the world; what it
+keeps from its carriers (span, sides' places, the hold off them) is no frame's and stays. The floor is kept on its node
+at once, so a set-down, a break-off and a restart land on that floor. Not while the node is on a lift's or a
+set-down's track. A member's step onto another floor is one the joint may take (a floor that stays put, level with the
+crew within 0.25 m), but the door stays held (`souls:crew-held-up`) until a crew's other members can follow through
+it (#9177): until then no served crew is split, and none is handed over.
 A load a restart set down (#5665) leaves no walk running: the front's walk, sent again by its gateway after the
 restart, is refused (`in-a-crew` while the load goes down, `crew.load-set-down` once it is down), each saying the load
 was set down by the world, with `try: activity:leave <crew>`; the crew's own next lift, take, put or set-down ends that.
@@ -156,11 +181,22 @@ on. When a carrier is more than half a metre off its place (`engine::HELD_UP`, h
 the other against the span at the lift or take, a side's drift from its place) and further off than when the walk began,
 the leader's walk stops, refused `souls:crew-held-up`, and the carriers' orders are cancelled (`Engine::held_up`, read in
 worldd's `keep_carry_orders`). Nothing is set down: the crew keeps holding its load, and any member may walk it another
-way or leave. The refusal names the carrier, how far off its place it is, where it stands and where its place is, the
-thing in its straight way (or `nothing in its way`), and the next step: a metre square to the load either side of the
-leader, clear of that thing, then on. Past 1 m the carry still breaks off `souls:carriers-apart` as above, with the same
+way or leave. The refusal names the carrier, how far off its place it is, where it stands and where its place is,
+what is in its straight way, and the next step. What is in its way is a thing, else the nearest body there (#8998),
+named as the hiding rule allows: a body in a closed container is told as the outermost closed container it is in; with
+neither it says `nothing in its way`. The next step is a point a metre or two square to the load either side of the
+leader, or back, or one to three metres short of the walk's goal, whose way keeps the load clear of every box and each
+carrier clear of every other body, then on. The load's own sweep and, toward a named goal, the whole way on from the
+point keep clear of other bodies too: the line between the carriers a body's radius and the load's half width off,
+each carrier two body radii (#9011, `engine::sweep_clear`); a body already that near holds a step only if the step or
+its sweep brings it nearer. The bodies are those the leader's Soul may see: one in a closed container that keeps it from
+that Soul is left out, as a stand is. While the carry lasts, a spot where the crew was held is never told as a point
+(within 0.5 m), and a point told before is told again only when no other point is clear. Where the ground's geometry is not read the same search runs with no boxes,
+and the words say so (`(clear of bodies; walls here not read)`). When no point is clear, none is told and the next step
+is to set the load down (`no point to carry it to is clear; next: carry set-down <crew>`). Past 1 m the carry still breaks off `souls:carriers-apart` as above, with the same
 facts in its refusal, where the load was set down and `next: part take <crew> <part>`; its `souls:carry-set-down` adds
-fields 4 (the carrier), 5 (how far off its place, µm) and 6 (the thing in its way, absent when none).
+fields 4 (the carrier), 5 (how far off its place, µm) and 6 (what is in its way: a thing, a body, or the closed
+container a body is in; absent when none).
 
 **Seated parts are in the crew's way (#5571).** A part lower than a step where it lies (a beam, a 2x4, a rail) has no
 walk outline of its own, so seated in a slot at knee or chest height it is in no walker's map. A creator's live place

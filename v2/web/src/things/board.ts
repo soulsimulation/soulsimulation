@@ -41,10 +41,11 @@ export function piecesOf(n: Pick<NodeRec, 'fields'>, board: Board): Piece[] {
   return out;
 }
 
-/** A square's centre in the board's frame (m): files along x, ranks along z, white's back rank at -z. */
+/** A square's centre in the board's frame (m): ranks along z, white's back rank at -z, files along -x (a1 at the
+ *  left hand of who sits at white's side and looks at the board, #9293). */
 export function squareAt(board: Board, square: number): THREE.Vector3 {
   const file = square % 8, rank = Math.floor(square / 8);
-  return new THREE.Vector3((board.centre[0] + (file - 3.5) * board.pitch) * MM, board.top * MM, (board.centre[1] + (rank - 3.5) * board.pitch) * MM);
+  return new THREE.Vector3((board.centre[0] + (3.5 - file) * board.pitch) * MM, board.top * MM, (board.centre[1] + (rank - 3.5) * board.pitch) * MM);
 }
 
 type Shape = [THREE.BufferGeometry, number, number, number, number?];

@@ -10,6 +10,7 @@ use replica::encode::Value;
 use replica::ids::Id;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::time::Micros;
+use replica::tree::Tree;
 use replica::world_model::Audience;
 
 use super::{BOOK, CHAIR, PAIR, World, family, header, n, part, rules, world};
@@ -348,4 +349,113 @@ fn a_seated_taker_within_reach_takes_it() {
     let r = w.take(1, offer, 2_000).expect_err("another floor");
     assert_eq!(r.name, "give.too-far");
     assert!(r.detail.contains("is not on the floor"), "{}", r.detail);
+}
+
+/// #8844: a taker seated in a place its thing lists no point for (a stage turned a quarter, its place 2 m from its
+/// origin) is measured where the world's entries put it: 1.0 m from the giver it takes the book (on main, refused
+/// `give.too-far`, its place not known); with no entry to say where, it is refused, saying it is not on the floor.
+#[test]
+fn i8844_a_taker_seated_where_the_entries_put_it_takes_it() {
+    let turned = Quat::from_yaw_mdeg(90_000).expect("a quarter");
+    let local = Vec3::new(0, 450_000, 2_000_000);
+    let off = turned.rotate(local).expect("turned");
+    let stage_at = 1_000_000 - off.x;
+    let staged = |seed: u8, given: bool| {
+        let mut w = world(2, seed);
+        let stage = w.mint.mint().expect("an id");
+        let made = Change::Create {
+            node: stage,
+            kind: n(CHAIR),
+            pose: Pose {
+                frame: Frame {
+                    node: w.root,
+                    slot: None,
+                },
+                position: Vec3::new(stage_at, 0, -off.z),
+                orientation: turned,
+                support: Support::Surface {
+                    surface: w.root,
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let root = w.root;
+        w.commit(vec![(
+            root,
+            Audience::Everyone,
+            Body::Changes(vec![ChangeRec {
+                change: made,
+                rest: Rest::new(),
+            }]),
+        )]);
+        let id = w.mint.mint().expect("an id");
+        let to = Frame {
+            node: stage,
+            slot: Some(1),
+        };
+        let moved = transfer(&header(w.root), w.bodies[1], Audience::Everyone, to, id);
+        w.commit(moved.to_vec());
+        if given {
+            w.acts.slot_points = Some(std::sync::Arc::new(move |_: &Tree, thing, slot| {
+                (thing == stage && slot == 1).then_some(crate::setdown::Given {
+                    at: local,
+                    stand: local,
+                })
+            }));
+        }
+        w
+    };
+    let mut w = staged(60, true);
+    let book = w.hold(0, 0);
+    let offer = w.give(0, 1, book, 1_000).expect("offered");
+    w.take(1, offer, 2_000)
+        .expect("a taker seated 1.0 m away where the entries put it takes it");
+    assert_eq!(
+        w.held_by(book).0,
+        Some(w.bodies[1]),
+        "in the seated taker's hand"
+    );
+    let mut w = staged(61, false);
+    let book = w.hold(0, 0);
+    let offer = w.give(0, 1, book, 1_000).expect("offered");
+    let r = w.take(1, offer, 2_000).expect_err("its place not known");
+    assert_eq!(r.name, "give.too-far");
+    assert_eq!(w.held_by(book).0, Some(w.bodies[0]), "still the giver's");
+}
+
+/// #8867: a give accepted and then refused where it is written (nothing of it written) keeps its offer as it was: the
+/// book stays in the giver's hand and the offer is accepted again. Once the give is written the offer is over.
+#[test]
+fn i8867_a_give_refused_where_it_is_written_keeps_its_offer() {
+    let mut w = world(2, 45);
+    let book = w.hold(0, 0);
+    let offer = w.give(0, 1, book, 1_000).expect("offered");
+    let before = w.tree.frozen();
+    let ask = w.ask(1, 2_000);
+    let body = w.bodies[1];
+    let accepted = w.acts.accept(
+        &mut w.tree,
+        &mut w.mint,
+        &mut w.c,
+        &mut w.due,
+        ask,
+        body,
+        offer,
+    );
+    assert_eq!(accepted.expect("accepted"), offer);
+    // Refused where it is written: the tree as it was, and the offer put back.
+    w.tree = before;
+    w.acts.next = w.tree.to_state().next;
+    w.acts
+        .give_unwritten(&mut w.due, ask.intent)
+        .expect("the offer kept");
+    assert_eq!(w.held_by(book).0, Some(w.bodies[0]), "still the giver's");
+    assert_eq!(w.take(1, offer, 3_000).expect("accepted again"), offer);
+    assert_eq!(w.held_by(book).0, Some(w.bodies[1]), "in the taker's hand");
+    // Written, the offer is over: no second accept.
+    w.acts.gives_written();
+    let again = w.take(1, offer, 4_000).expect_err("over");
+    println!("#8867 an accept after the give was written: {again:?}");
 }

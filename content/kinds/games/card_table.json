@@ -25,7 +25,16 @@
     "south": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 460, 620], "yaw_mdeg": 180000, "stand": "south_stand"},
     "west": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [-620, 460, 0], "yaw_mdeg": 90000, "stand": "west_stand"}
   },
-  "geometry": {"bounds_mm": [1600, 940, 1600]},
+  "geometry": {"bounds_mm": [1600, 2860, 1600],
+    "solids_mm": [
+      [0, 0, 425, 425, 0, 0, 775],
+      [0, -630, 220, 210, 0, 0, 940],
+      [630, 0, 210, 220, 0, 0, 940],
+      [0, 630, 220, 210, 0, 0, 940],
+      [-630, 0, 210, 220, 0, 0, 940],
+      [-395, -395, 18, 18, 0, 775, 2200],
+      [-395, -395, 405, 405, 0, 2200, 2840]
+    ]},
   "children": {"hand": {"kind": "eden:card_hand", "most": 4}},
   "forms": {
     "sit_in": {
@@ -34,23 +43,30 @@
       "takes": {
         "seat": {"type": "slot", "select": {"of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1}}
       },
-      "needs": [{"need": "slot_free", "slot": {"arg": "seat"}}, {"need": "hand", "free": true, "says": "hands_full"}],
+      "needs": [{"need": "unlinked", "link": "player", "end": "actor", "says": "already_playing"}, {"need": "slot_free", "slot": {"arg": "seat"}}],
       "steps": [{"step": "walk_to", "point": {"arg": "seat"}}, {"step": "sit", "slot": {"arg": "seat"}}],
       "effects": [
         {"change": "link", "link": "player", "from": "actor", "event": "joined_the_game"},
-        {"change": "reparent", "what": "actor", "into": {"arg": "seat"}, "event": "sat_down"},
-        {"change": "remove", "what": {"held": "eden:table_hand"}, "event": "gave_the_hand_back"},
-        {"change": "create", "kind": "eden:table_hand", "into": "actor_hand", "set": [{"field": "cards", "to": 5}], "event": "was_dealt_a_hand"}
+        {"change": "reparent", "what": "actor", "into": {"arg": "seat"}, "event": "sat_down"}
+      ]
+    },
+    "draw_a_hand": {
+      "who": {"link": "player"},
+      "starts": "act",
+      "needs": [{"need": "hand", "holds_none": "eden:table_hand", "says": "hand_held"}, {"need": "hand", "free": true, "says": "hands_full"}, {"need": "state", "field": "cards", "at_least": 5, "says": "pack_short"}],
+      "steps": [],
+      "effects": [
+        {"change": "set", "field": "cards", "by": -5, "event": "drew_a_hand"},
+        {"change": "create", "kind": "eden:table_hand", "into": "actor_hand", "set": [{"field": "cards", "to": 5}], "event": "drew_a_hand"}
       ]
     },
     "deal": {
       "who": {"link": "player"},
       "starts": "act",
-      "needs": [{"need": "unlinked", "link": "turn", "says": "round_on"}],
+      "needs": [{"need": "unlinked", "link": "turn", "says": "round_on"}, {"need": "room", "says": "pack_full"}],
       "steps": [],
       "effects": [
-        {"change": "set", "field": "cards", "to": 52, "event": "shuffled"},
-        {"change": "set", "field": "pile", "to": 0, "event": "dealt"},
+        {"change": "transfer", "field": "pile", "from": "this", "into": "this", "into_field": "cards", "amount": 4, "event": "shuffled"},
         {"change": "set", "field": "phase", "to": "playing", "event": "dealt"},
         {"change": "unlink", "link": "winner", "from": "all", "event": "dealt"},
         {"change": "link", "link": "turn", "from": "actor", "event": "dealt"}
@@ -59,11 +75,12 @@
     "play_card": {
       "who": {"link": "turn"},
       "starts": "act",
-      "needs": [{"need": "state", "field": "phase", "is": "playing", "says": "no_round"}, {"need": "state", "field": "pile", "at_most": 3, "says": "round_down"}, {"need": "state", "field": "cards", "at_least": 1}],
+      "needs": [{"need": "state", "field": "phase", "is": "playing", "says": "no_round"}, {"need": "state", "field": "pile", "at_most": 3, "says": "round_down"}, {"need": "hand", "holds": "eden:table_hand", "says": "no_cards"}],
       "steps": [{"step": "move", "move": "play_card"}],
       "effects": [
-        {"change": "set", "field": "cards", "by": -1, "event": "played_a_card"},
-        {"change": "set", "field": "pile", "by": 1, "event": "played_a_card"},
+        {"change": "transfer", "field": "cards", "from": "this", "into": "this", "into_field": "pile", "amount": 1, "event": "played_a_card"},
+        {"change": "transfer", "field": "cards", "from": {"held": "eden:table_hand"}, "into": "this", "amount": 1, "event": "laid_a_card_down"},
+        {"change": "remove", "what": {"held": "eden:table_hand"}, "event": "played_its_last_card"},
         {"change": "unlink", "link": "top", "from": "all", "event": "played_a_card"},
         {"change": "link", "link": "top", "from": "actor", "event": "played_a_card"},
         {"change": "unlink", "link": "turn", "from": "actor", "event": "turn_ended"},
@@ -92,6 +109,17 @@
         {"change": "unlink", "link": "top", "from": "actor", "to": {"next": "player"}, "event": "passed_the_pile"},
         {"change": "unlink", "link": "player", "from": "actor", "event": "left_the_game"},
         {"change": "reparent", "what": "actor", "into": "here", "event": "stood_up"},
+        {"change": "transfer", "field": "cards", "from": {"held": "eden:table_hand"}, "into": "this", "amount": 52, "event": "put_the_cards_back"},
+        {"change": "remove", "what": {"held": "eden:table_hand"}, "event": "gave_the_hand_back"}
+      ]
+    },
+    "give_back": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{"need": "unlinked", "link": "player", "end": "actor", "says": "player_leaves"}, {"need": "hand", "holds": "eden:table_hand", "says": "no_table_hand"}, {"need": "room", "says": "no_room_for_hand"}],
+      "steps": [],
+      "effects": [
+        {"change": "transfer", "field": "cards", "from": {"held": "eden:table_hand"}, "into": "this", "amount": 52, "event": "put_the_cards_back"},
         {"change": "remove", "what": {"held": "eden:table_hand"}, "event": "gave_the_hand_back"}
       ]
     }
@@ -139,20 +167,39 @@
         {"kind": "box", "at": [-800, 210, 180], "size": [40, 420, 40], "tint": "chair"},
         {"kind": "box", "at": [-440, 210, -180], "size": [40, 420, 40], "tint": "chair"},
         {"kind": "box", "at": [-440, 210, 180], "size": [40, 420, 40], "tint": "chair"},
-        {"kind": "box", "at": [-820, 700, 0], "size": [40, 480, 440], "tint": "chair"}
+        {"kind": "box", "at": [-820, 700, 0], "size": [40, 480, 440], "tint": "chair"},
+        {"kind": "box", "at": [-395, 1470, -395], "size": [36, 1460, 36], "tint": "post"},
+        {"kind": "box", "at": [-395, 2520, -395], "size": [1140, 640, 30], "yaw": 45000, "tint": "post"}
       ],
-      "palette": {"felt": "#2e6b4e", "leg": "#4a2f1c", "wood": "#5b3a22", "chair": "#a0522d", "back": "#8c2f39", "face": "#f2efe6"},
+      "faces": [
+        {"shows": {"board": {"turn": {"link": "turn", "says": "board_turn"}, "idle": "board_idle", "rows": [{"says": "board_pile", "field": "pile"}, {"says": "board_cards", "field": "cards"}], "list": {"says": "board_players", "link": "player"}}}, "at": [-383, 2520, -383], "width": 1100, "height": 600, "lit": true, "yaw": 45000, "bg": "#f4f1e8", "ink": "#1d2a3a", "off": "#2a2f36"},
+        {"shows": {"board": {"turn": {"link": "turn", "says": "board_turn"}, "idle": "board_idle", "rows": [{"says": "board_pile", "field": "pile"}, {"says": "board_cards", "field": "cards"}], "list": {"says": "board_players", "link": "player"}}}, "at": [-407, 2520, -407], "width": 1100, "height": 600, "lit": true, "yaw": 225000, "bg": "#f4f1e8", "ink": "#1d2a3a", "off": "#2a2f36"}
+      ],
+      "palette": {"felt": "#2e6b4e", "leg": "#4a2f1c", "wood": "#5b3a22", "chair": "#a0522d", "back": "#8c2f39", "face": "#f2efe6", "post": "#2e3034"},
       "tags": ["cards", "game", "table", "furniture"]
     }
   },
   "text": {
+    "board_turn": "{name}'s turn",
+    "board_idle": "No round on",
+    "board_pile": "Pile",
+    "board_cards": "Pack",
+    "board_players": "Players",
     "card": "A card table for four: deal, play a card in turn; the top card takes the pile.",
     "game": "game",
     "cards": "cards",
     "card_game": "card game",
-    "howto_sit": "Sit in at a free place with a hand free: the table gives you a hand of five cards, and you give it back when you leave.",
-    "hands_full": "both hands are full: put something down to be dealt a hand of cards",
-    "howto_play": "Sit in, deal to take the first turn, then play a card on your turn: the turn passes to the next player round the table. When four cards are down, whoever played the card on top takes the pile and wins the round; deal again for the next.",
+    "howto_sit": "Sit in at a free place: several may come at once. Then draw_a_hand takes five cards from the pack into a free hand. What you still hold goes back to the pack when you leave (what does not fit stays in your hand).",
+    "hands_full": "both hands are full: put something down to take a hand of cards",
+    "howto_play": "Sit in, draw_a_hand, deal to take the first turn, then play a card on your turn: it leaves your hand for the pile and the turn passes to the next player round the table. When four cards are down, whoever played the card on top takes the pile and wins the round; deal again for the next, which puts the pile back in the pack. With your last card played, draw_a_hand takes five more. Who sits in during a round draws a hand and plays when the turn comes.",
+    "no_cards": "you hold no cards: draw_a_hand takes five from the pack",
+    "hand_held": "you hold a hand of cards already, one for each player: play it on your turn; with its last card played, draw_a_hand takes five more",
+    "pack_short": "fewer than five cards are in the pack, and a hand is five or none. Cards go back to the pack when a player leaves, when somebody who is not playing gives back a hand it picked up (give_back), and when the next round is dealt (the pile)",
+    "pack_full": "the pile does not fit in the pack until five cards are drawn from it: draw_a_hand if you hold no cards, or a player who holds none does; then deal",
+    "already_playing": "you are playing at this table: play the cards you hold, and draw_a_hand when you hold none; to start afresh, leave, then sit in",
+    "player_leaves": "you are playing: leave gives your hand back to the pack",
+    "no_room_for_hand": "the pack has no room for all the cards you hold, and a hand goes back whole: sit in with it to play them",
+    "no_table_hand": "you hold no hand from a card table: pick one up to give it back",
     "round_on": "a round is on: play your card on your turn",
     "no_round": "no round is on: deal first",
     "round_down": "four cards are down: whoever played the card on top takes the pile",
@@ -160,7 +207,7 @@
   },
   "card": {"text": "card", "category": "game", "synonyms": ["cards", "card_game"]},
   "howtos": {
-    "sit": {"text": "howto_sit", "steps": [{"form": "sit_in"}]},
-    "play": {"text": "howto_play", "steps": [{"form": "sit_in"}, {"form": "deal"}, {"form": "play_card"}, {"form": "take_the_pile"}]}
+    "sit": {"text": "howto_sit", "steps": [{"form": "sit_in"}, {"form": "draw_a_hand"}]},
+    "play": {"text": "howto_play", "steps": [{"form": "sit_in"}, {"form": "draw_a_hand"}, {"form": "deal"}, {"form": "play_card"}, {"form": "take_the_pile"}]}
   }
 }

@@ -89,28 +89,6 @@ export const partyEnds = {
   endsAfterMs: 20_000,
 };
 
-/** #5383: a card game. One dealer at the deck end of a card table, three players on two benches along it. */
-export const game = {
-  name: 'game',
-  title: 'Card game',
-  description: 'A green card table with a deck at one end and a bench along each side.',
-  entry: 'content/kinds/games/card_game.json',
-  thing: { name: 'card-game', p: [0, 0, 3] },
-  seats: [
-    { def: 'core/bench@1', name: 'bench-west', p: [-1.25, 0, 3], r: Math.PI / 2 },
-    { def: 'core/bench@1', name: 'bench-east', p: [1.25, 0, 3], r: -Math.PI / 2 },
-  ],
-  people: [
-    { name: 'Dealer', role: 'dealer', away: [0, -3] },
-    { name: 'Ash', away: [-5, 1] },
-    { name: 'Bay', away: [5, 1] },
-    { name: 'Elm', away: [-5, 5] },
-  ],
-  holdMs: 30_000,
-  camera: { eye: [6, 4.5, 9], at: [0, 0.8, 3] },
-  restToleranceM: 0.6,
-};
-
 /** #5430, #5873, #5883: a dance. One DJ at the deck behind the floor, six dancers on free places of the floor's one slot
  *  of 120 (a grid from the middle out, each facing the deck), standing. A dancer's one `join` is its whole turn: the world walks it to its spot and carries out the dancer's
  *  listed steps there (dance, jump, dance, cheer), then it stays on its spot. Each turn holds only its spot, so the next
@@ -314,9 +292,9 @@ export const panel = {
  *  round the table in joining order, and after four cards the one whose card is on top (Dov's, the last) takes the
  *  pile and is the winner. Ama reads the floor (who holds the turn) from her own look; after the last turn she
  *  inspects the table: the phase is over, the pile 4, and the winner link is Dov's. Each Soul looks different, all
- *  on the humanoid body, whose hands hold the cards: three looks and the default. #8219: sitting in deals each a table
- *  hand of five cards into its free hand (`holds`): each holds it once seated and between turns, and its leave gives it
- *  back, so each walks away holding none. */
+ *  on the humanoid body, whose hands hold the cards: three looks and the default. #9210: sitting in takes a seat and
+ *  nothing else; each then draws the table's hand of five cards into its free hand (`draws`, `holds`), holds it between
+ *  turns, and its leave gives it back, so each walks away holding none. */
 const play = ['act', 'play_card:{thing}', '--wait'];
 export const cards = {
   name: 'cards',
@@ -332,6 +310,7 @@ export const cards = {
     { name: 'Dov', away: [3, 6] },
   ],
   holdMs: 2_000,
+  draws: 'draw_a_hand',
   holds: 'eden:table_hand',
   observer: 'Ama',
   turns: [
@@ -346,6 +325,6 @@ export const cards = {
   restToleranceM: 0.6,
 };
 
-export const CASES = { meal, party, 'party-ends': partyEnds, game, dance, 'dance-over': danceOver, 'dance-leave': danceLeave, 'dance-dj-leaves': danceDjLeaves, 'dance-twelve': danceTwelve, conference,
+export const CASES = { meal, party, 'party-ends': partyEnds, dance, 'dance-over': danceOver, 'dance-leave': danceLeave, 'dance-dj-leaves': danceDjLeaves, 'dance-twelve': danceTwelve, conference,
   lecture: lectureBare, 'lecture-whiteboard': lectureWhiteboard, 'lecture-tv': lectureTv, 'lecture-projector': lectureProjector,
   'lecture-hearing': lectureHearing, panel, cards };

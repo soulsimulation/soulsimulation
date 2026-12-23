@@ -112,7 +112,7 @@ pub fn swung(
 }
 
 /// Point `p` of node `from`'s frame in the frame `to` stands at in the root's.
-fn into(tree: &Tree, from: Id, p: Vec3, to: &Xform) -> Option<Vec3> {
+pub(crate) fn into(tree: &Tree, from: Id, p: Vec3, to: &Xform) -> Option<Vec3> {
     let h = tree.handle(from)?;
     let world = xform_to(tree, h, tree.root()).ok()?.point(p).ok()?;
     let [w, x, y, z] = to.rot.parts();
@@ -143,7 +143,7 @@ impl Swung {
 
 /// #8354: the creator's edit `planned` refused `edit.in-the-swing`, naming the Soul, when a set it makes of a thing's
 /// part field (a door's `open`) would turn the part through a Soul of `souls` (each at its pose's place, a body in a
-/// slot at the slot's point), its entry read from `entries`. A thing the edit places is not judged: it has no turn
+/// slot where [`crate::buildsafe::body_at`] has it), its entry read from `entries`. A thing the edit places is not judged: it has no turn
 /// before.
 pub fn edit_clear(
     copy: &replica::apply::Replica,
@@ -179,17 +179,11 @@ pub fn edit_clear(
             continue;
         };
         for w in souls {
-            let base = match w.pose.frame.slot {
-                Some(n) => tree
-                    .handle(w.pose.frame.node)
-                    .and_then(|h| sim::ground::scene::slot_point(tree, h, n))
-                    .unwrap_or(Vec3::ZERO),
-                None => Vec3::ZERO,
-            };
-            let Ok(p) = base.plus(w.pose.position) else {
+            // #8844: where its seat holds it, never its thing's origin; not known, BUILDSAFE refuses it near a box.
+            let Some((node, p)) = crate::buildsafe::body_at(tree, w) else {
                 continue;
             };
-            if s.holds(tree, w.pose.frame.node, p, radius, tall) {
+            if s.holds(tree, node, p, radius, tall) {
                 return Err(replica::edit::Refused {
                     op: Some(op),
                     name: IN_THE_SWING,

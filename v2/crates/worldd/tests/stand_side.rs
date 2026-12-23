@@ -20,6 +20,12 @@ const TABLE: &str = r#"[[0,0,840,840,0,0,940,0,0]]"#;
 const BENCH: &str =
     r#"[[-720,0,20,235,0,15,425,0,0],[720,0,20,235,0,15,425,0,0],[0,-240,772,52,0,369,871,0,0]]"#;
 
+/// A bed: its headboard alone is solid, its mattress is not (#8794).
+const BED: &str = r#"[[0,-1030,735,20,0,240,960,0,0]]"#;
+
+/// The faults found, each with its place's slot, and the places, each with whether it is offered.
+type Judged = (Vec<(u64, String)>, Vec<(PlaceAt, bool)>);
+
 /// Where a thing is set down: the building and its room (none: the open ground), its place in the building's frame
 /// (or the ground's), mm, and its turn, millidegrees.
 #[derive(Clone, Copy, Debug)]
@@ -66,10 +72,12 @@ fn inside(ring: &[[i64; 2]], [x, z]: [i64; 2]) -> bool {
     (0..ring.len()).filter(crossed).count() % 2 == 1
 }
 
-/// What is wrong with each place of `kind` set down at `site`, with every place of it.
-fn judged(kind: &str, site: Site) -> (Vec<String>, Vec<PlaceAt>) {
+/// What is wrong with each place of `kind` set down at `site`, by its slot, and every place of it with whether the world
+/// offers it (`worldd::places::ground_at`).
+fn judged(kind: &str, site: Site) -> Judged {
     let (file, solids) = match kind {
         "card_table" => ("games/card_table", TABLE),
+        "bed" => ("rest/bed", BED),
         _ => ("seating/bench", BENCH),
     };
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds");
@@ -119,6 +127,9 @@ fn judged(kind: &str, site: Site) -> (Vec<String>, Vec<PlaceAt>) {
     let (again, ..) = worldd::places::register_on(&mut town, &kinds, 8);
     assert_eq!(places, again, "{kind} {site:?}");
     let places: Vec<_> = places.into_iter().filter(|p| p.thing == it).collect();
+    let offered: Vec<bool> = (places.iter())
+        .map(|p| worldd::places::ground_at(&mut town, p) != worldd::places::Ground::Nothing)
+        .collect();
     let view = town.view();
     // A body on the open ground at the world's entry: every door is between it and a thing indoors.
     let visitor = view.surfaces()[&ground]
@@ -136,10 +147,9 @@ fn judged(kind: &str, site: Site) -> (Vec<String>, Vec<PlaceAt>) {
     for p in &places {
         let (to, floor) = (p.walk_end().unwrap(), p.floor);
         let mut say = |what: &str| {
-            wrong.push(format!(
-                "{kind} {site:?} place {}: {what}, at {to:?}",
-                p.place.slot
-            ));
+            let slot = p.place.slot;
+            let of = format!("{kind} {site:?} place {slot}: {what}, at {to:?}");
+            wrong.push((slot, of));
         };
         if view.stand_near(floor, to, 1, None).is_none() {
             say("no body stands there");
@@ -149,6 +159,10 @@ fn judged(kind: &str, site: Site) -> (Vec<String>, Vec<PlaceAt>) {
         }
         if view.sealed(floor, to) {
             say("sealed off");
+        }
+        // The bed's stand points are 675 mm from where the body lies, its mattress no solid: nobody stands in it.
+        if kind == "bed" && sim::spots::flat(to, p.point) < 674_000 {
+            say("in the bed");
         }
         if (floor == ground) != site.room.is_none() {
             say("on the other side's floor");
@@ -163,11 +177,11 @@ fn judged(kind: &str, site: Site) -> (Vec<String>, Vec<PlaceAt>) {
             say(&format!("a walk from outside is refused: {e}"));
         }
     }
-    (wrong, places)
+    (wrong, places.into_iter().zip(offered).collect())
 }
 
 /// Every case, each in its own world, a few at a time.
-fn all(cases: &[(&'static str, Site)]) -> Vec<(Vec<String>, Vec<PlaceAt>)> {
+fn all(cases: &[(&'static str, Site)]) -> Vec<Judged> {
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(6));
     let mut out = Vec::new();
     for part in cases.chunks(threads) {
@@ -182,12 +196,16 @@ fn all(cases: &[(&'static str, Site)]) -> Vec<(Vec<String>, Vec<PlaceAt>)> {
     out
 }
 
-/// The named cases, each with every fault found.
+/// The named cases, each with every fault found, and every place offered.
 fn none_wrong(cases: &[(&'static str, Site)]) {
     let found = all(cases);
-    let wrong: Vec<_> = found.iter().flat_map(|(w, _)| w.clone()).collect();
+    let wrong = found
+        .iter()
+        .flat_map(|(w, _)| w.iter().map(|w| w.1.clone()));
+    let wrong: Vec<String> = wrong.collect();
     for ((kind, site), (_, places)) in cases.iter().zip(&found) {
         assert!(!places.is_empty(), "{kind} {site:?} offers no place");
+        assert!(places.iter().all(|p| p.1), "{kind} {site:?}: {places:?}");
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
@@ -267,10 +285,6 @@ fn a_table_by_an_outside_door_leaves_its_doorway_clear() {
     none_wrong(&[
         (
             "card_table",
-            indoors("building", "r0a", [-5_000, -5_900], 200_000),
-        ),
-        (
-            "card_table",
             indoors("building", "r0a", [-6_411, -4_500], 135_000),
         ),
         (
@@ -284,4 +298,18 @@ fn a_table_by_an_outside_door_leaves_its_doorway_clear() {
         ("card_table", outdoors([1_411, 40_800], 200_000)),
         ("card_table", outdoors([16_200, 73_411], 200_000)),
     ]);
+}
+
+/// #8852: a table standing through the outside wall beside the door, one seat on the wall's far side from its room. That
+/// seat's stand point was put in the room, and a body handed to it through the wall. The room's nearest ground from which
+/// the table is reached with nothing between is 1.35 m from the seat, past a body's reach: the seat is not offered. Its
+/// three others are, from the room.
+#[test]
+fn a_table_through_an_outside_wall_is_not_joined_through_the_wall() {
+    let site = indoors("building", "r0a", [-5_000, -5_900], 200_000);
+    let (wrong, places) = judged("card_table", site);
+    let offered: Vec<_> = places.iter().map(|(p, o)| (p.place.slot, *o)).collect();
+    assert_eq!(offered, [(1, true), (2, true), (3, false), (4, true)]);
+    let others: Vec<_> = wrong.iter().filter(|w| w.0 != 3).collect();
+    assert!(others.is_empty(), "{others:?}");
 }

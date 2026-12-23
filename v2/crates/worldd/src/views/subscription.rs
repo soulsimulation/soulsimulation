@@ -9,6 +9,11 @@
 //!    is sent of it changes with the level: `full` every entry of a body in the set, on the tick it is read; `sampled`
 //!    one entry a body a world second, and every one that is not a plain motion sample or hands motion off; `outline`
 //!    who entered and left the set; `counts` nothing of it.
+//!    An entry is of the bodies it changes; one that changes nothing, of the first body an event names in field 1 (a
+//!    move's start and end). What an order tells its own Soul (`sim::orders::TO_ITS_SOUL`: its record, its place in
+//!    a line, what it is offered, its end) names the order there and no body: it is the entry of the body it is
+//!    written on, sent to that body's Soul alone, whoever stands near (#9143), at any level: it goes in rule 5's queue
+//!    (#9271). Any other entry that names no body is sent to nobody as an entry.
 //! 3. **The rest of a scope's node** is sent once a world second: counts by cell at `full`, `sampled` and `outline`,
 //!    the node's one count at `counts`. Each node's is encoded once for every subscriber. The counts by cell go as
 //!    the cells that changed since the last world second ([`Kind::Changes`]); the whole table ([`Kind::Cells`]) only
@@ -21,7 +26,9 @@
 //!    the next second opens with a marked gap, `{1: 8, 2: second, 3: items not sent}`.
 //! 5. **Addressed events have their own queue** ([`Hub::address`]: a receipt, an utterance to this Soul, from inside
 //!    the set or from outside it, E13): sent first, never merged and never dropped. One that does not fit this second
-//!    waits for the next. Grants, scope changes and gaps travel in the same queue. An utterance (`souls:said`, B11) is
+//!    waits for the next. Grants, scope changes and gaps travel in the same queue, and so does what an order tells
+//!    its own Soul (#9271): as an entry (`{1: 1, 2: entry}`), to each subscription of that Soul that follows the body,
+//!    and never as detail too, so it arrives once at every level, a crowd's `outline` and `counts` included. An utterance (`souls:said`, B11) is
 //!    addressed by the hub itself from the log's part (#3231): its whole entry, to each subscription that follows one
 //!    of the hearers the entry records, and to no other; nothing is worked out again. It goes as `{1: 9, 2: entry, 3:
 //!    words}`, the words read from K16 for that subscriber's audiences, and left out when it may not read them (C6,
@@ -40,8 +47,10 @@
 //!    counts the others who heard it (`4: count`, [`replica::speech::HEARD_BY`]). #8719: a public line said to a
 //!    named Soul (the addressee its entry records, `replica::speech::addressee`) also reaches that Soul when it is
 //!    within the say's reach, member or not, and nobody else besides; the speaker's own copy then says whether it did
-//!    (`5: 1|0`, [`replica::speech::HEARD_TO`]), but for a Soul hidden in a closed container, of which it says nothing
-//!    and counts nothing. A private turn takes no addressee. An offer goes to the
+//!    (`5: 1|0`, [`replica::speech::HEARD_TO`]). Of a Soul hidden in a closed container that only naming it reached,
+//!    it counts nothing and says "not heard", as of one far off, kept out or not there; a hidden Soul the line reaches
+//!    without its name (a member of the speaker's circle, counted already) reads "heard", as a visible one does. So for
+//!    open and hidden speakers alike, naming a Soul never tells whether it hides (#8962). A private turn takes no addressee. An offer goes to the
 //!    bodies asked, its answer to the asker, and its lapse to the bodies it names too
 //!    (`replica::activity::addressed`); an activity's join, start, leave, end and carry set-down
 //!    (`replica::activity::TO_MEMBERS`, 0.135) to its members wherever they stand: those it held as the entry was
@@ -52,6 +61,9 @@
 //!    audience (a turn into it, E26a #3504) is read by the subscribers one of whose ids is a member's body at that
 //!    point of the log: the hub keeps the `souls:member` links (B5) from the log's parts and the world as built, so a
 //!    subscriber reads it while it is a member and stops when it leaves, and a replay reads the same.
+//! 7. **A creator's change near a followed body** (#8824, [`edited`]): one notice an edit to each subscriber whose
+//!    followed body is near a thing it moved, added or removed, naming at most [`edited::NAMED_MOST`] and counting the
+//!    rest; urgent, as an addressed event. Hidden things name nothing. Nothing is written: the log is unchanged.
 //!
 //! Every item is a map whose field 1 names it ([`Kind`]). The hub reads only the log's parts; the view tier's thread
 //! runs it, never the clock thread (`served.rs`, fed by the world's committed parts once they are on the disk).
@@ -63,7 +75,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use replica::activity::{MEMBER, RoleLink};
-use replica::effects::{Body, Change, Effect, Part, Refusal, read_id};
+use replica::effects::{Actor, Body, Change, Effect, Part, Refusal, read_id};
 use replica::encode::{Value, encode};
 use replica::ids::Id;
 use replica::pose::Vec3;
@@ -73,6 +85,7 @@ use replica::views::{Grant, Level, ORDER, SAMPLE_US, Scope as ViewScope, Subscri
 use replica::world_model::{Audience, End};
 use sim::text::Store;
 
+use super::edited::{self, Edits, Private};
 use super::interest::{Interest, Places, Table};
 use crate::words::{CIRCLE_REACH_MM, SAY_REACH_MM};
 
@@ -83,12 +96,28 @@ type R<T> = Result<T, Refusal>;
 type Readers = Option<Arc<BTreeSet<Id>>>;
 /// A tick's entries of each body: its index in the part (an entry of several bodies is in each one's list, and is sent
 /// once, in log order, by it), encoded once, whether `sampled` keeps it in any second, and who may read it.
-type ByBody = BTreeMap<Id, Vec<(u32, Arc<[u8]>, bool, Readers)>>;
+type ByBody = BTreeMap<Id, Vec<(u32, Copies, bool, Readers)>>;
+/// An entry encoded once for all who are told the same of it (#9226): what everyone is, none when nothing of it is
+/// left for them, and what each Soul is that is told more, as the entry names its own hidden body.
+#[derive(Clone)]
+struct Copies {
+    told: Option<Arc<[u8]>>,
+    own: Vec<(Id, Option<Arc<[u8]>>)>,
+}
+
+impl Copies {
+    fn of(&self, s: &Sub) -> Option<&Arc<[u8]>> {
+        let own = self.own.iter().find(|(soul, _)| s.audiences.contains(soul));
+        own.map_or(self.told.as_ref(), |(_, b)| b.as_ref())
+    }
+}
+/// What an order tells its own Soul (#9271): the body it is written on, who reads it, and its item.
+type Told = (Id, Readers, Arc<[u8]>);
 /// An utterance of a tick: its entry encoded once, its hearers, who may read it, its words' reference (none for
 /// an offer, addressed like speech: C2), its speaker (none for an offer or an activity's news) and the node its line
 /// was said to (#8719; none when it names no one).
 type Utterance = (
-    Arc<[u8]>,
+    Copies,
     BTreeSet<Id>,
     Readers,
     Option<Id>,
@@ -222,7 +251,7 @@ impl Request {
 /// What an item of the stream is: its field 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// 1: a log entry of a body in the interest set, `{1: 1, 2: entry}`.
+    /// 1: a log entry of a body in the interest set, or what an order tells its own Soul (#9271), `{1: 1, 2: entry}`.
     Entry = 1,
     /// 2: who entered and left the set, `{1: 2, 2: [id, ...], 3: [id, ...]}`.
     Members = 2,
@@ -244,6 +273,9 @@ pub enum Kind {
     /// 10: the cells of a node whose count changed since the last world second, on the grid of the last whole table,
     /// `{1: 10, 2: node, 3: second, 4: [[i, j, bodies], ...]}` (0 bodies: the cell emptied).
     Changes = 10,
+    /// 11: things a creator moved, added or removed near the followed body (#8824, [`edited`]), `{1: 11, 2: the
+    /// edit's first sequence, 3: creator, 4: [moved], 5: [added], 6: [removed], 7: how many more near it}`.
+    Edited = 11,
 }
 
 /// One item sent, and its bytes (shared with every subscriber sent the same).
@@ -559,7 +591,8 @@ impl Members {
 /// The subscriptions of one zone, run by the view tier on the log's parts.
 #[derive(Default)]
 pub struct Hub {
-    /// Closed containers and what is in them (#3915): such an entry is sent to its actor alone.
+    /// Closed containers and what is in them (#3915): such an entry is sent to its actor alone, and a line said in
+    /// one to those its audience lets see inside (#8937).
     inside: crate::closed::Inside,
     places: Places,
     subs: Vec<Option<Sub>>,
@@ -585,6 +618,8 @@ pub struct Hub {
     /// Authoritative C3 links, indexed both ways; multiple owners fail closed.
     owner_links: BTreeMap<Id, (Id, Id)>,
     body_owners: BTreeMap<Id, BTreeMap<Id, Id>>,
+    /// The private nodes and every node's parent (#8824): a creator's change under a private node is no one's news.
+    private: Private,
 }
 
 impl Hub {
@@ -642,6 +677,7 @@ impl Hub {
     pub fn seed(&mut self, tree: &Tree) {
         self.inside.seed(tree);
         self.places.seed(tree);
+        self.private.seed(tree);
         let mut todo = vec![tree.root()];
         while let Some(h) = todo.pop() {
             todo.extend(tree.children(h).unwrap_or_default());
@@ -871,6 +907,12 @@ impl Hub {
         &self.places
     }
 
+    /// Where the places bodies are held in are now, as the world tells it with a tick (#9150): the next ticks measure a
+    /// body in one from there.
+    pub fn placed(&mut self, at: Arc<super::placed::PlacesAt>) {
+        self.places.placed(at);
+    }
+
     /// Subscribes to the public entries alone; the subscription's number. A budget below the least for its scopes is
     /// refused (`budget-below-minimum`); an accepted one is never dropped.
     pub fn subscribe(&mut self, r: Request) -> R<usize> {
@@ -991,8 +1033,18 @@ impl Hub {
         let mut by_body: ByBody = BTreeMap::new();
         // The utterances: each entry's bytes, its hearers, its audience and its words' reference.
         let mut said: Vec<Utterance> = Vec::new();
+        // What orders tell their own Souls (#9271), in log order.
+        let mut orders: Vec<Told> = Vec::new();
+        // A creator's edits of this part (#8824): told to the subscribers whose followed body is near what they changed.
+        let mut edits = Edits::default();
         for (index, e) in (0u32..).zip(&part.effects) {
+            // Where what a creator's entry moves or removes was, read before it applies.
+            let creator = match e.envelope.actor {
+                Actor::Creator(c) => Some((c, edited::before(&self.places, &self.private, e))),
+                _ => None,
+            };
             self.places.apply(e);
+            self.private.apply(e);
             // 0.135: an activity's join, start, leave, end and carry set-down go to its members wherever they stand:
             // those it held as the entry was written (one who leaves hears its own leave) and those the entry joins.
             let told = self.told_activity(e);
@@ -1026,10 +1078,17 @@ impl Hub {
                 members.extend(self.members_of(a));
             }
             let mut readers = self.readers(e.envelope.audience);
+            // Who may read the entry by its own audience, before a closed container narrows it.
+            let written_for = readers.clone();
             // The hidden bodies an entry is about (#7471): it is each one's entry too, so the body's own Soul is sent
             // one about what it holds wherever its actor stands.
             let mut hidden_bodies = Vec::new();
+            // Whether the entry is kept to its actor and the bodies it is about, as one at a thing in a closed
+            // container (#8861), and the nodes inside it is about: then what it says is heard only by those every
+            // closed container above each of them shows its contents to (#8937).
+            let mut kept_inside: Option<Vec<Id>> = None;
             if let Some(about) = self.inside.apply_about(e) {
+                kept_inside = Some(about.clone());
                 // A thing hidden in a closed container (#3915): its entry goes to its actor alone, and a body hidden in
                 // one goes to its own Soul too (#7375), as its sync copy keeps it ([`crate::closed`]).
                 let mut actor: BTreeSet<Id> = match e.envelope.actor {
@@ -1054,16 +1113,36 @@ impl Hub {
                 };
                 readers = Some(Arc::new(kept));
             }
+            if let Some((c, was)) = &creator {
+                // A private thing's entry, or one kept to its actor in a closed container, names nothing (#8824).
+                let shown = e.envelope.audience == Audience::Everyone && kept_inside.is_none();
+                edits.note(*c, e, was, shown, &self.places, &self.private);
+            }
             // An entry is each body's it changes (#7239): one that stops several walkers reaches a Soul near any of
             // them, not only one near the first. Encoded once; `serve` sends it once to a set that holds two, in log order.
             let mut bodies = self.bodies_of(e);
+            let of_none = bodies.is_empty();
             for b in hidden_bodies {
                 if !bodies.iter().any(|(x, _)| *x == b) {
                     bodies.push((b, true));
                 }
             }
+            // #9226: what its values and events name in a closed container is told to nobody it is hidden from.
+            let named = self
+                .inside
+                .named(e, kept_inside.as_deref().unwrap_or_default());
+            let copies = |wrap: &dyn Fn(&Effect) -> Value| self.copies(e, &named, wrap);
+            // #9143: what an order tells its own Soul (its record, its place in a line, what it is offered, its end)
+            // names the order in field 1, so it is no body's above and was sent to nobody. It is its body's entry,
+            // for that body's own Soul alone, whoever stands near, and goes in the queue of things addressed to it
+            // (#9271), so not as a body's detail too. Only these: another entry on a body that names nobody stays
+            // unsent (#8306 chose the words a body's Soul is sent).
+            if of_none && let Some(told) = self.own_alone(e, &readers, &named)? {
+                orders.push(told);
+                bodies.clear();
+            }
             if !bodies.is_empty() {
-                let bytes = bytes_of(map(vec![(1, Value::Uint(1)), (2, e.to_value())]))?;
+                let bytes = copies(&|e| map(vec![(1, Value::Uint(1)), (2, e.to_value())]))?;
                 for (body, keep) in bodies {
                     by_body.entry(body).or_default().push((
                         index,
@@ -1118,16 +1197,37 @@ impl Hub {
                     } else {
                         s.hearers
                     };
+                    // Said from inside a closed container (#8861, #8937): of those who would hear it, only the bodies
+                    // whose Soul the container's audience lets see inside do, and the speaker. Its own copy counts
+                    // those, and says of the Soul it was said to only whether it heard.
+                    let mut said_to = readers.clone();
+                    let (hearers, to) = match &kept_inside {
+                        None => (hearers, to),
+                        Some(about) => {
+                            match self.heard_inside(speaker, about, &hearers, &written_for) {
+                                // Its copy says the one it named did not hear, as any other's would (#8962).
+                                None => (
+                                    BTreeSet::from([speaker]),
+                                    to.map(|t| Named { added: false, ..t }),
+                                ),
+                                Some((heard, souls)) => {
+                                    if !souls.is_empty() {
+                                        let kept = said_to.iter().flat_map(|r| r.iter()).copied();
+                                        said_to = Some(Arc::new(kept.chain(souls).collect()));
+                                    }
+                                    // One who was named and is kept out was not added, so the count stays whole.
+                                    let to = to.map(|t| Named {
+                                        added: t.added && heard.contains(&t.node),
+                                        ..t
+                                    });
+                                    (heard, to)
+                                }
+                            }
+                        }
+                    };
                     if !hearers.is_empty() {
-                        let b = bytes_of(e.to_value())?;
-                        said.push((
-                            b,
-                            hearers,
-                            readers.clone(),
-                            Some(s.words),
-                            Some(speaker),
-                            to,
-                        ));
+                        let b = copies(&Effect::to_value)?;
+                        said.push((b, hearers, said_to, Some(s.words), Some(speaker), to));
                     }
                 } else if let Some(to) = replica::activity::addressed(ev.name.as_str(), &ev.fields)
                     && !to.is_empty()
@@ -1135,7 +1235,7 @@ impl Hub {
                     // An offer to each body asked, its decline to the asker, its lapse to the asker and those it names (E8,
                     // C2): addressed like speech.
                     said.push((
-                        bytes_of(e.to_value())?,
+                        copies(&Effect::to_value)?,
                         to,
                         readers.clone(),
                         None,
@@ -1146,7 +1246,7 @@ impl Hub {
             }
             if !members.is_empty() {
                 said.push((
-                    bytes_of(e.to_value())?,
+                    copies(&Effect::to_value)?,
                     members,
                     readers.clone(),
                     None,
@@ -1167,12 +1267,17 @@ impl Hub {
         }
         for (bytes, hearers, readers, words, speaker, to) in &said {
             // The speaker's own copy counts the others who heard it (#5880), and says whether the Soul its line was
-            // said to heard it (#8719). Of one hidden from it that copy tells nothing: no field, and the count as if it
-            // had not been named. A node that is no body is always "not heard", wherever it is.
-            let unseen = u64::from(to.is_some_and(|t| t.hidden && t.added));
-            let others =
-                speaker.map(|sp| hearers.len() as u64 - u64::from(hearers.contains(&sp)) - unseen);
-            let heard_to = to.filter(|t| !t.hidden).map(|t| hearers.contains(&t.node));
+            // said to heard it (#8719). Of one hidden in a closed container that only its name added, it says "not
+            // heard" and counts as if it had not been named: the same answer as for one far off, kept out or not
+            // there. One hidden that the line reaches without its name (a member of the speaker's circle) is in the
+            // count already, so it reads "heard", as a visible one does. Either way the copy reads as it would were
+            // the Soul in the open, so naming a Soul never tells whether it hides (#8962). A node that is no body is
+            // always "not heard", wherever it is.
+            let unseen = to.is_some_and(|t| t.hidden && t.added);
+            let others = speaker.map(|sp| {
+                hearers.len() as u64 - u64::from(hearers.contains(&sp)) - u64::from(unseen)
+            });
+            let heard_to = to.map(|t| hearers.contains(&t.node) && !(t.hidden && t.added));
             for s in self.subs.iter_mut().flatten() {
                 let hears = s.sees(readers)
                     && s.scopes
@@ -1183,7 +1288,7 @@ impl Hub {
                         .iter()
                         .any(|sc| matches!(sc, Scope::Follow(b) if *b == sp))
                 });
-                if hears {
+                if hears && let Some(bytes) = bytes.of(s) {
                     // Its words as this subscriber may read them (T8 rule 6): none when it may not, or none are kept. A
                     // member reads an activity's words as its audience (E26a).
                     let reader: Vec<Id> = s
@@ -1205,10 +1310,165 @@ impl Hub {
                 }
             }
         }
+        // #9271: what an order tells its own Soul is urgent, whatever the level of its view: a line forms in a crowd,
+        // where the level is lowered to one that sends no entry, and an offer stands for seconds.
+        for (body, readers, bytes) in &orders {
+            for s in self.subs.iter_mut().flatten() {
+                if s.sees(readers) && s.scopes.contains(&Scope::Follow(*body)) {
+                    s.urgent.push_back(Out {
+                        kind: Kind::Entry,
+                        bytes: bytes.clone(),
+                    });
+                }
+            }
+        }
+        // A creator's edits near each subscriber's followed bodies (#8824): urgent, like an addressed event.
+        if !edits.is_empty() {
+            // Encoded once for every subscriber told the same things.
+            let mut encoded: BTreeMap<edited::Told, Arc<[u8]>> = BTreeMap::new();
+            for s in self.subs.iter_mut().flatten() {
+                let at: Vec<_> = s
+                    .scopes
+                    .iter()
+                    .filter_map(|sc| match sc {
+                        Scope::Follow(b) => self.places.on_floor(*b),
+                        Scope::Node(_) => None,
+                    })
+                    .collect();
+                for key in edits.near(&at) {
+                    let bytes = match encoded.get(&key) {
+                        Some(b) => b.clone(),
+                        None => {
+                            let b = bytes_of(edits.notice(&key))?;
+                            encoded.insert(key, b.clone());
+                            b
+                        }
+                    };
+                    s.urgent.push_back(Out {
+                        kind: Kind::Edited,
+                        bytes,
+                    });
+                }
+            }
+        }
         for i in 0..self.subs.len() {
             self.serve(i, second, new_second, &by_body)?;
         }
         Ok(())
+    }
+
+    /// Entry `e` as each is told it, `wrap` making the item sent (#9226): as it is when it names nothing hidden
+    /// (`named`, [`crate::closed::Inside::named`]); else without that, but for the Soul of a hidden body it names, told
+    /// of its own, and for the one who says a line, whose copy says who heard it as before (#8962).
+    fn copies(
+        &self,
+        e: &Effect,
+        named: &BTreeSet<Id>,
+        wrap: &dyn Fn(&Effect) -> Value,
+    ) -> R<Copies> {
+        if named.is_empty() {
+            let told = Some(bytes_of(wrap(e))?);
+            return Ok(Copies {
+                told,
+                own: Vec::new(),
+            });
+        }
+        let encoded = |e: Option<Effect>| e.map(|e| bytes_of(wrap(&e))).transpose();
+        let soul_of = |body: &Id| match self.body_owners.get(body) {
+            Some(owners) if owners.len() == 1 => owners.values().next().copied(),
+            _ => None,
+        };
+        let said = e.events.iter().flatten().any(|ev| ev.name.as_str() == SAID);
+        let speaker = soul_of(&e.envelope.node).filter(|_| said);
+        let mut own = Vec::new();
+        for soul in named.iter().filter_map(soul_of).collect::<BTreeSet<Id>>() {
+            if Some(soul) != speaker {
+                own.push((soul, encoded(self.inside.told(e, named, Some(soul)))?));
+            }
+        }
+        if let Some(speaker) = speaker {
+            own.push((speaker, encoded(Some(e.clone()))?));
+        }
+        Ok(Copies {
+            told: encoded(self.inside.told(e, named, None))?,
+            own,
+        })
+    }
+
+    /// Of `hearers`, who hears a line `speaker` says in an entry about the nodes `about` in closed containers (#8937):
+    /// the speaker, and each body whose one Soul every closed container above the speaker and above each of those
+    /// nodes shows its contents to, by the containers' own rule ([`crate::closed::Inside::shows_to`]) as the log
+    /// stands at this entry. With them, those bodies' Souls: the entry's readers besides its actor. Only a Soul the
+    /// entry was written for (`written_for`) is counted. `None` when the speaker is itself in the open (its entry
+    /// touches a thing inside): it alone hears, as before. Closed, never open, on a doubt: a body with no Soul, or
+    /// with two, hears nothing, and nobody hears when a node the entry is about is gone with it.
+    fn heard_inside(
+        &self,
+        speaker: Id,
+        about: &[Id],
+        hearers: &BTreeSet<Id>,
+        written_for: &Readers,
+    ) -> Option<(BTreeSet<Id>, BTreeSet<Id>)> {
+        if !self.inside.hides(speaker) {
+            return None;
+        }
+        let (mut heard, mut souls) = (BTreeSet::from([speaker]), BTreeSet::new());
+        for &body in hearers {
+            let soul = match self.body_owners.get(&body) {
+                Some(owners) if owners.len() == 1 => owners.values().next().copied(),
+                _ => None,
+            };
+            let Some(soul) = soul.filter(|_| body != speaker) else {
+                continue;
+            };
+            if written_for.as_ref().is_none_or(|r| r.contains(&soul))
+                && self.inside.shows_to(speaker, soul)
+                && about.iter().all(|n| self.inside.shows_to(*n, soul))
+            {
+                heard.insert(body);
+                souls.insert(soul);
+            }
+        }
+        Some((heard, souls))
+    }
+
+    /// An entry of an order that tells its own Soul something ([`sim::orders::TO_ITS_SOUL`]: its record, its place in
+    /// a line, what it is offered, its end), written on its body with no changes, when it is nobody's by
+    /// [`Hub::bodies_of`] (#9143): that body, who reads it (the body and its one Soul, of those `readers` lets read
+    /// it), and the entry as that Soul is told it, without the things hidden from it that it names (`named`, #9226): a
+    /// thing in a closed container that shows it to this Soul stays named (#9271). `None` for any other entry, which
+    /// stays nobody's, and when nothing of it is left. Every event of the entry must be one of those words: an order's
+    /// entry is written with one event, and one given a second, unlisted event would go to nobody, unsaid.
+    fn own_alone(&self, e: &Effect, readers: &Readers, named: &BTreeSet<Id>) -> R<Option<Told>> {
+        let body = e.envelope.node;
+        let told = |name: &str| sim::orders::TO_ITS_SOUL.contains(&name);
+        let of_order = matches!(&e.body, Body::Changes(cs) if cs.is_empty())
+            && e.events
+                .as_ref()
+                .is_some_and(|evs| !evs.is_empty() && evs.iter().all(|ev| told(ev.name.as_str())));
+        if !of_order || !self.places.is_body(body) {
+            return Ok(None);
+        }
+        let soul = match self.body_owners.get(&body) {
+            Some(owners) if owners.len() == 1 => owners.values().next().copied(),
+            _ => None,
+        };
+        let own: BTreeSet<Id> = std::iter::once(body).chain(soul).collect();
+        let own = match readers {
+            None => own,
+            Some(r) => own.intersection(r).copied().collect(),
+        };
+        let entry = if named.is_empty() {
+            Some(e.to_value())
+        } else {
+            self.inside.told(e, named, soul).map(|e| e.to_value())
+        };
+        entry
+            .map(|e| {
+                let item = bytes_of(map(vec![(1, Value::Uint(1)), (2, e)]))?;
+                Ok((body, Some(Arc::new(own)), item))
+            })
+            .transpose()
     }
 
     /// The bodies an entry is of, each once, and whether `sampled` keeps it in any second for that body (all but a
@@ -1332,6 +1592,9 @@ impl Hub {
                 if !s.sees(readers) {
                     continue;
                 }
+                let Some(bytes) = bytes.of(s) else {
+                    continue;
+                };
                 let o = || Out {
                     kind: Kind::Entry,
                     bytes: bytes.clone(),

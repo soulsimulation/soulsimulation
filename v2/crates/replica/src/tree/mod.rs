@@ -28,7 +28,7 @@ mod check;
 mod orphan_tests;
 mod seal;
 
-pub use check::Rules;
+pub use check::{F_BORROWS, Rules, lent_by, lent_takes};
 pub use seal::{BIG_FIELD, CHUNK, CHUNK_KEY, CHUNKED, FIELD_APART, FIELDS_APART, Sealed};
 
 use crate::effects::{
@@ -40,7 +40,7 @@ use crate::ids::{Hash, Id, Scope, Sha256};
 use crate::pose::{Frame, Owner, Pose, Quat, Support, Vec3};
 use crate::time::{Micros, TimeEffect};
 use crate::world_model::{Audience, DEPTH_LIMIT, End};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
@@ -332,6 +332,9 @@ pub struct Tree {
     /// Whether a node's fields of [`FIELD_APART`] bytes or more are records of their own (`seal`, #6687):
     /// [`FIELDS_APART`] at the start.
     apart: bool,
+    /// The fields below 256 a node here was ever given, a bit each ([`Tree::ever_held`]): only ever set, also by a part
+    /// that is then refused, so it needs no undo. Beside the tree, never replicated, hashed or logged.
+    held_fields: [u64; 4],
 }
 
 /// A big field's record as kept (`Tree`'s `bigs`): its hash, and whether a seal has given it.
@@ -387,6 +390,7 @@ impl Tree {
             bigs: HashMap::new(),
             chunked: CHUNKED,
             apart: FIELDS_APART,
+            held_fields: [0; 4],
         };
         let kind = t.intern(&kind);
         t.nodes.push(NodeRec {
@@ -521,6 +525,7 @@ impl Tree {
             bigs: HashMap::new(),
             chunked: self.chunked,
             apart: self.apart,
+            held_fields: self.held_fields,
         }
     }
 
@@ -534,6 +539,23 @@ impl Tree {
     /// import, worldd's boot). Kept by [`Tree::frozen`]; not part of the zone's state.
     pub fn set_carried_kinds(&mut self, names: BTreeMap<String, bool>) {
         self.carried_kinds = std::sync::Arc::new(names);
+    }
+
+    /// Whether any node here may ever have held `field`. False only when none did since the tree was made or read back,
+    /// so a scan for the nodes that hold it can be left out; true for every field from 256 on, which are not kept.
+    pub fn ever_held(&self, field: u64) -> bool {
+        match usize::try_from(field) {
+            Ok(f) if f < 256 => self.held_fields[f / 64] >> (f % 64) & 1 == 1,
+            _ => true,
+        }
+    }
+
+    fn holds_field(&mut self, field: u64) {
+        if let Ok(f) = usize::try_from(field)
+            && f < 256
+        {
+            self.held_fields[f / 64] |= 1 << (f % 64);
+        }
     }
 
     /// The sequence the zone's next effect takes: how many effects the tree holds.
@@ -853,6 +875,7 @@ impl Tree {
 
     fn set_field(&mut self, slot: u32, field: u64, to: Value) {
         self.touch(slot);
+        self.holds_field(field);
         let old = Arc::make_mut(&mut self.nodes[slot as usize].fields).insert(field, to);
         self.log(move |t| {
             let f = Arc::make_mut(&mut t.nodes[slot as usize].fields);
@@ -924,6 +947,9 @@ impl Tree {
 
     fn alloc(&mut self, rec: NodeRec) -> u32 {
         let id = rec.id;
+        for &field in rec.fields.keys() {
+            self.holds_field(field);
+        }
         let slot = match self.free.pop() {
             Some(s) => {
                 self.heads.remove(&s);
@@ -1299,8 +1325,15 @@ impl Tree {
         }
     }
 
+    /// `by_id` holds flying nodes too; a flying link is held by its flight alone, so it is looked for there (#8942): an
+    /// id in flight is not fresh, or its return would overwrite the node or link that took it.
     fn fresh(&self, id: Id) -> R<()> {
-        if self.by_id.contains_key(&id) || self.links.contains_key(&id) {
+        let flying_link = || {
+            self.in_flight
+                .values()
+                .any(|f| f.links.iter().any(|(l, _)| *l == id))
+        };
+        if self.by_id.contains_key(&id) || self.links.contains_key(&id) || flying_link() {
             refuse("id-duplicate", show(id))
         } else {
             Ok(())
@@ -1373,6 +1406,9 @@ impl Tree {
                 own.audience(self.nodes[slot as usize].audience, *node)?;
                 if slot == self.root {
                     return refuse("remove-root", show(*node));
+                }
+                if !self.in_flight.is_empty() {
+                    self.no_flight_from(&self.subtree(slot), None)?;
                 }
                 self.take_out(slot);
             }
@@ -1508,6 +1544,29 @@ impl Tree {
                 // A leave is not a remove (T2 rule 8, T1 rule 5): the links the subtree owns go with it, and a link
                 // a staying node owns stays, indexed at both ends.
                 let nodes = self.subtree(slot);
+                // #8955: no nested flight to another zone. The old parent of an open flight stays in this zone: a
+                // leave to another zone that would carry it is refused, or that zone could hold it while its child's
+                // flight, which only it can end, stays open, and neither flight could ever end.
+                if (*lineage, *zone) != (header.lineage, header.zone) {
+                    if !self.in_flight.is_empty() {
+                        self.no_flight_from(&nodes, None)?;
+                    }
+                } else if self
+                    .by_id
+                    .get(&pose.frame.node)
+                    .is_some_and(|to| nodes.contains(to))
+                {
+                    // #8977: a leave inside this zone to the leaving node or to a node under it would fly with where
+                    // it goes, and its arrive could never land.
+                    return refuse(
+                        "tree-cycle",
+                        format!(
+                            "{} leaves for {}, which leaves with it",
+                            show(*node),
+                            show(pose.frame.node)
+                        ),
+                    );
+                }
                 let mut carried = Vec::new();
                 for s in &nodes {
                     let ids: Vec<Id> = self.nodes[*s as usize]
@@ -1599,6 +1658,9 @@ impl Tree {
                 // Written by the node the subtree left: its old parent.
                 own.check(f.from)?;
                 let from = self.live(f.from)?;
+                if let TransferRec::Settle { .. } = t {
+                    self.no_flight_from(&f.nodes, Some(id))?;
+                }
                 let f = self
                     .in_flight
                     .remove(&id)
@@ -1774,6 +1836,23 @@ impl Tree {
         self.log(move |t| {
             t.in_flight.remove(&transfer);
         });
+        Ok(())
+    }
+
+    /// #8942: a remove or a settle takes `gone` out of this zone for good, so it is refused (`flight-open`) while one of
+    /// them is the node a flight still open here left (`but` aside): that flight's settle or return is its entry, and
+    /// with its writer gone the flight could never end, nor its root be read back from a checkpoint. A leave to
+    /// another zone is refused the same way (#8955).
+    fn no_flight_from(&self, gone: &[u32], but: Option<Id>) -> R<()> {
+        let gone: HashSet<u32> = gone.iter().copied().collect();
+        for (id, f) in &self.in_flight {
+            if Some(*id) != but && self.by_id.get(&f.from).is_some_and(|s| gone.contains(s)) {
+                return refuse(
+                    "flight-open",
+                    format!("{} is the old parent of flight {}", show(f.from), show(*id)),
+                );
+            }
+        }
         Ok(())
     }
 

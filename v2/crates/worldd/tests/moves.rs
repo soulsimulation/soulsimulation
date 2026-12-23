@@ -137,6 +137,7 @@ fn bodies_with(place: &str, point: Vec3) -> Result<Bodies, replica::effects::Ref
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })?;
     Ok(b)
 }
@@ -165,6 +166,7 @@ fn bodies_and_bed() -> Result<Bodies, replica::effects::Refusal> {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })?;
     Ok(b)
 }
@@ -329,9 +331,12 @@ fn near(p: [i64; 3], q: Vec3, within: i64) -> bool {
 }
 
 /// P4d: a rise's move ends before its step off does (`sim::slots::STEP_OFF`, 0.6 s from contact), so at the rise's end
-/// the body is on the straight line from its place in the seat, `from`, to the stand point, past neither.
+/// the body is on the straight line from its place in the seat, `from`, to where it steps off to, past neither.
+/// #8853: that is the point clear of the place, a walk's room (560 mm) past the stand point on the way out, no longer
+/// the stand point itself.
 fn stepping_off(p: [i64; 3], from: Vec3, stand: Vec3) -> bool {
-    let (lo, hi) = (from.z.min(stand.z), from.z.max(stand.z));
+    let clear = stand.z + (stand.z - from.z).signum() * 560_000;
+    let (lo, hi) = (from.z.min(clear), from.z.max(clear));
     (p[0] - stand.x).abs() <= 1_000 && (p[0] - from.x).abs() <= 1_000 && lo < p[2] && p[2] < hi
 }
 
@@ -439,7 +444,7 @@ fn a3_a_scripted_client_walks_sits_and_rises_over_the_socket() {
     assert_eq!(r.3, ground, "standing on the ground again");
     assert!(
         stepping_off(r.4, seat_at(), stand),
-        "stepping off toward the stand point: {:?}",
+        "stepping off toward the point clear of the place: {:?}",
         r.4
     );
 }
@@ -634,7 +639,7 @@ fn c4_a2_a_lie_on_a_bed_gets_receipts_like_a_sit() {
     let r = log[&rise.0].last().cloned().unwrap();
     assert!(
         stepping_off(r.4, bed_at(), stand),
-        "stepping off toward the bed's stand point: {:?}",
+        "stepping off toward the point clear of the bed: {:?}",
         r.4
     );
 }
@@ -1327,6 +1332,7 @@ fn multi_slot_eligibility(ranked: bool) {
             floor: ground,
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         })
         .unwrap();
     }
@@ -1342,6 +1348,7 @@ fn multi_slot_eligibility(ranked: bool) {
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })
     .unwrap();
     b.begin(0);
@@ -1640,6 +1647,7 @@ fn exact_slot_reach(first_is_near: bool, replace_pending: bool) {
             floor: ground,
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         })
         .unwrap();
     }
@@ -1918,7 +1926,7 @@ fn a_seat_one_metre_up_is_walked_to_sat_in_and_risen_from_through_the_gateway() 
     assert_eq!(r.3, w.3, "standing on the ground again");
     assert!(
         stepping_off(r.4, seat, stand),
-        "stepping off toward the stand point: {:?}",
+        "stepping off toward the point clear of the place: {:?}",
         r.4
     );
 }
@@ -2684,4 +2692,148 @@ fn i4_a_walks_answer_outlives_its_gateway_connection_once() {
     assert_eq!(final_of(&mut third), None, "each answer comes once");
     drop(third);
     world.stop();
+}
+
+/// #8933: [`bodies_with`] a chair at `point`, and 40 more seats on the open ground whose things come before it: at a
+/// start every place waits its turn to be judged where somebody can stand at it (`edit_places::judge_ground`, 16
+/// lookups a tick), and the chair's comes last, some ticks in.
+fn bodies_waiting(point: Vec3) -> Result<Bodies, replica::effects::Refusal> {
+    let mut b = bodies_with(CHAIR, point)?;
+    let ground = b.town.ground;
+    for k in 0..40_u64 {
+        let place = Place::from_value(&decode(&fixture_bytes(CHAIR)?).unwrap().value)?;
+        b.add_place(PlaceAt {
+            thing: Id::new(Scope([7; 16]), 8_000 + k).unwrap(),
+            place,
+            point: Vec3::new(-60_000_000 + k as i64 * 1_000_000, 450_000, 20_000_000),
+            facing: Quat::IDENTITY,
+            floor: ground,
+            more: Vec::new(),
+            turns: Vec::new(),
+            yaw: 0,
+        })?;
+    }
+    Ok(b)
+}
+
+/// A point in the middle of the hall, on the open ground's own floor: the hall stands there, so nobody can stand at a
+/// seat put there.
+fn in_the_hall() -> Vec3 {
+    Vec3::new(0, 450_000, 62_000_000)
+}
+
+/// The chair's place as the slots hold it.
+fn chair_place(b: &Bodies) -> PlaceAt {
+    b.slots.places_of(thing()).next().unwrap().clone()
+}
+
+/// A sit on the chair sent at the world's first tick, in lockstep, on the world `make` builds: every frame it is
+/// answered with, as `accepted`, `done` or the refusal's text.
+fn sit_at_the_first_tick(make: fn() -> Result<Bodies, replica::effects::Refusal>) -> Vec<String> {
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.tick = Duration::from_millis(50);
+    cfg.deadline = 10_000_000;
+    cfg.lockstep = true;
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| make()));
+    let world = answers::start(
+        toggles::World::build(0, 0, 0).replica,
+        toggles::rules(),
+        Mem::with(Vec::new()),
+        cfg,
+    )
+    .expect("the world starts");
+    let (reply, rx) = channel();
+    let bytes = intent_bytes(
+        body_id(),
+        1,
+        "eden:sit",
+        Some(Target::Node(thing())),
+        &[],
+        60_000_000,
+    );
+    world
+        .events
+        .send(answers::Event::ArrivalAt {
+            tick: 0,
+            bytes,
+            reply,
+        })
+        .unwrap();
+    let (done, ran) = channel();
+    world
+        .events
+        .send(answers::Event::RunTo { tick: 400, done })
+        .unwrap();
+    ran.recv().unwrap();
+    world.stop();
+    let mut seen = Vec::new();
+    while let Ok(frame) = rx.recv_timeout(Duration::from_secs(5)) {
+        seen.push(match answers::is_progress(&frame) {
+            true => "accepted".to_owned(),
+            false => match read_answer(&frame) {
+                Ok(_) => "done".to_owned(),
+                Err(r) => r,
+            },
+        });
+    }
+    seen
+}
+
+/// #8933, the stale yes: at a start every place is offered until its turn to be judged comes. A chair where nobody can
+/// stand, its turn some ticks in, is asked for at the first tick. Its place is judged then, before the sit reads it:
+/// the sit is refused `place-no-ground` at once. Before, the old answer let it through to its start, which refused it
+/// `place-no-stand-point`.
+#[test]
+fn i8933_a_seat_nobody_can_stand_at_is_refused_at_a_start_before_its_turn_comes() {
+    fn make() -> Result<Bodies, replica::effects::Refusal> {
+        bodies_waiting(in_the_hall())
+    }
+    let mut b = make().unwrap();
+    let place = chair_place(&b);
+    assert_eq!(
+        worldd::places::ground_at(&mut b.town, &place),
+        worldd::places::Ground::Nothing,
+        "nobody can stand at the chair in the hall"
+    );
+    let seen = sit_at_the_first_tick(make);
+    println!("#8933: a sit at the first tick on a seat nobody can stand at: {seen:?}");
+    assert_eq!(
+        seen,
+        [sim::slots::PLACE_NO_GROUND],
+        "one answer, at once, by name"
+    );
+}
+
+/// #8933, the stale no: a chair somebody can stand at waits its turn with an answer that says nobody can (as one whose
+/// ground was freed while it waits: here the old answer is set by hand, the judging of freed ground is
+/// `edit_places::ground_tests`'s). Asked for at the first tick, its place is judged then: the sit is accepted and done.
+/// Before, it was refused on the old answer (`place-taken`, the name a plain sit then gave a place with no ground).
+#[test]
+fn i8933_a_seat_whose_old_answer_says_no_ground_is_sat_on_before_its_turn_comes() {
+    fn make() -> Result<Bodies, replica::effects::Refusal> {
+        let mut b = bodies_waiting(seat_at())?;
+        let slot = chair_place(&b).place.slot;
+        assert!(b.slots.set_ground(thing(), slot, false));
+        Ok(b)
+    }
+    let mut b = make().unwrap();
+    let place = chair_place(&b);
+    assert_eq!(
+        worldd::places::ground_at(&mut b.town, &place),
+        worldd::places::Ground::Found,
+        "somebody can stand at the chair"
+    );
+    assert!(
+        b.slots.no_ground(thing(), place.place.slot),
+        "the old answer"
+    );
+    let seen = sit_at_the_first_tick(make);
+    println!("#8933: a sit at the first tick on a seat whose old answer says no ground: {seen:?}");
+    assert_eq!(seen.last().map(String::as_str), Some("done"), "{seen:?}");
+    assert!(
+        !seen
+            .iter()
+            .any(|a| a.starts_with(sim::slots::PLACE_NO_GROUND)),
+        "{seen:?}"
+    );
 }

@@ -158,7 +158,8 @@ pub fn wire_frame(frame: &[u8]) -> Result<String, JsError> {
         Some(v) => to_hex(&encode(v).map_err(js)?),
         None => "-".to_owned(),
     };
-    // R10 (#2702): the answer's kind (1 receipt, 2 refused, 3 accepted, 4 resolved, 5 unread) and its reason or outcome.
+    // R10 (#2702): the answer's kind (1 receipt, 2 refused, 3 accepted, 4 resolved, 5 unread, 6 the kept edits, which
+    // [`wire_kept`] reads) and its reason or outcome.
     let (sequence, kind, name) = (field(2), field(3), field(4));
     // G7 (#2796): an edit's receipt maps each placed name to its id (6), as `1=<id>,2=<id>`; its refusal names the
     // failing operation (7). Each `-` when the answer has none.
@@ -187,6 +188,32 @@ pub fn wire_frame(frame: &[u8]) -> Result<String, JsError> {
         "answer {sequence} {version} {kind} {name} {names} {}{detail}",
         field(7)
     ))
+}
+
+/// A refusal's place to stand (#8833, the answer's field 9, [`crate::intents::Stand`]) in an answer frame, as a line:
+/// `<node id> <x> <y> <z> <1 or 0> <1 or 0>`, the point in the node's own frame, µm, 1 when the refused act is to be
+/// asked again from there, and 1 when it is no walk target (the asker's seat carries it there). Empty for a frame that has none: any other answer, and every refusal of a world older than the
+/// field. Read beside [`wire_frame`], whose line is the same with the field and without it.
+#[wasm_bindgen(js_name = wireStand)]
+pub fn wire_stand(frame: &[u8]) -> Result<String, JsError> {
+    let Value::Map(m) = decode(frame).map_err(js)?.value else {
+        return Err(JsError::new("frame-not-a-record"));
+    };
+    let stand = match m.get(&2) {
+        Some(Value::Map(a)) if a.get(&3) == Some(&Value::Uint(2)) => {
+            a.get(&9).and_then(crate::intents::Stand::from_value)
+        }
+        _ => None,
+    };
+    Ok(stand.map_or_else(String::new, |s| {
+        let [x, y, z] = s.at;
+        format!(
+            "{} {x} {y} {z} {} {}",
+            id_text(s.on),
+            u8::from(s.again),
+            u8::from(s.carried)
+        )
+    }))
 }
 
 /// The gateway's view frames (`gatewayd::views`, #3292): a subscribe in, an item or a refusal out.
@@ -961,6 +988,105 @@ pub fn wire_edit_asked(
     edit_intent(id, true, sequence, basis, &asked, claim.as_ref(), false)
 }
 
+/// #8862: the creator's question for the edits the world still keeps for undo: the newest with no `before`, else those
+/// before the edit of that `first` (which may be 0: #8936). A library without this function cannot ask it.
+#[wasm_bindgen(js_name = wireEditsKept)]
+pub fn wire_edits_kept(
+    scope: &[u8],
+    counter: u64,
+    sequence: u64,
+    basis: &[u8],
+    before: Option<u64>,
+) -> Result<Vec<u8>, JsError> {
+    let scope = Scope(
+        scope
+            .try_into()
+            .map_err(|_| JsError::new("scope-not-16-bytes"))?,
+    );
+    let id = Id::new(scope, counter).ok_or_else(|| JsError::new("id-counter-exhausted"))?;
+    let asked = crate::edit::wire::Asked::Kept(before);
+    edit_intent(id, true, sequence, basis, &asked, None, false)
+}
+
+/// #8862: the kept edits of an answer frame (kind 6), newest first, as JSON: `{"edits": [{"first", "at", "state":
+/// "made"|"undone"|"redone", "turned"?, "things": [{"did": "placed"|"moved"|"changed"|"removed", "id", "kind", "in"?,
+/// "in_kind"?, "closed"?}], "more"?, "build"?, "step"?}], "older"}`.
+#[wasm_bindgen(js_name = wireKept)]
+pub fn wire_kept(frame: &[u8]) -> Result<String, JsError> {
+    use crate::edit::kept::{Did, Edit, State};
+    let not = || JsError::new("frame-not-the-kept-edits");
+    let Value::Map(m) = decode(frame).map_err(js)?.value else {
+        return Err(not());
+    };
+    let Some(Value::Map(a)) = m.get(&2) else {
+        return Err(not());
+    };
+    let (Some(Value::Uint(6)), Some(Value::Array(edits)), Some(Value::Uint(older))) =
+        (a.get(&3), a.get(&4), a.get(&5))
+    else {
+        return Err(not());
+    };
+    let mut rows = Vec::new();
+    for e in edits {
+        let e = Edit::read(e).ok_or_else(not)?;
+        let mut things = Vec::new();
+        for t in &e.things {
+            let did = match t.did {
+                Did::Placed => "placed",
+                Did::Moved => "moved",
+                Did::Changed => "changed",
+                Did::Removed => "removed",
+            };
+            let mut s = format!(
+                "{{\"did\":\"{did}\",\"id\":\"{}\",\"kind\":{}",
+                id_text(t.node),
+                json_str(t.kind.as_str())
+            );
+            if let Some((id, kind)) = &t.parent {
+                let kind = json_str(kind.as_str());
+                s.push_str(&format!(",\"in\":\"{}\",\"in_kind\":{kind}", id_text(*id)));
+            }
+            if t.closed {
+                s.push_str(",\"closed\":true");
+            }
+            s.push('}');
+            things.push(s);
+        }
+        let state = match e.state {
+            State::Made => "made",
+            State::Undone => "undone",
+            State::Redone => "redone",
+        };
+        let mut s = format!(
+            "{{\"first\":{},\"at\":{},\"state\":\"{state}\",\"things\":[{}]",
+            e.first,
+            e.at,
+            things.join(",")
+        );
+        if let Some(at) = e.turned {
+            s.push_str(&format!(",\"turned\":{at}"));
+        }
+        for (key, by) in [("by", e.by), ("turned_by", e.turned_by)] {
+            if let Some(id) = by {
+                s.push_str(&format!(",\"{key}\":\"{}\"", id_text(id)));
+            }
+        }
+        if e.more > 0 {
+            s.push_str(&format!(",\"more\":{}", e.more));
+        }
+        if let Some((build, step)) = &e.step {
+            let (build, step) = (json_str(build), json_str(step));
+            s.push_str(&format!(",\"build\":{build},\"step\":{step}"));
+        }
+        s.push('}');
+        rows.push(s);
+    }
+    Ok(format!(
+        "{{\"edits\":[{}],\"older\":{older}}}",
+        rows.join(",")
+    ))
+}
+
 fn edit_intent(
     id: Id,
     creator: bool,
@@ -1171,6 +1297,8 @@ struct Held {
     kind: Rc<str>,
     parent: Option<Id>,
     doorway: bool,
+    /// #9050: the entry it borrows (field 27), whose places it has too.
+    borrows: Option<Rc<str>>,
     /// The fields asked for by number, as the copy holds them (the fields a rows operation merges into).
     fields: BTreeMap<u64, Value>,
     /// A `souls:kind` node's full name and record (#3697).
@@ -1195,6 +1323,8 @@ struct SeenNode {
     owned: Vec<Id>,
     /// The link its field 7 names.
     link: Option<Id>,
+    /// #9050: the entry it borrows (field 27).
+    borrows: Option<Rc<str>>,
     definition: Option<(String, Vec<u8>)>,
     /// The record the definition's entry was read from, when it is a big field: the definition counts while that
     /// record is held, as [`Copy::field`] reads it.
@@ -1249,6 +1379,13 @@ fn seen_of(copy: &Copy, m: &BTreeMap<u64, Value>) -> Result<(Seen, bool), String
         Some(Value::Map(fields)) => fields.get(&7).and_then(|v| read_id(v).ok()),
         _ => None,
     };
+    let borrows = match m.get(&6) {
+        Some(Value::Map(fields)) => match fields.get(&crate::tree::F_BORROWS) {
+            Some(Value::Text(e)) => Some(Rc::from(e.as_str())),
+            _ => None,
+        },
+        _ => None,
+    };
     let (mut definition, mut entry_record, mut keep) = (None, None, true);
     if let Some(Value::Map(fields)) = m.get(&6)
         && defined::is_definition(&kind)
@@ -1271,6 +1408,7 @@ fn seen_of(copy: &Copy, m: &BTreeMap<u64, Value>) -> Result<(Seen, bool), String
         below: hashes(m.get(&10)),
         owned,
         link,
+        borrows,
         definition,
         entry_record,
     };
@@ -1342,6 +1480,7 @@ fn held(
                     kind: n.kind.clone(),
                     parent: n.parent,
                     doorway: false,
+                    borrows: n.borrows.clone(),
                     fields,
                     definition,
                 };
@@ -1442,6 +1581,14 @@ fn ref_text(r: Ref) -> String {
 
 type Why = (&'static str, String);
 
+/// A field's text, if it is text (#9050: field 27, the entry a thing borrows).
+fn text_of(v: Option<&Value>) -> Option<String> {
+    match v {
+        Some(Value::Text(t)) => Some(t.as_str().to_owned()),
+        _ => None,
+    }
+}
+
 /// Checks a batch (the JSON [`wire_edit`] takes) on the copy alone, asking the world nothing (G7, #2796): the
 /// structure checks of `edit::check`, by its refusal names, with the world's kinds text (empty: the kinds are not
 /// known here, and only the nodes are checked). Answers JSON `{"ok": true, "kinds": bool}` or `{"ok": false, "code":
@@ -1514,6 +1661,9 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
     let mut definitions_gone: Vec<(usize, String)> = Vec::new();
     // Each name placed so far, with its kind and parent, and every node the batch has removed.
     let mut new: BTreeMap<u64, (String, Ref)> = BTreeMap::new();
+    // #9050: field 27 (the entry a thing borrows) as the batch has left it so far, where a place or a set wrote it; a
+    // held node the batch has not written borrows what `nodes` holds. `edit::check` reads it so.
+    let mut borrows_now: BTreeMap<Ref, Option<String>> = BTreeMap::new();
     let mut links = BTreeSet::new();
     let mut doorways: BTreeSet<Ref> = nodes
         .iter()
@@ -1556,6 +1706,18 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                 None => Some(&pk.children),
             };
             if list.is_some_and(|l| takes(l, plain(child), &ck.owner)) {
+                return Ok(());
+            }
+            // #9050: a slot the parent borrows (field 27) takes what the entry's slot lists, as the world's write and
+            // commit judge it (`tree::Rules`'s slot list): its own slot's list and the borrowed entry's.
+            let borrows = match (borrows_now.get(&at), at) {
+                (Some(b), _) => b.as_deref(),
+                (None, Ref::Node(id)) => nodes.get(&id).and_then(|h| h.borrows.as_deref()),
+                (None, Ref::New(_)) => None,
+            };
+            if let (Some(s), Some(entry)) = (slot, borrows)
+                && crate::tree::lent_takes(kinds, entry, s, child, &ck.owner)
+            {
                 return Ok(());
             }
             let d = format!(
@@ -1868,6 +2030,10 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                 ..
             } => {
                 new.insert(*name, (kind.as_str().to_owned(), *parent));
+                borrows_now.insert(
+                    Ref::New(*name),
+                    text_of(placed.get(&crate::tree::F_BORROWS)),
+                );
                 if placed.get(&7).is_some_and(|v| read_id(v).is_ok()) {
                     doorways.insert(Ref::New(*name));
                 }
@@ -1876,6 +2042,13 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                         fields.insert((Ref::New(*name), *f), v.clone());
                     }
                 }
+            }
+            Op::Set {
+                node,
+                field: crate::tree::F_BORROWS,
+                to,
+            } => {
+                borrows_now.insert(*node, text_of(Some(to)));
             }
             Op::Set { node, field: 7, to } => {
                 if read_id(to).is_ok() {

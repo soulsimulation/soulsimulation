@@ -46,7 +46,7 @@ use replica::rules::json::{self, Value as Json};
 use worldd::answers::{self, JOIN};
 
 mod body_steps;
-use body_steps::{Row, STEP, flat, in_world, jumps, parts, rows};
+use body_steps::{Row, STEP, flat, in_world, jumps, jumps_over, parts, rows};
 mod world_child;
 use world_child::SpawnWorld;
 
@@ -540,15 +540,30 @@ fn reopened(
     play: impl FnOnce(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path),
     again: Option<impl FnOnce(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path)>,
 ) {
-    let text = world();
-    let im = import_eden::load(&text).expect("the world loads");
+    reopened_in(
+        (&world(), &["chair", "table", "bench", "bicycle"], STEP),
+        name,
+        play,
+        again,
+    );
+}
+
+/// [`reopened`], in the world of the facts `text`, its bodies in the places of the things `used`, and no step of one
+/// longer than `most`, µm.
+fn reopened_in(
+    (text, used, most): (&str, &[&str], i64),
+    name: &str,
+    play: impl FnOnce(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path),
+    again: Option<impl FnOnce(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path)>,
+) {
+    let im = import_eden::load(text).expect("the world loads");
     let lineage = im.nodes["world"].scope();
     let base = std::env::var_os("MOVED_PLACES_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
     let tmp = base.join(format!("moved-places-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
     let facts = tmp.join("facts.json");
-    std::fs::write(&facts, &text).unwrap();
+    std::fs::write(&facts, text).unwrap();
     let dir = tmp.join("w");
     let seeded = Command::new(env!("CARGO_BIN_EXE_worldd"))
         .args(["seed", "--facts"])
@@ -593,16 +608,16 @@ fn reopened(
         }
     }));
     let (me, other) = souls.get().expect("both Souls were born");
-    let things = ["chair", "table", "bench", "bicycle"].map(|n| im.nodes[n]);
+    let things: Vec<Id> = used.iter().map(|n| im.nodes[*n]).collect();
     let mut all = Vec::new();
     for (who, body) in [("the first Soul", me), ("the second Soul", other)] {
         let rows = rows(&dir, &im.tree, &things, body);
-        let (found, longest) = jumps(&rows);
+        let (found, longest) = jumps_over(&rows, most);
         println!(
             "{name}: {who}: {} rows; longest step {:.3} m (bound {:.1} m); jumps {}",
             rows.len(),
             longest as f64 / 1e6,
-            STEP as f64 / 1e6,
+            most as f64 / 1e6,
             found.len()
         );
         for j in &found {
@@ -799,5 +814,174 @@ fn a_thing_held_and_a_body_seated_are_the_same_when_the_world_is_opened_again() 
                 b.form("leave", table);
             },
         ),
+    );
+}
+
+/// [`world`] with a second card table on the far side of the square, pushed into an alcove of a thick block: 150 mm from
+/// its back and 350 mm from each side, so nobody fits behind it, and open ground before it.
+fn against_a_wall() -> String {
+    let mut f = json::parse(&world()).unwrap();
+    let Json::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    let on_ground = |id: &str, kind: &str, (x, z): (i64, i64), solids: &str| {
+        json::parse(&format!(
+            r#"{{"id": "{id}", "def": "{kind}@1", "ref": "{kind}@1", "parent": null,
+                "pose": [{x}, 0, {z}, 0], "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "name": "{id}",
+                "solids": [{solids}]}}"#
+        ))
+        .unwrap()
+    };
+    for (k, v) in top.iter_mut() {
+        if let ("things", Json::Arr(a)) = (k.as_str(), v) {
+            for (id, at, half) in [
+                ("behind", (-20_000, -1_500), [4_000, 1_500]),
+                ("beside", (-21_800, 525), [1_000, 525]),
+                ("beyond", (-18_200, 525), [1_000, 525]),
+            ] {
+                let solid = format!("[0, 0, {}, {}, 0, 0, 2000, 5, 0]", half[0], half[1]);
+                a.push(on_ground(id, "testworld-box", at, &solid));
+            }
+            let table = "[0, 0, 450, 450, 0, 0, 740, 0, 0]";
+            a.push(on_ground(
+                "walled",
+                "core-card_table",
+                (-20_000, 600),
+                table,
+            ));
+        }
+    }
+    f.to_json()
+}
+
+/// The place named `seat`, as the argument of a form that takes one.
+fn seat(seat: &str) -> BTreeMap<u64, Value> {
+    BTreeMap::from([(
+        1,
+        Value::Array(vec![Value::Array(vec![
+            Value::Bytes(b"seat".to_vec()),
+            Value::Bytes(seat.as_bytes().to_vec()),
+        ])]),
+    )])
+}
+
+/// #8794 in a served world: a card table with one side against a wall. Asked for by name, that side's place is refused
+/// at once with the way out; a join that names none is given another. The same after the world was killed and opened
+/// again. Then the table is pushed into the open, and that place is taken by name and left.
+///
+/// Main before this: the named join is refused `souls:no-way`, as a way that was not found.
+#[test]
+fn a_place_nobody_can_stand_at_is_refused_by_name_until_the_table_is_moved_away() {
+    let refused = |a: &mut Client, im: &import_eden::Import| {
+        let named = a.act("eden:sit_in", Some(im.nodes["walled"]), seat("north"));
+        let why = named.expect_err("nobody can stand at the wall's side");
+        assert!(
+            why.starts_with("place-no-ground") && why.contains("next: move the thing away"),
+            "{why}"
+        );
+        a.form("sit_in", im.nodes["walled"]);
+        a.form("leave", im.nodes["walled"]);
+        why
+    };
+    let before = std::cell::RefCell::new(None);
+    // A body at the table is put at its middle, up to 1.46 m from where this one's places are taken from.
+    reopened_in(
+        (&against_a_wall(), &["walled"], 1_500_000),
+        "against-a-wall",
+        |a, _, _, _, im, _| *before.borrow_mut() = Some(refused(a, im)),
+        Some(
+            |a: &mut Client, _: &mut Client, me, _, im: &import_eden::Import, _: &Path| {
+                assert_eq!(Some(refused(a, im)), before.take(), "the same again");
+                let (table, ground) = (im.nodes["walled"], im.nodes["ground"]);
+                a.walk(table);
+                a.done("eden:push", me, thing_arg(table));
+                a.done("eden:walk", ground, ground_point(-20_000, 10_000));
+                a.done("hands:set-down", table, word("here"));
+                a.done("eden:sit_in", table, seat("north"));
+                a.form("leave", table);
+            },
+        ),
+    );
+}
+
+/// [`world`] with a second card table on the far side of the square, one side touching a wall 200 mm thick and 8 m long
+/// that stands on open ground, its middle at (-20, -0.1) m. The table's box is its own size.
+fn against_a_thin_wall() -> String {
+    let mut f = json::parse(&world()).unwrap();
+    let Json::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    for (k, v) in top.iter_mut() {
+        if let ("things", Json::Arr(a)) = (k.as_str(), v) {
+            for (id, kind, z, solid) in [
+                (
+                    "thin",
+                    "testworld-box",
+                    -100,
+                    "[0, 0, 4000, 100, 0, 0, 2000, 5, 0]",
+                ),
+                (
+                    "walled",
+                    "core-card_table",
+                    840,
+                    "[0, 0, 840, 840, 0, 0, 740, 0, 0]",
+                ),
+            ] {
+                a.push(
+                    json::parse(&format!(
+                        r#"{{"id": "{id}", "def": "{kind}@1", "ref": "{kind}@1", "parent": null,
+                            "pose": [-20000, 0, {z}, 0], "world": [-20000, 0, {z}, 0], "scale_ppm": 1000000,
+                            "name": "{id}", "solids": [{solid}]}}"#
+                    ))
+                    .unwrap(),
+                );
+            }
+        }
+    }
+    f.to_json()
+}
+
+/// #8852 in a served world: a Soul behind a thin wall sits down at the table on its other side, by the name of the
+/// place on the wall's side. It walks round the wall to it: no two rows of its body in a row lie on the two sides of
+/// the wall with the wall between them. The same from the table's side, where the way there is open.
+///
+/// Main before this: that place is taken from ground behind the wall, and the sit hands the body through it.
+#[test]
+fn i8852_nobody_is_handed_through_a_thin_wall_to_the_table_behind_it() {
+    reopened_in(
+        (&against_a_thin_wall(), &["walled"], 1_500_000),
+        "thin-wall",
+        |a, _, me, _, im, dir| {
+            let (table, ground) = (im.nodes["walled"], im.nodes["ground"]);
+            for from in [-1_500, 3_500] {
+                a.done("eden:walk", ground, ground_point(-20_000, from));
+                a.done("eden:sit_in", table, seat("north"));
+                a.form("leave", table);
+            }
+            let rows = rows(dir, &im.tree, &[table], me);
+            assert!(rows.iter().any(|r| r.seat == Some(table)), "it sat down");
+            // The wall's middle line, z -0.1 m, from 16 to 24 m west.
+            let through = rows.windows(2).find(|w| {
+                let (p, q) = (w[0].at, w[1].at);
+                let (u, v) = (p.z + 100_000, q.z + 100_000);
+                u.signum() * v.signum() < 0
+                    && (p.x
+                        + (q.x - p.x) * (u.abs() / 1_000) / ((u.abs() + v.abs()) / 1_000)
+                        + 20_000_000)
+                        .abs()
+                        < 4_000_000
+            });
+            if let Some([p, q]) = through {
+                panic!(
+                    "through the wall: tick {} at {:?}, then tick {} at {:?} (in a place: {})",
+                    p.tick,
+                    p.at,
+                    q.tick,
+                    q.at,
+                    q.seat.is_some()
+                );
+            }
+        },
+        None::<fn(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path)>,
     );
 }

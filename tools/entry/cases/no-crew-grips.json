@@ -1,0 +1,5 @@
+{
+  "_": "Kinds that say two Souls move them and have no grips a crew can use yet (#8802). The check gate lets these stand and refuses any other. Take a kind out when it gets its grips; add none.",
+  "loose_pieces": ["eden:drum_kit", "eden:projector_screen"],
+  "carriers_inside_its_bounds": ["eden:parasol_table"]
+}

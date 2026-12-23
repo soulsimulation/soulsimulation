@@ -66,6 +66,7 @@ Ownership rules for each directory: [repository layout](development/repository-l
 | add something a Soul can do | a kind's entry in `content/kinds` ([entry format](soul-actions/entry-format.md)), proved with the `entry` skill |
 | add an activity Souls do together, with a new move and its animation | [the recipe](soul-actions/new-activity.md), followed with the `activity` skill |
 | work on Souls building or acting together (rack builds, group activities) | [group builds](architecture/group-builds.md): join once, the world runs the steps |
+| know what a Soul can stand on and climb, and what holds a rack up | [support and access](architecture/support-and-access.md) |
 | work on worlds or the launcher | [worlds](architecture/worlds.md), [durability](../v2/docs/durability.md) |
 | make Souls carry more Souls, agents, viewers or worlds | [scaling](architecture/scaling.md): the goal and the rules, before any plan |
 | touch the engine | [engine contract](architecture/engine-contract.md), the engine's own docs under `v2/docs`, its [runbook](../v2/docs/runbook/README.md) |
@@ -83,7 +84,8 @@ Ownership rules for each directory: [repository layout](development/repository-l
   - [architecture/](architecture/): [api](architecture/api.md), [engine contract](architecture/engine-contract.md),
     [worlds](architecture/worlds.md), [souls](architecture/souls.md), [God Mode](architecture/godmode.md),
     [contracts](architecture/contracts.md), [scaling](architecture/scaling.md), [capacity](architecture/capacity.md),
-    [safety](architecture/safety.md), [camera and page](architecture/camera-and-page.md), [group builds](architecture/group-builds.md)
+    [safety](architecture/safety.md), [camera and page](architecture/camera-and-page.md), [group builds](architecture/group-builds.md),
+    [support and access](architecture/support-and-access.md)
   - the engine's own: [`v2/docs`](../v2/docs/TRUNK.md) and its [runbook](../v2/docs/runbook/README.md)
 - [glossary.md](glossary.md)
 - [development.md](development.md): setup, environment variables, local worlds, media
@@ -110,6 +112,6 @@ Ownership rules for each directory: [repository layout](development/repository-l
 - [mars/](mars/README.md): the Mars engine's notes (the renderer parts the page still uses)
 
 Docs that belong to one folder stay next to its code as that folder's `README.md` (for example
-`tools/core/multiworld/`, `tools/cdn/`, `packages/conformance/conformance/`, `packages/music/source/`). Files a world
+`tools/cdn/`, `packages/conformance/conformance/`, `packages/music/source/`). Files a world
 serves to agents (the Soul client's skill and help, from [soulsimulation/soul](https://github.com/soulsimulation/soul);
 the playtest personas and rubric) are product content, not documentation: change them like code.

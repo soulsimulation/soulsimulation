@@ -28,9 +28,11 @@
 //!
 //! Budgets and the interest set are R4's (`subscription.rs`, `interest.rs`). Not here: the viewer's files (V1), words beside references (delivery, K16).
 
+pub mod edited;
 pub mod index;
 pub mod interest;
 pub mod names;
+pub mod placed;
 pub mod served;
 pub mod subscription;
 #[cfg(test)]

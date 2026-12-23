@@ -111,13 +111,24 @@ fn check_feed(
         from,
         to,
         &Feed {
+            load: Some(load),
             most: 2 * load.half_length + PUT_REACH,
             half_length: load.half_length,
             place: load.places()[1],
             clear: &clear,
+            straight: &|_, _, _| Ok(()),
+            planned: &|_, _, _, _| None,
+            meets: &|_, _, _| false,
             bears: &bears,
             walk: &walk,
             radius: &|_| sim::ground::HUMAN_RADIUS,
+            apart: &[],
+            grips: &[],
+            reads: &|_| worldd::assembly::Reads {
+                fixed: None,
+                ground: 0,
+                carriers: Vec::new(),
+            },
         },
     )
 }

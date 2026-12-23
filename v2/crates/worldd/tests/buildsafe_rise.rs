@@ -205,6 +205,7 @@ fn world() -> (Bodies, Rules, replica::effects::Header, Name, i64) {
             floor: ground,
             more,
             turns: Vec::new(),
+            yaw: 0,
         })
         .expect("a place");
     }

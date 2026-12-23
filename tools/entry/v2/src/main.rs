@@ -713,9 +713,9 @@ impl Stage {
         let pinned: Vec<String> = admits.keys().cloned().collect();
         self.header = header(&pinned);
         self.rules = Rules {
-            kinds: admits,
             souls: BTreeSet::from([self.soul]),
             audiences: BTreeMap::new(),
+            ..Rules::of_kinds(admits)
         };
         self.acts = Activities::new(
             self.header.clone(),
@@ -1220,6 +1220,7 @@ impl Stage {
                         floor: ground_id(),
                         more: s.more,
                         turns: s.turns,
+                        yaw: s.yaw,
                     })
                 })
                 .collect()

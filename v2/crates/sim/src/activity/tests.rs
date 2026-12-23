@@ -203,6 +203,8 @@ fn rules(souls: &[Id]) -> Rules {
         ]),
         souls: souls.iter().copied().collect(),
         audiences: BTreeMap::new(),
+        plain: Default::default(),
+        lends: Default::default(),
     }
 }
 
@@ -1515,9 +1517,9 @@ fn member_scope_requires_start_restores_without_claims_and_leave_revokes_steps()
 }
 
 /// #7725: every field an activity's node carries, the node's own ([`replica::activity::NODE_FIELDS`]) and those the
-/// runners here add on it (a crew's grips, goal, load and set-down; a members-only scope), takes its own number: a
-/// runner's field on a node number its reader takes for another reads as a malformed node, and the activity is lost at
-/// a restart.
+/// runners here add on it (a crew's grips, goal, load, set-down and whether it has held; a members-only scope and its
+/// wait), takes its own number (worldd's own, its parked leaves and a crew's scope, are checked there too): a runner's field on a node number its reader takes for another reads as a malformed node, and the
+/// activity is lost at a restart.
 #[test]
 fn an_activity_nodes_fields_each_take_their_own_number() {
     let mut all: Vec<u64> = replica::activity::NODE_FIELDS.to_vec();
@@ -1526,7 +1528,10 @@ fn an_activity_nodes_fields_each_take_their_own_number() {
         super::carry::F_GOAL,
         super::carry::F_LOAD,
         super::carry::F_SET_DOWN,
+        super::carry::F_HELD,
+        super::carry::F_FLOOR,
         super::F_MEMBER_SCOPE,
+        super::F_MEMBER_WAIT,
     ]);
     let mut seen = BTreeSet::new();
     let twice: Vec<u64> = all.iter().copied().filter(|f| !seen.insert(*f)).collect();

@@ -62,9 +62,30 @@ pub(super) fn corner(
             obstacles.push(Obstacle::holder([x, z], size, build.size));
         }
     }
-    detour(from, aim, &obstacles, |a, b| {
+    let ahead = town.corners_ahead(me.id);
+    past(from, aim, &ahead, &obstacles, |a, b| {
         town.clear_level_from(me, a, b)
     })
+}
+
+/// The way round `obstacles` to `aim`, the walk's next corner. A corner of the ground that lies in the room of a load
+/// or its holder is one nobody can stand on while they stand (#8776: the corner of a frame a carrier stands beside):
+/// the way then goes to the next of the corners `ahead` that somebody can stand on.
+fn past(
+    from: Point,
+    aim: Point,
+    ahead: &[Point],
+    obstacles: &[Obstacle],
+    supported: impl Fn(Point, Point) -> bool,
+) -> Option<Point> {
+    let clear = |a, b| obstacles.iter().all(|o| o.clear(a, b));
+    if clear(from, aim) {
+        return None;
+    }
+    let aim = std::iter::once(aim)
+        .chain(ahead.iter().copied())
+        .find(|&p| clear(p, p))?;
+    detour(from, aim, obstacles, supported)
 }
 
 enum Obstacle {
@@ -185,9 +206,6 @@ fn detour(
     supported: impl Fn(Point, Point) -> bool,
 ) -> Option<Point> {
     let clear = |a, b| obstacles.iter().all(|o| o.clear(a, b));
-    if clear(from, aim) {
-        return None;
-    }
     let mut nodes = vec![from, aim];
     let mut offer = |p| {
         if p != from && p != aim && clear(p, p) {
@@ -261,13 +279,13 @@ mod tests {
         let obstacles = [panel];
         let corner = [340_000, 340_000];
         for (from, aim) in [(a, b), (b, a)] {
-            let p = detour(from, aim, &obstacles, |_, _| true).unwrap();
+            let p = past(from, aim, &[], &obstacles, |_, _| true).unwrap();
             assert_eq!(p, corner);
             assert!(from[0].min(p[0]) >= 295_000 || from[1].min(p[1]) >= 295_000);
             assert!(aim[0].min(p[0]) >= 295_000 || aim[1].min(p[1]) >= 295_000);
             // No support around the far side or under the nearby corner.
-            assert_eq!(detour(from, aim, &obstacles, |_, to| to == aim), None);
-            assert_eq!(detour(from, aim, &obstacles, |_, to| to != aim), None);
+            assert_eq!(past(from, aim, &[], &obstacles, |_, to| to == aim), None);
+            assert_eq!(past(from, aim, &[], &obstacles, |_, to| to != aim), None);
         }
     }
 
@@ -277,7 +295,7 @@ mod tests {
         let panel = Obstacle::material(PANEL.map(rotate), Size::Standard);
         let (a, b) = (rotate([320_000, 140_000]), rotate([140_000, 320_000]));
         assert_eq!(
-            detour(a, b, &[panel], |_, _| true),
+            past(a, b, &[], &[panel], |_, _| true),
             Some(rotate([340_000, 340_000]))
         );
     }
@@ -291,7 +309,7 @@ mod tests {
         assert!(panel.clear(start, end));
         assert!(!panel.clear(end, start));
         assert!(panel.clear([280_000, -100_000], [340_000, -100_000]));
-        assert_eq!(detour(start, end, &[panel], |_, _| true), None);
+        assert_eq!(past(start, end, &[], &[panel], |_, _| true), None);
     }
 
     #[test]
@@ -299,7 +317,7 @@ mod tests {
         let panel = Obstacle::material(PANEL, Size::Standard);
         let (a, b) = ([2_000_000, 0], [0, 2_000_000]);
         assert_eq!(
-            detour(a, b, &[panel], |_, _| true),
+            past(a, b, &[], &[panel], |_, _| true),
             Some([1_000_000, 1_000_000])
         );
     }
@@ -316,7 +334,7 @@ mod tests {
             assert!(!holder.clear(a, b));
             assert!(holder.clear([-1_000_000, 580_000], [1_000_000, 580_000]));
             assert!(holder.clear([0, 560_000], [0, 580_000]));
-            let p = detour(a, b, &[holder], |_, _| true).unwrap();
+            let p = past(a, b, &[], &[holder], |_, _| true).unwrap();
             assert!(p[1] > me.apart_mm(other) * 1000);
         }
     }
@@ -379,5 +397,63 @@ mod tests {
         };
         assert!(marked(true), "with its claim");
         assert!(marked(false), "held by its contacts, with no claim");
+    }
+
+    /// #8776: a body beside a frame whose corner a standing carrier covers. The ground's next corner lies in the
+    /// carrier's room, so the way goes round the far end of the load to the corner after it.
+    #[test]
+    fn a_corner_a_holder_covers_is_passed_over_for_the_next_one() {
+        let (near, far) = ([1_337_000, -1_330_000], [3_451_000, -1_167_000]);
+        let load = [
+            [1_179_000, -1_323_000],
+            [1_182_000, -1_361_000],
+            [3_006_000, -1_220_000],
+            [3_003_000, -1_182_000],
+        ];
+        let from = [1_020_000, -850_000];
+        let ahead = [[751_000, -1_826_000], [-10_000_000, -2_000_000]];
+        let covered = [950_000, -1_627_000];
+        // The frame and its low beam, with a body's radius: no walk crosses them.
+        let frame = |a: Point, b: Point| a[0].min(b[0]) >= 900_000 || a[1].max(b[1]) <= -1_766_000;
+        for flip in [false, true] {
+            let at = |[x, z]: Point| if flip { [z, x] } else { [x, z] };
+            let obstacles = [
+                Obstacle::material(load.map(at), Size::Standard),
+                Obstacle::holder(at(near), Size::Standard, Size::Standard),
+                Obstacle::holder(at(far), Size::Standard, Size::Standard),
+            ];
+            let supported = |a: Point, b: Point| frame(at(a), at(b));
+            assert_eq!(
+                past(at(from), at(covered), &[], &obstacles, supported),
+                None
+            );
+            let mut here = at(from);
+            let mut way = vec![here];
+            while let Some(p) = past(here, at(covered), &ahead.map(at), &obstacles, supported) {
+                assert!(obstacles.iter().all(|o| o.clear(here, p)) && supported(here, p));
+                way.push(p);
+                here = p;
+                assert!(way.len() < 12, "no end: {way:?}");
+                if here == at(ahead[0]) {
+                    break;
+                }
+            }
+            assert_eq!(here, at(ahead[0]), "{way:?}");
+            assert!(
+                way.iter().any(|&p| at(p)[0] > far[0]),
+                "round the far end: {way:?}"
+            );
+            // Every later corner is covered as well: no way round is made up.
+            let covered_too = [[1_000_000, -1_800_000], [3_400_000, -1_500_000]].map(at);
+            assert_eq!(
+                past(at(from), at(covered), &covered_too, &obstacles, supported),
+                None
+            );
+            // Nothing covers the corner: the walk keeps its own line.
+            assert_eq!(
+                past(at(from), at(covered), &ahead.map(at), &[], supported),
+                None
+            );
+        }
     }
 }

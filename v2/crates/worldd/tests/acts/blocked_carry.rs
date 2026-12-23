@@ -32,6 +32,38 @@ fn fixture(blocked: bool) -> Replica {
     built(blocked, true)
 }
 
+/// #9097: the Soul seated on the sofa 5 m west of the load, in its first seat: a place the sofa's node lists no point
+/// for, which only its entry gives.
+fn sitter() -> Id {
+    id(96)
+}
+
+/// The world, with the sofa and the Soul by it when `seated`.
+fn fixture_with(blocked: bool, seated: bool) -> Replica {
+    if !seated {
+        return fixture(blocked);
+    }
+    built_with(blocked, true, Some((sitter(), sitter_from())))
+}
+
+/// Where the Soul stands before it sits: in front of the sofa's first seat.
+fn sitter_from() -> Vec3 {
+    Vec3::new(sofa_at().x - 500_000, 0, sofa_at().z + 900_000)
+}
+
+/// #9224: the Soul that sits down under the held load, and where it stands before it does.
+fn comer() -> Id {
+    id(97)
+}
+fn comer_from() -> Vec3 {
+    Vec3::new(origin().x, 0, origin().z + 2_000_000)
+}
+
+/// Where the sofa stands for it: its first seat 450 mm from the load's middle, inside the load's outline.
+fn sofa_by_the_load() -> Vec3 {
+    Vec3::new(origin().x + 500_000, 0, origin().z + 350_000)
+}
+
 /// The fixed geometry the load is swept against: the fixture without the load itself.
 fn fixed(blocked: bool) -> carry::Fixed {
     carry::Fixed::of(built(blocked, false).tree(), ground()).unwrap()
@@ -65,7 +97,21 @@ fn built_with(blocked: bool, load: bool, stranger: Option<(Id, Vec3)>) -> Replic
         changes.push(create(body, WALKER, g, p));
     }
     if let Some((body, at)) = stranger {
-        changes.push(create(body, WALKER, g, at));
+        if body == sitter() {
+            // #9097: the Soul seated in the sofa's first seat, as the log last had it.
+            changes.push(create(sofa(), SOFA, g, sofa_at()));
+            let (_, mut seated) = create(body, WALKER, sofa(), Vec3::ZERO);
+            if let Change::Create { pose, .. } = &mut seated {
+                pose.frame.slot = Some(1);
+                pose.support = Support::Slot;
+            }
+            changes.push((sofa(), seated));
+        } else {
+            if body == comer() {
+                changes.push(create(sofa(), SOFA, g, sofa_by_the_load()));
+            }
+            changes.push(create(body, WALKER, g, at));
+        }
     }
     // A created load carries its canonical resting solids, as a creator's edit records them. Left unrecorded, the
     // world writes them at startup before its first tick, and a lockstep clock waits for that unpublished part.
@@ -101,8 +147,9 @@ fn built_with(blocked: bool, load: bool, stranger: Option<(Id, Vec3)>) -> Replic
     world_of(zone_place(), changes)
 }
 
-fn native_bodies(blocked: bool) -> Result<Bodies, replica::effects::Refusal> {
-    let r = fixture(blocked);
+/// The bodies; with `seated`, the Soul in the sofa's first seat too, seated there as a restart seats one.
+fn native_bodies_with(blocked: bool, seated: bool) -> Result<Bodies, replica::effects::Refusal> {
+    let r = fixture_with(blocked, seated);
     let g = ground();
     let town = Town::new(
         r.tree().frozen(),
@@ -129,9 +176,39 @@ fn native_bodies(blocked: bool) -> Result<Bodies, replica::effects::Refusal> {
             "the actual carrier controller path is clear"
         );
     }
+    let sits = seated.then(|| {
+        town.surfaces[&g]
+            .place(sitter(), frame, sitter_from(), Quat::IDENTITY)
+            .unwrap()
+    });
     let mut b = Bodies::new(town, 50_000)?;
     for body in placed {
         b.add_body(humanoid(), body)?;
+    }
+    let held = worldd::bodies::Placed::from([(
+        sitter(),
+        (
+            Pose {
+                frame: Frame {
+                    node: sofa(),
+                    slot: Some(1),
+                },
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::Slot,
+            },
+            Some(sim::controller::Stance::Sit),
+        ),
+    )]);
+    if let Some(body) = sits {
+        b.add_body_at(humanoid(), body, &held)?;
+    }
+    if seated {
+        for p in sofa_places(g) {
+            b.add_place(p)?;
+        }
+        let refused = b.seat_placed(&held, &Default::default(), 0);
+        assert!(refused.is_empty(), "seated: {refused:?}");
     }
     Ok(b)
 }
@@ -139,29 +216,64 @@ fn native_bodies(blocked: bool) -> Result<Bodies, replica::effects::Refusal> {
 struct Clock {
     run: Run,
     sequences: BTreeMap<Id, u64>,
+    seated: bool,
 }
 
 impl Clock {
     fn new(blocked: bool, tick_us: u64) -> Self {
-        let store = Mem::default();
+        Self::with(blocked, tick_us, false)
+    }
+
+    fn with(blocked: bool, tick_us: u64, seated: bool) -> Self {
+        Self::resume(
+            blocked,
+            tick_us,
+            seated,
+            Mem::default(),
+            worldd::away::GONE_AFTER,
+        )
+    }
+
+    fn resume(blocked: bool, tick_us: u64, seated: bool, store: Mem, after: i64) -> Self {
+        Self::from_store(blocked, tick_us, seated, store, after, None)
+    }
+    fn from_store(
+        blocked: bool,
+        tick_us: u64,
+        seated: bool,
+        store: Mem,
+        after: i64,
+        owners: Option<[Id; 2]>,
+    ) -> Self {
         let mut cfg = Config::new(LINEAGE, 1);
+        cfg.gone_after = after;
         cfg.lockstep = true;
         cfg.measures = false;
         cfg.tick = Duration::from_micros(tick_us);
-        cfg.bodies = Some(Box::new(move |_| native_bodies(blocked)));
-        cfg.engine = Some((
-            tree_rules(),
-            vec![activity(CARRY, ["test:front", "test:back"])],
-        ));
+        cfg.bodies = Some(Box::new(move |_| native_bodies_with(blocked, seated)));
+        let mut ruleset = tree_rules();
+        let mut built = fixture_with(blocked, seated);
+        if let Some(souls) = owners {
+            ruleset.souls.extend(souls);
+            add_owners(&mut built, souls);
+            cfg.join = Some(answers::Join {
+                entry: (ground(), origin()),
+                family: humanoid(),
+                kind: name(&fullname(WALKER)),
+                per_tick: 8,
+            });
+        }
+        cfg.engine = Some((ruleset, vec![activity(CARRY, ["test:front", "test:back"])]));
         let Json::Obj(mut kinds) = entries() else {
             unreachable!()
         };
         kinds.iter_mut().find(|(k, _)| k == PLANK).unwrap().1 = panel();
+        assert!(kinds.iter().any(|(k, _)| k == SOFA), "the sofa's entry");
         let rules = Rules {
             kinds: Json::Obj(kinds).into(),
             moves: Json::Obj(Vec::new()),
         };
-        let world = answers::start(fixture(blocked), rules, store.clone(), cfg).unwrap();
+        let world = answers::start(built, rules, store.clone(), cfg).unwrap();
         Self {
             run: Run {
                 world,
@@ -169,6 +281,7 @@ impl Clock {
                 path: std::path::PathBuf::new(),
             },
             sequences: BTreeMap::new(),
+            seated,
         }
     }
 
@@ -188,12 +301,12 @@ impl Clock {
         tick: i64,
         soul: Id,
         verb: &str,
-        target: Id,
+        target: impl Into<Option<Id>>,
         parameters: BTreeMap<u64, Value>,
     ) -> Receiver<Vec<u8>> {
         let sequence = self.sequences.entry(soul).or_default();
         *sequence += 1;
-        let bytes = intent_bytes(soul, *sequence, verb, Some(target), parameters);
+        let bytes = intent_bytes(soul, *sequence, verb, target.into(), parameters);
         let (reply, rx) = channel();
         self.run
             .world
@@ -275,7 +388,7 @@ struct Audit {
 }
 
 fn audit(clock: &Clock, blocked: bool, activity: Id) -> Audit {
-    let mut r = fixture(blocked);
+    let mut r = fixture_with(blocked, clock.seated);
     let mut feet: BTreeMap<Id, Pose> = positions()
         .into_iter()
         .map(|(body, p)| {
@@ -331,6 +444,14 @@ fn audit(clock: &Clock, blocked: bool, activity: Id) -> Audit {
         }
         r.apply(&part).expect("each native Part replays");
         let tree = r.tree();
+        if clock.seated {
+            let n = tree.handle(sitter()).and_then(|h| tree.node(h));
+            assert_eq!(
+                n.map(|n| (n.parent(), n.slot())),
+                Some((Some(sofa()), Some(1))),
+                "part {index}: she stays seated in the sofa's first seat"
+            );
+        }
         let Some(holds) = worldd::engine::holds_on(tree, activity) else {
             assert!(
                 original_holds.is_none() || out.released,
@@ -453,6 +574,10 @@ fn audit(clock: &Clock, blocked: bool, activity: Id) -> Audit {
 }
 
 fn run_case(blocked: bool, tick_us: u64) -> Audit {
+    run_case_with(blocked, tick_us, false)
+}
+
+fn run_case_with(blocked: bool, tick_us: u64, seated: bool) -> Audit {
     let fixed = fixed(blocked);
     let load = Load::of(&panel()).unwrap();
     assert_eq!(load.places(), [-1_050_000, 1_050_000]);
@@ -466,7 +591,7 @@ fn run_case(blocked: bool, tick_us: u64) -> Audit {
     } else {
         checked.expect("same carry step is clear without the post");
     }
-    let mut clock = Clock::new(blocked, tick_us);
+    let mut clock = Clock::with(blocked, tick_us, seated);
     let entries = clock.act(
         1,
         front,
@@ -567,5 +692,436 @@ fn i6300_unobstructed_ordinary_leader_and_activity_follower_advance() {
     }
 }
 
+/// #9097: a Soul seated in a place its thing lists no point for (the sofa's first seat, which only its entry gives),
+/// 5 m from a crew, holds no step of the crew: the crew carries its load 2 m and sets it down, as with nobody seated.
+/// On main the carry room could not place her, so it held every crew's step until the carry was blocked.
+#[test]
+fn i9097_a_soul_seated_by_its_entry_holds_no_crew() {
+    let out = run_case_with(false, 50_000, true);
+    assert!(!out.blocked, "never blocked");
+    for (body, start) in positions() {
+        assert!(
+            out.end[&body].z < start.z - 1_000_000,
+            "the crew advances past where it would have been held"
+        );
+    }
+}
+
+/// #9224: a Soul sits down, in a seat only the sofa's entry gives a point for, under a load two others hold. A set-down
+/// asked then is refused as over anybody (`edit.would-bury`) and names it, and the crew goes on holding the load; a turn
+/// that brings the load against it is refused. Once it is up and gone, the load is set down. Read by the point the sofa
+/// lists (none), it was under no load, and the set-down was refused only by where it could walk out to.
+#[test]
+fn i9224_a_soul_seated_by_its_entry_under_a_load_is_named() {
+    let g = ground();
+    let fixture = || built_with(false, true, Some((comer(), comer_from())));
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.lockstep = true;
+    cfg.measures = false;
+    cfg.tick = Duration::from_micros(50_000);
+    cfg.bodies = Some(Box::new(move |_| {
+        let r = fixture();
+        let town = Town::new(
+            r.tree().frozen(),
+            g,
+            Doors::new(r.header().clone(), tree_rules(), r.tree().to_state().next),
+        )
+        .unwrap();
+        let frame = Frame {
+            node: g,
+            slot: None,
+        };
+        let placed: Vec<_> = positions()
+            .into_iter()
+            .chain([(comer(), comer_from())])
+            .map(|(body, p)| {
+                town.surfaces[&g]
+                    .place(body, frame, p, Quat::IDENTITY)
+                    .unwrap()
+            })
+            .collect();
+        let mut b = Bodies::new(town, 50_000)?;
+        for body in placed {
+            b.add_body(humanoid(), body)?;
+        }
+        for mut p in sofa_places(g) {
+            let off = sofa_by_the_load().minus(sofa_at()).unwrap();
+            p.point = p.point.plus(off).unwrap();
+            b.add_place(p)?;
+        }
+        Ok(b)
+    }));
+    cfg.engine = Some((
+        tree_rules(),
+        vec![activity(CARRY, ["test:front", "test:back"])],
+    ));
+    let Json::Obj(mut kinds) = entries() else {
+        unreachable!()
+    };
+    kinds.iter_mut().find(|(k, _)| k == PLANK).unwrap().1 = panel();
+    let rules = Rules {
+        kinds: Json::Obj(kinds).into(),
+        moves: Json::Obj(Vec::new()),
+    };
+    let store = Mem::default();
+    let world = answers::start(fixture(), rules, store.clone(), cfg).unwrap();
+    let mut clock = Clock {
+        run: Run {
+            world,
+            store,
+            path: std::path::PathBuf::new(),
+        },
+        sequences: BTreeMap::new(),
+        seated: false,
+    };
+    let [(front, _), (back, _)] = positions();
+    let carry = Value::Text(name(&fullname(CARRY)));
+    let made = clock.act(1, front, "activity:propose", g, p(&[(1, carry)]));
+    let crew = clock.run.created(&made, CARRY);
+    for (tick, body, role) in [(3, front, "test:front"), (5, back, "test:back")] {
+        let role = p(&[(1, Value::Text(name(role)))]);
+        clock.act(tick, body, "activity:join", crew, role);
+    }
+    clock.act(7, front, "activity:start", crew, BTreeMap::new());
+    let part = p(&[(1, plank().to_value())]);
+    clock.act(9, front, "carry:lift", crew, part);
+    clock.to(40);
+    let sat = clock.ask(41, comer(), "test:sit_first", sofa(), BTreeMap::new());
+    clock.to(140);
+    terminal(&sat).expect("seated under the load");
+    let held = |clock: &Clock| {
+        let bytes = clock.run.store.0.lock().unwrap().bytes.clone();
+        let mut r = built_with(false, true, Some((comer(), comer_from())));
+        for record in recover(&bytes).unwrap().records {
+            if !sim::recorder::is_input(&record) {
+                r.apply(&Part::read(&record).unwrap()).unwrap();
+            }
+        }
+        (parent(&r, plank()), parent(&r, comer()))
+    };
+    let holding = (Some(crew), Some(carry::SLOT));
+    assert_eq!(held(&clock), (holding, (Some(sofa()), Some(1))));
+
+    let who = replica::world_model::show(comer());
+    let refused = |rx: &Receiver<Vec<u8>>| {
+        let f = rx
+            .try_iter()
+            .find(|f| answers::progress_of(f).is_none())
+            .expect("a terminal answer");
+        (
+            answer_in(&f).1.expect_err("refused"),
+            arm_reach::words_in(&f),
+        )
+    };
+    let down = clock.ask(141, front, "carry:set-down", crew, BTreeMap::new());
+    clock.to(143);
+    let (rule, words) = refused(&down);
+    assert_eq!(rule, replica::edit::BURIES, "{words}");
+    assert!(words.contains(&who), "names who sits there: {words}");
+    let heading = p(&[(
+        3,
+        Value::Array(vec![Value::Uint(0), Value::Uint(0), Value::Uint(20_000)]),
+    )]);
+    let turn = clock.ask(144, front, "carry:turn", crew, heading);
+    clock.to(146);
+    let (rule, words) = refused(&turn);
+    assert_eq!(rule, "carry-turn-way-occupied", "{words}");
+    assert_eq!(held(&clock).0, holding, "the crew holds the load still");
+
+    let up = clock.ask(147, comer(), "eden:rise", None, BTreeMap::new());
+    clock.to(260);
+    terminal(&up).expect("up");
+    let away = point(Vec3::new(comer_from().x, 0, comer_from().z + 1_000_000));
+    let gone = clock.ask(261, comer(), "eden:walk", g, away);
+    clock.to(360);
+    terminal(&gone).expect("away");
+    let down = clock.ask(361, front, "carry:set-down", crew, BTreeMap::new());
+    clock.to(420);
+    terminal(&down).expect("set down once nobody is under it");
+    assert_eq!(held(&clock).0, (Some(g), None), "on the ground");
+    clock.run.world.stop();
+}
+
 #[path = "crew_tick.rs"]
 mod crew_tick;
+
+fn panel_in_hand(clock: &mut Clock, [front, back]: [Id; 2]) -> Id {
+    let made = clock.act(
+        1,
+        front,
+        "activity:propose",
+        ground(),
+        p(&[(1, Value::Text(name(&fullname(CARRY))))]),
+    );
+    let crew = clock.run.created(&made, CARRY);
+    for (tick, body, role) in [(3, front, "test:front"), (5, back, "test:back")] {
+        clock.act(
+            tick,
+            body,
+            "activity:join",
+            crew,
+            p(&[(1, Value::Text(name(role)))]),
+        );
+    }
+    clock.act(7, front, "activity:start", crew, BTreeMap::new());
+    clock.act(9, front, "carry:lift", crew, p(&[(1, plank().to_value())]));
+    clock.to(40);
+    crew
+}
+
+// Replay the real record through every departure, including a last
+// member whose crew is gone by the time the notice is written.
+fn check_release(
+    store: &Mem,
+    crew: Id,
+    owners: Option<[Id; 2]>,
+    retired: &[usize],
+    reconnect: bool,
+) {
+    let mut r = fixture(false);
+    if let Some(souls) = owners {
+        add_owners(&mut r, souls);
+    }
+    let bodies = positions().map(|p| p.0);
+    let clients = owners.unwrap_or(bodies);
+    let mut seen = [false; 2];
+    let mut lifted = false;
+    let mut transfers = Vec::new();
+    let bytes = store.0.lock().unwrap().bytes.clone();
+    for record in recover(&bytes).unwrap().records {
+        if sim::recorder::is_input(&record) {
+            continue;
+        }
+        let part = Part::read(&record).unwrap();
+        for e in &part.effects {
+            for ev in e
+                .events
+                .iter()
+                .flatten()
+                .filter(|ev| ev.name.as_str() == replica::activity::MEMBER_GONE)
+            {
+                assert_eq!(e.envelope.at, 3_050_000);
+                assert_eq!(ev.fields[&1], crew.to_value());
+                let i = bodies
+                    .iter()
+                    .position(|b| b.to_value() == ev.fields[&2])
+                    .unwrap();
+                assert_eq!(ev.fields[&3], clients[i].to_value());
+                assert_eq!(ev.fields[&4], Value::Uint(2_050_000));
+                assert!(!seen[i]);
+                seen[i] = true;
+            }
+            if let Body::Transfer(replica::effects::TransferRec::Leave { node, pose, .. }) = &e.body
+                && *node == plank()
+            {
+                if pose.frame.node == crew {
+                    assert!(!lifted);
+                    assert_eq!(pose.frame.slot, Some(carry::SLOT));
+                    assert_eq!(pose.support, Support::Slot);
+                    lifted = true;
+                    continue;
+                }
+                assert!(lifted);
+                assert_eq!(
+                    pose.frame,
+                    Frame {
+                        node: ground(),
+                        slot: None
+                    }
+                );
+                assert_eq!(
+                    pose.support,
+                    Support::Surface {
+                        surface: ground(),
+                        height: 0
+                    }
+                );
+                assert_eq!(pose.position, origin());
+                transfers.push(e.envelope.at);
+            }
+        }
+        r.apply(&part).unwrap();
+    }
+    let t = r.tree();
+    let n = t.node(t.handle(plank()).unwrap()).unwrap();
+    assert_eq!((n.parent(), n.slot()), (Some(ground()), None));
+    assert_eq!(n.place().unwrap().position, origin());
+    assert_eq!(t.handle(crew).is_some(), reconnect);
+    for (i, b) in bodies.into_iter().enumerate() {
+        assert_eq!(t.handle(b).is_none(), retired.contains(&i));
+        assert_eq!(seen[i], !reconnect && !retired.contains(&i));
+    }
+    assert_eq!(transfers.len(), 1);
+    if reconnect {
+        assert!(transfers[0] > 3_050_000);
+    } else {
+        assert_eq!(transfers, [3_050_000]);
+    }
+}
+
+#[test]
+fn i9372_both_clients_due_on_the_first_clock_tick() {
+    for (restart, reconnect) in [(false, false), (true, false), (true, true)] {
+        let store = Mem::default();
+        let run = || Clock::resume(false, 50_000, false, store.clone(), 1_000_000);
+        let mut clock = run();
+        let [(front, _), (back, _)] = positions();
+        clock
+            .run
+            .world
+            .events
+            .send(answers::Event::Presence(
+                1,
+                vec![(front, true), (back, true)],
+                true,
+            ))
+            .unwrap();
+        let crew = panel_in_hand(&mut clock, [front, back]);
+        let ready = audit(&clock, false, crew);
+        assert!(ready.legal_carried > 0 && ready.violations.is_empty());
+        clock
+            .run
+            .world
+            .events
+            .send(answers::Event::PresenceEnded(1))
+            .unwrap();
+        clock.to(59);
+        // A logged word immediately before the deadline ensures replay
+        // knows the exact last tick, even when everyone stands still.
+        clock
+            .run
+            .world
+            .events
+            .send(answers::Event::Presence(
+                2,
+                vec![(front, false), (back, false)],
+                true,
+            ))
+            .unwrap();
+        clock.to(60);
+        if restart {
+            clock.run.world.stop();
+            clock = run();
+        }
+        if reconnect {
+            // A fresh gateway word on the deadline keeps both clients
+            // present. The ordinary restart release still runs.
+            clock
+                .run
+                .world
+                .events
+                .send(answers::Event::Presence(
+                    3,
+                    vec![(front, true), (back, true)],
+                    true,
+                ))
+                .unwrap();
+        }
+        clock.to(100);
+        clock.run.world.stop();
+        if restart {
+            let replay = run();
+            replay.to(120);
+            replay.run.world.stop();
+        }
+        check_release(&store, crew, None, &[], reconnect);
+    }
+}
+
+// Use ordinary body-of links so the clock adopts the same physical
+// bodies for real life:leave intents after restoring the log.
+fn add_owners(r: &mut Replica, souls: [Id; 2]) {
+    let effects = positions()
+        .into_iter()
+        .zip(souls)
+        .enumerate()
+        .map(|(i, ((body, _), soul))| Effect {
+            envelope: Envelope {
+                sequence: r.version() + i as u64,
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: body,
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change: Change::Link {
+                    link: id(110 + i as u64),
+                    ty: name("souls:body-of"),
+                    ends: [body, soul],
+                    owner: replica::world_model::End::First,
+                    audience: Audience::Everyone,
+                },
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        })
+        .collect();
+    let part = Part::of_effects(r.header().hash().to_bytes(), effects).unwrap();
+    r.apply(&part).unwrap();
+}
+
+#[test]
+fn i9372_a_retire_and_an_expiry_share_one_release() {
+    for retiring in [vec![0], vec![1], vec![0, 1], vec![1, 0]] {
+        let owners = [id(101), id(102)];
+        let [front, back] = owners;
+        let store = Mem::default();
+        let start =
+            || Clock::from_store(false, 50_000, false, store.clone(), 1_000_000, Some(owners));
+        let mut clock = start();
+        clock
+            .run
+            .world
+            .events
+            .send(answers::Event::Presence(
+                1,
+                vec![(front, true), (back, true)],
+                true,
+            ))
+            .unwrap();
+        let crew = panel_in_hand(&mut clock, owners);
+        let report = owners
+            .into_iter()
+            .enumerate()
+            .map(|(i, s)| (s, retiring.contains(&i)))
+            .collect::<Vec<_>>();
+        clock
+            .run
+            .world
+            .events
+            .send(answers::Event::Presence(1, report.clone(), true))
+            .unwrap();
+        clock.to(59);
+        clock
+            .run
+            .world
+            .events
+            .send(answers::Event::Presence(1, report, true))
+            .unwrap();
+        clock.to(60);
+        let seq = clock.sequences.clone();
+        clock.run.world.stop();
+        clock = start();
+        clock.sequences = seq;
+        let replies = retiring
+            .iter()
+            .map(|&i| clock.ask(61, owners[i], "life:leave", None, BTreeMap::new()))
+            .collect::<Vec<_>>();
+        clock.to(61);
+        for (index, rx) in retiring.iter().zip(replies) {
+            let frames = rx
+                .try_iter()
+                .filter(|f| answers::progress_of(f).is_none())
+                .collect::<Vec<_>>();
+            assert_eq!(frames.len(), 1);
+            let (seq, answer) = answer_in(&frames[0]);
+            assert_eq!(seq, clock.sequences[&owners[*index]]);
+            answer.expect("retired at the first tick");
+        }
+        clock.to(100);
+        clock.run.world.stop();
+        check_release(&store, crew, Some(owners), &retiring, false);
+    }
+}

@@ -47,7 +47,7 @@ pub fn register_on(
         found.extend(own);
         found.sort_by_key(|s| (s.thing, s.slot));
     }
-    let (buildings, ground) = (town.buildings.clone(), town.ground);
+    let ground = town.ground;
     // Each place is judged on its own (the town is only read), so a start judges them on its threads, each with its own
     // view of the town (`Town::split`), a run of them in order, and keeps their order (#7618: one thread took 1.0 s of
     // every start for Eden's).
@@ -55,7 +55,7 @@ pub fn register_on(
         let threads = sim::ground::fan_out(threads, found.len());
         let run = found.len().div_ceil(threads).max(1);
         let split = town.split(threads);
-        let (shared, buildings) = (split.shared, &buildings);
+        let shared = split.shared;
         std::thread::scope(|sc| {
             let jobs: Vec<_> = found
                 .chunks(run)
@@ -65,8 +65,9 @@ pub fn register_on(
                         let (mut lines, spent) = (Vec::new(), std::cell::Cell::default());
                         let view =
                             shared.view(scratch, sim::walk::town::Lines::All(&mut lines), &spent);
+                        let mut boxes = Boxes::default();
                         part.iter()
-                            .filter_map(|s| judge_place(&view, buildings, ground, s))
+                            .filter_map(|s| judge_place(&view, ground, s, &mut boxes))
                             .collect::<Vec<_>>()
                     })
                 })
@@ -125,7 +126,7 @@ pub fn register_on(
             continue;
         };
         let slot = Vec3::new(place.point.x, stand.y, place.point.z);
-        let passage = |p: Vec3| sim::walk::town::in_passage(&buildings, &[], ground, floor, p);
+        let passage = |p: Vec3| view.in_passage(floor, p);
         if let Some(clear) = board_from(&view, floor, slot, stand, board, (own, near), &passage)
             && let Ok(d) = back.rotate(Vec3::new(clear.x - slot.x, 0, clear.z - slot.z))
         {
@@ -148,13 +149,14 @@ type Judged = (PlaceAt, bool, Option<(i64, Vec3)>);
 /// on or near but whose slot has a boarding reach, that reach and its stand point on the floor. None off every floor.
 fn judge_place(
     view: &sim::walk::town::View<'_>,
-    buildings: &[sim::links::Building],
     ground: Id,
     s: &import_eden::BodySlot,
+    boxes: &mut Boxes,
 ) -> Option<Judged> {
     let (floor, point, facing) = view.on_floor(s.thing, s.at)?;
     let mut place = PlaceAt {
         turns: s.turns.clone(),
+        yaw: s.yaw,
         thing: s.thing,
         place: replica::moves::Place {
             slot: s.slot,
@@ -168,7 +170,7 @@ fn judge_place(
     };
     // The stand point on the floor, at the floor's height under the seat.
     let stand = place.stand().map(|p| Vec3::new(p.x, point.y - s.at.y, p.z));
-    if stand_clear(view, buildings, ground, &mut place, point.y - s.at.y) {
+    if stand_clear(view, ground, &mut place, point.y - s.at.y, boxes) {
         return Some((place, true, None));
     }
     let board = match stand {
@@ -232,13 +234,17 @@ fn creator_slots(
 /// (under a table, inside the thing's own box) to the nearest clear place within a form's reach of it ([`clear_near`]),
 /// one in a doorway's clearance out of it ([`out_of_passage`]). By a doorway, one that finds no such place, or finds it
 /// in a passage or past the doorway from its slot, goes to clear ground round the slot on its own side ([`OwnSide`]);
-/// with none there, it is left as the first two gave it. Whether it moved.
+/// with none there, it is left as the first two gave it. Never to ground from which the step onto the slot crosses
+/// something solid but the thing's own (#8852), while there is other ground in reach, first with room for half a body
+/// beside the step, else by the step's own line ([`StepBoxes::board`]); with none, it is left as before it,
+/// so that a body that already sits there gets up as it did, and the place is not offered ([`ground_at`]). `boxes` keeps
+/// each building's boxes read for the next place. Whether it moved.
 pub fn stand_clear(
     view: &sim::walk::town::View<'_>,
-    buildings: &[sim::links::Building],
     ground: Id,
     place: &mut PlaceAt,
     floor_y: i64,
+    boxes: &mut Boxes,
 ) -> bool {
     let (floor, point) = (place.floor, place.point);
     let Ok(stand) = place.stand().map(|p| Vec3::new(p.x, floor_y, p.z)) else {
@@ -251,7 +257,8 @@ pub fn stand_clear(
     };
     // A stand point in a doorway's clearance is one the spot tables never give a walker (N9): a walk to it ends
     // a ring out, beyond the sit's reach, so it is moved out of the doorway as a blocked one is moved clear.
-    let passage = |p: Vec3| sim::walk::town::in_passage(buildings, &[], ground, floor, p);
+    let buildings = view.buildings();
+    let passage = |p: Vec3| view.in_passage(floor, p);
     let blocked = view.stand_near(floor, stand, 1, None).is_none() || view.sealed(floor, stand);
     let clear = if blocked {
         clear_near(view, floor, stand)
@@ -268,12 +275,299 @@ pub fn stand_clear(
     } else {
         clear
     };
+    // #8852: not to ground from which the step onto the place crosses something solid but its own thing (a thin wall
+    // the place stands against, its far side within reach), while another point within reach of the slot is clear of it,
+    // as the sit boards one: it goes there instead. With none it stays on the ground found: nobody takes the place from
+    // there ([`ground_at`]), and a body in it already is not left where its rise has no point to stand on.
+    let slot = Vec3::new(point.x, floor_y, point.z);
+    let mut boxes = StepBoxes::among(view.tree, buildings, ground, place, boxes);
+    let clear = match clear {
+        Some(c) if !boxes.steps_onto(view, Vec3::new(c.x, floor_y, c.z), slot) => boxes
+            .board(view, floor, (slot, stand), skills::form_runner::REACH)
+            .filter(|p| !side.across(*p))
+            .or(Some(c)),
+        // Nor kept on clear ground whose own step is crossed (a seat under a table, taken from past the table's end),
+        // unless the sit boards it from beside the slot by itself.
+        None if !blocked && !boxes.steps_onto(view, stand, slot) => boxes
+            .board(view, floor, (slot, stand), skills::form_runner::REACH)
+            .filter(|p| !side.across(*p))
+            .filter(|p| *p != stand && sim::spots::flat(*p, slot) > skills::form_runner::SIT_REACH),
+        c => c,
+    };
     let Some(d) = clear.and_then(|c| back.rotate(Vec3::new(c.x - point.x, 0, c.z - point.z)).ok())
     else {
         return false;
     };
     place.place.stand = [d.x, d.z];
     true
+}
+
+/// What there is to stand on where a place is taken from ([`ground_at`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ground {
+    /// Somebody can stand there.
+    Found,
+    /// #8852: somebody can, and from there something solid (a wall built between them since) is in the way of the step
+    /// onto the place, which other ground within a sit's reach is clear of.
+    Beside,
+    /// Nobody can: no body the world has a walk map for has ground there that a walk reaches.
+    Nothing,
+    /// It could not be looked at: no walk map holds the place's floor, or its stand point cannot be read. Never taken
+    /// for [`Ground::Nothing`].
+    Unknown,
+}
+
+/// Whether somebody can stand where `place` is taken from, as it is registered ([`stand_clear`] or a boarding has moved
+/// its stand point where it could, #8794): for one of the sizes `town` has a walk map for, the walk before a sit ends
+/// within that step's reach of it ([`sim::walk::town::View::walk_end`], the act's own rule). Ground sealed off from the
+/// world's entry is ground: a body already in there can use a place there, so such a place stays offered, and whether
+/// there is a way to it is the walk's to answer. Map lookups only, no route search; the first that can ends it, the
+/// standard body first. The one rule for every place of every thing, at a start, after a move and after an edit.
+pub fn ground_at(town: &mut Town, place: &PlaceAt) -> Ground {
+    ground_looked(town, place, &mut Boxes::default()).0
+}
+
+/// [`ground_at`], with the number of body sizes it looked for ground for (#8871): what the look cost, one walk map
+/// lookup each. Zero when it could not look.
+pub fn ground_looked(town: &mut Town, place: &PlaceAt, boxes: &mut Boxes) -> (Ground, u32) {
+    use sim::controller::Stance;
+    // Each place's walk end, and where its slot is on the floor at the end's height (#8852).
+    let ends: Vec<(Vec3, Vec3)> = (0..place.most())
+        .filter_map(|k| {
+            let end = place.walk_end_of(k, Stance::Stand).ok()?;
+            let d = place.facing.rotate(place.spot(k)).ok()?;
+            Some((
+                end,
+                Vec3::new(place.point.x + d.x, end.y, place.point.z + d.z),
+            ))
+        })
+        .collect();
+    if ends.is_empty() || !town.surfaces.contains_key(&place.floor) {
+        return (Ground::Unknown, 0);
+    }
+    let read = boxes.read;
+    let mut boxes = StepBoxes::among(&town.tree, &town.buildings, town.ground, place, boxes);
+    let mut looks = 0;
+    let mut beside = false;
+    let standard = replica::kinds::sizes::Size::Standard;
+    let rest = replica::kinds::sizes::Size::ALL
+        .into_iter()
+        .filter(|s| *s != standard);
+    for size in std::iter::once(standard).chain(rest) {
+        let Ok(view) = town.view_for_size(size) else {
+            continue;
+        };
+        looks += 1;
+        let reach = skills::form_runner::SIT_REACH + size.reach_more_mm() * 1000;
+        // #8852: and the step from where the walk ends onto the place crosses nothing solid but its own thing, there or
+        // from ground within reach that the sit would board it from: a stand point moved past a thin wall had ground
+        // within reach there, on the wall's far side. A step with something close beside it but nothing across it will
+        // do. A walk carried onto another floor is judged as before.
+        let mut stands = |(end, at): &(Vec3, Vec3)| match view.walk_end(
+            place.floor,
+            *end,
+            reach,
+            None,
+            None,
+            None,
+            None,
+        ) {
+            Ok((floor, from)) => {
+                if floor != place.floor
+                    || boxes.steps_onto(&view, from, *at)
+                    || boxes.steps(&view, from, *at, false)
+                {
+                    return true;
+                }
+                // The search round the slot costs about what the lookup did.
+                looks += 1;
+                beside |= boxes.board(&view, floor, (*at, from), reach).is_some();
+                beside
+            }
+            Err(_) => false,
+        };
+        if ends.iter().any(&mut stands) {
+            let ground = if beside {
+                Ground::Beside
+            } else {
+                Ground::Found
+            };
+            return (ground, looks + boxes.boxes.read - read);
+        }
+    }
+    (Ground::Nothing, looks + boxes.boxes.read - read)
+}
+
+/// #8852: how far from a place's slot the boxes a step onto it is judged against are read on the open ground, µm: past a
+/// giant's reach to its seat and half a body more, and the most a place's slots lie apart.
+const STEP_NEAR: i64 = 6_000_000;
+
+/// #8852: each building's boxes, in its frame, kept from place to place so that a tree is not read again for each: a
+/// large building has hundreds, and reading them takes longer than all else a place is judged by. A building's are kept
+/// until one of its floors is cut again ([`Boxes::forget`]), as any change to a box in it cuts them.
+#[derive(Debug, Default)]
+pub struct Boxes {
+    /// By the building (a floor that is in none, by itself): its floors, and its boxes.
+    kept: std::collections::BTreeMap<Id, (Vec<Id>, std::sync::Arc<Vec<Solid>>)>,
+    /// How many buildings were read from the tree so far.
+    pub read: u32,
+}
+
+impl Boxes {
+    fn of(
+        &mut self,
+        tree: &replica::tree::Tree,
+        top: Id,
+        floors: &[Id],
+    ) -> std::sync::Arc<Vec<Solid>> {
+        if let Some((_, solids)) = self.kept.get(&top) {
+            return solids.clone();
+        }
+        self.read += 1;
+        let solids = std::sync::Arc::new(solids_in(tree, top, top));
+        self.kept.insert(top, (floors.to_vec(), solids.clone()));
+        solids
+    }
+
+    /// Forgets the buildings whose floors `cut` says were read again, and all when the ground was built whole.
+    pub fn forget(&mut self, cut: &sim::walk::town::Recut) {
+        if cut.whole {
+            self.kept.clear();
+        }
+        self.kept
+            .retain(|_, (floors, _)| !floors.iter().any(|f| cut.floors.contains(f)));
+    }
+}
+
+/// #8852: the boxes a step onto a place is judged against, as the sit's slide is ([`step_clear`]), in its floor's
+/// frame: its thing's own, read once, and the others near the step. On the open ground those are read from the scene
+/// its walk map is cut from, by the parts that meet the step ([`sim::walk::town::View::ground_solids_near`]), never by
+/// reading the tree; the part of the ground's child that holds the thing is left out with it (its boxes under its own
+/// seats among them). On a building's floor they are its building's, as [`OwnSide`] reads them, kept in [`Boxes`].
+struct StepBoxes<'b> {
+    thing: Id,
+    /// The node in whose frame the floor's points are read: its building, or the floor itself.
+    top: Id,
+    /// The floors of `top`, all cut again when a box in it changes.
+    floors: Vec<Id>,
+    /// On the open ground, the ground's child that holds the thing (the thing itself, or what it stands in).
+    on_ground: Option<Id>,
+    own: Option<Vec<Solid>>,
+    /// The other boxes near the place, read once ([`StepBoxes::solids`]).
+    near: Option<std::sync::Arc<Vec<Solid>>>,
+    boxes: &'b mut Boxes,
+}
+
+impl<'b> StepBoxes<'b> {
+    fn among(
+        tree: &replica::tree::Tree,
+        buildings: &[sim::links::Building],
+        ground: Id,
+        place: &PlaceAt,
+        boxes: &'b mut Boxes,
+    ) -> Self {
+        let building = buildings
+            .iter()
+            .find(|b| b.floors.contains_key(&place.floor));
+        let (top, floors) = building.map_or_else(
+            || (place.floor, vec![place.floor]),
+            |b| (b.thing, b.floors.keys().copied().collect()),
+        );
+        let on_ground = (top == ground).then(|| {
+            let mut at = place.thing;
+            while let Some(up) = tree
+                .handle(at)
+                .and_then(|h| tree.node(h))
+                .and_then(|n| n.parent())
+                .filter(|up| *up != ground)
+            {
+                at = up;
+            }
+            at
+        });
+        StepBoxes {
+            thing: place.thing,
+            top,
+            floors,
+            on_ground,
+            own: None,
+            near: None,
+            boxes,
+        }
+    }
+
+    /// Whether a body standing at `from` (µm, the floor's frame) reaches the place's thing on the straight step onto
+    /// `slot` with nothing solid between ([`reaches_thing`]), the boxes judged as the sit's slide judges them
+    /// ([`board_solids`]): a box between a step and a body's height above the ground (a wall, a rail) stands across
+    /// it, one low enough to step over does not, and a doorway is the gap between its walls.
+    fn steps_onto(&mut self, view: &sim::walk::town::View<'_>, from: Vec3, slot: Vec3) -> bool {
+        self.steps(view, from, slot, true)
+    }
+
+    /// [`StepBoxes::steps_onto`], or with no `room` whether the step's own line is clear.
+    fn steps(
+        &mut self,
+        view: &sim::walk::town::View<'_>,
+        from: Vec3,
+        slot: Vec3,
+        room: bool,
+    ) -> bool {
+        let reach = sim::spots::flat(from, slot);
+        let (own, near) = step_solids(self.solids(view, slot), slot, reach);
+        reaches_thing(from, slot, (&own, &near), room)
+    }
+
+    /// Where a body standing at `stand` (µm, the floor's frame) steps onto `slot` from when the step from where it
+    /// stands is not clear, searched as the sit boards ([`board_ring`]): the ground within `board` of the slot, nearest
+    /// it, from which the thing is reached with nothing solid between ([`reaches_thing`]), out of any passage. Where
+    /// none has room for half a body beside the whole step, where it stands if the step's own line is clear from there,
+    /// else the nearest ground it is clear from. None when there is none.
+    fn board(
+        &mut self,
+        view: &sim::walk::town::View<'_>,
+        floor: Id,
+        (slot, stand): (Vec3, Vec3),
+        board: i64,
+    ) -> Option<Vec3> {
+        let (own, near) = step_solids(self.solids(view, slot), slot, board);
+        let reached = |p: Vec3, room| reaches_thing(p, slot, (&own, &near), room);
+        let fits = |p: Vec3| {
+            let step = if reached(p, true) {
+                Step::Roomy
+            } else if reached(p, false) {
+                Step::Narrow
+            } else {
+                return None;
+            };
+            (!view.in_passage(floor, p)).then_some(step)
+        };
+        let found = board_ring(view, floor, (slot, stand), board, &fits);
+        // A narrow step from where it stands goes before a narrow one from elsewhere.
+        let stands = found.is_none_or(|p| fits(p) == Some(Step::Narrow))
+            && sim::spots::flat(stand, slot) <= board
+            && fits(stand).is_some()
+            && view.stand_near(floor, stand, 1, None).is_some();
+        if stands { Some(stand) } else { found }
+    }
+
+    /// The thing's own boxes, and the others near the place: on the open ground those within [`STEP_NEAR`] of the slot
+    /// it is first asked for (every step and boarding point judged for a place lies within that of each of its slots),
+    /// read once; off it, the floor's. Each judged step filters them again ([`board_solids`]).
+    fn solids(&mut self, view: &sim::walk::town::View<'_>, slot: Vec3) -> (&[Solid], &[Solid]) {
+        let (thing, top, on_ground) = (self.thing, self.top, self.on_ground);
+        let own = self
+            .own
+            .get_or_insert_with(|| solids_in(view.tree, thing, top));
+        let near = self.near.get_or_insert_with(|| match on_ground {
+            Some(skip) => {
+                let far = STEP_NEAR;
+                let bb = [slot.x - far, slot.z - far, slot.x + far, slot.z + far];
+                std::sync::Arc::new(view.ground_solids_near(bb, skip))
+            }
+            None => self.boxes.of(view.tree, top, &self.floors),
+        });
+        (own, near)
+    }
 }
 
 /// The doorways round a place, and which side of each it is on (#8754): the side of the doorway's middle, along the way
@@ -303,6 +597,8 @@ struct Doorway<'a> {
     frame: Id,
     /// Its building's boxes, read once and only when asked.
     solids: std::cell::OnceCell<Vec<Solid>>,
+    /// Those of them that can stand in a straight way past the doorway ([`Doorway::walls`]), picked once.
+    walls: std::cell::OnceCell<Vec<Solid>>,
 }
 
 impl Doorway<'_> {
@@ -317,6 +613,36 @@ impl Doorway<'_> {
         self.solids
             .get_or_init(|| solids_in(tree, self.building.thing, self.frame))
     }
+
+    /// Its building's fixed boxes that stand between a step and a body's height above ground at height `y` and reach
+    /// within `far` of the doorway's middle, grown by half a body: the only ones [`OwnSide::across`] can find a point
+    /// within `far` of that middle in (#8943: it asked every box of the building at every point it tried). Picked at
+    /// the first call and kept: its one caller asks with the same `y` and `far` for a doorway each time.
+    fn walls(&self, tree: &replica::tree::Tree, y: i64, far: i64) -> &[Solid] {
+        self.walls
+            .get_or_init(|| walls_near(self.solids(tree), self.middle, y, far))
+    }
+}
+
+/// Of `solids`, the fixed boxes that stand between a step and a body's height above ground at height `y` and reach
+/// within `far` of `middle`, grown by half a body ([`Doorway::walls`]): at every point within `far` of `middle`, a
+/// wall among them holds it ([`within_solid`]) exactly when one among all of `solids` that is fixed and spans `y` does.
+fn walls_near(solids: &[Solid], middle: Vec3, y: i64, far: i64) -> Vec<Solid> {
+    let near = |s: &&Solid| !s.loose && spans(s, y) && reaches(s, middle, far + body_half());
+    solids.iter().filter(near).cloned().collect()
+}
+
+/// Whether solid `s`'s box, grown by `far` (and a millimetre for the rounding of a point between two others), holds
+/// the point `at` across x and z by its outermost corners: when it does not, no point within `far` of the solid is
+/// `at`, so [`within_solid`] is false for every point that near.
+fn reaches(s: &Solid, at: Vec3, far: i64) -> bool {
+    let far = far + 1_000;
+    let (xs, zs) = (s.ring.map(|c| c[0]), s.ring.map(|c| c[1]));
+    let within = |v: [i64; 4], p: i64| {
+        v.iter().min().is_some_and(|lo| lo - far <= p)
+            && v.iter().max().is_some_and(|hi| p <= hi + far)
+    };
+    within(xs, at.x) && within(zs, at.z)
 }
 
 /// The boxes of `thing` and all it holds, in the frame of `above`, itself or a node above it.
@@ -372,6 +698,7 @@ impl<'a> OwnSide<'a> {
                         between: l.ends.iter().flatten().filter(|e| e.floor == floor).count() == 2,
                         frame: if floor == ground { ground } else { b.thing },
                         solids: std::cell::OnceCell::new(),
+                        walls: std::cell::OnceCell::new(),
                     });
                 }
             }
@@ -406,16 +733,19 @@ impl<'a> OwnSide<'a> {
             };
             let x = Vec3::new(part(from.x, p.x), self.slot.y, part(from.z, p.z));
             let off = sim::spots::flat(x, d.middle);
+            let far = d.width / 2 + skills::form_runner::REACH;
             off <= d.width / 2
-                || (off <= d.width / 2 + skills::form_runner::REACH
-                    && d.solids(self.tree).iter().any(|s| {
-                        !s.loose && spans(s, self.slot.y) && within_solid(s, x, body_half())
-                    }))
+                || (off <= far
+                    && d.walls(self.tree, self.slot.y, far)
+                        .iter()
+                        .any(|s| within_solid(s, x, body_half())))
         })
     }
 
     /// The clear ground nearest the slot within a form's reach of it on its own side, from which the straight
-    /// step onto the slot crosses nothing but the thing ([`board_from`]), that a walk reaches; `None` when none is.
+    /// step onto the slot crosses nothing but the thing ([`board_from`]), that a walk reaches, and no nearer the slot
+    /// than `stand` is (#8794, as [`out_of_passage`]: a bed's mattress is not a solid, and nobody stands in it); `None`
+    /// when none is.
     fn clear(
         &self,
         view: &sim::walk::town::View<'_>,
@@ -431,7 +761,13 @@ impl<'a> OwnSide<'a> {
                 near.extend_from_slice(d.solids(self.tree));
             }
         }
-        let shut = |p: Vec3| passage(p) || self.across(p) || view.sealed(floor, p);
+        let least = sim::spots::flat(stand, self.slot);
+        let shut = |p: Vec3| {
+            sim::spots::flat(p, self.slot) < least
+                || passage(p)
+                || self.across(p)
+                || view.sealed(floor, p)
+        };
         board_from(
             view,
             floor,
@@ -674,66 +1010,181 @@ fn board_from(
     (own, near): (&[Solid], &[Solid]),
     passage: &dyn Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
+    let (own, near) = board_solids((own, near), slot, board);
+    board_ring(view, floor, (slot, stand), board, &|p| {
+        (step_clear(p, slot, (&own, &near)) && !passage(p)).then_some(Step::Roomy)
+    })
+}
+
+/// How ground suits a step onto a place: with room for half a body beside it, or by its own line alone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Roomy,
+    Narrow,
+}
+
+/// The ground within `board` of `slot`, ring by ring out from it, nearest `stand` in the first ring that has any whose
+/// step `fits` finds roomy, else in the first with any narrow ([`board_from`]). `fits` is asked before the walk map: a
+/// lookup costs far more than the few boxes near a place, and beside a wall most steps are crossed.
+fn board_ring(
+    view: &sim::walk::town::View<'_>,
+    floor: Id,
+    (slot, stand): (Vec3, Vec3),
+    board: i64,
+    fits: &dyn Fn(Vec3) -> Option<Step>,
+) -> Option<Vec3> {
     let pitch = sim::spots::REACH_PITCH;
-    let grow = body_half();
-    let crossed = |p: Vec3| {
-        let n = (sim::spots::flat(p, slot) / BOARD_STEP).max(1);
-        (0..=n).all(|k| {
-            let at = Vec3::new(
-                p.x + (slot.x - p.x) * k / n,
-                p.y,
-                p.z + (slot.z - p.z) * k / n,
-            );
-            !near
-                .iter()
-                .filter(|s| spans(s, slot.y))
-                .any(|s| within_solid(s, at, grow))
-                || own.iter().any(|s| within_solid(s, at, grow))
-        })
-    };
+    let mut narrow = None;
     for ring in 1..=board / pitch {
         let n = 6_283 * ring / 1_000;
-        let mut best: Option<(i64, Vec3)> = None;
+        // The nearest roomy one, and the nearest narrow one while no ring had any.
+        let mut best: [Option<(i64, Vec3)>; 2] = [None; 2];
         for k in 0..n {
             let Ok(off) = Quat::from_yaw_mdeg(k * 360_000 / n)
                 .and_then(|q| q.rotate(Vec3::new(0, 0, ring * pitch)))
             else {
                 continue;
             };
-            let Some(p) = view.stand_near(
-                floor,
-                Vec3::new(slot.x + off.x, slot.y, slot.z + off.z),
-                1,
-                None,
-            ) else {
-                continue;
-            };
+            let p = Vec3::new(slot.x + off.x, slot.y, slot.z + off.z);
             let gap = sim::spots::flat(p, stand);
-            if sim::spots::flat(p, slot) <= board
-                && best.is_none_or(|b| gap < b.0)
-                && !passage(p)
-                && crossed(p)
-            {
-                best = Some((gap, p));
+            let nearer = |b: Option<(i64, Vec3)>| b.is_none_or(|b| gap < b.0);
+            if sim::spots::flat(p, slot) > board || !nearer(best[0]) {
+                continue;
+            }
+            let Some(step) = fits(p) else { continue };
+            if step == Step::Narrow && (narrow.is_some() || !nearer(best[1])) {
+                continue;
+            }
+            // With no reach, the point itself or none ([`sim::spots::within`]).
+            if let Some(p) = view.stand_near(floor, p, 1, None) {
+                best[usize::from(step == Step::Narrow)] = Some((gap, p));
             }
         }
-        if best.is_some() {
-            return best.map(|b| b.1);
+        if let Some((_, p)) = best[0] {
+            return Some(p);
         }
+        narrow = narrow.or(best[1].map(|b| b.1));
     }
-    None
+    narrow
 }
 
-/// Whether `at` (x and z, µm) lies within `grow` of the solid `s`'s box, its four corners in order round it.
+/// Of a floor's solids round a slot (`near`) and its thing's own (`own`), those that can lie across a boarding step
+/// from a place within `board` of `slot` ([`board_from`]). A step is tried only from such a place, and each point of it
+/// lies between the two: only a solid that reaches that near the slot can lie across one (#8943: every solid of the
+/// floor was asked at every point of every step). Of `near`, only those between a step and a body's height above the
+/// slot's ground count at all. [`step_clear`] gives the same answer from these as from all of them.
+fn board_solids<'s>(
+    (own, near): (&'s [Solid], &'s [Solid]),
+    slot: Vec3,
+    board: i64,
+) -> (Vec<&'s Solid>, Vec<&'s Solid>) {
+    let far = board + body_half();
+    let own = own.iter().filter(|s| reaches(s, slot, far)).collect();
+    let near = near
+        .iter()
+        .filter(|s| spans(s, slot.y) && reaches(s, slot, far));
+    (own, near.collect())
+}
+
+/// [`board_solids`] for a step onto a place of its own thing ([`StepBoxes`]): a building's boxes hold the thing's own
+/// among them, and none of those is in the way of a step onto it (a stool's legs, before its seat).
+fn step_solids<'s>(
+    (own, near): (&'s [Solid], &'s [Solid]),
+    slot: Vec3,
+    reach: i64,
+) -> (Vec<&'s Solid>, Vec<&'s Solid>) {
+    let (own, mut near) = board_solids((own, near), slot, reach);
+    let same = |a: &Solid, b: &Solid| (a.ring, a.y0, a.y1) == (b.ring, b.y0, b.y1);
+    near.retain(|s| !own.iter().any(|o| same(o, s)));
+    (own, near)
+}
+
+/// #8852: whether a body standing at `p` reaches its thing on the straight step towards `slot` before it meets a solid
+/// of `near`, each grown by half a standard body, tried every [`BOARD_STEP`]: what lies past the thing's own boxes (a
+/// piano's keys over its bench's seat) is the thing's, and a wall between is met first. A box the slot itself lies in
+/// (a bench's seat in the box under its piano, a rug's under a table) is not between. One the slot lies nearer than
+/// half a body (a sofa's arm by a side wall) would hold the end of every step grown so, so it is in the way only where
+/// the step crosses the box itself ([`crosses`]). With no `room` for that half a body, the step's own line is what no
+/// box may lie across: a body edges past a box beside it, and goes through none.
+fn reaches_thing(p: Vec3, slot: Vec3, (own, near): (&[&Solid], &[&Solid]), room: bool) -> bool {
+    // The steps below are [`BOARD_STEP`] apart, and the thing is reached half a body short of its box: a sheet of wood
+    // against it is thinner than either and would be stepped over, so with room the step's own line is asked first.
+    if room && !reaches_thing(p, slot, (own, near), false) {
+        return false;
+    }
+    let grow = body_half();
+    let (by, near): (Vec<&Solid>, Vec<&Solid>) =
+        near.iter().partition(|s| within_solid(s, slot, grow));
+    if by
+        .iter()
+        .any(|s| !within_solid(s, slot, 0) && crosses(s, p, slot))
+    {
+        return false;
+    }
+    let n = (sim::spots::flat(p, slot) / BOARD_STEP).max(1);
+    for k in 0..=n {
+        let at = Vec3::new(
+            p.x + (slot.x - p.x) * k / n,
+            p.y,
+            p.z + (slot.z - p.z) * k / n,
+        );
+        // With no room, up to the thing itself: half a body short of it may be the far side of a panel beside it.
+        let reached = if room { grow } else { 0 };
+        if own.iter().any(|s| within_solid(s, at, reached)) {
+            return room || !near.iter().any(|s| crosses(s, p, at));
+        }
+        if room && near.iter().any(|s| within_solid(s, at, grow)) {
+            return false;
+        }
+    }
+    room || !near.iter().any(|s| crosses(s, p, slot))
+}
+
+/// Whether the straight line from `a` to `b`, both outside the solid `s`'s box, meets it: any of its four sides.
+fn crosses(s: &Solid, a: Vec3, b: Vec3) -> bool {
+    let (a, b) = ([a.x, a.z], [b.x, b.z]);
+    // Which side of the line from `u` to `v` the point `w` is on; 0 on it.
+    let side = |u: [i64; 2], v: [i64; 2], w: [i64; 2]| {
+        (i128::from(v[0] - u[0]) * i128::from(w[1] - u[1])
+            - i128::from(v[1] - u[1]) * i128::from(w[0] - u[0]))
+        .signum()
+    };
+    (0..4).any(|i| {
+        let (c, d) = (s.ring[i], s.ring[(i + 1) % 4]);
+        side(a, b, c) != side(a, b, d) && side(c, d, a) != side(c, d, b)
+    })
+}
+
+/// Whether the straight step from `p` onto `slot` crosses no solid of `near` but where one of `own` (the thing's own)
+/// is, each grown by half a standard body ([`board_from`]): tried every [`BOARD_STEP`] along it.
+fn step_clear(p: Vec3, slot: Vec3, (own, near): (&[&Solid], &[&Solid])) -> bool {
+    let grow = body_half();
+    let n = (sim::spots::flat(p, slot) / BOARD_STEP).max(1);
+    (0..=n).all(|k| {
+        let at = Vec3::new(
+            p.x + (slot.x - p.x) * k / n,
+            p.y,
+            p.z + (slot.z - p.z) * k / n,
+        );
+        !near.iter().any(|s| within_solid(s, at, grow))
+            || own.iter().any(|s| within_solid(s, at, grow))
+    })
+}
+
+/// Whether `at` (x and z, µm) lies within `grow` of the solid `s`'s box, its four corners in order round it. A box with
+/// no area (a line or a point: a kind's row may have a half size of 0) has no inside, so it holds only what is within
+/// `grow` of its own segment or point (#9060: the sides test alone held every point of its line, or every point).
 fn within_solid(s: &Solid, at: Vec3, grow: i64) -> bool {
     let p = [at.x, at.z];
-    let mut inside = true;
+    let area = signed_area(s);
+    let mut inside = area != 0;
     let mut gap = i64::MAX;
+    let turns = area < 0;
     for i in 0..4 {
         let (a, b) = (s.ring[i], s.ring[(i + 1) % 4]);
         let cross = i128::from(b[0] - a[0]) * i128::from(p[1] - a[1])
             - i128::from(b[1] - a[1]) * i128::from(p[0] - a[0]);
-        if (cross < 0) != (signed_area(s) < 0) && cross != 0 {
+        if (cross < 0) != turns && cross != 0 {
             inside = false;
         }
         gap = gap.min(sim::spots::to_segment(
@@ -753,4 +1204,301 @@ fn signed_area(s: &Solid) -> i128 {
             i128::from(a[0]) * i128::from(b[1]) - i128::from(b[0]) * i128::from(a[1])
         })
         .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    //! #9024: the solid prefilters #8943 put in front of the boarding step's test ([`board_solids`]) and the doorway's
+    //! wall test ([`walls_near`]) drop only solids that could not have held a point either test asks about. Each is
+    //! compared with the test as it stood before them, on seeded solids of every shape a solid's box can take: boxes
+    //! turned any way and wound either way, boxes sheared as a stretched thing's are, and boxes with no area (a line,
+    //! a point), which [`within_solid`] holds only near their own segment or point (#9060).
+    use super::*;
+
+    /// SplitMix64: the same cases on every run.
+    struct Mix(u64);
+
+    impl Mix {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+
+        /// A whole number from `lo` to `hi`, both included.
+        fn int(&mut self, lo: i64, hi: i64) -> i64 {
+            let span = u64::try_from(hi - lo + 1).unwrap();
+            lo + i64::try_from(self.next() % span).unwrap()
+        }
+
+        /// A point within `far` of `at` across x and z, at `at`'s height: on the edge of that disc one time in two.
+        fn within(&mut self, at: Vec3, far: i64) -> Vec3 {
+            if self.int(0, 1) == 0 {
+                let q = Quat::from_yaw_mdeg(self.int(0, 359_999)).unwrap();
+                let off = q.rotate(Vec3::new(0, 0, far)).unwrap();
+                return Vec3::new(at.x + off.x, at.y, at.z + off.z);
+            }
+            loop {
+                let p = Vec3::new(at.x + self.int(-far, far), at.y, at.z + self.int(-far, far));
+                if sim::spots::flat(p, at) <= far {
+                    return p;
+                }
+            }
+        }
+
+        /// A solid round a point within `spread` of `at` across x and z, its sides up to twice `size` long: a box turned
+        /// any way (wound either way, sometimes no wider than a line), a sheared box, a line (two ways round) or a
+        /// point; its height span anywhere from 1 m below to 3 m above.
+        fn solid(&mut self, at: Vec3, spread: i64, size: i64) -> Solid {
+            const M: i64 = 1_000_000;
+            let c = [
+                at.x + self.int(-spread, spread),
+                at.z + self.int(-spread, spread),
+            ];
+            let mut u = [self.int(-size, size), self.int(-size, size)];
+            let v = match self.int(0, 4) {
+                0 => {
+                    let k = self.int(-2_000, 2_000);
+                    [-u[1] * k / 1_000, u[0] * k / 1_000]
+                }
+                1 => [self.int(-size, size), self.int(-size, size)],
+                2 => [0, 0],
+                3 => [-u[0], -u[1]],
+                _ => {
+                    u = [0, 0];
+                    [0, 0]
+                }
+            };
+            let corner = |a: i64, b: i64| [c[0] + a * u[0] + b * v[0], c[1] + a * u[1] + b * v[1]];
+            let (y0, y1) = (self.int(-M, 3 * M), self.int(-M, 3 * M));
+            Solid {
+                ring: [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)],
+                y0: y0.min(y1),
+                y1: y0.max(y1),
+                loose: self.int(0, 3) == 0,
+                lying: false,
+            }
+        }
+
+        /// Up to `most` of [`Mix::solid`].
+        fn solids(&mut self, most: i64, at: Vec3, spread: i64, size: i64) -> Vec<Solid> {
+            (0..self.int(0, most))
+                .map(|_| self.solid(at, spread, size))
+                .collect()
+        }
+    }
+
+    #[test]
+    fn i9024_the_solid_prefilters_change_no_boarding_or_doorway_answer() {
+        let mut mix = Mix(9024);
+        let grow = body_half();
+        // Boarding: a step from a place within the boarding reach onto the slot (`board_from`).
+        let (mut crossed, mut clear, mut dropped) = (0, 0, 0);
+        for case in 0..20_000 {
+            let slot = Vec3::new(
+                mix.int(-2_000_000, 2_000_000),
+                mix.int(-500_000, 1_000_000),
+                mix.int(-2_000_000, 2_000_000),
+            );
+            let board = mix.int(100_000, 3_000_000);
+            let spread = board + mix.int(0, 1_500_000);
+            let own = mix.solids(1, slot, spread, 1_000_000);
+            let near = mix.solids(2, slot, spread, 1_000_000);
+            let p = mix.within(slot, board);
+            // As it was before #8943: every solid of the floor, at every point of the step.
+            let n = (sim::spots::flat(p, slot) / BOARD_STEP).max(1);
+            let before = (0..=n).all(|k| {
+                let at = Vec3::new(
+                    p.x + (slot.x - p.x) * k / n,
+                    p.y,
+                    p.z + (slot.z - p.z) * k / n,
+                );
+                !near
+                    .iter()
+                    .filter(|s| spans(s, slot.y))
+                    .any(|s| within_solid(s, at, grow))
+                    || own.iter().any(|s| within_solid(s, at, grow))
+            });
+            let (kept_own, kept_near) = board_solids((&own, &near), slot, board);
+            let now = step_clear(p, slot, (&kept_own, &kept_near));
+            assert_eq!(
+                now, before,
+                "case {case}: the step from {p:?} onto {slot:?} (board {board}) past {near:?}, own {own:?}"
+            );
+            let spanning = near.iter().filter(|s| spans(s, slot.y)).count();
+            dropped += usize::from(kept_near.len() < spanning || kept_own.len() < own.len());
+            if before {
+                clear += 1;
+            } else {
+                crossed += 1;
+            }
+        }
+        assert!(
+            crossed > 2_000 && clear > 2_000 && dropped > 500,
+            "the cases try both answers and drop solids: {crossed} crossed, {clear} clear, {dropped} dropped some"
+        );
+        // A doorway's wall: where the straight way past a doorway meets its middle line, within a reach and half its
+        // width of its middle (`OwnSide::across`).
+        let (mut walled, mut open, mut dropped) = (0, 0, 0);
+        for case in 0..20_000 {
+            let middle = Vec3::new(
+                mix.int(-2_000_000, 2_000_000),
+                0,
+                mix.int(-2_000_000, 2_000_000),
+            );
+            let far = mix.int(300_000, 1_200_000) + skills::form_runner::REACH;
+            let y = mix.int(-500_000, 1_000_000);
+            let spread = far + mix.int(0, 3_000_000);
+            // Up to eight: a line no longer walls its whole line off (#9060), so fewer would wall too few cases.
+            let solids = mix.solids(8, middle, spread, 1_500_000);
+            let x = mix.within(Vec3::new(middle.x, y, middle.z), far);
+            let before = solids
+                .iter()
+                .any(|s| !s.loose && spans(s, y) && within_solid(s, x, grow));
+            let walls = walls_near(&solids, middle, y, far);
+            let now = walls.iter().any(|s| within_solid(s, x, grow));
+            assert_eq!(
+                now, before,
+                "case {case}: {x:?} within {far} of the doorway's middle {middle:?} among {solids:?}"
+            );
+            let fixed = solids.iter().filter(|s| !s.loose && spans(s, y)).count();
+            dropped += usize::from(walls.len() < fixed);
+            if before {
+                walled += 1;
+            } else {
+                open += 1;
+            }
+        }
+        assert!(
+            walled > 2_000 && open > 2_000 && dropped > 1_000,
+            "the cases try both answers and drop solids: {walled} walled, {open} open, {dropped} dropped some"
+        );
+    }
+    /// #9060: a box with no area (a kind's row with a half size of 0, as its reader turns it) holds what is within
+    /// half a body of its own segment or point, never the rest of its line or every point of the floor; and the
+    /// prefilter keeps it only for a test asked near it.
+    #[test]
+    fn i9060_a_box_with_no_area_holds_only_its_own_segment_or_point() {
+        use replica::encode::Value;
+        const M: i64 = 1_000_000;
+        let grow = body_half();
+        // A 2 m line along x (no depth) and a point, as field 12 rows read at the origin: `[cx, cz, hx, hz, yaw, y0,
+        // y1]`, mm.
+        let read = |hx: u64, hz: u64| {
+            let row = [0, 0, hx, hz, 0, 0, 2_000].map(Value::Uint).to_vec();
+            let fields = std::collections::BTreeMap::from([(
+                replica::kinds::solid::F_SOLIDS,
+                Value::Array(vec![Value::Array(row)]),
+            )]);
+            let [b] = <[_; 1]>::try_from(
+                replica::kinds::solid::now(&fields, Vec3::ZERO, Quat::IDENTITY).unwrap(),
+            )
+            .unwrap();
+            Solid {
+                ring: b.ring,
+                y0: b.y0,
+                y1: b.y1,
+                loose: false,
+                lying: false,
+            }
+        };
+        let (line, point) = (read(1_000, 0), read(0, 0));
+        assert_eq!(signed_area(&line), 0);
+        assert_eq!(signed_area(&point), 0);
+        let at = |x: i64, z: i64| Vec3::new(x, 0, z);
+        assert!(within_solid(&line, at(M / 2, 0), grow));
+        assert!(within_solid(&line, at(M / 2, grow), grow));
+        assert!(!within_solid(&line, at(M / 2, grow + 1_000), grow));
+        assert!(within_solid(&line, at(M + grow, 0), grow), "round its end");
+        assert!(
+            !within_solid(&line, at(10 * M, 0), grow),
+            "its line past its end"
+        );
+        assert!(
+            !within_solid(&line, at(-40 * M, 0), grow),
+            "its line past its other end"
+        );
+        assert!(within_solid(&point, at(0, grow), grow));
+        assert!(
+            !within_solid(&point, at(5 * M, -7 * M), grow),
+            "a point far off"
+        );
+        assert!(reaches(&line, at(M / 2, M), M));
+        assert!(!reaches(&line, at(10 * M, 0), M));
+        assert!(!reaches(&point, at(5 * M, -7 * M), M));
+    }
+
+    /// #8852: what the place lies in or right beside is not between a body and it unless the step goes through it. A
+    /// piano's bench is a thing of its own with no box, its seat inside the box under the piano; a sofa's arm is a seat
+    /// 100 mm from a side wall. Both are reached from the room, and neither through what stands behind it, however thin.
+    #[test]
+    fn i8852_the_box_a_seat_is_in_and_the_wall_beside_it_are_not_between() {
+        // A box from `lo` to `hi` (mm, x and z), a body's height.
+        let block = |lo: [i64; 2], hi: [i64; 2]| Solid {
+            ring: [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]].map(|c| c.map(|v| v * 1_000)),
+            y0: 0,
+            y1: 1_000_000,
+            loose: false,
+            lying: false,
+        };
+        let at = |x: i64, z: i64| Vec3::new(x * 1_000, 0, z * 1_000);
+
+        let (under, keys) = (
+            block([-710, -295], [710, 775]),
+            block([-710, -295], [710, -5]),
+        );
+        let near = [&under, &keys];
+        let bench = at(0, 650);
+        for room in [true, false] {
+            assert!(
+                reaches_thing(at(0, 1_150), bench, (&[], &near), room),
+                "the bench from the room"
+            );
+            assert!(
+                reaches_thing(at(600, 1_200), bench, (&[], &near), room),
+                "and from beside it"
+            );
+            assert!(
+                !reaches_thing(at(0, -650), bench, (&[], &near), room),
+                "never through the piano"
+            );
+        }
+        // A stool half a body's radius less than that from the step: no room beside it, and the line is clear.
+        let stool = block([80, 900], [300, 1_100]);
+        let past = |room| reaches_thing(at(0, 1_350), bench, (&[], &[&under, &keys, &stool]), room);
+        assert!(!past(true) && past(false), "past the stool");
+
+        // A stool's own legs, read among its building's boxes too, are not between; the same post of another thing is.
+        let (whole, leg) = (block([-150, -150], [150, 150]), block([71, 71], [129, 129]));
+        let (own, others) = ([whole.clone(), leg.clone()], [whole.clone(), leg]);
+        for room in [true, false] {
+            let from = |own: &[Solid]| {
+                let (own, near) = step_solids((own, &others), at(0, 0), 1_300_000);
+                reaches_thing(at(900, 900), at(0, 0), (&own, &near), room)
+            };
+            assert!(from(&own), "its own legs");
+            assert!(!from(std::slice::from_ref(&whole)), "another thing's post");
+        }
+
+        for (thick, room) in [(40, true), (200, true), (40, false), (200, false)] {
+            let wall = block([-4_000, -100 - thick], [4_000, -100]);
+            let sofa = block([-900, -100], [-60, 1_800]);
+            for own in [&[][..], &[&sofa][..]] {
+                let arm = at(0, 0);
+                assert!(
+                    reaches_thing(at(500, 400), arm, (own, &[&wall]), room),
+                    "{thick}, {room}: the arm"
+                );
+                for x in [-600, 0, 700] {
+                    let beyond = at(x, -100 - thick - 341);
+                    assert!(
+                        !reaches_thing(beyond, arm, (own, &[&wall]), room),
+                        "{thick}, {room}, {x}: beyond"
+                    );
+                }
+            }
+        }
+    }
 }
