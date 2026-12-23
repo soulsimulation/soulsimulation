@@ -14644,7 +14644,7 @@ fn l12_drill(made: &str, bins: &[(String, PathBuf)], bad: &mut Vec<String>) {
         for (from, to) in [("body/humanoid.json", "humanoid.json"), ("street/railing.json", "railing.json")] {
             std::fs::copy(format!("{root}/content/kinds/{from}"), own.join(to)).unwrap();
         }
-        let w = seed_entries(&d, &testworld::generate(1, 0).unwrap().text, 1, (-40, 30), Some(&own));
+        let w = seed_entries(&d, &testworld::generate(1, 0).unwrap().text, 0, (-40, 30), Some(&own));
         static_creator(&w, c);
         w
     };
