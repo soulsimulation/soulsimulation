@@ -54,7 +54,7 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use replica::who_may::who_may_parts;
 use replica::world_model::Audience;
-use sim::forms::amounts::{ends_now, field_now, gone_now, in_slot_now, kind_now, made_now};
+use sim::forms::amounts::{ends_now, field_now, in_slot_now, kind_now, made_now};
 use skills::form_runner::{Arg, Args, Step};
 
 use crate::bodies::Bodies;
@@ -573,6 +573,8 @@ fn source_shown(
     body: Id,
     (entry, form, args): (&Value, &str, &Args),
 ) -> Result<(), Told> {
+    // A body with no Soul is asked as itself, as everywhere ([`crate::closed::Closed::sight`]).
+    let soul = soul_of(tree, body).unwrap_or(body);
     // Whether it, or something it is in, is shown to some alone.
     let private = |id: Id| {
         let node = |id: Id| tree.node(tree.handle(id)?);
@@ -585,12 +587,7 @@ fn source_shown(
             continue;
         };
         let id = *id;
-        // A form the world starts, on a body of no Soul, is kept from nothing.
-        let lost = match soul_of(tree, body) {
-            Some(soul) => closed.sight((tree, out), id, soul) != InView::Shown,
-            None => gone_now(tree, out, id),
-        };
-        if lost {
+        if closed.sight((tree, out), id, soul) != InView::Shown {
             return refuse("thing-missing", crate::acts::gone_words(id));
         }
         if private(id) {
