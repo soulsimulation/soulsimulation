@@ -53,16 +53,18 @@ impl Forms {
         found
     }
 
-    /// [`Forms::refused_ahead`] of an act nobody has asked for yet, which a refusal is about to name as the way on (#9990).
+    /// [`Forms::refused_ahead`] of an act nobody has asked for yet, which a refusal is about to name as the way on (#9990):
+    /// `out` is a copy of this tick's entries, as it was when this returns, so one serves for all a refusal asks about.
     pub fn refused_if_asked(
         &self,
+        out: &mut Vec<Effect>,
         tree: &Tree,
         controller: &Controller,
         mint: &Minter,
         act: &Asking<'_>,
         now: Micros,
     ) -> Option<(usize, Refusal)> {
-        self.refused_on(&mut self.out.clone(), tree, controller, mint, act, now)
+        self.refused_on(out, tree, controller, mint, act, now)
     }
 
     /// [`Forms::refused_ahead`] after the entries `out` of this tick, which are as they were when it returns.

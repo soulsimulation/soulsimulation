@@ -8678,6 +8678,7 @@ impl Acts {
             bodies: bodies.as_deref(),
             near: &near,
             now,
+            out: &Default::default(),
             deep: 0,
         };
         Err(self.with_a_way(on, act, told))
@@ -8710,11 +8711,14 @@ impl Acts {
             form,
             args: &given,
         };
+        // What is near is read once for a batch, as a start reads it.
+        let near = self.here.clone().unwrap_or_default();
         let on = ways::On {
             tree,
             bodies,
-            near: &OnceLock::new(),
+            near: &near,
             now,
+            out: &Default::default(),
             deep: 0,
         };
         self.with_a_way(on, act, missing(String::new()))

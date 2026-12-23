@@ -3,7 +3,7 @@
 //! when the rules and the places find nothing against it for the asker now, and never tells of a thing kept from them.
 use super::{Acts, Here, Json, Vec3, refusal};
 use crate::bodies::Bodies;
-use replica::effects::{Actor, Told};
+use replica::effects::{Actor, Effect, Told};
 use replica::ids::Id;
 use replica::intents::NextStep;
 use replica::kinds::place::Word;
@@ -12,6 +12,7 @@ use replica::tree::Tree;
 use replica::who_may::Who;
 use replica::world_model::show;
 use skills::form_runner::{Arg, Args, bind_effects_args, bind_with};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -45,6 +46,8 @@ pub(super) struct On<'a> {
     /// What a `here` selector reads, built at its first use.
     pub(super) near: &'a OnceLock<Here>,
     pub(super) now: Micros,
+    /// This tick's entries, copied at the first act whose effects are asked about, for all the acts one refusal asks of.
+    pub(super) out: &'a RefCell<Option<Vec<Effect>>>,
     /// How many acts that lead to one another are behind this one ([`DEEP`] at most).
     pub(super) deep: usize,
 }
@@ -212,8 +215,14 @@ impl Acts {
                 args: &none,
                 ..act
             };
-            match self.against(on, part) {
-                Ok(all) => {
+            match self.can(on, part) {
+                Ok((_, Some((needs, sent)))) => {
+                    let words = format!(
+                        "; {form} makes you that; {needs}{NEXT}{form} with, for example, {sent}"
+                    );
+                    return (words, None);
+                }
+                Ok((all, None)) => {
                     let step = self.step(on, part, &all, &[]);
                     return match step {
                         Some(step) => (format!("{NEXT}{form}"), Some(step)),
@@ -300,8 +309,12 @@ impl Acts {
             }
             _ => return (ANOTHER.to_owned(), None),
         };
-        match self.against(on, take) {
-            Ok(all) => {
+        match self.can(on, take) {
+            Ok((_, Some((needs, sent)))) => {
+                let words = format!("; {needs}{NEXT}{said} with, for example, {sent}");
+                (words, None)
+            }
+            Ok((all, None)) => {
                 let step = self.step(on, take, &all, &["thing"]);
                 (format!("{NEXT}{said}"), step)
             }
@@ -326,6 +339,27 @@ impl Acts {
             on.now,
         )
         .map(Box::new)
+    }
+
+    /// [`Self::against`] for an act named as a way on: one that cannot do without an argument it is not given is asked with an
+    /// example, and is told with what it takes and the example that was taken, as they are sent.
+    fn can(&self, on: On<'_>, act: Act<'_>) -> Result<(Args, Option<(String, String)>), Why> {
+        let why = match self.against(on, act) {
+            Ok(all) => return Ok((all, None)),
+            Err(why) => why,
+        };
+        let missing = self.missing(on, act, None);
+        if missing.is_empty() || !why.0.starts_with("arg-missing: ") {
+            return Err(why);
+        }
+        let needs = needs_words(&missing);
+        // One behind another act is tried with one example, so what a refusal asks stays bounded.
+        let most = if on.deep == 0 { TRIED } else { 1 };
+        match self.with_examples(on, act, &missing, most) {
+            Ok((all, sent)) => Ok((all, Some((needs, sent)))),
+            Err(Some(why)) => Err(why),
+            Err(None) => Err((format!("{needs}{NEXT}{}", first_of(&missing)), None)),
+        }
     }
 
     /// `act`'s arguments, those left out as the world would choose them, when it finds nothing against it now: who may,
@@ -475,8 +509,10 @@ impl Acts {
             };
             let controller = &b.runner.controller;
             let forms = &self.forms;
+            let mut out = on.out.borrow_mut();
+            let out = out.get_or_insert_with(|| forms.out.clone());
             if let Some((_, e)) =
-                forms.refused_if_asked(tree, controller, &self.mint, &asking, on.now)
+                forms.refused_if_asked(out, tree, controller, &self.mint, &asking, on.now)
             {
                 return Err((format!("{}: {}", e.name, e.detail), None));
             }
@@ -499,59 +535,82 @@ impl Acts {
         )
     }
 
-    /// Every argument `act` left out, `named` first: what each takes, and an example the world would take now. When it
-    /// would take none, what stands in the way.
-    pub(super) fn left_out(&self, on: On<'_>, act: Act<'_>, named: &str) -> Why {
+    /// Every argument `act` left out that it cannot do without, `named` by its refusal first: what each takes.
+    fn missing(&self, on: On<'_>, act: Act<'_>, named: Option<&str>) -> Vec<(String, Takes)> {
         let f = form_of(act.entry, act.form);
         let takes = f.and_then(|f| f.get("takes")).and_then(Json::obj);
         let of = |(k, t): &(String, Json)| {
             let out = !act.args.contains_key(k);
             // One the world chooses itself is asked for only when the refusal names it.
-            let asked = k == named || (t.get("select").is_none() && f.is_some_and(|f| reads(f, k)));
+            let asked = named == Some(k.as_str())
+                || (t.get("select").is_none() && f.is_some_and(|f| reads(f, k)));
             (out && asked).then(|| (k.clone(), self.takes(on, act, k, t)))
         };
         let mut missing: Vec<_> = takes.unwrap_or(&[]).iter().filter_map(of).collect();
+        missing.sort_by_key(|(k, _)| named != Some(k.as_str()));
+        missing
+    }
+
+    /// `act`'s arguments with an example for each of `missing` that the world would take now, and those examples as they
+    /// are sent: the first of each of the others, and each of the first one, `most` at most, until one is taken. Else what
+    /// stands in the way of the first tried; none when one of them has no example.
+    fn with_examples(
+        &self,
+        on: On<'_>,
+        act: Act<'_>,
+        missing: &[(String, Takes)],
+        most: usize,
+    ) -> Result<(Args, String), Option<Why>> {
+        let (named, rest) = missing.split_first().ok_or(None)?;
+        let rest: Option<Vec<_>> = rest
+            .iter()
+            .map(|(k, t)| Some((k, t.examples.first()?)))
+            .collect();
+        let rest = rest.ok_or(None)?;
+        let mut first = None;
+        for (shown, arg) in named.1.examples.iter().take(most) {
+            let mut all = act.args.clone();
+            all.insert(named.0.clone(), arg.clone());
+            for (k, (_, a)) in &rest {
+                all.insert((*k).clone(), a.clone());
+            }
+            match self.against(on, Act { args: &all, ..act }) {
+                Ok(all) => {
+                    let mut sent = format!("{}={shown}", named.0);
+                    for (k, (s, _)) in &rest {
+                        sent.push_str(&format!(" {k}={s}"));
+                    }
+                    return Ok((all, sent));
+                }
+                Err(why) => {
+                    first.get_or_insert(why);
+                }
+            }
+        }
+        Err(first)
+    }
+
+    /// Every argument `act` left out, `named` first: what each takes, and an example the world would take now. When it
+    /// would take none, what stands in the way.
+    pub(super) fn left_out(&self, on: On<'_>, act: Act<'_>, named: &str) -> Why {
+        let missing = self.missing(on, act, Some(named));
         // The refusal may name an argument in its own words already.
         if missing.is_empty() {
             return (named.to_owned(), None);
         }
-        missing.sort_by_key(|(k, _)| k != named);
-        let sorts: Vec<String> = missing
-            .iter()
-            .map(|(k, t)| format!("{k} ({})", t.sort))
-            .collect();
-        let needs = format!("it needs {}", sorts.join(" and "));
-        // The first of each of the others, and each of the one named, until one is taken.
-        let rest: Option<Vec<_>> = missing[1..]
-            .iter()
-            .map(|(k, t)| Some((k, t.examples.first()?)))
-            .collect();
-        let Some(rest) = rest.filter(|_| !missing[0].1.examples.is_empty()) else {
-            let none = missing.iter().find(|(_, t)| t.examples.is_empty());
-            let look = none.map_or(LOOK, |(_, t)| t.first);
-            return (format!("{needs}{NEXT}{look}, then ask again with it"), None);
-        };
-        let mut first = None;
-        for (shown, arg) in missing[0].1.examples.iter().take(TRIED) {
-            let mut all = act.args.clone();
-            all.insert(missing[0].0.clone(), arg.clone());
-            for (k, (_, a)) in &rest {
-                all.insert((*k).clone(), a.clone());
+        let needs = needs_words(&missing);
+        let first = match self.with_examples(on, act, &missing, TRIED) {
+            Ok((_, sent)) => {
+                let words = format!("{needs}{NEXT}ask again with, for example, {sent}");
+                return (words, None);
             }
-            let with = Act { args: &all, ..act };
-            let Err(why) = self.against(on, with) else {
-                let mut sent = format!("{}={shown}", missing[0].0);
-                for (k, (s, _)) in &rest {
-                    sent.push_str(&format!(" {k}={s}"));
-                }
-                return (
-                    format!("{needs}{NEXT}ask again with, for example, {sent}"),
-                    None,
-                );
-            };
-            first.get_or_insert(why);
-        }
-        let (why, step) = onward(first.unwrap_or_default(), act);
+            Err(None) => {
+                let look = first_of(&missing);
+                return (format!("{needs}{NEXT}{look}, then ask again with it"), None);
+            }
+            Err(Some(why)) => why,
+        };
+        let (why, step) = onward(first, act);
         // A refusal that says something is missing names no thing its asker did not give (#9226): asked again with the
         // argument, the act's own refusal says what stands in the way.
         match crate::closed::says_only(&why, std::iter::once(act.body)) {
@@ -666,6 +725,21 @@ impl Acts {
             examples,
         }
     }
+}
+
+/// What an act needs that it was not given: each of `missing` with what it takes.
+fn needs_words(missing: &[(String, Takes)]) -> String {
+    let sorts: Vec<String> = missing
+        .iter()
+        .map(|(k, t)| format!("{k} ({})", t.sort))
+        .collect();
+    format!("it needs {}", sorts.join(" and "))
+}
+
+/// What to do first for the one of `missing` there is nothing to give for.
+fn first_of(missing: &[(String, Takes)]) -> &'static str {
+    let none = missing.iter().find(|(_, t)| t.examples.is_empty());
+    none.map_or(LOOK, |(_, t)| t.first)
 }
 
 /// The act of `entry` that puts the thing itself in the actor's hand.

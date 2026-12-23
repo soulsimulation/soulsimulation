@@ -1695,6 +1695,39 @@ fn i9990_a_hold_and_a_thing_left_out_are_said_with_what_can_be_sent() {
     w.run.stop();
 }
 
+/// #9990: a part that only an act with something to be given gives. The act is named with what it takes and an example,
+/// not said to be impossible.
+#[test]
+fn i9990_an_act_that_gives_a_part_is_named_with_what_it_takes() {
+    let talk = r#"{ "kind": "test:rack",
+      "links": { "speaker": { "n": 1, "from": "body", "most": 1, "audience": { "rule": "everyone" } } },
+      "state": { "running": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } },
+        "topic": { "n": 29, "type": "text", "default": null, "audience": { "rule": "everyone" } } },
+      "forms": {
+        "begin": { "who": "anyone", "starts": "act", "takes": { "topic": { "type": "text" } }, "steps": [],
+          "needs": [{ "need": "state", "field": "running", "is": false }],
+          "effects": [{ "change": "link", "link": "speaker", "from": "actor", "event": "took_the_floor" },
+            { "change": "set", "field": "topic", "to": { "arg": "topic" }, "event": "topic_named" },
+            { "change": "set", "field": "running", "to": true, "event": "began" }] },
+        "point": { "who": { "link": "speaker" }, "starts": "act", "needs": [], "effects": [],
+          "steps": [{ "step": "wait", "us": 50000 }] } } }"#;
+    let Json::Obj(mut all) = with_these() else {
+        unreachable!("the entries")
+    };
+    all.retain(|(k, _)| k != RACK);
+    all.push((RACK.into(), parse(talk).unwrap()));
+    let rack = id(160);
+    let more = vec![create(rack, RACK, ground(), spot(0, -3_000_000))];
+    let made = laid_out(false, &[], more);
+    let mut w = Laid::of_kinds(made, Mem::with(Vec::new()), town, Json::Obj(all));
+    let (name, words) = (w.one(1, 40, w1(), "test:point", rack, none())).expect_err("no part yet");
+    println!("#9990 nobody speaks: {name}: {words}");
+    assert_eq!(name, "not-permitted");
+    let way = "; begin makes you that; it needs topic (words of your own); next: begin with, for example, topic=hello";
+    assert!(words.ends_with(way), "{words}");
+    w.run.stop();
+}
+
 /// #9480: `walk to it, then ask again` says where to stand as a fact (field 9), and the world takes it: walked to that
 /// node and point, the same act is no longer out of reach, and says what it sought. The words are the same with the
 /// fact and without it. It is left out when no way on foot leads near the thing, when somebody stands there, and for a
