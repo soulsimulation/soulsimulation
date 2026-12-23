@@ -36,7 +36,7 @@ fn writes(e: &Effect, node: Id, field: u64) -> Vec<Value> {
 
 /// What `actor`'s copy holds in `field` of `node`, synced afresh past the log's newest entry: none when its record of
 /// the node has no such field, or it has no record of it.
-fn held(w: &Seeded, socket: &Path, actor: Actor, node: Id, field: u64) -> Option<Value> {
+pub(super) fn held(w: &Seeded, socket: &Path, actor: Actor, node: Id, field: u64) -> Option<Value> {
     record_of(w, socket, actor, node)?.get(&field).cloned()
 }
 
