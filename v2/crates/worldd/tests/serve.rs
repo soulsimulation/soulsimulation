@@ -4490,28 +4490,19 @@ fn a_world_made_from_a_template_is_rehearsed_and_served_again_as_a_deploy_moves_
 /// them fails here: from then on no world it wrote goes back to a build before it.
 #[test]
 fn i9726_a_build_names_the_formats_it_keeps_a_world_in() {
-    use std::os::unix::fs::PermissionsExt;
-    use supervisor::deploy::{FIRST_KEPT, rollback_check, schemas};
-    let d = scratch("schemas");
-    let build = Path::new(env!("CARGO_BIN_EXE_worldd"));
-    let this = schemas(build).expect("this build says");
+    use supervisor::deploy::{FIRST_KEPT, rollback_check, schemas_said};
+    let said = worldd().arg("schemas").output().expect("worldd").stdout;
+    let said = String::from_utf8(said).unwrap();
+    let kept = |l: &&str| l.starts_with("kept-");
+    assert_eq!(said.lines().filter(kept).count(), 2 * FIRST_KEPT.len());
+    let this = schemas_said(&said);
     assert!(this.kept_writes.is_subset(&this.kept_reads), "{this:?}");
     let first: Vec<&str> = this.kept_writes.iter().map(String::as_str).collect();
     assert_eq!(first, FIRST_KEPT);
     // 0.197's answer: this build's without the lines it did not have.
-    let said = Command::new(build).arg("schemas").output().unwrap().stdout;
-    let before: String = String::from_utf8(said)
-        .unwrap()
-        .lines()
-        .filter(|l| !l.starts_with("kept-"))
-        .map(|l| format!("echo '{l}'\n"))
-        .collect();
-    let old = d.join("worldd");
-    std::fs::write(&old, format!("#!/bin/sh\n{before}")).unwrap();
-    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let old = schemas(&old).expect("0.197 says");
+    let before: Vec<&str> = said.lines().filter(|l| !kept(l)).collect();
+    let old = schemas_said(&before.join("\n"));
     assert_eq!(rollback_check(&old, &this, true), Ok(()));
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 /// #9726: a world whose log was compacted is rehearsed as any other: its log is read from its cut, as its start reads
