@@ -2,8 +2,8 @@
 //! what is in it stays with those it is shown to. On a shipped chest (nothing is set on a numbered place there) and on
 //! a made-up trunk with a place on its lid, which a Soul carries about with all it bears.
 use super::closed_links::{Client, has};
-use super::closed_public::{stream_past, watch};
-use super::named_things::{At, Room, room};
+use super::closed_public::{has as names, stream, stream_past, watch};
+use super::named_things::{At, Room, room, room_with};
 use super::*;
 
 /// A closed kind no Soul is shown the inside of, with a place in it and one at its full height.
@@ -155,4 +155,44 @@ async fn i3915_what_stands_on_a_shut_thing_is_seen_and_taken_and_what_is_in_it_i
     let parts = logged(&r.w);
     let newest = parts.iter().flat_map(|p| &p.effects).last().unwrap();
     stream_past(&r.w, newest.envelope.at);
+}
+
+/// What stands on a shut chest is in the public's stream once its generations begin by the rule that says so
+/// (`TOPS_NEW` in `view_out`), and not by the one they begin by as shipped; what is in the chest is in neither.
+#[tokio::test(flavor = "multi_thread")]
+async fn i3915_visitors_are_shown_what_stands_on_a_shut_thing_by_the_later_rule_alone() {
+    for (tag, tops) in [("tops-off", false), ("tops-on", true)] {
+        let mut r = room_with(
+            tag,
+            &[
+                ("chest", "eden:chest", At::Ground(-30, 27)),
+                ("kept", "eden:coffee_mug", At::In("chest", 0)),
+                ("jug", "test:jug", At::Ground(-30, 31)),
+            ],
+            if tops {
+                &[("SOULS_STREAM_TOPS", "1")]
+            } else {
+                &[]
+            },
+        )
+        .await;
+        take(&mut r, 0, "test:take", "jug");
+        put(&mut r, 0, "jug", "place:on", Some("chest"));
+        let newest = |r: &Room| {
+            let parts = logged(&r.w);
+            let last = parts.iter().flat_map(|p| &p.effects).last().unwrap();
+            last.envelope.at
+        };
+        let (jug, kept) = (r.made["jug"], r.made["kept"]);
+        let held = |id: Id, t: i64| stream(&r.w, t, id, &[]).2.last().unwrap().2;
+        let set = newest(&r);
+        assert_eq!(held(jug, set), tops, "{tag}: on the chest");
+        assert!(!held(kept, set), "{tag}: in it");
+        let (told, ..) = stream(&r.w, set, jug, &[]);
+        assert!(!told.entries.iter().any(|(_, b)| names(b, kept)), "{tag}");
+        take(&mut r, 1, "test:take", "jug");
+        let taken = newest(&r);
+        let shown = stream(&r.w, taken, jug, &[]).2.last().unwrap().2;
+        assert!(shown, "{tag}: in a hand");
+    }
 }

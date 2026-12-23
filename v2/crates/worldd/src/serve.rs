@@ -5316,7 +5316,7 @@ fn serve(args: &[String]) -> R<()> {
                     parts_from,
                     checkpoint: checkpoint.as_deref(),
                     text: Arc::clone(&text),
-                    closed: closed_kinds.names(),
+                    closed: closed_kinds.names(worldd::view_out::tops_new()),
                     kept: worldd::view_out::keeps_new().then(|| closed_kinds.kept_names()),
                 },
             )?;

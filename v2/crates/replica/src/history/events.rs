@@ -25,10 +25,13 @@ use std::sync::Arc;
 use crate::activity::MEMBER;
 use crate::effects::{
     Actor, Body, Change, ChangeRec, Effect, Event, NodeState, Refusal, State, TransferRec, read_id,
+    read_pose,
 };
 use crate::encode::{Name, Value, decode, encode};
 use crate::ids::Id;
-use crate::pose::Frame;
+use crate::kinds::on_top::{At, Tops};
+use crate::kinds::solid::F_SOLIDS;
+use crate::pose::{Frame, Pose};
 use crate::views::Redactions;
 use crate::world_model::{Audience, plain};
 
@@ -138,9 +141,90 @@ pub fn rows(e: &Effect, redactions: &Redactions) -> Vec<Row> {
         .collect()
 }
 
-/// The plain kinds (`namespace:name`) whose contents are kept from the public: nothing is said of what goes into one.
-/// They are the world's kinds of now, for an index made again too: the log does not say which were closed then.
-pub type ClosedKinds = Arc<BTreeSet<String>>;
+/// The kinds whose contents are kept from the public: nothing is said of what goes into one. They are the world's kinds
+/// of now, for an index made again too: the log does not say which were closed then.
+pub type ClosedKinds = Arc<Shut>;
+
+/// Closed kinds by plain name (`namespace:name`), and what each has on top of it, which is not in it
+/// ([`crate::kinds::on_top`]). Without that ([`Shut::with_tops`] not asked for), all one bears is taken as in it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Shut {
+    kinds: BTreeSet<String>,
+    tops: BTreeMap<String, Tops>,
+}
+
+impl FromIterator<String> for Shut {
+    fn from_iter<I: IntoIterator<Item = String>>(kinds: I) -> Shut {
+        Shut {
+            kinds: kinds.into_iter().collect(),
+            tops: BTreeMap::new(),
+        }
+    }
+}
+
+impl<const N: usize> From<[String; N]> for Shut {
+    fn from(kinds: [String; N]) -> Shut {
+        kinds.into_iter().collect()
+    }
+}
+
+impl Shut {
+    /// The same with what stands on one told apart from what is in it.
+    pub fn with_tops(self, tops: BTreeMap<String, Tops>) -> Shut {
+        Shut { tops, ..self }
+    }
+
+    /// Whether things of the plain kind `kind` are closed containers.
+    pub fn contains(&self, kind: &str) -> bool {
+        self.kinds.contains(kind)
+    }
+
+    pub fn len(&self) -> usize {
+        self.kinds.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.kinds.is_empty()
+    }
+
+    /// Whether what stands on one is told apart from what is in it.
+    pub(super) fn tells_tops(&self) -> bool {
+        !self.tops.is_empty()
+    }
+
+    /// Whether `child` is in the closed container `container`, both as they are kept.
+    pub(super) fn holds(&self, container: Id, of: &NodeState, child: &NodeState) -> bool {
+        let kind = plain(of.kind.as_str());
+        let on = || {
+            let tops = self.tops.get(kind)?;
+            Some(tops.bears(container, of.fields.get(&F_SOLIDS), &at_of(child)?))
+        };
+        self.contains(kind) && on() != Some(true)
+    }
+}
+
+/// Where a node is in its parent, as its state keeps it.
+pub(super) fn at_of(n: &NodeState) -> Option<At> {
+    pose_of(n).ok().map(|p| At::from(&p))
+}
+
+/// A node's pose in its parent, as its state keeps it.
+pub(super) fn pose_of(n: &NodeState) -> R<Pose> {
+    let missing = || Refusal {
+        name: "history-bad",
+        detail: "a node carried with no place".into(),
+    };
+    let (Some(parent), Some(Value::Map(place))) = (n.parent, &n.place) else {
+        return Err(missing());
+    };
+    let frame = Frame {
+        node: parent,
+        slot: n.slot,
+    };
+    let mut pose = place.clone();
+    pose.insert(1, frame.to_value());
+    read_pose(&Value::Map(pose))
+}
 
 /// The fields the public is not told, by plain kind (`namespace:name`) and field number: those a kind's entry gives
 /// an audience smaller than everyone.
@@ -178,10 +262,11 @@ struct Kept {
 
 impl Unseen {
     /// The one rule of what the index keeps silent on (#8801, #8837), for a part about to be applied to `before`:
-    /// nothing is said of a node that is private, or is in a private one or in one of a `closed` kind. An event names
+    /// nothing is said of a node that is private, or is in a private one or in one of a `closed` kind (what stands on
+    /// top of one is in it only where `closed` does not tell the two apart). An event names
     /// the node it is at and those its changes touch; it is kept when the first is withheld, or all of the others are
     /// (a thing put into a closed container, said at the container).
-    pub fn of(effects: &[Effect], before: &State, closed: &BTreeSet<String>) -> Unseen {
+    pub fn of(effects: &[Effect], before: &State, closed: &Shut) -> Unseen {
         let mut places = Places::new(before, closed);
         let kept = |e: &Effect| {
             places.follow(&e.body);
@@ -243,19 +328,25 @@ pub(super) fn silent(at: bool, named: impl Iterator<Item = bool>) -> bool {
 
 /// Where a node is, as far as it says who may know of it.
 #[derive(Clone, Copy)]
-struct Place {
+struct Place<'a> {
     parent: Option<Id>,
     public: bool,
     closes: bool,
+    /// What a closed one has on top of it, where that is told from what is in it.
+    tops: Option<&'a Tops>,
 }
 
 /// Where each node is as a part goes on: as it was before the part, but for what the part has made or moved so far.
 pub(super) struct Places<'a> {
     before: &'a State,
-    closed: &'a BTreeSet<String>,
-    moved: BTreeMap<Id, Place>,
+    closed: &'a Shut,
+    moved: BTreeMap<Id, Place<'a>>,
+    /// Where in its parent the part has put each thing so far, and the boxes it has given each closed container: kept
+    /// only where what stands on one is told apart.
+    set: BTreeMap<Id, At>,
+    boxes: BTreeMap<Id, Value>,
     /// Each transfer the part began: the node it moves, and where that was.
-    flights: BTreeMap<Id, (Id, Option<Place>)>,
+    flights: BTreeMap<Id, (Id, Option<Place<'a>>, Option<At>)>,
     /// One answer per container for the entry being judged, forgotten when the next is followed (#8870): whether it,
     /// or a thing it is in, is not everyone's or closes ([`Places::withheld`]), and whether it or a thing it is in
     /// closes ([`Places::inside`]). So many things in one container ask its way up once.
@@ -264,26 +355,33 @@ pub(super) struct Places<'a> {
 }
 
 impl<'a> Places<'a> {
-    pub(super) fn new(before: &'a State, closed: &'a BTreeSet<String>) -> Places<'a> {
+    pub(super) fn new(before: &'a State, closed: &'a Shut) -> Places<'a> {
         Places {
             before,
             closed,
             moved: BTreeMap::new(),
+            set: BTreeMap::new(),
+            boxes: BTreeMap::new(),
             flights: BTreeMap::new(),
             hidden: RefCell::default(),
             shut: RefCell::default(),
         }
     }
 
-    fn place(&self, n: &NodeState) -> Place {
+    fn place(&self, n: &NodeState) -> Place<'a> {
+        self.placed(n.parent, n.audience, n.kind.as_str())
+    }
+
+    fn placed(&self, parent: Option<Id>, audience: Audience, kind: &str) -> Place<'a> {
         Place {
-            parent: n.parent,
-            public: n.audience == Audience::Everyone,
-            closes: self.closed.contains(plain(n.kind.as_str())),
+            parent,
+            public: audience == Audience::Everyone,
+            closes: self.closed.contains(plain(kind)),
+            tops: self.closed.tops.get(plain(kind)),
         }
     }
 
-    fn at(&self, node: Id) -> Option<Place> {
+    fn at(&self, node: Id) -> Option<Place<'a>> {
         #[cfg(test)]
         LOOKS.with(|l| l.set(l.get() + 1));
         let before = || self.before.nodes.get(&node).map(|n| self.place(n));
@@ -303,7 +401,8 @@ impl<'a> Places<'a> {
                 ..
             }) => {
                 let was = self.at(*node);
-                self.flights.insert(*transfer, (*node, was));
+                let at = self.stands(*node);
+                self.flights.insert(*transfer, (*node, was, at));
                 // Out of this zone, where nothing here says who may know of it: judged where it was. So is a leave
                 // to itself or to a node under it, which the tree refuses (`tree-cycle`, #8977) and only test
                 // histories ever wrote: it stays with the parent it had. Kept only as a defence, so that no walk up
@@ -314,6 +413,7 @@ impl<'a> Places<'a> {
                 {
                     let parent = Some(pose.frame.node);
                     self.moved.insert(*node, Place { parent, ..was });
+                    self.put(*node, At::from(pose));
                 }
             }
             Body::Transfer(TransferRec::Arrive { transfer, carried }) => {
@@ -322,8 +422,11 @@ impl<'a> Places<'a> {
             }
             Body::Transfer(TransferRec::Return { transfer, .. }) => {
                 match self.flights.get(transfer) {
-                    Some((node, Some(was))) => {
+                    Some((node, Some(was), at)) => {
                         self.moved.insert(*node, *was);
+                        if let Some(at) = at {
+                            self.set.insert(*node, *at);
+                        }
                     }
                     _ => self.land(*transfer, false),
                 }
@@ -333,21 +436,65 @@ impl<'a> Places<'a> {
     }
 
     fn make(&mut self, c: &Change) {
-        if let Change::Create {
-            node,
-            kind,
-            pose,
-            audience,
-            ..
-        } = c
-        {
-            let place = Place {
-                parent: Some(pose.frame.node),
-                public: *audience == Audience::Everyone,
-                closes: self.closed.contains(plain(kind.as_str())),
-            };
-            self.moved.insert(*node, place);
+        match c {
+            Change::Create {
+                node,
+                kind,
+                pose,
+                audience,
+                fields,
+            } => {
+                let place = self.placed(Some(pose.frame.node), *audience, kind.as_str());
+                self.moved.insert(*node, place);
+                self.put(*node, At::from(pose));
+                if let Some(boxes) = fields.get(&F_SOLIDS).filter(|_| place.tops.is_some()) {
+                    self.boxes.insert(*node, boxes.clone());
+                }
+            }
+            Change::Reparent { node, pose, .. } => self.put(*node, At::from(pose)),
+            Change::Motion(m) => self.put(m.node, At::from(&m.pose)),
+            Change::Set {
+                node, field, to, ..
+            } if *field == F_SOLIDS && self.at(*node).is_some_and(|p| p.tops.is_some()) => {
+                self.boxes.insert(*node, to.clone());
+            }
+            _ => {}
         }
+    }
+
+    /// Notes where in its parent `node` is from now on, where that is asked.
+    fn put(&mut self, node: Id, at: At) {
+        if self.closed.tells_tops() {
+            self.set.insert(node, at);
+        }
+    }
+
+    /// Where in its parent `node` is, where that is asked.
+    fn stands(&self, node: Id) -> Option<At> {
+        if !self.closed.tells_tops() {
+            return None;
+        }
+        let before = || at_of(self.before.nodes.get(&node)?);
+        self.set.get(&node).copied().or_else(before)
+    }
+
+    /// Whether what is `at` in `container` stands on top of it, and so is not in it.
+    fn bears(&self, container: Id, at: Option<At>) -> bool {
+        let (true, Some(at)) = (self.closed.tells_tops(), at) else {
+            return false;
+        };
+        let Some(tops) = self.at(container).and_then(|p| p.tops) else {
+            return false;
+        };
+        let before = || self.before.nodes.get(&container)?.fields.get(&F_SOLIDS);
+        let boxes = self.boxes.get(&container).or_else(before);
+        tops.bears(container, boxes, &at)
+    }
+
+    /// What `node`, which is as `p` says, is under: its parent, and whether it stands on top of it.
+    fn above(&self, node: Id, p: &Place) -> Option<(Id, bool)> {
+        let up = p.parent?;
+        Some((up, self.bears(up, self.stands(node))))
     }
 
     /// A transfer an earlier part began ends here: what it carries is where it goes (`there`), or back where it was.
@@ -357,10 +504,24 @@ impl<'a> Places<'a> {
         };
         for (id, n) in &f.nodes {
             let mut place = self.place(n);
-            if there && *id == f.root {
+            let lands = there && *id == f.root;
+            if lands {
                 place.parent = Some(f.pose.frame.node);
             }
             self.moved.insert(*id, place);
+            if !self.closed.tells_tops() {
+                continue;
+            }
+            let at = match lands {
+                true => Some(At::from(&f.pose)),
+                false => at_of(n),
+            };
+            if let Some(at) = at {
+                self.set.insert(*id, at);
+            }
+            if let Some(boxes) = n.fields.get(&F_SOLIDS).filter(|_| place.tops.is_some()) {
+                self.boxes.insert(*id, boxes.clone());
+            }
         }
     }
 
@@ -398,39 +559,46 @@ impl<'a> Places<'a> {
             return true;
         };
         !p.public
-            || p.parent
-                .is_some_and(|c| self.up(c, &self.hidden, true, |p| !p.public || p.closes))
+            || self.above(node, &p).is_some_and(|c| {
+                self.up(c, &self.hidden, true, |p, on| {
+                    !p.public || (p.closes && !on)
+                })
+            })
     }
 
-    /// Whether `from` or a thing it is in `stops` the walk up, by the answers `memo` keeps of each container and
+    /// Whether `from`, or a thing it is in, `stops` the walk up, by the answers `memo` keeps of each container and
     /// keeping one for each it passes: a node not in the world answers `missing`, and a walk that comes back to a node
-    /// it passed (a damaged record) answers that it stops (#8907).
+    /// it passed (a damaged record) answers that it stops (#8907). `from` says too whether the walk comes to that
+    /// container from its top, on which what is asked about stands: `stops` is told, and as another thing's answer
+    /// there is for what is in the container, none is read or kept for this one.
     fn up(
         &self,
-        from: Id,
+        from: (Id, bool),
         memo: &RefCell<BTreeMap<Id, bool>>,
         missing: bool,
-        stops: fn(&Place) -> bool,
+        stops: fn(&Place, bool) -> bool,
     ) -> bool {
         let mut memo = memo.borrow_mut();
         let (mut passed, mut path) = (BTreeSet::new(), Vec::new());
         let mut at = Some(from);
         let answer = loop {
-            let Some(id) = at else { break false };
-            if let Some(a) = memo.get(&id) {
+            let Some((id, on)) = at else { break false };
+            if let Some(a) = memo.get(&id).filter(|_| !on) {
                 break *a;
             }
             if !passed.insert(id) {
                 break true;
             }
-            path.push(id);
+            if !on {
+                path.push(id);
+            }
             let Some(p) = self.at(id) else {
                 break missing;
             };
-            if stops(&p) {
+            if stops(&p, on) {
                 break true;
             }
-            at = p.parent;
+            at = self.above(id, &p);
         };
         memo.extend(path.into_iter().map(|id| (id, answer)));
         answer
@@ -457,16 +625,30 @@ impl<'a> Places<'a> {
         self.at(node).is_some()
     }
 
+    /// Whether `node` is a closed container, what stands on it told from what is in it.
+    pub(super) fn has_top(&self, node: Id) -> bool {
+        self.at(node).is_some_and(|p| p.tops.is_some())
+    }
+
+    /// Whether `node` is on or in such a container.
+    pub(super) fn at_one(&self, node: Id) -> bool {
+        let up = self.at(node).and_then(|p| p.parent);
+        up.is_some_and(|c| self.has_top(c))
+    }
+
     /// The half of [`Places::withheld`] that asks of closed containers alone: whether `node` is inside one. A walk up
     /// that comes back to a node it passed answers that it is, as [`Places::withheld`] does (#8907).
     pub(super) fn inside(&self, node: Id) -> bool {
-        let parent = self.at(node).and_then(|p| p.parent);
-        parent.is_some_and(|c| self.up(c, &self.shut, false, |p| p.closes))
+        let up = self.at(node).and_then(|p| self.above(node, &p));
+        up.is_some_and(|c| self.up(c, &self.shut, false, |p, on| p.closes && !on))
     }
 
-    /// Whether what is put into `node` is inside a closed container.
-    pub(super) fn holds(&self, node: Id) -> bool {
-        self.at(node).is_some_and(|p| p.closes) || self.inside(node)
+    /// Whether what is put `at` in `node` is inside a closed container: `node`, unless that is on top of it, or one
+    /// `node` is in.
+    pub(super) fn takes(&self, node: Id, at: Option<At>) -> bool {
+        self.at(node)
+            .is_some_and(|p| p.closes && !self.bears(node, at))
+            || self.inside(node)
     }
 }
 
@@ -1062,11 +1244,7 @@ mod tests {
     fn kept(effects: Vec<Effect>, before: State) -> Option<Vec<BTreeSet<Id>>> {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let unseen = Unseen::of(
-                &effects,
-                &before,
-                &BTreeSet::from(["souls:crate".to_owned()]),
-            );
+            let unseen = Unseen::of(&effects, &before, &Shut::from(["souls:crate".to_owned()]));
             let _ = tx.send(unseen.0.into_iter().map(|k| k.nodes).collect());
         });
         rx.recv_timeout(Duration::from_secs(10)).ok()
@@ -1135,7 +1313,7 @@ mod tests {
         );
         made.envelope.sequence = before.next;
         before.apply_entry(&h, &made).unwrap();
-        let closed = BTreeSet::from(["souls:crate".to_owned()]);
+        let closed = Shut::from(["souls:crate".to_owned()]);
         let made = Name::new("souls:made").unwrap();
         let event = |changes: Vec<u64>| Event {
             name: made.clone(),

@@ -102,6 +102,15 @@ pub(super) enum At {
 
 /// A served world with two Souls at (-30, 30) and (-28, 30) and `things`, each placed by the world's creator.
 pub(super) async fn room(tag: &str, things: &[(&'static str, &str, At)]) -> Room {
+    room_with(tag, things, &[]).await
+}
+
+/// [`room`], its world served with `envs` in its environment.
+pub(super) async fn room_with(
+    tag: &str,
+    things: &[(&'static str, &str, At)],
+    envs: &[(&str, &str)],
+) -> Room {
     let d = scratch(tag);
     let facts = testworld::generate(1, 0).unwrap().text;
     let shipped = entries(&d);
@@ -126,7 +135,7 @@ pub(super) async fn room(tag: &str, things: &[(&'static str, &str, At)]) -> Room
     let (c, god) = creator(0xc9);
     record(&bucket, &w, c);
     let socket = d.join("s");
-    let s = serve(&w, &socket, &bucket);
+    let s = serve_env(&w, &socket, Some(&bucket), envs);
     s.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let pot = replica::kinds::defined::read(POT.as_bytes(), &|_| false).unwrap();
