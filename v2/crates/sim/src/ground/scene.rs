@@ -1960,6 +1960,78 @@ fn moved(x: &Xform, s: &Surface) -> Result<Surface, String> {
     })
 }
 
+/// How far from the origin of node `h` anything of it and below it can lie, µm, whatever way each is turned: never less
+/// than what [`solids_of`] and [`surfaces_of`] give, read from the plain numbers alone (no pose is composed). What is
+/// [`carried`] is not counted, as no reader of the ground's geometry counts it.
+fn span_of(tree: &Tree, h: Handle) -> i64 {
+    let Some(n) = tree.node(h) else { return 0 };
+    let size = |v: Option<&Value>| v.and_then(um).unwrap_or(0).saturating_abs();
+    // Whole µm, rounded up: a pose rounds to the micrometre, and a millimetre covers both.
+    let long = |x: i64, y: i64, z: i64| {
+        let [x, y, z] = [x, y, z].map(|v| v as f64);
+        (x * x + y * y + z * z).sqrt() as i64 + 1_000
+    };
+    let (mut x, mut y, mut z) = (0, 0, 0);
+    for r in n.fields().get(&F_SOLIDS).map(row).unwrap_or_default() {
+        // [cx, cz, hx, hz, yaw, y0, y1]
+        let r = row(r);
+        let half = size(r.get(2)) + size(r.get(3));
+        x = x.max(size(r.first()) + half);
+        z = z.max(size(r.get(1)) + half);
+        y = y.max(size(r.get(5))).max(size(r.get(6)));
+    }
+    for r in n.fields().get(&F_SURFACES).map(row).unwrap_or_default() {
+        let r = row(r);
+        y = y.max(size(r.first()));
+        for p in r.get(1).map(row).unwrap_or_default().iter().map(row) {
+            x = x.max(size(p.first()));
+            z = z.max(size(p.get(1)));
+        }
+    }
+    // Half as far again: the box round a tilted one's shadow has corners farther than any of its own, by up to the
+    // diagonal of a square.
+    let mut far = match x + y + z {
+        0 => 0,
+        _ => long(x, y, z) / 2 * 3 + 2,
+    };
+    for &c in tree.children(h).unwrap_or_default() {
+        let Some(k) = tree.node(c) else { continue };
+        let at = match k.slot().map(|sl| slot_point(tree, h, sl)) {
+            Some(None) => continue,
+            Some(Some(p)) => p,
+            None => Vec3::ZERO,
+        };
+        let p = k.place().map_or(Vec3::ZERO, |p| p.position);
+        let off = long(at.x + p.x, at.y + p.y, at.z + p.z);
+        far = far.max(off + span_of(tree, c));
+    }
+    far
+}
+
+/// A box on the open ground `ground`'s plan that holds all the geometry of its child `c` (x and z, µm: least, then
+/// most), wider than it is: what lies outside it need not be read (its boxes, its floors and all it holds).
+fn may_fill(tree: &Tree, ground: Handle, c: Handle) -> [i64; 4] {
+    let Some(n) = tree.node(c) else {
+        return [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
+    };
+    let p = n.place().map_or(Vec3::ZERO, |p| p.position);
+    let at = n.slot().and_then(|sl| slot_point(tree, ground, sl));
+    let at = at.map_or(p, |s| Vec3::new(s.x + p.x, s.y + p.y, s.z + p.z));
+    let r = span_of(tree, c);
+    // A path or area thing's own geometry is the ground's, not from where it stands.
+    let shaped = n.fields().contains_key(&F_OUTLINE) || n.fields().contains_key(&F_LINE);
+    let own = [
+        at.x.saturating_sub(r),
+        at.z.saturating_sub(r),
+        at.x.saturating_add(r),
+        at.z.saturating_add(r),
+    ];
+    match shaped {
+        true => [own[0].min(-r), own[1].min(-r), own[2].max(r), own[3].max(r)],
+        false => own,
+    }
+}
+
 /// What another thing on the ground about a floor's treads is to them (#5906).
 #[derive(Clone, Copy)]
 enum Near {
@@ -2013,7 +2085,14 @@ fn near_of(
             && pts.iter().map(|p| p[1]).max().is_some_and(|z| z >= bb[1])
     };
     let mut out = Vec::new();
-    let mut stack: Vec<Handle> = tree.children(ground).ok_or("a node that is gone")?.to_vec();
+    // Only what may reach that far is read: every raised floor once read every box of the whole ground.
+    let mut stack: Vec<Handle> = tree
+        .children(ground)
+        .ok_or("a node that is gone")?
+        .iter()
+        .copied()
+        .filter(|&c| meets(may_fill(tree, ground, c), bb))
+        .collect();
     while let Some(h) = stack.pop() {
         if h == thing || carried(tree, h) {
             continue;
@@ -2561,6 +2640,36 @@ fn things_below_on(
     Ok(())
 }
 
+/// The boxes [`things_below_on`] reads in the subtree at `top`, a child of the open ground `ground`, in its order.
+fn boxes_below_on(
+    tree: &Tree,
+    top: Handle,
+    ground: Handle,
+    out: &mut Vec<Solid>,
+) -> Result<(), String> {
+    let mut stack = vec![top];
+    while let Some(h) = stack.pop() {
+        let n = tree.node(h).ok_or("a node that is gone")?;
+        let k = plain(n.kind().as_str());
+        if carried(tree, h) || k == FLOOR {
+            continue;
+        }
+        let f = n.fields();
+        if k != ROOM && k != WINDOW && k != PLACE && !f.contains_key(&F_OPEN_DOOR_LINK) {
+            // A path or area thing at the root of the open ground carries world-frame geometry (N1's export).
+            let shaped = f.contains_key(&F_OUTLINE) || f.contains_key(&F_LINE);
+            let x = match shaped && h == top {
+                true => Xform::IDENTITY,
+                false => xform_to(tree, h, ground)?,
+            };
+            solids_of(tree, h, &x, out)?;
+        }
+        let kids = tree.children(h).ok_or("a node that is gone")?;
+        stack.extend(kids.iter().copied());
+    }
+    Ok(())
+}
+
 /// Whether node `h` rides a slot its parent gives no point for (N19, #3341): a body's hands, a crew's carry. It is
 /// carried, so neither it nor what it holds is fixed geometry; a part seated in a bay's slot (a point) is. Nor is a
 /// floor it holds a floor to walk (racks T9): a sheet with a floor of its own is one only where it lies or is seated.
@@ -3032,6 +3141,30 @@ impl Scene {
         things_below_on(tree, c, ground, true, &mut s, Some(&mut footprints), t)?;
         s.footprints = footprints;
         Ok(s)
+    }
+
+    /// The boxes of the open ground's [`Scene::of`] (at `ground`), in its order, and the ground's children they were
+    /// read from; no floor's surfaces, treads or doorways are read for them. With `area` (x and z, µm: least, then
+    /// most), only the boxes whose bounds meet it, from the children whose own numbers let them reach it.
+    pub fn boxes_on(
+        tree: &Tree,
+        ground: Handle,
+        area: Option<[i64; 4]>,
+    ) -> Result<(Vec<Solid>, Vec<Handle>), String> {
+        let mut on = tree.children(ground).ok_or("the ground")?.to_vec();
+        if let Some(bb) = area {
+            on.retain(|&c| meets(may_fill(tree, ground, c), bb));
+        }
+        let mut out = Vec::new();
+        for &c in &on {
+            if kind_of(tree, c) != PLACE {
+                boxes_below_on(tree, c, ground, &mut out)?;
+            }
+        }
+        if let Some(bb) = area {
+            out.retain(|s| meets(bounds_of(&s.ring), bb));
+        }
+        Ok((out, on))
     }
 
     /// The open ground's own doorways (its gates' rows), as [`Scene::of`] reads them last.

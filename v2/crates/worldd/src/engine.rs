@@ -6502,7 +6502,7 @@ impl Engine {
                             .is_err_and(|r| r.name == sim::activity::carry::UNBALANCED)
                     {
                         let crew = self.reaches(&tree, c, slots, activity);
-                        let fixed = Fixed::of(&tree, ground).ok();
+                        let fixed = planned.fixed_about(&tree, ground, None).ok();
                         if crew.len() == holders.len()
                             && !crew.is_empty()
                             && let Some(fixed) = fixed
@@ -6806,7 +6806,7 @@ impl Engine {
             // No body below. If this spot would leave the load balanced
             // on one end, use the same geometry for a search beside it.
             if why != LIFT_RETURN {
-                let fixed = Fixed::of(tree, carry.ground).ok();
+                let fixed = carry.fixed_about(tree, carry.ground, here).ok();
                 if !fixed.as_ref().is_some_and(|f| carry.release_borne(f, here)) {
                     return self.down_beside(c, tree, carry, here, why, by, (fixed, false));
                 }
@@ -6927,7 +6927,7 @@ impl Engine {
         by: (Micros, Actor, Cause),
         straight: bool,
     ) -> Option<Carry> {
-        let fixed = Fixed::of(tree, carry.ground).ok();
+        let fixed = carry.fixed_about(tree, carry.ground, here).ok();
         let borne = fixed.as_ref().is_some_and(|f| carry.release_borne(f, here));
         if !straight
             && borne
@@ -7446,7 +7446,8 @@ impl Engine {
             None if last && self.probe_out(activity) && !self.landing_refused(activity) => {
                 match self.carries.remove(&activity) {
                     Some(k)
-                        if Fixed::of(tree, k.ground).is_ok_and(|f| k.release_borne(&f, here))
+                        if k.fixed_about(tree, k.ground, here)
+                            .is_ok_and(|f| k.release_borne(&f, here))
                             && self
                                 .release_onto(c, tree, &k, here.map(|h| h.0), w.0)
                                 .is_empty() =>
