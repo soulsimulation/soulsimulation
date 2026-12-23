@@ -23,8 +23,8 @@ set -euo pipefail
 
 TOKEN="" COUNT=4 RUNNER_USER="ci-runner" LABEL="souls-ci" PREFIX="souls-ci" REPO="soulsimulation/soulsimulation" ROOT="/opt" VERSION="" PLAYWRIGHT=1
 CPUS_ARG="" CPUS_FROM="" DRY=0
-# The Playwright the repository locks (pnpm-lock.yaml); its install-deps knows each supported OS's package names.
-PLAYWRIGHT_VERSION="1.64.1"
+# The lock file beside this script, when it runs from a checkout; piped to a host over ssh it has none (playwright_version).
+LOCK="${BASH_SOURCE[0]:+$(dirname "${BASH_SOURCE[0]}")/../../pnpm-lock.yaml}"
 # Tests only (setup-runners.test.mjs): a directory standing in for / when reading /etc, /proc and /sys and writing units.
 SYS="${SETUP_RUNNERS_SYSROOT:-}"
 UNIT_DIR="$SYS/etc/systemd/system"
@@ -117,6 +117,16 @@ instance_cpus() {
   die "--cpus-from: $1 ($unit) is not pinned to CPUs of its own; pass --cpus instead"
 }
 
+# The Playwright the repository locks, whose install-deps knows each supported OS's package names: from the checkout's
+# lock file, else from the repository's main.
+playwright_version() {
+  local v
+  v="$(if [ -f "$LOCK" ]; then cat "$LOCK"; else curl -fsSL "https://raw.githubusercontent.com/$REPO/main/pnpm-lock.yaml"; fi |
+    sed -n 's/^  playwright@\([0-9][0-9.]*\):.*/\1/p' | sort -V | tail -n 1)" || true
+  [ -n "$v" ] || die "could not read Playwright's version from the repository's pnpm-lock.yaml (--no-playwright skips its packages)"
+  echo "$v"
+}
+
 # ---- the OS, first: it decides whether Playwright's browser packages can be installed at all
 # os-release has a VERSION of its own: keep this script's runner version (#1162).
 RUNNER_VERSION="$VERSION"
@@ -162,8 +172,9 @@ fi
 if [ "$PLAYWRIGHT" = 1 ]; then
   case "$OS" in
     ubuntu-22.04|ubuntu-24.04|debian-12|debian-13)
-      echo "== Playwright $PLAYWRIGHT_VERSION system packages for Chromium ($OS)"
+      echo "== Playwright's system packages for Chromium ($OS)"
       if command -v npx >/dev/null && [ "$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)" -ge 18 ]; then
+        PLAYWRIGHT_VERSION="$(playwright_version)"
         act npx -y "playwright@$PLAYWRIGHT_VERSION" install-deps chromium
       else
         # no Node on the host: the same set install-deps uses for Chromium, by name (24.04 and Debian 13 use the t64 names)
@@ -175,7 +186,7 @@ if [ "$PLAYWRIGHT" = 1 ]; then
         act_quiet apt-get install -y -qq "${pkgs[@]}"
       fi ;;
     ubuntu-20.04)
-      echo "warning: Playwright $PLAYWRIGHT_VERSION has no system-package list for Ubuntu 20.04; skipping it." >&2
+      echo "warning: Playwright has no system-package list for Ubuntu 20.04; skipping it." >&2
       echo "         Browser legs stay on GitHub-hosted runners (ci.yml keeps them there); upgrade the OS to add them." >&2 ;;
     *)
       echo "warning: Playwright packages are not known for $OS; skipping them (--no-playwright silences this)." >&2 ;;

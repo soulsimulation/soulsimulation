@@ -27,6 +27,7 @@ import {buildKit} from './gen-mesh/kit.mesh.ts';
 import {isSprayShape} from './fx/water.ts';
 import { meshFor, type MeshBuilder, type MeshCtx } from './gen-mesh/index.ts';
 import { clearBuildingPrefetch, prefetchBuilding } from './gen-mesh/building.mesh.ts';
+import { buildSliceMs, nextTask } from './next-task.ts';
 import { MaterialLib } from './gen-mesh/materials.ts';
 import { animate, glowKind, hasMotion, quantizeGlow, steadyGlowAt, syncLightGlow } from './gen-mesh/motion.ts';
 import { hasFlames } from './fx/flames.ts';
@@ -663,11 +664,11 @@ export class WorldEntityLayer {
       // P7 (phone): only the sectors near the arrival are baked at full detail before the card; the rest are drawn from a
       // coarse direct sample (no tile bakes, ~1/16 of the height samples) and refined during the fill
       // lane L3: the first build's playa mottling runs in a worker (terrain-mottle.ts); PERF-SNAPSHOT: a sector per step, in slices
-      let until = performance.now() + BUILD_SLICE_MS;
+      let until = performance.now() + buildSliceMs(0);
       const ringAt: [number, number][] = [[pose.eye[0], pose.eye[2]], [pose.target[0], pose.target[2]]];
       for (const _ of this.terrainSteps(undefined, true, this.ring ? { at: ringAt, r: this.ring.inner } : progressiveNearM() === null ? undefined : { at: [[pose.target[0], pose.target[2]], [pose.eye[0], pose.eye[2]]], r: COARSE_BEYOND_M, view }, this.ring ? { at: ringAt, r: this.ring.outer + SECTOR_TILES * TILE_M } : undefined)) {
         if (performance.now() < until) continue;
-        await nextTask(); if (signal.aborted || this.model !== m) return; until = performance.now() + BUILD_SLICE_MS;
+        const waited = await nextTask(); if (signal.aborted || this.model !== m) return; until = performance.now() + buildSliceMs(waited);
       }
       await nextTask(); if (signal.aborted || this.model !== m) return;
       this.rebuildWater();
@@ -680,8 +681,8 @@ export class WorldEntityLayer {
       let far = near === null ? -1 : sorted.dist!.findIndex((d) => d > near);
       if (this.ring) {
         // PERF-STREAM: every thing into the ring (slices: 50,000 records), then only the arrival camera's ring is built now
-        let until = performance.now() + BUILD_SLICE_MS, n = 0;
-        for (const e of snap.entities) { const def = m.resolvedDef(e.def); if (def) this.ringSet(e, def); if ((++n & 1023) === 0 && performance.now() >= until) { await nextTask(); if (signal.aborted || this.model !== m) return; until = performance.now() + BUILD_SLICE_MS; } }
+        let until = performance.now() + buildSliceMs(0), n = 0;
+        for (const e of snap.entities) { const def = m.resolvedDef(e.def); if (def) this.ringSet(e, def); if ((++n & 1023) === 0 && performance.now() >= until) { const waited = await nextTask(); if (signal.aborted || this.model !== m) return; until = performance.now() + buildSliceMs(waited); } }
         this.streamEye.set(pose.eye[0], pose.eye[1], pose.eye[2]); this.streamEyeSet = true;
         const { enter } = this.ring.update(pose.eye[0], pose.eye[2], true);
         sorted = enter.flatMap((id) => { const e = m.entities.get(id); return e ? [e] : []; }); far = -1;
@@ -692,15 +693,16 @@ export class WorldEntityLayer {
       // before the poster; the fill then draws the next things in view, then the near ones behind or beside it (arrival-view.ts)
       const { list: all, first: nearCount, inView = nearCount } = view && keyOf && byId ? viewFirst(sorted, far < 0 ? sorted.length : far, arrivalSeen(m, view, keyOf, byId, true), FILL_AHEAD) : { list: sorted, first: far < 0 ? sorted.length : far, inView: undefined };
       (window as unknown as { __soulsViewFirst?: unknown }).__soulsViewFirst = { near: far < 0 ? sorted.length : far, seen: nearCount, wedge: view, eager: eagerShas().length, eagerKB: Math.round(Object.values(eagerSizes).reduce((a, b) => a + b, 0) / 1e3) };   // probes
+      let waited = 0;   // #8116: a step runs as long as it waited for its turn
       for (let i = 0; i < all.length;) {
         if (i >= nearCount && !this.filling) { this.active = true; this.building = false; this.filling = true; this.fill = this.fillRest(m, all, i, pending, signal, workersLater, inView); return; }
-        const until = performance.now() + BUILD_SLICE_MS;
+        const until = performance.now() + buildSliceMs(waited); waited = 0;
         // #7047: the ground a thing drapes on is baked a tile per step (groundReady), and a builder with steps builds it in
         // parts (partsReady), before it is drawn
         m.readPass(() => { while (i < all.length && !pending.has(all[i].id)) { if (!this.groundReady(all[i], until) || !this.partsReady(all[i], until)) break; this.draw(all[i++], false); this.dropParts(); if (performance.now() >= until) break; } });
         const wait = i < all.length ? pending.get(all[i].id) : undefined;
         if (wait) await Promise.race([wait, new Promise((r) => setTimeout(r, 3000))]).then(() => pending.delete(all[i].id));
-        else if (i < all.length) await nextTask();
+        else if (i < all.length) waited = await nextTask();
         if (signal.aborted || this.model !== m) return;
       }
       this.active = true;
@@ -1972,7 +1974,6 @@ export class WorldEntityLayer {
   private material(key: string, make: () => THREE.Material) { let m = this.materials.get(key); if (!m) { m = make(); this.materials.set(key, m); } return m; }
 }
 
-const BUILD_SLICE_MS = 50;
 /** Experimental `?stream=<m>` ring hysteresis and per-frame time slices. */
 const STREAM_OUTER_RATIO = 1.3, STREAM_SLICE_MS = 6, STREAM_SECTOR_MS = 4;
 /** A resync's draws run during play: short slices, the main thread free between them (applyDelta). */
@@ -2090,14 +2091,6 @@ function paramsOf(e: Entity, def: StoredDef): MeshCtx['params'] {
   const defaults: Record<string, unknown> = {};
   for (const [k, f] of Object.entries({ ...(gen?.params ?? {}), ...def.params })) if ((f as { default?: unknown }).default !== undefined) defaults[k] = (f as { default?: unknown }).default;
   return { ...defaults, ...(e.params ?? {}) } as MeshCtx['params'];
-}
-/** Continue after every other queued task: at background priority where the browser has a task scheduler (Chrome: the
- *  socket's large join messages are read in many small tasks, each needing a turn), else after one message task. */
-function nextTask(priority: 'background' | 'user-visible' = 'background'): Promise<void> {
-  const sched = (globalThis as { scheduler?: { postTask?: (f: () => void, o: { priority: string }) => Promise<void> } }).scheduler;
-  if (sched?.postTask) return sched.postTask(() => {}, { priority });
-  if (typeof MessageChannel === 'undefined') return new Promise((r) => setTimeout(r, 0));
-  return new Promise((r) => { const ch = new MessageChannel(); ch.port1.onmessage = () => { ch.port1.close(); r(); }; ch.port2.postMessage(0); });
 }
 /** A cached snapshot (the server's snapshot cache or an edge copy, lanes W1/O2) says how old it is: its `now` is moved on by that. */
 function ageNow(snap: { now?: number }, r: Response) { const age = Number(r.headers.get('age')) || 0; if (age > 0 && typeof snap.now === 'number') snap.now += age * 1000; }
