@@ -10,13 +10,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: mine-case, mutate: '', tests: 'a_crate_on_a_floor_beside', env: 'X=1', main: 0 }
-          - { name: mine-seed1, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_CRATES=1 RANDOM_SEED=1', main: 0 }
-          - { name: mine-seed3, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_CRATES=1 RANDOM_SEED=3', main: 0 }
-          - { name: main-case, mutate: '', tests: 'a_crate_on_a_floor_beside', env: 'X=1', main: 1 }
-          - { name: main-seed1, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_CRATES=1 RANDOM_SEED=1', main: 1 }
-          - { name: main-seed3, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_CRATES=1 RANDOM_SEED=3', main: 1 }
-          - { name: all, mutate: '', tests: 'walk::town::local_tests ground::', env: 'RANDOM_EDITS=40', main: 0 }
+          - { name: sim, crate: '-p sim --lib', tests: 'walk::town ground:: edit:: setdown::', env: 'RANDOM_EDITS=40' }
+          - { name: sim-files, crate: '-p sim --test ordinary_geometry --test floors --test edit_edges', tests: '', env: 'X=1' }
+          - { name: worldd-lib, crate: '-p worldd --lib', tests: 'buildsafe assembly answers', env: 'X=1' }
+          - { name: worldd-edit, crate: '-p worldd --test edit_served --test buildsafe_rise --test floors_without_solids', tests: '', env: 'X=1' }
+          - { name: gatewayd, crate: '-p gatewayd --test edit_buildsafe', tests: '', env: 'X=1' }
+          - { name: seed1, crate: '-p sim --lib', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=1' }
+          - { name: seed2, crate: '-p sim --lib', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=2' }
+          - { name: seed3, crate: '-p sim --lib', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=3' }
+          - { name: seed4, crate: '-p sim --lib', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=4' }
+          - { name: seed5, crate: '-p sim --lib', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=5' }
+          - { name: seed6, crate: '-p sim --lib', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=6' }
+          - { name: seed7, crate: '-p sim --lib', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=7' }
+          - { name: seed8, crate: '-p sim --lib', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=8' }
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -29,17 +35,8 @@ jobs:
           node-version: 24
       - name: The local rebuild equals the whole
         shell: bash
-        env:
-          MUTATE: ${{ matrix.mutate }}
         run: |
           cd v2
-          if [ -n "$MUTATE" ]; then sed -i "$MUTATE" crates/sim/src/walk/town.rs; git diff --stat; git diff --quiet && exit 9; fi
-          if [ "${{ matrix.main }}" = 1 ]; then
-            # Main's engine under the same test: this change's engine files as they were, and nothing kept to compare.
-            git checkout -q 4489457250 -- crates/sim/src/ground crates/sim/src/walk/town.rs
-            python3 -c "p='crates/sim/src/walk/town_local_tests.rs';s=open(p).read();a='    if a.steps != b.steps {';i=s.index(a);j=s.index('    }',i)+6;s=(s[:i]+s[j:]).replace('class_of(&mut t, s).basis.steps.contains_key(&long)','false');i=s.index('    // #8366: what the basis keeps');j=s.index('    let (mut hill',i);open(p,'w').write(s[:i]+s[j:])"
-            git diff HEAD --stat
-          fi
           export ${{ matrix.env }}
-          cargo test -p sim --release --lib -- ${{ matrix.tests }} --nocapture 2>&1 | grep -aE -A1 '^test |^a crate|^joined|cut alone|test result|panicked|equals the whole|error' | cut -c1-900
+          cargo test --release ${{ matrix.crate }} --no-fail-fast -- ${{ matrix.tests }} --nocapture 2>&1 | tee ../out.txt | grep -aE 'cut alone|test result|panicked|^error|FAILED|Running' | cut -c1-900
           exit ${PIPESTATUS[0]}
