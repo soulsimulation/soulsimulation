@@ -60,22 +60,34 @@ it. Before the pin moves, the build being left (it reads both sets) runs `worldd
 1. The old build is asked which kinds it leaves out, on a scratch copy of the world
    (`$WORLDS_ROOT/rehearsals/<old build>b/`): by `worldd entries unread` where it has that command, else it is started
    there as a rehearsal starts it and its start names them. None: nothing more is done.
-2. Only those kinds are taken back, each from `entries.before` (what the deploy replaced), else from the library of
-   the release that brought the old build (`deploy rollback --kinds`, which `release.sh rollback` passes while that
-   release is still staged; a world made since has no `entries.before`). A kind the old build names nothing of goes
-   back too where its entry from before differs and lacks a key the release's entry has: an old build passes over a
-   key it has no reader for without a word. Every other entry stays the release's.
+2. Only those kinds are taken back, each to an entry known to be what the old build served. A deploy that swaps a
+   release's entries in writes beside the set it keeps which build served it (`entries.before.served`: the build
+   served, the build that replaced it, the set's digest). `entries.before` is used only when that names the build the
+   world goes back to: the set is whatever the last swap replaced, and after a release that brought the world no
+   entries it is older than that build. Otherwise (no record: a set kept by an older deploy, a world made since) the
+   entry comes from the library of the release that brought the old build (`deploy rollback --kinds`, which
+   `release.sh rollback` passes while that release is still staged), and a kind whose entry there is the world's
+   stays. A kind the old build names nothing of goes back too where its entry, by the same source, differs and lacks
+   a key the world's entry has: an old build passes over a key it has no reader for without a word. Every other
+   entry stays the release's.
 3. The world's state must fit the earlier entry, by the rules an upgrade holds a change by, the other way round, and
    by the same names (`entries.state-removed`, `entries.slot-removed`, `entries.role-removed`, ...). The old build is
    then asked once more on the scratch copy with the mix.
-4. After the pin and before the restart the mix takes the name `entries.before` and is swapped in, each in one step
+4. After the pin and before the restart the mix takes the name `entries.before` and is swapped in, in one step
    (`entries.swapping`, as a deploy's swap): `entries/` is the release's set or the mix, whole, at every moment. The
    release's set is kept as `entries.next`. A sleeper gets its pin and its entries and stays asleep.
+
+**A rollback killed after its pin is finished by running it again.** Before the pin moves the world's folder gets
+`entries.rollback` (`<from> <to>`, what is ready for the entries and that set's digest); it goes once the world is
+restarted. Only the set with that digest is ever swapped in by it, so a note that outlives its rollback moves nothing. The same
+`deploy rollback <world> <to> --from <from>` then finds the world pinned to `<to>` already, swaps in what was ready
+and restarts it. With another `--from`, or with no such note, it is refused `rollback.wrong-from` as before.
 
 The timeline says `entries: <world>: put back <kind> <release's>..<earlier> (from ...)` for each kind put back and
 `kept: entries.<name>: <world>: <kind>: <why>` for each that is held. **A kind held keeps the release's entry, and the
 old build goes on leaving it out**: nothing of that kind can be used until the world is on a build that reads it, or
-its entry is put right by hand with the world stopped. `entries.no-earlier` is a kind with no earlier entry anywhere
+its entry is put right by hand with the world stopped (from the old release's `content/kinds`: after a put-back the
+world's own set from before the release is gone, replaced by the mix). `entries.no-earlier` is a kind with no earlier entry anywhere
 (one the release added), with the number of its things. A slot or role that only the release's entry has holds the
 kind whether or not anything is in it.
 
