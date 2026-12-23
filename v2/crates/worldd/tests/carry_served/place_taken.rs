@@ -85,17 +85,9 @@ async fn taken_place(tag: &str, beside: i64) {
     // How the two carriers stand to each other with the beam lifted: a straight walk keeps it (moving-group rule 3).
     let lifted = stood(&dir);
     let kept = [lifted[&bb].x - lifted[&fb].x, lifted[&bb].z - lifted[&fb].z];
-    let walked = a
-        .act("eden:walk", ground, point(spot(at, front, true)))
-        .await;
-    if walked.is_err() {
-        let now = stood(&dir);
-        println!(
-            "DEBUG9423 began {:?} {:?} third {:?} | now front {:?} back {:?} | goal {:?} taken {:?}",
-            lifted[&fb], lifted[&bb], stood_at, now[&fb], now[&bb], spot(at, front, true), taken
-        );
-    }
-    walked.expect("the front walks to its goal");
+    a.act("eden:walk", ground, point(spot(at, front, true)))
+        .await
+        .expect("the front walks to its goal");
     let t0 = Instant::now();
     let ended = loop {
         let ends = follow_ends(&dir, bb);

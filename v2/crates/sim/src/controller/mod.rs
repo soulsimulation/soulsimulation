@@ -678,6 +678,14 @@ pub trait Joint {
         controller: &Controller,
         path: &dyn Fn(Id) -> Option<[Moved; 2]>,
     ) -> bool;
+    /// #9423: asked once of each crew whose step was just refused. `some`: one or more of the crew keep a place from
+    /// another of it and moved in that step. Whether the crew is admitted once more this tick with those standing where
+    /// they were and the rest stepping as before: for a refusal that a carrier's own step may have brought about (a
+    /// step that would take the load deeper into a holder, a carrier turned aside toward its leader). Asked with
+    /// `some` false, the answer is not read: the refusal stands.
+    fn again(&mut self, _key: Id, _some: bool) -> bool {
+        false
+    }
 }
 
 /// No crews: every body steps on its own ([`Controller::step_on_selected`]).
@@ -732,7 +740,7 @@ pub struct Controller {
     full_hands: BTreeMap<Id, BTreeSet<Name>>,
     /// #9423: each body that keeps a place from another by a standing order of its own, and that other, as the world
     /// last said ([`Controller::set_place_keepers`]).
-    place_keepers: BTreeMap<Id, Id>,
+    place_keepers: BTreeMap<Id, (Id, bool)>,
 }
 
 /// Moves `body` from one of the controller's maps to the other, at rest in `pose`, for the driver steering it.
@@ -912,8 +920,9 @@ impl Controller {
     /// #9423: the bodies that keep a place from another by a standing order of their own that is open now (a carrier
     /// keeping its place from its crew's leader, moving-group rule 3), each with the body it keeps it from. Said again
     /// at every tick by whoever runs those orders; none said, none kept. A keeper stepped in one crew with the body it
-    /// keeps its place from takes that body's step of the same tick ([`Controller::step_crews`]).
-    pub fn set_place_keepers(&mut self, keepers: BTreeMap<Id, Id>) {
+    /// keeps its place from takes that body's step of the same tick ([`Controller::step_crews`]) when said with
+    /// `true`; one said with `false` (its input cut this tick by a guard of its own) takes only its own.
+    pub fn set_place_keepers(&mut self, keepers: BTreeMap<Id, (Id, bool)>) {
         self.place_keepers = keepers;
     }
 
@@ -2531,7 +2540,9 @@ impl Controller {
         }
         for (key, crew) in crews {
             // #9423: those the others keep their places from go first; the crew's own order otherwise.
-            let leads = |id: &Id| crew.iter().any(|k| self.place_keepers.get(k) == Some(id));
+            let leads = |id: &Id| {
+                (crew.iter()).any(|k| self.place_keepers.get(k).is_some_and(|l| l.0 == *id))
+            };
             let order: Vec<Id> = (crew.iter().copied().filter(|id| leads(id)))
                 .chain(crew.iter().copied().filter(|id| !leads(id)))
                 .collect();
@@ -2546,7 +2557,8 @@ impl Controller {
                 let (mut copy, mut o) = (s.clone(), Gave::default());
                 let own = copy.input.velocity;
                 let led = (self.place_keepers.get(&id))
-                    .and_then(|l| tried.iter().find(|t| t.0 == *l))
+                    .filter(|l| l.1)
+                    .and_then(|l| tried.iter().find(|t| t.0 == l.0))
                     .and_then(|t| Some([self.bodies.get(&t.0)?.moved, t.1.moved]));
                 if let Some(step) = led
                     && copy.track.is_none()
@@ -2569,12 +2581,35 @@ impl Controller {
                 let next = tried.iter().find(|t| t.0 == id).map_or(old, |t| t.1.moved);
                 Some([old, next])
             };
-            let admitted = joint.admit(key, at, self, &path);
+            let mut admitted = joint.admit(key, at, self, &path);
+            // #9423: refused, and some of the crew who keep a place from another of it moved: the joint may have the
+            // crew admitted once more with those standing, so a carrier's own step (turned aside toward its leader by
+            // a body at its place) holds only itself. The same admission, of exactly what is then taken.
+            let mut stood: Vec<Id> = Vec::new();
+            if !admitted {
+                let keeps: Vec<Id> = (tried.iter())
+                    .filter(|t| {
+                        (self.place_keepers.get(&t.0)).is_some_and(|l| crew.contains(&l.0))
+                            && (self.bodies.get(&t.0)).is_some_and(|s| s.moved.pose != t.1.moved.pose)
+                    })
+                    .map(|t| t.0)
+                    .collect();
+                if joint.again(key, !keeps.is_empty()) && !keeps.is_empty() {
+                    let path = |id: Id| match keeps.contains(&id) {
+                        true => self.body(id).map(|old| [*old, *old]),
+                        false => path(id),
+                    };
+                    admitted = joint.admit(key, at, self, &path);
+                    if admitted {
+                        stood = keeps;
+                    }
+                }
+            }
             for (id, copy, mut o) in tried {
                 let Some(s) = self.bodies.get_mut(&id) else {
                     continue;
                 };
-                if admitted {
+                if admitted && !stood.contains(&id) {
                     paths.insert(id, [s.moved, copy.moved]);
                     *s = copy;
                 } else {

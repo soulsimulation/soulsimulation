@@ -71,6 +71,12 @@ struct Hands {
 }
 
 impl Joint for Hands {
+    fn again(&mut self, _: Id, some: bool) -> bool {
+        // The step refused is counted as the crew's standing only when it is not admitted with its keepers stood.
+        self.held -= u32::from(some && self.check);
+        some
+    }
+
     fn crews(&mut self, _: Micros) -> Vec<(Id, Vec<Id>)> {
         vec![(common::id(94_230), self.ends.to_vec())]
     }
@@ -260,7 +266,7 @@ impl Crew {
         let keeps = self.rule != Rule::CheckOnly && self.runner.running(f);
         self.runner
             .controller
-            .set_place_keepers(keeps.then_some((f, l)).into_iter().collect());
+            .set_place_keepers(keeps.then_some((f, (l, true))).into_iter().collect());
         self.runner
             .tick_jointly(&mut self.town, &mut self.hands)
             .unwrap();
@@ -626,7 +632,7 @@ fn what_a_step_together_costs() {
         for _ in 0..40 {
             match rule {
                 Some(_) => {
-                    let keeper = (crew.ends[1], crew.ends[0]);
+                    let keeper = (crew.ends[1], (crew.ends[0], true));
                     crew.runner
                         .controller
                         .set_place_keepers([keeper].into_iter().collect());

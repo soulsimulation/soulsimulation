@@ -586,9 +586,27 @@ pub struct CarryJoint<'a> {
     loads: BTreeMap<Id, (Id, Option<carry_room::Sweep>)>,
     /// #9097: where each place a body is held in is, read once a tick of the controller, when a crew is first admitted.
     places_at: Option<carry_room::PlacesAt>,
+    /// #9423: the crew whose step was last refused because it would take its load deeper into the holder named, and
+    /// whether it is now being admitted again with its place-keepers standing ([`sim::controller::Joint::again`]).
+    pressed: Option<(Id, Id, Micros, bool)>,
 }
 
 impl sim::controller::Joint for CarryJoint<'_> {
+    fn again(&mut self, key: Id, some: bool) -> bool {
+        match self.pressed {
+            Some((k, holder, at, false)) if k == key => {
+                self.pressed = some.then_some((k, holder, at, true));
+                if !some {
+                    // Nobody to stand: the crew stands, and the holder is named, as for a body in its way.
+                    lift_held(&mut self.e.lift_holds, key, Some(holder), at);
+                }
+                some
+            }
+            _ => false,
+        }
+    }
+
+
     fn crews(&mut self, _: Micros) -> Vec<(Id, Vec<Id>)> {
         let e = &*self.e;
         // Sample before the first crew moves. Unprocessed and refused crews
@@ -885,8 +903,15 @@ impl sim::controller::Joint for CarryJoint<'_> {
             });
             carry.held_deep = began;
             if let Some(Ok(Some((holder, _)))) = met {
-                lift_held(&mut e.lift_holds, key, Some(holder), at);
-                carry.hold_lift(at);
+                // First the crew may be admitted with its place-keepers standing ([`Self::again`]); refused so too,
+                // or with none to stand, it stands and the holder is named.
+                match self.pressed {
+                    Some((k, _, _, true)) if k == key => {
+                        lift_held(&mut e.lift_holds, key, Some(holder), at);
+                        self.pressed = None;
+                    }
+                    _ => self.pressed = Some((key, holder, at, false)),
+                }
                 return false;
             }
         }
@@ -7904,6 +7929,7 @@ impl Engine {
             live,
             loads: BTreeMap::new(),
             places_at: None,
+            pressed: None,
         }
     }
 

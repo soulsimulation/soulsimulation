@@ -486,17 +486,19 @@ pub fn step(
     // #9423: each body whose own open order, stepped this tick, keeps it a place from another (a carrier's from its
     // crew's leader, moving-group rule 3), with that other: in the controller's step of this tick it moves with it.
     // Said again at every tick, so an order that ended, expired or was replaced keeps nobody. One whose input its
-    // guard cut or refused this tick (a body in its way) is left out: it takes only the step its guard left it.
+    // guard cut or refused this tick (a body in its way) is said so: it takes only the step its guard left it.
     let keepers = staged
         .controls
         .iter()
-        .filter(|(body, _, input)| unguarded.get(body) == Some(&input.velocity))
-        .filter_map(|(body, _, _)| match &b.orders.open(*body)?.what {
+        .filter_map(|(body, _, input)| match &b.orders.open(*body)?.what {
             sim::orders::What::Follow {
                 leader,
                 at: Some(_),
                 ..
-            } => Some((*body, *leader)),
+            } => Some((
+                *body,
+                (*leader, unguarded.get(body) == Some(&input.velocity)),
+            )),
             _ => None,
         })
         .collect();
