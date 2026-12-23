@@ -9773,37 +9773,38 @@ fn i9525_look_who_hides_in_a_wardrobe() {
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
     let lineage = im.nodes["world"].scope();
-    let wardrobe = im.nodes["e_3ef3bd87"];
     let said = |r: Result<Vec<u64>, (String, String)>| match r {
         Ok(_) => "done".to_owned(),
         Err((n, w)) => format!("{n}: {w}"),
     };
     let none = BTreeMap::new;
     let far = 120_000_000;
-    // 0: open, hide. 1: hide with the doors shut. 2: open, walk off to the room's door side, hide.
-    for k in 0..3 {
-        let (_served, mut hider, _dir) =
-            serve(&facts, "33.5,30.0", &format!("i9525b-{k}"), lineage);
-        let mut line = format!("I9525 | case {k}");
-        if k != 1 {
-            line += &format!(
-                " | open: {}",
-                said(hider.act_said("eden:open", Some(wardrobe), none(), far))
-            );
-        }
-        if k == 2 {
-            let off = hider.act_said("eden:walk", Some(im.nodes["e_3d52ac7f"]), none(), far);
-            line += &format!(" | walk to the room: {}", said(off));
-        }
-        line += &format!(
-            " | hide_in: {}",
-            said(hider.act_said("eden:hide_in", Some(wardrobe), none(), far))
-        );
-        line += &format!(
-            " | close: {}",
-            said(hider.act_said("eden:close", Some(wardrobe), none(), far))
-        );
-        println!("{line}");
+    let (_served, mut soul, dir) = serve(&facts, "33.5,30.0", "i9525c", lineage);
+    let on = |dir: &Path| {
+        last_frames(dir)
+            .values()
+            .map(|(n, s)| format!("{} {s:?}", replica::world_model::show(*n)))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    println!(
+        "I9525 | hall {} | wardrobe {} | born on {}",
+        replica::world_model::show(im.nodes["e_3d52ac7f"]),
+        replica::world_model::show(im.nodes["e_3ef3bd87"]),
+        on(&dir)
+    );
+    for (verb, thing) in [
+        ("eden:walk", "e_3d52ac7f"),
+        ("eden:walk", "e_c57cbb07"),
+        ("eden:walk", "e_f95afe66"),
+        ("eden:lie", "e_c57cbb07"),
+        ("eden:get_up", "e_c57cbb07"),
+        ("eden:open", "e_3ef3bd87"),
+        ("eden:walk", "e_3ef3bd87"),
+        ("eden:hide_in", "e_3ef3bd87"),
+    ] {
+        let r = said(soul.act_said(verb, Some(im.nodes[thing]), none(), far));
+        println!("I9525 | {verb} {thing}: {r} | on {}", on(&dir));
     }
 }
 
