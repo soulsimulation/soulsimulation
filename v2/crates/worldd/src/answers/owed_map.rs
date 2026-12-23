@@ -7,6 +7,7 @@
 //! by the guard every edit's is, and installed only while the load still lies there on the same map with nobody buried
 //! or cut off by it. Else nothing is installed and it is asked again. No body and no load is moved for it.
 use super::*;
+use crate::measures::OWED_MAPS;
 use replica::tree::{Place, Tree};
 use replica::world_model::show;
 
@@ -261,6 +262,7 @@ pub(super) fn ask(
     };
     let to = events.clone();
     let spawned = thread::Builder::new().name("owed-map".into()).spawn(move || {
+        let began = std::time::Instant::now();
         let map = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &snapshot.map {
             Some(source) => {
                 let t0 = std::time::Instant::now();
@@ -271,6 +273,7 @@ pub(super) fn ask(
             None => Err(NoMap::stale("no walkers' map to add the load to")),
         }));
         let failed = |_| Err(NoMap::stale("preparing the map panicked"));
+        OWED_MAPS.took(u64::try_from(began.elapsed().as_micros()).unwrap_or(u64::MAX));
         let _ = to.send(back(map.unwrap_or_else(failed)));
     });
     match spawned {
@@ -284,9 +287,15 @@ pub(super) fn ask(
 }
 
 impl Clock {
-    /// Once a tick, its last commits written: the loads its parts released that lie elsewhere in the walkers' tree,
-    /// and the owed maps due to be asked (again). A tick with no release and nothing owed reads its transfers alone.
+    /// Once a tick, its last commits written: what is owed a map, and the ask that is due, as the health file says.
     pub(super) fn owe_maps(&mut self, now: Micros) {
+        self.owe(now);
+        OWED_MAPS.owed(self.owed.loads.len(), self.owed.out.is_some());
+    }
+
+    /// The loads the tick's parts released that lie elsewhere in the walkers' tree, and the owed map due to be asked
+    /// for (again). A tick with no release and nothing owed reads its transfers alone.
+    fn owe(&mut self, now: Micros) {
         let (Some(b), true) = (&self.bodies, self.edits.is_some()) else {
             return;
         };
@@ -366,6 +375,7 @@ impl Clock {
         if edits.send(CheckJob::Owed(Box::new(ask))).is_ok() {
             self.edit_job_out();
             self.owed.out = Some(n);
+            OWED_MAPS.asked();
         }
     }
 
@@ -403,6 +413,7 @@ impl Clock {
             };
             let Err(no) = done else {
                 self.owed.loads.remove(&load);
+                OWED_MAPS.installed();
                 eprintln!(
                     "worldd: carry.map-installed: {} is on the walkers' map where it was let go",
                     show(load)
