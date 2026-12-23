@@ -689,7 +689,9 @@ fn room(world: &Path) -> R<PathBuf> {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             // An interrupted run's. Another account's is not used: it would read this world.
             let m = std::fs::symlink_metadata(&at).map_err(io(&at))?;
-            if !m.is_dir() || m.mode() & 0o077 != 0 || m.uid() != rustix::process::geteuid().as_raw()
+            if !m.is_dir()
+                || m.mode() & 0o077 != 0
+                || m.uid() != rustix::process::geteuid().as_raw()
             {
                 return Err(format!("{}: not this account's own folder", at.display()));
             }
@@ -758,7 +760,9 @@ fn take(dir: &Path, world: &str, kinds: &Path, within: Option<u64>) -> i32 {
     let mut code = plan_or_stage("take", dir, world, kinds, &mut installed);
     let staged = code == 0 && dir.join(ENTRIES_NEXT).is_dir();
     if staged {
-        println!("entries: {world}: rehearsing on a copy of the world; its own folder is only read");
+        println!(
+            "entries: {world}: rehearsing on a copy of the world; its own folder is only read"
+        );
         code = match rehearsed(dir, &room, within, &mut probe) {
             Ok(r) => {
                 println!(
@@ -797,7 +801,10 @@ fn take(dir: &Path, world: &str, kinds: &Path, within: Option<u64>) -> i32 {
              reads its entries at its start"
         );
     } else {
-        println!("entries: {world}: nothing to take: the world keeps its own entries");
+        println!(
+            "entries: {world}: nothing to take: the world has them already, or keeps its own (above). It serves the \
+             entries it has from its next start"
+        );
     }
     code
 }
@@ -807,12 +814,18 @@ pub fn run(args: &[String]) -> i32 {
     let usage = "usage: worldd entries plan|stage|take --dir <world folder> --kinds <a folder of entries> \
                  [--start-within-s <n>, take's bound on the copy's start, 120]";
     let within = arg(args, "--start-within-s").map(|s| s.parse::<u64>());
-    let (Some(act @ ("plan" | "stage" | "take")), Some(dir), Some(kinds), None | Some(Ok(1..=3600))) = (
+    let (
+        Some(act @ ("plan" | "stage" | "take")),
+        Some(dir),
+        Some(kinds),
+        None | Some(Ok(1..=3600)),
+    ) = (
         args.get(2).map(String::as_str),
         arg(args, "--dir"),
         arg(args, "--kinds"),
         &within,
-    ) else {
+    )
+    else {
         eprintln!("{usage}");
         return 2;
     };
@@ -1116,10 +1129,7 @@ mod tests {
             steps.push(step.to_owned());
         })
         .unwrap();
-        assert_eq!(
-            steps,
-            ["copied", "cleared", "kept", "exchanged", "cleaned"]
-        );
+        assert_eq!(steps, ["copied", "cleared", "kept", "exchanged", "cleaned"]);
         assert!(!next.exists(), "nothing staged is left");
         let _ = std::fs::remove_dir_all(&d);
     }

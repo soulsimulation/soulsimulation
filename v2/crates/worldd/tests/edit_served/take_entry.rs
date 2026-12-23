@@ -126,7 +126,10 @@ async fn i9462_a_world_s_operator_takes_one_library_entry_into_it() {
 
     // A copy that does not serve (its socket's path is too long to bind) is refused by the rehearsal's name; what was
     // staged for it, the entry and its hatch, is gone again.
-    let chess = folder("chess", &["games/chess_table.json", "games/chess_move.wasm"]);
+    let chess = folder(
+        "chess",
+        &["games/chess_table.json", "games/chess_move.wasm"],
+    );
     let long = d.join("l".repeat(100));
     std::fs::create_dir_all(&long).unwrap();
     let mut c = take(&a, &chess);
@@ -135,14 +138,15 @@ async fn i9462_a_world_s_operator_takes_one_library_entry_into_it() {
     assert_eq!(code, 3, "{said}");
     assert!(said.contains("1 hatch modules installed"), "{said}");
     assert!(said.contains("refused: rehearsal.no-start: w: "), "{said}");
-    assert!(said.contains("not taken: the world keeps its own"), "{said}");
+    assert!(
+        said.contains("not taken: the world keeps its own"),
+        "{said}"
+    );
     assert_eq!(touched(&a), own_a);
     assert_eq!(std::fs::read_dir(&long).unwrap().count(), 0, "no copy left");
 
     // Killed as it rehearses, then as it puts the entries in place: `entries/` is the old set or the new, whole.
     let old = own_a[0].clone().expect("the world's entries");
-    let mut new = old.clone();
-    let name = "eden.bench.json".to_owned();
     let kill_when = |ready: &dyn Fn(&str) -> bool| {
         use std::os::unix::process::CommandExt;
         let mut child = take(&a, &bench)
@@ -175,19 +179,29 @@ async fn i9462_a_world_s_operator_takes_one_library_entry_into_it() {
     let left = files(&a.dir, "entries").expect("never without entries");
     println!("killed as it put them in place: {} entries", left.len());
     if left != old {
+        assert!(left.contains_key("eden.bench.json"));
         assert_eq!(left.len(), old.len() + 1);
     }
     assert_eq!(files(&a.dir, "entries.before").as_ref(), Some(&old));
 
-    // The same command again finishes, while the world runs on.
+    // The same command again finishes, and one that nothing cuts off takes another entry, while the world runs on.
     let (code, said) = done(take(&a, &bench));
     assert_eq!(code, 0, "{said}");
+    let benched = files(&a.dir, "entries").unwrap();
+    let mut own = benched.clone();
+    assert!(own.remove("eden.bench.json").is_some(), "the bench");
+    assert_eq!(own, old, "beside the world's own");
+    let chair = folder("chair", &["seating/chair.json"]);
+    let (code, said) = done(take(&a, &chair));
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("entries: w: taken; "), "{said}");
     let now = touched(&a);
-    let taken = now[0].clone().unwrap();
-    new.insert(name.clone(), taken[&name].clone());
-    assert_eq!(taken, new, "the bench beside the world's own");
+    let mut own = now[0].clone().unwrap();
+    assert!(own.remove("eden.chair.json").is_some(), "the chair");
+    assert_eq!(own, benched, "beside all it had");
     assert_eq!(now[1], None, "nothing left staged");
-    assert_eq!(now[3], None);
+    assert_eq!(now[2].as_ref(), Some(&benched), "what it had is kept");
+    assert_eq!((&now[3], &now[4]), (&None, &own_a[4]));
     let (still, _) = send(
         &mut in_a,
         edit_intent(&a, actor, 2, walled.version, wall(&a, -26 * M, 30 * M)),
@@ -199,7 +213,6 @@ async fn i9462_a_world_s_operator_takes_one_library_entry_into_it() {
     drop((in_a, served_a));
     let sock_a = d.join("as2");
     let served_a = serve_with(&a, &sock_a, None);
-    served_a.line("listening ", 120);
     let line = served_a.line("kinds defined: ", 120);
     let pin = line
         .split(['[', ',', ']', ' '])
