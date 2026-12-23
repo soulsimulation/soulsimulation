@@ -56,6 +56,18 @@
       "audience": {
         "rule": "everyone"
       }
+    },
+    "turn": {
+      "n": 33,
+      "type": "enum",
+      "values": [
+        "side_a",
+        "side_b"
+      ],
+      "default": "side_a",
+      "audience": {
+        "rule": "everyone"
+      }
     }
   },
   "links": {
@@ -215,6 +227,9 @@
     "side_a": {
       "need": "required",
       "open": true,
+      "turn": {
+        "field": "turn"
+      },
       "places": {
         "in": "this",
         "slots": [
@@ -227,6 +242,9 @@
     "side_b": {
       "need": "required",
       "open": true,
+      "turn": {
+        "field": "turn"
+      },
       "places": {
         "in": "this",
         "slots": [
@@ -267,6 +285,12 @@
           "slot": {
             "arg": "place"
           }
+        },
+        {
+          "need": "unlinked",
+          "link": "side_b",
+          "end": "actor",
+          "says": "on_side_b"
         }
       ],
       "steps": [
@@ -342,6 +366,12 @@
           "slot": {
             "arg": "place"
           }
+        },
+        {
+          "need": "unlinked",
+          "link": "side_a",
+          "end": "actor",
+          "says": "on_side_a"
         }
       ],
       "steps": [
@@ -448,6 +478,12 @@
           "at_most": 12
         },
         {
+          "need": "state",
+          "field": "turn",
+          "is": "side_a",
+          "says": "turn_of_side_b"
+        },
+        {
           "need": "hand",
           "free": true
         }
@@ -465,6 +501,12 @@
           "field": "side_a_score",
           "by": 1,
           "event": "side_a_scored"
+        },
+        {
+          "change": "set",
+          "field": "turn",
+          "to": "side_b",
+          "event": "turn_passed"
         }
       ]
     },
@@ -490,6 +532,12 @@
           "at_most": 12
         },
         {
+          "need": "state",
+          "field": "turn",
+          "is": "side_b",
+          "says": "turn_of_side_a"
+        },
+        {
           "need": "hand",
           "free": true
         }
@@ -507,6 +555,78 @@
           "field": "side_b_score",
           "by": 1,
           "event": "side_b_scored"
+        },
+        {
+          "change": "set",
+          "field": "turn",
+          "to": "side_a",
+          "event": "turn_passed"
+        }
+      ]
+    },
+    "take_turn_side_a": {
+      "who": {
+        "link": "side_a"
+      },
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "phase",
+          "is": "playing"
+        },
+        {
+          "need": "state",
+          "field": "turn",
+          "is": "side_b",
+          "says": "turn_is_yours"
+        },
+        {
+          "need": "unlinked",
+          "link": "side_b",
+          "says": "side_b_plays"
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "turn",
+          "to": "side_a",
+          "event": "turn_taken"
+        }
+      ]
+    },
+    "take_turn_side_b": {
+      "who": {
+        "link": "side_b"
+      },
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "phase",
+          "is": "playing"
+        },
+        {
+          "need": "state",
+          "field": "turn",
+          "is": "side_a",
+          "says": "turn_is_yours"
+        },
+        {
+          "need": "unlinked",
+          "link": "side_a",
+          "says": "side_a_plays"
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "turn",
+          "to": "side_b",
+          "event": "turn_taken"
         }
       ]
     },
@@ -721,12 +841,19 @@
     ]
   },
   "text": {
-    "card": "A pétanque piste for two sides of three: throw for points, first to 13 wins.",
+    "card": "A pétanque piste for two sides of three that throw in turn; first to 13 wins.",
     "sport": "sport",
     "petanque": "petanque",
     "boules": "boules",
     "play": "play",
-    "howto_play": "Join a side at the throwing end, throw for your side's points, and the first side to 13 wins; a new game clears the count."
+    "howto_play": "Join a side at the throwing end. The sides take turns: any player of the side whose turn it is throws for a point, then the other side throws. Where the boules lie is not measured, so the side farther from the jack is not known and does not throw again. While nobody plays on the side whose turn it is, the other side takes the turn. The first side to 13 wins; a new game clears the count, and the side whose turn it is begins.",
+    "turn_of_side_a": "It is side A's turn to throw. If nobody plays on side A, send take_turn_side_b.",
+    "turn_of_side_b": "It is side B's turn to throw. If nobody plays on side B, send take_turn_side_a.",
+    "on_side_a": "You play on side A: leave it first.",
+    "on_side_b": "You play on side B: leave it first.",
+    "turn_is_yours": "It is your side's turn already: throw.",
+    "side_a_plays": "Side A has a player, and it is their turn.",
+    "side_b_plays": "Side B has a player, and it is their turn."
   },
   "card": {
     "text": "card",
