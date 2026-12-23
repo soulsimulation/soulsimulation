@@ -3550,6 +3550,7 @@ impl Bodies {
                 .filter(|(_, (_, l))| matches!(l, Live::Walk))
                 .map(|(b, (id, _))| (*b, *id))
                 .collect();
+            let mut on_line = std::mem::take(&mut self.unstuck.ladder.closed);
             for (body, id) in walks {
                 let mut how = match self.runner.ended.get(&body) {
                     Some((_, Progress::Done)) => {
@@ -3607,6 +3608,21 @@ impl Bodies {
                     && let Some(said) = self.no_spot_said(world, id, body, &planned, name)
                 {
                     self.no_spot.insert(id, said);
+                }
+                // #9344: one the ladder ended says who stands on the line it had, as an act's walk does.
+                if matches!(&how, Err(n) if n == "goal-unreachable")
+                    && let Some(w) = world
+                    && let Some(by) = on_line.remove(&id)
+                    && let Some(by) = crate::acts::way_closed(w.closed, w.tree, body, by)
+                {
+                    let detail = format!("its walk came no nearer: {by}");
+                    self.no_spot.insert(
+                        id,
+                        Refusal {
+                            name: "goal-unreachable",
+                            detail,
+                        },
+                    );
                 }
                 // #5254: a walk to a point that ended short of it is sent again while bodies may be moving off its way,
                 // [`WALK_AGAIN`] times (some three seconds); then it answers how far short it stopped, and why.
@@ -3896,6 +3912,19 @@ impl Bodies {
     /// left half taken ([`Cut::Finishing`]): the world ends the act when its move ends. `None`: no move is going for it.
     pub fn cancel(&mut self, id: Id) -> Option<Cut> {
         self.end_move(id, false)
+    }
+
+    /// Who stands on the line the walk of `body` has (#9344, [`sim::walk::stall::closers`]), as its Soul may be told it
+    /// ([`crate::acts::way_closed`]): none without a walk or a line, or with nobody on it. No route is searched.
+    pub fn way_closed(&self, tree: &Tree, body: Id) -> Option<String> {
+        let m = self.runner.controller.body(body)?;
+        let (node, p) = (sim::walk::node_of(m), m.pose.position);
+        let (_, aim, _) = self
+            .town
+            .next_corner_toward(body)
+            .filter(|(n, ..)| *n == node)?;
+        let by = sim::walk::stall::closers(&self.runner.controller, body, node, [p.x, p.z], aim);
+        crate::acts::way_closed(&self.closed, tree, body, by)
     }
 
     /// Intent `id`'s deadline passed (`act.timed-out`): as [`Bodies::cancel`], and a walk it stops is then stepped

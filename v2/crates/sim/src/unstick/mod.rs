@@ -1006,6 +1006,9 @@ pub struct Ladder {
     aside: Vec<(Id, Vec3, Size)>,
     /// The still bodies being stepped aside ([`Stepping`]).
     stepping: BTreeMap<Id, Stepping>,
+    /// Who stood on the line of each walk this ended `goal-unreachable` ([`crate::walk::stall::closers`], #9344), by its
+    /// order, read before the ending let the line go: the caller takes them as it answers the walk.
+    pub closed: BTreeMap<Id, Vec<(Id, i64, bool)>>,
     /// A served world's ladder (`worldd`, 0.133 N1): no route search on the clock thread; the reroute rung asks the
     /// world's planner again ([`Ladder::served`]).
     served: bool,
@@ -1835,6 +1838,16 @@ impl Ladder {
                 };
                 // #5711: read before the ending drops its ask.
                 let thing = runner.thing_of(who);
+                if let Some(aim) = aim.filter(|_| self.served) {
+                    let by = crate::walk::stall::closers(
+                        &runner.controller,
+                        who,
+                        node_of(&body),
+                        here,
+                        aim,
+                    );
+                    self.closed.insert(order, by);
+                }
                 self.end(runner, who, order, "goal-unreachable", detail);
                 if held {
                     // Carried back to where it began if that is free, held there as the carry was; else its hold runs
