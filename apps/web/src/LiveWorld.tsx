@@ -86,7 +86,7 @@ let peopleKit:typeof import('./people-kit.ts')|null=null,peopleKitLoad:Promise<t
 const loadPeopleKit=()=>peopleKitLoad??=import('./people-kit.ts').then(m=>peopleKit=m,e=>{peopleKitLoad=null;throw e;});
 if(!newWorld)void loadPeopleKit().catch(()=>{});
 import {depictedWorldLocations,type WorldLocation} from './WorldLocations.ts';
-import {namedCount,namedLocations,namedSignature,withNamed,type NamedNode} from './named-locations.ts';
+import type {NamedNode} from './named-locations.ts';
 import {InitialWorldReadiness,successfulInitialLookup,type InitialWorldProgress} from './InitialWorldReadiness.ts';
 import { FloaterView, KinScenery } from '../../../mars/viewer/app/engine-view/floaters.ts';
 import { floaterBody } from '../../../mars/viewer/engine/bodies/body.ts';
@@ -131,8 +131,7 @@ import { WorldPreviewGhost } from './WorldPreviewGhost.ts';
 import {WorldEdgeItems} from './WorldEdgeItems.ts';
 import { WorldNavigation, createWorldOrbitControls, type ManualNavigation, type CameraMove } from './WorldNavigation.ts';
 import {WorldPlaceCamera} from './WorldPlaceCamera.ts';
-import {placeShot,thingFront,type PlaceShot} from './camera/place-shot.ts';
-import {drawnSolidProbe} from './camera/place-probe.ts';
+import type {PlaceShot} from './camera/place-shot.ts';
 import {kindEntry} from './v2-engine/kind-entries.ts';
 import {placedOf} from './v2-engine/world-state.ts';
 import {entityId} from './v2-engine/entity-id.ts';
@@ -150,6 +149,9 @@ import {WorldRenderedVisibility} from './WorldRenderedVisibility.ts';
 import {WorldFollowMotion} from './WorldFollowMotion.ts';
 import { godFeature } from './god-ui/features.ts';
 import { retryImport } from './retry-import.ts';
+// #9729: places-part.ts, null until it is in; a failed load is tried again when it is needed, ten seconds later at the soonest
+let places:typeof import('./places-part.ts')|null=null,placesLoad:Promise<void>|null=null;
+const loadPlaces=()=>placesLoad??=retryImport('Places',()=>import('./places-part.ts')).then(m=>{places=m;},()=>{setTimeout(()=>{placesLoad=null;},10_000);});
 import { useGod } from './god-ui/god-store.ts';
 import { godPanelNow } from './god-ui/god-early.ts';
 import { buildNodes, buildTakesClicks } from './v2-engine/creator-build.ts';
@@ -482,12 +484,13 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     for(const type of ['pointerdown','keydown','wheel'] as const)window.addEventListener(type,stopSoulFlight,{capture:true,passive:true});
     // #7925: where Explore's pick and a double-click set the camera down: under a roof or inside a room at eye height,
     // a thing from its front (its entry's stand points), else the view given, turned to a clear line (camera/place-shot.ts)
-    const thingFrontOf=(id:string)=>{const nodes=buildNodes() as ReadonlyMap<string,NamedNode>|null;if(!nodes)return null;
+    const thingFrontOf=(part:NonNullable<typeof places>,id:string)=>{const nodes=buildNodes() as ReadonlyMap<string,NamedNode>|null;if(!nodes)return null;
       const n=nodes.get(id)??[...nodes.values()].find(x=>x.origin===id||entityId(x.id)===id);const at=n&&placedOf(nodes,n.id),bytes=n&&kindEntry(n.kind.split('@')[0]);
-      if(!at||!bytes)return null;try{return thingFront(JSON.parse(new TextDecoder().decode(bytes)),at.yaw);}catch{return null;}};
+      if(!at||!bytes)return null;try{return part.thingFront(JSON.parse(new TextDecoder().decode(bytes)),at.yaw);}catch{return null;}};
     const placeShotFor=(view:{p:readonly number[];target:readonly number[];radius:number},thing:string|null):PlaceShot=>{
+      const part=places;if(!part){void loadPlaces();return {p:[view.p[0],view.p[1],view.p[2]],target:[view.target[0],view.target[1],view.target[2]],how:'kept'};}
       const t=[view.target[0],view.target[1],view.target[2]] as const,roots=worldCameraRenderRoots(geometry.group,[],[planting?.group,connectedDressing?.group,expansion?.group,entityLayer.active?entityLayer.group:null]);
-      const probe=drawnSolidProbe(roots,t,Math.max(12,view.radius*2.5+4));return placeShot({p:[view.p[0],view.p[1],view.p[2]],target:t,radius:view.radius},probe,thing?thingFrontOf(thing):null);};
+      const probe=part.drawnSolidProbe(roots,t,Math.max(12,view.radius*2.5+4));return part.placeShot({p:[view.p[0],view.p[1],view.p[2]],target:t,radius:view.radius},probe,thing?thingFrontOf(part,thing):null);};
     // #7962: a place far from the camera may not be drawn yet when it is picked (a phone draws less of the far world): its
     // shot is taken again as the world round it draws, for ten seconds, until a person moves the camera or it is moved
     let placeRetake:ReturnType<typeof setTimeout>|undefined;const stopRetake=()=>clearTimeout(placeRetake);
@@ -520,7 +523,9 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     const contextViews=new WorldContextViews(apiPath,abort.signal,()=>{const state=latestViewerState.current;if(state&&!abort.signal.aborted)context.current.onViewerState?.({...state});},newWorld,place=>initialGate?.snapshot().stage==='ready'?placePreviews.captureLocation(place,sceneKey??''):Promise.resolve(null));  // a moved world's place with no kept picture is drawn here (tools/world-launcher/place-shots.mjs)
     // K18 (#6069): a creator's new or changed name shows in an open Explore: once a second, when the stream's named places
     // say something new, the page shows its locations again, as the context's listing does when it has read a page
-    {let said=namedSignature(null);const t=setInterval(()=>{const now=namedSignature(buildNodes() as ReadonlyMap<string,NamedNode>|null);if(now===said)return;said=now;const state=latestViewerState.current;if(state&&!abort.signal.aborted)context.current.onViewerState?.({...state});},1000);abort.signal.addEventListener('abort',()=>clearInterval(t));}
+    // (the first time the world is drawn, it asks for the part that reads them, once the page is idle)
+    {let said='[]',asked=false;const t=setInterval(()=>{if(!places){if(!asked&&(!initialGate||initialGate.snapshot().stage==='ready')){asked=true;if(window.requestIdleCallback)window.requestIdleCallback(()=>void loadPlaces(),{timeout:3000});else void loadPlaces();}return;}
+      const now=places.namedSignature(buildNodes() as ReadonlyMap<string,NamedNode>|null);if(now===said)return;said=now;const state=latestViewerState.current;if(state&&!abort.signal.aborted)context.current.onViewerState?.({...state});},1000);abort.signal.addEventListener('abort',()=>clearInterval(t));}
     const edgeItems=new WorldEdgeItems(apiPath('/v1/edge/items'));scene.add(edgeItems.group);if(oldViews())edgeItems.start(abort.signal);  // things lying around (together/1); none on a v2 world without old views
     const early=newWorld?takeEarlyLayer():null;if(early)abort.signal.addEventListener('abort',()=>early.abort.abort());const entityLayer=early?.layer??new WorldEntityLayer(apiPath);entityLayerRef.current=entityLayer;{const q=new URLSearchParams(location.search);entityLayer.scatterPooling=q.get('scatterPools')!=='0';entityLayer.motionInstancing=q.get('motionPools')!=='0';entityLayer.scatterPools.cellSize=Number(q.get('scatterCell'))||(quality.tier==='phone'?192:Infinity);}  // P7b: a phone's layer may have started before this page's code was in (early-layer.ts)
     scene.add(entityLayer.group);entityLayer.cover.bindScene(scene);let entityWorldFramed=false,rideNames:string[]|null=null,rideNamesAt=0,rideCarriers:CarrierPose[]=[],rideCars:string[]=[],rideCarWheels=new Map<string,[number,number]>(),rideWheels=new Map<string,string>(),carrierIds:string[]=[],carrierRecords:object|null=null;
@@ -676,15 +681,16 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
         // K18: the count says the named places too, less the listed rows they stand for (#7415: a renamed imported place
         // found by its new name stands for none, and the count said "1 of 0")
         // counted when it is read (#8116): only Explore's open dialog shows it, and the page asks for this on every render
-        return {...page,get total(){return page.total+namedCount(namedLocations(buildNodes() as ReadonlyMap<string,NamedNode>|null,page.query),contextViews.locations);}};},
+        return {...page,get total(){return page.total+(places?places.namedCount(places.namedLocations(buildNodes() as ReadonlyMap<string,NamedNode>|null,page.query),contextViews.locations):0);}};},
       searchLocations:query=>void contextViews.search(query),
       moreLocations:()=>void contextViews.more(),
       cancelLocationPictures:()=>contextViews.cancelPictures(),
       locations:()=>{const listed=expansion&&!past.current?CURATED_WORLD_LOCATIONS:entityLayer.active&&!past.current?contextViews.locations:depictedLocations;
         // K18 (#6069): the places a creator names and the parts they label, live from the stream, before the listed ones;
         // a searched listing (the context's) gets those its query finds, an unsearched one all of them (Explore filters)
-        const named=past.current?[]:namedLocations(buildNodes() as ReadonlyMap<string,NamedNode>|null,!expansion&&entityLayer.active?contextViews.page()?.query??'':'');
-        return withNamed(named,listed);},
+        if(!places){void loadPlaces();return listed;}
+        const named=past.current?[]:places.namedLocations(buildNodes() as ReadonlyMap<string,NamedNode>|null,!expansion&&entityLayer.active?contextViews.page()?.query??'':'');
+        return places.withNamed(named,listed);},
       frameLocation:id=>{if(initialGate?.snapshot().stage!=='ready')return false;const listed=controlsApi.current?.locations().find(p=>p.id===id);if(!listed)return false;placeLocation(listed,/^(?:context|named):/.test(id)?id.slice(id.indexOf(':')+1):null);return true;},
       locationPreview:id=>{if(id.startsWith('context:'))return contextViews.picture(id);if(initialGate?.snapshot().stage!=='ready')return Promise.resolve(null);const location=controlsApi.current?.locations().find(p=>p.id===id);if(!location)return Promise.resolve(null);return location.regionId?placePreviews.captureLocation(location,sceneKey??''):placePreviews.capture(id as WorldPlaceId);},
       framePlace: place => {const view=worldPlaceView(place);if(!view||!expansion||past.current)return false;framing.place(camera,()=>controls,view,()=>{context.current.manualNavigation='orbit';context.current.cameraMode='manual';context.current.follow=false;context.current.setManualNavigation('orbit');context.current.setCameraMode('manual');},()=>{rts.release();navigation?.release();});return true;},
