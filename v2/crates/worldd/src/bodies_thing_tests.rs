@@ -329,6 +329,7 @@ fn a_thing_in_a_closed_container_is_never_placed_told_or_named_by_a_walk() {
 /// body sits or lies.
 #[test]
 fn a_walk_names_what_its_soul_may_see_and_what_goes_to_everyone_what_everyone_may() {
+    use crate::unstick::{place_shown, thing_shown};
     use replica::effects::{Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
     use replica::world_model::Audience;
     let (mut b, mut live, closed) = bench();
@@ -416,6 +417,12 @@ fn a_walk_names_what_its_soul_may_see_and_what_goes_to_everyone_what_everyone_ma
         assert_eq!(took, Some((0, named.then_some(thing))));
         let away = b.away_public(&live.tree, never);
         assert_eq!(away, named.then_some(700));
+        // An order's entries, and those that ask somebody to make way.
+        assert_eq!(thing_shown(&closed, &live.tree, thing), named);
+        for (floor, open) in [(ground, true), (its, false)] {
+            let place = place_shown(&closed, &live.tree, thing, Some((floor, Vec3::ZERO)));
+            assert_eq!(place, named && open);
+        }
     }
     let [kept, unknown] = [its, never].map(|n| b.goal(Some(&world), holder, n, None).unwrap_err());
     assert_eq!(kept.name, unknown.name);

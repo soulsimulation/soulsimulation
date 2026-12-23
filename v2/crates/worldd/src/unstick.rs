@@ -240,26 +240,27 @@ pub fn way_waits(thing: Id, by: Option<Id>) -> String {
 }
 
 /// #8941: whether a waiting sit's make-way (and a queue head's, #8995) may name its thing (field 4), which is public
-/// and logged: not when the thing is a closed container or in one ([`crate::closed::Closed::holds`]), as for field 6
-/// ([`place_shown`]).
+/// and logged: what goes to everyone names only what everyone may see (#3915). Not when the thing is a closed container or
+/// in one ([`crate::closed::Closed::holds`]), nor when it is not shown to everyone, as for field 6 ([`place_shown`]).
 pub(crate) fn thing_shown(
     closed: &crate::closed::Closed,
     tree: &replica::tree::Tree,
     thing: Id,
 ) -> bool {
-    !closed.holds(tree, thing)
+    !closed.holds(tree, thing) && crate::closed::shown_to_all(tree, thing)
 }
 
 /// #8941: whether a waiting sit's make-way (and a queue head's, #8995) may carry the place its line runs to (field 6),
-/// which is public and logged: it is known, and neither its floor nor the thing is a closed container or in one ([`crate::closed::Closed::holds`]: a floor that
-/// is itself one counts, and so does a thing whose own places are inside it, which a sit from an open floor reaches).
+/// which is public and logged: it is known, and its floor and the thing may both be named ([`thing_shown`]: a floor that
+/// is itself a closed container may not, nor a thing whose own places are inside it, which a sit from an open floor
+/// reaches).
 pub(crate) fn place_shown(
     closed: &crate::closed::Closed,
     tree: &replica::tree::Tree,
     thing: Id,
     to: Option<(Id, Vec3)>,
 ) -> bool {
-    to.is_some_and(|(floor, _)| !closed.holds(tree, floor) && !closed.holds(tree, thing))
+    to.is_some_and(|(floor, _)| [floor, thing].iter().all(|n| thing_shown(closed, tree, *n)))
 }
 
 /// #8941: `words` with the body `by` they name said as "somebody": for one kept from the reader by the closed kinds'
