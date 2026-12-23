@@ -1,0 +1,66 @@
+# Trial, never merged (#9298): what a dry run of the kit leaves behind, after its end and after Ctrl-C.
+name: trial-9298-kit-ends
+on: { push: { branches: [trial/9298-kit-ends] } }
+permissions: { contents: read, actions: read }
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  rehearse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRAIN_MODE: fake
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: Page and media
+        run: |
+          gh run download 51322801660 --name engine --dir "$RUNNER_TEMP"
+          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/engine.tgz"; sha256sum "$RUNNER_TEMP/engine/bin/worldd"
+          { echo "V2_BIN=$RUNNER_TEMP/engine/bin"; echo "V2_REPLICA_PKG=$RUNNER_TEMP/engine/pkg"; echo "SOULS_REPLICA_PKG=$RUNNER_TEMP/engine/pkg"; } >> "$GITHUB_ENV"
+          pnpm install --frozen-lockfile > /dev/null
+          timeout 840 pnpm assets:pull --quiet --set web,runtime
+          npm ci --prefix v2/web --no-audit --no-fund > /dev/null
+          pnpm --filter @souls/web build 2>&1 | tail -2
+          pnpm build:viewer 2>&1 | tail -2
+          command -v ffmpeg || { sudo apt-get update -qq; sudo apt-get install -y -qq --no-install-recommends ffmpeg > /dev/null; }
+          pnpm --filter @souls/web exec playwright install --with-deps chromium 2>&1 | tail -2
+          node v2/client/pin.mjs served --out "$RUNNER_TEMP/served-client" | tail -2
+          mkdir -p "$RUNNER_TEMP/out"; echo "OUT=$RUNNER_TEMP/out" >> "$GITHUB_ENV"; df -h . | tail -1
+      - name: The stop's test, and that it fails with the old order
+        run: |
+          node --test tools/playtest/rehearsal/rehearsal.test.mjs 2>&1 | tail -30
+          cp tools/playtest/rehearsal/rehearse.mjs "$RUNNER_TEMP/as-is.mjs"
+          sed -i "s/run.signal.addEventListener('abort', () =>/run.onStop(() =>/; s/c.close(); }, { once: true });/c.close(); });/" tools/playtest/rehearsal/rehearse.mjs
+          git diff --stat; grep -n "run.onStop(() =>" tools/playtest/rehearsal/rehearse.mjs
+          node --test --test-name-pattern="no client is left running" tools/playtest/rehearsal/rehearsal.test.mjs 2>&1 | head -40 || true
+          cp "$RUNNER_TEMP/as-is.mjs" tools/playtest/rehearsal/rehearse.mjs; git diff --stat
+      - name: An evening to its end, then one ended by Ctrl-C
+        run: |
+          export HOME="$RUNNER_TEMP/home" SOULS_HOME="$RUNNER_TEMP/home/.souls" TMPDIR="$RUNNER_TEMP/t"; mkdir -p "$HOME" "$TMPDIR"
+          left() { echo "== $1: rehearsal folders in the temp folder"; ls "$TMPDIR" | grep '^first-day' || echo none; echo "== $1: client processes"; ps -eo pid,args | grep -E 'daemon\.mjs|soul\.mjs' | grep -v grep || echo none; }
+          node tools/playtest/rehearsal/rehearse.mjs games --ahead 3 --no-film 2>&1 | tee "$OUT/run.log"
+          left "after the end"
+          d=$(ls -d .local/rehearsal/games-dry-*); ls "$d" "$d/seats"; head -c 300 "$d"/seats/Pip.dry*; echo; cat "$d/table.md"
+          node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1]));for(const w of r.watched)console.log(w.s,JSON.stringify(w.cards))' "$d/run.json"
+          cp "$d/run.json" "$d/table.md" "$OUT/"
+          node tools/playtest/rehearsal/rehearse.mjs games --ahead 3 --no-film > "$OUT/cut.log" 2>&1 & p=$!
+          for _ in $(seq 120); do grep -q "the event is posted" "$OUT/cut.log" && break; sleep 3; done; sleep 20
+          echo "== before Ctrl-C"; ls "$TMPDIR" | grep -c '^first-day'
+          kill -INT "$p"; wait "$p" || echo "exit $?"
+          tail -5 "$OUT/cut.log"; left "after Ctrl-C"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: kit-ends, path: '${{ runner.temp }}/out', retention-days: 14 }
