@@ -646,6 +646,53 @@ fn an_undo_or_redo_that_removes_a_kind_a_thing_still_has_is_refused() {
     assert!(w.live.tree().handle(def).is_none(), "the definition undone");
 }
 
+/// #9876: the first value of a state of a creator's kind is undone to the default of the revision the thing was placed
+/// with, not of the one the world defined since, though both have one plain name.
+#[test]
+fn i9876_a_state_is_undone_to_the_default_of_its_things_own_revision() {
+    let record = |hue: u64| {
+        let state = format!(
+            r#""state":{{"hue":{{"n":28,"type":"int","default":{hue},"min":0,"max":9,"audience":{{"rule":"everyone"}}}}}},"text""#
+        );
+        BIRDBATH.replace(r#""text""#, &state)
+    };
+    let mut w = W::new();
+    w.history = undo::History::of(&replica::rules::json::Value::Obj(Vec::new()));
+    let (_, three) = w.define(1, &record(3)).expect("defined");
+    let at = Ref::Node(w.room);
+    let put = |w: &mut W, kind: &str| {
+        let ops = vec![place(1, &full(kind), at, BTreeMap::new())];
+        w.edit(ops).expect("placed")[&1]
+    };
+    let old = put(&mut w, &three);
+    let (_, seven) = w.define(2, &record(7)).expect("a second revision");
+    assert_eq!(three.split('@').next(), seven.split('@').next());
+    let new = put(&mut w, &seven);
+    let creator = Actor::Creator(w.world.creator);
+    for (node, default) in [(old, 3), (new, 7)] {
+        let (node, field, to) = (Ref::Node(node), 28, Value::Uint(9));
+        w.edit(vec![Op::Set { node, field, to }]).expect("set");
+        w.at += 1_000;
+        let at = w.at;
+        w.history
+            .undo(&mut w.live, &w.world, creator, at, &mut |_, _| Ok(()))
+            .expect("undone");
+        let Ref::Node(id) = node else { unreachable!() };
+        let t = w.live.tree();
+        let n = t.node(t.handle(id).expect("live")).expect("a node");
+        assert_eq!(n.fields().get(&28), Some(&Value::Uint(default)));
+    }
+    // And so are the four edits before them: both kinds and both things.
+    for _ in 0..4 {
+        w.at += 1_000;
+        let at = w.at;
+        w.history
+            .undo(&mut w.live, &w.world, creator, at, &mut |_, _| Ok(()))
+            .expect("undone");
+    }
+    assert!(w.live.tree().handle(old).is_none(), "undone to the start");
+}
+
 /// #3697 round 3: a form's put (and a reparent into a slot, which binds to the same put) of a creator's thing with
 /// solids into a slot its holder gives a point would make it fixed geometry no one judged, so a Soul could be buried
 /// by a thing made into its hand and then put away. It is refused `solid-into-slot` by name; into a slot with no
