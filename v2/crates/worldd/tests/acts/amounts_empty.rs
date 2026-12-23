@@ -134,7 +134,7 @@ fn things_part(header: &Header, next: u64, zone: Id, things: &[Thing], joined: b
                 audience: Audience::Everyone,
                 fields: fields.clone(),
             };
-            said(n, zone, change)
+            said(n, if slot.is_some() { it() } else { zone }, change)
         })
         .collect();
     if joined && things.iter().any(|t| t.1 == "eden:harvest_together") {
@@ -145,7 +145,7 @@ fn things_part(header: &Header, next: u64, zone: Id, things: &[Thing], joined: b
             owner: replica::world_model::End::First,
             audience: Audience::Everyone,
         };
-        effects.push(said(things.len(), it(), change));
+        effects.push(said(things.len(), w1(), change));
     }
     Part::read(
         &encode(&Value::Map(BTreeMap::from([
@@ -456,7 +456,7 @@ fn a_planters_compost_is_used_up_with_its_plant_and_its_weeds_come_back() {
         .act(it(), "feed", &[], 10);
     assert_eq!(r.field(it(), 34), Some(Value::Uint(1)), "one portion in it");
     // Weeded, its weeds are back three days on (three seconds here).
-    r.act(it(), "weed", &[], 5);
+    r.act(it(), "weed", &[], 10);
     let log = replay(&r.initial, &r.store);
     let grown = field_of(&log, it(), 33);
     assert_eq!(
