@@ -8196,12 +8196,7 @@ fn m25_a_still_interval_projects_once_and_a_rollover_starts_no_player() {
     actual.apply_bytes(&first).unwrap();
     out.push(0, &first).unwrap();
     out.flush().unwrap();
-    let counts = || {
-        (
-            tests::IDLE_PROJECTIONS.get(),
-            tests::BASELINE_STARTS.get(),
-        )
-    };
+    let counts = || (tests::IDLE_PROJECTIONS.get(), tests::BASELINE_STARTS.get());
     // One still interval: the world is projected once and compared with the published state in place.
     out.still_at = None;
     let before = counts();

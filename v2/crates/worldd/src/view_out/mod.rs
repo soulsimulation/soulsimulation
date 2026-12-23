@@ -2094,9 +2094,11 @@ fn read_words(
         }
     }
     if let Some(names) = names {
-        words.extend(public_names(named, names).into_iter().map(|(key, text)| {
-            Value::Array(vec![Value::Bytes(key.to_vec()), Value::Bytes(text)])
-        }));
+        words.extend(
+            public_names(named, names).into_iter().map(|(key, text)| {
+                Value::Array(vec![Value::Bytes(key.to_vec()), Value::Bytes(text)])
+            }),
+        );
     }
     Ok((wire(Value::Array(words))?, written))
 }
@@ -2145,9 +2147,7 @@ fn sealed(tree: &replica::tree::Tree) -> R<Value> {
                     .into_iter()
                     .map(|(_, h, b)| (h, b))
                     .chain(sealed.nodes)
-                    .map(|(h, b)| {
-                        Value::Array(vec![Value::Bytes(h.to_bytes()), Value::Bytes(b)])
-                    })
+                    .map(|(h, b)| Value::Array(vec![Value::Bytes(h.to_bytes()), Value::Bytes(b)]))
                     .collect(),
             ),
         ),
