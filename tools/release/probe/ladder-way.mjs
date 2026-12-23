@@ -1,6 +1,8 @@
 // Trial only (#8061), never for main: a Soul on a fresh Eden is told to climb the barn's ladder; where it is each
 // few seconds and how its climb ends. Run inside a checkout of the release it tries:
 //   node ladder-way.mjs --checkout <dir> --dir <fresh> [--plans <folder> [--only <area,...>]] [--again-bin <dir> --again-pkg <dir>]
+//     [--template <file named eden-2026.json>] [--arrival <place>]
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -72,7 +74,14 @@ async function plans(world) {
   } finally { await god.quit(); }
 }
 async function trial(label, extra, cases, first = null) {
-  const world = await startWorld({ template: 'worlds/templates/eden-2026.json', dir: join(dir, 'world'), env: { ...env, ...extra } });
+  const start = () => startWorld({ template: opt('template') ? resolve(opt('template')) : 'worlds/templates/eden-2026.json', dir: join(dir, 'world'), env: { ...env, ...extra } });
+  let world = await start();
+  const place = opt('arrival');
+  if (place && !JSON.parse(readFileSync(join(world.dir, 'world/world.json'), 'utf8')).arrival) {
+    await stopWorld(world);
+    say(execFileSync(join(extra.V2_BIN ?? process.env.V2_BIN, 'worldd'), ['arrival', '--dir', join(world.dir, 'world'), '--place', place], { encoding: 'utf8' }).trim());
+    world = await start();
+  }
   say(`== ${label}: world up in ${Math.round(world.bootMs / 1000)} s`);
   if (first) await first(world);
   const shut = noReach(world);
@@ -122,7 +131,8 @@ async function trial(label, extra, cases, first = null) {
         out.push({ label, case: c.what, on, s: Math.round((Date.now() - t0) / 1000), doing: l.doing });
         // off the ladder and out of the barn, so the next Soul finds both free
         await seat.cli('act', 'rise', '--wait');
-        await seat.cli('act', 'walk:windmill', '--wait');
+        await seat.cli('act', 'walk:windmill');
+        await wait(12_000);
       } catch (e) { say('  FAILED', String(e?.stack ?? e).slice(0, 600)); out.push({ label, case: c.what, on: `probe: ${String(e?.message ?? e).slice(0, 120)}` }); }
       await seat?.cli('quit').catch(() => null);
     }
@@ -132,18 +142,15 @@ async function trial(label, extra, cases, first = null) {
   return out;
 }
 
-const far = [{ do: 'walk:fountain', ms: 3500 }];
-// live Eden's Souls are born round the quad's fountain (serve.rs), so the live climb starts there
-const quad = [{ do: 'walk:fountain', ends: true }];
-const near = [{ do: 'walk:barn-craft-table', ends: true }];
-const rows = await trial('fresh', {}, [
-  ['Lookout', { what: 'from the quad\'s fountain, dressed at 1.9 m there', lookThen: true, first: quad }],
-  ['Plain', { what: 'a plain body, from the quad\'s fountain', first: quad }],
-], opt('plans') ? plans : null);
+// the look's own order (tools/release/look.mjs): dressed at 1.9 m, told to walk to the fountain, and the climb sent as
+// soon as the page has shown a metre of that walk (2.7 to 4 s on the live world)
+const live = (ms) => ({ what: `as the look: 1.9 m, walk:fountain, the climb ${ms} ms later`, look: true, first: [{ do: 'walk:fountain', ms }] });
+const plain = { what: 'a plain body, walk:fountain, the climb 3000 ms later', first: [{ do: 'walk:fountain', ms: 3000 }] };
 const again = opt('again-bin');
-if (again) rows.push(...await trial('again', { V2_BIN: resolve(again), V2_REPLICA_PKG: resolve(opt('again-pkg')) }, [
-  ['Oldworld', { what: 'the same world started by the newer engine: from the quad\'s fountain, dressed at 1.9 m there', lookThen: true, first: quad }],
-  ['Oldplain', { what: 'the same world started by the newer engine: a plain body, from the quad\'s fountain', first: quad }],
-]));
+const rows = await trial('fresh', {}, again
+  ? [['Lookout', live(3000)]]
+  : [['Lookout', live(2700)], ['Lookouta', live(3300)], ['Lookoutb', live(4000)], ['Plain', plain]], opt('plans') ? plans : null);
+if (again) rows.push(...await trial('again', { V2_BIN: resolve(again), V2_REPLICA_PKG: resolve(opt('again-pkg')) },
+  [['Lookoutc', live(2700)], ['Lookoutd', live(3300)], ['Lookoute', live(4000)], ['Plaine', plain]]));
 say('ROWS');
 for (const r of rows) say(r);
