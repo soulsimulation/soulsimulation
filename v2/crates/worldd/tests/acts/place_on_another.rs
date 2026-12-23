@@ -1660,6 +1660,55 @@ fn i9480_walk_to_it_says_where_and_the_act_is_in_reach_from_there() {
     w.run.stop();
 }
 
+/// [`with_these`], with the rack's entry the bread board content ships, and the roll that board makes.
+fn with_a_bread_board() -> Json {
+    let Json::Obj(mut all) = with_these() else {
+        unreachable!("the entries")
+    };
+    let board = include_str!("../../../../../content/kinds/food/bread_board.json")
+        .replace("\"eden:bread_board\"", "\"test:rack\"");
+    all.retain(|(k, _)| k != RACK);
+    all.push((RACK.into(), parse(&board).unwrap()));
+    let roll = include_str!("../../../../../content/kinds/food/bread_roll.json");
+    for kind in [fullname("eden:bread_roll"), "eden:bread_roll".to_owned()] {
+        all.push((kind, parse(roll).unwrap()));
+    }
+    Json::Obj(all)
+}
+
+/// #9480: a roll made at a bread board lies on it until somebody takes it. The next who prepares one is told what is in
+/// the way and the act that takes it off, does that act, and then makes its own. Before, it was told to wait until the
+/// place is free, which it never was.
+#[test]
+fn i9480_a_finished_roll_is_taken_off_the_board_and_the_next_is_made() {
+    let board = id(160);
+    let more = vec![create(board, RACK, ground(), spot(0, -3_000_000))];
+    let made = laid_out(false, &[], more);
+    let mut w = Laid::of_kinds(made, Mem::with(Vec::new()), town, with_a_bread_board());
+    let first = w.one(1, 500, w1(), "test:prepare", board, none());
+    assert_eq!(first, Ok(()), "the first roll is made");
+    let rolls = |r: &Replica| r.children(board, None).unwrap_or_default();
+    let roll = rolls(&w.now())[0];
+    let (name, words) = (w.one(501, 1_000, w2(), "test:prepare", board, none()))
+        .expect_err("the roll is in the way");
+    println!("#9480 the next: {name}: {words}");
+    assert_eq!(name, "slot_taken");
+    let it = replica::world_model::show(roll);
+    assert_eq!(
+        words,
+        format!("its out is taken by {it}; next: take on {it}, then ask again")
+    );
+    let taken = w.one(1_001, 1_400, w2(), "test:take", roll, none());
+    assert_eq!(taken, Ok(()), "the act the words name");
+    let again = w.one(1_401, 1_900, w2(), "test:prepare", board, none());
+    assert_eq!(again, Ok(()), "asked again");
+    let now = w.now();
+    w.run.stop();
+    assert_eq!(parent(&now, roll).0, Some(w2()), "the first is in its hand");
+    let left = rolls(&now);
+    assert!(left.len() == 1 && left[0] != roll, "its own is on the board: {left:?}");
+}
+
 /// A world with a locker beside the first walker (owned by its Soul when `owned`) holding a tray on its shelf, and
 /// `more`.
 fn tray_in_locker(owned: bool, more: Vec<(Id, Change)>) -> Laid {
