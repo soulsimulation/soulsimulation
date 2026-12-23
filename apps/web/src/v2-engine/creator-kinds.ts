@@ -34,7 +34,7 @@ import { nameOf } from './doing.ts';
 /** A link's Soul end as the stream writes it (`<scope>.<n>`), as a body names its Soul (`soul-<scope>-<n>`). */
 const soulKey = (end: string) => `soul-${end.replace('.', '-')}`;
 import { followedText, type Follow, type FollowKind } from './followed-text.ts';
-import { hasTextFaces, saysAlready, signState, type SignDef } from './sign-words.ts';
+import { hasTextFaces, otherLook, panelFaces, saysAlready, signState, type SignDef } from './sign-words.ts';
 import { writtenFields } from './written-fields.ts';
 export { heldKindOf } from './held-kind.ts';
 
@@ -464,6 +464,19 @@ export class CreatorKinds {
   private readonly selfs = new Map<string, Drawn | null>();
   private readonly replaced = new Map<string, { original: string; state?: Json; shown: string }>();
   private onBoard = new Set<string>();
+  /** #9330: a thing of the scene in another of its model's looks (a blackboard, not the whiteboard) is drawn by that
+   *  model, and while it has words, with them on its panel; a look with no such panel is left as it is. */
+  private readonly panels = new Map<string, Drawn | null>();
+  private onPanel(model: StoredDef, params: Json | undefined, self: Drawn, n: NodeLike): Drawn | undefined {
+    if (!Object.values(self.texts ?? {}).some((k) => n.texts?.[k]?.trim())) return undefined;
+    const key = hashOf([model.ref, params ?? {}, self.def.ref]).slice(0, 32);
+    if (!this.panels.has(key)) {
+      const own = obj((self.def.make as Json).args)!, args = obj((model.make as Json).args)!, faces = panelFaces(model as SignDef, params)(own.faces as Json[]);
+      this.panels.set(key, faces && { ...self, fields: undefined, def: { ...model, name: `v2-worded-${key}`, ref: `v2-worded-${key}@1`, hash: hashOf([model.hash, faces]), tags: [...new Set([...(model.tags ?? []), 'sign-text'])],
+        make: { ...model.make, args: { ...args, faces } } as StoredDef['make'] } });
+    }
+    return this.panels.get(key) ?? undefined;
+  }
   private selfDrawn(kind: string): Drawn | undefined {
     const d = this.defined(kind);
     if (d) return d.follow?.laid || hasTextFaces(d.def as SignDef) ? d : undefined;
@@ -551,6 +564,9 @@ export class CreatorKinds {
         const prior = this.replaced.get(eid);
         // #9330: a def of the world's own that has the faces already is kept
         if (self && !self.follow?.laid && !prior && hasTextFaces(m.resolvedDef?.(e.def) as SignDef | undefined)) self = undefined;
+        const model = self && !self.follow?.laid ? m.resolvedDef?.(prior?.original ?? e.def) as StoredDef | undefined : undefined;
+        const params = obj((e as Json).params) ?? undefined;
+        if (self && otherLook(model as SignDef, params)) self = this.onPanel(model!, params, self, n);
         if (!self) {
           if (prior && prior.shown === e.def) { upserts.push({ ...e, id: eid, def: prior.original, state: prior.state }); continue; }
           this.replaced.delete(eid);

@@ -67,3 +67,33 @@ export function signState(def: SignDef | null | undefined, kind: SignKind | null
 /** Whether a drawn thing's state says already what `signState` would (an absent key is an empty one). */
 export const saysAlready = (state: Json | undefined, want: Record<string, string | boolean>): boolean =>
   Object.entries(want).every(([k, v]) => (state?.[k] ?? (typeof v === 'string' ? '' : false)) === v);
+
+type Box = { kind?: string; at?: number[]; size?: number[]; tint?: string; color?: string; when?: string };
+type LookDef = SignDef & { params?: Record<string, unknown>; palette?: Record<string, string> };
+const chosen = (def: LookDef, params: Json | undefined, key: string) => params?.[key] ?? obj(def.params?.[key])?.default;
+const shapesOf = (def: LookDef) => (obj(obj(def.make)?.args)?.shapes ?? []) as Box[];
+/** Whether a thing of the scene was given another of its library model's looks than the one it comes in (a wall board
+ *  made a blackboard). An entry's own shape is one look, so such a thing keeps its model. */
+export const otherLook = (def: LookDef | null | undefined, params: Json | undefined): boolean => !!def && shapesOf(def).some((s) => {
+  const key = /^([\w-]+)=/.exec(s.when ?? '')?.[1];
+  return key !== undefined && key in (def.params ?? {}) && chosen(def, params, key) !== chosen(def, undefined, key);
+});
+/** The entry's faces on the panel of the look the thing has, in the panel's colour and in front of what is drawn on it
+ *  (a corkboard's papers); null when a face finds no panel there. */
+export function panelFaces(def: LookDef, params: Json | undefined): (faces: readonly Json[]) => Json[] | null {
+  const seen = shapesOf(def).filter((s) => s.kind === 'box' && s.at?.length === 3 && s.size?.length === 3 && (!s.when || String(chosen(def, params, s.when.split('=')[0]!)) === s.when.split('=')[1]));
+  const front = (s: Box) => s.at![2]! + s.size![2]! / 2;
+  return (faces) => {
+    const out = faces.map((f) => {
+      const at = f.at as number[], w = f.w as number, h = f.h as number;
+      if (f.yaw || f.pitch) return null;
+      const over = seen.filter((s) => Math.abs(front(s) - at[2]!) < 0.05 && Math.abs(s.at![0]! - at[0]!) < (s.size![0]! + w) / 2 && Math.abs(s.at![1]! - at[1]!) < (s.size![1]! + h) / 2);
+      const panel = over.filter((s) => s.size![0]! >= 0.9 * w && s.size![1]! >= 0.9 * h && Math.hypot(s.at![0]! - at[0]!, s.at![1]! - at[1]!) < 0.1).sort((a, b) => front(b) - front(a))[0];
+      const bg = panel && (panel.color ?? def.palette?.[panel.tint ?? '']);
+      if (!bg || !/^#[0-9a-f]{6}$/i.test(bg)) return null;
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(bg.slice(i, i + 2), 16)) as [number, number, number], dark = 0.3 * r + 0.59 * g + 0.11 * b < 110;
+      return { ...f, at: [at[0], at[1], Math.max(...over.map(front)) + 0.003], bg, off: bg, ink: dark ? '#f2efe6' : '#1d2a3a' } as Json;
+    });
+    return out.every((f) => f) ? (out as Json[]) : null;
+  };
+}

@@ -28,11 +28,11 @@ const newest = (kind: string) => placedDef(kind) as unknown as typeof LIB[number
 const Q = 1 << 30;
 
 /** The page with one thing of `kind`: `origin` for one of the world's own scene, drawn there by `def`. */
-function page(kind: string, origin?: string, def = newest(`eden:${kind}`)) {
+function page(kind: string, origin?: string, def = newest(`eden:${kind}`), params?: Json) {
   const k = new CreatorKinds(), e = entry(kind), id = `t.${kind}`, eid = origin ?? entityId(id);
   k.addFollows(Object.fromEntries(ENTRIES));
   const defs = new Map<string, unknown>(LIB.map((d) => [d.ref, d]));
-  const entities = new Map<string, Json>(origin ? [[origin, { id: origin, def: def.ref, p: [3, 0, 4], yaw: 1 }]] : []);
+  const entities = new Map<string, Json>(origin ? [[origin, { id: origin, def: def.ref, p: [3, 0, 4], yaw: 1, ...(params ? { params } : {}) }]] : []);
   const layer = { seq: 1, model: { entities, defs, resolvedDef: (r: string) => defs.get(r) } };
   let seq = 1;
   return { eid, entity: () => entities.get(eid)!, def: () => defs.get(entities.get(eid)!.def as string) as typeof LIB[number],
@@ -86,6 +86,41 @@ for (const origin of [undefined, 'e_0badcafe'] as const) {
     p.forget();
   });
 }
+
+for (const [variant, dark] of [['blackboard', true], ['corkboard', false]] as const) test(`#9330: a ${variant} of the scene stays one, with what is written on it on its own panel`, () => {
+  const p = page('wall_board', 'e_0badcafe', undefined, { variant }), was = p.def();
+  type Face = { at: number[]; bg: string; ink: string; shows: string };
+  p.feed({});
+  assert.equal(p.def(), was, 'an empty one is left as it was');
+  p.feed({ words: 'Supper at six' });
+  const args = (p.def().make as { args: { shapes: unknown[]; faces: Face[] } }).args, face = args.faces[0]!;
+  assert.deepEqual(args.shapes, (was.make as { args: { shapes: unknown[] } }).args.shapes, 'its model');
+  assert.equal(face.shows, 'words'); assert.equal(wordsOf(p.eid, 'words'), 'Supper at six');
+  assert.equal(face.bg, (was as { palette?: Record<string, string> }).palette![dark ? 'black' : 'cork']); assert.equal(face.ink, dark ? '#f2efe6' : '#1d2a3a');
+  assert.ok(face.at[2]! > 0.0315, 'in front of the lines and papers on it');
+  assert.deepEqual((p.entity() as Json).params, { variant });
+  p.feed({});
+  assert.equal(p.def(), was, 'and so is a wiped one');
+  p.forget();
+});
+test('#9330: a thing of the scene in another look than its model comes in keeps that look, whatever its kind', () => {
+  type Shapes = { make: { args?: { shapes?: { when?: string }[] } }; params?: Record<string, { default?: unknown; values?: string[] }> };
+  const looked: string[] = [];
+  for (const kind of ENTRIES.keys()) {
+    const lib = newest(kind) as (ReturnType<typeof newest> & Shapes) | undefined, name = kind.replace('eden:', '');
+    for (const [key, of] of Object.entries(lib?.params ?? {})) for (const value of of.values ?? []) {
+      if (value === of.default || !lib!.make.args?.shapes?.some((x) => x.when === `${key}=${value}`)) continue;
+      const p = page(name, 'e_0badcafe', lib, { [key]: value }), texts = Object.keys(followKind(entry(name)).textFields ?? {});
+      p.feed({});
+      assert.equal(p.def(), lib, `${kind}, ${key} ${value}, without words`);
+      p.feed(Object.fromEntries(texts.map((t) => [t, 'Tonight'])));
+      assert.deepEqual((p.def() as unknown as Shapes).make.args!.shapes, lib!.make.args!.shapes, `${kind}, ${key} ${value}, with words`);
+      assert.deepEqual((p.entity() as Json).params, { [key]: value });
+      p.forget(); looked.push(`${name} ${value}`);
+    }
+  }
+  for (const x of ['wall_board blackboard', 'wall_board corkboard', 'television flat']) assert.ok(looked.includes(x), x);
+});
 
 test('#9330: a television draws the picture its state names, with a face for words in the same mesh', async () => {
   (globalThis as { location?: unknown }).location ??= { pathname: '/', search: '', hash: '', origin: 'http://offline.invalid', href: 'http://offline.invalid/' };
