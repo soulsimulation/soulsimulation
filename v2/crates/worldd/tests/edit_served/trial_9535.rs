@@ -67,7 +67,7 @@ fn trial_9535_a_world_with_an_old_kind_starts_and_its_act_still_works() {
     let (mut sequence, mut planned) = (0, 0);
     let record = |kind: &str, word: &str| {
         format!(
-            r#"{{"format":"souls-entry/1","kind":"garden:{kind}","owner":"thing","state":{{"rung":{{"n":28,"type":"int","default":0,"min":0,"max":9,"audience":{{"rule":"everyone"}}}}}},"forms":{{"ring":{{"who":"anyone","starts":"act","steps":[],"needs":[],"effects":[{{"change":"set","field":"rung","by":1,"{word}":"rang"}}]}}}},"geometry":{{"bounds_mm":[600,300,600]}},"text":{{"name":"{kind}"}}}}"#
+            r#"{{"format":"souls-entry/1","kind":"garden:{kind}","owner":"thing","state":{{"rung":{{"n":28,"type":"bool","default":false,"audience":{{"rule":"everyone"}}}}}},"forms":{{"ring":{{"who":"anyone","starts":"act","steps":[],"needs":[],"effects":[{{"change":"set","field":"rung","to":true,"{word}":"rang"}}]}},"hush":{{"who":"anyone","starts":"act","steps":[],"needs":[],"effects":[{{"change":"set","field":"rung","to":false,"{word}":"hushed"}}]}}}},"geometry":{{"bounds_mm":[600,300,600]}},"text":{{"name":"{kind}"}}}}"#
         )
     };
     let define = |r: &str| Op::Place {
@@ -129,9 +129,9 @@ fn trial_9535_a_world_with_an_old_kind_starts_and_its_act_still_works() {
     println!("new program: listening on the old world's folder");
     let mut hand = Hand::new(&socket, &w, w.souls[0]);
     hand.sequence = 100;
-    let got = hand.act("garden:ring", thing, BTreeMap::new());
-    println!("new program, ring: {got:?} -> {:?}", rung());
-    assert_eq!((got.kind, rung()), (1, Some(Value::Uint(2))));
+    let got = hand.act("garden:hush", thing, BTreeMap::new());
+    println!("new program, hush: {got:?} -> {:?}", rung());
+    assert_eq!((got.kind, rung()), (1, Some(Value::Uint(0))));
     let mut world = connect_socket(&socket);
     // One more thing of the old kind is placed.
     let got = edit(
