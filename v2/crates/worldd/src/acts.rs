@@ -3080,14 +3080,15 @@ impl Reach for Sight<'_> {
         out: &[Effect],
         body: Id,
         node: Id,
-        form: &str,
-        args: &skills::form_runner::Args,
+        (form, args): (&str, &skills::form_runner::Args),
+        others: &BTreeMap<u64, Vec<Id>>,
     ) -> Result<(), Told> {
         let at = self.tree.handle(node).and_then(|h| self.tree.node(h));
         at.and_then(|n| entry_in(self.kinds, self.tree, &n))
             .map_or(Ok(()), |entry| {
                 let asked = (&*entry, form, args);
-                crate::needs::landing(self.tree, self.kinds, out, body, node, asked, self.now)
+                let world = (self.tree, None, self.kinds, out, Some(others));
+                crate::needs::landing(world, body, node, asked, self.now)
             })
     }
 
@@ -5746,6 +5747,11 @@ impl Acts {
         hidden_from(tree, &self.kinds, id, body)
     }
 
+    /// Whether an answer to `to` may name the body `id` ([`crate::closed::Closed::tells_of`]); else it says "somebody".
+    fn tells_of(&self, tree: &Tree, id: Id, to: Id) -> bool {
+        crate::closed::Closed::of(self.kinds.obj().unwrap_or(&[])).tells_of(tree, id, Some(to))
+    }
+
     /// #9143: how many may hold link `link` (its name on the tree, `<namespace>:<link>`) of the thing `thing`, by its
     /// kind's entry (`links.<link>.most`): what an order to wait in line for that role is checked against. None: the
     /// thing's entry has no such link.
@@ -6367,7 +6373,8 @@ impl Acts {
     /// the next member, or, when it was the last, is only taken down. A membership change only: the body is not moved and the form is not run for it. The first entry at each
     /// thing carries `souls:member-gone` (1 the thing, 2 the body, 3 the Soul, 4 since when it has been away, 5 `1` when a
     /// link it passed on found nobody left to take it: the round is over; 6, #7028, the refusal's name when a link could
-    /// not be passed on and was only taken down, the round over), so the rest are told why. A member away
+    /// not be passed on and was only taken down, the round over), so the rest are told why. 2 and 3 are `souls:somebody`
+    /// for a body not everyone there may see (#9552, [`crate::engine::told_of`]). A member away
     /// holds up no round: without this a turn whose holder's agent dropped would wait for it.
     pub fn away_leaves(
         &mut self,
@@ -6390,6 +6397,10 @@ impl Acts {
                 name: "away-leave-unwritten",
                 detail: format!("the world's write of this leave was refused {n} times"),
             });
+        if nodes.is_empty() {
+            return Vec::new();
+        }
+        let closed = crate::assembly::closed_kinds(&self.kinds);
         let in_use = self.forms.in_use();
         let mut out = Vec::new();
         for node in nodes {
@@ -6410,10 +6421,16 @@ impl Acts {
                 now,
                 no_pass.clone(),
             );
+            // #9552: one that not everyone there may see is somebody, by the rule of a crew's own word.
+            let named = crate::engine::told_of(tree, &closed, node, false, body);
+            let who = |id: Id| match named {
+                true => id.to_value(),
+                false => Value::Text(Name::new("souls:somebody").expect("a name")),
+            };
             let mut fields = BTreeMap::from([
                 (1, node.to_value()),
-                (2, body.to_value()),
-                (3, soul.to_value()),
+                (2, who(body)),
+                (3, who(soul)),
                 (4, Value::Uint(u64::try_from(since).unwrap_or(0))),
                 (5, Value::Uint(u64::from(ended))),
             ]);
@@ -8146,7 +8163,7 @@ impl Acts {
             let by: Vec<_> = by
                 .into_iter()
                 .map(|(id, far, still)| {
-                    let seen = !self.hides_from(tree, id, body);
+                    let seen = self.tells_of(tree, id, body);
                     (seen.then_some((id, far)), still)
                 })
                 .collect();
@@ -8195,6 +8212,7 @@ impl Acts {
                             &entry,
                             &a.form,
                             &a.args,
+                            &a.empty,
                             now,
                         )
                     });
@@ -8453,19 +8471,20 @@ impl Acts {
         // the one hiding rule, no entry is written and the one who waits reads "somebody".
         let mut words = BTreeMap::new();
         for w in std::mem::take(&mut self.forms.in_way) {
-            let hidden =
-                self.hides_from(tree, w.by, w.waiter) || self.hides_from(tree, w.waiter, w.by);
-            if w.tell && !hidden {
+            let closed = crate::closed::Closed::of(self.kinds.obj().unwrap_or(&[]));
+            let told = closed.tells_both(tree, w.by, w.waiter);
+            if w.tell && told {
                 // #8941: the place's point, field 6, is public and logged ([`crate::unstick::place_shown`]).
-                let closed = crate::closed::Closed::of(self.kinds.obj().unwrap_or(&[]));
                 let thing = crate::unstick::thing_shown(&closed, tree, w.thing);
                 let shown = crate::unstick::place_shown(&closed, tree, w.thing, w.to);
                 self.forms
                     .out
                     .push(crate::unstick::in_way(&w, thing, shown));
             }
-            let by = (!hidden).then_some(w.by);
-            words.insert(w.intent, crate::unstick::way_waits(w.thing, by));
+            words.insert(
+                w.intent,
+                crate::unstick::way_waits(w.thing, told.then_some(w.by)),
+            );
         }
         std::mem::take(&mut self.forms.waits)
             .into_iter()
@@ -8526,7 +8545,7 @@ impl Acts {
         };
         let by: Vec<Option<Id>> = by
             .into_iter()
-            .map(|id| (!self.hides_from(tree, id, body)).then_some(id))
+            .map(|id| self.tells_of(tree, id, body).then_some(id))
             .collect();
         Settle::Full(refusal(PLACE_FULL, place_full(thing, within, &by)))
     }
@@ -8548,8 +8567,7 @@ impl Acts {
                 let why = why.filter(|_| e.how.as_str() == BLOCKED).or(e.why);
                 let why = match named.get(&e.run) {
                     Some(&by)
-                        if self.hides_from(tree, by, e.body)
-                            || self.hides_from(tree, e.body, by) =>
+                        if !self.tells_of(tree, by, e.body) || !self.tells_of(tree, e.body, by) =>
                     {
                         why.map(|w| crate::unstick::unnamed(&w, by))
                     }
