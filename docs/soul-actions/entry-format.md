@@ -1205,7 +1205,8 @@ not prove visible contact.
   takes down from whoever holds it (`unlink` `from: "all"`) and then links the actor, in one act, so it always has
   at most one holder and never sticks. A turn that goes round is the same link passed on: the card table's
   (`content/kinds/games/card_table.json`, #6485) `play_card` unlinks the actor's `turn` and links it `from:
-  {"next": "player"}`, so a round of any size plays in joining order; a player who left is not in it, and `leave`
+  {"next": "player"}`, so a round of any size plays in joining order (an effect has no condition: the round's fourth card,
+  which keeps the turn, is a second act, `play_fourth_card`, whose need begins where `play_card`'s ends, #9298); a player who left is not in it, and `leave`
   passes the leaver's turn on (`unlink` with `to: {"next": "player"}`), if it holds it, before its role, so the table
   never waits for one who has gone; the last player leaving with the turn ends the round. A member whose Soul's client
   is away two minutes is taken out the same way by the world where its thing's own leave passes a link on or takes back

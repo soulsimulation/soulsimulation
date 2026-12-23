@@ -51,6 +51,17 @@ fn all_there(g: &Game, what: &str) {
     }
 }
 
+/// `k` plays its card: the fourth of a round by the act that is for it (#9298), any other by `play_card`.
+fn play(g: &mut Game, k: usize) {
+    let three = count(&g.now(), wheel(), 30, 0) == 3;
+    let verb = if three {
+        "test:play_fourth_card"
+    } else {
+        "test:play_card"
+    };
+    g.ok(k, verb, 60);
+}
+
 /// A round with a player who leaves in the middle (by the table's own `leave`, then by rising), one who comes in late, the
 /// pile taken and a new deal.
 #[test]
@@ -81,7 +92,7 @@ fn i8854_pack_pile_and_hands_add_up_after_every_step_also_when_a_player_leaves_o
         assert_eq!(cards(&g.now()), (41, 2, [4, 0, 5]), "{how}: one left");
         let turn = holders(&g.now(), ":turn")[0];
         g.ok(turn, "test:play_card", 60);
-        g.ok(2 - turn, "test:play_card", 60);
+        g.ok(2 - turn, "test:play_fourth_card", 60);
         assert_eq!(cards(&g.now()), (41, 4, [3, 0, 4]), "{how}: the trick");
         g.ok(2 - turn, "test:take_the_pile", 20);
         g.ok(2, "test:deal", 20);
@@ -123,7 +134,7 @@ fn i8854_an_empty_hand_plays_nothing_and_draws_five() {
         assert_eq!(cards(&g.now()), was, "{verb}: nothing moved");
     };
     for _ in 0..4 {
-        g.ok(0, "test:play_card", 60);
+        play(&mut g, 0);
     }
     refused(&mut g, "test:draw_a_hand");
     g.ok(0, "test:take_the_pile", 20);
@@ -189,7 +200,7 @@ fn i8880_a_player_has_one_hand_and_is_told_how_to_be_dealt_in_again() {
     assert!(why.ends_with("next: leave"), "{why}");
     g.ok(0, "test:deal", 20);
     for _ in 0..4 {
-        g.ok(0, "test:play_card", 60);
+        play(&mut g, 0);
     }
     g.ok(0, "test:take_the_pile", 20);
     g.ok(0, "test:deal", 20);
@@ -264,7 +275,7 @@ fn i8880_the_refused_deal_names_steps_that_work() {
     g.sit(0, 200);
     g.ok(0, "test:deal", 20);
     for _ in 0..4 {
-        g.ok(0, "test:play_card", 60);
+        play(&mut g, 0);
     }
     g.ok(0, "test:take_the_pile", 20);
     assert_eq!(cards(&g.now()), (51, 4, [1, 0, 0]));
@@ -1214,7 +1225,7 @@ fn i9210_four_who_set_off_for_the_card_table_together_are_all_seated_and_play() 
     let mut played = Vec::new();
     for _ in 0..4 {
         let k = turn(&g);
-        g.ok(k, "test:play_card", 60);
+        play(&mut g, k);
         played.push(k);
     }
     played.sort_unstable();
@@ -1247,5 +1258,58 @@ fn i9210_one_who_sits_in_during_a_round_draws_its_hand_and_plays_in_turn() {
     g.ok(1, "test:play_card", 60);
     assert_eq!(cards(&g.now()), (42, 2, [4, 4, 0]), "both played");
     all_there(&g, "one came in during the round");
+    g.world.stop();
+}
+
+/// #9298: the table names the Soul who must take the pile. Three play two rounds in a row: at three cards down
+/// `play_card` is refused, naming the act for the fourth, and that act is refused before then; the fourth card leaves
+/// the turn with the one who played it, whose card is on top. Before, the turn went on to a Soul who could do nothing.
+/// Only that one can take the pile, also after a restart, and when it leaves instead both marks go to the next player,
+/// who does.
+#[test]
+fn i9298_the_fourth_card_keeps_the_turn_with_the_one_who_takes_the_pile() {
+    let mut g = Game::new(false);
+    let marks = |g: &Game| (holders(&g.now(), ":turn"), holders(&g.now(), ":top"));
+    // The first round, 0 dealing: 0, 1, 2 and 0 play.
+    g.ok(0, "test:deal", 20);
+    for k in [0, 1, 2] {
+        let why = refused(&mut g, k, "test:play_fourth_card");
+        assert!(
+            why.starts_with("field_differs: ") && why.contains("with fewer than three down"),
+            "{why}"
+        );
+        g.ok(k, "test:play_card", 60);
+    }
+    let why = refused(&mut g, 0, "test:play_card");
+    assert!(
+        why.starts_with("field_differs: ") && why.contains("play_fourth_card"),
+        "{why}"
+    );
+    g.ok(0, "test:play_fourth_card", 60);
+    assert_eq!(marks(&g), (vec![0], vec![0]), "its turn, its card on top");
+    g = g.reopen();
+    assert_eq!(marks(&g), (vec![0], vec![0]), "after a restart");
+    for k in [1, 2] {
+        refused(&mut g, k, "test:take_the_pile");
+    }
+    for verb in ["test:play_card", "test:play_fourth_card"] {
+        let why = refused(&mut g, 0, verb);
+        assert!(why.contains("(take_the_pile)"), "{verb}: {why}");
+    }
+    g.ok(0, "test:take_the_pile", 20);
+    assert_eq!(marks(&g), (vec![], vec![]), "the round is over");
+
+    // The second, 1 dealing: 1, 2, 0 and 1 play, and 1 leaves with the pile not taken.
+    g.ok(1, "test:deal", 20);
+    for k in [1, 2, 0, 1] {
+        play(&mut g, k);
+    }
+    assert_eq!(marks(&g), (vec![1], vec![1]), "the second round");
+    g.ok(1, "test:leave", 200);
+    assert_eq!(marks(&g), (vec![2], vec![2]), "both to the next player");
+    refused(&mut g, 0, "test:take_the_pile");
+    g.ok(2, "test:take_the_pile", 20);
+    g.ok(0, "test:deal", 20);
+    all_there(&g, "two rounds in a row");
     g.world.stop();
 }
