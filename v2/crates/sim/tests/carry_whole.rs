@@ -1,5 +1,5 @@
 //! #9440: the open ground's fixed geometry is kept between a carry's readings ([`Fixed::of`]) and is always what a
-//! reading afresh gives ([`Fixed::afresh`]), box for box and in its order: on a village with raised floors, stairs and
+//! reading afresh gives ([`Fixed::afresh`]), box for box and in its order: on the test world with raised floors, stairs and
 //! a thing whose origin is 60 m from its box, after things come, go, move, are carried and set down, change their boxes
 //! or are built on, on two copies of one world read in turn. And a reading with nothing changed reads each node about
 //! once.
@@ -24,7 +24,7 @@ use std::time::Instant;
 
 const M: i64 = 1_000_000;
 
-/// Added to the village: a platform with treads on its open edges, a stage with a flight of steps, and a thing whose
+/// Added to the test world: a platform with treads on its open edges, a stage with a flight of steps, and a thing whose
 /// one box stands by the platform while its origin is 60 m off.
 const MORE: &str = r#"[
   {"id": "x_low", "def": "x-deck@1", "ref": "x-deck@1", "parent": null, "pose": [90000, 0, 0, 0],
@@ -49,13 +49,9 @@ const MORE: &str = r#"[
    "floors": [{"level": 1, "y": 900, "polygon": [[-2500, -1500], [2500, -1500], [2500, 1500], [-2500, 1500]]}]}
 ]"#;
 
-/// The village's facts with [`MORE`] and `extra` plain boxes in a far field.
-fn village(extra: usize) -> Import {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../worlds/templates/pond-village/facts.json"
-    );
-    let text = std::fs::read_to_string(path).expect("the village");
+/// The test world with [`MORE`] and `extra` plain boxes in a far field.
+fn town(extra: usize) -> Import {
+    let text = testworld::generate(1, 200).expect("the test world").text;
     let more = MORE.trim().trim_start_matches('[').trim_end_matches(']');
     let field: String = (0..extra)
         .map(|k| {
@@ -75,7 +71,7 @@ fn village(extra: usize) -> Import {
     };
     let text = put(text, "\"things\":[", &format!("{more}{field},"));
     let text = put(text, "\"kinds\":[", kinds);
-    import_eden::load(&text).expect("the village loads")
+    import_eden::load(&text).expect("the test world loads")
 }
 
 /// Two rack parts and a load that is no rack part.
@@ -258,9 +254,9 @@ impl World {
         tree.commit(&self.header, &part, &self.rules).unwrap();
     }
 
-    /// A thing comes, goes, or has its boxes changed, among the platforms and in the village.
+    /// A thing comes, goes, or has its boxes changed, among the platforms and in the building.
     fn change(&mut self, tree: &mut Tree) {
-        // Where its box goes: about one of the raised floors, or anywhere from them to the village, on the ground or as
+        // Where its box goes: about one of the raised floors, or anywhere from them to the square, on the ground or as
         // high as a floor.
         let mm = |v: u64, half: i64| (v as i64 - half) * 1_000;
         let [x, z] = [self.any(130_000), self.any(12_000)];
@@ -369,7 +365,7 @@ fn held(tree: &Tree, ground: Id, after: &str) -> usize {
 
 #[test]
 fn the_ground_kept_is_the_ground_after_every_change() {
-    let mut im = village(0);
+    let mut im = town(0);
     let mut w = world(&im);
     let mut counts = BTreeSet::new();
     for k in 0..300 {
@@ -385,7 +381,7 @@ fn the_ground_kept_is_the_ground_after_every_change() {
 /// the ground's child, then the ledge's.
 #[test]
 fn a_crate_on_a_raised_floor_changes_the_porch_beside_it() {
-    let mut im = village(0);
+    let mut im = town(0);
     let mut w = world(&im);
     let ledge = im.nodes["x_ledge"];
     let deck = im.tree.node(im.tree.handle(ledge).unwrap()).unwrap();
@@ -464,7 +460,7 @@ fn nothing_out_of_reach_matters(tree: &Tree, after: &str) -> (usize, String) {
 /// raised floor.
 #[test]
 fn what_is_out_of_a_floors_reach_changes_no_tread() {
-    let mut im = village(0);
+    let mut im = town(0);
     let mut w = world(&im);
     let mut seen = BTreeSet::new();
     for k in 0..400 {
@@ -496,7 +492,7 @@ fn what_is_out_of_a_floors_reach_changes_no_tread_on_eden() {
 /// and a copy of it with an act tried on it.
 #[test]
 fn two_copies_of_a_world_never_answer_for_each_other() {
-    let im = village(0);
+    let im = town(0);
     let mut w = world(&im);
     let (mut a, mut b) = (im.tree.frozen(), im.tree.frozen());
     let mut other = Vec::new();
@@ -510,13 +506,13 @@ fn two_copies_of_a_world_never_answer_for_each_other() {
     }
 }
 
-/// Loads lifted, carried and set down among the platforms and in the village: a rack part, a sheet and a table. A load
+/// Loads lifted, carried and set down among the platforms and in the building: a rack part, a sheet and a table. A load
 /// in its crew's hands is nowhere on the ground, and one set down is where it lies.
 #[test]
 fn a_load_leaves_the_ground_as_it_is_lifted_and_is_on_it_again_set_down() {
     const CREW: &str =
         "test:crew@1220aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    let im = village(0);
+    let im = town(0);
     let mut w = world(&im);
     let mut tree = im.tree.frozen();
     let name = |s: &str| Name::new(s).unwrap();
@@ -665,7 +661,7 @@ fn same_answers(im: &mut Import, step: usize) {
 
 #[test]
 fn a_load_is_answered_alike_from_the_ground_kept_and_afresh() {
-    same_answers(&mut village(0), 31);
+    same_answers(&mut town(0), 13);
 }
 
 #[test]
@@ -680,7 +676,7 @@ fn a_load_is_answered_alike_on_eden() {
 #[test]
 fn a_reading_with_nothing_changed_reads_no_geometry() {
     let count = |more: usize| {
-        let im = village(more);
+        let im = town(more);
         let (t, g) = (&im.tree, im.nodes["ground"]);
         Fixed::of(t, g).unwrap();
         t.reset_reads();
