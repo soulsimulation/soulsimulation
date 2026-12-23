@@ -951,6 +951,68 @@ fn i8776_a_carrier_held_short_of_its_place_ends_by_name_with_its_front_standing(
     );
 }
 
+/// #10138: a carrier that is to stand exactly on its place, stopped 6 mm short of it (the fake's gap, as a body that
+/// touches it), its front standing, ends by name after the same stall watch: on main it pressed on for good. One that
+/// nothing stops comes to stand on its place to the micrometre, asks for no more and never ends.
+#[test]
+fn i10138_a_carrier_held_millimetres_short_of_its_exact_place_ends_by_name() {
+    let off = [-2_000_000, 0];
+    let exact = || {
+        let arrival = skills::close::FollowArrival::Exact { tick: TICK };
+        Follow::at(id(2), off, None).with_arrival(arrival)
+    };
+    let place = |x: i64| Vec3::new(x, 0, 500_000);
+    let front = |x: i64| Vec3::new(x - off[0], 0, 500_000);
+    let from = place(599_000);
+    let mut f = exact();
+    let mut h = fake(from, front(605_000));
+    let mut ended = None;
+    for n in 0..400u32 {
+        match f.step(&mut h) {
+            Progress::Going => {}
+            other => {
+                ended = Some((n, other));
+                break;
+            }
+        }
+        assert!(h.held, "tick {n}");
+        h.now += TICK;
+    }
+    println!("#10138: held 6 mm short: {ended:?}");
+    let (n, how) = ended.expect("it ended");
+    assert_eq!(how, Progress::Failed(name(NO_WAY)));
+    assert!(n <= STALL_END + 2, "tick {n}");
+    assert_eq!(h.me, from, "it stands where it was stopped");
+
+    // So does one that steps to and fro there, half a millimetre and one and a half short in turn, as seen served.
+    let mut f = exact();
+    let mut h = fake(place(604_500), front(605_000));
+    let mut ended = None;
+    for n in 0..400u32 {
+        match f.step(&mut h) {
+            Progress::Going => {}
+            other => {
+                ended = Some((n, other));
+                break;
+            }
+        }
+        h.me = place(if n % 2 == 0 { 603_500 } else { 604_500 });
+        h.now += TICK;
+    }
+    println!("#10138: stepping to and fro: {ended:?}");
+    let (n, how) = ended.expect("it ended");
+    assert_eq!(how, Progress::Failed(name(NO_WAY)));
+    assert!(n <= STALL_END + 2, "tick {n}");
+
+    let mut f = exact();
+    let mut h = fake(place(300_000), front(500_000));
+    for n in 0..400u32 {
+        assert_eq!(f.step(&mut h), Progress::Going, "tick {n}");
+        h.now += TICK;
+    }
+    assert_eq!(h.me, place(500_000), "on its place");
+}
+
 /// #8776: a carrier after a front that walks slowly (0.2 m/s, a seventh of walking pace) for 10 s, then stands, never
 /// ends: it makes the way it asks for. It stands within 50 mm of its place two seconds after the front stops.
 #[test]

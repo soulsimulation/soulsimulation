@@ -6358,6 +6358,45 @@ impl Engine {
             )?;
             return Ok(None);
         }
+        if now % 200_000 < 50_000 {
+            let hands = self.activities.members(crew).unwrap_or_default();
+            eprintln!(
+                "PROBE {} {} crew {} judging {} busy {} finishing {} commits {} landings {} riding {} parked {} kept {} walking {:?} led {:?} {:?}",
+                std::process::id(),
+                now / 100_000,
+                show(crew),
+                self.judging(crew, now),
+                self.crew_busy(crew),
+                self.finishing_holds.contains_key(&crew),
+                self.carry_commits.contains_key(&crew),
+                self.carry_landings.contains_key(&crew),
+                self.riding.iter().any(|(a, _)| *a == crew),
+                self.raise_parked(crew),
+                self.kept.contains_key(&crew),
+                walking.iter().map(|w| show(w.1)).collect::<Vec<_>>(),
+                self.led.get(&crew).and_then(|l| l.goal),
+                hands
+                    .iter()
+                    .map(|h| (
+                        show(h.body),
+                        c.body(h.body).map(|p| (
+                            p.pose.position.x,
+                            p.pose.position.z,
+                            p.linear.x,
+                            p.linear.z
+                        )),
+                        c.input(h.body).map(|v| (v.velocity.x, v.velocity.z)),
+                        (
+                            busy(crew, h.body),
+                            b.asking(h.body),
+                            b.moving(h.body).is_some()
+                        ),
+                        b.orders.open(h.body).map(|o| format!("{:?}", o.what)),
+                        b.orders.ended(h.body).map(|e| e.1),
+                    ))
+                    .collect::<Vec<_>>()
+            );
+        }
         if self.working(c, crew, now) || self.raise_parked(crew) || self.kept.contains_key(&crew) {
             // #8717: nothing is asked of this crew on this pass, so nothing is said of its settling either. A crew
             // whose carry is broken off and kept is not counted either: that break-off sets the part down (part 1b).
@@ -6621,6 +6660,15 @@ impl Engine {
                     given_up = Some((front, unsettled(mover, waited)));
                     unsettles = true;
                 }
+            }
+            if now % 200_000 < 50_000 {
+                eprintln!(
+                    "PROBE {} {} SILENT-BRANCH crew {} gaps {gaps:?} given up {}",
+                    std::process::id(),
+                    now / 100_000,
+                    show(crew),
+                    given_up.is_some()
+                );
             }
             if given_up.is_none() {
                 return Ok(None);
