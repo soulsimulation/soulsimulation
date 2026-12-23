@@ -2733,34 +2733,61 @@ impl<'a> About<'a> {
     /// thing's floor, walls. As a floor's scene reads its own thing's: what is carried is passed over with what it
     /// holds, and a door is its doorway's.
     pub fn boxes(&self, thing: Handle, bb: [i64; 4], out: &mut Vec<Solid>) -> Result<(), String> {
-        let tree = self.tree;
         let near = self.reach.iter().filter(|(_, r)| meets(*r, bb));
         for &(top, _) in near {
-            let mut stack = vec![top];
-            while let Some(h) = stack.pop() {
-                if h == thing || carried(tree, h) {
-                    continue;
+            standing(self.tree, self.ground, top, Some(thing), &mut |b| {
+                if meets(bounds_of(&b.ring), bb) {
+                    out.push(b);
                 }
-                let n = tree.node(h).ok_or("a node that is gone")?;
-                let (k, f) = (plain(n.kind().as_str()), n.fields());
-                let holds = f.contains_key(&F_SOLIDS) && !f.contains_key(&F_OPEN_DOOR_LINK);
-                if holds && k != FLOOR && k != ROOM && k != WINDOW && k != PLACE {
-                    // A path or area thing at the root of the open ground carries world-frame geometry (N1's export).
-                    let shaped = f.contains_key(&F_OUTLINE) || f.contains_key(&F_LINE);
-                    let x = match shaped && h == top {
-                        true => Xform::IDENTITY,
-                        false => xform_to(tree, h, self.ground)?,
-                    };
-                    let from = out.len();
-                    solids_of(tree, h, &x, out)?;
-                    let far = out.split_off(from).into_iter();
-                    out.extend(far.filter(|b| meets(bounds_of(&b.ring), bb)));
-                }
-                stack.extend(tree.children(h).unwrap_or(&[]).iter().copied());
-            }
+            })?;
         }
         Ok(())
     }
+
+    /// Round each box of the nodes `ids` and what they hold, as [`About::boxes`] reads them: where a change to them may
+    /// put something by a crossing or take it away. Box by box: an orchard fills its trees' places, not all between.
+    pub fn filled(tree: &Tree, ground: Handle, ids: &[Id]) -> Result<Vec<[i64; 4]>, String> {
+        let mut out = Vec::new();
+        for h in ids.iter().filter_map(|&n| tree.handle(n)) {
+            if h != ground {
+                standing(tree, ground, h, None, &mut |b| out.push(bounds_of(&b.ring)))?;
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Gives `each` box of `top` and what it holds, but for `thing` and what that holds ([`About::boxes`]).
+fn standing(
+    tree: &Tree,
+    ground: Handle,
+    top: Handle,
+    thing: Option<Handle>,
+    each: &mut dyn FnMut(Solid),
+) -> Result<(), String> {
+    let root = tree.node(ground).ok_or("a node that is gone")?.id();
+    let mut stack = vec![top];
+    while let Some(h) = stack.pop() {
+        if Some(h) == thing || carried(tree, h) {
+            continue;
+        }
+        let n = tree.node(h).ok_or("a node that is gone")?;
+        let (k, f) = (plain(n.kind().as_str()), n.fields());
+        let holds = f.contains_key(&F_SOLIDS) && !f.contains_key(&F_OPEN_DOOR_LINK);
+        if holds && k != FLOOR && k != ROOM && k != WINDOW && k != PLACE {
+            // A path or area thing at the root of the open ground carries world-frame geometry (N1's export).
+            let shaped = f.contains_key(&F_OUTLINE) || f.contains_key(&F_LINE);
+            let x = match shaped && n.parent() == Some(root) {
+                true => Xform::IDENTITY,
+                false => xform_to(tree, h, ground)?,
+            };
+            let mut own = Vec::new();
+            solids_of(tree, h, &x, &mut own)?;
+            own.into_iter().for_each(&mut *each);
+        }
+        stack.extend(tree.children(h).unwrap_or(&[]).iter().copied());
+    }
+    Ok(())
 }
 
 /// Whether node `h` rides a slot its parent gives no point for (N19, #3341): a body's hands, a crew's carry. It is

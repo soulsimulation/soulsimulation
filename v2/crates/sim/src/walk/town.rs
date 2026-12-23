@@ -1797,6 +1797,13 @@ impl Town {
         let mut beside = Beside::default();
         let reaches = |t: &Tree| (basis.index.fills(t, &ids), basis.index.fills_alone(t, &ids));
         let was = reaches(base);
+        // The boxes of what changes, before it and after: the crossings by them the room check asks about again
+        // (#8498). None with the check off.
+        let boxes = |t: &Tree| match t.handle(ground).filter(|_| basis.room) {
+            Some(gh) => About::filled(t, gh, &ids),
+            None => Ok(Vec::new()),
+        };
+        let mut filled = boxes(base)?;
         let parent = |t: &Tree, n: Id| t.handle(n).and_then(|h| t.node(h)).and_then(|n| n.parent());
         let parents: BTreeMap<Id, Id> = touched
             .iter()
@@ -1808,11 +1815,7 @@ impl Town {
         ways = ways || part_ways(base);
         // A change on one thing's floor may cut back the treads of the floor beside it, which are the open ground's.
         let is = reaches(base);
-        // What the change itself fills, before it and after: the crossings the room check asks about again (#8498).
-        let filled = match basis.room {
-            true => [was.1.clone(), is.1.clone()].concat(),
-            false => Vec::new(),
-        };
+        filled.extend(boxes(base)?);
         if ways || touched.contains(&ground) {
             beside.fills = [was.0, is.0].concat();
         } else {

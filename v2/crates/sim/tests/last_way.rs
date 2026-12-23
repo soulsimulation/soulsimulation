@@ -216,8 +216,8 @@ fn a_floor_whose_other_way_leads_over_a_neighbours_keeps_its_own() {
     );
     let (room, bs) = read(&yard(&both), Size::Standard, true);
     let kept = kept_ways(&bs);
-    let afar = seen_from_afar(room, &bs, &kept);
-    assert_eq!((kept.len(), afar.len()), (1, 1));
+    let [afar, nowhere] = seen_from_afar(room, &bs, &kept);
+    assert_eq!((kept.len(), afar.len(), nowhere.len()), (1, 1, 0));
 }
 
 /// An edited town reads every crossing as one started from the same tree does (a restart), whichever of two joined
@@ -401,6 +401,6 @@ fn the_campus_keeps_every_floor_of_every_size() {
     let im = exported("mars-two.facts.json");
     assert_eq!(
         kept_in("the Mars campus", &im),
-        [[1, 0, 1], [2, 0, 2], [2, 0, 2]]
+        [[1, 0, 0], [2, 0, 1], [2, 0, 1]]
     );
 }

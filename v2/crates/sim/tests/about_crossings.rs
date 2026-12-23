@@ -10,8 +10,8 @@
 mod common;
 
 use common::yard::{
-    POST_A, Thing, Yard, crossings, house_and_roof, loft, moved, reached, replaced, right,
-    set_solids, stairs, standing, ways,
+    POST_A, Thing, Yard, crossings, edit, house_and_roof, loft, moved, reached, replaced, right,
+    set_solids, stairs, standing, ways, yard,
 };
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
@@ -276,6 +276,21 @@ fn a_part_by_very_many_flights_is_seen_by_all_of_them() {
     y.edit(&p, &all("kept"), "moved beside them");
     let p = moved(&y.town, posts, standing(ground, [0, 0, 500]));
     y.edit(&p, &all("open"), "and back");
+}
+
+/// A thing spread out on both sides of a flight, far from it (an orchard round a house): moving it reads no more
+/// things again than it does with the check off.
+#[test]
+fn a_part_spread_round_a_flight_but_by_none_of_it_reads_it_not_again() {
+    let mut round = part("round", [-2000, 0, 0], "[0, -9000, 50, 50, 0, 0, 3500]");
+    round.solids.push("[0, 9000, 50, 50, 0, 0, 3500]");
+    let read = [false, true].map(|room| {
+        let im = yard(&[two_ways(), round.clone()]);
+        let (mut t, nodes) = common::town_reading(im, b"souls/about/7", room);
+        let p = moved(&t, nodes["round"], standing(t.ground, [-1900, 0, 0]));
+        edit(&mut t, &p)
+    });
+    assert_eq!(read, [Some(0); 2]);
 }
 
 /// The control of [`POST`]: the same post as the loft's own box is refused the same (`tests/last_way.rs`).

@@ -344,17 +344,20 @@ pub fn anew(t: &Town) -> Town {
     Town::new_reading(t.tree.frozen(), t.ground, doors, true).expect("anew")
 }
 
-/// Commits `part` as an edit of a running world does: rebuilt off the clock, then installed. Whether the whole ground
-/// was built for it.
-pub fn edit(t: &mut Town, part: &Part) -> bool {
+/// Commits `part` as an edit of a running world does: rebuilt off the clock, then installed. How many things were read
+/// again for it, none when the whole ground was built.
+pub fn edit(t: &mut Town, part: &Part) -> Option<usize> {
     let (base, header) = (t.tree.frozen(), t.doors.header.clone());
     let (versions, basis, ground) = (t.versions.clone(), t.basis(), t.ground);
     let rebuilt =
         Town::rebuild(base, &header, ground, &versions, &basis, part).expect("the rebuild");
-    let whole = matches!(rebuilt.fresh, Fresh::Whole(_));
+    let read = match &rebuilt.fresh {
+        Fresh::Whole(_) => None,
+        Fresh::Squares(_, _, bs) | Fresh::Buildings(bs) => Some(bs.len()),
+    };
     t.install(rebuilt, part)
         .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));
-    whole
+    read
 }
 
 /// Every crossing of a town as it stands: whose, how it is read, its ends and its line.
@@ -376,7 +379,11 @@ pub struct Yard {
 
 impl Yard {
     pub fn of(things: &[Thing], fixture: &[u8]) -> Yard {
-        let (town, nodes) = super::town_reading(yard(things), fixture, true);
+        let (mut town, nodes) = super::town_reading(yard(things), fixture, true);
+        // A new thing is of a kind the world has ([`replaced`]).
+        let node = |t: &Thing| town.tree.node(town.tree.handle(nodes[t.name])?);
+        let kinds = things.iter().filter_map(node).map(|n| n.kind().clone());
+        town.doors.header.kinds = kinds.collect();
         let mut ways = BTreeMap::new();
         for t in things {
             let thing = nodes[t.name];
@@ -408,7 +415,8 @@ impl Yard {
     /// what was prepared on the ground as it was is known for old, and the ways are as `want` says.
     pub fn edit(&mut self, part: &Part, want: &[(&str, &str)], what: &str) {
         let old = self.town.basis();
-        assert!(!edit(&mut self.town, part), "{what}: all built again");
+        let read = edit(&mut self.town, part);
+        assert!(read.is_some(), "{what}: all built again");
         assert!(!old.same(&self.town.basis()), "{what}: another ground");
         let want: BTreeMap<&str, &str> = want.iter().copied().collect();
         assert_eq!(self.ways(), want, "{what}");
