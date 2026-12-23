@@ -583,7 +583,9 @@ impl Engine {
         let c = &b.runner.controller;
         let k = self.carries.get(&crew)?;
         let ground = k.ground;
-        let origin = sim::activity::carry::origin(t, k.board)?;
+        let origin = sim::activity::carry::origin(t, k.board);
+        eprintln!("wb: origin {:?} ground {ground:?}", origin.as_ref().map(|o| (o.frame.node, o.frame.slot, o.position)));
+        let origin = origin?;
         if origin.frame.node != ground || origin.frame.slot.is_some() {
             return None;
         }
@@ -616,6 +618,7 @@ impl Engine {
         };
         let (front_there, back_there) = (there(front)?, there(back)?);
         let way = apart(front, front_there);
+        eprintln!("wb: way {way}");
         if way <= skills::route::AT_SPOT || way > BACK_MOST {
             return None;
         }
@@ -624,23 +627,25 @@ impl Engine {
         for m in &d.crew {
             let feet = stands_on(t, c, ground, m.body).ok()?;
             if !way_is_ground(c, &b.town, ground, m.body, feet, there(feet)?) {
+                eprintln!("wb: no ground for a holder");
                 return None;
             }
         }
         // The whole of it at rest there: the set-down itself, planned on a copy, and that it lies where it lay.
         let mut trial = k.planning_copy();
-        trial
-            .set_down(
-                t,
-                now,
-                ground,
-                front_there,
-                back_there,
-                Some((f.intent, f.soul)),
-                f.intent,
-            )
-            .ok()?;
+        let set = trial.set_down(
+            t,
+            now,
+            ground,
+            front_there,
+            back_there,
+            Some((f.intent, f.soul)),
+            f.intent,
+        );
+        eprintln!("wb: set-down there {:?}", set.as_ref().err().map(|e| e.name));
+        set.ok()?;
         let rest = trial.hoist?.rest;
+        eprintln!("wb: rest {:?} off {}", rest.1, apart(rest.1, origin.position));
         if rest.0 != ground || apart(rest.1, origin.position) > sim::activity::carry::ORIGIN_NEAR {
             return None;
         }
@@ -741,6 +746,7 @@ impl Engine {
             )
             .map(|_| ())
         });
+        eprintln!("wb: verdict {:?}", verdict.as_ref().map(|v| match v { Judged::Clear => "clear".to_owned(), Judged::Pending => "pending".to_owned(), Judged::Refused(r) => format!("refused {r:?}") }).map_err(|e| e.name));
         match verdict.and_then(may_begin) {
             Ok(true) => {}
             Ok(false) => return Back::Looking,
