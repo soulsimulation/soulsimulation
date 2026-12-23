@@ -137,7 +137,7 @@ registerLookFrame({
       if (!still || (!shot && seconds - takenAt < v.every) || !mirrorStale(anew ? null : taken, next, v.turn)) return show(record);
       anew = false; mirror.begin(uniforms.uMirrorAt.value);
     }
-    do if (mirror.step(renderer, scene, sky, daylight, subjects!.left, subjects!.still)) { taken = next; takenAt = seconds; } while (shot && mirror.busy);
+    do if (mirror.step(renderer, scene, sky, daylight, subjects!.left, subjects!.still, record.tone)) { taken = next; takenAt = seconds; } while (shot && mirror.busy);
     show(record);
   },
 });

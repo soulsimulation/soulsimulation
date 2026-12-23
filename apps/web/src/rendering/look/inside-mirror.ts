@@ -11,6 +11,15 @@ import { GRADE_A } from '../../atmosphere/grade.ts';
 const FINER = 2;
 /** A share of the exposure, so that what the screen would show as white keeps its brightness; 8 bits are too few for that at night. */
 const DIMMED = 0.35;
+/** What groups/tone.ts puts in the materials' own text, backwards: the map holds light, and the curve comes once, where
+ *  the glass is drawn. The page's curve is straight in the range used here; 'agx' is not undone. */
+const UNDO_TONE = /* glsl */`
+    vec3 undoToe( vec3 c, float veil ) { float least = max( min( c.r, min( c.g, c.b ) ), 0.0 ); return c + ( least < veil ? 2.0 * sqrt( veil * least ) - least : veil ); }
+    vec3 undoNeutral( vec3 c ) {
+      float peak = min( max( c.r, max( c.g, c.b ) ), 0.98 ); if ( peak < 0.76 ) return c;
+      float was = 0.0576 / ( 1.0 - peak ) + 0.52, white = 1.0 - 1.0 / ( 0.15 * ( was - peak ) + 1.0 );
+      return max( ( min( c, vec3( peak ) ) - peak * white ) / ( 1.0 - white ), 0.0 ) * was / peak;
+    }`;
 const NO_HOOK = () => {};
 const VERT = 'varying vec2 vAt;\nvoid main() { vAt = position.xy; gl_Position = vec4( position.xy, 0.0, 1.0 ); }';
 const DIR = 'varying vec2 vAt; uniform mat4 uUnproject; uniform mat4 uTurn;\nvec3 direction() { return normalize( mat3( uTurn ) * ( uUnproject * vec4( vAt, 1.0, 1.0 ) ).xyz ); }\n';
@@ -31,12 +40,15 @@ export class InsideMirror {
   private readonly quad = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3)));
   private readonly flat = new THREE.Scene();
   private readonly flatCamera = new THREE.Camera();
-  private readonly toLight = material({ uDrawn: { value: null }, uSky: { value: null }, uExposure: { value: 1 } }, /* glsl */`
-    uniform sampler2D uDrawn; uniform samplerCube uSky; uniform float uExposure;
+  private readonly toLight = material({ uDrawn: { value: null }, uSky: { value: null }, uExposure: { value: 1 }, uNeutral: { value: 0 }, uVeil: { value: 0 } }, /* glsl */`
+    uniform sampler2D uDrawn; uniform samplerCube uSky; uniform float uExposure, uNeutral, uVeil;
+    ${UNDO_TONE}
     void main() {
       vec4 c = texture2D( uDrawn, vAt * 0.5 + 0.5 );
-      vec3 s = c.rgb / max( c.a, 1e-3 ), light = mix( s / 12.92, pow( ( s + 0.055 ) / 1.055, vec3( 2.4 ) ), step( 0.04045, s ) ) / uExposure;
-      gl_FragColor = vec4( mix( textureLod( uSky, direction(), 0.0 ).rgb, light, c.a ), 1.0 );
+      vec3 s = c.rgb / max( c.a, 1e-3 ), light = mix( s / 12.92, pow( ( s + 0.055 ) / 1.055, vec3( 2.4 ) ), step( 0.04045, s ) );
+      if ( uNeutral > 0.5 ) light = undoToe( undoNeutral( light ), 0.04 );
+      if ( uVeil > 0.0 ) light = undoToe( light, uVeil );
+      gl_FragColor = vec4( mix( textureLod( uSky, direction(), 0.0 ).rgb, light / uExposure, c.a ), 1.0 );
     }`);
   private readonly filter = material({ uFrom: { value: null }, uRough: { value: 0 }, uTexels: { value: 0 } }, /* glsl */`
     uniform samplerCube uFrom; uniform float uRough, uTexels;
@@ -73,14 +85,14 @@ export class InsideMirror {
   begin(at: THREE.Vector3) { this.eye.position.copy(at); this.eye.updateMatrixWorld(true); this.side = 0; }
 
   /** One side, and with the last one the filtered map: true when that is done. `left` are not drawn, `still` lose their
-   *  own hooks for the draw. */
-  step(renderer: THREE.WebGLRenderer, scene: THREE.Scene, sky: THREE.Texture, day: number, left: readonly THREE.Object3D[], still: readonly THREE.Object3D[]): boolean {
+   *  own hooks for the draw, `tone` is the curve the materials wear. */
+  step(renderer: THREE.WebGLRenderer, scene: THREE.Scene, sky: THREE.Texture, day: number, left: readonly THREE.Object3D[], still: readonly THREE.Object3D[], tone: { curve: string; veil: number } = { curve: 'page', veil: 0 }): boolean {
     if (this.side >= 6) return false;
     const target = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel();
     const camera = this.eye.children[this.side] as THREE.PerspectiveCamera, u = this.toLight.uniforms;
     try {
       u.uExposure.value = this.draw(renderer, scene, camera, 1 + (DIMMED - 1) * day, left, still);
-      u.uDrawn.value = this.view.texture; u.uSky.value = sky;
+      u.uNeutral.value = tone.curve === 'neutral' ? 1 : 0; u.uVeil.value = tone.veil; u.uDrawn.value = this.view.texture; u.uSky.value = sky;
       this.sides.texture.mipmapsAutoUpdate = this.side === 5;
       this.face(renderer, this.sides, 0, this.side, this.toLight);
       if (++this.side < 6) return false;
