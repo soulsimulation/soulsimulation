@@ -5254,6 +5254,8 @@ impl Engine {
                     && *m == a.body
                 {
                     let part = param_id(&a.params, 1, "take-needs-a-part")?;
+                    // #9477: asked for, so it ends with its act, unless that is a kept leave's own step
+                    // (`crate::answers::asks_a_part`); the other lay-down is in `Engine::holder_retired`.
                     return self.lay_down(
                         &mut tree,
                         c,
@@ -9969,6 +9971,8 @@ impl Engine {
             .activities
             .members(activity)
             .and_then(|m| m.iter().find(|m| c.body(m.body).is_some()).map(|m| m.body));
+        // #9477: the world's own care for the bay under the leaver's act: it goes on when that act is answered. One asked
+        // for by `part:unseat` ends with its act (`crate::answers::asks_a_part`, which tells the two apart by verb).
         let laid = match rest {
             Some(holder) => self.lay_down(tree, c, by, activity, holder, part, now),
             None => Err(refusal("crew.size", show(activity))),

@@ -2911,7 +2911,9 @@ fn edit_lowering(r: Refusal) -> Refused {
 }
 
 /// Whether `o` asks for a part by its own verb (`part:take`, `part:unseat`, `part:raise`, `part:lower`): what is
-/// prepared for it is its Soul's wish, and ends with it (#9477).
+/// prepared for it is its Soul's wish, and ends with it (#9477). What the world prepares under another act (a holder's
+/// leave, a build's step under a join) goes on without it. The prepared part does not say which it is, so a new verb
+/// that takes or lays down a part belongs here, and in the test of every part act (`i9477_every_part_act_...`).
 fn asks_a_part(o: &Open) -> bool {
     matches!(&o.intent, Value::Map(m)
         if matches!(m.get(&2), Some(Value::Text(verb)) if verb.as_str().starts_with("part:")))

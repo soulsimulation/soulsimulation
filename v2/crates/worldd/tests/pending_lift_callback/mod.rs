@@ -333,7 +333,7 @@ enum Scene {
     Standing,
     /// The part in its place in a bay, its crew on the ground.
     Seated,
-    /// The same, its crew holding it there: that takes so many.
+    /// A standing part on the ground and a bay for it: its crew puts it in and holds it there, which takes so many.
     Held(u8),
     /// Two plain loads, a crew at each.
     Two,
@@ -383,7 +383,7 @@ fn world_in(scene: Scene) -> Replica {
         .collect();
     let m = middle();
     match scene {
-        Scene::Seated | Scene::Held(_) => {
+        Scene::Seated => {
             made.push(create(bay(), BAY, g, m));
             let (at, mut plank) = create(plank(), PLANK, bay(), Vec3::ZERO);
             if let Change::Create { pose, .. } = &mut plank {
@@ -391,6 +391,10 @@ fn world_in(scene: Scene) -> Replica {
                 pose.support = Support::Slot;
             }
             made.push((at, plank));
+        }
+        Scene::Held(_) => {
+            made.push(create(bay(), BAY, g, m));
+            made.push(create(plank(), POST, g, m));
         }
         Scene::Lying => {
             let (at, mut plank) = create(plank(), PLANK, g, Vec3::new(m.x, 25_000, m.z));
@@ -937,9 +941,9 @@ fn entries(scene: Scene) -> Rules {
         kinds.push((
             POST,
             format!(
-                r#"{{"format":"souls-entry/1","kind":"test:post","owner":"thing",{hold}{crew}
-                  "points":{{"seat":{{"role":"joint","connector":"seat","mates":"end","at_mm":[0,25,0]}}}},
-                  "geometry":{{"bounds_mm":[2000,600,1000]}}}}"#
+                r#"{{"format":"souls-entry/1","kind":"test:post","owner":"thing",{hold}{crew}"points":{{
+                  "seat":{{"role":"joint","connector":"seat","mates":"end","at_mm":[0,25,0]}},{along}}},
+                  "geometry":{{"bounds_mm":[2000,50,300]}},"motion":{{"how":"two_hands"}}}}"#
             ),
         ));
         kinds.push((
@@ -970,6 +974,11 @@ fn config(scene: Scene) -> Config {
         vec![activity(CARRY, ["test:front", "test:back"])],
     ));
     cfg
+}
+
+/// What puts the standing part into its place in the bay.
+fn in_the_bay() -> BTreeMap<u64, Value> {
+    p(&[(1, bay().to_value()), (2, Value::Uint(1))])
 }
 
 /// The crew last made on `at` in `r`.
@@ -1055,11 +1064,13 @@ impl Crew {
             tick: 0,
             sequences: BTreeMap::new(),
         };
-        let at = match scene {
-            Scene::Held(_) => plank(),
-            _ => ground(),
-        };
-        c.crew = c.start(w1(), w2(), at);
+        c.crew = c.start(w1(), w2(), ground());
+        if let Scene::Held(_) = scene {
+            c.done(w1(), "part:take", p(&[(1, plank().to_value())]));
+            c.step(60);
+            c.done(w1(), "part:put", in_the_bay());
+            c.step(60);
+        }
         c
     }
 
@@ -1635,10 +1646,7 @@ impl Kept {
             out,
             go,
         };
-        let at = match scene {
-            Scene::Held(_) => plank(),
-            _ => ground(),
-        };
+        let at = ground();
         let word = |n: &str| p(&[(1, Value::Text(name(n)))]);
         k.done(w1(), 1, "activity:propose", at, word(&fullname(CARRY)));
         k.crew = crew_on(&replay_in(scene, &k.store), at);
@@ -1646,6 +1654,13 @@ impl Kept {
         k.done(w1(), 2, "activity:join", crew, word("test:front"));
         k.done(w2(), 1, "activity:join", crew, word("test:back"));
         k.done(w1(), 3, "activity:start", crew, BTreeMap::new());
+        if let Scene::Held(_) = scene {
+            let part = p(&[(1, plank().to_value())]);
+            k.done(w1(), 4, "part:take", crew, part);
+            std::thread::sleep(Duration::from_millis(2_500));
+            k.done(w1(), 5, "part:put", crew, in_the_bay());
+            std::thread::sleep(Duration::from_millis(1_000));
+        }
         k
     }
 
