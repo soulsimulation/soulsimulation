@@ -688,13 +688,28 @@ impl Bay {
             let z = FRAME_Z[f];
             // They change sides one after the other (#9470): the footer, its hands on the frame, steps out of the
             // lifter's place, the lifter comes round and holds there, and then the footer goes round.
-            let aside = Bay::at(740, z + z.signum() * 630);
+            let v: Vec<i64> = std::env::var("ASIDE").unwrap().split(',').map(|x| x.parse().unwrap()).collect();
+            let aside = Bay::at(v[0], z + z.signum() * v[1]);
+            let o = Bay::at(0, 0);
+            let mm = |p: Vec3| ((p.x - o.x) / 1000, (p.y - o.y) / 1000, (p.z - o.z) / 1000);
+            for s in 0..7 {
+                println!("DIAG frame {} Soul {} at {:?}", f + 1, s + 1, mm(body_on(&self.w, body_of(&self.w, self.w.souls[s])).1));
+            }
+            for x in self.low.iter().chain(&self.high).chain(&self.joists).chain(&self.sheets).chain(&self.frames).chain([&self.flight]) {
+                let (n, _, at) = where_is(&self.w, *x);
+                println!("DIAG frame {} part {} on {:?} at {:?}", f + 1, show(*x), n.map(show), mm(at));
+            }
             let (lifts, foots) = (Bay::at(LOWER_SIDE, z), Bay::at(-LOWER_SIDE, z));
             for (k, to) in [(b, aside), (a, lifts), (b, foots)] {
-                self.walk(
-                    &[(k, to)],
-                    "a frame's lifter, then its footer, beside its base",
-                );
+                self.hands[k].walk_to(self.w.ground, to);
+                let mut seen = Vec::new();
+                for _ in 0..12 {
+                    std::thread::sleep(Duration::from_millis(500));
+                    seen.push(mm(body_on(&self.w, body_of(&self.w, self.w.souls[k])).1));
+                }
+                let got = socket_end(&mut self.hands[k].s);
+                println!("DIAG Soul {} to {:?}: {seen:?} then {got:?} at {:?}", k + 1, mm(to), mm(body_on(&self.w, body_of(&self.w, self.w.souls[k])).1));
+                assert_eq!(got.kind, 1);
             }
             // Laid away from the bay (parameter 3, a direction on the plan): toward the bay its top would come down
             // across the frame still standing (`raise.way-blocked`).
