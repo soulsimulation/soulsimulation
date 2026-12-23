@@ -103,6 +103,47 @@ pub fn chosen<'a>(form: &'a Json, args: &Args) -> Vec<(&'a str, Id, &'a Json)> {
         .collect()
 }
 
+/// Whether form `form` can tell by itself what a thing named for argument `key` has to be, when its selector's `kind`
+/// does not list it: the list is what the world picks among, and it cannot name a creator's kind. It can when all it
+/// does with the thing is:
+///
+/// - move an amount into it or out of it: the thing's own entry has to declare that field, and those are returned;
+/// - put it into a place, or take it out of the act's own thing into the hand: the place's own list says what goes there.
+///
+/// `None` when it does anything else with it (burns a log, posts a letter) or nothing (a rubbing is taken of it): then
+/// only the list says what the thing has to be.
+pub fn told_by_use<'a>(form: &'a Json, key: &str) -> Option<Vec<&'a str>> {
+    let is = |v: Option<&Json>| v.and_then(|v| v.get("arg")).and_then(Json::str) == Some(key);
+    let select = (form.get("takes")).and_then(|t| t.get(key)?.get("select"));
+    let from_this = select.and_then(|s| s.get("in")).and_then(Json::str) == Some("this");
+    let mut fields = Vec::new();
+    let mut used = false;
+    for e in form.get("effects").and_then(Json::arr).unwrap_or(&[]) {
+        if !reads(e, key) {
+            continue;
+        }
+        used = true;
+        let field = |k: &str| e.get(k).and_then(Json::str);
+        match e.get("change").and_then(Json::str) {
+            Some("transfer") => {
+                if is(e.get("from")) {
+                    fields.push(field("field")?);
+                }
+                if is(e.get("into")) {
+                    fields.push(field("into_field").or(field("field"))?);
+                }
+            }
+            Some("reparent") if is(e.get("what")) => {
+                if field("into") == Some("actor_hand") && !from_this {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    used.then_some(fields)
+}
+
 /// The act's form in its kind's entry, bound: what [`Touch::of`] reads.
 pub struct Act<'a> {
     pub node: Id,
