@@ -43,6 +43,9 @@ fn entry_of(kind: &str) -> Json {
         "eden:planter" => {
             include_str!("../../../../../content/kinds/garden/planter.json")
         }
+        "eden:workbench" => include_str!("../../../../../content/kinds/furniture/workbench.json"),
+        "eden:pot" => include_str!("../../../../../content/kinds/kitchen/pot.json"),
+        ask_first::POST => ask_first::POST_ENTRY,
         _ => panic!("no entry of {kind}"),
     };
     // The planter's three days until its weeds are back are three seconds here.
@@ -222,7 +225,7 @@ impl Round {
                     slots: (1..=slots)
                         .map(|s| (s, BTreeSet::from(["thing".to_owned()])))
                         .collect(),
-                    hands: Some(1),
+                    hands: Some(if kind == "eden:pot" { 2 } else { 1 }),
                     fields: Default::default(),
                 },
             );
@@ -487,3 +490,6 @@ fn a_planters_compost_is_used_up_with_its_plant_and_its_weeds_come_back() {
     );
     r.world.stop();
 }
+
+#[path = "ask_first.rs"]
+mod ask_first;

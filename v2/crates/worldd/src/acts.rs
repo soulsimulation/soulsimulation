@@ -3991,6 +3991,21 @@ impl AboutLink {
     }
 }
 
+/// Puts the sets a form's code hatch answers (`sets`) in place of the form's own sets of those fields.
+fn answer_by(
+    effects: &mut Vec<skills::form_runner::Effect>,
+    sets: Vec<skills::form_runner::Effect>,
+) {
+    let answered = |field: &u64| {
+        sets.iter()
+            .any(|s| matches!(s, skills::form_runner::Effect::Set { field: f, .. } if f == field))
+    };
+    effects.retain(
+        |e| !matches!(e, skills::form_runner::Effect::Set { field, .. } if answered(field)),
+    );
+    effects.extend(sets);
+}
+
 /// The links form `form` of `entry`, the thing `node`'s, makes from its actor that name a distance ([`AboutLink`]).
 fn about_links(entry: &Json, form: &str, node: Id, body: Id) -> Vec<AboutLink> {
     let Some(kind) = entry.get("kind").and_then(Json::str) else {
@@ -6335,7 +6350,7 @@ impl Acts {
     }
 
     /// Reads the ties of the world as it stands, once ([`Acts::tie_from_state`]). The world asks it before anything
-    /// moves a body in its first tick (#9535): a body whose thing's own form takes it out in that tick (a duet's
+    /// moves a body in its first tick (#9940): a body whose thing's own form takes it out in that tick (a duet's
     /// `leave_primo`) is in no seat when the tick ends, so its tie would be missed then, and a link that leave does not
     /// take down itself would stay.
     pub fn read_ties(&mut self, tree: &Tree, b: &Bodies) {
@@ -7248,6 +7263,62 @@ impl Acts {
         self.here = None;
     }
 
+    /// #9940: the refusal act `form` of `entry` at `node` would meet as its effects land, asked before anybody walks by the
+    /// landing's own rule ([`sim::forms::Forms::refused_ahead`]). A count past its limit names the act that moves it back,
+    /// where the entry has one (a full workbench's `tidy`).
+    #[allow(clippy::too_many_arguments)]
+    fn refused_ahead(
+        &mut self,
+        tree: &Tree,
+        bodies: &Bodies,
+        (body, node): (Id, Id),
+        (entry, form, all): (&Json, &str, &skills::form_runner::Args),
+        hatched: Option<&[skills::form_runner::Effect]>,
+        intent: &Intent,
+        now: Micros,
+    ) -> Option<Told> {
+        let steps = skills::form_runner::bind_with(entry, form, all).ok()?;
+        let mut effects = skills::form_runner::bind_effects_args(entry, form, all).ok()?;
+        if let Some(sets) = hatched {
+            answer_by(&mut effects, sets.to_vec());
+        }
+        let asking = sim::forms::ahead::Asking {
+            body,
+            node,
+            actor: intent.actor,
+            form: (entry, form),
+            steps: &steps,
+            effects: &effects,
+        };
+        let (n, refusal) =
+            self.forms
+                .refused_ahead(tree, &bodies.runner.controller, &self.mint, &asking, now)?;
+        let way = match effects.get(n) {
+            Some(skills::form_runner::Effect::Add { field, by }) => crate::needs::past_limit(
+                tree,
+                Some(bodies),
+                &self.kinds,
+                &self.forms.out,
+                body,
+                node,
+                (entry, form, all),
+                (*field, *by),
+                now,
+            ),
+            _ => None,
+        };
+        Some(match way {
+            Some(told) => Told {
+                refusal: Refusal {
+                    name: refusal.name,
+                    detail: told.refusal.detail,
+                },
+                ..told
+            },
+            None => Told::from(refusal),
+        })
+    }
+
     /// Starts the act's first candidate that starts (`(node, form)` in rank order) for intent `intent` on `body`, or
     /// the first refusal. A resend of an intent whose run is going joins it; one whose effects are logged gets them.
     #[allow(clippy::too_many_arguments)]
@@ -8108,6 +8179,7 @@ impl Acts {
             };
             // Who may, then every need of the form, decided by the world on its own state (#3888): an act whose
             // intent the forms already hold is its run or its receipt, never checked again.
+            let mut permitted = false;
             if !self.forms.known(intent.id) {
                 let audiences = BTreeMap::<Id, BTreeSet<Id>>::new();
                 // The binder's refusals and who may's come first, from the run's own path below: a form the binder or who
@@ -8119,7 +8191,7 @@ impl Acts {
                         .is_ok(),
                     Err(_) => false,
                 } || crate::needs::place_not_listed(&entry, form, &all);
-                let permitted = bound
+                permitted = bound
                     && self
                         .forms
                         .may_or_linking(tree, &audiences, &|_| None, body, *node, &entry, form)
@@ -8230,6 +8302,25 @@ impl Acts {
                     continue;
                 }
             };
+            // #9940: what the act's effects would be refused for as they land, whatever changes on the way, is told now.
+            if permitted
+                && let Some(b) = bodies.as_deref()
+                && let Some(e) = self.refused_ahead(
+                    tree,
+                    b,
+                    (body, *node),
+                    (&entry, form, &all),
+                    hatched.as_deref(),
+                    &intent,
+                    now,
+                )
+            {
+                if first.is_none() {
+                    next = e.next;
+                }
+                first.get_or_insert(e.refusal);
+                continue;
+            }
             let was = match thing {
                 Some(t) => self.toward.insert(body, t),
                 None => self.toward.remove(&body),
@@ -8288,7 +8379,13 @@ impl Acts {
                 sim::forms::Forms::to_role_place(w, body, *node, &entry, form, &mut steps);
                 if let Some((key, thing, stand, from)) = &to_stand {
                     for s in &mut steps {
-                        if let skills::form_runner::Step::WalkTo { point, at, on: Some(on), approach: false, .. } = s
+                        if let skills::form_runner::Step::WalkTo {
+                            point,
+                            at,
+                            on: Some(on),
+                            approach: false,
+                            ..
+                        } = s
                             && *on == *thing
                             && point.as_str() == key
                         {
@@ -8298,28 +8395,46 @@ impl Acts {
                 }
                 let mut effects = skills::form_runner::bind_effects_args(&entry, form, &all)?;
                 // #8375: a put or take walks to the stand point that reaches its place, the one the check above found.
-                let build = w.controller.build(body).unwrap_or(sim::slots::STANDARD_BUILD);
+                let build = w
+                    .controller
+                    .build(body)
+                    .unwrap_or(sim::slots::STANDARD_BUILD);
                 let grips = |t: Id| held.get(&t).cloned().unwrap_or_default();
-                sim::slots::hand_places::aim_walk(w.tree, *node, &entry, &effects, &grips, build, &mut steps)?;
+                sim::slots::hand_places::aim_walk(
+                    w.tree, *node, &entry, &effects, &grips, build, &mut steps,
+                )?;
                 if let Some(end) = own_end.and_then(|p| into_frame(w.tree, *node, p, now))
                     && let Some((_, at)) = own_walk(&mut steps)
                 {
                     *at = end;
                 }
                 if let Some(sets) = hatched {
-                    effects.retain(|e| {
-                        !matches!(e, skills::form_runner::Effect::Set { field, .. }
-                            if sets.iter().any(|s| matches!(s, skills::form_runner::Effect::Set { field: f, .. } if f == field)))
-                    });
-                    effects.extend(sets);
+                    answer_by(&mut effects, sets);
                 }
                 forms.may_or_linking(w.tree, &audiences, &|_| None, body, *node, &entry, form)?;
                 // A slot of another thing is checked as `Forms::commit` checks it (E14): no body, nothing private
                 // to another, a slot its kind declares or a seat the world holds.
                 forms.other_slots(w, body, &entry, form, &all)?;
-                let act = sim::forms::touch::Act { node: *node, entry: &entry, form, args: &all };
+                let act = sim::forms::touch::Act {
+                    node: *node,
+                    entry: &entry,
+                    form,
+                    args: &all,
+                };
                 forms.note(w.tree, intent.id, &act, Some((&steps, &effects)));
-                forms.start(w, body, *node, intent, steps, effects, Limits { on_spot, ..limits() }, now)
+                forms.start(
+                    w,
+                    body,
+                    *node,
+                    intent,
+                    steps,
+                    effects,
+                    Limits {
+                        on_spot,
+                        ..limits()
+                    },
+                    now,
+                )
             });
             match r {
                 Ok(a) => {
