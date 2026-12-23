@@ -1321,6 +1321,7 @@ fn restart_over_one_support(mut k: Bay, c: Id, j: Id, site: i64) {
     let _ = k._s.child.kill();
     let _ = k._s.child.wait();
     let old = node_samples(&k.w, c);
+    let logged_before = logged_all(&k.w).len();
     let stop = *old.last().unwrap();
     // The recorded carrier is on the ground. Recover the actual floor
     // rather than inferring one from the usual carrying height.
@@ -1359,6 +1360,38 @@ fn restart_over_one_support(mut k: Bay, c: Id, j: Id, site: i64) {
     while where_is(&k.w, j).0 != Some(k.w.ground) {
         if served.elapsed() >= Duration::from_secs(120) {
             let said: Vec<String> = k._s.lines.try_iter().collect();
+            println!(
+                "DUMP crew {c:?} part {j:?} at {:?}, stopped at {stop:?}, tick {tick}",
+                where_is(&k.w, j)
+            );
+            let all = logged_all(&k.w);
+            println!(
+                "DUMP {} parts before the stop, {} after",
+                logged_before,
+                all.len() - logged_before
+            );
+            for soul in &k.w.souls {
+                let body = body_of(&k.w, *soul);
+                println!(
+                    "DUMP Soul {soul:?} body {body:?}: before {:?}, last {:?}",
+                    super::last_row_in(&all[..logged_before], body),
+                    super::last_row_in(&all, body)
+                );
+            }
+            for (n, p) in all
+                .iter()
+                .enumerate()
+                .skip(logged_before.saturating_sub(12))
+            {
+                for e in &p.effects {
+                    let t = format!("{e:?}");
+                    println!("DUMP log {n}: {}", t.chars().take(900).collect::<String>());
+                }
+            }
+            println!(
+                "DUMP health {}",
+                std::fs::read_to_string(k.w.dir.join("health.json")).unwrap_or_default()
+            );
             panic!("still held 120 s after the restart; the world said {said:?}");
         }
         std::thread::sleep(Duration::from_millis(100));

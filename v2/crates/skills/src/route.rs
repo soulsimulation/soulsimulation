@@ -167,6 +167,16 @@ pub const DETOUR_TICKS: u32 = 60;
 pub const AT_DETOUR: i64 = 100_000;
 /// How far beyond two radii a way round passes a body at rest, µm.
 pub const PASS: i64 = 100_000;
+/// TRIAL, never merged: 0 main, 7 the first form, 4 the final one.
+fn form() -> u8 {
+    static F: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *F.get_or_init(|| {
+        std::env::var("L2V")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(4)
+    })
+}
 /// How far round a body at rest each point of a way kept to round it lies from the last, thousandths (cosine, sine),
 /// the farthest first (#9252): 60, 45, 30 and 20 degrees.
 const ROUND: [(i64, i64); 4] = [(500, 866), (707, 707), (866, 500), (940, 342)];
@@ -1252,7 +1262,8 @@ impl Skill for Route {
         // through an opening (#7456) walks on to its second point once the first is reached.
         // #9252: on the way from point to point round a body, another that has come into sight closes it: the next one
         // from here.
-        let shut = !self.out
+        let shut = form() == 4
+            && !self.out
             && self.round.is_some_and(|r| r.points > 0)
             && self
                 .detour
@@ -1320,6 +1331,7 @@ impl Skill for Route {
             Some((s, l, left))
                 if l == self.leg
                     && !self.out
+                    && !wait
                     && (shut || len([s.x - p.x, s.z - p.z]) <= AT_DETOUR)
                     && self.round.is_some() =>
             {
@@ -1841,7 +1853,7 @@ impl Skill for Route {
                             self.yielding = None;
                             // Stepped back: from there it looks for a way round the same body at once.
                             self.retry = back.then_some(*b);
-                        } else if !wait && !head_on && !ending {
+                        } else if !wait && !head_on && !ending && form() == 4 {
                             // #9252: nothing from here, not even a step back: close round the body itself, when it
                             // is one that stood there all along, and not where the walk may end short beside it.
                             self.detour = self
@@ -2006,6 +2018,9 @@ impl Route {
         (p, s): (Vec3, Vec3),
         no: bool,
     ) -> Option<Round> {
+        if form() == 0 {
+            return None;
+        }
         let q = b.position;
         self.rounded.retain(|(id, at)| *id != b.id || *at == q);
         let turn = i128::from(p.x - q.x) * i128::from(s.z - q.z)
@@ -2086,16 +2101,22 @@ impl Route {
         let clear = |n: &Near, room| clear_by(p, aim, &[*n], |_| room);
         if clear(&r.at, r.space)
             && (near.iter())
-                .filter(|n| self.went_round(n.id))
+                .filter(|n| form() == 4 && self.went_round(n.id))
                 .all(|n| clear(n, spacing(n)))
         {
             return None;
+        }
+        if form() == 7 && !self.went_round(r.at.id) {
+            self.rounded.push((r.at.id, b));
         }
         while r.points < ROUND_MOST {
             r.points += 1;
             let beside = |n: &&Near| {
                 let q = [n.position.x - b.x, n.position.z - b.z];
-                n.id != r.at.id && n.velocity == Vec3::ZERO && len(q) < r.space + spacing(n)
+                form() == 4
+                    && n.id != r.at.id
+                    && n.velocity == Vec3::ZERO
+                    && len(q) < r.space + spacing(n)
             };
             let next = std::iter::once(r)
                 .chain(near.iter().filter(beside).map(|n| Round {
