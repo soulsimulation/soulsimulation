@@ -94,7 +94,10 @@ fn a2_two_skills_run_at_once_and_a_third_on_a_held_resource_is_refused_by_name()
         )),
         "{said}"
     );
-    assert!(!said.contains("instance") && !said.contains("souls:"), "{said}");
+    assert!(
+        !said.contains("instance") && !said.contains("souls:"),
+        "{said}"
+    );
     assert_eq!(body.running().len(), 3, "a refusal changes nothing");
     // A second carry takes the other hand; a third finds both held.
     assert!(body.start(5, &carry()).is_ok());

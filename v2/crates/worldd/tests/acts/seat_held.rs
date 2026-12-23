@@ -34,7 +34,10 @@ fn i7192_a_jump_while_flopped_on_the_sofa_is_refused_with_what_holds_the_body() 
     // #8122: the refusal's own next step, taken, makes the act possible.
     let rise = a.act("souls:rise", None, BTreeMap::new());
     let again = a.act("test:jump", Some(w1()), BTreeMap::new());
-    println!("#8122 rise: {rise:?}, jump again: {again:?} {:?}", a.detail());
+    println!(
+        "#8122 rise: {rise:?}, jump again: {again:?} {:?}",
+        a.detail()
+    );
     // #7193: a sit with its seat left out is the seat the Soul holds, done where it is.
     let here = a.act("test:sit", Some(sofa()), BTreeMap::new());
     println!("#7193 sit where it sits: {here:?}");
