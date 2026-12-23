@@ -337,6 +337,8 @@ enum Scene {
     Held(u8),
     /// Two plain loads, a crew at each.
     Two,
+    /// [`Scene::Load`], its carriers bodies of Souls that can leave the world.
+    Souls,
 }
 
 fn w4() -> Id {
@@ -352,7 +354,7 @@ fn bay() -> Id {
     id(16)
 }
 
-/// The Soul whose body `who` is where bodies are born and retired ([`Scene::Held`]); elsewhere a body acts as itself.
+/// The Soul whose body `who` is where bodies are born and retired ([`Scene::Held`], [`Scene::Souls`]); elsewhere a body acts as itself.
 fn soul_of(who: Id) -> Id {
     id(100 + who.counter())
 }
@@ -361,7 +363,7 @@ impl Scene {
     /// Who acts for the body `who`.
     fn actor(self, who: Id) -> Id {
         match self {
-            Scene::Held(_) => soul_of(who),
+            Scene::Held(_) | Scene::Souls => soul_of(who),
             _ => who,
         }
     }
@@ -410,16 +412,6 @@ fn world_in(scene: Scene) -> Replica {
         Scene::Held(_) => {
             made.push(create(bay(), BAY, g, m));
             made.push(create(plank(), POST, g, m));
-            for who in [w1(), w2()] {
-                let link = Change::Link {
-                    link: id(200 + who.counter()),
-                    ty: name("souls:body-of"),
-                    ends: [who, soul_of(who)],
-                    owner: replica::world_model::End::First,
-                    audience: Audience::Everyone,
-                };
-                made.push((who, link));
-            }
         }
         Scene::Lying => {
             let (at, mut plank) = create(plank(), PLANK, g, Vec3::new(m.x, 25_000, m.z));
@@ -430,6 +422,18 @@ fn world_in(scene: Scene) -> Replica {
             made.push((at, plank));
         }
         _ => made.push(create(plank(), PLANK, g, m)),
+    }
+    if let Scene::Held(_) | Scene::Souls = scene {
+        for who in [w1(), w2()] {
+            let link = Change::Link {
+                link: id(200 + who.counter()),
+                ty: name("souls:body-of"),
+                ends: [who, soul_of(who)],
+                owner: replica::world_model::End::First,
+                audience: Audience::Everyone,
+            };
+            made.push((who, link));
+        }
     }
     if scene == Scene::Two {
         let at = Vec3::new(m.x, 0, m.z + 6_000_000);
@@ -946,7 +950,7 @@ fn entries(scene: Scene) -> Rules {
     let end = r#""end":{"role":"joint","connector":"end","mates":"seat","at_mm":[1000,25,0]},"#;
     let along = r#""end_a":{"role":"grip","at_mm":[-1000,25,0]},"end_b":{"role":"grip","at_mm":[1000,25,0]}"#;
     let up = r#""foot":{"role":"contact","at_mm":[0,0,0]},"low":{"role":"grip","at_mm":[0,300,0]},"high":{"role":"grip","at_mm":[0,1900,0]}"#;
-    let plain = matches!(scene, Scene::Load | Scene::Two);
+    let plain = matches!(scene, Scene::Load | Scene::Two | Scene::Souls);
     let (facts, end) = match plain {
         true => (String::new(), ""),
         false => (format!("{hold}{joint}{crew}"), end),
@@ -998,7 +1002,9 @@ fn config(scene: Scene) -> Config {
         tree_rules(),
         vec![activity(CARRY, ["test:front", "test:back"])],
     ));
-    if let Scene::Held(_) = scene {
+    // A Soul whose client is gone is out of its crew at once here, not after minutes.
+    cfg.gone_after = 500_000;
+    if let Scene::Held(_) | Scene::Souls = scene {
         cfg.join = Some(answers::Join {
             entry: (ground(), at3()),
             family: humanoid(),
@@ -1762,42 +1768,171 @@ fn i9477_the_part_of_a_holder_who_left_is_laid_down_after_the_leave_is_answered(
     k.live.stop();
 }
 
+impl Kept {
+    /// A lifted load whose set-down's landing is held back until its act was answered `carry-setting-down`: the load is
+    /// in the crew still, on its way down, and the world's to bring down. With it, how long that took and the act's id.
+    fn handed_over(scene: Scene) -> (Kept, Duration, Id) {
+        let k = Kept::new(scene, crate::assembly::Step::GenericLanding);
+        let crew = k.crew;
+        k.done(w1(), 4, "carry:lift", crew, load());
+        std::thread::sleep(Duration::from_millis(2_500));
+        let mut act = Intent::read(&intent_bytes(
+            scene.actor(w1()),
+            5,
+            "carry:set-down",
+            Some(crew),
+            BTreeMap::new(),
+        ))
+        .unwrap();
+        act.expiry = answers::now() + 2_500_000;
+        let asked = std::time::Instant::now();
+        let rx = k.send(encode(&act.to_value()).unwrap());
+        k.out
+            .recv_timeout(Duration::from_secs(10))
+            .expect("its landing is out");
+        let said = one_answer(&rx, Duration::from_secs(15)).expect("an answer");
+        assert_eq!(said.unwrap_err(), "carry-setting-down");
+        assert_eq!(k.on(), Some(crew), "still held");
+        let id = act_id(&k.store, scene.actor(w1()), 5);
+        (k, asked.elapsed(), id)
+    }
+
+    /// Where the load is: on the ground and how high, or in the crew; the crew's members and whether they hold it.
+    fn load(&self) -> String {
+        let r = replay_in(self.scene, &self.store);
+        let t = r.tree();
+        let n = t.node(t.handle(plank()).unwrap()).unwrap();
+        let place = n.place().unwrap();
+        if n.parent() == Some(ground()) {
+            return format!("ground, {} um up", place.position.y);
+        }
+        let holds = crate::engine::holds_on(t, self.crew);
+        format!(
+            "in {:?}, crew {}, holds {:?}",
+            n.parent().map(Id::counter),
+            t.handle(self.crew).is_some(),
+            holds.map(|h| (h.phase, h.holds.len()))
+        )
+    }
+}
+
+fn load() -> BTreeMap<u64, Value> {
+    p(&[(1, plank().to_value())])
+}
+
+/// The one answer on `rx`, if it comes within `most`.
+fn one_answer(
+    rx: &std::sync::mpsc::Receiver<Vec<u8>>,
+    most: Duration,
+) -> Option<Result<Vec<u64>, String>> {
+    let until = std::time::Instant::now() + most;
+    while let Ok(f) = rx.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+        if answers::progress_of(&f).is_none() {
+            return Some(answer_in(&f).1);
+        }
+    }
+    None
+}
+
+/// #9477: what a crew does once its held-up set-down was handed to the world, the load still on its way down: a carrier
+/// walks off or leaves the crew, the crew asks for the load again, or its clients or its Souls are gone. The landing is
+/// judged only after that. The load comes to lie on the ground, or is held up again by its crew, and never hangs; each
+/// asker gets one answer, and it is so.
+#[test]
+fn i9477_a_load_handed_to_the_world_rests_whatever_its_crew_does_next() {
+    type Asks = &'static [(fn() -> Id, &'static str)];
+    let cases: [(&str, Scene, Asks); 7] = [
+        ("one walks off", Scene::Load, &[(w2, "eden:walk")]),
+        (
+            "both walk off",
+            Scene::Load,
+            &[(w1, "eden:walk"), (w2, "eden:walk")],
+        ),
+        (
+            "one leaves the crew",
+            Scene::Load,
+            &[(w2, "activity:leave")],
+        ),
+        (
+            "both leave the crew",
+            Scene::Load,
+            &[(w1, "activity:leave"), (w2, "activity:leave")],
+        ),
+        ("lifted again", Scene::Load, &[(w1, "carry:lift")]),
+        ("both clients gone", Scene::Load, &[]),
+        (
+            "both leave the world",
+            Scene::Souls,
+            &[(w1, answers::LEAVE), (w2, answers::LEAVE)],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (what, scene, asks) in cases {
+        let (k, _, _) = Kept::handed_over(scene);
+        let mut sequence = BTreeMap::from([(w1(), 5), (w2(), 1)]);
+        let asked: Vec<_> = asks
+            .iter()
+            .map(|(who, verb)| {
+                let n = sequence.get_mut(&who()).unwrap();
+                *n += 1;
+                let (to, args) = match *verb {
+                    "eden:walk" => {
+                        let from = if who() == w1() { at1() } else { at2() };
+                        let far = Vec3::new(from.x, 0, from.z - 5_000_000);
+                        (Some(ground()), point(far))
+                    }
+                    "carry:lift" => (Some(k.crew), load()),
+                    answers::LEAVE => (None, BTreeMap::new()),
+                    _ => (Some(k.crew), BTreeMap::new()),
+                };
+                let bytes = intent_bytes(scene.actor(who()), *n, verb, to, args);
+                (*verb, k.send(bytes))
+            })
+            .collect();
+        if asks.is_empty() {
+            let gone = |here| vec![(w1(), here), (w2(), here)];
+            for here in [true, false] {
+                let word = answers::Event::Presence(1, gone(here), true);
+                k.live.events.send(word).unwrap();
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1_500));
+        let between = k.load();
+        k.go.send(()).unwrap();
+        let said: Vec<_> = asked
+            .iter()
+            .map(|(verb, rx)| (*verb, one_answer(rx, Duration::from_secs(20))))
+            .collect();
+        std::thread::sleep(Duration::from_millis(6_000));
+        let after = k.load();
+        let twice = asked
+            .iter()
+            .any(|(_, rx)| one_answer(rx, Duration::ZERO).is_some());
+        println!("#9477 {what}: {between}; then {said:?}; then {after}");
+        let lifted = said
+            .iter()
+            .any(|(v, a)| *v == "carry:lift" && matches!(a, Some(Ok(_))));
+        let there = match lifted {
+            true => after.contains("crew true") && after.contains(", 2))"),
+            false => after == "ground, 0 um up",
+        };
+        if !there || twice || said.iter().any(|(_, a)| a.is_none()) {
+            wrong.push(what);
+        }
+        k.live.stop();
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
 /// #9477: a set-down whose load is on its way down when its time runs out is waited for, but not without end: held up
 /// for five seconds more it is answered `carry-setting-down`. The world then brings the load down as its own: nothing
 /// more is caused by the act.
 #[test]
 fn i9477_a_set_down_held_up_past_its_deadline_is_handed_to_the_world() {
-    let k = Kept::new(Scene::Load, crate::assembly::Step::GenericLanding);
-    let crew = k.crew;
-    k.done(w1(), 4, "carry:lift", crew, p(&[(1, plank().to_value())]));
-    std::thread::sleep(Duration::from_millis(2_500));
-    let mut act = Intent::read(&intent_bytes(
-        w1(),
-        5,
-        "carry:set-down",
-        Some(crew),
-        BTreeMap::new(),
-    ))
-    .unwrap();
-    act.expiry = answers::now() + 2_500_000;
-    let asked = std::time::Instant::now();
-    let rx = k.send(encode(&act.to_value()).unwrap());
-    k.out
-        .recv_timeout(Duration::from_secs(10))
-        .expect("its landing is out");
-    let said = loop {
-        let f = rx.recv_timeout(Duration::from_secs(15)).expect("an answer");
-        if answers::progress_of(&f).is_none() {
-            break answer_in(&f).1;
-        }
-    };
-    let took = asked.elapsed();
-    let id = act_id(&k.store, w1(), 5);
+    let (k, took, id) = Kept::handed_over(Scene::Load);
     let wrote = caused(&k.store, id);
-    println!("#9477 the set-down answered {said:?} after {took:?}, {wrote} entries caused");
-    assert_eq!(said.unwrap_err(), "carry-setting-down");
+    println!("#9477 the set-down answered after {took:?}, {wrote} entries caused");
     assert!((7_000..12_000).contains(&took.as_millis()), "{took:?}");
-    assert_eq!(k.on(), Some(crew), "still held");
     k.go.send(()).unwrap();
     k.comes_to_lie();
     std::thread::sleep(Duration::from_millis(500));
