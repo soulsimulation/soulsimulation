@@ -491,15 +491,17 @@ struct Layout {
     says: &'static str,
     stand: &'static [i64],
     hidden: &'static [usize],
+    private: bool,
     stay: bool,
     walled: bool,
 }
 
-const LAYOUTS: [Layout; 9] = {
+const LAYOUTS: [Layout; 10] = {
     let both = Layout {
         says: "both in line, seen",
         stand: &[0, -560],
         hidden: &[],
+        private: false,
         stay: true,
         walled: false,
     };
@@ -528,6 +530,11 @@ const LAYOUTS: [Layout; 9] = {
         Layout {
             says: "both, hidden",
             hidden: &[0, 1],
+            ..both
+        },
+        Layout {
+            says: "both, private to themselves",
+            private: true,
             ..both
         },
         Layout {
@@ -616,7 +623,14 @@ fn world_as(l: &Layout) -> Replica {
         } else {
             ground()
         };
-        changes.push(create(who, WALKER, inside, p));
+        let mut made = create(who, WALKER, inside, p);
+        if let Change::Create { fields, .. } = &mut made.1
+            && l.private
+        {
+            fields.insert(replica::who_may::F_OWNER, who.to_value());
+            fields.insert(replica::who_may::F_ACCESS, Value::Uint(2));
+        }
+        changes.push(made);
     }
     world_of(zone_place(), changes)
 }
@@ -657,8 +671,9 @@ fn i9344_what_an_act_and_a_walk_are_told_of_a_closed_way() {
             ("walk", "test:walk", ground(), point(inside)),
         ] {
             *LAYOUT.lock().unwrap() = l;
+            let made = world_as(&l);
             let run = lockstep_kinds(
-                world_as(&l),
+                made.frozen(),
                 pen_as_set,
                 Mem::with(Vec::new()),
                 with_closet(),
@@ -677,6 +692,12 @@ fn i9344_what_an_act_and_a_walk_are_told_of_a_closed_way() {
             let mut at: BTreeMap<Id, Vec3> = standers(&l).into_iter().collect();
             at.insert(w1(), at1());
             at.extend(stood(&run.store));
+            let now = run.replay_on(made.frozen());
+            let inside: Vec<_> = standers(&l)
+                .iter()
+                .map(|(b, _)| parent(&now, *b).0.map(show))
+                .collect();
+            println!("  parents at the end: {inside:?}");
             run.stop();
             assert!(over, "{}, {order}: answered within 120 s", l.says);
             let (_, how, words) = ended(&got);
