@@ -1,6 +1,7 @@
 //! `ops support-ship [--check]` (#9580): puts what a restore needs of a world beside its log, and what may lie only on
-//! this machine, into the backup bucket: its support, its `facts.json` and its `world.json`, sealed and named as the
-//! world's own shipper names them ([`backup::object_key`]), so `ops world-restore` finds them there. For worlds that do
+//! this machine, into the backup bucket: its support, its `facts.json` and its `world.json`, and the `generation` of one
+//! whose log lies under a label of its own ([`LABEL`]), sealed and named as the world's own shipper names them
+//! ([`backup::object_key`]), so `ops world-restore` finds them there. For worlds that do
 //! not start by themselves (archived, asleep) or were never started by a build that ships its support. It ships no log,
 //! but by hand it asks whether the world's store holds one, for without it nothing of the world comes back. Runbook:
 //! `v2/docs/runbook/restore-stores.md` ("Every world's support in the bucket").
@@ -14,7 +15,8 @@
 //!     [`ABSENT`], [`UNFIT`] (another one, or one that does not open), [`NOTHING`] (the folder is gone or broken and the
 //!     bucket holds no whole copy either, so nothing is left to ship) or [`UNJUDGED`] (a fault of this world's own).
 //!   - `log-missing <instance>: <why>`: the three are there and its log is not, or not to the folder's end ([`log_of`]).
-//!   - `fits <instance>: (...)`: the three and the log are there, so the world comes back without this machine.
+//!   - `fits <instance>: (...)`: the three and the log are there, so the world comes back without this machine. Its
+//!     Souls' words and the gateway's uploads are not looked at: a world ships those itself when it runs.
 //!   - `unread <instance>: <why>`: the bucket or the world's store gave no answer about it.
 //!
 //!   Without `--check` the same lines follow what was written.
@@ -96,6 +98,10 @@ const STORES: [(&str, &str); 3] = [
     ("facts", "facts.json"),
     ("world-json", "world.json"),
 ];
+
+/// Shipped and compared as those are, where a world has it: the label of the place its log is in (#4954). A restore
+/// without the folder has it from the bucket alone, and with another or none it reads another log, or finds none.
+const LABEL: (&str, &str) = ("generation", supervisor::GENERATION_FILE);
 
 /// Worlds looked at at once: the wait is the bucket's, and a large world is held in memory a few times over (some
 /// 100 MB for one of 25), beside the worlds this machine serves.
@@ -613,7 +619,7 @@ fn unix_ms() -> i64 {
 fn stores(p: &Place) -> R<Vec<(&'static str, Entry)>> {
     let all = world_stores(&to_hex(&p.world.lineage))?;
     let mut out = Vec::new();
-    for (name, _) in STORES {
+    for (name, _) in STORES.into_iter().chain([LABEL]) {
         let Some(e) = all.iter().find(|e| e.name == name) else {
             return refuse("stores-list", format!("no line {name}"));
         };
@@ -1003,7 +1009,13 @@ fn look(m: &Machine, p: &Place, logs: Option<&Bucket>) -> R<Look> {
     };
     // The world as the bucket alone holds it, where this folder is not one to ship from.
     let bucket_alone = |broken: String, log: Log| -> R<Look> {
-        let kept = kept(p, &there);
+        // The log was looked at where the folder says it lies; a restore looks where the bucket says.
+        let astray = p.dir.exists()
+            && supervisor::generation(&p.dir).ok() != Some(shipped_label(m, p)?);
+        let kept = match astray {
+            true => Err("its generation names another place for the log".into()),
+            false => kept(p, &there),
+        };
         let states = STORES.map(|(name, _)| {
             let s = match &kept {
                 Ok(_) => State::Kept,
@@ -1034,12 +1046,20 @@ fn look(m: &Machine, p: &Place, logs: Option<&Bucket>) -> R<Look> {
         }
     };
     let (mut states, mut hashes) = (Vec::new(), BTreeMap::new());
-    for (name, file) in STORES {
-        let Some(files) = mine.get(name) else {
-            return refuse(
-                "folder-lacks",
-                format!("{file}, though the folder is whole"),
-            );
+    for (name, file) in STORES.into_iter().chain([LABEL]) {
+        let files = match (mine.get(name), there.get(name)) {
+            (Some(files), _) => files,
+            (None, None) if name == LABEL.0 => continue,
+            (None, Some((h, _))) if name == LABEL.0 => {
+                states.push((name, unfit(h, &Files::new()), 0, 0));
+                continue;
+            }
+            _ => {
+                return refuse(
+                    "folder-lacks",
+                    format!("{file}, though the folder is whole"),
+                );
+            }
         };
         let plain = pack(files);
         let hash = sha256(&plain);
@@ -1047,7 +1067,7 @@ fn look(m: &Machine, p: &Place, logs: Option<&Bucket>) -> R<Look> {
             None => State::Absent,
             Some((h, ship_s)) => match &h.files {
                 Ok(f) if f == files => State::Same,
-                Ok(f) if life == Life::Running && young(p, files, f, *ship_s) => State::Young,
+                Ok(f) if life == Life::Running && young(p, file, files, f, *ship_s) => State::Young,
                 _ => unfit(h, files),
             },
         };
@@ -1107,8 +1127,9 @@ fn unfit(h: &Held, mine: &Files) -> State {
     }
 }
 
-/// The files of the bucket's copy that the folder lacks, but for its entries: `boot` names those, so a whole folder has
-/// all it should, and a release may take one away. Of the rest nothing says whether they were taken away or lost.
+/// The files of the bucket's copy that the folder lacks (one of a single file has no name for it), but for its entries:
+/// `boot` names those, so a whole folder has all it should, and a release may take one away. Of the rest nothing says
+/// whether they were taken away or lost.
 fn lost(there: &Files, mine: &Files) -> Vec<String> {
     let has = |n: &str| mine.iter().any(|(f, _)| f == n);
     let names = there.iter().map(|(n, _)| n);
@@ -1121,14 +1142,15 @@ fn lost(there: &Files, mine: &Files) -> Vec<String> {
 /// Whether every file in which `a` (the folder's) and `b` (the bucket's) differ was written less than two shipping
 /// intervals ago: for one that is gone from the folder, the folder it was in. The world's own folder tells nothing, for
 /// a running world writes in it all the time.
-fn young(p: &Place, a: &Files, b: &Files, ship_s: u64) -> bool {
+fn young(p: &Place, file: &str, a: &Files, b: &Files, ship_s: u64) -> bool {
     let find = |fs: &Files, n: &str| fs.iter().find(|(f, _)| f == n).map(|(_, b)| b.clone());
     let names: BTreeSet<&String> = a.iter().chain(b).map(|(n, _)| n).collect();
     names
         .into_iter()
         .filter(|n| find(a, n) != find(b, n))
         .all(|n| {
-            let mut at = p.dir.join(n);
+            // A store of one file (`file`) has no name for it.
+            let mut at = p.dir.join(if n.is_empty() { file } else { n.as_str() });
             while !at.exists() && at != p.dir {
                 at.pop();
             }
@@ -1293,8 +1315,10 @@ fn lacks(l: &Look) -> Option<String> {
     });
     if let Some((name, lost)) = lost {
         let more = lost.len().saturating_sub(3);
+        let label = *name == LABEL.0;
         out.push(format!(
-            "not replaced, for the bucket's {name} has {}{} and the folder has not",
+            "not replaced, for the bucket's {name} {}{}{} and the folder has not",
+            if label { "names a place for the log" } else { "has " },
             lost[..lost.len() - more].join(", "),
             if more > 0 {
                 format!(" and {more} more")
