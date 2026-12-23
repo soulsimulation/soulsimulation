@@ -225,15 +225,16 @@ fn i9344_a_walk_blocked_by_souls_not_shown_to_it_says_somebody() {
         ("the asker's house", Some(w1()), true),
     ] {
         let mut changes = built();
-        for (node, change) in &mut changes {
-            if let Change::Create { fields, .. } = change
+        let is = |c: &Change, id: Id| matches!(c, Change::Create { node, .. } if *node == id);
+        for (_, change) in &mut changes {
+            if let Change::Create { node, fields, .. } = change
                 && let Some(owner) = house
                 && (*node == ground() || *node == sofa())
             {
                 fields.extend(marks(owner, if *node == ground() { 2 } else { 1 }));
             }
         }
-        changes.retain(|(node, _)| shown || *node != w2());
+        changes.retain(|(_, c)| shown || !is(c, w2()));
         for (b, p) in askers().into_iter().chain(in_gap()) {
             let gap = in_gap().iter().any(|(g, _)| *g == b);
             if b == w1() || b == w2() && shown {

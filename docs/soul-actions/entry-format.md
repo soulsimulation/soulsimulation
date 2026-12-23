@@ -997,6 +997,9 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   kind's, read by its number and only by its audience; the place is never read from the tree, since a parent means
   lifetime and frame only (Engine v2 T2, `v2/docs/world-model.md`), and never from a global weather call. Who links a
   thing to its place is outside the kind (Engine v2 E4, E6); a rain collector collects only while it rains there.
+  A need read through a tie to a thing in a closed container is answered as if there were no tie, unless the asker may
+  see into the container: a gate that depends on a thing in a closed box is shut to everybody the box's `audience` leaves
+  out, the world's creator and whoever put the thing there too. The words say that nothing is "in sight", tied or not.
   A `state` need with `of` reads the **thing an argument names**: `{"need": "state", "of": {"arg": "mug"}, "field":
   "dirt", "at_most": 0}`, where `mug` is a `thing` argument. The field is the named thing's kind's, read by its number
   and only by its audience (an asker outside it gets `unknown` naming the thing and the field); a missing argument is
@@ -1510,12 +1513,15 @@ place alone. The way out: let the act only seat the Soul, and make the change in
 sits there (the card table's `sit_in`, then `draw_a_hand`).
 
 While a body is still on its way to a place it only takes, an act by another at the same thing goes ahead unless it
-could make that walk end wrong (#9214): it moves, takes or removes the thing, takes or fills that place, or writes a
-field or a link that the walker's act needs or writes. So a leader calls a tune while the listeners walk to their seats.
-What an act needs of the thing's fields and links is decided when it is asked, again as its walk ends, and once more as
-its effects land if another has changed it since (a walker who sat down, a member who left); if it no longer holds, the
-act ends with the need's own reason and nothing of it done. So a bed is not made over a Soul who lay down in it
-meanwhile. A leave is never refused so.
+could make that walk end wrong (#9214): it moves, takes or removes the thing, takes or fills that place or one the
+walker's act needs empty, or writes a field or a link that the walker's act needs or writes. So a leader calls a tune
+while the listeners walk to their seats. What an act needs of the thing's fields and links is decided when it is asked,
+again as its walk ends, and once more as its effects land if another has changed it since (a walker who sat down, a
+member who left); if it no longer holds, the act ends with the need's own reason and nothing of it done. So a bed is not
+made over a Soul who lay down in it meanwhile. A `slot_free` need of a place the act does not take itself is asked again
+the same way: a chair is not pushed in under a Soul who sat down on it meanwhile. A leave is never refused so. Two
+shapes are not asked again as their effects land: a form with `stages`, and one whose first step is `rise`, which counts
+as a leave also when it goes on to change the thing.
 
 A state field that no form of the kind sets to some declared value is taken as set from outside, so a need on it is not
 a dead end (the kettle's water is filled by something else). A field or value argument stands for each of its choices,
