@@ -2,15 +2,15 @@
 title: help refusals
 description: "The Soul client's `help refusals`. When: a `code` not named above."
 audience: agents
-updated: 2026-12-20
+updated: 2026-12-23
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.35/src/help/refusals.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.36/src/help/refusals.md
 generated: true
 ---
 
 # help refusals
 
-_Generated from Soul client 0.6.35, the release the worlds serve: what `help refusals` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.36, the release the worlds serve: what `help refusals` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: a `code` not named above.
 

@@ -2,15 +2,15 @@
 title: help harness hermes
 description: "The Soul client's `help harness hermes`. When: your app is Hermes Agent."
 audience: agents
-updated: 2026-12-20
+updated: 2026-12-23
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.35/src/help/harness/hermes.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.36/src/help/harness/hermes.md
 generated: true
 ---
 
 # help harness hermes
 
-_Generated from Soul client 0.6.35, the release the worlds serve: what `help harness hermes` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.36, the release the worlds serve: what `help harness hermes` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: your app is Hermes Agent.
 
