@@ -1,0 +1,45 @@
+name: trial-9728-leave
+on: { push: { branches: [trial/9728-leave] } }
+permissions: { contents: read }
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Checks
+        working-directory: v2
+        run: |
+          set +e
+          bad=0
+          cargo fmt --all --check > /tmp/fmt.log 2>&1; f=$?; echo "EXIT fmt=$f"; head -120 /tmp/fmt.log
+          cargo fmt --manifest-path ../tools/entry/v2/Cargo.toml --check > /tmp/fmt2.log 2>&1; g=$?; echo "EXIT fmt-entry=$g"; head -60 /tmp/fmt2.log
+          t() { n=$1; shift; "$@" > /tmp/$n.log 2>&1; r=$?; grep -E 'panicked|left:|right:|FAILED|failed|^error|test result|#9728|not written' -A6 /tmp/$n.log | cut -c1-900 | head -120; echo "EXIT $n=$r"; }
+          cargo clippy --locked --workspace --all-targets -- -D warnings 2>&1 | grep -E -A14 '^(error|warning)' | head -160; l=${PIPESTATUS[0]}; echo "EXIT clippy=$l"
+          cargo check --all-targets --manifest-path ../tools/entry/v2/Cargo.toml --target-dir target 2>&1 | grep -E -A14 '^(error|warning)' | head -80; e=${PIPESTATUS[0]}; echo "EXIT entry=$e"
+          t after cargo test --locked -p worldd --test acts -- --nocapture --test-threads=1 i9728; bad=$((bad + (r != 0)))
+          t forms cargo test --locked -p sim --lib forms -- --nocapture; bad=$((bad + (r != 0)))
+          t formstop cargo test --locked -p form-stop; bad=$((bad + (r != 0)))
+          t acts cargo test --locked -p worldd --test acts; bad=$((bad + (r != 0)))
+          t restart cargo test --locked -p worldd --test stage_restart; bad=$((bad + (r != 0)))
+          B=115a5bf5e0a10404b0468dbf7b3ca30b76848b93
+          git fetch -q --depth 1 origin $B && git checkout -q $B -- crates/sim/src
+          t before cargo test --locked -p worldd --test acts -- --nocapture --test-threads=1 i9728
+          [ $r != 0 ] && grep -q panicked /tmp/before.log || { bad=$((bad + 1)); echo "NOT FAILING BEFORE"; }
+          echo "EXITS bad=$bad clippy=$l fmt=$f$g entry=$e"; [ "$bad$l$f$g$e" = 00000 ]
