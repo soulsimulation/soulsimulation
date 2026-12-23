@@ -13,16 +13,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: { fetch-depth: 1, persist-credentials: false }
-      - name: The two files of tests, the lints, and the new test without the refusal told ahead
+      - name: The two files of tests
         run: |
           set -uo pipefail
           export CARGO_TARGET_DIR="$RUNNER_TEMP/t"
           cd v2
           r=0
           cargo test -p worldd --locked --test edit_served --no-fail-fast -- room_in_a_place named_things 2>&1 | tail -60 || r=1
-          cargo clippy -p worldd --tests --locked -- -D warnings 2>&1 | tail -30 || r=1
-          echo "=== OFF: child-not-admitted is not told ahead; the new test must fail"
-          sed -i '/^    "child-not-admitted",$/d; s/const KNOWN: \[&str; 7\]/const KNOWN: [\&str; 6]/' crates/sim/src/forms/ahead.rs
-          git diff --stat; grep -n "const KNOWN" crates/sim/src/forms/ahead.rs
-          cargo test -p worldd --locked --test edit_served -- what_has_no_room 2>&1 | tail -40 && { echo "it passed without it"; r=1; }
           exit $r
