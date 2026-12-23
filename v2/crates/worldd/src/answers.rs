@@ -12817,6 +12817,15 @@ impl GiveBack {
 /// none set, a backlog's memory is not given back.
 pub static TRIM: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 
+/// Whether a tick is among `records`, those of a world's log. With none there, and no checkpoint, the world is starting
+/// for the first time.
+pub fn ticked(records: &[Vec<u8>]) -> bool {
+    // From the end: the first record is the world's import, by far the longest.
+    records.iter().rev().any(|r| {
+        !recorder::is_input(r) && Part::read(r).is_ok_and(|p| p.rest.contains_key(&TICK))
+    })
+}
+
 /// What a restart reads back from the log besides the tree: each body's last pose off a link and the last tick logged.
 fn read_back(part: &Part, placed: &mut Placed, held: &mut HeldFrom, last: &mut Option<i64>) {
     if let Some(Value::Array(rows)) = part.rest.get(&BODIES) {
@@ -15687,7 +15696,16 @@ mod read_back_tests {
             (BODIES, Value::Array(rows)),
             (TICK, Value::Uint(9)),
         ]));
-        let part = Part::read(&replica::encode::encode(&v).unwrap()).unwrap();
+        let bytes = replica::encode::encode(&v).unwrap();
+        let part = Part::read(&bytes).unwrap();
+        // #9986: a log that holds the world's import alone has no tick yet.
+        let Value::Map(mut fields) = v else {
+            panic!("a map")
+        };
+        fields.remove(&TICK);
+        let import = replica::encode::encode(&Value::Map(fields)).unwrap();
+        assert!(!ticked(std::slice::from_ref(&import)));
+        assert!(ticked(&[import, bytes]));
         let (mut placed, mut last) = (Placed::new(), None);
         read_back(&part, &mut placed, &mut HeldFrom::new(), &mut last);
         assert_eq!(

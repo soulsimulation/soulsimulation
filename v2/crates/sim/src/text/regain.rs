@@ -28,13 +28,15 @@ impl Store {
         let mut back = self.entries_lacking(&mut list, entries)?;
         let none = BTreeSet::new();
         let gone = erased(&read(entries, REMOVED, &none));
+        // Read before the index is locked: the clock's thread takes that lock for every sentence it keeps.
+        let saved = read(text, TEXT, &gone);
         let mut words = Vec::new();
         {
             let ix = lock(&self.index);
             let lost = ix.entries.iter().filter(|(r, _)| r.scope() == LOST);
             let lost = lost.map(|(_, e)| e.at..e.at + FRAME as u64 + u64::from(e.len));
             let lost: Vec<_> = lost.collect();
-            for (at, body) in read(text, TEXT, &gone).bodies {
+            for (at, body) in saved.bodies {
                 let Some((kind, r, _, _)) = read_meta(body) else {
                     continue;
                 };
