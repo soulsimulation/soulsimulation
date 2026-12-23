@@ -616,6 +616,67 @@ pub fn stand_words(at: [i64; 3], on: Option<Id>) -> String {
     }
 }
 
+/// A refusal's next step as a fact (its field 10, #9480), written by the code that refuses beside its words, from the
+/// one value its `; next:` is made of: an act the asker sends, or a wait. As `{1: act, 2: this, 3: [[argument, value],
+/// ...]}`, 3 left out when it takes none, or `{4: seconds}`. It names only the thing asked of, one the act was decided
+/// with (given, or chosen by the world for an argument left out), or the asker's own body, never one a closed container
+/// keeps from the asker, and only an act the refusing rules found nothing against as they refused. No step is
+/// no answer about steps: the words may still name one (what is not one act of the asker's, or was not judged).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NextStep {
+    /// Form `act`, by its plain name, of node `this`.
+    Act {
+        act: Name,
+        this: Id,
+        args: BTreeMap<Name, StepArg>,
+    },
+    /// Whole seconds until the world itself has made what was asked possible: then the same act again.
+    Wait { s: u64 },
+}
+
+/// An argument of a [`NextStep::Act`]: a choice or a place of the thing's own by its name, a number, or a thing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepArg {
+    Name(Name),
+    Int(i64),
+    Thing(Id),
+}
+
+impl NextStep {
+    pub fn to_value(&self) -> Value {
+        let (act, this, args) = match self {
+            NextStep::Wait { s } => return map(vec![(4, Value::Uint(*s))]),
+            NextStep::Act { act, this, args } => (act, this, args),
+        };
+        let mut m = vec![(1, Value::Text(act.clone())), (2, this.to_value())];
+        if !args.is_empty() {
+            let args = args.iter().map(|(k, v)| {
+                let v = match v {
+                    StepArg::Name(n) => Value::Text(n.clone()),
+                    StepArg::Int(n) => int(*n),
+                    StepArg::Thing(id) => id.to_value(),
+                };
+                Value::Array(vec![Value::Text(k.clone()), v])
+            });
+            m.push((3, Value::Array(args.collect())));
+        }
+        map(m)
+    }
+
+    /// Every id it names.
+    pub fn ids(&self) -> impl Iterator<Item = Id> + '_ {
+        let (this, args) = match self {
+            NextStep::Act { this, args, .. } => (Some(*this), Some(args)),
+            NextStep::Wait { .. } => (None, None),
+        };
+        let given = args.into_iter().flatten().filter_map(|(_, v)| match v {
+            StepArg::Thing(id) => Some(*id),
+            _ => None,
+        });
+        this.into_iter().chain(given)
+    }
+}
+
 /// How an intent is answered (rules 8 and 9). The zone's writer mints an id for each intent it reads (T3, from its
 /// own scope), which every effect it causes names as its cause (T6 rule 6). A checked act gets a receipt, naming that
 /// id and the entries that carried it out, or a refusal naming its reason and what changed since its basis. A move
@@ -637,8 +698,9 @@ pub enum Answer {
     /// 15), left out when none; 8, the refusal's own words for a person or an agent (`together.too-far`'s distances),
     /// UTF-8 bytes (a text is a name), at most [`DETAIL_MOST`], left out when it has none. A client acts on the
     /// reason; the detail is for reading. `9: stand`, the place to stand that is the refusal's next step ([`Stand`],
-    /// #8833), left out when it has none: a fact, so no client reads a point out of the words. An answer goes to the
-    /// asker alone.
+    /// #8833), left out when it has none: a fact, so no client reads a point out of the words. `10: next`, the
+    /// refusal's next step ([`NextStep`], #9480), left out when the code that refused states none. An answer goes to
+    /// the asker alone.
     Refused {
         actor: Actor,
         sequence: u64,
@@ -648,6 +710,7 @@ pub enum Answer {
         op: Option<u64>,
         detail: Option<String>,
         stand: Option<Stand>,
+        next: Option<Box<NextStep>>,
     },
     /// `{1: actor, 2: sequence, 3: 3, 4: intent id}`: a move accepted, to be resolved.
     Accepted {
@@ -710,6 +773,7 @@ impl Answer {
                 op,
                 detail,
                 stand,
+                next,
             } => {
                 let mut m = head(a, sequence, 2);
                 m.push((4, Value::Text(reason.clone())));
@@ -727,6 +791,7 @@ impl Answer {
                         .map(|d| (8, Value::Bytes(d.as_bytes().to_vec()))),
                 );
                 m.extend(stand.map(|s| (9, s.to_value())));
+                m.extend(next.as_ref().map(|n| (10, n.to_value())));
                 map(m)
             }
             Answer::Accepted {
