@@ -114244,7 +114244,7 @@
       ]
     },
     {
-      "note": "#10066, six to eighteen: the other paths keep out of houses and water and reach what they lead to; lamps, stalls, trees and rails stand clear of one another.",
+      "note": "#10066, six to eighteen: the other paths keep out of houses and water and reach what they lead to; lamps, stalls and trees stand clear of one another.",
       "ops": [
         {
           "op": "move",
@@ -115144,6 +115144,22 @@
         },
         {
           "op": "move",
+          "id": "walk-old-10to11-n2",
+          "shape": {
+            "path": [
+              [
+                215.4,
+                -34
+              ],
+              [
+                218,
+                -33
+              ]
+            ]
+          }
+        },
+        {
+          "op": "move",
           "id": "walk-old-n9-n10",
           "shape": {
             "path": [
@@ -115300,7 +115316,7 @@
           "id": "trees-set-139",
           "p": [
             129.4,
-            -0.536,
+            -1.045,
             50.7
           ]
         },
