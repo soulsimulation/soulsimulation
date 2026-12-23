@@ -12,7 +12,13 @@ import { join } from 'node:path';
  *  Not `tokens` and `tokens.souls`, which the directory writes while a world is archived, nor what a start makes again
  *  (`views`, `history`, `health.json`), nor `uploads`, whose files are named by their own hash. */
 export const PARTS = ['world.json', 'facts.json', 'facts.courses', 'header.kinds', 'world.kinds', 'boot', 'bodies.json', 'births.json', 'entry.json', 'moves.json', 'stock.json',
-  'library', 'entries', 'hatches', 'header', 'log.text', 'log.cut', 'checkpoints'];
+  'library', 'entries', 'entries.held', 'hatches', 'header', 'log.text', 'log.cut', 'checkpoints'];
+/** The parts a start writes itself; the others stay as they lay. */
+const STARTED = ['world.kinds', 'facts.courses', 'log.text', 'log.cut', 'checkpoints'];
+/** And those it makes only where there is none: a header's file, and the set of entries it last served, put back. */
+const MADE = ['header', 'header.kinds', 'entries'];
+/** `sim::log::HEADER_LEN`. */
+const HEADER = 32;
 /** A release's entries for the world, staged or half put in place: a rehearsal takes them, a start does not. */
 export const STAGED = ['entries.next', 'entries.swapping'];
 export const LATE = 'archive-data-deadline';
@@ -60,4 +66,25 @@ export function different(was, now) {
   if (['from', 'end', 'sha256', 'whole'].some((k) => was.log?.[k] !== now.log[k])) return 'log';
   const same = (a, b) => (!a && !b) || (a?.files === b?.files && a?.bytes === b?.bytes && a?.sha256 === b?.sha256);
   return [...new Set([...PARTS, ...Object.keys(was.parts ?? {})])].find((name) => !same(was.parts?.[name], now.parts[name])) ?? null;
+}
+
+/** Whether the log at `path` still begins with the bytes `was` was measured of (`deploy logged`: its header, and `from..end`). */
+async function stands(path, was, until) {
+  const sum = createHash('sha256'), pieces = [[0, Math.min(HEADER, was.end)], [Math.max(was.from, HEADER), was.end]];
+  for (const [start, end] of pieces) if (start < end) for await (const chunk of createReadStream(path, { start, end: end - 1, highWaterMark: 1 << 20 })) {
+    sum.update(chunk); if (Date.now() > until) throw Error(LATE);
+  }
+  return sum.digest('hex') === was.sha256;
+}
+
+/** The measure `was` after starts that lay between it and `now`: only what a start writes is taken over, and only when
+ *  the log goes on from the bytes it had. Whatever else changed stays a difference. A log compacted meanwhile no longer
+ *  has its old bytes, so there its length alone is asked. */
+export async function grown(world, was, now, ms) {
+  const { log } = now;
+  if (log.end < was.log.end || (was.log.whole && !log.whole)) return was;
+  if (log.from === was.log.from && log.sha256 !== was.log.sha256 && !await stands(join(world, 'log'), was.log, Date.now() + ms)) return was;
+  const parts = { ...was.parts };
+  for (const name of [...STARTED, ...MADE.filter((n) => !was.parts[n])]) if (now.parts[name]) parts[name] = now.parts[name]; else delete parts[name];
+  return { log, parts };
 }

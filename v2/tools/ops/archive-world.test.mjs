@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rename, rm, lstat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
-import { archiveRequest, operator, heldFromRelease } from './archive-world.mjs';
+import { archiveRequest, asks, operator, heldFromRelease } from './archive-world.mjs';
 import { PARTS } from './archive-data.mjs';
 import { readWorldRoutes } from '../origin/world-routes.mjs';
 import { updateWorldRoute } from './proxy/route-config.mjs';
@@ -421,6 +421,40 @@ test('#9704 a try that was killed is ended by the next command: stopped, measure
   }finally{await f.done();}
 });
 
+test('#9704 what is changed while a killed try left its mark never becomes the measure; what a start writes does',async()=>{
+  const f=await archivedWorld();try{
+    const now=await f.pin('another build'),path=join(f.config.placement,'archives',f.id),mark=async()=>json(path,{...await f.kept(),try:{build:now,request:f.phase.request,held:true}});
+    const put=(name,text)=>writeFile(join(f.world,name),text);
+    // The start wrote these, and somebody put a file there after it.
+    await mark();await f.log('one\ntwo\nthree\n');await put('checkpoints/ckpt-00000000000000000003','new');await put('world.kinds','kinds');await put('header','made');await put('bodies.json','{}');
+    assert.match((await f.restore('--build',now)).detail,/: bodies\.json$/);
+    let {data,try:tried}=await f.kept();assert.equal(tried,undefined);assert.deepEqual([data.log.end,'bodies.json'in data.parts,'header'in data.parts],[14,false,true]);
+    // A header it has is not made again, and the log's old bytes stay as they were.
+    await rm(join(f.world,'bodies.json'));await mark();await put('header','other');
+    assert.match((await f.restore('--build',now)).detail,/: header$/);await put('header','made');
+    await mark();await f.log('one\nTWO\nthree\nfour\n');
+    assert.match((await f.restore('--build',now)).detail,/: log$/);assert.equal((await f.kept()).data.log.end,14);
+    await mark();await f.log('one\ntwo\n');assert.match((await f.restore('--build',now)).detail,/: log$/,'records are gone');
+    await f.log('one\ntwo\nthree\n');assert.equal((await f.restore('--build',now)).restored,true);
+  }finally{await f.done();}
+});
+
+test('#9704 a build is let through only by a program that said so, and a world is called archived only when it was seen down',async()=>{
+  const f=await archivedWorld();try{
+    const library=join(f.dir,'library');await mkdir(library,{recursive:true});
+    await writeFile(join(library,'deploy'),'#!/bin/sh\nkill -9 $$\n',{mode:0o755});
+    assert.equal(await asks.reads(f.config,f.id,f.old,[f.old]),'it ended with null');
+    const now=await f.pin('another build'),run=f.options.run;let going=true;
+    f.options.run=async(program,args)=>{
+      if(args[1]==='souls-place.service'&&args[0]==='start')throw Error('late');
+      if(args[1]==='souls-place.service'&&args[0]==='show'&&going&&f.phase.state==='restoring')return 'ActiveState=activating\nMainPID=9\n';
+      return run(program,args);
+    };
+    const said=await f.restore('--build',now);assert.equal(said.refused,'late');assert.match(said.detail,/^it was not seen to be down/);
+    going=false;assert.match((await f.restore('--build',now)).detail,/^it stays archived/);
+  }finally{await f.done();}
+});
+
 test('#9704 a mark left by a restore that succeeded never stops the world that is served',async()=>{
   const f=await archivedWorld();try{
     assert.equal((await f.restore()).restored,true);
@@ -456,6 +490,9 @@ test('#9704 a measure that runs out of time leaves the mark for the next command
 
 test('#9704 the parts measured are all that a backup, a rehearsal and a restore copy',async()=>{
   const [restore,backup]=await Promise.all(['./src/world_restore.rs','../../crates/directoryd/src/backup.rs'].map(f=>readFile(new URL(f,import.meta.url),'utf8')));
-  const list=(source,name)=>[...new RegExp(`const ${name}[^=]*= \\[([^\\]]*)\\]`).exec(source)[1].replace(/\/\/.*/g,'').matchAll(/"([^"]+)"/g)].map(m=>m[1]);
+  // A name, or a constant of the directory's that holds one.
+  const named=word=>word.startsWith('"')?word.slice(1,-1):new RegExp(`const ${word}: &str = "([^"]+)"`).exec(backup)[1];
+  const list=(source,name)=>new RegExp(`const ${name}[^=]*= \\[([^\\]]*)\\]`).exec(source)[1].replace(/\/\/.*/g,'').split(',').map(w=>w.trim().split('::').at(-1)).filter(Boolean).map(named);
+  assert.ok(list(restore,'SUPPORT').includes('entries.held'));
   for(const name of [...list(restore,'SUPPORT'),...list(restore,'SUPPORT_DIRS'),...list(backup,'SUPPORT')])assert.ok(PARTS.includes(name),name);
 });

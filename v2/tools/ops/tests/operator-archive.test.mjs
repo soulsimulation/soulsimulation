@@ -15,7 +15,7 @@ import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { stopThenRemove } from '../../teardown/stop.mjs';
 import { archiveRequest, asks, operator } from '../archive-world.mjs';
-import { tool } from '../archive-data.mjs';
+import { different, measure, tool } from '../archive-data.mjs';
 import { ready } from '../place-created-world.mjs';
 import { server, verbs } from '../host-agent/host.mjs';
 
@@ -311,6 +311,7 @@ exec '${good}' "$@"
   const after = receipt();
   assert.deepEqual([after.build, after.wrote, after.try], [now, [dies], undefined], failed.refused);
   assert.ok(after.data.log.end > before.log.end, 'the measure is of what lies there now');
+  assert.equal(different(after.data, await measure(folder, (ms) => asks.logged(config, instance, ms), 60_000)), null, 'a start wrote in no part that is held to be the archive\'s');
   sh('supervisor', ['pin', instance, now], supervised());
   assert.deepEqual(await restore(), { restored: true, world: WORLD });
   assert.ok(await listed()); assert.equal(pinned(), now);

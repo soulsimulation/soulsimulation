@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { record, beneath, data, atomic, command, checkedConfig, ready, directoryStore, readStoreSettings, STORE_KEYS } from './place-created-world.mjs';
 import { readWorldRoutes } from '../origin/world-routes.mjs';
 import { updateWorldRoute } from './proxy/route-config.mjs';
-import { measure, different, tool, STAGED } from './archive-data.mjs';
+import { measure, different, grown, tool, STAGED } from './archive-data.mjs';
 
 const REQUEST=/^[a-f0-9]{64}$/, INSTANCE=/^[a-f0-9]{32}-[a-f0-9]{32}-[0-9]+$/, BUILD=/^1220[a-f0-9]{64}$/, SLUG=/^[a-z0-9][a-z0-9-]{0,39}$/;
 const CONFIG='/etc/souls/placement.json';
@@ -165,7 +165,7 @@ const deploy=(config,args,ms)=>tool(join(config.library,'deploy'),args,ms,{WORLD
 export const asks={
   logged:async(config,id,ms)=>{const {code,text}=await deploy(config,['logged',id],ms);if(code!==0)fail('archive-log-unread');return JSON.parse(text);},
   /** Whether `build` reads every schema the builds `wrote` write, by the rule a rollback goes by. */
-  reads:async(config,id,build,wrote)=>{const {code,text}=await deploy(config,['reads',id,build,'--wrote',wrote.join(',')],60_000);return code===0?null:text;},
+  reads:async(config,id,build,wrote)=>{const {code,text}=await deploy(config,['reads',id,build,'--wrote',wrote.join(',')],60_000);return code===0?null:text||`it ended with ${code}`;},
   /** The new build starts on a scratch copy of the world, reads its log to the end and answers a probe: a release's own
    *  rehearsal, under the memory limit the world has (with room for the log, which `deploy` holds meanwhile). → why not. */
   rehearse:async(config,id,build,log)=>{
@@ -183,10 +183,9 @@ const measured=(config,id,ask,ms)=>measure(folder(config,id),left=>ask.logged(co
 const IN_ONESHOT=45_000, IN_COMMAND=600_000;
 const keep=async(config,id,saved)=>{await protectedAtomic(join(config.placement,'archives',id),saved);return saved;};
 /** Ends a try that did not succeed, whoever began it and however it ended: the world is fenced and seen stopped, then the
- *  receipt says what lies there now and which builds may have written it, and the mark goes. Only a try's own build had
- *  the folder between the mark and the stop, so the data may be measured again, but only where it was the archive's when
- *  the try began (`held`): what somebody else changed never becomes the measure. A deadline leaves the mark standing for
- *  the next command. */
+ *  receipt says what lies there now and which builds may have written it, and the mark goes. What a start writes is
+ *  measured again (`grown`), and only where the data was the archive's when the try began (`held`): the world may have
+ *  lain stopped under its mark since. A deadline leaves the mark standing for the next command. */
 async function closeTry(config,phase,saved,{run,unitWait,ask,mirror},ms) {
   const id=instance(phase),{try:tried,accepted:_ended,...kept}=saved;
   await fence(config,phase);await inactive(run,id,unitWait);
@@ -196,7 +195,7 @@ async function closeTry(config,phase,saved,{run,unitWait,ask,mirror},ms) {
     const now=await measured(config,id,ask,ms);
     // After a kill its unit may have gone on, on the build pinned by then.
     if(['end','sha256'].some(k=>now.log[k]!==kept.data.log[k])){wrote.add(tried.build);wrote.add(phase.build);}
-    if(tried.held)kept.data=now;
+    if(tried.held)kept.data=await grown(folder(config,id),kept.data,now,ms);
   }
   if(wrote.size)kept.wrote=[...wrote];
   await keep(config,id,kept);
@@ -479,7 +478,9 @@ async function operatorRestore(config,world,build,{getState,run,store,unitWait,a
     fail('archive-restore-pending');
   } catch(error) {
     if(!build)throw error;
-    refuse(error.message,{world,was:prior.build,now:build,detail:'it stays archived, and its pin is still the new build: this command never moves it',...error.more,
+    // Said only when it was seen: past a deadline of `systemctl` the oneshot may go on, and killed it leaves its units.
+    const down=await Promise.all(['souls-place.service',`souls-gateway@${id}`,`worldd@${id}`].map(u=>stopped(run,u,unitWait??UNIT_WAIT))).then(all=>all.every(Boolean),()=>false);
+    refuse(error.message,{world,was:prior.build,now:build,detail:`${down?'it stays archived':'it was not seen to be down: its restore may still be under way, and `list` says how it ends'}, and its pin is still the new build: this command never moves it`,...error.more,
       next:`${COMMAND} restore ${world} --build ${build}`,log:'journalctl -u souls-place.service -n 20'});
   }
 }
