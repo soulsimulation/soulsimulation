@@ -792,6 +792,7 @@ impl Cx<'_> {
                 | Bound::Timed { .. }
                 | Bound::Timer { .. }
                 | Bound::Link { .. }
+                | Bound::Tie { .. }
                 | Bound::TransferHeld { .. }
         ) || things(e, self.node).contains(&self.node)
     }
