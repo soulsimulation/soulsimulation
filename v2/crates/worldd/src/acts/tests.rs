@@ -5201,7 +5201,8 @@ fn a_thing_shown_to_one_soul_is_named_by_it_alone() {
             cause: Cause::World,
             actor: Actor::World,
             audience,
-            node: thing,
+            // (an entry writes its own node, and what it makes under it)
+            node: this,
         },
         body: Body::Changes(vec![ChangeRec {
             change: Change::Create {
