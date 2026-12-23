@@ -995,6 +995,7 @@ fn i10060_a_frame_its_holders_take_out_does_not_turn_in_their_hands() {
         assert!(off < 50, "{when}: turned from {was:?} to {now:?}");
         on
     };
+    let (bay, slot, _) = where_is(&k.w, frame);
     let got = k.act(2, "part:unseat", c, frame);
     k.ok(got, "frame 1 taken out by its holders");
     for i in 1..=30 {
@@ -1002,6 +1003,16 @@ fn i10060_a_frame_its_holders_take_out_does_not_turn_in_their_hands() {
         assert_eq!(still(&k, &format!("{i}00 ms after")), Some(c), "held on");
     }
     assert_eq!(held(&k), first, "each at the end it had");
+    // Soul 3 opened the crew, so it is the one who names where the frame goes, whoever is in front.
+    let to = [
+        (1, bay.unwrap().to_value()),
+        (2, Value::Uint(slot.unwrap())),
+    ];
+    let mut named = |who: usize| k.hands[who].act("carry:goal", c, BTreeMap::from(to.clone()));
+    let got = named(3);
+    assert!(got.why.contains("goal.not-the-opener"), "{got:?}");
+    let got = named(2);
+    assert_eq!(got.kind, 1, "the opener names the goal: {got:?}");
 
     let tick = world_tick(&k.w);
     k.hands.clear();
