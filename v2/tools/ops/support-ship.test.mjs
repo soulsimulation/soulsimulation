@@ -56,8 +56,10 @@ function machine(d) {
   for (const p of [join(root, 'worlds'), join(root, 'health'), join(root, 'directory'), join(d, 'run'), fences]) mkdirSync(p, { recursive: true });
   writeFileSync(key, 'a test passphrase, never production\'s\n');
   const env = { PATH: process.env.PATH, HOME: d, TMPDIR: d, WORLDS_ROOT: root, SOULS_ARCHIVE_FENCES: fences, SOULS_BACKUP_URL: `folder:${backup}`, SOULS_BACKUP_KEY_FILE: key };
-  const rows = [];
+  const rows = [], list = () => writeFileSync(join(root, 'directory/world-list'), JSON.stringify({ worlds: rows }));
   return {
+    /** The world's row with `more` in it. */
+    row(w, more) { Object.assign(rows.find((r) => w.startsWith(r.lineage)), more); list(); },
     root, backup, env, fences,
     dir: (w) => join(root, 'worlds', w),
     /** The world made in `from` placed as its instance, with its row in the list. */
@@ -65,7 +67,7 @@ function machine(d) {
       const w = JSON.parse(readFileSync(join(from, 'world.json'), 'utf8')).name, [lineage, zone, counter] = w.split('-');
       cpSync(from, join(root, 'worlds', w), { recursive: true });
       rows.push({ name: `w${rows.length}`, lineage, zone: `${zone}:${counter}`, creator: CREATOR, ...(template ? { template } : {}) });
-      writeFileSync(join(root, 'directory/world-list'), JSON.stringify({ worlds: rows }));
+      list();
       return w;
     },
     lived: (w, how) => writeFileSync(join(root, 'health', `${w}.log`), `${Date.now() - 60_000} start\n${Date.now() - 50_000} ready\n${Date.now() - 40_000} ${how}\n`),
@@ -232,6 +234,14 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     for (const [f, h] of Object.entries(at1)) if (f !== copy) assert.equal(at2[f], h, `${f} is untouched`);
     const changed = support(m.dir(asleep));
     assert.equal(m.ship(['--in-release', '--check', '--world', asleep]).status, 0);
+
+    // A folder a world left behind when it moved to another machine is not put over what the world ships from there.
+    writeFileSync(join(m.dir(archived), 'entries', name), JSON.stringify(added));
+    m.row(archived, { machine: 'm2' });
+    assert.match(m.ship(['--in-release', '--world', archived]).of(archived), /^missing \S+: there but does not fit: support \(/);
+    assert.deepEqual(bucket(), at2, 'nothing was written');
+    m.row(archived, { machine: undefined });
+    rmSync(join(m.dir(archived), 'entries', name));
 
     // A running world: a change of the last minutes is its own to ship; an older one is a gap, and never replaced here.
     const entry = join(m.dir(seed), 'entries', readdirSync(join(m.dir(seed), 'entries'))[0]), was = readFileSync(entry);

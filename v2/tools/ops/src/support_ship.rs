@@ -16,8 +16,8 @@
 //!   world list; one world that could not be read is enough), or it refused (below).
 //! - **It writes only where nothing lies** (create-only, then read back and compared), so it never replaces a world's
 //!   own copy and a second run beside it changes nothing. Only with `--in-release` is a copy that differs from the
-//!   folder replaced, for a release changes the entries of a world it does not start: only where the world does not run,
-//!   its folder is whole, and the bucket's copy has first been put aside (`aside/support-ship/<its hash>/<its key>`) and
+//!   folder replaced, for a release changes the entries of a world it does not start: only where the world does not run
+//!   and its row names no other machine, its folder is whole, and the bucket's copy has first been put aside (`aside/support-ship/<its hash>/<its key>`) and
 //!   read back. Nothing is ever deleted, and no world is stopped, started or locked.
 //! - **By hand it refuses while a release runs:** a `release.sh` that moves, places or rolls back ([`STEPS`]), or a
 //!   world with entries a release has staged (`entries.next`, `entries.swapping`). `--in-release` is the release's own call.
@@ -160,6 +160,8 @@ struct Place {
     dir: PathBuf,
     template: Option<String>,
     archived: bool,
+    /// Its row names a machine of its own: this folder may be one it left behind.
+    elsewhere: bool,
 }
 
 /// What the look at one store of a world found.
@@ -182,6 +184,7 @@ enum State {
 /// One world looked at.
 struct Look {
     life: Life,
+    elsewhere: bool,
     made: String,
     note: String,
     states: Vec<(&'static str, State, u64, usize)>,
@@ -226,7 +229,7 @@ fn ship(args: &Args) -> R<i32> {
     // What would go, said before anything does.
     let goes = |l: &Look, s: &State| match s {
         State::Absent => true,
-        State::Unfit { .. } => args.in_release && l.life.still(),
+        State::Unfit { .. } => args.in_release && l.life.still() && !l.elsewhere,
         _ => false,
     };
     let (mut copies, mut files, mut bytes) = (0, 0, 0);
@@ -429,6 +432,7 @@ fn places(root: &Path, only: &BTreeSet<String>) -> R<Vec<Place>> {
         Ok(Place {
             archived: fences.join(name).exists() || matches!(state, Some("archived" | "archiving")),
             template: row.and_then(|r| Some(r.get("template")?.str()?.to_owned())),
+            elsewhere: row.and_then(|r| r.get("machine")?.str()).is_some(),
             name: name.to_owned(),
             world,
             dir,
@@ -694,6 +698,7 @@ fn look(m: &Machine, p: &Place) -> R<Look> {
             });
             return Ok(Look {
                 life,
+                elsewhere: p.elsewhere,
                 made: made(kept.as_ref().is_ok_and(|w| w.fork)),
                 note: kept.map_or(String::new(), |_| {
                     format!("{broken}; the bucket's copy is whole")
@@ -729,6 +734,7 @@ fn look(m: &Machine, p: &Place) -> R<Look> {
     }
     Ok(Look {
         life,
+        elsewhere: p.elsewhere,
         made: made(whole.fork),
         note: whole.note,
         states,
