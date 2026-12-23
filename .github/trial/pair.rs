@@ -53,7 +53,7 @@ fn l20_pair_leaves_a_joist_up() {
         let json::Value::Arr(r) = row else {
             panic!("a row")
         };
-        r[1] = json::Value::Int(i128::from(x + end));
+        r[1] = json::Value::Int(i128::from(x + end + 600 * end.signum()));
         r[2] = json::Value::Int(i128::from(z));
     }
     std::fs::write(&file, meta.to_json()).unwrap();
@@ -61,6 +61,11 @@ fn l20_pair_leaves_a_joist_up() {
     let process = serve_env(&w, &socket, None, &[]);
     process.line("listening ", 600);
     let mut hands = many_hands(&w, &socket);
+    many_born(&w, &mut hands, &|i| {
+        let [x, z] = spots[(i / 2) % 30];
+        let end = if i % 2 == 0 { front } else { back };
+        Vec3::new(x * 1000 + end, 0, z * 1000)
+    });
     std::thread::sleep(Duration::from_secs(5));
     many_mark("idle", 12);
     many_mark("lifting", 0);
