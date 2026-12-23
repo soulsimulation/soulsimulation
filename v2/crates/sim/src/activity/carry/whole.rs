@@ -1,0 +1,275 @@
+//! The open ground's fixed geometry, kept between readings (#9440). Read whole it takes seconds of a large world's
+//! ticks for one carried load; between two readings nearly nothing of it changes. So each of the ground's children keeps
+//! what it gave, beside everything it was read from: every node under it, with its fields, its place and its slot. A
+//! reading goes over the nodes, reads again the children where one is not as it was, and gives what a reading afresh
+//! gives ([`Fixed::afresh`], held to it in every debug build). Nothing has to say what changed, so nothing can forget to.
+//!
+//! One part looks past its own child: a floor's treads keep clear of what stands about them. The floors that may have
+//! some are read again whenever anything with a box or a floor has changed anywhere.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use replica::encode::Value;
+use replica::ids::Id;
+use replica::pose::Vec3;
+use replica::tree::{Entry, Handle, Place, Tree};
+use replica::world_model::plain;
+
+use super::{Fixed, Quad, floor_band};
+use crate::ground::scene::{
+    Doorway, F_SLOTS, F_SOLIDS, FLOOR, GROUND, ROOM, Scene, Solid, Terrain, carried, looks_about,
+    solids_on, xform_to,
+};
+
+type Fields = Arc<BTreeMap<u64, Value>>;
+type Boxes = Vec<(Quad, [i64; 2])>;
+
+/// A node as it was read, and how many it holds: in the order they are gone through these say the subtree's shape.
+struct Read {
+    node: Handle,
+    fields: Fields,
+    slot: Option<u64>,
+    holds: usize,
+    /// Where it was; `None` where no box or floor is in it (a body, a crew and what it carries), so that one who walks
+    /// about changes nothing here.
+    place: Option<Option<Place>>,
+    /// A floor's links or a room's: a doorway that does not read makes its floor no ground.
+    links: Option<Vec<Entry>>,
+}
+
+/// Reads what is at `h` and below it into `out`, and says whether any box or floor of it is on the ground. A thing
+/// being carried is nowhere on it, nor what it holds.
+fn read_below(tree: &Tree, h: Handle, held: bool, out: &mut Vec<Read>) -> Option<bool> {
+    let (n, kids) = (tree.node(h)?, tree.children(h)?);
+    let held = held || carried(tree, h);
+    let k = plain(n.kind().as_str());
+    let floor = k == FLOOR || k == ROOM;
+    let at = out.len();
+    out.push(Read {
+        node: h,
+        fields: Arc::clone(n.shared_fields()),
+        slot: n.slot(),
+        holds: kids.len(),
+        place: None,
+        links: floor.then(|| tree.links_of(h).unwrap_or(&[]).to_vec()),
+    });
+    let mut on = !held && (floor || n.fields().contains_key(&F_SOLIDS));
+    for &c in kids {
+        on |= read_below(tree, c, held, out)?;
+    }
+    out[at].place = on.then(|| n.place());
+    Some(on)
+}
+
+/// Whether what is at `h` and below it is what `read` says, in its order. Fields are the same when they are the same
+/// copy: a tree writes to a copy of its own while another holds one, and `read` holds one.
+fn as_read<'a>(tree: &Tree, h: Handle, read: &mut impl Iterator<Item = &'a Read>) -> bool {
+    let Some(((r, n), kids)) = read.next().zip(tree.node(h)).zip(tree.children(h)) else {
+        return false;
+    };
+    r.node == h
+        && Arc::ptr_eq(&r.fields, n.shared_fields())
+        && r.slot == n.slot()
+        && r.holds == kids.len()
+        && r.place.is_none_or(|p| p == n.place())
+        && (r.links.as_ref()).is_none_or(|l| tree.links_of(h).is_some_and(|now| now == l))
+        && kids.iter().all(|&c| as_read(tree, c, read))
+}
+
+/// The lowest floor of one building: the node that holds it, the floor, its boxes, and whether they may depend on what
+/// stands about it.
+struct Lowest {
+    of: Handle,
+    floor: Handle,
+    boxes: Boxes,
+    about: bool,
+}
+
+/// One child of the ground: what was read, its boxes that stand on the ground, its buildings' lowest floors, and
+/// whether it has any box or floor at all.
+struct Child {
+    read: Vec<Read>,
+    solids: Vec<Solid>,
+    lowest: Vec<Lowest>,
+    shaped: bool,
+}
+
+impl Child {
+    fn of(tree: &Tree, ground: Handle, c: Handle) -> Result<Child, String> {
+        let mut read = Vec::new();
+        read_below(tree, c, false, &mut read).ok_or("a node that is gone")?;
+        let mut solids = Vec::new();
+        solids_on(tree, c, ground, &mut solids)?;
+        let mut out = Child {
+            read,
+            lowest: Vec::new(),
+            shaped: !solids.is_empty(),
+            solids,
+        };
+        let mut lowest: BTreeMap<Handle, (i64, Handle)> = BTreeMap::new();
+        let mut stack = vec![c];
+        while let Some(h) = stack.pop() {
+            if carried(tree, h) {
+                continue;
+            }
+            for &k in tree.children(h).ok_or("a node that is gone")? {
+                if carried(tree, k) || !is_floor(tree, k) {
+                    stack.push(k);
+                    continue;
+                }
+                out.shaped = true;
+                let y = xform_to(tree, k, ground)?.pos.y;
+                let e = lowest.entry(h).or_insert((y, k));
+                if y < e.0 {
+                    *e = (y, k);
+                }
+            }
+        }
+        for (of, (_, floor)) in lowest {
+            out.lowest.push(Lowest {
+                of,
+                floor,
+                boxes: on_lowest(tree, ground, floor)?,
+                about: looks_about(tree, floor, ground),
+            });
+        }
+        Ok(out)
+    }
+
+    fn unchanged(&self, tree: &Tree, c: Handle) -> bool {
+        let mut read = self.read.iter();
+        as_read(tree, c, &mut read) && read.next().is_none()
+    }
+}
+
+/// All that is kept of one ground.
+struct Kept {
+    fields: Fields,
+    terrain: Option<Terrain>,
+    doorways: Vec<Doorway>,
+    children: BTreeMap<Handle, Child>,
+    fixed: Fixed,
+}
+
+thread_local! {
+    /// By ground. A thread that reads frozen copies keeps its own: nothing waits for another's reading.
+    static KEPT: RefCell<BTreeMap<Id, Kept>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+/// The open ground `ground`'s fixed geometry as `tree` holds it now; `None` for any other node, and where something of
+/// it cannot be read, which [`Fixed::afresh`] then says.
+pub(super) fn of(tree: &Tree, ground: Id) -> Option<Result<Fixed, String>> {
+    let gh = tree.handle(ground)?;
+    if plain(tree.node(gh)?.kind().as_str()) != GROUND || crate::ground::scene::without_under() {
+        return None;
+    }
+    let was = KEPT.with(|k| k.borrow_mut().remove(&ground));
+    let kept = again(tree, gh, was).ok()?;
+    let fixed = kept.fixed.clone();
+    KEPT.with(|k| k.borrow_mut().insert(ground, kept));
+    #[cfg(debug_assertions)]
+    assert!(
+        Fixed::afresh(&tree.frozen(), ground).is_ok_and(|f| f == fixed),
+        "the kept geometry of the ground is not the ground's"
+    );
+    Some(Ok(fixed))
+}
+
+fn again(tree: &Tree, gh: Handle, was: Option<Kept>) -> Result<Kept, String> {
+    let ground = tree.node(gh).ok_or("the ground")?;
+    let fields = Arc::clone(ground.shared_fields());
+    let slots = |f: &Fields| f.get(&F_SLOTS).cloned();
+    // Another terrain leaves the children's boxes as they are; other slots may say otherwise who is carried.
+    let was = was.filter(|k| slots(&k.fields) == slots(&fields));
+    let mut changed = was
+        .as_ref()
+        .is_none_or(|k| !Arc::ptr_eq(&k.fields, &fields));
+    let mut kept = match was {
+        Some(k) if !changed => k,
+        was => Kept {
+            fields,
+            terrain: Terrain::of(tree, ground.id())?,
+            doorways: Vec::new(),
+            children: was.map_or_else(BTreeMap::new, |k| k.children),
+            fixed: Fixed::new(Vec::new()),
+        },
+    };
+    let kids = tree.children(gh).ok_or("the ground")?;
+    let mut old = std::mem::take(&mut kept.children);
+    for &c in kids {
+        let child = match old.remove(&c) {
+            Some(k) if k.unchanged(tree, c) => k,
+            was => {
+                if is_floor(tree, c) {
+                    return Err("a floor of the ground's own".into());
+                }
+                let new = Child::of(tree, gh, c)?;
+                changed |= new.shaped || was.is_some_and(|w| w.shaped);
+                new
+            }
+        };
+        kept.children.insert(c, child);
+    }
+    changed |= old.values().any(|k| k.shaped);
+    let doorways = Scene::ground_doorways(tree, gh)?;
+    if changed || doorways != kept.doorways {
+        for l in kept.children.values_mut().flat_map(|k| &mut k.lowest) {
+            if l.about {
+                l.boxes = on_lowest(tree, gh, l.floor)?;
+            }
+        }
+        // As a reading afresh has them: each child's own, in their order, then the lowest floors' by who holds them.
+        let mut lowest: Vec<&Lowest> = kept.children.values().flat_map(|k| &k.lowest).collect();
+        lowest.sort_by_key(|l| l.of);
+        let t = kept.terrain.as_ref();
+        let own = kids.iter().flat_map(|c| &kept.children[c].solids);
+        let own = own.filter_map(|s| over_ground(t, s));
+        let on_floors = lowest.into_iter().flat_map(|l| &l.boxes).copied();
+        let (quads, heights) = own.chain(on_floors).unzip();
+        kept.fixed = Fixed::with_heights(quads, heights);
+        kept.doorways = doorways;
+    }
+    Ok(kept)
+}
+
+fn is_floor(tree: &Tree, h: Handle) -> bool {
+    tree.node(h)
+        .is_some_and(|n| plain(n.kind().as_str()) == FLOOR)
+}
+
+/// A box standing on the open ground, read against the ground's height under its middle (on the terrain `t`, raised or
+/// sloped); none where it does not rise above it.
+pub(super) fn over_ground(t: Option<&Terrain>, s: &Solid) -> Option<(Quad, [i64; 2])> {
+    let c = s
+        .ring
+        .iter()
+        .fold([0, 0], |a, p| [a[0] + p[0] / 4, a[1] + p[1] / 4]);
+    let g = Terrain::ground(t, c[0], c[1], s.y0);
+    // A load can hang below a walking step or extend above the workers.
+    (s.y1 > g).then_some((s.ring, [s.y0 - g, s.y1 - g]))
+}
+
+/// The boxes on the lowest floor `h` of a building, on the plan of the ground `gh` it stands on.
+pub(super) fn on_lowest(tree: &Tree, gh: Handle, h: Handle) -> Result<Boxes, String> {
+    let id = tree.node(h).ok_or("a node that is gone")?.id();
+    let x = xform_to(tree, h, gh)?;
+    let mut out = Vec::new();
+    // Ground cover (a footpath, a lawn) is walked as the open ground and has no scene of its own.
+    let Ok(s) = Scene::of(tree, id) else {
+        return Ok(out);
+    };
+    for b in &s.solids {
+        let Some(band) = floor_band(b.y0, b.y1, s.surfaces.iter().map(|f| f.y)) else {
+            continue;
+        };
+        let mut q = [[0; 2]; 4];
+        for (k, v) in b.ring.iter().enumerate() {
+            let p = x.point(Vec3::new(v[0], 0, v[1]))?;
+            q[k] = [p.x, p.z];
+        }
+        out.push((q, band));
+    }
+    Ok(out)
+}

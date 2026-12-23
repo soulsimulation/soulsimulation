@@ -6502,7 +6502,7 @@ impl Engine {
                             .is_err_and(|r| r.name == sim::activity::carry::UNBALANCED)
                     {
                         let crew = self.reaches(&tree, c, slots, activity);
-                        let fixed = planned.fixed_about(&tree, ground, None).ok();
+                        let fixed = Fixed::of(&tree, ground).ok();
                         if crew.len() == holders.len()
                             && !crew.is_empty()
                             && let Some(fixed) = fixed
@@ -6806,7 +6806,7 @@ impl Engine {
             // No body below. If this spot would leave the load balanced
             // on one end, use the same geometry for a search beside it.
             if why != LIFT_RETURN {
-                let fixed = carry.fixed_about(tree, carry.ground, here).ok();
+                let fixed = Fixed::of(tree, carry.ground).ok();
                 if !fixed.as_ref().is_some_and(|f| carry.release_borne(f, here)) {
                     return self.down_beside(c, tree, carry, here, why, by, (fixed, false));
                 }
@@ -6927,7 +6927,7 @@ impl Engine {
         by: (Micros, Actor, Cause),
         straight: bool,
     ) -> Option<Carry> {
-        let fixed = carry.fixed_about(tree, carry.ground, here).ok();
+        let fixed = Fixed::of(tree, carry.ground).ok();
         let borne = fixed.as_ref().is_some_and(|f| carry.release_borne(f, here));
         if !straight
             && borne
@@ -7446,8 +7446,7 @@ impl Engine {
             None if last && self.probe_out(activity) && !self.landing_refused(activity) => {
                 match self.carries.remove(&activity) {
                     Some(k)
-                        if k.fixed_about(tree, k.ground, here)
-                            .is_ok_and(|f| k.release_borne(&f, here))
+                        if Fixed::of(tree, k.ground).is_ok_and(|f| k.release_borne(&f, here))
                             && self
                                 .release_onto(c, tree, &k, here.map(|h| h.0), w.0)
                                 .is_empty() =>
@@ -16903,7 +16902,7 @@ mod apart_tests {
 
 #[cfg(test)]
 mod kept_reads_tests {
-    //! #9440: what a held load costs each tick goes by what stands about it, not by how much the world holds.
+    //! #9440: a held load's tick looks once at each thing on its ground, and works none of its geometry out again.
     use super::turning::support_tests::board_fixture;
     use super::*;
     use replica::effects::{Body, Change, ChangeRec, Effect, Envelope, Part, Rest};
@@ -16973,6 +16972,8 @@ mod kept_reads_tests {
             }
             let by = (6_000_000, Actor::World, Cause::World);
             let why = "souls:partner-left";
+            // Its lift read the ground.
+            sim::activity::carry::Fixed::of(&tree, ground).unwrap();
             tree.reset_reads();
             match gone {
                 true => e.gone_down(&c, &mut tree, carry, None, why, by, false),

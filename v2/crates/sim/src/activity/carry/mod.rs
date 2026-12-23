@@ -106,6 +106,7 @@ mod tall_tests;
 mod tests;
 pub mod trail;
 pub mod turn;
+mod whole;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -118,7 +119,7 @@ use replica::time::Micros;
 use replica::tree::{Handle, Tree};
 use replica::world_model::{Audience, plain};
 
-use crate::ground::scene::{FLOOR, GROUND, Scene, Solid, Terrain, Xform, Xz, carried, xform_to};
+use crate::ground::scene::{FLOOR, GROUND, Scene, Xform, Xz, carried, xform_to};
 use crate::ground::{BODY_HIGH, BODY_LOW};
 use crate::slots::hands::{Entry, Log};
 
@@ -963,23 +964,6 @@ impl Load {
         self
     }
 
-    /// The bounds on the plan of all it can take up with its carry's node at any of `at`, however it is turned, and
-    /// moved up to `far` aside (µm). Its middle is never farther from the node than [`Load::above`].
-    pub fn about(&self, at: &[Vec3], far: i64) -> [i64; 4] {
-        let h = self.half;
-        let sides = h.x + h.y + h.z + self.half_length + self.half_width;
-        let r = 2 * sides + self.above.abs() + far + 1_000;
-        at.iter()
-            .fold([i64::MAX, i64::MAX, i64::MIN, i64::MIN], |b, p| {
-                [
-                    b[0].min(p.x - r),
-                    b[1].min(p.z - r),
-                    b[2].max(p.x + r),
-                    b[3].max(p.z + r),
-                ]
-            })
-    }
-
     /// Its outline as it is held, as a load to draw on the plan ([`outline`]), and the heights it spans, µm above its
     /// carriers' feet: its middle [`Load::above`] its node at [`Load::carried`] (0.135 C7).
     pub fn as_held(&self) -> R<(Load, [i64; 2])> {
@@ -1803,11 +1787,6 @@ fn separating_slide(fixed: &Fixed, from: Quad, to: Quad, band: [i64; 2]) -> bool
     true
 }
 
-/// Whether two bounds on the plan meet, edges included.
-fn reaches(a: [i64; 4], b: [i64; 4]) -> bool {
-    a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
-}
-
 fn bounds(q: &Quad) -> [i64; 4] {
     q.iter()
         .fold([i64::MAX, i64::MAX, i64::MIN, i64::MIN], |b, v| {
@@ -1867,30 +1846,15 @@ impl Fixed {
     /// measured from the floor's own surface, never from the building's origin, so on any storey a box is as high as
     /// it stands over that storey, and one that stands on another is not on this one. Readers whose carriers stand at
     /// another height of that building (a stair, the next storey) take it from there ([`Fixed::seen_from`]).
+    ///
+    /// The open ground's is kept between readings and only what has changed is read again (#9440, [`whole`]): the
+    /// same boxes in the same order as [`Fixed::afresh`].
     pub fn of(tree: &Tree, ground: Id) -> Result<Fixed, String> {
-        Fixed::read(tree, ground, None)
+        whole::of(tree, ground).unwrap_or_else(|| Fixed::afresh(tree, ground))
     }
 
-    /// [`Fixed::of`] for a reader of one place: on the open ground, every box of it whose bounds meet `area` (x and z,
-    /// µm: least, then most), in its order, and no other. Only the things whose own numbers let them reach there are
-    /// read, so the cost goes by what stands about the place, not by the world. A floor's building is read whole.
-    pub fn near_to(tree: &Tree, ground: Id, area: [i64; 4]) -> Result<Fixed, String> {
-        let near = Fixed::read(tree, ground, Some(area))?;
-        // Every carry of a debug build holds it to the whole reading (a copy's reads are not the tree's).
-        #[cfg(debug_assertions)]
-        if let Ok(whole) = Fixed::of(&tree.frozen(), ground) {
-            assert_eq!(near.meeting(area), whole.meeting(area), "near {area:?}");
-        }
-        Ok(near)
-    }
-
-    /// Its boxes whose bounds meet `area`, with their heights, in its order.
-    pub fn meeting(&self, area: [i64; 4]) -> Vec<(Quad, [i64; 2])> {
-        let all = self.quads.iter().copied().zip(self.heights.iter().copied());
-        all.filter(|(q, _)| reaches(bounds(q), area)).collect()
-    }
-
-    fn read(tree: &Tree, ground: Id, area: Option<[i64; 4]>) -> Result<Fixed, String> {
+    /// [`Fixed::of`] read whole from `tree`, nothing kept.
+    pub fn afresh(tree: &Tree, ground: Id) -> Result<Fixed, String> {
         let gh = tree.handle(ground).ok_or("no such ground")?;
         // A node that is neither an open ground nor a floor has no ground of its own, so nothing on it is cut out of
         // a walk: it has no fixed geometry (0.135 C7: a carry over it is not stopped for want of a scene).
@@ -1898,8 +1862,8 @@ impl Fixed {
         if kind != GROUND && kind != FLOOR {
             return Ok(Fixed::new(Vec::new()));
         }
+        let scene = Scene::of(tree, ground)?;
         if kind == FLOOR {
-            let scene = Scene::of(tree, ground)?;
             // A floor's own surfaces come first in its scene (the treads up to a low one after them).
             let level = scene.surfaces.first().map_or(0, |s| s.y);
             let boxes = scene
@@ -1909,50 +1873,20 @@ impl Fixed {
             return Ok(Fixed::on_floor(boxes, level));
         }
         // On the open ground a box is read against the ground's height under it (its terrain's, raised or sloped).
-        let (solids, on) = Scene::boxes_on(tree, gh, area)?;
-        let middle = |s: &Solid| {
-            let q = s.ring.iter();
-            q.fold([0, 0], |a, p| [a[0] + p[0] / 4, a[1] + p[1] / 4])
-        };
-        let t = match area {
-            // Only the tiles under those boxes' middles.
-            Some(_) => {
-                let least = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
-                let under = solids.iter().map(middle).fold(least, |b, c| {
-                    [
-                        b[0].min(c[0]),
-                        b[1].min(c[1]),
-                        b[2].max(c[0]),
-                        b[3].max(c[1]),
-                    ]
-                });
-                match solids.is_empty() {
-                    true => None,
-                    false => Terrain::within(tree, ground, under)?,
-                }
-            }
-            None => Terrain::of(tree, ground)?,
-        };
-        let t = t.as_ref();
+        let t = scene.terrain.as_ref();
         let mut quads: Vec<Quad> = Vec::new();
         let mut heights = Vec::new();
-        for s in &solids {
-            let c = middle(s);
-            let g = Terrain::ground(t, c[0], c[1], s.y0);
-            // A load can hang below a walking step or extend above the workers.
-            if s.y1 > g {
-                quads.push(s.ring);
-                heights.push([s.y0 - g, s.y1 - g]);
+        for s in &scene.solids {
+            if let Some((q, h)) = whole::over_ground(t, s) {
+                quads.push(q);
+                heights.push(h);
             }
         }
         // The lowest floor of each building: by parent, the floor whose frame stands lowest on the ground.
         let mut lowest: BTreeMap<Handle, (i64, Handle)> = BTreeMap::new();
         let mut stack = vec![gh];
         while let Some(h) = stack.pop() {
-            let kids = match h == gh {
-                true => &on,
-                false => tree.children(h).ok_or("a node that is gone")?,
-            };
+            let kids = tree.children(h).ok_or("a node that is gone")?;
             for &c in kids.iter() {
                 // A thing being carried is nowhere on the ground: neither it nor a floor it holds is fixed geometry,
                 // its own carriers' included (racks T9).
@@ -1972,25 +1906,9 @@ impl Fixed {
             }
         }
         for &(_, h) in lowest.values() {
-            let id = tree.node(h).ok_or("a node that is gone")?.id();
-            let x = xform_to(tree, h, gh)?;
-            // Ground cover (a footpath, a lawn) is walked as the open ground and has no scene of its own.
-            let Ok(s) = Scene::of(tree, id) else {
-                continue;
-            };
-            for b in &s.solids {
-                let Some(band) = floor_band(b.y0, b.y1, s.surfaces.iter().map(|f| f.y)) else {
-                    continue;
-                };
-                let mut q = [[0; 2]; 4];
-                for (k, v) in b.ring.iter().enumerate() {
-                    let p = x.point(Vec3::new(v[0], 0, v[1]))?;
-                    q[k] = [p.x, p.z];
-                }
-                if area.is_none_or(|a| reaches(bounds(&q), a)) {
-                    heights.push(band);
-                    quads.push(q);
-                }
+            for (q, band) in whole::on_lowest(tree, gh, h)? {
+                quads.push(q);
+                heights.push(band);
             }
         }
         Ok(Fixed::with_heights(quads, heights))
@@ -2035,15 +1953,11 @@ impl Fixed {
     /// This geometry with more outlines on its ground, each with its height span measured as its own are (from the
     /// floor's own surface on a floor, [`Fixed::level`]): they are read from another height with them.
     pub fn with(&self, quads: &[Quad], heights: &[[i64; 2]]) -> Fixed {
-        let mut q = self.quads.clone();
-        let mut h = self.heights.clone();
-        q.extend_from_slice(quads);
-        h.extend_from_slice(heights);
-        Fixed {
-            level: self.level,
-            under: self.under.clone(),
-            ..Fixed::with_heights(q, h)
+        let mut all = self.clone();
+        for (q, h) in quads.iter().zip(heights) {
+            all.push(*q, *h);
         }
+        all
     }
 
     /// Outlines of any height.
@@ -2054,22 +1968,29 @@ impl Fixed {
 
     /// Outlines, each with its height span above its floor (µm).
     pub fn with_heights(quads: Vec<Quad>, heights: Vec<[i64; 2]>) -> Fixed {
-        let mut cells: BTreeMap<(i64, i64), Vec<u32>> = BTreeMap::new();
-        for (k, q) in quads.iter().enumerate() {
-            let b = bounds(q);
-            for i in b[0].div_euclid(CELL)..=b[2].div_euclid(CELL) {
-                for j in b[1].div_euclid(CELL)..=b[3].div_euclid(CELL) {
-                    cells.entry((i, j)).or_default().push(k as u32);
-                }
-            }
-        }
-        Fixed {
-            quads,
-            heights,
+        let mut all = Fixed {
+            quads: Vec::with_capacity(quads.len()),
+            heights: Vec::with_capacity(quads.len()),
             level: None,
             under: Vec::new(),
-            cells,
+            cells: BTreeMap::new(),
+        };
+        for (q, h) in quads.into_iter().zip(heights) {
+            all.push(q, h);
         }
+        all
+    }
+
+    /// One more outline, last.
+    fn push(&mut self, q: Quad, height: [i64; 2]) {
+        let (k, b) = (self.quads.len() as u32, bounds(&q));
+        for i in b[0].div_euclid(CELL)..=b[2].div_euclid(CELL) {
+            for j in b[1].div_euclid(CELL)..=b[3].div_euclid(CELL) {
+                self.cells.entry((i, j)).or_default().push(k);
+            }
+        }
+        self.quads.push(q);
+        self.heights.push(height);
     }
 
     /// The same clearance rule while choosing an aside and while
@@ -4697,22 +4618,6 @@ impl Carry {
         at.map_or(self.load, |p| self.load.at_height(p.y, floor))
     }
 
-    /// The fixed geometry of `ground` about where breaking it off now would rest its load: all that
-    /// [`Carry::release_borne`] and the searches beside it ([`Carry::clear_asides`], [`Carry::near_asides`],
-    /// [`Carry::around_body`]: each leg out to twice the load's longest half and a ring more) read of it.
-    pub fn fixed_about(
-        &self,
-        tree: &Tree,
-        ground: Id,
-        here: Option<((Vec3, Quat), Option<i64>)>,
-    ) -> Result<Fixed, String> {
-        // On a set-down's track already, or with no pose known, none of them reads any of it.
-        let at = self.release_under(here).map_or(Vec3::ZERO, |(p, _)| p);
-        let h = self.load.half;
-        let leg = 2 * h.x.max(h.y).max(h.z) + 100_000;
-        Fixed::near_to(tree, ground, self.load.about(&[at], 2 * leg))
-    }
-
     /// A release straight down can balance on its highest contact. A lowering
     /// already under way and a lift that goes back along its own track have
     /// their rest already chosen. The caller judges bodies separately.
@@ -5103,7 +5008,7 @@ impl Carry {
         load: &Load,
         phase: Option<Phase>,
     ) -> R<i64> {
-        let Ok(fixed) = Fixed::near_to(tree, node, load.about(&[c], 0)) else {
+        let Ok(fixed) = Fixed::of(tree, node) else {
             let here = self
                 .stopped
                 .filter(|(at, _)| node == self.ground && *at == (c, q));

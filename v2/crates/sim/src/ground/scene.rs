@@ -1373,6 +1373,11 @@ thread_local! {
     static UNDER_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Whether [`without_under_boxes`] is on, on this thread.
+pub(crate) fn without_under() -> bool {
+    UNDER_OFF.with(|c| c.get())
+}
+
 /// Runs `f` with no box under any thing's slots on this thread: the ground as before them, for a check that compares
 /// the two (no piece of ground newly sealed off). The engine never calls it.
 pub fn without_under_boxes<R>(f: impl FnOnce() -> R) -> R {
@@ -2290,6 +2295,23 @@ fn others_of(tree: &Tree, floor: Handle) -> Result<Vec<Other>, String> {
     Ok(others)
 }
 
+/// Whether the scene of `floor`, a floor of a thing on the open ground `ground`, may depend on more than what the
+/// ground's child it is in holds: one with no room, which may be ground cover by the terrain under it ([`cover_of`]) or
+/// have treads, which keep clear of what stands about them ([`treads_of`]), or that is a floor only while nothing lies over it, where its thing lies on the ground itself ([`braced`]).
+pub(crate) fn looks_about(tree: &Tree, floor: Handle, ground: Handle) -> bool {
+    let kids = tree.children(floor).unwrap_or(&[]);
+    let up = |h: Handle| {
+        tree.node(h)
+            .and_then(|n| n.parent())
+            .and_then(|p| tree.handle(p))
+    };
+    let joined = tree
+        .node(floor)
+        .is_some_and(|n| n.fields().contains_key(&F_WHILE_JOINED));
+    !kids.iter().any(|&c| kind_of(tree, c) == ROOM)
+        || joined && up(floor).and_then(up) == Some(ground)
+}
+
 /// The treads up onto the floor `floor` of a thing standing on the open ground (#5906), in the thing's frame
 /// (`to_ground` moves it into the ground's, on the terrain `t`). A floor that holds no room (a deck, a stage, a
 /// platform), at each edge of a surface whose top lies more than a [`STEP`] above the ground at the edge's middle and
@@ -2640,13 +2662,17 @@ fn things_below_on(
     Ok(())
 }
 
-/// The boxes [`things_below_on`] reads in the subtree at `top`, a child of the open ground `ground`, in its order.
-fn boxes_below_on(
+/// The boxes of [`Scene::of_child`], in its order, for `top`, a child of the open ground `ground`: no floor's surfaces,
+/// treads or doorways are read for them.
+pub(crate) fn solids_on(
     tree: &Tree,
     top: Handle,
     ground: Handle,
     out: &mut Vec<Solid>,
 ) -> Result<(), String> {
+    if kind_of(tree, top) == PLACE {
+        return Ok(());
+    }
     let mut stack = vec![top];
     while let Some(h) = stack.pop() {
         let n = tree.node(h).ok_or("a node that is gone")?;
@@ -3141,30 +3167,6 @@ impl Scene {
         things_below_on(tree, c, ground, true, &mut s, Some(&mut footprints), t)?;
         s.footprints = footprints;
         Ok(s)
-    }
-
-    /// The boxes of the open ground's [`Scene::of`] (at `ground`), in its order, and the ground's children they were
-    /// read from; no floor's surfaces, treads or doorways are read for them. With `area` (x and z, µm: least, then
-    /// most), only the boxes whose bounds meet it, from the children whose own numbers let them reach it.
-    pub fn boxes_on(
-        tree: &Tree,
-        ground: Handle,
-        area: Option<[i64; 4]>,
-    ) -> Result<(Vec<Solid>, Vec<Handle>), String> {
-        let mut on = tree.children(ground).ok_or("the ground")?.to_vec();
-        if let Some(bb) = area {
-            on.retain(|&c| meets(may_fill(tree, ground, c), bb));
-        }
-        let mut out = Vec::new();
-        for &c in &on {
-            if kind_of(tree, c) != PLACE {
-                boxes_below_on(tree, c, ground, &mut out)?;
-            }
-        }
-        if let Some(bb) = area {
-            out.retain(|s| meets(bounds_of(&s.ring), bb));
-        }
-        Ok((out, on))
     }
 
     /// The open ground's own doorways (its gates' rows), as [`Scene::of`] reads them last.

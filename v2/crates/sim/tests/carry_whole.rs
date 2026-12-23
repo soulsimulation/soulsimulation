@@ -1,0 +1,540 @@
+//! #9440: the open ground's fixed geometry is kept between a carry's readings ([`Fixed::of`]) and is always what a
+//! reading afresh gives ([`Fixed::afresh`]), box for box and in its order: on a village with raised floors, stairs and
+//! a thing whose origin is 60 m from its box, after things come, go, move, are carried and set down, change their boxes
+//! or are built on, on two copies of one world read in turn. And a reading with nothing changed reads each node about
+//! once.
+//! With `EDEN_FACTS` (Eden's exported facts file), the same on Eden, with what each reading took:
+//! `cargo test -p sim --release --test carry_whole -- --ignored --nocapture`.
+#![allow(clippy::disallowed_methods)] // The times are printed, never judged.
+
+use import_eden::{FLOOR, Import};
+use replica::effects::{
+    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Rest, schema_hash,
+};
+use replica::encode::{Name, Value, encode};
+use replica::ids::{Hash, Id, Minter, Purpose, Scope};
+use replica::pose::{Frame, Pose, Quat, Support, Vec3};
+use replica::rules::json::parse;
+use replica::tree::{Handle, Rules, Tree};
+use replica::world_model::{Audience, Kind, plain};
+use sim::activity::carry::{Carry, Fixed, Load};
+use sim::ground::scene::{F_SOLIDS, F_SURFACES, solids_under, xform_to};
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
+
+const M: i64 = 1_000_000;
+
+/// Added to the village: a platform with treads on its open edges, a stage with a flight of steps, and a thing whose
+/// one box stands by the platform while its origin is 60 m off.
+const MORE: &str = r#"[
+  {"id": "x_low", "def": "x-deck@1", "ref": "x-deck@1", "parent": null, "pose": [90000, 0, 0, 0],
+   "world": [90000, 0, 0, 0], "scale_ppm": 1000000, "name": "x-low",
+   "floors": [{"level": 1, "y": 400, "polygon": [[-1500, -1000], [1500, -1000], [1500, 1000], [-1500, 1000]]}]},
+  {"id": "x_stage", "def": "x-deck@1", "ref": "x-deck@1", "parent": null, "pose": [100000, 0, 0, 0],
+   "world": [100000, 0, 0, 0], "scale_ppm": 1000000, "name": "x-stage",
+   "solids": [[0, -2400, 4000, 50, 0, 940, 2400, 0, 0]],
+   "floors": [{"level": 1, "y": 940, "polygon": [[-4020, -2470], [4020, -2470], [4020, 2470], [-4020, 2470]]}],
+   "stairs": [{"id": "steps", "kind": "stairs", "from": 0, "to": 1, "path": [[0, 4300], [0, 2470]], "width": 1200,
+               "y0": 0, "y1": 940}]},
+  {"id": "x_far", "def": "x-far@1", "ref": "x-far@1", "parent": null, "pose": [90000, 0, 60000, 30000],
+   "world": [90000, 0, 60000, 30000], "scale_ppm": 1000000, "name": "x-far",
+   "solids": [[0, -60000, 400, 400, 0, 0, 1200, 0, 0]]}
+]"#;
+
+/// The village's facts with [`MORE`] and `extra` plain boxes in a far field.
+fn village(extra: usize) -> Import {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../worlds/templates/pond-village/facts.json"
+    );
+    let text = std::fs::read_to_string(path).expect("the village");
+    let more = MORE.trim().trim_start_matches('[').trim_end_matches(']');
+    let field: String = (0..extra)
+        .map(|k| {
+            let (x, z) = (-400_000 - 3_000 * (k as i64 % 40), 3_000 * (k as i64 / 40));
+            format!(
+                r#",{{"id": "x_f{k}", "def": "x-far@1", "ref": "x-far@1", "parent": null, "pose": [{x}, 0, {z}, 0],
+                "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "name": "x-f{k}",
+                "solids": [[0, 0, 400, 400, 0, 0, 1200, 0, 0]]}}"#
+            )
+        })
+        .collect();
+    let kinds = r#"{"ref": "x-deck@1", "hash": "aa", "name": "core:platform", "form": "point"},
+        {"ref": "x-far@1", "hash": "bb", "name": "core:frame", "form": "point"},"#;
+    let put = |text: String, key: &str, what: &str| {
+        let at = text.find(key).expect("the list") + key.len();
+        format!("{}{what}{}", &text[..at], &text[at..])
+    };
+    let text = put(text, "\"things\":[", &format!("{more}{field},"));
+    let text = put(text, "\"kinds\":[", kinds);
+    import_eden::load(&text).expect("the village loads")
+}
+
+/// Two rack parts and a load that is no rack part.
+fn loads() -> Vec<Load> {
+    [
+        "construction/two_by_four.json",
+        "construction/plywood_sheet.json",
+        "furniture/picnic_table.json",
+    ]
+    .iter()
+    .map(|k| {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds/");
+        let text = std::fs::read_to_string(format!("{path}{k}")).expect("its entry");
+        Load::of(&parse(&text).unwrap()).unwrap_or_else(|e| panic!("{k}: {e}"))
+    })
+    .collect()
+}
+
+fn header(root: Id, kinds: &[Name]) -> Header {
+    let v = Value::Map(BTreeMap::from([
+        (
+            1,
+            Value::Bytes(Hash::of(Purpose::Fixture, b"souls/carry-whole/1").to_bytes()),
+        ),
+        (2, Value::Bytes(schema_hash().to_bytes())),
+        (3, Value::Bytes(root.scope().0.to_vec())),
+        (4, root.to_value()),
+        (5, Value::Uint(0)),
+        (
+            6,
+            Value::Array(kinds.iter().cloned().map(Value::Text).collect()),
+        ),
+        (7, Value::Array(Vec::new())),
+    ]));
+    Header::read(&encode(&v).unwrap()).unwrap()
+}
+
+/// Where loads are tried: about every box's corners and middle and every floor's edges and middle (on a tread, at an
+/// edge, under it), each on the open ground's plan; one in every `step`.
+fn places(t: &Tree, ground: Id, step: usize) -> Vec<Vec3> {
+    let gh = t.handle(ground).unwrap();
+    let mut out = Vec::new();
+    let mut stack: Vec<Handle> = t.children(gh).unwrap().to_vec();
+    while let Some(h) = stack.pop() {
+        for s in solids_under(t, h, gh).unwrap_or_default() {
+            let r = s.ring;
+            let mid = [0, 1].map(|k| r[0][k].midpoint(r[2][k]));
+            out.extend([mid, r[0], r[2]].map(|p| Vec3::new(p[0], s.y0.max(0), p[1])));
+        }
+        let mut floors = vec![h];
+        while let Some(f) = floors.pop() {
+            floors.extend(t.children(f).unwrap());
+            let n = t.node(f).unwrap();
+            if plain(n.kind().as_str()) != FLOOR {
+                continue;
+            }
+            let x = xform_to(t, t.handle(n.parent().unwrap()).unwrap(), gh).unwrap();
+            let Some(Value::Array(rows)) = n.fields().get(&F_SURFACES) else {
+                continue;
+            };
+            for r in rows {
+                let Value::Array(r) = r else { continue };
+                let int = |v: &Value| match v {
+                    Value::Uint(n) => *n as i64 * 1000,
+                    Value::Nint(n) => (-1 - *n as i64) * 1000,
+                    _ => 0,
+                };
+                let Value::Array(ring) = &r[1] else { continue };
+                let ps: Vec<[i64; 2]> = ring
+                    .iter()
+                    .filter_map(|p| match p {
+                        Value::Array(p) => Some([int(&p[0]), int(&p[1])]),
+                        _ => None,
+                    })
+                    .collect();
+                for k in 0..ps.len() {
+                    let (a, b) = (ps[k], ps[(k + 1) % ps.len()]);
+                    let mid = [a[0].midpoint(b[0]), a[1].midpoint(b[1])];
+                    for p in [a, mid] {
+                        out.push(x.point(Vec3::new(p[0], int(&r[0]), p[1])).unwrap());
+                    }
+                }
+            }
+        }
+    }
+    out.into_iter().step_by(step).collect()
+}
+
+/// A box standing at `at`, `half` wide and deep, `high` tall, as a node's solids.
+fn a_box(at: [i64; 2], half: i64, high: i64) -> Value {
+    let n = |v: i64| match u64::try_from(v) {
+        Ok(v) => Value::Uint(v),
+        Err(_) => Value::Nint((-1 - v) as u64),
+    };
+    Value::Array(vec![Value::Array(
+        [at[0], at[1], half, half, 0, 0, high].map(n).to_vec(),
+    )])
+}
+
+/// One world being changed: its header, its rules and what the test has put in it.
+struct World {
+    header: Header,
+    rules: Rules,
+    ground: Id,
+    root: Id,
+    kind: Name,
+    mint: Minter,
+    put: Vec<Id>,
+    /// Pseudo-random, the same every run.
+    seed: u64,
+}
+
+impl World {
+    fn any(&mut self, n: u64) -> u64 {
+        self.seed = self
+            .seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.seed >> 33) % n
+    }
+
+    fn pose(&self, x: i64, z: i64, yaw: i64) -> Pose {
+        Pose {
+            frame: Frame {
+                node: self.ground,
+                slot: None,
+            },
+            position: Vec3::new(x, 0, z),
+            orientation: Quat::from_yaw_mdeg(yaw).unwrap(),
+            support: Support::Surface {
+                surface: self.ground,
+                height: 0,
+            },
+        }
+    }
+
+    fn commit(&self, tree: &mut Tree, change: Change) {
+        let e = Effect {
+            envelope: Envelope {
+                sequence: tree.next(),
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: self.ground,
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change,
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        };
+        let v = Value::Map(BTreeMap::from([
+            (1, Value::Bytes(self.header.hash().to_bytes())),
+            (2, Value::Array(vec![e.to_value()])),
+        ]));
+        let part = Part::read(&encode(&v).unwrap()).unwrap();
+        tree.commit(&self.header, &part, &self.rules).unwrap();
+    }
+
+    /// A thing comes, goes, or has its boxes changed, among the platforms and in the village.
+    fn change(&mut self, tree: &mut Tree) {
+        let (x, z) = (
+            self.any(120_000) as i64 * 1_000 - 15 * M,
+            self.any(12_000) as i64 * 1_000 - 6 * M,
+        );
+        let (yaw, half, high) = (
+            self.any(360_000) as i64,
+            100 + self.any(900) as i64,
+            20 + self.any(2_000) as i64,
+        );
+        match self.any(4) {
+            0 | 1 => {
+                let node = self.mint.mint().unwrap();
+                let far = self.any(2) as i64 * 30_000;
+                self.put.push(node);
+                let c = Change::Create {
+                    node,
+                    kind: self.kind.clone(),
+                    pose: self.pose(x, z, yaw),
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::from([(F_SOLIDS, a_box([far, 0], half, high))]),
+                };
+                self.commit(tree, c);
+            }
+            2 if !self.put.is_empty() => {
+                let k = self.any(self.put.len() as u64) as usize;
+                let node = self.put.swap_remove(k);
+                self.commit(tree, Change::Remove { node });
+            }
+            _ if !self.put.is_empty() => {
+                let k = self.any(self.put.len() as u64) as usize;
+                let node = self.put[k];
+                let to = a_box([0, 0], half, high);
+                self.commit(
+                    tree,
+                    Change::Set {
+                        node,
+                        field: F_SOLIDS,
+                        to,
+                        by: None,
+                    },
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
+fn world(im: &Import) -> World {
+    let (ground, root) = (im.nodes["ground"], im.nodes["world"]);
+    let kind = |id: Id| {
+        im.tree
+            .node(im.tree.handle(id).unwrap())
+            .unwrap()
+            .kind()
+            .clone()
+    };
+    // A thing already on this ground: its kind may stand there.
+    let gh = im.tree.handle(ground).unwrap();
+    let thing = (im
+        .tree
+        .children(gh)
+        .unwrap()
+        .iter()
+        .filter_map(|&h| im.tree.node(h)))
+    .find(|n| n.fields().contains_key(&F_SOLIDS) && n.slot().is_none())
+    .unwrap()
+    .id();
+    World {
+        header: header(root, &[kind(thing), kind(ground)]),
+        rules: im.rules.clone(),
+        ground,
+        root,
+        kind: kind(thing),
+        mint: Minter::new(Scope([0x71; 16])),
+        put: Vec::new(),
+        seed: 9440,
+    }
+}
+
+/// `tree`'s ground as it is kept, held to a reading afresh; its boxes' number.
+fn held(tree: &Tree, ground: Id, after: &str) -> usize {
+    let (kept, fresh) = (
+        Fixed::of(tree, ground).unwrap(),
+        Fixed::afresh(tree, ground).unwrap(),
+    );
+    assert!(
+        kept == fresh,
+        "{after}: {} boxes kept, {} afresh",
+        kept.quads.len(),
+        fresh.quads.len()
+    );
+    kept.quads.len()
+}
+
+#[test]
+fn the_ground_kept_is_the_ground_after_every_change() {
+    let mut im = village(0);
+    let mut w = world(&im);
+    let mut counts = BTreeSet::new();
+    for k in 0..300 {
+        w.change(&mut im.tree);
+        counts.insert(held(&im.tree, w.ground, &format!("change {k}")));
+    }
+    assert!(counts.len() > 20, "the changes change it");
+}
+
+/// Two copies of one world go their own ways and are read in turn on one thread, as the engine's tick reads its tree
+/// and a copy of it with an act tried on it.
+#[test]
+fn two_copies_of_a_world_never_answer_for_each_other() {
+    let im = village(0);
+    let mut w = world(&im);
+    let (mut a, mut b) = (im.tree.frozen(), im.tree.frozen());
+    for k in 0..60 {
+        w.put.clear();
+        w.change(&mut a);
+        w.put.clear();
+        w.change(&mut b);
+        held(&a, w.ground, &format!("copy a, {k}"));
+        held(&b, w.ground, &format!("copy b, {k}"));
+    }
+}
+
+/// Loads lifted, carried and set down among the platforms and in the village: a rack part, a sheet and a table. A load
+/// in its crew's hands is nowhere on the ground, and one set down is where it lies.
+#[test]
+fn a_load_leaves_the_ground_as_it_is_lifted_and_is_on_it_again_set_down() {
+    const CREW: &str = "test:crew@aa";
+    let im = village(0);
+    let mut w = world(&im);
+    let mut tree = im.tree.frozen();
+    let name = |s: &str| Name::new(s).unwrap();
+    let ground = tree
+        .node(tree.handle(w.ground).unwrap())
+        .unwrap()
+        .kind()
+        .as_str()
+        .to_owned();
+    (w.rules.kinds.get_mut(&ground).unwrap().children).insert("test:crew".into());
+    let crew = Kind {
+        owner: "activity".into(),
+        children: Default::default(),
+        slots: BTreeMap::from([(
+            sim::activity::carry::SLOT,
+            BTreeSet::from(["thing".to_owned()]),
+        )]),
+        hands: None,
+        fields: Default::default(),
+    };
+    w.rules.kinds.insert(CREW.into(), crew);
+    w.header = header(w.root, &[w.kind.clone(), name(&ground), name(CREW)]);
+    for (k, load) in loads().into_iter().enumerate() {
+        for at in [[86 * M, 0], [3 * M, 40 * M]] {
+            let (part, activity) = (w.mint.mint().unwrap(), w.mint.mint().unwrap());
+            let fields = BTreeMap::from([(F_SOLIDS, a_box([0, 0], 300, 90))]);
+            for (node, kind, fields) in [
+                (part, w.kind.clone(), fields),
+                (activity, name(CREW), BTreeMap::new()),
+            ] {
+                let c = Change::Create {
+                    node,
+                    kind,
+                    pose: w.pose(at[0], at[1], 0),
+                    audience: Audience::Everyone,
+                    fields,
+                };
+                w.commit(&mut tree, c);
+            }
+            let lies = held(&tree, w.ground, "it lies there");
+            let mut carry = Carry::new(
+                activity,
+                part,
+                w.ground,
+                Audience::Everyone,
+                w.header.clone(),
+                w.rules.clone(),
+            );
+            carry.load = load;
+            let feet = |x: i64| [1, -1].map(|s| Vec3::new(at[0] + x + s * 1_500_000, 0, at[1]));
+            let [f, b] = feet(0);
+            let lay = (Vec3::new(at[0], 0, at[1]), Quat::IDENTITY);
+            carry
+                .lift(&mut tree, 0, f, b, lay, w.mint.mint().unwrap())
+                .unwrap();
+            assert_eq!(held(&tree, w.ground, "it is lifted"), lies - 1, "load {k}");
+            let [f, b] = feet(M / 10);
+            carry
+                .step(&mut tree, 9_000_000, f, b, &Fixed::new(Vec::new()))
+                .unwrap();
+            assert_eq!(held(&tree, w.ground, "it is carried"), lies - 1);
+            let down = w.mint.mint().unwrap();
+            carry
+                .set_down_here(&mut tree, 9_050_000, w.ground, None, down)
+                .unwrap();
+            assert!(
+                carry.lower(&mut tree, 30_000_000, || Ok(down)).unwrap(),
+                "it comes to rest"
+            );
+            assert_eq!(held(&tree, w.ground, "it is set down"), lies);
+        }
+    }
+}
+
+/// Every answer a carry broken off about the ground takes from it, kept and afresh, after a change beside each.
+fn same_answers(im: &mut Import, step: usize) {
+    let mut w = world(im);
+    let tree = &mut im.tree;
+    let clock = Instant::now();
+    let whole = Fixed::of(tree, w.ground).unwrap();
+    println!(
+        "{} boxes, first read in {:?}",
+        whole.quads.len(),
+        clock.elapsed()
+    );
+    let turns = [0, 37_000, 90_000].map(|y| Quat::from_yaw_mdeg(y).unwrap());
+    let (loads, places) = (loads(), places(tree, w.ground, step));
+    let (mut asked, mut borne, mut found) = (0, 0, 0);
+    let (mut same, mut changed) = (Vec::new(), Vec::new());
+    for (k, p) in places.iter().enumerate() {
+        let (load, q) = (loads[k % loads.len()], turns[k % 3]);
+        // One more box beside it, so each reading is after a change.
+        let node = w.mint.mint().unwrap();
+        let c = Change::Create {
+            node,
+            kind: w.kind.clone(),
+            pose: w.pose(p.x + 900_000, p.z, 0),
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(F_SOLIDS, a_box([0, 0], 200, 700))]),
+        };
+        w.commit(tree, c);
+        let clock = Instant::now();
+        Fixed::of(tree, w.ground).unwrap();
+        changed.push(clock.elapsed());
+        let clock = Instant::now();
+        let kept = Fixed::of(tree, w.ground).unwrap();
+        same.push(clock.elapsed());
+        let fresh = Fixed::afresh(tree, w.ground).unwrap();
+        assert!(kept == fresh, "{p:?}");
+        let mut carry = Carry::new(
+            w.root,
+            node,
+            w.ground,
+            Audience::Everyone,
+            w.header.clone(),
+            w.rules.clone(),
+        );
+        carry.load = load;
+        let c = Vec3::new(p.x, p.y + load.carried, p.z);
+        carry.track.push((0, c, q));
+        let answers = |f: &Fixed| {
+            let none = |_: &_| BTreeSet::new();
+            (
+                carry.release_borne(f, None),
+                carry.clear_asides(None, f, none, |_, _| true, 40),
+                carry.near_asides(f, none, |_, _| true, 40),
+                sim::activity::carry::rest_top(f, &load, (c, q), &[]),
+            )
+        };
+        let (a, b) = (answers(&kept), answers(&fresh));
+        assert_eq!(format!("{a:?}"), format!("{b:?}"), "{p:?}");
+        asked += 1;
+        borne += usize::from(a.0);
+        found += a.1.map_or(0, |v| v.len());
+    }
+    for (what, mut t) in [("nothing changed", same), ("one thing more", changed)] {
+        t.sort();
+        println!(
+            "{what}: median {:?}, most {:?}",
+            t[t.len() / 2],
+            t[t.len() - 1]
+        );
+    }
+    println!("{asked} loads: {borne} balance, {found} places beside");
+    assert!(
+        asked > 100 && borne > 0 && borne < asked && found > 0,
+        "both answers met"
+    );
+}
+
+#[test]
+fn a_load_is_answered_alike_from_the_ground_kept_and_afresh() {
+    same_answers(&mut village(0), 31);
+}
+
+#[test]
+#[ignore = "needs Eden's exported facts file (EDEN_FACTS)"]
+fn a_load_is_answered_alike_on_eden() {
+    let path = std::env::var("EDEN_FACTS").expect("EDEN_FACTS");
+    let mut im = import_eden::load(&std::fs::read_to_string(path).unwrap()).unwrap();
+    same_answers(&mut im, 211);
+}
+
+/// Once kept, a reading looks at each node to see that it is as it was, and works nothing out again.
+#[test]
+fn a_reading_with_nothing_changed_reads_no_geometry() {
+    let count = |more: usize| {
+        let im = village(more);
+        let (t, g) = (&im.tree, im.nodes["ground"]);
+        Fixed::of(t, g).unwrap();
+        t.reset_reads();
+        Fixed::of(t, g).unwrap();
+        t.reads().0
+    };
+    let (few, many) = (count(0), count(2_000));
+    println!("nodes read: {few}, with 2,000 more things {many}");
+    assert!(many - few <= 2_000 * 2, "{few} to {many}");
+}
