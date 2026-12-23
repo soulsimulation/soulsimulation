@@ -383,16 +383,16 @@ function fixKind(kind, loaded) {
   return `${apart <= 3 ? `did you mean ${near}? Else ` : ''}add ${kind} under content/kinds, or name a kind that exists`;
 }
 
-/** The kinds a selector gives as a list: each is loaded, or the world would never pick one and nobody would be told.
- *  (One kind given by itself is among the entry's `kindRefs`, which its hash covers; a list is not.) */
+/** The kinds a selector gives as a list, and those a place takes: each is loaded, or the world would never pick one or
+ *  take one in, and nobody would be told. (One kind given by itself is among the entry's `kindRefs`, which its hash
+ *  covers; a list is not.) */
 export function listedKinds(entry, loaded) {
   const out = [];
-  for (const [fn, f] of Object.entries(entry.forms ?? {})) for (const [arg, t] of Object.entries(f.takes ?? {})) {
-    if (!Array.isArray(t?.select?.kind)) continue;
-    t.select.kind.forEach((k, i) => {
-      if (k !== entry.kind && !loaded.has(k)) out.push({rule: 'refs', form: fn, field: arg, path: `forms.${fn}.takes.${arg}.select.kind.${i}`, reason: `lists ${k}, which is not loaded`, fix: fixKind(k, loaded)});
-    });
-  }
+  const each = (kinds, form, field, path) => Array.isArray(kinds) && kinds.forEach((k, i) => {
+    if (k !== entry.kind && !loaded.has(k)) out.push({rule: 'refs', form, field, path: `${path}.${i}`, reason: `lists ${k}, which is not loaded`, fix: fixKind(k, loaded)});
+  });
+  for (const [fn, f] of Object.entries(entry.forms ?? {})) for (const [arg, t] of Object.entries(f.takes ?? {})) each(t?.select?.kind, fn, arg, `forms.${fn}.takes.${arg}.select.kind`);
+  for (const [name, s] of Object.entries(entry.slots ?? {})) each(s.kinds, null, name, `slots.${name}.kinds`);
   return out;
 }
 

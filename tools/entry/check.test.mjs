@@ -228,7 +228,7 @@ test('#8585: a selector may ask for a thing that has a state field, by its name'
   }
 });
 
-test('#9535: a kind misspelt in a selector\'s list is refused where it stands, with the nearest name', () => {
+test('#9535: a kind misspelt in a selector\'s list, or in a place\'s, is refused where it stands, with the nearest name', () => {
   const kinds = ['kitchen/sink', 'kitchen/tap', 'washing/washbasin', 'water/rain_collector'].map(p => `${root}content/kinds/${p}.json`);
   const can = JSON.parse(readFileSync(`${root}content/kinds/garden/watering_can.json`, 'utf8'));
   can.kind = 'fixture:can'; can.forms = {...can.forms}; delete can.forms.water;
@@ -246,4 +246,11 @@ test('#9535: a kind misspelt in a selector\'s list is refused where it stands, w
   const [other] = refs(['eden:tap', 'eden:paddling_pool']);
   assert.equal(other.path, at);
   assert.doesNotMatch(other.fix, /did you mean/, 'nothing is near it');
+  // the same of the kinds a place takes
+  const bench = ex(1); bench.kind = 'fixture:shelf';
+  bench.slots = {...bench.slots, rack: {admits: 'thing', kinds: ['eden:tap', 'eden:snk'], most: 1, at_mm: [0, 500, 0], fits_mm: [400, 400, 400]}};
+  const file = join(dir, 'place.json'); writeFileSync(file, JSON.stringify(bench));
+  const placed = C.checkFiles([file], [file, ...kinds]).flatMap(r => r.findings);
+  assert.deepEqual(placed.map(f => [f.rule, f.path]), [['refs', 'slots.rack.kinds.1']], JSON.stringify(placed));
+  assert.match(placed[0].fix, /did you mean eden:sink\?/);
 });
