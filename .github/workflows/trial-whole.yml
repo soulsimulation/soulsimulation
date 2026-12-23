@@ -34,11 +34,9 @@ jobs:
           cp diag/old_landing_stranger.rs crates/worldd/tests/landing_stranger.rs
           cp "$(exe)" "$RUNNER_TEMP/old"
           cmp "$RUNNER_TEMP/new" "$RUNNER_TEMP/old" > /dev/null && { echo "one binary"; exit 1; }
-          for _ in $(seq $((3 * $(nproc)))); do (while :; do :; done) & done
           cd crates/worldd
-          for n in $(seq 20); do for s in old new; do
-            t=$SECONDS; r=ok
-            "$RUNNER_TEMP/$s" i9359_an_interrupted --nocapture --test-threads 1 > "$RUNNER_TEMP/$s-$n.log" 2>&1 || r=FAIL
-            echo "RUN $n $s $r $((SECONDS - t)) s | $(grep -c '#9548: try' "$RUNNER_TEMP/$s-$n.log") tries | $(grep -m1 -A1 'panicked at' "$RUNNER_TEMP/$s-$n.log" | tail -1 | cut -c1-120)"
-          done; done
-          kill $(jobs -p)
+          one() { r=ok; PLANT=$2 "$RUNNER_TEMP/$1" i9359_an_interrupted --nocapture --test-threads 1 > "$RUNNER_TEMP/l" 2>&1 || r=FAIL
+            echo "RUN $1 late $2: $r | $(grep '#9548: try' "$RUNNER_TEMP/l" | tr '\n' ';') | $(grep -m1 -A3 'panicked at' "$RUNNER_TEMP/l" | tail -3 | tr '\n' ' ' | cut -c1-300)"; }
+          for n in 1 2 3; do one old 1; one new 1; done
+          one new 3
+          one new 99

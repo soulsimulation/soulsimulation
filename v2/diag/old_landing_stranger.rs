@@ -2495,6 +2495,13 @@ fn i9359_an_interrupted_lift_from_a_served_checkpoint() {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
+    // Trial only: the world is stopped late, PLANT times.
+    if let Ok(late) = std::env::var("PLANT") {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        if N.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < late.parse().unwrap() {
+            std::thread::sleep(Duration::from_millis(1500));
+        }
+    }
     c.process.take();
     let saved = answers::restore(&path).unwrap().unwrap();
     assert!(saved.rejected.is_empty());
