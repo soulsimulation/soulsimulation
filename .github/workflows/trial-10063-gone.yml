@@ -1,35 +1,18 @@
-name: trial-10063-checks
-on: { push: { branches: ['trial/10063-checks'] } }
+name: trial-10063-doc
+on: { push: { branches: ['trial/10063-doc'] } }
 permissions: { contents: read }
 jobs:
-  checks:
+  doc:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    defaults: { run: { working-directory: v2 } }
+    timeout-minutes: 25
+    strategy: { fail-fast: false, matrix: { which: [main, head] } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - run: |
-          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
-          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy --no-self-update
-      - run: cargo fmt -p gatewayd --check
-      - run: cargo test --locked -p gatewayd i10063 -- --nocapture
-      - if: always()
-        run: cargo clippy --locked -p gatewayd --all-targets -- -D warnings
-      - if: always()
-        run: cargo test --locked -p gatewayd
-      - name: Each part taken out, each expected red
-        if: always()
+        with: { fetch-depth: 0 }
+      - if: matrix.which == 'main'
+        run: git checkout -q "$(git merge-base HEAD origin/main)" && git log -1 --format=%H
+      - working-directory: v2
         run: |
-          f=crates/gatewayd/src/inbox_runtime.rs; cp $f "$RUNNER_TEMP/kept.rs"; bad=0
-          red() { if cmp -s $f "$RUNNER_TEMP/kept.rs"; then echo "ARM $1: NOT CHANGED"; bad=1; return; fi
-            if ! cargo test --locked -p gatewayd --no-run > "$RUNNER_TEMP/arm.txt" 2>&1; then echo "ARM $1: DOES NOT BUILD"; bad=1
-            elif cargo test --locked -p gatewayd --lib i10063 > "$RUNNER_TEMP/arm.txt" 2>&1; then echo "ARM $1: GREEN"; bad=1
-            elif grep -q "test result: FAILED" "$RUNNER_TEMP/arm.txt"; then echo "ARM $1: red by"; grep -E "^test .*FAILED$|panicked" -A1 "$RUNNER_TEMP/arm.txt" | head -12
-            else echo "ARM $1: NO RESULT"; bad=1; fi; cp "$RUNNER_TEMP/kept.rs" $f; }
-          sed -i 's/if unchanged \&\& waiting.is_empty()/if false \&\& unchanged \&\& waiting.is_empty()/' $f; red "never rests, as before"
-          sed -i 's/!gw.signed_in(grant) \&\& left/left/' $f; red "a client here does not count"
-          sed -i 's/r.name == name.trim() \&\& subscription/subscription/' $f; red "another name does not count"
-          sed -i 's/Owner::Bodiless => went_without || !self.gone(gw, grant),/Owner::Bodiless => true,/' $f; red "no body always rests"
-          sed -i 's/answered = None; \/\/ whatever.*$//' $f; red "a word leaves the answer standing"
-          sed -i 's/\&\& connection == gw.link.asks_bodies().0/\&\& connection < u64::MAX/' $f; red "another connection does not count"
-          exit $bad
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          cargo test --locked -p gatewayd --doc
