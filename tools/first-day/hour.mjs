@@ -272,7 +272,29 @@ async function worldPart(browser) {
 }
 
 const browser = await openBrowser({ out: join(out, 'browser'), gpu: opt('gpu', 'metal') });
+/** The two page mends (#9959, #9960), in a real browser: the New Soul window as it is before the Soul comes and after, once
+ *  taken and once not; then a first own look and a walk, with the camera's button read all the way. */
+async function pagePart() {
+  const stack = await startOldPage({ template: 'worlds/templates/eden-2026.json', dir: join(out, 'stack-page'), pkg: PKG, bin: process.env.V2_BIN });
+  const me = home('me'), friend = home('friend'), box = 'section.bring-agent';
+  const open = () => page.locator(box).count().then((c) => c > 0);
+  const chip = async () => { const s = await pageState(page), m = s.souls.find((x) => x.name === NAME); return { t: Date.now(), ...s.chip, at: m?.p?.map((v) => Math.round(v * 10) / 10) }; };
+  try {
+    page = await browser.context.newPage(); con = watchConsole(page);
+    const world = stack.page;
+    await step('open the world', 60, async () => { await page.goto(world); const s = await waitLive(page, 45); return { ok: s != null, say: `live after ${s} s` }; });
+    await step('sign in', 40, async () => { const ok = await signIn(page); await waitLive(page, 20); return { ok, say: String(ok) }; });
+    const window_ = async (name, copy) => { await press(page.locator('button.bring-agent-open, [data-menu="new-soul"]').first()); await page.locator(`${box} .bring-agent-name input`).first().fill(name, { timeout: 10_000 }); if (copy) await press(page.locator(`${box} button.primary`).first()); };
+    await step('window: named and copied', 40, async () => { await window_(NAME, true); return { ok: await open(), say: `open ${await open()}` }; });
+    await step('window: closes when the Soul has come', 240, async () => { await me.fetch(world); const r = await pairOnPage(me, world, NAME); await friend.fetch(world); const shut = await until(async () => !(await open()), 15, 200); await sleep(3000); return { ok: r.ok && !!shut, say: `closed ${!!shut}; ${JSON.stringify(await chip())}; ${r.say}` }; });
+    await step('a first own look', 60, async () => { const before = await chip(), a = await me.cli('look', 'set', 'casual'), seen = []; for (let i = 0; i < 40; i++) { seen.push(await chip()); await sleep(200); } return { ok: a.ok !== false && seen.every((c) => c.camera === before.camera && c.followSoul === before.followSoul), before, seen, say: `${brief(a)}; before ${JSON.stringify(before)}; after ${JSON.stringify([...new Set(seen.map((c) => `${c.camera} ${c.followSoul}`))])}` }; });
+    await step('it walks off', 120, async (id) => { const b = await chip(), f = await me.find('fountain'), seen = []; let on = true; const watch = (async () => { for (let i = 0; on; i++) { seen.push(await chip()); if (i % 6 === 0) await still(id, `walk${String(i / 6).padStart(2, '0')}`); await sleep(500); } })(); const a = await me.act(90, `walk:${f.found[0]?.id ?? 'fountain'}`); on = false; await watch; const e = await chip(); return { ok: a.phase === 'done' && dist(b.at, e.at) > 1.5 && seen.every((c) => c.camera === 'follow'), seen, say: `${brief(a)}; ${dist(b.at, e.at)} m; ${JSON.stringify([...new Set(seen.map((c) => `${c.camera} ${c.followSoul}`))])}` }; });
+    await step('window: another name, not copied; it stays', 240, async () => { await window_(FRIEND, false); const r = await pairOnPage(friend, world, FRIEND); const text = await until(async () => { const t = await page.locator('.bring-agent-arrived').first().innerText({ timeout: 500 }); return t || null; }, 20); return { ok: r.ok && !!text && await open(), say: `open ${await open()}, says ${JSON.stringify(text)}; ${r.say}` }; });
+    await step('its button goes to the Soul', 40, async () => { await press(page.locator('.bring-agent-arrived button').first()); await sleep(4000); return { ok: !(await open()) && (await pageState(page)).chip?.camera === 'follow', say: `open ${await open()}; ${JSON.stringify((await pageState(page)).chip)}; friend ${friend.soul}` }; });
+  } finally { for (const h of [me, friend]) await h.cli('quit').catch(() => {}); await stack.stop?.(); }
+}
+
 let bad = 0;
-try { for (const [k, f] of [['soul', soulPart], ['world', worldPart]]) if (part === 'all' || part === k) await f(browser).catch((e) => { bad++; console.log(`${k}: stopped: ${cut(e?.stack ?? e, 900)}`); }); } finally { await browser.close().catch(() => {}); save(); }
+try { for (const [k, f] of [['soul', soulPart], ['world', worldPart], ['page', pagePart]]) if ((part === 'all' && k !== 'page') || part === k) await f(browser).catch((e) => { bad++; console.log(`${k}: stopped: ${cut(e?.stack ?? e, 900)}`); }); } finally { await browser.close().catch(() => {}); save(); }
 console.log(`${steps.filter((s) => s.ok).length} of ${steps.length} ok`);
 process.exit(bad ? 1 : 0);
