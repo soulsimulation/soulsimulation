@@ -3812,6 +3812,10 @@ mod tests {
         for (kind, entry) in kinds.obj().unwrap() {
             for (form, f) in entry.get("forms").and_then(Value::obj).unwrap_or(&[]) {
                 let needs = f.get("needs").and_then(Value::arr).unwrap_or(&[]);
+                // An act that writes what the asker brings leaves the thing with new words.
+                let effects = f.get("effects").and_then(Value::arr).unwrap_or(&[]);
+                let brings = |e: &Value| e.get("to").and_then(|t| t.get("arg")).is_some();
+                let writes = effects.iter().any(brings);
                 for n in needs {
                     let at = |k: &str| n.get(k).and_then(Value::str);
                     let (Some("unlinked"), Some(link)) = (at("need"), at("link")) else {
@@ -3851,8 +3855,8 @@ mod tests {
                             Some((_, again, _)) => words = again,
                             None => {
                                 w.does(form);
-                                let now = (w.fields.clone(), w.links.clone());
-                                let list = if now == start { &mut bad } else { &mut steps };
+                                let same = (w.fields.clone(), w.links.clone()) == start && !writes;
+                                let list = if same { &mut bad } else { &mut steps };
                                 list.push(format!("{kind} {form}: {first}"));
                                 break;
                             }
