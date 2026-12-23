@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { FULL_EVENTS, JOBS, V2_LEGS, V2_PATHS, changedFiles, ciRunsAt, deferredOnly, deferredReceipt, greenAtHead, greenCommand, lightOnly, jobsFor, runnerFor, smokeFor, bundleFor, windowFor, windowed } from './ci-scope.mjs';
+import { FULL_EVENTS, JOBS, KNOWN_READERS, NOT_SIM, V2_LEGS, V2_PATHS, changedFiles, ciRunsAt, deferredOnly, deferredReceipt, greenAtHead, greenCommand, lightOnly, jobsFor, runnerFor, smokeFor, bundleFor, windowFor, windowed } from './ci-scope.mjs';
 import { SCOPE_RULES, scopeFor } from '../../tools/test-harness/release-gate.mjs';
 import { BROWSER, LEFT_OUT, MEDIA, NIGHTLY, playtestSet, playtestTestFiles } from './playtest-tests.mjs';
 import { FAST_SECONDS, LAUNCHER_NAMED, OPS_PATHS, REPO_TESTS, launcherFastFiles, repoTestImports, unscopedFiles, deletedFiles } from './ci-scope.mjs';
@@ -16,6 +16,8 @@ import { dirname, join } from 'node:path';
 const names = files => jobsFor(files).include.map(j => j.name);
 /** Full scope from a diff: every job but the path-only ones (the kinds' case files, F1). */
 const FULL = JOBS.filter(j => !j.pathsOnly && !j.fullOnly).map(j => j.name);
+/** What a change under mars/ alone runs: full scope, less the v2 legs that never read it (#9723). */
+const MARS = FULL.filter(n => !n.startsWith('v2-') || ['v2-client', 'v2-optimised'].includes(n));
 // Every job a diff can select: all but the full-run-only ones (v2-worldd-nightly, v2-worldd-slots, v2-speed-bars, the facts legs).
 const BY_DIFF = JOBS.filter(j => !j.fullOnly).map(j => j.name);
 /** BY_DIFF less the pick-up check, the playtest, decoder and floaters tests, which only their own paths select (K36b, #6669, #5744, #8771). */
@@ -393,7 +395,9 @@ test('affected paths: a changelog fragment beside code selects nothing itself; b
 test('affected paths: the leg map matches what v2/tools/ci.sh runs in each leg', () => {
   const ci = readFileSync(fileURLToPath(new URL('../../v2/tools/ci.sh', import.meta.url)), 'utf8');
   // rust leg: the origin tests import the pinned client and the page; sim leg: the hatch step; wasm leg: tools/facts
-  assert.match(ci, /if on sim; then lints; tests_sim; wasm_pkg; hatch; rules_equal; fi/);
+  // #9723: the checks that build nothing run on the sim leg too, and only the tests and the hatch can be left out
+  assert.match(ci, /if on sim; then\n  rust_checks; lints\n  \[\[ \$skip == sim-tests \]\] \|\| tests_sim\n  wasm_pkg\n  \[\[ \$skip == sim-tests \]\] \|\| hatch\n  rules_equal\nfi/);
+  assert.match(ci, /if on rust; then\n  tests_rest; small_node; small_node2\n/);
   // #9490: Clippy and the form rules in WASM moved from rust to sim, so sim runs whenever rust does
   for (const f of ['v2/crates/replica/src/lib.rs', 'v2/tools/ops/src/main.rs', 'v2/Cargo.lock', 'v2/clippy.toml', 'packages/form-rules/cases/x.json', 'v2/web/src/x.ts', 'v2/client/x.mjs']) {
     assert.ok(V2_PATHS.sim.test(f) && V2_PATHS.rust.test(f), f);
@@ -416,8 +420,110 @@ test('ci.yml: the v2 job skips the pnpm install and runs v2/tools/ci.sh on the p
   assert.match(qualify, /key: v2-cargo-.*hashFiles\('v2\/rust-toolchain\.toml', 'v2\/Cargo\.lock'\)/);
 });
 
-test('unmapped paths (lockfile, .github, mars) run every job', () => {
-  for (const f of ['pnpm-lock.yaml', '.github/workflows/ci.yml', 'mars/viewer/x.js']) assert.deepEqual(names([f]), FULL, f);
+test('unmapped paths (lockfile, .github) run every job; mars/ every job but the v2 legs that never read it (#9723)', () => {
+  for (const f of ['pnpm-lock.yaml', '.github/workflows/ci.yml', 'mars/viewer/engine/bodies/models.ts']) assert.deepEqual(names([f]), FULL, f);
+  assert.deepEqual(names(['mars/viewer/x.js']), MARS);
+});
+
+// #9723: folders whose readers are known run those legs only.
+const v2Of = files => names(files).filter(n => n.startsWith('v2-')).map(n => n.slice(3));
+const WORLDD = V2_LEGS.filter(l => l.startsWith('worldd'));
+/** What each real pull request changed, and the v2 legs it needs: all ten ran for each. */
+const REAL = [
+  ['#9667', ['apps/web/src/v2-engine/hand-after-a-reach.test.ts', 'mars/viewer/app/engine-view/humans.ts'], ['client', 'optimised']],
+  ['#9655', ['apps/web/src/v2-engine/bridge.ts', 'apps/web/src/v2-engine/takes.ts', 'mars/viewer/app/engine-view/humans.ts', 'mars/viewer/app/engine-view/take-replay.ts'], ['client', 'optimised']],
+  ['#9632', ['v2/docs/runbook/restore.md', 'v2/tools/ops/restore-after-release.test.mjs', 'v2/tools/ops/src/world_restore.rs', 'v2/tools/ops/world-restore.sh'], ['rust', 'sim', 'client']],
+  ['#9653', ['v2/crates/worldd/tests/carry_served/floors.rs', 'v2/crates/worldd/tests/restart_owed.rs', 'v2/crates/worldd/tests/stage_restart.rs'], ['sim', ...WORLDD]],
+];
+test('#9723: real pull requests run only the v2 legs that read what they changed, and two together the legs of both', () => {
+  for (const [pr, files, legs] of REAL) {
+    assert.deepEqual(v2Of(files), legs, pr);
+    assert.deepEqual(v2Of([...files, 'changes/x.md']), legs, `${pr} with a fragment`);
+  }
+  for (const [a, filesA, legsA] of REAL) for (const [b, filesB, legsB] of REAL)
+    assert.deepEqual(v2Of([...filesA, ...filesB]), V2_LEGS.filter(l => legsA.includes(l) || legsB.includes(l)), `${a} and ${b}`);
+});
+test('#9723: a file no rule knows still runs everything, alone or beside files whose readers are known', () => {
+  for (const unknown of ['pnpm-lock.yaml', '.github/scripts/ci-scope.mjs', 'vendor/x.js', 'a-new-folder/x.rs']) {
+    assert.deepEqual(names([unknown]), FULL, unknown);
+    for (const [pr, files] of REAL) assert.deepEqual(names([...files, unknown]), FULL, `${pr} and ${unknown}`);
+    assert.ok(!jobsFor([...REAL[2][1], unknown]).include.some(j => j.skip), `${unknown}: no step is left out`);
+  }
+  // a file of v2's that is in no known folder runs every v2 leg beside one that is
+  for (const f of ['v2/newdir/x.rs', 'v2/crates/worldd/src/main.rs', 'v2/tools/ci.sh', 'v2/tools/ops/backup/src/lib.rs', 'v2/tools/ops/stores.json'])
+    assert.deepEqual(v2Of([...REAL[3][1], f]), V2_LEGS, f);
+});
+test('#9723: a full run has every leg and leaves no step out', () => {
+  for (const event of FULL_EVENTS) {
+    const { matrix } = outputsFor([], event);
+    for (const leg of V2_LEGS) assert.ok(matrix.some(j => j.leg === leg), `${event}: ${leg}`);
+    assert.ok(!matrix.some(j => 'skip' in j), event);
+  }
+});
+
+/** The code of v2 and of the entry tools: [path, its lines that are no comment, joined]. */
+const CODE = () => execFileSync('git', ['ls-files', '-z', 'v2', 'tools/entry'], { cwd: REPO, encoding: 'utf8', maxBuffer: 64 << 20 }).split('\0')
+  .filter(f => /\.(rs|mjs|ts|sh|toml)$/.test(f) && existsSync(join(REPO, f)))
+  .map(f => [f, readFileSync(join(REPO, f), 'utf8').split('\n').filter(l => !/^\s*(\/\/|#(?!\[)|\*|\/\*)/.test(l)).join('\n')]);
+const REPO = fileURLToPath(new URL('../../', import.meta.url));
+/** Who names a file in a known folder from outside it, and the legs that run the namer ([]: a bench or a tool no leg runs).
+ * A new one fails the test below: find the leg that runs it (v2/tools/ci.sh), add it here, and see that the folder's `legs`
+ * have it, or take the file it reads off the list. */
+const NAMED_BY = {
+  'mars/': [[/^v2\/web\//, ['client', 'optimised']], [/^v2\/tools\/import-body\//, ['optimised']], [/^v2\/tools\/ops\/cutover\/rehearse-switch\.mjs$/, []],
+    [/^tools\/entry\/draws\.mjs$/, []]],   // draws.mjs: the kinds leg, which its own paths pick
+  'v2/crates/worldd/tests/': [[/^v2\/tools\/ci\.sh$/, WORLDD], [/^v2\/crates\/worldd\/src\/(?:.*\/)?tests\.rs$/, ['worldd']], [/^v2\/tools\/bench\/crowd-gate\/run\.sh$/, []]],
+  'v2/tools/ops/': [[/^v2\/Cargo\.toml$/, ['rust', 'sim']], [/^v2\/tools\/ci\.sh$/, ['rust', 'client']], [/^v2\/tools\/origin\//, ['rust']], [/^v2\/crates\/supervisor\/tests\/unit\.rs$/, ['rust']],
+    [/^v2\/tools\/templates\/publish\.test\.mjs$/, ['client']], [/^v2\/client\/served\/served\.test\.mjs$/, ['client']],
+    [/^v2\/(?:crates\/supervisor\/runs\/|tools\/bench\/stage2a\/|tools\/dev\/run\.sh$)/, []]],
+};
+test('#9723: each place in the code that names a file of a known folder is run by one of the folder\'s legs', () => {
+  const NAMES = { 'mars/': /(?<![\w/.-])(?:(?:\.\.\/)+)?(mars\/(?:viewer|scripts)\/[\w./-]*)/g, 'v2/crates/worldd/tests/': /worldd\/tests\/([\w./-]*)/g, 'v2/tools/ops/': /(?:tools\/|\.\.\/)ops\/([\w@./-]*)/g };
+  const legsOf = f => KNOWN_READERS.find(k => k.path.test(f))?.legs, seen = Object.fromEntries(Object.keys(NAMES).map(k => [k, 0]));
+  for (const [file, code] of CODE()) for (const [folder, re] of Object.entries(NAMES)) {
+    if (file.startsWith(folder)) continue;
+    for (const [, rest] of code.matchAll(re)) {
+      const target = folder === 'mars/' ? rest : folder + rest, legs = legsOf(`${target}/`) && legsOf(target);   // (a folder may be named without its slash)
+      if (!legs) continue;   // off the list: it runs every leg
+      seen[folder]++;
+      const by = NAMED_BY[folder].find(([who]) => who.test(file));
+      assert.ok(by, `${file} reads ${target}: which leg runs it? See NAMED_BY`);
+      for (const leg of by[1]) assert.ok(legs.includes(leg), `${file}, on the ${leg} leg, reads ${target}`);
+    }
+  }
+  for (const [folder, n] of Object.entries(seen)) assert.ok(n > 0, `${folder}: the search finds its readers`);
+  // named in parts, or only looked for: these files are off the list
+  const wear = /\[\['worldd', '(\w+)'/.exec(readFileSync(join(REPO, 'v2/tools/import-body/prepare.mjs'), 'utf8'));
+  assert.equal(legsOf(`v2/crates/worldd/tests/${wear[1]}.rs`), undefined, 'the prepared bodies run a test of worldd\'s');
+  for (const f of ['v2/crates/worldd/tests/acts/crowd_gate.rs', 'v2/crates/worldd/tests/end_group/mod.rs', 'v2/tools/ops/stores.json', 'v2/tools/ops/backup/src/lib.rs', 'mars/viewer/engine/bodies/models.ts']) {
+    assert.ok(existsSync(join(REPO, f)), f);
+    assert.equal(legsOf(f), undefined, f);
+  }
+});
+/** Each crate's folder and the folders its manifest's `path` dependencies name, a test's own included. */
+const crates = () => new Map(CODE().filter(([f]) => /(^|\/)Cargo\.toml$/.test(f) && f !== 'v2/Cargo.toml').map(([f, toml]) => [dirname(f), [...toml.matchAll(/path\s*=\s*"(\.[^"]*)"/g)].map(m => join(dirname(f), m[1]))]));
+test('#9723: no crate is built with the ops crate, and sim is built with none of what its tests are said not to read', () => {
+  const all = crates();
+  assert.ok(all.size > 25 && all.get('v2/crates/worldd').includes('v2/tools/ops/backup'), `${all.size} crates read`);
+  for (const [crate, deps] of all) assert.ok(!deps.includes('v2/tools/ops'), crate);
+  const built = new Set(['v2/crates/sim']);
+  for (const c of built) for (const d of all.get(c) ?? []) built.add(d);
+  assert.deepEqual([...built].sort(), ['v2/crates/replica', 'v2/crates/sim', 'v2/crates/skills', 'v2/tools/import-eden', 'v2/tools/testworld']);
+  for (const c of built) assert.ok(!NOT_SIM.test(`${c}/src/lib.rs`), c);
+  // nor do their sources open a file there
+  for (const [file, code] of CODE()) if (file.endsWith('.rs') && [...built].some(c => file.startsWith(`${c}/`)))
+    for (const [, crate] of code.matchAll(/"[^"\n]*\.\.\/((?:v2\/crates\/)?(?:worldd|gatewayd|directoryd|supervisor|assets|machines|listen|ops|web|client|apps|mars|docs))\//g)) assert.fail(`${file} opens ${crate}`);
+});
+test('#9723: the sim leg leaves its tests out only when nothing changed that they read, and ci.sh knows the word', () => {
+  const skip = files => jobsFor(files).include.find(j => j.leg === 'sim')?.skip;
+  for (const files of [['v2/crates/worldd/src/main.rs'], ['v2/web/src/draw/main.ts', 'apps/web/src/main.ts'], ['v2/client/served/serve.mjs', 'v2/docs/release.md'], REAL[2][1], REAL[3][1]]) assert.equal(skip(files), 'sim-tests', files[0]);
+  for (const f of ['v2/crates/sim/src/lib.rs', 'v2/crates/replica/src/lib.rs', 'v2/crates/skills/src/lib.rs', 'v2/tools/import-eden/src/lib.rs', 'v2/tools/testworld/src/lib.rs', 'v2/web/src/hatch/hatch.node.mjs', 'v2/Cargo.lock', 'v2/tools/ci.sh',
+    'content/kinds/seating/bench.json', 'packages/form-rules/cases/kettle.json', '.github/workflows/ci.yml']) assert.equal(skip(['v2/crates/worldd/src/main.rs', f]), undefined, f);
+  const ci = readFileSync(join(REPO, 'v2/tools/ci.sh'), 'utf8'), workflow = readFileSync(join(REPO, '.github/workflows/ci.yml'), 'utf8');
+  assert.match(workflow, /V2_SKIP: \$\{\{ matrix\.skip \}\}/);
+  assert.match(ci, /^skip=\$\{V2_SKIP:-\}$/m);
+  const wrong = spawnSync('bash', [join(REPO, 'v2/tools/ci.sh'), 'sim'], { encoding: 'utf8', env: { ...process.env, V2_SKIP: 'lints' } });
+  assert.deepEqual([wrong.status, wrong.stderr.trim()], [2, "ci.sh: unknown V2_SKIP 'lints'"]);
 });
 
 test('matrix entries keep the shape the workflow expects', () => {
@@ -706,9 +812,9 @@ test('low-risk: exact prefixes; one file outside the allowlist runs the full bat
   for (const f of ['content/other/a.json', 'contents/kinds/a.json', 'tools/entryx/a.mjs', 'packages/form-rules-x/a.ts', 'AGENTS.md', 'CLAUDE.md', 'apps/docs/a.md'])
     assert.notEqual(jobsFor([...LOW, f]).scope, 'low-risk', f);
   // a PR carries a changelog fragment, which the path map does not name: beside any outside file, every job runs
-  for (const f of ['mars/viewer/x.js', 'tools/proof/tier.mjs', 'AGENTS.md', 'pnpm-lock.yaml', '.github/workflows/ci.yml'])
+  for (const f of ['vendor/x.js', 'tools/proof/tier.mjs', 'AGENTS.md', 'pnpm-lock.yaml', '.github/workflows/ci.yml'])
     assert.deepEqual(names([...LOW, f]), BY_DIFF_AND_PLAYTEST, f);
-  assert.deepEqual(names(['tools/entry/check.mjs', 'mars/viewer/x.js']), BY_DIFF_NO_PIN, 'an unmapped path, no fragment');
+  assert.deepEqual(names(['tools/entry/check.mjs', 'vendor/x.js']), BY_DIFF_NO_PIN, 'an unmapped path, no fragment');
   assert.equal(smokeFor([...LOW, 'apps/web/src/main.ts']), true);
   assert.equal(smokeFor([...LOW, 'packages/kernel/src/x.ts']), false, 'a package change does not select the smoke');
 });
