@@ -3187,6 +3187,13 @@ pub(super) fn station_kept(
             .iter()
             .any(|(_, s)| s.words.contains(&named))
     });
+    // #6499: the crews take turns, so one may try this part first and be named here with another still to bring. What
+    // follows is about the build with nothing else left to do.
+    if near {
+        until("only its place is left", 90, &mut || {
+            filled() == slots.len() - 1 && says().is_some()
+        });
+    }
     for (at, s) in waits_since(w, 0, parent) {
         eprintln!("{tag}: {at} {s:?}");
         assert!(!s.words.contains("rejoin"), "{tag}: {s:?}");

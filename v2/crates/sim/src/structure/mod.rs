@@ -992,13 +992,15 @@ impl Structure {
     /// those who then hold each standing part that is not braced, and the crew of the first part that joins this one to
     /// another standing part, with the holders of that other one where its place is still empty. `ready` says of an empty
     /// place how many carry a part there that lies ready for it, None when none does. None when no such part can come (the
-    /// plan joins none there, or one is not ready): then more hands would not help.
+    /// plan joins none there, or one is not ready): then more hands would not help. `ours` says whose hands are counted:
+    /// a part that others hold, or that a kept hold stands for, needs so many fewer of them (#9983).
     pub fn hands_to_brace(
         &self,
         tree: &Tree,
         at: Id,
         place: u64,
         ready: impl Fn(u64) -> Option<u64>,
+        ours: impl Fn(Id) -> bool,
     ) -> Option<u64> {
         let plan = self
             .plans
@@ -1015,9 +1017,13 @@ impl Structure {
             .parts
             .iter()
             .filter(|(id, _)| !a.is_braced(self, plan, **id))
-            .filter_map(|(_, (_, p))| Some(((*p)?, holders((*p)?)?)))
+            .filter_map(|(id, (_, p))| {
+                let others = a.held_by(*id, |b| !ours(b)) as u64;
+                Some(((*p)?, holders((*p)?)?.saturating_sub(others)))
+            })
             .collect();
-        held.insert(place, holders(place)?);
+        let crew = holders(place)?;
+        held.entry(place).or_insert(crew);
         let first = |by: u64| {
             let mut held = held.clone();
             let mut others = 0;
@@ -1370,12 +1376,18 @@ impl Assembly {
     /// them; none while it says no holds, #9110), and the holders its kept hold stands for. A member whose hands are
     /// elsewhere, a helper that joined holding a joist, holds nothing: no remaining holder is invented.
     fn holders(&self, part: Id) -> usize {
+        self.held_by(part, |_| true)
+    }
+
+    /// [`Assembly::holders`], of the bodies only those `who` says; a kept hold counts whoever is asked for.
+    fn held_by(&self, part: Id, who: impl Fn(Id) -> bool) -> usize {
         self.acts
             .iter()
             .filter(|(_, a)| a.0 == part && a.1)
             .map(|(id, a)| {
                 let on = self.hands.get(id).map_or(0, |hands| {
-                    a.2.values().filter(|b| hands.contains(b)).count()
+                    let on = a.2.values().filter(|b| hands.contains(b));
+                    on.filter(|b| who(**b)).count()
                 });
                 on + self.kept.get(id).copied().unwrap_or(0) as usize
             })

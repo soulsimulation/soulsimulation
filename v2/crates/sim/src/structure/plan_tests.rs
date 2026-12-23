@@ -320,6 +320,8 @@ fn i6499_the_hands_to_go_on_count_who_holds_what_is_not_braced() {
     assert_eq!(b.w.hands("beam_1_low_l", &[]), None, "nobody holds a beam");
     accepted(b.raise("frame_1", 1), "frame_1 raised and held");
     assert_eq!(b.w.hands("frame_2", &[]), Some(4));
+    let theirs = b.w.hands_if("frame_2", &[], false);
+    assert_eq!(theirs, Some(3), "frame_1 is held by somebody else");
     assert_eq!(
         b.w.hands("frame_3", &[]),
         Some(5),

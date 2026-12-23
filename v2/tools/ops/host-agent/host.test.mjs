@@ -5,7 +5,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { connect, createServer } from 'node:net';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { givenStore, privateAddress, RECORDS_FOR_MS, server, sliceNumbers, verbs } from './host.mjs';
@@ -44,7 +45,7 @@ async function fixture(options = {}) {
     socket.on('data', d => got.push(d)).on('error', no).on('close', () => yes({ text: Buffer.concat(got).toString('utf8'), ms: Date.now() - started }));
     socket.write(bytes); if (!wait) socket.end();
   });
-  return Object.assign(f, { dir, config, agent, call, raw, placed, logs, close, folder: join(config.worldsRoot, 'worlds', WORLD) });
+  return Object.assign(f, { url, dir, config, agent, call, raw, placed, logs, close, folder: join(config.worldsRoot, 'worlds', WORLD) });
 }
 
 const RECORDS = request => ({ intent: { request, row: { name: 'new-world' } }, name: 'a1', row: { name: 'new-world' } });
@@ -64,6 +65,56 @@ test('A1 request: a placement (from the records it carries) or an archive reques
     assert.ok(f.logs.some(l => l.includes(`request ${bare} refused (placement-records-missing)`)), f.logs.join('\n'));
     for (const [create, holds] of [[{ intent: {}, name: 'not hex', row: {} }, 60], [{ ...RECORDS(one), intent: [] }, 60], [RECORDS(one), 61], [RECORDS(one), undefined]])
       assert.equal((await f.call('request', { request: one, create, for_s: holds })).body.refused, 'host-body-invalid', JSON.stringify([create, holds]));
+  } finally { await f.close(); }
+});
+
+test('#9694 while a release\'s list stands only a new placement is refused, by name; one taken before it finishes and is counted, and tokens are written', async () => {
+  const f = await fixture();
+  try {
+    const list = join(f.config.library, '.placement.renaming'), before = 'a'.repeat(64), during = 'b'.repeat(64);
+    const placing = async () => (await f.call('placing')).body;
+    await mkdir(f.config.library, { recursive: true });
+    assert.deepEqual(await placing(), { placing: 0, paused: false });
+    let open; f.gate = new Promise(yes => { open = yes; });
+    await f.call('request', { request: 'f'.repeat(64) });
+    await f.call('request', { request: before, create: RECORDS(before), for_s: 60 });
+    await writeFile(list, 'stopped\tsouls-host.service\n');
+    assert.deepEqual(await placing(), { placing: 2, paused: true });
+    assert.deepEqual(await f.call('request', { request: during, create: RECORDS(during), for_s: 60 }), { status: 503, body: { refused: 'host-worlds-paused' } });
+    // The one taken before may still renew its records.
+    assert.equal((await f.call('request', { request: before, create: RECORDS(before), for_s: 60 })).status, 202);
+    assert.deepEqual((await f.call('tokens', { world: WORLD, tokens: 'one\n' })).body, { world: WORLD, written: ['tokens'] });
+    assert.equal(await readFile(join(f.folder, 'tokens'), 'utf8'), 'one\n');
+    assert.equal((await f.call('souls', { world: WORLD })).status, 200);
+    assert.equal((await f.call('facts')).status, 200);
+    open(); await f.agent.idle();
+    assert.deepEqual(f.placed.map(p => p[1]), ['f'.repeat(64), before]);
+    assert.deepEqual(await placing(), { placing: 0, paused: true });
+    await rm(list);
+    assert.equal((await f.call('request', { request: during, create: RECORDS(during), for_s: 60 })).status, 202);
+    await f.agent.idle();
+    assert.equal(f.placed.at(-1)[1], during);
+  } finally { await f.close(); }
+});
+
+test('#9694 the release reads the pause from the agent itself: its count, or nothing from one that does not say', async () => {
+  const f = await fixture();
+  try {
+    const [asks] = /^host_placing\(\) \{[^]*?^host_ask\(\) \{$[^]*?^\}$/m.exec(await readFile(new URL('../release/release.sh', import.meta.url), 'utf8'));
+    const says = async (base, key = KEY, does = 'echo "$(host_placing)"') => {
+      await writeFile(join(f.dir, 'host.key'), `${key}\n`);
+      return (await promisify(execFile)('bash', ['-c', `set -euo pipefail\n${asks}\n${does}`], { env: { ...process.env, ETC: f.dir, RELEASE_HOST_URL: base } })).stdout;
+    };
+    // what the release waits for after a restart: any answer
+    const answers = (base, key) => says(base, key, 'if host_ask > /dev/null; then echo yes; else echo no; fi');
+    await mkdir(f.config.library, { recursive: true });
+    assert.equal(await says(f.url), '0 false\n');
+    await writeFile(join(f.config.library, '.placement.renaming'), '');
+    assert.equal(await says(f.url), '0 true\n');
+    assert.equal(await says(`${f.url}/older`), '\n', 'an agent with no such verb');
+    assert.equal(await says(f.url, 'd'.repeat(64)), '\n', 'another key');
+    assert.equal(await says('http://127.0.0.1:1'), '\n', 'no agent');
+    assert.deepEqual([await answers(f.url), await answers(`${f.url}/older`), await answers('http://127.0.0.1:1')], ['yes\n', 'yes\n', 'no\n']);
   } finally { await f.close(); }
 });
 
@@ -160,8 +211,9 @@ test('A1 status: by name and lineage, as directoryd reads it: placed, still plac
     await writeFile(f.config.worldRoutes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { 'new-world': { canonical: true, gateway: 'http://127.0.0.1:7500', ...own } } }));
     assert.deepEqual((await f.call('status', { name: 'new-world', lineage: LINEAGE })).body.route, own);
     assert.deepEqual((await f.call('status', { name: 'other', lineage: LINEAGE })).body, { state: 'none' });
-    // A status that cannot be parsed makes it not known, as directoryd's `placed` says.
-    await writeFile(join(status, 'b'.repeat(64)), 'null');
+    // A status that cannot be parsed may be any world's: one found in no other is not known (#9935: only that one).
+    await writeFile(join(status, '0'.repeat(64)), '{"request":"00'); await writeFile(join(status, 'b'.repeat(64)), 'null');
+    assert.equal((await f.call('status', { name: 'new-world', lineage: LINEAGE })).body.state, 'placed');
     assert.deepEqual((await f.call('status', { name: 'other', lineage: LINEAGE })).body, { state: 'unknown', why: 'unreadable' });
   } finally { await f.close(); }
 });
@@ -180,6 +232,11 @@ test('#6540 route: the front\'s route of a world on another listed machine, its 
       assert.equal((await f.call('route', { ...route, name: 'other-world', ...bad })).body.refused, why, JSON.stringify(bad));
     }
     assert.equal(JSON.parse(await readFile(f.config.worldRoutes, 'utf8')).worlds['other-world'], undefined, 'a refused route writes nothing');
+    // the table lost, with no copy of it yet, on a machine that has worlds of its own: refused by name, never begun with this row alone
+    await rm(join(f.config.worldRoutes, '..'), { recursive: true });
+    await writeFile(join(f.config.placement, 'authority.json'), JSON.stringify({ format: 'souls/world-authority/1', worldsRoot: f.config.worldsRoot, worlds: { garden: { port: 7500 } } }));
+    assert.equal((await f.call('route', route)).body.refused, 'world-routes-missing');
+    await assert.rejects(readFile(f.config.worldRoutes), { code: 'ENOENT' });
   } finally { await f.close(); }
 });
 
