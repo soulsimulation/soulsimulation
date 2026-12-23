@@ -461,7 +461,11 @@ fn serve_env(w: &Seeded, socket: &Path, bucket: Option<&Path>, envs: &[(&str, &s
 
 /// [`serve_env`], with the store as `worldd serve` is told it.
 fn serve_store(w: &Seeded, socket: &Path, store: Option<&str>, envs: &[(&str, &str)]) -> Served {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_worldd"));
+    let old = envs
+        .iter()
+        .find(|(k, _)| *k == "TRIAL_OLD")
+        .map(|(_, v)| *v);
+    let mut command = Command::new(old.unwrap_or(env!("CARGO_BIN_EXE_worldd")));
     command.envs(envs.iter().copied());
     command
         .args(["serve", "--dir"])
@@ -4239,6 +4243,8 @@ mod ground_palette;
 mod held_entries;
 #[path = "edit_served/held_words.rs"]
 mod held_words;
+#[path = "edit_served/trial_9535.rs"]
+mod trial_9535;
 
 #[path = "edit_served/deck_kinds.rs"]
 mod deck_kinds;
