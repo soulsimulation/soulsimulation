@@ -6299,6 +6299,27 @@ impl Assembly {
             .or_else(back)
     }
 
+    /// Crew `activity` sets `part` in on `ground`, for a test of what is read on the way.
+    #[cfg(test)]
+    pub(crate) fn sets_in_on(&mut self, activity: Id, part: Id, ground: Id) {
+        let here = (Vec3::ZERO, Quat::IDENTITY);
+        let target = Target {
+            to: Frame {
+                node: ground,
+                slot: None,
+            },
+            place: Vec3::ZERO,
+            turn: Quat::IDENTITY,
+            at: Vec3::ZERO,
+            joins: Vec::new(),
+            hold: false,
+        };
+        let by = (activity, activity);
+        let way = ((here, 0), (here, 1));
+        let s = Setting::new(part, target, by, ground, 0, way.0, way.1, 0, Vec::new());
+        self.setting.insert(activity, s);
+    }
+
     /// Where each crew's node is on its set-in track or its way back at `now` (#5067 item 3).
     pub fn tracks(&self, now: Micros) -> Vec<OnTrack<'_>> {
         let on = |from, to, times| between(from, to, times, now).unwrap_or(to);

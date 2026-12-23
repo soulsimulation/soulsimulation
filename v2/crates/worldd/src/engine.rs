@@ -17200,6 +17200,28 @@ mod joint_tests {
         assert_eq!(e.crew_ground(&im.tree, crew), Some(floor));
     }
 
+    /// #9963: a set-in's holders are read on the ground its way runs on. On open ground that is the ground its crew's
+    /// node lives on, so nothing is read elsewhere than before; on a building's floor it is the floor.
+    #[test]
+    fn i9963_a_set_ins_holders_are_read_on_the_ground_its_way_runs_on() {
+        let im = import_eden::load(seated_floor_tests::FACTS).unwrap();
+        let mut e = engine();
+        // Stands for a crew: a node on the open ground, as a crew's is.
+        let (crew, part) = (im.nodes["e_hall"], im.nodes["e_part"]);
+        let (open, floor) = (im.nodes["ground"], im.nodes["e_hall/floor-1"]);
+        assert_eq!(e.crew_ground(&im.tree, crew), Some(open), "no set-in");
+        e.asm = Some(crate::assembly::Assembly::new(
+            e.header.clone(),
+            e.rules.clone(),
+            Default::default(),
+        ));
+        for on in [open, floor] {
+            let asm = e.asm.as_mut().unwrap();
+            asm.sets_in_on(crew, part, on);
+            assert_eq!(e.crew_ground(&im.tree, crew), Some(on));
+        }
+    }
+
     /// A `carry:set-down` of crew `activity`.
     fn set_down(id: &mut impl FnMut() -> Id, activity: Id) -> Act {
         Act {
