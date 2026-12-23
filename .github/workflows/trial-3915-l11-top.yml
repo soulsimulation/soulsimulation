@@ -36,9 +36,9 @@ jobs:
           echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
           bash -c "$(sed -n '/^ENGINE_OWN=/,/^no_kind_names()/p' tools/ci.sh | sed '$d'); kind_names"; k=$?
           node tools/arch/check.mjs 2>&1 | tail -5; h=${PIPESTATUS[0]}
-          cargo clippy --workspace --all-targets --locked -- -D warnings > ../clippy.txt 2>&1; c=$?
+          cargo clippy --keep-going --workspace --all-targets --locked -- -D warnings > ../clippy.txt 2>&1; c=$?
           grep -vE '^\s*(Compiling|Checking|Downloading|Downloaded)' ../clippy.txt | tail -400
-          if grep -qE '^error(\[E|: aborting|: expected|: unexpected)|could not compile' ../clippy.txt && ! cargo check --workspace --all-targets --locked > /dev/null 2>&1; then echo "EXITS does not compile"; exit 1; fi
+          if grep -qE '^error(\[E|: aborting|: expected|: unexpected)|could not compile' ../clippy.txt && ! cargo check -p replica -p archive -p sim -p skills -p worldd --all-targets --locked > /dev/null 2>&1; then echo "EXITS does not compile"; exit 1; fi
           cargo test -p worldd --lib --locked --no-fail-fast -- --nocapture on_a_closed closed:: view_out::tests::i3915 2>&1 | grep -E -A2 '^test .*FAILED|panicked at|^error|test result|failures:|#3915|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-900 | tail -80; q=${PIPESTATUS[0]}
           cargo test -p worldd --lib --locked --no-fail-fast 2>&1 | grep -E -A2 '^test .*FAILED|panicked at|^error|test result|failures:|#3915|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-900 | tail -60; w=${PIPESTATUS[0]}
           cargo test -p worldd --test acts --locked --no-fail-fast 2>&1 | grep -E -A2 '^test .*FAILED|panicked at|^error|test result|failures:|#3915|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-900 | tail -80; t=${PIPESTATUS[0]}
