@@ -897,7 +897,9 @@ the page draws that turn once its standing-slot rule reads it (a body in a slot 
 keeps its clearance inside the slot's space (`fits_mm`, else the thing's footprint), as a grid's do. The places come
 from one function, `replica::arrange::places`, which also gives each place's facing (millidegrees, a slot yaw's
 sense). Example: `content/kinds/hall/audience_floor.json`, 40 standing places in rows of eight facing its `stage`.
-A running world's entry whose slot is arranged otherwise is held as it is by `worldd entries` (`kept: entries.slot-narrowed`), the release's other entries staged.
+A running world's entry whose slot is arranged otherwise is held as it is by `worldd entries` (`kept: entries.slot-narrowed`), the release's other entries staged. So is a smaller
+`fits_mm` of a body's place or of one where things hang, which are laid out by it; a place where things stand takes the
+smaller size, and what stands there stays.
 
 ## A form
 

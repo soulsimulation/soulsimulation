@@ -86,7 +86,9 @@ pub(super) type Where = (Option<Id>, Option<u64>, Option<Value>);
 
 pub(super) struct Room {
     w: Seeded,
-    _s: Served,
+    s: Option<Served>,
+    /// The world's folder and what is beside it, its socket and its bucket.
+    d: PathBuf,
     hands: [Hand; 2],
     pub(super) made: BTreeMap<&'static str, Id>,
     /// The world's creator: its socket, itself, its last edit's sequence and the version it planned on.
@@ -216,7 +218,8 @@ pub(super) async fn room_of(
     });
     Room {
         w,
-        _s: s,
+        s: Some(s),
+        d,
         hands,
         made,
         god: (ws, god, things.len() as u64 + 1, version),
@@ -224,6 +227,29 @@ pub(super) async fn room_of(
 }
 
 impl Room {
+    /// The world stops, `entry` is staged into it as a release's deploy stages one and put in place, and it starts again
+    /// with the same Souls: what the staging said.
+    pub(super) fn upgraded(&mut self, file: &str, entry: &str) -> String {
+        self.s = None;
+        let release = self.d.join("release");
+        std::fs::create_dir_all(&release).unwrap();
+        std::fs::write(release.join(file), entry).unwrap();
+        let (status, said) = entries_cmd("stage", &self.w.dir, &release);
+        println!("stage: {said}");
+        assert_eq!(status, 0, "{said}");
+        supervisor::deploy::swap_entries(&self.w.dir, true).unwrap();
+        let socket = self.d.join("s2");
+        let s = serve(&self.w, &socket, &self.d.join("bucket"));
+        s.line("listening ", 120);
+        self.s = Some(s);
+        for (n, hand) in self.hands.iter_mut().enumerate() {
+            let sequence = hand.sequence;
+            *hand = Hand::new(&socket, &self.w, self.w.souls[n]);
+            hand.sequence = sequence;
+        }
+        said
+    }
+
     fn args(&self, named: &[(&str, &str)]) -> BTreeMap<u64, Value> {
         let row = |(key, thing): &(&str, &str)| {
             let id = match *thing {

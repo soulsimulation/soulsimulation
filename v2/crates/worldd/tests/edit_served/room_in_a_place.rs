@@ -160,3 +160,54 @@ async fn what_has_no_room_is_refused_before_the_walk() {
         r.done(0, "hands:set-down", "under", &[]);
     }
 }
+
+/// A world whose display case still says 400 takes the 270 of a release (#10088): what is 290 high in it stays and comes
+/// out, and is then refused as any other is; what has room goes in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_worlds_place_takes_a_smaller_size_and_keeps_what_stands_in_it() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let new = std::fs::read_to_string(root.join("furniture/display_case.json")).unwrap();
+    let high = |h: u32| format!("200,\n        {h},\n        400");
+    assert_eq!(new.matches(&high(270)).count(), 6, "the case as it ships");
+    let old = new.replace(&high(270), &high(400));
+    let over = thing("over", [150, 290, 150]);
+    let under = thing("under", [150, 260, 150]);
+    let mut r = room_of(
+        "a-smaller-size",
+        &[
+            ("display_case", old.as_str()),
+            ("over", over.as_str()),
+            ("under", under.as_str()),
+        ],
+        &[
+            ("case", "eden:display_case", At::Ground(-30, 27)),
+            ("over", "test:over", At::Ground(-30, 31)),
+            ("under", "test:under", At::Ground(-31, 31)),
+        ],
+    )
+    .await;
+    r.done(0, "test:take", "over", &[]);
+    r.done(0, "eden:put_on", "case", &[]);
+    let before = r.places();
+    assert_eq!(before["over"].0, Some(r.made["case"]), "400 let it in");
+
+    let said = r.upgraded("display_case.json", &new);
+    assert!(said.contains("change eden:display_case "), "{said}");
+    assert!(!said.contains("kept: "), "nothing held: {said}");
+    assert_eq!(r.places(), before, "all is where it was");
+
+    r.done(0, "eden:take_off", "case", &[("thing", "over")]);
+    r.holds(0, "over");
+    r.refused(
+        "eden:put_on",
+        "case",
+        &[],
+        "child-not-admitted",
+        "no place of",
+    );
+    r.walk(0, -30, 30);
+    r.done(0, "hands:set-down", "over", &[]);
+    r.done(0, "test:take", "under", &[]);
+    r.done(0, "eden:put_on", "case", &[]);
+    assert_eq!(r.places()["under"].0, Some(r.made["case"]));
+}

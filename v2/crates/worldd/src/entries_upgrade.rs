@@ -30,7 +30,8 @@
 //!   one given another number or type (`entries.state-retyped`), a new one whose number a thing of the kind has a
 //!   value under already (`entries.state-number-held`), an enum value gone (`entries.state-value-removed`), an int's
 //!   range narrowed (`entries.state-narrowed`), a slot gone, renumbered or admitting less (`entries.slot-removed`,
-//!   `entries.slot-renumbered`, `entries.slot-narrowed`), a role gone
+//!   `entries.slot-renumbered`, `entries.slot-narrowed`: a smaller size only where it says where a body or a hanging
+//!   thing is, #10088), a role gone
 //!   (`entries.role-removed`) or another owner (`entries.owner-changed`). The world keeps its own entry of that kind,
 //!   so what holds it keeps its rules, and the release's other changes and added kinds are staged (#7412: one held
 //!   change kept fourteen new library kinds out of production Eden on 0.159).
@@ -384,6 +385,15 @@ fn slot_narrowed(was: &Json, now: &Json) -> Option<String> {
         (None, Some(_)) => return Some("now holds a most".into()),
         (Some(a), Some(b)) if b < a => return Some(format!("holds at most {b}, was {a}")),
         _ => {}
+    }
+    // How large a thing may be is asked as it is put there, never of one that stands there already (#9751), so a place for
+    // things is free to state less. A body's place and a hanging thing's are laid out by that size, so theirs is held.
+    let stands = |v: &Json| {
+        v.get("admits").and_then(Json::str) == Some("thing")
+            && !matches!(v.get("hang"), Some(Json::Bool(true)))
+    };
+    if stands(was) && stands(now) {
+        return None;
     }
     let size = |v: &Json| -> Option<Vec<i128>> {
         v.get("fits_mm")?
@@ -1449,6 +1459,41 @@ mod tests {
             Some(r#"arranged as a grid, now {"shape":"rows"}"#)
         );
         assert!(slot_narrowed(&rows, &line).is_some());
+    }
+
+    /// #10088: a smaller size is held where it says where a body or a hanging thing is, not where a thing stands.
+    #[test]
+    fn a_smaller_place_is_held_only_where_its_size_lays_it_out() {
+        let slot = |admits: &str, rest: &str| {
+            json::parse(&format!(
+                r#"{{"admits": "{admits}", "most": 1, "at_mm": [0, 0, 0]{rest}}}"#
+            ))
+            .unwrap()
+        };
+        let (large, small) = (
+            r#", "fits_mm": [200, 400, 400]"#,
+            r#", "fits_mm": [200, 270, 400]"#,
+        );
+        let hung = |size: &str| format!(r#", "hang": true{size}"#);
+        assert_eq!(
+            slot_narrowed(&slot("thing", large), &slot("thing", small)),
+            None
+        );
+        assert_eq!(
+            slot_narrowed(&slot("thing", ""), &slot("thing", small)),
+            None
+        );
+        let smaller = Some("fits a smaller size");
+        for (was, now) in [
+            (slot("body", large), slot("body", small)),
+            (slot("thing", &hung(large)), slot("thing", &hung(small))),
+            (slot("thing", large), slot("thing", &hung(small))),
+        ] {
+            assert_eq!(slot_narrowed(&was, &now).as_deref(), smaller, "{now:?}");
+        }
+        // What else a place may take is held as before, whatever its size.
+        let one_kind = format!(r#", "kinds": ["test:jug"]{small}"#);
+        assert!(slot_narrowed(&slot("thing", large), &slot("thing", &one_kind)).is_some());
     }
 
     /// #6802: a fork whose release brings one new kind with no roles and one new group Soul Action takes both. A group
