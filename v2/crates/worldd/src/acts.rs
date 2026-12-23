@@ -178,6 +178,41 @@ fn closed_by(by: &[(Option<(Id, i64)>, bool)]) -> Option<String> {
     ))
 }
 
+/// [`closed_by`] as the Soul of `body` may be told it: a body it may not be told of ([`crate::closed::Closed::tells_of`])
+/// is "somebody", at no distance. What every order whose walk was closed off says (#9344).
+pub(crate) fn way_closed(
+    closed: &crate::closed::Closed,
+    tree: &Tree,
+    body: Id,
+    by: Vec<(Id, i64, bool)>,
+) -> Option<String> {
+    let by: Vec<_> = by
+        .into_iter()
+        .map(|(id, far, still)| {
+            let seen = closed.tells_of(tree, id, Some(body));
+            (seen.then_some((id, far)), still)
+        })
+        .collect();
+    closed_by(&by)
+}
+
+/// `words` of an act refused `out-of-reach` whose walk stopped short, with who stands on its line (`by`, [`closed_by`],
+/// #9344): how far it is, who is in the way, and one next step. A step that says to stand somewhere is a point the walk
+/// was just stopped from reaching, so theirs is said instead; any other stays. Words that name who is in the way already
+/// are left as they are, and so are those that say no place there is reached on foot, whoever steps aside.
+fn held_short(words: &str, by: &str) -> String {
+    const NEXT: &str = "; next: ";
+    if words.contains(" in the way") || words.contains("not joined on foot") {
+        return words.to_owned();
+    }
+    let (far, next) = words.split_once(NEXT).unwrap_or((words, "stand"));
+    if next.starts_with("stand") {
+        return format!("{far}; {by}");
+    }
+    let who = by.split_once(NEXT).map_or(by, |(who, _)| who);
+    format!("{far}; {who}{NEXT}{next}")
+}
+
 /// What a join refused [`PLACE_FULL`] says: how near `thing` its role stands, who is there, and the one next step.
 fn place_full(thing: Id, within: i64, by: &[Option<Id>]) -> String {
     format!(
@@ -3695,6 +3730,10 @@ pub struct Acts {
     made_way: BTreeSet<(Id, usize)>,
     /// The way each form's walker came (#9248): its run, its node, and the points it walked through there, oldest first.
     came: BTreeMap<Id, (RunId, Id, Vec<[i64; 2]>)>,
+    /// Each form's walk's line as it last asked for it (#9344): its node, the corner it aimed at and its leg's end.
+    lines: BTreeMap<Id, (Id, [i64; 2], [i64; 2])>,
+    /// Who stood on the line of a body whose walk stopped short and whose act was refused for it (#9344), in words.
+    held_short: BTreeMap<Id, String>,
     /// What blocked each body whose walk ended [`BLOCKED`], until its run's ending is read.
     blocked: BTreeMap<Id, String>,
     /// Those of them whose walk was the run's approach, and the intents whose runs ended so at the last
@@ -5750,7 +5789,11 @@ impl Acts {
 
     /// Whether an answer to `to` may name the body `id` ([`crate::closed::Closed::tells_of`]); else it says "somebody".
     fn tells_of(&self, tree: &Tree, id: Id, to: Id) -> bool {
-        crate::closed::Closed::of(self.kinds.obj().unwrap_or(&[])).tells_of(tree, id, Some(to))
+        self.closed().tells_of(tree, id, Some(to))
+    }
+
+    fn closed(&self) -> crate::closed::Closed {
+        crate::closed::Closed::of(self.kinds.obj().unwrap_or(&[]))
     }
 
     /// #9143: how many may hold link `link` (its name on the tree, `<namespace>:<link>`) of the thing `thing`, by its
@@ -5916,6 +5959,8 @@ impl Acts {
             watch: Watch::new(),
             made_way: BTreeSet::new(),
             came: BTreeMap::new(),
+            lines: BTreeMap::new(),
+            held_short: BTreeMap::new(),
             beside: BTreeMap::new(),
             blocked: BTreeMap::new(),
             approached: BTreeSet::new(),
@@ -7087,14 +7132,14 @@ impl Acts {
                 continue;
             }
             if let Some(key) = none_free {
-                // N14: none free only because every free slot's cabin is away: say so, and when the next is back.
+                // N14: none free only because every free slot's cabin is away: say so, and when the next with a free place is
+                // back.
                 let away = bodies.as_deref().and_then(|b| {
+                    let taken = |s| self.forms.seat_taken(&b.slots, *node, s, body);
                     let free = b
                         .slots
-                        .free_unless(&b.runner.controller, body, *node, &|s| {
-                            self.forms.seat_taken(&b.slots, *node, s, body)
-                        });
-                    free.and_then(|_| b.slots.boardable_seat(*node, now).err())
+                        .free_unless(&b.runner.controller, body, *node, &taken);
+                    free.and_then(|_| b.slots.boardable_seat_unless(*node, now, &taken).err())
                 });
                 // #8794: or because nobody can stand at those nobody holds.
                 let why = away.or_else(|| {
@@ -7692,9 +7737,10 @@ impl Acts {
                 .iter()
                 .any(|s| matches!(s.get("step").and_then(Json::str), Some("sit" | "lie")));
             if sits
-                && let Some(Err(e)) = bodies
-                    .as_deref()
-                    .map(|b| b.slots.boardable_seat(*node, now))
+                && let Some(Err(e)) = bodies.as_deref().map(|b| {
+                    let taken = |s| self.forms.seat_taken(&b.slots, *node, s, body);
+                    b.slots.boardable_seat_unless(*node, now, &taken)
+                })
             {
                 if first.is_none() {
                     next = e.next;
@@ -8051,6 +8097,7 @@ impl Acts {
         let mut stopped: Vec<(Id, [i64; 2])> = Vec::new();
         let mut approached = std::mem::take(&mut self.approached);
         let mut came = std::mem::take(&mut self.came);
+        let mut lines = std::mem::take(&mut self.lines);
         let made_way = self.made_way.clone();
         let fired = self.with(tree, bodies.as_deref_mut(), (tick, now), |forms, w| {
             for body in walking {
@@ -8066,6 +8113,7 @@ impl Acts {
                 let run = forms.run_of(body).unwrap_or(0);
                 watch.walk(body, [run, step as u64]);
                 trodden(&mut came, body, run, node, here);
+                lines.insert(body, (node, aim, to));
                 if !watch.seen(body, here, aim, to, now) {
                     continue;
                 }
@@ -8132,11 +8180,22 @@ impl Acts {
         // #9248: one whose act ended as its walk did (its next move refused: what it walked to is out of its reach) too,
         // away from the nearest it is inside.
         if let Some(b) = bodies.as_deref() {
-            let ended = self.forms.take_walk_ended().into_iter();
-            stopped.extend(ended.filter_map(|body| {
-                let at = b.runner.controller.body(body)?.pose.position;
-                Some((body, [at.x, at.z]))
-            }));
+            for body in self.forms.take_walk_ended() {
+                let Some(at) = b.runner.controller.body(body).map(|m| m.pose.position) else {
+                    continue;
+                };
+                let here = [at.x, at.z];
+                stopped.push((body, here));
+                // #9344: stopped short of its line's end, it is told who stands on that line, not to go where it could not.
+                if let Some(&(node, aim, to)) = lines.get(&body)
+                    && (0..2).any(|k| (to[k] - here[k]).abs() > skills::route::AT_SPOT)
+                {
+                    let by = closers(&b.runner.controller, body, node, here, aim);
+                    if let Some(by) = way_closed(&self.closed(), tree, body, by) {
+                        self.held_short.insert(body, by);
+                    }
+                }
+            }
         }
         // #7637: a walk ended blocked inside another body's room steps back out of it (`Bodies::step_out_blocked`),
         // recorded by the ladder as a step aside, as a timed-out walk's is.
@@ -8173,16 +8232,12 @@ impl Acts {
         self.watch = watch;
         came.retain(|b, _| running.contains(b));
         self.came = came;
+        lines.retain(|b, _| running.contains(b));
+        self.lines = lines;
         // #9248: a Soul that closes the way is what is named, with what to do; else the thing or the edge nearest.
         for (body, by, thing) in blocked {
-            let by: Vec<_> = by
-                .into_iter()
-                .map(|(id, far, still)| {
-                    let seen = self.tells_of(tree, id, body);
-                    (seen.then_some((id, far)), still)
-                })
-                .collect();
-            self.blocked.insert(body, closed_by(&by).unwrap_or(thing));
+            let by = way_closed(&self.closed(), tree, body, by);
+            self.blocked.insert(body, by.unwrap_or(thing));
         }
         self.approached = approached;
         for t in fired {
@@ -8486,7 +8541,7 @@ impl Acts {
         // the one hiding rule, no entry is written and the one who waits reads "somebody".
         let mut words = BTreeMap::new();
         for w in std::mem::take(&mut self.forms.in_way) {
-            let closed = crate::closed::Closed::of(self.kinds.obj().unwrap_or(&[]));
+            let closed = self.closed();
             let told = closed.tells_both(tree, w.by, w.waiter);
             if w.tell && told {
                 // #8941: the place's point, field 6, is public and logged ([`crate::unstick::place_shown`]).
@@ -8578,6 +8633,7 @@ impl Acts {
             .into_iter()
             .filter_map(|e| {
                 let why = self.blocked.remove(&e.body);
+                let held = self.held_short.remove(&e.body);
                 let approach = self.approached.remove(&e.body);
                 let why = why.filter(|_| e.how.as_str() == BLOCKED).or(e.why);
                 let why = match named.get(&e.run) {
@@ -8588,13 +8644,20 @@ impl Acts {
                     }
                     _ => why,
                 };
+                // #9344: how far it is, then who stopped the walk, and no point to stand at past them.
+                let held = held.filter(|_| e.how.as_str() == "out-of-reach");
+                let next = e.next.filter(|_| held.is_none());
+                let why = match (why, held) {
+                    (Some(w), Some(by)) => Some(held_short(&w, &by)),
+                    (why, held) => why.or(held),
+                };
                 let id = self.runs.remove(&e.run)?;
                 self.timer_runs.remove(&id);
                 // Known still: an effect of it is in the log.
                 if approach && e.how.as_str() == BLOCKED && !self.forms.known(id) {
                     self.short.insert(id);
                 }
-                if let Some(next) = e.next {
+                if let Some(next) = next {
                     self.next.insert(id, next);
                 }
                 Some((id, e.how.as_str().to_owned(), why))
