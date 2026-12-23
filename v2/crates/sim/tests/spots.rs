@@ -1191,13 +1191,33 @@ fn a2_5_walkers_beyond_a_full_place_end_done_on_overflow_points() {
             k += 1;
         }
     }
-    for _ in 0..4_000 {
+    let who: Vec<Id> = (0..n).map(|k| id(1 + k as u64)).collect();
+    // TRIAL (#9252): who still walks late, every second, and where to.
+    let dump = std::env::var("L2DUMP").is_ok();
+    for tick in 0..4_000 {
         if c.runs.is_empty() {
+            println!("ALL ENDED at tick {tick}");
             break;
+        }
+        if dump {
+            println!("T {tick}");
+            if tick % 20 == 0 && tick >= 1_000 {
+                for w in who.iter().filter(|w| !c.ended.contains_key(w)) {
+                    let p = c.controller.body(*w).unwrap().pose.position;
+                    let g = c.granted.get(w).copied().unwrap_or(Vec3::ZERO);
+                    println!(
+                        "P {tick} {} {} {} to {} {}",
+                        w.counter(),
+                        p.x / 1000,
+                        p.z / 1000,
+                        g.x / 1000,
+                        g.z / 1000
+                    );
+                }
+            }
         }
         c.tick(&mut t).unwrap();
     }
-    let who: Vec<Id> = (0..n).map(|k| id(1 + k as u64)).collect();
     let refused = who
         .iter()
         .filter(|w| matches!(c.ended.get(w), Some((_, Progress::Failed(_)))))
