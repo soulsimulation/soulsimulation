@@ -111,13 +111,14 @@ tests_rest() {
   step tests-programs bash -c 'cargo build -p worldd --locked && cargo build -p directoryd --bin directoryd --locked'
   step tests run_queued
 }
-# Of the environment only cargo's own variables are written down, never a token.
+# Of the environment only cargo's and rustup's own variables are written down, never a token. Without rustup's, a test that
+# builds with cargo has the crates.io packages compiled by the machine's default rustc, not the pinned one.
 queue_tests() {
   local host; host=$(rustc -vV | sed -n 's/^host: //p')
   queued=$(mktemp -d "${TMPDIR:-/tmp}/queued-tests.XXXXXX")
   cat >"$queued/runner" <<'SH'
 #!/usr/bin/env bash
-{ for v in $(compgen -e | grep -E '^(CARGO|OUT_DIR$|LD_LIBRARY_PATH$|DYLD_)'); do printf 'export %s=%q\n' "$v" "${!v}"; done
+{ for v in $(compgen -e | grep -E '^(CARGO|RUSTUP_|OUT_DIR$|LD_LIBRARY_PATH$|DYLD_)'); do printf 'export %s=%q\n' "$v" "${!v}"; done
   printf 'cd %q\nexec' "$PWD"; printf ' %q' "$@"; echo; } >"$(dirname "$0")/$(basename "$1").sh"
 SH
   chmod +x "$queued/runner"
