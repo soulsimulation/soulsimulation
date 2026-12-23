@@ -106,6 +106,7 @@
 //! Not here: accepting the intent (I4),
 //! queueing for a reserved thing (B7), things for several users, a thing made or set down where there is no slot (E4).
 
+pub mod ahead;
 pub mod amounts;
 mod links;
 pub mod stock;
@@ -3219,6 +3220,17 @@ impl Forms {
                     def.slots.keys().copied().collect(),
                 )
             })
+            .collect();
+    }
+
+    /// How large each of the world's `entries` is and what its places have room for, which a put is asked
+    /// ([`amounts::place_takes`]). Called after [`Forms::kinds`], which knows none.
+    pub fn sizes(&mut self, entries: &replica::rules::json::Value) {
+        self.hand_rules.sizes = entries
+            .obj()
+            .unwrap_or(&[])
+            .iter()
+            .map(|(name, e)| (plain(name).to_owned(), replica::tree::Sizes::of(e)))
             .collect();
     }
 
