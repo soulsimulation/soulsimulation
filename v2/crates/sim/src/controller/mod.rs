@@ -2558,7 +2558,11 @@ impl Controller {
                 let own = copy.input.velocity;
                 let led = (self.place_keepers.get(&id))
                     .filter(|l| l.1)
-                    .and_then(|l| tried.iter().find(|t| t.0 == l.0))
+                    // Only from one that walks by its own input: one the world carries along a track or a glide
+                    // is followed as it was seen.
+                    .and_then(|l| {
+                        (tried.iter()).find(|t| t.0 == l.0 && t.1.track.is_none() && t.1.glide.is_none())
+                    })
                     .and_then(|t| Some([self.bodies.get(&t.0)?.moved, t.1.moved]));
                 if let Some(step) = led
                     && copy.track.is_none()

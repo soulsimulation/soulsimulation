@@ -14207,6 +14207,9 @@ impl Engine {
                 (None, None) if !walking => continue,
                 (None, None) => match self.off(c, tree, *a, Some(led.front)) {
                     Some(o) if o.over > HELD_UP.max(led.from + HELD_SLACK) => Some(o),
+                    // Pressed, and a carrier is off its place: told as for a carrier fallen behind, who and what is
+                    // in its way, however little it is off.
+                    Some(o) if pressed.is_some() && o.over > 0 => Some(o),
                     _ if pressed.is_some() => None,
                     _ => continue,
                 },
