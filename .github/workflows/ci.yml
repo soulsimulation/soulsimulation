@@ -509,7 +509,7 @@ jobs:
               # #9806: how far the height a thing is set down at is from the top that is drawn, with the stored meshes it reads
               media=$(node tools/set-down/heights.mjs --media)
               pnpm assets:pull --quiet --only "$media"
-              node --test tools/set-down/heights.test.mjs
+              node --test tools/set-down/*.test.mjs
               ;;
             playtest)
               # tools/playtest's unit tests (#6669), picked by tools/playtest changes (ci-scope.mjs) and the full runs; the

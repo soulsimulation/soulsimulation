@@ -596,7 +596,7 @@ export type DirectoryAct = 'retire' | 'revoke' | 'keep';
  *  that cannot be reached still shows its body and its card (#8081): a retire of a Soul the person `owned` (the view
  *  token's grants, which keep it) asks the directory, and its `soul-retired` is a retire done. */
 export async function byDirectory(act: DirectoryAct, soulId: string, call: AccountCall, soulIdOf: (grant: string) => string, owned?: () => Promise<readonly string[]>): Promise<boolean> {
-  const listed = await call('/v1/account/souls', {});
+  const listed = await call('/v1/account/souls', { pictures: false });
   const rows = (listed?.body as { souls?: unknown } | null)?.souls;
   if (listed?.status !== 200 || !Array.isArray(rows)) return false;
   let grant = rows.find((r) => r && typeof r.soul === 'string' && soulIdOf(r.soul) === soulId)?.soul as string | undefined;

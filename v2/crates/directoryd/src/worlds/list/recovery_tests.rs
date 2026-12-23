@@ -182,6 +182,7 @@ impl Fixture {
                 bearer: person.map(|p| format!("test:{p}")),
                 soul: None,
                 creator: None,
+                pictures: true,
                 body: vec![],
             },
             &self.app,
