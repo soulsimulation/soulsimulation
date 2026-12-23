@@ -422,17 +422,17 @@ async fn s2_a_flooding_agent_leaves_the_others_receipt_times_within_ten_percent(
         calm.ticks.len(),
         noisy.ticks.len()
     );
-    for (what, c, n) in figures {
-        assert!(
-            n <= c * 1.10,
-            "{what}: {n} ticks with the flood, {c} without"
-        );
-    }
     for (which, a) in [("without", &calm), ("with", &noisy)] {
         let ms = at(&a.through, 0.5);
         assert!(
             ms < TICK_MS,
             "to the world's line, typical: {ms:.1} ms {which} the flood, a tick is {TICK_MS} ms"
+        );
+    }
+    for (what, c, n) in figures {
+        assert!(
+            n <= c * 1.10,
+            "{what}: {n} ticks with the flood, {c} without"
         );
     }
 }

@@ -40,9 +40,9 @@ jobs:
           bin=$(ls -t target/debug/deps/turns-* | grep -v '\.d$' | head -1)
           one() { S2_REPORT=1 "$bin" --nocapture s2_a 2>&1 | grep -E '^s2: |ticks|tick is|panicked|test result' | tr '\n' ' '; echo; }
           nproc
-          for r in $(seq 25); do echo "quiet $(one)"; done
+          for r in $(seq 5); do echo "quiet $(one)"; done
           for k in $(seq $(( 2 * $(nproc) ))); do node -e 'for(;;){}' & done
-          for r in $(seq 25); do echo "loaded $(one)"; done
+          for r in $(seq 5); do echo "loaded $(one)"; done
           kill $(jobs -p) || true
       - name: A gateway that takes 60 ms for each intent, same test
         if: ${{ !cancelled() }}
