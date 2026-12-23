@@ -1,0 +1,58 @@
+name: trial-refusals-say
+on: { push: { branches: [trial/refusals-say] } }
+permissions: { contents: read }
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Checks
+        working-directory: v2
+        run: |
+          set +e
+          bad=0
+          cargo fmt --all --check > /tmp/fmt.log 2>&1; f=$?; echo "EXIT fmt=$f"; head -120 /tmp/fmt.log
+          cargo fmt --manifest-path ../tools/entry/v2/Cargo.toml --check > /tmp/fmt2.log 2>&1; g=$?; echo "EXIT fmt-entry=$g"; head -60 /tmp/fmt2.log
+          t() { n=$1; shift; "$@" > /tmp/$n.log 2>&1; r=$?; grep -E 'panicked|left:|right:|FAILED|failed|^error|test result|#9990' -A6 /tmp/$n.log | cut -c1-500 | head -330; echo "EXIT $n=$r"; }
+          cargo clippy --locked --workspace --all-targets -- -D warnings 2>&1 | grep -E -A14 '^(error|warning)' | head -160; l=${PIPESTATUS[0]}; echo "EXIT clippy=$l"
+          cargo check --all-targets --manifest-path ../tools/entry/v2/Cargo.toml --target-dir target 2>&1 | grep -E -A14 '^(error|warning)' | head -80; e=${PIPESTATUS[0]}; echo "EXIT entry=$e"
+          t needs cargo test --locked -p worldd --lib -- --nocapture needs::; bad=$((bad + (r != 0)))
+          t after cargo test --locked -p worldd --test acts -- --nocapture --test-threads=1 i9990 i10005 named_args; bad=$((bad + (r != 0)))
+          t who cargo test --locked -p sim --lib forms::; bad=$((bad + (r != 0)))
+          t lib cargo test --locked -p worldd --lib; bad=$((bad + (r != 0)))
+          t acts cargo test --locked -p worldd --test acts; bad=$((bad + (r != 0)))
+          t roles cargo test --locked -p worldd --test roles_served; bad=$((bad + (r != 0)))
+          # Each rule taken out: the refusals are said as they were.
+          cp crates/worldd/src/acts/ways.rs /tmp/ways.rs; cp crates/worldd/src/needs.rs /tmp/needs.rs
+          sed -i 's/if told.next.is_some() || told.refusal/if told.next.is_some() || !told.refusal.name.is_empty() || told.refusal/' crates/worldd/src/acts/ways.rs
+          sed -i 's/if !makes_link(asked.entry, &link)/if makes_link(asked.entry, \&link)/' crates/worldd/src/needs.rs; git diff --stat -- crates/worldd/src
+          for one in i9990_an_act_for i9990_a_hold i10005 named_args_dresser; do
+            t before cargo test --locked -p worldd --test acts $one
+            [ $r != 0 ] && grep -q panicked /tmp/before.log || { bad=$((bad + 1)); echo "NOT FAILING BEFORE $one"; }
+          done
+          t beforelink cargo test --locked -p worldd --lib i8188_a_needs_refusal
+          [ $r != 0 ] && grep -q panicked /tmp/beforelink.log || { bad=$((bad + 1)); echo "NOT FAILING BEFORE link"; }
+          cp /tmp/ways.rs crates/worldd/src/acts/ways.rs; cp /tmp/needs.rs crates/worldd/src/needs.rs
+          # #9904's: the act that undoes what the asker has is named again.
+          sed -i 's/effects.iter().all(no_more) \&\& !named)/effects.iter().all(no_more) \&\& !named \&\& self.act.obj().is_none())/' crates/worldd/src/needs.rs; git diff --stat -- crates/worldd/src
+          t beforeundo cargo test --locked -p worldd --lib i9480_no_step_undoes
+          [ $r != 0 ] && grep -q panicked /tmp/beforeundo.log || { bad=$((bad + 1)); echo "NOT FAILING BEFORE undo"; }
+          cp /tmp/needs.rs crates/worldd/src/needs.rs
+          echo "EXITS bad=$bad clippy=$l fmt=$f$g entry=$e"; [ "$bad$l$f$g$e" = 00000 ]
