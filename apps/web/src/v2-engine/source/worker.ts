@@ -110,9 +110,10 @@ let fails = 0;
 
 /** `limitMs`: the read, body included, is given up after it (0: never). `head` (#8808) is given the first HEAD bytes as
  *  soon as they are here; when it throws, the rest is not read. */
-async function get(url: URL, limitMs = 0, onRefused?: () => void, head?: (b: Uint8Array) => void): Promise<Uint8Array | null> {
+async function get(url: URL, limitMs = 0, onRefused?: () => void, head?: (b: Uint8Array) => void, notThere?: (res: Response) => Promise<void>): Promise<Uint8Array | null> {
   const res = await fetch(url, { cache: 'no-store', ...(limitMs ? { signal: AbortSignal.timeout(limitMs) } : {}) }).catch((e) => { refused = true; onRefused?.(); throw e; });
   if (!res.ok && res.status !== 404) { refused = true; onRefused?.(); }
+  if (res.status === 404) await notThere?.(res);
   if (!res.ok) return null;
   if (!head || !res.body) return new Uint8Array(await res.arrayBuffer());
   const reader = res.body.getReader(), came: Uint8Array[] = [];
@@ -131,6 +132,15 @@ async function get(url: URL, limitMs = 0, onRefused?: () => void, head?: (b: Uin
 function readPtr(bytes: Uint8Array): StreamPointer {
   const p = JSON.parse(readPointer(bytes));
   return { newest: p.newest, newestTo: p.newestTo ?? null, period: p.period, anchorWorld: p.anchorWorld, anchorWallMs: p.anchorWallMs, quietUntil: p.quietUntil ?? null, header: p.header, ...(p.baseline ? { baseline: p.baseline, generation: p.generation } : {}), ...(p.legacyHash ? { legacyVersion: p.legacyVersion, legacyNext: p.legacyNext, legacyHash: p.legacyHash } : {}), ...(p.handoffFrom ? { handoffFrom: p.handoffFrom } : {}), ...(p.asleep ? { asleep: true, stillUntil: p.stillUntil ?? null } : {}) };
+}
+
+/** #9657: the stream's pointer as the origin's "not there" for a part carries it (v2/tools/origin/origin.mjs), by the header
+ *  or by the body; null: it carries none that can be read, and the answer says no more than it did before. */
+async function toldBy(res: Response): Promise<StreamPointer | null> {
+  try {
+    const h = res.headers.get('x-souls-pointer');
+    return readPtr(h ? Uint8Array.from(atob(h), (c) => c.charCodeAt(0)) : new Uint8Array(await res.arrayBuffer()));
+  } catch { return null; }
 }
 
 /** A text reference has only its identity and optional removed/words fields (audience rules 6–8).
@@ -471,8 +481,10 @@ async function run(stream: URL) {
     // K4 (0.135): where each node on a course is over the part, so the page never loads the replica (course-samples.ts)
     // Only over the time the page keeps (COURSE_KEEP_US): the places it is given for that time are the same as before.
     const keepFrom = (ptr.newestTo ?? rest?.to ?? 0) - COURSE_KEEP_US, kept = !!rest && rest.to >= keepFrom && !!replica.courseAt;
-    const courses = kept ? coursePlaces(replica.courseAt, onCourse(), Math.max(rest.from, keepFrom), rest.to) : {};
-    if (rest) coursedTo = rest.to; // #9657: places posted ahead of a still world are the part's to say again
+    // #9657: places posted ahead of a still world are the part's to say again, as far as they went: the picture may be past
+    // the end of a part that comes late, and a ride would step back to where the part leaves it
+    if (rest) coursedTo = Math.max(rest.to, Math.min(coursedTo, rest.to + GO_ON_US));
+    const courses = kept ? coursePlaces(replica.courseAt, onCourse(), Math.max(rest.from, keepFrom), coursedTo) : {};
     // First-day round 4: when each still thing on a course moves on (a balloon at its stop takes off). A part that spans
     // the kept time's start also says it as of that start, as the parts before it, which are given none, would have.
     const leaves = kept ? { ...(rest.from < keepFrom ? courseLeaves(replica.courseAt, onCourse(), keepFrom) : {}), ...courseLeaves(replica.courseAt, onCourse(), rest.to) } : {};
@@ -773,6 +785,9 @@ async function run(stream: URL) {
   const overdue = () => !!ask?.missing() && askAt() !== null && performance.now() - pointerRead >= POLL_MS;
   // #8808: by a clock that is never put back
   const tick = () => (performance.now() - dueRead < POLL_MS || (!overdue() && ask?.going && askAt() !== null && performance.now() - pointerRead < POINTER_MS + 2 * POLL_MS) ? undefined : poll());
+  // #9657: whether a pointer that came with a "not there" says more than the page knows. No cache is to keep that answer; one
+  // that does hands on an old one, which changes nothing: a generation is taken from it only when it follows this page's.
+  const news = (p: StreamPointer) => (p.generation === ptr.generation ? (p.quietUntil ?? -Infinity) > (quiet ?? -Infinity) : p.handoffFrom !== undefined && p.handoffFrom === active);
   // #8089: one ask for the next part by its number, under the lock (the player plays one part at a time).
   // What holds the lock plans the next ask as it lets go. A part that comes is played as any other, and what the page
   // knows as the newest moves on with it.
@@ -784,11 +799,11 @@ async function run(stream: URL) {
     busy = true;
     refused = false;
     partRead = false;
-    let done = false, anew = false;
+    let done = false, anew = false, told: StreamPointer | null = null;
     const began = performance.now();
     try {
       ask!.asked++;
-      const bytes = await get(new URL(file, stream), READ_MS);
+      const bytes = await get(new URL(file, stream), READ_MS, undefined, undefined, async (res) => { told = await toldBy(res); });
       if (performance.now() - began > SLOW_PARTS * ptr.period / 1000) slow++; else slow = spells = 0;
       if (bytes) {
         ask!.got();
@@ -813,7 +828,9 @@ async function run(stream: URL) {
       if (slow >= SLOW) { slow = 0; askAfter = performance.now() + SLOW_MS[Math.min(spells++, SLOW_MS.length - 1)]!; ask!.stop(); }
       askDue();
     }
-    if ((done && performance.now() - pointerRead >= POINTER_MS) || overdue()) void poll();
+    // #9657: what the origin said beside "not there": the world is still, or this generation ends here
+    if (told && news(told)) void poll(told);
+    else if ((done && performance.now() - pointerRead >= POINTER_MS) || overdue()) void poll();
   };
   /** `given` (#8096): a pointer the origin has just given, in place of a read of the edge's. */
   const poll = async (given?: StreamPointer) => {

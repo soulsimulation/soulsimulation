@@ -65,7 +65,7 @@ test('GET /__sim/my-souls.json: a moved world\'s Souls come from the directory, 
   const directory = createServer((req, res) => {
     let body = ''; req.on('data', (c) => { body += c; });
     req.on('end', () => {
-      if (req.url === '/v1/worlds') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ worlds: listed })); return; }
+      if (req.url.split('?')[0] === '/v1/worlds') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ worlds: listed })); return; }
       asked.push({ path: req.url, authorization: req.headers.authorization ?? null, body: JSON.parse(body || '{}') });
       const list = req.url === '/v1/account/souls' && up ? souls[JSON.parse(body || '{}').test_person] : undefined;
       res.writeHead(list ? 200 : 401, { 'content-type': 'application/json' }).end(JSON.stringify(list ? { souls: list } : { refused: 'signed-out' }));
