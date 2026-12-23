@@ -1713,6 +1713,8 @@ mod body_cap_tests {
             "/v1/worlds/mine",
             "/v1/pair/waiting",
             "/v1/agent/feedback/list",
+            "/v1/account/agents",
+            "/v1/account/requests/r/approve",
         ] {
             let head = format!(
                 "POST {path} HTTP/1.1\r\nauthorization: Bearer {token}\r\ncontent-length: 2\r\n\r\n{{}}"
@@ -1722,7 +1724,7 @@ mod body_cap_tests {
             let mut answer = String::new();
             client.read_to_string(&mut answer).unwrap();
             assert!(answer.starts_with("HTTP/1.1 503 "), "{path}: {answer}");
-            let named = answer.ends_with(r#"{"refused":"keys-unavailable"}"#);
+            let named = answer.ends_with(r#""refused":"keys-unavailable"}"#);
             assert!(named, "{path}: {answer}");
         }
     }

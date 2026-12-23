@@ -49,8 +49,9 @@
 #                                  Just before each world's deploy, `entries stage` for that world: its deploy rehearses
 #                                  the new build on them and swaps them in between the pin and the restart, so only the
 #                                  new build reads them (supervisor deploy.rs); a failed deploy leaves none staged.
-#                                  A world other than the canary whose rehearsal fails keeps its build and the other
-#                                  worlds move; the move then refuses before the gateway, and a rerun deploys only it.
+#                                  A world other than the canary whose rehearsal fails, or whose log's records cannot be
+#                                  counted, keeps its build and the other worlds move; the move then refuses before the
+#                                  gateway, and a rerun deploys only it.
 #                                  A world whose socket does not answer before the move (#7527) is left as it is, named
 #                                  `left as it is: not serving before the move`, and news announces the release without it
 #                                  So is one whose directory row is archiving or archived with no fence (#7677: an
@@ -1040,10 +1041,17 @@ move() {
       # never left for a later deploy to take; but one killed as it swapped them (its note stands, #9483) may have put
       # the world's own there: the next stage, or deploy, gives them their name
       [ -e "$WORLDS_ROOT/worlds/$w/entries.swapping" ] || rm -rf "$WORLDS_ROOT/worlds/$w/entries.next"
-      # A world other than the canary whose rehearsal failed was never pinned or restarted: it keeps its build and
-      # serves, and the other worlds move. Any other failure, and the canary's, stops the move here.
-      if [ "$w" != "$canary" ] && grep -q '^NotDeployed { why: "rehearsal\.' <(tail -n 1 "$rel/deploy.out"); then
-        echo "move: $w keeps its build: its rehearsal failed; the other worlds move"
+      # A world other than the canary whose rehearsal failed, or whose log's records could not be counted (#9726), was
+      # never pinned or restarted: it keeps its build and serves, and the other worlds move. Any other failure, and the
+      # canary's, stops the move here.
+      local why
+      case $(tail -n 1 "$rel/deploy.out") in
+        'NotDeployed { why: "rehearsal.'*) why="its rehearsal failed" ;;
+        'NotDeployed { why: "deploy.records-uncounted: '*) why="its log's records could not be counted" ;;
+        *) why= ;;
+      esac
+      if [ "$w" != "$canary" ] && [ -n "$why" ]; then
+        echo "move: $w keeps its build: $why; the other worlds move"
         kept+=("$w")
         continue
       fi
@@ -1051,7 +1059,7 @@ move() {
     fi
   done
   # Every world moved before the gateway, the page and the services do: a rerun moves those that kept their build.
-  [ ${#kept[@]} -eq 0 ] || refuse "release.deploy-failed: ${kept[*]} kept their build (rehearsal failed); every other world moved"
+  [ ${#kept[@]} -eq 0 ] || refuse "release.deploy-failed: ${kept[*]} kept their build (refused before their pin, each named above); every other world moved"
   slept=$(for w in "${order[@]}"; do [ "$(cat "$rel/moved/$w" 2> /dev/null)" != asleep ] || echo "$w"; done)
   [ -z "$slept" ] || echo "move: $(wc -l <<< "$slept" | tr -d ' ') moved asleep (pinned, not started; each takes the build at its next wake): $(echo $slept)"
   # The owner's messages (R13): the key and the flags, when missing, before the gateways and the directory restart on
@@ -1148,7 +1156,7 @@ move() {
   if grep -qw mcp <<< " $SERVICES "; then mcp_move "$rel"; fi
   # Then the front door (#6558): compared, or installed when the owner said so; a failure only warns.
   front_door_move "$rel"
-  units_older "$rel"
+  units_differ "$rel"
   echo "moved: ${sha:0:12} is live on ${#order[@]} worlds$([ -z "$slept" ] || echo " ($(wc -l <<< "$slept" | tr -d ' ') of them asleep, at their next wake)"), their gateways, the page, the served client$([ -z "$SERVICES" ] || echo ', the directory and the origin')"
 }
 
@@ -1194,8 +1202,8 @@ answers() {
 # $LIB/origin from origin.tar) and its unit file (from units.tar, then a daemon-reload) go in beside the old ones and
 # are renamed over them, the unit is restarted once, and the request must get <want>. If it does not, the previous
 # program and unit go back, the unit is restarted on them, and the release stops: `release.<name>-unhealthy`.
-# units_older <release>: names the unit files on this machine that a release does not lay and that are not this one's.
-units_older() {
+# units_differ <release>: names the unit files on this machine that a release does not lay and that are not this one's.
+units_differ() {
   local d t older=()
   d=$(mktemp -d)
   tar --no-same-owner -xf "$WORLDS_ROOT/builds/$(artifact "$1/manifest.json" units.tar)/units.tar" -C "$d" 2> /dev/null || true
@@ -1203,7 +1211,7 @@ units_older() {
     if [ -f "$d/$t" ] && [ -f "$UNITS/$t" ] && ! cmp -s "$d/$t" "$UNITS/$t"; then older+=("$t"); fi
   done
   rm -rf "$d"
-  [ ${#older[@]} = 0 ] || echo "warn: release.units-older: this machine's ${older[*]} are not this release's: a release does not lay them, install.sh does; until then those services run as before"
+  [ ${#older[@]} = 0 ] || echo "warn: release.units-differ: this machine's ${older[*]} differ from this release's: a release does not lay them, install.sh does; until then those services run as before"
 }
 # mcp_move <release>: the chat-app connector (souls-mcp.service, mcp.tar; v2/docs/runbook/mcp.md), after everything
 # else has moved. Moved by `service` in a subshell whose failure ends `warn: release.mcp-unhealthy: …` (the connector
@@ -2116,7 +2124,8 @@ publish() {
 # What a run prints is public (its log and its summary), so a command `remote` runs on the machine prints through here:
 # no world, folder, host, address or port of the machine. A world is `[world]`, a run of them `[3 worlds]`, another id
 # `[id]`, a path its last name only. Lines about worlds that then read the same are one line with its count, `(3 worlds)`.
-# <file>, when given, gets each line as it was (0600, the last 20,000 lines): the names are read there, on the machine.
+# What a build said on its scratch copy, which a refusal ends with, is left out whole: it may hold a world's words.
+# <file>, when given, gets each line as it was (0600, the last 20,000 lines): both are read there, on the machine.
 # One line is let through: the front door's install command, for a person to run as v2/docs/release.md writes it.
 # The commands themselves are free to name a world: nothing they print reaches the log another way.
 public() {
@@ -2124,6 +2133,7 @@ public() {
   local shown='sudo bash /usr/local/lib/souls/proxy/frontdoor-install.sh'
   if [ -n "${1:-}" ] && (umask 077 && { tail -n 20000 "$1" 2> /dev/null || true; date -u '+== %FT%TZ'; } > "$1.new" && mv "$1.new" "$1") 2> /dev/null; then keep=$1; fi
   sed -u p < /dev/null > /dev/null 2>&1 || u=-l
+  e+=(-e 's# \((the copy|it) said: .*\)# (what the copy said is kept on the machine)#')
   # a world's folder under a name of its own, not lineage-zone-generation
   for n in $(every_world); do
     if [ ${#n} -ge 8 ] && [[ $n =~ ^[A-Za-z0-9._-]+$ ]]; then e+=(-e "s#${n//./\\.}#[world]#g"); fi
