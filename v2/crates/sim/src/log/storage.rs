@@ -367,6 +367,64 @@ impl Storage for FileStore {
     }
 }
 
+/// A log file only read ([`super::look`]): no lock is taken, and every write is refused.
+pub(super) struct Look {
+    file: File,
+    path: PathBuf,
+}
+
+impl Look {
+    /// The file is opened before its cut is read: a compaction writes its cut file before it puts the compacted log in
+    /// place, so the cut read afterwards is never older than the opened file's hole.
+    pub(super) fn open(path: &Path) -> R<Look> {
+        let file = File::open(path).map_err(|e| Refusal {
+            name: "log-io",
+            detail: format!("{}: {e}", path.display()),
+        })?;
+        let path = path.to_path_buf();
+        Ok(Look { file, path })
+    }
+
+    fn refused<T>(&self) -> R<T> {
+        let path = self.path.display();
+        refuse("log-read-only", format!("{path}: opened to be read"))
+    }
+}
+
+impl Storage for Look {
+    fn append(&mut self, _: &[u8]) -> R<()> {
+        self.refused()
+    }
+
+    fn sync(&mut self) -> R<()> {
+        self.refused()
+    }
+
+    fn read(&mut self) -> R<Vec<u8>> {
+        self.read_from(0, usize::MAX)
+    }
+
+    fn read_from(&mut self, at: u64, max: usize) -> R<Vec<u8>> {
+        let mut out = Vec::new();
+        self.file
+            .seek(SeekFrom::Start(at))
+            .and_then(|_| (&self.file).take(max as u64).read_to_end(&mut out))
+            .map_err(|e| Refusal {
+                name: "log-io",
+                detail: format!("{}: {e}", self.path.display()),
+            })?;
+        Ok(out)
+    }
+
+    fn truncate(&mut self, _: u64) -> R<()> {
+        self.refused()
+    }
+
+    fn cut(&mut self) -> R<Option<At>> {
+        Ok(read_cut(&self.path)?.map(|c| c.at))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
