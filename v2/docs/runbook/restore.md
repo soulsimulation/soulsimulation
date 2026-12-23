@@ -206,7 +206,8 @@ newest. A Soul walks in each world and the machine is lost:
 Each time its `facts.json`, `world.json` and support are the lost ones byte for byte (for one made again from its
 template, `world.kinds` and `facts.courses` only once it has started: each start writes them), each record of its log
 is the lost one up to past the last walk and gives the same state, it starts, and the Soul walks the same way again. A
-red night means that one of these worlds would not come back today. The steps are in
+red night means that one of these worlds would not come back today. It is told in the one issue titled
+`the nightly restore drill did not pass`, which a person closes. The steps are in
 `v2/tools/ops/restore-after-release.test.mjs`, under "The drill". It says nothing of a real bucket's speed, nor of a
 world as large and as old as the living Eden.
 
