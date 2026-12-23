@@ -85,7 +85,8 @@ async function systemctl(program, args) {
   if (unit === `worldd@${instance}`) {
     if (!up) units.set(unit, start(join(BIN, 'supervisor'), ['launch', instance], supervised()));
   } else if (unit === `souls-gateway@${instance}`) {
-    await waitFor('the world listens', () => statSync(join(dir, 'w.sock')).isSocket() && /listening/.test(units.get(`worldd@${instance}`).said));
+    const world = units.get(`worldd@${instance}`); // one that has ended is not waited for: its gateway starts and finds no world
+    await waitFor('the world listens', () => world.over !== undefined || (statSync(join(dir, 'w.sock')).isSocket() && /listening/.test(world.said)));
     units.set(unit, start(join(BIN, 'gatewayd'), ['--listen', `127.0.0.1:${port}`, '--world', join(dir, 'w.sock'), '--tokens', join(folder, 'tokens'), '--build', config.build, '--receipts', join(folder, 'receipts')]));
   } else if (unit === 'souls-place.service') {
     for (const request of readdirSync(join(config.placement, 'requests'))) { // place-created-world.mjs drain
@@ -293,7 +294,14 @@ test('archived again, it is restored on another build only while its data is wha
   // archived, and with the pin put back it is restored plainly, on the records the other build wrote.
   assert.equal((await archive('--confirm', WORLD, '--souls', count)).archived, true);
   const good = join(config.worldsRoot, 'builds', now, 'worldd'), before = receipt().data;
-  const dies = pin(Buffer.from(`#!/bin/sh\n[ "$1" = serve ] && [ "$3" = '${folder}' ] || exec '${good}' "$@"\n'${good}' "$@" & p=$!\nsleep 5; kill -9 $p; exit 1\n`));
+  // Its own process is the world server's, as a build's is, so stopping its unit ends it; killed at its first record.
+  const dies = pin(Buffer.from(`#!/bin/sh
+if [ "$1" = serve ] && [ "$3" = '${folder}' ]; then
+  n=$(wc -c < "$3/log")
+  (while kill -0 $$ && [ "$(wc -c < "$3/log")" -le "$n" ]; do sleep 0.1; done; kill -9 $$) > /dev/null 2>&1 &
+fi
+exec '${good}' "$@"
+`));
   const failed = await restore('--build', dies);
   assert.deepEqual([failed.restored, failed.was, failed.now], [undefined, now, dies], JSON.stringify(failed));
   assert.equal(await listed(), false);
