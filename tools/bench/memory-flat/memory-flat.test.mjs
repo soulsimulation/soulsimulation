@@ -2,8 +2,13 @@
 // two real stand-in processes, one that keeps a list growing and one that does not (#8111 A2).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { barOf, failed, fit, medians, row, rows, table } from './slope.mjs';
+import { sizes } from './page-memory.mjs';
 import { nameOf, ours, services, sizeOf, sum } from './procs.mjs';
 
 const every = (minutes, mb, name = 'x') => Array.from({ length: minutes * 4 }, (_, i) => ({ m: i / 4, name, mb: mb(i / 4, i) }));
@@ -53,7 +58,51 @@ test('this run\'s processes only, each by its service', () => {
   const by = services(ours(all, { root: 10, dir: '/r/a' }));
   assert.deepEqual([...by], [['world (worldd)', [11]], ['Soul client', [12]], ['origin', [14, 15]]]);
   assert.equal(nameOf('vim worldd.rs'), null);
-  assert.deepEqual(sum([1, 2, 3], (p) => (p === 3 ? null : { mb: p, anon: p, files: 1, threads: 1 })), { mb: 3, anon: 3, files: 2, threads: 2, n: 2 });
+  assert.deepEqual(sum([1, 2, 3], (p) => (p === 3 ? null : { mb: p, anon: p, files: 1, threads: 1 })), { mb: 3, anon: 3, swap: 0, files: 2, threads: 2, n: 2 });
+});
+
+test('memory swapped out is still the process\'s', () => {
+  const proc = mkdtempSync(join(tmpdir(), 'memory-flat-'));
+  try {
+    mkdirSync(join(proc, '9'));
+    writeFileSync(join(proc, '9/smaps_rollup'), 'Rss: 40960 kB\nPss: 30720 kB\nPss_Anon: 20480 kB\nSwap: 61440 kB\nSwapPss: 51200 kB\n');
+    writeFileSync(join(proc, '9/status'), 'Threads:\t4\n');
+    assert.deepEqual(sizeOf(9, proc), { mb: 80, anon: 20, swap: 50, files: null, threads: 4 });
+  } finally { rmSync(proc, { recursive: true, force: true }); }
+});
+
+const swapFree = () => { try { return Number(/^SwapFree:\s+(\d+)/m.exec(readFileSync('/proc/meminfo', 'utf8'))[1]) / 1024; } catch { return 0; } };
+test('a real process whose pages the system swapped out reads the same size', { skip: swapFree() < 200 && 'needs Linux with 200 MB of swap free' }, async () => {
+  // 64 MB written, then given to the system to page out (MADV_PAGEOUT, 21), as a machine short of memory does
+  const p = spawn('python3', ['-c', `import mmap,sys
+m = mmap.mmap(-1, 64 << 20, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)
+for i in range(0, 64 << 20, 4096): m[i:i + 8] = i.to_bytes(8, 'little')
+print('in', flush=True); sys.stdin.readline(); m.madvise(21); print('out', flush=True); sys.stdin.readline()`], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const said = () => new Promise((ok, no) => { p.stdout.once('data', (d) => ok(String(d).trim())); p.once('exit', (c) => no(new Error(`python3 ended (${c})`))); });
+  try {
+    assert.equal(await said(), 'in'); const before = sizeOf(p.pid);
+    const out = said(); p.stdin.write('\n'); assert.equal(await out, 'out'); const after = sizeOf(p.pid);
+    assert.ok(after.swap > 50, `paged out: ${JSON.stringify(after)}`);
+    assert.ok(Math.abs(after.mb - before.mb) < 5, `${JSON.stringify(before)} then ${JSON.stringify(after)}`);
+  } finally { p.kill(); }
+});
+
+test('what is new between two heap snapshots is named by kind and by what holds it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'memory-flat-'));
+  try {
+    execFileSync(process.execPath, ['-e', `const v8 = require('v8'); class Thing { constructor(i) { this.list = [i, i + 0.5]; } }
+      globalThis.kept = new Map(); for (let i = 0; i < 1e4; i++) kept.set(i, new Thing(i)); v8.writeHeapSnapshot('a.heapsnapshot');
+      globalThis.leak = { inner: [] }; (() => { for (let i = 0; i < 3e4; i++) leak.inner.push(new Thing(i)); })(); setTimeout(() => v8.writeHeapSnapshot('b.heapsnapshot'), 50); // once this script's own stack holds nothing`], { cwd: dir });
+    const said = execFileSync(process.execPath, [fileURLToPath(new URL('./heap.mjs', import.meta.url)), join(dir, 'b.heapsnapshot'), '5', '--since', join(dir, 'a.heapsnapshot')], { encoding: 'utf8' });
+    const fresh = said.slice(said.indexOf('new since'));
+    assert.match(fresh, / 30000 object:Thing/); assert.match(fresh, /inner<Array> \[\]<Thing>/); assert.doesNotMatch(fresh, /<Map>/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a page\'s memory by allocator, each process under its name', () => {
+  const size = (mb) => ({ attrs: { size: { type: 'scalar', units: 'bytes', value: (mb * 1048576).toString(16) } } });
+  assert.deepEqual(sizes([{ name: 'process_name', pid: 7, args: { name: 'Renderer' } }, { name: 'periodic_interval', pid: 7, args: { dumps: { allocators: { v8: size(12), 'v8/workers': size(8), tiny: size(0.1) } } } }]),
+    { 'Renderer 7': { v8: 12, 'v8/workers': 8 } });
 });
 
 test('A2: the bar catches a real process whose list grows and passes one whose list is bounded', { skip: process.platform !== 'linux' && 'reads /proc' }, async () => {

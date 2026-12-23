@@ -527,7 +527,7 @@ gh workflow run away-native.yml --ref main -f idle_minutes=60
 `node tools/bench/memory-flat/run.mjs --out <folder>` (Linux) runs one local world on Eden's template with everything
 that serves it, 20 scripted Souls, two real Soul clients, two hosted ones and one open page for two hours, with a world
 restart at minute 60, and reads each process's memory every 15 s: the world's own bytes in use, proportional set size
-for the others. The table gives each process at minute 20 and at the end, and its slope: the least-squares line of the
+with swapped pages for the others. The table gives each process at minute 20 and at the end, and its slope: the least-squares line of the
 5-minute medians. A process passes under 5 MB an hour and within 10 % of minute 20. `slope.mjs <folder>` makes the table
 again from a run's samples, also while it runs; `--snapshots yes` keeps heap snapshots, and `heap.mjs <snapshot>` names
 their largest holders. Pin it to cores of its own (`taskset -c`): the file has the machine's load beside every reading.
