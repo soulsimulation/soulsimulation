@@ -2849,6 +2849,7 @@ pub(crate) mod support_tests {
                     assert!(holds.of(all[1 - index].body).is_some());
                     assert!(e.carries.contains_key(&key));
                 } else {
+                    println!("X9493 rider let go at {:?}", n.place().map(|p| p.position));
                     assert_eq!((n.parent(), n.slot()), (Some(ground), None));
                     assert!(tree.handle(key).is_none());
                     assert!(!e.carries.contains_key(&key));
@@ -2890,6 +2891,7 @@ pub(crate) mod support_tests {
                     .node(tree.handle(board).expect("the load survives its crew"))
                     .unwrap();
                 if k == 1 {
+                    println!("X9493 prepared let go at {:?} rest {:?}", n.place().map(|p| p.position), ready.effects.len());
                     assert!(tree.handle(key).is_none());
                     assert_eq!((n.parent(), n.slot()), (Some(ground), None));
                     assert!(!e.carries.contains_key(&key));

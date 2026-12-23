@@ -29,3 +29,7 @@ jobs:
       - name: Main, the last carrier goes while somebody walks by
         working-directory: v2
         run: cargo test -p worldd --locked --test landing_stranger -- i9493 --nocapture 2>&1 | grep -v Compiling | tail -260
+      - name: Main, where two unit tests leave the load
+        if: ${{ !cancelled() }}
+        working-directory: v2
+        run: cargo test -p worldd --locked --lib -- i9372_expiry_consumes i9357_apart_receiver --nocapture 2>&1 | grep -v Compiling | tail -40
