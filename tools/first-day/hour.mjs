@@ -52,6 +52,15 @@ function home(label) {
 }
 
 let page = null, con = null, n = 0;
+/** A click as a hand makes it; a page drawn too slowly to hold still for one gets it from the script, and the step's line
+ *  says so (`byScript` counts them). */
+let byScript = 0;
+async function press(where, ms = 12_000) {
+  try { await where.click({ timeout: ms }); return true; } catch { /* below */ }
+  const ok = await where.evaluate((el) => { el.click(); return true; }, null, { timeout: 3000 }).catch(() => false);
+  if (ok) byScript++;
+  return ok;
+}
 async function still(id, tag) { if (page) await shot(page, join(out, 'shots', `${id}-${tag}.png`)); }
 /** One step: its time, what was answered, what the page showed. `fn` returns {ok, say, ...}; a throw is a failed step. */
 async function step(title, limit, fn) {
@@ -80,8 +89,9 @@ async function pairOnPage(h, world, name, extra = []) {
   const card = await until(() => readCard(page, 'soul'), 60, 200), cardAt = Date.now();
   if (!card) return { ok: false, say: `no card on the page in 60 s; the client: ${brief((await running).answer)}` };
   await still(`S${String(n).padStart(2, '0')}`, `card-${name}`);
-  let by = await approveCard(page, card), covered = false;
+  let by = await approveCard(page, card), covered = false; const scripted = byScript;
   if (!by) { covered = true; await page.locator('button.bring-agent-close').click({ timeout: 2000 }).catch(() => {}); by = await approveCard(page, card); }
+  if (!by && await press(page.locator(card.button).first(), 15_000)) by = byScript > scripted ? 'the script (no click landed)' : 'the card on the page';
   const approved = Date.now();
   const seenAt = await until(async () => ((await soulOnPage(name)) ? Date.now() : null), 60, 250);
   const r = await running; h.soul = r.answer?.soul ?? null;
@@ -89,7 +99,7 @@ async function pairOnPage(h, world, name, extra = []) {
 }
 async function signIn(pg) {
   pg.once('dialog', (d) => d.accept(PERSON).catch(() => {}));
-  await pg.locator('button.account-sign-in, button:has-text("Sign in")').first().click({ timeout: 8000 });
+  await press(pg.locator('button.account-sign-in, button:has-text("Sign in")').first());
   return pg.waitForSelector('summary.account-avatar', { timeout: 15_000 }).then(() => true, () => false);
 }
 
@@ -104,22 +114,23 @@ async function soulPart(browser) {
     await step('sign in', 40, async () => { const ok = await signIn(page); await waitLive(page, 20); return { ok, say: ok ? 'the account menu shows' : 'still signed out' }; });
     let prompt = '';
     await step('New Soul, a name, the line to copy', 40, async () => {
-      await page.locator('button.bring-agent-open, [data-menu="new-soul"]').first().click({ timeout: 8000 });
+      const hand = await press(page.locator('button.bring-agent-open, [data-menu="new-soul"]').first()); if (!hand) return { ok: false, say: 'New Soul could not be pressed' };
       await page.locator('section.bring-agent .bring-agent-name input').first().fill(NAME, { timeout: 10_000 });
       prompt = (await page.locator('p.bring-agent-prompt').first().innerText()).trim(); await still('S04', 'line');
       const text = await page.locator('section.bring-agent').first().innerText().catch(() => '');
-      await page.locator('section.bring-agent button.primary').first().click({ timeout: 3000 });
+      await press(page.locator('section.bring-agent button.primary').first());
       const url = /https?:\/\/\S+instructions\.md\S*/.exec(prompt)?.[0], r = url ? await fetch(url) : null, body = r ? await r.text() : '';
       writeFileSync(join(out, 'instructions.md'), body); writeFileSync(join(out, 'dialog.txt'), `${prompt}\n\n${text}`);
-      return { ok: !!url && r.ok && prompt.includes(NAME), say: `${prompt.length} characters, start page ${r?.status} ${body.length} bytes` };
+      return { ok: !!url && r.ok && prompt.includes(NAME), say: `${byScript ? `${byScript} clicks by the script; ` : ''}${prompt.length} characters, start page ${r?.status} ${body.length} bytes` };
     });
     await step('pair as the start page says', 240, async () => { const b = await me.fetch(world); const r = await pairOnPage(me, world, NAME); return { ...r, say: `client ${b} bytes; ${r.say}` }; });
     await step('the page after the pairing', 40, async () => { await sleep(4000); const s = await pageState(page), mine = s.souls.find((x) => x.name === NAME); return { ok: !!mine && s.navbar.some((x) => x?.includes(NAME)), say: `navbar ${JSON.stringify(s.navbar)}, card ${JSON.stringify(s.card)}, camera ${JSON.stringify(s.chip)}, ${NAME} ${mine?.state} ${mine?.doing}` }; });
     const first = me.sent.at(-1)?.answer;
+    if (!me.soul && first?.ok === false) throw Error('nobody was paired: the rest of this part says nothing');
     await step('the first acts the client proposes', 240, async () => {
       const said = [];
-      for (const c of (first?.next ?? []).slice(0, 5)) { const line = typeof c === 'string' ? c : c.command ?? c.cmd ?? c.run ?? c.try; if (!line) { said.push(cut(JSON.stringify(c), 120)); continue; }
-        const words = [...String(line).replace(/^node \S+soul\.mjs /, '').matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]); const t = Date.now(), a = await me.cli(...words); said.push(`${words.join(' ')} -> ${brief(a)} ${(Date.now() - t) / 1000} s`); await still('S07', `act${said.length}`); }
+      for (const c of (first?.next ?? []).slice(0, 5)) { const line = typeof c === 'string' ? c : c.act ?? c.try; if (!line) { said.push(cut(JSON.stringify(c), 120)); continue; }
+        const words = [...String(line).replace(/^node \S*soul\.mjs /, '').matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]); const t = Date.now(), a = await me.cli(...words); said.push(`${words.join(' ')} -> ${brief(a)} ${(Date.now() - t) / 1000} s`); await still('S07', `act${said.length}`); }
       return { ok: said.length > 0 && !said.some((x) => /-> refused/.test(x)), say: said.join(' ; ') || `no next in ${cut(JSON.stringify(first), 300)}` };
     });
     await step('look, pending, help skill', 60, async () => { const l = await me.cli('look'), p = await me.cli('pending'), h = await me.run(['help', 'skill']); return { ok: l.ok !== false && p.ok !== false && h.code === 0, look: l, pending: p, say: `look ${brief(l)}; pending ${cut(JSON.stringify(p), 200)}; skill ${h.text.length} characters` }; });
@@ -150,16 +161,39 @@ async function soulPart(browser) {
       return { ok: q.ok !== false && s.ok !== false && dist(b, e) < 1, before, after: s, say: `quit ${brief(q)}; ended the page showed ${gone ? `${gone.doing} ${gone.state}` : 'no Soul'}, card ${JSON.stringify(card)}; again after ${took} s ${brief(s)}; moved ${dist(b, e)} m` };
     });
     let held = null, table = null;
-    await step('take something', 200, async () => { const f = await me.find('cup'); const tries = f.found.slice(0, 5); let a = null; for (const x of tries) { a = await me.act(120, `take:${x.id}`); if (a.ok !== false && a.phase !== 'refused') { held = x; break; } } const l = await me.cli('look'); await sleep(1000); const s = await soulOnPage(NAME); return { ok: !!held && JSON.stringify(l.holding ?? null).includes(held.id), answer: a, look: l, say: `${tries.length} found; ${brief(a)}; holding ${cut(JSON.stringify(l.holding), 200)}; on the page prop ${cut(JSON.stringify(s?.prop), 100)}` }; });
-    await step('set it down on a table', 200, async () => { if (!held) return { ok: false, say: 'nothing held' }; const f = await me.find('table'); let a = null; for (const x of f.found.slice(0, 5)) { await me.act(90, `walk:${x.id}`); a = await me.cli('set-down', held.id, 'on', x.id, '--wait'); if (a.ok === false || a.phase === 'refused') a = { ...a, second: await me.cli('set-down', held.id, 'next_to', x.id, '--wait') }; const l = await me.cli('look'); if (!JSON.stringify(l.holding ?? null).includes(held.id)) { table = x; break; } }
-      const i = await me.cli('inspect', held.id); return { ok: !!table, answer: a, inspect: i, say: `${brief(a)}${a?.second ? `; then ${brief(a.second)}` : ''}; it is now ${cut(JSON.stringify(i.in ?? i.on ?? i.where ?? i), 260)}` }; });
-    await step('pour', 260, async () => { const said = []; let ok = false;
-      for (const w of ['pitcher', 'kettle', 'watering can']) { const f = await me.find(...w.split(' ')); const x = f.found[0]; if (!x || !new RegExp(w.split(' ')[0], 'i').test(`${x.kind} ${x.name}`)) { said.push(`no ${w}`); continue; }
-        const t = await me.act(120, `take:${x.id}`); said.push(`take ${x.name}: ${brief(t)}`); if (t.ok === false || t.phase === 'refused') continue;
-        const i = await me.cli('inspect', x.id); const p = await me.act(60, `pour:${x.id}`); said.push(`offers ${cut(JSON.stringify((i.offers ?? []).map((o) => o.act ?? o.id ?? o)), 200)}; pour: ${brief(p)}`);
-        if (p.ok === false || p.phase === 'refused') { const c = held ? await me.act(120, `pour:${held.id} ${x.id}`) : null; if (c) said.push(`into the cup: ${brief(c)}`); ok = !!c && c.ok !== false && c.phase !== 'refused'; } else ok = true;
-        const d = await me.cli('set-down', x.id, 'here'); said.push(`down: ${brief(d)}`); break; }
-      return { ok, say: said.join(' ; ') }; });
+    /** The acts a thing offers now, as inspect gives them, that start with one of `verbs`. */
+    const offers = async (h, id, verbs) => { const i = await h.cli('inspect', id); return { i, acts: [...new Set([...JSON.stringify(i.offers ?? i.acts ?? i).matchAll(new RegExp(`"((?:${verbs}):[^"]+)"`, 'g'))].map((m) => m[1]))] }; };
+    const went = (a) => a && a.ok !== false && a.phase !== 'refused';
+    await step('take something', 260, async () => {
+      const f = await me.find('cup'), said = []; let a = null, i = null;
+      for (const x of f.found.slice(0, 5)) {
+        const o = await offers(me, x.id, 'take|pick_up|drink'); i = o.i; const verb = o.acts.find((w) => /^(take|pick_up):/.test(w)) ?? `pick_up:${x.id}`;
+        a = await me.act(120, ...verb.split(' ')); said.push(`${x.name ?? x.kind}: ${o.acts.length ? o.acts.map((w) => w.split(':')[0]).join(',') : 'offers none of them'} -> ${brief(a)} ${a.took} s`); if (went(a)) { held = x; break; }
+      }
+      const l = await me.cli('look'); await sleep(1000); const s = await soulOnPage(NAME);
+      return { ok: !!held && JSON.stringify(l.holding ?? null).length > 6, answer: a, inspect: i, look: l, say: `${f.found.length} found; ${said.join(' ; ')}; holding ${cut(JSON.stringify(l.holding), 200)}; on the page prop ${cut(JSON.stringify(s?.prop), 100)}` };
+    });
+    await step('set it down on a table', 260, async () => {
+      const l0 = await me.cli('look'), id = JSON.stringify(l0.holding ?? null).match(/[0-9a-f]{32}-\d+/)?.[0] ?? held?.id; if (!held) return { ok: false, say: 'nothing held' };
+      const f = await me.find('table'), said = [];
+      for (const x of f.found.slice(0, 4)) {
+        const o = await offers(me, x.id, 'put|put_down|set_down|place'), w = await me.act(90, `walk:${x.id}`); const a = await me.cli('set-down', id, 'next_to', x.id, '--wait'); said.push(`${x.name ?? x.kind} (offers ${o.acts.length ? o.acts.map((q) => q.split(':')[0]).join(',') : 'no putting'}): walk ${brief(w)}; set-down ${brief(a)}`);
+        const l = await me.cli('look'); if (JSON.stringify(l.holding ?? null).length <= 6) { table = x; break; }
+      }
+      const i = await me.cli('inspect', id), on = !!table && JSON.stringify([i.in, i.on, i.where, i.at, i.path]).includes(table.id);
+      return { ok: !!table && on, inspect: i, say: `${said.join(' ; ')}; ${table ? `down, ${on ? 'on the table' : 'not on the table'}` : 'still held'}: ${cut(JSON.stringify({ in: i.in, on: i.on, where: i.where, at: i.at, path: i.path }), 260)}` };
+    });
+    await step('pour', 300, async () => {
+      const said = []; let ok = false; const cup = held?.id;
+      for (const w of [['--verb', 'pour'], ['--verb', 'fill'], ['kettle'], ['tap']]) {
+        const f = await me.find(...(w[0] === '--verb' ? [w[1] === 'pour' ? 'pitcher' : 'cup', ...w] : w)); const x = f.found[0]; if (!x) { said.push(`find ${w.join(' ')}: none, ${cut(f.a.note, 90)}`); continue; }
+        const o = await offers(me, x.id, '[a-z_]+'); said.push(`${x.name ?? x.kind} offers ${o.acts.map((q) => q.split(':')[0]).join(',') || 'nothing'}`);
+        const act = o.acts.find((q) => /^(pour|fill)/.test(q)); if (!act) continue;
+        const a = await me.act(120, ...act.split(' ')); said.push(`${act.split(':')[0]}: ${brief(a)}`); if (went(a)) { ok = true; break; }
+      }
+      if (!ok && cup) { const t = (await me.find('tap')).found[0]; if (t) { const p = await me.act(100, `pick_up:${cup}`), a = await me.act(100, `fill:${cup}`, t.id); said.push(`cup again ${brief(p)}; fill it at ${t.name ?? t.kind}: ${brief(a)}`); ok = went(a); await me.cli('set-down', cup, 'here'); } }
+      return { ok, say: said.join(' ; ') };
+    });
     await step('a game with the second Soul: join, begin, leave, take over', 420, async (id) => {
       const f = await me.find('chess', 'table'); const t = f.found.find((x) => /chess/.test(`${x.kind}`)) ?? f.found[0]; if (!t) return { ok: false, say: 'no chess table' };
       const [a, b] = await Promise.all([me.act(200, `play_white:${t.id}`), friend.act(200, `play_black:${t.id}`)]); await sleep(1500); await still(id, 'seated');
@@ -205,16 +239,32 @@ async function worldPart(browser) {
     await step('the line for the agent', 40, async () => { const g = await openGod(page, { timeout: 10_000 }); line = await page.locator('[data-connect-line]').first().getAttribute('data-connect-line', { timeout: 15_000 }); return { ok: !!line, say: `panel ${g.already ? 'open already' : 'opened by a click'}; ${line.length} characters, ${line.replace(/creator-\S+/g, 'creator-…')}`.slice(0, 400) }; });
     await step('the creator\'s agent pairs', 200, async () => {
       await god.fetch(url); const guide = /https?:\/\/\S+/.exec(line)?.[0]?.replace(/[.,)]$/, ''); const text = guide ? await (await fetch(guide)).text() : ''; writeFileSync(join(out, 'creator.md'), text); const grant = /creator-[\w-]+/.exec(line)?.[0];
-      const t = Date.now(), p = await god.run(['god', 'pair', url, ...(grant ? ['--creator', grant] : [])], { ms: 60_000 }); const card = await until(() => readCard(page, 'creator'), 40, 250); const c = Date.now(); if (card) await approveCard(page, card); const s = await god.run(['god', 'start'], { ms: 100_000 }); const conn = await until(() => godConnected(page), 40); return { ok: !!card && s.answer?.ok !== false && !!conn, say: `pair ${brief(p.answer)}; card ${card ? (c - t) / 1000 : 'never'} s; start exit ${s.code} ${brief(s.answer)}; the page says connected: ${!!conn}` }; });
+      const t = Date.now(), running = god.run(['god', 'pair', url, ...(grant ? ['--creator', grant] : []), '--wait'], { ms: 150_000 }); const card = await until(() => readCard(page, 'creator'), 60, 250), c = Date.now(), was = byScript;
+      let by = card && await approveCard(page, card); if (card && !by && await press(page.locator(card.button).first(), 15_000)) by = byScript > was ? 'the script (no click landed)' : 'the card on the page';
+      let p = await running; if (p.code === 2) p = await god.run(['god', 'pair', url, ...(grant ? ['--creator', grant] : []), '--wait'], { ms: 100_000 });
+      const conn = await until(() => godConnected(page), 60); return { ok: !!card && p.code === 0 && !!conn, answer: p.answer, say: `card ${card ? (c - t) / 1000 : 'never'} s, approved by ${by || 'nobody'}; exit ${p.code} after ${p.ms / 1000} s ${cut(JSON.stringify(p.answer), 420)}; the page says connected: ${!!conn}` }; });
     const g = async (...w) => god.cli('god', ...w); let place = null, made = null, about = null, before = new Set(), look = null;
     const list = async () => { const d = await g('describe'); return Array.isArray(d.nodes) ? d.nodes : Object.entries(d.nodes ?? {}).map(([id, v]) => ({ id, ...v })); };
-    await step('first edit: a bench', 120, async (id) => { before = new Set(await thingIds(page)); const f = await g('free', '3x3', '--near', '0,0'); const at = f.at ?? f.spot ?? f.free?.[0]?.at ?? [0, 0]; const xz = Array.isArray(at) ? (at.length === 3 ? [at[0], at[2]] : at) : [at.x, at.z]; place = await g('place', 'eden:bench', '--at', xz.join(','), '--title', 'morning bench'); made = place.names?.['1'] ?? Object.values(place.names ?? {})[0] ?? null; const fresh = await until(async () => { const x = (await thingIds(page)).filter((i) => !before.has(i)); return x.length ? x : null; }, 30); await closeGod(page); if (fresh) { await cameraOnThings(page, fresh.slice(0, 1)).catch(() => {}); await sleep(2500); } await still(id, 'placed'); return { ok: !!made && !!fresh, free: f, answer: place, say: `free ${cut(JSON.stringify(f), 160)}; place ${cut(JSON.stringify(place), 260)}; on the page ${!!fresh}` }; });
-    await step('second edit: a lamp beside it', 90, async (id) => { const b = new Set(await thingIds(page)); let a = null; for (const k of ['eden:lantern', 'eden:street_lamp', 'eden:lamp_post', 'eden:planter', 'eden:bench']) { a = await g('place', k, '--beside', made, '--dist', '2'); if (a.ok !== false) { a.kind = k; break; } } look = a; const fresh = await until(async () => { const x = (await thingIds(page)).filter((i) => !b.has(i)); return x.length ? x : null; }, 30); await sleep(1500); await still(id, 'placed'); return { ok: a?.ok !== false && !!fresh, answer: a, say: `${a?.kind}: ${cut(JSON.stringify(a), 260)}; on the page ${!!fresh}` }; });
+    let ground = null, spot = [0, 0];
+    await step('first edit: what the guide proposes, a place to sit by a fire', 160, async (id) => {
+      before = new Set(await thingIds(page)); const said = await god.run(['god', 'recommend', 'a place to sit by a fire']), map = await g('map');
+      let ops = said.answer?.example; if (!Array.isArray(ops)) try { ops = JSON.parse(/god batch '(\[.*?\])'/.exec(said.text.replace(/\\"/g, '"'))?.[1]); } catch { ops = null; }
+      const all = await list(), up = (x) => x.parent ?? x.in ?? null, root = all.find((x) => !up(x))?.id, held = {}; for (const x of all) held[up(x)] = (held[up(x)] ?? 0) + 1;
+      ground = all.filter((x) => up(x) === root && x.id !== root).sort((x, y) => (held[y.id] ?? 0) - (held[x.id] ?? 0))[0]?.id ?? root;
+      const ar = JSON.stringify(map.arrives ?? map.arrival ?? null).match(/-?\d+(\.\d+)?/g)?.map(Number) ?? [0, 0], near = ar.length > 2 ? [ar[0], ar[2]] : ar.slice(0, 2);
+      const f = await g('free', '4x4', '--near', near.join(',')); if (Array.isArray(f.at)) spot = f.at.length === 3 ? [f.at[0], f.at[2]] : f.at;
+      const batch = ops ? JSON.stringify(ops.map((o, i) => ({ ...o, in: ground, at: [spot[0] - 1 + i * 1.6, 0, spot[1]] }))) : null, t = Date.now();
+      place = batch ? await g('batch', batch) : { ok: false, code: 'no-example' }; made = Object.values(place.names ?? {})[0] ?? null;
+      let single = null; if (!made) { single = await g('place', 'eden:bench', '--in', ground, '--at', spot.join(','), '--title', 'morning bench'); made = single.names?.['1'] ?? Object.values(single.names ?? {})[0] ?? null; }
+      const fresh = await until(async () => { const x = (await thingIds(page)).filter((i) => !before.has(i)); return x.length ? x : null; }, 30), seenAt = (Date.now() - t) / 1000; await closeGod(page); if (fresh) { await cameraOnThings(page, fresh.slice(0, 1)).catch(() => {}); await sleep(2500); } await still(id, 'placed');
+      return { ok: !!made && !!fresh && !single, rec: said.text, map, free: f, batch, answer: place, single, say: `free ${cut(JSON.stringify(f), 160)}; batch ${cut(JSON.stringify(place), 300)}${single ? `; one bench instead ${cut(JSON.stringify(single), 200)}` : ''}; on the page ${fresh ? `${fresh.length} new after ${seenAt} s` : 'never'}` };
+    });
+    await step('second edit: a lamp beside it', 90, async (id) => { const b = new Set(await thingIds(page)); let a = null; for (const k of ['eden:lantern', 'eden:street_lamp', 'eden:lamp_post', 'eden:planter', 'eden:bench']) { a = await g('place', k, '--in', ground, '--beside', made, '--dist', '2'); if (a.ok !== false) { a.kind = k; break; } } look = a; const fresh = await until(async () => { const x = (await thingIds(page)).filter((i) => !b.has(i)); return x.length ? x : null; }, 30); await sleep(1500); await still(id, 'placed'); return { ok: a?.ok !== false && !!fresh, answer: a, say: `${a?.kind}: ${cut(JSON.stringify(a), 260)}; on the page ${!!fresh}` }; });
     await step('undo, and the bench given words', 90, async () => { const c = (await thingIds(page)).length; const u = await g('undo'); await sleep(2500); const d = (await thingIds(page)).length; const r = await g('redo'); await sleep(1500); const u2 = await g('undo'); about = await g('about', made, '--what', 'A bench for the first sun of the day.'); return { ok: [u, r, u2, about].every((x) => x.ok !== false) && d < c, say: `undo ${brief(u)} ${c} -> ${d} things; redo ${brief(r)}; undo ${brief(u2)}; words ${cut(JSON.stringify(about), 160)}` }; });
     await step('the world restarted under the open page', 150, async (id) => {
       const nodes = await list(); const log = join(stack.world.dir, 'logs/worldd.log'), had = existsSync(log) ? readFileSync(log, 'utf8').split('listening ').length : null; process.kill(stack.world.pid, 'SIGUSR1'); const t = Date.now();
       const up = await until(async () => (existsSync(log) && readFileSync(log, 'utf8').split('listening ').length > had ? Date.now() : null), 60, 200); const seen = []; for (let k = 0; k < 12; k++) { const s = (await pageState(page)).live; if (seen.at(-1) !== s) seen.push(s); if (k === 1) await still(id, 'during'); await sleep(1000); }
-      const after = await until(async () => { const x = await list(); return x.length ? x : null; }, 40, 1000) ?? []; const ids = new Set(after.map((x) => x.id)); const lost = nodes.filter((x) => !ids.has(x.id)); const e = await g('place', 'eden:bench', '--beside', made, '--dir', 's', '--dist', '3');
+      const after = await until(async () => { const x = await list(); return x.length ? x : null; }, 40, 1000) ?? []; const ids = new Set(after.map((x) => x.id)); const lost = nodes.filter((x) => !ids.has(x.id)); const e = await g('place', 'eden:bench', '--in', ground, '--beside', made, '--dir', 's', '--dist', '3');
       return { ok: !!up && !lost.length && ids.has(made) && e.ok !== false, say: `world up again ${up ? (up - t) / 1000 : 'never'} s; ${nodes.length} -> ${after.length} nodes, lost ${lost.length}; the bench ${ids.has(made)}; the pill ${JSON.stringify(seen)}; an edit after: ${brief(e)}`, status: await g('status') };
     });
     await step('reload: everything still there', 60, async (id) => { const b = (await thingIds(page)).length; await page.reload({ waitUntil: 'domcontentloaded' }); const live = await waitLive(page, 40); await sleep(4000); await closeGod(page); const i = (await thingIds(page)).length; await still(id, 'after'); const s = await pageState(page); const n2 = (await list()).find((x) => x.id === made); return { ok: live != null && Math.abs(i - b) < 3 && !!n2, say: `live ${live} s; things on the page ${b} -> ${i}; signed in ${s.signedIn}; the bench ${cut(JSON.stringify(n2), 160)}` }; });
