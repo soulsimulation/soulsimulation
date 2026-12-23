@@ -3886,7 +3886,7 @@ fn archive_parts(
         );
     }
     // How far its closed objects reach, for the log's compactor (#3837).
-    crate::trial_wait("TRIAL_SLOW_ARCHIVE_MS");
+    worldd::trial_wait("TRIAL_SLOW_ARCHIVE_MS");
     let publish = |a: &Archiver<Again>| closed(a.durable_cursor());
     publish(&a);
     let mut indexed = a.shelf.writes.bundles;
