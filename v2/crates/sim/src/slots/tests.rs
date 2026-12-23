@@ -3050,7 +3050,10 @@ fn i9480_the_wait_for_a_cabin_is_for_the_next_with_a_free_place() {
     let next = |now: i64, but: &[u64]| {
         let left = || (1..=16).filter(|s| !but.contains(s));
         let at = left().map(|s| back(s, now)).min().expect("some are left");
-        (at, left().filter(|s| back(*s, now) == at).collect::<Vec<_>>())
+        (
+            at,
+            left().filter(|s| back(*s, now) == at).collect::<Vec<_>>(),
+        )
     };
     let t = (0..table.period * 5 / S)
         .map(|k| k * S / 5)
