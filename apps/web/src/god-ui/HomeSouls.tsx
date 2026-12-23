@@ -8,8 +8,10 @@ import { BASE } from '../base-path.ts';
 import { useSession, userAuthHeaders } from '../auth-session.ts';
 import './home-souls.css';
 
+/** A world a Soul lives in: `url` opens it; an archived one (#9693) has none. */
+export type HomeWorld = { slug: string; name: string; url: string; archived?: undefined } | { slug: string; name: string; url: null; archived: true };
 export type HomeSoul = { id: string; name: string; description: string; bornAt: number | null; photoUrl: string | null;
-  body: { family: 'humanoid'; model?: string; params: Record<string, unknown> } | null; worlds: { slug: string; name: string; url: string }[] };
+  body: { family: 'humanoid'; model?: string; params: Record<string, unknown> } | null; worlds: HomeWorld[] };
 const loadCards = () => import('./HomeSoulCards.tsx');
 const Cards = lazyPart('My Souls', () => loadCards().then((m) => m.default));   // #6356: its own boundary
 
