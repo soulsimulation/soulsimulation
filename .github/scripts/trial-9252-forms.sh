@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # TRIAL, never merged (#9252): one form of the walk (NEW) beside main's (0) and the first form (7), the same build.
 set -uo pipefail
+[ -e out-place/new ] || { echo "no form passes the full place"; exit 1; }
 mkdir -p out; tar xzf ../.github/scripts/main-9252.tgz -C out # main's own figures, of run 51409920907: the same tree, form 0
-export CARGO_TERM_COLOR=never NEW=${NEW:-9} OUT=$PWD/out V2=$PWD
+export CARGO_TERM_COLOR=never NEW=$(cat out-place/new) OUT=$PWD/out V2=$PWD
 (cd .. && node v2/tools/import-eden/export/export.ts | tail -1; node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -1)
 export EDEN=$PWD/../.local/import-eden/eden-2026.facts.json; ls -l "$EDEN"
 cargo test --release --locked --no-run -p worldd -p sim --lib --test acts --test walk_host --test stair_meeting --test spiral_landing --test turns 2>&1 | tee out/build.log | grep -E '^error|^ +-->'
