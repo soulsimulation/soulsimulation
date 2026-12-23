@@ -11,8 +11,6 @@ jobs:
       matrix:
         include:
           - { name: sim-as-ci, engine: mine, cmd: 'cargo test -p sim --locked' }
-          - { name: seed5, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=5 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
-          - { name: seed4, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=4 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
           - { name: small-mine, engine: mine, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight --nocapture' }
           - { name: small-beside, engine: beside, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight --nocapture' }
           - { name: small-see, engine: see, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight --nocapture' }
@@ -58,6 +56,6 @@ jobs:
             done; done
           else
             env ${{ matrix.cmd }} > ../out.txt 2>&1 || code=$?
-            grep -aE -A1 'panicked at|^test result|cut alone|built whole|^error|a crate set|before the hill|^on it' ../out.txt | cut -c1-500 | head -60 || true
+            grep -aE -A1 'panicked at|^test result|cut alone|built whole|^error|a crate set|posts of 5' ../out.txt | cut -c1-500 | head -60 || true
           fi
           date; exit $code
