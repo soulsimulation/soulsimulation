@@ -134,6 +134,13 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   this rule that starts between the set-aside and the first generation refuses as it refused the stream (it finds
   the store's copy of the chain, or a pointer and no chain: `stream-recovery-missing`); after it, it finds an
   ordinary chain.
+- **A log that ends before its checkpoint** (#9916): deleted, emptied, copied by hand, or a disk that lied. The world
+  starts from its newest checkpoint. The journal says once `worldd: the log ends at record <n>, and the newest
+  checkpoint holds the records before <m>: …`, and `health.json` has `"log_missing":{"from":…,"to":…,"at_ms":…}` from
+  then on (the record is `<world>/log.missing`). What those records did is in the checkpoint; what was done after it is
+  lost, and how much that was is not known. The log as it was found is kept as `<world>/log.lost-<n>`
+  (its cut beside it, `.cut`); remove it by hand once it has been looked at. A world with a store is not started: see
+  `log-behind-checkpoint` below.
 - **A public stream behind the world.** The stream writes each half second of the world as a part on its own thread:
   the part's files (its recovery objects, the chain's head, the part and its words, the pointer) are written, synced
   together with one wait on the disk, then named, each after the files it names (until late November 2026, four waits
@@ -315,7 +322,7 @@ There is no start limit (`StartLimitIntervalSec=0`) and no breaker. Every failur
 (`$WORLDS_ROOT/builds/<hash>/worldd`) and the world serves at its next try, within 29 s. A planned stop or restart
 (`systemctl restart`) is no failure.
 
-There are two exceptions. The first (#7783) is a launch that no retry can fix. The directory may answer that it holds no record of the
+There are three exceptions. The first (#7783) is a launch that no retry can fix. The directory may answer that it holds no record of the
 world (`pin.missing: record-missing`), or the world's archive guard may refuse it (archived, or a bad local fence).
 Either way the launcher writes `exit held: <reason>` and exits 76, and the unit does not restart it
 (`RestartPreventExitStatus=75 76`). The world is `held`, and the watcher's look lists it as trouble with that reason.
@@ -338,6 +345,9 @@ processor time from every other world for as long as it looped, so its next laun
   `unheld` in the record) and starts the world; its kills are counted afresh, so one that still leaks is held again
   after three more. On a machine without these scripts: `supervisor unhold <world>`, then `systemctl start worldd@<world>`. A release leaves a held world on the build it had (`left as it is: not serving before the move`):
   to bring it back on a newer build, pin that build first (`supervisor pin <world> <hash>`).
+
+The third (#9916) is a world with a store whose log ends before its newest checkpoint: `worldd` itself writes
+`exit held: log-behind-checkpoint: …` and exits 76, and the world is restored from its store (below).
 
 `v2/tools/ops/o1-hold.sh` runs all of this under a real systemd, as an unprivileged user on Linux.
 
@@ -380,6 +390,7 @@ make until it is reseeded, and those with no definition here. A start that refus
 |---|---|
 | `header-missing` | no `header` file, and the log names another header than this build's: restore the folder's `header` and `header.kinds` from its backup, or reseed the world |
 | `header-mismatch` | the `header` file is not the header the log names: restore it from the backup (never hand-edit it), or reseed |
+| `log-behind-checkpoint` | the log lost records its newest checkpoint holds, and the world has a store, which may hold them and later ones (#9916). Nothing was changed, and the world is `held`. The journal's line has the command that brings it back, `ops world-restore <world> --to <a new folder>` ([restore.md](restore.md), "A placed world"). Then the restored folder takes the old one's place, the old one kept aside, and `bash v2/tools/ops/world-start.sh <world>` starts it |
 | `world-identity-mismatch` | the `header` (or the folder) is another world's: the folder holds files of two worlds; restore it from this world's backup |
 
 ## The runs (O1's proof)

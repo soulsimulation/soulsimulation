@@ -500,6 +500,7 @@ impl Measures {
         OWED_MAPS.json(&mut o);
         STREAM.json("stream", &mut o);
         STREAM_ANEW.json("stream_anew", &mut o);
+        LOG_MISSING.json("log_missing", &mut o);
         let _ = write!(o, ",\"stream_queue\":{{{}}}", STREAM_QUEUE.fields());
         let shown = STREAM_SHOWN_WALL_MS.load(Ordering::Relaxed);
         if shown != i64::MIN {
@@ -1272,6 +1273,10 @@ pub static STREAM: Stream = Stream(Mutex::new(String::new()));
 /// when, and the refusal of the stream set aside), from the record kept beside the spool. Unset where it never was.
 pub static STREAM_ANEW: Stream = Stream(Mutex::new(String::new()));
 
+/// #9916: the world's log lost records its newest checkpoint holds (`log_missing` in `health.json`: `from`, the first
+/// that is missing, `to`, the one its log begins at since, and when it was found). Unset where it never did.
+pub static LOG_MISSING: Stream = Stream(Mutex::new(String::new()));
+
 /// R15: the stream's recovery chain, backed up to the store behind it (`stream_backup` in `health.json`). Viewers read
 /// the stream from this machine's disk, so a store that stalls or refuses shows here, not in `stream`.
 pub static BACKUP: Stream = Stream(Mutex::new(String::new()));
@@ -1539,7 +1544,7 @@ impl Backlog {
 }
 
 impl Stream {
-    /// [`STREAM_ANEW`]: the record as JSON.
+    /// [`STREAM_ANEW`], [`LOG_MISSING`]: the record as JSON.
     pub fn set_json(&self, json: String) {
         self.set(json);
     }

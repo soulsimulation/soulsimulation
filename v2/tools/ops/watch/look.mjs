@@ -325,9 +325,13 @@ function keptOf(h) {
     stream: s?.state ? { state: s.state, behind_s: num(s.behind_s) } : null };
 }
 
+/** #9916: the records an awake world's log had lost at a start, which its checkpoint holds, and when it went on without
+ *  them; `from` null where the old log could not be read. */
+const lostOf = ({ log_missing: m } = {}) => ([m?.to, m?.at_ms].every(Number.isFinite) ? { from: Number.isFinite(m.from) ? m.from : null, to: m.to, at_ms: m.at_ms } : null);
+
 /** One look at every world on the machine: `{at_unix_ms, memory, services, disk, tasks, worlds: [{world, name, state,
  *  trouble, detail, oom_kill, last_oom_ms, starts_15m, last_start_ms, unplanned, record_from_ms, record_lines, day,
- *  unit, gateway, held_bytes, in_use_bytes, stream, kept, ticks, parts, cost_usd_day}], cost: {day, example_price}}`. `systemctl` is `services`' run (null: no rows),
+ *  unit, gateway, held_bytes, in_use_bytes, stream, kept, log_missing, ticks, parts, cost_usd_day}], cost: {day, example_price}}`. `systemctl` is `services`' run (null: no rows),
  *  `statfs` `disk`'s; tests pass stand-ins. */
 export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = CGROUP, routes = ROUTES, mark = true, now = Date.now, pause = (ms) => new Promise((r) => setTimeout(r, ms)), systemctl: run, statfs, prices = PRICES } = {}) {
   const sleeping = asleep(alarms);
@@ -347,6 +351,7 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
       // #8431: the public stream's state, for the watcher, which times how long it stays `degraded`.
       stream: live?.stream?.state ? { state: live.stream.state, fault: live.stream.fault ?? null, tries: live.stream.tries ?? null } : null,
       kept: keptOf(live),
+      log_missing: lostOf(live ?? undefined),
       ticks: Number.isFinite(live?.ticks?.count) ? { count: live.ticks.count, over_budget: Number.isFinite(live.over_budget) ? live.over_budget : null } : null,
       parts: Number.isFinite(live?.stream_named?.count) ? { count: live.stream_named.count, over_250: live.stream_named.over_250_ms ?? null, max_us: live.stream_named.max_us ?? null } : null,
       cost_usd_day: cost.usd?.[world] ?? null };

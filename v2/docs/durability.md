@@ -157,6 +157,15 @@ ignores the same. The modelled store refuses the stale writer.
     The stall is the disk's queue, not the log's way of syncing; a world's folder belongs on a disk with power-loss
     protection, or on one of its own. `v2/tools/bench/stage2a/rung.sh` with `INJECT=<MB>` measures it on answers.
 
+16. **A log that ends before its checkpoint is not written on** (#9916; `v2/crates/worldd/src/lost_log.rs`). A
+    checkpoint waits for the log's sync, so no crash leaves one: a file was deleted or copied by hand, a disk image is
+    of two moments, or a disk said it had written and had not. New records there would take numbers the checkpoint has
+    passed, and no later start would read them. So the start sets the log aside whole (`log.lost-<n>`), begins one at
+    the checkpoint's record, says which records are missing, and begins the public stream anew. What was done after
+    that checkpoint is lost. A world with a store is not started over it (`log-behind-checkpoint`): the store may hold
+    those records and later ones, so it is restored from there. A log that lost only records after its newest
+    checkpoint looks like one a power cut ended, and is not noticed.
+
 ## What would quietly break this
 
 - **A lock or a lease alone.** A paused holder wakes and writes; only the store's check of the version stops it.

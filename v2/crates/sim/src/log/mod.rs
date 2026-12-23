@@ -30,7 +30,8 @@
 //!    means the two do not belong together, and the whole log is read instead.
 //! 9. **Compaction** (#3837, [`compact`]): the bytes before a place every reader has passed are given back to the
 //!    disk, the offsets after it unchanged. A compacted log is opened from its cut (or a later place), never from byte
-//!    0; a place before the cut is passed over for the cut, and a cut that does not check is `log-cut-bad`.
+//!    0; a place before the cut is passed over for the cut, and a cut that does not check is `log-cut-bad`. A log
+//!    that lost records its checkpoint holds is begun anew the same way ([`compact::begin_at`], #9916).
 //!
 //! The kill and power-cut runner and the sync table are `v2/tools/log-crash`. Not here: shipping off the machine
 //! (O3), views (R3), packing (V3), a full disk (O10), checkpoints (K5).
