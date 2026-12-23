@@ -5064,7 +5064,10 @@ fn i9983_the_minute_starts_again_with_each_step_on_and_never_ends_on_a_parts_way
     assert!(!goes_on(61, true, false, 2), "a minute with nothing done");
     assert!(goes_on(62, true, true, 2), "a part is taken up");
     assert!(goes_on(300, true, true, 2), "and is long on its way");
-    assert!(goes_on(360, true, false, 2), "a minute from when it was last held");
+    assert!(
+        goes_on(360, true, false, 2),
+        "a minute from when it was last held"
+    );
     assert!(!goes_on(361, true, false, 2));
     assert!(goes_on(362, true, false, 3), "a part in its place");
     assert!(!goes_on(500, false, false, 3), "too few to brace it");
@@ -5192,14 +5195,9 @@ impl Engine {
         };
         let mut places = BTreeSet::new();
         for body in leaving {
-            let crew = self
-                .activities
-                .holder(body)
-                .filter(|a| crews.contains(a))?;
+            let crew = self.activities.holder(body).filter(|a| crews.contains(a))?;
             let holds = holds_on(tree, crew).filter(|h| h.phase == grips::HELD)?;
-            if self.crew_busy(crew)
-                || self.carries.contains_key(&crew)
-                || holds.of(body).is_none()
+            if self.crew_busy(crew) || self.carries.contains_key(&crew) || holds.of(body).is_none()
             {
                 return None;
             }
