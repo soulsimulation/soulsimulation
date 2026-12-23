@@ -1,0 +1,120 @@
+name: trial-9480-walk-sweep
+on: { push: { branches: [trial/9480-walk-sweep] } }
+permissions: { contents: read }
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  sweep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRAIN_MODE: fake
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - name: Locate the pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - run: pnpm --filter web build
+      - run: pnpm build:viewer
+      - working-directory: v2
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          rustup target add wasm32-unknown-unknown
+      - name: The world says each refusal it sends on its log (this run only)
+        run: |
+          python3 - <<'P'
+          f = 'v2/crates/worldd/src/answers.rs'
+          s = open(f).read()
+          a = '        let answer = unsaid.as_ref().unwrap_or(answer);\n'
+          assert s.count(a) == 1
+          s = s.replace(a, a + '''        if let Answer::Refused { actor: Actor::Soul(_), reason, detail, stand, next, .. } = answer {
+                  let words = detail.as_deref().unwrap_or("").replace(['\\n', '\\t'], " ");
+                  eprintln!("ANSWER9480\\t{}\\t{}\\t{next:?}\\t{words}", reason.as_str(), stand.is_some());
+              }
+          ''')
+          open(f, 'w').write(s)
+          f = 'v2/crates/worldd/src/acts.rs'
+          s = open(f).read()
+          def r(a, b):
+              global s
+              assert s.count(a) == 1, (s.count(a), a)
+              s = s.replace(a, b)
+          r('        (gap + short <= reach && free).then_some(replica::intents::Stand {\n', """        if gap + short <= reach && free {
+                      let open = self.with_view(body, |v| v.ground() == on) == Some(true);
+                      let from = sim::walk::node_of(me) == on;
+                      STANDS9480.lock().unwrap().push((there.x, there.z, on, [at.x, at.y, at.z]));
+                      eprintln!("STAND9480\\t{}\\t{open}\\t{}\\t{}\\t{gap}\\t{reach}\\t{from}\\t{}", target.counter(), there.x, there.z, there.y);
+                  } else {
+                      eprintln!("NOSTAND9480\\t{}\\t{}", target.counter(), if free { "the place is not in reach" } else { "somebody stands there" });
+                  }
+                  (gap + short <= reach && free).then_some(replica::intents::Stand {
+          """)
+          r('let near = view.stand_near(on, p, within, None)?;\n                let from', """let near = view.stand_near(on, p, within, None).or_else(|| { eprintln!("NOSTAND9480\\t{}\\tnowhere in reach to stand", target.counter()); None })?;
+                          let from""")
+          r('Some((on, view.stand_reached(on, near, from)?))', """Some((on, view.stand_reached(on, near, from).or_else(|| { eprintln!("NOSTAND9480\\t{}\\tnot joined on foot", target.counter()); None })?))""")
+          s += """
+          /// Trial only: the places told, on the open ground's plan; and a walk to such a point sent as the walk field 9 names.
+          pub static STANDS9480: std::sync::Mutex<Vec<(i64, i64, Id, [i64; 3])>> = std::sync::Mutex::new(Vec::new());
+          pub fn told9480(mut i: replica::intents::Intent) -> replica::intents::Intent {
+              use replica::encode::Value;
+              let int = |v: &Value| match v { Value::Uint(n) => i64::try_from(*n).ok(), Value::Nint(n) => i64::try_from(*n).ok().map(|n| -1 - n), _ => None };
+              if !i.verb.as_str().ends_with(":walk") { return i; }
+              let Some(Value::Array(p)) = i.parameters.get(&1) else { return i };
+              let (Some(x), Some(z)) = (p.first().and_then(int), p.get(2).and_then(int)) else { return i };
+              let found = STANDS9480.lock().unwrap().iter().rev().find(|t| (t.0 - x).abs() <= 2_000 && (t.1 - z).abs() <= 2_000).copied();
+              if let Some((_, _, on, at)) = found {
+                  let v = at.map(|n| u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint));
+                  i.parameters.insert(1, Value::Array(v.to_vec()));
+                  i.target = Some(replica::intents::Target::Node(on));
+                  eprintln!("WALK9480\\t{on:?}\\t{at:?}");
+              }
+              i
+          }
+          """
+          open(f, 'w').write(s)
+          f = 'v2/crates/worldd/src/answers.rs'
+          s = open(f).read()
+          r('        let mut intent = match Intent::read(bytes) {\n', '        let mut intent = match Intent::read(bytes).map(acts::told9480) {\n')
+          open(f, 'w').write(s)
+          P
+          git diff --stat
+      - name: Build the engine's programs
+        working-directory: v2
+        run: |
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -p assets --bin assets-check
+          cargo build --release --locked -p directoryd --bin register-world
+          bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/release"; echo "V2_REPLICA_PKG=$PWD/target/wasm-load/pkg"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+      - run: |
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && npx vite build --logLevel warn)
+      - run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: Sweep
+        run: |
+          export HOME="$RUNNER_TEMP/home" SOULS_HOME="$RUNNER_TEMP/home/.souls"; mkdir -p "$HOME"
+          rc=0
+          timeout 2400 node .github/reach-9480.mjs "$RUNNER_TEMP/s" 16 2>&1 | cut -c1-900 || rc=1
+          node .github/count-9480.mjs "$(find "$RUNNER_TEMP/s" -name worldd.log | head -1)" | head -30 || rc=1
+          exit $rc
