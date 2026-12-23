@@ -9,6 +9,7 @@ import { CLASSES, hash, STEP, stoneGeometry, tailGeometry, thickness } from './g
 import { bodiesOf, restone, Strewn } from './ground/strewn.ts';
 import { groundUniforms } from './ground/surface.ts';
 import { findGround, ground } from './groups/ground.ts';
+import { chooseSubjects } from './groups/reflections.ts';
 import { lookFrames, lookPatches, type LookPatchContext, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
 import { WORLD_LOOKS } from './worlds.ts';
@@ -126,4 +127,11 @@ void test('a plant the page grows itself is a plant to the ground: its published
   const grown = new THREE.BatchedMesh(4, 100, 100, new THREE.MeshStandardMaterial()); grown.name = 'grown forms'; const hidden = pot(true), drawn = pot(false); kinds.add(hidden, drawn, grown); scene.add(kinds);
   const plant = (o: THREE.Object3D) => findGround(scene, [], (WORLD_LOOKS['verdelis-eden-1'].ground as { plants: string[] }).plants).standing.find((s) => s.object === o)?.plant;
   assert.equal(plant(hidden), true); assert.equal(plant(drawn), false); assert.equal(plant(grown), undefined);
+});
+
+void test('what the ground lays round the camera is not in the picture glass mirrors, and does not ask for a new one', () => {
+  const scene = new THREE.Scene(), wall = mesh('wall'), record = resolveLook('full', { subjects: { box: [-20, 0, -20, 20, 10, 20] } }), at = new THREE.Vector3(0, 2, 0); wall.scale.setScalar(9); wall.position.x = 12; scene.add(wall); scene.updateMatrixWorld(true);
+  const before = chooseSubjects(scene, record, at); assert.notEqual(before.key, '');
+  const sand = new THREE.Group(), tile = mesh('look ground drift'); sand.userData.lookGround = true; tile.scale.setScalar(30); tile.position.x = 25; sand.add(tile); scene.add(sand); scene.updateMatrixWorld(true);
+  const after = chooseSubjects(scene, record, at); assert.equal(after.key, before.key); assert.ok(after.left.includes(tile));
 });
