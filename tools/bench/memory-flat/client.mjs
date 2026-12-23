@@ -51,7 +51,7 @@ try {
     const t0 = Date.now(); let peak = 0, near = null, acts = 0;
     const watch = setInterval(() => { try { peak = Math.max(peak, Number(pss(pid).pss)); } catch { /* starting */ } }, 500);
     const read = async (what) => { const s = await cli('status'), mb = (n) => (n == null ? null : +(n / 1048576).toFixed(1)); const row = { turn, client: src.split('/').slice(-2, -1)[0], s: Math.round((Date.now() - t0) / 1000), what, ...pss(pid), peak: Math.round(peak), cpu: cpu(pid), heap: mb(s.heapBytes), total: mb(s.heapTotalBytes), external: mb(s.externalBytes), buffers: mb(s.buffersBytes), wasm: mb(s.wasmBytes), ...kinds(pid), connected: s.connected, acts, entries: s.entries, drops: s.drops }; appendFileSync(join(out, 'size.jsonl'), JSON.stringify(row) + '\n'); say(JSON.stringify(row)); };
-    for (const until = Date.now() + 60_000; Date.now() < until;) { if ((await cli('status')).connected) break; await sleep(500); }
+    for (const until = Date.now() + 60_000; Date.now() < until;) { const s = await cli('status'); if (s.connected) { pid = s.pid ?? pid; break; } await sleep(500); } // the one that answers: two started at once leave one
     await read('paired');
     if (!turn) say(`joined ${JSON.stringify(await cli('act', 'life:join', '--wait')).slice(0, 120)}`);
     let k = 0, at = 0, restart = Number(a.restart ?? 0) * 60_000;
