@@ -1979,7 +1979,13 @@ struct LeaveWaiting {
     until: Micros,
     waiters: Vec<Reply>,
     stamps: Stamps,
+    /// When it was last asked whether the load is down, and what the engine said of the load then
+    /// ([`Engine::alone_holding`]): asked again once that changes, or after [`LEAVE_ASKED`].
+    asked: (Micros, Option<(Id, bool, Option<Micros>)>),
 }
+
+/// How often a waiting leave asks where its load may land while nothing of the load has changed: people walk near.
+const LEAVE_ASKED: Micros = replica::time::MICROS_PER_SECOND;
 
 /// An answer to send once its tick is on the disk: to whom, its frame as logged, and its stamps (O4).
 type Out = (Vec<Reply>, Vec<u8>, Stamps);
@@ -4295,7 +4301,9 @@ impl Clock {
                 // Accepted now, with how long it can take at most; the crew says what it waits for.
                 self.progress
                     .push((id, vec![reply.clone()], actor, sequence, until - now, None));
+                let asked = (now, self.holds_alone(soul));
                 self.leaves_waiting.push(LeaveWaiting {
+                    asked,
                     soul,
                     id,
                     key,
@@ -7232,10 +7240,23 @@ impl Clock {
         }
     }
 
+    /// What `soul`'s body holds alone, if a load ([`Engine::alone_holding`]).
+    fn holds_alone(&self, soul: Id) -> Option<(Id, bool, Option<Micros>)> {
+        let body = self.life.as_ref()?.life.body_of(soul)?;
+        self.engine.as_ref()?.alone_holding(body)
+    }
+
     /// The accepted leaves that waited: each whose load is down, or whose wait is over, is done now.
     fn leaves_again(&mut self, now: Micros) {
-        for w in std::mem::take(&mut self.leaves_waiting) {
+        for mut w in std::mem::take(&mut self.leaves_waiting) {
+            let holds = self.holds_alone(w.soul);
+            let same = holds.is_some() && w.asked.1 == holds && now < w.asked.0 + LEAVE_ASKED;
+            if same && now < w.until {
+                self.leaves_waiting.push(w);
+                continue;
+            }
             if self.leave_waits(w.soul, w.until, now) {
+                w.asked = (now, self.holds_alone(w.soul));
                 self.leaves_waiting.push(w);
                 continue;
             }

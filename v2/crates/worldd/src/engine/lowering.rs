@@ -197,6 +197,46 @@ impl NoRest {
 
 const UNJUDGED: &str = "carry.landing-unjudged";
 
+/// The shortest and the longest time between two judgings of a load that is asked slowly ([`Engine::slow_down`]).
+const SLOW_FROM: Micros = replica::time::MICROS_PER_SECOND;
+const SLOW_MOST: Micros = 60 * replica::time::MICROS_PER_SECOND;
+
+/// #9493: when a load held only by one whose client is lost, and that nothing takes, is judged again.
+pub(super) struct Slow {
+    /// How many were in its crew: a change starts it anew.
+    pub(super) crew: usize,
+    next: Micros,
+    pace: Micros,
+    /// Where each body stood that was in its way when it was judged last.
+    pub(super) near: BTreeMap<Id, Option<Vec3>>,
+}
+
+impl Slow {
+    fn new(crew: usize, now: Micros) -> Self {
+        Slow {
+            crew,
+            next: now,
+            pace: SLOW_FROM,
+            near: BTreeMap::new(),
+        }
+    }
+
+    fn moved(&self, c: &Controller) -> bool {
+        let at = |id: &Id| c.body(*id).map(|b| b.pose.position);
+        self.near.iter().any(|(id, was)| at(id) != *was)
+    }
+
+    fn judged(&mut self, c: &Controller, near: &BTreeSet<Id>, now: Micros) {
+        if self.moved(c) {
+            self.pace = SLOW_FROM;
+        }
+        self.next = now + self.pace;
+        self.pace = (self.pace * 2).min(SLOW_MOST);
+        let at = |id: &Id| c.body(*id).map(|b| b.pose.position);
+        self.near = near.iter().map(|id| (*id, at(id))).collect();
+    }
+}
+
 pub(super) struct Retirement<'a> {
     pub body: Id,
     pub live: &'a replica::apply::Replica,
@@ -423,6 +463,17 @@ impl Engine {
         let Some(carry) = self.carries.get(&activity).or(landing).filter(|_| last) else {
             return false;
         };
+        // #9464: this build ended the world on it before, so it is not worked out here: one who leaves the world is let
+        // go at once and the load stays, one whose body stays holds on.
+        if self.held_for_good(activity) {
+            return retiring.is_none();
+        }
+        // #9464: a restart still sets it down, in its turn.
+        if self.owed.contains(&activity) {
+            return true;
+        }
+        let work = self.work.clone();
+        let _on = work.on(activity, carry.board);
         let mut plan = carry.planning_copy();
         let was_lowering = carry.lowering();
         let here = self.kept.get(&activity).and_then(|k| k.1);
@@ -460,6 +511,60 @@ impl Engine {
             self.bring_down(activity);
         }
         owed
+    }
+
+    /// What tells a waiting leave of `body` that its load may be down or judged by now, without judging it: the crew
+    /// whose load it alone holds, whether that is on its way down, and when its landing was last judged. None: no load.
+    pub fn alone_holding(&self, body: Id) -> Option<(Id, bool, Option<Micros>)> {
+        let alone = |a: &Id| {
+            let all = self.activities.everyone(*a);
+            all.is_some_and(|m| m.len() == 1 && m[0].body == body)
+        };
+        let mut held = self.carries.keys().chain(self.carry_landings.keys());
+        let a = *held.find(|a| alone(a))?;
+        let answers = self.probes.get(&a).into_iter().flatten();
+        let judged = answers
+            .filter_map(|p| p.answer.as_ref().map(|(t, _)| *t))
+            .max();
+        let down = self.carry_landings.contains_key(&a)
+            || self.carries.get(&a).is_some_and(Carry::lowering);
+        Some((a, down, judged))
+    }
+
+    /// #9493: crew `activity`'s load is held only by one whose client is lost, and no place takes it yet: from now on it
+    /// is judged again at a slowing pace ([`Slow`]), until its crew changes or it lies.
+    pub(super) fn slow_down(&mut self, activity: Id, now: Micros) {
+        let crew = self.activities.everyone(activity).map_or(0, <[_]>::len);
+        let slow = self
+            .slow
+            .entry(activity)
+            .or_insert_with(|| Slow::new(crew, now));
+        if slow.crew != crew {
+            *slow = Slow::new(crew, now);
+        }
+    }
+
+    /// Whether crew `activity`'s kept load is judged again at `now`: always, but for one that is asked slowly
+    /// ([`Engine::slow_down`]), whose time has not come while those in its way stand where they stood.
+    pub(super) fn slow_due(&self, c: &Controller, activity: Id, now: Micros) -> bool {
+        let Some(s) = self.slow.get(&activity) else {
+            return true;
+        };
+        let crew = self.activities.everyone(activity).map_or(0, <[_]>::len);
+        // One who came back and asks to leave is not kept waiting for it.
+        s.crew != crew || now >= s.next || s.moved(c) || self.waiting_leave(activity).is_some()
+    }
+
+    /// Crew `activity`'s kept load was judged at `now` and still has nowhere to go: the next time comes later.
+    pub(super) fn slow_judged(&mut self, c: &Controller, activity: Id, now: Micros) {
+        let near = self
+            .waiting_said
+            .get(&activity)
+            .cloned()
+            .unwrap_or_default();
+        if let Some(s) = self.slow.get_mut(&activity) {
+            s.judged(c, &near, now);
+        }
     }
 
     /// Crew `activity`'s load is judged and brought down from the next tick on, as when a carrier has left the others

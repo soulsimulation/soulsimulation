@@ -134,6 +134,71 @@ fn i9493_an_accepted_leave_goes_on_after_a_restart() {
     assert!(!has_body(&c, 1));
 }
 
+/// The intents the world's log says it was handed, in order, and the hash of what the world did.
+fn handed(w: &Seeded) -> (Vec<Id>, [u8; 32]) {
+    use sim::recorder::{self, Input};
+    let log = std::fs::read(w.dir.join("log")).unwrap();
+    let records = sim::log::recover(&log).unwrap().records;
+    let ids = recorder::inputs(&records).unwrap().into_iter();
+    let ids = ids.flat_map(|(_, inputs)| inputs).filter_map(|i| match i {
+        Input::Intent { id, .. } => Some(id),
+        _ => None,
+    });
+    (ids.collect(), recorder::effect_hash(&records))
+}
+
+/// A build before this one records an accepted leave a second time under its number when its owner sends it again after
+/// a switch back. Every start since reads such a log: the leave is done once, the world is the one it was, and no
+/// number is given twice.
+#[test]
+fn i9493_a_leave_recorded_twice_is_one_leave() {
+    use sim::recorder::{self, Input};
+    let (mut c, _) = one_retired("owed-recorded-twice", 0);
+    c.hands[1].send_to("life:leave", None, BTreeMap::new());
+    let got = socket_answer(&mut c.hands[1].s);
+    assert_eq!(got.kind, 3, "accepted: {got:?}");
+    std::thread::sleep(Duration::from_millis(200));
+    let sent = c.hands[1].last.clone();
+    c.process.take();
+    let leave = *handed(&c.w).0.last().unwrap();
+    let before = handed(&c.w);
+    let store = sim::log::FileStore::open(&c.w.dir.join("log")).unwrap();
+    let (mut log, found) = sim::log::Log::open(store, 1).unwrap();
+    let last = recorder::inputs(&found.records).unwrap().last().unwrap().0;
+    let again = Input::Intent {
+        id: leave,
+        soul: body_of(&c.w, c.w.souls[1]),
+        verb: Name::new("life:leave").unwrap(),
+        words: None,
+    };
+    recorder::append(&mut log, last + 1, &[again]).unwrap();
+    drop(log.close());
+    let twice = handed(&c.w);
+    assert_eq!(twice.0.iter().filter(|i| **i == leave).count(), 2);
+    assert_eq!(twice.1, before.1, "an input is not an effect");
+    restart_with(&mut c, &[]);
+    c.hands[1].send_bytes(sent);
+    let got = socket_end(&mut c.hands[1].s);
+    assert_eq!(got.kind, 1, "{got:?}");
+    comes_down(&c, "crate", 8);
+    assert!(!has_body(&c, 1));
+    let is = |c: &Case| served_copy(&c.w).0.tree().to_state();
+    // What the kill cut short is over after one start.
+    restart_stranger(&mut c);
+    c.process.take();
+    let was = is(&c);
+    for _ in 0..2 {
+        restart_stranger(&mut c);
+        c.process.take();
+        assert_eq!(is(&c), was, "a start changes nothing of it");
+    }
+    restart_stranger(&mut c);
+    c.walk(2, p(-6 * M, 8 * M));
+    let (ids, _) = handed(&c.w);
+    let given: std::collections::BTreeSet<Id> = ids.iter().copied().collect();
+    assert_eq!(given.len() + 1, ids.len(), "only the leave is there twice");
+}
+
 /// Tells the world which of the three clients are here.
 fn here_are(c: &Case, socket: &mut UnixStream, on: [bool; 3]) {
     let rows: Vec<(String, bool)> = (c.w.souls.iter().zip(on))

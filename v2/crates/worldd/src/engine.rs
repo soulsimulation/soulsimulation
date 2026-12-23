@@ -1014,6 +1014,8 @@ pub struct Engine {
     build: String,
     /// #9464: what the clock is working on, for the watchdog's note.
     pub(crate) work: Arc<crate::stalled::Work>,
+    /// #9493: the loads nothing takes, held only by one whose client is lost: when each is judged again.
+    slow: BTreeMap<Id, lowering::Slow>,
     /// Interrupted lift origins and holds already announced for them.
     pub(crate) turn_origins: tilt::Turns,
     pub(crate) turn_notices: tilt::Notices,
@@ -3964,6 +3966,7 @@ impl Engine {
             left_now: Vec::new(),
             build: String::new(),
             work: Arc::default(),
+            slow: BTreeMap::new(),
             turn_origins: tilt::Turns::new(),
             turn_notices: tilt::Notices::new(),
             retried: BTreeMap::new(),
@@ -8503,7 +8506,7 @@ impl Engine {
     /// #9464: the one kept load judged at this tick, so that however many are held a tick's work is one's: first one
     /// whose landing came back clear, then those a restart owes, the lowest first, then the others in turn. One left
     /// held is never judged unasked, and one whose verdict is still out is not judged again before it comes.
-    fn kept_turn(&mut self, tr: &mut Tree, now: Micros) -> Option<Id> {
+    fn kept_turn(&mut self, tr: &mut Tree, c: &Controller, now: Micros) -> Option<Id> {
         let clear = self.kept.keys().copied().find(|a| {
             !self.left_out(a)
                 && !self.probe_out(*a)
@@ -8553,6 +8556,7 @@ impl Engine {
             let why = self.kept.get(a).map(|k| k.0);
             !self.owed.contains(a)
                 && !self.left_out(a)
+                && self.slow_due(c, *a, now)
                 && (why == Some(LIFT_RETURN) || !self.probe_out(*a))
                 && (why != Some(RESTARTED) || self.held_below(*a).is_none())
         };
@@ -8838,7 +8842,7 @@ impl Engine {
         let turn = if told || self.kept.is_empty() || self.carries.is_empty() {
             None
         } else {
-            self.kept_turn(tree.get_or_insert_with(|| live.frozen()), now)
+            self.kept_turn(tree.get_or_insert_with(|| live.frozen()), c, now)
         };
         // Found quick, one is owed from the next tick on: that is on the disk first.
         if !self.left.is_empty() {
@@ -8892,6 +8896,7 @@ impl Engine {
             self.kept.retain(|a, _| carries.contains_key(a));
             self.waiting_said.retain(|a, _| carries.contains_key(a));
             self.no_ground.retain(|a| carries.contains_key(a));
+            self.slow.retain(|a, _| carries.contains_key(a));
             self.unjudged.retain(|a, _| carries.contains_key(a));
             self.refused.retain(|a| carries.contains_key(a));
             let kept = &self.kept;
@@ -9091,6 +9096,9 @@ impl Engine {
                     self.kept_over(c, tr, carry, here, why, world)
                 };
                 let Some(mut carry) = kept else {
+                    if !self.probe_out(a) {
+                        self.slow_judged(c, a, now);
+                    }
                     continue;
                 };
                 let load = carry.board;
@@ -10454,8 +10462,13 @@ impl Engine {
             || self.raising.contains_key(&activity)
             || self.raise_parked(activity);
         // #9493: its body still has the load, and where the load may land is not judged yet: it holds on until it is down.
-        if carried && self.landing_owed(c, tree, activity, m.body, None, now) {
+        // One of a withdrawn kind does not: its activity ends, as before.
+        if carried
+            && matches!(why, WorldLeave::Gone(_))
+            && self.landing_owed(c, tree, activity, m.body, None, now)
+        {
             self.say_owed(tree, activity, now);
+            self.slow_down(activity, now);
             return Left::Again;
         }
         if carried
