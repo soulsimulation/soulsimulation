@@ -1155,9 +1155,9 @@ fn i9477_a_set_down_is_not_answered_as_ended_while_its_load_still_comes_down() {
 
 /// #9477, on the clock: a lift's check is held back past the act's deadline. The answer is `act.timed-out`; a second
 /// lift asked while that check is still out is the one that lifts; with none asked, the plank never moves and both
-/// carriers walk away. Nor does a restart undo it: opened again from its log, the world gives the same act sent again the
-/// same answer; and opened from the log of a world killed while the check was out, before any answer, it lifts nothing
-/// either.
+/// carriers walk away. Nor does a restart between the two: opened again from its log, the world gives the same act sent
+/// again the same answer and lifts nothing. The log of a world killed before the answer has no lift in it either, and
+/// there the act sent again is answered as done only if it lifts.
 #[test]
 fn i9477_a_lifts_check_back_after_its_deadline_lifts_nothing() {
     for again in [false, true] {
@@ -1294,6 +1294,10 @@ fn i9477_a_lifts_check_back_after_its_deadline_lifts_nothing() {
         let ended = store.0.lock().unwrap().bytes.clone();
         for (what, bytes) in [("stopped", ended), ("killed before the answer", killed)] {
             let store = Mem::with(bytes);
+            let was = replay(&store);
+            let t = was.tree();
+            let on = t.node(t.handle(plank()).unwrap()).unwrap().parent();
+            assert_eq!(on, Some(g), "{what}: the log has no lift");
             let live = answers::start(world(), rules(), store.clone(), config()).unwrap();
             let said = terminal(&send(&live.door(), asked.clone()));
             std::thread::sleep(Duration::from_millis(1_000));
@@ -1304,11 +1308,12 @@ fn i9477_a_lifts_check_back_after_its_deadline_lifts_nothing() {
             println!(
                 "#9477 {what}, opened again: the same act sent again {said:?}; the plank is on {on:?}"
             );
-            let said = said.expect_err("not done");
+            // Not answered yet, the act sent again is taken as itself: answered as done, and done, or neither.
+            assert_eq!(on == Some(crew), said.is_ok(), "{what}: one decision");
             if what == "stopped" {
-                assert_eq!(said, answers::TIMED_OUT, "the same answer");
+                assert_eq!(said.unwrap_err(), answers::TIMED_OUT, "the same answer");
+                assert_eq!(on, Some(g), "it lies where it lay");
             }
-            assert_eq!(on, Some(g), "{what}: it lies where it lay");
         }
     }
 }
