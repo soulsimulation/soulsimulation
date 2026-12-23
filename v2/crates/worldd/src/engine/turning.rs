@@ -2828,10 +2828,9 @@ pub(crate) mod support_tests {
         assert_eq!(run("b1", None, Some(BTreeMap::new())).0, plain);
     }
 
-    /// #9464: a crew walks nowhere with a load the restart still holds: its walk would break the carry off, so that the
-    /// landing of every crew that walks is worked out in one tick, or one that ended the world is worked out again.
+    /// #9464, #5665: no walk of a crew is taken while a restart still holds its load, and its answer says why.
     #[test]
-    fn i9464_no_walk_breaks_off_a_load_the_restart_still_holds() {
+    fn i9464_no_walk_is_taken_with_a_load_the_restart_still_holds() {
         let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
         let key = act.target.unwrap();
         let load = e.carries.remove(&key).unwrap().board;
@@ -2856,7 +2855,7 @@ pub(crate) mod support_tests {
             assert_eq!(name, "in-a-crew");
             assert!(detail.contains(why), "{detail}");
         };
-        refused(walk(&e, &tree), "the world sets it down in its turn");
+        refused(walk(&e, &tree), "in its turn, so this walk");
         // Its turn came, and its landing is judged off the clock, or found no room.
         e.owed.clear();
         refused(walk(&e, &tree), "once it can rest there");

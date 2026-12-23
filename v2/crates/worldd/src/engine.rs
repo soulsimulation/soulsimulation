@@ -8493,40 +8493,32 @@ impl Engine {
         !self.riding.is_empty() || !self.owed.is_empty()
     }
 
-    /// #9464: why crew `a` walks nowhere with the load a restart found in its hands, if it does not: its set-down is
-    /// still to come or being judged, waits for room or for a load held under it, or was left out as too slow. A carry
-    /// rebuilt at a restart has no carriers' span, so a walk would break it off at once: its landing would be worked out
-    /// beside another crew's in one tick, or again where it ended the world before.
+    /// #9464: why a walk of crew `a` is not taken while a restart still holds its load: its set-down is to come or being
+    /// judged, waits for room or for a load held under it, or was left out as too slow. #5665: a restart sets a crew's
+    /// load down and its old walk is refused. Let through here, that walk would take the load out of the restart's
+    /// hands, to be worked out wherever it ends, beside other crews' or again where it ended the world before.
     fn restart_holds(&self, a: Id) -> Option<String> {
-        if self.owed.contains(&a) {
-            return Some(
-                "held since a restart; next: wait, the world sets it down in its turn".into(),
-            );
-        }
         if let Some(left) = self.left.get(&a) {
             let next = if left.asked {
-                "wait, only another build of the world tries again"
+                "only another build of the world tries again"
             } else {
-                "carry:set-down tries it once more"
+                "carry:set-down tries once more"
             };
             return Some(format!(
-                "left held, as setting it down after a restart took too long; next: {next}"
+                "it was not set down after a restart, as that took too long, and is left held: {next}"
             ));
         }
         if self.kept.get(&a).is_none_or(|k| k.0 != RESTARTED) {
             return None;
         }
-        Some(match self.held_below(a) {
-            Some(under) => format!(
-                "held since a restart above the load of crew {}; next: wait, it is set down once that one is out of \
-                 the way",
-                show(under)
-            ),
-            None => {
-                "held since a restart; next: wait, the world sets it down once it can rest there"
-                    .into()
-            }
-        })
+        let when = match self.held_below(a) {
+            Some(under) => format!("after the load of crew {} under it", show(under)),
+            None if self.owed.contains(&a) => "in its turn".into(),
+            None => "once it can rest there".into(),
+        };
+        Some(format!(
+            "it is to be set down by the world ({RESTARTED}) {when}, so this walk is not taken"
+        ))
     }
 
     /// #9464: whether crew `a`'s load is held whatever its crew asks, until another build starts the world.
@@ -13730,11 +13722,7 @@ impl Engine {
             )));
         }
         if let Some(why) = self.restart_holds(a) {
-            let (who, crew) = (show(body), show(a));
-            return Some(refusal(
-                "in-a-crew",
-                format!("{who} carries {what} with crew {crew}: {why}"),
-            ));
+            return Some(bound(why));
         }
         if self.carries.get(&a).is_none_or(Carry::lowering) {
             // #5665: a load the world is setting down is said so; a part on another track (an assembly's step) keeps

@@ -280,8 +280,8 @@ fn i9464_a_start_that_owes_more_than_the_watchdog_allows_comes_up() {
     h.up();
     assert!(h.held() >= 2, "up before the loads are down");
     h.walk(6, Vec3::new(-42 * M, 0, 36 * M));
-    // The gateway sends each crew's unfinished walk again after a restart: none breaks a load off that waits for its
-    // turn, which would have every such load's landing worked out at one tick.
+    // The gateway sends each crew's unfinished walk again after a restart: none takes a load that waits for its turn out
+    // of the restart's hands, and each is answered why (#5665).
     let mut waiting = 0;
     for (n, x) in AT.iter().enumerate() {
         let mut hand = h.hand(2 * n);
@@ -291,7 +291,7 @@ fn i9464_a_start_that_owes_more_than_the_watchdog_allows_comes_up() {
         let got = socket_end(&mut hand.s);
         println!("#9464: crew {n}'s walk: {got:?}");
         assert_eq!(got.kind, 2, "no crew walks on: {got:?}");
-        waiting += usize::from(got.why.contains("held since a restart"));
+        waiting += usize::from(got.why.contains("is to be set down by the world"));
     }
     assert!(waiting > 0, "a walk came while its load was held");
     h.all_down_and_free();
