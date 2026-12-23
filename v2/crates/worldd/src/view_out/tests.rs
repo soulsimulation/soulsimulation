@@ -30,6 +30,8 @@ thread_local! {
     pub(super) static BASELINE_STARTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// What [`unnames_new`] answers in these tests: on, as #9226 and #9247 were written, unless a test turns it off.
     pub(super) static UNNAMES_NEW: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// What [`keeps_new`] answers in these tests: on, unless a test turns it off.
+    pub(super) static KEEPS_NEW: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// The OS makes no thread for the writer's side-by-side writes ([`super::beside`]).
     pub(super) static NO_THREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -4474,7 +4476,13 @@ fn i3948_a_hide_beside_a_public_change_still_leaves_the_public_state() {
         assert_eq!(i3948_holds(&out.player, thing), held);
         assert_eq!(
             out.player.state(),
-            &shown(&h, Some((&i3948_closed(&h), true)), actual.tree()).unwrap()
+            &shown(
+                &h,
+                Some((&i3948_closed(&h), true)),
+                Some(&out.inside),
+                actual.tree()
+            )
+            .unwrap()
         );
     }
 }
@@ -7624,4 +7632,84 @@ fn a_new_generation_begins_by_the_rule_the_release_before_recovers() {
     assert!(out.handoff.is_none(), "another rule: no hand-off");
     let next = fs::read(out.generation_dir().join("baseline")).unwrap();
     begun(&out, &next);
+}
+
+#[test]
+/// A field its kind keeps to some is out of a generation's state and entries when the generation begins by that rule
+/// ([`KEEPS_NEW`] on): its seed says so in field 18, and field 17 is written as before, so a build from before reads
+/// its own rules as it did. A generation that begins without the rule (off, as this release ships) has the field, as
+/// the release before works its state out, and no field 18.
+fn a_generation_leaves_out_kept_fields_only_when_it_begins_by_that_rule() {
+    for keeps in [true, false] {
+        KEEPS_NEW.set(keeps);
+        let h = header();
+        let d = scratch(if keeps { "keeps-on" } else { "keeps-off" });
+        let views = d.join("views");
+        let store = directoryd::directory::store::Memory::default();
+        let id = |n| Id::new(Scope([0x93; 16]), n).unwrap();
+        let (thing, built_kept, built_open, set_kept, set_open) =
+            (id(1), id(11), id(12), id(13), id(14));
+        let mut actual = Replica::start(h.stored()).unwrap();
+        let write = |seq, field, to: Id| {
+            let change = ChangeRec {
+                change: set(thing, field, to.to_value()),
+                rest: Rest::new(),
+            };
+            w3e_effect(seq, thing, Audience::Everyone, Body::Changes(vec![change]))
+        };
+        let built = w3e_packet(
+            &h,
+            vec![
+                i3948_create(&h, 0, thing, h.zone, 3),
+                write(1, 41, built_kept),
+                write(2, 42, built_open),
+            ],
+        );
+        actual.apply_bytes(&built).unwrap();
+        let entry = replica::rules::json::parse(
+            r#"{"state": {"kept": {"n": 41, "audience": {"rule": "owner"}},
+                "open": {"n": 42, "audience": {"rule": "everyone"}}}}"#,
+        )
+        .unwrap();
+        let closed = Closed::of(&[(
+            replica::world_model::plain(h.kinds[3].as_str()).to_owned(),
+            entry,
+        )]);
+        let start = PublicStart {
+            root: &views,
+            header: &h,
+            key: key(&h),
+            initial: actual.frozen(),
+            record: 0,
+            checkpoint: None,
+            text: None,
+            names: None,
+            clock_seed: None,
+            history: None,
+        };
+        let mut out = PublicWriter::open_hiding(start, &store, closed.clone()).unwrap();
+        let seed = object_map(&out.get(&out.seed).unwrap()).unwrap();
+        assert_eq!(seed.get(&18).cloned(), keeps.then_some(Value::Uint(1)));
+        assert_eq!(seed.get(&17), Some(&Value::Uint(2)), "as before");
+        assert_eq!(out.keeps, keeps);
+        assert_eq!(i3948_holds(&out.player, built_kept), !keeps, "as built");
+        assert!(i3948_holds(&out.player, built_open));
+        let p = w3e_packet(&h, vec![write(3, 41, set_kept), write(4, 42, set_open)]);
+        actual.apply_bytes(&p).unwrap();
+        out.push(1, &p).unwrap();
+        out.flush().unwrap();
+        assert_eq!(i3948_holds(&out.player, set_kept), !keeps, "an entry");
+        assert!(i3948_holds(&out.player, set_open));
+        assert_eq!(
+            out.player.state(),
+            &shown(
+                &h,
+                Some((&closed, true)),
+                keeps.then_some(&out.inside),
+                actual.tree()
+            )
+            .unwrap()
+        );
+    }
+    KEEPS_NEW.set(true);
 }
