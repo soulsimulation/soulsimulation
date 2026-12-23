@@ -47,45 +47,26 @@ jobs:
         run: |
           export V2_BIN="$PWD/kit/bin/linux-x64" V2_REPLICA_PKG="$PWD/kit/lib"
           node trial/tools/release/probe/undo-sky.mjs --checkout engine --dir engine/.local/undo
-  tests:
+  first:
     if: github.ref == 'refs/heads/trial/undo-sky'
-    name: undo tests
+    name: undo first time
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { path: engine, ref: 77619db8bfbb36f6d5bb48155c04f18a5263a790, fetch-depth: 50, persist-credentials: false }
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with: { package_json_file: engine/package.json }
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: 22 }
-      - name: The page's side
-        if: false # run 51363087572, and the page is as it was
-        working-directory: engine
-        run: |
-          pnpm install --frozen-lockfile
-          node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/v2-engine/creator-socket.test.ts
-          (cd apps/web && pnpm exec tsc --noEmit -p .)
-      - name: The undo's tests, with the change and with each half of it taken out
+        with: { path: engine, ref: 4972b2e424b6f8378fbe4b0f9acaa4dedb386865, fetch-depth: 50, persist-credentials: false }
+      - name: Each of the world's fields set for the first time and undone, with the change and without it
         working-directory: engine/v2
         run: |
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal --component clippy --no-self-update
-          f=crates/sim/src/edit/undo/mod.rs
-          out() { grep -E '^test .*(FAILED|i9771|a4_)|^test result|^error|panicked|undo.conflict' | cut -c1-260 || true; }
-          for name in now weather-in-part end-alone-not-compared; do
-            git checkout -q HEAD -- $f
-            case $name in
-              weather-in-part) sed -i '/with_weather(tree, &mut writes, before);/d' $f ;;
-              end-alone-not-compared) sed -i 's/SKY\[\*which\].contains(&k) || ends(k);/SKY[*which].contains(\&k) || (false \&\& ends(k));/' $f ;;
-            esac
-            test $name = now || ! git diff --quiet -- $f || { echo "$name: nothing changed"; exit 1; }
-            echo "THE CODE: $name"; git diff --stat -- $f
-            { cargo test --locked -p sim --lib edit::undo 2>&1 | out; } || test $name != now
-            test $name = now || continue
-            { cargo test --locked -p worldd --lib -- i9771 a_creators_weather undo_twice_and_redo 2>&1 | out; } || test $name != now
-          done
-          git checkout -q HEAD -- $f
-          echo "THE CODE: now, sim's edit tests, clippy"
-          cargo test --locked -p sim --lib edit:: 2>&1 | out
+          out() { grep -E '^test .*(FAILED|i9804)|^test result|^error|panicked|^field ' | cut -c1-260 || true; }
+          echo "THE CODE: with the change"
+          cargo test --locked -p replica --lib -- i9804 2>&1 | out
+          cargo test --locked -p sim --lib -- edit:: 2>&1 | out
+          echo "THE CODE: without the unset values"
+          git checkout -q HEAD~1 -- crates/replica/src
+          git diff --cached --stat
+          { cargo test --locked -p sim --lib -- i9804 2>&1 | grep -E '^test |panicked|left:|right:' | cut -c1-260; } && { echo "it passes without the change"; exit 1; } || true
+          git reset -q --hard HEAD
           cargo clippy --locked -p replica -p sim -p worldd --all-targets -- -D warnings 2>&1 | tail -3
