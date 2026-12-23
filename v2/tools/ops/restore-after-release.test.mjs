@@ -10,6 +10,9 @@
 // nothing is left; with the template its release made (`--templates`), it comes back. So is a world whose copy of its
 // own support in the bucket does not fit it: that copy is taken away whole, and the template's fork is used if it fits.
 //
+// Beside the newest support the bucket keeps every one the world has had, from which record of its log on each was in
+// force. When the newest does not fit, or is from past the end of the log that is left, the one before it is taken.
+//
 // The second case is an imported world (seeded, not forked) that kept its own entry of a kind a release changed: the way
 // `restore.md` gives for it ("An imported world") brings that entry back, and the bucket keeps the world's own support.
 //
@@ -25,7 +28,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, pbkdf2Sync, randomBytes } from 'node:crypto';
 import { closeSync, constants, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -39,7 +42,7 @@ const MADE_BIN = process.env.MADE_BIN ? resolve(process.env.MADE_BIN) : BIN;
 const MADE_ROOT = process.env.MADE_ROOT ? resolve(process.env.MADE_ROOT) : null;
 const NAME = 'pond-village', SLUG = 'made-before', CREATOR = `${'ab'.repeat(16)}:1`, SCOPE = 'cd'.repeat(16);
 /** What a world's start reads beside its log (world_restore.rs SUPPORT and the header). */
-const SUPPORT = ['world.json', 'facts.json', 'facts.courses', 'header', 'header.kinds', 'world.kinds', 'boot', 'bodies.json', 'births.json', 'entry.json', 'moves.json', 'stock.json', 'library', 'entries', 'hatches'];
+const SUPPORT = ['world.json', 'facts.json', 'facts.courses', 'header', 'header.kinds', 'world.kinds', 'boot', 'bodies.json', 'births.json', 'entry.json', 'moves.json', 'stock.json', 'library', 'entries', 'entries.held', 'hatches'];
 
 const sh = (program, args, opt = {}) => spawnSync(program, args, { encoding: 'utf8', timeout: 600_000, maxBuffer: 1 << 28, ...opt });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -135,6 +138,18 @@ function fetched(d, name, instance, store, env) {
   return to;
 }
 
+/** A copy in the bucket as the shipper seals it (`Key` in `directoryd`'s `backup.rs`), for the key of its object. */
+const PASS = 'a test passphrase, never production\'s', secret = () => pbkdf2Sync(PASS, 'souls/backup/1', 100_000, 32, 'sha256');
+function opened(bytes, key) {
+  const c = createDecipheriv('aes-256-gcm', secret(), bytes.subarray(4, 16)).setAAD(Buffer.from(key)).setAuthTag(bytes.subarray(-16));
+  return Buffer.concat([c.update(bytes.subarray(16, -16)), c.final()]);
+}
+function sealed(plain, key) {
+  const nonce = randomBytes(12), c = createCipheriv('aes-256-gcm', secret(), nonce).setAAD(Buffer.from(key));
+  return Buffer.concat([Buffer.from('SB1\n'), nonce, c.update(plain), c.final(), c.getAuthTag()]);
+}
+const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
+
 /** The world's facts and support, file by file, as bytes. */
 function support(dir) {
   const out = {};
@@ -191,7 +206,7 @@ test('a world made from pond-village before a release comes back from its backup
     // A world whose support never shipped (its last start was on a build from before this): the template's fork, checked.
     const bare = join(d, 'backup-bare');
     cpSync(backup, bare, { recursive: true });
-    for (const f of files(bare).filter((f) => /\/support[^/]*$/.test(f))) rmSync(join(bare, f));
+    for (const f of files(bare).filter((f) => /\/support([^/]*$|s\/)/.test(f))) rmSync(join(bare, f));
     const bareEnv = { ...env, SOULS_BACKUP_URL: `folder:${bare}` };
     const refused = restore(d, 'refused', instance, after, store, bareEnv);
     console.log(`the same with no support of its own in the bucket: exit ${refused.r.status}\n${refused.r.stdout}${refused.r.stderr}`);
@@ -242,11 +257,19 @@ test('a world made from pond-village before a release comes back from its backup
     assert.ok(copy && existsSync(join(backup, copy)), 'both worlds shipped their support under one name');
     cpSync(backup, unfit, { recursive: true });
     copyFileSync(join(otherBackup, copy), join(unfit, copy));
-    const unfitEnv = { ...env, SOULS_BACKUP_URL: `folder:${unfit}` };
+    const unfitEnv = { ...env, SOULS_BACKUP_URL: `folder:${unfit}` }, none = join(d, 'no-templates');
+    mkdirSync(none);
+    // Beside it lies the one the world started with, kept under where in its log it came into force: that one is taken.
+    const kept = restore(d, 'unfit-then-kept', instance, none, store, unfitEnv);
+    console.log(`the newest copy does not fit, the one kept beside it does: exit ${kept.r.status}\n${kept.r.stdout}${kept.r.stderr}`);
+    assert.equal(kept.r.status, 0);
+    assert.match(kept.r.stdout, /^support: the bucket's copy of the world's own does not fit its facts and header \(.+\): not used: its newest copy$/m);
+    assert.match(kept.r.stdout, /^support: the world's own, from its stores: the one in force from record \d+ of claim 1, [0-9a-f]{12}; none taken from --from$/m);
+    assert.deepEqual(support(kept.to), own, 'the same bytes, and no file of the unfit copy');
+    // And with none kept beside it, as a program from before that leaves the bucket.
+    for (const f of files(unfit).filter((f) => /\/supports\//.test(f))) rmSync(join(unfit, f));
     const notUsed = /support: the bucket's copy of the world's own does not fit its facts and header \(.+\): not used/;
     // With no template at all, and with one that does not fit either: refused, and nothing of the copy is left.
-    const none = join(d, 'no-templates');
-    mkdirSync(none);
     for (const [name, templates, why] of [['unfit-alone', none, 'there is no fork of pond-village to use instead'], ['unfit-both', after, `the pond-village in ${after} is not the one made-before was made from`]]) {
       const no = restore(d, name, instance, templates, store, unfitEnv);
       console.log(`${name}: the bucket's own copy does not fit: exit ${no.r.status}\n${no.r.stdout}${no.r.stderr}`);
@@ -300,6 +323,8 @@ test('an imported world that kept an entry of its own comes back with it, and th
     const plan = sh(join(BIN, 'worldd'), ['entries', 'plan', '--dir', world, '--kinds', next]);
     console.log(`the next release, offered to the world: exit ${plan.status}\n${plan.stdout}${plan.stderr}`);
     assert.match(plan.stdout, /^kept: entries\.slot-removed: .*eden:bench: slot right is gone/m, 'the world keeps its own bench');
+    // What a release's stage then leaves in its folder: which kinds it holds, and why.
+    writeFileSync(join(world, 'entries.held'), '{"held":[{"kind":"eden:bench","why":"entries.slot-removed: slot right is gone"}],"pinned":0}\n');
 
     const instance = JSON.parse(readFileSync(join(world, 'world.json'), 'utf8')).name;
     const machine = join(d, 'machine'), store = join(machine, 'directory'), backup = join(d, 'backup'), key = join(d, 'backup.key');
@@ -311,6 +336,34 @@ test('an imported world that kept an entry of its own comes back with it, and th
     const entries = (dir) => Object.fromEntries(Object.entries(support(dir)).filter(([f]) => f.startsWith('entries/')));
     const differing = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((f) => a[f] !== b[f]);
     assert.ok(Object.keys(entries(world)).length > 100, 'the lost world had its entries');
+
+    // A release changed its entries, and the machine was lost before the first piece of the log after that was off it: the
+    // log in the store ends before that support came into force. The one before it is the world's, and is taken.
+    const late = join(d, 'late-backup'), [first] = files(backup).filter((f) => /\/supports\//.test(f));
+    cpSync(backup, late, { recursive: true });
+    const newest = first.replace(/\/supports\/.*/, '/support'), plain = opened(readFileSync(join(late, first)), first);
+    const file = Buffer.from('entries/late.json'), text = Buffer.from('{"format":"souls-entry/1","kind":"eden:late"}');
+    const later = Buffer.concat([plain, u32(file.length), file, u32(0), u32(text.length), text]);
+    const after = first.replace(/[^/]*$/, `${'2'.padStart(20, '0')}-${'9000000'.padStart(20, '0')}-${createHash('sha256').update(later).digest('hex')}`);
+    for (const f of [newest, after]) writeFileSync(join(late, f), sealed(later, f));
+    const lateEnv = { ...env, SOULS_BACKUP_URL: `folder:${late}` };
+    const passed = (dir) => sh(join(BIN, 'ops'), ['world-restore', instance, '--to', dir, '--store', `folder:${store}`], { env: lateEnv });
+    const early = passed(join(d, 'late-early'));
+    console.log(`the newest support is from past the end of the log: exit ${early.status}\n${early.stdout}${early.stderr}`);
+    assert.equal(early.status, 0);
+    for (const which of ['the one in force from record 9000000 of claim 2, [0-9a-f]{12}', 'its newest copy']) {
+      assert.match(early.stdout, new RegExp(`^support: the bucket's copy of the world's own is in force only past the end of the log restored \\(\\d+ records\\): not used: ${which}$`, 'm'));
+    }
+    assert.match(early.stdout, /^support: the world's own, from its stores: the one in force from record \d+ of claim 1, [0-9a-f]{12}; none taken from --from$/m);
+    assert.deepEqual(differing(support(join(d, 'late-early')), own), []);
+    // With that one damaged, the later one is better than none: it is taken, and the line says what it is.
+    writeFileSync(join(late, first), readFileSync(join(late, first)).subarray(0, 1_000));
+    const rather = passed(join(d, 'late-rather'));
+    console.log(`and the one before it does not open: exit ${rather.status}\n${rather.stdout}${rather.stderr}`);
+    assert.equal(rather.status, 0);
+    assert.match(rather.stdout, /^support: the bucket's copy of the world's own does not open \(backup-sealed: .+\): not used: the one in force from record \d+ of claim 1, /m);
+    assert.match(rather.stdout, /^support: the world's own, from its stores: the one in force from record 9000000 of claim 2, [0-9a-f]{12}, from past the end of the log restored: no earlier one fits; /m);
+    assert.deepEqual(differing(support(join(d, 'late-rather')), own), ['entries/late.json']);
 
     // The way in restore.md: what the bucket holds, then the restore with that support. It is the lost world's.
     const scratch = fetched(d, 'scratch', instance, store, env);

@@ -40,7 +40,10 @@
 //!    The rest of a world's support is one of its stores too (#9580: `boot`, `entries/` and the others as one copy,
 //!    `support`, shipped at the world's start and when a file of it has changed). When the bucket holds it, the
 //!    support is the world's own and nothing is copied from `--from`; a fork's is first checked as its start checks
-//!    it ([`worldd::boot::fork_fits`]), and one that does not fit is not used at all. A world whose support never
+//!    it ([`worldd::boot::fork_fits`]), and one that does not fit is not used at all. Beside the newest the bucket
+//!    keeps every one the world has had, each from the record of the log on from which it was in force: the one taken is
+//!    the newest that is not past the end of the log restored, that opens and that fits ([`backup::supports_for`]). A
+//!    line names it, and one each that was passed over and why. A world whose support never
 //!    shipped gets `--from`'s as before, and a fork's is then checked the same way: a template a release changed
 //!    since the world was made is refused (`restore-support-mismatch`), as is a fork with no `facts.json` of its own
 //!    in the bucket (`restore-no-facts`), never restored to a folder its start refuses. `--from-only` leaves the
@@ -77,7 +80,7 @@ const EPOCH: u64 = 1;
 
 /// What the release's bundle gives a placed world's folder (a seed's or a fork's), copied from `--from`. Everything else
 /// in a folder is the bucket's, rebuilt by the world at its start, or allowed to be lost (`restore.md`).
-pub const SUPPORT: [&str; 13] = [
+pub const SUPPORT: [&str; 14] = [
     "world.json",
     "facts.json",
     "facts.courses",
@@ -92,6 +95,7 @@ pub const SUPPORT: [&str; 13] = [
     "stock.json",
     "library",
     "entries",
+    backup::ENTRIES_HELD,
 ];
 
 /// Folders of support beside [`SUPPORT`]'s, copied whole.
@@ -332,11 +336,13 @@ fn restore(args: &[String], began: &mut bool) -> R<()> {
     io(&to, std::fs::write(to.join("header"), &header))?;
     // O20: the world's own stores, keyed by its lineage, from the backup's bucket (read only too).
     let lineage = to_hex(&world.lineage);
-    // `--from-only`: the bucket's copy of the world's support stays there, and `--from`'s is the one used.
-    let but: &[&str] = if from_only { &["support"] } else { &[] };
-    let restored = match Bucket::from_env().transpose()?.map(Bucket::for_world) {
-        Some(b) => backup::restore_world_but(&ReadOnly(b), &lineage, &to, but)?,
-        None => backup::restore_world_but(&store, &lineage, &to, but)?,
+    // Its support is chosen among those the bucket keeps, once its facts are there to check it by.
+    let backups = Bucket::from_env()
+        .transpose()?
+        .map(|b| ReadOnly(b.for_world()));
+    let mut restored = match &backups {
+        Some(b) => backup::restore_world_but(b, &lineage, &to, &["support"])?,
+        None => backup::restore_world_but(&store, &lineage, &to, &["support"])?,
     };
     // The label the log was fetched under, written after the world's stores: a shipped label never overrides it.
     if let Some(g) = &generation {
@@ -345,38 +351,31 @@ fn restore(args: &[String], began: &mut bool) -> R<()> {
             std::fs::write(to.join(supervisor::GENERATION_FILE), format!("{g}\n")),
         )?;
     }
+    // `--from-only`: the bucket's copies of the world's support stay there, and `--from`'s is the one used.
+    let label = generation.as_deref();
+    let (support, unfit) = match &backups {
+        _ if from_only => (None, false),
+        Some(b) => own_support(b, &lineage, label, end, fork, &to)?,
+        None => own_support(&store, &lineage, label, end, fork, &to)?,
+    };
+    let own = support.is_some();
+    restored.extend(support);
     for r in &restored {
         say(&format!(
             "store {}: {} files, {} bytes",
             r.name, r.files, r.bytes
         ));
     }
-    // #9580: the world's own support, when its stores shipped it: one copy, read together, so it is whole. A fork's is
-    // checked as its start checks it; one that does not fit is taken away whole, never mixed with `--from`'s.
+    if unfit && from.is_none() {
+        return refuse(
+            "restore-support-mismatch",
+            "no copy of the world's support in the bucket fits its facts and header, and no --from is given",
+        );
+    }
     let has = |name: &str| restored.iter().any(|r| r.name == name && r.files > 0);
     let pinned = to_hex(&f.record.build);
-    let mut own = has("support");
-    if own
-        && fork
-        && let Err(why) = worldd::boot::fork_fits(&to)
-    {
-        for name in backup::SUPPORT {
-            let p = to.join(name);
-            let _ = std::fs::remove_dir_all(&p).or_else(|_| std::fs::remove_file(&p));
-        }
-        say(&format!(
-            "support: the bucket's copy of the world's own does not fit its facts and header ({why}): not used"
-        ));
-        own = false;
-        if from.is_none() {
-            return refuse(
-                "restore-support-mismatch",
-                "the bucket's copy of the world's support does not fit its facts and header, and no --from is given",
-            );
-        }
-    }
     if own {
-        say("support: the world's own, from its stores; none taken from --from");
+        // Its own ([`own_support`] named it); nothing is taken from `--from`.
     } else if let Some(f) = &from {
         // Nothing of the world's own says which facts it was made from: a fork's facts would then be the support's,
         // which fit themselves. Only a support the operator forces is taken so.
@@ -419,6 +418,73 @@ fn restore(args: &[String], began: &mut bool) -> R<()> {
         to_hex(&f.record.build)
     ));
     Ok(())
+}
+
+/// The world's own support from the bucket (#9580), laid into `to`: the first that opens and fits of those
+/// [`backup::supports_for`] names for a log up to record `end`, each one copy that was read together. A fork's is
+/// checked as its start checks it. One that does not fit is taken away whole, never mixed with another. Says which it
+/// took, and of each it passed over why. Second: whether there were any and none was taken.
+fn own_support(
+    bucket: &impl Store,
+    lineage: &str,
+    generation: Option<&str>,
+    end: u64,
+    fork: bool,
+    to: &Path,
+) -> R<(Option<backup::Restored>, bool)> {
+    let key = backup::Key::from_env().transpose()?;
+    let all = backup::supports_for(bucket, key.as_ref(), lineage, generation, end)?;
+    let Some(key) = key else {
+        return Ok((None, false));
+    };
+    let not_used =
+        |why: &str, what: &str| {
+            say(&format!(
+                "support: the bucket's copy of the world's own {why}: not used: {what}"
+            ))
+        };
+    for (i, f) in all.iter().enumerate() {
+        let files = match backup::found(bucket, &key, f) {
+            Err(e) if e.name == "store-unreachable" => return Err(e),
+            Err(e) => {
+                not_used(&format!("does not open ({}: {})", e.name, e.detail), &f.what);
+                continue;
+            }
+            Ok(files) => files,
+        };
+        let bytes = backup::lay_support(&files, to)?;
+        if fork && let Err(why) = worldd::boot::fork_fits(to) {
+            for name in backup::SUPPORT {
+                let p = to.join(name);
+                let _ = std::fs::remove_dir_all(&p).or_else(|_| std::fs::remove_file(&p));
+            }
+            let why = format!("does not fit its facts and header ({why})");
+            not_used(&why, &f.what);
+            continue;
+        }
+        let past = format!("is in force only past the end of the log restored ({end} records)");
+        for late in all[i + 1..].iter().filter(|l| l.late && !f.late) {
+            not_used(&past, &late.what);
+        }
+        let late = match f.late {
+            true => ", from past the end of the log restored: no earlier one fits",
+            false => "",
+        };
+        say(&format!(
+            "support: the world's own, from its stores: {}{late}; none taken from --from",
+            f.what
+        ));
+        return Ok((
+            Some(backup::Restored {
+                name: "support".into(),
+                path: to.to_path_buf(),
+                files: files.len(),
+                bytes,
+            }),
+            false,
+        ));
+    }
+    Ok((None, !all.is_empty()))
 }
 
 /// The folder's `checkpoints/` and `log` from the shipped checkpoint (`record` and its bytes) and the pieces through

@@ -231,6 +231,8 @@ struct Look {
     /// The hashes of the folder's copies, for the write.
     hashes: BTreeMap<&'static str, [u8; 32]>,
     log: Log,
+    /// How many of its supports the bucket keeps ([`backup::Supports`]), of every store generation, and their bytes.
+    kept: (usize, u64),
 }
 
 struct Machine {
@@ -371,12 +373,15 @@ fn ship(args: &Args) -> R<i32> {
             },
         }
     }
+    let kept = looks.iter().flatten().map(|l| l.kept);
+    let (kept, kept_bytes) = kept.fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
     let logs = match args.in_release {
         true => "their logs not looked at".to_owned(),
         false => format!("{logless} without their log"),
     };
     say(&format!(
-        "support-ship: {} worlds: {fit} fit, {missing} missing, {logs}, {unread} unread{}; {} bytes read in {} ms",
+        "support-ship: {} worlds: {fit} fit, {missing} missing, {logs}, {unread} unread{}; supports kept: {kept}, \
+         {kept_bytes} bytes; {} bytes read in {} ms",
         places.len(),
         match passed {
             0 => String::new(),
@@ -797,6 +802,9 @@ impl<S: Store> Store for Asked<S> {
     fn put(&self, key: &str, _: &[u8], _: When) -> R<String> {
         refuse("store-error", format!("{key}: only read here"))
     }
+    fn list(&self, prefix: &str) -> R<Vec<String>> {
+        Self::again(|| self.0.list(prefix))
+    }
 }
 
 /// The bucket's object under `k`: its ETag, its files, or its sealed bytes when they do not open (damaged, or sealed
@@ -990,6 +998,7 @@ fn look(m: &Machine, p: &Place, logs: Option<&Bucket>) -> R<Look> {
             there.insert(name, (o, e.ship_s));
         }
     }
+    let kept_all = supports(m, p)?;
     // The bucket first, the folder after: a world that ships in between is never taken for one with an older copy
     // without its folder's change being young.
     let (mine, whole) = folder(p)?;
@@ -1021,6 +1030,7 @@ fn look(m: &Machine, p: &Place, logs: Option<&Bucket>) -> R<Look> {
             states: states.into(),
             hashes: BTreeMap::new(),
             log,
+            kept: kept_all,
         })
     };
     let whole = match whole {
@@ -1069,7 +1079,20 @@ fn look(m: &Machine, p: &Place, logs: Option<&Bucket>) -> R<Look> {
         states,
         hashes,
         log,
+        kept: kept_all,
     })
+}
+
+/// How many of the world's supports the bucket keeps beside the newest, and their bytes. Nothing takes one away, so this
+/// is where their growth is seen.
+fn supports(m: &Machine, p: &Place) -> R<(usize, u64)> {
+    let bucket = Asked(&m.bucket);
+    let keys = bucket.list(&backup::Supports::of(&to_hex(&p.world.lineage), None).0)?;
+    let mut bytes = 0;
+    for k in &keys {
+        bytes += bucket.head(k)?.map_or(0, |(len, _)| len);
+    }
+    Ok((keys.len(), bytes))
 }
 
 /// Who else holds the world's claim, if this folder's last one (`token`) is not in force: what a world's own shipper
@@ -1107,13 +1130,14 @@ fn unfit(h: &Held, mine: &Files) -> State {
     }
 }
 
-/// The files of the bucket's copy that the folder lacks, but for its entries: `boot` names those, so a whole folder has
-/// all it should, and a release may take one away. Of the rest nothing says whether they were taken away or lost.
+/// The files of the bucket's copy that the folder lacks, but for its entries and the list of those it held: `boot` names
+/// the entries, so a whole folder has all it should, and a release may take one away, and that list with them. Of the rest
+/// nothing says whether they were taken away or lost.
 fn lost(there: &Files, mine: &Files) -> Vec<String> {
     let has = |n: &str| mine.iter().any(|(f, _)| f == n);
     let names = there.iter().map(|(n, _)| n);
     names
-        .filter(|n| !n.starts_with("entries/") && !has(n))
+        .filter(|n| !n.starts_with("entries/") && *n != backup::ENTRIES_HELD && !has(n))
         .cloned()
         .collect()
 }
@@ -1327,6 +1351,9 @@ fn about(l: &Look) -> String {
         Log::To(at, Err(why)) => out.push_str(&format!("; its log to record {at}; {why}")),
         Log::Missing(why) if lacks(l).is_some() => out.push_str(&format!("; its log: {why}")),
         _ => {}
+    }
+    if let (n @ 1.., bytes) = l.kept {
+        out.push_str(&format!("; its supports kept: {n}, {bytes} bytes"));
     }
     out
 }

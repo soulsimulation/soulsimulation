@@ -25,13 +25,17 @@ Each has one owning program; the list says how each is copied.
 The log and its checkpoints are listed too, as `o3`: O3 ships them. A task that adds a store adds a line;
 `cargo test -p backup` makes a data folder with every program's own open calls and fails on any file no line covers.
 
-**The copy.** SQLite's online backup, never a file copy. A folder is listed before and after its files are read,
-and read again when it changed meanwhile; one that cannot be read is a failure of that store, never an empty folder, and
-nothing is sent. Each copy is sealed (AES-256-GCM, the object's key bound
-in) under a key derived from the recovery passphrase, and put at `store/<name>` (a world's at
-`store/worlds/<world>/<name>`) in the world's bucket, beside O3's `part/` pieces. The bucket holds the newest copy of
-each store. The shape is today's offsite target's: an S3-compatible bucket and its key pair
-(`BACKUP_OFFSITE_URL`, `BACKUP_S3_KEY_ID`, `BACKUP_S3_SECRET`; W8's S3 client reads them as `DIRECTORY_STORE_*`).
+**The copy.** SQLite's online backup, never a file copy. A folder is listed before and after its files are read, and
+read again when it changed meanwhile; one that cannot be read is a failure of that store, never an empty folder, and
+nothing is sent. Each copy is sealed (AES-256-GCM, the object's key bound in) under a key derived from the recovery
+passphrase, and put at `store/<name>` (a world's at `store/worlds/<world>/<name>`) in the world's bucket, beside O3's
+`part/` pieces. The bucket holds the newest copy of each store. Of a world's support it also keeps every one the world
+has had, at `store/worlds/<world>/supports/<epoch>-<record>-<hash>`: the epoch of the claim that shipped it, how many
+records the world's log had when it came into force, and the hash of the copy (under `supports/g/<label>/` for a world
+with a store generation of its own). Each is written once, when it changed, and nothing takes one away: 2.5 to 13 MB
+for each release that changes a world's entries. A world with no store ships only its newest. The shape is today's
+offsite target's: an S3-compatible bucket and its key pair (`BACKUP_OFFSITE_URL`, `BACKUP_S3_KEY_ID`,
+`BACKUP_S3_SECRET`; W8's S3 client reads them as `DIRECTORY_STORE_*`).
 
 **The recovery key** is a passphrase kept off the machine: the maintainer's password manager and the repository
 secret `BACKUP_RECOVERY_PASSWORD`, as today's ([operations.md](../../../docs/operations.md#off-site-copy)). A
@@ -104,9 +108,12 @@ v2/target/release/ops support-ship   # puts what is missing into the bucket, rea
   that does not run and whose folder is whole. The older copy is put aside in the bucket first, and a line says where:
   `replaced <world>: support, ... is kept at aside/support-ship/<hash>/<key>`. It is not replaced when it has a file
   the folder lacks and `boot` does not name (`library`, `hatches`, `births.json`, `stock.json`, `header.kinds`,
-  `world.kinds`): the folder may have lost it, and the line names it. Damage inside such a file is not found.
+  `world.kinds`): the folder may have lost it, and the line names it. The list of the kinds it holds (`entries.held`)
+  comes and goes with releases and is no such file. Damage inside such a file is not found.
 - To bring an older copy back, copy the object `aside/support-ship/<hash>/<key>` over `<key>` in the bucket, as it is:
   it is sealed for that key. The world must not run, for a running one ships its folder's again.
+- Each line and the last one say how many supports the bucket keeps beside the newest, and how large they are: `its
+  supports kept: <n>, <bytes> bytes`. This command writes none of those; a world does, at its start.
 - `--in-release` does not look at the logs. A world whose three copies fit is `support-fits` there, never `fits`.
 - It writes only where nothing lies, deletes nothing, and stops, starts and locks no world. It can be run again after it
   was stopped halfway, and beside another run. It refuses while a release runs, and stops before it writes when more
