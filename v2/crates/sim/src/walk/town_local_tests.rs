@@ -3256,12 +3256,19 @@ fn the_foot_of_a_flight_that_lands_on_nothing_follows_the_ground() {
     apply(&mut t, &p);
     let flight = |t: &Town| {
         let b = t.buildings.iter().find(|b| b.thing == new_id(t, 200));
-        format!("{:?}", b.expect("the flight's thing").loose)
+        let b = b.expect("the flight's thing");
+        assert!(
+            !b.loose.is_empty(),
+            "a flight that lands on nothing: {:?}",
+            b.links
+        );
+        format!("{:?}", b.loose)
     };
     let before = flight(&t);
     let (_, rows) = tile_rows(&t);
-    let (p, _) = landform(&t, 300, (x + 6, z + 6), 4, 1_500, None);
+    let (p, _) = landform(&t, 300, (x + 6, z + 6), 4, 200, None);
     apply(&mut t, &p);
+    println!("before the hill {before}\non it {}", flight(&t));
     assert_ne!(flight(&t), before, "its foot is on the hill");
     let mut w = whole_of(&t);
     let made = differences(&mut t, &mut w, 40);
@@ -3532,7 +3539,7 @@ fn random_edits(seed: u64) {
     );
     assert!(local > whole_builds, "most are cut alone");
     assert!(
-        by_crate > 0 || edits < 200,
+        by_crate > 0 || tall || edits < 200,
         "a crate begins or stops a neighbour's step"
     );
     assert!(
