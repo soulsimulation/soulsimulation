@@ -199,10 +199,10 @@ pub(crate) fn way_closed(
 /// `words` of an act refused `out-of-reach` whose walk stopped short, with who stands on its line (`by`, [`closed_by`],
 /// #9344): how far it is, who is in the way, and one next step. A step that says to stand somewhere is a point the walk
 /// was just stopped from reaching, so theirs is said instead; any other stays. Words that name who is in the way already
-/// are left as they are.
+/// are left as they are, and so are those that say no place there is reached on foot, whoever steps aside.
 fn held_short(words: &str, by: &str) -> String {
     const NEXT: &str = "; next: ";
-    if words.contains(" in the way") {
+    if words.contains(" in the way") || words.contains("not joined on foot") {
         return words.to_owned();
     }
     let (far, next) = words.split_once(NEXT).unwrap_or((words, "stand"));

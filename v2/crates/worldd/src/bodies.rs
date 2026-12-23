@@ -3909,13 +3909,11 @@ impl Bodies {
         self.end_move(id, false)
     }
 
-    /// Who stands on the line the walk of `body` has (#9344, [`sim::walk::stall::closers`]), as its Soul may be told it
-    /// ([`crate::acts::way_closed`]): none without a walk or a line, or with nobody on it. No route is searched.
+    /// Who closes the way of `body`'s walk (#9344, [`sim::unstick::Ladder::closers`]), as its Soul may be told it
+    /// ([`crate::acts::way_closed`]): none without a walk that stands still on its line, or with nobody on it.
     pub fn way_closed(&self, tree: &Tree, body: Id) -> Option<String> {
-        let m = self.runner.controller.body(body)?;
-        let (node, p) = (sim::walk::node_of(m), m.pose.position);
-        let aim = self.unstuck.ladder.line(&self.town, body, node)?;
-        let by = sim::walk::stall::closers(&self.runner.controller, body, node, [p.x, p.z], aim);
+        let ladder = &self.unstuck.ladder;
+        let by = ladder.closers(&self.runner, &self.town, body)?;
         crate::acts::way_closed(&self.closed, tree, body, by)
     }
 

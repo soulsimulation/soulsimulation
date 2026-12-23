@@ -619,6 +619,8 @@ const LAYOUTS: [Layout; 9] = {
 
 /// The layout the next world is made in (a world's bodies are made by a function that takes nothing).
 static LAYOUT: std::sync::Mutex<Layout> = std::sync::Mutex::new(LAYOUTS[0]);
+/// Held by the one test that makes its worlds in layouts at a time.
+static IN_LAYOUTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Who stands in `l`, the nearest to the asker first.
 fn standers(l: &Layout) -> Vec<(Id, Vec3)> {
@@ -684,6 +686,7 @@ fn world_as(l: &Layout) -> Replica {
 /// distance. It is never sent to a point past them. Behind a wall nobody is blamed.
 #[test]
 fn i9344_an_act_and_a_walk_are_told_the_same_of_a_closed_way() {
+    let _one = IN_LAYOUTS.lock().unwrap_or_else(|e| e.into_inner());
     let inside = Vec3::new(sofa_at().x + 1_000_000, 0, sofa_at().z + 1_000_000);
     let show = replica::world_model::show;
     let mut wrong = Vec::new();
@@ -739,4 +742,55 @@ fn i9344_an_act_and_a_walk_are_told_the_same_of_a_closed_way() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// #9344: a walk whose own time limit ends it while it walks freely says what it always said, whoever is within a metre
+/// ahead on its line: one who stands there, or one who walks ahead of it, and shown to it or not. Only a walk that stood
+/// still says who closed its way.
+#[test]
+fn i9344_a_walk_cut_short_while_it_walks_blames_nobody() {
+    let _one = IN_LAYOUTS.lock().unwrap_or_else(|e| e.into_inner());
+    // Through the pen's gap to a point inside.
+    let inside = Vec3::new(sofa_at().x + 1_900_000, 0, sofa_at().z);
+    for (says, stand, limit, ahead) in [
+        ("one stands ahead", &[700][..], 900_000, false),
+        ("one walks ahead", &[1_700][..], 1_500_000, true),
+    ] {
+        for hidden in [0, 1] {
+            let l = Layout {
+                says,
+                stand,
+                apart: hidden,
+                stay: !ahead,
+                walled: false,
+            };
+            *LAYOUT.lock().unwrap() = l;
+            let run = lockstep_on(world_as(&l), pen_as_set);
+            let first = standers(&l)[0].0;
+            let on = ahead.then(|| {
+                let to = Vec3::new(sofa_at().x + 1_000_000, 0, sofa_at().z + 1_000_000);
+                arrive(
+                    &run,
+                    1,
+                    intent_bytes(first, 1, "test:walk", Some(ground()), point(to)),
+                )
+            });
+            let until = 50_000 + limit;
+            let walk = super::crowd_5605::intent_until(w1(), 1, point(inside), until);
+            let rx = arrive(&run, 1, walk);
+            run_to(&run, until / 50_000 + 3);
+            let (_, how, words) = ended(&rx);
+            let at = stood(&run.store);
+            run.stop();
+            drop(on);
+            let far = apart(
+                at[&w1()],
+                at.get(&first).copied().unwrap_or(standers(&l)[0].1),
+            );
+            println!("#9344: {says}, hidden {hidden}: {how:?}, {far} um from it: {words}");
+            assert_eq!(how, Err(answers::TIMED_OUT.to_owned()), "{says}: {words}");
+            assert!(far < 1_000_000, "{says}: within a metre: {far}");
+            assert_eq!(words, answers::TIMED_OUT_NEXT, "{says}, hidden {hidden}");
+        }
+    }
 }
