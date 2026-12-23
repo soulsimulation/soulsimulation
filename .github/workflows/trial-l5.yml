@@ -1,0 +1,55 @@
+name: trial-l5
+on:
+  push:
+    branches: ['trial/l5-generation-*']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '1'
+jobs:
+  kept-words:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Format, the kept words' tests, each rule taken out
+        working-directory: v2
+        run: |
+          set +e
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
+          cargo fmt --all
+          echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
+          git checkout -q -- .
+          skip='^\s*(Compiling|Downloaded|Downloading|Checking) '
+          f=crates/sim/src/text/mod.rs; bad=0
+          cargo test -p sim --locked --test text 2>&1 | grep -vE "$skip" | tail -n 60; a=${PIPESTATUS[0]}; echo "EXIT text $a"
+          cargo clippy -p sim --all-targets --locked -- -D warnings 2>&1 | grep -vE "$skip" | tail -n 60; c=${PIPESTATUS[0]}; echo "EXIT clippy $c"
+          change() { python3 - "$f" "$1" "$2" <<'PY'
+          import sys
+          p,a,b=sys.argv[1:]; s=open(p).read()
+          assert s.count(a)==1,(s.count(a),a)
+          open(p,"w").write(s.replace(a,b))
+          PY
+          }
+          arm() {
+            cargo test -p sim --locked --test text -- "$2" > /tmp/arm.log 2>&1; x=$?
+            if [ $x -ne 0 ] && grep -qE "^test .*$2 \.\.\. FAILED$" /tmp/arm.log; then echo "ARM $1: $2 failed, as expected"
+              grep -A3 -E "panicked at" /tmp/arm.log | cut -c1-260 | head -n 5
+            else echo "ARM $1: $2 NOT AS EXPECTED, exit $x"; grep -E "^test |^error" -A6 /tmp/arm.log | cut -c1-300 | tail -n 20; bad=1; fi
+            git checkout -q -- crates/sim/src
+          }
+          t=a_damaged_length_is_never_taken_for_a_torn_end
+          change '    match (at + 1..b.len()).find(|&next| whole(b, name, next)) {' '    match (b.len()..b.len()).find(|&next| whole(b, name, next)) {' || bad=1
+          arm "cut without looking further, as before" "$t"
+          change 'any(|at| headed(&record, TEXT, at).is_some())' 'any(|at| whole(&record, TEXT, at))' || bad=1
+          arm "only a whole record is looked for in the words" "$t"
+          change '        if (1..record.len()).any(' '        if (FRAME + META..record.len()).any(' || bad=1
+          arm "only the words are looked at, not the ids before them" "$t"
+          change ' && !(at + 1..end).any(|next| whole(b, name, next));' ';' || bad=1
+          arm "an erased record is taken with whatever its length says" an_erased_record_with_a_damaged_length_takes_no_other_with_it
+          exit $((a | c | bad))
