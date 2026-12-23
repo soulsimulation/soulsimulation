@@ -12821,9 +12821,10 @@ pub static TRIM: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 /// for the first time.
 pub fn ticked(records: &[Vec<u8>]) -> bool {
     // From the end: the first record is the world's import, by far the longest.
-    records.iter().rev().any(|r| {
-        !recorder::is_input(r) && Part::read(r).is_ok_and(|p| p.rest.contains_key(&TICK))
-    })
+    records
+        .iter()
+        .rev()
+        .any(|r| !recorder::is_input(r) && Part::read(r).is_ok_and(|p| p.rest.contains_key(&TICK)))
 }
 
 /// What a restart reads back from the log besides the tree: each body's last pose off a link and the last tick logged.
