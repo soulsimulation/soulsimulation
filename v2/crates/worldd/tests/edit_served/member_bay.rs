@@ -495,8 +495,9 @@ fn run_build_as(
         ms.iter().map(|m| m.intent).collect::<BTreeSet<_>>().len(),
         4
     );
+    let mut hover = [0; 4];
     if let Some((roster, catalogue)) = presets {
-        for ((m, h), preset) in ms.iter().zip(&hands).zip(roster) {
+        for (((m, h), preset), hover) in ms.iter().zip(&hands).zip(roster).zip(&mut hover) {
             assert_eq!(m.soul, h.soul);
             if preset == "usual" {
                 continue;
@@ -506,7 +507,12 @@ fn run_build_as(
             let expected = catalogue.find(preset).unwrap();
             assert_eq!(actual, Some(&Value::Bytes(expected.hash.to_vec())));
             assert_eq!(catalogue.build_of(actual).unwrap(), expected.build);
-            assert_eq!(n.place().unwrap().support, expected.build.support(w.ground));
+            let support = expected.build.support(w.ground);
+            assert_eq!(n.place().unwrap().support, support);
+            let Support::Surface { height, .. } = support else {
+                panic!("{support:?}")
+            };
+            *hover = height;
         }
     }
     if handoff {
@@ -521,7 +527,7 @@ fn run_build_as(
         (-4500, -4134),
         (-5000, -5000),
     ];
-    for ((h, m), (dx, dz)) in hands.iter().zip(&ms).zip(stations) {
+    for (((h, m), (dx, dz)), hover) in hands.iter().zip(&ms).zip(stations).zip(hover) {
         assert_eq!(h.soul, m.soul);
         assert!(
             t.links_at(m.soul)
@@ -531,9 +537,8 @@ fn run_build_as(
         );
         let body = t.node(t.handle(m.body).unwrap()).unwrap();
         assert_eq!((body.parent(), body.slot()), (Some(w.ground), None));
-        let mut p = body.place().unwrap().position;
-        p.y = 0;
-        assert_eq!(p, point(dx, dz));
+        let p = point(dx, dz);
+        assert_eq!(body.place().unwrap().position, Vec3 { y: hover, ..p });
         let diameter = 2 * sim::ground::HUMAN_RADIUS * 1000;
         assert!(feet.iter().all(|q| flat(*q, p) > diameter));
         feet.push(p);

@@ -3681,6 +3681,11 @@ impl Engine {
                             node: plan,
                             slot: Some(slot),
                         };
+                        let Ok(boxes) =
+                            sim::ground::scene::site_boxes(tree, ph, part, to, Vec3::ZERO, turn)
+                        else {
+                            return kept;
+                        };
                         let clear = |i: usize, place: [i64; 2]| {
                             let [dx, dz] = Load::stand_at([0, 0], axis, place);
                             let Ok(p) = Vec3::new(center.x, 0, center.z).plus(Vec3::new(dx, 0, dz))
@@ -3691,23 +3696,11 @@ impl Engine {
                                 return false;
                             }
                             let radius = classes[i].radius_mm();
-                            if sim::ground::scene::cut_at(
-                                tree,
-                                plan,
-                                part,
-                                to,
-                                Vec3::ZERO,
-                                turn,
-                                radius,
-                                p,
-                            )
-                            .unwrap_or(true)
-                                || solids.iter().any(|s| {
-                                    s.y1 > sim::ground::BODY_LOW * 1000
-                                        && s.y0 < sim::ground::BODY_HIGH * 1000
-                                        && sim::ground::cut_round(&s.ring, [p.x, p.z], radius)
-                                })
-                            {
+                            if boxes.iter().chain(&solids).any(|s| {
+                                s.y1 > sim::ground::BODY_LOW * 1000
+                                    && s.y0 < sim::ground::BODY_HIGH * 1000
+                                    && sim::ground::cut_round(&s.ring, [p.x, p.z], radius)
+                            }) {
                                 return false;
                             }
                             let Ok(at) = world.point(p) else {
@@ -4115,10 +4108,10 @@ fn stand_offs(
 
 /// Where the front and the back of a pair stand, along the part and across its line (+ is its left), by whether each
 /// is `clear` beside the seated part there: as the entry says, at their `ends`, `across` on opposite sides, or both on
-/// the `preferred` one. Where a wider body would be in the part's way so, each at the first clear place of its `own`
-/// ([`stand_offs`], #8145): on opposite sides, else together on a free one. None leaves the entry's. The pair is given
-/// by its grips, its ends and its classes. This only chooses the pickup. Every carry and fit still checks the actual
-/// poses.
+/// the `preferred` one. Where a wider body would be in the part's way so, each at a clear place of its `own`
+/// ([`stand_offs`], #8145), the first two with room for both between them: on opposite sides, else together on a free
+/// one. None leaves the entry's. The pair is given by its grips, its ends and its classes. This only chooses the
+/// pickup. Every carry and fit still checks the actual poses.
 fn working_side(
     (grips, ends, classes): ([i64; 2], [i64; 2], [replica::kinds::sizes::Size; 2]),
     (across, own): (i64, [Vec<[i64; 2]>; 2]),
@@ -4129,10 +4122,11 @@ fn working_side(
     let kept = preferred.map(|s| entry(s, s));
     let along = ends[0].abs_diff(grips[0]).max(ends[1].abs_diff(grips[1]));
     let reach = sim::activity::carry::GRIP_REACH as u64;
+    let room = classes[0].room_mm(classes[1]) as u64 * 1000;
     if classes.iter().all(|s| s.reach_more_mm() == 0)
         || along >= reach
         || across.unsigned_abs() > reach
-        || ends[1].abs_diff(ends[0]) < classes[0].room_mm(classes[1]) as u64 * 1000
+        || ends[1].abs_diff(ends[0]) < room
     {
         return kept;
     }
@@ -4140,11 +4134,20 @@ fn working_side(
     if clear(0, said[0]) && clear(1, said[1]) {
         return Some(said);
     }
-    let place = |i: usize, side: i64| {
-        let mut own = own[i].iter().map(|&[along, off]| [along, side * off]);
-        own.find(|&p| clear(i, p))
+    let places = |i: usize, side: i64| -> Vec<[i64; 2]> {
+        let own = own[i].iter().map(|&[along, off]| [along, side * off]);
+        own.filter(|&p| clear(i, p)).collect()
     };
-    let pair = |front, back| Some([place(0, front)?, place(1, back)?]);
+    // Nearer to their holds can be nearer to each other.
+    let roomy = |a: [i64; 2], b: [i64; 2]| {
+        let square = |k: usize| u128::from(a[k].abs_diff(b[k])).pow(2);
+        square(0) + square(1) >= u128::from(room).pow(2)
+    };
+    let pair = |front: i64, back: i64| {
+        let (fronts, backs) = (places(0, front), places(1, back));
+        let with = |f: [i64; 2]| backs.iter().find(|&&b| roomy(f, b)).map(|&b| [f, b]);
+        fronts.into_iter().find_map(with)
+    };
     let first = preferred.unwrap_or(across).signum();
     let other = if preferred.is_some() { first } else { -first };
     pair(first, other)
@@ -5031,6 +5034,22 @@ mod station_tests {
         let near = ([-550_000, 550_000], [-350_000, 350_000], [Medium; 2]);
         let here = [vec![[350_000, said]], vec![[-350_000, said]]];
         assert_eq!(working_side(near, (said, here), None, inner), None);
+        // Holds inside the ends: nearer to them is nearer to each other, and the two keep their room.
+        let (grips, ends) = ([-300_000, 300_000], [-600_000, 600_000]);
+        let own = |i: usize| stand_offs(&load, Large, [ends[1 - i], said], grips[1 - i]);
+        let choose = |clear: fn(usize, [i64; 2]) -> bool| {
+            let pair = (grips, ends, [Large; 2]);
+            working_side(pair, (said, [own(0), own(1)]), None, clear).expect("a place each")
+        };
+        let first = own(0)[0];
+        assert_eq!(first[0], 400_000);
+        assert_eq!(choose(beside), [first, first.map(|v| -v)]);
+        let [front, back] = choose(outer);
+        assert!(own(0).contains(&front) && own(1).contains(&back));
+        assert!(
+            front[0] - back[0] >= Large.room_mm(Large) * 1000,
+            "{front:?} {back:?}"
+        );
     }
 
     // Three sides of a low planter. Reversing its last board reverses the
