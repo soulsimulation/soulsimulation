@@ -249,8 +249,8 @@ const bodyType = (name) => ({ json: 'application/json', glb: 'model/gltf-binary'
  *  (v2-switch.mjs) takes effect without a restart. No file: an ordinary old launcher until one is written. An invalid
  *  file refuses startup; written invalid later, the last valid binding stays and `log` says so. #9991: `keep` names where
  *  the launcher keeps a copy of the last valid one, in its own data (it may not write the file itself). With it a damaged
- *  or lost file is answered from that copy, at the start too, until the file is good again (`kept`): a lost binding would
- *  hand every moved world back to its old process. To run with no binding again, remove both. */
+ *  or lost file is answered from that copy, at the start too, until the file is good again (`kept`). To run with no
+ *  binding again, remove both and restart. */
 export function cutoverFence({ keep = null, binding, file = process.env.SOULS_CUTOVER_BINDING || '/etc/souls/cutover-binding.json', log = () => {}, now = () => Date.now(), fetcher = globalThis.fetch, appSet = () => null } = {}) {
   // #4986: one memory of what the CDN holds, kept across binding reloads; `appSet()` names the web build's files (app-files.mjs)
   const edge = { seen: edgeLook({ fetcher, now }), appSet };
