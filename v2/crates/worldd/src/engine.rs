@@ -7573,10 +7573,16 @@ impl Engine {
                     .ok()
             })
         };
-        places.extend(look(None).into_iter().flatten().map(Some));
+        let mut found = |shift| {
+            let found = look(shift);
+            // A look that could not be made says nothing of what barred it.
+            barred.borrow_mut().more |= found.is_none();
+            found.into_iter().flatten().map(Some)
+        };
+        places.extend(found(None));
         let rings = places.len();
         if let Some(n) = between {
-            places.extend(look(Some(shift_of(n))).into_iter().flatten().map(Some));
+            places.extend(found(Some(shift_of(n))));
         }
         let now = by.0;
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
@@ -9243,6 +9249,7 @@ impl Engine {
         // says once that it is not judged yet, whoever stood in the way before.
         let (carries, landings) = (&self.carries, &self.carry_landings);
         self.waiting_said.retain(|a, _| carries.contains_key(a));
+        self.slow.retain(|a, _| carries.contains_key(a));
         self.load_said
             .retain(|a, _| carries.contains_key(a) || landings.contains_key(a));
         if !self.carries.is_empty() {
@@ -9260,7 +9267,6 @@ impl Engine {
             let kept = &self.kept;
             self.no_ground.retain(|a| kept.contains_key(a));
             self.between.retain(|a, _| kept.contains_key(a));
-            self.slow.retain(|a, _| carries.contains_key(a));
             self.elsewhere
                 .retain(|a, _| carries.contains_key(a) || self.carry_landings.contains_key(a));
             self.unjudged.retain(|a, _| carries.contains_key(a));

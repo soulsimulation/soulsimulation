@@ -403,6 +403,8 @@ pub(super) struct Again {
     pub(super) near: BTreeMap<Id, Stand>,
     /// The things that stood about it, and the reading they are from.
     about: Option<(Fixed, Things)>,
+    /// Something not watched kept it from a place at one of the looks since the last change ([`Barred::more`]).
+    more: bool,
 }
 
 impl Again {
@@ -416,7 +418,13 @@ impl Again {
             leave: None,
             near: BTreeMap::new(),
             about: None,
+            more: false,
         }
+    }
+
+    /// Held by one whose client is lost, and nobody asks to leave: it is judged as seldom as #9493 has it.
+    fn left_alone(&self) -> bool {
+        self.lost && self.leave.is_none()
     }
 }
 
@@ -861,6 +869,8 @@ impl Engine {
         };
         let grounds = Grounds::default();
         let changed = self.stirred(s, tree, c, activity, now, &grounds);
+        // Judged with no look at the places near: what refused it is not known here.
+        let unseen = barred.is_none();
         let Barred { mut by, more } = barred.unwrap_or_default();
         by.extend(self.waiting_said.get(&activity).into_iter().flatten());
         let members = self.activities.everyone(activity).into_iter().flatten();
@@ -869,25 +879,28 @@ impl Engine {
         let fixed = grounds.into_inner().remove(&ground);
         let fixed = fixed.unwrap_or_else(|| Fixed::of(tree, ground).ok());
         let about = fixed.map(|f| (f.clone(), self.things_about(activity, &f)));
+        let more = more || unseen || about.is_none();
         let (leave, looks_on) = (self.waiting_leave(activity), self.looks_on(activity));
         let Some(s) = self.slow.get_mut(&activity) else {
             return;
         };
         if changed {
-            (s.at_once, s.pace) = (ROUND, SLOW_FROM);
+            (s.at_once, s.pace, s.more) = (ROUND, SLOW_FROM, false);
             s.near.clear();
         }
+        s.more |= more;
         (s.crew, s.leave, s.about) = (crew, leave, about);
         s.near.extend(near);
         s.at_once = s.at_once.saturating_sub(1);
         if s.at_once > 0 || looks_on {
             return;
         }
-        if more {
+        let alone = s.left_alone();
+        if s.more && !alone {
             s.pace = SLOW_FROM;
         }
         s.next = now + s.pace;
-        s.pace = (s.pace * 2).min(if s.lost { SLOW_MOST } else { KEPT_MOST });
+        s.pace = (s.pace * 2).min(if alone { SLOW_MOST } else { KEPT_MOST });
     }
 
     /// Crew `activity`'s load is judged and brought down from the next tick on, as when a carrier has left the others

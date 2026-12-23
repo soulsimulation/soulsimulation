@@ -3160,6 +3160,65 @@ pub(crate) mod support_tests {
         assert!(due(&e, now + 2 * S));
     }
 
+    /// #10083: what the clock does not watch can end unseen. Met at any one look of a round, it has the load judged every
+    /// second until something watched changes; not one whose client is lost.
+    #[test]
+    fn i10083_what_is_not_watched_is_asked_again_every_second() {
+        use super::super::lowering::Barred;
+        const S: i64 = 1_000_000;
+        let round = i64::from(super::super::SHIFTS) + 1;
+        let there = Vec3::new(0, 0, 1_000_000);
+        let (mut e, mut tree, mut c, act) = fixture(Some(there), 400_000);
+        let key = act.target.unwrap();
+        let who = |id: &Id| c.body(*id).unwrap().pose.position == there;
+        let who = c.ids().find(who).unwrap();
+        e.kept.insert(key, ("souls:partner-left", None));
+        e.between.insert(key, super::super::SHIFTS);
+        e.no_ground.insert(key);
+        // Whether it is judged at `now`: it finds no place, and `more` says that a guard refused one.
+        let mut judged = |e: &mut Engine, c: &Controller, more: bool, now: i64| {
+            let turn = e.kept_turn(&mut tree, c, now) == Some(key);
+            if turn {
+                let by = c.body(who).map(|_| who).into_iter().collect();
+                e.slow_judged(&tree, c, key, Some(Barred { by, more }), now);
+            }
+            turn
+        };
+        for n in 0..round {
+            assert!(judged(&mut e, &c, n == 2, n * HOIST_TICK), "look {n}");
+        }
+        let mut last = (round - 1) * HOIST_TICK;
+        for n in 0..20 {
+            assert!(!judged(&mut e, &c, false, last + S - 1), "{n}");
+            last += S;
+            assert!(judged(&mut e, &c, false, last), "{n}");
+        }
+        // The one in the way has gone: a round anew, and nothing unseen in it.
+        c.remove(who);
+        for n in 1..=round {
+            assert!(
+                judged(&mut e, &c, false, last + n * HOIST_TICK),
+                "again {n}"
+            );
+        }
+        last += round * HOIST_TICK;
+        for wait in [1, 2, 4] {
+            assert!(!judged(&mut e, &c, false, last + wait * S - 1), "{wait} s");
+            last += wait * S;
+            assert!(judged(&mut e, &c, false, last), "{wait} s");
+        }
+        // One whose client is lost is judged ever more seldom all the same.
+        e.slow_down(key, last);
+        for wait in [8, 16, 32, 60] {
+            assert!(
+                !judged(&mut e, &c, true, last + wait * S - 1),
+                "lost, {wait} s"
+            );
+            last += wait * S;
+            assert!(judged(&mut e, &c, true, last), "lost, {wait} s");
+        }
+    }
+
     /// #10083: a crew's load that no place near takes is judged at every tick until every place was looked at, then after
     /// 1, 2, 4 s and so on to 16 s. As soon as one who barred a place stands otherwise, a thing near it comes or goes or
     /// one of its crew asks to leave, it is judged at every tick again until every place was looked at anew.
