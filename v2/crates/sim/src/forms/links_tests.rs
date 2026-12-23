@@ -945,6 +945,13 @@ fn i9211_a_thing_is_tied_to_the_one_an_act_names_as_the_reference_cases_say() {
         }
     }
     assert!(ran >= 6 && tied >= 2, "{ran} acts, {tied} ties");
+    // A body is no thing to be tied to: the actor's own, or another's.
+    for other in [id(2), id(3)] {
+        let mut b = Bench::with(&entry, 2);
+        let args = BTreeMap::from([("source".to_owned(), other)]);
+        b.start_with(soul(51), id(2), id(100), "follow", &args);
+        assert_eq!(b.run(), "bad_input", "{other:?}");
+    }
 }
 
 /// #9211: what a tie is bound from: a link from a thing, seen by everyone, and plain fields of the kind to clear.

@@ -1,11 +1,11 @@
 //! #9211: a thing tied to another by an act, on a served world (lockstep, 50 ms a tick). Two kinds of these tests' own, so
 //! nothing here is one family's: a sign that has a level of its own or follows another thing, never both, and a gate that
-//! opens only while the thing it listens to is over (the card table's phase). What they follow is the card table, the sofa,
-//! or a thing in a closed container. The tie is the thing's own, made and taken down by its forms; it clears what the kind
+//! opens only while the thing it listens to is over (the card table's phase). What they follow is the card table, a
+//! loose hand of its cards, a cup in another's hand, or a thing in a closed container. The tie is the thing's own, made and taken down by its forms; it clears what the kind
 //! says in the same entry, holds over a restart, and never leads to a body, to the thing itself, to one that is gone or
 //! to one the asker may not see.
 //! `cargo test -p worldd --test acts tied_by_an_act -- --nocapture`.
-use super::table_leave::{Game, One, band, loose_hand, member, question_stand, start_of};
+use super::table_leave::{Game, One, band, loose_hand, member, question_stand, start_of, table_at};
 use super::*;
 
 const SIGN: One = One {
@@ -123,11 +123,11 @@ fn i9211_a_sign_follows_the_thing_an_act_names_and_says_its_own_again_after() {
     for k in [0, 1] {
         let own_level = act(&mut g, k, "test:raise", None);
         refused(own_level, "already_linked", "already tied to");
-        let second = act(&mut g, k, "test:follow", Some(sofa()));
+        let second = act(&mut g, k, "test:follow", Some(loose_hand()));
         refused(second, "already_linked", "already tied to");
     }
     // With no need of its own the act is refused as it lands: a second tie, and the same one again.
-    let full = act(&mut g, 1, "test:follow_any", Some(sofa()));
+    let full = act(&mut g, 1, "test:follow_any", Some(loose_hand()));
     refused(full, "link-full", "");
     let same = act(&mut g, 1, "test:follow_any", Some(wheel()));
     refused(same, "already_linked", "");
@@ -149,41 +149,56 @@ fn i9211_a_sign_follows_the_thing_an_act_names_and_says_its_own_again_after() {
 fn i9211_two_who_tie_a_sign_in_one_tick_leave_one_tie() {
     let mut g = Game::with_one(SIGN, at_the_table());
     let follow = |k, of| (k, "test:follow", Some(band()), source(of));
-    let said = g.all_said(vec![follow(0, wheel()), follow(1, sofa())], 5);
+    let said = g.all_said(vec![follow(0, wheel()), follow(1, loose_hand())], 5);
     println!("#9211 two in one tick: {said:?}");
     assert_eq!(said.iter().filter(|a| a.is_ok()).count(), 1, "{said:?}");
     let most = g.after_each_part(|r| ties(r, band()).len());
     assert_eq!(most.iter().max(), Some(&1), "never two");
 }
 
-/// What it is told to follow is taken out of the world in the same tick, asked before and after the act: never a tie to
-/// a thing that is gone, and the sign is free after.
+/// What it is told to follow, a cup in another's hand, is gone within a few ticks of the act, before it, after it and in the
+/// same one: the sign is never left tied to a thing that is gone, and it is free after.
 #[test]
 fn i9211_a_sign_is_never_left_tied_to_a_thing_that_is_gone() {
-    for first in [0, 1] {
-        let mut g = Game::with_one(SIGN, at_the_table());
-        let follow = (0, "test:follow", Some(band()), source(wheel()));
-        let gone = (1, "test:clear_away", Some(wheel()), BTreeMap::new());
-        let acts = if first == 0 {
-            vec![(0, follow), (0, gone)]
-        } else {
-            vec![(0, gone), (0, follow)]
-        };
-        let said = g.each_at(acts, 5);
-        println!("#9211 its source gone, asked {first} first: {said:?}");
-        for (k, answer) in &said {
-            let taken = answer.is_ok() || *answer == Err("thing-missing".to_owned());
-            assert!(if *k == 0 { taken } else { answer.is_ok() }, "{said:?}");
+    let by_the_cup = Vec3::new(table_at().x - 1_000_000, 0, table_at().z - 3_000_000);
+    let there = |r: &Replica| r.tree().handle(vessel()).is_some();
+    // The second Soul has the cup in hand; the world has run 20 ticks.
+    let holding = || {
+        let mut g = Game::with_one(SIGN, vec![start_of(0), by_the_cup, start_of(2)]);
+        let up = g.sent_to(1, "test:pick_it_up", Some(vessel()), BTreeMap::new(), 20);
+        assert_eq!(up(), vec![Ok(())], "it has the cup");
+        g
+    };
+    let discards = |g: &mut Game, ticks: i64| {
+        g.sent_to(1, "test:discard", Some(vessel()), BTreeMap::new(), ticks)
+    };
+    let mut g = holding();
+    let alone = discards(&mut g, 400);
+    assert_eq!(alone(), vec![Ok(())], "the cup is gone");
+    let takes = g.when(|r| !there(r)) / 50_000 - 20;
+    let mut tied = Vec::new();
+    for late in -4..=4 {
+        let mut g = holding();
+        let gone = discards(&mut g, takes + late - 1);
+        let follow = g.sent_to(0, "test:follow", Some(band()), source(vessel()), 60);
+        let (gone, follow) = (gone(), follow());
+        println!("#9211 its source gone, {late} ticks apart: {gone:?}, {follow:?}");
+        assert_eq!(gone, vec![Ok(())], "a tie holds nobody back: {late}");
+        assert_eq!(follow.len(), 1, "answered once: {late}");
+        if let Err(why) = &follow[0] {
+            assert!(why.starts_with("thing-missing: "), "{late}: {why}");
         }
-        assert_eq!(said.len(), 2, "each answered once: {said:?}");
-        let r = g.now();
-        assert!(r.tree().handle(wheel()).is_none(), "the table is gone");
-        assert_eq!(ties(&r, band()), vec![]);
-        let again = act(&mut g, 0, "test:follow", Some(wheel()));
-        refused(again, "thing-missing", "");
+        let stray = |r: &Replica| !there(r) && !ties(r, band()).is_empty();
+        assert!(!g.after_each_part(stray).contains(&true), "{late}");
         act(&mut g, 0, "test:raise", None).expect("free");
-        act(&mut g, 0, "test:follow", Some(sofa())).expect("another thing");
+        act(&mut g, 0, "test:follow", Some(loose_hand())).expect("another thing");
+        tied.push((late, follow[0].is_ok()));
     }
+    // Asked a tick later, it lands a tick later: where the answer changes between two runs a tick apart, the cup went in the
+    // tick of the act in one of them.
+    let turns: Vec<_> = tied.windows(2).filter(|w| w[0].1 != w[1].1).collect();
+    assert_eq!(turns.len(), 1, "tied before it went, refused after: {tied:?}");
+    assert!(tied[0].1, "{tied:?}");
 }
 
 /// A body is no thing to follow, nor is the sign itself.
@@ -192,8 +207,8 @@ fn i9211_a_sign_follows_neither_a_body_nor_itself() {
     let mut g = Game::with_one(SIGN, at_the_table());
     for of in [member(0), member(1)] {
         for verb in ["test:follow", "test:follow_any"] {
-            let why = act(&mut g, 0, verb, Some(of)).expect_err("a body");
-            assert!(!why.starts_with("thing-missing"), "{why}");
+            let body = act(&mut g, 0, verb, Some(of));
+            refused(body, "bad_input", "next: ask again with a thing");
         }
     }
     for verb in ["test:follow", "test:follow_any"] {
@@ -237,7 +252,7 @@ fn i9211_a_thing_in_a_closed_box_is_refused_in_words_that_give_nothing_away_abou
     let nowhere = refused(nowhere, "thing-missing", "");
     assert_eq!(words(there, hidden), words(nowhere, never));
     assert_eq!(ties(&g.now(), band()), vec![]);
-    // The table hand lies 6 m off and the sofa further: far, in sight, and taken.
+    // The loose hand of cards lies metres off: far, in sight, and taken.
     act(&mut g, 1, "test:follow", Some(loose_hand())).expect("in sight");
     act(&mut g, 1, "test:unfollow", None).expect("free");
     act(&mut g, 0, "test:follow", Some(hidden)).expect("its owner sees it");

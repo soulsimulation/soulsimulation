@@ -254,6 +254,10 @@ impl State<'_> {
         // The entry the node goes by (#3980): one it borrows (field 27) names its fields, else its kind's.
         let kind = plain(import_eden::entry_name(n.kind().as_str(), n.fields())).to_owned();
         let mut out = vec![("kind".to_owned(), Value::s(&kind))];
+        // #9211: a body has hands, by which the rules know it for no thing. What another's hold is not said here.
+        if id != self.body && soul_of(self.tree, id).is_some() {
+            out.push(("hands".to_owned(), Value::Obj(Vec::new())));
+        }
         // A kind the world defines is read from its record as the world holds it (#7636), as `acts::entry_in` does.
         let entry = self
             .entry(&kind)
@@ -3898,5 +3902,27 @@ mod tests {
         assert_eq!(lands(true, owner), Ok(()), "the box's owner sees into it");
         let gone = lands(true, other).expect_err("out of sight");
         assert_eq!(gone, ("thing-missing", crate::acts::gone_words(id(6))));
+        // Another's body is no thing to follow, nor is the sign itself.
+        for (of, name, words) in [
+            (owner, "bad_input", "never a body or a place"),
+            (id(2), "tied_to_itself", "ask again with another thing"),
+        ] {
+            let args = Args::from([("source".to_owned(), Arg::Node(of))]);
+            let why = check(
+                &tree,
+                None,
+                &entries,
+                &[],
+                other,
+                id(2),
+                &sign,
+                "follow",
+                &args,
+                0,
+            )
+            .expect_err("no thing to follow");
+            assert_eq!(why.refusal.name, name);
+            assert!(why.refusal.detail.contains(words), "{}", why.refusal.detail);
+        }
     }
 }

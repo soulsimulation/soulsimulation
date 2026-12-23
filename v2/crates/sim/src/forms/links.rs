@@ -204,8 +204,8 @@ pub(super) fn link(
 /// The node tied to the thing `to` (#9211): one link of type `ty` between them, owned by the node, which made it, and seen
 /// by everyone; and in the same entry each field of `clears` back at its default, written only when it holds anything else.
 /// Refused `already_linked` when the node already made one to `to`, `link-full` when it made `most` of that type (ties other
-/// things made to it are theirs and count for nothing), `tied_to_itself` when `to` is the node, and `effect-malformed` when
-/// it is no thing (a body, a place).
+/// things made to it are theirs and count for nothing), `tied_to_itself` when `to` is the node, and `bad_input` when it is no
+/// thing (a body, a place).
 pub(super) fn tie(
     cx: &Cx,
     m: &mut Minter,
@@ -222,14 +222,20 @@ pub(super) fn tie(
             format!("{} is not tied to itself", show(to)),
         );
     }
-    let thing = cx.view.kind(to).is_none_or(|k| {
-        cx.rules
-            .kinds
-            .get(k.as_str())
-            .is_none_or(|k| k.owner == "thing")
-    });
+    // (a body by what the world moves, whatever its kind is called; a place by its kind, where the world has the kinds)
+    let thing = cx.controller.body(to).is_none()
+        && cx.view.kind(to).is_none_or(|k| {
+            let kind = cx.rules.kinds.get(k.as_str());
+            kind.is_none_or(|k| k.owner == "thing")
+        });
     if !thing {
-        return refuse("effect-malformed", format!("{} is not a thing", show(to)));
+        return refuse(
+            "bad_input",
+            format!(
+                "{} is a body or a place, and this is tied to a thing; next: ask again with a thing",
+                show(to)
+            ),
+        );
     }
     let made = owned(&cx.view, cx.node, ty);
     if made.iter().any(|(_, other, _)| *other == to) {
