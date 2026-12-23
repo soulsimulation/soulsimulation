@@ -10,7 +10,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: own-kind, run: 'cargo test -p worldd --lib -- resting_tests --nocapture' }
+          - { name: main-a, run: 'git fetch -q --depth 200 https://github.com/soulsimulation/soulsimulation main && git checkout -q FETCH_HEAD && git log --oneline -1 && cargo test -p worldd --test stage_restart -- i9207 --nocapture' }
+          - { name: main-b, run: 'git fetch -q --depth 200 https://github.com/soulsimulation/soulsimulation main && git checkout -q FETCH_HEAD && git log --oneline -1 && cargo test -p worldd --test stage_restart -- i9207 --nocapture' }
+          - { name: pr-a, run: 'git fetch -q --depth 200 https://github.com/soulsimulation/soulsimulation ead195e98a89a1c516982531dacebbf791c74c8a && git checkout -q FETCH_HEAD && git log --oneline -1 && cargo test -p worldd --test stage_restart -- i9207 --nocapture' }
+          - { name: pr-b, run: 'git fetch -q --depth 200 https://github.com/soulsimulation/soulsimulation ead195e98a89a1c516982531dacebbf791c74c8a && git checkout -q FETCH_HEAD && git log --oneline -1 && cargo test -p worldd --test stage_restart -- i9207 --nocapture' }
+          - { name: merge-a, run: 'git fetch -q --depth 200 https://github.com/soulsimulation/soulsimulation refs/pull/9491/merge && git checkout -q FETCH_HEAD && git log --oneline -1 && cargo test -p worldd --test stage_restart -- i9207 --nocapture' }
+          - { name: merge-b, run: 'git fetch -q --depth 200 https://github.com/soulsimulation/soulsimulation refs/pull/9491/merge && git checkout -q FETCH_HEAD && git log --oneline -1 && cargo test -p worldd --test stage_restart -- i9207 --nocapture' }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90

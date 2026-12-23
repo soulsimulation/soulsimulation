@@ -512,17 +512,13 @@ pub fn check(
     decide(world, body, node, entry, form, args, now)
 }
 
-/// Whether a `part` or a `slot` argument form `f` takes lists its choices (`of`), so R2 is asked though the form needs
-/// nothing.
+/// Whether a `part` argument form `f` takes lists its choices (`of`), so R2 is asked though the form needs nothing.
 fn lists_places(f: &Value) -> bool {
     f.get("takes")
         .and_then(Value::obj)
         .unwrap_or(&[])
         .iter()
-        .any(|(_, t)| {
-            matches!(t.get("type").and_then(Value::str), Some("part" | "slot"))
-                && t.get("of").is_some()
-        })
+        .any(|(_, t)| t.get("type").and_then(Value::str) == Some("part") && t.get("of").is_some())
 }
 
 /// Whether `args` gives a `part` argument of form `form` a name its own list (`of`) does not have: refused by R2 with
@@ -1518,29 +1514,24 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
             format!("it needs its {} argument", text("arg"))
         }
         // An argument's own list names what fits (a `field`, a `value`, a listed slot or part).
-        "bad_input" => {
-            let what = text("what");
+        "bad_input" if text("what") == "not_a_choice" => {
             let of: Vec<&str> = asked
                 .act
                 .get("form")
                 .and_then(Value::str)
-                .filter(|_| what == "not_a_choice")
                 .and_then(|f| asked.entry.get("forms")?.get(f))
                 .and_then(|f| f.get("takes")?.get(&text("arg"))?.get("of")?.arr())
                 .unwrap_or(&[])
                 .iter()
                 .filter_map(Value::str)
                 .collect();
-            if of.is_empty() {
-                format!(
-                    "the form's need cannot be decided here: {}",
-                    what.replace('_', " ")
-                )
-            } else {
-                way = Some("ask again with one of these".to_owned());
-                format!("its {} is one of {}", text("arg"), of.join(", "))
-            }
+            way = Some("ask again with one of these".to_owned());
+            format!("its {} is one of {}", text("arg"), of.join(", "))
         }
+        "bad_input" => format!(
+            "the form's need cannot be decided here: {}",
+            text("what").replace('_', " ")
+        ),
         // A state need read through a link with nothing at its far end: the thing is in no such place.
         "not_linked" if of_need("need") == Some("state") => format!(
             "it has no {link} to read its {} from",
@@ -1570,24 +1561,7 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
             if own_slot {
                 format!("you are already in {whose} {}", text("slot"))
             } else {
-                // A place the act may take instead is R2's fix, said as the next step; with none, the place itself is waited
-                // for. Who is in it is not said: a look shows it to whoever may see.
-                let another = !matches!(verdict.get("fix"), None | Some(Value::Null));
-                if !another {
-                    way = Some(
-                        "wait until it is free (look at it to see who is in it), then ask again"
-                            .to_owned(),
-                    );
-                }
-                match text("slot") {
-                    slot if slot.is_empty() => {
-                        format!("none of {whose} places this act could take is free")
-                    }
-                    slot if another => format!("{whose} {slot} is taken"),
-                    slot => {
-                        format!("{whose} {slot} is taken, and this act can take no other place now")
-                    }
-                }
+                format!("{whose} {} is taken", text("slot"))
             }
         }
         "not_held" => {
@@ -2353,7 +2327,6 @@ mod tests {
                 include_str!("../../../../content/kinds/land/sand_garden.json"),
                 include_str!("../../../../content/kinds/music/guitar.json"),
                 include_str!("../../../../content/kinds/puzzles/abacus.json"),
-                include_str!("../../../../content/kinds/rest/piano.json"),
                 include_str!("../../../../content/kinds/containers/field_gate.json"),
                 include_str!("../../../../content/kinds/seating/bench.json"),
                 include_str!("../../../../content/kinds/seating/sofa.json"),
@@ -2407,51 +2380,6 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    }
-
-    /// #9454: a listed place, of a `part` or a `slot`, is asked about in a form that needs nothing; and where the entry
-    /// has no list to say, none is said.
-    #[test]
-    fn i9454_a_listed_place_is_asked_about_without_needs_and_an_empty_list_is_not_said() {
-        let p = |s: &str| replica::rules::json::parse(s).unwrap();
-        for (take, asks) in [
-            (r#"{"type": "part", "of": ["latch"]}"#, true),
-            (r#"{"type": "slot", "of": ["left"]}"#, true),
-            (r#"{"type": "part"}"#, false),
-            (r#"{"type": "slot"}"#, false),
-            (r#"{"type": "value", "of": ["a"]}"#, false),
-        ] {
-            let form = p(&format!(r#"{{"takes": {{"side": {take}}}}}"#));
-            assert_eq!(lists_places(&form), asks, "{take}");
-        }
-        let verdict = p(
-            r#"{"reason": "bad_input", "detail": {"what": "not_a_choice", "arg": "side"}, "fix": null}"#,
-        );
-        let none = p("{}");
-        let (act, state) = (p(r#"{"this": "g1", "form": "open"}"#), p("{}"));
-        let said = |of: &str| {
-            let entry = p(&format!(
-                r#"{{"forms": {{"open": {{"takes": {{"side": {{"type": "part"{of}}}}}}}}}}}"#
-            ));
-            let asked = Asked {
-                entry: &entry,
-                act: &act,
-                state: &state,
-                kinds: [&none, &none, &none],
-                holder: None,
-            };
-            words(None, "bad_input", &verdict, &asked)
-        };
-        assert_eq!(
-            said(r#", "of": ["latch", "hinge"]"#),
-            "its side is one of latch, hinge; next: ask again with one of these"
-        );
-        for of in ["", r#", "of": []"#] {
-            assert_eq!(
-                said(of),
-                "the form's need cannot be decided here: not a choice"
-            );
-        }
     }
 
     /// #8721: the acts that alone move a count are named when the entry says so and all are for one link, never on less.

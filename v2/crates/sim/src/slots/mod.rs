@@ -648,10 +648,6 @@ impl<G: Reach> Reach for Over<'_, G> {
     ) -> Option<crate::moves::NoStand> {
         self.geo.no_stand(body, target, point, reach)
     }
-
-    fn on_plan(&self, body: Id, floor: Id, at: Vec3) -> Option<[i64; 2]> {
-        self.geo.on_plan(body, floor, at)
-    }
 }
 
 /// How far apart `a` and `b` are across the floor, as the nearest free place to a body is chosen: the larger of the x
@@ -1031,36 +1027,6 @@ pub fn slot_taken(thing: Id, slot: u64, most: usize) -> Refusal {
              free, then ask again",
             show(thing)
         ),
-    }
-}
-
-/// The refusal `not-seated` of a rise by a body in no place, or `on_way` (into its place, or out of it): what is so, and
-/// what to do next.
-fn not_seated(on_way: Option<&'static str>) -> Refusal {
-    Refusal {
-        name: "not-seated",
-        detail: on_way
-            .unwrap_or(
-                "you are in no place to get up from; next: walk as you are, or sit or lie down somewhere first",
-            )
-            .to_owned(),
-    }
-}
-
-/// The refusal `place-unknown` of a sit on `thing`, which has no place for a body, or, by `slot`, none in that slot.
-fn place_unknown(thing: Id, slot: Option<u64>) -> Refusal {
-    let thing = show(thing);
-    Refusal {
-        name: "place-unknown",
-        detail: match slot {
-            Some(slot) => format!(
-                "{thing} has no place for a body in its slot {slot}; next: ask for {thing} and name no slot, and you are \
-                 given a free one"
-            ),
-            None => format!(
-                "{thing} has no place for a body to sit, lie or stand in; next: choose a thing that has one, then ask again"
-            ),
-        },
     }
 }
 
@@ -2812,7 +2778,9 @@ impl Slots {
                 .free_unless(c, r.body, r.thing, &|s| !self.at_own_stop(r.thing, s, now))
             {
                 Some(s) => s,
-                None if self.place(r.thing).is_none() => return Err(place_unknown(r.thing, None)),
+                None if self.place(r.thing).is_none() => {
+                    return refuse("place-unknown", show(r.thing));
+                }
                 // A slot is free but its cabin is away: say when the next is back.
                 None if self.free(c, r.body, r.thing).is_some() => {
                     self.boardable_seat(r.thing, now)?;
@@ -2832,8 +2800,7 @@ impl Slots {
         };
         let key = (r.thing, slot);
         let Some(at) = self.places.get(&key) else {
-            let slot = self.place(r.thing).map(|_| slot);
-            return Err(place_unknown(r.thing, slot));
+            return refuse("place-unknown", format!("{} slot {slot}", show(r.thing)));
         };
         if let Some(e) = self.ground_refused(r.body, r.thing, Some(slot)) {
             return Err(e);
@@ -2990,12 +2957,7 @@ impl Slots {
                 mv
             });
         let mv = paced.as_ref().unwrap_or(r.mv);
-        let instance = match moves.start(c, due, mint, geo, r.body, mv, r.thing, now) {
-            Err(e) if beyond && e.name == "out-of-reach" => {
-                return Err(seat_out_of_reach(c, geo, at, spot, r.body, e));
-            }
-            started => started?,
-        };
+        let instance = moves.start(c, due, mint, geo, r.body, mv, r.thing, now)?;
         // A sit begins facing the way the seat faces (P4d D3): the world turns it at once, the page eases it.
         if r.stance == Stance::Sit
             && let Some(d) = moves.driver(instance)
@@ -3095,8 +3057,7 @@ impl Slots {
             None => self.place(thing),
         };
         let Some(place) = place else {
-            let slot = slot.filter(|_| self.place(thing).is_some());
-            return Err(place_unknown(thing, slot));
+            return refuse("place-unknown", show(thing));
         };
         let n = place.place.slot;
         let free = |k: u32| !self.held.contains_key(&(thing, n, k));
@@ -3354,24 +3315,15 @@ impl Slots {
         now: Micros,
     ) -> R<Instance> {
         self.rise_near.remove(&body);
+        let not_seated = || refuse("not-seated", show(body));
         let Some(&key) = self.by_body.get(&body) else {
-            return Err(not_seated(None));
+            return not_seated();
         };
         let Some(hold) = self.held.get(&key).copied() else {
-            return Err(not_seated(None));
+            return not_seated();
         };
-        let driver = match hold.state {
-            State::Seated(driver) => driver,
-            State::Lowering { .. } => {
-                return Err(not_seated(Some(
-                    "you are still on your way into your place; next: wait until you are in it, then rise",
-                )));
-            }
-            State::Rising(_) => {
-                return Err(not_seated(Some(
-                    "you are getting up already; next: wait until you stand, then walk where you like",
-                )));
-            }
+        let State::Seated(driver) = hold.state else {
+            return not_seated();
         };
         self.leavable(key.0, now)?;
         self.at_rest(key.0)?;
@@ -4063,13 +4015,7 @@ impl Slots {
         };
         // Where it sits and where it goes, on the seats' floor's frame, height and all.
         let Some(left) = self.places.get(&seat_of(from)).cloned() else {
-            return refuse(
-                "place-unknown",
-                format!(
-                    "the place of {} you are in is not known any more; next: rise from it, then ask again",
-                    show(r.thing)
-                ),
-            );
+            return refuse("place-unknown", show(r.thing));
         };
         let here = left
             .point
@@ -5196,39 +5142,6 @@ fn way_refusal(thing: Id, (by, moving): (Id, bool)) -> Refusal {
             show(by)
         ),
     }
-}
-
-/// `e`, a sit of `body` out of its reach of place `spot` of seat `at`, with what to do next (#8746): the body
-/// [`way_taken`] finds in the way, else the seat's own stand point on the open ground's plan, where a walk to take the
-/// place goes. A seat's contact is no point its entry declares, so the move's own words name no place to stand. As it
-/// was when they do say what is next, and for a body that is not on the seat's floor.
-fn seat_out_of_reach(
-    c: &Controller,
-    geo: &impl Reach,
-    at: &PlaceAt,
-    spot: u32,
-    body: Id,
-    mut e: Refusal,
-) -> Refusal {
-    let floor = Frame {
-        node: at.floor,
-        slot: None,
-    };
-    if e.detail.contains("next: ") || c.body(body).is_none_or(|b| b.pose.frame != floor) {
-        return e;
-    }
-    if let Some((by, _)) = way_taken(c, at, spot, body) {
-        let who = show(by);
-        e.detail +=
-            &format!("; {who} is in the way; next: ask again once it has moved, or ask it to move");
-    } else if let Some([x, z]) = at
-        .walk_end()
-        .ok()
-        .and_then(|p| geo.on_plan(body, at.floor, p))
-    {
-        e.detail += &format!("; next: stand at ({}, {}) mm", x / 1000, z / 1000);
-    }
-    e
 }
 
 /// What [`find_rise`]'s first choice reads: the count of step lines it tries, and the test of the points in the way

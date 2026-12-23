@@ -69,11 +69,6 @@ impl Reach for Geo {
         let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
         i64::try_from((d(a.x, b.x) + d(a.y, b.y) + d(a.z, b.z)).isqrt()).ok()
     }
-
-    /// The floor lies 40 m along x from the plan's middle.
-    fn on_plan(&self, _: Id, _: Id, at: Vec3) -> Option<[i64; 2]> {
-        Some([at.x + 40_000_000, at.z])
-    }
 }
 
 struct World {
@@ -649,99 +644,6 @@ fn a_seat_takes_one_body_whatever_the_order() {
         assert_eq!(w.slots.holder(w.chair), Some(first));
         assert!(w.c.step(&w.floors, 50_000, 2_000_000).refused.is_empty());
     }
-}
-
-/// #8122: each answer to a rise from no place, and to a sit where there is none, says what is wrong and what to do next,
-/// and what it says is then done.
-#[test]
-fn i8122_a_rise_from_no_place_and_a_sit_on_none_say_what_to_do_and_it_works() {
-    let (sit, rise) = (mv("souls:sit"), mv("souls:rise"));
-    let up = |w: &mut World, now: i64| {
-        let (geo, b) = (w.geo(), w.bodies[0]);
-        w.slots.rise(
-            &mut w.c,
-            &mut w.due,
-            &mut w.mint,
-            &mut w.moves,
-            &geo,
-            b,
-            &rise,
-            now,
-        )
-    };
-    let take = |w: &mut World, thing: Id, slot: Option<u64>| {
-        let request = Request {
-            body: w.bodies[0],
-            thing,
-            slot,
-            mv: &sit,
-            stance: Stance::Sit,
-        };
-        let geo = w.geo();
-        w.slots
-            .commit(
-                &mut w.c,
-                &mut w.due,
-                &mut w.mint,
-                &mut w.moves,
-                &geo,
-                &w.floors,
-                &[request],
-                0,
-            )
-            .remove(0)
-            .1
-    };
-    let mut w = world(chair());
-    let (me, other, chair) = (show(w.bodies[0]), w.bodies[1], w.chair);
-    let told = |r: Result<u64, replica::effects::Refusal>, name: &str, says: &str| {
-        let r = r.expect_err("refused");
-        println!("#8122 {r}");
-        assert_eq!((r.name, r.detail.as_str()), (name, says));
-        assert!(!r.detail.contains(&me), "never the asker's own name: {r}");
-    };
-
-    // In no place: take one first.
-    told(
-        up(&mut w, 0),
-        "not-seated",
-        "you are in no place to get up from; next: walk as you are, or sit or lie down somewhere first",
-    );
-    // On another body: choose a thing that has a place.
-    told(
-        take(&mut w, other, None),
-        "place-unknown",
-        &format!(
-            "{} has no place for a body to sit, lie or stand in; next: choose a thing that has one, then ask again",
-            show(other)
-        ),
-    );
-    // In a slot the thing has not: name none.
-    told(
-        take(&mut w, chair, Some(9)),
-        "place-unknown",
-        &format!(
-            "{0} has no place for a body in its slot 9; next: ask for {0} and name no slot, and you are given a free one",
-            show(chair)
-        ),
-    );
-    take(&mut w, chair, None).expect("a thing that has a place, no slot named");
-    // Still on its way down: wait, then rise.
-    told(
-        up(&mut w, 1),
-        "not-seated",
-        "you are still on your way into your place; next: wait until you are in it, then rise",
-    );
-    w.run(i64::MAX);
-    up(&mut w, 2_000_000).expect("in its place, it rises");
-    // Getting up already: wait until it stands.
-    told(
-        up(&mut w, 2_000_001),
-        "not-seated",
-        "you are getting up already; next: wait until you stand, then walk where you like",
-    );
-    w.run(i64::MAX);
-    assert_eq!(w.slots.holder(chair), None, "it stands");
 }
 
 #[test]
@@ -3526,62 +3428,6 @@ fn p4e_a_sit_out_of_reach_is_refused_out_of_reach_not_for_its_way() {
     let r = out[0].1.as_ref().expect_err("refused");
     assert_eq!(r.name, "out-of-reach", "{r}");
     assert_eq!(w.slots.holder(w.chair), None);
-}
-
-/// #8746: a sit out of reach says what to do next: the body in its way is named; with none, the seat's own stand
-/// point on the plan, and a body that stands there sits.
-#[test]
-fn i8746_a_sit_out_of_reach_names_the_body_in_its_way_or_the_seats_stand_point() {
-    let sit = mv("souls:sit");
-    let frame = Frame {
-        node: fixture(1),
-        slot: None,
-    };
-    // Without the two the world begins with, which stand by the chair.
-    let cleared = || {
-        let mut w = world(chair());
-        for b in std::mem::take(&mut w.bodies) {
-            assert!(w.c.remove(b));
-        }
-        w
-    };
-    let mut w = cleared();
-    let add = |w: &mut World, x: i64, z: i64| {
-        let id = w.mint.mint().expect("id");
-        let placed = w.floors[&fixture(1)]
-            .place(id, frame, Vec3::new(x, 0, z), Quat::IDENTITY)
-            .expect("placed");
-        w.c.add(family(), placed).expect("added");
-        w.bodies.push(id);
-        w.bodies.len() - 1
-    };
-    let far = add(&mut w, 0, 3_000_000);
-    let end = w.slots.place(w.chair).unwrap().walk_end().unwrap();
-    let r = w.sit(&[far], &sit)[0].1.clone().expect_err("refused");
-    assert_eq!(r.name, "out-of-reach", "{r}");
-    let stand = format!(
-        "; next: stand at ({}, {}) mm",
-        end.x / 1000 + 40_000,
-        end.z / 1000
-    );
-    assert!(r.detail.ends_with(&stand), "{r}");
-
-    let still = add(&mut w, 0, 1_500_000);
-    let r = w.sit(&[far], &sit)[0].1.clone().expect_err("refused");
-    assert_eq!(r.name, "out-of-reach", "{r}");
-    let who = replica::world_model::show(w.bodies[still]);
-    let next =
-        format!("; {who} is in the way; next: ask again once it has moved, or ask it to move");
-    assert!(r.detail.ends_with(&next), "{r}");
-    assert_eq!(w.slots.holder(w.chair), None);
-
-    // At the point it names, in a world of its own, a body sits.
-    let mut w = cleared();
-    let there = add(&mut w, end.x, end.z);
-    w.sit(&[there], &sit)[0]
-        .1
-        .clone()
-        .expect("sat from the stand point it named");
 }
 
 /// Main's decision (28 Nov) on the review of #5409: only a body nearer the seat than the sitter is in its way, and
