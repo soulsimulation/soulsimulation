@@ -23,7 +23,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use replica::effects::{LinkState, NodeState};
 use replica::encode::Value;
+use replica::ids::Id;
 use replica::kinds::defined;
 use replica::rules::json::{self, Value as Json};
 use replica::world_model::plain;
@@ -36,6 +38,10 @@ use crate::serve;
 pub(crate) struct Things {
     /// How many nodes carry each field, by the kind (and the entry) they are of.
     carry: BTreeMap<String, BTreeMap<u64, usize>>,
+    /// How many links of each type are at them, by the same kinds.
+    linked: BTreeMap<String, BTreeMap<String, usize>>,
+    /// How many nodes are in each of their slots, by the same kinds and the slot's number.
+    filled: BTreeMap<String, BTreeMap<u64, usize>>,
     /// Each creator's kind defined in the world, and its record.
     made: Vec<(String, Json)>,
 }
@@ -47,9 +53,9 @@ impl Things {
         let world = serve::on_disk(dir).or_else(|_| serve::on_disk(dir))?;
         let state = world.tree().to_state();
         let mut out = Things::default();
-        let away = state.in_flight.values().flat_map(|f| f.nodes.values());
-        for n in state.nodes.values().chain(away) {
-            out.add(n.kind.as_str(), &n.fields);
+        out.add_all(&state.nodes, state.links.values());
+        for f in state.in_flight.values() {
+            out.add_all(&f.nodes, f.links.values());
         }
         for (_, full, bytes) in defined::nodes(world.tree()) {
             if let Some(d) = defined::stored(&full, &bytes) {
@@ -59,8 +65,38 @@ impl Things {
         Ok(out)
     }
 
-    /// A node counts for its kind, for the thing an activity's kind is named after, and for the entry it borrows.
-    pub fn add(&mut self, kind: &str, fields: &BTreeMap<u64, Value>) {
+    /// Some of the world's nodes and their links: what each carries, the links at it and what is in its slots.
+    pub fn add_all<'a>(
+        &mut self,
+        nodes: &BTreeMap<Id, NodeState>,
+        links: impl Iterator<Item = &'a LinkState>,
+    ) {
+        let names = |n: &NodeState| Self::names(n.kind.as_str(), &n.fields);
+        for n in nodes.values() {
+            self.add(n.kind.as_str(), &n.fields);
+            if let (Some(on), Some(slot)) = (n.parent.and_then(|p| nodes.get(&p)), n.slot) {
+                for name in names(on) {
+                    *self
+                        .filled
+                        .entry(name)
+                        .or_default()
+                        .entry(slot)
+                        .or_default() += 1;
+                }
+            }
+        }
+        for l in links {
+            // Once for a kind, also where both its ends are of it.
+            let at = l.ends.iter().filter_map(|e| nodes.get(e)).flat_map(names);
+            for name in at.collect::<BTreeSet<_>>() {
+                let ty = l.ty.as_str().to_owned();
+                *self.linked.entry(name).or_default().entry(ty).or_default() += 1;
+            }
+        }
+    }
+
+    /// The kinds a node counts for: its own, or the thing's an activity's kind is named after, and the entry it borrows.
+    fn names(kind: &str, fields: &BTreeMap<u64, Value>) -> BTreeSet<String> {
         let of = |k: &str| {
             let k = plain(k);
             k.strip_suffix("_activity").unwrap_or(k).to_owned()
@@ -69,7 +105,12 @@ impl Things {
         if let Some(Value::Text(entry)) = fields.get(&import_eden::F_ENTRY) {
             names.insert(of(entry.as_str()));
         }
-        for name in names {
+        names
+    }
+
+    /// One node and the fields it carries.
+    pub fn add(&mut self, kind: &str, fields: &BTreeMap<u64, Value>) {
+        for name in Self::names(kind, fields) {
             let carry = self.carry.entry(name).or_default();
             for n in fields.keys() {
                 *carry.entry(*n).or_default() += 1;
@@ -80,6 +121,18 @@ impl Things {
     /// How many things of `kind` carry field `n`.
     pub fn carrying(&self, kind: &str, n: u64) -> usize {
         let of = self.carry.get(kind).and_then(|c| c.get(&n));
+        of.copied().unwrap_or(0)
+    }
+
+    /// How many links of the tree's type `ty` are at things of `kind`.
+    pub fn linked(&self, kind: &str, ty: &str) -> usize {
+        let of = self.linked.get(kind).and_then(|c| c.get(ty));
+        of.copied().unwrap_or(0)
+    }
+
+    /// How many nodes are in slot number `slot` of things of `kind`.
+    pub fn filling(&self, kind: &str, slot: u64) -> usize {
+        let of = self.filled.get(kind).and_then(|c| c.get(&slot));
         of.copied().unwrap_or(0)
     }
 
@@ -285,6 +338,41 @@ mod tests {
         assert_eq!(t.carrying("test:sofa", 62), 1);
         assert_eq!(t.carrying("test:stool", 63), 0);
         assert_eq!(t.carrying("test:bench", 62), 0);
+    }
+
+    /// #9512: a link counts at each end's kind, a thing in a slot for the kind it is in and its slot's number.
+    #[test]
+    fn i9512_links_and_what_is_in_a_slot_count_for_their_kind() {
+        let id = |n: u64| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+        let node = |kind: &str, inside: Option<(u64, u64)>| NodeState {
+            kind: Name::new(kind).unwrap(),
+            parent: inside.map(|(p, _)| id(p)),
+            slot: inside.map(|(_, s)| s),
+            audience: replica::world_model::Audience::Everyone,
+            fields: BTreeMap::new(),
+            place: None,
+            motion: None,
+        };
+        let nodes = BTreeMap::from([
+            (id(1), node("test:box@00", None)),
+            (id(2), node("test:dot@00", Some((1, 1)))),
+            (id(3), node("test:dot@00", Some((1, 2)))),
+            (id(4), node("test:body@00", None)),
+        ]);
+        let link = |a: u64, b: u64| LinkState {
+            ty: Name::new("test:user").unwrap(),
+            ends: [id(a), id(b)],
+            owner: replica::world_model::End::First,
+            audience: replica::world_model::Audience::Everyone,
+        };
+        let mut t = Things::default();
+        t.add_all(&nodes, [link(4, 1), link(2, 3)].iter());
+        assert_eq!(t.linked("test:box", "test:user"), 1);
+        assert_eq!(t.linked("test:dot", "test:user"), 1, "both ends: once");
+        assert_eq!(t.linked("test:box", "test:other"), 0);
+        let inside = [1, 2, 3].map(|slot| t.filling("test:box", slot));
+        assert_eq!(inside, [1, 1, 0]);
+        assert_eq!(t.filling("test:dot", 1), 0);
     }
 
     #[test]
