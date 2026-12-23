@@ -7385,7 +7385,6 @@ impl Engine {
             places.push(None);
         }
         let mut checked_offset = false;
-        let mut occupied = None;
         let mut bends = BTreeMap::new();
         let asides = fixed
             .and_then(|f| {
@@ -7417,25 +7416,9 @@ impl Engine {
                 };
                 checked_offset = true;
                 let holder = self.offset_holder(tree, c, &carry, &h, start)?;
-                let kept = {
-                    let places = occupied.get_or_insert_with(|| {
-                        carry_room::places_at(tree, c, Some(&*points), by.0)
-                    });
-                    carry_room::sitters(tree, c, ground, places)
-                };
-                let slot = tree.node(tree.handle(load)?)?.place()?;
-                let slot = (slot.position, slot.orientation);
                 let check = |d: [i64; 2], q: &sim::activity::carry::Quad, band: [i64; 2]| {
-                    let low = band[0] + carry.load.rest - carry.load.above;
-                    let at = |y| (Vec3::new(start.0.x + d[0], y, start.0.z + d[1]), start.1);
                     holder.leg([0, 0], d)
-                        && holder.can_lower(d, low)
-                        && carry_room::down_clear(
-                            &carry.load,
-                            slot,
-                            [at(start.0.y), at(low)],
-                            &kept,
-                        )
+                        && holder.can_lower(d, band[0] + carry.load.rest - carry.load.above)
                         && rests(q, band)
                 };
                 let mut corner = |d: [i64; 2],
@@ -7470,6 +7453,7 @@ impl Engine {
         places.extend(asides.into_iter().map(Some));
         let now = by.0;
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
+        let mut occupied = None;
         for place in places {
             carry.aside = place;
             carry.bend = place.and_then(|d| bends.get(&d).copied());
