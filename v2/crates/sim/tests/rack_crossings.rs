@@ -214,14 +214,18 @@ impl Site {
         view.buildings().iter().filter_map(of).flatten().collect()
     }
 
-    /// How each frame's ladders are read, by the frame and the side (z) of its plane they are on.
+    /// How each frame's ladders are read, by the frame and the side (z) of its plane they are on; `nowhere` for one that
+    /// has no end, over which there is no deck.
     fn ladders(&mut self, size: Size) -> BTreeMap<(String, &'static str), &'static str> {
         let all = self.ways(size);
         let rungs = all.iter().filter(|(_, l, _)| l.kind == Kind::Ladder);
         let side = |l: &Link| {
-            // Its foot, or the one end it has, in the frame's own frame.
-            let foot = l.ends.iter().flatten().next().expect("an end").middle();
-            if foot.z < 0 { "back" } else { "front" }
+            // An end of it, in the frame's own frame.
+            match l.ends.iter().flatten().next().map(|e| e.middle().z) {
+                None => "nowhere",
+                Some(z) if z < 0 => "back",
+                Some(_) => "front",
+            }
         };
         let read = rungs.map(|(of, l, _)| ((of.clone(), side(l)), told(l)));
         read.collect()
@@ -230,9 +234,7 @@ impl Site {
     /// Whether every sheet of the deck is reached from the yard, by a body that walks and climbs.
     fn decks_reached(&self) -> bool {
         let sheets = self.places.iter().filter(|p| p.part == "plywood_sheet");
-        sheets
-            .map(|p| reached(&self.town, self.nodes[&p.name], [0, 19, 0]))
-            .all(|r| r)
+        sheets.all(|p| reached(&self.town, self.nodes[&p.name], [0, 19, 0]))
     }
 
     /// The parts but `own` that a body reaching `reach` mm meets on `line`.
@@ -272,8 +274,8 @@ fn both_ladders_onto_a_bays_deck_are_offered_and_its_edges_are_in_nobodys_way() 
         let off = "link-end-off-ground";
         let want = told_as([
             ("frame_1", "back", "open"),
-            ("frame_1", "front", off),
-            ("frame_2", "back", off),
+            ("frame_1", "nowhere", off),
+            ("frame_2", "nowhere", off),
             ("frame_2", "front", "open"),
         ]);
         assert_eq!(site.ladders(size), want, "{size:?}");
@@ -316,10 +318,10 @@ fn a_rows_outer_ladders_are_offered_and_those_up_through_its_sheets_are_not() {
         let (off, no) = ("link-end-off-ground", "link-no-room");
         let want = told_as([
             ("frame_1", "back", "open"),
-            ("frame_1", "front", off),
+            ("frame_1", "nowhere", off),
             ("frame_2", "back", no),
             ("frame_2", "front", no),
-            ("frame_3", "back", off),
+            ("frame_3", "nowhere", off),
             ("frame_3", "front", "open"),
         ]);
         assert_eq!(site.ladders(size), want, "{size:?}");
