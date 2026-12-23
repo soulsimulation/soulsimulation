@@ -8,6 +8,8 @@
 .hs-name { display: block; font-size: 16px; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; text-shadow: 0 1px 2px rgba(0, 0, 0, .4); }
 .hs-away { display: block; margin-top: 2px; font-size: 13px; text-shadow: 0 1px 2px rgba(0, 0, 0, .4); }
 .hs-hold { cursor: default; }
+.hs-unread { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 16px; font-size: 15px; }
+.hs-unread + .hs-cards + .hs-cards { margin-top: 16px; }
 .hs-initials { display: grid; place-items: center; color: #fff; font-size: 34px; font-weight: 650; letter-spacing: .02em; }
 
 /* The modal: the body on the left, the details on the right; stacked on a phone */
