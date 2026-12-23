@@ -10,8 +10,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: rails-mine, engine: mine, cmd: 'cargo test --release -p sim --locked --lib -- trial_rails --nocapture' }
-          - { name: rails-feet, engine: feet, cmd: 'cargo test --release -p sim --locked --lib -- trial_rails --nocapture' }
+          - { name: small-mine, engine: mine, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight a_flight_with_no_room --nocapture' }
+          - { name: small-beside, engine: beside, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight a_flight_with_no_room --nocapture' }
+          - { name: small-see, engine: see, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight a_flight_with_no_room --nocapture' }
+          - { name: small-foot, engine: foot, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight a_flight_with_no_room --nocapture' }
+          - { name: small-feet, engine: feet, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight a_flight_with_no_room --nocapture' }
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
