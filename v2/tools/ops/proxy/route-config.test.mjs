@@ -121,7 +121,7 @@ test('the table before each change stays beside it; a lost or a bad table is nev
   assert.throws(() => v2Switch({ binding, slug: 'eden', back: true }), /v2-switch.routes-missing/, 'and so does its way back'); assert.equal(existsSync(lost), false);
 });
 
-test('the switch of an old world\'s page takes the writers\' lock: it loses no row, waits for a living writer and refuses, and begins no table where other worlds are bound', async () => {
+test('the switch of an old world\'s page takes the writers\' lock: it loses no row, waits for a living writer and refuses, and begins no table where a world is bound', async () => {
   const file = join(dir, 'switched.json'), binding = join(dir, 'switched-binding.json');
   for (const n of ['replica.js', 'replica_bg.wasm', 'bodies.json']) writeFileSync(join(dir, n), '{}');
   const command = (...args) => { const c = spawn(process.execPath, [fileURLToPath(new URL('../../../../tools/world-launcher/v2-switch.mjs', import.meta.url)), '--binding', binding, '--no-unit', ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -143,9 +143,9 @@ test('the switch of an old world\'s page takes the writers\' lock: it loses no r
   await slow.ended; assert.equal(slow.exitCode, 0, slow.said);
   const was = readFileSync(file, 'utf8'), back = command('--back'); await back.ended; assert.equal(back.exitCode, 0, back.said);
   assert.equal(worldsOf(file).eden.canonical, false); assert.equal(readFileSync(`${file}.before`, 'utf8'), was, 'and keeps the table as it was');
-  // the table lost, with no copy of it yet, and another world bound
+  // the table lost, with no copy of it yet: the bound world's own switch begins none either (garden was only placed)
   rmSync(file); rmSync(`${file}.before`); const bound = readFileSync(binding, 'utf8');
-  for (const again of [on('meadow'), command('--back')]) { await again.ended; assert.equal(again.exitCode, 1); assert.match(again.said, /v2-switch.routes-missing/); }
+  for (const again of [on('eden'), on('meadow'), command('--back')]) { await again.ended; assert.equal(again.exitCode, 1); assert.match(again.said, /v2-switch.routes-missing/); }
   assert.equal(existsSync(file), false); assert.equal(readFileSync(binding, 'utf8'), bound, 'nothing written'); assert.equal(existsSync(`${file}.lock`), false);
 });
 

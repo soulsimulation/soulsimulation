@@ -13,7 +13,7 @@
 //   --slug     the world's public name; --old-world its registry id (default `<slug>-1`, registry.mjs worldIdOf)
 //   --stream   the v2 world's public stream path, `/s/<name>/`, which must reach the v2 origin on the page's origin
 //   --routes   the routes file (`souls/world-routes/1`) whose `canonical` flag is the switch; made if missing, unless it was lost
-//              (its `.before` is there, or other worlds are bound: v2-switch.routes-missing). Written under the lock every
+//              (its `.before` is there, or a world is bound: v2-switch.routes-missing). Written under the lock every
 //              writer of it takes; one held for 5 s refuses `world-route-update-busy`
 //   --client   the folder with the replica the page loads (`replica.js`, `replica_bg.wasm`; v2's wasm-load package)
 //   --static   the folder the launcher publishes the old world's static views into (made if missing). On a host the
@@ -102,9 +102,10 @@ export function v2Switch({ binding: file, back = false, slug, oldWorld, stream, 
   }
   const routesAt = binding.routesFile, lock = `${routesAt}.lock`, mine = takeLock(routesAt);
   try {
-    // a table was here if the one before its last change is, if this turns back what a switch wrote, or if other worlds are
-    // bound: it was lost, and is mended, never begun anew with this world alone
-    if (!existsSync(routesAt) && (existsSync(`${routesAt}.before`) || back || list.some((b) => b?.canonicalSlug !== binding.canonicalSlug))) throw Error('v2-switch.routes-missing');
+    // a table was here if the one before its last change is, or if any world was bound, this one too: it was lost, and is
+    // mended, never begun anew with this world alone. (A first switch cut off between the binding and the table is refused
+    // as well: remove that binding and switch again.)
+    if (!existsSync(routesAt) && (existsSync(`${routesAt}.before`) || list.length)) throw Error('v2-switch.routes-missing');
     const table = readJson(routesAt) ?? { schema: 'souls/world-routes/1', worlds: {} };
     if (table.schema !== 'souls/world-routes/1' || !table.worlds || typeof table.worlds !== 'object') throw Error('v2-switch.routes-invalid');
     const route = { ...(table.worlds[binding.canonicalSlug] ?? {}), ...(stream ? { stream } : {}), canonical: !back };
