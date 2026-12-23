@@ -1002,10 +1002,14 @@ fn c6040_walks_timed_out_in_a_crowd_name_a_next_step_and_keep_a_body_s_room() {
         for f in r.try_iter().filter(|f| answers::progress_of(f).is_none()) {
             if answer_in(&f).1 == Err(answers::TIMED_OUT.to_owned()) {
                 timed_out += 1;
-                assert_eq!(
-                    detail_in(&f).as_deref(),
-                    Some(answers::TIMED_OUT_NEXT),
-                    "names a next step"
+                // #9344: with somebody on its line, who, and what to do about it.
+                let words = detail_in(&f).unwrap_or_default();
+                assert!(
+                    words == answers::TIMED_OUT_NEXT
+                        || words.starts_with("its walk had not arrived by the act's deadline: ")
+                            && words.contains(" in the way")
+                            && words.contains("; next: "),
+                    "names a next step: {words}"
                 );
             }
         }

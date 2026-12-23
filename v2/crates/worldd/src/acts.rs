@@ -196,6 +196,23 @@ pub(crate) fn way_closed(
     closed_by(&by)
 }
 
+/// `words` of an act refused `out-of-reach` whose walk stopped short, with who stands on its line (`by`, [`closed_by`],
+/// #9344): how far it is, who is in the way, and one next step. A step that says to stand somewhere is a point the walk
+/// was just stopped from reaching, so theirs is said instead; any other stays. Words that name who is in the way already
+/// are left as they are.
+fn held_short(words: &str, by: &str) -> String {
+    const NEXT: &str = "; next: ";
+    if words.contains(" in the way") {
+        return words.to_owned();
+    }
+    let (far, next) = words.split_once(NEXT).unwrap_or((words, "stand"));
+    if next.starts_with("stand") {
+        return format!("{far}; {by}");
+    }
+    let who = by.split_once(NEXT).map_or(by, |(who, _)| who);
+    format!("{far}; {who}{NEXT}{next}")
+}
+
 /// What a join refused [`PLACE_FULL`] says: how near `thing` its role stands, who is there, and the one next step.
 fn place_full(thing: Id, within: i64, by: &[Option<Id>]) -> String {
     format!(
@@ -8601,10 +8618,7 @@ impl Acts {
                 let held = held.filter(|_| e.how.as_str() == "out-of-reach");
                 let next = e.next.filter(|_| held.is_none());
                 let why = match (why, held) {
-                    (Some(w), Some(by)) => {
-                        let far = w.split("; ").next().unwrap_or_default();
-                        Some(format!("{far}; {by}"))
-                    }
+                    (Some(w), Some(by)) => Some(held_short(&w, &by)),
                     (why, held) => why.or(held),
                 };
                 let id = self.runs.remove(&e.run)?;

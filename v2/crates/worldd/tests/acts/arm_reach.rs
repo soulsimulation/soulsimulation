@@ -684,7 +684,8 @@ pub(crate) fn words_in(frame: &[u8]) -> String {
 
 /// Amendment 1: the walk ends short of the place that reaches, kept off it by a ring of bodies 1 m round the can,
 /// inside the old 1.5 m. Before, the can was handed over from there, a leap of over a metre. Now the take is refused
-/// `out-of-reach`, nothing is taken, and the words name the place a body of this size reaches it from.
+/// `out-of-reach`, nothing is taken, and the words name the place a body of this size reaches it from, and who stands in
+/// the way there (#9344): not to stand there, where the walk was just kept from.
 #[test]
 fn i8860_a_soul_kept_short_of_the_place_that_reaches_is_refused_with_that_place() {
     let run = lockstep_with(ringed_close);
@@ -725,7 +726,9 @@ fn i8860_a_soul_kept_short_of_the_place_that_reaches_is_refused_with_that_place(
     assert_eq!(parent(&r, beyond_can()).0, Some(ground()), "not taken");
     assert!(
         words.contains("from the shoulder")
-            && words.contains("; next: stand there, then ask again"),
+            && words.contains(" in the way, ")
+            && words.contains("; next: ask ")
+            && !words.contains("next: stand there"),
         "{words}"
     );
     let (_, rest) = words
