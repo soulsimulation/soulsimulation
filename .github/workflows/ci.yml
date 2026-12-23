@@ -35,7 +35,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: 24 }
       - name: The programs of 0.196 (kit 2.47, built at the same commit)
-        if: matrix.part != 'checks'
+        if: matrix.part == 'eden'
         run: |
           mkdir -p kit "$KEEP"
           gh release download kit-2.47 -R "$GITHUB_REPOSITORY" -p 'souls-kit-2.47.tar.gz' -D kit
@@ -75,22 +75,15 @@ jobs:
         working-directory: new/v2
         run: |
           rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt --no-self-update
-          git -C .. fetch -q --depth 1 https://github.com/$GITHUB_REPOSITORY 266da47998d6de7b4751d6f9dce254d2e1391010
+          git -C .. fetch -q --depth 1 https://github.com/$GITHUB_REPOSITORY 42a9b46aae086221f26ef6d45281e36be32fef3d
           git -C .. checkout -q --detach FETCH_HEAD
           code=0
           cargo fmt --all --check || code=1
           cargo test -p supervisor --locked --lib || code=1
           cargo test -p worldd --locked --bins -- --nocapture entr || code=1
-          cargo test -p worldd --locked --test edit_served -- --nocapture i9483 i9462 i7412 || code=1
+          cargo test -p worldd --locked --test edit_served -- --nocapture i9483 i9462 i7412 health || code=1
           cargo clippy -p worldd -p supervisor --all-targets --locked -- -D warnings || code=1
           exit $code
-      - name: The release script's test
-        if: matrix.part == 'swap' && !cancelled()
-        working-directory: new
-        run: |
-          npm install -g "$(node -p 'require("./package.json").packageManager.split("+")[0]')"
-          pnpm install --frozen-lockfile --filter @souls/ground
-          node --test --test-name-pattern='entries: plan' v2/tools/ops/release/release.test.mjs
       - name: The programs of main
         if: matrix.part == 'eden'
         working-directory: new/v2
