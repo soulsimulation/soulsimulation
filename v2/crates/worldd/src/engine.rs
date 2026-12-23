@@ -992,6 +992,8 @@ pub struct Engine {
     waiting: BTreeMap<Id, Act>,
     /// Each way back and not yet read by its lift run again, by intent: what was asked, and the way or its refusal.
     found: BTreeMap<Id, (WayAsk, Way)>,
+    /// What [`Engine::resting`] keeps between calls.
+    resting: Resting,
     /// The world's entries by kind ([`Engine::with_loads`]): a seat's slots, which a touch reaches a seated body at.
     /// The world's one shared library (M13, #5512).
     entries: Arc<Json>,
@@ -2203,6 +2205,32 @@ fn fed_said(
         .filter(|h| said.holds.iter().any(|s| s.body == h.body) || reaches(h.body))
         .cloned()
         .collect()
+}
+
+/// One kind's resting geometry, as [`Engine::resting`] looked it up: its entry, and the boxes and slot points it gives.
+struct KindRest<'a> {
+    entry: std::borrow::Cow<'a, Json>,
+    solids: Result<Option<Value>, String>,
+    slots: Option<Value>,
+}
+
+/// The joined-part rule read from the engine's entries, kept for as long as they are the same allocation (#9440): it
+/// takes every entry parsed again. A definition gives the engine other entries, and they are read then.
+#[derive(Default)]
+struct Resting(std::sync::Mutex<Option<(Arc<Json>, Arc<sim::structure::Structure>)>>);
+
+impl Resting {
+    fn structure(&self, entries: &Arc<Json>) -> Arc<sim::structure::Structure> {
+        let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match &*kept {
+            Some((of, s)) if Arc::ptr_eq(of, entries) => Arc::clone(s),
+            _ => {
+                let s = Arc::new(sim::structure::Structure::from_entries(entries));
+                *kept = Some((Arc::clone(entries), Arc::clone(&s)));
+                s
+            }
+        }
+    }
 }
 
 /// What a part fed into bay `bay` must not meet (FOR-FABLE 6): `ground`'s fixed geometry, and every other part
@@ -3582,58 +3610,95 @@ impl Engine {
         self.resting(tree, now, true)
     }
 
+    /// #9440: asked at every lift, seating and set-down, so it looks up each kind once and only for a thing without
+    /// its boxes or its slot points; nothing it looks up outlives the call but the joined-part rule ([`Resting`]).
     fn resting(&self, tree: &Tree, now: Micros, start: bool) -> R<Vec<Effect>> {
+        use sim::ground::scene::{F_SLOTS, F_SOLIDS};
         let mut effects = Vec::new();
-        let structure = sim::structure::Structure::from_entries(&self.entries);
+        // The things without one of the two, in the order of their ids.
+        let mut without: Vec<(Id, Handle)> = Vec::new();
+        let mut stack = vec![tree.root()];
+        while let Some(h) = stack.pop() {
+            let Some(n) = tree.node(h) else { continue };
+            let f = n.fields();
+            if !(f.contains_key(&F_SOLIDS) && f.contains_key(&F_SLOTS)) {
+                without.push((n.id(), h));
+            }
+            stack.extend(tree.children(h).unwrap_or(&[]));
+        }
+        without.sort_unstable_by_key(|w| w.0);
         // The kinds the world's history defines: a start-written definition admits its kind whether or not these
         // rules name it yet (serve's walk map is projected before `added_kinds` names it, the writer after, #7101).
-        let written: std::collections::BTreeSet<String> = replica::kinds::defined::nodes(tree)
-            .into_iter()
-            .map(|(_, full, _)| full)
-            .collect();
-        let mut given: BTreeMap<Id, Value> = BTreeMap::new();
-        for (id, node) in tree.to_state().nodes {
-            let (has_solids, has_slots) = (
-                node.fields.contains_key(&sim::ground::scene::F_SOLIDS),
-                node.fields.contains_key(&sim::ground::scene::F_SLOTS),
-            );
-            if has_solids && has_slots {
-                continue;
+        let written: std::cell::OnceCell<std::collections::BTreeSet<String>> = Default::default();
+        let written = |kind: &str| {
+            let all = written.get_or_init(|| {
+                let defined = replica::kinds::defined::nodes(tree).into_iter();
+                defined.map(|(_, full, _)| full).collect()
+            });
+            all.contains(kind)
+        };
+        // The entries by the kind each states, the first of a kind.
+        let mut stated: BTreeMap<&str, &Json> = BTreeMap::new();
+        for (_, e) in self.entries.obj().unwrap_or(&[]) {
+            if let Some(kind) = e.get("kind").and_then(Json::str) {
+                stated.entry(kind).or_insert(e);
             }
-            let exact = replica::kinds::defined::entry_named(tree, node.kind.as_str());
-            let entry = exact.as_ref().or_else(|| {
-                // Restored creator definitions are admitted by their exact stored record, independently of
-                // the boot catalogue. Only the catalogue fallback requires a boot/import rule.
-                let kind = node.kind.as_str();
-                if !self.rules.kinds.contains_key(kind) && !written.contains(kind) {
-                    return None;
-                }
-                self.entries.obj()?.iter().find_map(|(_, e)| {
-                    (e.get("kind").and_then(Json::str) == Some(plain(node.kind.as_str())))
-                        .then_some(e)
+        }
+        let mut kinds: BTreeMap<&str, Option<KindRest>> = BTreeMap::new();
+        let mut given: BTreeMap<Id, Value> = BTreeMap::new();
+        let nodes: Vec<_> = without
+            .into_iter()
+            .filter_map(|(id, h)| Some((id, h, tree.node(h)?)))
+            .collect();
+        for (id, h, node) in &nodes {
+            let (id, fields) = (*id, node.fields());
+            let (has_solids, has_slots) = (
+                fields.contains_key(&F_SOLIDS),
+                fields.contains_key(&F_SLOTS),
+            );
+            let kind = node.kind().as_str();
+            let rest = kinds.entry(kind).or_insert_with(|| {
+                let exact = replica::kinds::defined::entry_named(tree, kind);
+                let entry = exact.map(std::borrow::Cow::Owned).or_else(|| {
+                    // Restored creator definitions are admitted by their exact stored record, independently of
+                    // the boot catalogue. Only the catalogue fallback requires a boot/import rule.
+                    if !self.rules.kinds.contains_key(kind) && !written(kind) {
+                        return None;
+                    }
+                    stated
+                        .get(plain(kind))
+                        .map(|e| std::borrow::Cow::Borrowed(*e))
+                })?;
+                Some(KindRest {
+                    solids: sim::ground::scene::solids_for_entry(&entry),
+                    slots: thing_slot_rows(&entry),
+                    entry,
                 })
             });
-            let Some(entry) = entry else { continue };
+            let Some(rest) = rest else { continue };
             let mut sets = Vec::new();
             // #7101: as a placement reads it: a thing walked by its own stair (its entry's, or the one its facts
             // seeded), shaped, or holding parts rests with no box from its entry.
             if !has_solids
-                && let Some(solids) = sim::ground::scene::solids_for_entry(entry)
-                    .map_err(|detail| refusal("part.geometry", detail))?
-                && !crate::buildsafe::rests_unboxed(entry, &node.fields, &structure)
-                && !tree
-                    .handle(id)
-                    .is_some_and(|h| crate::buildsafe::walked_by_own_stair(tree, h, entry))
+                && let Some(solids) = rest
+                    .solids
+                    .as_ref()
+                    .map_err(|detail| refusal("part.geometry", detail.clone()))?
+                && !crate::buildsafe::rests_unboxed(
+                    &rest.entry,
+                    fields,
+                    &self.resting.structure(&self.entries),
+                )
+                && !crate::buildsafe::walked_by_own_stair(tree, *h, &rest.entry)
             {
-                sets.push((sim::ground::scene::F_SOLIDS, solids));
+                sets.push((F_SOLIDS, solids.clone()));
             }
             if !has_slots
-                && import_eden::entry_name(node.kind.as_str(), &node.fields)
-                    == plain(node.kind.as_str())
-                && let Some(rows) = thing_slot_rows(entry)
+                && let Some(rows) = &rest.slots
+                && import_eden::entry_name(kind, fields) == plain(kind)
             {
                 given.insert(id, rows.clone());
-                sets.push((sim::ground::scene::F_SLOTS, rows));
+                sets.push((F_SLOTS, rows.clone()));
             }
             if sets.is_empty() {
                 continue;
@@ -3838,6 +3903,7 @@ impl Engine {
             asked: Vec::new(),
             waiting: BTreeMap::new(),
             found: BTreeMap::new(),
+            resting: Resting::default(),
             entries: Arc::new(Json::Null),
             seat_entries: Arc::new(std::sync::RwLock::new(Arc::new(Json::Null))),
             led: BTreeMap::new(),
@@ -16786,6 +16852,300 @@ mod body_in_the_way {
         let edge = [-span / 2, 300_000];
         assert!(!sweep_clear(from, ([0, m], [-span, m]), &[edge], hw));
         assert!(sweep_clear(from, ([0, -m], [-span, -m]), &[edge], hw));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::disallowed_methods)] // The times are printed, never judged.
+mod resting_tests {
+    //! #9440: the resting geometry given at a lift, a seating and a set-down is what it was when each call copied the
+    //! whole world and parsed every kind's entry.
+    use super::*;
+    use replica::effects::{Body, Change, ChangeRec, Envelope, Header, Part, Rest};
+    use replica::pose::{Frame, Pose, Quat, Support};
+    use replica::world_model::Audience;
+
+    /// [`Engine::resting`] as it was before #9440, without the start's standing apart.
+    fn as_before(e: &Engine, tree: &Tree, now: Micros) -> R<Vec<Effect>> {
+        let mut effects = Vec::new();
+        let structure = sim::structure::Structure::from_entries(&e.entries);
+        // The kinds the world's history defines: a start-written definition admits its kind whether or not these
+        // rules name it yet (serve's walk map is projected before `added_kinds` names it, the writer after, #7101).
+        let written: std::collections::BTreeSet<String> = replica::kinds::defined::nodes(tree)
+            .into_iter()
+            .map(|(_, full, _)| full)
+            .collect();
+        let mut given: BTreeMap<Id, Value> = BTreeMap::new();
+        for (id, node) in tree.to_state().nodes {
+            let (has_solids, has_slots) = (
+                node.fields.contains_key(&sim::ground::scene::F_SOLIDS),
+                node.fields.contains_key(&sim::ground::scene::F_SLOTS),
+            );
+            if has_solids && has_slots {
+                continue;
+            }
+            let exact = replica::kinds::defined::entry_named(tree, node.kind.as_str());
+            let entry = exact.as_ref().or_else(|| {
+                // Restored creator definitions are admitted by their exact stored record, independently of
+                // the boot catalogue. Only the catalogue fallback requires a boot/import rule.
+                let kind = node.kind.as_str();
+                if !e.rules.kinds.contains_key(kind) && !written.contains(kind) {
+                    return None;
+                }
+                e.entries.obj()?.iter().find_map(|(_, e)| {
+                    (e.get("kind").and_then(Json::str) == Some(plain(node.kind.as_str())))
+                        .then_some(e)
+                })
+            });
+            let Some(entry) = entry else { continue };
+            let mut sets = Vec::new();
+            // #7101: as a placement reads it: a thing walked by its own stair (its entry's, or the one its facts
+            // seeded), shaped, or holding parts rests with no box from its entry.
+            if !has_solids
+                && let Some(solids) = sim::ground::scene::solids_for_entry(entry)
+                    .map_err(|detail| refusal("part.geometry", detail))?
+                && !crate::buildsafe::rests_unboxed(entry, &node.fields, &structure)
+                && !tree
+                    .handle(id)
+                    .is_some_and(|h| crate::buildsafe::walked_by_own_stair(tree, h, entry))
+            {
+                sets.push((sim::ground::scene::F_SOLIDS, solids));
+            }
+            if !has_slots
+                && import_eden::entry_name(node.kind.as_str(), &node.fields)
+                    == plain(node.kind.as_str())
+                && let Some(rows) = thing_slot_rows(entry)
+            {
+                given.insert(id, rows.clone());
+                sets.push((sim::ground::scene::F_SLOTS, rows));
+            }
+            if sets.is_empty() {
+                continue;
+            }
+            effects.push(crate::carrier::entry(
+                tree,
+                id,
+                sets.into_iter()
+                    .map(|(field, to)| replica::effects::Change::Set {
+                        node: id,
+                        field,
+                        to,
+                        by: None,
+                    })
+                    .collect(),
+                now,
+                Cause::World,
+                Actor::World,
+            )?);
+        }
+        Ok(effects)
+    }
+
+    /// The world's shipped entries, by kind.
+    fn entries() -> Arc<Json> {
+        let mut dirs = vec![std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../content/kinds"
+        ))];
+        let mut all = Vec::new();
+        while let Some(dir) = dirs.pop() {
+            for p in std::fs::read_dir(dir).unwrap().map(|p| p.unwrap().path()) {
+                if p.is_dir() {
+                    dirs.push(p);
+                } else if p.extension().is_some_and(|x| x == "json")
+                    && let Ok(v) =
+                        replica::rules::json::parse(&std::fs::read_to_string(&p).unwrap())
+                    && let Some(kind) = v.get("kind").and_then(Json::str)
+                {
+                    all.push((kind.to_owned(), v.clone()));
+                }
+            }
+        }
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        assert!(all.len() > 100, "the shipped entries");
+        Arc::new(Json::Obj(all))
+    }
+
+    fn apply(tree: &mut Tree, header: &Header, mut effects: Vec<Effect>) {
+        for (i, e) in effects.iter_mut().enumerate() {
+            e.envelope.sequence = tree.next() + i as u64;
+        }
+        let part = Part::of_effects(header.hash().to_bytes(), effects).unwrap();
+        tree.apply(header, &part).unwrap();
+    }
+
+    /// `e`'s answer for `tree`, held to the old way's: how many things it gives something.
+    fn alike(e: &Engine, tree: &Tree, when: &str) -> usize {
+        let said = |r: R<Vec<Effect>>| r.map_err(|e| format!("{e:?}"));
+        let (now, before) = (said(e.resting(tree, 7, false)), said(as_before(e, tree, 7)));
+        assert!(now == before, "{when}: {now:?}\nbefore: {before:?}");
+        // Asked again, with what was kept.
+        assert!(said(e.resting(tree, 7, false)) == before, "{when}, again");
+        now.map_or(0, |v| v.len())
+    }
+
+    /// `text`'s world (exported facts): as it is imported and as it is recorded; with a thing without its geometry in
+    /// a crew's hands, seated in another thing's slot and set down on the ground; and with its kind's entry changed,
+    /// the world running, then with no joined-part kind left.
+    fn alike_all_along(text: &str) {
+        let im = import_eden::load(text).unwrap();
+        let header = Header::read(&im.log.0).unwrap();
+        let mut tree = im.tree.frozen();
+        let all = entries();
+        let mut e = Engine::new(header.clone(), im.rules.clone(), vec![], Scope([0x94; 16]))
+            .with_loads(&all);
+        let first = alike(&e, &tree, "as imported");
+        let given = e.resting(&tree, 7, false).unwrap();
+        println!("{first} things given their geometry");
+        assert!(first > 0);
+        let thing = given[0].envelope.node;
+        apply(&mut tree, &header, given);
+        assert_eq!(alike(&e, &tree, "as recorded"), 0);
+        // What a lift, a seating or a set-down asks of a world whose things all have theirs.
+        let took = |ask: &dyn Fn() -> R<Vec<Effect>>| {
+            let mut t: Vec<_> = (0..15)
+                .map(|_| {
+                    let clock = std::time::Instant::now();
+                    assert!(ask().is_ok());
+                    clock.elapsed()
+                })
+                .collect();
+            t.sort();
+            format!("median {:?}, most {:?}", t[7], t[14])
+        };
+        println!("before: {}", took(&|| as_before(&e, &tree, 7)));
+        println!("now: {}", took(&|| e.resting(&tree, 7, false)));
+        let kind = tree.node(tree.handle(thing).unwrap()).unwrap();
+        let kind = kind.kind().clone();
+        let ground = im.nodes["ground"];
+        let mut last = None;
+        // Lifted into a slot of a thing, seated in another of its slots, set down on the ground.
+        for (n, (on, slot)) in [(thing, Some(1)), (thing, Some(2)), (ground, None)]
+            .into_iter()
+            .enumerate()
+        {
+            let node = Id::new(Scope([0x95; 16]), n as u64 + 1).unwrap();
+            let support = match slot {
+                Some(_) => Support::Slot,
+                None => Support::Surface {
+                    surface: ground,
+                    height: 0,
+                },
+            };
+            let made = Change::Create {
+                node,
+                kind: kind.clone(),
+                pose: Pose {
+                    frame: Frame { node: on, slot },
+                    position: Vec3::ZERO,
+                    orientation: Quat::IDENTITY,
+                    support,
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            };
+            let effect = Effect {
+                envelope: Envelope {
+                    sequence: 0,
+                    at: 7,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: on,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change: made,
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            };
+            apply(&mut tree, &header, vec![effect]);
+            assert_eq!(alike(&e, &tree, "one more without"), n + 1);
+            last = Some(node);
+        }
+        let boxes = |e: &Engine| {
+            let all = e.resting(&tree, 7, false).unwrap();
+            let one = all.into_iter().find(|x| Some(x.envelope.node) == last);
+            one.map(|x| format!("{:?}", x.body))
+        };
+        let before = boxes(&e);
+        // A definition gives the engine other entries while it runs: this kind's box is another.
+        let changed = |f: &dyn Fn(&str, &Json) -> Option<Json>| {
+            let kinds = all.obj().unwrap().iter();
+            Arc::new(Json::Obj(
+                kinds
+                    .filter_map(|(k, v)| Some((k.clone(), f(k, v)?)))
+                    .collect(),
+            ))
+        };
+        let own =
+            replica::rules::json::parse(r#"{"solids_mm": [[0, 0, 321, 123, 0, 0, 77]]}"#).unwrap();
+        let other = changed(&|k, v| {
+            let mut v = v.clone();
+            if k == plain(kind.as_str())
+                && let Json::Obj(o) = &mut v
+                && let Some((_, g)) = o.iter_mut().find(|(n, _)| n == "geometry")
+            {
+                *g = own.clone();
+            }
+            Some(v)
+        });
+        e.update_loads(&other, Stated::read(&other));
+        alike(&e, &tree, "its entry changed");
+        assert_ne!(boxes(&e), before, "the changed entry is read");
+        // No kind joins parts any more: what held them rests on its own boxes.
+        let joined = e.resting.structure(&other).has_parts();
+        let none = changed(&|_, v| (!v.to_json().contains("\"connector\"")).then(|| v.clone()));
+        e.update_loads(&none, Stated::read(&none));
+        alike(&e, &tree, "no joined parts");
+        assert!(joined && !e.resting.structure(&none).has_parts());
+    }
+
+    #[test]
+    fn i9440_the_test_world_is_given_what_it_was() {
+        // The test world's own things have their geometry: one of every shipped kind of thing stands on it without.
+        let all = entries();
+        let (mut kinds, mut things) = (String::new(), String::new());
+        for (k, (name, _)) in (all.obj().unwrap().iter())
+            .filter(|(_, e)| e.get("owner").and_then(Json::str) == Some("thing"))
+            .enumerate()
+        {
+            let (x, z) = (200_000 + 5_000 * (k % 20), 5_000 * (k / 20));
+            kinds += &format!(
+                r#"{{"ref": "x-{k}@1", "hash": "{k:04x}", "name": "{name}", "form": "point"}},"#
+            );
+            things += &format!(
+                r#"{{"id": "x_{k}", "def": "x-{k}@1", "ref": "x-{k}@1", "parent": null, "pose": [{x}, 0, {z}, 0],
+                "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "name": "x-{k}"}},"#
+            );
+        }
+        let mut text = testworld::generate(1, 200).unwrap().text;
+        for (key, more) in [("\"things\":[", things), ("\"kinds\":[", kinds)] {
+            let at = text.find(key).expect("the list") + key.len();
+            text.insert_str(at, &more);
+        }
+        alike_all_along(&text);
+    }
+
+    #[test]
+    #[ignore = "needs Eden's exported facts file (EDEN_FACTS)"]
+    fn i9440_eden_is_given_what_it_was() {
+        let path = std::env::var("EDEN_FACTS").expect("EDEN_FACTS");
+        alike_all_along(&std::fs::read_to_string(path).unwrap());
+    }
+
+    /// Asked again, it reads each node of the world and copies none, and no entry is parsed again.
+    #[test]
+    fn i9440_the_joined_part_rule_is_read_once_for_the_same_entries() {
+        let (a, b) = (entries(), entries());
+        let kept = Resting::default();
+        assert!(Arc::ptr_eq(&kept.structure(&a), &kept.structure(&a)));
+        let was = kept.structure(&a);
+        assert!(
+            !Arc::ptr_eq(&was, &kept.structure(&b)),
+            "other entries, read again"
+        );
     }
 }
 
