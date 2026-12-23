@@ -11,9 +11,9 @@ export const volume = {
   /** Brightness at full night, times the page's night-light strength; 0: no volume, no sampler. */
   strength: 0,
   /** One colour for every lamp. Near white: a strong orange on red ground burns to neon. */
-  color: '#ffe0bd',
+  color: '#fff1de',
   /** Metres. */
-  reach: 18,
+  reach: 28,
   soft: 2,
   /** Where crowded lamps level off (1/m²). */
   limit: 0.3,
