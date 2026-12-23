@@ -2876,6 +2876,11 @@ pub(crate) mod support_tests {
         let takes = std::mem::replace(&mut e.carries.get_mut(&key).unwrap().load.crew, 3);
         refused(walk(&e, &tree), "cannot carry it on");
         e.carries.get_mut(&key).unwrap().load.crew = takes;
+        // Nor with one of its sides in the place of an end that left.
+        let back = e.activities.members(key).unwrap()[1].body;
+        e.carries.get_mut(&key).unwrap().sides = vec![(back, [0, 0])];
+        refused(walk(&e, &tree), "cannot carry it on");
+        e.carries.get_mut(&key).unwrap().sides.clear();
         // The walk takes the load along: it is kept no more, though no landing of it is being judged.
         let (kept, said, judged) = (
             e.kept.clone(),
