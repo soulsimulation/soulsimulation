@@ -612,14 +612,14 @@ fn land_ops(
 }
 
 /// A measurement (#8366): what a creator waits for a land edit and for its undo on Eden as the facts file gives it
-/// (`EDEN_FACTS`; run with `--release` and the world's folder on a quiet disk), from its send to its answer through a
-/// real gateway, with the checker's stages and the clock's late ticks beside it. At each of 16 places a hill and a
-/// pond, `LAND_ROUNDS` (2) times in other sizes, each undone before the next; and a wall and its undo as the control.
-/// One line an edit, then p50, p95 and the longest of each sort. Every edit is judged by its work: never the whole
-/// ground.
-#[tokio::test(flavor = "multi_thread")]
+/// (`EDEN_FACTS`; run with `--release` and the world's folder on a quiet disk), from its send to its answer on the
+/// world's socket (a land edit is over a frame's limit, and the gateway hands such an edit on there), with the
+/// checker's stages and the clock's late ticks beside it. At each of 16 places a hill and a pond, `LAND_ROUNDS` (2)
+/// times in other sizes, each undone before the next; and a wall and its undo as the control. One line an edit, then
+/// p50, p95 and the longest of each sort. Every edit is judged by its work: never the whole ground.
+#[test]
 #[ignore = "a measurement: needs the exported Eden facts file (EDEN_FACTS)"]
-async fn i8366_land_edits_on_eden_send_to_answer() {
+fn i8366_land_edits_on_eden_send_to_answer() {
     let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").expect("EDEN_FACTS")).unwrap();
     let rounds: usize = std::env::var("LAND_ROUNDS")
         .ok()
@@ -635,8 +635,15 @@ async fn i8366_land_edits_on_eden_send_to_answer() {
     s.line("listening ", 300);
     // The world as served, before any edit.
     let (copy, _) = served_copy(&w);
-    let (url, tokens) = gateway(&socket, &[creator]).await;
-    let mut ws = sign_in(&url, &tokens[0]).await;
+    let mut edits = connect_socket(&socket);
+    let mut send = |bytes: Vec<u8>| {
+        let t = Instant::now();
+        let long = u32::try_from(bytes.len()).unwrap();
+        edits.write_all(&long.to_be_bytes()).unwrap();
+        edits.write_all(&bytes).unwrap();
+        let got = socket_answer(&mut edits);
+        (got, t.elapsed())
+    };
     let mut souls = connect_socket(&socket);
     let load = || {
         std::fs::read_to_string("/proc/loadavg")
@@ -682,7 +689,7 @@ async fn i8366_land_edits_on_eden_send_to_answer() {
                 sequence += 1;
                 let edit = edit_batch_intent(&w, creator, sequence, version, ops);
                 let bytes = edit.len();
-                let (got, took) = send(&mut ws, edit).await;
+                let (got, took) = send(edit);
                 n += 1;
                 version = version.max(got.version);
                 let e = edit_check(&w, n);
@@ -707,7 +714,7 @@ async fn i8366_land_edits_on_eden_send_to_answer() {
                 took_all.entry(what).or_default().push(took.as_millis());
                 sequence += 1;
                 let undo = asked_intent(&w, creator, sequence, version, &Asked::Undo);
-                let (got, took) = send(&mut ws, undo).await;
+                let (got, took) = send(undo);
                 n += 1;
                 version = version.max(got.version);
                 assert_eq!(got.kind, 1, "{what} at {at:?} is undone: {got:?}");
