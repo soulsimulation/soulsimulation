@@ -192,3 +192,30 @@ fn i9559_a_leave_of_a_crew_one_is_not_in_says_so() {
     assert_eq!(got.kind, 1, "the last leaves, and the crew is over: {got:?}");
     not_in_it(&mut c, 0);
 }
+
+/// A Soul asks to leave again while its first request waits: it is still in the crew, so neither is told that it is not.
+/// Both wait, and once the body has gone each has its one final answer, that the Soul left, and it did, once.
+#[test]
+fn i9559_a_second_leave_while_the_first_waits_is_answered_as_truly() {
+    let mut c = Case::under_load("leave-asked-twice");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let (a, b) = (c.at(0), c.at(1));
+    let center = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+    c.walk(2, center);
+    for _ in 0..2 {
+        c.hands[1].send("activity:leave", crew, BTreeMap::new());
+        told_it_waits(&mut c, 1, 5);
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(times_left(&c.w, crew, c.w.souls[1]), 0, "it waits");
+    c.walk(2, Vec3::new(center.x + 3 * M, 0, center.z));
+    for _ in 0..2 {
+        let got = socket_end(&mut c.hands[1].s);
+        assert_eq!(got.kind, 1, "each is done: {got:?}");
+    }
+    let more = heard(&mut c.hands[1], 2);
+    assert!(more.is_none(), "a third end: {more:?}");
+    assert_eq!(times_left(&c.w, crew, c.w.souls[1]), 1, "it left, once");
+    comes_down(&c, "crate", 20);
+}

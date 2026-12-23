@@ -2963,14 +2963,21 @@ fn asks_a_part(o: &Open) -> bool {
         if matches!(m.get(&2), Some(Value::Text(verb)) if verb.as_str().starts_with("part:")))
 }
 
-/// Whether `o` asks to leave an activity.
-fn asks_to_leave(o: &Open) -> bool {
-    matches!(&o.intent, Value::Map(m)
-        if matches!(m.get(&2), Some(Value::Text(verb)) if verb.as_str() == "activity:leave"))
+/// The activity `o` asks to leave; none for any other act.
+fn asks_to_leave(o: &Open) -> Option<Id> {
+    let Value::Map(m) = &o.intent else {
+        return None;
+    };
+    match (m.get(&2), m.get(&3)) {
+        (Some(Value::Text(verb)), Some(target)) if verb.as_str() == "activity:leave" => {
+            replica::effects::read_id(target).ok()
+        }
+        _ => None,
+    }
 }
 
-/// What the Soul of a leave that wrote nothing is told (#9559), with the name `not-a-member`: the same for one that has
-/// left, one whose activity is over and one that was never in it, naming nothing.
+/// What the Soul of a leave that wrote nothing is told (#9559), with the name `not-a-member`, when it is not in the
+/// activity ([`Engine::still_in`]; one that is keeps the bare `act.not-written`): the same for one that has left, one whose activity is over and one that was never in it, naming nothing.
 const NOT_IN_IT: &str = "you are not in it: you have left it already, it is over, or you never joined. There is nothing \
     to let go";
 
@@ -9626,7 +9633,14 @@ impl Clock {
             };
             let (actor, sequence) = (o.actor, o.sequence);
             let entries = self.receipts.entries(id).to_vec();
-            if entries.is_empty() && asks_to_leave(o) {
+            let not_in_it = || {
+                let (Some(left), Some(e)) = (asks_to_leave(o), self.engine.as_ref()) else {
+                    return false;
+                };
+                let tree = self.replica.tree();
+                !e.still_in(tree, left, (o.body, self.soul_of(actor, o.body)))
+            };
+            if entries.is_empty() && not_in_it() {
                 let why = Refusal {
                     name: "not-a-member",
                     detail: NOT_IN_IT.to_owned(),

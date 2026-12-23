@@ -312,6 +312,19 @@ impl Engine {
         self.kept_leaves.iter().copied()
     }
 
+    /// Whether `body` or its `soul` is in `activity`, or in a crew joined to it.
+    pub(crate) fn still_in(&self, t: &Tree, activity: Id, (body, soul): (Id, Id)) -> bool {
+        let among = |a: Id| {
+            self.activities
+                .everyone(a)
+                .is_some_and(|ms| ms.iter().any(|m| m.body == body || m.soul == soul))
+        };
+        among(activity)
+            || self.activities.holder(body).is_some_and(|crew| {
+                steps::member_parent(t, crew) == Some(activity) && among(crew)
+            })
+    }
+
     /// What a required carrier is told when its request to leave runs
     /// out while it waits: only what the tree shows at that moment. It is
     /// a refusal, never a departure. None leaves the plain expiry.
@@ -324,7 +337,8 @@ impl Engine {
         };
         let Some(w) = self.departures.waiting.get(&id) else {
             // #9559: a plain crew's.
-            let a = self.held.values().flatten().find(|a| a.id == id)?;
+            let mut asked = self.held.values().flatten().chain(&self.rerun);
+            let a = asked.find(|a| a.id == id)?;
             let members = self.activities.everyone(a.target?)?;
             return members
                 .iter()
