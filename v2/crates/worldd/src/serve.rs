@@ -2518,6 +2518,26 @@ fn placed(name: &str, dir: &Path) -> R<(supervisor::World, Option<String>)> {
     ))
 }
 
+#[cfg(test)]
+std::thread_local! {
+    /// What a test does between [`own_folder`]'s look and its making, as another thread might.
+    static BETWEEN: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether `path` is a folder of its own, no link; one that is not there is made.
+fn own_folder(path: &Path) -> std::io::Result<bool> {
+    let own = |m: std::fs::Metadata| m.is_dir() && !m.file_type().is_symlink();
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        seen => return seen.map(own),
+    }
+    #[cfg(test)]
+    if let Some(other) = BETWEEN.take() {
+        other();
+    }
+    std::fs::create_dir(path).map(|()| true)
+}
+
 /// Public navigation only: the same restored header/root as the live writer, beside the history export.
 fn public_history_live(dir: &Path, name: &str, header: &Header, key: &Key) -> R<()> {
     if name.is_empty()
@@ -2533,13 +2553,8 @@ fn public_history_live(dir: &Path, name: &str, header: &Header, key: &Key) -> R<
         return Err("history-live-invalid".into());
     }
     let history = dir.join("history");
-    match std::fs::symlink_metadata(&history) {
-        Ok(m) if m.is_dir() && !m.file_type().is_symlink() => {}
-        Ok(_) => return Err("history-live-export".into()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            std::fs::create_dir(&history).map_err(|_| "history-live-export")?;
-        }
-        Err(_) => return Err("history-live-export".into()),
+    if !matches!(own_folder(&history), Ok(true)) {
+        return Err("history-live-export".into());
     }
     for path in [history.join("live"), history.join("live.tmp")] {
         match std::fs::symlink_metadata(path) {
@@ -3048,8 +3063,11 @@ impl Again {
                         .map_err(|_| fail("cannot move the day index beside its hours"))?;
                 }
                 Ok(_) => return Err(fail("directory symlink or type mismatch")),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::create_dir(&path)
-                    .map_err(|_| fail("cannot create export directory"))?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => match own_folder(&path) {
+                    Ok(true) => {}
+                    Ok(false) => return Err(fail("directory symlink or type mismatch")),
+                    Err(_) => return Err(fail("cannot create export directory")),
+                },
                 Err(_) => return Err(fail("cannot inspect export directory")),
             }
         }
@@ -6546,6 +6564,65 @@ mod tests {
         std::os::unix::fs::symlink(dir.join("outside"), dir.join("history")).unwrap();
         assert!(public_history_live(&dir, "restored-instance", &header, &key).is_err());
         assert!(!dir.join("outside/live").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A first start writes `history/live` while the archive's copies go out on their own thread, and both make
+    /// `history`: whichever comes second, between its look and its making, finds the other's folder and goes on. A
+    /// link or a file put there at that moment is refused as ever, and nothing is written through it.
+    #[test]
+    fn i8398_a_history_folder_made_by_another_thread_meanwhile_is_taken() {
+        let dir = std::env::temp_dir().join(format!("history-meanwhile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("outside")).unwrap();
+        let header = archive::script::world(0, 0, None).header;
+        let key = Key {
+            node: header.zone,
+            level: Level::Full,
+            audience: Audience::Everyone,
+        };
+        let bucket = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        let under = Under {
+            store: bucket,
+            prefix: "w/".into(),
+        };
+        let history = dir.join("history");
+        let again = Again::new(under, history.clone(), header.stored().to_vec());
+        let live = || public_history_live(&dir, "a-world", &header, &key);
+        let copy = || again.place("header", header.stored()).map_err(refusal);
+        let meanwhile = |other: fn(&Path, &Path)| {
+            let (history, outside) = (history.clone(), dir.join("outside"));
+            BETWEEN.set(Some(Box::new(move || other(&history, &outside))));
+        };
+        let folder = |at: &Path, _: &Path| std::fs::create_dir(at).unwrap();
+        let mut refused = Vec::new();
+        for (who, file, write) in [
+            ("the start", "live", &live as &dyn Fn() -> R<()>),
+            ("a copy", "header", &copy as &dyn Fn() -> R<()>),
+        ] {
+            meanwhile(folder);
+            match write() {
+                Ok(()) => assert!(history.join(file).is_file()),
+                Err(e) => refused.push(format!("{who}: {e}")),
+            }
+            std::fs::remove_dir_all(&history).unwrap();
+            meanwhile(|at, outside| std::os::unix::fs::symlink(outside, at).unwrap());
+            assert!(write().is_err(), "{who} through a link");
+            std::fs::remove_file(&history).unwrap();
+            meanwhile(|at, _| std::fs::write(at, b"a file").unwrap());
+            assert!(write().is_err(), "{who} over a file");
+            assert_eq!(std::fs::read(&history).unwrap(), b"a file");
+            std::fs::remove_file(&history).unwrap();
+        }
+        assert_eq!(std::fs::read_dir(dir.join("outside")).unwrap().count(), 0);
+        assert!(refused.is_empty(), "{refused:?}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
