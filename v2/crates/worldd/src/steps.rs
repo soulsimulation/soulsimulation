@@ -282,6 +282,22 @@ fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
     refusal("member.place-unreachable", detail)
 }
 
+/// A joined build's member's turn at its work ([`by_turn`]).
+#[derive(Clone, Copy, Default)]
+pub(super) struct Turn {
+    /// The part its crew has, or had last and has not brought into its place: laid down to be taken up again, it is
+    /// still this turn's.
+    part: Option<Id>,
+    /// When its last turn ended: a part of its crew's came into its place, and it let go of it.
+    ended: Option<Micros>,
+}
+
+/// Orders a build's free members by whose turn it is: whose last turn ended longest ago first, one who has had none
+/// before all of them, equals as they joined.
+fn by_turn(free: &mut [&Member], turns: &BTreeMap<Id, Turn>) {
+    free.sort_by_key(|m| turns.get(&m.body).and_then(|t| t.ended));
+}
+
 /// The work `choose` gives without the working places in `off` (#9185): one that needs such a place is passed over
 /// for the next, a part and its place at a time (what `choose` is told to avoid). With nothing else to do, a place
 /// whose time is up is tried again; else the first such place's reason is the build's.
@@ -1462,6 +1478,11 @@ impl Engine {
         self.room_checks.retain(|a, _| active(a));
         self.joined_clearances.retain(|a, _| active(a));
         self.stations_off.retain(|a, _| active(a));
+        let joined = |b: &Id| {
+            let mut all = candidates.iter().flat_map(|(_, _, m)| m);
+            all.any(|m| m.body == *b)
+        };
+        self.turns.retain(|b, _| joined(b));
         self.routes_kept();
         if candidates.is_empty() {
             return;
@@ -1474,6 +1495,17 @@ impl Engine {
             let Some(plan) = self.build_parent(&tree, activity) else {
                 continue;
             };
+            for m in &members {
+                let crew = self.activities.holder(m.body);
+                let crew = crew.filter(|&a| member_parent(&tree, a) == Some(activity));
+                let turn = self.turns.entry(m.body).or_default();
+                turn.part = crew.and_then(|a| named_load(&tree, a)).or(turn.part);
+                let part = turn.part.and_then(|p| tree.node(tree.handle(p)?));
+                if part.is_some_and(|n| n.parent() == Some(plan)) {
+                    turn.ended = Some(now);
+                    turn.part = turn.part.filter(|_| crew.is_some());
+                }
+            }
             if !self.activities.started(activity) {
                 let first = &members[0];
                 self.activities.next = tree.next();
@@ -1544,6 +1576,11 @@ impl Engine {
                 member_parent(&tree, child) == Some(activity)
                     && (goal_of(&tree, child).is_some() || self.carries.contains_key(&child))
             });
+            // The next crew is whoever has gone longest without a part, so they take turns.
+            let as_joined = free.clone();
+            if child.is_none() {
+                by_turn(&mut free, &self.turns);
+            }
             // #8500: a part that waits on its way for a body in its arc is still its crew's work, and the build's wait
             // while it lasts, naming the body.
             let arc = child.and_then(|a| self.raise_waits_for(&tree, a));
@@ -1681,21 +1718,31 @@ impl Engine {
                     .map_err(crate::assembly::Stated::from),
                 None => {
                     let off = self.stations_off.get(&activity);
-                    around_stations(
-                        off.map_or(&[][..], Vec::as_slice),
-                        now,
-                        |avoid| {
-                            self.build_stations(
-                                &tree,
-                                (c, now),
-                                plan,
-                                &kind,
-                                (&members, &free),
-                                avoid,
-                            )
-                        },
-                        |work| self.crossing_station(c, activity, &free, work),
-                    )
+                    let work = |free: &[&Member]| {
+                        around_stations(
+                            off.map_or(&[][..], Vec::as_slice),
+                            now,
+                            |avoid| {
+                                self.build_stations(
+                                    &tree,
+                                    (c, now),
+                                    plan,
+                                    &kind,
+                                    (&members, free),
+                                    avoid,
+                                )
+                            },
+                            |work| self.crossing_station(c, activity, free, work),
+                        )
+                    };
+                    let mut next = work(&free);
+                    // Nobody waits for a turn: with no work for those whose turn it is, the others go.
+                    let same = || free.iter().zip(&as_joined).all(|(a, b)| a.body == b.body);
+                    if next.is_err() && !same() {
+                        next = work(&as_joined);
+                        free = as_joined;
+                    }
+                    next
                 }
             };
             let c = &b.runner.controller;
@@ -3527,6 +3574,36 @@ impl Engine {
             },
         }
     }
+}
+
+/// #6499: two pairs take turns; who has not worked goes first; equals go as they joined, as all do after a restart.
+#[test]
+fn i6499_who_has_gone_longest_without_work_goes_next() {
+    let id = |n| Id::new(replica::ids::Scope([1; 16]), n).unwrap();
+    let all: Vec<Member> = (1..=4)
+        .map(|n| Member {
+            role: Name::new(replica::activity::ANY).unwrap(),
+            body: id(n),
+            soul: id(10 + n),
+            link: id(20 + n),
+            intent: id(30 + n),
+        })
+        .collect();
+    let mut turns = BTreeMap::new();
+    let mut next = |ends: Micros| {
+        let mut free: Vec<&Member> = all.iter().collect();
+        by_turn(&mut free, &turns);
+        let pair = [free[0].body, free[1].body];
+        let (part, ended) = (None, Some(ends));
+        turns.extend(pair.map(|b| (b, Turn { part, ended })));
+        pair
+    };
+    let (first, second) = ([id(1), id(2)], [id(3), id(4)]);
+    let pairs: Vec<_> = (1..=5).map(|k| next(k * 1_000_000)).collect();
+    assert_eq!(pairs, [first, second, first, second, first]);
+    let mut free: Vec<&Member> = all.iter().collect();
+    by_turn(&mut free, &BTreeMap::new());
+    assert!(free.iter().zip(&all).all(|(a, b)| a.body == b.body));
 }
 
 #[test]
