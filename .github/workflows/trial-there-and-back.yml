@@ -46,7 +46,7 @@ jobs:
         if: always()
         run: |
           mkdir -p "$RUNNER_TEMP/kept" && cd /tmp/tb && cp -- *.txt "$RUNNER_TEMP/kept/" || true
-          for w in a b c c2 c3 d e e2 e3; do cp "/tmp/tb/$w/unit/log" "$RUNNER_TEMP/kept/$w-unit.log" || true; done
+          for w in a b c c2 c3 d d2 d3 e e2 e3; do cp "/tmp/tb/$w/unit/log" "$RUNNER_TEMP/kept/$w-unit.log" || true; done
           sudo chown -R "$USER" /tmp/tb || true
           tar --exclude=builds --exclude='entries*' --exclude='*.tokens' --exclude=tokens -czf "$RUNNER_TEMP/kept/worlds.tgz" */m || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
