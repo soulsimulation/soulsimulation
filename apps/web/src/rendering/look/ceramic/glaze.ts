@@ -1,0 +1,130 @@
+/** The shader of glazed ceramic (#9607): a clear coat with a normal and a highlight of its own over a matt clay body.
+ *
+ *  Worked out from the world position, the shape's own normal and its curvature, so it needs no texture coordinates and
+ *  shows no triangles. The asset's colour says what hue is where; everything finer is made here. */
+import { insertShaderText } from '../material-hooks.ts';
+import type { LookShader } from '../registry.ts';
+import { BROAD_M, FINE_M, FINE_SLOPE } from './maps.ts';
+
+const DECLARE = /* glsl */`
+uniform sampler2D uCeramicFine, uCeramicBroad;
+/** coat, its roughness, relief, body roughness */
+uniform vec4 uCeramicCoat;
+/** pool, edge, crackle, speckle */
+uniform vec4 uCeramicWear;
+/** pits, dust, metres a pixel covers when the fine map is half gone, rust drawn down by water */
+uniform vec4 uCeramicMore;
+/** metres from the eye where the colour begins to return to the asset's own, and where it has; metres between casting joints (0: none) and their width */
+uniform vec4 uCeramicFar;
+uniform vec3 uCeramicDeep, uCeramicClay, uCeramicStain, uCeramicIron, uCeramicDust;
+varying vec2 vCeramicBend; varying float vCeramicSpan; varying vec4 vCeramicAlong;
+vec2 ceramicSkin; float ceramicMade = 0.0;`;
+
+/* A map is read on the (at most three) planes the surface faces; planes with little share are not read. Side planes keep
+ * their second coordinate upright, so runs hang and rings lie level. */
+const READ = (name: string, map: string, scale: string) => /* glsl */`
+void ${name}( vec3 p, vec3 dx, vec3 dy, vec3 share, out vec3 slope, out vec2 more ) {
+	slope = vec3( 0.0 ); more = vec2( 0.0 ); vec4 t;
+	if ( share.x > 0.0 ) { t = textureGrad( ${map}, p.zy * ${scale} + 0.37, dx.zy * ${scale}, dy.zy * ${scale} ); slope += share.x * vec3( 0.0, t.y, t.x ); more += share.x * t.zw; }
+	if ( share.y > 0.0 ) { t = textureGrad( ${map}, p.xz * ${scale} + 0.71, dx.xz * ${scale}, dy.xz * ${scale} ); slope += share.y * vec3( t.x, 0.0, t.y ); more += share.y * t.zw; }
+	if ( share.z > 0.0 ) { t = textureGrad( ${map}, p.xy * ${scale}, dx.xy * ${scale}, dy.xy * ${scale} ); slope += share.z * vec3( t.x, t.y, 0.0 ); more += share.z * t.zw; }
+}`;
+
+/** World position, normal, metres a pixel covers, and the share of each plane. */
+const PLACE = /* glsl */`
+	vec3 cP = vEdenNightWorld, cDx = dFdx( cP ), cDy = dFdy( cP ), cN = transformNormalByInverseViewMatrix( nonPerturbedNormal, viewMatrix );
+	float cPixel = sqrt( max( dot( cDx, cDx ), dot( cDy, cDy ) ) );
+	vec3 cShare = max( pow( abs( cN ), vec3( 6.0 ) ) - 0.02, 0.0 ); cShare /= cShare.x + cShare.y + cShare.z;`;
+
+const SURFACE = /* glsl */`{${PLACE}
+	float cNV = saturate( dot( cN, normalize( cameraPosition - cP ) ) );
+	vec3 cBroad, cFine = vec3( 0.0 ); vec2 cSlow, cMarks = vec2( 0.0, 0.5 );
+	ceramicBroad( cP, cDx, cDy, cShare, cBroad, cSlow );
+	float cNear = 1.0 - smoothstep( 0.5, 2.5, cPixel / uCeramicMore.z );
+	if ( cNear > 0.0 ) { ceramicFine( cP, cDx, cDy, cShare, cFine, cMarks ); cFine = ( cFine - 0.5 * ( 1.0 - cShare ) ) * ${(2 * FINE_SLOPE).toFixed(3)}; }
+	float cSpeck = saturate( cMarks.y * 2.0 - 1.0 ) * cNear, cPit = saturate( 1.0 - cMarks.y * 2.0 ) * cNear * uCeramicMore.x;
+
+	// how thick the glaze lies: it leaves what stands out and gathers where limbs meet, and it ran a little by itself
+	float cOut = max( vCeramicBend.x, 0.0 ), cRun = cSlow.x - 0.5, cHollow = saturate( - 1.1 * vCeramicBend.y - 0.7 * vCeramicBend.x );
+	float cThick = saturate( 0.30 + 0.35 * cRun + 1.5 * cHollow - 0.5 * cOut );
+	float cStand = 1.35 * cOut + 0.25 * max( vCeramicBend.y, 0.0 ) - 0.34 * cRun + 0.08 * ( cSlow.y - 0.5 ) - 0.03 * cMarks.x;
+	float cBreak = smoothstep( 0.70, 0.76, cStand + 0.10 * cSpeck ) * uCeramicWear.y, cThin = smoothstep( 0.46, 0.72, cStand ) * uCeramicWear.y;
+
+	// light goes down through the glaze and comes back up: longer where it is thick, and where it is looked at aslant
+	float cPath = 0.5 + 0.5 / sqrt( 1.0 - ( 1.0 - cNV * cNV ) * 0.444 );
+	vec3 cColour = diffuseColor.rgb * exp( log( uCeramicDeep ) * uCeramicWear.x * 1.6 * max( cThick * cPath - 0.25, 0.0 ) );
+	cColour *= 1.0 + 0.14 * smoothstep( 0.15, 0.5, cStand );                                            // thin and pale, then stained, then gone
+	cColour = mix( cColour, cColour * uCeramicStain * 2.0, 0.8 * cThin );
+	float cPatch = smoothstep( 0.52, 0.72, cSlow.y ), cLine = cMarks.x * cNear * uCeramicWear.z * mix( 0.06, 1.0, cPatch ) * ( 1.0 - cBreak );
+	cColour = mix( cColour, uCeramicStain * 0.5, 0.7 * cLine );
+	cColour = mix( cColour, uCeramicIron, 0.85 * cSpeck * uCeramicWear.w * smoothstep( 0.75, 0.35, cSlow.y + 0.5 * cRun ) );
+	cColour = mix( cColour, uCeramicClay * ( 0.60 + 0.56 * cSlow.x + 0.35 * ( cSlow.y - 0.5 ) + 2.0 * dot( cFine, vec3( 0.6, 0.5, 0.6 ) ) ), cBreak );
+	// rust that water drew down steep sides: the broad map again, stretched to long threads
+	float cSteep = saturate( 1.3 - 1.6 * abs( cN.y ) ) * uCeramicMore.w * smoothstep( 0.38, 0.62, cSlow.y + 0.35 * cOut );
+	if ( cSteep > 0.01 ) {
+		vec2 cSide = cShare.xz / max( 1e-3, cShare.x + cShare.z ), cThread = vec2( 0.31, 0.017 ); float cDrawn = 0.0;
+		if ( cSide.x > 0.0 ) cDrawn += cSide.x * textureGrad( uCeramicBroad, cP.zy * cThread, cDx.zy * cThread, cDy.zy * cThread ).z;
+		if ( cSide.y > 0.0 ) cDrawn += cSide.y * textureGrad( uCeramicBroad, cP.xy * cThread, cDx.xy * cThread, cDy.xy * cThread ).z;
+		cColour = mix( cColour, cColour * uCeramicStain * 1.5, saturate( smoothstep( 0.60, 0.88, cDrawn ) * cSteep ) );
+	}
+	// a casting joint across the limb, where the shape says how far along it one is
+	float cJoint = 0.0; vec3 cJointSlope = vec3( 0.0 );
+	if ( uCeramicFar.z > 0.0 && vCeramicSpan > 0.0 && vCeramicAlong.w > 0.0 ) {
+		float cAt = vCeramicSpan / uCeramicFar.z, cWhich = floor( cAt ), cOff = ( cAt - cWhich - 0.5 - 0.5 * ( fract( sin( cWhich * 12.9898 ) * 43758.5453 ) - 0.5 ) ) * uCeramicFar.z, cSoft = max( cPixel, 0.25 * uCeramicFar.w );
+		cJoint = ( 1.0 - smoothstep( 0.5 * uCeramicFar.w, 0.5 * uCeramicFar.w + cSoft, abs( cOff ) ) ) * min( 1.0, uCeramicFar.w / cPixel ) * vCeramicAlong.w;
+		cJointSlope = vCeramicAlong.xyz * sign( cOff ) * 0.5 * cJoint;
+	}
+	cColour *= 1.0 - 0.6 * cJoint;
+	cColour *= 1.0 - 0.72 * cPit;
+	// dust lies on what faces up, more in hollows and where the glaze is rough
+	float cDust = smoothstep( 0.68, 1.12, cN.y + 0.7 * ( cSlow.y - 0.5 ) + 0.4 * cHollow - 0.5 * cOut ) * uCeramicMore.y;
+	cDust = saturate( cDust * ( 0.35 + 1.2 * cSlow.x ) + cPit * cDust );
+	cColour = mix( cColour, uCeramicDust, cDust );
+	// from far away the colours are the asset's own
+	diffuseColor.rgb = mix( cColour, diffuseColor.rgb, smoothstep( uCeramicFar.x, uCeramicFar.y, length( vViewPosition ) ) );
+
+	// the glaze finds its own level: its skin follows the shape and waves of its own, not the asset's normal map
+	vec3 cSlope = cBroad * uCeramicCoat.z, cSmall = cFine * uCeramicCoat.z * cNear;
+	vec3 cSkin = cSlope + cSmall + cJointSlope; cSkin -= dot( cSkin, cN ) * cN;
+	clearcoatNormal = normalize( ( viewMatrix * vec4( normalize( cN - cSkin ), 0.0 ) ).xyz );
+	normal = normalize( normal - ( viewMatrix * vec4( cSkin * mix( 0.7, 1.3, cBreak ), 0.0 ) ).xyz );
+	// relief too small for a pixel, or changing fast from one to the next, widens the highlight instead
+	vec3 cTurnX = dFdx( clearcoatNormal ), cTurnY = dFdy( clearcoatNormal );
+	float cLost = 0.012 * ( 1.0 - cNear ) * uCeramicCoat.z + min( 0.2, 0.5 * ( dot( cTurnX, cTurnX ) + dot( cTurnY, cTurnY ) ) );
+	ceramicSkin = vec2( uCeramicCoat.x * ( 1.0 - 0.92 * cBreak ) * ( 1.0 - 0.85 * cDust ) * ( 1.0 - 0.8 * cPit ) * ( 1.0 - 0.7 * cJoint ),
+		sqrt( pow2( uCeramicCoat.y + 0.05 * ( cSlow.y - 0.5 ) + 0.10 * cLine + 0.35 * cDust ) + cLost ) );
+	roughnessFactor = mix( mix( uCeramicCoat.w, 0.86, cBreak ), 0.95, cDust ); metalnessFactor = 0.0;
+	ceramicMade = cNear;
+}`;
+
+const perMetre = (of: number) => (1 / of).toFixed(6);
+const MAPS = `${READ('ceramicFine', 'uCeramicFine', perMetre(FINE_M))}\n${READ('ceramicBroad', 'uCeramicBroad', perMetre(BROAD_M))}`;
+
+export function patchGlaze(shader: LookShader, common: string): boolean {
+  if (!common.includes('varying vec3 vEdenNightWorld;')) return false; // the page's world position (WorldNightLights.installNightLighting)
+  return insertShaderText(shader, 'vertexShader', '#include <common>', 'attribute vec2 _curvature; attribute float _span; attribute vec4 _along;\nvarying vec2 vCeramicBend; varying float vCeramicSpan; varying vec4 vCeramicAlong;')
+    && insertShaderText(shader, 'vertexShader', '#include <begin_vertex>', 'vCeramicBend = _curvature; vCeramicSpan = _span; vCeramicAlong = vec4( _along.xyz, dot( _along.xyz, _along.xyz ) > 0.25 ? _along.w : 0.0 );')
+    && insertShaderText(shader, 'fragmentShader', '#define STANDARD', '#define USE_CLEARCOAT')
+    && insertShaderText(shader, 'fragmentShader', '#include <common>', `${DECLARE}\n${MAPS}`)
+    && insertShaderText(shader, 'fragmentShader', '#include <clearcoat_normal_fragment_maps>', SURFACE)
+    && insertShaderText(shader, 'fragmentShader', '#include <lights_physical_fragment>', 'material.clearcoat = saturate( ceramicSkin.x ); material.clearcoatRoughness = clamp( ceramicSkin.y, 0.0525, 1.0 ); material.clearcoatF0 = vec3( 0.06 ); material.clearcoatF90 = 0.5;');
+}
+
+/** The lamps' glints (#9601) read `normal` and `material.roughness`: between these two they fall on the glaze. */
+export const glintsOnGlaze = (shader: LookShader) => insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', 'vec3 ceramicKeptN = normal; float ceramicKeptR = material.roughness; normal = clearcoatNormal; material.roughness = mix( material.roughness, material.clearcoatRoughness, material.clearcoat );', 'before');
+export const glintsDone = (shader: LookShader) => insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', 'normal = ceramicKeptN; material.roughness = ceramicKeptR;', 'before');
+
+/** What holds the panes: rubber, bars, fixings. Colour, roughness and metal are the record's; here they get wear, and dust
+ *  on what faces up. */
+const TRIM = /* glsl */`{${PLACE}
+	vec3 cBroad; vec2 cSlow; ceramicBroad( cP * 3.0, cDx * 3.0, cDy * 3.0, cShare, cBroad, cSlow );
+	float cWear = cSlow.x - 0.5, cDust = saturate( smoothstep( 0.35, 1.0, cN.y + 0.7 * ( cSlow.y - 0.5 ) ) * uCeramicTrim * ( 0.5 + cSlow.x ) );
+	diffuseColor.rgb = mix( diffuseColor.rgb * ( 1.0 + 0.6 * cWear ), uCeramicDust, cDust );
+	roughnessFactor = mix( clamp( roughnessFactor + 0.35 * cWear, 0.05, 1.0 ), 0.95, cDust ); metalnessFactor *= 1.0 - cDust;
+	cBroad *= 0.25; normal = normalize( normal - ( viewMatrix * vec4( cBroad - dot( cBroad, cN ) * cN, 0.0 ) ).xyz );
+}`;
+export function patchTrim(shader: LookShader, common: string): boolean {
+  return common.includes('varying vec3 vEdenNightWorld;')
+    && insertShaderText(shader, 'fragmentShader', '#include <common>', `uniform sampler2D uCeramicBroad;\nuniform vec3 uCeramicDust; uniform float uCeramicTrim;\n${READ('ceramicBroad', 'uCeramicBroad', perMetre(BROAD_M))}`)
+    && insertShaderText(shader, 'fragmentShader', '#include <normal_fragment_maps>', TRIM);
+}
