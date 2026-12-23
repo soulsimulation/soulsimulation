@@ -4329,6 +4329,8 @@ mod field_audience;
 mod live_cut_off;
 #[path = "edit_served/live_ground.rs"]
 mod live_ground;
+#[path = "edit_served/build_kept.rs"]
+mod build_kept;
 #[path = "edit_served/member_bay.rs"]
 mod member_bay;
 #[path = "edit_served/member_crew.rs"]

@@ -74,7 +74,9 @@
 //!   take what they use.
 //! - **Nothing bound outlives its reason (B10).** An unstarted activity past its expiry that no offer or pair waits on
 //!   (a proposal nobody started, or an offer or waiting pair a restart did not keep) ends at worldd's tick, with its
-//!   memberships and role links ([`Activities::expire`], `souls:activity-expired`). A bound activity whose thing a
+//!   memberships and role links ([`Activities::expire`], `souls:activity-expired`). One whose members the world gives
+//!   their work on the assembly it was made under keeps as long as somebody is in it (#10038,
+//!   [`Activities::kept_open`]). A bound activity whose thing a
 //!   creator's edit removed (the tree takes its node and links with it) is forgotten at the next tick and its members
 //!   let go at once, each told at its body by name ([`Activities::release_gone`], [`ENDED`] why [`THING_GONE`]).
 //! - **A restart does not end an activity**, except one whose roles name moves (above). Its node and its membership
@@ -256,6 +258,11 @@ fn stand_in(kind: &Name, roles: &BTreeSet<Name>) -> ActivityKind {
     }
 }
 
+/// The kind of node `id`, if it is in the tree.
+fn kind_of(tree: &Tree, id: Id) -> Option<Name> {
+    Some(tree.node(tree.handle(id)?)?.kind().clone())
+}
+
 /// The node `id` is under, if it is in the tree.
 fn parent(tree: &Tree, id: Id) -> Option<Id> {
     tree.handle(id)
@@ -393,6 +400,8 @@ struct Live {
     bound: bool,
     /// The node it was made under: its place, or its thing when bound.
     under: Id,
+    /// That node's kind: whether it was made under an assembly's plan ([`Activities::kept_open`]).
+    under_kind: Option<Name>,
 }
 
 impl Live {
@@ -581,6 +590,9 @@ pub struct Activities {
     /// ([`Activities::crew_again`]), so it is never behind it.
     apart: BTreeSet<Name>,
     crews: BTreeMap<Id, Vec<Member>>,
+    /// The kinds, by plain name, whose members the world gives their work on an assembly
+    /// ([`Activities::set_worked`]).
+    worked: BTreeSet<String>,
     /// Activities started, or another joined after they started (a group's later accept), since [`Activities::turns`]
     /// last ran, and members of placed activities left where they stand ([`Activities::pending_places`]), by
     /// (activity, body): who turns to face its activity's middle (#423). Each is read once.
@@ -773,6 +785,7 @@ impl Activities {
             leaders: BTreeMap::new(),
             apart: BTreeSet::new(),
             crews: BTreeMap::new(),
+            worked: BTreeSet::new(),
             to_face: Vec::new(),
             unplaced: Vec::new(),
             unrestored: Vec::new(),
@@ -816,6 +829,12 @@ impl Activities {
     pub fn set_apart(&mut self, roles: BTreeSet<Name>) {
         self.apart = roles;
         self.recrew();
+    }
+
+    /// The kinds, by plain name, whose members the world gives their work on an assembly, as its entries state them. One
+    /// made under an assembly's plan keeps as long as somebody is in it ([`Activities::kept_open`]).
+    pub fn set_worked(&mut self, kinds: BTreeSet<String>) {
+        self.worked = kinds;
     }
 
     /// Whether `role`'s members are apart from their activity's crew (#5434).
@@ -1315,6 +1334,7 @@ impl Activities {
                 moves: BTreeMap::new(),
                 bound,
                 under: place,
+                under_kind: kind_of(tree, place),
             },
         );
         self.crew_again(id);
@@ -1350,7 +1370,7 @@ impl Activities {
             return refuse("activity-kind-unknown", l.kind.as_str());
         }
         // #5372: open while it has a free place, proposed and not past its expiry, or started.
-        if l.node.state == State::Proposed && ask.at >= l.node.expires {
+        if self.past_expiry(activity, l, ask.at) {
             return refuse("activity-expired", show(activity));
         }
         if revision != l.node.revision {
@@ -1556,7 +1576,7 @@ impl Activities {
         let l = self
             .live
             .get(&activity)
-            .filter(|l| l.node.state == State::Started || now < l.node.expires)?;
+            .filter(|l| !self.past_expiry(activity, l, now))?;
         let kind = self.kinds.get(&l.kind)?;
         let opener = l.node.members.first()?.body;
         let role = Self::place_in(kind, &self.apart, activity, l, place).ok()?;
@@ -1604,7 +1624,7 @@ impl Activities {
         if l.node.state == State::Started {
             return refuse("activity-started", show(activity));
         }
-        if ask.at >= l.node.expires {
+        if self.past_expiry(activity, l, ask.at) {
             return refuse("activity-expired", show(activity));
         }
         let kind = &self.kinds[&l.kind];
@@ -1768,7 +1788,7 @@ impl Activities {
     }
 
     /// When the next unstarted activity no offer or pair waits on expires ([`Activities::expire`]): a sleeping world
-    /// wakes for it.
+    /// wakes for it. One kept open while somebody is in it ([`Activities::kept_open`]) wakes nobody.
     pub fn next_expiry(&self) -> Option<Micros> {
         self.live
             .iter()
@@ -1783,10 +1803,30 @@ impl Activities {
     }
 
     fn lapses(&self, a: Id, l: &Live, now: Micros) -> bool {
-        l.node.state == State::Proposed
-            && l.node.expires <= now
-            && !self.offers.open.contains_key(&a)
-            && !self.offers.pairs.contains_key(&a)
+        !self.offered(a) && self.past_expiry(a, l, now)
+    }
+
+    /// Whether an offer or a waiting pair stands for `a`: its own timers end it.
+    fn offered(&self, a: Id) -> bool {
+        self.offers.open.contains_key(&a) || self.offers.pairs.contains_key(&a)
+    }
+
+    /// Whether `a` (live as `l`) was not started by its expiry, `now`: it is joined and started no more. The one reading
+    /// of an expiry, so whoever asks (a join, a start, the world's tick) hears the same.
+    fn past_expiry(&self, a: Id, l: &Live, now: Micros) -> bool {
+        l.node.state == State::Proposed && l.node.expires <= now && !self.kept_open(a, l)
+    }
+
+    /// #10038: whether `a` (live as `l`), not started, keeps past its expiry: the world gives its members their work on
+    /// the assembly it was made under ([`Activities::set_worked`]), and somebody is in it. It waits for the others as
+    /// long as that, and is over when its last member leaves or is taken out of it, as any activity.
+    fn kept_open(&self, a: Id, l: &Live) -> bool {
+        !l.node.members.is_empty()
+            && !self.offered(a)
+            && self.worked.contains(plain(l.kind.as_str()))
+            && l.under_kind
+                .as_ref()
+                .is_some_and(|k| self.structure.is_assembly(k.as_str()))
     }
 
     /// Ends every unstarted activity past its expiry that no offer or pair waits on (B10): a proposal nobody started,
@@ -3541,6 +3581,7 @@ impl Activities {
                 moves: BTreeMap::new(),
                 bound: false,
                 under,
+                under_kind: kind_of(tree, under),
             },
         );
         self.crew_again(id);
@@ -3620,6 +3661,7 @@ impl Activities {
                             moves: BTreeMap::new(),
                             bound,
                             under,
+                            under_kind: kind_of(tree, under),
                         },
                     );
                     continue;
@@ -3699,6 +3741,7 @@ impl Activities {
                     moves: BTreeMap::new(),
                     bound,
                     under,
+                    under_kind: kind_of(tree, under),
                 },
             );
         }
