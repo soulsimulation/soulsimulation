@@ -201,6 +201,12 @@ pub fn in_slot_now(tree: &Tree, out: &[Effect], parent: Id, slot: u64) -> Option
     View { tree, out }.occupant(parent, slot)
 }
 
+/// Whether `node` is in the world no more, or never was, as the tree and the entries `out` written since leave it (#9211).
+pub fn gone_now(tree: &Tree, out: &[Effect], node: Id) -> bool {
+    let view = View { tree, out };
+    view.kind(node).is_none() || view.removed(node)
+}
+
 /// The kind of `node`, one made by the entries `out` included.
 pub fn kind_now(tree: &Tree, out: &[Effect], node: Id) -> Option<Name> {
     View { tree, out }.kind(node)

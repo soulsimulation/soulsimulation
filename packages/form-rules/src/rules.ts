@@ -990,19 +990,23 @@ export function decide(input: Input): Verdict {
     },
   };
 
-  // A field of the place this thing stands in, read through its link to the place (from "place", most 1), never from
-  // the tree: a parent means lifetime and frame only (Engine v2 T2). The field is the place kind's, read by its number
-  // and seen only by that field's audience. Nothing this kind does changes the place, so a refusal names no fix.
+  // A field of the place this thing stands in, or of the thing it is tied to, read through its link to it (from "place"
+  // or "thing", most 1), never from the tree: a parent means lifetime and frame only (Engine v2 T2). Of a link from a
+  // thing only the tie this thing made itself is read, never one another made to it (#9211). The field is the other
+  // kind's, read by its number and seen only by that field's audience. Nothing this kind does changes the other, so a
+  // refusal names no fix.
   function placeState(n: Need, i: number): Outcome {
     const type = n.link ?? '';
     const ldef = has(entry!.links, type) ? entry!.links![type] : undefined;
     if (!ldef) return { ok: false, no: bad(i, 'no_such_link', { link: type }) };
     if (!sees(ldef.audience)) return { ok: 'unknown', unknown: { verdict: 'unknown', need: i, node: act.this, link: type, read } };
-    const ends = self!.links?.[type];
-    const count = Array.isArray(ends) ? ends.length : 0;
+    const side = ldef.from === 'thing' ? 'own' : undefined;
+    const ends = endsBy(self!, type, side);
+    if (ends === null) return { ok: 'unknown', unknown: { verdict: 'unknown', need: i, node: act.this, link: type, side, read } };
+    const count = ends.length;
     read.push([`${act.this}/link/${ldef.n}`, count]);
     if (!count) return { ok: false, no: { verdict: 'no', reason: 'not_linked', need: i, detail: { link: type, count }, fix: null, read } };
-    return otherField(n, i, String(ends![0]));
+    return otherField(n, i, String(ends[0]));
   }
 
   // A field of the thing a `thing` argument names: the dose's mug, the toast's skewer. It is read through that thing's
@@ -1177,14 +1181,19 @@ function tieRefused(nodes: Record<string, Node>, kinds: Record<string, Entry>, s
 }
 
 /** The ends of link `m.link` on `node` a `linked` or `unlinked` need counts: every one, or with `side` those of the ties the
- *  node made itself (`own`) or of those others made to it (`other`). Null when who made them is not in the input. */
+ *  node made itself (`own`) or of those others made to it (`other`). See `endsBy`. */
 function countedEnds(node: Node, m: Need): unknown[] | null {
-  const all = node.links?.[m.link ?? ''];
+  return endsBy(node, m.link ?? '', m.side);
+}
+
+/** The ends of link `type` on `node`, those of `side` alone by its `owned`. Null when who made them is not in the input. */
+function endsBy(node: Node, type: string, side: unknown): unknown[] | null {
+  const all = node.links?.[type];
   if (!Array.isArray(all) || !all.length) return [];
-  if (m.side === undefined) return all;
-  const own = node.owned?.[m.link ?? ''];
+  if (side === undefined) return all;
+  const own = node.owned?.[type];
   if (!Array.isArray(own)) return null;
-  if (m.side === 'own') return own;
+  if (side === 'own') return own;
   // Two things may each be tied to the other: one end for each tie this node did not make.
   const left = [...own];
   return all.filter((end) => {

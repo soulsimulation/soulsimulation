@@ -480,6 +480,13 @@ fn rides<G, R>(w: &World<'_, G, R>, body: Id) -> bool {
     })
 }
 
+/// Whether `effects` tie their thing to another the act names (#9211).
+fn ties(effects: &[form_runner::Effect]) -> bool {
+    effects
+        .iter()
+        .any(|e| matches!(e, form_runner::Effect::Tie { .. }))
+}
+
 /// #8860: how `body` is held in a place of a thing now, as a run or a stage of one begins: the world measures its
 /// arm by it while it is still there ([`replica::host::Held`]). One lookup of the body's place.
 fn held_as<G, R>(w: &World<'_, G, R>, body: Id) -> replica::host::Held {
@@ -2968,10 +2975,10 @@ impl Forms {
                 },
             );
         let touch = bound.and_then(|(steps, effects)| touch::Touch::of(act, steps, effects));
-        let asked = touch
-            .as_ref()
-            .is_some_and(touch::Touch::needs_state)
-            .then(|| (act.form.to_owned(), act.args.clone()));
+        // #9211: with no need of its own thing either, an act that ties it is asked again as it lands.
+        let again = bound.is_some_and(|(_, effects)| ties(effects))
+            || touch.as_ref().is_some_and(touch::Touch::needs_state);
+        let asked = again.then(|| (act.form.to_owned(), act.args.clone()));
         let seen = touch.as_ref().map(|t| t.seen(&judged(tree), act.node));
         self.noted.insert(
             intent,
@@ -3585,22 +3592,21 @@ impl Forms {
     fn still_needed<G: Geometry, R: Reach>(&self, w: &World<'_, G, R>, run: RunId) -> Option<Told> {
         let fr = self.runs.get(&run)?;
         let (form, args) = fr.noted.asked.as_ref()?;
-        let touch = fr.noted.touch.as_ref()?;
-        if fr.node == fr.body || touch.gives_up() {
+        let touch = fr.noted.touch.as_ref();
+        // #9211: a thing the act ties this one to may be gone since, or out of the Soul's sight: always asked.
+        let ties = ties(&fr.effects);
+        if fr.node == fr.body || !ties && touch.is_none_or(touch::Touch::gives_up) {
             return None;
         }
         let view = amounts::View {
             tree: w.tree,
             out: &self.out,
         };
-        let others = others_in(w, &view, touch.empty(), fr.node, fr.body);
-        // #9211: a thing the act ties this one to may be gone out of the Soul's sight since: always asked.
-        let ties = fr
-            .effects
-            .iter()
-            .any(|e| matches!(e, form_runner::Effect::Tie { .. }));
+        let none = BTreeSet::new();
+        let empty = touch.map_or(&none, touch::Touch::empty);
+        let others = others_in(w, &view, empty, fr.node, fr.body);
         if !ties
-            && touch.seen(&view, fr.node) == fr.noted.seen
+            && touch.is_some_and(|t| t.seen(&view, fr.node) == fr.noted.seen)
             && others.values().all(Vec::is_empty)
         {
             return None;

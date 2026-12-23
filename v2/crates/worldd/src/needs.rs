@@ -54,7 +54,7 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use replica::who_may::who_may_parts;
 use replica::world_model::Audience;
-use sim::forms::amounts::{ends_now, field_now, in_slot_now, kind_now, made_now};
+use sim::forms::amounts::{ends_now, field_now, gone_now, in_slot_now, kind_now, made_now};
 use skills::form_runner::{Arg, Args, Step};
 
 use crate::bodies::Bodies;
@@ -554,19 +554,19 @@ pub fn landing(
     (entry, form, args): (&Value, &str, &Args),
     now: Micros,
 ) -> Result<(), Told> {
-    // #9211: a thing the act ties this one to that has gone out of its Soul's sight since is no more in the world to it
-    // than one that is gone, and is answered as one, in the same words.
-    let (tree, _, kinds, _, _) = world;
+    // #9211: a thing the act ties this one to that has gone since, out of the world or out of its Soul's sight, is
+    // answered in one way, so that the answer never tells which.
+    let (tree, _, kinds, out, _) = world;
     let tied = |e: &Value| match args.get(ties_to(e)?) {
         Some(Arg::Node(id)) => Some(*id),
         _ => None,
     };
-    if soul_of(tree, body).is_some()
-        && let Some(id) = effects(entry, form)
-            .iter()
-            .filter_map(tied)
-            .find(|id| crate::acts::hidden_from(tree, kinds, *id, body))
-    {
+    let by_a_soul = soul_of(tree, body).is_some();
+    let gone = |id: &Id| {
+        gone_now(tree, out, *id)
+            || by_a_soul && crate::acts::hidden_from(tree, kinds, *id, body)
+    };
+    if let Some(id) = effects(entry, form).iter().filter_map(tied).find(gone) {
         return Err(Told::from(Refusal {
             name: "thing-missing",
             detail: crate::acts::gone_words(id),
@@ -781,8 +781,15 @@ fn decide(
             && let Some(k) = tree.handle(node).and_then(|h| tree.node(h))
         {
             let ty = replica::audience::link_type(link_kind(entry, k.kind().as_str()), link);
-            // As the record above reads it: with what this tick wrote, where the act is asked as it lands.
-            let ends = ends_now(tree, if others.is_some() { out } else { &[] }, node, &ty);
+            // As the record above reads it: with what this tick wrote, where the act is asked as it lands. Of a link from
+            // a thing only the tie this thing made itself is read, as the rules read it (#9211).
+            let since = if others.is_some() { out } else { &[] };
+            let from = |l: &Value| l.get("from").and_then(Value::str) == Some("thing");
+            let tie = entry.get("links").and_then(|l| l.get(link)).is_some_and(from);
+            let ends = match Name::new(&ty) {
+                Some(ty) if tie => made_now(tree, since, node, &ty),
+                _ => ends_now(tree, since, node, &ty),
+            };
             // A thing in a closed container that keeps it from the asker is at no tie of the thing they see: the need is
             // answered as on a thing with no such tie, before any field of it is read, as their own copy has it (#9213).
             // A form the world starts is asked by nobody.

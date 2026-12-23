@@ -553,8 +553,12 @@ it holds anything else. A panel that shows another thing's level, or its own, an
 
 The thing an act names must be one the asking Soul has in its own copy of the world and that is not kept from it; there
 is no other limit of distance. A thing in a closed container is refused `thing-missing`, in the words of a thing that
-was never there. What a shipped entry writes must be read by the release before it too, so no entry of content's uses
-`clears`, `side` or an argument in `from` until the release after the one whose world first reads them.
+was never there. It is asked about again as the act's effects land: one that has gone by then, out of the world or out of
+the Soul's sight, is refused in the same words. The tie goes when either thing is taken out of the world; it stays when
+one of them is moved, put away or held by a Soul that sleeps or leaves. What a shipped entry writes must be read by the
+release before it too, so no entry of content's uses `clears`, `side` or an argument in `from` until the release after
+the one whose world first reads them. A creator's new kind can't tie by an act yet: an argument in `from` on `link` is
+refused `kind.invalid` until a creator can also undo such a tie.
 
 A public body link with `most: 1` and `within_mm` can also follow an activity.
 For example, a question stand uses
@@ -1021,7 +1025,8 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   lifetime and frame only (Engine v2 T2, `v2/docs/world-model.md`), and never from a global weather call. Who links a
   thing to its place is outside the kind (Engine v2 E4, E6); a rain collector collects only while it rains there.
   A link declared `{"from": "thing", "most": 1}` reads the thing this one is tied to the same way (#9211): a gate that
-  opens only while the bell it listens to rings.
+  opens only while the bell it listens to rings. Only the tie this thing made itself is read, never one another thing
+  made to it.
   A need read through a tie to a thing in a closed container is answered as if there were no tie, unless the asker may
   see into the container: a gate that depends on a thing in a closed box is shut to everybody the box's `audience` leaves
   out, the world's creator and whoever put the thing there too. The words say that nothing is "in sight", tied or not.

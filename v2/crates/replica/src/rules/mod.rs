@@ -150,21 +150,29 @@ pub fn ties_to(e: &Value) -> Option<&str> {
 }
 
 /// The ends of link `m.link` on `node` a `linked` or `unlinked` need `m` counts: every one, or with `side` those of the
-/// ties the node made itself (`own`) or of those others made to it (`other`), by its `owned`. `None` when who made them is
-/// not in the input. Two things may each be tied to the other: one end for each tie.
+/// ties the node made itself (`own`) or of those others made to it (`other`). See [`ends_by`].
 fn counted_ends<'n>(node: Option<&'n Value>, m: &Value) -> Option<Vec<&'n Value>> {
-    let ty = key_of(m.get("link"));
+    ends_by(
+        node,
+        &key_of(m.get("link")),
+        m.get("side").and_then(Value::str),
+    )
+}
+
+/// The ends of link `ty` on `node`, those of `side` alone by its `owned`. `None` when who made them is not in the input.
+/// Two things may each be tied to the other: one end for each tie.
+fn ends_by<'n>(node: Option<&'n Value>, ty: &str, side: Option<&str>) -> Option<Vec<&'n Value>> {
     let list = |of: &str| {
-        has(node.and_then(|n| n.get(of)), &ty)
+        has(node.and_then(|n| n.get(of)), ty)
             .and_then(Value::arr)
             .map(|l| l.iter().collect::<Vec<_>>())
     };
     let mut all = list("links").unwrap_or_default();
-    if all.is_empty() || m.get("side").is_none() {
+    if all.is_empty() || side.is_none() {
         return Some(all);
     }
     let own = list("owned")?;
-    if m.get("side").and_then(Value::str) == Some("own") {
+    if side == Some("own") {
         return Some(own);
     }
     for end in own {
@@ -2328,8 +2336,9 @@ impl<'a> Rules<'a> {
                 })
     }
 
-    /// A field of the place this thing stands in, read through its link to the place, never from the tree: a parent
-    /// means lifetime and frame only (T2). A refusal names no fix: nothing this kind does changes the place.
+    /// A field of the place this thing stands in, or of the thing it is tied to, read through its link to it, never from
+    /// the tree: a parent means lifetime and frame only (T2). Of a link from a thing only the tie this thing made itself
+    /// is read, never one another made to it (#9211). A refusal names no fix: nothing this kind does changes the other.
     fn place_state(&mut self, n: &Value, i: i128, this: &Value, entry: &Value) -> Outcome {
         let ty = key_of(n.get("link"));
         let Some(def) = has(entry.get("links"), &ty) else {
@@ -2342,13 +2351,16 @@ impl<'a> Rules<'a> {
         if index_only(Some(this)) {
             return Outcome::Unknown(self.unknown(i, &this_id, "link", &ty, true));
         }
-        let ends = has(this.get("links"), &ty).and_then(Value::arr);
-        let count = ends.map_or(0, |l| i128::try_from(l.len()).unwrap_or(i128::MAX));
+        let own = (def.get("from").and_then(Value::str) == Some("thing")).then_some("own");
+        let Some(ends) = ends_by(Some(this), &ty, own) else {
+            return Outcome::Unknown(self.unknown_side(i, &this_id, &ty, own));
+        };
+        let count = i128::try_from(ends.len()).unwrap_or(i128::MAX);
         self.push(
             format!("{this_id}/link/{}", js_text(def.get("n"))),
             Value::Int(count),
         );
-        let Some(first) = ends.and_then(|l| l.first()) else {
+        let Some(first) = ends.first() else {
             let detail = vec![
                 ("link".into(), Value::Str(ty)),
                 ("count".into(), Value::Int(count)),
@@ -3099,6 +3111,16 @@ impl<'a> Rules<'a> {
         ))
     }
 
+    /// Unknown, as the input does not say who made the ties of link `ty` of `node` (#9211).
+    fn unknown_side(&mut self, i: i128, node: &str, ty: &str, side: Option<&str>) -> Value {
+        let mut v = self.unknown(i, node, "link", ty, false);
+        if let (Value::Obj(e), Some(side)) = (&mut v, side) {
+            let at = e.iter().position(|(k, _)| k == "read").unwrap_or(e.len());
+            e.insert(at, ("side".into(), Value::s(side)));
+        }
+        v
+    }
+
     fn link(&mut self, n: &Value, i: i128, this: &Value, entry: &Value, want: bool) -> Outcome {
         let ty = key_of(n.get("link"));
         let Some(def) = has(entry.get("links"), &ty) else {
@@ -3113,12 +3135,8 @@ impl<'a> Rules<'a> {
         }
         let side = n.get("side");
         let Some(list) = counted_ends(Some(this), n) else {
-            let mut v = self.unknown(i, &this_id, "link", &ty, false);
-            if let (Value::Obj(e), Some(side)) = (&mut v, side) {
-                let at = e.iter().position(|(k, _)| k == "read").unwrap_or(e.len());
-                e.insert(at, ("side".into(), side.clone()));
-            }
-            return Outcome::Unknown(v);
+            let side = side.and_then(Value::str);
+            return Outcome::Unknown(self.unknown_side(i, &this_id, &ty, side));
         };
         let count = i128::try_from(list.len()).unwrap_or(i128::MAX);
         self.push(
