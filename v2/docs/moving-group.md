@@ -127,7 +127,7 @@ what stands while held. A holder's legs are its own: one that walks out of a gri
 holds nothing from its first step (`souls:carry-grips` names who still does). Its hold is taken again when its walk ends
 in reach; ended anywhere else, however it ended, it is told so (`souls:hold-out-of-reach`: where to stand, and in field
 7 who holds the part now). Where that point is taken, by somebody or by a thing, it is told the nearest clear one it
-still reaches its end from; with none, who stands in its way (field 8). Where the part stands only by it, the walk is
+still reaches its end from; with none, who stands in its way (field 8; `souls:somebody` for one kept from a member). Where the part stands only by it, the walk is
 refused `in-a-crew` and it does not move: the refusal names who else is in the crew, how far off, and what it can do
 (wait until that one is back in reach, step aside for it with its hands still on the part, have another Soul join, or
 `activity:leave`). So is an order that gives its legs to another (`souls:follow`, `souls:queue`), and an act whose place

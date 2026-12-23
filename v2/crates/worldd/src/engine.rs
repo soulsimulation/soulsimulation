@@ -10976,6 +10976,11 @@ impl Engine {
         }
         let holders: Vec<Id> = h.holds.iter().map(|k| k.body).collect();
         for (body, ground, at, full, by_way) in stand_at {
+            // One kept from a member is "somebody", never named; who is in the crew the members know.
+            let known = |id: Id| {
+                self.member(activity, id) || self.visible_beside(tree, activity, id)
+            };
+            let by_way = by_way.map(|id| known(id).then_some(id));
             self.activities.next = tree.next();
             self.activities.hold_out_of_reach(
                 tree,

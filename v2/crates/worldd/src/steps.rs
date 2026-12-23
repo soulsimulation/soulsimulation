@@ -1230,7 +1230,7 @@ impl Engine {
 
     /// A wait belongs to the parent. Check everyone who could read it, again
     /// when the place is passed over, even for an earlier observation.
-    fn visible_beside(&self, tree: &Tree, parent: Id, id: Id) -> bool {
+    pub(super) fn visible_beside(&self, tree: &Tree, parent: Id, id: Id) -> bool {
         Self::visible_to_build(tree, &self.closed, self.activities.everyone(parent), id)
     }
 
