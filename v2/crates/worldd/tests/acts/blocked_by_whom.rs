@@ -631,12 +631,17 @@ fn i9344_what_an_act_and_a_walk_are_told_of_a_closed_way() {
     println!("|---|---|---|---|---|---|---|");
     for l in LAYOUTS {
         for (order, verb, target, p) in [
-            ("act: sit", "test:sit_first", sofa(), none()),
-            ("act: ring", "test:ring_by_hand", pen_rack(), none()),
+            ("act: sit", "test:sit_first", sofa(), BTreeMap::new()),
+            (
+                "act: ring",
+                "test:ring_by_hand",
+                pen_rack(),
+                BTreeMap::new(),
+            ),
             ("walk", "test:walk", ground(), point(inside)),
         ] {
             *LAYOUT.lock().unwrap() = l;
-            let run = lockstep(world_as(&l), pen_as_set, Mem::with(Vec::new()));
+            let run = lockstep_on(world_as(&l), pen_as_set);
             let rx = arrive(&run, 1, intent_bytes(w1(), 1, verb, Some(target), p));
             let (again, got) = std::sync::mpsc::channel();
             let (mut over, mut tick) = (false, 1);
