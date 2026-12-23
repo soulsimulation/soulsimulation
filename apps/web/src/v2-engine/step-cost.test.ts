@@ -143,21 +143,25 @@ for (const [what, moves] of [['moved', [11]], ['moved twice', [11, 12]], ['moved
   });
   for (const page of places) assert.equal(page.at(-1), /away/.test(what) ? '"not here"' : `[${19 + moves.length},0,0]`, page.join(' '));
 });
-// one change a second to one of the world's own chairs, from second 6, and the places it is drawn at from then on (null: not drawn)
+// changes to one of the world's own chairs, a second each (with + in one second), from second 6, and the places it is drawn at from then on (null: not drawn)
 for (const [ops, places] of [
   ['take put move take gone back', [null, 7, 8, null, 9]], // it waits, is taken and goes again before its turn
   ['take move', [null, 7]], ['take gone back', [null, 7]], // never where it stood before it was taken
   ['take put move move', [null, 7, 9]], // the place between is not shown
+  ['take put+move+take put take put+move move', [null, 7, null, 9, null, 10, 12]], // more than one waits; a short stay is not shown
   ['take put move gone back', [null, 7, 9]], ['take put gone back take', [null, 7, 8, null]],
 ] as [string, (number | null)[]][]) test(`one of the world’s own things: ${ops}`, () => {
   const Q = 2 ** 30, T0 = (plain.parts[0] as Part).from, who = { id: 'b.1', kind: 'souls:body@1', parent: 'w.0', slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: null, soul: 'soul-1' };
   const thing = plain.first.nodes.find((n) => n.origin && !n.origin.includes('/') && /:chair@/.test(n.kind))!, script: Record<number, [object[], string[], object[]]> = { 0: [[who], [], []] };
-  let now = thing, x = 6, fresh = 0;
-  ops.split(' ').forEach((op, i) => {
-    const k = 6 + i, was = now, anew = op === 'move' || op === 'back';
-    if (op === 'take') now = { ...now, parent: 'b.1', slot: 5, pos: [0, 0, 0] }; else if (op !== 'gone') now = { ...now, parent: 'w.0', slot: null, pos: [++x * S, 0, 0], ...(anew ? { id: `w.9999${fresh++}` } : {}) };
-    const change = { at: T0 + (k + 0.5) * S, node: now.id, pose: { parent: now.parent, slot: now.slot, pos: now.pos, rot: now.rot } };
-    script[k] = [op === 'gone' ? [] : [now], op === 'gone' || op === 'move' ? [was.id] : [], op === 'gone' ? [] : [change]];
+  let now = thing, x = 6, fresh = 0, gone = false;
+  ops.split(' ').forEach((second, i) => {
+    const k = 6 + i, known = now.id, changes: object[] = [];
+    second.split('+').forEach((op, j, all) => {
+      const anew = op === 'move' || op === 'back';
+      if (op === 'take') now = { ...now, parent: 'b.1', slot: 5, pos: [0, 0, 0] }; else if (op !== 'gone') now = { ...now, parent: 'w.0', slot: null, pos: [++x * S, 0, 0], ...(anew ? { id: `w.9999${fresh++}` } : {}) };
+      if (op !== 'gone') changes.push({ at: T0 + (k + (j + 0.5) / all.length) * S, node: now.id, pose: { parent: now.parent, slot: now.slot, pos: now.pos, rot: now.rot } });
+    });
+    script[k] = [second === 'gone' ? [] : [now], second === 'gone' || (now.id !== known && !gone) ? [known] : [], changes]; gone = second === 'gone';
   });
   // every diff the page is handed, so a place shown for one step of 0.2 s counts too
   const drawn: (number | null)[] = [];
@@ -168,6 +172,24 @@ for (const [ops, places] of [
   }
   if (drawn[0] === Math.round(thing.pos[0] / S)) drawn.shift(); // where it stands from the first, told once
   assert.deepEqual(drawn, places);
+});
+test('one of the world’s own things, moved by a creator, then taken and set down before the page has looked where it is', () => {
+  const Q = 2 ** 30, thing = plain.first.nodes.find((n) => n.origin && !n.origin.includes('/') && /:chair@/.test(n.kind))!, who = { id: 'b.x', kind: 'souls:body@1', parent: 'w.0', slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: null, soul: 'soul-x' };
+  const p = page(plain.first, false), put = { ...thing, id: 'w.99990', parent: 'w.0', slot: null, pos: [8 * S, 0, 0] }, draw = (d: { seq: number } | null) => { if (d) p.layer.put(d as never, p.layer.seq); };
+  p.world.receive({ t: 'part', p: { nodes: [who, put], removed: [thing.id] } } as never);
+  draw(p.world.hand(p.layer as never, [{ ...put, parent: 'b.x', slot: 5, pos: [0, 0, 0] }] as never, []));
+  draw(p.world.diff(p.layer as never, 0)); // the look comes while it is in the hand
+  assert.ok(!p.layer.model.entities.has(thing.origin!));
+  draw(p.world.hand(p.layer as never, [put] as never, []));
+  assert.deepEqual(p.layer.model.entities.get(thing.origin!)?.p, [8, 0, 0]);
+});
+test('one of the world’s own things, moved three times before the picture is there: each record leaves in its turn, none waits for good', () => {
+  const thing = plain.first.nodes.find((n) => n.origin && !n.origin.includes('/') && /:chair@/.test(n.kind))!, p = page(plain.first, false), ids = [thing.id, 'w.99990', 'w.99991', 'w.99992'];
+  p.world.keeps = () => true; // each still has something the picture has not reached
+  for (let i = 1; i < 4; i++) p.world.receive({ t: 'part', p: { nodes: [{ ...thing, id: ids[i], parent: 'w.0', slot: null, pos: [i * S, 0, 0] }], removed: [ids[i - 1]] } } as never);
+  for (let i = 0; i < 3; i++) { const d = p.world.hand(p.layer as never, [], [ids[i]]); if (d) p.layer.put(d as never, p.layer.seq); }
+  assert.deepEqual(p.layer.model.entities.get(thing.origin!)?.p, [3, 0, 0]);
+  for (const name of ['leaving', 'awaiting']) assert.equal((inside(p).world[name] as Map<string, string>).size, 0, name);
 });
 test('the kinds’ state table comes after the world, and a kind of the world’s own is met late', () => {
   const own = plain.first.nodes.filter((n) => n.origin && !n.origin.includes('/')), lamp = own.find((n) => /:lamp_post@/.test(n.kind))!, chair = own.find((n) => /:chair@/.test(n.kind))!;

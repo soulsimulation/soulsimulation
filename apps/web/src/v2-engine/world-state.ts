@@ -406,7 +406,8 @@ export class WorldState {
     for (const n of c.nodes) {
       if (this.leaving.size) {
         this.leaving.delete(n.id); // back before it had left
-        if (n.origin && [...this.leaving.values()].includes(n.origin)) { this.nodes.set(n.id, n); this.awaiting.set(n.id, n.origin); continue; }
+        // it waits for the one drawn now, not for others that wait themselves
+        if (n.origin && [...this.leaving].some(([id, o]) => o === n.origin && this.captured.has(id))) { this.nodes.set(n.id, n); this.awaiting.set(n.id, n.origin); continue; }
       }
       if (n.origin && n.pos && !n.origin.includes('/')) this.captured.set(n.id, n.origin);
       this.nodes.set(n.id, n); this.changed.add(n.id);
@@ -484,6 +485,8 @@ export class WorldState {
     if (!m?.worldPose || !this.unchecked.size) return;
     const pass = () => {
       for (const id of this.unchecked) {
+        if (inHand(this.nodes, id)) continue; // once it is set down
+        this.unchecked.delete(id);
         // a thing removed and placed again under its origin in a later part: its entity is stashed, not in the layer
         const n = this.nodes.get(id), e = n?.origin ? m.entities.get(n.origin) ?? this.stash.get(n.origin) : undefined;
         // a path or an area is world-frame geometry, not a thing set down
@@ -494,7 +497,6 @@ export class WorldState {
         if (!w || (Math.hypot(w.p[0] - was.x, w.p[1] - was.y, w.p[2] - was.z) < SAME_M && turnBetween(w.yaw, was.yaw) < SAME_RAD)) continue;
         this.moved.set(n.origin, w); this.origins.set(id, n.origin);
       }
-      this.unchecked.clear();
     };
     if (m.readPass) m.readPass(pass); else pass();
   }
@@ -521,7 +523,7 @@ export class WorldState {
     for (const [id, o] of this.captured) if (within(this.nodes, id, ids)) only.add(o);
     this.frames(nodes);
     for (const id of removed) this.remove(id, 0);
-    if (removed.length) this.check(layer); // what came in for one that left stands where the world has it, not where it was last
+    this.check(layer); // what came in for one that left, or was set down first, stands where the world has it, not where it was last
     return only.size ? worldDiff(layer, this.things, this.weather, 0, this.ticks, this.moved, this.tilted, this.hidden, this.stash, undefined, this.holding, this.handOut, only, this.removing) : null;
   }
 
