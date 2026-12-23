@@ -593,7 +593,10 @@ impl Acts {
                 let named = |s| act.entry.get(s).and_then(Json::obj).unwrap_or(&[]);
                 let (among, sort): (&[&str], _) = match ty {
                     "part" => (&["areas", "points", "slots"], "a part of it by name"),
-                    _ => (&["slots"], "a place, as a thing's id, / and the place's name"),
+                    _ => (
+                        &["slots"],
+                        "a place, as a thing's id, / and the place's name",
+                    ),
                 };
                 let all = among.iter().copied().flat_map(named);
                 let binds = |n: &&str| {
