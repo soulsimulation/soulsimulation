@@ -13,7 +13,8 @@ jobs:
         with:
           persist-credentials: false
       - name: With the change
-        run: cd v2 && cargo test -p worldd --lib --locked -- buildsafe:: undo:: owed_map:: 2>&1 | tail -90
+        run: |
+          cd v2 && cargo test -p worldd --lib --locked -- buildsafe undo owed_map 2>&1 | tail -90
       - name: Served tests of a load let go
         env:
           BRAIN_MODE: fake
