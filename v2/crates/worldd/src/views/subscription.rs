@@ -2048,7 +2048,7 @@ mod seed_speech_tests {
     #[test]
     fn i8107_an_ended_subscriptions_number_is_used_again() {
         let mut hub = Hub::new();
-        let follow = |hub: &mut Hub, body: u8| {
+        let follow = |hub: &mut Hub, body: u64| {
             hub.subscribe_as(
                 Request {
                     scopes: vec![Scope::Follow(id(body))],
