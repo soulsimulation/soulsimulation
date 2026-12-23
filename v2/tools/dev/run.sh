@@ -33,8 +33,9 @@
 #           shell's environment. No --dir, --facts, --bodies, --stock or --host beside it.
 #           With a file in the template's place, a copy of the world a creator wrote to it (`god export`), at any
 #           release: read once, never a served world or a world's folder. Its things stand where the file has them, each
-#           by this checkout's entry for its kind; what this engine cannot read ends the run, saying what. No Soul and no
-#           account comes with it.
+#           by this checkout's entry for its kind; what this engine cannot read ends the run, saying what. What a public
+#           viewer of that world could not read stays out, and so do its Souls, its owners' names and its own name: the
+#           copy is `world-copy-<build>` (export-file.mjs).
 #   --at    with an export file, where Souls arrive (`<x>,<z>` in metres; default 0,0): the file does not say.
 #
 # The world is at <url>/w/dev/: its agents' paths, its pairing and its stream, as soul.game's front door routes them.
@@ -83,7 +84,7 @@ command -v node > /dev/null || die "node is not on PATH"
 RUN=(env)
 if [ -n "$COPY" ]; then
   if [ -f "$COPY" ]; then
-    EXPORT=$(cd "$(dirname "$COPY")" && pwd)/$(basename "$COPY") TEMPLATE=$V2/../worlds/templates/empty
+    EXPORT=$(cd "$(dirname "$COPY")" && pwd)/$(basename "$COPY") TEMPLATE=$V2/../worlds/templates/empty COPY=world
   else
     TEMPLATE=$V2/../worlds/templates/$COPY
     [[ "$COPY" =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]] && [ -f "$TEMPLATE/facts.json" ] ||
@@ -98,12 +99,12 @@ if [ -n "$COPY" ]; then
   T=${TMPDIR:-/tmp} T=${T%/}
   [ ${#T} -le 50 ] || T=/tmp
   DIR=$(cd "$(mktemp -d "$T/souls-copy.XXXXXX")" && pwd)
-  echo "$(basename "$COPY")" > "$DIR/copy"
+  echo "$COPY" > "$DIR/copy"
   trap 'node "$V2/tools/dev/copy.mjs" clean "$DIR"' EXIT
   trap 'exit 0' INT TERM HUP
   node "$V2/tools/dev/copy.mjs" guard "$DIR" $$
   mkdir -p "$DIR/home" "$DIR/tmp"
-  if [ -n "$EXPORT" ]; then COPY=$(node "$V2/tools/dev/copy.mjs" read "$DIR" "$EXPORT") || die "that file is not copied (above)"; FACTS=$DIR/facts.json; fi
+  if [ -n "$EXPORT" ]; then node "$V2/tools/dev/copy.mjs" read "$DIR" "$EXPORT" || die "that file is not copied (above)"; FACTS=$DIR/facts.json; fi
   RUN=(sh -c 'echo $$ >> "$0/pids" && exec env -i PATH="$PATH" HOME="$0/home" TMPDIR="$0/tmp" "$@"' "$DIR")
 elif [ -n "$AT" ]; then
   die "--at goes with --copy and an export file"
@@ -252,7 +253,7 @@ if [ ! -f world/world.json ]; then
     cp "$V2/../content/kinds/body/humanoid.json" seed/entries/
   fi
   "${RUN[@]}" "$BIN/worldd" seed --facts "$DIR/seed/world.facts.json" --dir "$DIR/world" --souls "${V2_SEED_SOULS:-0}" --at "$AT" --entries "$DIR/seed/entries" \
-    --creator "$(cat creator)" ${BODIES:+--bodies "$BODIES"} ${STOCK:+--stock "$STOCK"} >> logs/seed.log 2>&1 || die "${EXPORT:+this engine cannot read $(basename "$EXPORT"): }worldd seed failed: $(tail -n 3 logs/seed.log)"
+    --creator "$(cat creator)" ${BODIES:+--bodies "$BODIES"} ${STOCK:+--stock "$STOCK"} >> logs/seed.log 2>&1 || die "${EXPORT:+this engine cannot read that file: }worldd seed failed: $(tail -n 3 logs/seed.log)"
 fi
 [ -f creator ] || die "$DIR holds a world seeded before its creator was Ada's principal: use a new --dir"
 CREATOR=$(cat creator)
@@ -352,7 +353,7 @@ if [ -n "$COPY" ]; then
   else
     echo "soul  none: the test Soul could not be paired (above); the world is served all the same"
   fi
-  [ -z "$EXPORT" ] || echo "from  $(basename "$EXPORT"), its kinds as this checkout has them: $(cat left)"
+  [ -z "$EXPORT" ] || echo "from  your file, its kinds as this checkout has them: $(cat left)"
   echo "end   Ctrl-C ends the copy: its programs, its Soul and its folder go"
 fi
 # A program that ends is named with its exit status, here and at the end of its own log (128+n: signal n; 143 is a

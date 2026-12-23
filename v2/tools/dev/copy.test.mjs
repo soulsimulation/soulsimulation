@@ -88,8 +88,8 @@ test('--copy refuses what it cannot copy and what would lead it off this machine
     [['--copy', tmp], /never a world's folder or address/],
     [['--copy', 'https://soul.game/w/eden/'], /never a world's folder or address/],
     [['--copy', 'pond-village', '--at', '1,2'], /--at goes with an export file/],
-    [['--copy', file('cut.json', '{"format":"souls-world/1","nodes":[{"id"')], /cut\.json: it is not JSON[^]*not copied/],
-    [['--copy', file('batch.json', '{"format":"souls-named-batch/1"}')], /batch\.json: it is not a world's export \(souls-world\/1\).*it says souls-named-batch\/1/],
+    [['--copy', file('cut.json', '{"format":"souls-world/1","nodes":[{"id"')], /copy: it is not JSON[^]*not copied/],
+    [['--copy', file('batch.json', '{"format":"souls-named-batch/1"}')], /copy: it is not a world's export \(souls-world\/1\).*it says souls-named-batch\/1/],
     [['--copy', file('hand.json', '{"format":"souls-world/1","nodes":[]}')], /its nodes cannot be read/],
     [['--copy', 'pond-village'], /no public address/, { V2_PUBLIC_URL: 'https://world.example' }],
   ]) {
@@ -103,6 +103,7 @@ test('--copy refuses what it cannot copy and what would lead it off this machine
 const node = (id, kind, parent, more = {}) => ({ id, kind: `${kind}@1220aa`, parent, fields: {}, ...more });
 const made = (id, entry) => node(id, 'souls:kind', 'w-0', { fields: { 1: 'x', 2: { hex: Buffer.from(typeof entry === 'string' ? entry : JSON.stringify(entry)).toString('hex') } } });
 const world = (...nodes) => ({ format: 'souls-world/1', world: 'mine', names: {}, words: {}, nodes: [node('w-0', 'souls:place', null), node('w-1', 'eden:ground', 'w-0'), ...nodes] });
+const on = (frame, support, at = [0, 0, 0]) => ({ frame, at, orientation: [1, 0, 0, 0], support: { which: 1, node: support, height: 0 } });
 const ids = (got) => got.nodes.map((x) => x.id);
 
 test('what a file holds beside a world\'s things stays out of its copy', () => {
@@ -128,19 +129,27 @@ test('what only some may read in a world is not in its copy', () => {
     node('w-5', 'eden:card_hand', 'w-1', { fields: { 28: 7 } }), node('w-6', 'eden:fridge', 'w-1', { fields: { 28: 1, 29: 3 } }),
     made('w-7', { kind: 'mine:safe', closed: { audience: { rule: 'owner' }, fields: [] }, state: { code: { n: 31, audience: { rule: 'creator' } } }, links: { keyholder: { audience: { rule: 'owner' } } } }),
     node('w-8', 'mine:safe', 'w-1', { fields: { 31: 4 }, links: [{ id: 'w-10', type: 'mine:keyholder', ends: ['w-8', 'w-2'], owner: 0 }] }), node('w-9', 'eden:mug', 'w-8'),
-    node('w-11', 'eden:shed', 'w-1', { fields: { 143: { id: 'p-1' }, 144: 2 } }), node('w-12', 'eden:shed', 'w-1', { fields: { 143: 'group:cooks', 144: 2 } })));
-  assert.deepEqual(ids(got), ['w-0', 'w-1', 'w-2', 'w-5', 'w-6', 'w-8', 'w-11', 'w-12']);
-  assert.deepEqual(got.nodes.slice(2).map((n) => n.fields), [{ 28: 1 }, {}, { 28: 1 }, {}, {}, { 143: 'group:cooks', 144: 2 }], 'a private mark goes with the owner it was for');
+    node('w-11', 'eden:shed', 'w-1', { fields: { 143: { id: 'p-1' }, 144: 2 } }), node('w-12', 'eden:shed', 'w-1', { fields: { 143: 'group:cooks', 144: 2 } }), node('w-13', 'eden:cup', 'w-1', { pose: on('w-1', 'w-3') }), node('w-14', 'eden:cup', 'w-1', { pose: on('w-1', 'w-2') })));
+  assert.deepEqual(ids(got), ['w-0', 'w-1', 'w-2', 'w-5', 'w-6', 'w-8', 'w-11', 'w-12', 'w-14'], 'what stands on a chest stays, what stands on the letter in it goes with it');
+  assert.doesNotMatch(JSON.stringify(got), /p-1|cooks|"hex":"ab"/);
+  assert.deepEqual(got.nodes.slice(2, -1).map((n) => n.fields), [{ 28: 1 }, {}, { 28: 1 }, {}, {}, {}], 'no owner in any form, and no private mark without one');
   assert.ok(got.nodes.every((n) => !n.links));
-  assert.equal(leftWords(got.nodes.length, got.left), '8 things; left out: 3 things in closed containers; 3 fields only some may read; fields that name something not in the file: 1 of eden:shed 143');
+  assert.equal(leftWords(got.nodes.length, got.left), '9 things; left out: the contents of 2 closed things, 3 kept fields, 2 owners, and with them what is private, 1 thing that stood on one of these');
 });
 
-test('a world exported while Souls talk and carry is copied without what they were doing', () => {
-  const member = (id, body, to) => ({ id, type: 'souls:member@1220aa', ends: [body, to], owner: 1 }), body = (id, k) => node(id, 'souls:body', 'w-1', { links: [{ id: k, type: 'souls:body-of@1220aa', ends: [id, 'p-1'], owner: 0 }] });
-  const got = kept(world(body('w-2', 'l-1'), body('w-3', 'l-2'), node('w-4', 'souls:conversation', 'w-1', { links: [member('l-3', 'w-2', 'w-4')] }), node('w-5', 'souls:give', 'w-1'),
-    node('w-6', 'mars:lift', 'w-1', { links: [member('l-4', 'w-3', 'w-6')] }), node('w-7', 'mars:beam', 'w-6'), node('w-8', 'mars:carry_activity', 'w-1'), node('w-9', 'eden:bench', 'w-1')));
-  assert.deepEqual(ids(got), ['w-0', 'w-1', 'w-9']);
-  assert.deepEqual([got.left.bodies, got.left.running], [2, 4]);
+test('a world exported while Souls talk, offer and carry is copied without what they were doing, a load laid back where it lay', () => {
+  const member = (id, body, to) => ({ id, type: 'souls:member@1220aa', ends: [body, to], owner: 1 });
+  const lay = (frame, slot) => ({ 161: [{ map: [[1, slot === undefined ? [{ id: frame }] : [{ id: frame }, slot]], [2, [7, 0, 9]], [3, [1, 0, 0, 0]], [4, { map: slot === undefined ? [[1, 1], [2, { id: frame }], [3, 0]] : [[1, 2]] }]] }] });
+  // As the export writes it: the bodies are only a number, their links are on what they do.
+  const got = kept({ ...world(node('w-4', 'souls:conversation', 'w-1', { links: [member('l-3', 'b-2', 'w-4')] }), node('w-5', 'souls:anything', 'w-1', { fields: { 4: [['souls:opener', { id: 'b-3' }]] }, links: [member('l-5', 'b-3', 'w-5')] }),
+    node('w-6', 'mars:carry_activity', 'w-1', { links: [member('l-4', 'b-3', 'w-6')] }), node('w-7', 'mars:rack_beam', 'w-6', { fields: lay('w-1'), pose: { frame: 'w-6', slot: 1, at: [0, 1, 0], orientation: [1, 0, 0, 0], support: { which: 2 } } }), node('w-10', 'eden:cup', 'w-7', { pose: on('w-7', 'w-7') }),
+    node('w-8', 'mars:carry_activity', 'w-1'), node('w-11', 'eden:bench', 'w-8'), node('w-12', 'mars:rack_beam', 'w-8', { fields: lay('w-7') }), node('w-13', 'mars:rack_beam', 'w-8', { fields: lay('w-9', 2) }),
+    node('w-9', 'eden:bench', 'w-1'), node('w-14', 'eden:cup', 'w-9', { pose: { frame: 'w-9', slot: 2, at: [0, 0, 0], orientation: [1, 0, 0, 0], support: { which: 2 } } }), node('w-15', 'mine:no_such_activity', 'w-1')), bodies: 2 });
+  assert.deepEqual(ids(got), ['w-0', 'w-1', 'w-7', 'w-10', 'w-9', 'w-14', 'w-15']);
+  const beam = got.nodes[2];
+  assert.deepEqual([beam.parent, beam.pose, beam.fields], ['w-1', on('w-1', 'w-1', [7, 0, 9]), {}], 'laid back where it lay');
+  assert.equal(leftWords(got.nodes.length, got.left), '7 things, 1 load laid back where it lay; left out: 2 Souls and what they held, 4 things under way between Souls, 3 loads of theirs (eden:bench, mars:rack_beam)');
+  assert.doesNotMatch(JSON.stringify(got.nodes), /b-[23]/);
 });
 
 test('a file changed by hand is refused in words, with nothing of its own in them', () => {
@@ -149,23 +158,25 @@ test('a file changed by hand is refused in words, with nothing of its own in the
   for (const [file, said] of [
     [thing({ links: secret }), /links of a eden:mug/], [thing({ links: [{ id: secret, type: 'a:b' }] }), /links of a eden:mug/], [thing({ fields: { 7: { map: 3 } } }), /field 7 of a eden:mug/],
     [thing({ fields: { 7: deep } }), /field 7 of a eden:mug/], [thing({ fields: { 7: 1.5 } }), /field 7/], [thing({ pose: { at: 1 } }), /where a eden:mug stands/], [world(node('w-2', `${secret} x`, 'w-1')), /the kind of one of its things/],
-    [world(node('w-1', 'eden:mug', 'w-1')), /two of its things have one id/], [world(made('w-2', { owner: secret })), /a kind its creator made cannot be read/], [world(made('w-2', { kind: `a:${'b'.repeat(5000)}` })), /a kind its creator made/],
+    [world(node('w-1', 'eden:mug', 'w-1')), /two of its things have one id/], [world(made('w-2', secret)), /a kind its creator made cannot be read/], [world(made('w-2', { owner: secret })), /a kind its creator made has no name/], [world(made('w-2', { kind: `a:${'b'.repeat(5000)}` })), /names no kind/],
+    [world(made('w-2', { kind: '__proto__' })), /names no kind/], [world(made('w-2', `{"kind":"mine:odd","__proto__":{"x":"${secret}"}}`)), /`__proto__`, which no kind has/], [thing(JSON.parse('{"fields":{"__proto__":1}}')), /field __proto__ of a eden:mug/],
     [{ ...world(), names: [secret] }, /its names/], [{ ...world(), nodes: world().nodes.concat(Array.from({ length: 200_000 }, (_, i) => node(`n-${i}`, 'eden:mug', 'w-1'))) }, /at most 200000/],
   ]) assert.throws(() => kept(file), (e) => said.test(e.message) && !e.message.includes(secret) && e.message.length < 200 && e.constructor === Error, String(said));
-  const got = kept(world(made('w-2', { kind: 'mine:lamp' }), made('w-3', { kind: 'mine:l.amp' }), made('w-4', { kind: 'eden:bench' }), made('w-5', '{"kind":"mine:odd","__proto__":{"x":1}}')));
-  assert.deepEqual([got.entries.map((e) => e.kind), got.left.kinds], [['mine:lamp', 'mine:l.amp', 'mine:odd'], ['eden:bench']], 'none is lost without a word');
+  const got = kept(world(made('w-2', { kind: 'mine:lamp' }), made('w-3', { kind: 'mine:l.amp' }), made('w-4', { kind: 'eden:bench' }), made('w-5', { kind: 'mine:lamp', again: 1 })));
+  assert.deepEqual([got.entries.map((e) => e.kind), got.left.kinds], [['mine:lamp', 'mine:l.amp'], ['eden:bench']], 'none is lost without a word');
+  assert.equal(got.entries[0].again, 1, 'the newest record of one');
 });
 
-test('a long chain of things is read in one pass, and a world\'s address never names its copy', () => {
+test('a long chain of things is read in one pass, and nothing of the file names its copy', () => {
   const chain = world(node('n-0', 'souls:body', 'w-1', { links: [{ id: 'l', type: 'souls:body-of', ends: ['n-0', 'p-1'], owner: 0 }] }), ...Array.from({ length: 30_000 }, (_, i) => node(`n-${i + 1}`, 'eden:mug', `n-${i}`))), t = Date.now();
   assert.deepEqual(ids(kept(chain, [])), ['w-0', 'w-1']);
   assert.ok(Date.now() - t < 3000);
-  const dir = mkdtempSync(join(tmpdir(), 'x-')), from = join(dir, 'My garden.souls.json');
+  const dir = mkdtempSync(join(tmpdir(), 'x-')), from = join(dir, 'q9z.souls.json');
   folders.push(dir);
-  for (const [k, called, name] of [[1, 'https://world.example/w/mine/', 'my-garden'], [2, 'The Pond', 'the-pond'], [3, undefined, 'my-garden']]) {
-    writeFileSync(from, JSON.stringify({ ...world(made('w-2', { kind: 'mine:lamp' })), world: called }));
-    mkdirSync(join(dir, String(k)));
-    assert.equal(readExport(join(dir, String(k)), from), name);
-    assert.deepEqual([JSON.parse(readFileSync(join(dir, String(k), 'facts.json'), 'utf8')).nodes.length, readFileSync(join(dir, String(k), 'left'), 'utf8')], [2, '2 things\n']);
-  }
+  writeFileSync(from, JSON.stringify({ ...world(made('w-2', { kind: 'mine:lamp' }), made('w-3', { kind: 'mine:l.amp' })), world: 'https://q9z.example/w/mine/' }));
+  readExport(dir, from);
+  assert.deepEqual([JSON.parse(readFileSync(join(dir, 'facts.json'), 'utf8')).nodes.length, readFileSync(join(dir, 'left'), 'utf8')], [2, '2 things\n']);
+  assert.deepEqual(['facts.json', 'kinds/made-0.json', 'kinds/made-1.json'].map((f) => /q9z|undefined/.test(readFileSync(join(dir, f), 'utf8'))), [false, false, false]);
+  for (const [text, said] of [['{"format":', /not JSON/], ['['.repeat(200_000), /./]]) { writeFileSync(from, text); assert.throws(() => readExport(dir, from), (e) => said.test(e.message) && !/q9z/.test(e.message) && e.constructor === Error); }
+  assert.throws(() => readExport(dir, join(dir, 'q9z-none')), (e) => e.message === 'it cannot be opened (ENOENT)');
 });
