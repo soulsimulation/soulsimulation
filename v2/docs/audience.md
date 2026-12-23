@@ -66,6 +66,13 @@ removal end to end (W7) and who may act (F6) are not here.
    stream begun before keeps them until its next generation, which starts without them and, when that differs, with
    no hand-off (a viewer starts again from its baseline). Code: `v2/crates/worldd/src/closed.rs`,
    `v2/crates/worldd/src/view_out/mod.rs`.
+   **What stands on such a container is not in it**, though both are its children: it is seen, named and taken as in
+   the open, whatever becomes of the lid. The child's own place says which it is, and nothing is written for it
+   (`replica::kinds::on_top`). In a numbered place it is on top when the entry has that place at the kind's full height
+   or over. With none it is on top when it rests on the container, is higher than every place inside, and no box of
+   the container over that spot reaches higher; or when it is at or beyond a side of all its boxes, set down there
+   while the container lay on its side. On any doubt it is inside. Places are read in the container's own frame, so to
+   carry or turn it changes no answer. The public stream and the saved history still take all it bears as inside.
    **What a Soul names is asked one question** (`Closed::sight`): is it there for that Soul. It is not when it is
    gone, when a closed container above it leaves the Soul out, or when it, or something it is in, has an audience the
    Soul is not of; the Soul's own body, and what that holds, always is. An act that names such a thing is answered as

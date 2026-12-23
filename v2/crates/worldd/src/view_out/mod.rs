@@ -3294,6 +3294,9 @@ impl<S: ObjectStore> PublicWriter<S> {
         if initial.header().stored() != header.stored() {
             return Err(fault("header-mismatch", "stream initial header"));
         }
+        // What stands on a closed container is left out with what is in it, for now: a build from before that was told
+        // apart (0.197) works the public state out so, and refuses a stream with another ([`UNNAMES_NEW`] says how).
+        let closed = closed.all_inside();
         let mut inside = Inside::new(&closed);
         inside.seed(initial.tree());
         let baseline = replica::stream::public::baseline_from_projection(
