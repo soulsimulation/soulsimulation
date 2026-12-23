@@ -1,0 +1,183 @@
+diff --git a/v2/crates/worldd/src/engine/let_down.rs b/v2/crates/worldd/src/engine/let_down.rs
+index 64f1b61075..9c3452fe38 100644
+--- a/v2/crates/worldd/src/engine/let_down.rs
++++ b/v2/crates/worldd/src/engine/let_down.rs
+@@ -292,7 +292,10 @@ impl Engine {
+     /// The world `live` without `h`.
+     fn world_without(&self, live: &Tree, h: &Hanging, now: Micros) -> R<Without> {
+         let log = sim::slots::hands::Log::new(self.header.clone(), self.rules.clone(), live.next());
+-        Without::of(live.frozen(), log, &self.loads, h, now)
++        let t = std::time::Instant::now();
++        let w = Without::of(live.frozen(), log, &self.loads, h, now);
++        eprintln!("TRIAL without {} us", t.elapsed().as_micros());
++        w
+     }
+ 
+     /// The bodies anywhere `h` passes on its way to `place`.
+@@ -391,7 +394,17 @@ impl Engine {
+             }
+         }
+         if let Some(f) = self.in_air.down.found.take() {
++            let (n, again, load) = (f.places.len(), f.again.is_some(), f.load);
++            let t = std::time::Instant::now();
+             self.try_places(live, c, f, now);
++            if n > 0 {
++                eprintln!(
++                    "TRIAL pick {} us, {} of {n} places, again {again}, sent {}",
++                    t.elapsed().as_micros(),
++                    show(load),
++                    self.in_air.down.going.is_some()
++                );
++            }
+             return;
+         }
+         if now < self.in_air.down.next || self.restart_owes() {
+@@ -427,6 +440,7 @@ impl Engine {
+             .spawn(move || {
+                 #[cfg(debug_assertions)]
+                 test_slow(load);
++                let t = std::time::Instant::now();
+                 let places = match Without::of(tree, log, &loads, &h, now) {
+                     Ok(w) => h.places(&w),
+                     Err(r) => {
+@@ -434,6 +448,11 @@ impl Engine {
+                         Vec::new()
+                     }
+                 };
++                eprintln!(
++                    "TRIAL search {} us, {} places",
++                    t.elapsed().as_micros(),
++                    places.len()
++                );
+                 let _ = tx.send(places);
+             })
+             .map_err(|e| refusal("carry.no-thread", e.to_string()))?;
+@@ -573,6 +592,23 @@ impl Engine {
+         c: &Controller,
+         r: &crate::assembly::Ready,
+         now: Micros,
++    ) -> R<()> {
++        let t = std::time::Instant::now();
++        let said = self.still_lets_down_timed(live, c, r, now);
++        eprintln!(
++            "TRIAL last {} us, taken {}",
++            t.elapsed().as_micros(),
++            said.is_ok()
++        );
++        said
++    }
++
++    fn still_lets_down_timed(
++        &self,
++        live: &Tree,
++        c: &Controller,
++        r: &crate::assembly::Ready,
++        now: Micros,
+     ) -> R<()> {
+         let gone = || refusal(CHANGED, "it hangs there no more");
+         let (load, place) = (self.in_air.down.going.as_ref())
+diff --git a/v2/crates/worldd/src/engine/lowering.rs b/v2/crates/worldd/src/engine/lowering.rs
+index 5e0800b1f0..6c28a86af4 100644
+--- a/v2/crates/worldd/src/engine/lowering.rs
++++ b/v2/crates/worldd/src/engine/lowering.rs
+@@ -73,10 +73,100 @@ impl Engine {
+         }
+     }
+ 
++    /// Trial only: once the file `$TRIAL_HOIST` is there, of the loose loads that lie on the ground with the most things
++    /// the one nearest the place in it (x and z, mm) is put that much higher (third number, mm) and let go there.
++    fn trial_hoist(&mut self, live: &Tree, tree: &mut Option<Tree>, now: Micros) {
++        use replica::effects::{Body, Change, ChangeRec, Rest};
++        let Ok(path) = std::env::var("TRIAL_HOIST") else {
++            return;
++        };
++        let Ok(text) = std::fs::read_to_string(&path) else {
++            return;
++        };
++        let _ = std::fs::remove_file(&path);
++        let n: Vec<i64> = text
++            .split_whitespace()
++            .map(|x| x.parse().unwrap())
++            .collect();
++        let (mut stack, mut all, mut ground) = (vec![live.root()], 0usize, (0usize, live.root()));
++        while let Some(h) = stack.pop() {
++            all += 1;
++            let under = live.children(h).map_or(0, |v| v.len());
++            if under > ground.0 {
++                ground = (under, h);
++            }
++            stack.extend(live.children(h).into_iter().flatten());
++        }
++        let mut best: Option<(i64, Id)> = None;
++        for &h in live.children(ground.1).into_iter().flatten() {
++            let Some(node) = live.node(h) else { continue };
++            let Some(at) = node.place() else { continue };
++            if node.slot().is_some()
++                || self.in_air.loads.contains_key(&node.id())
++                || self.loads.for_kind(node.kind().as_str()).is_none()
++            {
++                continue;
++            }
++            let d = (at.position.x / 1000 - n[0]).abs() + (at.position.z / 1000 - n[1]).abs();
++            if best.is_none_or(|b| d < b.0) {
++                best = Some((d, node.id()));
++            }
++        }
++        let Some((d, load)) = best else {
++            eprintln!("TRIAL hoist: nothing to hoist");
++            return;
++        };
++        let node = live.node(live.handle(load).unwrap()).unwrap();
++        let (at, on, audience) = (
++            node.place().unwrap(),
++            node.parent().unwrap(),
++            node.audience(),
++        );
++        eprintln!(
++            "TRIAL hoist {} of kind {} {d} mm off, at {:?}; {} things on its ground, {all} nodes in all",
++            show(load),
++            node.kind().as_str(),
++            at.position,
++            ground.0
++        );
++        let on = replica::pose::Frame {
++            node: on,
++            slot: None,
++        };
++        let up = Vec3::new(at.position.x, at.position.y + n[2] * 1000, at.position.z);
++        let change = Change::Reparent {
++            node: load,
++            from: on,
++            pose: replica::pose::Pose {
++                frame: on,
++                position: up,
++                orientation: at.orientation,
++                support: at.support,
++            },
++        };
++        let part = vec![(
++            load,
++            audience,
++            Body::Changes(vec![ChangeRec {
++                change,
++                rest: Rest::new(),
++            }]),
++        )];
++        let tr = tree.get_or_insert_with(|| live.frozen());
++        let (header, rules) = (self.header.clone(), self.rules.clone());
++        let mut log = sim::slots::hands::Log::new(header, rules, tr.next());
++        log.write(tr, now, part).unwrap();
++        let effects: Vec<Effect> = log.parts.drain(..).flatten().collect();
++        self.activities.stream.extend(effects);
++        self.activities.next = tr.next();
++        self.left_in_the_air(tr, load, now);
++    }
++
+     /// #9493: which loads still hang where they were let go, at the start of the tick at `now`: read from every node once
+     /// a start, then each compared with where it is. One that is anywhere else hangs no more, and its node no longer
+     /// says so. Their number and how long the first of them has hung are in `health.json`.
+     pub(super) fn count_in_the_air(&mut self, live: &Tree, tree: &mut Option<Tree>, now: Micros) {
++        self.trial_hoist(live, tree, now);
+         if !std::mem::replace(&mut self.in_air.read, true) && live.ever_held(F_LEFT_IN_AIR) {
+             let mut stack = vec![live.root()];
+             while let Some(h) = stack.pop() {
