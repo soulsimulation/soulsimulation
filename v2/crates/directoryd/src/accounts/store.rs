@@ -138,6 +138,18 @@ impl Store {
         Ok(Account { account, principal })
     }
 
+    /// The account whose principal is `principal`, if it signed in here.
+    pub fn account_of(&self, principal: Id) -> Result<Option<String>, StoreError> {
+        let db = self.db.lock().expect("the store");
+        Ok(db
+            .query_row(
+                "SELECT account_id FROM account_principals_v1 WHERE principal_id = ?1",
+                params![principal_text(principal)],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     /// Records that `account` owns `grant` (a Soul, `soul-…`, or a world it creates, `creator-…`; V13b), with the
     /// body the page follows for it, if any.
     pub fn own(&self, account: &str, grant: &str, follow: Option<&str>) -> Result<(), StoreError> {
