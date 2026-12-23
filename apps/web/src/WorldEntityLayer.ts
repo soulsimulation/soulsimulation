@@ -162,7 +162,7 @@ export class WorldEntityLayer {
     this.forget(id);
     if (d.inst) this.instancer.remove(d.inst, id);
     else { if (d.frozen) this.thaw(d); this.motionInstancer.untrack(d.obj); this.thingsGroup.remove(d.obj); disposeObject(d.obj); this.releaseGeometry(d.obj); }
-    this.drawn.delete(id); this.staticRevision++; this.streamStats.unloaded++;
+    this.drawn.delete(id); this.left(id); this.staticRevision++; this.streamStats.unloaded++;
   }
   /** Distinct picture/pool owners of geometry, including children attached after a lazy asset arrives. Pool prototypes
    * remain owners even when their last instance unloads. A replacement is retained before the previous owner leaves. */
@@ -1043,7 +1043,8 @@ export class WorldEntityLayer {
       // change. On the freeze tiers a lamp whose only motion is its glow counts as still too (glowPass keeps its level).
       // PERF-EVENTLOOP: either leaves `live` after this still pass and is not visited again until an event wakes it.
       const stillInst = !!d.inst && !!d.settled && !d.motion && !d.removing && d.obj.userData.cupShown === undefined && !this.overrides.has(id) && !this.nativeTransports.has(id) && !this.held.has(id) && !this.pours.has(id);
-      if (stillInst || (d.settled && !d.inst && (!d.motion || (this.freezeSettled && d.motion.glowOnly)) && !d.removing && !this.overrides.has(id) && !this.nativeTransports.has(id) && !this.held.has(id))) { this.stillPass(id, d, nowMs); this.live.delete(id); continue; }
+      if (stillInst || (d.settled && !d.inst && (!d.motion || (this.freezeSettled && d.motion.glowOnly)) && !d.removing && !this.overrides.has(id) && !this.nativeTransports.has(id) && !this.held.has(id))) { this.stillPass(id, d, nowMs); this.lies(id, d); this.live.delete(id); continue; }
+      if (this.lain.has(id) && (this.held.has(id) || this.overrides.has(id) || this.nativeTransports.has(id))) this.left(id);
       if (d.frozen) this.thaw(d);
       const t = easeOut((nowMs - d.t0) / 1000 / d.dur);
       d.obj.position.lerpVectors(d.from.p, d.to.p, t);
@@ -1060,13 +1061,14 @@ export class WorldEntityLayer {
       if (!inHand || !d.obj.userData.cupShown) this.cupWater(id, null);
       if (!inHand && this.pours.has(id)) this.pours.get(id)!.visible = false;
       if (d.inst) {
-        if (d.removing && t >= 1) { this.instancer.remove(d.inst, id); this.drawn.delete(id); continue; }
+        if (d.removing && t >= 1) { this.instancer.remove(d.inst, id); this.drawn.delete(id); this.left(id); continue; }
         if (native || inHand || ride || !d.settled || shown !== (d.shown ?? true) || d.obj.userData.cupShown !== undefined) { if (d.obj.userData.cupShown === false) d.obj.userData.cupShown = undefined; const r=this.nativeTransports.has(id)?this.nativeEuler.setFromQuaternion(d.obj.quaternion,'YXZ'):d.obj.rotation; this.instancer.set(d.inst, id, d.obj.position, r.y, shown ? d.obj.scale.x : 0, [r.x, r.z]); d.shown = shown; if (t >= 1) d.settled = true; }
         continue;
       }
       d.obj.visible = shown;
-      if (d.removing && t >= 1) { this.motionInstancer.untrack(d.obj); this.thingsGroup.remove(d.obj); disposeObject(d.obj); this.releaseGeometry(d.obj); this.drawn.delete(id); continue; }
+      if (d.removing && t >= 1) { this.motionInstancer.untrack(d.obj); this.thingsGroup.remove(d.obj); disposeObject(d.obj); this.releaseGeometry(d.obj); this.drawn.delete(id); this.left(id); continue; }
       if (t >= 1 && (!d.motion || (this.freezeSettled && d.motion.glowOnly)) && !d.removing && !ride && !inHand) d.settled = true;
+      else if (t >= 1 && !d.removing && !ride && !inHand && this.lain.get(id)?.t0 !== d.t0) this.lies(id, d);   // it keeps moving about its place: told once, when it has come there
       // P1: a hidden thing (a storey its building hides, or far furniture on a phone) is not animated: nobody sees it
       // P7b: things stay at their stored pose under the arrival card (the creatures' first route search was ~0.09 s of a 4x
       // phone's card); nobody sees motion before the card is gone
@@ -1088,6 +1090,21 @@ export class WorldEntityLayer {
     void dt;
   }
 
+  /** #9705: where things came to rest, were taken up or went: circles [x, z, radius], the last 1,024 of `n`. For who keeps
+   *  an answer about a place (the floors under the lights standing high, world-env.ts) and asks again only there. */
+  readonly stirred = { n: 0, at: [] as [number, number, number][] };
+  /** Where each thing lay last, and since which move. A moved one eases over, so its old circle is told when it rests. */
+  private lain = new Map<string, { at: [number, number, number]; t0: number }>();
+  private stir(at: [number, number, number]) { this.stirred.at[this.stirred.n++ % 1024] = at; }
+  private left(id: string) { const was = this.lain.get(id); if (was) { this.lain.delete(id); this.stir(was.at); } }
+  private lies(id: string, d: Drawn) {
+    const p = d.to.p, s = d.sphere, was = this.lain.get(id)?.at;
+    // with no sphere (not frozen: an eyes view, a rig, a thing that keeps moving) nothing is measured: its kind's box and a metre, else a reach most stay within
+    const box = d.motion?.def.size?.box, reach = box ? Math.hypot(box[0], box[2]) / 2 * d.to.s + 1 : 20;
+    const at: [number, number, number] = d.inst ? [p.x, p.z, this.instancer.radius(d.inst) * d.obj.scale.x] : s ? [s.center.x, s.center.z, s.radius] : [p.x, p.z, reach];
+    if (was && (was[0] !== at[0] || was[1] !== at[1] || was[2] !== at[2])) this.stir(was);
+    this.lain.set(id, { at, t0: d.t0 }); this.stir(at);
+  }
   /** PERF-EVENTLOOP: a settled thing's one still pass: its interior visibility, a glow-only lamp's classification (glowPass), and on
    *  the freeze tiers its freeze. It then leaves `live` until an event wakes it. */
   private stillPass(id: string, d: Drawn, nowMs: number) {
@@ -1568,7 +1585,7 @@ export class WorldEntityLayer {
     this.sectors.clear();
     for (const d of this.drawn.values()) disposeObject(d.obj);
     for (const owner of this.geometryOwners.keys()) this.releaseGeometry(owner);
-    this.drawn.clear();this.tugged.clear();this.live.clear();this.visDirty.clear();this.openings.clear();this.dependents.clear();this.interiors.clear();this.hostState.clear();this.glowSteady.clear();this.glowAnim.clear();
+    this.drawn.clear();this.lain.clear();this.tugged.clear();this.live.clear();this.visDirty.clear();this.openings.clear();this.dependents.clear();this.interiors.clear();this.hostState.clear();this.glowSteady.clear();this.glowAnim.clear();
     this.ring?.clear(); this.ring = null; this.streaming = null; this.streamQueue = []; this.streamQueued.clear(); this.unloadQueue = []; this.streamPending.clear(); this.sectorWork = null;
     this.recordedItems.clear();this.missingItemAt.clear();this.lightMoves.clear();this.keptIn.clear();this.movingBoxes.clear();
     for (const m of this.materials.values()) m.dispose();

@@ -44,6 +44,8 @@ export class EntityInstancer {
     this.grow(pool, 8);
   }
   has(key: string) { return this.pools.has(key); }
+  /** How far from its place an instance of `key` reaches, at scale 1. */
+  radius(key: string) { return this.pools.get(key)?.radius ?? 0; }
 
   /** Place or move an instance: position, yaw (+ optional pitch/roll), uniform scale. */
   set(key: string, id: string, p: THREE.Vector3, yaw: number, s: number, tilt?: [number, number]) {
