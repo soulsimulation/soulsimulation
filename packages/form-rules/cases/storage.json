@@ -1383,7 +1383,10 @@
         "actor": "b1",
         "nodes": {
           "x1": {
-            "kind": "eden:chest"
+            "kind": "eden:chest",
+            "links": {
+              "keeper": []
+            }
           },
           "b1": {
             "hands": {

@@ -215,6 +215,12 @@
           "event": "locked"
         },
         {
+          "change": "unlink",
+          "link": "keeper",
+          "from": "all",
+          "event": "kept"
+        },
+        {
           "change": "link",
           "link": "keeper",
           "from": "actor",

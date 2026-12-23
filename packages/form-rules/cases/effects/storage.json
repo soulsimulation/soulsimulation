@@ -942,6 +942,11 @@
               {
                 "event": "eden:kept",
                 "node": "x1",
+                "changes": []
+              },
+              {
+                "event": "eden:kept",
+                "node": "x1",
                 "changes": [
                   1
                 ]
@@ -1014,6 +1019,128 @@
           "links": {
             "looker": [],
             "keeper": []
+          }
+        }
+      }
+    },
+    {
+      "name": "chest_lock_with_an_old_keeper_left",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "x1"
+            ]
+          },
+          "x1": {
+            "kind": "eden:chest",
+            "fields": {
+              "locked": 0
+            },
+            "links": {
+              "keeper": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "x1",
+            "form": "lock"
+          },
+          "receipt": "rk1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "locked",
+                "n": 29,
+                "to": 1
+              },
+              {
+                "change": "unlink",
+                "node": "x1",
+                "link": "keeper",
+                "n": 2,
+                "end": "b2"
+              },
+              {
+                "change": "link",
+                "node": "x1",
+                "link": "keeper",
+                "n": 2,
+                "end": "b1"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:locked",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:kept",
+                "node": "x1",
+                "changes": [
+                  1
+                ]
+              },
+              {
+                "event": "eden:kept",
+                "node": "x1",
+                "changes": [
+                  2
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "unlock"
+          },
+          "actor": "b2",
+          "receipt": "rk2",
+          "expect": {
+            "verdict": "no",
+            "reason": "not_linked",
+            "need": 1
+          }
+        }
+      ],
+      "after": {
+        "x1": {
+          "kind": "eden:chest",
+          "fields": {
+            "locked": 1
+          },
+          "links": {
+            "keeper": [
+              "b1"
+            ]
           }
         }
       }
