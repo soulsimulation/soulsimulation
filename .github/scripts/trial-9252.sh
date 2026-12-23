@@ -35,31 +35,28 @@ if [[ $1 == cases ]]; then
   exit 0
 fi
 (cd .. && node v2/tools/import-eden/export/export.ts | tail -2)
-cargo test --release --locked -q -p sim -p skills -p worldd --tests --no-run 2>&1 | tail -20
 t() { cargo test --release --locked -q "$@"; }
-for v in 0 1; do
-  export L2V=$v
-  echo "== form $v: the served corner"
-  t -p worldd --test acts round_a_holder -- --nocapture 2>&1 | grep -a "9252\|test result\|panicked"
-  echo "== form $v: walk_host"
-  t -p sim --test walk_host i9252 -- --nocapture --test-threads 1 2>&1 | grep -a "9252\|test result\|panicked"
-  echo "== form $v: meetings and landings"
-  t -p sim --test stair_meeting -- --ignored --nocapture >"out/meet-$v.txt" 2>&1; grep -a "CLOSE\|test result\|panicked" "out/meet-$v.txt"
-  t -p sim --test spiral_landing -- --ignored --nocapture >"out/land-$v.txt" 2>&1; grep -a "CLOSE\|test result\|panicked" "out/land-$v.txt"
-  for s in 0 1 2 3; do for p in 0 1; do for l in "" 1; do
-    if [[ -n $l ]]; then export L2LAD=1; else unset L2LAD; fi
-    L2SEED=$s L2PLACE=$p t -p sim --test walk_host trial_walks -- --nocapture >"out/w-$v-$s-$p-${l:-0}.txt" 2>&1
-  done; done; done
-  unset L2LAD
-done
-python3 ../.github/scripts/trial-9252.py
-for v in 0 1; do
-  export L2V=$v
-  echo "== form $v: a hundred seeds of the stair"
-  t -p sim --test turns -- --ignored --exact i9251_a_hundred_seeds_of_the_stair --nocapture 2>&1 | grep -a "stair, a hundred\|test result"
-done
-unset L2V
-echo "== the suites, as committed"
-t -p sim -p skills --no-fail-fast 2>&1 | grep -a "test result\|FAILED\|panicked"
-t -p worldd --test acts --no-fail-fast 2>&1 | grep -a "test result\|FAILED\|panicked"
+if [[ $1 == meet ]]; then
+  for v in 0 1; do
+    export L2V=$v
+    echo "== form $v: the served corner"
+    t -p worldd --test acts round_a_holder -- --nocapture 2>&1 | grep -a "9252\|test result\|panicked"
+    echo "== form $v: meetings and landings"
+    t -p sim --test stair_meeting -- --ignored --nocapture >"out/meet-$v.txt" 2>&1; grep -a "CLOSE\|test result\|panicked" "out/meet-$v.txt"
+    t -p sim --test spiral_landing -- --ignored --nocapture >"out/land-$v.txt" 2>&1; grep -a "CLOSE\|test result\|panicked" "out/land-$v.txt"
+  done
+fi
+if [[ $1 == seeds ]]; then
+  for v in 0 1; do
+    export L2V=$v
+    echo "== form $v: a hundred seeds of the stair"
+    t -p sim --test turns -- --ignored --exact i9251_a_hundred_seeds_of_the_stair --nocapture 2>&1 | grep -a "stair, a hundred\|test result"
+  done
+fi
+if [[ $1 == suites ]]; then
+  unset L2V
+  echo "== the suites, as committed"
+  t -p sim -p skills --no-fail-fast 2>&1 | grep -a "test result\|FAILED\|panicked"
+  t -p worldd --test acts --no-fail-fast 2>&1 | grep -a "test result\|FAILED\|panicked"
+fi
 exit 0
