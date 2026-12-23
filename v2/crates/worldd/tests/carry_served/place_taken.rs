@@ -91,8 +91,8 @@ async fn taken_place(tag: &str, beside: i64) {
     if walked.is_err() {
         let now = stood(&dir);
         println!(
-            "DEBUG9423 began {:?} {:?} third {:?} | now front {:?} back {:?} | goal {:?} taken {:?} | words {:?}",
-            lifted[&fb], lifted[&bb], stood_at, now[&fb], now[&bb], spot(at, front, true), taken, words(&dir, carry)
+            "DEBUG9423 began {:?} {:?} third {:?} | now front {:?} back {:?} | goal {:?} taken {:?}",
+            lifted[&fb], lifted[&bb], stood_at, now[&fb], now[&bb], spot(at, front, true), taken
         );
     }
     walked.expect("the front walks to its goal");
