@@ -34,5 +34,5 @@ jobs:
           F='test result|panicked|FAILED|failed|I9525|^error'
           cargo test -p worldd --test eden --locked i9525 -- --ignored --nocapture 2>&1 | grep -E "$F" | tail -40; test "${PIPESTATUS[0]}" = 0
           cargo test -p worldd --test eden --locked -- --ignored i7375 a_walk_before_a_sit 2>&1 | grep -E "$F" | tail -20; test "${PIPESTATUS[0]}" = 0
-          cargo test -p worldd --lib --locked places 2>&1 | grep -E "$F" | tail -20; test "${PIPESTATUS[0]}" = 0
+          cargo test -p worldd --lib --locked -- places i9525 2>&1 | grep -E "$F" | tail -20; test "${PIPESTATUS[0]}" = 0
           cargo test -p worldd --locked --test stand_side --test moved_places --test class_seats 2>&1 | grep -E "$F" | tail -30; test "${PIPESTATUS[0]}" = 0
