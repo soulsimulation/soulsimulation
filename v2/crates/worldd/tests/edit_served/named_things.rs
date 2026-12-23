@@ -10,7 +10,7 @@ const WATER: u64 = 28;
 /// A made-up stand of six places, with water in it. `swap` takes two things: one in the hand and one that lies here.
 /// `fill` pours into a jug near it, `draw` walks to a jug and pours from it, `rest` puts one down in a place that takes
 /// anything, `hook` in one that takes jugs alone, and `smash` leaves nothing of it.
-const STAND: &str = r#"{ "format": "souls-entry/1", "kind": "test:stand", "owner": "thing",
+pub(super) const STAND: &str = r#"{ "format": "souls-entry/1", "kind": "test:stand", "owner": "thing",
   "motion": { "how": "fixed" }, "loose": { "ever": true },
   "state": { "water": { "n": 28, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9,
     "audience": { "rule": "everyone" } } },
@@ -63,7 +63,7 @@ const STAND: &str = r#"{ "format": "souls-entry/1", "kind": "test:stand", "owner
         "anchor": "me", "order": "nearest", "rank": 1 } } },
       "needs": [], "steps": [{ "step": "walk_to", "point": "front" }],
       "effects": [{ "change": "remove", "what": { "arg": "jug" }, "event": "smashed" }] } } }"#;
-const JUG: &str = r#"{ "format": "souls-entry/1", "kind": "test:jug", "owner": "thing",
+pub(super) const JUG: &str = r#"{ "format": "souls-entry/1", "kind": "test:jug", "owner": "thing",
   "motion": { "how": "one_hand" }, "loose": { "ever": true },
   "state": { "water": { "n": 28, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9,
     "audience": { "rule": "everyone" } } },
@@ -101,7 +101,18 @@ pub(super) enum At {
 }
 
 /// A served world with two Souls at (-30, 30) and (-28, 30) and `things`, each placed by the world's creator.
-pub(super) async fn room(tag: &str, things: &[(&'static str, &str, At)]) -> Room {
+async fn room(tag: &str, things: &[(&'static str, &str, At)]) -> Room {
+    let bowl = JUG.replace("test:jug", "test:bowl");
+    let kinds = [("stand", STAND), ("jug", JUG), ("bowl", bowl.as_str())];
+    room_of(tag, &kinds, things).await
+}
+
+/// [`room`], with `kinds` of its own (each a name for its file, and its entry) beside the shipped ones.
+pub(super) async fn room_of(
+    tag: &str,
+    kinds: &[(&str, &str)],
+    things: &[(&'static str, &str, At)],
+) -> Room {
     let d = scratch(tag);
     let facts = testworld::generate(1, 0).unwrap().text;
     let shipped = entries(&d);
@@ -116,11 +127,9 @@ pub(super) async fn room(tag: &str, things: &[(&'static str, &str, At)]) -> Room
         let to = shipped.join(Path::new(file).file_name().unwrap());
         std::fs::copy(root.join(file), to).unwrap();
     }
-    std::fs::write(shipped.join("stand.json"), STAND).unwrap();
-    std::fs::write(shipped.join("jug.json"), JUG).unwrap();
-    std::fs::write(shipped.join("trunk.json"), super::on_closed::TRUNK).unwrap();
-    let bowl = JUG.replace("test:jug", "test:bowl");
-    std::fs::write(shipped.join("bowl.json"), bowl).unwrap();
+    for (name, entry) in kinds {
+        std::fs::write(shipped.join(format!("{name}.json")), entry).unwrap();
+    }
     let w = seed_entries(&d, &facts, 2, (-40, 30), Some(&shipped));
     let bucket = d.join("bucket");
     let (c, god) = creator(0xc9);
@@ -272,7 +281,7 @@ impl Room {
         }
     }
 
-    fn walk(&mut self, who: usize, x: i64, z: i64) {
+    pub(super) fn walk(&mut self, who: usize, x: i64, z: i64) {
         self.hands[who].walk_to(self.w.ground, v3(x * M, 0, z * M));
         let got = socket_end(&mut self.hands[who].s);
         assert_eq!(got.kind, 1, "walks: {got:?}");
@@ -295,7 +304,14 @@ impl Room {
     }
 
     /// Refused as `name`, its words holding `says`, with nothing moved and nothing poured.
-    fn refused(&mut self, verb: &str, on: &str, named: &[(&str, &str)], name: &str, says: &str) {
+    pub(super) fn refused(
+        &mut self,
+        verb: &str,
+        on: &str,
+        named: &[(&str, &str)],
+        name: &str,
+        says: &str,
+    ) {
         let before = self.places();
         let got = self.act(0, verb, on, named);
         assert_eq!((got.kind, got.reason.as_str()), (2, name), "{got:?}");

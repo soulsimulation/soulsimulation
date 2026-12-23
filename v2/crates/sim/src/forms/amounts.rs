@@ -186,6 +186,9 @@ pub fn defs(kinds: &Kinds) -> Defs {
 /// (the import's field 27, `import_eden::F_ENTRY`: a Mars sink borrows `eden:sink`).
 pub const F_ENTRY: u64 = 27;
 
+/// The field of a thing's scale in parts per million, when it is not 1 (the import's field 23, `import_eden::F_SCALE`).
+const F_SCALE: u64 = 23;
+
 /// `kind`'s entry in `by_kind`: by its full name, or, for a kind written without its hash, the one revision loaded of
 /// that `namespace:name`.
 pub(super) fn of_kind<'m, T>(by_kind: &'m BTreeMap<String, T>, kind: &str) -> Option<&'m T> {
@@ -1330,6 +1333,17 @@ impl Cx<'_> {
                                         r.detail
                                     ),
                                 })?;
+                            // (nor one it has no room for)
+                            room_there(&self.view, self.rules, (None, kind), self.node, *s)
+                                .map_err(|r| Refusal {
+                                    name: r.name,
+                                    detail: format!(
+                                        "slot {s} of {} does not take a {}; {}",
+                                        show(self.node),
+                                        plain(kind.as_str()),
+                                        r.detail
+                                    ),
+                                })?;
                         }
                         self.slot_place(self.node, *s)?
                     }
@@ -1665,16 +1679,18 @@ impl Cx<'_> {
 /// #8809: whether place `slot` of `into` takes `thing`, one question for every asker: the put where it is judged
 /// ([`Cx`]'s `Bound::Put`, the run alone refused and the thing left in the hand) and the act before any walk, for a
 /// named place and for each place the world may choose ([`place_takes`]), so a place chosen is never one the put
-/// refuses. Two answers, in this order:
+/// refuses. Three answers, in this order:
 /// - **kind**: the slot's list, or the list of the entry `into` borrows (field 27), holds the thing's kind or category
 ///   ([`replica::tree::Rules::takes_in`]), else `child-not-admitted`, saying what the slot takes and never what is in
 ///   it. A body is not asked: its place is the seats' matter.
+/// - **room**: a place that states its room and names no kinds takes what stands in it ([`room_there`]), else
+///   `child-not-admitted` too, saying both sizes.
 /// - **judged where fixed**: a thing of a creator's kind with solids goes where it is fixed geometry (a slot its holder
 ///   gives a point, N19) only by an edit or a set-down, which judge what it would bury or cut off (BUILDSAFE). A form's
 ///   put or reparent judges nothing, so it is refused `solid-into-slot` (#3697 re-review); a boot thing keeps today's
 ///   behaviour (C12).
 ///
-/// Room (the slot's `most`, its places) is not asked here: it changes with time, and is `slot-occupied` or
+/// Whether a place is free (the slot's `most`, its places) is not asked here: it changes with time, and is `slot-occupied` or
 /// `place.none-free`. Cost: two kind lookups, one list scan and two field reads; a holder that borrows an entry adds one
 /// lookup in the rules' plain-name index, and only rules with no index read every kind's name for it (#8951).
 pub(crate) fn takes_there(
@@ -1700,6 +1716,14 @@ pub(crate) fn takes_there(
                 ),
             })?;
     }
+    room_there(view, rules, (Some(thing), &kind), into, slot).map_err(|r| Refusal {
+        name: r.name,
+        detail: format!(
+            "slot {slot} does not take {}; {}; next: name a place with room for it, or put it somewhere else",
+            show(thing),
+            r.detail
+        ),
+    })?;
     if replica::kinds::defined::defined_named(tree, kind.as_str()).is_none() {
         return Ok(());
     }
@@ -1725,6 +1749,44 @@ pub(crate) fn takes_there(
     Ok(())
 }
 
+/// Whether slot `slot` of `into` has room for a thing of `kind` ([`replica::tree::Rules::room_in`]), each scaled as it is
+/// placed: `thing`, or one about to be made. Each one's sizes are its entry's: the one it borrows, else its kind's, else a
+/// creator's definition in the tree. Asked as a thing is put, so one that stands there already stays, and can be taken out.
+fn room_there(
+    view: &View,
+    rules: &replica::tree::Rules,
+    (thing, kind): (Option<Id>, &Name),
+    into: Id,
+    slot: u64,
+) -> R<()> {
+    use replica::tree::Sizes;
+    let sizes = |node: Option<Id>, kind: &Name| -> Option<Sizes> {
+        let entry = match node.and_then(|n| view.field(n, F_ENTRY)) {
+            Some(Value::Text(t)) => t,
+            _ => kind.clone(),
+        };
+        let sizes = match rules.sizes.get(plain(entry.as_str())) {
+            Some(s) => s.clone(),
+            None => {
+                let own = replica::kinds::defined::defined_named(view.tree, kind.as_str())?;
+                Sizes::of(&own.entry)
+            }
+        };
+        Some(match node.and_then(|n| view.field(n, F_SCALE)) {
+            Some(Value::Uint(ppm)) => sizes.scaled(ppm),
+            _ => sizes,
+        })
+    };
+    let Some(holder) = view.kind(into).and_then(|of| sizes(Some(into), &of)) else {
+        return Ok(());
+    };
+    if !holder.places.contains_key(&slot) {
+        return Ok(());
+    }
+    let size = sizes(thing, kind).and_then(|s| s.thing);
+    replica::tree::Rules::room_in(&holder, size, slot)
+}
+
 /// No kinds: a [`Cx`] given these asks no slot what it takes (a bench without a world's kinds).
 #[cfg(test)]
 pub(crate) static NO_RULES: replica::tree::Rules = replica::tree::Rules {
@@ -1733,6 +1795,7 @@ pub(crate) static NO_RULES: replica::tree::Rules = replica::tree::Rules {
     audiences: BTreeMap::new(),
     plain: BTreeMap::new(),
     lends: BTreeMap::new(),
+    sizes: BTreeMap::new(),
 };
 
 /// [`takes_there`] on `tree` as it stands, for an act before anybody walks (`worldd`'s acts): `None` when the place

@@ -3,11 +3,11 @@
 //! a made-up trunk with a place on its lid, which a Soul carries about with all it bears.
 use super::closed_links::{Client, has};
 use super::closed_public::{stream_past, watch};
-use super::named_things::{At, Room, room};
+use super::named_things::{At, JUG, Room, STAND, room_of};
 use super::*;
 
 /// A closed kind no Soul is shown the inside of, with a place in it and one at its full height.
-pub(super) const TRUNK: &str = r#"{ "format": "souls-entry/1", "kind": "test:trunk", "owner": "thing",
+const TRUNK: &str = r#"{ "format": "souls-entry/1", "kind": "test:trunk", "owner": "thing",
   "motion": { "how": "one_hand" }, "loose": { "ever": true },
   "closed": { "audience": { "rule": "creator" }, "fields": [] },
   "slots": {
@@ -18,6 +18,12 @@ pub(super) const TRUNK: &str = r#"{ "format": "souls-entry/1", "kind": "test:tru
   "geometry": { "bounds_mm": [600, 300, 400] },
   "forms": { "take": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }], "steps": [],
     "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } } }"#;
+
+/// [`room_of`] these tests' kinds.
+async fn room(tag: &str, things: &[(&'static str, &str, At)]) -> Room {
+    let kinds = [("stand", STAND), ("jug", JUG), ("trunk", TRUNK)];
+    room_of(tag, &kinds, things).await
+}
 
 /// Which of `r`'s things a Soul's copy has once it holds the log's newest entry, by the name the test gave each.
 fn seen_by(r: &Room, copy: &mut Client) -> Vec<&'static str> {
