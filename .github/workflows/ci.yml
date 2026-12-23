@@ -10,7 +10,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: prof, mutate: '', tests: 'x', env: 'X=1', main: 0 }
+          - { name: mine-case, mutate: '', tests: 'a_crate_on_a_floor_beside', env: 'X=1', main: 0 }
+          - { name: mine-seed1, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_CRATES=1 RANDOM_SEED=1', main: 0 }
+          - { name: mine-seed3, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_CRATES=1 RANDOM_SEED=3', main: 0 }
+          - { name: main-case, mutate: '', tests: 'a_crate_on_a_floor_beside', env: 'X=1', main: 1 }
+          - { name: main-seed1, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_CRATES=1 RANDOM_SEED=1', main: 1 }
+          - { name: main-seed3, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_CRATES=1 RANDOM_SEED=3', main: 1 }
+          - { name: all, mutate: '', tests: 'walk::town::local_tests ground::', env: 'RANDOM_EDITS=40', main: 0 }
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -31,11 +37,9 @@ jobs:
           if [ "${{ matrix.main }}" = 1 ]; then
             # Main's engine under the same test: this change's engine files as they were, and nothing kept to compare.
             git checkout -q 4489457250 -- crates/sim/src/ground crates/sim/src/walk/town.rs
-            python3 -c "p='crates/sim/src/walk/town_local_tests.rs';s=open(p).read();a='    if a.steps != b.steps {';i=s.index(a);j=s.index('    }',i)+6;s=s[:i]+s[j:];i=s.index('    // #8366: what the basis keeps');j=s.index('    let (mut hill',i);open(p,'w').write(s[:i]+s[j:])"
+            python3 -c "p='crates/sim/src/walk/town_local_tests.rs';s=open(p).read();a='    if a.steps != b.steps {';i=s.index(a);j=s.index('    }',i)+6;s=(s[:i]+s[j:]).replace('class_of(&mut t, s).basis.steps.contains_key(&long)','false');i=s.index('    // #8366: what the basis keeps');j=s.index('    let (mut hill',i);open(p,'w').write(s[:i]+s[j:])"
             git diff HEAD --stat
           fi
           export ${{ matrix.env }}
-          cd .. && corepack enable && (pnpm install --frozen-lockfile >/dev/null 2>&1; echo pnpm $?)
-          node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -1 | cut -c1-200
-          cd v2; export EDEN_FACTS=$PWD/../.local/import-eden/eden-2026.facts.json
-          cargo test --release -p sim --lib prof_land -- --ignored --nocapture --test-threads=1 2>&1 | grep -aE 'PROF|rebuilt|test result|panicked|error'
+          cargo test -p sim --release --lib -- ${{ matrix.tests }} --nocapture 2>&1 | grep -aE -A1 '^test |^a crate|^joined|cut alone|test result|panicked|equals the whole|error' | cut -c1-900
+          exit ${PIPESTATUS[0]}

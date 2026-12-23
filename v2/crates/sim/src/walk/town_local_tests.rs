@@ -3044,6 +3044,46 @@ fn crate_on(t: &Town, node: Id, floor: Id, (x, z, h): (i64, i64, i64)) -> Part {
     part_on(t, floor, vec![change])
 }
 
+/// A crate on one thing's floor beside another's treads. A platform 300 mm up has treads along its edges; a floor of
+/// 150 mm, no higher than those treads, stands 100 mm from it, and the tread along the edge they face runs onto it. A
+/// crate set on that floor beside the edge stands where the tread lies, so the tread is cut back there, and comes back
+/// once it is gone. The edit is of the low floor alone, but the treads are the other's, on the open ground.
+#[test]
+fn a_crate_on_a_floor_beside_anothers_treads_cuts_them_back_and_equals_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    t.prepare_classes(CLASSES).unwrap();
+    let (x, z) = clear_row(&t);
+    let (kind, _, _) = building_kinds(&t);
+    let at = Vec3::new((x + 4) * M, 0, (z + 4) * M);
+    let p = platform(&t, &kind, at, (2000, 2000), 300, 200);
+    apply(&mut t, &p);
+    let beside = Vec3::new(at.x + (2000 + 100 + 2000) * 1000, 0, at.z);
+    let p = low_platform(&t, beside, (2000, 2000), 150, 210);
+    apply(&mut t, &p);
+    let mut w = whole_of(&t);
+    let d = differences(&mut t, &mut w, 40);
+    assert!(d.is_empty(), "the two placed: equals the whole: {d:?}");
+    let tall = new_id(&t, 201);
+    let before = treads(&t, tall, 300_000);
+    let crate_ = new_id(&t, 400);
+    let p = crate_on(&t, crate_, new_id(&t, 211), (-1500, 0, 400));
+    let (whole, why, _) = apply(&mut t, &p);
+    println!("a crate set beside treads: whole {whole} ({why:?})");
+    assert_ne!(treads(&t, tall, 300_000), before, "a tread is cut back");
+    let mut w = whole_of(&t);
+    let set = differences(&mut t, &mut w, 40);
+    let p = part_on(&t, crate_, vec![Change::Remove { node: crate_ }]);
+    apply(&mut t, &p);
+    assert_eq!(treads(&t, tall, 300_000), before, "and comes back");
+    let mut w = whole_of(&t);
+    let taken = differences(&mut t, &mut w, 40);
+    assert!(
+        set.is_empty() && taken.is_empty(),
+        "the crate set: equals the whole: {set:?}; taken: {taken:?}"
+    );
+}
+
 /// #8366: a step found by the neighbour's side alone. A small platform stands beside the middle of a long one's side:
 /// the long side meets open ground past it and is no loose step, the small one's facing edge meets none and is. A
 /// crate on the long floor where that step lands stops it, and taken away lets it begin: an edit of the long floor
@@ -3778,53 +3818,4 @@ fn headroom_rejects_a_persistent_roof_over_a_runners_live_landing() {
     assert!(t.check_landings(&blocked[0], &run.controller).is_err());
     run.controller.glide(body_id, glide(goal)).unwrap();
     t.check_landings(&blocked[0], &run.controller).unwrap();
-}
-
-#[test]
-#[ignore = "a profile"]
-fn prof_land() {
-    let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").unwrap()).unwrap();
-    let mut eden = town_of(&text);
-    eden.prepare_classes(CLASSES).unwrap();
-    for round in 0..3 {
-        for (k, (at, r, pond)) in [
-            ((198, 202), 64, false),
-            ((-100, -330), 72, false),
-            ((-300, -60), 52, false),
-            ((-283, -47), 48, false),
-            ((-243, -67), 11, true),
-            ((300, 60), 8, true),
-            ((322, 38), 8, true),
-            ((198, 202), 9, true),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let mut t = eden.copy().unwrap();
-            let (_, rows) = tile_rows(&t);
-            let (p, _) = landform(
-                &t,
-                10,
-                at,
-                r,
-                if pond { -1_200 } else { 12_000 },
-                pond.then_some(-200),
-            );
-            let (rb, ms) = rebuilt(&t, &p);
-            eprintln!(
-                "edit {round} {k} pond {pond} {at:?} r {r} whole {} rebuilt in {ms:.1} ms",
-                rb.whole()
-            );
-            if t.install(rb, &p).is_err() {
-                eprintln!("not installed");
-                continue;
-            }
-            let u = unlandform(&t, new_id(&t, 10), rows);
-            let (rb, ms) = rebuilt(&t, &u);
-            eprintln!(
-                "undo {round} {k} pond {pond} {at:?} r {r} whole {} rebuilt in {ms:.1} ms",
-                rb.whole()
-            );
-        }
-    }
 }

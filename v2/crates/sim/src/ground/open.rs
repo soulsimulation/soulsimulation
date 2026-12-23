@@ -399,11 +399,6 @@ impl Index {
         terrain: bool,
         cut: &dyn Fn((i32, i32)) -> Option<Vec<Meet>>,
     ) -> Result<Recut, &'static str> {
-        let mut at = std::time::Instant::now();
-        let mut lap = |what: &str| {
-            eprintln!("PROF {radius} index.{what} {}", at.elapsed().as_micros());
-            at = std::time::Instant::now();
-        };
         let gh = after.handle(self.ground).ok_or("no ground")?;
         let mut kids = before.clone();
         for &n in changed {
@@ -429,7 +424,6 @@ impl Index {
             }
             (true, None) => return Err("the terrain came or went"),
         };
-        lap("parts+terrain");
         changed_bbs.extend(terrain_at.iter().copied());
         for &k in &kids {
             let old = parts.remove(&k);
@@ -473,8 +467,6 @@ impl Index {
             })
             .map(|(k, _)| *k)
             .collect();
-        lap(&format!("kids({})", kids.len()));
-        let n_near = near.len();
         let mut reread = Vec::new();
         for k in near {
             let h = after.handle(k).ok_or("a child that cannot be read")?;
@@ -501,7 +493,6 @@ impl Index {
                 },
             );
         }
-        lap(&format!("near({n_near})"));
         // The ground's doorways are placed by the buildings they lead into (`Scene::ground_doorways`): read again, and
         // where one changed, the squares about it before and after are cut again with the change (S13).
         let gates = Scene::ground_doorways(after, gh).map_err(|_| "the ground's doorways")?;
@@ -580,7 +571,6 @@ impl Index {
             }
             groups.push(group);
         }
-        lap("gates+waters");
         let mut out = Vec::new();
         let mut headroom = super::Headroom::default();
         for g in groups {
@@ -630,11 +620,6 @@ impl Index {
                 None,
             );
             open.1 = terrain;
-            lap(&format!(
-                "prepare({} squares, {} solids)",
-                squares.len(),
-                scene.solids.len()
-            ));
             for (i, j) in squares {
                 let p = open.cut_square(i, j);
                 headroom.update((i, j), open.headroom());
@@ -647,7 +632,6 @@ impl Index {
                     .collect();
                 out.push(((i, j), p.pieces, p.meets, on, wet));
             }
-            lap("cut");
         }
         // In one order whatever the groups': by square, z then x, as one box of squares is listed.
         out.sort_by_key(|(s, ..)| (s.1, s.0));

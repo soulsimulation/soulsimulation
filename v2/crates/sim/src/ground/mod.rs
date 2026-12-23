@@ -617,13 +617,6 @@ fn prepare_on(
     t: Turn,
     only: Option<&BTreeSet<(i32, i32)>>,
 ) -> Result<Grown, String> {
-    let mut lapat = std::time::Instant::now();
-    let mut lap = |what: &str| {
-        if only.is_some() {
-            eprintln!("PROF {radius} prep.{what} {}", lapat.elapsed().as_micros());
-        }
-        lapat = std::time::Instant::now();
-    };
     let q = quat(t.yaw_mdeg)?;
     let d = radius + CUT_ROOM;
     let g = |p: [i64; 2]| on_grid(&q, &t, p);
@@ -682,7 +675,6 @@ fn prepare_on(
             && (s.terrain.is_some() || b.y0 - lift >= BODY_HIGH * 1000);
         boxes.push((gr, b.y0 - lift, top, bb, !stood, contour));
     }
-    lap("boxes");
     let mut never = Vec::new();
     let mut doors = Vec::new();
     let o = g([0, 0])?;
@@ -759,7 +751,6 @@ fn prepare_on(
             }
         }
     }
-    lap("doors+feet");
     let (mut waters, mut wet) = (Vec::new(), Vec::new());
     for (k, w) in s.waters.iter().enumerate() {
         if w.ring.len() >= 3 {
@@ -811,11 +802,8 @@ fn prepare_on(
             &a.iter().map(|p| g(*p)).collect::<Result<Vec<_>, _>>()?,
         ));
     }
-    lap("covers");
-    let head = Headroom::prepare(s, &boxes, only)?;
-    lap("headroom");
     Ok(Grown {
-        headroom: head,
+        headroom: Headroom::prepare(s, &boxes, only)?,
         levels,
         boxes,
         never,
