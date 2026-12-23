@@ -78,7 +78,7 @@
     "play_primo": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{"need":"unlinked","link":"primo"},{"need":"unlinked","link":"player","end":"actor"},{"need":"slot_free","slot":"bench"},{"need":"slot_free","slot":"treble"}],
+      "needs": [{"need":"unlinked","link":"primo"},{"need":"unlinked","link":"secondo","end":"actor"},{"need":"unlinked","link":"player","end":"actor"},{"need":"slot_free","slot":"bench"},{"need":"slot_free","slot":"treble"}],
       "steps": [{"step":"walk_to","point":"treble"},{"step":"sit","slot":"treble"}],
       "effects": [
         {"change":"reparent","what":"actor","into":"treble","event":"sat_to_play"},
@@ -90,7 +90,7 @@
     "play_secondo": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{"need":"unlinked","link":"secondo"},{"need":"unlinked","link":"player","end":"actor"},{"need":"slot_free","slot":"bench"},{"need":"slot_free","slot":"bass"}],
+      "needs": [{"need":"unlinked","link":"secondo"},{"need":"unlinked","link":"primo","end":"actor"},{"need":"unlinked","link":"player","end":"actor"},{"need":"slot_free","slot":"bench"},{"need":"slot_free","slot":"bass"}],
       "steps": [{"step":"walk_to","point":"bass"},{"step":"sit","slot":"bass"}],
       "effects": [
         {"change":"reparent","what":"actor","into":"bass","event":"sat_to_play"},
@@ -105,9 +105,7 @@
       "needs": [],
       "steps": [{"step":"rise"}],
       "effects": [
-        {"change":"set","field":"music","to":"silent","event":"stopped_playing"},
         {"change":"unlink","link":"primo","from":"actor","event":"left_the_treble"},
-        {"change":"unlink","link":"player","from":"actor","event":"stepped_away"},
         {"change":"reparent","what":"actor","into":"here","event":"rose"}
       ]
     },
@@ -117,9 +115,7 @@
       "needs": [],
       "steps": [{"step":"rise"}],
       "effects": [
-        {"change":"set","field":"music","to":"silent","event":"stopped_playing"},
         {"change":"unlink","link":"secondo","from":"actor","event":"left_the_bass"},
-        {"change":"unlink","link":"player","from":"actor","event":"stepped_away"},
         {"change":"reparent","what":"actor","into":"here","event":"rose"}
       ]
     },
@@ -171,7 +167,7 @@
     "keys": "keys",
     "howto_play": "Play it (a tune by mood: play, play_happy or play_sad), then stop.",
     "not_playing": "You are not playing it: sit at it to play first (play, or join a part of a duet).",
-    "howto_play_on": "Seated at it as a player, alone or in a duet: play on from your seat (play_on, play_on_happy or play_on_sad) to start the tune again or change its mood.",
+    "howto_play_on": "Seated at it as a player, alone or in a duet: play on from your seat (play_on, play_on_happy or play_on_sad) to change the tune's mood. A duet's tune goes on until its last player leaves.",
     "howto_duet": "Play a duet: one Soul takes the treble (play_primo), another the bass (play_secondo); each leaves by its own part (leave_primo, leave_secondo).",
     "upright_piano": "upright piano",
     "keyboard": "keyboard"
