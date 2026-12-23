@@ -22,9 +22,9 @@ pub const PACKED_FORMAT: u64 = 2;
 /// The baseline format before packed contexts: a generation begun with it keeps plain contexts and whole-projection
 /// digests to its end, so a page that reads only this format plays it through.
 pub const PLAIN_FORMAT: u64 = 1;
-/// The refusal of a baseline whose format this build does not read (#9486): a reader built before that format. The
-/// world's writer then begins a new generation in its own format (`worldd`'s public stream); a page reloads for its
-/// new bundle before it gets here (`stream-format.ts`).
+/// The refusal of a baseline whose format this build does not read (#9486): a reader built before that format. A world
+/// served by such a build has no viewers until it runs one that reads it (its stream stays degraded, by this name); a
+/// page reloads for its new bundle before it gets here (`stream-format.ts`).
 pub const UNREAD_FORMAT: &str = "public-stream-format";
 /// A context record's own format, its field 1, whether it travels plain or packed.
 const CONTEXT: u64 = 1;
@@ -3539,7 +3539,7 @@ mod w16_snapshot_tests {
     use crate::pose::{Frame, Quat, Support, Vec3};
 
     /// #9486: a baseline of a later format is refused by its number, whatever else it holds, and under a name of its
-    /// own, so the world's writer can tell it from a damaged baseline of a format it reads.
+    /// own, so a world's health tells it from a damaged baseline of a format it reads.
     #[test]
     fn a_baseline_of_a_format_this_build_does_not_read_is_refused_by_its_number() {
         let header = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();

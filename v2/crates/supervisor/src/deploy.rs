@@ -1337,22 +1337,22 @@ pub fn rollback_check(old: &Schemas, new: &Schemas, new_wrote: bool) -> Result<(
 
 /// #9486: what a rollback from `new` to `old` does to the world's public view, said and never refused: the public
 /// stream is derived from the log, so a switch back that viewers pay for is still the switch back. `None` when `old`
-/// reads every format `new` writes. An `old` that begins a stream anew (#9486) makes it again from the log; one from
-/// before that serves no viewers until it is moved forward again (`health.json`, `stream.state` `degraded`).
+/// reads every format `new` writes. A world whose public stream began on `new` in a format `old` does not read has no
+/// viewers while it runs `old` (`health.json`, `stream.state` `degraded`): nothing there mends it but a build that reads it.
 pub fn public_view_after_rollback(old: &Schemas, new: &Schemas) -> Option<String> {
     if new.stream_writes.is_empty() {
         return None;
     }
     if old.stream_reads.is_empty() {
         return Some(format!(
-            "public view: the old build does not say which public stream formats it reads (the new one writes {:?}); if it cannot read a world's stream, viewers of that world see nothing until its `health.json` says `stream.state` `serving` again",
+            "public view: the old build does not say which public stream formats it reads (the new one writes {:?}); if it cannot read a world's stream, that world has no viewers until it runs a build that does: look at `stream.state` in its `health.json`",
             new.stream_writes
         ));
     }
     let unread: Vec<&u64> = new.stream_writes.difference(&old.stream_reads).collect();
     (!unread.is_empty()).then(|| {
         format!(
-            "public view: starts anew for a world whose stream the new build began (format {unread:?}; the old build reads {:?}): made again from the log, viewers wait meanwhile",
+            "public view: down for a world whose stream the new build began (format {unread:?}; the old build reads {:?}), until that world runs a build that reads it; its Souls and its log are not touched",
             old.stream_reads
         )
     })
@@ -1670,7 +1670,7 @@ mod tests {
     /// #9486: a switch back to a build that does not read the public stream format the new one writes is said, and
     /// the check itself still passes.
     #[test]
-    fn a_rollback_that_makes_the_public_view_start_anew_says_so_and_is_not_refused() {
+    fn a_rollback_that_leaves_the_public_view_down_says_so_and_is_not_refused() {
         let build = |reads: &[u64], writes: &[u64]| Schemas {
             reads: BTreeSet::from(["h".to_owned()]),
             writes: BTreeSet::from(["h".to_owned()]),
@@ -1680,7 +1680,12 @@ mod tests {
         let (old, new) = (build(&[1, 2, 3], &[3]), build(&[1, 2, 3, 4], &[4]));
         assert_eq!(rollback_check(&old, &new, true), Ok(()));
         let say = public_view_after_rollback(&old, &new).expect("said");
-        assert!(say.contains("starts anew") && say.contains("[4]"), "{say}");
+        assert!(
+            say.contains("down")
+                && say.contains("[4]")
+                && say.contains("until that world runs a build that reads it"),
+            "{say}"
+        );
         assert_eq!(public_view_after_rollback(&new, &old), None);
         assert_eq!(public_view_after_rollback(&old, &old), None);
         // A build from before it named them: said as unknown, and nothing when neither names any.
