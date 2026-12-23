@@ -4,6 +4,8 @@
 //   asked (or the file there, if later)             -> network  until the page had its bytes
 //   bytes                                           -> decoding until the page's thread got the part from the worker
 //   part got                                        -> page     until the frame loop had the chunk it completes
+// A freeze that ended with word that the world is still, or with one part that covers more than a half second (#9657: the world
+// went still after a busy part), is given to none of these hops but to "still": its hops say nothing of the wait before it.
 // A hop's excess is its time less that hop's median in the run. The freeze goes to the largest excess, or to "unknown" when
 // that is less than half of the freeze.
 const FREEZE = 49.5, LONG = 50, TICK_US = 50_000, BEHIND = 300_000, CHUNK = 10, HOPS = ['world', 'asking', 'network', 'decoding', 'page'];
@@ -26,7 +28,7 @@ export function analyse(run) {
     const net = okNet.findLast((x) => x.g === g && x.n === number && x.done <= at + 40 && (!edgeOk || x.done >= edgeOk.sent - 40));
     const tries = okAsk.filter((a) => a.g === g && a.n === number), early = tries.filter((a) => a.status === 404).length;
     const word = net && words.find((w) => w.path.endsWith(`/${g}/${number}.text`) && w.done > net.done && w.done <= at + 40);
-    return { at, number, to, g, due: to / 1000, file: file && file.g === g ? file.at : null, sent: net?.sent ?? null, done: net?.done ?? null, how: edgeOk?.how ?? null, early, first: tries[0]?.came ?? null, word: word ? word.done - net.done : 0 };
+    return { at, number, from, to, g, due: to / 1000, file: file && file.g === g ? file.at : null, sent: net?.sent ?? null, done: net?.done ?? null, how: edgeOk?.how ?? null, early, first: tries[0]?.came ?? null, word: word ? word.done - net.done : 0 };
   });
   // when the frame loop had each chunk
   const had = new Map(); for (let i = 1; i < F.length; i++) if (F[i][NEWEST] > F[i - 1][NEWEST]) for (let e = F[i - 1][NEWEST] + CHUNK; e <= F[i][NEWEST]; e += CHUNK) had.set(e, F[i][T]);
@@ -45,7 +47,10 @@ export function analyse(run) {
     const a = i; while (i < F.length && pinned(F[i])) i++;
     if (i >= F.length) break;
     const ms = F[i][T] - F[a][T], end = F[a][NEWEST] + CHUNK, row = rows.find((r) => r.end === end), z = { t: F[a][T], ms, end, delay: F[a][DELAY], hop: 'unknown', ex: null, why: '' };
-    if (row?.hop) {
+    const covers = row ? (row.p.to - row.p.from) / 1e6 : 0;
+    if (row && (row.had < row.p.at - 5 || covers > 0.6)) {
+      z.hop = 'still'; z.p = row.p; z.why = row.had < row.p.at - 5 ? 'ended by word that the world is still' : `ended by a part that covers ${covers} s`;
+    } else if (row?.hop) {
       z.ex = Object.fromEntries(HOPS.map((h) => [h, row.hop[h] - med[h]])); z.p = row.p; z.took = row.hop;
       const [h, x] = Object.entries(z.ex).sort((u, v) => v[1] - u[1])[0];
       if (x >= ms / 2) { z.hop = h; z.why = h === 'asking' ? (row.p.number === 0 ? 'first part of a generation' : row.p.early ? `asked ${row.p.early}x too early` : 'asked late') : h === 'network' ? `${row.p.how}` : h === 'decoding' && row.p.word > x / 2 ? 'its words file' : h === 'world' && row.p.number === 0 ? 'first part of a generation' : ''; }
@@ -102,11 +107,12 @@ export function report(runs) {
   row('**freezes per 10 s** (shorter holds)', (r, a) => `**${a.per10(a.counted.length).toFixed(2)}** (${a.per10(a.freezes.length - a.counted.length).toFixed(2)})`);
   row('freezes; length p50 / p95 / max, ms', (r, a) => `${a.counted.length}; ${[0.5, 0.95, 1].map((f) => r0(q(a.counted.map((z) => z.ms), f))).join(' / ')}`);
   row('frozen time, ms a minute', (r, a) => r0(a.counted.reduce((s, z) => s + z.ms, 0) / a.secs * 60));
-  for (const h of [...HOPS, 'unknown']) row(`- ${h}`, (r, a) => { const z = a.counted.filter((x) => x.hop === h); return z.length ? `${z.length} (${r0(z.reduce((s, x) => s + x.ms, 0))} ms): ${said(a.count.call(null, z, (x) => x.why || '-'))}` : '0'; });
+  for (const h of [...HOPS, 'still', 'unknown']) row(`- ${h}`, (r, a) => { const z = a.counted.filter((x) => x.hop === h); return z.length ? `${z.length} (${r0(z.reduce((s, x) => s + x.ms, 0))} ms): ${said(a.count.call(null, z, (x) => x.why || '-'))}` : '0'; });
   const some = (a, l) => `${l.length} (${r0(l.reduce((s, z) => s + z.ms, 0))} ms; longest ${r0(q(l.map((z) => z.ms), 1))})`;
   row('**freezes at a change of generation** (its parts 239 to 3); changes in the run', (r, a) => `${some(a, a.counted.filter((z) => z.turn))}; ${r.gens.length}`);
   row('**ordinary freezes**; per 10 s', (r, a) => { const l = a.counted.filter((z) => !z.turn); return `${some(a, l)}; ${a.per10(l.length).toFixed(2)}`; });
   const gaps = (a, turn) => a.parts.slice(1).flatMap((p, i) => (turn === (p.number === 0) ? [p.at - a.parts[i].at] : []));
+  row('parts that cover more than a half second; words that the world is still', (r, a) => `${a.parts.filter((p) => p.to - p.from > 600_000).length}; ${r.pointers.filter((p) => p[2] !== null && p[1] !== null && p[2] - p[1] >= 500_000).length}`);
   row('gap before a part, ms: a generation\'s first, each; any other, p50 / p95 / max', (r, a) => `${gaps(a, true).map(r0).join(', ') || '-'}; ${[0.5, 0.95, 1].map((f) => r0(q(gaps(a, false), f))).join(' / ')}`);
   row('a generation\'s first part: its file, ms after it was due, each', (r, a) => a.parts.filter((p) => p.number === 0 && p.file !== null).map((p) => r0(p.file - p.due)).join(', ') || '-');
   row('a part\'s way, median / p95 ms: ' + HOPS.join(', '), (r, a) => HOPS.map((h) => `${r0(a.med[h])} / ${r0(q(a.rows.filter((x) => x.hop).map((x) => x.hop[h]), 0.95))}`).join(', '));
