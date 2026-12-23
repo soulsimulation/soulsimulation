@@ -257,6 +257,7 @@ export class TakePeople {
   private heldWindows:readonly [Take,number][]=[];
   private heldContext={};
   private heldStreams=new WeakMap<Take,Map<string,number[]>>();
+  private readonly heldSettled=new Map<string,{key:string;known:boolean}>();
   private clipContext = {};
   private clipFirstTick=Infinity;
   private clipChains = new Map<string,{boundary:number;origin:NonNullable<SampledHuman['clipOrigin']>}>();
@@ -522,7 +523,9 @@ export class TakePeople {
    *  moments on every frame, and each time the body's whole state was copied. */
   private readonly past=new WeakMap<Take,Map<string,ReturnType<typeof sampleOne>>>();
   private pastOne(take:Take,id:string,t:number):ReturnType<typeof sampleOne>{
-    const key=`${t}|${id}`;let kept=this.past.get(take);if(!kept)this.past.set(take,kept=new Map());
+    // #8116: by the moment as sampleTake reads it (a millionth of a tick): the same past moment, asked from the next window, came
+    // out a hair different and was read again, for every body at every window
+    const key=`${Math.round((t/take.dt)*1e6)}|${id}`;let kept=this.past.get(take);if(!kept)this.past.set(take,kept=new Map());
     if(!kept.has(key))kept.set(key,sampleOne(take,id,t));
     return kept.get(key);
   }
@@ -607,9 +610,14 @@ export class TakePeople {
     // #8856: a reach that goes on to another place gives up both arms too
     const acts=this.acts.get(id),placeAt=new Set<number>();
     if(acts&&this.touching.has(id))for(let k=this.runAt(acts,tick);k>=0;k--){const moved=this.reachMoved(this.reachPlaces(id,acts,k,tick));if(moved){times.add(moved.at);placeAt.add(moved.at);}if((tick-acts.t[k])*this.take.dt>=2*HELD_ARM_EASE)break;}
-    const boundaries:{tick:number;sample:SampledHuman;hands:('left'|'right')[]}[]=[];
+    const boundaries:{tick:number;sample:SampledHuman;hands:('left'|'right')[]}[]=[],changes=[...times].sort((a,b)=>a-b);
     let known=false;
-    for(const at of [...times].sort((a,b)=>a-b)){
+    // #8116: once the newest change is older than the ease, the answer is only whether an empty hand came before, and that
+    // stays the same until something changes or the windows do: walked back through once, not on every frame of every body
+    const settled=!((tick-changes.at(-1)!)*this.take.dt<HELD_ARM_EASE)&&changes.length?`${current.bodyModel}|${changes.join()}|${[...placeAt].join()}`:undefined;
+    const kept=settled===undefined?undefined:this.heldSettled.get(id);
+    if(kept&&kept.key===settled)return {heldArmKnown:kept.known};
+    for(const at of changes){
       const before=this.heldSampleOnce(id,at-1e-6,current),after=this.heldSampleOnce(id,at,current);
       if(!before||!after){boundaries.length=0;known=false;continue;}
       const a=heldArmBinding(before),b=heldArmBinding(after);
@@ -625,6 +633,7 @@ export class TakePeople {
       if(!known&&a!==b)continue;
       boundaries.push({tick:at,sample:before,hands});
     }
+    if(settled!==undefined)this.heldSettled.set(id,{key:settled,known});
     const last=boundaries.at(-1);if(!last)return {heldArmKnown:known};
     const age=(tick-last.tick)*this.take.dt;if(age>=HELD_ARM_EASE)return {heldArmKnown:known};
     const history:NonNullable<HeldArmOrigin['history']>[number][]=[];
@@ -736,7 +745,7 @@ export class TakePeople {
     }
     const heldWindows:[Take,number][]=[];let next:Take|undefined;
     for(let i=windows.length-1;i>=0;i--){const [take,offset]=windows[i];if(take.rulesVersion!==this.take.rulesVersion||next&&!adjacentTakes(take,next))break;heldWindows.unshift([take,offset]);next=take;}
-    this.heldWindows=heldWindows;this.heldContext={};
+    this.heldWindows=heldWindows;this.heldContext={};this.heldSettled.clear();
     const firstTick=windows[0][0].startTick;
     if(firstTick<this.clipFirstTick){this.clipContext={};this.clipChains.clear();}
     this.clipFirstTick=Math.min(this.clipFirstTick,firstTick);

@@ -2,6 +2,10 @@
 //! a member's join remains the cause of each world-authored move until that member leaves.
 use super::*;
 
+#[path = "engine/required_leave.rs"]
+mod required_leave;
+pub(super) use required_leave::Departures;
+
 /// How long a crew that holds its part may have a carrier still on its way to its place by it before its build says
 /// so, µs of world time (#8717): the carrier goes on, and the build says why it waits.
 const SETTLING_SAID: Micros = 5_000_000;
@@ -1280,14 +1284,29 @@ impl Engine {
         let (f, b) = carry.ends().ok()??;
         let (plan, slot) = goal_of(tree, activity)?;
         let gh = tree.handle(carry.ground)?;
-        let site = tree.node(tree.handle(plan)?)?;
+
         let places = sim::ground::scene::slot_points(tree, tree.handle(plan)?, gh).ok()?;
         let to = places.iter().find(|(k, _)| *k == slot)?.1;
         let from = Vec3::new((f[0] + b[0]) / 2, to.y, (f[1] + b[1]) / 2);
         let half = (((f[0] - b[0]) as i128).pow(2) + ((f[1] - b[1]) as i128).pow(2)) as u128;
         let mut ways = vec![([from, to], half.isqrt() as i64 / 2)];
         ways.extend(places.iter().map(|(_, p)| ([*p, *p], STEP_CLEAR_WORK)));
+        self.loose_ways(tree, plan, carry.ground, None, &mut ways)?;
+        Some((carry.ground, ways))
+    }
+
+    fn loose_ways(
+        &self,
+        tree: &Tree,
+        plan: Id,
+        ground: Id,
+        first: Option<Id>,
+        ways: &mut Vec<Way>,
+    ) -> Option<()> {
+        let gh = tree.handle(ground)?;
+        let site = tree.node(tree.handle(plan)?)?;
         let takes = self.rules.kinds.get(site.kind().as_str())?;
+        let mut found = first.is_none();
         for h in tree.children(gh).unwrap_or(&[]) {
             let Some(n) = tree.node(*h).filter(|n| n.slot().is_none()) else {
                 continue;
@@ -1313,10 +1332,16 @@ impl Engine {
                     .ok()
             };
             if let (Some(a), Some(z)) = (end(-1), end(1)) {
-                ways.push(([a, z], STEP_CLEAR_WORK));
+                let way = ([a, z], STEP_CLEAR_WORK);
+                if first == Some(n.id()) {
+                    found = true;
+                    ways.insert(0, way);
+                } else {
+                    ways.push(way);
+                }
             }
         }
-        Some((carry.ground, ways))
+        found.then_some(())
     }
 
     /// #9201: the places of the Souls stepping clear ([`StepClear`]), added to the build's place walks, each under
@@ -1489,10 +1514,20 @@ impl Engine {
                 (act.target == Some(activity) || owner == Some(activity))
                     && self.member(activity, act.body)
             };
-            if self.scope_leaving(&tree, activity)
-                || queued.iter().any(explicit)
-                || (members.len() > 1 && self.release_workers(&mut tree, b, activity, now, queued))
-            {
+            if queued.iter().any(explicit) {
+                continue;
+            }
+            if self.scope_leaving(&tree, activity) {
+                // A crew whose load cannot rest where it stands is led back to where it lay (one walk a pass).
+                if let Some((place, join)) =
+                    self.rest_before_leave(&mut tree, b, activity, now, &busy)
+                {
+                    joins.insert((place.0, place.1), join);
+                    todo.push(place);
+                }
+                continue;
+            }
+            if members.len() > 1 && self.release_workers(&mut tree, b, activity, now, queued) {
                 continue;
             }
             let c = &b.runner.controller;
@@ -5246,6 +5281,7 @@ impl Engine {
             self.hold(activity, a);
         }
         self.kept_leaves.insert(a.id);
+        self.note_required(tree, a, Some(now));
         Ok(())
     }
 
@@ -5427,6 +5463,7 @@ impl Engine {
     /// more, and its row, where a node in `live` still has it, is cleared under its own cause. The entries to write in
     /// the same part as its answer.
     pub fn kept_leave_ended(&mut self, live: &Tree, intent: Id, now: Micros) -> Vec<Effect> {
+        self.departures.forget(intent);
         self.kept_leaves.remove(&intent);
         self.leave_said.remove(&intent);
         for acts in self.held.values_mut() {
@@ -5489,6 +5526,7 @@ impl Engine {
                 if member && a.target == Some(activity) {
                     self.hold(activity, &a);
                     self.leave_waits.insert(a.id, activity);
+                    self.note_required(tree, &a, None);
                 }
             }
         }
