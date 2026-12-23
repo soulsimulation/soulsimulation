@@ -5257,6 +5257,20 @@ impl Engine {
                 if self.required_leave(&tree, activity, a) {
                     return self.holder_leave_step(live, c, slots, town, activity, a, None, now);
                 }
+                // #9586: the last one's hands stay on a load nobody has judged a rest for yet (a place under it was
+                // refused and those beside are still out, or none was asked): letting go now would leave it in the air
+                // with nobody at it. Its leave is taken and waits, as above, the crew's node says why, and the load is
+                // judged and brought down from the next tick ([`Engine::landing_owed`]); the leave is asked again each
+                // tick, waits on while the load goes down, and goes through once it lies. Where every place near was
+                // judged and none takes the load, the leave goes through as before, with its reason written.
+                let owed = self.landing_owed(c, &tree, activity, a.body, None, now);
+                if owed == lowering::Owed::Soon {
+                    self.say_owed(&mut tree, activity, now);
+                    self.keep_parked_leave(&mut tree, request, a, now)?;
+                    self.leave_waits.insert(a.id, request);
+                    self.collect(Some((a.id, a.soul)));
+                    return Ok(());
+                }
                 self.leave_waits.remove(&a.id);
                 self.waiting_said.remove(&activity);
                 let said = self.activities.stream.len();

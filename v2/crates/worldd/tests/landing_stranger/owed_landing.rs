@@ -290,3 +290,86 @@ fn i9493_a_load_with_no_clear_ground_comes_down_once_there_is_some() {
         comes_down(&c, "crate", 10);
     }
 }
+
+/// Nobody is in `crew` any more, and the load lies on the ground with nobody's hands on it.
+fn left_and_down(c: &Case, crew: Id, load: &str) {
+    assert_eq!(members_of(&c.w, crew), Vec::<Id>::new(), "both have left");
+    let (parent, slot, at) = where_is(&c.w, c.nodes[load]);
+    assert_eq!(
+        (parent, slot, at.y),
+        (Some(c.w.ground), None, 0),
+        "the load lies on the ground"
+    );
+}
+
+/// Both holders of a crate ask to leave with Soul 2 standing under it, and both leaves wait.
+fn both_wait_to_leave(tag: &str) -> (Case, Id, Vec3) {
+    let mut c = Case::under_load(tag);
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let (a, b) = (c.at(0), c.at(1));
+    let center = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+    c.walk(2, center);
+    for hand in [0, 1] {
+        c.hands[hand].send("activity:leave", crew, BTreeMap::new());
+    }
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!(members_of(&c.w, crew).len(), 2, "both leaves wait");
+    (c, crew, Vec3::new(center.x + 3 * M, 0, center.z))
+}
+
+/// Each holder's leave is done.
+fn both_left(c: &mut Case) {
+    for hand in [0, 1] {
+        let got = socket_end(&mut c.hands[hand].s);
+        assert_eq!(got.kind, 1, "each leave is done: {got:?}");
+    }
+}
+
+/// #9586: both holders' leaves wait for a body under the load. Once it has stepped aside both go through, and the load
+/// comes down: it is never left up with nobody holding it. Before, the last holder was let go in the moment between the
+/// refusal of the place straight down (the body still close) and the asking for a place beside, and the load stayed up.
+#[test]
+fn i9586_a_load_both_holders_wait_to_leave_comes_down_once_the_place_is_clear() {
+    let (mut c, crew, aside) = both_wait_to_leave("both-leave-in-the-air");
+    c.walk(2, aside);
+    comes_down(&c, "crate", 20);
+    both_left(&mut c);
+    left_and_down(&c, crew, "crate");
+}
+
+/// #9586, a control (it held before too): both holders ask to leave at once with nobody near. The load comes down and
+/// both have left.
+#[test]
+fn i9586_both_holders_leaving_at_once_on_clear_ground_set_the_load_down() {
+    let mut c = Case::under_load("both-leave-clear");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    for hand in [0, 1] {
+        c.hands[hand].send("activity:leave", crew, BTreeMap::new());
+    }
+    comes_down(&c, "crate", 20);
+    both_left(&mut c);
+    left_and_down(&c, crew, "crate");
+}
+
+/// #9586, a control (it held before too): both leaves wait, the world restarts, each asks again by the same request as
+/// its gateway would, and the body steps aside. The load comes down and both have left.
+#[test]
+fn i9586_a_load_both_holders_wait_to_leave_comes_down_after_a_restart_too() {
+    let (mut c, crew, aside) = both_wait_to_leave("both-leave-restart");
+    let asked = [0, 1].map(|hand: usize| c.hands[hand].last.clone());
+    c.restart();
+    for hand in [0, 1] {
+        c.hands[hand].send_bytes(asked[hand].clone());
+    }
+    // A restarted world may find the load a place beside the body first, there where it is sent: then it need not go.
+    let went = c.aim(2, aside);
+    assert!(
+        went.kind == 1 || went.why.contains("goal-unreachable"),
+        "it goes, or the load lies there: {went:?}"
+    );
+    comes_down(&c, "crate", 20);
+    both_left(&mut c);
+    left_and_down(&c, crew, "crate");
+}

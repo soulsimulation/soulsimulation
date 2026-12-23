@@ -84,11 +84,8 @@ fn waiting_leaves(tag: &str, restart: bool) {
     for got in &ends {
         assert_eq!(got.kind, 1, "each leave is done: {got:?}");
     }
-    // Not claimed without a restart: with the leaves of both holders waiting, the load is left up where it was held once
-    // they go, as it was before #9559 too.
-    if restart {
-        comes_down(&c, "crate", 20);
-    }
+    // Without a restart too: the last holder's leave waits until the load is down (#9586).
+    comes_down(&c, "crate", 20);
     assert_eq!(
         souls.map(|s| times_left(&c.w, crew, s)),
         [1, 1],
