@@ -18,6 +18,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -78,7 +79,8 @@ pub struct Views {
 
 /// A subscription: its subscribe frame to the world, its socket's item queue, how an agent's socket is told at once
 /// that its queue was full (#4979), its largest item, whose it is, for the log when it is let go (#7045), and the world
-/// second of a capture's newest counts, from which it is caught up after the world's link was down (#9515).
+/// second of a capture's newest counts, from which it is caught up after the world's link was down (#9515), and the
+/// items of a write not done yet ([`Items`]).
 type Sub = (
     Vec<u8>,
     mpsc::Sender<Vec<u8>>,
@@ -86,7 +88,34 @@ type Sub = (
     usize,
     &'static str,
     Option<u64>,
+    Arc<AtomicUsize>,
 );
+
+/// A socket's items: its queue, and how many more were taken from it to go in the write under way (#10045). Those still
+/// count against the queue's bound until they are written, so no more waits for a socket that reads slowly than its
+/// queue holds.
+pub struct Items {
+    pub(crate) queue: mpsc::Receiver<Vec<u8>>,
+    pub(crate) taken: Arc<AtomicUsize>,
+}
+
+impl Items {
+    /// The next item, once there is one; `None` once the subscription is let go.
+    pub async fn recv(&mut self) -> Option<Vec<u8>> {
+        self.queue.recv().await
+    }
+
+    /// The next item if one waits, for the write under way.
+    pub(crate) fn join(&mut self) -> Option<Vec<u8>> {
+        self.taken.fetch_add(1, Ordering::Relaxed);
+        self.queue.try_recv().ok()
+    }
+
+    /// The write under way is done.
+    pub(crate) fn written(&mut self) {
+        self.taken.store(0, Ordering::Relaxed);
+    }
+}
 
 /// Whose a socket's subscription is, in the log.
 const A_SOCKET: &str = "a socket";
@@ -126,7 +155,7 @@ impl Views {
         request: Value,
         audiences: &[Id],
         behind: Option<Arc<Notify>>,
-    ) -> (u64, mpsc::Receiver<Vec<u8>>) {
+    ) -> (u64, Items) {
         self.subscribe_limited(
             request,
             audiences,
@@ -146,14 +175,9 @@ impl Views {
         audiences: &[Id],
         since: Option<u64>,
     ) -> (u64, mpsc::Receiver<Vec<u8>>) {
-        self.subscribe_limited(
-            request,
-            audiences,
-            since,
-            None,
-            (CAPTURED, 16 * 1024),
-            A_CAPTURE,
-        )
+        let queue = (CAPTURED, 16 * 1024);
+        let (n, items) = self.subscribe_limited(request, audiences, since, None, queue, A_CAPTURE);
+        (n, items.queue)
     }
 
     /// `queue`: how many items may wait on it, and its largest.
@@ -165,9 +189,10 @@ impl Views {
         behind: Option<Arc<Notify>>,
         queue: (usize, usize),
         whose: &'static str,
-    ) -> (u64, mpsc::Receiver<Vec<u8>>) {
+    ) -> (u64, Items) {
         let (capacity, most) = queue;
-        let (tx, rx) = mpsc::channel(capacity);
+        let (tx, queue) = mpsc::channel(capacity);
+        let taken = Arc::new(AtomicUsize::new(0));
         let mut s = self.state();
         s.next += 1;
         let n = s.next;
@@ -186,8 +211,9 @@ impl Views {
         if let Some(out) = &s.out {
             let _ = out.send(frame.clone());
         }
-        s.subs.insert(n, (frame, tx, behind, most, whose, since));
-        (n, rx)
+        let sub = (frame, tx, behind, most, whose, since, taken.clone());
+        s.subs.insert(n, sub);
+        (n, Items { queue, taken })
     }
 
     /// Ends a subscription.
@@ -220,7 +246,7 @@ impl Views {
         // Captures with no room for the word that the world was asked: each would take the world's next counts for all
         // it missed. They are let go, and subscribe again.
         let mut deaf = Vec::new();
-        for (n, (frame, tx_sub, _, _, _, since)) in &s.subs {
+        for (n, (frame, tx_sub, _, _, _, since, _)) in &s.subs {
             let again = since.and_then(|second| {
                 // The capture is told that the world was asked, for the world's word that all of it was sent.
                 let asked = encode(&Value::Map([(1, Value::Uint(12))].into())).ok()?;
@@ -271,7 +297,7 @@ impl Views {
         };
         let mut bytes = encode(&Value::Map([to_client].into())).unwrap_or_default();
         let mut s = self.state();
-        let (_, tx, behind, most, whose, since) = s.subs.get_mut(&n)?;
+        let (_, tx, behind, most, whose, since, taken) = s.subs.get_mut(&n)?;
         let whose = *whose;
         if whose == A_CAPTURE && second.is_some() {
             *since = second;
@@ -284,7 +310,12 @@ impl Views {
             s.end(n);
             return Some(whose);
         }
-        match tx.try_send(bytes) {
+        let sent = if tx.capacity() > taken.load(Ordering::Relaxed) || tx.is_closed() {
+            tx.try_send(bytes)
+        } else {
+            Err(mpsc::error::TrySendError::Full(bytes))
+        };
+        match sent {
             Ok(()) => None,
             Err(mpsc::error::TrySendError::Closed(_)) => {
                 s.end(n);
@@ -401,6 +432,31 @@ mod tests {
         }
         assert!(ended(&mut sent).is_empty());
         assert_eq!(views.held(), 0);
+    }
+
+    /// #10045: what was taken from a socket's queue for a write not done yet has no other item in its place.
+    #[test]
+    fn i10045_no_more_waits_for_a_slow_socket_than_its_queue_holds() {
+        let views = Views::default();
+        let full = || {
+            let (n, items) = views.subscribe(Value::Uint(1), &[], None);
+            for _ in 0..crate::OUTBOUND {
+                assert_eq!(views.route(&item(n, 1)), None);
+            }
+            (n, items)
+        };
+        // Ten are taken for a write the socket does not read: the next item finds no room.
+        let (n, mut items) = full();
+        (0..10).for_each(|_| assert!(items.join().is_some()));
+        assert_eq!(views.route(&item(n, 1)), Some(A_SOCKET));
+        // Once they are written there is room for ten more, and no more than ten.
+        let (n, mut items) = full();
+        (0..10).for_each(|_| assert!(items.join().is_some()));
+        items.written();
+        for _ in 0..10 {
+            assert_eq!(views.route(&item(n, 1)), None);
+        }
+        assert_eq!(views.route(&item(n, 1)), Some(A_SOCKET));
     }
 
     #[test]

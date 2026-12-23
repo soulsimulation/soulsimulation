@@ -467,7 +467,7 @@ async fn c0_retained_authorized_view_gets_whisper_named_and_invite_without_prese
         Kind::Named,
         "only public words reached the unrelated principal"
     );
-    assert!(other_rx.try_recv().is_err());
+    assert!(other_rx.queue.try_recv().is_err());
     gw.views.end(sub);
     gw.views.end(other_sub);
     running.abort();
