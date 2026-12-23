@@ -167,7 +167,8 @@ pub const DETOUR_TICKS: u32 = 60;
 pub const AT_DETOUR: i64 = 100_000;
 /// How far beyond two radii a way round passes a body at rest, µm.
 pub const PASS: i64 = 100_000;
-/// TRIAL, never merged: 0 main, 7 the first form, 4 the larger one, 5 the larger one without its way close round.
+/// TRIAL, never merged: 0 main, 7 the first form, 4 the larger one, 5 the larger one without its way close round, 8 as 5,
+/// and a way on that only grazes one body is walked first.
 fn form() -> u8 {
     static F: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     *F.get_or_init(|| {
@@ -267,6 +268,8 @@ pub struct Route {
     /// The bodies at rest it kept to a way round, and where each stood: each once while it stands there (#9252). After
     /// that the walk goes on as with any body in its way, so nobody goes round one for ever.
     rounded: Vec<(Id, Vec3)>,
+    /// The bodies at rest it walked on past where the way on only grazed their room (#9252): each once, as above.
+    grazed: Vec<(Id, Vec3)>,
     /// The bodies near and how many ticks in a row each has been seen at rest.
     resting: Vec<(Id, u32)>,
     /// A body it stepped back from, to find a way round once back.
@@ -351,6 +354,7 @@ impl Route {
             exit: None,
             round: None,
             rounded: Vec::new(),
+            grazed: Vec::new(),
             resting: Vec::new(),
             retry: None,
             giving: None,
@@ -1262,7 +1266,7 @@ impl Skill for Route {
         // through an opening (#7456) walks on to its second point once the first is reached.
         // #9252: on the way from point to point round a body, another that has come into sight closes it: the next one
         // from here.
-        let shut = matches!(form(), 4 | 5)
+        let shut = matches!(form(), 4 | 5 | 8)
             && !self.out
             && self.round.is_some_and(|r| r.points > 0)
             && self
@@ -2037,6 +2041,7 @@ impl Route {
         }
         let q = b.position;
         self.rounded.retain(|(id, at)| *id != b.id || *at == q);
+        self.grazed.retain(|(id, at)| *id != b.id || *at == q);
         let turn = i128::from(p.x - q.x) * i128::from(s.z - q.z)
             - i128::from(p.z - q.z) * i128::from(s.x - q.x);
         (!no && !self.went_round(b.id)).then_some(Round {
@@ -2115,10 +2120,23 @@ impl Route {
         let clear = |n: &Near, room| clear_by(p, aim, &[*n], |_| room);
         if clear(&r.at, r.space)
             && (near.iter())
-                .filter(|n| matches!(form(), 4 | 5) && self.went_round(n.id))
+                .filter(|n| matches!(form(), 4 | 5 | 8) && self.went_round(n.id))
                 .all(|n| clear(n, spacing(n)))
         {
             return None;
+        }
+        // Beside it the first time, and the way on grazes the room of one body alone, its next turn well past it: it is
+        // walked, for the walker slides along that room and is past. Held there again, it keeps to the way round.
+        if form() == 8 && r.points == 0 && !self.grazed.contains(&(r.at.id, b)) {
+            let mut met =
+                (near.iter()).filter(|n| n.velocity == Vec3::ZERO && !clear(n, spacing(n)));
+            if let (Some(n), None) = (met.next(), met.next())
+                && clear(n, spacing(n) / 3)
+                && len([aim.x - n.position.x, aim.z - n.position.z]) >= spacing(n)
+            {
+                self.grazed.push((r.at.id, b));
+                return None;
+            }
         }
         if form() == 7 && !self.went_round(r.at.id) {
             self.rounded.push((r.at.id, b));
@@ -2127,7 +2145,7 @@ impl Route {
             r.points += 1;
             let beside = |n: &&Near| {
                 let q = [n.position.x - b.x, n.position.z - b.z];
-                matches!(form(), 4 | 5)
+                matches!(form(), 4 | 5 | 8)
                     && n.id != r.at.id
                     && n.velocity == Vec3::ZERO
                     && len(q) < r.space + spacing(n)

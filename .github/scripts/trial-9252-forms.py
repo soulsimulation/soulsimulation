@@ -7,8 +7,8 @@ def text(p):
     except OSError: bad.append("missing " + p); return ""
 def table(v):
     return {m[1]: (None if m[2] == "never" else int(m[2]), m[3], int(m[4])) for m in re.finditer(r"T (place=\S+ bodies=\S+ at=\S+ back=\S+) took=(\S+) how=(\S*) nearest=(\S+)", text(f"t-{v}.txt"))}
-a, f, b = table("0"), table("7"), table(N)
-print("== past bodies side by side, seconds: main | first form | this form")
+a, f, b = table("0"), table("5"), table(N)
+print("== past bodies side by side, seconds: main | form 5 | this form")
 s = lambda x: "never" if x is None else f"{x / 20:.2f}"
 if len(a) != 20 or len(b) != 20: bad.append(f"table: {len(a)} and {len(b)} rows of 20")
 for k in a:
@@ -54,6 +54,17 @@ for k, n in (("side-new", 10), ("side-old", 0)):
     if ok != n or len(rows) != (10 if n else 3): bad.append(f"served {k}: {ok} of {len(rows)}, wanted {n}")
 if "test result: ok" not in text("engine.txt"): bad.append("worldd engine::")
 print("served corner on main:", re.findall(r"^SERVED corner-main.*", got, re.M))
+bays = dict(re.findall(r"^BAY (\S+) (\S+)", got, re.M)); print("the bay:", re.findall(r"^BAY .*", got, re.M))
+if bays.get(N) != "ok": bad.append(f"the bay: {bays}")
+print("== the other crowd scenes: seed, exit and stuck orders, main | this form")
+run = {(m[1], m[2], m[3]): (int(m[4]), int(m[5])) for m in re.finditer(r"^CROWD (\S+) (\S+) (\d+) exit (\d+) stuck (\d+)", got, re.M)}
+if len(run) != 18: bad.append(f"other scenes: {len(run)} runs of 18")
+for (v, c, q), x in sorted(run.items()):
+    if v != "0": continue
+    y = run.get((N, c, q)); print(f"{c} {q}: {x} | {y}")
+    if y and y[0] and not x[0]: bad.append(f"{c} seed {q}: fails, main's does not")
+tot = [sum(x[1] for (v, _, _), x in run.items() if v == w) for w in ("0", N)]
+if tot[1] > tot[0]: bad.append(f"other scenes: stuck {tot[0]} -> {tot[1]}")
 print("== the narrow passage (indoors-12)")
 figs = {"0": {}, N: {}}; stuck = {"0": [], N: []}; what = []
 for v in figs:

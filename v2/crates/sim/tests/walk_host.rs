@@ -879,17 +879,32 @@ fn i9252_a_walker_goes_round_a_body_that_closes_the_way_at_a_corner() {
     assert!(late.is_empty(), "{late:#?}");
 }
 
-/// #9252: two bodies and three stand side by side there, no walker fitting between them: an ordinary walk goes round
-/// them all, and is past the last within 5 s of coming near the first. A walk that takes a place, which keeps more
-/// room, may still wait there for the world's ladder.
+/// #9252: two bodies and three stand side by side there, no walker fitting between them: either walk goes round them
+/// all, and is past the last within 5 s of coming near the first.
 #[test]
 fn i9252_a_walker_goes_round_bodies_side_by_side() {
     let mut late = Vec::new();
-    for offs in [&[250, 650][..], &[250, 650, 1050]] {
-        for p in past_the_corner(false, offs, None) {
-            if p.how.as_deref() != Some("Done") || p.took.is_none_or(|t| t > 100) {
-                late.push((offs, p.back, p.took, p.how, p.nearest));
+    for place in [false, true] {
+        for offs in [&[250, 650][..], &[250, 650, 1050]] {
+            for p in past_the_corner(place, offs, None) {
+                if p.how.as_deref() != Some("Done") || p.took.is_none_or(|t| t > 100) {
+                    late.push((place, offs, p.back, p.took, p.how, p.nearest));
+                }
             }
+        }
+    }
+    assert!(late.is_empty(), "{late:#?}");
+}
+
+/// #9252: come from the near side, once it has stepped out from behind the first of them, the way on only grazes that
+/// one's room. The walker takes it and slides past, and does not go round one, two or three of them for it.
+#[test]
+fn i9252_a_way_that_only_grazes_a_body_is_taken() {
+    let mut late = Vec::new();
+    for offs in [&[250][..], &[250, 650], &[250, 650, 1050]] {
+        let [p, _] = past_the_corner(false, offs, None);
+        if p.how.as_deref() != Some("Done") || p.took.is_none_or(|t| t > 36) {
+            late.push((offs, p.took, p.how, p.nearest));
         }
     }
     assert!(late.is_empty(), "{late:#?}");
