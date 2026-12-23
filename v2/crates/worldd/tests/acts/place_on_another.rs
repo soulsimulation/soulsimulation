@@ -1573,22 +1573,22 @@ fn i9480_walk_to_it_says_where_and_the_act_is_in_reach_from_there() {
         });
         BTreeMap::from([(1, Value::Array(at.to_vec()))])
     };
-    // Somebody else goes to stand there: no place is named that a walk could not end at.
-    w.one(200, 1_200, w2(), "test:walk", s.on, to(s))
-        .expect("the other walks to the place named");
-    let (name, said, taken) = ask(&mut w, 1_300);
-    assert_eq!((name.as_str(), said.as_str()), ("out-of-reach", words));
-    assert_eq!(taken, None, "somebody stands there");
-    w.run.stop();
-    // Alone, the asker takes the step: the walk is done, and the act asked again is in reach.
-    let mut w = world(town, vec![create(tray, TRAY, ground(), far)]);
-    let (.., stand) = ask(&mut w, 1);
-    assert_eq!(stand, Some(s), "the same place for the same ask");
+    // The asker takes the step: the walk is done, and the act asked again is in reach.
     w.one(200, 1_200, w1(), "test:walk", s.on, to(s))
         .expect("the world takes the walk it named");
     let (name, _, stand) = ask(&mut w, 1_300);
     assert_eq!(name, "thing.none-selected", "in reach from there");
     assert_eq!(stand, None);
+    w.run.stop();
+    // Somebody else goes to stand there: no place is named that a walk could not end at.
+    let mut w = world(town, vec![create(tray, TRAY, ground(), far)]);
+    let (.., stand) = ask(&mut w, 1);
+    assert_eq!(stand, Some(s), "the same place for the same ask");
+    w.one(200, 1_200, w2(), "test:walk", s.on, to(s))
+        .expect("the other walks to the place named");
+    let (name, said, taken) = ask(&mut w, 1_300);
+    assert_eq!((name.as_str(), said.as_str()), ("out-of-reach", words));
+    assert_eq!(taken, None, "somebody stands there");
     w.run.stop();
     // A block 5 m wide and deep round it, 8 m off: nowhere in reach of it to stand.
     let walled = || put_reach::walled(-6_000, [2_500, 2_500]);
