@@ -7,3 +7,5 @@ let source: CarryHeading | null = null;
 /** Set by the page's carry feed; null (the default): no body holds a native carry. */
 export const setCarryHeading = (f: CarryHeading | null) => { source = f; };
 export const carryHeading: CarryHeading = (entity, t) => (source ? source(entity, t) : null);
+/** As main has it since; here without its shortcut. */
+export const carryHeadings = (): CarryHeading => carryHeading;
