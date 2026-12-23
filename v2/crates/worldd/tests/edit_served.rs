@@ -4175,6 +4175,8 @@ mod defined_assembly;
 mod edge_walk;
 #[path = "edit_served/edit_order.rs"]
 mod edit_order;
+#[path = "edit_served/field_audience.rs"]
+mod field_audience;
 #[path = "edit_served/live_cut_off.rs"]
 mod live_cut_off;
 #[path = "edit_served/live_ground.rs"]
