@@ -17,7 +17,7 @@ function view(tier: LookTier, ...meshes: THREE.Object3D[]) {
   const drawn = { opaque: [], transmissive: [], transparent: [] as { object: THREE.Object3D; material: THREE.Material }[] };
   const renderer = { renderLists: { get: () => drawn }, extensions: { has: () => false } } as unknown as THREE.WebGLRenderer;
   const look = new LookNext({ worldId: 'w', tier, search: '?look=next', renderer, scene, available: true, worlds: { w: world } });
-  const frame = () => look.frame({ light: { setLookScale() {} } } as unknown as LookFrameContext);
+  const frame = (night = 0) => look.frame({ night, light: { setLookScale() {} } } as unknown as LookFrameContext);
   look.scan(scene); frame();
   return { look, scene, drawn, frame, colours: () => scene.children.filter((c) => c.name.startsWith('look: pane colour')) as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>[] };
 }
@@ -25,12 +25,13 @@ const compile = (m: THREE.Mesh) => { const { vertexShader, fragmentShader } = TH
 const state = (m: THREE.Mesh) => { const { blending, blendSrc, blendDst, blendEquation, blendSrcAlpha, blendDstAlpha, blendAlpha, premultipliedAlpha, side, shadowSide } = m.material as THREE.Material; return [blending, blendSrc, blendDst, blendEquation, blendSrcAlpha, blendDstAlpha, blendAlpha, premultipliedAlpha, side, shadowSide, m.renderOrder]; };
 
 void test('a shell without the panes\' numbers keeps the film; one that has them gets thick glass, and its colour drawn twice beside it', () => {
-  const plain = pane('pane-1', false), thick = pane('pane-2', true), before = [plain, thick].map(state), { look, scene, colours } = view('full', plain, thick);
+  const plain = pane('pane-1', false), thick = pane('pane-2', true), before = [plain, thick].map(state), { look, scene, frame, colours } = view('full', plain, thick);
   assert.ok(compile(plain).uniforms.uGlassFilm && !compile(plain).uniforms.uPane); assert.equal((plain.material as THREE.Material).side, THREE.DoubleSide);
   assert.ok(compile(thick).uniforms.uPane && !compile(thick).uniforms.uGlassFilm); assert.equal((thick.material as THREE.Material).side, THREE.FrontSide, 'one side: the colour is not its to draw');
   const [far, near] = colours(); assert.equal(colours().length, 2);
   assert.ok(far.geometry === thick.geometry && near.geometry === thick.geometry);
   assert.ok(far.renderOrder < 0 && 0 < near.renderOrder && near.renderOrder < thick.renderOrder, 'far panes, what stands in the room, near panes, what they mirror');
+  frame(1); assert.ok(far.renderOrder < near.renderOrder && near.renderOrder < 0, 'lit lamps after both'); frame(0); assert.ok(near.renderOrder > 0);
   for (const { material: m, matrix } of [far, near]) {
     assert.deepEqual([m.side, m.blending, m.blendSrc, m.blendDst, m.blendSrcAlpha, m.blendDstAlpha], [THREE.FrontSide, THREE.CustomBlending, THREE.ZeroFactor, THREE.SrcColorFactor, THREE.ZeroFactor, THREE.OneFactor]);
     assert.ok(matrix.equals(thick.matrixWorld));

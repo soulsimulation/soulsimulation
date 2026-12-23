@@ -11,7 +11,7 @@
 //    the power of 1 / 2.2.
 //  - what is mirrored, from the same faces, by the material itself, with every light and patch it has.
 // The colour is drawn in two halves: panes the eye is within first of all see-through things, panes it is outside of last,
-// so a lamp in the hall is tinted by the pane in front of it and not by the pane behind it.
+// so a bubble in the hall is tinted by the pane in front of it and not by the pane behind it. Lit lamps are left out, see below.
 // On phones there is one draw, of the faces turned to the eye: the same colour, and the mirrored light in the glass's hue.
 import * as THREE from 'three';
 import { filmMirror, isFilm, wearFilm } from './glass-film.ts';
@@ -230,7 +230,7 @@ function top(o: THREE.Object3D): { root: THREE.Object3D; visible: boolean } { le
 registerLookFrame({
   id: 'panes', order: 60,
   start: ({ scene }) => () => { for (const m of [...tints.keys()]) if (top(m).root === scene || tints.get(m)!.far.parent === scene) drop(m); },
-  frame({ renderer, scene, record: { glass: v, tone }, tier, changed }) {
+  frame({ renderer, scene, record: { glass: v, tone }, tier, changed, night }) {
     if (changed) {
       const c = new THREE.Color(v.dustColour);
       uniforms.uPane.value.set(Math.max(v.thickness, 1e-3), v.edge, Math.max(v.edgeWidth, 1e-3), v.roughness);
@@ -249,9 +249,12 @@ registerLookFrame({
         const middle = new THREE.Vector3();
         tints.set(mesh, t = { far: colourMesh(mesh, true, middle), near: colourMesh(mesh, false, middle), middle, order: mesh.renderOrder, geometry: mesh.geometry });
         // before, and after, what else is see-through and keeps the usual order; then what the panes mirror
-        t.far.renderOrder = t.order - 0.5; t.near.renderOrder = t.order + 0.5; mesh.renderOrder = t.order + 0.6;
+        t.far.renderOrder = t.order - 0.5; mesh.renderOrder = t.order + 0.6;
         scene.add(t.far, t.near);
       }
+      // a lit lamp is many times brighter than white and stays white through any of these panes; what the screen shows of it
+      // is only white, and would turn green. So after dark see-through things, and the lamps are such, come after the colour
+      t.near.renderOrder = t.order + (night > 0.5 ? -0.25 : 0.5);
       if (!t.far.matrix.equals(mesh.matrixWorld) || changed) {
         if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
         box.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld).getCenter(t.middle); t.middle.y = box.min.y + 0.25 * (box.max.y - box.min.y);
