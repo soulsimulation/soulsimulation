@@ -2685,10 +2685,10 @@ pub(crate) mod support_tests {
             // low beam in the open and only the tilt prevents landing.
             assert!(
                 e.retirement_rest(&Controller::new(), &tree, &mut carry, 6_050_000, None, true)
-                    .is_none()
+                    .is_err()
             );
             let rest = e.retirement_rest(&c, &tree, &mut carry, 6_050_000, None, true);
-            assert_eq!(rest.map(|r| r.0), can_land.then_some([0, 0]));
+            assert_eq!(rest.ok().map(|r| r.0), can_land.then_some([0, 0]));
             if !can_land {
                 assert_eq!(carry.hoist.unwrap().at, h.at);
                 e.retirement_reply(&tree, &carry, Some(h), false);
@@ -2889,7 +2889,7 @@ pub(crate) mod support_tests {
     /// to come down, and is never set down through one that stays held.
     #[test]
     fn i9464_a_load_held_above_another_waits_for_it() {
-        let (mut e, mut tree, _, act) = fixture(None, 400_000);
+        let (mut e, mut tree, c, act) = fixture(None, 400_000);
         let upper = act.target.unwrap();
         let high = e.carries.remove(&upper).unwrap();
         let mut low = high.planning_copy();
@@ -2915,7 +2915,7 @@ pub(crate) mod support_tests {
         e.activities.next = tree.next();
         assert_eq!(e.held_below(upper), Some(lower));
         assert_eq!((e.held_below(lower), e.held_below(apart)), (None, None));
-        assert_eq!(e.kept_turn(&mut tree, 6_000_000), Some(lower));
+        assert_eq!(e.kept_turn(&mut tree, &c, 6_000_000), Some(lower));
         // The lower one is left held: the one beside goes on, and the one above is held too, never tried.
         e.owed.remove(&lower);
         let left = crate::stalled::Left {
@@ -2925,16 +2925,16 @@ pub(crate) mod support_tests {
             at: 1,
         };
         e.left.insert(lower, left);
-        assert_eq!(e.kept_turn(&mut tree, 6_000_000), Some(apart));
+        assert_eq!(e.kept_turn(&mut tree, &c, 6_000_000), Some(apart));
         e.owed.remove(&apart);
         e.carries.remove(&apart);
         e.kept.remove(&apart);
-        assert_eq!(e.kept_turn(&mut tree, 6_000_000), None);
+        assert_eq!(e.kept_turn(&mut tree, &c, 6_000_000), None);
         assert!(!e.owed.contains(&upper));
         // Once it is gone the one above is tried.
         e.carries.remove(&lower);
         e.kept.remove(&lower);
-        assert_eq!(e.kept_turn(&mut tree, 6_000_000), Some(upper));
+        assert_eq!(e.kept_turn(&mut tree, &c, 6_000_000), Some(upper));
     }
 
     #[test]
@@ -3004,7 +3004,6 @@ pub(crate) mod support_tests {
                 .set_apart([all[1].role.clone()].into_iter().collect());
             let carry = e.carries.remove(&key).unwrap();
             let board = carry.board;
-            let ground = carry.ground;
             // Sentinels for the riders on either side in the restore list.
             let mut ids = Minter::new(Scope([0x72; 16]));
             let mut pair = || (ids.mint().unwrap(), ids.mint().unwrap());
@@ -3012,7 +3011,8 @@ pub(crate) mod support_tests {
             e.riding = vec![kept[0], (key, board), kept[1]];
             for (step, index) in order.into_iter().enumerate() {
                 e.activities.next = tree.next();
-                assert!(e.gone_one(&mut tree, &mut c, all[index].soul, 5_000_000, 6_000_000));
+                let gone = e.gone_one(&mut tree, &mut c, all[index].soul, 5_000_000, 6_000_000);
+                assert_eq!(gone, step == 0);
                 assert_eq!(e.riding, kept);
                 let n = tree.node(tree.handle(board).unwrap()).unwrap();
                 if step == 0 {
@@ -3022,15 +3022,105 @@ pub(crate) mod support_tests {
                     assert!(holds.of(all[1 - index].body).is_some());
                     assert!(e.carries.contains_key(&key));
                 } else {
-                    assert_eq!((n.parent(), n.slot()), (Some(ground), None));
-                    assert!(tree.handle(key).is_none());
-                    assert!(!e.carries.contains_key(&key));
+                    // #9493: nobody has judged a landing here, so the last one's body holds on.
+                    assert_eq!(n.parent(), Some(key));
+                    let holds = super::super::holds_on(&tree, key).unwrap();
+                    assert!(holds.of(all[index].body).is_some());
+                    assert!(e.carries.contains_key(&key));
                 }
                 for m in &all {
                     assert!(c.body(m.body).is_some());
                 }
             }
         }
+    }
+
+    /// #9493: the last holder of a load nobody can set down yet. Its client lost, its body holds on, also where this
+    /// build must not work the load out (#9464). Its kind withdrawn, it is let go and the activity ends, as before.
+    #[test]
+    fn i9493_only_a_lost_client_holds_on() {
+        use super::super::{Left, WorldLeave};
+        use crate::stalled::Tried;
+        for (why, left_out) in [
+            (WorldLeave::Gone(5_000_000), None),
+            (WorldLeave::Gone(5_000_000), Some(Tried::No)),
+            (WorldLeave::Gone(5_000_000), Some(Tried::Ended)),
+            (WorldLeave::Withdrawn("souls:kind-withdrawn"), None),
+        ] {
+            let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+            // Its landing is judged beside the clock: with nobody to judge it, it would be on its way down at once.
+            e.judges = matches!(why, WorldLeave::Gone(_)) && left_out.is_none();
+            let key = act.target.unwrap();
+            let all = e.activities.everyone(key).unwrap().to_vec();
+            let board = e.carries[&key].board;
+            e.activities.next = tree.next();
+            assert!(e.gone_one(&mut tree, &mut c, all[0].soul, 5_000_000, 6_000_000));
+            e.no_ground.insert(key);
+            if let Some(tried) = left_out {
+                let left = crate::stalled::Left {
+                    load: Some(board),
+                    build: String::new(),
+                    tried,
+                    at: 1,
+                };
+                e.left.insert(key, left);
+            }
+            e.activities.next = tree.next();
+            let holds_on = matches!(why, WorldLeave::Gone(_));
+            let left = e.leave_for_world(&mut tree, &mut c, key, all[1].soul, why, 6_050_000);
+            // Asked about again when something changes, not every so often: that would keep the world awake.
+            assert!(left != Left::Again, "left out {left_out:?}");
+            assert_eq!(e.activities.members(key).is_some(), holds_on);
+            let n = tree.node(tree.handle(board).unwrap()).unwrap();
+            assert_eq!(n.parent() == Some(key), holds_on);
+            assert_eq!(e.held_on.len(), usize::from(holds_on));
+            if !holds_on {
+                continue;
+            }
+            assert!(e.kept_changed().is_empty(), "nothing changed");
+            assert!(!e.landing_judged(), "and the world may sleep");
+            // Its load lies: it is asked again, once.
+            let carry = e.carries.remove(&key).unwrap();
+            assert_eq!(e.kept_changed(), [(all[1].soul, 5_000_000)]);
+            assert!(e.kept_changed().is_empty());
+            // So it is when another takes hold, and never once its client is back.
+            e.carries.insert(key, carry);
+            e.held_on.insert((key, all[1].soul), (5_000_000, 0));
+            assert_eq!(e.kept_changed(), [(all[1].soul, 5_000_000)]);
+            e.held_on.insert((key, all[1].soul), (5_000_000, 0));
+            e.kept_retain(|_| None);
+            assert!(e.held_on.is_empty());
+        }
+    }
+
+    /// #9493: a load only a lost client's body holds, and nothing takes, is judged at once, then after 1, 2, 4 s and so
+    /// on to 60 s; at once again when a body in its way moves or its crew changes.
+    #[test]
+    fn i9493_a_load_nothing_takes_is_judged_at_a_slowing_pace() {
+        const S: i64 = 1_000_000;
+        let (mut e, _, c, act) = fixture(None, 400_000);
+        let key = act.target.unwrap();
+        assert!(e.slow_due(&c, key, 0), "one not asked slowly always is");
+        e.slow_down(key, 0);
+        let mut now = 0;
+        for wait in [1, 2, 4, 8, 16, 32, 60, 60] {
+            assert!(e.slow_due(&c, key, now));
+            e.slow_judged(&c, key, now);
+            assert!(!e.slow_due(&c, key, now + wait * S - 1));
+            now += wait * S;
+        }
+        // One in its way who has gone since.
+        e.waiting_said.insert(key, [mint_id(900)].into());
+        e.slow_judged(&c, key, now);
+        assert!(!e.slow_due(&c, key, now + S));
+        let slow = e.slow.get_mut(&key).unwrap();
+        slow.near.insert(mint_id(900), Some(Vec3::ZERO));
+        assert!(e.slow_due(&c, key, now + S));
+        e.slow_judged(&c, key, now + S);
+        assert!(e.slow_due(&c, key, now + 2 * S), "and starts anew");
+        e.slow_judged(&c, key, now + 2 * S);
+        e.slow.get_mut(&key).unwrap().crew += 1;
+        assert!(e.slow_due(&c, key, now + 2 * S));
     }
 
     #[test]
@@ -3057,15 +3147,16 @@ pub(crate) mod support_tests {
                 e.prepare_landing(&tree, key, held, now).unwrap();
                 let ready = e.assembled().0.pop().unwrap();
                 e.activities.next = tree.next();
-                assert!(e.gone_one(&mut tree, &mut c, all[index].soul, 5_000_000, now));
-                assert!(e.landing_changed(&tree, &ready, None));
+                let gone = e.gone_one(&mut tree, &mut c, all[index].soul, 5_000_000, now);
+                assert_eq!(gone, k == 0);
+                // #9493: the last one's body holds on, so the landing prepared for it stands.
+                assert_eq!(e.landing_changed(&tree, &ready, None), k == 0);
                 let n = tree
                     .node(tree.handle(board).expect("the load survives its crew"))
                     .unwrap();
                 if k == 1 {
-                    assert!(tree.handle(key).is_none());
-                    assert_eq!((n.parent(), n.slot()), (Some(ground), None));
-                    assert!(!e.carries.contains_key(&key));
+                    assert_eq!(n.parent(), Some(key));
+                    assert!(e.carry_landings.contains_key(&key));
                     break;
                 }
                 assert_eq!(e.activities.everyone(key).unwrap().len(), 1);

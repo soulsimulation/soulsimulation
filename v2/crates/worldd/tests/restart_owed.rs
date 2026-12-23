@@ -608,6 +608,40 @@ fn i9464_a_body_that_leaves_the_world_with_a_load_held_for_good_is_let_go() {
     assert_eq!(where_is(&h.w, h.loads[1]), after, "nothing moves it");
 }
 
+/// #9493: one whose client is lost holds on to such a load, as its body stays: nothing works it out on the clock, and it
+/// is not left in the air with nobody.
+#[test]
+fn i9493_a_lost_client_holds_on_to_a_load_held_for_good() {
+    let mut h = Held::for_good("lost");
+    h.stop();
+    let slow = format!("60000@{}", replica::world_model::show(h.loads[1]));
+    h.start(&[
+        ("WORLDD_TEST_SET_DOWN_MS", &*slow),
+        ("WORLDD_BUILD", "one"),
+        ("WORLDD_GONE_AFTER_MS", "1500"),
+    ]);
+    h.up();
+    let before = where_is(&h.w, h.loads[1]);
+    let mut socket = connect_socket(&h.socket);
+    let rows: Vec<(String, bool)> = (h.w.souls.iter().enumerate())
+        .map(|(i, s)| {
+            let scope = replica::encode::to_hex(&s.scope().0);
+            (
+                format!("soul-{scope}-{}", s.counter()),
+                ![2, 3].contains(&i),
+            )
+        })
+        .collect();
+    let frame = worldd::away::frame(&rows, true);
+    let long = u32::try_from(frame.len()).unwrap();
+    socket.write_all(&long.to_be_bytes()).unwrap();
+    socket.write_all(&frame).unwrap();
+    assert_eq!(h.ends(18), End::Up, "nothing is worked out on the clock");
+    assert!(h.is_held(1), "somebody still holds it");
+    assert_eq!(where_is(&h.w, h.loads[1]), before);
+    assert_eq!(h.health_left(), Some([1, 1]));
+}
+
 /// How long the last of twenty crews waits, its walk refused, for its load to be set down after a restart.
 #[test]
 #[ignore = "a measurement"]
