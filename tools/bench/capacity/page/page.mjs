@@ -91,7 +91,9 @@ function walkers(world, targets) {
       const f = wire.wireFrame(new Uint8Array(m.data)).split(' ');
       if (f[0] === 'outcome' && step === 'outcome') { step = 'on'; counts.signedIn++; again(Math.random() * 4000); return; }
       if (f[0] !== 'answer' || f[1] !== String(seq)) return;
-      if (f[3] === '2') counts.refused++; else if (f[3] === '4') { counts.ended++; counts.as[f[4]] = (counts.as[f[4]] ?? 0) + 1; if (!arrived && f[4] === 'completed') { arrived = true; counts.arrived++; } } else return;
+      const k = f[3] === '2' ? `refused ${f[4]}` : `${f[3]} ${f[4]}`; counts.as[k] = (counts.as[k] ?? 0) + 1;
+      // 3: under way; 1: its receipt, the walk done; 4: ended otherwise
+      if (f[3] === '2') counts.refused++; else if (f[3] === '1') { counts.ended++; if (!arrived) { arrived = true; counts.arrived++; } } else if (f[3] !== '4') return;
       again(Math.random() * 4000);
     };
     ws.onclose = () => { if (on) counts.closed++; clearTimeout(timer); };
@@ -194,6 +196,7 @@ browsersPath();
 const gl = launchArgs({}), server = await chromium.launchServer({ headless: true, args: [...gl.args, '--enable-precise-memory-info'] }), browser = await chromium.connect(server.wsEndpoint());
 let page = null, walk = null;
 const end = async () => { walk?.stop(); await page?.stop().catch(() => {}); page = walk = null; };
+process.on('uncaughtException', async (e) => { console.error(e); await end(); await server.close().catch(() => {}); process.exit(1); }); // never a world left running
 for (const s of ['SIGINT', 'SIGTERM']) process.once(s, async () => { await end(); await server.close(); process.exit(143); });
 try {
   if (o['browser-cpus']) pin(server.process().pid, o['browser-cpus']);
