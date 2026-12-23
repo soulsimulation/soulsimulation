@@ -370,6 +370,19 @@ fn serve_clocked(dir: &Path) -> (Served, Arc<Mutex<Clock>>) {
     (served, Arc::new(Mutex::new(Clock::connect(dir))))
 }
 
+/// The runs of the seats of `ride`, by seat, once the world in `dir` on `clock` has written them.
+fn seat_runs(dir: &Path, clock: &Mutex<Clock>, ride: Id) -> BTreeMap<u64, sim::courses::Table> {
+    use replica::schedule::{F_SEAT_COURSES, course::Course};
+    while clock.lock().unwrap().at() < 30_000_000 {
+        if let Some(Value::Map(m)) = last_set(dir, ride, F_SEAT_COURSES) {
+            let table = |v| Course::read(v).expect("a run").load().expect("it loads");
+            return m.iter().map(|(k, v)| (*k, table(v))).collect();
+        }
+        clock.lock().unwrap().run();
+    }
+    panic!("the ride's runs written");
+}
+
 /// [`serve`] with `envs` too.
 fn serve_env(dir: &Path, envs: &[(&str, &str)]) -> Served {
     let mut child = Command::new(env!("CARGO_BIN_EXE_worldd"))
@@ -773,8 +786,6 @@ fn stand_of(kind: &str, slot: u64) -> [i64; 3] {
 /// rider after a restart in the middle of a run: #8906.)
 #[test]
 fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there() {
-    use replica::schedule::F_SEAT_COURSES;
-    use replica::schedule::course::Course;
     use sim::courses::Table;
     const S: i64 = 1_000_000;
     const RIDES: [&str; 2] = ["carousel", "cable_car"];
@@ -784,18 +795,7 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
     // judge an act as of a tick from before the turn, or answer it after (#9548).
     let (served, clock) = serve_clocked(&dir);
     let now = || clock.lock().unwrap().at();
-    // The rides' seats' runs, as the world writes them.
-    let run_of = |ride: &str| -> BTreeMap<u64, Table> {
-        while now() < 30 * S {
-            if let Some(Value::Map(m)) = last_set(&dir, things[ride], F_SEAT_COURSES) {
-                let table = |v| Course::read(v).expect("a run").load().expect("it loads");
-                return m.iter().map(|(k, v)| (*k, table(v))).collect();
-            }
-            clock.lock().unwrap().run();
-        }
-        panic!("the {ride}'s runs written");
-    };
-    let runs = RIDES.map(|r| (r, run_of(r)));
+    let runs = RIDES.map(|r| (r, seat_runs(&dir, &clock, things[r])));
     let runs: BTreeMap<&str, BTreeMap<u64, Table>> = runs.into_iter().collect();
     let first = |r: &str| &runs[r][&1];
     let left = |t: &Table, at: i64| {
@@ -1012,52 +1012,25 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
 /// from the same unchanged world and written together at the end, so both were put on the one spot.
 #[test]
 fn i8926_two_things_left_on_one_seat_are_put_down_apart() {
-    use replica::schedule::F_SEAT_COURSES;
-    use replica::schedule::course::Course;
-    use sim::courses::Table;
     const S: i64 = 1_000_000;
-    // The carousel's seats' runs as a world writes them; then a new world of the same facts, its clock stepped.
     let d = scratch("i8926-two");
-    let (dir, _, things) = seeded(&d);
-    let served = serve(&dir);
-    let from = answers::now();
-    let runs: BTreeMap<u64, Table> = loop {
-        if let Some(Value::Map(m)) = last_set(&dir, things["carousel"], F_SEAT_COURSES) {
-            break m
-                .iter()
-                .map(|(k, v)| {
-                    (
-                        *k,
-                        Course::read(v).expect("a run").load().expect("it loads"),
-                    )
-                })
-                .collect();
-        }
-        assert!(
-            answers::now() - from < 30 * S,
-            "the carousel's runs written"
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    };
-    drop(served);
-    let _ = std::fs::remove_dir_all(&d);
+    let (dir, lineage, things) = seeded(&d);
+    // The test moves the world's clock, as in the test above: she leaves within the 2.4 s of a turn (#9548).
+    let (served, clock) = serve_clocked(&dir);
+    let now = || clock.lock().unwrap().at();
+    let runs = seat_runs(&dir, &clock, things["carousel"]);
     // A moment when the carousel stands for a minute and more, so that its rider boards.
-    let step = (0..400_000)
-        .map(|s| s * S)
-        .find(|s| {
-            runs[&1]
-                .stopped(answers::now() + s)
-                .ok()
-                .flatten()
-                .is_some_and(|st| (70..100).contains(&(st.left / S)))
+    let from = now();
+    let at = (0..400_000)
+        .map(|s| from + s * S)
+        .find(|at| {
+            let stop = runs[&1].stopped(*at).ok().flatten();
+            stop.is_some_and(|st| (70..100).contains(&(st.left / S)))
         })
         .expect("a moment when it stands");
-    let d = scratch("i8926-two-stepped");
-    let (dir, lineage, things) = seeded(&d);
-    std::fs::write(dir.with_file_name("step"), step.to_string()).unwrap();
-    let now = || answers::now() + step;
-    let served = serve(&dir);
-    let ((mut soul, body), ride) = (born(&dir, 1, lineage), things["carousel"]);
+    clock.lock().unwrap().run_to(at);
+    let (mut soul, body) = born_on(&dir, 1, lineage, Some(&clock));
+    let ride = things["carousel"];
     let bowls = [things["bowl"], things["bowl_2"]];
     for b in bowls {
         soul.act("eden:pick_up", Some(body), item(b))
@@ -1069,10 +1042,10 @@ fn i8926_two_things_left_on_one_seat_are_put_down_apart() {
     assert_eq!(on, ride, "aboard the carousel");
     let turns = &runs[&slot.expect("in a seat")];
     let until = |what: &str, when: &dyn Fn(i64) -> bool| {
-        let from = answers::now();
+        let from = now();
         while !when(now()) {
-            assert!(answers::now() - from < 200 * S, "{what} comes");
-            std::thread::sleep(Duration::from_millis(20));
+            assert!(now() - from < 200 * S, "{what} comes");
+            clock.lock().unwrap().run();
         }
     };
     until("the carousel's turn", &|at| {
