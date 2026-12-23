@@ -23,5 +23,8 @@ case "$1" in
   film) taskset -a -c -p 32-39 $$ > /dev/null; OUT=$HERE/.local/out-$(date +%m%d-%H%M); mkdir -p "$OUT"; uptime
     film() { ( cd "$1" && set -a && . .local/engine.env && set +a && CUDA_VISIBLE_DEVICES=0 node "$HERE/tools/smooth/rig/rig.mjs" --out "$OUT/$2" --name "$2" --film --souls 1 --trips live --browser-cpus 24-31 ); }
     film "$2" lock && film "$HERE" page; rc=$?; uptime; echo "out $OUT, exit $rc"; exit $rc ;;
+  held) taskset -a -c -p 32-39 $$ > /dev/null; OUT=$HERE/.local/out-$(date +%m%d-%H%M); mkdir -p "$OUT"; uptime   # each waking part 0.9 s late (#9792)
+    held() { ( cd "$1" && set -a && . .local/engine.env && set +a && CUDA_VISIBLE_DEVICES=0 node "$HERE/tools/smooth/rig/rig.mjs" --out "$OUT/$2" --name "$2" --seconds "${SECS:-200}" --trips live --browser-cpus 24-31 --souls 1 --pause 1000,2000,3000,5000 --control waking ); }
+    held "$2" before && held "$HERE" after; rc=$?; uptime; echo "out $OUT, exit $rc"; exit $rc ;;
   *) echo "page | build | measure <checkout of 0.197>"; exit 2 ;;
 esac

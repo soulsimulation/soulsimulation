@@ -52,7 +52,8 @@ const PAUSES = o.pause?.split(',').map(Number); let turn = 0, pair = 0;
 // the film: the cable car sets off every 180 s + its way (world time is unix time, s); the walker leaves the door 11 s after,
 // stands 3 s at the lower station as the car comes in, and walks back
 const CAR = 'e_3a251341', DOOR = 'e_5546f74e', CAR_FIRST = 1798038562.5107, CAR_EVERY = 203.978653;
-const nextCar = (after) => CAR_FIRST + Math.ceil((after - CAR_FIRST) / CAR_EVERY) * CAR_EVERY;
+// every other trip comes down into the lower station
+const DOWN = CAR_FIRST + CAR_EVERY, nextCar = (after) => DOWN + Math.ceil((after - DOWN) / (2 * CAR_EVERY)) * 2 * CAR_EVERY;
 const film = { door: null, stop: null, wake: null, back: null, car: null };
 const filmWait = () => { const now = Date.now() / 1000;
   if (turn === 1) { film.door = now; film.car = nextCar(now + 25); return Math.max(0, (film.car + 11 - now) * 1000); }
@@ -156,8 +157,9 @@ const INIT = `(() => {
   const P = window.__rig = { on: false, frames: [], parts: [], samples: [], long: [], bodies: [], pointers: [] }, wall = () => performance.timeOrigin + performance.now();
   try { new PerformanceObserver((l) => { if (P.on) for (const e of l.getEntries()) P.long.push([performance.timeOrigin + e.startTime, e.duration]); }).observe({ type: 'longtask' }); } catch {}
   const W = window.Worker;
-  window.Worker = class extends W { constructor(...a) { super(...a); let kept = null, passing = false; this.addEventListener('message', (e) => { const m = e.data; if (passing) return;
-    if (P.hold === 'page' && P.on && (kept || (m?.t === 'part' && m.p.number % 16 === 5))) { e.stopImmediatePropagation(); if (kept) kept.push(m); else { kept = [m]; setTimeout(() => { const l = kept; kept = null; passing = true; for (const d of l) this.dispatchEvent(new MessageEvent('message', { data: d })); passing = false; }, 700); } } if (m?.t === 'pointer') { if (P.on) P.pointers.push([wall(), m.p.newestTo, m.p.quietUntil, m.p.asks?.asked ?? 0, m.p.asks?.early ?? 0]); return; } if (m?.t !== 'part') return;
+  window.Worker = class extends W { constructor(...a) { super(...a); let kept = null, passing = false, lastTo = Infinity; this.addEventListener('message', (e) => { const m = e.data; if (passing) return;
+    const wakes = m?.t === 'part' && m.p.from > lastTo; if (m?.t === 'part') lastTo = m.p.to;
+    if (P.on && (P.hold === 'page' && (kept || (m?.t === 'part' && m.p.number % 16 === 5)) || P.hold === 'waking' && (kept || wakes))) { e.stopImmediatePropagation(); if (kept) kept.push(m); else { kept = [m]; setTimeout(() => { const l = kept; kept = null; passing = true; for (const d of l) this.dispatchEvent(new MessageEvent('message', { data: d })); passing = false; }, P.hold === 'waking' ? 900 : 700); } } if (m?.t === 'pointer') { if (P.on) P.pointers.push([wall(), m.p.newestTo, m.p.quietUntil, m.p.asks?.asked ?? 0, m.p.asks?.early ?? 0]); return; } if (m?.t !== 'part') return;
     const p = m.p, at = wall(); P.parts.push([at, p.number, p.from, p.to]); for (const s of p.samples) P.samples.push([at, s[0], s[1], s[2], s[3], s[4], s[5], s[6]]); }); } };
   // how far the machine's clock is ahead of the page's own (the page's drifts from it by some ms over an hour)
   P.clock = () => { let d = Infinity; for (let i = 0; i < 4000; i++) d = Math.min(d, -(Date.now() - wall())); return [wall(), -d - 0.5]; };
