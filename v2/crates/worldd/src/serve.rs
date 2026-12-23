@@ -2524,7 +2524,8 @@ std::thread_local! {
     static BETWEEN: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
 }
 
-/// Whether `path` is a folder of its own, no link; one that is not there is made.
+/// Whether `path` is a folder of its own, no link; one that is not there is made. A start and the archive's copies both
+/// make `history`, on threads of their own: one made by the other meanwhile is judged by the same look.
 fn own_folder(path: &Path) -> std::io::Result<bool> {
     let own = |m: std::fs::Metadata| m.is_dir() && !m.file_type().is_symlink();
     match std::fs::symlink_metadata(path) {
@@ -2535,7 +2536,12 @@ fn own_folder(path: &Path) -> std::io::Result<bool> {
     if let Some(other) = BETWEEN.take() {
         other();
     }
-    std::fs::create_dir(path).map(|()| true)
+    match std::fs::create_dir(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            std::fs::symlink_metadata(path).map(own)
+        }
+        made => made.map(|()| true),
+    }
 }
 
 /// Public navigation only: the same restored header/root as the live writer, beside the history export.
