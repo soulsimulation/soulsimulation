@@ -1,0 +1,107 @@
+# Trial, never merged: what the page does between the first byte and the arrival card going, with 200 Souls (#8116).
+name: trial-opening-200
+on:
+  push:
+    branches: [trial/opening-200]
+permissions:
+  contents: read
+  actions: read
+env:
+  # a run of this workflow whose engine and page are used again; empty: build them
+  BUILT_BY: ''
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Rust
+        if: env.BUILT_BY == ''
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          rustup target add wasm32-unknown-unknown
+      - name: The engine's programs, release, and the reader's package
+        if: env.BUILT_BY == ''
+        working-directory: v2
+        run: |
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -p driver
+          cargo build --release --locked -p supervisor
+          cargo build --release --locked -p assets --bin assets-check
+          cargo build --release --locked -p directoryd --bin register-world
+          bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          mkdir -p out/bin; find target/release -maxdepth 1 -type f -perm -u+x -exec cp {} out/bin/ \;; strip out/bin/* 2>/dev/null || true; cp -R target/wasm-load/pkg out/pkg; ls -la out/bin; tar czf engine.tgz -C out .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.BUILT_BY == ''
+        with: { name: engine, path: v2/engine.tgz, retention-days: 3 }
+  measure:
+    needs: engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2]
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.e2e/browsers
+      BRAIN_MODE: fake
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - run: pnpm --filter @souls/web exec playwright install --with-deps --only-shell chromium
+      - name: The engine, from the job before or an earlier run
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh run download "${BUILT_BY:-$GITHUB_RUN_ID}" --repo "$GITHUB_REPOSITORY" --name engine --dir dl
+          mkdir -p "$RUNNER_TEMP/engine"; tar xzf dl/engine.tgz -C "$RUNNER_TEMP/engine"; rm -rf dl
+      - name: The page, with its source names
+        run: |
+          pnpm --filter @souls/web exec vite build --sourcemap --logLevel warn; pnpm build:viewer
+          npm ci --prefix v2/web --no-audit --no-fund; (cd v2/web && V2_REPLICA_PKG="$RUNNER_TEMP/engine/pkg" npx vite build --logLevel warn)
+          bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: Keep the page's source names
+        if: matrix.run == 1
+        run: mkdir -p names && cp apps/web/dist/assets/*.js.map names/ && tar czf names.tgz names
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.run == 1
+        with: { name: names, path: names.tgz, retention-days: 5 }
+      - name: The opening
+        env: { V2_BIN: '${{ runner.temp }}/engine/bin', V2_REPLICA_PKG: '${{ runner.temp }}/engine/pkg', SOULS_REPLICA_PKG: '${{ runner.temp }}/engine/pkg' }
+        run: |
+          lscpu | head -20; node --version
+          export V2_WEB="$PWD/v2/web/dist"
+          for size in 200 12; do
+            taskset -c 0,1 node tools/bench/capacity/page/page.mjs --opening --allow-software --souls $size --tiers desktop,small --cameras free --repeats 2 --profile-at 0 --gather-sec 120 --browser-cpus 2,3 --out "$RUNNER_TEMP/opening/$size" 2>&1 | cut -c1-900 || echo "size $size failed"
+          done
+          find "$RUNNER_TEMP/opening" -maxdepth 2 | head -40
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: opening-${{ matrix.run }}
+          path: |
+            ${{ runner.temp }}/opening/*/opening-*
+            ${{ runner.temp }}/opening/*/results.json
+            ${{ runner.temp }}/opening/*/w*/*.log
+            ${{ runner.temp }}/opening/*/w*/logs/
+          if-no-files-found: warn
+          retention-days: 5

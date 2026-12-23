@@ -39,9 +39,10 @@ import { costs, frameStats, quantile, table } from './page-stats.mjs';
 const ROOT = resolve(import.meta.dirname, '../../../..');
 const { values: o } = parseArgs({ options: { souls: { type: 'string', default: '12,50,200,500' }, tiers: { type: 'string', default: 'desktop,laptop,phone' }, cameras: { type: 'string', default: 'free,live' },
   repeats: { type: 'string', default: '2' }, 'measure-sec': { type: 'string', default: '30' }, 'warm-sec': { type: 'string', default: '15' }, radius: { type: 'string', default: '30' }, 'profile-at': { type: 'string', default: '12,50,200,500' },
-  out: { type: 'string' }, ab: { type: 'string' }, 'browser-cpus': { type: 'string' }, hour: { type: 'string', default: '12:00' }, 'gather-sec': { type: 'string', default: '900' }, 'allow-software': { type: 'boolean', default: false } } });
+  out: { type: 'string' }, ab: { type: 'string' }, 'browser-cpus': { type: 'string' }, hour: { type: 'string', default: '12:00' }, 'gather-sec': { type: 'string', default: '900' }, 'allow-software': { type: 'boolean', default: false }, opening: { type: 'boolean', default: false } } });
 const list = (s) => s.split(',').filter(Boolean), SIZES = list(o.souls).map(Number), TIERS = list(o.tiers), CAMERAS = list(o.cameras), REPEATS = Number(o.repeats), PROFILE_AT = new Set(list(o['profile-at']).map(Number));
 const TIER = { desktop: { slow: 1, context: { viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 }, query: '' }, laptop: { slow: 2, context: { viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 }, query: '' },
+  small: { slow: 1, context: { viewport: { width: 320, height: 180 }, deviceScaleFactor: 1 }, query: '' },
   phone: { slow: 4, context: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }, query: 'quality=phone' } };
 for (const t of TIERS) if (!TIER[t]) throw new Error(`--tiers ${Object.keys(TIER)}`);
 const VARIANTS = o.ab ? o.ab.split(';').map((x) => { const k = x.indexOf('='); return k < 0 ? { name: x, query: '' } : { name: x.slice(0, k), query: x.slice(k + 1) }; }) : [{ name: null, query: '' }];
@@ -110,6 +111,7 @@ function walkers(world, targets) {
 // ------------------------------------------------------------------ the page
 // Before the app loads: frame timestamps, draws and triangles a frame, long tasks, and when a stream part arrives.
 const INIT = `(() => {
+  performance.setResourceTimingBufferSize(20000);
   const P = window.__pageBench = { frames: [], perFrame: [], long: [], parts: [], on: false, draws: 0, tris: 0, moved: null, plain: [], followed: null, near: null, group: null, looked: 0 };
   try { new PerformanceObserver((l) => { for (const e of l.getEntries()) P.long.push([e.startTime, e.duration]); }).observe({ type: 'longtask', buffered: true }); } catch {}
   const first = new Map();
@@ -156,6 +158,20 @@ function sourceNames() {
 }
 const naming = sourceNames();
 
+/** Trial only: a trace of the whole browser from before the page is asked for until a second after the card has gone. */
+async function opening(browser, page, url, shot) {
+  const { gzipSync } = await import('node:zlib'), CARD = () => performance.getEntriesByName('sim:card-done').length > 0;
+  await browser.startTracing(page, { categories: ['-*', 'devtools.timeline', 'blink.user_timing', 'loading', 'v8.execute', 'gpu', 'disabled-by-default-devtools.timeline', 'disabled-by-default-v8.cpu_profiler'] });
+  let went = false, buf = null;
+  try { await page.goto(url, { waitUntil: 'commit', timeout: 180_000 }); went = await page.waitForFunction(CARD, null, { timeout: 420_000, polling: 250 }).then(() => true, () => false); if (went) await sleep(1000); } finally { buf = await browser.stopTracing(); }
+  const row = await page.evaluate(() => { const n = performance.getEntriesByType('navigation')[0], P = window.__pageBench, w = window.__soulsEntity; return { origin: performance.timeOrigin, firstByteMs: n?.responseStart ?? null, marks: performance.getEntriesByType('mark').filter((m) => m.name.startsWith('sim:')).map((m) => [m.name.slice(4), Math.round(m.startTime)]),
+    long: P.long.map(([a, d]) => [Math.round(a), Math.round(d)]), plain: P.plain.slice(0, 400), souls: w?.residents?.().length ?? null, res: performance.getEntriesByType('resource').map((e) => [e.name.replace(/^https?:\/\/[^/]+/, '').slice(0, 160), e.initiatorType, Math.round(e.startTime), Math.round(e.responseStart), Math.round(e.responseEnd), e.transferSize, e.decodedBodySize]) }; });
+  let n = 1; while (existsSync(join(OUT, `opening-${n}.json.gz`))) n++;
+  writeFileSync(join(OUT, `opening-${n}.json.gz`), gzipSync(buf)); writeFileSync(join(OUT, `opening-${n}.row.json`), JSON.stringify({ url: url.replace(/^https?:\/\/[^/]+/, ''), size: page.viewportSize(), load: loadavg(), went, ...row }));
+  await page.screenshot({ path: join(OUT, `opening-${n}.png`), timeout: 120_000 }).catch(() => {});
+  return { error: `opening ${n}: card ${row.marks.find(([m]) => m === 'card-done')?.[1] ?? 'did not go'} ms, first byte ${Math.round(row.firstByteMs ?? -1)} ms, ${row.souls} Souls, trace ${(buf.length / 1e6).toFixed(0)} MB; ${JSON.stringify(row.marks)}` };
+}
+
 async function arm(browser, url, tier, { shot, profile }) {
   const ctx = await browser.newContext({ ...TIER[tier].context, locale: 'en-US' });
   try {
@@ -165,6 +181,7 @@ async function arm(browser, url, tier, { shot, profile }) {
     page.on('pageerror', (e) => errors.push(String(e?.message ?? e).slice(0, 200)));
     ctx.on('requestfinished', async (r) => { if (!measuring) return; const s = await r.sizes().catch(() => null); if (s) read += s.responseBodySize + s.responseHeadersSize; });
     if (TIER[tier].slow > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate: TIER[tier].slow });
+    if (o.opening) return await opening(browser, page, url, shot);
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 180_000 });
     const marks = () => page.evaluate(() => performance.getEntriesByType('mark').filter((m) => m.name.startsWith('sim:')).map((m) => [m.name.slice(4), +(m.startTime / 1000).toFixed(1)])).catch(() => null);
     const profiled = async (ms) => { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start'); await sleep(ms); return (await cdp.send('Profiler.stop')).profile; };
