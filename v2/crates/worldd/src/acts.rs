@@ -8053,9 +8053,15 @@ impl Acts {
 
     /// `body` goes out of the world for good at world time `now`: whatever it is in the middle of ends now, with all it
     /// holds of any thing and the act that waits behind it ([`Forms::gone`]). Called while the body is still the
-    /// controller's, before its node is removed.
-    pub fn gone(&mut self, tree: &Tree, bodies: Option<&mut Bodies>, body: Id, now: Micros) {
-        self.with(tree, bodies, (0, now), |forms, w| forms.gone(w, body, now));
+    /// controller's, before its node is removed: what is returned is written on that node first.
+    pub fn gone(
+        &mut self,
+        tree: &Tree,
+        bodies: Option<&mut Bodies>,
+        body: Id,
+        now: Micros,
+    ) -> Vec<Effect> {
+        self.with(tree, bodies, (0, now), |forms, w| forms.gone(w, body, now))
     }
 
     /// The clock committed this form's effects with their maps, or refused them; resume its hand boundary.
