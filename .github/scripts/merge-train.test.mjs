@@ -150,7 +150,6 @@ test('next: oldest eligible PR first; an unapproved T3 is skipped with one comme
   const r = next({ repo: 'o/r', maintainer: M, api });
   assert.equal(r.pr, 9);
   assert.equal(r.tier, 'T0');
-  assert.equal(r.same_repo, true);
   assert.equal(r.more, true);
   assert.deepEqual(r.skipped, [{ pr: 5, tier: 'T3', why: 'awaiting-approval' }]);
   assert.equal(comments.length, 1);
@@ -548,6 +547,38 @@ test('queue: an unapproved T3 is not enqueued; an approved one is', () => {
   assert.deepEqual(queueTrain({ prs: { 20: {} }, files, approved: [20] }).run().enqueued, [20]);
 });
 
+const FORK = sha => ({ head: { ref: 'main', sha, repo: { full_name: 'someone/r' } } });
+
+test('queue: a fork\'s PR is refused whatever its labels, with one log line and nothing on the PR; our own go as before', t => {
+  const log = t.mock.method(console, 'error', () => {});
+  const labels = ['merge:ready', 'approved:maintainer', 'needs:rebase'].map(name => ({ name }));
+  const q = queueTrain({ prs: { 20: { ...FORK('f20'), labels }, 21: {}, 22: { head: { ref: 'x', sha: 'g22', repo: null } } }, approved: [20] });
+  const r = q.run();
+  assert.deepEqual([r.pr, r.enqueued, r.cleared], ['', [21], []]);
+  assert.deepEqual(q.reads.enqueued, [[21, 'h21']]);
+  assert.deepEqual(r.skipped, [{ pr: 20, why: 'fork' }, { pr: 22, why: 'fork' }], 'a deleted fork is a fork too');
+  assert.deepEqual([q.reads.comments, q.reads.unlabeled, q.reads.ejected, q.reads.held], [[], [], [], []], 'nothing is written on it');
+  for (const n of [20, 22]) assert.equal(log.mock.calls.filter(c => c.arguments[0].includes(`#${n} `)).length, 1);
+  assert.match(log.mock.calls[0].arguments[0], /#20 is from a fork, so the train does not take it/);
+});
+
+test('queue: a fork\'s PR pushed to after its label is refused at the new head, and so is one a maintainer queued by hand', t => {
+  t.mock.method(console, 'error', () => {});
+  const prs = { 20: FORK('read') }, state = {}, q = queueTrain({ prs, state });
+  assert.deepEqual(q.run().enqueued, []);
+  prs[20] = FORK('pushed-after'); // the label stays on; GitHub has turned any auto-merge off
+  assert.deepEqual(q.run().enqueued, []);
+  state[20] = { autoMergeRequest: { enabledAt: 'now' } }; // the maintainer's own auto-merge is left as it is
+  assert.deepEqual(q.run().skipped, [{ pr: 20, why: 'fork' }]);
+  assert.deepEqual([q.reads.enqueued, q.reads.held], [[], []]);
+});
+
+test('landing (no queue): a fork\'s PR is not picked either', t => {
+  t.mock.method(console, 'error', () => {});
+  const r = train({ files: ['apps/web/src/x.ts'], pr: FORK('f20') }).run();
+  assert.deepEqual([r.pr, r.skipped], ['', [{ pr: 20, why: 'fork' }]]);
+});
+
 test('queue: hold undoes what is there; a drop ejects only a PR still labelled and neither merged nor back in', () => {
   assert.deepEqual(holdAction({ isInMergeQueue: true, autoMergeRequest: { enabledAt: 'x' } }), ['dequeuePullRequest', 'id']);
   assert.deepEqual(holdAction({ autoMergeRequest: { enabledAt: 'x' } }), ['disablePullRequestAutoMerge', 'pullRequestId']);
@@ -577,6 +608,19 @@ test('workflow: only a label being added starts the train or the kick; removing 
   for (const label of ['merge:ready', 'approved:maintainer']) {
     assert.match(yml, new RegExp(`github\\.event\\.action == 'labeled' && github\\.event\\.label\\.name == '${label}'`));
   }
+});
+
+test('workflow: the relays run for this repository\'s own branches only; a fork\'s read-only token could not dispatch', async () => {
+  const { readFileSync } = await import('node:fs');
+  const own = 'github.event.pull_request.head.repo.full_name == github.repository';
+  const cond = (file, job) => {
+    const yml = readFileSync(new URL(`../workflows/${file}`, import.meta.url), 'utf8'), at = yml.indexOf(`\n  ${job}:\n`);
+    return yml.slice(yml.indexOf('    if: >-\n', at) + 11, yml.indexOf('\n    runs-on:', at)).replace(/\s+/g, ' ').trim();
+  };
+  const kick = cond('merge-train.yml', 'kick');
+  assert.ok(kick.startsWith(`${own} && ( (`) && kick.endsWith("'approved:maintainer'))"), 'the guard covers every branch of the or');
+  assert.ok(cond('merge-train.yml', 'relay-exit').startsWith(`github.event_name == 'pull_request' && ${own} && (`));
+  assert.equal(cond('restack.yml', 'relay'), `github.event_name == 'pull_request' && github.event.pull_request.merged == true && ${own}`);
 });
 
 test('workflow: no pull_request_target (#1597); PR events only relay to main\'s copy, with no checkout or secret', async () => {
