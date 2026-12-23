@@ -1,6 +1,6 @@
 {
  "format": "souls-form-cases/1",
- "about": "eden:calendar_entry (#3703, revised for #6483): a notice of something that happens. Its poster writes its words, start and end (post), once; any Soul says it will come or not (show_interest, drop_interest), each its own link; its poster takes it down. The revision adds part_of, the one programme item it is a part of: a link a creator's programme edit makes (souls-god event --programme), which no form writes, since a form links only its actor. #7911: a notice a creator tied to a thing (its place link) is not posted again by a Soul: its end ends what is held at that thing.",
+ "about": "eden:calendar_entry (#3703, revised for #6483): a notice of something that happens. Its poster writes its words, start and end (post), once; any Soul says it will come or not (show_interest, drop_interest), each its own link; its poster takes it down. The revision adds part_of, the one programme item it is a part of: a link a creator's programme edit makes (souls-god event --programme), which no form writes, since a form links only its actor. #7911: a notice a creator tied to a thing (its place link) is not posted again by a Soul: its end ends what is held at that thing. Blank and in the hand, it goes back on the nearest board (put_back); with words on it, or tied by the creator, it stays.",
  "cases": [
   {
    "name": "post_every_need_met",
@@ -528,6 +528,344 @@
     "need": 0,
     "reason": "not_linked",
     "says": "not_your_notice"
+   }
+  },
+  {
+   "name": "put_back_blank_in_the_hand",
+   "act": {
+    "this": "t1",
+    "form": "put_back",
+    "args": {
+     "board": "nb"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "fields": {},
+      "links": {
+       "poster": [],
+       "interested": [],
+       "part_of": [],
+       "place": []
+      }
+     },
+     "nb": {
+      "kind": "eden:notice_board"
+     },
+     "b1": {
+      "hands": {
+       "left": "t1",
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "put_back_with_words_by_its_poster",
+   "act": {
+    "this": "t1",
+    "form": "put_back",
+    "args": {
+     "board": "nb"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "fields": {
+       "words": "w1"
+      },
+      "links": {
+       "poster": [
+        "b1"
+       ],
+       "interested": [],
+       "part_of": [],
+       "place": []
+      }
+     },
+     "nb": {
+      "kind": "eden:notice_board"
+     },
+     "b1": {
+      "hands": {
+       "left": "t1",
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "fix": {
+     "form": "take_down"
+    }
+   }
+  },
+  {
+   "name": "put_back_with_someone_elses_words",
+   "act": {
+    "this": "t1",
+    "form": "put_back",
+    "args": {
+     "board": "nb"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "fields": {
+       "words": "w1"
+      },
+      "links": {
+       "poster": [
+        "b2"
+       ],
+       "interested": [],
+       "part_of": [],
+       "place": []
+      }
+     },
+     "nb": {
+      "kind": "eden:notice_board"
+     },
+     "b1": {
+      "hands": {
+       "left": "t1",
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "fix": null
+   }
+  },
+  {
+   "name": "put_back_not_held",
+   "act": {
+    "this": "t1",
+    "form": "put_back",
+    "args": {
+     "board": "nb"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "fields": {},
+      "links": {
+       "poster": [],
+       "interested": [],
+       "part_of": [],
+       "place": []
+      }
+     },
+     "nb": {
+      "kind": "eden:notice_board"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "not_held",
+    "need": 3,
+    "fix": {
+     "step": "take",
+     "thing": "t1"
+    }
+   }
+  },
+  {
+   "name": "put_back_tied_to_a_thing",
+   "act": {
+    "this": "t1",
+    "form": "put_back",
+    "args": {
+     "board": "nb"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "fields": {},
+      "links": {
+       "poster": [],
+       "interested": [],
+       "part_of": [],
+       "place": [
+        "t2"
+       ]
+      }
+     },
+     "nb": {
+      "kind": "eden:notice_board"
+     },
+     "b1": {
+      "hands": {
+       "left": "t1",
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "t2": {
+      "kind": "eden:calendar_entry",
+      "fields": {},
+      "links": {
+       "poster": [],
+       "interested": [],
+       "part_of": [],
+       "place": []
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 1
+   }
+  },
+  {
+   "name": "put_back_part_of_a_programme",
+   "act": {
+    "this": "t1",
+    "form": "put_back",
+    "args": {
+     "board": "nb"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "fields": {},
+      "links": {
+       "poster": [],
+       "interested": [],
+       "part_of": [
+        "t2"
+       ],
+       "place": []
+      }
+     },
+     "nb": {
+      "kind": "eden:notice_board"
+     },
+     "b1": {
+      "hands": {
+       "left": "t1",
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "t2": {
+      "kind": "eden:calendar_entry",
+      "fields": {},
+      "links": {
+       "poster": [],
+       "interested": [],
+       "part_of": [],
+       "place": []
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 2
    }
   }
  ]

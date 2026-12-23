@@ -48,6 +48,7 @@ import { layerDraws } from '../v2-engine/layer-draws.ts';
 import { kindState, type Fields, type StateDef } from '../v2-engine/source/kinds-state.ts';
 import { kindEntriesGeneration, kindEntry } from '../v2-engine/kind-entries.ts';
 import type { LookRow } from '../../../../packages/form-rules/src/looks.ts';
+import { strikesOf, type Strike, type Struck } from '../gen-mesh/struck.ts';
 
 export type Member = { body: string; role: string | null; soul: string | null };
 export type Activity = {
@@ -141,6 +142,8 @@ function slim(n: NodeRec): Node {
   };
 }
 
+/** #10095: the most strikes kept: some seconds of a busy place. */
+const STRUCK_MOST = 64;
 /** #6832: a kind's looks table and state fields from its canonical entry bytes; null when its table plays no tune. */
 type Sounding = { table: LookRow[]; state: Record<string, StateDef> };
 /** #6832: the kind whose entry a thing follows: its own, or the entry an imported thing borrows (import-eden's field 27,
@@ -266,7 +269,7 @@ export class WorldFacts {
       if (toldOf(n) && (!was || restated(was, n))) added.push([n.id, was ? 'state' : 'added']);
       this.nodes.set(n.id, n);
       this.byEntity.set(entityOfNode(n), n.id);
-      if (rec.defines && rec.entry) { this.defined.set(rec.defines, rec.entry); this.sounding.delete(rec.defines); }
+      if (rec.defines && rec.entry) { this.defined.set(rec.defines, rec.entry); this.sounding.delete(rec.defines); this.strikesBy.delete(rec.defines); }
       if (n.soul) this.bodyBySoul.set(n.soul, n.id);
       if (n.links) this.linked.add(n.id);
       if (n.crew) this.crews.add(n.id);
@@ -276,6 +279,13 @@ export class WorldFacts {
       const n = h.field !== undefined ? this.nodes.get(h.node) : undefined;
       if (n && toldOf(n) && !added.some(([id]) => id === h.node)) added.push([h.node, 'state']);
     }
+    // #10095: a set that names an event with a sound (a chime rung), heard once where its thing is
+    if (t !== null) for (const h of happened) {
+      const n = h.field !== undefined ? this.nodes.get(h.node) : undefined;
+      const hit = n && this.strikes(entryOf(n)).find((s) => s.field === h.field && (s.to === null || s.to === h.to)), place = hit?.sounds.length ? this.pose(h.node)?.p : null;
+      if (hit && place) this.strucks.push({ at: h.at, place, sounds: hit.sounds });
+    }
+    if (this.strucks.length > STRUCK_MOST) this.strucks = this.strucks.slice(-STRUCK_MOST);
     // (placed once every record of the part is in: a thing added with its parent)
     for (const [id, what] of added) tell(id, what);
     if (told.length) {
@@ -399,6 +409,22 @@ export class WorldFacts {
     return k;
   }
   private soundingGen = -1;
+
+  /** #10095: the sets of a kind that strike a sound (gen-mesh/struck.ts), and what struck lately, oldest first. */
+  private strikes(kind: string): readonly Strike[] {
+    if (this.strikesGen !== kindEntriesGeneration()) { this.strikesGen = kindEntriesGeneration(); this.strikesBy.clear(); }
+    let k = this.strikesBy.get(kind);
+    if (!k) {
+      const bytes = this.defined.get(kind) ?? kindEntry(kind.split('@')[0]);
+      try { k = bytes ? strikesOf(JSON.parse(new TextDecoder().decode(bytes))) : []; } catch { k = []; }
+      this.strikesBy.set(kind, k);
+    }
+    return k;
+  }
+  private strikesBy = new Map<string, readonly Strike[]>();
+  private strikesGen = -1;
+  private strucks: Struck[] = [];
+  struck(): readonly Struck[] { return this.strucks; }
 
   /** #6832: the looks table of the thing the page draws as `entity`, as its kind's published entry has it, its state by
    *  field name from its node's fields, each enum field's values, and where it is (metres); null when the page holds no
