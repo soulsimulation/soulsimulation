@@ -16,7 +16,8 @@ export const SLOPE_MB_H = 5, END_PCT = 10, WARM_MIN = 20, BUCKET_MIN = 5;
 
 export const median = (xs) => { const s = xs.filter(Number.isFinite).sort((a, b) => a - b); if (!s.length) return null; const k = s.length >> 1; return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2; };
 
-/** Least squares over [{x, y}] → {slope, noise}: noise is the points' standard deviation about the line. Null under 3. */
+/** Least squares over [{x, y}] → {slope, noise, error}: noise is the points' standard deviation about the line, error
+ *  the slope's standard error from it: a slope within twice its error of the bar says little either way. Null under 3. */
 export function fit(points) {
   const n = points.length;
   if (n < 3) return null;
@@ -25,7 +26,8 @@ export function fit(points) {
   if (!sxx) return null;
   const slope = points.reduce((a, p) => a + (p.x - mx) * (p.y - my), 0) / sxx;
   const rest = points.reduce((a, p) => a + (p.y - my - slope * (p.x - mx)) ** 2, 0);
-  return { slope, noise: Math.sqrt(rest / (n - 2)) };
+  const noise = Math.sqrt(rest / (n - 2));
+  return { slope, noise, error: noise / Math.sqrt(sxx) };
 }
 
 /** Each `bucket` minutes' median of `key`, from minute `from` to `to` → [{m: the bucket's middle, v}] */
@@ -49,10 +51,10 @@ export function barOf(words) {
 /** One process's row. A process with too few medians for a line has no verdict but `not measured`: never a pass. */
 export function row(name, samples, { slopeMbH = SLOPE_MB_H, endPct = END_PCT, ...span } = {}) {
   const ms = medians(samples, span), line = fit(ms.map((p) => ({ x: p.m / 60, y: p.v })));
-  if (!line) return { name, first: ms[0]?.v ?? null, last: ms.at(-1)?.v ?? null, slope: null, noise: null, pct: null, verdict: 'not measured' };
+  if (!line) return { name, first: ms[0]?.v ?? null, last: ms.at(-1)?.v ?? null, slope: null, noise: null, error: null, pct: null, verdict: 'not measured' };
   const first = ms[0].v, last = ms.at(-1).v, pct = first ? ((last - first) / first) * 100 : 0;
   const over = [line.slope > (typeof slopeMbH === 'function' ? slopeMbH(name) : slopeMbH) && 'slope', pct > endPct && 'end'].filter(Boolean);
-  return { name, first, last, slope: line.slope, noise: line.noise, pct, verdict: over.length ? `over (${over.join(', ')})` : 'flat' };
+  return { name, first, last, slope: line.slope, noise: line.noise, error: line.error, pct, verdict: over.length ? `over (${over.join(', ')})` : 'flat' };
 }
 
 /** Every process's row, in the order they first appear; `expected` names that never appeared are `not measured`. */
@@ -116,7 +118,7 @@ export const failed = (rs) => rs.filter((r) => r.verdict !== 'flat');
 const f = (x, d = 1) => (x == null ? '-' : x.toFixed(d));
 export function table(rs, { from = WARM_MIN, to = null } = {}) {
   return [`| process | minute ${from}, MB | ${to == null || to === Infinity ? 'end' : `minute ${to}`}, MB | change | slope, MB an hour | noise, MB | verdict |`, '|---|---|---|---|---|---|---|',
-    ...rs.map((r) => `| ${r.name} | ${f(r.first)} | ${f(r.last)} | ${r.pct == null ? '-' : `${r.pct >= 0 ? '+' : ''}${f(r.pct)} %`} | ${f(r.slope, 2)} | ${f(r.noise, 2)} | ${r.verdict} |`)].join('\n');
+    ...rs.map((r) => `| ${r.name} | ${f(r.first)} | ${f(r.last)} | ${r.pct == null ? '-' : `${r.pct >= 0 ? '+' : ''}${f(r.pct)} %`} | ${f(r.slope, 1)}${r.error == null ? '' : ` ± ${f(r.error, 1)}`} | ${f(r.noise, 2)} | ${r.verdict} |`)].join('\n');
 }
 
 export const readSamples = (dir) => readFileSync(join(dir, 'samples.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
