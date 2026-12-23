@@ -542,7 +542,11 @@ impl Measures {
         }
         ARCHIVE.json_with(
             "archive",
-            &archive_fields(&ARCHIVE, &ARCHIVE_QUEUE, &ARCHIVE_LATE),
+            &format!(
+                "{},{}",
+                archive_fields(&ARCHIVE, &ARCHIVE_QUEUE, &ARCHIVE_LATE),
+                ARCHIVE_OPEN.fields()
+            ),
             &mut o,
         );
         HISTORY_EXPORT.json(&mut o);
@@ -1495,6 +1499,27 @@ pub struct Backlog(Mutex<(u64, u64, u64)>);
 /// This process's archiver's backlog.
 pub static ARCHIVE_QUEUE: Backlog = Backlog(Mutex::new((0, 0, 0)));
 
+/// The archive's open object (`archive.open_records` and `archive.open_bytes` in `health.json`, #9795): the records its
+/// packer keeps in memory until they are written, and their bytes. They climb at the log's own rate to the packer's
+/// target (`archive::TARGET`) and fall to 0 when the object closes, so a reader of `memory` can tell that from a leak.
+pub struct OpenObject(Mutex<(u64, u64)>);
+
+/// This process's archiver's open object.
+pub static ARCHIVE_OPEN: OpenObject = OpenObject(Mutex::new((0, 0)));
+
+impl OpenObject {
+    /// The records in it now and their bytes.
+    pub fn set(&self, now: (u64, u64)) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = now;
+    }
+
+    /// `"open_records":n,"open_bytes":n`.
+    fn fields(&self) -> String {
+        let (n, b) = *self.0.lock().unwrap_or_else(|e| e.into_inner());
+        format!("\"open_records\":{n},\"open_bytes\":{b}")
+    }
+}
+
 /// This process's public stream's backlog (`stream_queue` in `health.json`: `queued`, `queued_bytes` and `in_log`,
 /// #2803): the records waiting in its channel and their bytes (at most its window), and the records past them left in
 /// the log for it to read. `in_log` that stays above 0 is a stream behind the world.
@@ -1826,6 +1851,15 @@ mod tests {
         );
         archive.behind("store-unreachable: k: timeout: receive response", 1, 1000);
         assert!(json().ends_with(",\"behind_s\":0}"), "{}", json());
+    }
+
+    /// #9795: the archive's open object is said beside its state, whatever the state.
+    #[test]
+    fn the_archives_open_object_is_said_beside_its_state() {
+        let open = OpenObject(Mutex::new((0, 0)));
+        assert_eq!(open.fields(), "\"open_records\":0,\"open_bytes\":0");
+        open.set((3, 700));
+        assert_eq!(open.fields(), "\"open_records\":3,\"open_bytes\":700");
     }
 
     /// #9769: the age of the backup's last pass goes on whatever its state says, and a pass ends it.
