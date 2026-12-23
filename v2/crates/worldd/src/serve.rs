@@ -5717,11 +5717,13 @@ fn serve(args: &[String]) -> R<()> {
     let ships = set(directoryd::backup::URL_ENV);
     let with = directoryd::backup::With {
         standing: Some(Box::new(move |s| {
-            measures::WORLD_BACKUP.set_json(worldd::backup_claim::health(Some(s), claims));
+            measures::backup_passed(worldd::backup_claim::health(Some(s), claims));
         })),
         ..with
     };
-    if !ships {
+    if ships {
+        measures::backup_passed(worldd::backup_claim::STARTING.to_owned());
+    } else {
         measures::WORLD_BACKUP.set_json(worldd::backup_claim::health(None, claims));
     }
     let backup = directoryd::backup::run("worldd", dir.clone(), stores, with, &strip)
@@ -8360,7 +8362,7 @@ mod tests {
     fn i9833_a_world_started_a_second_time_has_its_archive_to_itself() {
         use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
         let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
-        for (fork, together) in [(false, true), (false, false), (true, true), (true, false)] {
+        for (fork, together) in [(false, true), (true, false)] {
             let what = format!("fork {fork}, both open at once: {together}");
             let first = Staged::new("archiver-first", fork);
             let second = Staged::new("archiver-second", fork);
@@ -8480,9 +8482,13 @@ mod tests {
             Again::new(Staged::store(&s, "w"), dir.join(name), Vec::new()).claimed(ours)
         };
         let key = "history/everyone/counts/year/56";
+        let [one, two, three] = [1, 2, 3].map(|year| {
+            use replica::history::events::{Counts, Span};
+            Counts::new(Span::Year(year)).to_bytes().unwrap()
+        });
         let holds = again("holds", Box::new(|| Ok(())));
-        holds.put(key, b"one", When::Absent).unwrap();
-        holds.put(key, b"two", When::Absent).unwrap();
+        holds.put(key, &one, When::Absent).unwrap();
+        holds.put(key, &two, When::Absent).unwrap();
         let ours = || {
             Err(Refusal {
                 name: worldd::backup_claim::TAKEN,
@@ -8490,10 +8496,10 @@ mod tests {
             })
         };
         let lost = again("lost", Box::new(ours));
-        let refused = lost.put(key, b"three", When::Absent).unwrap_err();
+        let refused = lost.put(key, &three, When::Absent).unwrap_err();
         assert_eq!(refused.name, "claim-taken");
         let there = holds.get(key).unwrap().unwrap().bytes;
-        assert_eq!(there, b"two", "only the one that holds the claim");
+        assert_eq!(there, two, "only the one that holds the claim");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

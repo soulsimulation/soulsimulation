@@ -5078,7 +5078,8 @@ fn a_thing_waits_only_on_the_place_classes_jobs_that_judge_it() {
 /// floors and out on the ground, in a closed container and in the open, and for selectors of every set, the one may be
 /// named exactly when the other may be picked. Where the form walks to the thing, how far off it is is not asked. One
 /// of a kind the selector does not list may be named where the form's use of it tells what it has to be: every one that
-/// declares the field an amount is moved in, every one put into a place or taken out of this thing.
+/// declares the field an amount is moved into, every one put into a place or taken out of this thing. An amount is
+/// drawn out of the kinds it lists alone.
 #[test]
 fn a_thing_may_be_named_when_it_may_be_picked() {
     let generated = testworld::generate(1, 0).expect("the synthetic world");
@@ -5121,8 +5122,9 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
     };
     let gone = r#"{"change": "remove", "what": {"arg": "x"}}"#;
     let poured = r#"{"change": "transfer", "field": "water", "from": "this", "into": {"arg": "x"}, "amount": 1}"#;
-    let drawn = r#"{"change": "transfer", "field": "air", "into_field": "water", "from": "this", "into": {"arg": "x"},
+    let renamed = r#"{"change": "transfer", "field": "air", "into_field": "water", "from": "this", "into": {"arg": "x"},
       "amount": 1}"#;
+    let drawn = r#"{"change": "transfer", "field": "water", "from": {"arg": "x"}, "into": "this", "amount": 1}"#;
     let put = r#"{"change": "reparent", "what": {"arg": "x"}, "into": "top"}"#;
     let taken = r#"{"change": "reparent", "what": {"arg": "x"}, "into": "actor_hand"}"#;
     let form = |select: &str, steps: &str| used(select, steps, gone);
@@ -5155,7 +5157,9 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
         (has_water("here"), gone, has_water("here")),
         (has_water("parent"), gone, has_water("parent")),
         (of_wet("here"), poured, has_water("here")),
-        (of_wet("here"), drawn, has_water("here")),
+        (of_wet("here"), renamed, has_water("here")),
+        (of_wet("here"), drawn, of_wet("here")),
+        (has_water("here"), drawn, has_water("here")),
         (of_wet("parent"), put, any("parent")),
         (of_wet("this"), taken, any("this")),
         (of_wet("here"), taken, of_wet("here")),
