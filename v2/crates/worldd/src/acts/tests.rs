@@ -4131,6 +4131,20 @@ fn i8187_on_ground_at(raise_mm: i64) {
     assert!(storeys.iter().all(|s| s.0 > reach), "out of reach of both");
     assert!(storeys[0].1.is_some(), "a place on its own floor");
     assert_eq!(storeys[1].1, None, "none on the floor above");
+    // #8746: a seat's stand point upstairs is told on the ground's plan, not in its floor's frame, and only to a body a
+    // walk to that point of the plan takes to that floor.
+    let to = Vec3::new(2_400_000, 0, 3_000_000);
+    let plan = super::on_ground(&town.tree, floor1, ground, to).expect("in the ground's frame");
+    let mut told = Vec::new();
+    let bodies = vec![
+        on_node(&town, floor1, 12, 3_000_000, 3_000_000),
+        on_node(&town, floor0, 13, 5_500_000, 4_000_000),
+    ];
+    sighted(&mut town, Build::STANDARD, bodies.clone(), &mut |sight| {
+        told.extend(bodies.iter().map(|b| sight.on_plan(b.0, floor1, to)));
+    });
+    println!("#8746 upstairs at {raise_mm}: {to:?} is {plan:?}, told {told:?}");
+    assert_eq!(told, [Some([plan.x, plan.z]), None]);
 }
 
 /// #8185: a selector that finds nothing is told by the kind ids it looked for and where, with the next step; a `here`

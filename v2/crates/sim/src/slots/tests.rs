@@ -69,6 +69,11 @@ impl Reach for Geo {
         let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
         i64::try_from((d(a.x, b.x) + d(a.y, b.y) + d(a.z, b.z)).isqrt()).ok()
     }
+
+    /// The floor lies 40 m along x from the plan's middle.
+    fn on_plan(&self, _: Id, _: Id, at: Vec3) -> Option<[i64; 2]> {
+        Some([at.x + 40_000_000, at.z])
+    }
 }
 
 struct World {
@@ -3521,6 +3526,78 @@ fn p4e_a_sit_out_of_reach_is_refused_out_of_reach_not_for_its_way() {
     let r = out[0].1.as_ref().expect_err("refused");
     assert_eq!(r.name, "out-of-reach", "{r}");
     assert_eq!(w.slots.holder(w.chair), None);
+}
+
+/// #8746: a sit out of reach says what to do next: the body in its way is named; with none, the seat's own stand
+/// point on the plan, and a body that stands there sits.
+#[test]
+fn i8746_a_sit_out_of_reach_names_the_body_in_its_way_or_the_seats_stand_point() {
+    let sit = mv("souls:sit");
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    // Without the two the world begins with, which stand by the chair.
+    let cleared = || {
+        let mut w = world(chair());
+        for b in std::mem::take(&mut w.bodies) {
+            assert!(w.c.remove(b));
+        }
+        w
+    };
+    let mut w = cleared();
+    let add = |w: &mut World, x: i64, z: i64| {
+        let id = w.mint.mint().expect("id");
+        let placed = w.floors[&fixture(1)]
+            .place(id, frame, Vec3::new(x, 0, z), Quat::IDENTITY)
+            .expect("placed");
+        w.c.add(family(), placed).expect("added");
+        w.bodies.push(id);
+        w.bodies.len() - 1
+    };
+    let far = add(&mut w, 0, 3_000_000);
+    let end = w.slots.place(w.chair).unwrap().walk_end().unwrap();
+    let r = w.sit(&[far], &sit)[0].1.clone().expect_err("refused");
+    assert_eq!(r.name, "out-of-reach", "{r}");
+    let stand = format!(
+        "; next: stand at ({}, {}) mm",
+        end.x / 1000 + 40_000,
+        end.z / 1000
+    );
+    assert!(r.detail.ends_with(&stand), "{r}");
+
+    // With a body in the way both are said: where the asker is, it is too far whoever stands there.
+    let still = add(&mut w, 0, 1_500_000);
+    let r = w.sit(&[far], &sit)[0].1.clone().expect_err("refused");
+    assert_eq!(r.name, "out-of-reach", "{r}");
+    let who = replica::world_model::show(w.bodies[still]);
+    let next = format!("; {who} is in the way; next: ask it to move, or wait until it has, then ");
+    let (_, then) = r.detail.split_once(&next).expect("who, and what next");
+    let point: Vec<i64> = then
+        .strip_prefix("stand at (")
+        .and_then(|t| t.strip_suffix(") mm and ask again"))
+        .expect("where to stand")
+        .split(", ")
+        .map(|n| n.parse().expect("a number"))
+        .collect();
+    assert_eq!(w.slots.holder(w.chair), None);
+
+    // Those words followed: the other moves off, the asker stands at the point they name, and sits.
+    assert!(w.c.remove(w.bodies.remove(still)));
+    let r = w.sit(&[far], &sit)[0].1.clone().expect_err("still far");
+    assert_eq!(r.name, "out-of-reach", "{r}");
+    let asker = w.bodies[far];
+    assert!(w.c.remove(asker));
+    let at = Vec3::new(point[0] * 1000 - 40_000_000, 0, point[1] * 1000);
+    let placed = w.floors[&fixture(1)]
+        .place(asker, frame, at, Quat::IDENTITY)
+        .expect("placed");
+    w.c.add(family(), placed).expect("added");
+    w.sit(&[far], &sit)[0]
+        .1
+        .clone()
+        .expect("sat from the stand point it named");
+    assert_eq!(w.slots.holder(w.chair), Some(asker));
 }
 
 /// Main's decision (28 Nov) on the review of #5409: only a body nearer the seat than the sitter is in its way, and

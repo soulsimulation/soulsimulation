@@ -210,6 +210,8 @@ struct Reached<'a> {
     slot: Option<u64>,
     /// How much further than a standard body the body reaches, µm (#6521): a seat is reached from its edge.
     more: i64,
+    /// The world's tree and its open ground, for a point on the plan (#8746).
+    on: Option<(&'a Tree, Id)>,
 }
 
 /// How much further than a standard body `body` reaches, µm, by its admitted build's class (#6521).
@@ -234,6 +236,11 @@ impl Reach for Reached<'_> {
             "souls:stand" => Some(edge(*stand)),
             _ => None,
         }
+    }
+
+    fn on_plan(&self, _body: Id, floor: Id, at: Vec3) -> Option<[i64; 2]> {
+        let (tree, ground) = self.on?;
+        crate::acts::on_ground(tree, floor, ground, at).map(|p| [p.x, p.z])
     }
 }
 
@@ -3030,6 +3037,30 @@ impl Bodies {
         out
     }
 
+    /// `words` of a sit of `body` refused, with the body in its way to `thing`'s place named by the hiding rule the
+    /// wait's words follow (#8941): with either kept from the other, "somebody".
+    fn way_unnamed(
+        &self,
+        tree: &Tree,
+        body: Id,
+        (thing, slot): (Id, Option<u64>),
+        words: String,
+    ) -> String {
+        let by = match slot {
+            Some(s) => self.slots.way_body(&self.runner.controller, body, thing, s),
+            None => self.slots.way_of(&self.runner.controller, body, thing),
+        };
+        match by {
+            Some((by, _))
+                if self.closed.hides_from(tree, by, body)
+                    || self.closed.hides_from(tree, body, by) =>
+            {
+                crate::unstick::unnamed(&words, by)
+            }
+            _ => words,
+        }
+    }
+
     /// Commits the sits and rises whose reach the planner has found since they were asked: the rises in the order
     /// asked, then the sits together in B3's stable order. A sit that waits on a body in its way reads who may see whom
     /// in `world`, the world's tree now, else in the walking map's (#8941: a body in a closed container now, not only
@@ -3061,6 +3092,7 @@ impl Bodies {
                 order: Some(w.id),
                 slot: self.slots.held_place(w.body).map(|p| p.place.slot),
                 more: reach_more(&self.runner.controller, w.body),
+                on: None,
             };
             let r = self.slots.rise(
                 &mut self.runner.controller,
@@ -3099,6 +3131,7 @@ impl Bodies {
                 order: Some(id),
                 slot,
                 more: reach_more(&self.runner.controller, body),
+                on: Some((world.unwrap_or(&self.town.tree), self.town.ground)),
             };
             let request = Request {
                 body,
@@ -3132,24 +3165,18 @@ impl Bodies {
                     if (e.name == sim::slots::WAY_CROSSING || e.name == "place-way-taken")
                         && self.still_sit.get(&id).is_some_and(|(end, _)| now >= *end) =>
                 {
-                    // #8941: the body it names, by the hiding rule the wait's words follow: with either kept from the
-                    // other, "somebody".
-                    let by = match slot {
-                        Some(s) => self.slots.way_body(&self.runner.controller, body, thing, s),
-                        None => self.slots.way_of(&self.runner.controller, body, thing),
-                    };
                     let tree = world.unwrap_or(&self.town.tree);
                     Err(Refusal {
                         name: "place-way-taken",
-                        detail: match by {
-                            Some((by, _))
-                                if self.closed.hides_from(tree, by, body)
-                                    || self.closed.hides_from(tree, body, by) =>
-                            {
-                                crate::unstick::unnamed(&e.detail, by)
-                            }
-                            _ => e.detail,
-                        },
+                        detail: self.way_unnamed(tree, body, (thing, slot), e.detail),
+                    })
+                }
+                // #8746: a sit out of reach names the body in its way by the same rule.
+                Err(e) if e.name == "out-of-reach" => {
+                    let tree = world.unwrap_or(&self.town.tree);
+                    Err(Refusal {
+                        detail: self.way_unnamed(tree, body, (thing, slot), e.detail),
+                        ..e
                     })
                 }
                 // #8853: a body standing still in the way holds the sit as a crossing one does. It is told once, and
@@ -3372,6 +3399,7 @@ impl Bodies {
                     order: self.live.get(&t.node).map(|(id, _)| *id),
                     slot: self.slots.held_place(t.node).map(|p| p.place.slot),
                     more: reach_more(&self.runner.controller, t.node),
+                    on: None,
                 };
                 let fired = self.slots.fire(
                     &mut self.runner.controller,
@@ -5553,6 +5581,80 @@ mod taken_tests {
             bodies.add_body(humanoid(), m).expect("added");
         }
         (bodies, ground)
+    }
+
+    /// #8746: a bare sit out of reach says who is in the way and where to stand; a body the asker may not see is
+    /// "somebody", by the closed kinds' one rule, and the place to stand is said all the same.
+    #[test]
+    fn i8746_a_bare_sit_out_of_reach_names_a_hidden_body_in_its_way_as_somebody() {
+        const CHAIR: &str = include_str!("../../replica/fixtures/seats/chair.diag");
+        let shut = replica::rules::json::parse(r#"{"closed": {"audience": {"rule": "owner"}}}"#)
+            .expect("JSON");
+        for hidden in [false, true] {
+            let (town, ground) = crate::testbodies::town().expect("the test world");
+            // The one in the way goes by the id of a node on the ground, so the closed kinds' rule finds what it is in.
+            let on = town.tree.children(town.tree.handle(ground).unwrap());
+            let by = town.tree.node(on.unwrap()[0]).unwrap().id();
+            let kind = town.tree.node(town.tree.handle(ground).unwrap()).unwrap();
+            let kind = kind.kind().as_str().split('@').next().unwrap().to_owned();
+            let (body, chair, ask) = (id(2), id(3), id(4));
+            let z = 30 * M;
+            let (mut b, _) = world(&[
+                (body, Vec3::new(0, 0, z + 3 * M)),
+                (by, Vec3::new(0, 0, z + 3 * M / 2)),
+            ]);
+            if hidden {
+                b.closed = Arc::new(crate::closed::Closed::of(&[(kind, shut.clone())]));
+            }
+            let place = replica::effects::fixture_bytes(CHAIR).expect("bytes");
+            let place = replica::encode::decode(&place).expect("decodes").value;
+            let at = PlaceAt {
+                thing: chair,
+                place: replica::moves::Place::from_value(&place).expect("the chair's place"),
+                point: Vec3::new(0, 450_000, z),
+                facing: Quat::IDENTITY,
+                floor: ground,
+                more: Vec::new(),
+                turns: Vec::new(),
+                yaw: 0,
+            };
+            let slot = at.place.slot;
+            let stand = at.walk_end().expect("a stand point");
+            b.add_place(at).expect("added");
+            // As the planner answers for a body whose walk to its place ended short: 2.7 m to its stand point.
+            b.approach.insert(ask, (chair, Stance::Sit));
+            b.reached
+                .insert((body, chair, slot, ask), [3 * M, 27 * M / 10]);
+            b.waiting.push(Waiting {
+                id: ask,
+                body,
+                place: Some(chair),
+                stance: Some(Stance::Sit),
+            });
+            let out = b.commit_waiting(None);
+            let [(_, Err(r))] = out.as_slice() else {
+                panic!("one refusal: {out:?}")
+            };
+            println!("#8746 hidden {hidden}: {}: {}", r.name, r.detail);
+            assert_eq!(r.name, "out-of-reach");
+            let who = if hidden {
+                "somebody".to_owned()
+            } else {
+                replica::world_model::show(by)
+            };
+            let next = format!(
+                "; {who} is in the way; next: ask it to move, or wait until it has, then stand at ({}, {}) mm and ask \
+                 again",
+                stand.x / 1000,
+                stand.z / 1000
+            );
+            assert!(r.detail.ends_with(&next), "{r}");
+            assert_eq!(
+                r.detail.contains(&replica::world_model::show(by)),
+                !hidden,
+                "{r}"
+            );
+        }
     }
 
     #[test]
