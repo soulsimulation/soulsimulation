@@ -261,6 +261,30 @@ fn sent_onto(y: &mut Yard, k: usize, body: Id, what: &str) -> Vec<String> {
     wrong
 }
 
+/// Holder `body` asks to walk 1.5 m from its part's middle. What its walk is answered, and how far it went (um).
+fn walks_off(y: &mut Yard, crew: Id, body: Id, what: &str) -> (Got, i64) {
+    let middle = hold(&y.w, crew).expect("a hold").place.2;
+    let at = body_at(&y.w, body);
+    let (dx, dz) = ((at.x - middle.x) as f64, (at.z - middle.z) as f64);
+    let d = dx.hypot(dz).max(1.0);
+    let to = Vec3 {
+        x: at.x + (dx / d * 1_500_000.0) as i64,
+        y: at.y,
+        z: at.z + (dz / d * 1_500_000.0) as i64,
+    };
+    let k = (0..y.w.souls.len())
+        .find(|k| body_of(&y.w, y.w.souls[*k]) == body)
+        .expect("a Soul's body");
+    let ground = y.w.ground;
+    y.hands[k].walk_to(ground, to);
+    let got = socket_end(&mut y.hands[k].s);
+    pass(&y.w, Duration::from_secs(3));
+    let now = body_at(&y.w, body);
+    let went = ((now.x - at.x) as f64).hypot((now.z - at.z) as f64) as i64;
+    println!("K7773 {what}: {crew:?}'s holder asks to walk off: {got:?}; it went {went} um");
+    (got, went)
+}
+
 fn names(shade: bool) -> [&'static str; 2] {
     if shade {
         ["timber-bent-1", "timber-bent-2"]
@@ -326,6 +350,15 @@ fn two_crews(tag: &str, shade: bool) {
     }
     let holder = s.holds[0].1.members[0].1;
     wrong.extend(sent_onto(&mut y, 6, holder, tag));
+    // Its own walk is answered as that of a holder whose claims came back.
+    let with = *s.holds[0].1.linked.first().expect("a holder");
+    let (a, went_a) = walks_off(&mut y, crews[0], with, tag);
+    let (b, went_b) = walks_off(&mut y, crews[1], holder, tag);
+    if (a.kind, &a.reason, went_a == 0) != (b.kind, &b.reason, went_b == 0) {
+        wrong.push(format!(
+            "a holder with claims: {a:?}, {went_a} um; one without: {b:?}, {went_b} um"
+        ));
+    }
     none_wrong(wrong, tag);
 }
 
