@@ -122,7 +122,8 @@ v2/tools/dev/run.sh --copy pond-village
 
 **Install first:** Node and `caddy` 2.10 ([Requirements](#requirements); some systems' own `caddy` package is too old), `rustup`
 (the build takes the toolchain `v2/rust-toolchain.toml` names) and a C compiler, and `gh`. `pnpm install` and the
-media are not needed. On Linux, `RUNNER_TEMP=<a folder> bash .github/scripts/install-caddy.sh` downloads the right
+media are needed only to see the copy drawn (`--page`, below).
+On Linux, `RUNNER_TEMP=<a folder> bash .github/scripts/install-caddy.sh` downloads the right
 `caddy` there and prints the folder to put on your `PATH`. `run.sh` itself downloads the pinned Soul client with `gh`,
 so with your own GitHub sign-in when you have one; that sign-in is not handed to the copy. `--client <folder>` serves a client you built and downloads none.
 
@@ -152,6 +153,22 @@ on this machine alone, and their sign-in is gone with it. They use the copy's ow
 `--home`, an address of another world, `import` of a folder, and `cast up` without `--world <the copy's address>`.
 Give a file by its full path: the commands run in the copy's folder, not in yours. Their answers name `<folder>/soul`;
 where one still says `soul.mjs`, type `<folder>/soul` all the same, for `~/.souls/soul.mjs` is your own Soul's client.
+
+**To see the copy drawn,** add `--page`:
+
+```sh
+pnpm install --frozen-lockfile && pnpm assets:pull     # once: about 600 MB of packages, 270 MB of models, no account
+v2/tools/dev/run.sh --copy pond-village --page
+```
+
+The copy's address, on the line `page`, then shows the world as soul.game draws it, live, with the test Soul in it.
+The page is built from this checkout, in some seconds and 15 MB, and again only when something in the checkout has
+changed (the engine's source aside). It asks nothing of any address but the copy's, and ends with it.
+For a picture before and one after, put `?shot&eye=<x>,<y>,<z>&at=<x>,<y>,<z>` (metres) behind the address: the camera stays there.
+
+A kind whose shape you changed in its entry (`looks.shape` in `content/kinds`) is drawn with that shape, in a copy started
+after the change. The page has an older drawing of its own for some kinds, a table, a house or a balloon among them
+(`packages/world-compiler/src/core-kit`), and uses that one whatever the entry's shape says.
 
 To catch the Soul on its way, send `<folder>/soul act walk:<x>,<z>` without `--wait`, then the creator's command.
 

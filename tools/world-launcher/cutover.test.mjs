@@ -348,6 +348,9 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
   writeFileSync(join(bodies, 'bodies.json'), '{"format":"souls/bodies/1","bodies":[]}');
   writeFileSync(join(web, 'index.html'), '<!doctype html><html><head><title>Souls</title><link rel="canonical" href="https://example.test/"></head><body><div id="root"></div></body></html>');
   writeFileSync(join(data, 'worlds.json'), JSON.stringify({ schema: 'world-launcher-registry/1', legacyBases: [], worlds: [{ slug: 'eden', name: 'Eden', template: 'empty', createdAt: 1, owner: 'synthetic-owner' }] }));
+  const model = Buffer.from('glTF test model'), sha = createHash('sha256').update(model).digest('hex'), release = join(dir, 'release');
+  mkdirSync(join(release, 'worlds/core-assets'), { recursive: true }); writeFileSync(join(release, 'worlds/core-assets/oak.glb'), model);
+  writeFileSync(join(release, 'worlds/core-assets/index.json'), JSON.stringify({ assets: { [sha]: { ext: 'glb', path: 'worlds/core-assets/oak.glb' } } }));
   const { v2Switch } = await import('./v2-switch.mjs');
   v2Switch({ binding: file, slug: 'eden', stream: '/s/eden/', routes, client, staticDir: join(dir, 'static-eden'), bodies });
   // #6530: the site-wide stream CDN, as stream-cdn-switch.mjs --default on writes it
@@ -364,7 +367,7 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
     .end(JSON.stringify({ worlds: [{ name: 'fresh', label: 'Fresh Fields', template: 'empty', creator: 'abc:1', made: 1700000000, souls: 3, activities: 1 }, { name: 'quiet', label: 'Quiet', unlisted: true }] })));
   const D = await testPort(1); await new Promise(r => directory.listen(D, '127.0.0.1', r));
   const P = await testPort(3), base = `http://127.0.0.1:${P}`, fake = new URL('./fake-world.mjs', import.meta.url).pathname, started = [];
-  const launcher = await openLauncher({ port: P, range: [P + 1, P + 2], dataDir: data, eager: 0, base: '/', log: () => {}, cutoverBindingFile: file, webDir: web, v2DirectoryUrl: `http://127.0.0.1:${D}`,
+  const launcher = await openLauncher({ port: P, range: [P + 1, P + 2], dataDir: data, eager: 0, base: '/', log: () => {}, cutoverBindingFile: file, webDir: web, coreAssetRoot: release, v2DirectoryUrl: `http://127.0.0.1:${D}`,
     command: (w, port) => { started.push(w.slug); return { cmd: process.execPath, args: [fake], env: { ...process.env, WORLD_KEY: w.slug, PORT: String(port) } }; } });
   t.after(async () => { await launcher.close(); directory.close(); rmSync(dir, { recursive: true, force: true }); });
   const get = (path, headers = {}) => fetch(`${base}${path}`, { headers: { accept: 'text/html', ...headers } });
@@ -395,6 +398,9 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
   assert.equal((await get('/w/fresh/release.json')).status === 200, false, 'the pin\'s copy is not a served file');
   assert.equal((await get('/w/fresh/eden.mjs')).status, 200, 'its client is the binding\'s');
   assert.equal(await (await get('/w/fresh/v2/bodies/bodies.json')).text(), '{"format":"souls/bodies/1","bodies":[]}', 'its bodies are the binding\'s');
+  const oak = await get(`/w/fresh/asset-view/${sha}.glb`);
+  assert.deepEqual([oak.status, await oak.text()], [200, String(model)], '#9856: a model of the library, which its page draws');
+  assert.equal((await get(`/w/fresh/asset-view/${'0'.repeat(64)}.glb`)).status, 404);
   const act = await fetch(`${base}/w/fresh/v1/edge/act`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
   assert.equal(act.status, 409); assert.equal((await act.json()).code, 'world.new-engine');
   const scene = await get('/w/fresh/v1/scene', { accept: 'application/json' });
