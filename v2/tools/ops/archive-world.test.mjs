@@ -6,6 +6,7 @@ import { mkdtemp, mkdir, writeFile, readFile, readdir, rename, rm, lstat } from 
 import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { archiveRequest, operator, heldFromRelease } from './archive-world.mjs';
+import { PARTS } from './archive-data.mjs';
 import { readWorldRoutes } from '../origin/world-routes.mjs';
 import { updateWorldRoute } from './proxy/route-config.mjs';
 
@@ -48,17 +49,25 @@ async function fixture(){
   };
   const mirror=async()=>{const p=join(config.backup,'archives',id);await mkdir(resolve(p,'..'),{recursive:true});await writeFile(p,await readFile(join(config.placement,'archives',id)));};
   const probe=async()=>{assert.ok(units.has(`worldd@${id}`));assert.ok(units.has(`souls-gateway@${id}`));if(failProbe)throw Error('fixture-probe-offline');};
-  const options={getState,mirror,probe,hold:async()=>async()=>{},run:async(program,args)=>{
+  // The log's own reader stands in here: a record is a line, so what follows the last line's end is a torn one.
+  const asking=[];let unread=null,rehearsal=null,onStart=null,readable=true;
+  const ask={
+    logged:async()=>{if(!readable)throw Error('archive-data-deadline');const bytes=await readFile(join(world,'log')),end=bytes.lastIndexOf(10)+1;return {from:0,end,whole:true,sha256:hash(bytes.subarray(0,end))};},
+    reads:async(_c,at,b,wrote)=>{assert.equal(at,id);asking.push(['reads',b,...wrote]);return unread;},
+    rehearse:async(_c,at,b)=>{assert.equal(at,id);assert.equal(units.size,0);asking.push(['rehearse',b]);return rehearsal;},
+    unhold:async(_c,at)=>{assert.equal(at,id);asking.push(['unhold']);},
+  };
+  const options={getState,mirror,probe,hold:async()=>async()=>{},alone:async()=>async()=>{},ask,run:async(program,args)=>{
     assert.equal(program,'/usr/bin/systemctl');calls.push([...args]);
     if(args[0]==='stop'){units.delete(args[1]);return;}
     if(args[0]==='show')return `ActiveState=${units.has(args[1])?'active':'inactive'}\nMainPID=${units.has(args[1])?'123':'0'}\n`;
     assert.equal(args[0],'start');
     if(args[1]==='souls-place.service'){await archiveRequest(config,phase.request,options);return;}
     if(args[1]==='souls-routes.service')return;
-    assert.ok([`worldd@${id}`,`souls-gateway@${id}`].includes(args[1]));units.add(args[1]);
+    assert.ok([`worldd@${id}`,`souls-gateway@${id}`].includes(args[1]));units.add(args[1]);if(args[1]===`worldd@${id}`&&onStart)await onStart();
   }};
   const immutable=Object.fromEntries(await Promise.all(['world.json','facts.json','log','tokens'].map(async name=>[name,hash(await readFile(join(world,name)))])));
-  return {config,dir,world,id,options,calls,units,immutable,asked,never(){phase={...phase,generation:0,request:'',action:'',state:'active'};},set others(value){others=value;},set own(value){own=value;},set countAgain(value){countAgain=value;},nextOwnerArchive(){phase={...phase,creator:`${'5'.repeat(32)}:0`,creator_generation:2,generation:1,request:'d'.repeat(64),action:'archive',state:'archiving'};},get phase(){return phase;},set failProbe(value){failProbe=value;},set failFinish(value){failFinish=value;},set failAfterFinish(value){failAfterFinish=value;}};
+  return {config,dir,world,id,options,calls,units,immutable,asked,asking,set unread(v){unread=v;},set rehearsal(v){rehearsal=v;},set onStart(v){onStart=v;},set readable(v){readable=v;},async pin(text){const bytes=Buffer.from(text),b=`1220${hash(bytes)}`;await mkdir(join(config.worldsRoot,'builds',b),{recursive:true});await writeFile(join(config.worldsRoot,'builds',b,'worldd'),bytes);phase={...phase,build:b};return b;},never(){phase={...phase,generation:0,request:'',action:'',state:'active'};},set others(value){others=value;},set own(value){own=value;},set countAgain(value){countAgain=value;},nextOwnerArchive(){phase={...phase,creator:`${'5'.repeat(32)}:0`,creator_generation:2,generation:1,request:'d'.repeat(64),action:'archive',state:'archiving'};},get phase(){return phase;},set failProbe(value){failProbe=value;},set failFinish(value){failFinish=value;},set failAfterFinish(value){failAfterFinish=value;}};
 }
 async function unchanged(f){for(const[name,expected]of Object.entries(f.immutable))assert.equal(hash(await readFile(join(f.world,name))),expected,name);}
 
@@ -307,4 +316,146 @@ test('#8083 a oneshot that cannot be started, and a list that no longer answers,
     assert.ok(said.open.includes('world stopped'));
     assert.equal((await f.ask(['garden','--confirm','garden','--souls','0'])).archived,true);await unchanged(f);
   }finally{await f.done();}
+});
+
+// #9704: a world restored on another build than the one it was archived with.
+async function archivedWorld(){
+  const f=await fixture(),old=f.phase.build;await writeFile(join(f.world,'log'),'one\ntwo\n');
+  assert.equal(await archiveRequest(f.config,f.phase.request,f.options),true);
+  const kept=async(where='placement')=>JSON.parse(await readFile(join(f.config[where],'archives',f.id)));
+  const restore=async(...args)=>{try{return await operator(f.config,['restore','garden',...args],{...f.options,uid:0});}catch(error){return {refused:error.message,...error.more};}};
+  // Refused before anything: the row, the units, the fence, the addresses and the receipt are as they were.
+  const refused=async(name,...args)=>{
+    const was=[f.phase,await kept(),f.calls.filter(c=>c[0]==='start').length],said=await restore(...args);
+    assert.equal(said.refused,name,JSON.stringify(said));assert.deepEqual([f.phase,await kept(),f.calls.filter(c=>c[0]==='start').length],was);assert.equal(f.units.size,0);
+    assert.ok((await lstat(join(f.config.placement,'archived',f.id))).isFile());return said;
+  };
+  const down=()=>{assert.equal(f.phase.state,'restoring');assert.equal(f.units.size,0);assert.equal(readWorldRoutes(f.config.worldRoutes).garden.archived,true);};
+  return Object.assign(f,{old,kept,restore,refused,down,log:text=>writeFile(join(f.world,'log'),text),done:()=>rm(f.dir,{recursive:true,force:true})});
+}
+
+test('#9704 a world is restored on the build root pinned, let through once by name, and its old pin is kept in the receipt',async()=>{
+  const f=await archivedWorld();try{
+    assert.deepEqual(Object.keys((await f.kept()).data.parts),['world.json','facts.json','checkpoints'],'the tokens are not in it');
+    const now=await f.pin('another build');
+    const plain=await f.refused('archive-data-mismatch');
+    assert.deepEqual([plain.was,plain.now,plain.next],[f.old,now,`node /usr/local/lib/souls/ops/archive-world.mjs restore garden --build ${now}`]);
+    assert.deepEqual(await f.restore('--build',now),{restored:true,world:'garden',was:f.old,now});
+    assert.equal(f.phase.state,'active');assert.equal(f.units.size,2);assert.deepEqual(f.asking,[['rehearse',now],['unhold']]);
+    for(const where of ['placement','backup']){const kept=await f.kept(where);assert.equal(kept.build,f.old);assert.ok(!('try' in kept)&&!('accepted' in kept));}
+    await unchangedBut(f,'log');
+  }finally{await f.done();}
+});
+async function unchangedBut(f,...names){for(const[name,expected]of Object.entries(f.immutable))if(!names.includes(name))assert.equal(hash(await readFile(join(f.world,name))),expected,name);}
+
+test('#9704 each condition that does not hold is refused by its own name, with nothing changed',async()=>{
+  const f=await archivedWorld();try{
+    await f.refused('archive-build-unchanged','--build',f.old);
+    const now=await f.pin('another build');
+    await f.refused('archive-arguments-invalid','--build','1220ab');
+    await f.refused('archive-build-unpinned','--build',f.old);
+    for(const name of ['entries.next','entries.swapping']){await mkdir(join(f.world,name));assert.match((await f.refused('archive-entries-staged','--build',now)).detail,new RegExp(name));await rm(join(f.world,name),{recursive:true});}
+    await f.log('one\nTWO\n');assert.match((await f.refused('archive-data-changed','--build',now)).detail,/: log$/);await f.log('one\ntwo\n');
+    const ckpt=join(f.world,'checkpoints/ckpt-00000000000000000000'),was=await readFile(ckpt);
+    await writeFile(ckpt,'other');assert.match((await f.refused('archive-data-changed','--build',now)).detail,/: checkpoints$/);await writeFile(ckpt,was);
+    await mkdir(join(f.world,'hatches'));await writeFile(join(f.world,'hatches/a'),'');assert.match((await f.refused('archive-data-changed','--build',now)).detail,/: hatches$/);await rm(join(f.world,'hatches'),{recursive:true});
+    f.rehearsal='rehearsal.not-serving: log-record-unknown';const said=await f.refused('archive-build-cannot-read','--build',now);
+    assert.deepEqual([said.was,said.now,said.detail],[f.old,now,'rehearsal.not-serving: log-record-unknown']);f.rehearsal=null;
+    const run=f.options.run;f.options.run=async(program,args)=>args[1]==='souls-place.service'&&args[0]==='show'?'ActiveState=activating\nMainPID=9\n':run(program,args);
+    await f.refused('archive-restore-running','--build',now);f.options.run=run;
+    const file=join(f.config.placement,'archives',f.id),kept=await f.kept();
+    await json(file,{...kept,creator:`${'6'.repeat(32)}:0`});await f.refused('archive-receipt-mismatch','--build',now);await json(file,kept);
+    // What the directory writes meanwhile, and a record that was being written when the world died, are no change.
+    await writeFile(join(f.world,'tokens'),'a new one');await f.log('one\ntwo\nthr');
+    assert.equal((await f.restore('--build',now)).restored,true);
+  }finally{await f.done();}
+});
+
+test('#9704 an archive with no measure of its data is not opened by another build, and the refusal names the way out',async()=>{
+  const f=await fixture();try{
+    f.readable=false;assert.equal(await archiveRequest(f.config,f.phase.request,f.options),true,'the archive ends without it');f.readable=true;
+    const path=join(f.config.placement,'archives',f.id),kept=JSON.parse(await readFile(path));assert.ok(!('data' in kept));assert.equal(kept.unmeasured,'archive-data-deadline');
+    const now=await f.pin('another build'),ask=args=>operator(f.config,['restore','garden',...args],{...f.options,uid:0});
+    await assert.rejects(ask(['--build',now]),e=>e.message==='archive-data-unrecorded'&&/archive-data-deadline.*way out: pin the old build, restore garden plainly and archive it again/.test(e.more.detail));
+    const {unmeasured:_,...before}=kept;await json(path,before);
+    await assert.rejects(ask(['--build',now]),e=>/it is from before this was kept/.test(e.more.detail));
+    // The plain one works as it did, and makes no measure up when it fails.
+    await f.pin('bounded hash-pinned fixture; never executed');f.failProbe=true;await assert.rejects(ask([]),/probe-offline/);
+    assert.ok(!('data' in JSON.parse(await readFile(path))));f.failProbe=false;assert.equal((await ask([])).restored,true);
+  }finally{await rm(f.dir,{recursive:true,force:true});}
+});
+
+test('#9704 a try that failed leaves the world archived, says both builds, and may be made again though it wrote',async()=>{
+  const f=await archivedWorld();try{
+    const now=await f.pin('another build');let text='one\ntwo\n';
+    f.onStart=()=>f.log(text+='more\n');f.failProbe=true;
+    const said=await f.restore('--build',now);
+    assert.deepEqual([said.refused,said.was,said.now],['fixture-probe-offline',f.old,now]);assert.match(said.detail,/its pin is still the new build/);f.down();
+    for(const where of ['placement','backup']){const kept=await f.kept(where);assert.deepEqual([kept.build,kept.wrote,kept.data.log.end],[f.old,[now],text.length]);assert.ok(!('try' in kept)&&!('accepted' in kept));}
+    await f.refused('archive-data-mismatch');
+    // Now a third build after the second one's records: it must read what the second wrote.
+    const third=await f.pin('a third build');f.unread='refused: rollback.schema-unread: x';
+    await f.refused('rollback.schema-unread','--build',third);assert.deepEqual(f.asking.at(-1),['reads',third,now]);f.unread=null;
+    await f.restore('--build',third);f.down();assert.deepEqual((await f.kept()).wrote,[now,third],'each that wrote, not the last alone');
+    // The old pin back: the plain restore asks the same.
+    await f.pin('bounded hash-pinned fixture; never executed');f.unread='refused: rollback.schema-unread: x';
+    await f.refused('rollback.schema-unread');assert.deepEqual(f.asking.at(-1),['reads',f.old,now,third]);
+    f.unread=null;f.failProbe=false;assert.equal((await f.restore()).restored,true);
+  }finally{await f.done();}
+});
+
+test('#9704 a try that was killed is ended by the next command: stopped, measured, and then begun again',async()=>{
+  const f=await archivedWorld();try{
+    const now=await f.pin('another build'),run=f.options.run;
+    // The oneshot dies once the world runs: nothing after the start happens, and the unit goes on writing.
+    f.options.run=async(program,args)=>{
+      if(args[1]==='souls-place.service'&&args[0]==='start'){f.options.probe=()=>new Promise(()=>{});void archiveRequest(f.config,f.phase.request,f.options).catch(()=>{});while(f.units.size<2)await new Promise(ok=>setTimeout(ok,5));throw Error('killed');}
+      return run(program,args);
+    };
+    assert.equal((await f.restore('--build',now)).refused,'killed');assert.equal(f.units.size,2);
+    assert.deepEqual((await f.kept()).try,{build:now,request:f.phase.request,held:true});await f.log('one\ntwo\nthree\n');
+    f.options.run=run;f.options.probe=async()=>{};
+    const before=f.calls.length;assert.equal((await f.restore('--build',now)).restored,true);
+    const calls=f.calls.slice(before).map(c=>c.join(' ')),stop=calls.indexOf(`stop worldd@${f.id}`);
+    assert.ok(stop>=0&&stop<calls.indexOf(`start worldd@${f.id}`),'stopped first');assert.equal(f.phase.state,'active');
+  }finally{await f.done();}
+});
+
+test('#9704 a mark left by a restore that succeeded never stops the world that is served',async()=>{
+  const f=await archivedWorld();try{
+    assert.equal((await f.restore()).restored,true);
+    const path=join(f.config.placement,'archives',f.id);await json(path,{...await f.kept(),try:{build:f.old,request:f.phase.request,held:true}});
+    const calls=f.calls.length;assert.deepEqual(await f.restore(),{restored:true,world:'garden'});
+    assert.equal(f.calls.length,calls,'no unit was asked anything');assert.equal(f.units.size,2);assert.ok(!('try' in await f.kept()));
+  }finally{await f.done();}
+});
+
+test('#9704 a plain restore that failed: its own records are taken into the measure, what somebody changed is not',async()=>{
+  const f=await archivedWorld();try{
+    // Changed after the archive: the plain restore starts all the same and fails; the measure stays the archive's.
+    await f.log('one\nXXX\n');f.failProbe=true;const was=(await f.kept()).data;
+    assert.equal((await f.restore()).refused,'fixture-probe-offline');f.down();assert.deepEqual((await f.kept()).data,was);
+    const now=await f.pin('another build');assert.match((await f.refused('archive-data-changed','--build',now)).detail,/log/);
+    // As archived again: a plain try that fails after it wrote does not shut `--build` out.
+    await f.log('one\ntwo\n');await f.pin('bounded hash-pinned fixture; never executed');f.onStart=()=>f.log('one\ntwo\nthree\n');
+    assert.equal((await f.restore()).refused,'fixture-probe-offline');assert.notDeepEqual((await f.kept()).data,was);
+    await f.pin('another build');f.onStart=null;f.failProbe=false;
+    assert.equal((await f.restore('--build',now)).restored,true);
+  }finally{await f.done();}
+});
+
+test('#9704 a measure that runs out of time leaves the mark for the next command, and never a receipt without its data',async()=>{
+  const f=await archivedWorld();try{
+    const now=await f.pin('another build');f.failProbe=true;f.onStart=()=>{f.readable=false;};
+    assert.equal((await f.restore('--build',now)).refused,'fixture-probe-offline');f.down();
+    let kept=await f.kept();assert.ok(kept.data&&kept.try);
+    assert.equal((await f.restore('--build',now)).refused,'archive-data-deadline');kept=await f.kept();assert.ok(kept.data&&kept.try);f.down();
+    f.readable=true;f.onStart=null;f.failProbe=false;assert.equal((await f.restore('--build',now)).restored,true);
+  }finally{await f.done();}
+});
+
+test('#9704 the parts measured are all that a restore from the backup copies',async()=>{
+  const source=await readFile(new URL('./src/world_restore.rs',import.meta.url),'utf8');
+  const list=name=>[...new RegExp(`const ${name}[^=]*= \\[([^\\]]*)\\]`).exec(source)[1].replace(/\/\/.*/g,'').matchAll(/"([^"]+)"/g)].map(m=>m[1]);
+  for(const name of [...list('SUPPORT'),...list('SUPPORT_DIRS')])assert.ok(PARTS.includes(name),name);
 });
