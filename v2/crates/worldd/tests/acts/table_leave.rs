@@ -966,6 +966,7 @@ impl Game {
         let _ = ran(&self.world, self.t);
         move || {
             rx.try_iter()
+                .inspect(|f| println!("DIAG frame progress {} {:?}", answers::progress_of(f).is_some(), String::from_utf8_lossy(f).chars().filter(|c| !c.is_control()).collect::<String>()))
                 .filter(|f| answers::progress_of(f).is_none())
                 .map(|f| match answer_in(&f).1 {
                     Err(why) => Err(format!("{why}: {}", words_of(&f))),
@@ -1174,6 +1175,11 @@ impl Game {
             .collect();
         let a = self.all(sent, 200);
         assert!(a.iter().all(Result::is_ok), "stood up: {a:?}");
+    }
+
+    pub(super) fn wait(&mut self, ticks: i64) {
+        self.t += ticks;
+        let _ = ran(&self.world, self.t);
     }
 
     pub(super) fn now(&self) -> Replica {

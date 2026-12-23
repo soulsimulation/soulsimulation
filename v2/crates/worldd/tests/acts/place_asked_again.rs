@@ -300,3 +300,50 @@ fn i9214_a_soloist_and_a_duets_part_that_meet_never_sit_in_each_other() {
     }
     assert_eq!(won.len(), 2, "each came first at least once");
 }
+
+/// Trial only: what a walker to a chair does with and without a push that lands first.
+#[test]
+fn diag_walker() {
+    for (what, sitter, pusher) in [
+        ("alone, 14 m", off(0, 14), None),
+        ("alone, 8 m", off(0, 8), None),
+        ("pushed, 14 m", off(0, 14), Some(off(0, -5))),
+        ("pushed, 1 m aside", off(1, 14), Some(off(0, -5))),
+        ("pushed, 11 m", off(0, 11), Some(off(0, -5))),
+        ("other stands by, 14 m", off(0, 14), Some(off(3, -5))),
+    ] {
+        let mut g = Game::with_one(CHAIR, vec![sitter, pusher.unwrap_or(off(20, -20))]);
+        let sits = asks(&mut g, 0, "test:sit", 5);
+        let push = match pusher {
+            Some(_) if !what.starts_with("other") => Some(asks(&mut g, 1, "test:push_in", 1)),
+            _ => None,
+        };
+        println!("DIAG == {what}");
+        for step in 0..30 {
+            let _ = asks_nothing(&mut g, 50);
+            let r = g.now();
+            let (a, b) = (at(&r, member(0)), at(&r, member(1)));
+            let motion = r.tree().node(r.tree().handle(member(0)).unwrap()).unwrap().motion().map(|m| format!("{m:?}").chars().take(500).collect::<String>());
+            let answer = sits();
+            println!(
+                "DIAG {what} t{} walker {},{} other {},{} seat {:?} own {:?} answer {answer:?} push {:?} motion {motion:?}",
+                (step + 1) * 50,
+                (a.x - band_at().x) / 1000,
+                (a.z - band_at().z) / 1000,
+                (b.x - band_at().x) / 1000,
+                (b.z - band_at().z) / 1000,
+                place_of(&r, 0),
+                own(&r),
+                push.as_ref().map(|p| p()),
+            );
+            if !answer.is_empty() {
+                break;
+            }
+        }
+        g.world.stop();
+    }
+}
+
+fn asks_nothing(g: &mut Game, ticks: i64) {
+    g.wait(ticks);
+}
