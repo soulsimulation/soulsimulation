@@ -63,6 +63,7 @@ use sim::moves::{Moves, Reach};
 use sim::slots::Slots;
 use sim::timers::DueList;
 
+mod asked_way;
 mod carrier_way;
 mod carry_room;
 mod contact;

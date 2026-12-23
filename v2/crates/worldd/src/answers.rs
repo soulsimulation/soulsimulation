@@ -10699,6 +10699,32 @@ impl Clock {
             }
             self.engine_done.extend(done);
         }
+        // #8784: a crew's walk to a point of another floor than the one it carries on is refused before it starts.
+        // Nothing is planned here (a walk's way is searched off the clock and read later): only the floor the goal is
+        // on is read, and only for a walk that would lead a loaded crew.
+        let mut off_floor = Vec::new();
+        if let Some(e) = self.engine.as_mut() {
+            for (id, a) in &asks {
+                let (Some((_, on)), Some(&(node, p))) = (e.would_lead(*id, a.body), goals.get(id))
+                else {
+                    continue;
+                };
+                // A point said on the crew's own floor is on it.
+                if node == on {
+                    continue;
+                }
+                let Some((floor, ..)) = b.town.view().on_floor(node, p) else {
+                    continue;
+                };
+                if let Some(r) = e.goal_off_floor(*id, a.body, floor) {
+                    off_floor.push((*id, Err(r)));
+                }
+            }
+        }
+        asks.retain(|(id, _)| !off_floor.iter().any(|(i, _)| i == id));
+        for (id, _) in &off_floor {
+            self.headings.remove(id);
+        }
         let mut headings = BTreeMap::new();
         for (id, _) in &asks {
             if let Some(h) = self.headings.remove(id) {
@@ -10718,7 +10744,8 @@ impl Clock {
             b.runner.places_of(of);
         }
         // #8513: beside the world, so a walk to a thing is sent to where the thing is now.
-        let started = b.start_committed_in(self.replica.tree(), asks);
+        let mut started = b.start_committed_in(self.replica.tree(), asks);
+        started.extend(off_floor);
         let mut walked = Vec::new();
         for (&body, &(_, id)) in &b.runner.asks {
             if started.iter().any(|(i, r)| *i == id && r.is_ok()) {
