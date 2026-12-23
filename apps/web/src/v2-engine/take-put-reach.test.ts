@@ -163,3 +163,22 @@ test('two takes, or a put and a take, in one part: each thing is in the hand fro
   x.receive(take(1_300_000, 1_300_000) as never);
   assert.deepEqual(sets(x), [[1.3, 'c.1 c.2 s.1']]);
 });
+
+test('two changes in one part, one thing on the other: until the last of them each is in the set once, and on what is there', () => {
+  const at = (s: number) => T0 + s * 1e6, thing = (id: string, parent: string, slot: number | null) => node2(id, CUP, parent, [0, 0, 0], { slot });
+  /** The hands hold `was`; then `now`, by the changes `carry`. What is on what from when, s after T0. */
+  const sets = (was: object[], now: object[], carry: object[]) => {
+    const b = new V2Bridge({ rulesVersion: 'take-put/1' });
+    b.receive({ t: 'snapshot', s: { nodes: [...hands, ...was], removed: [] } } as never);
+    b.receive(handPart(2, now, carry) as never);
+    return (b as unknown as { tracks: Map<string, { heldEntries: { observedAt: number; entries: { id: string; parent: string }[] }[] }> }).tracks.get('b.7')!.heldEntries.slice(1)
+      .map((h) => [(h.observedAt - T0) / 1e6, h.entries.map((e) => `${e.id}@${e.parent}`).join(' ')]);
+  };
+  assert.deepEqual(sets([thing('c.1', 'b.7', 5), thing('y.1', 't.1', 1)], [thing('c.1', 'y.1', null), thing('y.1', 'b.7', 6)], [into('y.1', at(1.1), 'b.7', 6), into('c.1', at(1.4), 'y.1', 1)]),
+    [[1.1, 'c.1@b.7 y.1@b.7'], [1.4, 'c.1@y.1 y.1@b.7']], 'a tray is taken, then the cup in the other hand is put on it');
+  assert.deepEqual(sets([thing('c.1', 'y.1', null), thing('y.1', 'b.7', 5), thing('z.1', 't.1', 1)], [thing('c.1', 'z.1', null), thing('y.1', 't.1', 2), thing('z.1', 'b.7', 6)],
+    [into('z.1', at(1.1), 'b.7', 6), into('c.1', at(1.2), 'z.1', 1), into('y.1', at(1.4), 't.1', 2)]),
+  [[1.1, 'c.1@y.1 y.1@b.7 z.1@b.7'], [1.4, 'c.1@z.1 z.1@b.7']], 'a cup goes from one held tray to another, and the first is put down');
+  assert.deepEqual(sets([thing('c.1', 'b.7', 5), thing('y.1', 't.1', 1)], [thing('c.1', 'y.1', null), thing('y.1', 'b.7', 6)], [into('c.1', at(1.1), 'y.1', 1), into('y.1', at(1.4), 'b.7', 6)]),
+    [[1.1, ''], [1.4, 'c.1@y.1 y.1@b.7']], 'a cup is put on a tray on the table, then the tray is taken');
+});

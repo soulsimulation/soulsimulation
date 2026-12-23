@@ -433,12 +433,16 @@ export class V2Bridge {
         (t.heldEntries ??= []).push(Object.freeze({ observedAt: Math.max(at, before?.observedAt ?? -Infinity), entries: Object.freeze(entries) }));
       };
       // two changes in one part (a thing into each hand): each is seen from its own time. Until the last of them, a thing
-      // whose own change is still to come is as it was, with all that is on it
+      // whose own change is still to come is as it was, with all that is on it. Each thing is in the set once, and only on
+      // the body itself or on a thing that is in the set
       for (const at of [...new Set(own.map((h) => h.at))].sort((a, b) => a - b)) {
         if (at === last) break;
         const done = new Set(own.filter((h) => h.at <= at).map((h) => h.node));
         const changed = (list: readonly HeldEntry[]) => (e: HeldEntry | undefined): boolean => !!e && (done.has(e.id) || changed(list)(list.find((x) => x.id === e.parent)));
-        push(at, [...was.filter((e) => !changed(was)(e)), ...now.filter(changed(now))]);
+        const kept = was.filter((e) => !changed(was)(e));
+        let set = [...kept, ...now.filter((e) => changed(now)(e) && !kept.some((k) => k.id === e.id))];
+        for (let n = -1; n !== set.length;) { n = set.length; const ids = new Set([id, ...set.map((e) => e.id)]); set = set.filter((e) => ids.has(e.parent!)); }
+        push(at, set);
       }
       push(own.length ? last : observedAt, now);
     }
