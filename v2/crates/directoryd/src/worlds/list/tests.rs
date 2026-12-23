@@ -1614,7 +1614,8 @@ fn call(addr: &str, method: &str, path: &str, bearer: Option<&str>, body: &Json)
 #[test]
 fn a_created_world_is_unlisted_and_listed_by_its_creator_over_http() {
     use crate::accounts::serve::{App, run};
-    let store: &'static (dyn Store + Send + Sync) = Box::leak(Box::new(Memory::default()));
+    let memory: &'static Memory = Box::leak(Box::new(Memory::default()));
+    let store: &'static (dyn Store + Send + Sync) = memory;
     let mut templates = BTreeMap::new();
     templates.insert(
         "mars-camp".to_owned(),
@@ -1717,6 +1718,21 @@ fn a_created_world_is_unlisted_and_listed_by_its_creator_over_http() {
     // And back on it.
     assert_eq!(set(Some("test:Ada"), "my-mars-lab-2", false).0, 200);
     assert_eq!(public(), ["my-mars-lab-2"]);
+
+    // #9850: while the world store does not answer, nothing is refused as the asker's fault.
+    memory.set_reachable(false);
+    let offer = json!({"world": "my-mars-lab-2"});
+    for (path, body) in [
+        ("/v1/worlds/handoff/offer", &offer),
+        ("/v1/worlds/handoff/cancel", &offer),
+        ("/v1/worlds/settings", &offer),
+    ] {
+        assert_eq!(
+            call(&addr, "POST", path, Some("test:Ada"), body),
+            (503, json!({"refused": "store-unreachable"})),
+            "{path}"
+        );
+    }
 }
 
 /// #8240 (release-look): the operator unlists and lists a created world by its directory row, with nobody's sign-in
@@ -2298,6 +2314,62 @@ fn t6540_a_full_machine_means_the_next_and_every_machine_full_is_refused() {
     for tag in ["next-room", "next-full"] {
         let _ = std::fs::remove_dir_all(slice(tag, None, "max", 0, "max"));
     }
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// #9694: while a machine's new worlds are paused, or its host agent does not answer (it restarts), a click is refused
+/// by name and nothing of it is kept; the same click afterwards makes one world. In the pause a world's tokens are
+/// written.
+#[test]
+fn i9694_a_click_while_new_worlds_are_paused_keeps_nothing_and_makes_one_world_after() {
+    let root = std::env::temp_dir().join(format!("souls-paused-{}", to_hex(&random::<8>())));
+    let world = format!("{}-{}-0", "1".repeat(32), "e".repeat(32));
+    std::fs::create_dir_all(root.join("worlds").join(&world)).unwrap();
+    let (hosts, stand_in) = crate::host::stand_in::hosts(&[("m1", &root, true)]);
+    let (store, gets, forks) = (
+        Memory::default(),
+        AtomicUsize::new(0),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let (mut w, t) = (worlds(&store, &gets, forks), 10 * DAY);
+    w.starter = placement::starter(hosts.clone(), None, || 10 * DAY);
+    w.hosts = Some(hosts.clone());
+    let listed = || {
+        let (_, rows) = read_rows(&store).unwrap();
+        rows.iter().filter(|r| r["name"] == "one").count()
+    };
+    stand_in.paused.lock().unwrap().insert("m1".into());
+    let body = json!({"world": world, "tokens": "a\n"});
+    assert!(hosts.call(None, "tokens", &body).is_ok());
+    for name in ["worlds-paused", "machine-unreachable"] {
+        let refused = w
+            .create(&ask("k1", "one", "Ada"), person(1), 0, t)
+            .unwrap_err();
+        assert_eq!(refused.name, name);
+        assert!(stand_in.requests.lock().unwrap().is_empty());
+        assert_eq!(listed(), 0, "nothing is kept of it");
+        assert!(store.get(&NameRecord::key("one")).unwrap().is_none());
+        // the pause ends and the agent restarts
+        stand_in.paused.lock().unwrap().clear();
+        stand_in.stopped.lock().unwrap().insert("m1".into());
+    }
+    stand_in.stopped.lock().unwrap().clear();
+    // the machine is marked down: the click asked again is refused at once and has it probed; then it is up
+    let again = w
+        .create(&ask("k1", "one", "Ada"), person(1), 0, t)
+        .unwrap_err();
+    assert_eq!(again.name, "machine-unreachable");
+    assert!(hosts.wait_up("m1", std::time::Duration::from_secs(60)));
+    for _ in 0..2 {
+        let started = w
+            .create(&ask("k1", "one", "Ada"), person(1), 0, t)
+            .unwrap_err();
+        assert_eq!(
+            started.name, "world-starting",
+            "the same click, asked again"
+        );
+    }
+    assert_eq!(listed(), 1);
     let _ = std::fs::remove_dir_all(root);
 }
 

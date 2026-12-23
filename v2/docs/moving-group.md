@@ -193,11 +193,16 @@ The break-offs the world starts itself are judged the same way (#7259): carriers
 part brought back to carriers who are apart, and a carry found riding after a restart. While a body outside the crew
 stands where the load would come down, the carry is kept, its load held where its last sample had it (or where it was
 found); it never steps while kept, is judged again each tick, and breaks off as it would have once the place is clear.
+Where no ground near has room for it, a walk of its crew ends that: they carry it on, after a restart too once every
+place was looked at (#9719). Too few left to carry it are refused the walk and told to leave: the leave is taken at
+once, or once every place was looked at, and the load stays where it is held. One who leaves the world waits only for
+the rings below, not for the places between them.
 A carrier gone from the world (a retire, a Soul whose client is gone) is not kept while its load can come down:
 nobody holds its end (#7270). With a body outside the crew where it would land, it is set down on the nearest clear
 ground beside: no body in it (its carriers' too), reached straight across at the height it is held without meeting a
 fixed box at that height or a body not already under it, searched outward from there in rings 100 mm apart out to the
-load's own length. It goes across first, then straight down; the world says why and how far aside. With no such ground
+load's own length; where the rings have none, places between them too, 25 mm apart, a sixteenth of them at each judging
+(#9719). It goes across first, then straight down; the world says why and how far aside. With no such ground
 it stays where it is, unsupported, judged again each tick, and the world says so by name (`carry.no-clear-ground`); a
 last carrier gone leaves it there on the ground, out of the crew. Each time a carry is kept, the world says why on the
 crew (`souls:set-down-waiting`: `edit.would-bury`, the break-off it waits on, who stands there, and the leaver for a
