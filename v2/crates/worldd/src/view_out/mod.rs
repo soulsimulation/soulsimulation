@@ -692,8 +692,13 @@ pub fn set_aside<S: ObjectStore>(
                 ),
             ));
         }
+        // Above the record's number and above every set kept: the record may be gone (removed by hand) while sets
+        // of earlier times stand, and a number never names two sets.
         was => Anew {
-            n: was.map_or(1, |a| a.n + 1),
+            n: was
+                .map_or(0, |a| a.n)
+                .max(Anew::kept(spool).last().copied().unwrap_or(0))
+                + 1,
             state: ANEW_PENDING.to_owned(),
             at_ms: now_ms,
             why: why.to_owned(),
