@@ -40,7 +40,7 @@ test('the mind reads the things, the Souls and the open places its client lists'
 test('each turn is the client\'s own commands on what it answered', async () => {
   const said = [], cli = async (...w) => { said.push(w.join(' ')); return w[0] === 'look' ? { here: [`a (${ID(1)}, 2 m)`], souls_near: ['Bomar (1 m)'] } : w[0] === 'find' ? { found: [{ id: ID(2), metres: 4 }, { id: ID(3), metres: 5 }] } : { ok: true }; };
   await act({ kind: 'walk', pick: 1 }, { cli }); await act({ kind: 'walk', pick: 0 }, { cli }); await act({ kind: 'sit', pick: 1 }, { cli }); await act({ kind: 'say', pick: 0 }, { cli });
-  assert.deepEqual(said, ['look', `act walk:${ID(1)}`, 'find table --limit 12', `act walk:${ID(2)}`, 'find chair --limit 12', `act sit:${ID(2)} sit:${ID(3)}`, 'look', 'say --to Bomar Good to see you here.']);
+  assert.deepEqual(said, ['look', `act walk:${ID(1)}`, 'find table --limit 12', `act walk:${ID(2)}`, 'find free chair --limit 12', `act sit:${ID(2)} sit:${ID(3)}`, 'look', 'say --to Bomar Good to see you here.']);
 });
 
 test('a pair\'s carry stops at the first refusal and lets the crew go', async () => {
@@ -49,6 +49,17 @@ test('a pair\'s carry stops at the first refusal and lets the crew go', async ()
   const got = await act({ kind: 'carry', pick: 0 }, { cli: mk('a'), partner, load: { name: 'joist almar', at: [1, 2], trips: 0 }, nap: async () => {} });
   assert.deepEqual([got.did, got.code, partner.busy], ['carry-lift-refused', 'carry-crew-too-small', false]);
   assert.deepEqual(said.slice(-3), [`a carry lift c1 ${ID(9)}`, 'a carry leave c1', 'b carry leave c1']);
+});
+
+test('a partner accepts once the offer has reached it, and leaves only a crew it joined', async () => {
+  const run = async (late) => {
+    let asked = 0; const said = [], cli = async (...w) => { said.push(`a ${w[1]}`); return w[0] === 'find' ? { found: [{ id: ID(9) }] } : { ok: true, crew: 'c1' }; };
+    const partner = { name: 'Bomar', busy: false, cli: async (...w) => { said.push(`b ${w[1]}`); return w[1] === 'accept' && asked++ < late ? { ok: false, code: 'carry-no-offer' } : { ok: true, crew: 'c1' }; } };
+    const got = await act({ kind: 'carry', pick: 0 }, { cli, partner, load: { name: 'joist almar', at: [1, 2], trips: 0 }, nap: async () => {} });
+    return [got.did, said.filter((x) => x === 'b accept').length, said.includes('b leave')];
+  };
+  assert.deepEqual(await run(2), ['carry', 3, true]);
+  assert.deepEqual(await run(99), ['carry-accept-refused', 11, false]);
 });
 
 test('names are a hundred single words, and loads lie clear of solid things and of each other', () => {

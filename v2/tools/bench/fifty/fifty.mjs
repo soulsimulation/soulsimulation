@@ -146,7 +146,7 @@ async function runArm(a, o) {
     // a Soul whose client only went and came back still has its body there: it looks first, and joins if it has none
     const joinWorld = async (s, back = false) => { const j = back ? await s.cli('look') : { ok: false }; s.here = j.ok !== false || (await s.cli('act', 'life:join', '--wait')).ok !== false; s.pid = (await s.ask({ op: 'status' }).catch(() => null))?.pid ?? null; };
     const early = p.souls.filter((x) => x.arrive === 0).map((x) => souls[x.i]);
-    for (let i = 0; i < early.length; i += 5) await Promise.all(early.slice(i, i + 5).map(joinWorld));
+    for (let i = 0; i < early.length; i += 5) await Promise.all(early.slice(i, i + 5).map((s) => joinWorld(s)));
     log(`${early.length} joined`);
     await sleep(15_000);
 

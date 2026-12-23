@@ -82,7 +82,7 @@ export async function act({ kind, pick }, { cli, self = {}, partner = null, load
   }
   if (kind === 'carry' && partner && load) return carry({ cli, partner, load, nap });
   if (kind === 'sit') {
-    const found = ((await cli('find', pick % 3 ? 'chair' : 'bench', '--limit', '12')).found ?? []).filter((f) => f.id && f.metres !== undefined);
+    const found = ((await cli('find', pick % 3 ? 'free chair' : 'free bench', '--limit', '12')).found ?? []).filter((f) => f.id && f.metres !== undefined);
     const first = of(found, pick >>> 2), other = of(found, (pick >>> 2) + 1);
     if (first) { const a = await cli('act', ...[...new Set([first.id, other.id])].map((id) => `sit:${id}`)); self.seated = a.ok !== false; return { did: 'sit', thing: first.id }; }
   }
@@ -102,11 +102,16 @@ async function carry({ cli, partner, load, nap }) {
   if (!thing) return { did: 'carry-no-load' };
   partner.busy = true;
   if (partner.seated) { await partner.cli('act', 'stand', '--wait'); partner.seated = false; }
-  let crew = null;
+  let crew = null, joined = false;
   const steps = [
     ['grip', async () => { const [a, b] = await Promise.all([cli('carry', 'grip', thing.id, 'front'), partner.cli('carry', 'grip', thing.id, 'back')]); return refused(a) ? a : b; }],
     ['offer', async () => { const a = await cli('carry', 'offer', partner.name); crew = a.crew ?? null; return a; }],
-    ['accept', async () => { const a = await partner.cli('carry', 'accept'); crew ??= a.crew ?? null; return a; }],
+    // the offer reaches the partner's client a moment after it is made: asked again until it is heard, 5 s at most
+    ['accept', async () => {
+      let a = await partner.cli('carry', 'accept');
+      for (let k = 0; k < 10 && a.code === 'carry-no-offer'; k++) { await nap(500); a = await partner.cli('carry', 'accept'); }
+      joined = !refused(a); crew ??= a.crew ?? null; return a;
+    }],
     ['lift', () => cli('carry', 'lift', crew, thing.id)],
     ['to', () => cli('carry', 'to', crew, load.trips++ % 2 ? `${load.at[0]},${load.at[1]}` : `${load.at[0]},${load.at[1] + 3}`)],
     ['set-down', () => cli('carry', 'set-down', crew)],
@@ -118,7 +123,7 @@ async function carry({ cli, partner, load, nap }) {
     }
     return { did: 'carry', thing: thing.id };
   } finally {
-    if (crew) await Promise.all([cli('carry', 'leave', crew), partner.cli('carry', 'leave', crew)]);
+    if (crew) await Promise.all([cli('carry', 'leave', crew), ...(joined ? [partner.cli('carry', 'leave', crew)] : [])]);
     await nap(0);
     partner.busy = false;
   }
