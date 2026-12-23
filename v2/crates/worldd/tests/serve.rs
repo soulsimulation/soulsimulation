@@ -4568,7 +4568,8 @@ fn of_its_creator(dir: &Path) -> (Vec<String>, usize) {
 /// thing, and takes one of the second kind.
 #[test]
 fn a_fork_with_kinds_its_creator_defined_is_rehearsed_and_goes_back() {
-    use replica::edit::{Op, Ref, Spot, VERB, parameters};
+    use replica::edit::wire::{VERB, parameters};
+    use replica::edit::{Op, Ref, Spot};
     use replica::kinds::defined;
     use replica::pose::{Quat, Support, Vec3};
     use std::os::unix::fs::PermissionsExt as _;
@@ -4622,7 +4623,7 @@ fn a_fork_with_kinds_its_creator_defined_is_rehearsed_and_goes_back() {
         fields: BTreeMap::new(),
     };
     // The creator's edit, planned against the newest version an answer gave.
-    let (mut sequence, mut planned) = (0, 0);
+    let (mut sequence, mut planned) = (0u64, 0u64);
     let mut edit = |s: &mut UnixStream, ops: &[Op]| {
         loop {
             sequence += 1;
