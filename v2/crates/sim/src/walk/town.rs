@@ -5122,8 +5122,15 @@ impl<'a> View<'a> {
             .surface_of(body)
             .ok_or_else(|| refusal("no-surface", show(node)))?;
         let p = body.pose.position;
-        // In one second, at the velocity that is the whole way: the controller's dry run, moving nothing.
-        let b = Controller::probe(s, body, walk([to[0] - p.x, to[1] - p.z]), 1_000_000, 0)?;
+        // In one second, at the velocity that is the whole way: the controller's dry run, moving nothing. Something over
+        // that line too low for this body (`Surface::check_headroom`, the one `no-route` a step gives) is a line not
+        // clear, as a wall on it is: the searched route is the way (#8061), its every step held to the same room. Any
+        // other refusal says nothing of the line, and is passed on.
+        let way = walk([to[0] - p.x, to[1] - p.z]);
+        let b = match Controller::probe(s, body, way, 1_000_000, 0) {
+            Err(e) if e.name == "no-route" => return Ok(false),
+            b => b?,
+        };
         Ok(dist2_xz([b.pose.position.x, b.pose.position.z], to) <= sq(within))
     }
 
