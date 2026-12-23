@@ -6,9 +6,6 @@
 
 use super::*;
 
-#[path = "../end_group/mod.rs"]
-mod end_group;
-
 type Files = BTreeMap<String, Vec<u8>>;
 
 fn files(dir: &Path, name: &str) -> Option<Files> {
@@ -49,7 +46,7 @@ fn old_build(at: &Path, serves: bool) -> PathBuf {
     let exe = env!("CARGO_BIN_EXE_worldd").replace('\'', "'\\''");
     let serve = match serves {
         true => format!("exec '{exe}' \"$@\""),
-        false => "exec sleep 600".to_owned(),
+        false => "exec sleep 20".to_owned(),
     };
     let text = format!(
         "#!/bin/sh\n\
@@ -189,14 +186,12 @@ fn i9512_a_world_going_back_gets_the_entries_its_old_build_reads() {
     );
     assert_eq!(touched(&a), moved);
     {
-        use std::os::unix::process::CommandExt;
         let mut child = back(&a, &never, &room)
             .stdout(Stdio::null())
-            .process_group(0)
             .spawn()
             .expect("worldd entries back runs");
         std::thread::sleep(Duration::from_millis(1500));
-        end_group::end_group(child.id()).unwrap();
+        child.kill().unwrap();
         child.wait().unwrap();
         assert_eq!(touched(&a), moved, "killed as it asked");
     }

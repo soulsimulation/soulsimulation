@@ -32,6 +32,9 @@
 //! `worldd entries unread --dir <a folder with entries/>` prints `unread <kind>: <why>` for each entry this build
 //! leaves out of the kinds its acts read fields from, then `entries-unread <n>`.
 
+// Operations, not the engine: the check's limit is wall-clock time (the wall-clock rule, K7).
+#![allow(clippy::disallowed_methods)]
+
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
@@ -157,7 +160,7 @@ fn mix(dir: &Path, kinds: Option<&Path>, left: &BTreeMap<String, String>) -> R<M
         };
         let differs = |e: &Json| e.to_json() != now.to_json();
         let kept = before.get(kind).filter(|(_, _, e)| differs(e));
-        let earlier = match (kept, library.get(kind).filter(|e| differs(*e))) {
+        let earlier = match (kept, library.get(kind).filter(|e| differs(e))) {
             (Some((_, text, e)), _) => Some((text.clone(), e.clone(), ENTRIES_BEFORE)),
             (None, Some(e)) => Some((e.to_json(), e.clone(), "the old release's library")),
             (None, None) => None,
