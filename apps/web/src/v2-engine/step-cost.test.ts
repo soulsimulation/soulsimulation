@@ -148,6 +148,20 @@ test('a reconnect: the world comes as a new copy, some things gone and some new'
   const held = (q: Page) => q.kinds.seen.keys();
   same((k, q) => { if (k === 12) { const c = copyAt(plain, k, [...held(q)].filter((id) => /^[a-z]+\.\d+$/.test(id))); c.nodes = c.nodes.filter((n) => n.id !== 'c.7' && n.id !== 'w.9'); c.removed.push('c.7', 'w.9'); q.read({ t: 'snapshot', s: c }); } });
 });
+test('the kinds’ state table comes after a creator’s gate and window are drawn: the gate opens, the window shuts', () => {
+  // two kinds whose state only the table names (a door's or a lamp's is known without it)
+  const made = (id: string, kind: string, open: number, x: number) => ({ id, kind, parent: 'w.0', slot: null, pos: [x * S, 0, 0], rot: [2 ** 30, 0, 0, 0], at: null, fields: { 28: open } });
+  const seen: unknown[][] = [];
+  try {
+    one({ 2: [[made('z.1', 'eden:field_gate@1', 1, 3), made('z.2', 'eden:blind_window@1', 0, 5)]] }, (k, q) => {
+      if (k === 0) setKindFields({} as never);
+      if (k === 9 || k === 10) seen.push(['z.1', 'z.2'].map((id) => { const e = q.layer.model.entities.get(entityId(id)); assert.ok(e); return e.state?.open; }));
+      if (k === 9) { setKindFields(content.state as never); q.world.restate(); } // as use-v2-souls.ts does; their own records do not change
+    });
+  } finally { setKindFields(content.state as never); }
+  const page = [[undefined, undefined], [true, false]];
+  assert.deepEqual(seen, [...page, ...page], 'on the page that forgets, then on the one that does not');
+});
 test('the layer has another model: a new generation of the world, or a new copy of its scene', () => {
   const p = same((k, q) => { if (k === 12) q.layer = plainLayer(town.fork()); });
   assert.ok(p.layer.model.entities.has(entityId('c.3')) || p.layer.model.entities.has(entityId('c.4')), 'the creators’ things are drawn in the new one');

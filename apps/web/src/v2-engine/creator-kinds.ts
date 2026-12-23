@@ -19,7 +19,7 @@ import {entityId} from './entity-id.ts';
 // of a kind the page has no entry for at all (#7242: a content kind newer than the page's build), from its solids.
 import { defSchema, hashOf, coreLibrary, type StoredDef } from '@souls/world-compiler';
 import { KIT_ROLES } from '@souls/generators';
-import { alike, drawnState, inHand, placedOf, thingState, tintState, turnOf, type LayerLike, type WorldDiff } from './world-state.ts';
+import { alike, drawnState, inHand, kindFieldsNow, placedOf, thingState, tintState, turnOf, type LayerLike, type WorldDiff } from './world-state.ts';
 import { isFrame, layerDraws } from './layer-draws.ts';
 import { planPlaces } from './plan-entry.ts';
 import { outlineParam, placedDef, shapeOf } from './source/stream-scene.ts';
@@ -474,7 +474,7 @@ export class CreatorKinds {
   /** What was sent and is not to be drawn now, by entity: taken out of the layer until it has dropped it. */
   private readonly loose = new Map<string, string>();
   /** What the last pass over the world read that all things share. */
-  private seenAt: { entities?: unknown; defs?: unknown; plans?: boolean } = {};
+  private seenAt: { entities?: unknown; defs?: unknown; plans?: boolean; fields?: object } = {};
   /** Each node's children by its id, and each node's place in the order of `nodes`. */
   private readonly children = new Map<string, Set<string>>();
   private readonly order = new Map<string, number>();
@@ -569,9 +569,9 @@ export class CreatorKinds {
     const inOrder = (ids: Iterable<string>) => [...ids].filter((id) => this.nodes.has(id)).sort((a, b) => this.order.get(a)! - this.order.get(b)!);
     if (only) return inOrder(only);
     // the model's maps have a new `revision` with each edit (world-compiler ModelMap); records are never changed in place
-    const entities = (m.entities as { revision?: object }).revision, defs = (m as { defs?: { revision?: object } }).defs?.revision, was = this.seenAt;
-    this.seenAt = { entities, defs, plans: this.showPlans };
-    if (!entities || !defs || was.defs !== defs || was.plans !== this.showPlans) this.due = null;
+    const entities = (m.entities as { revision?: object }).revision, defs = (m as { defs?: { revision?: object } }).defs?.revision, fields = kindFieldsNow(), was = this.seenAt;
+    this.seenAt = { entities, defs, plans: this.showPlans, fields };
+    if (!entities || !defs || was.defs !== defs || was.plans !== this.showPlans || was.fields !== fields) this.due = null;
     if (!this.due) { this.due = new Set(); this.settled.clear(); return [...this.nodes.keys()]; }
     if (was.entities !== entities) for (const [id, s] of this.settled) if (m.entities.get(s.eid) !== s.e) this.due.add(id);
     return this.due.size || this.loose.size ? inOrder(new Set([...this.due, ...this.loose.values()])) : [];

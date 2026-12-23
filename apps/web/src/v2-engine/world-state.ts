@@ -46,6 +46,8 @@ const byPlain = (kinds: Record<string, KindFields>) => {
 let TABLE: Record<string, KindFields> = {}, PLAIN: Record<string, KindFields> = {};
 /** The build's table of each content kind's state fields, once fetched (use-v2-souls.ts). */
 export function setKindFields(t: Record<string, KindFields>): void { TABLE = t; PLAIN = byPlain(t); }
+/** The table in use, a new object when another has come: what was read by the old one is read again (creator-kinds.ts). */
+export const kindFieldsNow = (): object => TABLE;
 /** import-eden's field 27: the entry a thing borrows (a Mars chair is an `eden:chair`). */
 const F_ENTRY = 27;
 /** E6's weather fields (v2/web/src/sky/record.ts F): the kind, cloud, rain and wind 0 to 100, the next change (µs). */
