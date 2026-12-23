@@ -319,6 +319,9 @@ struct LinkRec {
     kind: Kind,
     door: Option<Id>,
     blocked: Option<&'static str>,
+    /// How far a body reaches into what stands on it, µm, where it is open all the same ([`crate::links::Link::kept`]);
+    /// 0 where there is room.
+    kept: i64,
     /// The doorway's or the flight's width, µm (0 when not known).
     width: i64,
     /// The portals at each end.
@@ -1366,6 +1369,7 @@ impl Map {
                 kind: l.kind,
                 door: l.door,
                 blocked,
+                kept: l.kept.unwrap_or(0),
                 width: l.width,
                 ends,
                 cost: run as u32,
@@ -1499,6 +1503,7 @@ impl Map {
                     kind,
                     door: None,
                     blocked: None,
+                    kept: 0,
                     ends: [vec![p0], vec![p1]],
                     cost: dy.unsigned_abs() as u32,
                     // A shore is as wide as its stretch of edge: never too narrow (B12).
@@ -1741,6 +1746,27 @@ impl Map {
     pub fn may_reach(&self, a: u32, b: u32) -> bool {
         let parts = self.hands_parts.get_or_init(|| self.parts(HANDS | CLIMB));
         parts.get(a as usize) == parts.get(b as usize)
+    }
+
+    /// Refuses (`link-no-room`) each link this map offers with no room for a whole body that `before` did not offer with
+    /// as little in its way (#9127). Such a one is open only as its floor's last way ([`crate::links::last_way`]), and a
+    /// change that leaves it so has shut it. For the edit guard's own map of the ground after a change
+    /// (`crate::edit::safety`); no body walks by it.
+    pub(crate) fn shut_newly_kept(&mut self, before: &Map) {
+        let offered = |l: &&LinkRec| !l.gone && l.blocked.is_none();
+        if !self.links.iter().filter(offered).any(|l| l.kept > 0) {
+            return;
+        }
+        let was: HashMap<Id, i64> = (before.links.iter().filter(offered))
+            .map(|l| (l.id, l.kept))
+            .collect();
+        for l in &mut self.links {
+            let more = l.kept > 0 && was.get(&l.id).is_none_or(|&k| l.kept > k);
+            if !l.gone && l.blocked.is_none() && more {
+                l.blocked = Some("link-no-room");
+            }
+        }
+        self.hands_parts = std::sync::OnceLock::new();
     }
 
     /// Each link: its id, kind, whether a door stands in it, why it cannot be crossed if it cannot, and how many
