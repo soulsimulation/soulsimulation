@@ -3000,6 +3000,118 @@ fn a_land_edit_and_its_undo_cut_only_the_tiles_they_change_and_equal_the_whole()
     }
 }
 
+/// [`platform`] of the world's building kind with one room over its whole floor: a floor of its own however low (one
+/// with no room is ground cover); the room is numbered after the floor.
+fn low_platform(t: &Town, at: Vec3, half: (i64, i64), y: i64, n: u64) -> Part {
+    let (kind, _, rk) = building_kinds(t);
+    let mut p = platform(t, &kind, at, half, y, n);
+    let Changes::Changes(made) = &mut p.effects[0].body else {
+        unreachable!()
+    };
+    let outline = polygon(-half.0, half.0, -half.1, half.1);
+    made.push(ChangeRec {
+        change: Change::Create {
+            node: new_id(t, n + 2),
+            kind: rk,
+            pose: under(new_id(t, n + 1)),
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([
+                (F_LEVEL, int(0)),
+                (F_HEIGHT, int(2500)),
+                (F_OUTLINE, outline),
+            ]),
+        },
+        rest: Rest::new(),
+    });
+    p
+}
+
+/// A crate, `node`, 2 m tall on `floor`: its middle (x, z) on the floor and its half size, mm.
+fn crate_on(t: &Town, node: Id, floor: Id, (x, z, h): (i64, i64, i64)) -> Part {
+    let change = Change::Create {
+        node,
+        kind: box_kind(t),
+        pose: Pose {
+            position: Vec3::new(x * 1000, 0, z * 1000),
+            ..under(floor)
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(
+            F_SOLIDS,
+            Value::Array(vec![row(&[0, 0, h, h, 0, 0, 2000, 1, 0])]),
+        )]),
+    };
+    part_on(t, floor, vec![change])
+}
+
+/// #8366: a step found by the neighbour's side alone. A small platform stands beside the middle of a long one's side:
+/// the long side meets open ground past it and is no loose step, the small one's facing edge meets none and is. A
+/// crate on the long floor where that step lands stops it, and taken away lets it begin: an edit of the long floor
+/// alone, which cuts no square and holds no step that says who is near. At each gap up to 2.8 m, in each class, the
+/// town equals the whole after both.
+#[test]
+fn a_crate_where_a_neighbours_step_lands_stops_and_starts_it_and_equals_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut fresh = town_of(&w.text);
+    fresh.prepare_classes(CLASSES).unwrap();
+    let (x, z) = clear_row(&fresh);
+    let sizes = || std::iter::once(Size::Standard).chain(CLASSES);
+    // The classes and gaps (mm) in which taking the crate away joined the two, the long one holding no loose step.
+    let mut by_theirs = Vec::new();
+    for gap in (0..=2_800).step_by(200) {
+        let mut t = fresh.copy().unwrap();
+        let (long, small, crate_) = (new_id(&t, 200), new_id(&t, 210), new_id(&t, 400));
+        let at = Vec3::new((x + 3) * M, 0, (z + 4) * M);
+        let p = low_platform(&t, at, (2500, 4000), 150, 200);
+        apply(&mut t, &p);
+        let beside = Vec3::new(at.x + (2500 + gap + 1800) * 1000, 0, at.z);
+        let p = low_platform(&t, beside, (1800, 1800), 150, 210);
+        apply(&mut t, &p);
+        let both = |t: &mut Town, size| {
+            let b = class_of(t, size).basis;
+            b.joined.contains(&long) && b.joined.contains(&small)
+        };
+        let p = crate_on(&t, crate_, new_id(&t, 201), (2000, 0, 500));
+        let (whole, why, _) = apply(&mut t, &p);
+        assert!(!whole, "gap {gap}: the crate is read alone ({why:?})");
+        let mut w = whole_of(&t);
+        let d = differences(&mut t, &mut w, 40);
+        assert!(
+            d.is_empty(),
+            "gap {gap}, crate set: equals the whole: {d:?}"
+        );
+        let before: Vec<(Size, bool, bool)> = sizes()
+            .map(|s| {
+                let none = !class_of(&mut t, s).basis.steps.contains_key(&long);
+                (s, both(&mut t, s), none)
+            })
+            .collect();
+        let p = part_on(&t, crate_, vec![Change::Remove { node: crate_ }]);
+        let (whole, why, _) = apply(&mut t, &p);
+        assert!(!whole, "gap {gap}: its removal is read alone ({why:?})");
+        let mut w = whole_of(&t);
+        let d = differences(&mut t, &mut w, 40);
+        assert!(
+            d.is_empty(),
+            "gap {gap}, crate taken: equals the whole: {d:?}"
+        );
+        for (s, was, none) in before {
+            println!(
+                "gap {gap} {s:?}: joined {was} then {}, the long one without a loose step: {none}",
+                both(&mut t, s)
+            );
+            if none && !was && both(&mut t, s) {
+                by_theirs.push((s, gap));
+            }
+        }
+    }
+    println!("joined by the small one's step alone: {by_theirs:?}");
+    assert!(
+        !by_theirs.is_empty(),
+        "a step begins that only the neighbour's side tells of"
+    );
+}
+
 /// #8366: many edits in a row, drawn at random, on low platforms close beside each other over a terrain: one is placed,
 /// moved, or removed, a crate is set on one's floor or taken off it, or a hill or a pond is made among them, and many
 /// are undone. Their open edges step onto a neighbour's floor when it comes near and stop when it goes, at every
@@ -3043,31 +3155,11 @@ fn random_edits_of_platforms_and_land_and_their_undos_equal_the_whole() {
     let node = |t: &Town, k: usize| new_id(t, 200 + 10 * k as u64);
     let place = |t: &Town, k: usize, (at, half, y): Spec| {
         let n = 200 + 10 * k as u64;
-        let mut p = platform(t, &kind, at, half, y, n);
         if tall {
-            return p;
+            platform(t, &kind, at, half, y, n)
+        } else {
+            low_platform(t, at, half, y, n)
         }
-        // A floor this low with no room is ground cover, not a floor of its own.
-        let outline = polygon(-half.0, half.0, -half.1, half.1);
-        let room = Change::Create {
-            node: new_id(t, n + 2),
-            kind: building_kinds(t).2,
-            pose: under(new_id(t, n + 1)),
-            audience: Audience::Everyone,
-            fields: BTreeMap::from([
-                (F_LEVEL, int(0)),
-                (F_HEIGHT, int(2500)),
-                (F_OUTLINE, outline),
-            ]),
-        };
-        let Changes::Changes(made) = &mut p.effects[0].body else {
-            unreachable!()
-        };
-        made.push(ChangeRec {
-            change: room,
-            rest: Rest::new(),
-        });
-        p
     };
     let take = |t: &Town, k: usize| {
         let node = node(t, k);
@@ -3084,24 +3176,8 @@ fn random_edits_of_platforms_and_land_and_their_undos_equal_the_whole() {
     };
     let crates = |t: &Town, k: usize| new_id(t, 400 + k as u64);
     let floor = |t: &Town, k: usize| new_id(t, 201 + 10 * k as u64);
-    let crate_kind = box_kind(&t);
     // A crate on platform `k`'s floor: its middle (mm, on the floor) and its half size.
-    let load = |t: &Town, k: usize, (x, z, h): (i64, i64, i64)| {
-        let change = Change::Create {
-            node: crates(t, k),
-            kind: crate_kind.clone(),
-            pose: Pose {
-                position: Vec3::new(x * 1000, 0, z * 1000),
-                ..under(floor(t, k))
-            },
-            audience: Audience::Everyone,
-            fields: BTreeMap::from([(
-                F_SOLIDS,
-                Value::Array(vec![row(&[0, 0, h, h, 0, 0, 2000, 1, 0])]),
-            )]),
-        };
-        part_on(t, floor(t, k), vec![change])
-    };
+    let load = |t: &Town, k: usize, c: (i64, i64, i64)| crate_on(t, crates(t, k), floor(t, k), c);
     let unload = |t: &Town, k: usize| {
         let node = crates(t, k);
         part_on(t, node, vec![Change::Remove { node }])
@@ -3228,7 +3304,7 @@ fn random_edits_of_platforms_and_land_and_their_undos_equal_the_whole() {
     );
     assert!(local > whole_builds, "most are cut alone");
     assert!(
-        by_crate > 0 || !crated,
+        by_crate > 0 || !crated || edits < 200,
         "a crate begins or stops a neighbour's step"
     );
     assert!(
