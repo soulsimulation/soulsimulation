@@ -808,6 +808,110 @@ fn seeded(d: &Path) -> (PathBuf, Id, Id, Id) {
     (dir, body, root, ground)
 }
 
+/// #8398: a start writes its files at the same time, and one it cannot write still stops it, named with its reason: with
+/// several, always the first in the start's own order. A folder standing where a file's temporary copy goes refuses
+/// that write alone (`history/live` says so as `history-live-export`). With nothing in the way the same world then
+/// starts.
+#[test]
+fn i8398_a_file_a_start_cannot_write_stops_it_by_name() {
+    let d = scratch("i8398");
+    let (dir, ..) = seeded(&d);
+    let socket = d.join("s");
+    std::fs::create_dir_all(dir.join("history")).expect("its folder");
+    let files = [
+        "kind-bindings.json",
+        "world.kinds",
+        "activities.json",
+        "no-reach.json",
+        "slides.json",
+        "place-classes.json",
+        "history/live",
+    ];
+    // Each file alone, then each with every one after it.
+    for (k, first) in files.iter().enumerate() {
+        for blocked in [&files[k..=k], &files[k..]] {
+            for f in blocked {
+                std::fs::create_dir(dir.join(format!("{f}.tmp"))).expect("in the way");
+            }
+            let w = serve(&dir, &socket);
+            let said = w.line("worldd serve: ");
+            assert!(
+                said.contains(&first.replace('/', "-")),
+                "{blocked:?}: {said}"
+            );
+            assert!(
+                first_line(&w.lines, &w.early, "listening", Duration::from_secs(60)).is_none(),
+                "{blocked:?}: it listened"
+            );
+            for f in blocked {
+                std::fs::remove_dir(dir.join(format!("{f}.tmp"))).expect("out of the way");
+            }
+        }
+    }
+    serve(&dir, &socket).line("listening");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #8398: a world that listens has replaced the `health.json` of the run before it, whose words (a public stream that
+/// serves) may not be true of this one. The new file's write is held here: the world does not listen until it is let go.
+// A real process on the real clock.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn i8398_a_world_listens_only_once_health_json_is_its_own() {
+    use std::os::unix::ffi::OsStrExt;
+    let d = scratch("i8398-health");
+    let (dir, ..) = seeded(&d);
+    let socket = d.join("s");
+    let health = dir.join("health.json");
+    std::fs::write(&health, "the run before's").expect("health.json");
+    // A pipe where the new file is written first: its writer waits there until someone reads.
+    let tmp = dir.join("health.json.tmp");
+    let name = std::ffi::CString::new(tmp.as_os_str().as_bytes()).expect("a path");
+    // SAFETY: `name` is a path ending in NUL that lives through the call.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0, "a pipe");
+    let w = serve(&dir, &socket);
+    w.line("worldd: started at tick");
+    // Less than the start waits for a write that never returns.
+    assert!(
+        first_line(&w.lines, &w.early, "listening", Duration::from_secs(2)).is_none(),
+        "it listened with the run before's health.json"
+    );
+    let said = std::fs::read_to_string(&tmp).expect("this run's");
+    assert!(said.contains("\"at_unix_ms\":"), "{said}");
+    w.line("listening");
+    assert_ne!(
+        std::fs::symlink_metadata(&health)
+            .expect("health.json")
+            .len(),
+        "the run before's".len() as u64
+    );
+    w.kill();
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #8398: a `health.json` whose write never returns, here a pipe nobody reads, keeps no world from listening: it says
+/// the file is late, and listens.
+// A real process on the real clock.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn i8398_a_health_json_that_never_gets_written_does_not_stop_a_start() {
+    use std::os::unix::ffi::OsStrExt;
+    let d = scratch("i8398-stuck-health");
+    let (dir, ..) = seeded(&d);
+    let socket = d.join("s");
+    let tmp = dir.join("health.json.tmp");
+    let name = std::ffi::CString::new(tmp.as_os_str().as_bytes()).expect("a path");
+    // SAFETY: `name` is a path ending in NUL that lives through the call.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0, "a pipe");
+    let w = serve(&dir, &socket);
+    w.line("worldd: health.json is late: ");
+    w.line("listening");
+    std::os::unix::net::UnixStream::connect(&socket).expect("it takes a connection");
+    assert!(!dir.join("health.json").exists(), "still not written");
+    w.kill();
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// Follow the actual public pointer and validate its immutable files with the supported native reader.
 fn served_stream(dir: &Path) -> (u64, BTreeMap<PathBuf, Vec<u8>>) {
     use replica::effects::Header;
