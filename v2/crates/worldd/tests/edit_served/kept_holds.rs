@@ -1,4 +1,4 @@
-//! #7773, step 1: what a restart does to a crew's hold on a part. Each test builds an ordinary hold by Souls' intents on
+//! #7773: what a restart does to a crew's hold on a part. Each test builds an ordinary hold by Souls' intents on
 //! the test clock, kills the world, serves it again as a prompt restart finds it, and compares before and after: the
 //! holds, the holders, their membership links, the kept count (`sim::structure::F_KEPT`), each holder's feet and the
 //! part's place. The rule: after a restart each hold is as it was, or the log says by name why it is not; and a part
@@ -7,6 +7,7 @@
 //! Most cases run on an assembly that is not a rack, a timber shade (a rail on two bents' posts), and on a rack bay.
 use super::*;
 use replica::activity::{F_KEPT, F_MEMBERS};
+use sim::activity::CLAIMS_NOT_RESTORED;
 
 /// Crew `.0`'s hold as the world's own log has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,6 +104,28 @@ fn reasoned(said: &[(String, Vec<String>)]) -> bool {
                 | "souls:set-down-waiting"
         ) && !texts.is_empty()
     })
+}
+
+/// Who took each member out of `crew` from part `from` of the log on.
+fn left(w: &Seeded, from: usize, crew: Id) -> Vec<(Actor, replica::effects::Cause)> {
+    logged(w)[from..]
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .filter(|e| {
+            e.envelope.node == crew
+                && e.events
+                    .iter()
+                    .flatten()
+                    .any(|v| v.name.as_str() == "souls:activity-left")
+        })
+        .map(|e| (e.envelope.actor, e.envelope.cause))
+        .collect()
+}
+
+/// Whether `said` holds an event `name` with the reason a member's claims were not taken back.
+fn unclaimed_word(said: &[(String, Vec<String>)], name: &str) -> bool {
+    said.iter()
+        .any(|(n, texts)| n == name && texts.iter().any(|t| t == CLAIMS_NOT_RESTORED))
 }
 
 /// A world stopped with `crews` holding, and what was true then.
@@ -317,8 +340,9 @@ fn i7773_two_crews_each_holding_a_bays_frame_hold_them_after_a_restart() {
 }
 
 /// A crew walking with its load when the world stops: the load is set down, the world says why, the crew is whole, and
-/// the two crews holding the supports hold them.
-fn mid_carry(tag: &str, shade: bool) {
+/// the two crews holding the supports hold them. With `spoiled`, the first carrier's claims are not taken back: the
+/// load goes down all the same, and then that one alone is let go, by the world and by name.
+fn mid_carry(tag: &str, shade: bool, spoiled: bool) {
     let (mut y, _, stock, _) = supported(tag, shade);
     let [a, b] = holders(&y, shade);
     let (c, ends) = taken(&mut y, shade, stock);
@@ -330,7 +354,7 @@ fn mid_carry(tag: &str, shade: bool) {
         y.hands[k].walk_to(g, p);
     }
     pass(&y.w, Duration::from_millis(900));
-    let s = stop(&mut y, &[a, b, c]);
+    let mut s = stop(&mut y, &[a, b, c]);
     let now = body_at(&y.w, body_of(&y.w, y.w.souls[0]));
     let goal = y.at(out, ends[0]);
     println!("K7773 {tag}: stopped with the front at {now:?}, from {from:?} to {goal:?}");
@@ -338,27 +362,63 @@ fn mid_carry(tag: &str, shade: bool) {
         (now.x - from.x).abs() > 200_000 && (goal.x - now.x).abs() > 200_000,
         "SETUP: the crew is on its way"
     );
-    start(&mut y, &s);
+    if spoiled {
+        spoil(&y.w, &mut s, c);
+    }
+    let said = start(&mut y, &s);
+    assert_eq!(
+        said.iter().any(|l| l.contains("role-unknown")),
+        spoiled,
+        "SETUP: {said:?}"
+    );
     let mut wrong = compare(&y, &s, tag);
     let (place, crew) = (where_is(&y.w, stock), tree_members(&y.w, c));
     println!("K7773 {tag}: the load after {place:?}; its crew's members {crew:?}");
     if place.0 != Some(g) || place.2.y != 0 {
         wrong.push(format!("the load is not at rest on the ground: {place:?}"));
     }
-    if crew != Some(2) {
+    if crew != Some(if spoiled { 1 } else { 2 }) {
         wrong.push(format!("the crew's members after: {crew:?}"));
+    }
+    let (word, by) = (told(&y.w, s.from, c), left(&y.w, s.from, c));
+    let at = |name: &str| word.iter().position(|(n, _)| n == name);
+    let expected = if spoiled {
+        vec![(Actor::World, replica::effects::Cause::World)]
+    } else {
+        Vec::new()
+    };
+    if by != expected {
+        wrong.push(format!("who took the members out: {by:?}"));
+    }
+    if spoiled
+        && (!unclaimed_word(&word, "souls:activity-ended")
+            || at("souls:carry-set-down") > at("souls:activity-ended"))
+    {
+        wrong.push(format!(
+            "one is not let go by name after the set-down: {word:?}"
+        ));
     }
     none_wrong(wrong, tag);
 }
 
 #[test]
 fn i7773_a_crew_walking_with_a_shades_rail_sets_it_down_by_name_after_a_restart() {
-    mid_carry("k7773-cs", true);
+    mid_carry("k7773-cs", true, false);
+}
+
+#[test]
+fn i7773_a_crew_walking_with_a_shades_rail_and_a_claim_not_taken_back_sets_it_down_first() {
+    mid_carry("k7773-xs", true, true);
 }
 
 #[test]
 fn i7773_a_crew_walking_with_a_bays_beam_sets_it_down_by_name_after_a_restart() {
-    mid_carry("k7773-cr", false);
+    mid_carry("k7773-cr", false, false);
+}
+
+#[test]
+fn i7773_a_crew_walking_with_a_bays_beam_and_a_claim_not_taken_back_sets_it_down_first() {
+    mid_carry("k7773-xr", false, true);
 }
 
 /// A crew standing with the rail beside the seat where it will join two bents, before it asks for the join.
@@ -472,8 +532,9 @@ fn spoil(w: &Seeded, s: &mut Stopped, crew: Id) {
     }
 }
 
-/// One of two holds cannot take its claims back: it is released with a reason, its part never left standing held by
-/// nobody, and the other hold is as it was.
+/// One of two holds cannot take its first holder's claims back: that one is let go by the world with the reason, or,
+/// where the part stands only by it, holds on and is named with the same reason; every other holder stays, the part is
+/// never left standing held by nobody, and the other hold is as it was.
 fn unclaimed(tag: &str, shade: bool) {
     let (mut y, ..) = supported(tag, shade);
     let crews = holders(&y, shade);
@@ -485,11 +546,32 @@ fn unclaimed(tag: &str, shade: bool) {
         "SETUP: its claims are not taken back: {said:?}"
     );
     let mut wrong = compare(&y, &s, tag);
-    // One kept as it was holds with no claim: it keeps a holder's room all the same.
-    if hold(&y.w, crews[1]).is_some() {
-        let holder = s.holds[1].1.members[0].1;
-        wrong.extend(sent_onto(&mut y, 6, holder, tag));
+    let before = &s.holds[1].1;
+    let first = before.members[0].1;
+    let by = left(&y.w, s.from, crews[1]);
+    let word = told(&y.w, s.from, crews[1]);
+    let after = hold(&y.w, crews[1]).expect("the part is still held");
+    println!("K7773 {tag}: taken out by {by:?}");
+    let mut stay = before.linked.clone();
+    if before.linked.len() == 1 {
+        // Held by one alone, letting go would drop it.
+        if !by.is_empty() || !unclaimed_word(&word, "souls:hold-kept") {
+            wrong.push(format!("the last holder is not named: {by:?} {word:?}"));
+        }
+    } else {
+        stay.remove(&first);
+        if by != [(Actor::World, replica::effects::Cause::World)]
+            || !unclaimed_word(&word, "souls:activity-ended")
+        {
+            wrong.push(format!("one is not let go by name: {by:?} {word:?}"));
+        }
     }
+    if after.linked != stay {
+        wrong.push(format!("the holders after: {:?}", after.linked));
+    }
+    // One that holds with no claim keeps a holder's room all the same.
+    let holder = *after.linked.first().expect("a holder");
+    wrong.extend(sent_onto(&mut y, 6, holder, tag));
     none_wrong(wrong, tag);
 }
 

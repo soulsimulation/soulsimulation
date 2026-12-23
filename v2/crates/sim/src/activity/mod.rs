@@ -438,6 +438,9 @@ pub const ACTIVITY_UNREADABLE: &str = "souls:activity-unreadable";
 /// Why (#7732): its kind has no definition at a restart, so its members were taken out of it as for a withdrawn kind,
 /// by a stand-in definition ([`stand_in`]) that holds nobody to anybody, pairs nobody and waits on no move.
 pub const ACTIVITY_KIND_UNKNOWN: &str = "souls:activity-kind-unknown";
+/// Why (#7773): the member's claims were not taken back at a restart ([`Activities::reclaim`]), so the world took it
+/// out of its crew.
+pub const CLAIMS_NOT_RESTORED: &str = "souls:claims-not-restored";
 /// A started parent whose live memberships authorize child work. It owns no body drivers; each working child
 /// takes its own claims. This persistent boolean (1 true, absent false) is restored with F_STATE, never used as a progress cursor.
 pub const F_MEMBER_SCOPE: u64 = 159;
@@ -574,6 +577,10 @@ pub struct Activities {
     /// let go by its kind's stand-in ([`stand_in`], kept in `kinds` and listed withdrawn), told
     /// [`ACTIVITY_KIND_UNKNOWN`].
     unknown: BTreeSet<Id>,
+    /// Members whose claims were not taken back at a restart, by activity (#7773, [`Activities::reclaim`]): each is let
+    /// go as a member of a withdrawn kind's activity is ([`Activities::withdrawing`]), told [`CLAIMS_NOT_RESTORED`];
+    /// the rest stay in it.
+    unclaimed: BTreeMap<Id, BTreeSet<Id>>,
     /// #8844: a slot's point as the world's entries give it, for a taker seated in a place its thing lists no point
     /// for: a give reaches it there ([`crate::setdown::body_on`]). Set by the world from its entries.
     pub slot_points: Option<std::sync::Arc<crate::setdown::SlotPoints>>,
@@ -602,17 +609,44 @@ impl Activities {
     }
 
     /// #7320: the live activities of a withdrawn kind, by id, with their members; #7728: and those whose saved node
-    /// did not read at a restart; #7732: and those whose kind had no definition there.
+    /// did not read at a restart; #7732: and those whose kind had no definition there. #7773: and of one whose crew's
+    /// claims were not all taken back, those members alone.
     pub fn withdrawing(&self) -> Vec<(Id, Vec<Member>)> {
         self.live
             .iter()
-            .filter(|(a, l)| {
-                self.withdrawn.contains(&l.kind)
-                    || self.unreadable.contains(*a)
-                    || self.unknown.contains(*a)
+            .filter_map(|(a, l)| {
+                let members = &l.node.members;
+                if self.withdrawn.contains(&l.kind)
+                    || self.unreadable.contains(a)
+                    || self.unknown.contains(a)
+                {
+                    return Some((*a, members.clone()));
+                }
+                let out = self.unclaimed.get(a)?;
+                let out: Vec<Member> = members
+                    .iter()
+                    .filter(|m| out.contains(&m.body))
+                    .cloned()
+                    .collect();
+                (!out.is_empty()).then_some((*a, out))
             })
-            .map(|(a, l)| (*a, l.node.members.clone()))
             .collect()
+    }
+
+    /// Why the world takes members out of `activity` ([`Activities::withdrawing`]).
+    pub fn withdrawing_why(&self, activity: Id) -> &'static str {
+        let withdrawn = |l: &Live| self.withdrawn.contains(&l.kind);
+        if self.unreadable.contains(&activity) {
+            ACTIVITY_UNREADABLE
+        } else if self.unknown.contains(&activity) {
+            ACTIVITY_KIND_UNKNOWN
+        } else if self.unclaimed.contains_key(&activity)
+            && !self.live.get(&activity).is_some_and(withdrawn)
+        {
+            CLAIMS_NOT_RESTORED
+        } else {
+            KIND_WITHDRAWN
+        }
     }
 
     /// #7320: `activity` of a withdrawn kind, once it has no member (its members left it as a leave does, or it never
@@ -628,13 +662,7 @@ impl Activities {
         at: Micros,
     ) {
         let by = (at, Actor::World, Cause::World);
-        let word = if self.unreadable.contains(&activity) {
-            ACTIVITY_UNREADABLE
-        } else if self.unknown.contains(&activity) {
-            ACTIVITY_KIND_UNKNOWN
-        } else {
-            KIND_WITHDRAWN
-        };
+        let word = self.withdrawing_why(activity);
         let why = |a: Id| BTreeMap::from([(1, a.to_value()), (2, Value::Text(name(word)))]);
         if let Some(l) = self
             .live
@@ -679,6 +707,9 @@ impl Activities {
                 eprintln!("an activity's end was not told to {}: {r}", show(body));
             }
         }
+        if !self.live.contains_key(&activity) {
+            self.unclaimed.remove(&activity);
+        }
     }
 
     /// A writer for activities of `kinds`, writing from sequence `next` under `header`, checked by `rules`.
@@ -716,6 +747,7 @@ impl Activities {
             withdrawn: BTreeSet::new(),
             unreadable: BTreeSet::new(),
             unknown: BTreeSet::new(),
+            unclaimed: BTreeMap::new(),
         }
     }
 
@@ -1899,14 +1931,14 @@ impl Activities {
     }
 
     /// The world's word that crew `activity` keeps holding `load` up because member `missing` (a Soul) is gone and
-    /// letting go would drop it (#5378): `souls:hold-kept`, `{1: activity, 2: load, 3: souls:member-gone, 4: the Soul
-    /// missing}`.
+    /// letting go would drop it (#5378): `souls:hold-kept`, `{1: activity, 2: load, 3: why, 4: the Soul missing}`, why
+    /// [`MEMBER_GONE`], or [`CLAIMS_NOT_RESTORED`] for one whose claims were not taken back at a restart (#7773).
     pub fn hold_kept_missing(
         &mut self,
         tree: &mut Tree,
         activity: Id,
         load: Id,
-        missing: Id,
+        (missing, why): (Id, &'static str),
         by: (Micros, Actor, Cause),
     ) -> R<()> {
         let audience = self
@@ -1916,7 +1948,7 @@ impl Activities {
         let fields = BTreeMap::from([
             (1, activity.to_value()),
             (2, load.to_value()),
-            (3, Value::Text(name(MEMBER_GONE))),
+            (3, Value::Text(name(why))),
             (4, missing.to_value()),
         ]);
         self.emit(
@@ -1984,6 +2016,7 @@ impl Activities {
         self.crews.remove(&activity);
         self.unreadable.remove(&activity);
         self.unknown.remove(&activity);
+        self.unclaimed.remove(&activity);
         self.member_scopes.remove(&activity);
         self.offers.open.remove(&activity);
         if self.offers.pairs.remove(&activity).is_some() {
@@ -3052,6 +3085,10 @@ impl Activities {
             self.beats.remove(&activity);
         }
         self.crew_again(activity);
+        // #7773: one that joins it again takes its claims as any joiner.
+        if let Some(out) = self.unclaimed.get_mut(&activity) {
+            out.remove(&body);
+        }
         self.stalled.remove(&(activity, body));
         self.again.remove(&(activity, body));
         if let Some(p) = self.placing.get_mut(&activity) {
@@ -3619,9 +3656,53 @@ impl Activities {
         Ok(a)
     }
 
+    /// #7773: `activity` is a crew that [`Activities::restore`] gave no claims back, one of its members' having failed.
+    /// Each member's are taken again on their own: one whose claims come back goes on in it as it was; each other is
+    /// let go by the world ([`Activities::withdrawing`]), and never by [`Activities::finish`], which ends a touch that
+    /// is over by its members' own leaves and would drop what they hold. One not started, one whose members take no
+    /// claims there, one of roles with moves (over at a restart) and one that did not read are left as they are.
+    pub fn reclaim(&mut self, activity: Id, c: &mut Controller) {
+        if self.unreadable.contains(&activity)
+            || self.unknown.contains(&activity)
+            || self.member_scopes.contains(&activity)
+            || !self.started(activity)
+        {
+            return;
+        }
+        let Some(l) = self.live.get_mut(&activity) else {
+            return;
+        };
+        let kind = &self.kinds[&l.kind];
+        if !l.drivers.is_empty() || !kind.beat && kind.roles.iter().any(|r| r.mv.is_some()) {
+            return;
+        }
+        let mut out = BTreeSet::new();
+        for m in &l.node.members {
+            let driver = kind
+                .role(&m.role)
+                .and_then(|role| c.claim(m.body, &shape_of(kind, role, l.bound)).ok());
+            match driver {
+                Some(d) => {
+                    l.drivers.insert(m.body, d);
+                }
+                None => {
+                    out.insert(m.body);
+                }
+            }
+        }
+        let held = if talk(&l.kind) {
+            &mut self.talking
+        } else {
+            &mut self.holding
+        };
+        held.extend(l.drivers.keys().map(|b| (*b, activity)));
+        self.ending.remove(&activity);
+        self.unclaimed.insert(activity, out);
+    }
+
     /// What the restart did not bring back whole, read once: each activity node, its kind and why. A started
     /// activity named here holds nothing, and ends at the first tick unless a node is under it; any other is left in
-    /// the tree.
+    /// the tree. The world takes a crew's claims again member by member ([`Activities::reclaim`]).
     pub fn take_unrestored(&mut self) -> Vec<(Id, Name, Refusal)> {
         std::mem::take(&mut self.unrestored)
     }
